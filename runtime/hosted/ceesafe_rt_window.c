@@ -25024,8 +25024,10 @@ int64_t ceesafe_call_audio_start(int32_t speaker) {
     return result;
 }
 
-/* CallAudio.read(short[]) or .write(short[], int) through one array: the samples moved. */
-static uint64_t cee_call_move(int16_t *buffer, uint64_t count, int write) {
+/* CallAudio.read(short[]) into `into`, or .write(short[], int) from `from` (the one not NULL), through one array:
+   the samples moved. */
+static uint64_t cee_call_move(int16_t *into, const int16_t *from, uint64_t count) {
+    int write = from != NULL;
     if (count == 0) {
         return 0;
     }
@@ -25047,14 +25049,14 @@ static uint64_t cee_call_move(int16_t *buffer, uint64_t count, int write) {
         jshortArray array = (*env)->NewShortArray(env, (jsize)count);
         if (!cee_android_failed(env) && m != NULL && array != NULL) {
             if (write) {
-                (*env)->SetShortArrayRegion(env, array, 0, (jsize)count, (const jshort *)buffer);
+                (*env)->SetShortArrayRegion(env, array, 0, (jsize)count, (const jshort *)from);
             }
             jint n = write ? (*env)->CallStaticIntMethod(env, call, m, array, (jint)count)
                            : (*env)->CallStaticIntMethod(env, call, m, array);
             if (!cee_android_failed(env) && n > 0) {
                 moved = (uint64_t)n;
                 if (!write) {
-                    (*env)->GetShortArrayRegion(env, array, 0, n, (jshort *)buffer);
+                    (*env)->GetShortArrayRegion(env, array, 0, n, (jshort *)into);
                 }
             }
         }
@@ -25096,11 +25098,11 @@ static int64_t cee_call_simple(const char *name, const char *signature, int argu
 }
 
 uint64_t ceesafe_call_audio_read(int64_t handle, int16_t *into, uint64_t capacity) {
-    return handle == 1 ? cee_call_move(into, capacity, 0) : 0;
+    return handle == 1 ? cee_call_move(into, NULL, capacity) : 0;
 }
 
 uint64_t ceesafe_call_audio_write(int64_t handle, const int16_t *from, uint64_t count) {
-    return handle == 1 ? cee_call_move((int16_t *)from, count, 1) : 0;
+    return handle == 1 ? cee_call_move(NULL, from, count) : 0;
 }
 
 uint64_t ceesafe_call_audio_queued(int64_t handle) {
@@ -25161,7 +25163,8 @@ void ceesafe_calls_end(const uint8_t *id, uint64_t length);
 void ceesafe_calls_ring(const uint8_t *id, uint64_t id_length, const uint8_t *name, uint64_t name_length);
 int32_t ceesafe_calls_answer(const uint8_t *id, uint64_t length);
 
-/* `bytes` as zero-ended text in `out`; 0 when it does not fit. */
+#if !defined(CEE_WINDOW_NO_NATIVE) && (defined(CEE_WINDOW_UIKIT) || defined(__ANDROID__))
+/* `bytes` as zero-ended text in `out`; 0 when it does not fit (iOS's and Android's calls only). */
 static int cee_calls_text(char *out, size_t capacity, const uint8_t *bytes, uint64_t length) {
     if (length >= capacity) {
         return 0;
@@ -25182,6 +25185,7 @@ static void cee_calls_copy(char *out, uint64_t capacity, const char *text) {
     memcpy(out, text, n);
     out[n] = 0;
 }
+#endif
 
 #if !defined(CEE_WINDOW_NO_NATIVE) && defined(CEE_WINDOW_UIKIT)
 int64_t ceesafe_calls_voip_token(char *out, uint64_t capacity) {

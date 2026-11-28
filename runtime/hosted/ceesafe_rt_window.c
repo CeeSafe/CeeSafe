@@ -4122,6 +4122,40 @@ static void cee_ios_release_pixels(void *info, const void *data, size_t size) {
     ceesafe_platform_free(info);
 }
 
+/* Call video (ADR 0279): while its layers show, the frames' alpha is honoured: CeeUI leaves the video transparent. */
+static int cee_video_alpha;
+
+/* Call video: the layer its layers go in, under the view's: the view's layer's superlayer. */
+static cee_id cee_video_host_layer(struct cee_window *w) {
+    struct cee_ios *m = (struct cee_ios *)w->native;
+    return cee_ios_send(cee_ios_send(m->view, "layer"), "superlayer");
+}
+
+/* A rectangle of the view in points in the host layer's coordinates (both from the top left). */
+static cee_rect cee_video_rect(struct cee_window *w, double x, double y, double width, double height) {
+    struct cee_ios *m = (struct cee_ios *)w->native;
+    cee_rect f = cee_ios_send_rect(m->view, "frame");
+    cee_rect r;
+    r.origin.x = f.origin.x + x;
+    r.origin.y = f.origin.y + y;
+    r.size.width = width;
+    r.size.height = height;
+    return r;
+}
+
+/* The view's pixels shown with their alpha (`on`) over the video, or opaque again. */
+static void cee_video_content(struct cee_window *w, int on) {
+    struct cee_ios *m = (struct cee_ios *)w->native;
+    cee_video_alpha = on;
+    cee_id layer = cee_ios_send(m->view, "layer");
+    ((void (*)(cee_id, cee_sel, signed char))cee_uikit.send)(layer, cee_ios_sel("setOpaque:"), on ? 0 : 1);
+    ((void (*)(cee_id, cee_sel, signed char))cee_uikit.send)(m->view, cee_ios_sel("setOpaque:"), on ? 0 : 1);
+    if (on) {
+        cee_ios_send_v_id(layer, "setBackgroundColor:", NULL);
+        cee_ios_send_v_id(m->view, "setBackgroundColor:", cee_ios_send(cee_ios_cls("UIColor"), "clearColor"));
+    }
+}
+
 /* The frame as a CGImage in the view's layer: the pixels are copied, premultiplied RGBA shown as opaque sRGB. */
 static int32_t cee_native_present(struct cee_window *w, const uint32_t *pixels, uint32_t width, uint32_t height) {
     struct cee_ios *m = (struct cee_ios *)w->native;
@@ -4138,9 +4172,10 @@ static int32_t cee_native_present(struct cee_window *w, const uint32_t *pixels, 
         cee_uikit.pool_pop(pool);
         return -CEE_WINDOW_RESOURCES;
     }
-    /* kCGImageAlphaNoneSkipLast: bytes R, G, B and an alpha that is not shown, as the window is opaque. */
-    void *image = cee_uikit.image_create(width, height, 8, 32, (size_t)width * 4u, cee_uikit.rgb, 5u, provider, NULL,
-                                         false, 0);
+    /* kCGImageAlphaNoneSkipLast: bytes R, G, B and an alpha that is not shown, as the window is opaque; while a call's
+       video shows under the frames (ADR 0279), kCGImageAlphaPremultipliedLast, the raster's own pixels. */
+    void *image = cee_uikit.image_create(width, height, 8, 32, (size_t)width * 4u, cee_uikit.rgb,
+                                         cee_video_alpha ? 1u : 5u, provider, NULL, false, 0);
     cee_uikit.provider_release(provider);
     if (image == NULL) {
         cee_uikit.pool_pop(pool);
@@ -5673,6 +5708,9 @@ static int cee_mac_build_menu(const uint8_t *bytes, size_t length);
 struct cee_mac {
     cee_id window;
     cee_id view;
+    /* Call video (ADR 0279): the layer-backed view the content view moved into, its layer holding the video's layers
+       under the content view's; NULL until the first placing. Retained by the window. */
+    cee_id video_container;
     cee_id delegate;
     void *surface[2];
     int current;
@@ -7356,6 +7394,9 @@ static void cee_mac_release_pixels(void *info, const void *data, size_t size) {
     ceesafe_platform_free(info);
 }
 
+/* Call video (ADR 0279): while its layers show, the frames' alpha is honoured: CeeUI leaves the video transparent. */
+static int cee_video_alpha;
+
 /* A frame as a CGImage on the layer: the way without IOSurface. */
 static int32_t cee_mac_present_image(struct cee_window *w, const uint32_t *pixels, uint32_t width, uint32_t height) {
     struct cee_mac *m = (struct cee_mac *)w->native;
@@ -7370,18 +7411,68 @@ static int32_t cee_mac_present_image(struct cee_window *w, const uint32_t *pixel
         ceesafe_platform_free(copy);
         return -CEE_WINDOW_RESOURCES;
     }
-    /* kCGImageAlphaNoneSkipLast, default byte order: bytes R, G, B, then an alpha the opaque window ignores. */
-    void *image = cee_objc.image_create(width, height, 8, 32, (size_t)width * 4u, cee_objc.rgb, 5u, provider, NULL,
-                                        false, 0);
+    /* kCGImageAlphaNoneSkipLast, default byte order: bytes R, G, B, then an alpha the opaque window ignores; while a
+       call's video shows under the frames (ADR 0279), kCGImageAlphaPremultipliedLast, the raster's own pixels. */
+    void *image = cee_objc.image_create(width, height, 8, 32, (size_t)width * 4u, cee_objc.rgb,
+                                        cee_video_alpha ? 1u : 5u, provider, NULL, false, 0);
     cee_objc.provider_release(provider);
     if (image == NULL) {
         return -CEE_WINDOW_RESOURCES;
     }
     void *pool = cee_objc.pool_push();
-    cee_send_v_id(cee_send(m->view, "layer"), "setContents:", image);
+    cee_id layer = cee_send(m->view, "layer");
+    if (cee_video_alpha) {
+        cee_send_v_bool(layer, "setOpaque:", 0); /* AppKit may have set it again */
+    }
+    cee_send_v_id(layer, "setContents:", image);
     cee_objc.pool_pop(pool);
     cee_objc.image_release(image);
     return 0;
+}
+
+/* Call video (ADR 0279): the layer its layers go in, under the window's pixels. The first time, the content view
+   moves into a layer-backed container (the window's content view from then on), whose layer holds them below it. */
+static cee_id cee_video_host_layer(struct cee_window *w) {
+    struct cee_mac *m = (struct cee_mac *)w->native;
+    if (m->video_container == NULL) {
+        cee_rect frame = cee_send_rect(m->view, "frame");
+        cee_id container = ((cee_id(*)(cee_id, cee_sel, cee_rect))cee_objc.send)(
+            cee_send(cee_mac_cls("NSView"), "alloc"), cee_mac_sel("initWithFrame:"), frame);
+        if (container == NULL) {
+            return NULL;
+        }
+        cee_send_v_bool(container, "setWantsLayer:", 1);
+        cee_send_v(m->view, "retain");
+        cee_send_v_id(m->window, "setContentView:", container);
+        cee_send_v_id(container, "addSubview:", m->view);
+        cee_send_v(m->view, "release");
+        cee_send_v(container, "release");
+        ((void (*)(cee_id, cee_sel, cee_rect))cee_objc.send)(m->view, cee_mac_sel("setFrame:"),
+                                                            cee_send_rect(container, "bounds"));
+        cee_send_v_long(m->view, "setAutoresizingMask:", 18 /* width and height sizable */);
+        cee_send_bool_id(m->window, "makeFirstResponder:", m->view);
+        m->video_container = container;
+    }
+    return cee_send(m->video_container, "layer");
+}
+
+/* A rectangle of the window in points (from its top left) in the host layer's coordinates (from its bottom left). */
+static cee_rect cee_video_rect(struct cee_window *w, double x, double y, double width, double height) {
+    struct cee_mac *m = (struct cee_mac *)w->native;
+    cee_rect b = cee_send_rect(m->video_container != NULL ? m->video_container : m->view, "bounds");
+    cee_rect r;
+    r.origin.x = x;
+    r.origin.y = b.size.height - y - height;
+    r.size.width = width;
+    r.size.height = height;
+    return r;
+}
+
+/* The window's pixels shown with their alpha (`on`) over the video, or opaque again. */
+static void cee_video_content(struct cee_window *w, int on) {
+    struct cee_mac *m = (struct cee_mac *)w->native;
+    cee_video_alpha = on;
+    cee_send_v_bool(cee_send(m->view, "layer"), "setOpaque:", on ? 0 : 1);
 }
 
 /* A width x height BGRA IOSurface tagged sRGB (the frames' colours), or NULL. */
@@ -7456,7 +7547,8 @@ static int32_t cee_mac_flip(struct cee_mac *m) {
 
 static int32_t cee_native_present(struct cee_window *w, const uint32_t *pixels, uint32_t width, uint32_t height) {
     struct cee_mac *m = (struct cee_mac *)w->native;
-    if (!cee_objc.surfaces) {
+    /* While a call's video shows under the frames (ADR 0279), images that keep their alpha. */
+    if (!cee_objc.surfaces || cee_video_alpha) {
         return cee_mac_present_image(w, pixels, width, height);
     }
     if (m->frame == NULL || m->surface_width != width || m->surface_height != height) {
@@ -7489,7 +7581,8 @@ static int32_t cee_native_present(struct cee_window *w, const uint32_t *pixels, 
 static int32_t cee_native_present_boxes(struct cee_window *w, const uint32_t *pixels, uint32_t width, uint32_t height,
                                         const struct cee_window_box *boxes, size_t count) {
     struct cee_mac *m = (struct cee_mac *)w->native;
-    if (!cee_objc.surfaces || m->frame == NULL || m->surface_width != width || m->surface_height != height) {
+    if (!cee_objc.surfaces || cee_video_alpha || m->frame == NULL || m->surface_width != width ||
+        m->surface_height != height) {
         return cee_native_present(w, pixels, width, height);
     }
     for (size_t k = 0; k < count; k++) {
@@ -24112,9 +24205,8 @@ static int32_t cee_audio_permission(struct cee_window *w) {
     return cee_av_granted == 1 ? 0 : -CEE_WINDOW_RESOURCES;
 }
 
-#if defined(CEE_WINDOW_UIKIT)
-/* The camera's permission (ADR 0274): the app's NSCameraUsageDescription first (iOS ends an app that asks without
-   it), then AVCaptureDevice's for video, asked once. */
+/* The camera's permission (ADR 0274; macOS's too for call video, ADR 0279): on iOS the app's NSCameraUsageDescription
+   first (iOS ends an app that asks without it), then AVCaptureDevice's for video, asked once. */
 static int32_t cee_camera_permission(struct cee_window *w) {
     (void)w;
     if (!cee_av_load()) {
@@ -24123,10 +24215,12 @@ static int32_t cee_camera_permission(struct cee_window *w) {
     if (cee_av_grant.isa == NULL) {
         cee_av_grant.isa = dlsym(RTLD_DEFAULT, "_NSConcreteGlobalBlock");
     }
+#if defined(CEE_WINDOW_UIKIT)
     cee_av_id info = cee_av_msg(cee_av_msg(cee_av.cls("NSBundle"), "mainBundle"), "infoDictionary");
     if (info == NULL || cee_av_msg_id(info, "objectForKey:", cee_av_string("NSCameraUsageDescription")) == NULL) {
         return -CEE_WINDOW_RESOURCES;
     }
+#endif
     cee_av_id *video = (cee_av_id *)dlsym(RTLD_DEFAULT, "AVMediaTypeVideo");
     cee_av_id device = cee_av.cls("AVCaptureDevice");
     if (video == NULL || device == NULL) {
@@ -24146,7 +24240,6 @@ static int32_t cee_camera_permission(struct cee_window *w) {
     cee_av_wait(&cee_av_granted);
     return cee_av_granted == 1 ? 0 : -CEE_WINDOW_RESOURCES;
 }
-#endif
 
 static int cee_audio_free_slot(void) {
     for (int k = 0; k < CEE_AUDIO_SLOTS; k++) {
@@ -25152,6 +25245,815 @@ void ceesafe_call_audio_stop(int64_t handle) {
 }
 #endif
 
+/* ---- Call video (ADR 0279): lib/std's CallVideo ----
+   The camera encoded as H.264 by the system; the other side's H.264 decoded and shown by the system in a layer under
+   the window's pixels; the camera's preview in another. One at a time: its handle is 1.
+   ceesafe_call_video_start: the camera and its encoder (the size, frames a second, bits a second, the front camera);
+     1, or a negated window error.
+   ceesafe_call_video_take: the oldest encoded frame (Annex B) into `into`, and into `out` its 90 kHz timestamp and
+     whether it is a keyframe; its length, 0 when none waits, or the negated length it needs when `capacity` is short
+     (the frame stays).
+   ceesafe_call_video_set: `what` 0 a keyframe next, 1 the bitrate (`value`), 2 the camera on (1) or off (0).
+   ceesafe_call_video_show: one of the other side's access units (Annex B), decoded and shown: 1, or 0 when dropped.
+   ceesafe_call_video_place: where the remote video (`which` 0) or the preview (1) is, in points from the window's top
+     left; `shown` 0 hides it.
+   ceesafe_call_video_stop: stops the camera and the coders, and takes the layers away. */
+int64_t ceesafe_call_video_start(void *window, int32_t width, int32_t height, int32_t fps, int32_t bitrate,
+                                 int32_t front);
+int64_t ceesafe_call_video_take(int64_t handle, uint8_t *into, uint64_t capacity, uint32_t *out);
+void ceesafe_call_video_set(int64_t handle, int32_t what, int64_t value);
+int32_t ceesafe_call_video_show(int64_t handle, const uint8_t *data, uint64_t length);
+void ceesafe_call_video_place(int64_t handle, int32_t which, double x, double y, double width, double height,
+                              int32_t shown);
+void ceesafe_call_video_stop(int64_t handle);
+
+#define CEE_VIDEO_QUEUE 8
+
+/* The start of each NAL unit of an Annex B stream (after its start code), and its end (trailing zeros left out):
+   calls `each` with them, in order. */
+static void cee_video_units(const uint8_t *s, size_t n, void (*each)(void *, const uint8_t *, size_t), void *context) {
+    size_t start = 0;
+    int have = 0;
+    size_t k = 0;
+    while (k + 3 <= n) {
+        if (s[k] == 0 && s[k + 1] == 0 && s[k + 2] == 1) {
+            if (have) {
+                size_t e = k;
+                while (e > start && s[e - 1] == 0) {
+                    e--;
+                }
+                if (e > start) {
+                    each(context, s + start, e - start);
+                }
+            }
+            start = k + 3;
+            have = 1;
+            k += 3;
+        } else {
+            k++;
+        }
+    }
+    if (have) {
+        size_t e = n;
+        while (e > start && s[e - 1] == 0) {
+            e--;
+        }
+        if (e > start) {
+            each(context, s + start, e - start);
+        }
+    }
+}
+
+#if !defined(CEE_WINDOW_NO_NATIVE) && defined(__APPLE__)
+typedef struct {
+    int64_t value;
+    int32_t timescale;
+    uint32_t flags;
+    int64_t epoch;
+} cee_cmtime;
+
+/* CoreFoundation, CoreVideo, CoreMedia, VideoToolbox, QuartzCore and dispatch: opened at the first call. */
+static struct {
+    int state; /* 0 not tried, 1 loaded, -1 failed */
+    void (*release)(const void *);
+    const void *(*dict_get)(const void *, const void *);
+    void (*dict_set)(void *, const void *, const void *);
+    void *(*array_at)(const void *, long);
+    long (*array_count)(const void *);
+    void *(*number)(const void *, long, const void *);
+    void *(*dict_create)(const void *, const void **, const void **, long, const void *, const void *);
+    void *(*array_create)(const void *, const void **, long, const void *);
+    const void *dict_keys, *dict_values, *array_callbacks;
+    void *yes, *no;
+    size_t (*pixel_width)(void *);
+    size_t (*pixel_height)(void *);
+    void *pixel_format_key;
+    void *(*sample_image)(void *);
+    cee_cmtime (*sample_pts)(void *);
+    void *(*sample_format)(void *);
+    void *(*sample_data)(void *);
+    const void *(*sample_attachments)(void *, unsigned char);
+    size_t (*block_length)(void *);
+    int32_t (*block_copy)(void *, size_t, size_t, void *);
+    int32_t (*block_create)(const void *, void *, size_t, const void *, const void *, size_t, size_t, uint32_t, void **);
+    int32_t (*block_replace)(const void *, void *, size_t, size_t);
+    int32_t (*param_set)(const void *, size_t, const uint8_t **, size_t *, size_t *, int *);
+    int32_t (*format_create)(const void *, size_t, const uint8_t *const *, const size_t *, int, void **);
+    int32_t (*sample_create)(const void *, void *, const void *, long, long, const void *, long, const size_t *,
+                             void **);
+    cee_cmtime invalid;
+    void *not_sync, *display_now;
+    int32_t (*vt_create)(const void *, int32_t, int32_t, uint32_t, const void *, const void *, const void *,
+                         void (*)(void *, void *, int32_t, uint32_t, void *), void *, void **);
+    int32_t (*vt_set)(void *, const void *, const void *);
+    int32_t (*vt_prepare)(void *);
+    int32_t (*vt_encode)(void *, void *, cee_cmtime, cee_cmtime, const void *, void *, uint32_t *);
+    int32_t (*vt_complete)(void *, cee_cmtime);
+    void (*vt_invalidate)(void *);
+    void *k_realtime, *k_profile, *k_baseline, *k_reorder, *k_bitrate, *k_limits, *k_interval, *k_fps, *k_force;
+    void *(*queue_create)(const char *, void *);
+    void (*async_f)(void *, void *, void (*)(void *));
+    void *main_queue;
+    void *(*allocate_class)(void *, const char *, size_t);
+    signed char (*add_method)(void *, void *, void (*)(void), const char *);
+    void (*register_class)(void *);
+    void *capture_delegate_class;
+} cee_vid;
+
+static void *cee_vid_const(const char *name) {
+    void **p = (void **)dlsym(RTLD_DEFAULT, name);
+    return p != NULL ? *p : NULL;
+}
+
+static int cee_vid_load(void) {
+    if (cee_vid.state != 0) {
+        return cee_vid.state == 1;
+    }
+    cee_vid.state = -1;
+    if (!cee_av_load()) {
+        return 0;
+    }
+    (void)dlopen("/System/Library/Frameworks/CoreMedia.framework/CoreMedia", RTLD_NOW | RTLD_GLOBAL);
+    (void)dlopen("/System/Library/Frameworks/CoreVideo.framework/CoreVideo", RTLD_NOW | RTLD_GLOBAL);
+    (void)dlopen("/System/Library/Frameworks/VideoToolbox.framework/VideoToolbox", RTLD_NOW | RTLD_GLOBAL);
+    (void)dlopen("/System/Library/Frameworks/QuartzCore.framework/QuartzCore", RTLD_NOW | RTLD_GLOBAL);
+#define CEE_VID(field, name) *(void **)&cee_vid.field = dlsym(RTLD_DEFAULT, name)
+    CEE_VID(release, "CFRelease");
+    CEE_VID(dict_get, "CFDictionaryGetValue");
+    CEE_VID(dict_set, "CFDictionarySetValue");
+    CEE_VID(array_at, "CFArrayGetValueAtIndex");
+    CEE_VID(array_count, "CFArrayGetCount");
+    CEE_VID(number, "CFNumberCreate");
+    CEE_VID(dict_create, "CFDictionaryCreate");
+    CEE_VID(array_create, "CFArrayCreate");
+    CEE_VID(pixel_width, "CVPixelBufferGetWidth");
+    CEE_VID(pixel_height, "CVPixelBufferGetHeight");
+    CEE_VID(sample_image, "CMSampleBufferGetImageBuffer");
+    CEE_VID(sample_pts, "CMSampleBufferGetPresentationTimeStamp");
+    CEE_VID(sample_format, "CMSampleBufferGetFormatDescription");
+    CEE_VID(sample_data, "CMSampleBufferGetDataBuffer");
+    CEE_VID(sample_attachments, "CMSampleBufferGetSampleAttachmentsArray");
+    CEE_VID(block_length, "CMBlockBufferGetDataLength");
+    CEE_VID(block_copy, "CMBlockBufferCopyDataBytes");
+    CEE_VID(block_create, "CMBlockBufferCreateWithMemoryBlock");
+    CEE_VID(block_replace, "CMBlockBufferReplaceDataBytes");
+    CEE_VID(param_set, "CMVideoFormatDescriptionGetH264ParameterSetAtIndex");
+    CEE_VID(format_create, "CMVideoFormatDescriptionCreateFromH264ParameterSets");
+    CEE_VID(sample_create, "CMSampleBufferCreateReady");
+    CEE_VID(vt_create, "VTCompressionSessionCreate");
+    CEE_VID(vt_set, "VTSessionSetProperty");
+    CEE_VID(vt_prepare, "VTCompressionSessionPrepareToEncodeFrames");
+    CEE_VID(vt_encode, "VTCompressionSessionEncodeFrame");
+    CEE_VID(vt_complete, "VTCompressionSessionCompleteFrames");
+    CEE_VID(vt_invalidate, "VTCompressionSessionInvalidate");
+    CEE_VID(queue_create, "dispatch_queue_create");
+    CEE_VID(async_f, "dispatch_async_f");
+    CEE_VID(allocate_class, "objc_allocateClassPair");
+    CEE_VID(add_method, "class_addMethod");
+    CEE_VID(register_class, "objc_registerClassPair");
+#undef CEE_VID
+    cee_vid.main_queue = dlsym(RTLD_DEFAULT, "_dispatch_main_q");
+    cee_vid.dict_keys = dlsym(RTLD_DEFAULT, "kCFTypeDictionaryKeyCallBacks");
+    cee_vid.dict_values = dlsym(RTLD_DEFAULT, "kCFTypeDictionaryValueCallBacks");
+    cee_vid.array_callbacks = dlsym(RTLD_DEFAULT, "kCFTypeArrayCallBacks");
+    cee_vid.yes = cee_vid_const("kCFBooleanTrue");
+    cee_vid.no = cee_vid_const("kCFBooleanFalse");
+    cee_vid.pixel_format_key = cee_vid_const("kCVPixelBufferPixelFormatTypeKey");
+    cee_vid.not_sync = cee_vid_const("kCMSampleAttachmentKey_NotSync");
+    cee_vid.display_now = cee_vid_const("kCMSampleAttachmentKey_DisplayImmediately");
+    cee_vid.k_realtime = cee_vid_const("kVTCompressionPropertyKey_RealTime");
+    cee_vid.k_profile = cee_vid_const("kVTCompressionPropertyKey_ProfileLevel");
+    cee_vid.k_baseline = cee_vid_const("kVTProfileLevel_H264_ConstrainedBaseline_AutoLevel");
+    cee_vid.k_reorder = cee_vid_const("kVTCompressionPropertyKey_AllowFrameReordering");
+    cee_vid.k_bitrate = cee_vid_const("kVTCompressionPropertyKey_AverageBitRate");
+    cee_vid.k_limits = cee_vid_const("kVTCompressionPropertyKey_DataRateLimits");
+    cee_vid.k_interval = cee_vid_const("kVTCompressionPropertyKey_MaxKeyFrameInterval");
+    cee_vid.k_fps = cee_vid_const("kVTCompressionPropertyKey_ExpectedFrameRate");
+    cee_vid.k_force = cee_vid_const("kVTEncodeFrameOptionKey_ForceKeyFrame");
+    const cee_cmtime *invalid = (const cee_cmtime *)dlsym(RTLD_DEFAULT, "kCMTimeInvalid");
+    if (invalid != NULL) {
+        cee_vid.invalid = *invalid;
+    }
+    if (cee_vid.release == NULL || cee_vid.dict_create == NULL || cee_vid.vt_create == NULL || cee_vid.vt_encode == NULL ||
+        cee_vid.sample_create == NULL || cee_vid.format_create == NULL || cee_vid.block_create == NULL ||
+        cee_vid.queue_create == NULL || cee_vid.async_f == NULL || cee_vid.main_queue == NULL ||
+        cee_vid.allocate_class == NULL || invalid == NULL || cee_vid.k_profile == NULL || cee_vid.k_baseline == NULL ||
+        cee_vid.pixel_format_key == NULL || cee_vid.yes == NULL || cee_av.cls("AVSampleBufferDisplayLayer") == NULL ||
+        cee_av.cls("AVCaptureSession") == NULL) {
+        return 0;
+    }
+    cee_vid.state = 1;
+    return 1;
+}
+
+struct cee_video_frame {
+    uint8_t *data;
+    size_t length;
+    uint32_t timestamp;
+    int keyframe;
+};
+
+static pthread_mutex_t cee_video_lock = PTHREAD_MUTEX_INITIALIZER;
+static struct {
+    volatile int running;
+    struct cee_video_frame frames[CEE_VIDEO_QUEUE];
+    int head, count;
+    struct cee_window *window;
+    void *session; /* VTCompressionSession, made at the first frame (its size the camera's) */
+    int32_t fps, bitrate;
+    volatile int want_key, camera_on, new_bitrate;
+    cee_av_id capture, output, delegate, display, preview;
+    void *queue;
+    void *format; /* the remote video's format, from its parameter sets */
+    uint8_t sps[256], pps[256];
+    size_t sps_length, pps_length;
+} cee_video;
+
+static void *cee_vid_number(int32_t value) { return cee_vid.number(NULL, 3 /* kCFNumberSInt32Type */, &value); }
+
+static void cee_vid_set(void *session, const void *key, const void *value) {
+    if (key != NULL && value != NULL) {
+        (void)cee_vid.vt_set(session, key, value);
+    }
+}
+
+/* The encoder's average bitrate and a cap of one and a half times it over a second (as the MAUI app sets). */
+static void cee_vid_bitrate(void *session, int32_t bps) {
+    void *average = cee_vid_number(bps);
+    cee_vid_set(session, cee_vid.k_bitrate, average);
+    cee_vid.release(average);
+    int64_t bytes = (int64_t)bps * 3 / 16;
+    double seconds = 1.0;
+    const void *limits[2] = {cee_vid.number(NULL, 4 /* kCFNumberSInt64Type */, &bytes),
+                             cee_vid.number(NULL, 13 /* kCFNumberDoubleType */, &seconds)};
+    void *array = cee_vid.array_create(NULL, limits, 2, cee_vid.array_callbacks);
+    cee_vid_set(session, cee_vid.k_limits, array);
+    cee_vid.release(array);
+    cee_vid.release(limits[0]);
+    cee_vid.release(limits[1]);
+}
+
+/* An encoded frame: Annex B (its parameter sets before a keyframe), queued for take; the ninth drops the oldest and
+   asks a keyframe. */
+static void cee_vid_encoded(void *refcon, void *source, int32_t status, uint32_t flags, void *sample) {
+    (void)refcon;
+    (void)source;
+    (void)flags;
+    if (status != 0 || sample == NULL || !cee_video.running) {
+        return;
+    }
+    int keyframe = 1;
+    const void *attachments = cee_vid.sample_attachments(sample, 0);
+    if (attachments != NULL && cee_vid.array_count(attachments) > 0) {
+        const void *first = cee_vid.array_at(attachments, 0);
+        const void *v = first != NULL ? cee_vid.dict_get(first, cee_vid.not_sync) : NULL;
+        keyframe = v == NULL || v == cee_vid.no;
+    }
+    void *block = cee_vid.sample_data(sample);
+    size_t length = block != NULL ? cee_vid.block_length(block) : 0;
+    if (length == 0) {
+        return;
+    }
+    const uint8_t *sets[2] = {NULL, NULL};
+    size_t sizes[2] = {0, 0};
+    size_t extra = 0;
+    if (keyframe) {
+        void *format = cee_vid.sample_format(sample);
+        size_t count = 0;
+        int header = 0;
+        if (format != NULL && cee_vid.param_set(format, 0, &sets[0], &sizes[0], &count, &header) == 0 && count >= 2 &&
+            cee_vid.param_set(format, 1, &sets[1], &sizes[1], NULL, NULL) == 0) {
+            extra = 8 + sizes[0] + sizes[1];
+        }
+    }
+    uint8_t *avcc = (uint8_t *)malloc(length);
+    uint8_t *out = (uint8_t *)malloc(length + extra);
+    if (avcc == NULL || out == NULL || cee_vid.block_copy(block, 0, length, avcc) != 0) {
+        free(avcc);
+        free(out);
+        return;
+    }
+    size_t at = 0;
+    if (extra > 0) {
+        for (int k = 0; k < 2; k++) {
+            memcpy(out + at, "\0\0\0\1", 4);
+            memcpy(out + at + 4, sets[k], sizes[k]);
+            at += 4 + sizes[k];
+        }
+    }
+    /* AVCC's four-byte lengths become start codes. */
+    size_t k = 0;
+    while (k + 4 <= length) {
+        size_t n = ((size_t)avcc[k] << 24) | ((size_t)avcc[k + 1] << 16) | ((size_t)avcc[k + 2] << 8) | avcc[k + 3];
+        if (n == 0 || k + 4 + n > length) {
+            break;
+        }
+        memcpy(out + at, "\0\0\0\1", 4);
+        memcpy(out + at + 4, avcc + k + 4, n);
+        at += 4 + n;
+        k += 4 + n;
+    }
+    free(avcc);
+    cee_cmtime pts = cee_vid.sample_pts(sample);
+    uint64_t ticks = 0;
+    if (pts.timescale > 0 && pts.value > 0) {
+        uint64_t v = (uint64_t)pts.value, scale = (uint64_t)pts.timescale;
+        ticks = (v / scale) * 90000u + (v % scale) * 90000u / scale;
+    }
+    pthread_mutex_lock(&cee_video_lock);
+    if (cee_video.count == CEE_VIDEO_QUEUE) {
+        free(cee_video.frames[cee_video.head].data);
+        cee_video.head = (cee_video.head + 1) % CEE_VIDEO_QUEUE;
+        cee_video.count--;
+        cee_video.want_key = 1;
+    }
+    struct cee_video_frame *f = &cee_video.frames[(cee_video.head + cee_video.count) % CEE_VIDEO_QUEUE];
+    f->data = out;
+    f->length = at;
+    f->timestamp = (uint32_t)ticks;
+    f->keyframe = keyframe;
+    cee_video.count++;
+    pthread_mutex_unlock(&cee_video_lock);
+}
+
+static int cee_vid_encoder(int32_t width, int32_t height) {
+    void *session = NULL;
+    if (cee_vid.vt_create(NULL, width, height, 0x61766331u /* 'avc1' */, NULL, NULL, NULL, cee_vid_encoded, NULL,
+                          &session) != 0 ||
+        session == NULL) {
+        return 0;
+    }
+    cee_vid_set(session, cee_vid.k_realtime, cee_vid.yes);
+    cee_vid_set(session, cee_vid.k_profile, cee_vid.k_baseline);
+    cee_vid_set(session, cee_vid.k_reorder, cee_vid.no);
+    void *interval = cee_vid_number(300);
+    cee_vid_set(session, cee_vid.k_interval, interval);
+    cee_vid.release(interval);
+    void *fps = cee_vid_number(cee_video.fps);
+    cee_vid_set(session, cee_vid.k_fps, fps);
+    cee_vid.release(fps);
+    cee_vid_bitrate(session, cee_video.bitrate);
+    (void)cee_vid.vt_prepare(session);
+    cee_video.session = session;
+    return 1;
+}
+
+/* AVCaptureVideoDataOutput's delegate, on the capture queue: each camera frame to the encoder. */
+static void cee_vid_captured(cee_av_id self, void *cmd, cee_av_id output, void *sample, cee_av_id connection) {
+    (void)self;
+    (void)cmd;
+    (void)output;
+    (void)connection;
+    if (!cee_video.running || !cee_video.camera_on || sample == NULL) {
+        return;
+    }
+    void *image = cee_vid.sample_image(sample);
+    if (image == NULL) {
+        return;
+    }
+    if (cee_video.session == NULL &&
+        !cee_vid_encoder((int32_t)cee_vid.pixel_width(image), (int32_t)cee_vid.pixel_height(image))) {
+        return;
+    }
+    if (cee_video.new_bitrate) {
+        cee_video.new_bitrate = 0;
+        cee_vid_bitrate(cee_video.session, cee_video.bitrate);
+    }
+    void *options = NULL;
+    if (cee_video.want_key) {
+        cee_video.want_key = 0;
+        const void *key = cee_vid.k_force, *value = cee_vid.yes;
+        options = cee_vid.dict_create(NULL, &key, &value, 1, cee_vid.dict_keys, cee_vid.dict_values);
+    }
+    (void)cee_vid.vt_encode(cee_video.session, image, cee_vid.sample_pts(sample), cee_vid.invalid, options, NULL, NULL);
+    if (options != NULL) {
+        cee_vid.release(options);
+    }
+}
+
+static void cee_vid_start_running(void *session) { (void)cee_av_msg((cee_av_id)session, "startRunning"); }
+
+static cee_av_id cee_vid_send_l(cee_av_id o, const char *s, long a) {
+    return ((cee_av_id(*)(cee_av_id, void *, long))cee_av.send)(o, cee_av.sel(s), a);
+}
+static void cee_vid_send_b(cee_av_id o, const char *s, signed char a) {
+    ((void (*)(cee_av_id, void *, signed char))cee_av.send)(o, cee_av.sel(s), a);
+}
+
+int64_t ceesafe_call_video_start(void *window, int32_t width, int32_t height, int32_t fps, int32_t bitrate,
+                                 int32_t front) {
+    if (window == NULL || ((struct cee_window *)window)->scripted) {
+        return -CEE_WINDOW_UNSUPPORTED;
+    }
+    if (!cee_vid_load()) {
+        return -CEE_WINDOW_UNSUPPORTED;
+    }
+    if (cee_video.running) {
+        return -CEE_WINDOW_RESOURCES;
+    }
+    (void)width;
+    (void)height;
+    cee_video.fps = fps > 0 ? fps : 30;
+    cee_video.bitrate = bitrate > 0 ? bitrate : 1500000;
+    cee_video.window = (struct cee_window *)window;
+    cee_av_id *video_type = (cee_av_id *)dlsym(RTLD_DEFAULT, "AVMediaTypeVideo");
+    if (video_type == NULL) {
+        return -CEE_WINDOW_UNSUPPORTED;
+    }
+    cee_av_id device = NULL;
+#if defined(CEE_WINDOW_UIKIT)
+    cee_av_id *wide = (cee_av_id *)dlsym(RTLD_DEFAULT, "AVCaptureDeviceTypeBuiltInWideAngleCamera");
+    if (wide != NULL) {
+        device = ((cee_av_id(*)(cee_av_id, void *, cee_av_id, cee_av_id, long))cee_av.send)(
+            cee_av.cls("AVCaptureDevice"), cee_av.sel("defaultDeviceWithDeviceType:mediaType:position:"), *wide,
+            *video_type, front ? 2l : 1l);
+    }
+#else
+    (void)front;
+#endif
+    if (device == NULL) {
+        device = cee_av_msg_id(cee_av.cls("AVCaptureDevice"), "defaultDeviceWithMediaType:", *video_type);
+    }
+    if (device == NULL) {
+        return -CEE_WINDOW_RESOURCES;
+    }
+    cee_av_id input = ((cee_av_id(*)(cee_av_id, void *, cee_av_id, cee_av_id *))cee_av.send)(
+        cee_av.cls("AVCaptureDeviceInput"), cee_av.sel("deviceInputWithDevice:error:"), device, NULL);
+    cee_av_id capture = cee_av_msg(cee_av_msg(cee_av.cls("AVCaptureSession"), "alloc"), "init");
+    if (input == NULL || capture == NULL) {
+        return -CEE_WINDOW_RESOURCES;
+    }
+#if defined(CEE_WINDOW_UIKIT)
+    /* The audio session is the call's (ADR 0277), CallKit's when it answered (ADR 0278): not the capture's. */
+    cee_vid_send_b(capture, "setAutomaticallyConfiguresApplicationAudioSession:", 0);
+#endif
+    cee_av_id *preset = (cee_av_id *)dlsym(RTLD_DEFAULT, "AVCaptureSessionPreset1280x720");
+    if (preset != NULL &&
+        ((signed char (*)(cee_av_id, void *, cee_av_id))cee_av.send)(capture, cee_av.sel("canSetSessionPreset:"),
+                                                                    *preset)) {
+        (void)cee_av_msg_id(capture, "setSessionPreset:", *preset);
+    }
+    if (!((signed char (*)(cee_av_id, void *, cee_av_id))cee_av.send)(capture, cee_av.sel("canAddInput:"), input)) {
+        (void)cee_av_msg(capture, "release");
+        return -CEE_WINDOW_RESOURCES;
+    }
+    (void)cee_av_msg_id(capture, "addInput:", input);
+    cee_av_id output = cee_av_msg(cee_av_msg(cee_av.cls("AVCaptureVideoDataOutput"), "alloc"), "init");
+    /* NV12, video range: what the encoder takes as it is. */
+    cee_av_id format = cee_vid_send_l(cee_av.cls("NSNumber"), "numberWithLong:", 0x34323076l /* '420v' */);
+    cee_av_id settings = ((cee_av_id(*)(cee_av_id, void *, cee_av_id, cee_av_id))cee_av.send)(
+        cee_av.cls("NSDictionary"), cee_av.sel("dictionaryWithObject:forKey:"), format, cee_vid.pixel_format_key);
+    (void)cee_av_msg_id(output, "setVideoSettings:", settings);
+    cee_vid_send_b(output, "setAlwaysDiscardsLateVideoFrames:", 1);
+    if (cee_vid.capture_delegate_class == NULL) {
+        void *c = cee_vid.allocate_class(cee_av.cls("NSObject"), "CeeSafeCallVideoOutput", 0);
+        if (c != NULL) {
+            (void)cee_vid.add_method(c, cee_av.sel("captureOutput:didOutputSampleBuffer:fromConnection:"),
+                                     (void (*)(void))cee_vid_captured, "v@:@^v@");
+            cee_vid.register_class(c);
+        }
+        cee_vid.capture_delegate_class = c;
+    }
+    cee_av_id delegate = cee_av_msg(cee_av_msg((cee_av_id)cee_vid.capture_delegate_class, "alloc"), "init");
+    void *queue = cee_vid.queue_create("org.ceesafe.call-video", NULL);
+    ((void (*)(cee_av_id, void *, cee_av_id, void *))cee_av.send)(
+        output, cee_av.sel("setSampleBufferDelegate:queue:"), delegate, queue);
+    if (!((signed char (*)(cee_av_id, void *, cee_av_id))cee_av.send)(capture, cee_av.sel("canAddOutput:"), output)) {
+        (void)cee_av_msg(output, "release");
+        (void)cee_av_msg(delegate, "release");
+        (void)cee_av_msg(capture, "release");
+        return -CEE_WINDOW_RESOURCES;
+    }
+    (void)cee_av_msg_id(capture, "addOutput:", output);
+#if defined(CEE_WINDOW_UIKIT)
+    /* Upright and mirrored, as the MAUI app sends the front camera. */
+    cee_av_id connection = cee_av_msg_id(output, "connectionWithMediaType:", *video_type);
+    if (connection != NULL) {
+        (void)cee_vid_send_l(connection, "setVideoOrientation:", 1l /* portrait */);
+        if (front) {
+            cee_vid_send_b(connection, "setAutomaticallyAdjustsVideoMirroring:", 0);
+            cee_vid_send_b(connection, "setVideoMirrored:", 1);
+        }
+    }
+#endif
+    cee_av_id display = cee_av_msg(cee_av_msg(cee_av.cls("AVSampleBufferDisplayLayer"), "alloc"), "init");
+    cee_av_id preview = cee_av_msg_id(cee_av.cls("AVCaptureVideoPreviewLayer"), "layerWithSession:", capture);
+    cee_av_id *fill = (cee_av_id *)dlsym(RTLD_DEFAULT, "AVLayerVideoGravityResizeAspectFill");
+    if (fill != NULL) {
+        (void)cee_av_msg_id(display, "setVideoGravity:", *fill);
+        if (preview != NULL) {
+            (void)cee_av_msg_id(preview, "setVideoGravity:", *fill);
+        }
+    }
+    if (preview != NULL) {
+        (void)cee_av_msg(preview, "retain");
+    }
+    cee_vid_send_b(display, "setHidden:", 1);
+    if (preview != NULL) {
+        cee_vid_send_b(preview, "setHidden:", 1);
+    }
+    pthread_mutex_lock(&cee_video_lock);
+    cee_video.capture = capture;
+    cee_video.output = output;
+    cee_video.delegate = delegate;
+    cee_video.queue = queue;
+    cee_video.display = display;
+    cee_video.preview = preview;
+    cee_video.session = NULL;
+    cee_video.head = 0;
+    cee_video.count = 0;
+    cee_video.want_key = 1;
+    cee_video.camera_on = 1;
+    cee_video.new_bitrate = 0;
+    cee_video.format = NULL;
+    cee_video.sps_length = 0;
+    cee_video.pps_length = 0;
+    cee_video.running = 1;
+    pthread_mutex_unlock(&cee_video_lock);
+    /* startRunning waits until the camera runs: on the capture queue. */
+    cee_vid.async_f(queue, capture, cee_vid_start_running);
+    return 1;
+}
+
+int64_t ceesafe_call_video_take(int64_t handle, uint8_t *into, uint64_t capacity, uint32_t *out) {
+    if (handle != 1 || !cee_video.running) {
+        return 0;
+    }
+    int64_t result = 0;
+    pthread_mutex_lock(&cee_video_lock);
+    if (cee_video.count > 0) {
+        struct cee_video_frame *f = &cee_video.frames[cee_video.head];
+        if (f->length > capacity) {
+            result = -(int64_t)f->length;
+        } else {
+            memcpy(into, f->data, f->length);
+            out[0] = f->timestamp;
+            out[1] = (uint32_t)f->keyframe;
+            result = (int64_t)f->length;
+            free(f->data);
+            cee_video.head = (cee_video.head + 1) % CEE_VIDEO_QUEUE;
+            cee_video.count--;
+        }
+    }
+    pthread_mutex_unlock(&cee_video_lock);
+    return result;
+}
+
+void ceesafe_call_video_set(int64_t handle, int32_t what, int64_t value) {
+    if (handle != 1 || !cee_video.running) {
+        return;
+    }
+    if (what == 0) {
+        cee_video.want_key = 1;
+    } else if (what == 1 && value > 0) {
+        cee_video.bitrate = value > 0x7FFFFFFF ? 0x7FFFFFFF : (int32_t)value;
+        cee_video.new_bitrate = 1;
+    } else if (what == 2) {
+        cee_video.camera_on = value != 0;
+        if (value != 0) {
+            cee_video.want_key = 1;
+        }
+    }
+}
+
+/* An access unit's NAL units, for show: the parameter sets kept, the rest as AVCC. */
+struct cee_vid_unpack {
+    uint8_t *avcc;
+    size_t length;
+    const uint8_t *sps, *pps;
+    size_t sps_length, pps_length;
+};
+static void cee_vid_unit(void *context, const uint8_t *nal, size_t n) {
+    struct cee_vid_unpack *u = (struct cee_vid_unpack *)context;
+    int kind = nal[0] & 0x1F;
+    if (kind == 7) {
+        u->sps = nal;
+        u->sps_length = n;
+    } else if (kind == 8) {
+        u->pps = nal;
+        u->pps_length = n;
+    } else if (kind != 9) { /* an access unit delimiter goes */
+        u->avcc[u->length] = (uint8_t)(n >> 24);
+        u->avcc[u->length + 1] = (uint8_t)(n >> 16);
+        u->avcc[u->length + 2] = (uint8_t)(n >> 8);
+        u->avcc[u->length + 3] = (uint8_t)n;
+        memcpy(u->avcc + u->length + 4, nal, n);
+        u->length += 4 + n;
+    }
+}
+
+int32_t ceesafe_call_video_show(int64_t handle, const uint8_t *data, uint64_t length) {
+    if (handle != 1 || !cee_video.running || cee_video.display == NULL || length == 0) {
+        return 0;
+    }
+    /* Each start code (3 or 4 bytes) becomes a 4-byte length: at most 1 more byte a unit, at most length/3 units. */
+    struct cee_vid_unpack u = {(uint8_t *)malloc((size_t)length + (size_t)length / 3 + 8), 0, NULL, NULL, 0, 0};
+    if (u.avcc == NULL) {
+        return 0;
+    }
+    cee_video_units(data, (size_t)length, cee_vid_unit, &u);
+    if (u.sps != NULL && u.pps != NULL && u.sps_length <= sizeof cee_video.sps && u.pps_length <= sizeof cee_video.pps &&
+        (cee_video.format == NULL || u.sps_length != cee_video.sps_length ||
+         memcmp(u.sps, cee_video.sps, u.sps_length) != 0 || u.pps_length != cee_video.pps_length ||
+         memcmp(u.pps, cee_video.pps, u.pps_length) != 0)) {
+        const uint8_t *sets[2] = {u.sps, u.pps};
+        size_t sizes[2] = {u.sps_length, u.pps_length};
+        void *format = NULL;
+        if (cee_vid.format_create(NULL, 2, sets, sizes, 4, &format) == 0 && format != NULL) {
+            if (cee_video.format != NULL) {
+                cee_vid.release(cee_video.format);
+            }
+            cee_video.format = format;
+            memcpy(cee_video.sps, u.sps, u.sps_length);
+            memcpy(cee_video.pps, u.pps, u.pps_length);
+            cee_video.sps_length = u.sps_length;
+            cee_video.pps_length = u.pps_length;
+        }
+    }
+    int32_t shown = 0;
+    void *block = NULL, *sample = NULL;
+    if (cee_video.format != NULL && u.length > 0 &&
+        cee_vid.block_create(NULL, NULL, u.length, NULL, NULL, 0, u.length, 1 /* assure memory now */, &block) == 0 &&
+        block != NULL && cee_vid.block_replace(u.avcc, block, 0, u.length) == 0 &&
+        cee_vid.sample_create(NULL, block, cee_video.format, 1, 0, NULL, 1, &u.length, &sample) == 0 &&
+        sample != NULL) {
+        const void *attachments = cee_vid.sample_attachments(sample, 1);
+        if (attachments != NULL && cee_vid.array_count(attachments) > 0) {
+            cee_vid.dict_set(cee_vid.array_at(attachments, 0), cee_vid.display_now, cee_vid.yes);
+        }
+        if (((long (*)(cee_av_id, void *))cee_av.send)(cee_video.display, cee_av.sel("status")) == 2l /* failed */) {
+            (void)cee_av_msg(cee_video.display, "flush");
+        }
+        (void)((void (*)(cee_av_id, void *, void *))cee_av.send)(cee_video.display,
+                                                                 cee_av.sel("enqueueSampleBuffer:"), sample);
+        shown = 1;
+    }
+    if (sample != NULL) {
+        cee_vid.release(sample);
+    }
+    if (block != NULL) {
+        cee_vid.release(block);
+    }
+    free(u.avcc);
+    return shown;
+}
+
+/* A placing, done on the main thread. */
+struct cee_vid_place {
+    int which, shown;
+    double x, y, width, height;
+};
+static void cee_vid_place_now(void *context) {
+    struct cee_vid_place *p = (struct cee_vid_place *)context;
+    cee_av_id layer = p->which == 0 ? cee_video.display : cee_video.preview;
+    if (cee_video.running && layer != NULL && cee_video.window != NULL) {
+        cee_av_id transaction = cee_av.cls("CATransaction");
+        (void)cee_av_msg(transaction, "begin");
+        cee_vid_send_b(transaction, "setDisableActions:", 1);
+        cee_av_id host = (cee_av_id)cee_video_host_layer(cee_video.window);
+        if (host != NULL && cee_av_msg(layer, "superlayer") != host) {
+            ((void (*)(cee_av_id, void *, cee_av_id, unsigned int))cee_av.send)(
+                host, cee_av.sel("insertSublayer:atIndex:"), layer, p->which == 0 ? 0u : 1u);
+        }
+        cee_rect r = cee_video_rect(cee_video.window, p->x, p->y, p->width, p->height);
+        ((void (*)(cee_av_id, void *, cee_rect))cee_av.send)(layer, cee_av.sel("setFrame:"), r);
+        int visible = p->shown && (p->which == 0 || cee_video.camera_on);
+        cee_vid_send_b(layer, "setHidden:", visible ? 0 : 1);
+        cee_video_content(cee_video.window, 1);
+        (void)cee_av_msg(transaction, "commit");
+    }
+    free(p);
+}
+
+static void cee_vid_on_main(void (*fn)(void *), void *context) {
+    if (pthread_main_np()) {
+        fn(context);
+    } else {
+        cee_vid.async_f(cee_vid.main_queue, context, fn);
+    }
+}
+
+void ceesafe_call_video_place(int64_t handle, int32_t which, double x, double y, double width, double height,
+                              int32_t shown) {
+    if (handle != 1 || !cee_video.running) {
+        return;
+    }
+    struct cee_vid_place *p = (struct cee_vid_place *)malloc(sizeof *p);
+    if (p == NULL) {
+        return;
+    }
+    p->which = which != 0;
+    p->shown = shown != 0;
+    p->x = x;
+    p->y = y;
+    p->width = width;
+    p->height = height;
+    cee_vid_on_main(cee_vid_place_now, p);
+}
+
+/* The layers taken away and let go, the window opaque again: on the main thread. */
+struct cee_vid_gone {
+    cee_av_id display, preview;
+    struct cee_window *window;
+};
+static void cee_vid_remove_now(void *context) {
+    struct cee_vid_gone *g = (struct cee_vid_gone *)context;
+    if (g->display != NULL) {
+        (void)cee_av_msg(g->display, "removeFromSuperlayer");
+        (void)cee_av_msg(g->display, "release");
+    }
+    if (g->preview != NULL) {
+        (void)cee_av_msg(g->preview, "removeFromSuperlayer");
+        (void)cee_av_msg(g->preview, "release");
+    }
+    if (g->window != NULL) {
+        cee_video_content(g->window, 0);
+    }
+    free(g);
+}
+
+void ceesafe_call_video_stop(int64_t handle) {
+    if (handle != 1 || !cee_video.running) {
+        return;
+    }
+    cee_video.running = 0;
+    (void)cee_av_msg(cee_video.capture, "stopRunning");
+    ((void (*)(cee_av_id, void *, cee_av_id, void *))cee_av.send)(
+        cee_video.output, cee_av.sel("setSampleBufferDelegate:queue:"), NULL, NULL);
+    if (cee_video.session != NULL) {
+        (void)cee_vid.vt_complete(cee_video.session, cee_vid.invalid);
+        cee_vid.vt_invalidate(cee_video.session);
+        cee_vid.release(cee_video.session);
+        cee_video.session = NULL;
+    }
+    (void)cee_av_msg(cee_video.output, "release");
+    (void)cee_av_msg(cee_video.delegate, "release");
+    (void)cee_av_msg(cee_video.capture, "release");
+    if (cee_video.format != NULL) {
+        cee_vid.release(cee_video.format);
+        cee_video.format = NULL;
+    }
+    pthread_mutex_lock(&cee_video_lock);
+    while (cee_video.count > 0) {
+        free(cee_video.frames[cee_video.head].data);
+        cee_video.head = (cee_video.head + 1) % CEE_VIDEO_QUEUE;
+        cee_video.count--;
+    }
+    pthread_mutex_unlock(&cee_video_lock);
+    struct cee_vid_gone *g = (struct cee_vid_gone *)malloc(sizeof *g);
+    if (g != NULL) {
+        g->display = cee_video.display;
+        g->preview = cee_video.preview;
+        g->window = cee_video.window;
+        cee_vid_on_main(cee_vid_remove_now, g);
+    }
+    cee_video.display = NULL;
+    cee_video.preview = NULL;
+    cee_video.window = NULL;
+}
+#else
+int64_t ceesafe_call_video_start(void *window, int32_t width, int32_t height, int32_t fps, int32_t bitrate,
+                                 int32_t front) {
+    (void)window;
+    (void)width;
+    (void)height;
+    (void)fps;
+    (void)bitrate;
+    (void)front;
+    return -CEE_WINDOW_UNSUPPORTED;
+}
+int64_t ceesafe_call_video_take(int64_t handle, uint8_t *into, uint64_t capacity, uint32_t *out) {
+    (void)handle;
+    (void)into;
+    (void)capacity;
+    (void)out;
+    return 0;
+}
+void ceesafe_call_video_set(int64_t handle, int32_t what, int64_t value) {
+    (void)handle;
+    (void)what;
+    (void)value;
+}
+int32_t ceesafe_call_video_show(int64_t handle, const uint8_t *data, uint64_t length) {
+    (void)handle;
+    (void)data;
+    (void)length;
+    (void)cee_video_units;
+    return 0;
+}
+void ceesafe_call_video_place(int64_t handle, int32_t which, double x, double y, double width, double height,
+                              int32_t shown) {
+    (void)handle;
+    (void)which;
+    (void)x;
+    (void)y;
+    (void)width;
+    (void)height;
+    (void)shown;
+}
+void ceesafe_call_video_stop(int64_t handle) { (void)handle; }
+#endif
+
 /* ---- Incoming calls (ADR 0278): lib/std's IncomingCalls ----
    ceesafe_calls_voip_token: the VoIP token (iOS) into `out`, its length; 0 while there is none; -2 elsewhere.
    ceesafe_calls_next: the next event's kind (1 ringing, 2 answered, 3 declined, 4 ended, 5 muted, 6 unmuted), the
@@ -25575,10 +26477,10 @@ int64_t ceesafe_window_dialog(void *window, int32_t kind, const uint8_t *title, 
             result = -CEE_WINDOW_UNSUPPORTED; /* no recording here (ADR 0272 §2) */
 #endif
         } else if (kind == CEE_DIALOG_CAMERA) {
-#if defined(CEE_WINDOW_UIKIT) || defined(__ANDROID__)
-            result = cee_camera_permission(w); /* ADR 0274 */
+#if defined(__APPLE__) || defined(__ANDROID__)
+            result = cee_camera_permission(w); /* ADR 0274; macOS's for call video (ADR 0279) */
 #else
-            result = -CEE_WINDOW_UNSUPPORTED; /* the phones only (ADR 0274 §2) */
+            result = -CEE_WINDOW_UNSUPPORTED; /* no camera here (ADR 0274 §2, ADR 0279 §2) */
 #endif
         } else if (kind == CEE_DIALOG_VIDEO) {
 #if defined(__APPLE__) || defined(__ANDROID__)

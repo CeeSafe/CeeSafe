@@ -113,6 +113,16 @@ extern "C" {
     @effects()
     fn ceesafe_call_audio_set(handle: i64, what: i32, on: i32);
     fn ceesafe_call_audio_stop(handle: i64);
+    fn ceesafe_call_video_start(window: *mut void, width: i32, height: i32, fps: i32, bitrate: i32, front: i32) -> i64;
+    // ADR 0279: a frame's copy, a flag and a frame handed to the system's decoder never wait, so a call's task may.
+    @effects()
+    fn ceesafe_call_video_take(handle: i64, into: *mut u8, capacity: u64, out: *mut u32) -> i64;
+    @effects()
+    fn ceesafe_call_video_set(handle: i64, what: i32, value: i64);
+    @effects()
+    fn ceesafe_call_video_show(handle: i64, data: *u8, length: u64) -> i32;
+    fn ceesafe_call_video_place(handle: i64, which: i32, x: f64, y: f64, width: f64, height: f64, shown: i32);
+    fn ceesafe_call_video_stop(handle: i64);
     // ADR 0278: the VoIP token and the calls' events are a lock's copy, which never waits.
     @effects()
     fn ceesafe_calls_voip_token(out: *mut u8, capacity: u64) -> i64;
@@ -2099,6 +2109,150 @@ public struct CallAudio {
         unsafe { ceesafe_call_audio_stop(this.handle); }
     }
 }
+
+/// What `CallVideo.start` asks of the camera and its encoder (ADR 0279).
+public struct VideoSettings {
+    public width: u32;
+    public height: u32;
+    public framesPerSecond: u32;
+    public bitsPerSecond: u32;
+    /// The front camera (the phones; a Mac has one).
+    public front: bool;
+
+    /// A call's, as the MAUI app sends: 720 by 1280 (portrait), 30 frames a second, 1.5 Mbit/s, the front camera.
+    public fn call() -> VideoSettings => VideoSettings {
+        width: 720,
+        height: 1280,
+        framesPerSecond: 30,
+        bitsPerSecond: 1500000,
+        front: true,
+    };
+}
+
+/// One frame the camera's encoder gave: an H.264 access unit, Annex B (00 00 00 01 before each NAL unit; the SPS and
+/// PPS before an IDR), its RTP timestamp at 90 kHz from the capture clock, and whether it is a keyframe.
+public struct EncodedFrame {
+    public data: Vector<u8>;
+    public timestamp: u32;
+    public keyframe: bool;
+}
+
+/// A call's video (§26.13, ADR 0279): the camera encoded as H.264 by the system, and the other side's H.264 decoded
+/// and shown by the system in a layer under the window's pixels, with the camera's preview. One at a time. iOS and
+/// macOS: AVCaptureSession, VTCompressionSession, AVSampleBufferDisplayLayer and AVCaptureVideoPreviewLayer.
+/// Windows, Linux and FreeBSD: `Unsupported`. The window's pixels are shown with their alpha from the first `place`:
+/// the program leaves the video's rectangles transparent and draws the call's controls over them.
+///
+/// ```
+/// var video = CallVideo.start(mut window, VideoSettings.call())?;   // the camera's permission, then the camera
+/// while (video.take() is Some(f)) { session.sendVideo(f.data.view(), f.timestamp, now); }
+/// video.show(frame.data.view());                                    // the other side's, decoded and shown
+/// video.place(Some(remote), Some(preview));                         // in points from the window's top left
+/// ```
+@noncopy
+public struct CallVideo {
+    handle: i64;
+    buffer: Vector<u8>;
+
+    /// Asks the camera's permission (once) and starts the camera and its encoder. `Resources` when the permission is
+    /// refused or the camera cannot be had; `Unsupported` where there is no camera.
+    /// Safety: the runtime's call video is given back once (stop or drop).
+    public fn start(window: borrow mut Window, settings: VideoSettings) -> Result<CallVideo, WindowError> {
+        var none = Vector<String>.create();
+        FileDialog.run(window, 15, "", "", "", mut none)?;
+        let handle = unsafe { ceesafe_call_video_start(
+            window.raw,
+            clampI32(settings.width),
+            clampI32(settings.height),
+            clampI32(settings.framesPerSecond),
+            clampI32(settings.bitsPerSecond),
+            if (settings.front) 1 else 0,
+        ) };
+        if (handle < 0) {
+            return Err(Window.errorOf(truncate<i32>(0 - handle)));
+        }
+        var buffer = Vector<u8>.create();
+        if (buffer.resize(262144, 0) is Err(_)) {
+            unsafe { ceesafe_call_video_stop(handle); }
+            return Err(WindowError.Resources);
+        }
+        return Ok(CallVideo { handle: handle, buffer: buffer });
+    }
+
+    /// The oldest frame the encoder gave and the program has not taken, if any (at most eight wait; a ninth drops the
+    /// oldest and makes the next a keyframe).
+    /// Safety: the runtime writes at most the buffer's length, and two words.
+    public fn take(borrow mut this) -> EncodedFrame? {
+        var out = [0u32; 2];
+        var n = unsafe { ceesafe_call_video_take(this.handle, this.buffer.viewMut().ptr, this.buffer.length as u64, borrow mut out[0] as *mut u32) };
+        if (n < 0) {
+            // Larger than the buffer: the buffer is made its size, and the frame taken again.
+            if (this.buffer.resize(truncate<usize>(0 - n), 0) is Err(_)) {
+                return null;
+            }
+            n = unsafe { ceesafe_call_video_take(this.handle, this.buffer.viewMut().ptr, this.buffer.length as u64, borrow mut out[0] as *mut u32) };
+        }
+        if (n <= 0) {
+            return null;
+        }
+        var data = Vector<u8>.create();
+        if (data.extend(this.buffer.view()[0..truncate<usize>(n)]) is Err(_)) {
+            return null;
+        }
+        return Some(EncodedFrame { data: data, timestamp: out[0], keyframe: out[1] != 0 });
+    }
+
+    /// The other side's access unit (Annex B, as `webrtc`'s assembler gives it), decoded and shown in the remote
+    /// rectangle: whether it was shown (frames before an SPS and PPS are dropped).
+    /// Safety: the runtime reads `accessUnit.length` bytes.
+    public fn show(borrow mut this, accessUnit: Slice<u8>) -> bool =>
+        unsafe { ceesafe_call_video_show(this.handle, accessUnit.ptr, accessUnit.length as u64) } == 1;
+
+    /// Where the other side's video and the camera's preview are, in points from the window's top left; null hides
+    /// one. The window's pixels are shown with their alpha over them from the first call.
+    /// Safety: the runtime moves its layers.
+    public fn place(borrow mut this, remote: WindowBox?, preview: WindowBox?) {
+        placeOne(this.handle, 0, remote);
+        placeOne(this.handle, 1, preview);
+    }
+
+    /// The next frame a keyframe (a PLI or a FIR came).
+    /// Safety: the runtime sets a flag.
+    public fn requestKeyframe(borrow mut this) {
+        unsafe { ceesafe_call_video_set(this.handle, 0, 0); }
+    }
+
+    /// The encoder's average bitrate, in bits a second (from the receiver's reports and REMB).
+    /// Safety: the runtime sets the encoder's rate for its next frame.
+    public fn setBitrate(borrow mut this, bitsPerSecond: u32) {
+        unsafe { ceesafe_call_video_set(this.handle, 1, bitsPerSecond as i64); }
+    }
+
+    /// The camera on, or off: no frames, the preview hidden (the other side shows its own picture of the caller).
+    /// Safety: the runtime sets a flag.
+    public fn setCamera(borrow mut this, on: bool) {
+        unsafe { ceesafe_call_video_set(this.handle, 2, if (on) 1 else 0); }
+    }
+
+    /// Safety: the call video is the one the runtime gave, given back once.
+    drop {
+        unsafe { ceesafe_call_video_stop(this.handle); }
+    }
+}
+
+/// Safety: the runtime moves its layer.
+fn placeOne(handle: i64, which: i32, box: WindowBox?) {
+    match (box) {
+        Some(b) => {
+            unsafe { ceesafe_call_video_place(handle, which, round<f64>(b.x), round<f64>(b.y), round<f64>(b.width), round<f64>(b.height), 1); }
+        },
+        null => {
+            unsafe { ceesafe_call_video_place(handle, which, 0.0, 0.0, 0.0, 0.0, 0); }
+        },
+    }
+}
+
+fn clampI32(v: u32) -> i32 => truncate<i32>(if (v > 0x7FFFFFFF) 0x7FFFFFFFu32 else v);
 
 /// What the user did with a call the system showed (ADR 0278).
 public enum IncomingCallKind {

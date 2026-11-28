@@ -2034,6 +2034,25 @@ fn main() -> i32 {
         Err(WindowError.Resources) => { Console.writeLine("camera refused"); }
         Err(_) => { Console.writeLine("scanner error"); }
     }
+    // Call video (ADR 0279): the script grants the camera, and a scripted window has no call video.
+    match (CallVideo.start(mut window, VideoSettings.call())) {
+        Ok(v) => {
+            // Not reached: every method, so that each one's library body is checked.
+            var video = v;
+            match (video.take()) {
+                Some(f) => { Console.writeLine(f.data.length + truncate<usize>(f.timestamp) + (if (f.keyframe) 1usize else 0usize)); }
+                null => {}
+            }
+            Console.writeLine(video.show([0u8, 0, 0, 1, 0x65][..]));
+            video.place(Some(WindowBox { x: 0, y: 0, width: 100, height: 100 }), null);
+            video.requestKeyframe();
+            video.setBitrate(900000);
+            video.setCamera(false);
+        }
+        Err(WindowError.Unsupported) => { Console.writeLine("no call video"); }
+        Err(WindowError.Resources) => { Console.writeLine("call video refused"); }
+        Err(_) => { Console.writeLine("call video error"); }
+    }
     return 0;
 }
 """
@@ -4229,14 +4248,14 @@ def main():
         share_script = os.path.join(work, "share_script.txt")
         with open(share_script, "w", encoding="utf-8") as f:
             f.write("0:dialog;0:dialog;0:dialog;0:dialog:Ada Lovelace:+15550001:+15550009|Bob:+15550002|Cy;"
-                    "0:dialog:Dee:+15550004;0:dialog;0:dialog;0:dialog;0:dialog:yes")
+                    "0:dialog:Dee:+15550004;0:dialog;0:dialog;0:dialog;0:dialog:yes;0:dialog:yes")
         r = run([share], {"CEESAFE_WINDOW_SCRIPT": share_script}, work)
         want = ["share ok", "file ok", "link ok", "nothing Unsupported", "line break Unsupported",
                 "empty path Unsupported", "file link Unsupported", "script link Unsupported", "app link Unsupported",
                 "spaced link Unsupported",
                 "contacts Ada Lovelace/+15550001/+15550009 Bob/+15550002 Cy", "picked Dee 1", "mail ok", "no haptics", "microphone refused",
                 "no such sound" if sys.platform in ("darwin",) else "no player", "call audio refused", "no system calls", "video shown",
-                "no scanner"]
+                "no scanner", "no call video"]
         if r.returncode != 0 or r.stdout.splitlines() != want:
             problems.append("sharing and opening: expected\n  " + "\n  ".join(want) +
                             f"\ngot (status {r.returncode})\n  " + "\n  ".join(r.stdout.splitlines()) + "\n" +

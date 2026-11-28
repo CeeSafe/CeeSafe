@@ -27,7 +27,9 @@ audio.setSpeaker(true);
 
 - **Samples**: 48 kHz, mono, `i16`, both ways. Two rings of a second each sit between the program and the system's
   audio threads; `read` and `write` never wait, so an app's event loop or a call's task moves 20 ms at a time. Where
-  the speaker runs out, it plays silence; where the capture ring is full, the oldest samples go.
+  the speaker runs out, it plays silence; where the capture ring is full, the oldest samples go. `read`, `write`,
+  `queued`, `setMuted` and `setSpeaker` have no effects (`@effects()`), so async code calls them; `start` and the
+  drop (which stops the system's audio) may wait, as any call into the system may.
 - **iOS and macOS**: one VoiceProcessingIO audio unit (AudioToolbox, opened at the first call, so no program links
   it), input and output enabled, 16-bit mono at 48 kHz on the program's side; its input callback renders the processed
   microphone into the capture ring, its render callback drains the play ring. iOS's audio session is PlayAndRecord in

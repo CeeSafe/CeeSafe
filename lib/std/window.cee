@@ -103,9 +103,14 @@ extern "C" {
     fn ceesafe_audio_play_seek(handle: i64, ms: i64);
     fn ceesafe_audio_play_time(handle: i64, which: i32) -> i64;
     fn ceesafe_call_audio_start(speaker: i32) -> i64;
+    // ADR 0277: moving samples through the rings and setting a flag never wait, so a call's task may.
+    @effects()
     fn ceesafe_call_audio_read(handle: i64, into: *mut i16, capacity: u64) -> u64;
+    @effects()
     fn ceesafe_call_audio_write(handle: i64, from: *i16, count: u64) -> u64;
+    @effects()
     fn ceesafe_call_audio_queued(handle: i64) -> u64;
+    @effects()
     fn ceesafe_call_audio_set(handle: i64, what: i32, on: i32);
     fn ceesafe_call_audio_stop(handle: i64);
     fn ceesafe_scanner_open(window: *mut void) -> i64;

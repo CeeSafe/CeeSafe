@@ -1904,6 +1904,19 @@ fn show(what: StringView, r: Result<void, WindowError>) {
     });
 }
 
+// Call audio's moves never wait (ADR 0277): async code may make them (checked by compiling, never run).
+async fn callPump(audio: borrow mut CallAudio) -> Result<void, AsyncError> {
+    var mic = [0i16; 960];
+    let n = audio.read(mut mic[..]);
+    let _ = audio.write(mic[0..n]);
+    if (audio.queued() > 0) {
+        audio.setMuted(false);
+        audio.setSpeaker(false);
+    }
+    await Timer.sleep(1)?;
+    return Ok();
+}
+
 fn main() -> i32 {
     var window = match (Window.open("window_check share", 40, 30)) {
         Ok(w) => w,

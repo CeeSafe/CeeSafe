@@ -4029,7 +4029,8 @@ Diagnostics: none new.
     permission (as a voice note's), then the microphone and the speaker at once, 48 kHz mono `i16` samples, through
     the system's voice processing (echo cancellation, noise suppression, gain control); one at a time. `read(mut into)`
     gives the samples captured since (as many as fit), `write(samples)` queues samples to play and gives how many it
-    took (a second's worth waits at most), `queued()` how many wait; none of them waits. `setMuted(on)` makes `read`
+    took (a second's worth waits at most), `queued()` how many wait; none of them waits, and async code may call them
+    (with `setMuted` and `setSpeaker`), as it may not `start` or the drop. `setMuted(on)` makes `read`
     give zeros; `setSpeaker(on)` routes to the loudspeaker or the earpiece (phones). Stopped at its drop. iOS and macOS:
     a VoiceProcessingIO audio unit (iOS's session PlayAndRecord in VoiceChat mode); Android: `CallAudio.java`'s
     AudioRecord from `VOICE_COMMUNICATION` with the AcousticEchoCanceler, NoiseSuppressor and AutomaticGainControl it

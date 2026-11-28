@@ -86,4 +86,6 @@ video.setCamera(false);                       // the camera off: no frames, the 
   decoded camera filled the window under its pixels, the preview top right, the bar opaque over both. The first try
   showed black: macOS presents through IOSurfaces, which the window's layer showed as opaque; while the video shows,
   it presents images that keep their alpha.
-- Then the phones, and Marivil's port in a video call with the MAUI app on the iPhone and the Moto.
+- Marivil's port on the Mac in a video call with the MAUI app on the owner's iPhone (2026-11-29), each side calling
+  the other: video both ways ("Perfect! It worked.").
+- Then the phones: the iPhone's port, and Android.

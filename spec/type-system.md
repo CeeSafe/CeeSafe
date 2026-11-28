@@ -4025,6 +4025,16 @@ Diagnostics: none new.
     macOS: `AVAudioRecorder` and `AVAudioPlayer` (the app's `NSMicrophoneUsageDescription`); Android: `MediaRecorder`
     and `MediaPlayer` (`RECORD_AUDIO`). Windows, Linux and FreeBSD: `Unsupported`. A scripted window answers the
     permission with its next `dialog` item (none: refused).
+  - **Call audio** (ADR 0277): `CallAudio.start(window, speaker)` is `Result<CallAudio, WindowError>`: the microphone's
+    permission (as a voice note's), then the microphone and the speaker at once, 48 kHz mono `i16` samples, through
+    the system's voice processing (echo cancellation, noise suppression, gain control); one at a time. `read(mut into)`
+    gives the samples captured since (as many as fit), `write(samples)` queues samples to play and gives how many it
+    took (a second's worth waits at most), `queued()` how many wait; none of them waits. `setMuted(on)` makes `read`
+    give zeros; `setSpeaker(on)` routes to the loudspeaker or the earpiece (phones). Stopped at its drop. iOS and macOS:
+    a VoiceProcessingIO audio unit (iOS's session PlayAndRecord in VoiceChat mode); Android: `CallAudio.java`'s
+    AudioRecord from `VOICE_COMMUNICATION` with the AcousticEchoCanceler, NoiseSuppressor and AutomaticGainControl it
+    has, an AudioTrack for voice communication, the AudioManager in communication mode. Windows, Linux and FreeBSD:
+    `Unsupported`. A scripted window answers the permission with its next `dialog` item (none: refused).
   - **Video** (ADR 0273): `VideoPlayer.show(window, path)` is `Result<void, WindowError>`: the video in the system's own
     player over the app (iOS AVPlayerViewController, macOS an AVPlayerView window run modally, Android a full-screen
     VideoView with a MediaController), returning when the user closes it; `Resources` when there is no file or it

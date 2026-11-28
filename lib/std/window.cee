@@ -102,6 +102,12 @@ extern "C" {
     fn ceesafe_audio_play_action(handle: i64, action: i32);
     fn ceesafe_audio_play_seek(handle: i64, ms: i64);
     fn ceesafe_audio_play_time(handle: i64, which: i32) -> i64;
+    fn ceesafe_call_audio_start(speaker: i32) -> i64;
+    fn ceesafe_call_audio_read(handle: i64, into: *mut i16, capacity: u64) -> u64;
+    fn ceesafe_call_audio_write(handle: i64, from: *i16, count: u64) -> u64;
+    fn ceesafe_call_audio_queued(handle: i64) -> u64;
+    fn ceesafe_call_audio_set(handle: i64, what: i32, on: i32);
+    fn ceesafe_call_audio_stop(handle: i64);
     fn ceesafe_scanner_open(window: *mut void) -> i64;
     fn ceesafe_scanner_poll(
         handle: i64,
@@ -2007,6 +2013,66 @@ public struct AudioPlayer {
     /// Safety: the player is the one the runtime gave, given back once.
     drop {
         unsafe { ceesafe_audio_play_action(this.handle, 2); }
+    }
+}
+
+/// A call's audio (§26.13, ADR 0277): the microphone and the speaker at once, 48 kHz mono 16-bit samples, through the
+/// system's voice processing (its echo canceller, noise suppressor and gain control). One at a time. iOS and macOS: a
+/// VoiceProcessingIO audio unit, iOS's audio session in VoiceChat mode; Android: AudioRecord from VOICE_COMMUNICATION
+/// with the platform's AcousticEchoCanceler, and an AudioTrack for voice communication. Windows, Linux and FreeBSD:
+/// `Unsupported`. `read` and `write` never wait: the system's audio threads fill and drain a second's ring each way.
+///
+/// ```
+/// var audio = CallAudio.start(mut window, false)?;   // the microphone's permission, then the earpiece
+/// let n = audio.read(mut mic[..]);                   // what was captured since
+/// audio.write(decoded[..]);                          // to play; audio.queued() says how much waits
+/// ```
+@noncopy
+public struct CallAudio {
+    handle: i64;
+
+    /// Asks the microphone's permission (once) and starts: through the loudspeaker (`speaker`) or the earpiece (the
+    /// phones; macOS plays through its output). `Resources` when the permission is refused or the audio cannot be had.
+    /// Safety: the runtime's call audio is given back once (stop or drop).
+    public fn start(window: borrow mut Window, speaker: bool) -> Result<CallAudio, WindowError> {
+        var none = Vector<String>.create();
+        FileDialog.run(window, 13, "", "", "", mut none)?;
+        let handle = unsafe { ceesafe_call_audio_start(if (speaker) 1 else 0) };
+        if (handle < 0) {
+            return Err(Window.errorOf(truncate<i32>(0 - handle)));
+        }
+        return Ok(CallAudio { handle: handle });
+    }
+
+    /// The samples captured since the last call, as many as fit in `into`: how many.
+    /// Safety: the runtime writes at most `into.length` samples.
+    public fn read(borrow mut this, into: SliceMut<i16>) -> usize =>
+        truncate<usize>(unsafe { ceesafe_call_audio_read(this.handle, into.ptr, into.length as u64) });
+
+    /// Queues `samples` to be played: how many were taken (fewer when a second's worth already waits).
+    /// Safety: the runtime reads at most `samples.length` samples.
+    public fn write(borrow mut this, samples: Slice<i16>) -> usize =>
+        truncate<usize>(unsafe { ceesafe_call_audio_write(this.handle, samples.ptr, samples.length as u64) });
+
+    /// The samples waiting to be played.
+    /// Safety: the runtime reads its ring's counters.
+    public fn queued(borrow this) -> usize => truncate<usize>(unsafe { ceesafe_call_audio_queued(this.handle) });
+
+    /// Silences the microphone (what `read` gives is zeros) or not.
+    /// Safety: the runtime sets a flag.
+    public fn setMuted(borrow mut this, on: bool) {
+        unsafe { ceesafe_call_audio_set(this.handle, 0, if (on) 1 else 0); }
+    }
+
+    /// The loudspeaker, or the earpiece (the phones).
+    /// Safety: the runtime routes its audio.
+    public fn setSpeaker(borrow mut this, on: bool) {
+        unsafe { ceesafe_call_audio_set(this.handle, 1, if (on) 1 else 0); }
+    }
+
+    /// Safety: the call audio is the one the runtime gave, given back once.
+    drop {
+        unsafe { ceesafe_call_audio_stop(this.handle); }
     }
 }
 

@@ -1979,6 +1979,21 @@ fn main() -> i32 {
         Err(WindowError.Resources) => { Console.writeLine("no such sound"); }
         Err(_) => { Console.writeLine("play error"); }
     }
+    // Call audio (ADR 0277): the script refuses the microphone again.
+    match (CallAudio.start(mut window, false)) {
+        Ok(a) => {
+            // Not reached (the microphone is refused): every method, so that each one's library body is checked.
+            var audio = a;
+            var mic = [0i16; 960];
+            Console.writeLine(audio.read(mut mic[..]));
+            Console.writeLine(audio.write(mic[..]));
+            Console.writeLine(audio.queued());
+            audio.setMuted(true);
+            audio.setSpeaker(true);
+        }
+        Err(WindowError.Resources) => { Console.writeLine("call audio refused"); }
+        Err(_) => { Console.writeLine("call audio error"); }
+    }
     // A video (ADR 0273): the script's next dialog item is the player, closed.
     match (VideoPlayer.show(mut window, "/s/clip.mp4")) {
         Ok(_) => { Console.writeLine("video shown"); }
@@ -4195,13 +4210,14 @@ def main():
         share_script = os.path.join(work, "share_script.txt")
         with open(share_script, "w", encoding="utf-8") as f:
             f.write("0:dialog;0:dialog;0:dialog;0:dialog:Ada Lovelace:+15550001:+15550009|Bob:+15550002|Cy;"
-                    "0:dialog:Dee:+15550004;0:dialog;0:dialog;0:dialog:yes")
+                    "0:dialog:Dee:+15550004;0:dialog;0:dialog;0:dialog;0:dialog:yes")
         r = run([share], {"CEESAFE_WINDOW_SCRIPT": share_script}, work)
         want = ["share ok", "file ok", "link ok", "nothing Unsupported", "line break Unsupported",
                 "empty path Unsupported", "file link Unsupported", "script link Unsupported", "app link Unsupported",
                 "spaced link Unsupported",
                 "contacts Ada Lovelace/+15550001/+15550009 Bob/+15550002 Cy", "picked Dee 1", "mail ok", "no haptics", "microphone refused",
-                "no such sound" if sys.platform in ("darwin",) else "no player", "video shown", "no scanner"]
+                "no such sound" if sys.platform in ("darwin",) else "no player", "call audio refused", "video shown",
+                "no scanner"]
         if r.returncode != 0 or r.stdout.splitlines() != want:
             problems.append("sharing and opening: expected\n  " + "\n  ".join(want) +
                             f"\ngot (status {r.returncode})\n  " + "\n  ".join(r.stdout.splitlines()) + "\n" +

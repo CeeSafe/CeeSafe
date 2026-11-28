@@ -163,6 +163,7 @@
 - [struct Contacts](#struct-contacts)
 - [struct AudioRecorder](#struct-audiorecorder)
 - [struct AudioPlayer](#struct-audioplayer)
+- [struct CallAudio](#struct-callaudio)
 - [struct VideoPlayer](#struct-videoplayer)
 - [enum ScanState](#enum-scanstate)
 - [struct CodeScanner](#struct-codescanner)
@@ -7017,6 +7018,82 @@ public fn playing(borrow this) -> bool
 
 Whether it is playing now (false once it reaches the end).
 Safety: the runtime's player.
+
+## struct CallAudio
+
+```ceesafe
+@noncopy
+public struct CallAudio {
+    drop { … }
+}
+```
+
+A call's audio (§26.13, ADR 0277): the microphone and the speaker at once, 48 kHz mono 16-bit samples, through the
+system's voice processing (its echo canceller, noise suppressor and gain control). One at a time. iOS and macOS: a
+VoiceProcessingIO audio unit, iOS's audio session in VoiceChat mode; Android: AudioRecord from VOICE_COMMUNICATION
+with the platform's AcousticEchoCanceler, and an AudioTrack for voice communication. Windows, Linux and FreeBSD:
+`Unsupported`. `read` and `write` never wait: the system's audio threads fill and drain a second's ring each way.
+
+```
+var audio = CallAudio.start(mut window, false)?;   // the microphone's permission, then the earpiece
+let n = audio.read(mut mic[..]);                   // what was captured since
+audio.write(decoded[..]);                          // to play; audio.queued() says how much waits
+```
+
+### CallAudio.start
+
+```ceesafe
+public fn start(window: borrow mut Window, speaker: bool) -> Result<CallAudio, WindowError>
+```
+
+Asks the microphone's permission (once) and starts: through the loudspeaker (`speaker`) or the earpiece (the
+phones; macOS plays through its output). `Resources` when the permission is refused or the audio cannot be had.
+Safety: the runtime's call audio is given back once (stop or drop).
+
+### CallAudio.read
+
+```ceesafe
+public fn read(borrow mut this, into: SliceMut<i16>) -> usize
+```
+
+The samples captured since the last call, as many as fit in `into`: how many.
+Safety: the runtime writes at most `into.length` samples.
+
+### CallAudio.write
+
+```ceesafe
+public fn write(borrow mut this, samples: Slice<i16>) -> usize
+```
+
+Queues `samples` to be played: how many were taken (fewer when a second's worth already waits).
+Safety: the runtime reads at most `samples.length` samples.
+
+### CallAudio.queued
+
+```ceesafe
+public fn queued(borrow this) -> usize
+```
+
+The samples waiting to be played.
+Safety: the runtime reads its ring's counters.
+
+### CallAudio.setMuted
+
+```ceesafe
+public fn setMuted(borrow mut this, on: bool)
+```
+
+Silences the microphone (what `read` gives is zeros) or not.
+Safety: the runtime sets a flag.
+
+### CallAudio.setSpeaker
+
+```ceesafe
+public fn setSpeaker(borrow mut this, on: bool)
+```
+
+The loudspeaker, or the earpiece (the phones).
+Safety: the runtime routes its audio.
 
 ## struct VideoPlayer
 

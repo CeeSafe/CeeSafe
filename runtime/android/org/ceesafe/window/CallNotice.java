@@ -87,7 +87,8 @@ final class CallNotice {
         }
         Notification.Builder builder = Build.VERSION.SDK_INT >= 26 ? new Notification.Builder(context, channel)
                 : new Notification.Builder(context);
-        builder.setSmallIcon(context.getApplicationInfo().icon)
+        int icon = context.getApplicationInfo().icon;
+        builder.setSmallIcon(icon != 0 ? icon : android.R.drawable.sym_call_incoming) // an APK may have no icon
                 .setContentTitle(name)
                 .setContentText("Incoming call")
                 .setCategory(Notification.CATEGORY_CALL)

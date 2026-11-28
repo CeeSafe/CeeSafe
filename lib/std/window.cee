@@ -113,6 +113,12 @@ extern "C" {
     @effects()
     fn ceesafe_call_audio_set(handle: i64, what: i32, on: i32);
     fn ceesafe_call_audio_stop(handle: i64);
+    // ADR 0278: the VoIP token and the calls' events are a lock's copy, which never waits.
+    @effects()
+    fn ceesafe_calls_voip_token(out: *mut u8, capacity: u64) -> i64;
+    fn ceesafe_calls_next(id: *mut u8, idCapacity: u64, name: *mut u8, nameCapacity: u64) -> i32;
+    fn ceesafe_calls_end(id: *u8, length: u64);
+    fn ceesafe_calls_ring(id: *u8, idLength: u64, name: *u8, nameLength: u64);
     fn ceesafe_scanner_open(window: *mut void) -> i64;
     fn ceesafe_scanner_poll(
         handle: i64,
@@ -2079,6 +2085,104 @@ public struct CallAudio {
     drop {
         unsafe { ceesafe_call_audio_stop(this.handle); }
     }
+}
+
+/// What the user did with a call the system showed (ADR 0278).
+public enum IncomingCallKind {
+    /// A call push came and the system shows the call (iOS: CallKit's incoming call).
+    Ringing,
+    Answered,
+    /// Declined before it was answered.
+    Declined,
+    /// Ended (from the system's call screen) after it was answered.
+    Ended,
+    Muted,
+    Unmuted,
+}
+
+/// One of IncomingCalls' events: what happened, to which call (the push's `callId`), and who calls.
+public struct IncomingCallEvent {
+    public kind: IncomingCallKind;
+    public callId: String;
+    public name: String;
+}
+
+/// Calls that ring while the app is not running (§26.13, ADR 0278). iOS: an app with the `voip` background mode
+/// (CeeUI's packer's `--calls`) has a PushKit registry and a CallKit provider from its launch; a VoIP push is reported
+/// to CallKit at once from its payload's `callId`, `fromName` (or `fromPhone`) and `video`, so the system's call shows
+/// on the lock screen, and its Answer, Decline, End and mute come here. Android: a call push (data `kind` "call") that
+/// comes while the program is not running shows a full-screen call notification (the packer's PushService), whose
+/// Answer or Decline starts the app: `next` gives that choice once. Elsewhere there are none.
+///
+/// ```
+/// // each frame:
+/// match (IncomingCalls.next()) {
+///     Some(e) => { if (e.kind is IncomingCallKind.Answered) { answer(e.callId.view()); } }
+///     null => {}
+/// }
+/// IncomingCalls.end(callId);          // the call is over: the system's call goes
+/// ```
+public struct IncomingCalls {
+    /// The VoIP push token (iOS), hex, for the server; null before iOS gives it, and elsewhere.
+    /// Safety: the runtime writes at most the buffer's length.
+    public fn voipToken() -> String? {
+        var buffer = [0u8; 512];
+        let n = unsafe { ceesafe_calls_voip_token(borrow mut buffer[0] as *mut u8, 512) };
+        if (n <= 0) {
+            return null;
+        }
+        var token = String.create();
+        let _ = token.appendUtf8(buffer[0..truncate<usize>(n)]);
+        return Some(token);
+    }
+
+    /// The next event, if any.
+    /// Safety: the runtime writes zero-ended text within each buffer.
+    public fn next() -> IncomingCallEvent? {
+        var id = [0u8; 128];
+        var name = [0u8; 128];
+        let kind = unsafe { ceesafe_calls_next(borrow mut id[0] as *mut u8, 128, borrow mut name[0] as *mut u8, 128) };
+        if (kind <= 0) {
+            return null;
+        }
+        return Some(IncomingCallEvent {
+            kind: match (kind) {
+                1 => IncomingCallKind.Ringing,
+                2 => IncomingCallKind.Answered,
+                3 => IncomingCallKind.Declined,
+                4 => IncomingCallKind.Ended,
+                5 => IncomingCallKind.Muted,
+                _ => IncomingCallKind.Unmuted,
+            },
+            callId: zeroEnded(id[..]),
+            name: zeroEnded(name[..]),
+        });
+    }
+
+    /// Shows the incoming call `callId` from `name` as the system's call, for a program that learnt of it itself while
+    /// it was in the background: CallKit's incoming call (iOS, with its Ringing event), Android's call notification.
+    /// Nothing elsewhere.
+    /// Safety: the runtime reads both texts during the call.
+    public fn ring(callId: StringView, name: StringView) {
+        unsafe { ceesafe_calls_ring(callId.ptr, callId.length as u64, name.ptr, name.length as u64); }
+    }
+
+    /// The call `callId` is over (ended here, or by the other side): the system's call screen or notification goes.
+    /// Safety: the runtime reads the id during the call.
+    public fn end(callId: StringView) {
+        unsafe { ceesafe_calls_end(callId.ptr, callId.length as u64); }
+    }
+}
+
+/// The text before a buffer's first zero byte.
+fn zeroEnded(bytes: Slice<u8>) -> String {
+    var n: usize = 0;
+    while (n < bytes.length && bytes[n] != 0) {
+        n += 1;
+    }
+    var text = String.create();
+    let _ = text.appendUtf8(bytes[0..n]);
+    return text;
 }
 
 /// A video played in the system's own player over the app (§26.13, ADR 0273): its controls, full screen on the

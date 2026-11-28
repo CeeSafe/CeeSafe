@@ -164,6 +164,9 @@
 - [struct AudioRecorder](#struct-audiorecorder)
 - [struct AudioPlayer](#struct-audioplayer)
 - [struct CallAudio](#struct-callaudio)
+- [enum IncomingCallKind](#enum-incomingcallkind)
+- [struct IncomingCallEvent](#struct-incomingcallevent)
+- [struct IncomingCalls](#struct-incomingcalls)
 - [struct VideoPlayer](#struct-videoplayer)
 - [enum ScanState](#enum-scanstate)
 - [struct CodeScanner](#struct-codescanner)
@@ -7094,6 +7097,93 @@ public fn setSpeaker(borrow mut this, on: bool)
 
 The loudspeaker, or the earpiece (the phones).
 Safety: the runtime routes its audio.
+
+## enum IncomingCallKind
+
+```ceesafe
+public enum IncomingCallKind {
+    Ringing,
+    Answered,
+    Declined,
+    Ended,
+    Muted,
+    Unmuted,
+}
+```
+
+What the user did with a call the system showed (ADR 0278).
+
+## struct IncomingCallEvent
+
+```ceesafe
+public struct IncomingCallEvent {
+    public kind: IncomingCallKind;
+    public callId: String;
+    public name: String;
+}
+```
+
+One of IncomingCalls' events: what happened, to which call (the push's `callId`), and who calls.
+
+## struct IncomingCalls
+
+```ceesafe
+public struct IncomingCalls
+```
+
+Calls that ring while the app is not running (§26.13, ADR 0278). iOS: an app with the `voip` background mode
+(CeeUI's packer's `--calls`) has a PushKit registry and a CallKit provider from its launch; a VoIP push is reported
+to CallKit at once from its payload's `callId`, `fromName` (or `fromPhone`) and `video`, so the system's call shows
+on the lock screen, and its Answer, Decline, End and mute come here. Android: a call push (data `kind` "call") that
+comes while the program is not running shows a full-screen call notification (the packer's PushService), whose
+Answer or Decline starts the app: `next` gives that choice once. Elsewhere there are none.
+
+```
+// each frame:
+match (IncomingCalls.next()) {
+    Some(e) => { if (e.kind is IncomingCallKind.Answered) { answer(e.callId.view()); } }
+    null => {}
+}
+IncomingCalls.end(callId);          // the call is over: the system's call goes
+```
+
+### IncomingCalls.voipToken
+
+```ceesafe
+public fn voipToken() -> String?
+```
+
+The VoIP push token (iOS), hex, for the server; null before iOS gives it, and elsewhere.
+Safety: the runtime writes at most the buffer's length.
+
+### IncomingCalls.next
+
+```ceesafe
+public fn next() -> IncomingCallEvent?
+```
+
+The next event, if any.
+Safety: the runtime writes zero-ended text within each buffer.
+
+### IncomingCalls.ring
+
+```ceesafe
+public fn ring(callId: StringView, name: StringView)
+```
+
+Shows the incoming call `callId` from `name` as the system's call, for a program that learnt of it itself while
+it was in the background: CallKit's incoming call (iOS, with its Ringing event), Android's call notification.
+Nothing elsewhere.
+Safety: the runtime reads both texts during the call.
+
+### IncomingCalls.end
+
+```ceesafe
+public fn end(callId: StringView)
+```
+
+The call `callId` is over (ended here, or by the other side): the system's call screen or notification goes.
+Safety: the runtime reads the id during the call.
 
 ## struct VideoPlayer
 

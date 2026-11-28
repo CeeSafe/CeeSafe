@@ -4036,6 +4036,15 @@ Diagnostics: none new.
     AudioRecord from `VOICE_COMMUNICATION` with the AcousticEchoCanceler, NoiseSuppressor and AutomaticGainControl it
     has, an AudioTrack for voice communication, the AudioManager in communication mode. Windows, Linux and FreeBSD:
     `Unsupported`. A scripted window answers the permission with its next `dialog` item (none: refused).
+  - **Incoming calls** (ADR 0278): `IncomingCalls` for calls that ring while the app is not running. iOS: an app
+    with the `voip` background mode (CeeUI's packer's `--calls`) starts a PushKit registry and a CallKit provider as it
+    launches; a VoIP push is reported to CallKit at once from its payload's `callId`, `fromName` (or `fromPhone`) and
+    `video`. Android: a call push (data `kind` "call") while the program is not running shows a full-screen call
+    notification (the packer's PushService), and its choice reaches the program through CeeUI's CallChoice activity
+    (a system property) or the launch intent. `IncomingCalls.voipToken()` is `String?` (iOS's VoIP token, hex);
+    `next()` is `IncomingCallEvent?` (`kind`: `Ringing`, `Answered`, `Declined`, `Ended`, `Muted`, `Unmuted`; `callId`;
+    `name`); `ring(callId, name)` shows a call the program learnt of itself as the system's (CallKit's incoming call,
+    Android's call notification); `end(callId)` takes the system's call away. Windows, Linux, FreeBSD and macOS: none.
   - **Video** (ADR 0273): `VideoPlayer.show(window, path)` is `Result<void, WindowError>`: the video in the system's own
     player over the app (iOS AVPlayerViewController, macOS an AVPlayerView window run modally, Android a full-screen
     VideoView with a MediaController), returning when the user closes it; `Resources` when there is no file or it

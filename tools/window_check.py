@@ -2007,6 +2007,10 @@ fn main() -> i32 {
         Err(WindowError.Resources) => { Console.writeLine("call audio refused"); }
         Err(_) => { Console.writeLine("call audio error"); }
     }
+    // Incoming calls (ADR 0278): a scripted window has no system calls.
+    Console.writeLine(if (IncomingCalls.voipToken() == null && IncomingCalls.next() == null) "no system calls" else "system calls");
+    IncomingCalls.ring("none", "Nobody");
+    IncomingCalls.end("none");
     // A video (ADR 0273): the script's next dialog item is the player, closed.
     match (VideoPlayer.show(mut window, "/s/clip.mp4")) {
         Ok(_) => { Console.writeLine("video shown"); }
@@ -4229,7 +4233,7 @@ def main():
                 "empty path Unsupported", "file link Unsupported", "script link Unsupported", "app link Unsupported",
                 "spaced link Unsupported",
                 "contacts Ada Lovelace/+15550001/+15550009 Bob/+15550002 Cy", "picked Dee 1", "mail ok", "no haptics", "microphone refused",
-                "no such sound" if sys.platform in ("darwin",) else "no player", "call audio refused", "video shown",
+                "no such sound" if sys.platform in ("darwin",) else "no player", "call audio refused", "no system calls", "video shown",
                 "no scanner"]
         if r.returncode != 0 or r.stdout.splitlines() != want:
             problems.append("sharing and opening: expected\n  " + "\n  ".join(want) +

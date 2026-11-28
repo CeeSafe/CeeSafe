@@ -4030,7 +4030,8 @@ Diagnostics: none new.
     the system's voice processing (echo cancellation, noise suppression, gain control); one at a time. `read(mut into)`
     gives the samples captured since (as many as fit), `write(samples)` queues samples to play and gives how many it
     took (a second's worth waits at most), `queued()` how many wait; none of them waits, and async code may call them
-    (with `setMuted` and `setSpeaker`), as it may not `start` or the drop. `setMuted(on)` makes `read`
+    (with `setMuted` and `setSpeaker`), as it may not `start` or the drop. `CallAudio.startGranted(speaker)` starts without asking the permission, for code without a window (a call
+    answered on the system's call screen in the background, ADR 0278). `setMuted(on)` makes `read`
     give zeros; `setSpeaker(on)` routes to the loudspeaker or the earpiece (phones). Stopped at its drop. iOS and macOS:
     a VoiceProcessingIO audio unit (iOS's session PlayAndRecord in VoiceChat mode); Android: `CallAudio.java`'s
     AudioRecord from `VOICE_COMMUNICATION` with the AcousticEchoCanceler, NoiseSuppressor and AutomaticGainControl it
@@ -4044,7 +4045,9 @@ Diagnostics: none new.
     (a system property) or the launch intent. `IncomingCalls.voipToken()` is `String?` (iOS's VoIP token, hex);
     `next()` is `IncomingCallEvent?` (`kind`: `Ringing`, `Answered`, `Declined`, `Ended`, `Muted`, `Unmuted`; `callId`;
     `name`); `ring(callId, name)` shows a call the program learnt of itself as the system's (CallKit's incoming call,
-    Android's call notification); `end(callId)` takes the system's call away. Windows, Linux, FreeBSD and macOS: none.
+    Android's call notification); `answer(callId)` answers one the system shows from the program's own Accept (iOS:
+    CallKit's answer, so CallKit activates the audio session, which `CallAudio.start` then waits for, up to 5 s;
+    Android: the notification goes); `end(callId)` takes the system's call away. Windows, Linux, FreeBSD and macOS: none.
   - **Video** (ADR 0273): `VideoPlayer.show(window, path)` is `Result<void, WindowError>`: the video in the system's own
     player over the app (iOS AVPlayerViewController, macOS an AVPlayerView window run modally, Android a full-screen
     VideoView with a MediaController), returning when the user closes it; `Resources` when there is no file or it

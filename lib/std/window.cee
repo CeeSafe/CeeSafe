@@ -119,6 +119,7 @@ extern "C" {
     fn ceesafe_calls_next(id: *mut u8, idCapacity: u64, name: *mut u8, nameCapacity: u64) -> i32;
     fn ceesafe_calls_end(id: *u8, length: u64);
     fn ceesafe_calls_ring(id: *u8, idLength: u64, name: *u8, nameLength: u64);
+    fn ceesafe_calls_answer(id: *u8, length: u64) -> i32;
     fn ceesafe_scanner_open(window: *mut void) -> i64;
     fn ceesafe_scanner_poll(
         handle: i64,
@@ -2055,6 +2056,18 @@ public struct CallAudio {
         return Ok(CallAudio { handle: handle });
     }
 
+    /// As `start`, without asking the microphone's permission, for code with no window: a call answered on the system's
+    /// call screen while the app is in the background (ADR 0278). The permission must have been given before (a
+    /// `start`); where it was not, the system gives silence or `Resources`.
+    /// Safety: as start.
+    public fn startGranted(speaker: bool) -> Result<CallAudio, WindowError> {
+        let handle = unsafe { ceesafe_call_audio_start(if (speaker) 1 else 0) };
+        if (handle < 0) {
+            return Err(Window.errorOf(truncate<i32>(0 - handle)));
+        }
+        return Ok(CallAudio { handle: handle });
+    }
+
     /// The samples captured since the last call, as many as fit in `into`: how many.
     /// Safety: the runtime writes at most `into.length` samples.
     public fn read(borrow mut this, into: SliceMut<i16>) -> usize =>
@@ -2166,6 +2179,13 @@ public struct IncomingCalls {
     public fn ring(callId: StringView, name: StringView) {
         unsafe { ceesafe_calls_ring(callId.ptr, callId.length as u64, name.ptr, name.length as u64); }
     }
+
+    /// The program's own Accept for the call `callId`: true when the system's call screen has it and answers it, whose
+    /// `Answered` event then follows (iOS: CallKit answers, owns the call and activates its audio session, which
+    /// `CallAudio` waits for; so answer from that event, with `CallAudio.startGranted`). False when the system does
+    /// not have it (Android takes its notification away): the program answers as for any call.
+    /// Safety: the runtime reads the id during the call.
+    public fn answer(callId: StringView) -> bool => unsafe { ceesafe_calls_answer(callId.ptr, callId.length as u64) } != 0;
 
     /// The call `callId` is over (ended here, or by the other side): the system's call screen or notification goes.
     /// Safety: the runtime reads the id during the call.

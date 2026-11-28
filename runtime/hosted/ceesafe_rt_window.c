@@ -3210,17 +3210,11 @@ static struct {
         cee_id uuid; /* retained; NULL for a free slot */
         char id[128];
         int answered;
+        int by_app; /* the program asked CallKit to answer: its Answered event is not given back */
     } calls[CEE_CALL_SLOTS];
+    volatile int session_active; /* CallKit activated the audio session (didActivateAudioSession) */
 } cee_ios_calls;
 static pthread_mutex_t cee_ios_calls_lock = PTHREAD_MUTEX_INITIALIZER;
-
-/* An ObjC block as the runtime passes it: its invoke function is called with the block itself first. */
-struct cee_ios_block {
-    void *isa;
-    int flags, reserved;
-    void (*invoke)(void *, ...);
-    void *descriptor;
-};
 
 static void cee_ios_call_event(int kind, const char *id, const char *name) {
     pthread_mutex_lock(&cee_ios_calls_lock);
@@ -3280,19 +3274,29 @@ static void cee_ios_voip_credentials(cee_id self, cee_sel cmd, cee_id registry, 
     pthread_mutex_unlock(&cee_ios_calls_lock);
 }
 
-static void cee_ios_report_done(void *block, cee_id error) {
+static void cee_ios_report_done(void *block) {
     (void)block;
-    (void)error;
 }
-static const struct {
-    unsigned long reserved, size;
-} cee_ios_report_descriptor = {0ul, sizeof(struct cee_ios_block)};
-static struct cee_ios_block cee_ios_report_block = {NULL, 1 << 28, 0, (void (*)(void *, ...))cee_ios_report_done,
-                                                    (void *)&cee_ios_report_descriptor};
+/* CallKit's completion (its error argument unread: nothing is done either way). */
+static const struct cee_ios_block_descriptor cee_ios_report_descriptor = {0ul, sizeof(struct cee_ios_block)};
+static struct cee_ios_block cee_ios_report_block = {NULL, 1 << 28, 0, cee_ios_report_done,
+                                                    &cee_ios_report_descriptor};
 
 /* A call `id` from `name` reported to CallKit as incoming: the system's call screen shows. */
 static void cee_ios_calls_report(const char *id, const char *name, int video) {
     if (cee_ios_calls.provider == NULL) {
+        return;
+    }
+    /* One CallKit call a call: a second push for it (the server may know several of this device's VoIP tokens) or a
+       ring after its push shows nothing more. Two would ring as two, and answering one would end the other, whose
+       end would decline the call. */
+    pthread_mutex_lock(&cee_ios_calls_lock);
+    int known = 0;
+    for (int k = 0; k < CEE_CALL_SLOTS; k++) {
+        known = known || (cee_ios_calls.calls[k].uuid != NULL && strcmp(cee_ios_calls.calls[k].id, id) == 0);
+    }
+    pthread_mutex_unlock(&cee_ios_calls_lock);
+    if (known) {
         return;
     }
     cee_id uuid = cee_ios_send(cee_ios_send(cee_ios_cls("NSUUID"), "alloc"), "init");
@@ -3309,6 +3313,7 @@ static void cee_ios_calls_report(const char *id, const char *name, int video) {
     cee_ios_calls.calls[slot].uuid = uuid;
     snprintf(cee_ios_calls.calls[slot].id, sizeof cee_ios_calls.calls[slot].id, "%s", id);
     cee_ios_calls.calls[slot].answered = 0;
+    cee_ios_calls.calls[slot].by_app = 0;
     pthread_mutex_unlock(&cee_ios_calls_lock);
     cee_id update = cee_ios_send(cee_ios_send(cee_ios_cls("CXCallUpdate"), "alloc"), "init");
     cee_id handle = ((cee_id(*)(cee_id, cee_sel, long, cee_id))cee_uikit.send)(
@@ -3361,7 +3366,7 @@ static void cee_ios_call_action(cee_id action, int what) {
         snprintf(id, sizeof id, "%s", cee_ios_calls.calls[slot].id);
         if (what == 0) {
             cee_ios_calls.calls[slot].answered = 1;
-            kind = 2;
+            kind = 2; /* also when the program asked (IncomingCalls.answer): the engine answers from this event */
         } else if (what == 1) {
             kind = cee_ios_calls.calls[slot].answered ? 4 : 3;
             cee_ios_calls.calls[slot].uuid = NULL; /* the call is over in CallKit */
@@ -3375,10 +3380,13 @@ static void cee_ios_call_action(cee_id action, int what) {
     }
     cee_ios_send_v(action, "fulfill");
 }
+static void cee_call_session(int speaker, int activate);
 static void cee_ios_call_answer(cee_id self, cee_sel cmd, cee_id provider, cee_id action) {
     (void)self;
     (void)cmd;
     (void)provider;
+    /* The session's category and mode before the answer is fulfilled: CallKit activates the session with them. */
+    cee_call_session(0, 0);
     cee_ios_call_action(action, 0);
 }
 static void cee_ios_call_end(cee_id self, cee_sel cmd, cee_id provider, cee_id action) {
@@ -3393,11 +3401,65 @@ static void cee_ios_call_mute(cee_id self, cee_sel cmd, cee_id provider, cee_id 
     (void)provider;
     cee_ios_call_action(action, 2);
 }
-static void cee_ios_call_session(cee_id self, cee_sel cmd, cee_id provider, cee_id session) {
+static void cee_ios_call_activated(cee_id self, cee_sel cmd, cee_id provider, cee_id session) {
     (void)self;
     (void)cmd;
     (void)provider;
     (void)session;
+    cee_ios_calls.session_active = 1;
+}
+static void cee_ios_call_deactivated(cee_id self, cee_sel cmd, cee_id provider, cee_id session) {
+    (void)self;
+    (void)cmd;
+    (void)provider;
+    (void)session;
+    cee_ios_calls.session_active = 0;
+}
+
+/* Whether CallKit has a call (reported and not ended): its audio session is CallKit's to activate. */
+static int cee_ios_calls_in_progress(void) {
+    int any = 0;
+    pthread_mutex_lock(&cee_ios_calls_lock);
+    for (int k = 0; k < CEE_CALL_SLOTS; k++) {
+        any = any || cee_ios_calls.calls[k].uuid != NULL;
+    }
+    pthread_mutex_unlock(&cee_ios_calls_lock);
+    return any;
+}
+
+static void cee_ios_answer_done(void *block) {
+    (void)block;
+}
+static const struct cee_ios_block_descriptor cee_ios_answer_descriptor = {0ul, sizeof(struct cee_ios_block)};
+static struct cee_ios_block cee_ios_answer_block = {NULL, 1 << 28, 0, cee_ios_answer_done, &cee_ios_answer_descriptor};
+
+/* IncomingCalls.answer: the program answers a call CallKit shows (its own Accept): CallKit is asked to answer it, so
+   it owns the call and activates the audio session. Nothing for a call CallKit does not have. */
+static int cee_ios_calls_answer(const char *id) {
+    cee_id uuid = NULL;
+    pthread_mutex_lock(&cee_ios_calls_lock);
+    for (int k = 0; k < CEE_CALL_SLOTS; k++) {
+        if (cee_ios_calls.calls[k].uuid != NULL && strcmp(cee_ios_calls.calls[k].id, id) == 0 &&
+            !cee_ios_calls.calls[k].answered) {
+            uuid = cee_ios_calls.calls[k].uuid;
+            cee_ios_calls.calls[k].by_app = 1;
+        }
+    }
+    pthread_mutex_unlock(&cee_ios_calls_lock);
+    if (uuid == NULL) {
+        return 0;
+    }
+    if (cee_ios_answer_block.isa == NULL) {
+        cee_ios_answer_block.isa = dlsym(RTLD_DEFAULT, "_NSConcreteGlobalBlock");
+    }
+    cee_id action = ((cee_id(*)(cee_id, cee_sel, cee_id))cee_uikit.send)(
+        cee_ios_send(cee_ios_cls("CXAnswerCallAction"), "alloc"), cee_ios_sel("initWithCallUUID:"), uuid);
+    cee_id transaction = ((cee_id(*)(cee_id, cee_sel, cee_id))cee_uikit.send)(
+        cee_ios_send(cee_ios_cls("CXTransaction"), "alloc"), cee_ios_sel("initWithAction:"), action);
+    cee_id controller = cee_ios_send(cee_ios_send(cee_ios_cls("CXCallController"), "alloc"), "init");
+    ((void (*)(cee_id, cee_sel, cee_id, void *))cee_uikit.send)(controller, cee_ios_sel("requestTransaction:completion:"),
+                                                               transaction, &cee_ios_answer_block);
+    return 1;
 }
 
 /* Whether the app's Info.plist lists the `voip` background mode. */
@@ -3433,6 +3495,16 @@ static void cee_ios_calls_start(void) {
     cee_uikit.add_method(push_class,
                          cee_ios_sel("pushRegistry:didReceiveIncomingPushWithPayload:forType:withCompletionHandler:"),
                          (cee_fn)cee_ios_voip_push, "v@:@@@@?");
+    /* The classes say they adopt the delegate protocols: CXProvider keeps no delegate whose class does not (its
+       setDelegate:queue: leaves it nil, and CallKit's actions then go unanswered and time out). */
+    void *push_protocol = cee_uikit.get_protocol != NULL ? cee_uikit.get_protocol("PKPushRegistryDelegate") : NULL;
+    if (push_protocol != NULL && cee_uikit.add_protocol != NULL) {
+        (void)cee_uikit.add_protocol(push_class, push_protocol);
+    }
+    void *call_protocol = cee_uikit.get_protocol != NULL ? cee_uikit.get_protocol("CXProviderDelegate") : NULL;
+    if (call_protocol != NULL && cee_uikit.add_protocol != NULL) {
+        (void)cee_uikit.add_protocol(call_class, call_protocol);
+    }
     cee_uikit.register_class(push_class);
     cee_uikit.add_method(call_class, cee_ios_sel("providerDidReset:"), (cee_fn)cee_ios_call_reset, "v@:@");
     cee_uikit.add_method(call_class, cee_ios_sel("provider:performAnswerCallAction:"), (cee_fn)cee_ios_call_answer,
@@ -3440,10 +3512,10 @@ static void cee_ios_calls_start(void) {
     cee_uikit.add_method(call_class, cee_ios_sel("provider:performEndCallAction:"), (cee_fn)cee_ios_call_end, "v@:@@");
     cee_uikit.add_method(call_class, cee_ios_sel("provider:performSetMutedCallAction:"), (cee_fn)cee_ios_call_mute,
                          "v@:@@");
-    cee_uikit.add_method(call_class, cee_ios_sel("provider:didActivateAudioSession:"), (cee_fn)cee_ios_call_session,
+    cee_uikit.add_method(call_class, cee_ios_sel("provider:didActivateAudioSession:"), (cee_fn)cee_ios_call_activated,
                          "v@:@@");
-    cee_uikit.add_method(call_class, cee_ios_sel("provider:didDeactivateAudioSession:"), (cee_fn)cee_ios_call_session,
-                         "v@:@@");
+    cee_uikit.add_method(call_class, cee_ios_sel("provider:didDeactivateAudioSession:"),
+                         (cee_fn)cee_ios_call_deactivated, "v@:@@");
     cee_uikit.register_class(call_class);
     cee_id configuration = cee_ios_send(cee_ios_send(cee_ios_cls("CXProviderConfiguration"), "alloc"), "init");
     ((void (*)(cee_id, cee_sel, signed char))cee_uikit.send)(configuration, cee_ios_sel("setSupportsVideo:"), 1);
@@ -24782,7 +24854,7 @@ static int32_t cee_call_output(void *context, uint32_t *flags, const void *stamp
 #if defined(CEE_WINDOW_UIKIT)
 /* iOS's audio session for a call: PlayAndRecord in VoiceChat mode, Bluetooth headsets allowed, the loudspeaker or the
    earpiece, at 48 kHz, active. */
-static void cee_call_session(int speaker) {
+static void cee_call_session(int speaker, int activate) {
     if (!cee_av_load()) {
         return;
     }
@@ -24796,8 +24868,10 @@ static void cee_call_session(int speaker) {
         session, cee_av.sel("setCategory:mode:options:error:"), *category, *mode, 4ul | (speaker ? 8ul : 0ul), NULL);
     (void)((signed char (*)(cee_av_id, void *, double, cee_av_id *))cee_av.send)(
         session, cee_av.sel("setPreferredSampleRate:error:"), 48000.0, NULL);
-    (void)((signed char (*)(cee_av_id, void *, signed char, cee_av_id *))cee_av.send)(session,
-                                                                                       cee_av.sel("setActive:error:"), 1, NULL);
+    if (activate) {
+        (void)((signed char (*)(cee_av_id, void *, signed char, cee_av_id *))cee_av.send)(
+            session, cee_av.sel("setActive:error:"), 1, NULL);
+    }
 }
 static void cee_call_route(int speaker) {
     if (!cee_av_load()) {
@@ -24824,7 +24898,15 @@ int64_t ceesafe_call_audio_start(int32_t speaker) {
     }
     cee_call_dispose();
 #if defined(CEE_WINDOW_UIKIT)
-    cee_call_session(speaker != 0);
+    /* With a CallKit call, CallKit activates the session (ADR 0278): the category and mode are set, and the unit
+       starts once it has (iOS refuses the app's own activation then: '!pri'). */
+    int callkit = cee_ios_calls_in_progress();
+    cee_call_session(speaker != 0, !callkit);
+    if (callkit) {
+        for (int waited = 0; waited < 500 && !cee_ios_calls.session_active; waited++) {
+            usleep(10000);
+        }
+    }
 #else
     (void)speaker;
 #endif
@@ -24841,19 +24923,32 @@ int64_t ceesafe_call_audio_start(int32_t speaker) {
     /* EnableIO (2003) on the input element (1) of the input scope (1), and the output element (0) of the output
        scope (2); StreamFormat (8) of what the program gives (input scope, element 0) and takes (output scope,
        element 1); the render callback (23) and the input callback (2005). */
-    int ok = cee_au.set(unit, 2003u, 1u, 1u, &one, sizeof one) == 0 &&
-             cee_au.set(unit, 2003u, 2u, 0u, &one, sizeof one) == 0 &&
-             cee_au.set(unit, 8u, 1u, 0u, &format, sizeof format) == 0 &&
-             cee_au.set(unit, 8u, 2u, 1u, &format, sizeof format) == 0 &&
-             cee_au.set(unit, 23u, 1u, 0u, &output, sizeof output) == 0 &&
-             cee_au.set(unit, 2005u, 0u, 1u, &input, sizeof input) == 0;
+    int32_t status[8] = {0};
+    status[0] = cee_au.set(unit, 2003u, 1u, 1u, &one, sizeof one);
+    status[1] = cee_au.set(unit, 2003u, 2u, 0u, &one, sizeof one);
+    status[2] = cee_au.set(unit, 8u, 1u, 0u, &format, sizeof format);
+    status[3] = cee_au.set(unit, 8u, 2u, 1u, &format, sizeof format);
+    status[4] = cee_au.set(unit, 23u, 1u, 0u, &output, sizeof output);
+    status[5] = cee_au.set(unit, 2005u, 0u, 1u, &input, sizeof input);
+    int ok = 1;
+    for (int k = 0; k < 6; k++) {
+        ok = ok && status[k] == 0;
+    }
     cee_call.unit = unit;
     __atomic_store_n(&cee_call.captured.head, 0u, __ATOMIC_RELEASE);
     __atomic_store_n(&cee_call.captured.tail, 0u, __ATOMIC_RELEASE);
     __atomic_store_n(&cee_call.playing.head, 0u, __ATOMIC_RELEASE);
     __atomic_store_n(&cee_call.playing.tail, 0u, __ATOMIC_RELEASE);
     cee_call.muted = 0;
-    if (!ok || cee_au.initialize(unit) != 0 || cee_au.start(unit) != 0) {
+    if (ok) {
+        status[6] = cee_au.initialize(unit);
+        ok = status[6] == 0;
+    }
+    if (ok) {
+        status[7] = cee_au.start(unit);
+        ok = status[7] == 0;
+    }
+    if (!ok) {
         cee_call_dispose();
         return -CEE_WINDOW_RESOURCES;
     }
@@ -25064,6 +25159,7 @@ int64_t ceesafe_calls_voip_token(char *out, uint64_t capacity);
 int32_t ceesafe_calls_next(char *id, uint64_t id_capacity, char *name, uint64_t name_capacity);
 void ceesafe_calls_end(const uint8_t *id, uint64_t length);
 void ceesafe_calls_ring(const uint8_t *id, uint64_t id_length, const uint8_t *name, uint64_t name_length);
+int32_t ceesafe_calls_answer(const uint8_t *id, uint64_t length);
 
 /* `bytes` as zero-ended text in `out`; 0 when it does not fit. */
 static int cee_calls_text(char *out, size_t capacity, const uint8_t *bytes, uint64_t length) {
@@ -25132,6 +25228,11 @@ void ceesafe_calls_ring(const uint8_t *id, uint64_t id_length, const uint8_t *na
         cee_ios_calls_report(call, who, 0);
         cee_ios_call_event(1, call, who);
     }
+}
+
+int32_t ceesafe_calls_answer(const uint8_t *id, uint64_t length) {
+    char call[128];
+    return cee_calls_text(call, sizeof call, id, length) ? cee_ios_calls_answer(call) : 0;
 }
 #elif !defined(CEE_WINDOW_NO_NATIVE) && defined(__ANDROID__)
 int64_t ceesafe_calls_voip_token(char *out, uint64_t capacity) {
@@ -25226,6 +25327,11 @@ void ceesafe_calls_end(const uint8_t *id, uint64_t length) {
     cee_audio_release_env(attached);
 }
 
+int32_t ceesafe_calls_answer(const uint8_t *id, uint64_t length) {
+    ceesafe_calls_end(id, length); /* the call notification, if it shows, goes: the program answers it */
+    return 0;
+}
+
 void ceesafe_calls_ring(const uint8_t *id, uint64_t id_length, const uint8_t *name, uint64_t name_length) {
     char call[128];
     char who[128];
@@ -25276,6 +25382,11 @@ void ceesafe_calls_ring(const uint8_t *id, uint64_t id_length, const uint8_t *na
     (void)id_length;
     (void)name;
     (void)name_length;
+}
+int32_t ceesafe_calls_answer(const uint8_t *id, uint64_t length) {
+    (void)id;
+    (void)length;
+    return 0;
 }
 #endif
 

@@ -39,7 +39,13 @@ let token = IncomingCalls.voipToken();         // iOS: for the server's VoIP pus
   VoIP push is reported with `reportNewIncomingCallWithUUID:update:completion:` from its `callId`, `fromName` (or
   `fromPhone`) and `video`, before the completion handler is called, and gives a `Ringing` event. CallKit's Answer,
   End (Declined before an answer, Ended after) and mute are events; `end(callId)` reports the call ended. The token
-  is kept for `voipToken`.
+  is kept for `voipToken`. The delegates' classes adopt `CXProviderDelegate` and `PKPushRegistryDelegate`: CallKit
+  answers none of its actions for a delegate whose class does not, however it responds to the selectors (they time
+  out, and the call ends). A call shows once, however many pushes come for it (the server may hold several of the
+  device's VoIP tokens). The answer sets the audio session's category before it is fulfilled; `CallAudio.start`
+  then leaves the session's activation to CallKit (`setActive` fails with `!pri` during a CallKit call) and starts
+  the audio unit once `provider:didActivateAudioSession:` has come. `answer(callId)` answers through
+  `CXCallController`, so that an Accept in the app is CallKit's answer too.
 - **Android**: CeeUI's PushService shows a call push (`kind` "call") that comes while the program is not running as a
   call notification (CallStyle from API level 31, full screen over the lock screen, ringing, 45 s) and cancels it
   for `call-end`. Its Answer, Decline and body go to CeeUI's `CallChoice`, an activity without a window that leaves
@@ -63,4 +69,7 @@ let token = IncomingCalls.voipToken();         // iOS: for the server's VoIP pus
 - `tools/window_check.py`: every function compiled, and a scripted window's none.
 - On the owner's Moto (2026-11-28): with the port swiped away, the iPhone's MAUI app called it; the Moto rang with the
   call notification, Answer opened the port and connected the call, and Decline declined it ("Perfect. Now worked
-  both ways"). iOS is tested with Marivil's next iPhone build.
+  both ways").
+- On the owner's iPhone (2026-11-28): with the port locked or swiped away, the Moto's port called it; the push woke
+  it, CallKit rang, its Answer connected the call ("Perfect! It worked."). Before the protocols were adopted CallKit
+  logged "Delegate does not respond" for every action, and the call ended after "connecting".

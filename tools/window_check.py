@@ -2003,6 +2003,7 @@ fn main() -> i32 {
             Console.writeLine(audio.queued());
             audio.setMuted(true);
             audio.setSpeaker(true);
+            let _ = CallAudio.startGranted(false);
         }
         Err(WindowError.Resources) => { Console.writeLine("call audio refused"); }
         Err(_) => { Console.writeLine("call audio error"); }
@@ -2010,6 +2011,7 @@ fn main() -> i32 {
     // Incoming calls (ADR 0278): a scripted window has no system calls.
     Console.writeLine(if (IncomingCalls.voipToken() == null && IncomingCalls.next() == null) "no system calls" else "system calls");
     IncomingCalls.ring("none", "Nobody");
+    let _ = IncomingCalls.answer("none");
     IncomingCalls.end("none");
     // A video (ADR 0273): the script's next dialog item is the player, closed.
     match (VideoPlayer.show(mut window, "/s/clip.mp4")) {

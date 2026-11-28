@@ -7053,6 +7053,17 @@ Asks the microphone's permission (once) and starts: through the loudspeaker (`sp
 phones; macOS plays through its output). `Resources` when the permission is refused or the audio cannot be had.
 Safety: the runtime's call audio is given back once (stop or drop).
 
+### CallAudio.startGranted
+
+```ceesafe
+public fn startGranted(speaker: bool) -> Result<CallAudio, WindowError>
+```
+
+As `start`, without asking the microphone's permission, for code with no window: a call answered on the system's
+call screen while the app is in the background (ADR 0278). The permission must have been given before (a
+`start`); where it was not, the system gives silence or `Resources`.
+Safety: as start.
+
 ### CallAudio.read
 
 ```ceesafe
@@ -7175,6 +7186,18 @@ Shows the incoming call `callId` from `name` as the system's call, for a program
 it was in the background: CallKit's incoming call (iOS, with its Ringing event), Android's call notification.
 Nothing elsewhere.
 Safety: the runtime reads both texts during the call.
+
+### IncomingCalls.answer
+
+```ceesafe
+public fn answer(callId: StringView) -> bool
+```
+
+The program's own Accept for the call `callId`: true when the system's call screen has it and answers it, whose
+`Answered` event then follows (iOS: CallKit answers, owns the call and activates its audio session, which
+`CallAudio` waits for; so answer from that event, with `CallAudio.startGranted`). False when the system does
+not have it (Android takes its notification away): the program answers as for any call.
+Safety: the runtime reads the id during the call.
 
 ### IncomingCalls.end
 

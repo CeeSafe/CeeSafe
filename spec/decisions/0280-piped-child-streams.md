@@ -42,6 +42,9 @@ let n = output.read(mut buffer[..])?; // waits for the child; 0 at the end
 - **`Process.run`/`runWith`** wait for the child: a piped stream there is closed at once, so the child cannot wait
   on a pipe no one reads.
 - **Elsewhere**: CosmoOS and the interpreter start no children (`Unsupported`), as before.
+- **Compatibility**: a new variant of a public enum. A `match` on `ChildStream` that names each variant without a `_`
+  arm is N0256 until it has a `Piped` arm. The corpus had one (`run-pass/adr0257-os-strings.cee`); lib/std, the
+  guide and the book have none.
 
 ## 3. Alternatives
 

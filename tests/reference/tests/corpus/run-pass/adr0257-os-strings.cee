@@ -138,6 +138,7 @@ fn process() {
     Console.writeLine(match (options.input) {
         ChildStream.Null => "null",
         ChildStream.Inherit => "inherit",
+        ChildStream.Piped => "piped", // ADR 0280
     });
 }
 

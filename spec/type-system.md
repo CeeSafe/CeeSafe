@@ -4048,6 +4048,19 @@ Diagnostics: none new.
     Android's call notification); `answer(callId)` answers one the system shows from the program's own Accept (iOS:
     CallKit's answer, so CallKit activates the audio session, which `CallAudio.start` then waits for, up to 5 s;
     Android: the notification goes); `end(callId)` takes the system's call away. Windows, Linux, FreeBSD and macOS: none.
+  - **Call video** (ADR 0279): `CallVideo.start(window, settings)` is `Result<CallVideo, WindowError>`: the camera's
+    permission (dialog kind 15), then the camera (`VideoSettings.call()`: the front one, 720 by 1280 portrait, 30 a
+    second, 1.5 Mbit/s; the phones take their camera's whole 4:3 view, 960 by 1280) encoded as H.264 Constrained
+    Baseline by the system. `take()` is `EncodedFrame?` (`data`, Annex B with the SPS and PPS before an IDR; `timestamp`
+    at 90 kHz from the capture clock; `keyframe`), at most eight waiting. `show(accessUnit)` is `bool`: the other side's
+    access unit decoded and shown by the system in a layer under the window's pixels, false while the decoder waits
+    for a keyframe. `place(remote, preview)` puts the remote video and the camera's preview at `WindowBox`es (points;
+    null hides one); from the first, the window's pixels are shown with their alpha over them, and the program leaves
+    those rectangles transparent. The remote video fills its rectangle but keeps 60% of the picture across.
+    `requestKeyframe`, `setBitrate` and `setCamera` steer the encoder. `take`, `setBitrate`, `requestKeyframe`,
+    `setCamera` and `show` have no effects. iOS and macOS: AVCaptureSession, VTCompressionSession,
+    AVSampleBufferDisplayLayer, AVCaptureVideoPreviewLayer; Android: `CallVideo.java` (Camera2, MediaCodec,
+    SurfaceViews behind the window); Windows, Linux and FreeBSD: `Unsupported`.
   - **Video** (ADR 0273): `VideoPlayer.show(window, path)` is `Result<void, WindowError>`: the video in the system's own
     player over the app (iOS AVPlayerViewController, macOS an AVPlayerView window run modally, Android a full-screen
     VideoView with a MediaController), returning when the user closes it; `Resources` when there is no file or it

@@ -164,6 +164,9 @@
 - [struct AudioRecorder](#struct-audiorecorder)
 - [struct AudioPlayer](#struct-audioplayer)
 - [struct CallAudio](#struct-callaudio)
+- [struct VideoSettings](#struct-videosettings)
+- [struct EncodedFrame](#struct-encodedframe)
+- [struct CallVideo](#struct-callvideo)
 - [enum IncomingCallKind](#enum-incomingcallkind)
 - [struct IncomingCallEvent](#struct-incomingcallevent)
 - [struct IncomingCalls](#struct-incomingcalls)
@@ -7108,6 +7111,131 @@ public fn setSpeaker(borrow mut this, on: bool)
 
 The loudspeaker, or the earpiece (the phones).
 Safety: the runtime routes its audio.
+
+## struct VideoSettings
+
+```ceesafe
+public struct VideoSettings {
+    public width: u32;
+    public height: u32;
+    public framesPerSecond: u32;
+    public bitsPerSecond: u32;
+    public front: bool;
+}
+```
+
+What `CallVideo.start` asks of the camera and its encoder (ADR 0279).
+
+### VideoSettings.call
+
+```ceesafe
+public fn call() -> VideoSettings
+```
+
+A call's, as the MAUI app sends: 720 by 1280 (portrait), 30 frames a second, 1.5 Mbit/s, the front camera.
+
+## struct EncodedFrame
+
+```ceesafe
+public struct EncodedFrame {
+    public data: Vector<u8>;
+    public timestamp: u32;
+    public keyframe: bool;
+}
+```
+
+One frame the camera's encoder gave: an H.264 access unit, Annex B (00 00 00 01 before each NAL unit; the SPS and
+PPS before an IDR), its RTP timestamp at 90 kHz from the capture clock, and whether it is a keyframe.
+
+## struct CallVideo
+
+```ceesafe
+@noncopy
+public struct CallVideo {
+    drop { … }
+}
+```
+
+A call's video (§26.13, ADR 0279): the camera encoded as H.264 by the system, and the other side's H.264 decoded
+and shown by the system in a layer under the window's pixels, with the camera's preview. One at a time. iOS and
+macOS: AVCaptureSession, VTCompressionSession, AVSampleBufferDisplayLayer and AVCaptureVideoPreviewLayer.
+Windows, Linux and FreeBSD: `Unsupported`. The window's pixels are shown with their alpha from the first `place`:
+the program leaves the video's rectangles transparent and draws the call's controls over them.
+
+```
+var video = CallVideo.start(mut window, VideoSettings.call())?;   // the camera's permission, then the camera
+while (video.take() is Some(f)) { session.sendVideo(f.data.view(), f.timestamp, now); }
+video.show(frame.data.view());                                    // the other side's, decoded and shown
+video.place(Some(remote), Some(preview));                         // in points from the window's top left
+```
+
+### CallVideo.start
+
+```ceesafe
+public fn start(window: borrow mut Window, settings: VideoSettings) -> Result<CallVideo, WindowError>
+```
+
+Asks the camera's permission (once) and starts the camera and its encoder. `Resources` when the permission is
+refused or the camera cannot be had; `Unsupported` where there is no camera.
+Safety: the runtime's call video is given back once (stop or drop).
+
+### CallVideo.take
+
+```ceesafe
+public fn take(borrow mut this) -> EncodedFrame?
+```
+
+The oldest frame the encoder gave and the program has not taken, if any (at most eight wait; a ninth drops the
+oldest and makes the next a keyframe).
+Safety: the runtime writes at most the buffer's length, and two words.
+
+### CallVideo.show
+
+```ceesafe
+public fn show(borrow mut this, accessUnit: Slice<u8>) -> bool
+```
+
+The other side's access unit (Annex B, as `webrtc`'s assembler gives it), decoded and shown in the remote
+rectangle: whether it was shown. False while the decoder waits for a keyframe (before the first SPS and PPS,
+or after the system's decoder started again): ask the other side for one (a PLI).
+Safety: the runtime reads `accessUnit.length` bytes.
+
+### CallVideo.place
+
+```ceesafe
+public fn place(borrow mut this, remote: WindowBox?, preview: WindowBox?)
+```
+
+Where the other side's video and the camera's preview are, in points from the window's top left; null hides
+one. The window's pixels are shown with their alpha over them from the first call.
+Safety: the runtime moves its layers.
+
+### CallVideo.requestKeyframe
+
+```ceesafe
+public fn requestKeyframe(borrow mut this)
+```
+
+The next frame a keyframe (a PLI or a FIR came).
+Safety: the runtime sets a flag.
+
+### CallVideo.setBitrate
+
+```ceesafe
+public fn setBitrate(borrow mut this, bitsPerSecond: u32)
+```
+
+The encoder's average bitrate, in bits a second (from the receiver's reports and REMB).
+Safety: the runtime sets the encoder's rate for its next frame.
+
+### CallVideo.setCamera
+
+```ceesafe
+public fn setCamera(borrow mut this, on: bool)
+```
+
+The camera on, or off: no frames, the preview hidden (the other side shows its own picture of the caller).
+Safety: the runtime sets a flag.
 
 ## enum IncomingCallKind
 

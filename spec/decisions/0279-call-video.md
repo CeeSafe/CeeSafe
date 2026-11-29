@@ -55,12 +55,12 @@ video.setCamera(false);                       // the camera off: no frames, the 
   and the capture session does not configure it.
 - **Android**: `CallVideo.java`: Camera2's front camera into an ImageReader (YUV 4:2:0), each frame turned upright
   (portrait, by the sensor's orientation) into the encoder's NV12 or I420 and fed to a MediaCodec H.264 encoder
-  (Baseline, level 3.1, CBR where offered); its output, the codec's parameter sets before each keyframe, waits for
-  the program. A MediaCodec decoder, configured from the first SPS and PPS, shows the other side's video, and the
-  camera's preview goes to a second surface; from API level 33 both are child surfaces of the window's
-  (SurfaceControl, under its own layer, SurfaceViews behind the window, in a parent that keeps their transparent-region request (the system otherwise
-  leaves the window undrawn over them, the call's controls with it), placed in the presented frame's pixels (the
-  window's surface is scaled from the frame's size to the screen's, and its children with it). The window is
+  (Baseline, level 3.1, or 4 for the camera's 4:3 view; CBR where offered); its output, the codec's parameter sets
+  before each keyframe, waits for the program. A MediaCodec decoder, configured from the first SPS and PPS, shows
+  the other side's video on one SurfaceView, the camera's preview goes to another: SurfaceViews behind the window,
+  in a parent that keeps their transparent-region request (the system otherwise leaves the window undrawn over
+  them, the call's controls with it), placed in the presented frame's pixels (the window's surface is scaled from
+  the frame's size to the screen's, and its children with it). The window is
   made translucent and presented as RGBA while the video shows. After the decoder starts it drops frames until a
   keyframe, and `show` says so, so that the program asks for one. `requestKeyframe` is
   `PARAMETER_KEY_REQUEST_SYNC_FRAME`, the bitrate `PARAMETER_KEY_VIDEO_BITRATE`.

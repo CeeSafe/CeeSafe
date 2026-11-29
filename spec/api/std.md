@@ -58,6 +58,8 @@
 - [struct ChildOptions](#struct-childoptions)
 - [enum ChildExit](#enum-childexit)
 - [struct ChildProcess](#struct-childprocess)
+- [struct ChildInput](#struct-childinput)
+- [struct ChildOutput](#struct-childoutput)
 - [struct Environment](#struct-environment)
 - [struct OpenFileLimit](#struct-openfilelimit)
 - [struct ProcessLimits](#struct-processlimits)
@@ -2577,6 +2579,7 @@ A finished program's exit status and what it wrote (`Process.capture`, type-syst
 public enum ChildStream {
     Inherit,
     Null,
+    Piped,
 }
 ```
 
@@ -2811,6 +2814,30 @@ public struct ChildProcess {
 A program started by `Process.spawn` that runs beside this one: the parent's hold on it (type-system.md §26.16,
 ADR 0169). Dropping it neither ends the child nor waits for it: a program that wants its children gone ends them.
 
+### ChildProcess.takeInput
+
+```ceesafe
+public fn takeInput(borrow mut this) -> ChildInput?
+```
+
+The child's standard input, when it is piped (ADR 0280): once; null after, or when it is not piped.
+
+### ChildProcess.takeOutput
+
+```ceesafe
+public fn takeOutput(borrow mut this) -> ChildOutput?
+```
+
+The child's standard output, when it is piped: once; null after, or when it is not piped.
+
+### ChildProcess.takeErrors
+
+```ceesafe
+public fn takeErrors(borrow mut this) -> ChildOutput?
+```
+
+The child's standard error, when it is piped: once; null after, or when it is not piped.
+
 ### ChildProcess.id
 
 ```ceesafe
@@ -2856,6 +2883,51 @@ public fn kill(borrow this) -> Result<void, IoError>
 
 Ends the child at once: SIGKILL; `TerminateProcess`. Nothing, once its exit has been seen.
 Safety: as `terminate`.
+
+## struct ChildInput
+
+```ceesafe
+@noncopy
+public struct ChildInput {
+    drop { … }
+}
+```
+
+A child's standard input, piped (type-system.md §26.16, ADR 0280): what is written here, the child reads.
+Dropping it closes the pipe, and the child reads the end of its input. Writing waits while the pipe is full: async
+code writes through `Async.blocking`.
+
+### ChildInput.write
+
+```ceesafe
+public fn write(borrow mut this, bytes: Slice<u8>) -> Result<void, IoError>
+```
+
+Writes all of `bytes`, waiting while the pipe is full. `BrokenPipe` once the child no longer reads (it closed
+its input, or ended); no signal is raised.
+Safety: the runtime reads at most the slice's length.
+
+## struct ChildOutput
+
+```ceesafe
+@noncopy
+public struct ChildOutput {
+    drop { … }
+}
+```
+
+A child's standard output or error, piped (type-system.md §26.16, ADR 0280): what the child writes, read here.
+Reading waits for the child to write: async code reads through `Async.blocking`. Dropping it closes the pipe.
+
+### ChildOutput.read
+
+```ceesafe
+public fn read(borrow mut this, into: SliceMut<u8>) -> Result<usize, IoError>
+```
+
+What the child has written, as much as fits in `into`, waiting until there is some: how many bytes, 0 once the
+child has closed the stream (or ended) and everything was read.
+Safety: the runtime writes at most the slice's length.
 
 ## struct Environment
 

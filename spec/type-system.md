@@ -4586,7 +4586,8 @@ Diagnostics: none new.
     calls lib/std's `HostServices` function of the call's name, or its `…Os` form, by the vector's element type. So it
     is for `capture`, `captureWith`, `runWith` and `spawnWith`.
   - `options: borrow ChildOptions` (lib/std; by value before ADR 0258) says what the child's standard `input`, `output`
-    and `error` are, each a `ChildStream`: `Inherit` (the parent's) or `Null` (the null device).
+    and `error` are, each a `ChildStream`: `Inherit` (the parent's), `Null` (the null device) or `Piped` (a pipe to
+    this process, ADR 0280; see `takeInput` below).
     `ChildOptions.inherit()` and `ChildOptions.quiet()` are all three of one kind, and
     `ChildOptions.streams(input, output, error)` each its own; its fields `input`, `output` and `error` are public.
   - **The child's environment** (ADR 0258): `options.setEnvironment(name, value)` (`OsStringView`s; a literal is
@@ -4602,6 +4603,15 @@ Diagnostics: none new.
     (N0296).
 - `ChildProcess` (lib/std) is the parent's hold on the child: a move type that needs drop.
   - `child.id()`: `u64`, the system's id of the process.
+  - **Piped streams** (ADR 0280): `child.takeInput()` is `ChildInput?`, `child.takeOutput()` and `child.takeErrors()`
+    are `ChildOutput?`: the parent's end of a stream started `Piped`, once (null after, and for a stream that is not
+    piped). `ChildInput.write(bytes)` writes all of them, waiting while the pipe is full: `Result<void, IoError>`,
+    `BrokenPipe` once the child no longer reads (no signal is raised). `ChildOutput.read(into)` waits until the child
+    has written: `Result<usize, IoError>`, 0 once the child closed the stream and everything was read. Both block the
+    thread (`@effects(sleep)`): async code calls them through `Async.blocking`. Dropping one closes its pipe (the
+    child reads the end of its input); dropping the `ChildProcess` closes the ends not taken. The parent's ends are
+    never inherited by a child. `Process.run` and `runWith`, which wait, close the pipes at once. The interpreter
+    starts no children (`Unsupported`).
   - `child.poll()`: `Result<ChildExit?, IoError>`: how the child ended, or `null` at once while it runs.
   - `child.wait()`: `Result<ChildExit, IoError>`, blocking the thread until it ends (N0295 in async code, which
     polls on a timer). The exit is kept: `poll` and `wait` give it again.

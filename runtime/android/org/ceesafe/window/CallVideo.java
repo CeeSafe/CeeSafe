@@ -11,7 +11,6 @@ import android.app.Activity;
 import android.content.Context;
 import android.graphics.ImageFormat;
 import android.graphics.PixelFormat;
-import android.graphics.Rect;
 import android.hardware.camera2.CameraCaptureSession;
 import android.hardware.camera2.CameraCharacteristics;
 import android.hardware.camera2.CameraDevice;
@@ -30,8 +29,6 @@ import android.util.Range;
 import android.util.Size;
 import android.view.Gravity;
 import android.view.Surface;
-import android.view.AttachedSurfaceControl;
-import android.view.SurfaceControl;
 import android.view.SurfaceHolder;
 import android.view.SurfaceView;
 import android.view.ViewGroup;
@@ -84,11 +81,8 @@ final class CallVideo {
      *  tells it). */
     private static final int[] remoteBox = new int[4];
     private static volatile int videoWidth, videoHeight, cropLeft, cropTop;
-    /** API level 33 onward: the video and the preview are child surfaces of the window's own (SurfaceControl), placed
-     *  by transactions; a NativeActivity's window has no hardware rendering, which a SurfaceView needs to follow its
-     *  view's moves. */
-    private static SurfaceControl remoteControl, previewControl;
-    private static final int[] previewBox = new int[4];
+    /** The fill's scale at most this over the fit's: 60% of the picture kept across. */
+    private static final double MOST_CROP = 1.6667;
 
     /** Starts the front camera and its encoder; false when the camera or the encoder cannot be had. */
     static boolean start(Context context, int width, int height, int framesPerSecond, int bitsPerSecond,
@@ -125,14 +119,27 @@ final class CallVideo {
             Integer orientation = characteristics.get(CameraCharacteristics.SENSOR_ORIENTATION);
             sensorRotation = orientation != null ? orientation : 0;
             StreamConfigurationMap map = characteristics.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP);
-            // The camera's frames: the size nearest the asked one (its long side the asked long side).
+            // The camera's frames: its whole view (4:3, the owner's choice) nearest the asked long side by three
+            // quarters of it; else the size nearest the asked one.
             int longSide = Math.max(width, height), shortSide = Math.min(width, height);
             Size best = null;
             if (map != null) {
+                int wholeShort = longSide * 3 / 4;
                 for (Size s : map.getOutputSizes(ImageFormat.YUV_420_888)) {
-                    if (best == null || Math.abs(s.getWidth() - longSide) + Math.abs(s.getHeight() - shortSide)
-                            < Math.abs(best.getWidth() - longSide) + Math.abs(best.getHeight() - shortSide)) {
+                    if (s.getWidth() * 3 == s.getHeight() * 4 && (best == null
+                            || Math.abs(s.getWidth() - longSide) < Math.abs(best.getWidth() - longSide))) {
                         best = s;
+                    }
+                }
+                if (best != null && Math.abs(best.getWidth() - longSide) > longSide / 4) {
+                    best = null;
+                }
+                if (best == null) {
+                    for (Size s : map.getOutputSizes(ImageFormat.YUV_420_888)) {
+                        if (best == null || Math.abs(s.getWidth() - longSide) + Math.abs(s.getHeight() - shortSide)
+                                < Math.abs(best.getWidth() - longSide) + Math.abs(best.getHeight() - shortSide)) {
+                            best = s;
+                        }
                     }
                 }
             }
@@ -260,7 +267,10 @@ final class CallVideo {
             format.setInteger(MediaFormat.KEY_FRAME_RATE, fps);
             format.setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 10);
             format.setInteger(MediaFormat.KEY_PROFILE, MediaCodecInfo.CodecProfileLevel.AVCProfileBaseline);
-            format.setInteger(MediaFormat.KEY_LEVEL, MediaCodecInfo.CodecProfileLevel.AVCLevel31);
+            // Level 3.1 holds 3600 macroblocks a frame (720 by 1280); the camera's whole view (960 by 1280) needs 4.
+            int macroblocks = ((encodeWidth + 15) / 16) * ((encodeHeight + 15) / 16);
+            format.setInteger(MediaFormat.KEY_LEVEL, macroblocks > 3600 ? MediaCodecInfo.CodecProfileLevel.AVCLevel4
+                    : MediaCodecInfo.CodecProfileLevel.AVCLevel31);
             if (caps.getEncoderCapabilities().isBitrateModeSupported(
                     MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR)) {
                 format.setInteger(MediaFormat.KEY_BITRATE_MODE, MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR);
@@ -658,25 +668,24 @@ final class CallVideo {
      *  crops to fill it), else the video's shape fitted in it, centred (a landscape camera in a portrait window is
      *  shown whole, with bars). On the activity's thread. */
     private static void fitRemote() {
-        if (remoteControl != null) {
-            geometry(remoteControl, remoteBox, videoWidth, videoHeight, cropLeft, cropTop, false);
-            return;
-        }
         SurfaceView view = remoteView;
         if (view == null || remoteBox[2] <= 0 || remoteBox[3] <= 0) {
             return;
         }
+        // Filling the box (the decoder crops, VIDEO_SCALING_MODE_SCALE_TO_FIT_WITH_CROPPING), but never cutting more
+        // than 40% of the picture across: beyond that the view has the video's shape at that scale, centred, and the
+        // rest are bars (the owner's choice, as on iOS and macOS).
         int x = remoteBox[0], y = remoteBox[1], w = remoteBox[2], h = remoteBox[3];
         int vw = videoWidth, vh = videoHeight;
-        if (vw > 0 && vh > 0 && (vw > vh) != (w > h)) {
-            if ((long) vw * h > (long) vh * w) {
-                int fitted = (int) ((long) w * vh / vw);
-                y += (h - fitted) / 2;
-                h = fitted;
-            } else {
-                int fitted = (int) ((long) h * vw / vh);
-                x += (w - fitted) / 2;
-                w = fitted;
+        if (vw > 0 && vh > 0) {
+            double fit = Math.min((double) w / vw, (double) h / vh), fill = Math.max((double) w / vw, (double) h / vh);
+            if (fill / fit > MOST_CROP) {
+                double scale = fit * MOST_CROP;
+                int sw = (int) Math.round(vw * scale), sh = (int) Math.round(vh * scale);
+                x += (w - sw) / 2;
+                y += (h - sh) / 2;
+                w = sw;
+                h = sh;
             }
         }
         FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(Math.max(1, w), Math.max(1, h),
@@ -745,9 +754,6 @@ final class CallVideo {
 
     private static void placeNow(Activity a, int which, double x, double y, double w, double h, boolean shown) {
         if (!running) {
-            return;
-        }
-        if (android.os.Build.VERSION.SDK_INT >= 33 && placeControl(a, which, x, y, w, h, shown)) {
             return;
         }
         if (!translucent) {
@@ -820,103 +826,6 @@ final class CallVideo {
         view.setVisibility(shown ? android.view.View.VISIBLE : android.view.View.INVISIBLE);
     }
 
-    /** API 33 onward: the child surface `which` of the window's (made the first time, under the window's own layer),
-     *  placed. False when the window has none (the views are used then). */
-    private static boolean placeControl(Activity a, int which, double x, double y, double w, double h, boolean shown) {
-        AttachedSurfaceControl root = a.getWindow().getRootSurfaceControl();
-        if (root == null) {
-            return false;
-        }
-        if (!translucent) {
-            translucent = true;
-            a.getWindow().setFormat(PixelFormat.TRANSLUCENT);
-        }
-        SurfaceControl control = which == 0 ? remoteControl : previewControl;
-        if (control == null) {
-            SurfaceControl.Builder b = new SurfaceControl.Builder().setName(which == 0 ? "ceesafe-call-video"
-                    : "ceesafe-call-preview").setFormat(PixelFormat.RGBA_8888).setHidden(false);
-            if (which == 1) {
-                b.setBufferSize(sourceWidth, sourceHeight);
-            }
-            control = b.build();
-            SurfaceControl.Transaction t = root.buildReparentTransaction(control);
-            if (t == null) {
-                control.release();
-                return false;
-            }
-            // Under the window's own pixels (its layer is 0), the preview over the video.
-            t.setLayer(control, which == 0 ? -2 : -1);
-            t.apply();
-            Surface surface = new Surface(control);
-            if (which == 0) {
-                remoteControl = control;
-                remoteSurface = surface;
-            } else {
-                previewControl = control;
-                previewSurface = surface;
-                Handler handler = cameraHandler;
-                if (handler != null) {
-                    handler.post(CallVideo::openSession);
-                }
-            }
-        }
-        int[] box = which == 0 ? remoteBox : previewBox;
-        box[0] = (int) Math.round(x);
-        box[1] = (int) Math.round(y);
-        box[2] = (int) Math.round(w);
-        box[3] = (int) Math.round(h);
-        SurfaceControl.Transaction t = new SurfaceControl.Transaction();
-        t.setVisibility(control, shown && box[2] > 0 && box[3] > 0);
-        t.apply();
-        if (which == 0) {
-            fitRemote();
-        } else {
-            // The camera's frames are landscape, turned upright on the screen: their middle, cut to the box's shape.
-            geometry(control, box, sourceWidth, sourceHeight, 0, 0, sensorRotation == 90 || sensorRotation == 270);
-        }
-        return true;
-    }
-
-    /** A child surface's buffer (`bw` by `bh` from `left`, `top`; `turned` when the screen shows it turned a quarter)
-     *  shown in `box`: filling it, its middle cut to the box's shape. */
-    @SuppressWarnings("deprecation")
-    private static void geometry(SurfaceControl control, int[] box, int bw, int bh, int left, int top, boolean turned) {
-        if (box[2] <= 0 || box[3] <= 0) {
-            return;
-        }
-        Rect source = null;
-        Rect dest = new Rect(box[0], box[1], box[0] + box[2], box[1] + box[3]);
-        if (bw > 0 && bh > 0) {
-            int sw = turned ? bh : bw, sh = turned ? bw : bh; // as the screen shows it
-            boolean fill = true; // as iOS's aspect fill: the box filled, the picture's middle (the owner's choice)
-            if (fill) {
-                // The part of the picture with the box's shape, in the picture's own (unturned) coordinates.
-                long cw = sw, ch = sh;
-                if ((long) sw * box[3] > (long) sh * box[2]) {
-                    cw = (long) sh * box[2] / box[3];
-                } else {
-                    ch = (long) sw * box[3] / box[2];
-                }
-                int ox = (int) ((sw - cw) / 2), oy = (int) ((sh - ch) / 2);
-                source = turned ? new Rect(left + oy, top + ox, left + oy + (int) ch, top + ox + (int) cw)
-                        : new Rect(left + ox, top + oy, left + ox + (int) cw, top + oy + (int) ch);
-            } else {
-                long fw = box[2], fh = box[3];
-                if ((long) sw * box[3] > (long) sh * box[2]) {
-                    fh = (long) box[2] * sh / sw;
-                } else {
-                    fw = (long) box[3] * sw / sh;
-                }
-                int dx = box[0] + (int) ((box[2] - fw) / 2), dy = box[1] + (int) ((box[3] - fh) / 2);
-                dest = new Rect(dx, dy, dx + (int) fw, dy + (int) fh);
-                source = new Rect(left, top, left + bw, top + bh);
-            }
-        }
-        SurfaceControl.Transaction t = new SurfaceControl.Transaction();
-        t.setGeometry(control, source, dest, Surface.ROTATION_0);
-        t.apply();
-    }
-
     /** Stops the camera, the coders and takes the views away. */
     static void stop() {
         running = false;
@@ -964,26 +873,6 @@ final class CallVideo {
             frameMeta.clear();
         }
         parameterSets = null;
-        if (android.os.Build.VERSION.SDK_INT >= 33) {
-            SurfaceControl.Transaction t = new SurfaceControl.Transaction();
-            boolean any = false;
-            for (SurfaceControl c : new SurfaceControl[] {remoteControl, previewControl}) {
-                if (c != null) {
-                    t.reparent(c, null);
-                    any = true;
-                }
-            }
-            if (any) {
-                t.apply();
-            }
-            for (SurfaceControl c : new SurfaceControl[] {remoteControl, previewControl}) {
-                if (c != null) {
-                    c.release();
-                }
-            }
-            remoteControl = null;
-            previewControl = null;
-        }
         final Activity a = activity;
         final SurfaceView remote = remoteView, preview = previewView;
         final FrameLayout parent = holder;

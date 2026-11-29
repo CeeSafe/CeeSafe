@@ -33,14 +33,16 @@ video.setCamera(false);                       // the camera off: no frames, the 
 ```
 
 - **Sending**: the front camera at `VideoSettings`' size and rate (`call()`: 720 by 1280 portrait, 30 a second,
-  1.5 Mbit/s), encoded by the system as H.264 Constrained Baseline in real time, no frame reordering, an IDR at the
+  1.5 Mbit/s; the phones take their camera's whole 4:3 view, sent as 960 by 1280), encoded by the system as H.264 Constrained Baseline in real time, no frame reordering, an IDR at the
   start, on `requestKeyframe` and otherwise every 300 frames. `take` gives each encoded frame as an Annex B access unit
   (00 00 00 01 before each NAL unit; the SPS and PPS before each IDR), with `keyframe` and its RTP timestamp at 90 kHz
   from the capture clock. At most eight frames wait; a ninth drops the oldest and makes the next an IDR. iOS sends the
   front camera upright and mirrored, as the MAUI app does; macOS its camera as it is (the receiver takes any size).
 - **Receiving**: `show` takes an access unit as `webrtc`'s assembler gives it: frames are dropped until an SPS and
   PPS have come, and a new SPS (another size) starts a new format. The system decodes it and shows it in the remote
-  rectangle, filling it (aspect fill), at once (the program paces).
+  rectangle at once (the program paces), filling it but never cutting more than 40% of the picture across: shapes
+  that differ more (a landscape camera in a portrait window) fill part of the way, the rest black bars (the owner's
+  choice, after both filling and fitting were tried).
 - **Where**: `place(remote, preview)` puts the remote video and the camera's preview (mirrored) at rectangles of the
   window, in points; null hides one. They are layers under the window's pixels: from the first `place`, the window's
   content is a layer of its own above them, and its pixels' alpha is honoured, so CeeUI leaves the rectangles
@@ -56,10 +58,9 @@ video.setCamera(false);                       // the camera off: no frames, the 
   (Baseline, level 3.1, CBR where offered); its output, the codec's parameter sets before each keyframe, waits for
   the program. A MediaCodec decoder, configured from the first SPS and PPS, shows the other side's video, and the
   camera's preview goes to a second surface; from API level 33 both are child surfaces of the window's
-  (SurfaceControl, under its own layer, placed and cropped by transactions in the presented frame's pixels: a
-  NativeActivity's window has no hardware rendering, which a SurfaceView needs to follow its view's moves, and its
-  surface is scaled from the frame's size to the screen's, its children with it); before 33 SurfaceViews in a
-  parent that keeps their transparent-region request (the system left the window undrawn over them). The window is
+  (SurfaceControl, under its own layer, SurfaceViews behind the window, in a parent that keeps their transparent-region request (the system otherwise
+  leaves the window undrawn over them, the call's controls with it), placed in the presented frame's pixels (the
+  window's surface is scaled from the frame's size to the screen's, and its children with it). The window is
   made translucent and presented as RGBA while the video shows. After the decoder starts it drops frames until a
   keyframe, and `show` says so, so that the program asks for one. `requestKeyframe` is
   `PARAMETER_KEY_REQUEST_SYNC_FRAME`, the bitrate `PARAMETER_KEY_VIDEO_BITRATE`.
@@ -100,4 +101,5 @@ video.setCamera(false);                       // the camera off: no frames, the 
 - The Moto's port with the Mac's (2026-11-29): video both ways; on the way the window's controls were cut away over
   the video (the transparent-region request), the video and the preview were placed in the screen's pixels rather
   than the frame's (found by the system's own layer list), and the first picture waited 10 s for the encoder's
-  periodic keyframe (the decoder now asks). The owner chose filling the screen, the picture's middle, everywhere.
+  periodic keyframe (the decoder now asks). Filling the screen whatever the shapes looked zoomed in; filling with at
+  most 40% cut, and the phones' whole 4:3 view, "All look good" on the Moto, the iPhone and the Mac.

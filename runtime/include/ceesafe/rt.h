@@ -1685,7 +1685,11 @@ int64_t ceesafe_host_executable(uint8_t *buffer, uint64_t capacity);
 int64_t ceesafe_host_child_start_with(void const *arguments, uint64_t count, uint32_t streams, const uint64_t *handles,
                                     const uint8_t *kinds, uint32_t handed, void const *environment,
                                     uint8_t const *environment_kinds, uint64_t changes, uint32_t clear,
-                                    uint64_t *handle);
+                                    uint64_t *handle, uint64_t *pipes);
+/* A child's piped streams (ADR 0280; runtime/hosted/ceesafe_rt_io.c says what each returns). */
+int64_t ceesafe_host_pipe_read(uint64_t end, uint8_t *buffer, uint64_t capacity);
+int64_t ceesafe_host_pipe_write(uint64_t end, uint8_t const *bytes, uint64_t length);
+void ceesafe_host_pipe_close(uint64_t end);
 int64_t ceesafe_host_handover_hold(uint32_t kind, uint64_t handle);
 void ceesafe_host_handover_release(uint32_t kind, uint64_t held);
 int64_t ceesafe_host_handover_shutdown(uint64_t held);

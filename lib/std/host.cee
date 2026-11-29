@@ -99,7 +99,16 @@ extern "C" {
         changes: u64,
         clear: u32,
         handle: *mut u64,
+        pipes: *mut u64,
     ) -> i64;
+    // ADR 0280: a piped stream's end; reading and writing wait for the child, so async code calls them through
+    // Async.blocking.
+    @effects(sleep)
+    fn ceesafe_host_pipe_read(end: u64, buffer: *mut u8, capacity: u64) -> i64;
+    @effects(sleep)
+    fn ceesafe_host_pipe_write(end: u64, bytes: *u8, length: u64) -> i64;
+    @effects()
+    fn ceesafe_host_pipe_close(end: u64);
     @effects()
     fn ceesafe_host_argument(index: u64, value: *mut (*u8), valueLength: *mut u64) -> i64;
     @effects()
@@ -149,6 +158,10 @@ public enum ChildStream {
     Inherit,
     /// Nothing: the null device.
     Null,
+    /// A pipe to the parent (ADR 0280): `ChildProcess.takeInput`, `takeOutput` and `takeErrors` give its end. With
+    /// `Process.run`, which waits, the pipe is closed at once (the child reads nothing, and what it writes goes
+    /// nowhere).
+    Piped,
 }
 
 /// What a place of a handover holds (type-system.md §26.18, ADR 0173).
@@ -377,6 +390,44 @@ public struct ChildProcess {
     private pid: u64;
     /// The exit, once `poll` or `wait` has seen it: the system reports it once.
     private ended: ChildExit?;
+    /// The parent's ends of the piped streams (ADR 0280), NO_PIPE once taken or where a stream is not piped.
+    private input: u64;
+    private output: u64;
+    private errors: u64;
+
+    /// The child's standard input, when it is piped (ADR 0280): once; null after, or when it is not piped.
+    public fn takeInput(borrow mut this) -> ChildInput? {
+        let end = this.input;
+        this.input = NO_PIPE;
+        return if (end == NO_PIPE) null else Some(ChildInput { end: end });
+    }
+
+    /// The child's standard output, when it is piped: once; null after, or when it is not piped.
+    public fn takeOutput(borrow mut this) -> ChildOutput? {
+        let end = this.output;
+        this.output = NO_PIPE;
+        return if (end == NO_PIPE) null else Some(ChildOutput { end: end });
+    }
+
+    /// The child's standard error, when it is piped: once; null after, or when it is not piped.
+    public fn takeErrors(borrow mut this) -> ChildOutput? {
+        let end = this.errors;
+        this.errors = NO_PIPE;
+        return if (end == NO_PIPE) null else Some(ChildOutput { end: end });
+    }
+
+    /// The ends not taken, closed.
+    /// Safety: each end is one the runtime gave for this child, which this value alone holds until it is taken.
+    fn closePipes(borrow mut this) {
+        for (end in [this.input, this.output, this.errors]) {
+            if (end != NO_PIPE) {
+                unsafe { ceesafe_host_pipe_close(end); }
+            }
+        }
+        this.input = NO_PIPE;
+        this.output = NO_PIPE;
+        this.errors = NO_PIPE;
+    }
 
     /// The system's id of the process.
     public fn id(borrow this) -> u64 => this.pid;
@@ -442,10 +493,69 @@ public struct ChildProcess {
         return Ok(this.ended);
     }
 
-    /// Ends the hold. A child that still runs goes on, and the runtime forgets it when it has ended.
+    /// Ends the hold, and closes the pipe ends not taken. A child that still runs goes on, and the runtime forgets it
+    /// when it has ended.
     /// Safety: as `poll`; the handle is not used after this.
     drop {
+        this.closePipes();
         unsafe { ceesafe_host_child_forget(this.handle, if (this.ended.isSome()) 1u32 else 0u32); }
+    }
+}
+
+/// No pipe: a stream that is not piped, or an end already taken.
+const NO_PIPE: u64 = 0xFFFFFFFFFFFFFFFF;
+
+/// A child's standard input, piped (type-system.md §26.16, ADR 0280): what is written here, the child reads.
+/// Dropping it closes the pipe, and the child reads the end of its input. Writing waits while the pipe is full: async
+/// code writes through `Async.blocking`.
+@noncopy
+public struct ChildInput {
+    private end: u64;
+
+    /// Writes all of `bytes`, waiting while the pipe is full. `BrokenPipe` once the child no longer reads (it closed
+    /// its input, or ended); no signal is raised.
+    /// Safety: the runtime reads at most the slice's length.
+    public fn write(borrow mut this, bytes: Slice<u8>) -> Result<void, IoError> {
+        var at: usize = 0;
+        while (at < bytes.length) {
+            let rest = bytes[at..];
+            let n = unsafe { ceesafe_host_pipe_write(this.end, rest.ptr, rest.length as u64) };
+            if (n < 0) {
+                return Err(HostServices.hostError(n));
+            }
+            at += truncate<usize>(n);
+        }
+        return Ok();
+    }
+
+    /// Closes the pipe.
+    /// Safety: the end is the one the runtime gave, which this value alone holds.
+    drop {
+        unsafe { ceesafe_host_pipe_close(this.end); }
+    }
+}
+
+/// A child's standard output or error, piped (type-system.md §26.16, ADR 0280): what the child writes, read here.
+/// Reading waits for the child to write: async code reads through `Async.blocking`. Dropping it closes the pipe.
+@noncopy
+public struct ChildOutput {
+    private end: u64;
+
+    /// What the child has written, as much as fits in `into`, waiting until there is some: how many bytes, 0 once the
+    /// child has closed the stream (or ended) and everything was read.
+    /// Safety: the runtime writes at most the slice's length.
+    public fn read(borrow mut this, into: SliceMut<u8>) -> Result<usize, IoError> {
+        let n = unsafe { ceesafe_host_pipe_read(this.end, into.ptr, into.length as u64) };
+        if (n < 0) {
+            return Err(HostServices.hostError(n));
+        }
+        return Ok(truncate<usize>(n));
+    }
+
+    /// Closes the pipe.
+    /// Safety: the end is the one the runtime gave, which this value alone holds.
+    drop {
+        unsafe { ceesafe_host_pipe_close(this.end); }
     }
 }
 
@@ -971,6 +1081,7 @@ public struct HostServices {
         let handles = handover.held;
         let kinds = handover.kinds;
         var handle: u64 = 0;
+        var pipes = [NO_PIPE; 3];
         let pid = unsafe { ceesafe_host_child_start_with(
             texts.view().ptr as *void,
             texts.length as u64,
@@ -983,17 +1094,27 @@ public struct HostServices {
             environment.count,
             environment.clear,
             borrow mut handle as *mut u64,
+            borrow mut pipes[0] as *mut u64,
         ) };
         if (pid < 0) {
             return Err(HostServices.hostError(pid));
         }
-        return Ok(ChildProcess { handle: handle, pid: truncate<u64>(pid), ended: null });
+        return Ok(ChildProcess {
+            handle: handle,
+            pid: truncate<u64>(pid),
+            ended: null,
+            input: pipes[0],
+            output: pipes[1],
+            errors: pipes[2],
+        });
     }
 
     /// Runs the program of `texts` with `options` and waits for it: its status, or 128 plus the signal that ended it.
     fn runTexts(texts: Vector<HostServicesText>, options: borrow ChildOptions) -> Result<i32, IoError> {
         let nothing = Handover.create();
         var child = HostServices.startTexts(texts, options, nothing)?;
+        // A run waits for the child: a pipe no one reads or writes is closed at once, so the child cannot wait on it.
+        child.closePipes();
         return match (child.wait()?) {
             ChildExit.Status(status) => Ok(status),
             ChildExit.Signal(signal) => Ok(128 + signal),
@@ -1024,6 +1145,7 @@ public struct HostServices {
     fn streamBits(stream: ChildStream) -> u32 => match (stream) {
         ChildStream.Inherit => 0,
         ChildStream.Null => 1,
+        ChildStream.Piped => 2,
     };
 
     /// `Process.id()` (ADR 0169): the system's id of this process.

@@ -9,7 +9,11 @@ A program is built that starts itself again as its children (`Process.executable
 3. a child that is ended at once (`kill`): `ChildExit.Signal(9)`;
 4. a program that does not exist: an error, and no child;
 5. a child that is dropped while it runs, with nothing for its streams: the parent ends first, and the child ends
-   by itself three seconds later, not a zombie.
+   by itself three seconds later, not a zombie;
+6. piped streams (ADR 0280): a child that echoes its piped input in capitals to its piped output, and writes to its
+   piped error, until its input ends: what the parent wrote comes back, the error stream is read, each end is taken
+   once; writing to a child that has ended is `BrokenPipe`, not a signal that ends the parent; `Process.run` with
+   piped streams does not wait on them.
 
 The interpreter starts no children: there `Process.spawn` is `IoError.Unsupported`, `Process.id()` is 0 and
 `Process.executable()` is an error, which is checked too.
@@ -40,6 +44,22 @@ fn child(how: StringView) -> i32 {
         Console.writeLine(if (asked is ProcessSignal.Terminate) "child told to terminate" else "child told something else");
         Console.flush();
         return 0;
+    }
+    if (how == "echoes") {
+        // ADR 0280: each line of the piped input back in capitals, a word on the error stream, until the input ends.
+        var line = String.create();
+        var lines: u64 = 0;
+        while (Console.readLine(mut line)!) {
+            var upper = Vector<u8>.create();
+            for (b in line.view().bytes()) {
+                upper.push(if (b >= 'a' && b <= 'z') b - 32 else b)!;
+            }
+            Console.writeLine(StringView.fromUtf8(upper.view()) ?? "?");
+            Console.flush();
+            lines += 1;
+        }
+        Console.writeErrorLine("echoed");
+        return truncate<i32>(lines);
     }
     // "sleeps": for three seconds, unless it is ended first.
     Console.writeLine("child sleeping");
@@ -105,6 +125,58 @@ fn main() {
     // A program that is not there.
     var none = Vector<StringView>.create();
     Console.writeLine(if (Process.spawn("no-such-program-anywhere", none, ChildOptions.quiet()).isErr()) "not found" else "found?");
+    // Piped streams (ADR 0280).
+    var echo = start(me.view(), "echoes", ChildOptions.streams(ChildStream.Piped, ChildStream.Piped, ChildStream.Piped));
+    var input = echo.takeInput()!;
+    var output = echo.takeOutput()!;
+    var errors = echo.takeErrors()!;
+    Console.writeLine(if (echo.takeInput().isNull() && echo.takeOutput().isNull()) "each end once" else "ends twice");
+    input.write("first line\nsecond\n".bytes())!;
+    {
+        let closing = input; // dropped: the child reads the end of its input
+    }
+    var got = Vector<u8>.create();
+    var buffer = [0u8; 64];
+    loop {
+        let n = output.read(mut buffer[..])!;
+        if (n == 0) {
+            break;
+        }
+        got.extend(buffer[..n])!;
+    }
+    // The two lines, joined with " | " to fit one line of the check's output.
+    var joined = Vector<u8>.create();
+    for (b in (StringView.fromUtf8(got.view()) ?? "?").trim().bytes()) {
+        if (b == '\n') {
+            joined.extend(" | ".bytes())!;
+        } else if (b != '\r') {
+            joined.push(b)!;
+        }
+    }
+    Console.write("echoed: ");
+    Console.writeLine(StringView.fromUtf8(joined.view()) ?? "?");
+    var said = [0u8; 64];
+    let m = errors.read(mut said[..])!;
+    Console.writeLine(if ((StringView.fromUtf8(said[..m]) ?? "").trim() == "echoed") "error stream read" else "no error stream");
+    describe(echo.wait()!);
+    // Writing to a child that has ended: an error, and this program goes on.
+    var gone = start(me.view(), "exits", ChildOptions.streams(ChildStream.Piped, ChildStream.Null, ChildStream.Null));
+    var late = gone.takeInput()!;
+    let _ = gone.wait()!;
+    var big = Vector<u8>.create();
+    big.resize(1 << 20, 'x')!;
+    match (late.write(big.view())) {
+        Ok() => { Console.writeLine("wrote to the dead"); }
+        Err(e) => { Console.writeLine(if (e is IoError.BrokenPipe) "broken pipe" else "another error"); }
+    }
+    // A run waits: its pipes are closed, so it ends.
+    var runArguments = Vector<StringView>.create();
+    runArguments.push("child")!;
+    runArguments.push("echoes")!;
+    let ran = Process.runWith(me.view(), runArguments,
+        ChildOptions.streams(ChildStream.Piped, ChildStream.Piped, ChildStream.Null))!;
+    Console.write("run status ");
+    Console.writeLine(ran as i64);
     // One that is dropped while it runs: the parent ends, and the child goes on to its own end.
     let fourth = start(me.view(), "sleeps", ChildOptions.quiet());
     Console.writeLine("done");
@@ -132,6 +204,12 @@ EXPECTED_PARENT = [
     "status 0",
     "signal 9",
     "not found",
+    "each end once",
+    "echoed: FIRST LINE | SECOND",
+    "error stream read",
+    "status 2",
+    "broken pipe",
+    "run status 0",
     "done",
 ]
 EXPECTED_CHILDREN = ["child listening", "child told to terminate"]

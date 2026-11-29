@@ -4665,7 +4665,11 @@ void ceesafe_host_map_fence(void) {
  * ceesafe_host_child_start starts argv[0] (found on PATH) and returns at once: the child's process id, or a negated
  * errno, with `*handle` what the other calls take (POSIX: the id again; Windows: the process's handle). `streams`
  * says what the child's standard input, output and error are, two bits each from bit 0: 0 the parent's, 1 nothing
- * (the null device).
+ * (the null device), 2 a pipe to this process (ADR 0280), whose end is put in `pipes[0..3]` (its descriptor or
+ * handle; UINT64_MAX for a stream that is not piped). The parent's ends are never inherited by a child.
+ * ceesafe_host_pipe_read and _write move bytes through such an end, blocking: the bytes moved (0 from a read: the
+ * child closed its end, or ended), or a negated errno (EPIPE from a write once the child's end is gone: no signal is
+ * raised). ceesafe_host_pipe_close closes it.
  * ceesafe_host_child_poll: 0 while the child runs (never with `wait`, which blocks until it ends), else how it ended:
  * (1 << 32) | its exit status, or (2 << 32) | the signal that ended it; or a negated errno. An exit is reported once:
  * the caller keeps it.
@@ -4682,11 +4686,20 @@ int64_t ceesafe_host_child_start(void const *arguments, uint64_t count, uint32_t
 int64_t ceesafe_host_child_start_with(void const *arguments, uint64_t count, uint32_t streams, const uint64_t *handles,
                                     const uint8_t *kinds, uint32_t handed, void const *environment_texts,
                                     uint8_t const *environment_kinds, uint64_t changes, uint32_t clear,
-                                    uint64_t *handle) {
+                                    uint64_t *handle, uint64_t *pipes) {
     (void)arguments; (void)count; (void)streams; (void)handles; (void)kinds; (void)handed; (void)handle;
-    (void)environment_texts; (void)environment_kinds; (void)changes; (void)clear;
+    (void)environment_texts; (void)environment_kinds; (void)changes; (void)clear; (void)pipes;
     return -(int64_t)EOPNOTSUPP;
 }
+int64_t ceesafe_host_pipe_read(uint64_t end, uint8_t *buffer, uint64_t capacity) {
+    (void)end; (void)buffer; (void)capacity;
+    return -(int64_t)EOPNOTSUPP;
+}
+int64_t ceesafe_host_pipe_write(uint64_t end, uint8_t const *bytes, uint64_t length) {
+    (void)end; (void)bytes; (void)length;
+    return -(int64_t)EOPNOTSUPP;
+}
+void ceesafe_host_pipe_close(uint64_t end) { (void)end; }
 int64_t ceesafe_host_handover_hold(uint32_t kind, uint64_t handle) { (void)kind; (void)handle; return -(int64_t)EOPNOTSUPP; }
 void ceesafe_host_handover_release(uint32_t kind, uint64_t held) { (void)kind; (void)held; }
 int64_t ceesafe_host_handover_shutdown(uint64_t held) { (void)held; return -(int64_t)EOPNOTSUPP; }
@@ -4938,7 +4951,7 @@ static wchar_t *cee_child_environment(const wchar_t *word, const cee_str *texts,
 int64_t ceesafe_host_child_start_with(void const *arguments, uint64_t count, uint32_t streams, const uint64_t *handles,
                                     const uint8_t *kinds, uint32_t handed, void const *environment_texts,
                                     uint8_t const *environment_kinds, uint64_t changes, uint32_t clear,
-                                    uint64_t *handle) {
+                                    uint64_t *handle, uint64_t *pipes) {
     const cee_str *texts = (const cee_str *)arguments;
     if (count == 0u || count > 4097u || handle == NULL || handed > CEE_HANDOVER_PLACES) return -(int64_t)EINVAL;
     cee_handover_read();
@@ -4954,14 +4967,35 @@ int64_t ceesafe_host_child_start_with(void const *arguments, uint64_t count, uin
             nothing = CreateFileW(L"NUL", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &inherit,
                                   OPEN_EXISTING, 0, NULL);
         }
+        /* ADR 0280: a pipe for each piped stream, the child's end inheritable, this process's not. */
+        HANDLE child_end[3] = {NULL, NULL, NULL};
+        HANDLE parent_end[3] = {NULL, NULL, NULL};
+        for (int which = 0; result == 0 && which < 3; which++) {
+            if (((streams >> (2 * which)) & 3u) != 2u) continue;
+            HANDLE readable = NULL, writable = NULL;
+            if (pipes == NULL) {
+                result = -(int64_t)EINVAL;
+            } else if (!CreatePipe(&readable, &writable, &inherit, 0u)) {
+                result = -(int64_t)cee_win_errno(GetLastError());
+            } else {
+                child_end[which] = which == 0 ? readable : writable;
+                parent_end[which] = which == 0 ? writable : readable;
+                if (!SetHandleInformation(parent_end[which], HANDLE_FLAG_INHERIT, 0)) {
+                    result = -(int64_t)cee_win_errno(GetLastError());
+                }
+            }
+        }
         STARTUPINFOW startup;
         PROCESS_INFORMATION process;
         memset(&startup, 0, sizeof startup);
         startup.cb = sizeof startup;
         startup.dwFlags = STARTF_USESTDHANDLES;
-        startup.hStdInput = (streams & 3u) == 1u ? nothing : GetStdHandle(STD_INPUT_HANDLE);
-        startup.hStdOutput = ((streams >> 2) & 3u) == 1u ? nothing : GetStdHandle(STD_OUTPUT_HANDLE);
-        startup.hStdError = ((streams >> 4) & 3u) == 1u ? nothing : GetStdHandle(STD_ERROR_HANDLE);
+        startup.hStdInput = child_end[0] != NULL ? child_end[0]
+                            : (streams & 3u) == 1u ? nothing : GetStdHandle(STD_INPUT_HANDLE);
+        startup.hStdOutput = child_end[1] != NULL ? child_end[1]
+                             : ((streams >> 2) & 3u) == 1u ? nothing : GetStdHandle(STD_OUTPUT_HANDLE);
+        startup.hStdError = child_end[2] != NULL ? child_end[2]
+                            : ((streams >> 4) & 3u) == 1u ? nothing : GetStdHandle(STD_ERROR_HANDLE);
         /* The record of what is handed, under a name of this process's own, and the word that tells the child. */
         wchar_t word[64];
         wchar_t *environment = NULL;
@@ -5039,6 +5073,15 @@ int64_t ceesafe_host_child_start_with(void const *arguments, uint64_t count, uin
         if (section != NULL) (void)CloseHandle(section);
         if (environment != NULL) ceesafe_free(environment, CEE_ALLOC_SYSTEM);
         if (nothing != INVALID_HANDLE_VALUE) (void)CloseHandle(nothing);
+        /* The child has its ends now (or never will): this process keeps its own only when the child started. */
+        for (int which = 0; which < 3; which++) {
+            if (child_end[which] != NULL) (void)CloseHandle(child_end[which]);
+            if (parent_end[which] != NULL && result < 0) (void)CloseHandle(parent_end[which]);
+            if (pipes != NULL) {
+                pipes[which] = parent_end[which] != NULL && result >= 0 ? (uint64_t)(uintptr_t)parent_end[which]
+                                                                        : UINT64_MAX;
+            }
+        }
     }
     if (wide != NULL) ceesafe_free(wide, CEE_ALLOC_SYSTEM);
     if (application != NULL) ceesafe_free(application, CEE_ALLOC_SYSTEM);
@@ -5046,9 +5089,31 @@ int64_t ceesafe_host_child_start_with(void const *arguments, uint64_t count, uin
 }
 
 int64_t ceesafe_host_child_start(void const *arguments, uint64_t count, uint32_t streams, uint64_t *handle) {
-    return ceesafe_host_child_start_with(arguments, count, streams, NULL, NULL, 0u, NULL, NULL, 0u, 0u, handle);
+    return ceesafe_host_child_start_with(arguments, count, streams, NULL, NULL, 0u, NULL, NULL, 0u, 0u, handle, NULL);
 }
 
+/* ADR 0280: the parent's end of a child's pipe. A broken pipe is the end of the child's output, or EPIPE when
+   writing to it. */
+int64_t ceesafe_host_pipe_read(uint64_t end, uint8_t *buffer, uint64_t capacity) {
+    DWORD got = 0;
+    DWORD asked = capacity > 0x40000000u ? 0x40000000u : (DWORD)capacity;
+    if (!ReadFile((HANDLE)(uintptr_t)end, buffer, asked, &got, NULL)) {
+        DWORD failure = GetLastError();
+        return failure == ERROR_BROKEN_PIPE ? 0 : -(int64_t)cee_win_errno(failure);
+    }
+    return (int64_t)got;
+}
+int64_t ceesafe_host_pipe_write(uint64_t end, uint8_t const *bytes, uint64_t length) {
+    DWORD put = 0;
+    DWORD asked = length > 0x40000000u ? 0x40000000u : (DWORD)length;
+    if (!WriteFile((HANDLE)(uintptr_t)end, bytes, asked, &put, NULL)) {
+        DWORD failure = GetLastError();
+        return failure == ERROR_BROKEN_PIPE || failure == ERROR_NO_DATA ? -(int64_t)EPIPE
+                                                                       : -(int64_t)cee_win_errno(failure);
+    }
+    return (int64_t)put;
+}
+void ceesafe_host_pipe_close(uint64_t end) { (void)CloseHandle((HANDLE)(uintptr_t)end); }
 int64_t ceesafe_host_child_poll(uint64_t handle, uint32_t wait) {
     HANDLE process = (HANDLE)(uintptr_t)handle;
     DWORD waited = WaitForSingleObject(process, wait != 0u ? INFINITE : 0u);
@@ -5325,7 +5390,7 @@ static int cee_spawn_only(posix_spawn_file_actions_t *actions, posix_spawnattr_t
 int64_t ceesafe_host_child_start_with(void const *arguments, uint64_t count, uint32_t streams, const uint64_t *handles,
                                     const uint8_t *kinds, uint32_t handed, void const *environment_texts,
                                     uint8_t const *environment_kinds, uint64_t changes, uint32_t clear,
-                                    uint64_t *handle) {
+                                    uint64_t *handle, uint64_t *pipes) {
     const cee_str *texts = (const cee_str *)arguments;
     if (count == 0u || count > 4097u || handle == NULL || handed > CEE_HANDOVER_PLACES) return -(int64_t)EINVAL;
     cee_forgotten_reap(0);
@@ -5357,6 +5422,20 @@ int64_t ceesafe_host_child_start_with(void const *arguments, uint64_t count, uin
                                                             environment_kinds, changes, clear, &owned, &failed)
                                     : NULL;
     if (error == 0 && environment == NULL) error = failed;
+    /* ADR 0280: a pipe for each piped stream, both ends close-on-exec (the child's is moved onto its stream). */
+    int piped[3][2] = {{-1, -1}, {-1, -1}, {-1, -1}};
+    for (int which = 0; error == 0 && which < 3; which++) {
+        if (((streams >> (2 * which)) & 3u) != 2u) continue;
+        if (pipes == NULL || pipe(piped[which]) != 0) {
+            error = pipes == NULL ? EINVAL : errno;
+            break;
+        }
+        cee_cloexec(piped[which][0]);
+        cee_cloexec(piped[which][1]);
+#ifdef F_SETNOSIGPIPE
+        if (which == 0) (void)fcntl(piped[0][1], F_SETNOSIGPIPE, 1); /* EPIPE, not SIGPIPE, when the child is gone */
+#endif
+    }
     int64_t result = 0;
     if (error != 0) {
         result = -(int64_t)error;
@@ -5370,7 +5449,16 @@ int64_t ceesafe_host_child_start_with(void const *arguments, uint64_t count, uin
         if (started == 0) {
             started = posix_spawnattr_init(&attributes);
             if (started == 0) {
-                if ((streams & 3u) == 1u) started = posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0);
+                /* The pipes first, onto 0, 1 and 2: what is handed then moves onto 3, 4, ... over the ends left. */
+                for (int which = 0; started == 0 && which < 3; which++) {
+                    if (piped[which][0] >= 0) {
+                        started = posix_spawn_file_actions_adddup2(&actions, which == 0 ? piped[0][0] : piped[which][1],
+                                                                   which);
+                    }
+                }
+                if (started == 0 && (streams & 3u) == 1u) {
+                    started = posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0);
+                }
                 if (started == 0 && ((streams >> 2) & 3u) == 1u) {
                     started = posix_spawn_file_actions_addopen(&actions, 1, "/dev/null", O_WRONLY, 0);
                 }
@@ -5400,6 +5488,22 @@ int64_t ceesafe_host_child_start_with(void const *arguments, uint64_t count, uin
             result = (int64_t)pid;
         }
     }
+    /* The child has its ends now (or never will): this process keeps its own only when the child started. */
+    for (int which = 0; which < 3; which++) {
+        if (piped[which][0] < 0) {
+            if (pipes != NULL) pipes[which] = UINT64_MAX;
+            continue;
+        }
+        int child_end = which == 0 ? piped[0][0] : piped[which][1];
+        int parent_end = which == 0 ? piped[0][1] : piped[which][0];
+        (void)close(child_end);
+        if (result < 0) {
+            (void)close(parent_end);
+            pipes[which] = UINT64_MAX;
+        } else {
+            pipes[which] = (uint64_t)parent_end;
+        }
+    }
     cee_child_environment_free(environment, owned);
     for (uint64_t i = 0; i < made; i++) ceesafe_free(argv[i], CEE_ALLOC_SYSTEM);
     ceesafe_free(argv, CEE_ALLOC_SYSTEM);
@@ -5407,8 +5511,53 @@ int64_t ceesafe_host_child_start_with(void const *arguments, uint64_t count, uin
 }
 
 int64_t ceesafe_host_child_start(void const *arguments, uint64_t count, uint32_t streams, uint64_t *handle) {
-    return ceesafe_host_child_start_with(arguments, count, streams, NULL, NULL, 0u, NULL, NULL, 0u, 0u, handle);
+    return ceesafe_host_child_start_with(arguments, count, streams, NULL, NULL, 0u, NULL, NULL, 0u, 0u, handle, NULL);
 }
+
+/* ADR 0280: the parent's end of a child's pipe. */
+int64_t ceesafe_host_pipe_read(uint64_t end, uint8_t *buffer, uint64_t capacity) {
+    size_t asked = capacity > (uint64_t)0x40000000u ? (size_t)0x40000000u : (size_t)capacity;
+    ssize_t got;
+    do {
+        got = read((int)end, buffer, asked);
+    } while (got < 0 && errno == EINTR);
+    return got < 0 ? -(int64_t)errno : (int64_t)got;
+}
+
+int64_t ceesafe_host_pipe_write(uint64_t end, uint8_t const *bytes, uint64_t length) {
+    size_t asked = length > (uint64_t)0x40000000u ? (size_t)0x40000000u : (size_t)length;
+    ssize_t put;
+#ifdef F_SETNOSIGPIPE
+    do {
+        put = write((int)end, bytes, asked);
+    } while (put < 0 && errno == EINTR);
+#else
+    /* A pipe whose reader is gone raises SIGPIPE, which would end this program: blocked for the write, and taken
+       back if the write raised it (and it was not already pending). */
+    sigset_t only, before, pending;
+    (void)sigemptyset(&only);
+    (void)sigaddset(&only, SIGPIPE);
+    (void)sigpending(&pending);
+    int was_pending = sigismember(&pending, SIGPIPE) == 1;
+    (void)pthread_sigmask(SIG_BLOCK, &only, &before);
+    do {
+        put = write((int)end, bytes, asked);
+    } while (put < 0 && errno == EINTR);
+    int failure = errno;
+    if (put < 0 && failure == EPIPE && !was_pending) {
+        (void)sigpending(&pending);
+        if (sigismember(&pending, SIGPIPE) == 1) {
+            int taken = 0;
+            (void)sigwait(&only, &taken);
+        }
+    }
+    (void)pthread_sigmask(SIG_SETMASK, &before, NULL);
+    errno = failure;
+#endif
+    return put < 0 ? -(int64_t)errno : (int64_t)put;
+}
+
+void ceesafe_host_pipe_close(uint64_t end) { (void)close((int)end); }
 
 int64_t ceesafe_host_child_poll(uint64_t handle, uint32_t wait) {
     cee_forgotten_reap(0);

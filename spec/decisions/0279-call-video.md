@@ -51,11 +51,18 @@ video.setCamera(false);                       // the camera off: no frames, the 
   sets, each sample shown at once); AVCaptureVideoPreviewLayer for the preview. AVFoundation, CoreMedia and
   VideoToolbox are opened at the first call, so no program links them. iOS's audio session is the call's (ADR 0277),
   and the capture session does not configure it.
-- **Android**: `CallVideo.java`: Camera2's front camera into a MediaCodec H.264 encoder's input surface (through a GL
-  pass that turns and crops the frame upright, as the MAUI app's GlRotatingEncoderInput does), its output (csd-0 and
-  csd-1 before each IDR) to the program; a MediaCodec decoder onto a SurfaceView under the window's view, configured
-  from the first SPS and PPS; a TextureView preview. `requestKeyframe` is `PARAMETER_KEY_REQUEST_SYNC_FRAME`, the
-  bitrate `PARAMETER_KEY_VIDEO_BITRATE`.
+- **Android**: `CallVideo.java`: Camera2's front camera into an ImageReader (YUV 4:2:0), each frame turned upright
+  (portrait, by the sensor's orientation) into the encoder's NV12 or I420 and fed to a MediaCodec H.264 encoder
+  (Baseline, level 3.1, CBR where offered); its output, the codec's parameter sets before each keyframe, waits for
+  the program. A MediaCodec decoder, configured from the first SPS and PPS, shows the other side's video, and the
+  camera's preview goes to a second surface; from API level 33 both are child surfaces of the window's
+  (SurfaceControl, under its own layer, placed and cropped by transactions in the presented frame's pixels: a
+  NativeActivity's window has no hardware rendering, which a SurfaceView needs to follow its view's moves, and its
+  surface is scaled from the frame's size to the screen's, its children with it); before 33 SurfaceViews in a
+  parent that keeps their transparent-region request (the system left the window undrawn over them). The window is
+  made translucent and presented as RGBA while the video shows. After the decoder starts it drops frames until a
+  keyframe, and `show` says so, so that the program asks for one. `requestKeyframe` is
+  `PARAMETER_KEY_REQUEST_SYNC_FRAME`, the bitrate `PARAMETER_KEY_VIDEO_BITRATE`.
 - **The permission** is the camera's, dialog kind 15 (the code scanner's, ADR 0274), now on macOS too: asked once,
   `Resources` when refused.
 - **Elsewhere** (Windows, Linux, FreeBSD): `Unsupported`; the interpreter has no window.
@@ -88,4 +95,9 @@ video.setCamera(false);                       // the camera off: no frames, the 
   it presents images that keep their alpha.
 - Marivil's port on the Mac in a video call with the MAUI app on the owner's iPhone (2026-11-29), each side calling
   the other: video both ways ("Perfect! It worked.").
-- Then the phones: the iPhone's port, and Android.
+- The iPhone's port in video calls with the Mac's (2026-11-29), answered in the app or on iOS's call screen: video both
+  ways ("It's working").
+- The Moto's port with the Mac's (2026-11-29): video both ways; on the way the window's controls were cut away over
+  the video (the transparent-region request), the video and the preview were placed in the screen's pixels rather
+  than the frame's (found by the system's own layer list), and the first picture waited 10 s for the encoder's
+  periodic keyframe (the decoder now asks). The owner chose filling the screen, the picture's middle, everywhere.

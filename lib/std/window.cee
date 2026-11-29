@@ -2203,7 +2203,8 @@ public struct CallVideo {
     }
 
     /// The other side's access unit (Annex B, as `webrtc`'s assembler gives it), decoded and shown in the remote
-    /// rectangle: whether it was shown (frames before an SPS and PPS are dropped).
+    /// rectangle: whether it was shown. False while the decoder waits for a keyframe (before the first SPS and PPS,
+    /// or after the system's decoder started again): ask the other side for one (a PLI).
     /// Safety: the runtime reads `accessUnit.length` bytes.
     public fn show(borrow mut this, accessUnit: Slice<u8>) -> bool =>
         unsafe { ceesafe_call_video_show(this.handle, accessUnit.ptr, accessUnit.length as u64) } == 1;

@@ -1,0 +1,13 @@
+// ADR 0285 §3.3: a tuple type is written only as a function's result (and as its `Result`'s first argument): not as
+// a parameter's, a field's or another generic's argument, and not inside a tuple (N0100 each).
+fn parameter(p: (i32, i32)) -> i32 => 0; // error[N0100]
+
+struct Holder {
+    p: (i32, i32); // error[N0100]
+}
+
+fn inVector() -> Vector<(i32, i32)> => Vector<i32>.create(); // error[N0100]
+
+fn nested() -> ((i32, i32), i32) => ((1, 2), 3); // error[N0100]
+
+fn main() {}

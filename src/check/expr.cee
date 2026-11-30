@@ -4,9 +4,45 @@
 
 fn appendQuotedType(message: borrow mut Vector<u8>, c: borrow Checker, typ: u32) -> Result<void, AllocError> {
     appendText(message, "'")?;
-    appendBytes(message, c.typeName(typ))?;
+    appendTypeText(message, c, c.typeName(typ))?;
     return appendText(message, "'");
 }
+
+/// A type's name as a program writes it: lib/core's `Tuple2<A, B>` as `(A, B)` (ADR 0285 §3.3), at any depth. When
+/// the program has a struct of its own named Tuple2 to Tuple6, names are written as they are, so that one of its
+/// would never be shown as a tuple.
+fn appendTypeText(out: borrow mut Vector<u8>, c: borrow Checker, name: Slice<u8>) -> Result<void, AllocError> {
+    if (c.ownTupleNames) {
+        return appendBytes(out, name);
+    }
+    var closers = Vector<bool>.create(); // for each open `<`: whether it opened a tuple
+    var k: usize = 0;
+    while (k < name.length) {
+        let b = name[k];
+        let atWord = k == 0 || !isNameByte(name[k - 1]);
+        if (atWord && k + 7 <= name.length && name[k..k + 5] == "Tuple".bytes() && name[k + 5] >= '2' &&
+            name[k + 5] <= '6' && name[k + 6] == '<') {
+            out.push('(')?;
+            closers.push(true)?;
+            k += 7;
+            continue;
+        }
+        if (b == '<') {
+            closers.push(false)?;
+        } else if (b == '>' && (k == 0 || name[k - 1] != '-') && closers.length > 0) {
+            let tuple = closers[closers.length - 1];
+            closers.truncate(closers.length - 1);
+            out.push(if (tuple) ')' else '>')?;
+            k += 1;
+            continue;
+        }
+        out.push(b)?;
+        k += 1;
+    }
+    return Ok();
+}
+
+fn isNameByte(b: u8) -> bool => (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_';
 
 fn appendQuotedName(message: borrow mut Vector<u8>, c: borrow Checker, symbol: u32) -> Result<void, AllocError> {
     appendText(message, "'")?;
@@ -881,7 +917,11 @@ fn checkOperatorApplies(c: borrow mut Checker, op: BinaryOp, typ: u32, span: Spa
         if ((index == 2 || index == 3) && (c.types.is(typ, TypeKind.Struct) || c.types.is(typ, TypeKind.Enum))) {
             appendText(
                 mut message,
-                "; a struct or an enum with payloads has '==' once its declaration has '@derive(Equal)' (type-system.md §28.7)",
+                if (isTupleType(
+                    c,
+                    typ,
+                )) "; tuples are not compared: take them apart and compare their values (ADR 0285 §3.3)"
+                    else "; a struct or an enum with payloads has '==' once its declaration has '@derive(Equal)' (type-system.md §28.7)",
             )?;
         }
         c.error(invalidOperandTypes(), span.start, span.end, message)?;
@@ -2489,6 +2529,16 @@ fn synthMember(c: borrow mut Checker, target: u32, member: u32, span: Span, expe
         if (measured != none()) {
             return Ok(measured);
         }
+    }
+    if (isTupleType(c, valueType)) {
+        // A tuple's values have no names (ADR 0285 §2): it is taken apart.
+        var message = Vector<u8>.create();
+        appendText(
+            mut message,
+            "a tuple has no fields: take it apart, 'let (a, b) = value;', or match it, 'match (value) { (a, b) => … }' (ADR 0285)",
+        )?;
+        c.error(unknownField(), span.start, span.end, message)?;
+        return c.errorResult(span.start, span.end);
     }
     let field = resolveField(c, valueType, member)?;
     if (field == none()) {

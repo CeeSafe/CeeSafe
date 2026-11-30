@@ -149,6 +149,7 @@ fn checkProgramWith(
         fileItems: Map<Word, Entity>.create(),
         privateItems: Map<Word, Entity>.create(),
         coreItems: Map<Word, Entity>.create(),
+        ownTupleNames: false,
         builtins: Map<Word, u32>.create(),
         builtinNames: Vector<u32>.create(),
         structs: Vector<StructEntry>.create(),
@@ -605,6 +606,9 @@ fn entityFileOf(c: borrow Checker, entity: Entity) -> u32 {
 /// package's file is the file's (ADR 0230), and the first of each name is also kept for N0296 in the other files.
 fn ownItem(c: borrow mut Checker, symbol: u32, entity: Entity) -> Result<void, AllocError> {
     let key = Word { value: symbol as u64 };
+    if (!isLibraryFile(c) && namesTupleStruct(c.name(symbol))) {
+        c.ownTupleNames = true;
+    }
     if (isLibraryFile(c)) {
         c.coreItems.put(key, entity)?;
     } else if (privateFileOf(c, entity) != none() && !isEntryName(c, symbol)) {

@@ -1888,6 +1888,27 @@ fn checkStructPattern(
         let d = borrow c.types.structs[definition as usize];
         usable = !d.isUnion && !d.isImported && !d.isClosureEnvironment;
     }
+    let tuplePattern = path.parts.count == 1 && isTupleSymbol(
+        c,
+        c.front.ast.idents[c.front.ast.at(path.parts, 0) as usize].symbol,
+    );
+    if (tuplePattern && (!usable || !namesStruct(c, path, typ))) {
+        // `let (a, b) = v;` or `(p, q) =>` on a value that is no tuple, or one of another number (ADR 0285 §3.3).
+        var message = Vector<u8>.create();
+        if (isTupleType(c, typ)) {
+            appendText(mut message, "this pattern takes apart ")?;
+            appendDecimal(mut message, fields.count as u64)?;
+            appendText(mut message, " values, and the value has ")?;
+            appendDecimal(mut message, c.types.structs[definition as usize].fields.length as u64)?;
+            appendText(mut message, ", ")?;
+        } else {
+            appendText(mut message, "a tuple pattern needs a tuple, but the value has type ")?;
+        }
+        appendQuotedType(mut message, c, shownType(c, typ, reference))?;
+        c.error(typeMismatch(), span.start, span.end, message)?;
+        failed = true;
+        return c.hir.addPattern(HirPattern.Wildcard);
+    }
     if (!usable) {
         var message = Vector<u8>.create();
         appendText(mut message, "a struct pattern needs a struct, but the value has type ")?;

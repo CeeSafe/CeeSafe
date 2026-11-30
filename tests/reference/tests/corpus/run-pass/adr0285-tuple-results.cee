@@ -1,0 +1,100 @@
+// ADR 0285 §3.3: results of several values. A tuple type is written as a function's result, `-> (A, B)`,
+// `-> (A, B)?`, `-> Result<(A, B), E>`, and a function type's; a tuple value where it is returned, as a function's
+// body, or passed (`Ok((a, b))`, `Some((a, b))`, a type parameter's); `let (a, b) = f()?;` and tuple patterns under
+// `Some` and `Ok` take one apart, and `let t = f();` holds one. Expected values worked by hand.
+enum ParseError {
+    Empty,
+    NoColon,
+}
+
+fn divide(n: u32, d: u32) -> (u32, u32) => (n / d, n % d);
+
+fn split(text: StringView) -> Result<(StringView, StringView), ParseError> {
+    if (text.length == 0) {
+        return Err(ParseError.Empty);
+    }
+    let at = text.indexOf(":") ?? { return Err(ParseError.NoColon); };
+    return Ok((text[0..at], text[at + 1..]));
+}
+
+fn owned() -> Result<(String, usize), AllocError> {
+    var s = String.create();
+    s.append("hello")?;
+    return Ok((s, 5));
+}
+
+fn sum() -> Result<usize, ParseError> {
+    let (key, value) = split("name:value")?;
+    Console.writeLine(key);
+    Console.writeLine(value);
+    return Ok(key.length + value.length);
+}
+
+fn swap<A, B>(first: A, second: B) -> (B, A) => (second, first);
+
+fn apply(f: fn(i32) -> (i32, i32), n: i32) -> i32 {
+    let (a, b) = f(n);
+    return a * b;
+}
+
+fn halves(n: i32) -> (i32, i32) => (n / 2, n - n / 2);
+
+async fn later(n: u32) -> (u32, bool) => (n + 1, n % 2 == 0);
+
+fn minMax(values: Slice<i32>) -> (i32, i32)? {
+    if (values.length == 0) {
+        return null;
+    }
+    var lo = values[0];
+    var hi = values[0];
+    for (v in values) {
+        lo = if (v < lo) v else lo;
+        hi = if (v > hi) v else hi;
+    }
+    return Some((lo, hi));
+}
+
+fn main() {
+    let (q, r) = divide(17, 5);
+    Console.writeLine(q * 10 + r);
+    Console.writeLine(sum()!);
+    let (text, n) = owned()!;
+    Console.writeLine(text.view());
+    Console.writeLine(n as u64);
+    let held = divide(9, 2);
+    let (hq, hr) = held;
+    Console.writeLine(hq + hr);
+    match (split("x")) {
+        Ok((k, _)) => { Console.writeLine(k); }
+        Err(ParseError.NoColon) => { Console.writeLine("no colon"); }
+        Err(_) => {}
+    }
+    let (x, y) = swap(1u8, "one");
+    Console.writeLine(x);
+    Console.writeLine(y as u32);
+    Console.writeLine(apply(halves, 9));
+    let (m, even) = Async.run(later(41));
+    Console.writeLine(m);
+    Console.writeLine(even);
+    let values = [4, -2, 9, 3];
+    let Some((lo, hi)) = minMax(values[..]) else {
+        return;
+    };
+    Console.writeLine(lo + hi);
+    Console.writeLine(minMax(values[0..0]) == null);
+}
+// expect-stdout: 32
+// expect-stdout: name
+// expect-stdout: value
+// expect-stdout: 9
+// expect-stdout: hello
+// expect-stdout: 5
+// expect-stdout: 5
+// expect-stdout: no colon
+// expect-stdout: one
+// expect-stdout: 1
+// expect-stdout: 20
+// expect-stdout: 42
+// expect-stdout: false
+// expect-stdout: 7
+// expect-stdout: true

@@ -1,0 +1,18 @@
+// ADR 0285 §3.3: a tuple has no fields and no `==`; a tuple pattern takes apart a tuple of as many values; a tuple
+// is not a value of another type. Messages write a tuple's type as `(A, B)`.
+fn two() -> (i32, i32) => (1, 2);
+
+fn three() -> (i32, i32, i32) => (1, 2, 3);
+
+fn one() -> i32 => 1;
+
+fn wrong() -> (u32, u32) => (1, "x"); // error[N0205]
+
+fn main() {
+    let t = two();
+    Console.writeLine(t.item0);        // error[N0230]
+    Console.writeLine(two() == two()); // error[N0207]
+    let (a, b) = three();              // error[N0205]
+    let (c, d) = one();                // error[N0205]
+    let x: i32 = two();                // error[N0205]
+}

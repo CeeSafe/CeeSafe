@@ -1,6 +1,7 @@
 // ADR 0285 §3.2: what a tuple may not be. An arm of a match on several values is a tuple pattern of as many, or `_`;
-// `let (a, b) = …` takes apart values written as a tuple there; a tuple has two to six values; a tuple that is kept
-// is a struct with names (N0100 each, and nothing after it).
+// `let (a, b) = (…)` takes apart a tuple of as many values; a tuple has two to six values; a tuple that is kept is a
+// struct with names (N0100 each, and nothing after it). (`let (a, b) = two();` with `two` not a tuple's function is
+// the checker's since stage 3: check-fail/adr0285-tuple-results.cee.)
 fn arms(a: i32, b: i32) -> i32 {
     match (a, b) {
         (x, y, z) => { return x; } // error[N0100]
@@ -8,10 +9,7 @@ fn arms(a: i32, b: i32) -> i32 {
     }
 }
 
-fn two() -> i32 => 2;
-
 fn lets() {
-    let (a, b) = two(); // error[N0100]
     let (c, d) = (1, 2, 3); // error[N0100]
     let kept = (1, 2); // error[N0100]
 }

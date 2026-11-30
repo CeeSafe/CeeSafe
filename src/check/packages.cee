@@ -1008,6 +1008,14 @@ fn isTupleType(c: borrow Checker, t: u32) -> bool {
     };
 }
 
+/// Whether `symbol` is `<tuple2>` to `<tuple6>`, a name only the parser gives a tuple (ADR 0285).
+fn isTupleSymbol(c: borrow Checker, symbol: u32) -> bool {
+    return match (tupleItem(c, symbol)) {
+        Entity.None => false,
+        _ => true,
+    };
+}
+
 /// Whether `text` is the name of lib/core's struct behind a tuple, `Tuple2` to `Tuple6` (ADR 0285).
 fn namesTupleStruct(text: Slice<u8>) -> bool =>
     text.length == 6 && text[0..5] == "Tuple".bytes() && text[5] >= '2' && text[5] <= '6';

@@ -135,6 +135,12 @@ struct Parser {
     /// While a condition written without its parentheses is parsed (`if x > 2 {`, reported): a name before `{` is
     /// the condition's end, not a struct literal.
     noStructLiteral: bool;
+    /// ADR 0285 §3.3: a tuple type may be written here (a function's result, and the first argument of its
+    /// `Result`); and the first argument of the generic type being parsed may be one.
+    tupleTypes: bool;
+    resultTuple: bool;
+    /// ADR 0285 §3.3: the expression being parsed may be a tuple, `(a, b)` (returned, a function's body, an argument).
+    tupleValue: bool;
     nesting: u32;
     tooDeep: bool;
     semicolonFixable: bool; // false while ending an expression statement that is not a call
@@ -800,7 +806,7 @@ struct Parser {
         }
         this.expect(TokenKind.CloseParen)?;
 
-        let returnType = if (this.eat(TokenKind.Arrow)) this.parseType()? else none();
+        let returnType = if (this.eat(TokenKind.Arrow)) this.parseResultType()? else none();
 
         var body = none();
         var expressionBody = none();
@@ -810,7 +816,7 @@ struct Parser {
         } else if (this.at(TokenKind.OpenBrace)) {
             body = this.parseBlock()?;
         } else if (this.eat(TokenKind.FatArrow)) {
-            expressionBody = this.parseExpr()?;
+            expressionBody = this.parseTupleOrExpr()?;
             this.expect(TokenKind.Semicolon)?;
         } else {
             this.errorFound(expectedToken(), "expected '{' or '=>', found ", "")?;
@@ -1636,7 +1642,7 @@ struct Parser {
             }
             this.expect(TokenKind.FnKeyword)?;
             let parameters = this.parseTypeList()?;
-            let result = if (this.eat(TokenKind.Arrow)) this.parseType()? else none();
+            let result = if (this.eat(TokenKind.Arrow)) this.parseResultType()? else none();
             return this.front.ast.addType(
                 TypeNode.Function(attributes, parameters, result),
                 start,
@@ -1683,14 +1689,28 @@ struct Parser {
             );
         }
         if (this.at(TokenKind.OpenParen)) {
-            // A parenthesised type: `borrow (T?)` is a reference to an optional (M11, type-system.md §22.1).
+            // A parenthesised type: `borrow (T?)` is a reference to an optional (M11, type-system.md §22.1). With
+            // commas, as a function's result, a tuple type (ADR 0285 §3.3): `-> (A, B)`, `-> Result<(A, B), E>`.
             let start = this.advance().start;
+            let allowed = this.tupleTypes;
+            this.tupleTypes = false; // no tuple inside a tuple, or inside a parenthesised type
             let inner = this.parseType()?;
+            if (this.at(TokenKind.Comma) && allowed) {
+                var items = Vector<u32>.create();
+                items.push(inner)?;
+                while (this.eat(TokenKind.Comma) && !this.at(TokenKind.CloseParen)) {
+                    items.push(this.parseType()?)?;
+                }
+                this.expect(TokenKind.CloseParen)?;
+                this.tupleTypes = allowed;
+                return this.tupleType(start, items);
+            }
+            this.tupleTypes = allowed;
             if (this.at(TokenKind.Comma)) {
                 this.errorFound(
                     expectedToken(),
                     "expected ')', found ",
-                    ": CeeSafe has no tuple types; declare a struct for the values and name it here",
+                    ": a tuple type is written only as a function's result, '-> (A, B)' or '-> Result<(A, B), E>' (ADR 0285); for values kept together, declare a struct and name it here",
                 )?;
             }
             this.expect(TokenKind.CloseParen)?;
@@ -1750,7 +1770,12 @@ struct Parser {
             let primitive = !sameKind(this.peek(1).kind, TokenKind.Dot) && this.isPrimitiveTypeName(this.current());
             let name = this.parseQualifiedName()?;
             if (this.at(TokenKind.Less) && !primitive) {
+                let saved = this.tupleTypes;
+                this.tupleTypes = false;
+                this.resultTuple = saved && this.namesResult(name); // `-> Result<(A, B), E>` (ADR 0285 §3.3)
                 let arguments = this.parseGenericArguments()?;
+                this.tupleTypes = saved;
+                this.resultTuple = false;
                 return this.front.ast.addType(TypeNode.Generic(name, arguments), name.start, this.endFrom(name.start));
             }
             return this.front.ast.addType(TypeNode.Named(name), name.start, name.end);
@@ -1945,7 +1970,7 @@ struct Parser {
                 this.advance();
                 let value = if (this.at(
                     TokenKind.Semicolon,
-                ) || this.at(TokenKind.CloseBrace)) none() else this.parseExpr()?;
+                ) || this.at(TokenKind.CloseBrace)) none() else this.parseTupleOrExpr()?;
                 this.expect(TokenKind.Semicolon)?;
                 return this.front.ast.addStmt(StmtNode.Return(value), start, this.endFrom(start));
             }
@@ -2681,23 +2706,17 @@ struct Parser {
             let value = this.parseExpr()?;
             return this.finishLetElse(start, pattern, value);
         }
-        // `let (p1, …, pn) = (e1, …, en);` (ADR 0285 §3.2): values written as a tuple, taken apart where they are.
+        // `let (p1, …, pn) = (e1, …, en);` (ADR 0285 §3.2), taken apart where it is written, or a value of a tuple
+        // type, `let (a, b) = f()?;` (§3.3), which the checker takes apart as any struct.
         let valueStart = this.current().start;
-        let value = if (this.at(TokenKind.OpenParen)) this.parseScrutinee()? else this.parseExpr()?;
+        let value = this.parseTupleOrExpr()?;
         let given = this.tupleValueCount(value);
-        if (given != values) {
+        if (given != 0 && given != values) {
             var message = Vector<u8>.create();
-            if (given == 0) {
-                appendText(
-                    mut message,
-                    "a tuple pattern takes apart values written as a tuple where it is, 'let (a, b) = (x, y);' (ADR 0285 §3.2); to name one value, write 'let a = …;'",
-                )?;
-            } else {
-                appendText(mut message, "this pattern takes apart ")?;
-                appendDecimal(mut message, values as u64)?;
-                appendText(mut message, " values, and the tuple has ")?;
-                appendDecimal(mut message, given as u64)?;
-            }
+            appendText(mut message, "this pattern takes apart ")?;
+            appendDecimal(mut message, values as u64)?;
+            appendText(mut message, " values, and the tuple has ")?;
+            appendDecimal(mut message, given as u64)?;
             this.error(expectedToken(), valueStart, this.endFrom(valueStart), message)?;
         }
         return this.finishLetElse(start, pattern, value);
@@ -2852,6 +2871,46 @@ struct Parser {
         }
         let range = this.list(fields)?;
         return this.front.ast.addExpr(ExprNode.StructLiteral(name, range, emptyRange()), start, this.endFrom(start));
+    }
+
+    /// A function's result type (ADR 0285 §3.3): where a tuple type may be written, `(A, B)`, `(A, B)?` and as
+    /// `Result`'s first argument.
+    fn parseResultType(borrow mut this) -> Result<u32, AllocError> {
+        let saved = this.tupleTypes;
+        this.tupleTypes = true;
+        let result = this.parseType();
+        this.tupleTypes = saved;
+        return result;
+    }
+
+    /// An expression that may be a tuple, `(a, b)` (ADR 0285 §3.3): a value returned, a function's body, an argument.
+    fn parseTupleOrExpr(borrow mut this) -> Result<u32, AllocError> {
+        this.tupleValue = true;
+        let result = this.parseExpr();
+        this.tupleValue = false;
+        return result;
+    }
+
+    /// Whether `name` is `Result`, whose first argument may be a tuple in a result (ADR 0285 §3.3).
+    fn namesResult(borrow this, name: QualifiedName) -> bool {
+        if (name.parts.count != 1) {
+            return false;
+        }
+        let id = this.front.ast.idents[this.front.ast.at(name.parts, 0) as usize];
+        return sameText(this.front.symbols.name(Symbol { id: id.symbol }), "Result");
+    }
+
+    /// A tuple type, `(A, B)` (ADR 0285 §3.3): lib/core's TupleN with these arguments.
+    fn tupleType(borrow mut this, start: u32, items: borrow Vector<u32>) -> Result<u32, AllocError> {
+        if (!this.tupleArity(items.length, start)?) {
+            return Ok(items[0]);
+        }
+        let name = this.tupleName(items.length, start)?;
+        var parts = Vector<u32>.create();
+        parts.push(name)?;
+        let path = QualifiedName { parts: this.list(parts)?, start: start, end: start };
+        let arguments = this.list(items)?;
+        return this.front.ast.addType(TypeNode.Generic(path, arguments), start, this.endFrom(start));
     }
 
     /// A tuple pattern, `(p1, …, pn)` (ADR 0285 §3.2): a struct pattern of lib/core's TupleN, every field named.
@@ -3354,7 +3413,7 @@ struct Parser {
                             )?,
                         )?;
                     } else {
-                        arguments.push(this.parseExpr()?)?;
+                        arguments.push(this.parseTupleOrExpr()?)?; // `Ok((a, b))` (ADR 0285 §3.3)
                     }
                     if (!this.eat(TokenKind.Comma)) {
                         break;
@@ -3421,6 +3480,8 @@ struct Parser {
 
     fn parsePrimary(borrow mut this) -> Result<u32, AllocError> {
         let token = this.current();
+        let allowTuple = this.tupleValue; // the expression's first operand only (parseTupleOrExpr)
+        this.tupleValue = false;
         match (token.kind) {
             TokenKind.IntLiteral => {
                 this.advance();
@@ -3459,6 +3520,15 @@ struct Parser {
                 this.noStructLiteral = false;
                 let inner = this.parseExpr()?;
                 this.noStructLiteral = savedLiteral;
+                if (this.at(TokenKind.Comma) && allowTuple) {
+                    var values = Vector<u32>.create();
+                    values.push(inner)?;
+                    while (this.eat(TokenKind.Comma) && !this.at(TokenKind.CloseParen)) {
+                        values.push(this.parseExpr()?)?;
+                    }
+                    this.expect(TokenKind.CloseParen)?;
+                    return this.tupleLiteral(token.start, values);
+                }
                 if (this.at(TokenKind.Comma)) {
                     this.errorFound(
                         expectedToken(),
@@ -3753,18 +3823,49 @@ struct Parser {
     /// position). A `(` that starts a type (`(borrow T)`, `(*T)`, `(fn …)`, `(dyn I)`) stays one.
     fn parseGenericArgument(borrow mut this) -> Result<u32, AllocError> {
         let token = this.current();
+        let tupleHere = this.resultTuple; // the first argument of a result's `Result` (ADR 0285 §3.3)
+        this.resultTuple = false;
         let isValue = match (token.kind) {
             TokenKind.TrueKeyword => true,
             TokenKind.FalseKeyword => true,
             TokenKind.IntLiteral => true,
-            TokenKind.OpenParen => !this.startsParenthesisedType(),
+            // `(A, B)`, a comma inside: a tuple type, said to be one where it may not stand (ADR 0285 §3.3).
+            TokenKind.OpenParen => !tupleHere && !this.startsParenthesisedType() && !this.groupHasComma(),
             _ => false,
         };
         if (!isValue) {
-            return this.parseType();
+            this.tupleTypes = tupleHere;
+            let argument = this.parseType();
+            this.tupleTypes = false;
+            return argument;
         }
         let value = this.parsePrimary()?;
         return this.front.ast.addType(TypeNode.Constant(value), token.start, this.endFrom(token.start));
+    }
+
+    /// At `(`: is there a comma inside the parentheses, outside any group nested in them?
+    fn groupHasComma(borrow this) -> bool {
+        var depth: u32 = 0;
+        var k = this.pos;
+        loop {
+            let kind = this.kindAt(k);
+            if (sameKind(kind, TokenKind.EndOfFile)) {
+                return false;
+            }
+            if (sameKind(kind, TokenKind.OpenParen) || sameKind(kind, TokenKind.OpenBracket) ||
+                sameKind(kind, TokenKind.OpenBrace) || sameKind(kind, TokenKind.Less)) {
+                depth += 1;
+            } else if (sameKind(kind, TokenKind.CloseParen) || sameKind(kind, TokenKind.CloseBracket) ||
+                sameKind(kind, TokenKind.CloseBrace) || sameKind(kind, TokenKind.Greater)) {
+                if (depth <= 1) {
+                    return false;
+                }
+                depth -= 1;
+            } else if (sameKind(kind, TokenKind.Comma) && depth == 1) {
+                return true;
+            }
+            k += 1;
+        }
     }
 
     /// At `(`: does a type follow, rather than a constant expression?
@@ -3888,6 +3989,9 @@ fn parseFile(file: u32, lexed: Lexed, front: Frontend) -> Result<Frontend, Alloc
         parsingExtern: false,
         recovering: false,
         noStructLiteral: false,
+        tupleTypes: false,
+        resultTuple: false,
+        tupleValue: false,
         nesting: 0,
         tooDeep: false,
         semicolonFixable: true,

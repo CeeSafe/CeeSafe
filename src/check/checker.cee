@@ -102,6 +102,7 @@ struct Checker {
     fileItems: Map<Word, Entity>;        // each file's private items, by fileKey (ADR 0230)
     privateItems: Map<Word, Entity>;     // the first private item of each name, by packageKey: for N0296 (ADR 0230)
     coreItems: Map<Word, Entity>;
+    ownTupleNames: bool; // a program declares a struct named Tuple2 to Tuple6: types are shown by their names (ADR 0285)
     builtins: Map<Word, u32>;
     builtinNames: Vector<u32>; // the symbols of AllocError, IoError, SystemHeap, FailingAllocator
     structs: Vector<StructEntry>;

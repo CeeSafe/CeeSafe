@@ -820,6 +820,24 @@ fn typeCore(l: borrow mut FmtLayout, ast: borrow Ast, t: u32) -> Span {
 }
 
 fn fmtWalkType(l: borrow mut FmtLayout, ast: borrow Ast, t: u32) -> Result<void, AllocError> {
+    match (ast.types[t as usize]) {
+        TypeNode.Generic(name, arguments) if (name.parts.count == 1 && isTupleName(ast, ast.at(name.parts, 0))) => {
+            // A tuple type, `-> (A, B)` (ADR 0285 §3.3): a list in its parentheses, which typeCore would take off.
+            let open = l.first(ast.typeSpans[t as usize].start);
+            let container = l.addContainer(open, false, true, priorityList())?;
+            for (k in 0..arguments.count) {
+                let item = ast.at(arguments, k);
+                l.addElement(
+                    container,
+                    l.first(ast.typeSpans[item as usize].start),
+                    l.last(ast.typeSpans[item as usize].end),
+                )?;
+                fmtWalkType(l, ast, item)?;
+            }
+            return Ok();
+        }
+        _ => {}
+    }
     let core = typeCore(l, ast, t);
     match (ast.types[t as usize]) {
         TypeNode.Generic(name, arguments) => {

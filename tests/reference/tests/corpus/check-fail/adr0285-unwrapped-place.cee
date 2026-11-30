@@ -1,0 +1,13 @@
+// ADR 0285 §3.1: only a temporary's unwrapped value is taken apart. `opt!` of a place consumes `opt` to read its
+// parts, which stays N0251 (ADR 0227 §2.2): `let whole = opt!;` first says what is meant.
+struct Named {
+    name: String;
+    count: u32;
+}
+
+fn main() {
+    let opt: Named? = Named { name: String.from("a")!, count: 1 };
+    let Named { name, count } = opt!; // error[N0251]
+    Console.writeLine(name.view());
+    Console.writeLine(count);
+}

@@ -1,0 +1,141 @@
+// ADR 0285 §3.1: a struct literal that a `let` pattern, an `is` test or a `match` takes apart where it is written is
+// not built. Each field's value is evaluated in the literal's order into a temporary of its own, so what is observed
+// is what the built literal gave (the order of evaluation; a field no pattern binds, and every field where the
+// pattern fails, dropped at the end of the statement), and each part keeps its own loans: `views`, `longer` and
+// `tested` change one string while a view of the other is still used, which a built pair refuses (N0241; ADR 0214).
+// Expected values worked by hand (§14.5).
+struct Noisy {
+    id: u32;
+    drop {
+        Console.write("drop ");
+        Console.writeLine(this.id);
+    }
+}
+
+struct Trio {
+    a: Noisy;
+    b: Noisy;
+    c: Noisy;
+}
+
+struct Both<A, B> {
+    first: A;
+    second: B;
+}
+
+fn noisy(id: u32) -> Noisy {
+    Console.write("make ");
+    Console.writeLine(id);
+    return Noisy { id: id };
+}
+
+fn bound() {
+    // Written out of declared order: evaluated as written (3, 1, 2).
+    let Trio { a, c, .. } = Trio { c: noisy(3), a: noisy(1), b: noisy(2) };
+    Console.writeLine("bound");
+    Console.writeLine(a.id + c.id);
+}
+
+fn refuted(x: u32?) -> u32 {
+    let Both { first: Some(n), second } = Both { first: x, second: noisy(7) } else {
+        Console.writeLine("else");
+        return 0;
+    };
+    Console.writeLine("taken");
+    return n + second.id;
+}
+
+fn classify(x: i32?, y: i32?) -> i32 {
+    match (Both { first: x, second: y }) {
+        Both { first: Some(p), second: Some(q) } => { return p + q; }
+        Both { first: Some(p), second: null } | Both { first: null, second: Some(p) } => { return p; }
+        Both { first: null, second: null } => { return 0; }
+    }
+}
+
+fn owned(left: Noisy?, right: Noisy?) -> u32 {
+    match (Both { first: left, second: right }) {
+        Both { first: Some(l), second: _ } if (l.id > 10) => { return l.id; }
+        Both { first: Some(l), second: Some(r) } => { return l.id + r.id; }
+        _ => { return 0; }
+    }
+}
+
+fn views(first: borrow mut String, second: borrow mut String) -> usize {
+    let Both { first: x, second: y } = Both { first: first.view(), second: second.view() };
+    let n = x.length;
+    first.clear(); // x is done with; y views `second` only
+    return n + y.length;
+}
+
+fn longer(first: borrow mut String, second: borrow mut String) -> usize {
+    match (Both { first: first.view(), second: second.view() }) {
+        Both { first: x, second: y } => {
+            let n = x.length;
+            first.clear();
+            return n + y.length;
+        }
+    }
+}
+
+fn tested(first: borrow mut String, second: borrow mut String) -> usize {
+    if (Both { first: first.view().indexOf("b"), second: second.view() } is Both { first: Some(at), second: y }) {
+        first.clear();
+        return at + y.length;
+    }
+    return 0;
+}
+
+fn main() {
+    bound();
+    Console.writeLine(refuted(null));
+    Console.writeLine(refuted(Some(1)));
+    Console.writeLine(
+        classify(Some(2), Some(3)) + classify(null, Some(4)) + classify(Some(5), null) + classify(null, null),
+    );
+    Console.writeLine(owned(Some(noisy(20)), Some(noisy(21))));
+    Console.writeLine(owned(Some(noisy(1)), Some(noisy(2))));
+    Console.writeLine(owned(null, Some(noisy(9))));
+    var s = String.from("abc")!;
+    var t = String.from("de")!;
+    Console.writeLine(views(mut s, mut t) as u64);
+    var u = String.from("abcd")!;
+    Console.writeLine(longer(mut u, mut t) as u64);
+    var v = String.from("ab")!;
+    Console.writeLine(tested(mut v, mut t) as u64);
+    Console.writeLine(tested(mut v, mut t) as u64);
+}
+// expect-stdout: make 3
+// expect-stdout: make 1
+// expect-stdout: make 2
+// expect-stdout: drop 2
+// expect-stdout: bound
+// expect-stdout: 4
+// expect-stdout: drop 3
+// expect-stdout: drop 1
+// expect-stdout: make 7
+// expect-stdout: drop 7
+// expect-stdout: else
+// expect-stdout: 0
+// expect-stdout: make 7
+// expect-stdout: taken
+// expect-stdout: drop 7
+// expect-stdout: 8
+// expect-stdout: 14
+// expect-stdout: make 20
+// expect-stdout: make 21
+// expect-stdout: drop 20
+// expect-stdout: drop 21
+// expect-stdout: 20
+// expect-stdout: make 1
+// expect-stdout: make 2
+// expect-stdout: drop 2
+// expect-stdout: drop 1
+// expect-stdout: 3
+// expect-stdout: make 9
+// expect-stdout: drop 9
+// expect-stdout: 0
+// expect-stdout: 5
+// expect-stdout: 6
+// expect-stdout: 3
+// expect-stdout: 0

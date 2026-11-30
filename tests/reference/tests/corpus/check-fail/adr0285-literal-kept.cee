@@ -1,0 +1,20 @@
+// ADR 0285 §3.1 is for a literal taken apart where it is written. A pair that is built and kept is one value with
+// one loan set (ADR 0214, unchanged): either part read from it carries both loans.
+struct Both<A, B> {
+    first: A;
+    second: B;
+}
+
+fn kept(first: borrow mut String, second: borrow mut String) -> usize {
+    let both = Both { first: first.view(), second: second.view() };
+    let Both { first: x, second: y } = both;
+    let n = x.length;
+    first.clear(); // error[N0241]
+    return n + y.length;
+}
+
+fn main() {
+    var s = String.from("abc")!;
+    var t = String.from("de")!;
+    Console.writeLine(kept(mut s, mut t) as u64);
+}

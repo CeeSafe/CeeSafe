@@ -127,7 +127,26 @@ fn lowerIsTest(
     depth: u32,
 ) -> Result<bool, AllocError> {
     let isReference = c.types.is(c.hir.exprTypes[scrutinee as usize], TypeKind.Reference);
-    let base = lowerPlaceExpr(c, n, b, scrutinee)?;
+    var base = none();
+    let tested = [pattern];
+    if (splitsApart(c, scrutinee, tested[..])?) {
+        // `let P { a, b } = P { a: x, b: y };` (ADR 0285 §3.1): the literal is not built.
+        base = lowerSplitLiteral(c, n, b, scrutinee)?;
+    } else if (consumes && unwrapsTemporary(c, scrutinee)) {
+        // `let P { a, b } = make()?;` (ADR 0285 §3.1): the unwrapped value is moved whole into a temporary, as
+        // `let whole = make()?;` moves it, and the pattern takes that local apart. Tested where it is, it would be a
+        // payload of the temporary `make()` gave, which no move may take a part of (N0251).
+        let unwrapped = lowerOperand(c, n, b, scrutinee)?;
+        if (unwrapped == none() || b.current == none()) {
+            return Ok(false);
+        }
+        let holder = newTemp(b, n.operandTypes[unwrapped as usize])?;
+        base = localPlace(n, holder)?;
+        let value = useRvalue(n, unwrapped)?;
+        assign(n, b, base, value)?;
+    } else {
+        base = lowerPlaceExpr(c, n, b, scrutinee)?;
+    }
     if (base == none() || b.current == none()) {
         return Ok(false);
     }
@@ -157,6 +176,14 @@ fn lowerIsTest(
     }
     return Ok(true);
 }
+
+/// Whether `e` is `t!` or `t?` of a temporary `t` (a call's result, not a place): the value ADR 0227 §2.2 holds in a
+/// hidden local for `t?.f`, and ADR 0285 §3.1 for a pattern that moves out of it.
+fn unwrapsTemporary(c: borrow Checker, e: u32) -> bool => match (c.hir.exprs[e as usize]) {
+    HirExpr.Unwrap(operand) => isTemporaryValue(c, operand),
+    HirExpr.Try(operand) => isTemporaryValue(c, operand),
+    _ => false,
+};
 
 /// `e is P` as a value (`let digit = c is '0'..='9';`): true on the success path, false on the other.
 fn lowerIsValue(

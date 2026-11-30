@@ -1,0 +1,96 @@
+// ADR 0285 §3.1: a struct pattern takes apart the value of `e!` or `e?`, where `e` is a temporary, moving its
+// fields as it does from a call's result directly. Expected values worked by hand (§14.5): a field the pattern
+// does not bind, and the whole value where the pattern fails, are dropped at the end of the statement; what is bound
+// is dropped when its local goes, in reverse order.
+struct Noisy {
+    id: u32;
+    drop {
+        Console.write("drop ");
+        Console.writeLine(this.id);
+    }
+}
+
+struct Pair {
+    kept: Noisy;
+    other: Noisy;
+}
+
+struct Tagged {
+    item: Noisy?;
+    tag: Noisy;
+}
+
+enum Failure {
+    Missing,
+}
+
+fn pair(a: u32) -> Pair => Pair { kept: Noisy { id: a }, other: Noisy { id: a + 1 } };
+
+fn make(a: u32) -> Pair? => Some(pair(a));
+
+fn tried(a: u32) -> Result<Pair, Failure> => Ok(pair(a));
+
+fn tagged(a: u32, full: bool) -> Tagged {
+    if (full) {
+        return Tagged { item: Some(Noisy { id: a }), tag: Noisy { id: a + 1 } };
+    }
+    return Tagged { item: null, tag: Noisy { id: a + 1 } };
+}
+
+fn maybeTagged(a: u32, full: bool) -> Tagged? => Some(tagged(a, full));
+
+fn both() {
+    let Pair { kept, other } = make(1)!;
+    Console.writeLine("both");
+    Console.writeLine(kept.id + other.id);
+}
+
+fn one() -> Result<void, Failure> {
+    let Pair { kept, .. } = tried(3)?;
+    Console.writeLine("one");
+    Console.writeLine(kept.id);
+    return Ok();
+}
+
+fn refuted(full: bool) -> u32 {
+    let Tagged { item: Some(n), tag } = maybeTagged(5, full)! else {
+        Console.writeLine("else");
+        return 0;
+    };
+    Console.writeLine("bound");
+    return n.id + tag.id;
+}
+
+fn tested() {
+    if (maybeTagged(9, true)! is Tagged { item: Some(n), .. }) {
+        Console.writeLine(n.id);
+    }
+    Console.writeLine("tested");
+}
+
+fn main() {
+    both();
+    one()!;
+    Console.writeLine(refuted(false));
+    Console.writeLine(refuted(true));
+    tested();
+}
+// expect-stdout: both
+// expect-stdout: 3
+// expect-stdout: drop 2
+// expect-stdout: drop 1
+// expect-stdout: drop 4
+// expect-stdout: one
+// expect-stdout: 3
+// expect-stdout: drop 3
+// expect-stdout: drop 6
+// expect-stdout: else
+// expect-stdout: 0
+// expect-stdout: bound
+// expect-stdout: drop 6
+// expect-stdout: drop 5
+// expect-stdout: 11
+// expect-stdout: drop 10
+// expect-stdout: 9
+// expect-stdout: drop 9
+// expect-stdout: tested

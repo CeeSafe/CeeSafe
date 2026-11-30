@@ -32,6 +32,14 @@ struct CapturePlace {
     place: u32; // a NIR place
 }
 
+/// A struct literal taken apart where it is written (ADR 0285 §3.1): the value is never built. `holder` is a local
+/// of its type that stands for it and is never written or read; `fields` are the places of its fields' values, each
+/// a temporary of its own, in the fields' declared order.
+struct SplitValue {
+    holder: u32;
+    fields: Vector<u32>;
+}
+
 struct Lowering {
     function: u32; // the HIR function
     file: u32;
@@ -43,6 +51,7 @@ struct Lowering {
     statementTemps: u32; // tempLists, or none
     openTemps: Vector<OpenTemps>;
     captures: Vector<CapturePlace>;
+    splits: Vector<SplitValue>;
     results: Vector<u32>; // the result locals of the `if` and `match` expressions being lowered
     current: u32;         // a block, or none
     span: Span;
@@ -87,6 +96,7 @@ fn buildNirFunction(c: borrow mut Checker, n: borrow mut NirProgram, f: u32) -> 
         statementTemps: none(),
         openTemps: Vector<OpenTemps>.create(),
         captures: Vector<CapturePlace>.create(),
+        splits: Vector<SplitValue>.create(),
         results: Vector<u32>.create(),
         current: none(),
         span: Span { start: 0, end: 0 },
@@ -773,7 +783,14 @@ fn lowerMatch(
     let isReference = c.types.is(scrutineeType, TypeKind.Reference);
     let typ = if (isReference) c.types.info(scrutineeType).pointee else scrutineeType;
     var scrutinee = none();
-    if (consumes) {
+    var armPatterns = Vector<u32>.create();
+    for (k in 0..arms.count) {
+        armPatterns.push(c.hir.arms[c.hir.at(arms, k) as usize].pattern)?;
+    }
+    if (nested && splitsApart(c, scrutineeExpr, armPatterns.view())?) {
+        // `match (P { a: x, b: y }) { P { a: …, b: … } => … }` (ADR 0285 §3.1): the literal is not built.
+        scrutinee = lowerSplitLiteral(c, n, b, scrutineeExpr)?;
+    } else if (consumes) {
         // The match owns the value: it is moved into a temporary, which arms unpack (§18.4).
         let consumed = lowerOperand(c, n, b, scrutineeExpr)?;
         if (consumed == none()) {
@@ -1434,7 +1451,7 @@ fn guardBindPattern(
         }
         HirPattern.Struct(typ, fields, _) => {
             for (i in 0..fields.count) {
-                let inner = structFieldPlace(c, n, place, typ, i)?;
+                let inner = structFieldPlace(c, n, b, place, typ, i)?;
                 let hoisted = c.hir.at(fields, i);
                 guardBindPattern(c, n, b, hoisted, inner)?;
             }
@@ -1457,12 +1474,90 @@ fn unpackedField(c: borrow Checker, sourceType: u32, variant: u32, k: u32) -> u3
 fn structFieldPlace(
     c: borrow Checker,
     n: borrow mut NirProgram,
+    b: borrow Lowering,
     place: u32,
     typ: u32,
     index: u32,
 ) -> Result<u32, AllocError> {
+    // A literal taken apart where it is written (ADR 0285 §3.1): the field's own temporary.
+    let whole = n.places[place as usize];
+    if (whole.projections.count == 0) {
+        for (k in 0..b.splits.length) {
+            if (b.splits[k].holder == whole.local) {
+                return Ok(b.splits[k].fields[index as usize]);
+            }
+        }
+    }
     let field = c.types.structs[c.types.info(typ).structDef as usize].fields[index as usize];
     return projectPlace(n, place, fieldProjectionN(field));
+}
+
+/// Whether `e`, the value `patterns` take apart, is a struct literal that need not be built (ADR 0285 §3.1): it
+/// gives every field a value, and each pattern is a struct pattern that leaves the struct's `drop` block out of it
+/// (there is none), or `_`, with one struct pattern at least. A pattern that names the whole value needs it built.
+fn splitsApart(c: borrow mut Checker, e: u32, patterns: Slice<u32>) -> Result<bool, AllocError> {
+    let given = match (c.hir.exprs[e as usize]) {
+        HirExpr.StructLiteral(fields) => fields.count,
+        _ => { return Ok(false); }
+    };
+    let typ = c.hir.exprTypes[e as usize];
+    if (!c.types.is(typ, TypeKind.Struct) ||
+        given as usize != c.types.structs[c.types.info(typ).structDef as usize].fields.length) {
+        return Ok(false);
+    }
+    var taken = false;
+    for (pattern in patterns) {
+        var alternatives = Vector<u32>.create();
+        expandAlternatives(c, pattern, mut alternatives)?;
+        for (alternative in alternatives.view()) {
+            match (c.hir.patterns[alternative as usize]) {
+                HirPattern.Wildcard => {}
+                HirPattern.Struct(_, _, apart) => {
+                    if (apart) {
+                        return Ok(false);
+                    }
+                    taken = true;
+                }
+                _ => { return Ok(false); }
+            }
+        }
+    }
+    return Ok(taken);
+}
+
+/// The place that stands for the struct literal `e` where splitsApart holds: each field's value is evaluated, in the
+/// literal's order, into a temporary of its own, which the borrow checker follows as it follows any local (its own
+/// loans, its own liveness), and StructFieldPlace gives a pattern's field that temporary. None when an operand does
+/// not complete.
+fn lowerSplitLiteral(
+    c: borrow mut Checker,
+    n: borrow mut NirProgram,
+    b: borrow mut Lowering,
+    e: u32,
+) -> Result<u32, AllocError> {
+    let fields = match (c.hir.exprs[e as usize]) {
+        HirExpr.StructLiteral(listed) => listed,
+        _ => { return Ok(none()); }
+    };
+    var places = Vector<u32>.create();
+    for (k in 0..fields.count) {
+        places.push(none())?;
+    }
+    for (k in 0..fields.count) {
+        let given = c.hir.fieldValues[(fields.start + k) as usize];
+        let operand = lowerOperand(c, n, b, given.value)?;
+        if (operand == none() || b.current == none()) {
+            return Ok(none());
+        }
+        let temp = newTemp(b, n.operandTypes[operand as usize])?;
+        let tempPlace = localPlace(n, temp)?;
+        let value = useRvalue(n, operand)?;
+        assign(n, b, tempPlace, value)?;
+        places[c.types.fields[given.field as usize].index as usize] = tempPlace;
+    }
+    let holder = newLocal(b, c.hir.exprTypes[e as usize])?;
+    b.splits.push(SplitValue { holder: holder, fields: places })?;
+    return localPlace(n, holder);
 }
 
 /// Binds a matched pattern's names where the match consumes the value (MovePattern, §18.4, ADR 0123 §2.5): a
@@ -1498,7 +1593,7 @@ fn movePattern(
     if (!wholeValue) {
         // A struct without a drop block: each field's pattern on the field, where it is (a partial move, ADR 0114).
         for (i in 0..structFields.count) {
-            let inner = structFieldPlace(c, n, place, structType, i)?;
+            let inner = structFieldPlace(c, n, b, place, structType, i)?;
             let hoisted = c.hir.at(structFields, i);
             if (bindsNonCopy(c, hoisted)) {
                 movePattern(c, n, b, hoisted, inner)?;
@@ -1664,7 +1759,7 @@ fn testPatternAt(
         HirPattern.Struct(typ, fields, _) => {
             // ADR 0123: a struct always matches; each field's pattern is tested on the field, in declared order.
             for (i in 0..fields.count) {
-                let inner = structFieldPlace(c, n, place, typ, i)?;
+                let inner = structFieldPlace(c, n, b, place, typ, i)?;
                 let hoisted3 = c.hir.at(fields, i);
                 testPattern(c, n, b, hoisted3, inner, fail)?;
             }
@@ -1802,7 +1897,7 @@ fn bindPatternAt(
         }
         HirPattern.Struct(typ, fields, _) => {
             for (i in 0..fields.count) {
-                let inner = structFieldPlace(c, n, place, typ, i)?;
+                let inner = structFieldPlace(c, n, b, place, typ, i)?;
                 let hoisted4 = c.hir.at(fields, i);
                 bindPattern(c, n, b, hoisted4, inner, byReference)?;
             }

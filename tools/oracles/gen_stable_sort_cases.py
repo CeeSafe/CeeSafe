@@ -51,6 +51,7 @@ def main():
 // expected line from Python's sorted, which is stable: the FNV-1a of the original indices after sorts by key ascending
 // and descending, and by the key modulo 4 ascending and descending; last, an inconsistent comparator's result sorted
 // again by key, which must hash as the input's keys sorted (a permutation, §36.4).
+// interp-timeout: 180
 
 struct Entry {{
     key: u64;

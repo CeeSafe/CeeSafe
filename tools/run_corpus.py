@@ -70,7 +70,9 @@ STDIN_ESCAPE = re.compile(rb"\\(n|r|\\|x[0-9a-fA-F]{2})")
 ENV = re.compile(r"// env: ([A-Za-z_][A-Za-z0-9_]*)=(.*)$")
 # `// interp-timeout: S`: the seconds an interpreted run of this program may take, when more than --timeout's. For the
 # few programs whose work is long in the interpreter (deflate, ordered-map, share-cell-counter take 38 to 48 s alone
-# on a Linux box, and more with eight at once); a native run keeps --timeout.
+# on a Linux box, and more with eight at once; on mqadar's slower cores ordered-map, share-cell-counter, zstd-encode,
+# adr0195-long-else-if, async-frame-paths and sort-stable-patterns take 33 to 93 s alone, past 60 s with eight at
+# once); a native run keeps --timeout.
 INTERP_TIMEOUT = re.compile(r"// interp-timeout: ([0-9]+)$")
 
 

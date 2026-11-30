@@ -1,6 +1,7 @@
 // Frames that embed one callee through many paths (cee-proxy's F21): each `fN` awaits `f(N-1)` three times, so
 // the 15 frames are reached by 3^14 paths. ceesafec 0.50.2 worked a frame's layout out again on every path (in
 // emitFrameAsserts, and in every frame embedding it) and took minutes; each layout is now worked out once.
+// interp-timeout: 180
 
 async fn f0(x: u32) -> u32 => x + 1;
 async fn f1(x: u32) -> u32 => ((await f0(x)) + (await f0(x)) + (await f0(x))) % 1000003;

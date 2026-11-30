@@ -1,5 +1,6 @@
 // ADR 0195 §2.1.3 (G36): a 300-arm `else if` chain nests in its source, and each `else` holds its condition's
 // temporary, so no guard clause flattens it: past 96 levels the function is emitted flat.
+// interp-timeout: 180
 fn pick(x: i32) -> i32 {
     var r: i32 = 0;
     if (x == 0) {

@@ -4,6 +4,7 @@
 // phase 4"): a whole frame states its size and has no checksum, a stream's states its window; the empty frame is
 // libzstd's byte for byte. tools/codec_check.py has libzstd and the model read every frame of the long lists, compiled
 // only.
+// interp-timeout: 180
 
 fn message(n: usize, seed: usize) -> Vector<u8> {
     var v = Vector<u8>.create();

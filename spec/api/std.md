@@ -45,6 +45,11 @@
 - [struct Zstd](#struct-zstd)
 - [struct ZstdDecoder](#struct-zstddecoder)
 - [struct ZstdEncoder](#struct-zstdencoder)
+- [struct DesktopAccess](#struct-desktopaccess)
+- [struct DesktopSize](#struct-desktopsize)
+- [struct DesktopPicture](#struct-desktoppicture)
+- [struct DesktopInput](#struct-desktopinput)
+- [struct SystemClipboard](#struct-systemclipboard)
 - [struct TextAppend](#struct-textappend)
 - [struct TextAppender](#struct-textappender)
 - [struct ByteAppend](#struct-byteappend)
@@ -2360,6 +2365,219 @@ public fn finish(borrow mut this, out: borrow mut Vector<u8>) -> Result<void, Al
 ```
 
 Encodes the rest, ends the frame with its last block and checksum, and makes ready for a new frame.
+
+## struct DesktopAccess
+
+```ceesafe
+public struct DesktopAccess
+```
+
+What the system lets this process do to the desktop (ADR 0283).
+
+### DesktopAccess.screen
+
+```ceesafe
+public fn screen() -> bool
+```
+
+Whether it may see the screen: macOS, the Screen Recording permission; Windows, a signed-in, visible desktop
+(not a service's); elsewhere false.
+Safety: the runtime only asks the system.
+
+### DesktopAccess.input
+
+```ceesafe
+public fn input() -> bool
+```
+
+Whether it may post input: macOS, the Accessibility permission; Windows, as `screen`; elsewhere false.
+Safety: as `screen`.
+
+### DesktopAccess.ask
+
+```ceesafe
+public fn ask()
+```
+
+Asks for both where the system asks: macOS shows its prompts for Screen Recording and Accessibility (the user
+grants them in System Settings, and the process may need starting again); elsewhere nothing.
+Safety: as `screen`.
+
+## struct DesktopSize
+
+```ceesafe
+public struct DesktopSize {
+    public width: u32;
+    public height: u32;
+}
+```
+
+A picture's size, in pixels.
+
+## struct DesktopPicture
+
+```ceesafe
+public struct DesktopPicture
+```
+
+The main display's picture (ADR 0283).
+
+### DesktopPicture.capture
+
+```ceesafe
+public fn capture(longest: u32, into: borrow mut Vector<u8>) -> Result<DesktopSize, WindowError>
+```
+
+The main display now, scaled so that its longer side is at most `longest` (its shape kept; never enlarged),
+with the pointer, as 3-byte pixels in blue-green-red order, rows `width * 3` bytes apart, top row first, in
+`into` (resized to fit): its size. macOS: ScreenCaptureKit (macOS 14 or later; the Screen Recording
+permission); Windows: GDI. `Resources` when the system refuses, `Unsupported` elsewhere.
+Safety: the runtime writes at most the vector's length, and says the size it needs when that is more.
+
+## struct DesktopInput
+
+```ceesafe
+@noncopy
+public struct DesktopInput {
+    drop { … }
+}
+```
+
+Synthetic input to the desktop, as if from its own mouse and keyboard (ADR 0283). macOS: CGEvent (the
+Accessibility permission); Windows: SendInput. The buttons it holds are let go at its drop.
+
+### DesktopInput.start
+
+```ceesafe
+public fn start() -> Result<DesktopInput, WindowError>
+```
+
+Ready to post input. `Resources` without the permission, `Unsupported` elsewhere.
+Safety: the runtime's input is given back once, at the drop.
+
+### DesktopInput.pointer
+
+```ceesafe
+public fn pointer(borrow mut this, x: u32, y: u32, buttons: u32)
+```
+
+The pointer to (`x`, `y`), each 0 to 65535 across the main display, with `buttons` held (left 1, right 2,
+middle 4): a button whose state changed is pressed or let go there; with none changed and one held, a drag.
+Safety: the runtime posts events.
+
+### DesktopInput.scroll
+
+```ceesafe
+public fn scroll(borrow mut this, lines: i32, columns: i32)
+```
+
+A wheel's turn by `lines` (positive away from the user) and `columns` (positive to the right), at most 120
+each way.
+Safety: as `pointer`.
+
+### DesktopInput.text
+
+```ceesafe
+public fn text(borrow mut this, codepoint: u32)
+```
+
+`codepoint` typed, whatever the keyboard's layout (not a control character, a surrogate, or past U+10FFFF).
+Safety: as `pointer`.
+
+### DesktopInput.key
+
+```ceesafe
+public fn key(borrow mut this, key: WindowKey, modifiers: u32)
+```
+
+`key` pressed and let go with `modifiers` held (shift 1, control 2, alt or option 4, command or the Windows
+key 8): a shortcut. A `Character` is a letter, digit or punctuation key of a US layout; keys the system has no
+code for do nothing.
+Safety: as `pointer`.
+
+### DesktopInput.release
+
+```ceesafe
+public fn release(borrow mut this)
+```
+
+Every button this input holds let go.
+Safety: as `pointer`.
+
+## struct SystemClipboard
+
+```ceesafe
+@noncopy
+public struct SystemClipboard {
+    drop { … }
+}
+```
+
+The system's clipboard, without a window (ADR 0283): text, and copied files as a file manager copies them.
+macOS: NSPasteboard; Windows: the clipboard through a hidden window of the runtime's, which owns what is put on it.
+
+### SystemClipboard.open
+
+```ceesafe
+public fn open() -> Result<SystemClipboard, WindowError>
+```
+
+The clipboard. `Unsupported` where there is none to reach.
+Safety: the runtime's clipboard is given back once, at the drop.
+
+### SystemClipboard.changes
+
+```ceesafe
+public fn changes(borrow this) -> u64
+```
+
+A number that changes whenever the clipboard's contents do (macOS's change count, Windows' sequence number).
+Safety: the runtime only asks the system.
+
+### SystemClipboard.text
+
+```ceesafe
+public fn text(borrow mut this) -> String?
+```
+
+Its text, when it holds text and no files; null otherwise (or when it is busy).
+Safety: the runtime writes at most the vector's length, and says the length it needs when that is more.
+
+### SystemClipboard.files
+
+```ceesafe
+public fn files(borrow mut this) -> Vector<String>
+```
+
+The paths of the files it holds, as a file manager copied them; empty when it holds none.
+Safety: as `text`.
+
+### SystemClipboard.setText
+
+```ceesafe
+public fn setText(borrow mut this, text: StringView) -> Result<void, WindowError>
+```
+
+`text` put on the clipboard, replacing what it held.
+Safety: the runtime copies the text during the call.
+
+### SystemClipboard.setFile
+
+```ceesafe
+public fn setFile(borrow mut this, path: StringView) -> Result<void, WindowError>
+```
+
+The file at `path` (absolute) put on the clipboard as a file manager copies one, for pasting into a folder.
+Safety: as `setText`.
+
+### SystemClipboard.clear
+
+```ceesafe
+public fn clear(borrow mut this)
+```
+
+The clipboard emptied.
+Safety: the runtime only asks the system.
 
 ## struct TextAppend
 

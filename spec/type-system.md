@@ -4039,14 +4039,32 @@ Diagnostics: none new.
     Voice Capture DSP in system mode (the default microphone, the default output's echo cancelled, noise suppression
     and gain control) at 16 kHz, interpolated to 48 kHz, and a WASAPI shared stream on the default output; there is
     no permission to ask (the system's privacy settings allow the microphone or not, and a refused or missing device
-    is `Resources` at the start), and `setSpeaker` does nothing. Linux and FreeBSD: `Unsupported`.
+    is `Resources` at the start), and `setSpeaker` does nothing. Linux and FreeBSD: `Unsupported`. A scripted window
+    answers the permission with its next `dialog` item (none: refused).
   - **Desktop sound** (ADR 0282): `DesktopSound.start()` is `Result<DesktopSound, WindowError>`: what the computer
     plays, without this process's own sound, 48 kHz mono `i16`; one at a time. `read(mut into)` gives the samples
     played since (as many as fit) and never waits; stopped at its drop. Windows 10 2004 or later: WASAPI's process
     loopback excluding this process's tree (so a call's audio it plays, and its children's, are left out); macOS 13 or
     later: ScreenCaptureKit's audio of the main display with `excludesCurrentProcessAudio`, which needs the process's
     Screen Recording permission (`Resources` without it: a program without a window cannot ask). iOS, Android, Linux
-    and FreeBSD: `Unsupported`. A scripted window answers the permission with its next `dialog` item (none: refused).
+    and FreeBSD: `Unsupported`.
+  - **Desktop control** (ADR 0283): what a remote-support tool needs of the desktop it shares, with no window.
+    `DesktopAccess.screen()` and `input()` are `bool`s: macOS's Screen Recording and Accessibility permissions;
+    Windows, a signed-in, visible desktop for both; `DesktopAccess.ask()` shows macOS's prompts (nothing elsewhere).
+    `DesktopPicture.capture(longest, mut into)` is `Result<DesktopSize, WindowError>`: the main display scaled so its
+    longer side is at most `longest` (its shape kept, never enlarged), with the pointer, as 3-byte blue-green-red
+    pixels in rows `width * 3` bytes apart, top first, `into` resized to fit (macOS 14 or later: ScreenCaptureKit's
+    screenshots; Windows: GDI). `DesktopInput.start()` gives synthetic input (macOS: CGEvent; Windows: SendInput):
+    `pointer(x, y, buttons)` with `x` and `y` 0 to 65535 across the main display and buttons left 1, right 2, middle
+    4 (a changed button is pressed or let go there; with none changed and one held, a drag), `scroll(lines,
+    columns)` at most 120 each way, `text(codepoint)` typed whatever the layout, `key(key, modifiers)` with a
+    `WindowKey` (a `Character` as a US layout's key) and modifiers shift 1, control 2, alt 4, command or the Windows
+    key 8, and `release()`; its drop lets go of the buttons it holds. `SystemClipboard.open()` is the system's
+    clipboard without a window (macOS: NSPasteboard; Windows: through a hidden window of the runtime's, which owns
+    what is put on it): `changes()` a counter that moves with its contents, `text()` its text when it holds text and
+    no files, `files()` the paths of its copied files, `setText(text)`, `setFile(path)` (one file, as a file
+    manager copies one), `clear()`. Without the permission, `Resources`; iOS, Android, Linux and FreeBSD:
+    `Unsupported` (the two `DesktopAccess` answers false).
   - **Incoming calls** (ADR 0278): `IncomingCalls` for calls that ring while the app is not running. iOS: an app
     with the `voip` background mode (CeeUI's packer's `--calls`) starts a PushKit registry and a CallKit provider as it
     launches; a VoIP push is reported to CallKit at once from its payload's `callId`, `fromName` (or `fromPhone`) and

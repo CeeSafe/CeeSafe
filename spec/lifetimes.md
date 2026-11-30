@@ -209,7 +209,9 @@ once the view is used after it.
   (iterated to a fixpoint); calls apply their signature flows; and a loan conflicts only at points
   reachable from where it was created (holders such as a vector receive loans after their own
   definition). Destroying a value whose `drop` may read its loans is a use of them; a `StorageDead` of a local
-  that is certainly not initialised there destroys nothing, and is none (ADR 0160 §3).
+  that is certainly not initialised there destroys nothing, and is none (ADR 0160 §3). A struct literal taken
+  apart where it is written is not a value: its fields' values are temporaries, each with a loan set of its own
+  (type-system.md §15.5, ADR 0285 §3.1).
   A bound on a region parameter (`region b: a`, `type-system.md` §25.8, ADR 0134) is such a signature flow and
   nothing more: the checker compares no two regions at a call.
 - Index-sensitive disjointness (`a[i]` versus `a[j]`) came in 2d with arrays, conservatively: all elements

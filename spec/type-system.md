@@ -686,6 +686,11 @@ struct File {
   the unwrapped value is held in a hidden local of its own, `f` is moved out of it (a partial move, so a struct with a
   `drop` block on the path is N0252), and the rest of it is destroyed at the end of that block, the end of the
   expression. Of a place, `opt!.f` stays N0251: `opt!` would consume `opt` to read one field of it.
+- **A pattern on an unwrapped temporary** (ADR 0285 §3.1). `let P { a, b } = e?;` and `e!` (with or without
+  `else`), and `e? is P { a, b }`, where `e` is no place and the pattern moves out of the value: the unwrapped value
+  is moved whole into a hidden local, as `let whole = e?;` moves it, and the pattern takes that local apart as it
+  takes apart a call's result. What it does not bind, and the whole value where the pattern fails, is destroyed at
+  the end of the statement. Of a place it stays N0251, for the reason above.
 - **Not allowed:**
   - moving out of a place reached through a reference (N0251), because the referent must stay
     valid; this includes `this` in `borrow`/`borrow mut` methods;
@@ -1107,6 +1112,17 @@ fn area(s: Shape) -> u32 {
   ```ceesafe
   let Point { x, y } = p;
   let Line { from: Point { x: x0, .. }, to: _ } = line;
+  ```
+- **A literal taken apart where it is written** (ADR 0285 §3.1). Where the value of a `let` pattern, an `is` test
+  or a `match` is written as a struct literal that gives every field a value, and each pattern (every alternative,
+  every arm) is a struct pattern of a struct without a `drop` block, or `_`, with one struct pattern at least, the
+  literal is not built. Each field's value is evaluated, in the literal's order, into a temporary of its own, and
+  the patterns test and bind those temporaries: the order of evaluation, the moves and the drop points are the built
+  literal's, and each part keeps its own loans (§25.5; lifetimes.md §8), as two `let`s would.
+  ```ceesafe
+  let Both { first: x, second: y } = Both { first: a.view(), second: b.view() };
+  let n = x.length;
+  a.clear();                    // accepted: y views `b` only
   ```
 
 ## 16. Arrays, slices and `for` (M2d)

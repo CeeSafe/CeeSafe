@@ -217,10 +217,11 @@ fn generateC(
             out.push(runtimeFile(6, "")?)?; // async tasks and channels (c-backend.md §3a)
         }
         // Voice notes (`ceesafe_audio_*`, ADR 0272) are in the window runtime's file too: a program that only plays a
-        // sound, with no window, did not link without them.
+        // sound, with no window, did not link without them. So are the desktop's (`ceesafe_desktop_*`: its sound,
+        // ADR 0282, and its control, ADR 0283).
         if (containsBytes(mainText.view(), "ceesafe_window_") || containsBytes(mainText.view(), "ceesafe_audio_")
             || containsBytes(mainText.view(), "ceesafe_call_audio_") || containsBytes(mainText.view(), "ceesafe_calls_")
-            || containsBytes(mainText.view(), "ceesafe_call_video_")) {
+            || containsBytes(mainText.view(), "ceesafe_call_video_") || containsBytes(mainText.view(), "ceesafe_desktop_")) {
             out.push(runtimeFile(8, "")?)?; // native windows (type-system.md §26.13, ADR 0069)
         }
         if (containsBytes(mainText.view(), "ceesafe_bluetooth_")) {

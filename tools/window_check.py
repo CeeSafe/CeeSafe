@@ -3776,6 +3776,15 @@ def frame_bytes(size, frame):
     return bytes(out)
 
 
+DESKTOP_SOUND_ONLY = r'''// The desktop's sound alone, with no window and no call audio (ADR 0282): it links the window runtime.
+fn main() {
+    match (DesktopSound.start()) {
+        Ok(_) => { Console.writeLine("started"); }
+        Err(e) => { Console.writeLine(if (e is WindowError.Unsupported) "unsupported" else "refused"); }
+    }
+}
+'''
+
 SOUND_ONLY = """
 fn main() -> i32 {
     match (AudioPlayer.open("none.m4a")) {
@@ -3945,6 +3954,14 @@ def main():
         want = "no such sound\nno such video" if sys.platform == "darwin" else "no player\nno frames"
         if r.returncode != 0 or r.stdout.strip() != want:
             problems.append(f"a sound without a window: expected {want!r}, got {r.stdout.strip()!r} (status {r.returncode})")
+        # The desktop's sound alone (ADR 0282): it links the window runtime too. On macOS it starts or is refused (the
+        # Screen Recording permission); on Windows 10 2004 or later it starts; elsewhere there is none.
+        _, alone = build(compiler, DESKTOP_SOUND_ONLY, work, "desktopsound")
+        r = subprocess.run([alone], capture_output=True, text=True, timeout=60, cwd=work)
+        answers = ("started", "refused") if sys.platform in ("darwin", "win32") else ("unsupported",)
+        if r.returncode != 0 or r.stdout.strip() not in answers:
+            problems.append(f"the desktop's sound alone: expected one of {answers!r}, got {r.stdout.strip()!r} "
+                            f"(status {r.returncode})")
         source, errors = build(compiler, ERRORS, work, "errors")
         bad = os.path.join(work, "bad.txt")
         with open(bad, "w", encoding="utf-8") as f:

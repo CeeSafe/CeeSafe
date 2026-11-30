@@ -25,10 +25,11 @@ A package can state the oldest compiler it builds with, as `ceesafec = ">=0.42.0
 compiler then refuses it with a message that names the version it needs.
 [Dependencies and the lock file](./ch07-04-dependencies) covers that line.
 
-## Releases 0.25.0 to 0.95.35
+## Releases 0.25.0 to 0.95.36
 
 | Release | Date | Added | Sections |
 |---|---|---|---|
+| 0.95.36 | 2026-11-30 | A `cfg` block inside another, as an `else if (cfg("B"))` after `if (cfg("A"))`, compiles where the C backend writes labelled blocks (async functions among them): its condition, the earlier ones' negations joined with its own (`!A && B`), is tested part by part, where earlier releases wrote the joined text as one macro's name (`#if !(defined(A && B) && …)`), which C rejects. The `--emit c` of such a program changes; no program changes meaning | — |
 | 0.95.35 | 2026-11-30 | `ProcessMemory.disableTransparentHugePages()` (ADR 0284): a process opts out of Linux transparent huge pages, so khugepaged no longer backs sparse allocations such as pre-spawned task frames whole; `false` and no change on other systems. | §26.25 |
 | 0.95.34 | 2026-11-30 | N0207's message for `==` on an enum whose variants carry payloads names the two other ways besides `match`: `e is P` for one variant (§15.4) and `@derive(Equal)` on the enum (§28.7, ADR 0087). A message only: no program changes meaning, and `--emit c` output is unchanged | — |
 | 0.95.33 | 2026-11-30 | Desktop control (ADR 0283): `DesktopAccess` (macOS's Screen Recording and Accessibility permissions, and asking for them; on Windows, a signed-in, visible desktop), `DesktopPicture.capture` (the main display, scaled, as blue-green-red rows), `DesktopInput` (synthetic pointer, scroll, text and keys named by `WindowKey`) and `SystemClipboard` (the clipboard without a window: its change counter, text, copied files, `setFile` as a file manager copies one). macOS: ScreenCaptureKit (macOS 14 or later), CGEvent, NSPasteboard; Windows: GDI, SendInput, the clipboard through a hidden window of the runtime's; elsewhere `Unsupported`. Call audio's last sentence of §26.13 back in its place (0.95.32's ADR 0282 text had moved it under desktop sound). No program changes meaning, and `--emit c` output is unchanged | — |

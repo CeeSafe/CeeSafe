@@ -25433,7 +25433,8 @@ int64_t ceesafe_audio_play_time(int64_t handle, int32_t which) {
    canceller, noise suppressor and gain control): one call at a time, its handle 1. The program's thread reads what was
    captured and writes what is to play without waiting; the system's audio threads fill and drain two rings.
    iOS and macOS: a VoiceProcessingIO audio unit (AudioToolbox, opened at the first call), iOS's audio session
-   PlayAndRecord in VoiceChat mode. Android: CallAudio.java. Elsewhere: Unsupported. The microphone's permission is
+   PlayAndRecord in VoiceChat mode. Android: CallAudio.java. Windows: the Voice Capture DSP and WASAPI (ADR 0281).
+   Elsewhere: Unsupported. The microphone's permission is
    the dialogs' kind 13, asked by lib/std first. */
 int64_t ceesafe_call_audio_start(int32_t speaker);
 uint64_t ceesafe_call_audio_read(int64_t handle, int16_t *into, uint64_t capacity);
@@ -25841,6 +25842,351 @@ void ceesafe_call_audio_stop(int64_t handle) {
     if (handle == 1) {
         (void)cee_call_simple("stop", "()V", 0);
     }
+}
+#elif !defined(CEE_WINDOW_NO_NATIVE) && defined(_WIN32)
+/* Windows (ADR 0281): the Voice Capture DSP (CLSID_CWMAudioAEC) in system mode captures the default microphone and
+   cancels the echo of the default output (it listens to that output itself), with its noise suppressor and gain
+   control, at 16 kHz mono, which is turned into 48 kHz here; WASAPI plays 48 kHz mono on the default output in shared
+   mode, the system converting the format. One thread of the runtime's turns both every 10 ms. COM comes from
+   ole32.dll at first use and the GUIDs are written here, so no program needs a link flag. */
+#include <mmdeviceapi.h>
+#include <audioclient.h>
+#include <mediaobj.h>
+#include <propsys.h>
+
+static const GUID cee_clsid_aec = {0x745057c7, 0xf353, 0x4f2d, {0xa7, 0xee, 0x58, 0x43, 0x44, 0x77, 0x73, 0x0e}};
+static const GUID cee_iid_media_object = {0xd8ad0f58, 0x5494, 0x4102, {0x97, 0xc5, 0xec, 0x79, 0x8e, 0x59, 0xbc, 0xf4}};
+static const GUID cee_iid_property_store = {0x886d8eeb, 0x8cf2, 0x4446, {0x8d, 0x02, 0xcd, 0xba, 0x1d, 0xbd, 0xcf, 0x99}};
+static const GUID cee_iid_media_buffer = {0x59eff8b9, 0x938c, 0x4a26, {0x82, 0xf2, 0x95, 0xcb, 0x84, 0xcd, 0xc8, 0x37}};
+static const GUID cee_mediatype_audio = {0x73647561, 0x0000, 0x0010, {0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71}};
+static const GUID cee_subtype_pcm = {0x00000001, 0x0000, 0x0010, {0x80, 0x00, 0x00, 0xaa, 0x00, 0x38, 0x9b, 0x71}};
+static const GUID cee_format_wave = {0x05589f81, 0xc356, 0x11ce, {0xbf, 0x01, 0x00, 0xaa, 0x00, 0x55, 0x59, 0x5a}};
+static const GUID cee_clsid_enumerator = {0xbcde0395, 0xe52f, 0x467c, {0x8e, 0x3d, 0xc4, 0x57, 0x92, 0x91, 0x69, 0x2e}};
+static const GUID cee_iid_enumerator = {0xa95664d2, 0x9614, 0x4f35, {0xa7, 0x46, 0xde, 0x8d, 0xb6, 0x36, 0x17, 0xe6}};
+static const GUID cee_iid_audio_client = {0x1cb9ad4c, 0xdbfa, 0x4c32, {0xb1, 0x78, 0xc2, 0xf5, 0x68, 0xa7, 0x03, 0xb2}};
+static const GUID cee_iid_render_client = {0xf294acfc, 0x3146, 0x4483, {0xa7, 0xbf, 0xad, 0xdc, 0xa7, 0xc2, 0x60, 0xe2}};
+/* MFPKEY_WMAAECMA_SYSTEM_MODE: the DSP's mode; SINGLE_CHANNEL_AEC (0) is one microphone with echo cancellation. */
+static const PROPERTYKEY cee_key_system_mode = {{0x6f52c567, 0x0360, 0x4bd2, {0x96, 0x17, 0xcc, 0xbf, 0x14, 0x21, 0xc9, 0x39}},
+                                                2};
+
+#define CEE_CALL_RING 48000u
+/* A ring of one producer and one consumer: `head` counts the samples written, `tail` those taken; each thread writes
+   its own counter after a full barrier, so the other sees the samples before the count. */
+struct cee_call_ring {
+    int16_t data[CEE_CALL_RING];
+    volatile LONG head, tail;
+};
+static uint32_t cee_call_ring_push(struct cee_call_ring *r, const int16_t *from, uint32_t count) {
+    uint32_t head = (uint32_t)r->head;
+    MemoryBarrier();
+    uint32_t tail = (uint32_t)r->tail;
+    uint32_t room = CEE_CALL_RING - (head - tail);
+    uint32_t n = count < room ? count : room;
+    for (uint32_t k = 0; k < n; k++) {
+        r->data[(head + k) % CEE_CALL_RING] = from != NULL ? from[k] : 0;
+    }
+    MemoryBarrier();
+    r->head = (LONG)(head + n);
+    return n;
+}
+static uint32_t cee_call_ring_pop(struct cee_call_ring *r, int16_t *into, uint32_t capacity) {
+    uint32_t tail = (uint32_t)r->tail;
+    MemoryBarrier();
+    uint32_t head = (uint32_t)r->head;
+    uint32_t have = head - tail;
+    uint32_t n = capacity < have ? capacity : have;
+    for (uint32_t k = 0; k < n; k++) {
+        into[k] = r->data[(tail + k) % CEE_CALL_RING];
+    }
+    MemoryBarrier();
+    r->tail = (LONG)(tail + n);
+    return n;
+}
+static uint32_t cee_call_ring_count(struct cee_call_ring *r) {
+    uint32_t head = (uint32_t)r->head;
+    MemoryBarrier();
+    return head - (uint32_t)r->tail;
+}
+
+/* The DSP writes its output into an IMediaBuffer the caller gives: this one, a fixed array, never freed (it lives in
+   the call's state, and the DSP holds no reference past ProcessOutput). */
+struct cee_dmo_buffer {
+    IMediaBuffer face;
+    BYTE data[3200]; /* 100 ms at 16 kHz mono 16-bit */
+    DWORD length;
+};
+static HRESULT STDMETHODCALLTYPE cee_dmo_query(IMediaBuffer *self, REFIID iid, void **out) {
+    if (IsEqualGUID(iid, &cee_iid_media_buffer) || IsEqualGUID(iid, &cee_iid_unknown)) {
+        *out = self;
+        return S_OK;
+    }
+    *out = NULL;
+    return E_NOINTERFACE;
+}
+static ULONG STDMETHODCALLTYPE cee_dmo_ref(IMediaBuffer *self) {
+    (void)self;
+    return 1;
+}
+static HRESULT STDMETHODCALLTYPE cee_dmo_set_length(IMediaBuffer *self, DWORD length) {
+    struct cee_dmo_buffer *b = (struct cee_dmo_buffer *)self;
+    if (length > sizeof b->data) {
+        return E_INVALIDARG;
+    }
+    b->length = length;
+    return S_OK;
+}
+static HRESULT STDMETHODCALLTYPE cee_dmo_max(IMediaBuffer *self, DWORD *max) {
+    (void)self;
+    *max = (DWORD)sizeof((struct cee_dmo_buffer *)0)->data;
+    return S_OK;
+}
+static HRESULT STDMETHODCALLTYPE cee_dmo_get(IMediaBuffer *self, BYTE **data, DWORD *length) {
+    struct cee_dmo_buffer *b = (struct cee_dmo_buffer *)self;
+    if (data != NULL) {
+        *data = b->data;
+    }
+    if (length != NULL) {
+        *length = b->length;
+    }
+    return S_OK;
+}
+static IMediaBufferVtbl cee_dmo_vtable = {cee_dmo_query, cee_dmo_ref,  cee_dmo_ref, cee_dmo_set_length,
+                                         cee_dmo_max,   cee_dmo_get};
+
+/* The call: its rings, its thread, and what the program set. */
+static struct {
+    struct cee_call_ring captured, playing;
+    struct cee_dmo_buffer out;
+    HANDLE thread, ready;
+    volatile LONG stop, muted, started;
+    int64_t failure;  /* what start reports when the thread could not open the audio */
+    int16_t previous; /* the last 16 kHz sample, for the interpolation to 48 kHz */
+} cee_call;
+
+/* 16 kHz samples as 48 kHz into the capture ring: each step between two samples in thirds. */
+static void cee_call_upsample(const int16_t *in, uint32_t count) {
+    int16_t out[480];
+    uint32_t at = 0;
+    for (uint32_t k = 0; k < count; k++) {
+        int32_t a = cee_call.previous;
+        int32_t b = in[k];
+        out[at++] = (int16_t)(a + (b - a) / 3);
+        out[at++] = (int16_t)(a + 2 * (b - a) / 3);
+        out[at++] = (int16_t)b;
+        cee_call.previous = in[k];
+        if (at == 480) {
+            (void)cee_call_ring_push(&cee_call.captured, cee_call.muted ? NULL : out, at);
+            at = 0;
+        }
+    }
+    if (at > 0) {
+        (void)cee_call_ring_push(&cee_call.captured, cee_call.muted ? NULL : out, at);
+    }
+}
+
+/* The DSP, its output set to 16 kHz mono PCM and its resources taken: null, and `failure` set, if it could not be. */
+static IMediaObject *cee_call_dsp(void) {
+    IMediaObject *dmo = NULL;
+    if (FAILED(cee_ole.create(&cee_clsid_aec, NULL, CLSCTX_INPROC_SERVER, &cee_iid_media_object, (void **)&dmo))) {
+        return NULL;
+    }
+    IPropertyStore *props = NULL;
+    if (SUCCEEDED(IMediaObject_QueryInterface(dmo, &cee_iid_property_store, (void **)&props))) {
+        PROPVARIANT mode;
+        memset(&mode, 0, sizeof mode);
+        mode.vt = VT_I4;
+        mode.lVal = 0; /* SINGLE_CHANNEL_AEC */
+        (void)IPropertyStore_SetValue(props, &cee_key_system_mode, &mode);
+        IPropertyStore_Release(props);
+    }
+    WAVEFORMATEX wave;
+    memset(&wave, 0, sizeof wave);
+    wave.wFormatTag = WAVE_FORMAT_PCM;
+    wave.nChannels = 1;
+    wave.nSamplesPerSec = 16000;
+    wave.wBitsPerSample = 16;
+    wave.nBlockAlign = 2;
+    wave.nAvgBytesPerSec = 32000;
+    DMO_MEDIA_TYPE type;
+    memset(&type, 0, sizeof type);
+    type.majortype = cee_mediatype_audio;
+    type.subtype = cee_subtype_pcm;
+    type.bFixedSizeSamples = TRUE;
+    type.lSampleSize = 2;
+    type.formattype = cee_format_wave;
+    type.cbFormat = sizeof wave;
+    type.pbFormat = (BYTE *)&wave;
+    if (FAILED(IMediaObject_SetOutputType(dmo, 0, &type, 0)) || FAILED(IMediaObject_AllocateStreamingResources(dmo))) {
+        IMediaObject_Release(dmo);
+        return NULL;
+    }
+    return dmo;
+}
+
+/* The default output as a 48 kHz mono 16-bit shared stream, started: null if it could not be. */
+static IAudioClient *cee_call_output(IAudioRenderClient **render, UINT32 *frames) {
+    IMMDeviceEnumerator *devices = NULL;
+    IMMDevice *device = NULL;
+    IAudioClient *client = NULL;
+    if (FAILED(cee_ole.create(&cee_clsid_enumerator, NULL, CLSCTX_ALL, &cee_iid_enumerator, (void **)&devices))) {
+        return NULL;
+    }
+    HRESULT hr = IMMDeviceEnumerator_GetDefaultAudioEndpoint(devices, eRender, eConsole, &device);
+    IMMDeviceEnumerator_Release(devices);
+    if (FAILED(hr)) {
+        return NULL;
+    }
+    hr = IMMDevice_Activate(device, &cee_iid_audio_client, CLSCTX_ALL, NULL, (void **)&client);
+    IMMDevice_Release(device);
+    if (FAILED(hr)) {
+        return NULL;
+    }
+    WAVEFORMATEX wave;
+    memset(&wave, 0, sizeof wave);
+    wave.wFormatTag = WAVE_FORMAT_PCM;
+    wave.nChannels = 1;
+    wave.nSamplesPerSec = 48000;
+    wave.wBitsPerSample = 16;
+    wave.nBlockAlign = 2;
+    wave.nAvgBytesPerSec = 96000;
+    /* AUTOCONVERTPCM and SRC_DEFAULT_QUALITY: the system converts to the output's own format. 200 ms of buffer. */
+    hr = IAudioClient_Initialize(client, AUDCLNT_SHAREMODE_SHARED, 0x80000000 | 0x08000000, 2000000, 0, &wave, NULL);
+    if (FAILED(hr) || FAILED(IAudioClient_GetBufferSize(client, frames)) ||
+        FAILED(IAudioClient_GetService(client, &cee_iid_render_client, (void **)render))) {
+        IAudioClient_Release(client);
+        return NULL;
+    }
+    if (FAILED(IAudioClient_Start(client))) {
+        IAudioRenderClient_Release(*render);
+        IAudioClient_Release(client);
+        return NULL;
+    }
+    return client;
+}
+
+static DWORD WINAPI cee_call_run(LPVOID unused) {
+    (void)unused;
+    int com = SUCCEEDED(cee_ole.initialize(NULL, COINIT_MULTITHREADED));
+    IAudioRenderClient *render = NULL;
+    UINT32 frames = 0;
+    IMediaObject *dmo = cee_call_dsp();
+    IAudioClient *client = dmo != NULL ? cee_call_output(&render, &frames) : NULL;
+    cee_call.failure = client != NULL ? 0 : -CEE_WINDOW_RESOURCES;
+    if (client == NULL && dmo != NULL) {
+        IMediaObject_Release(dmo);
+        dmo = NULL;
+    }
+    SetEvent(cee_call.ready);
+    while (client != NULL && !cee_call.stop) {
+        /* What the microphone gave since, echo removed. */
+        for (int more = 1; more;) {
+            DMO_OUTPUT_DATA_BUFFER out;
+            memset(&out, 0, sizeof out);
+            cee_call.out.length = 0;
+            out.pBuffer = &cee_call.out.face;
+            DWORD status = 0;
+            HRESULT hr = IMediaObject_ProcessOutput(dmo, 0, 1, &out, &status);
+            if (hr == S_OK && cee_call.out.length >= 2) {
+                cee_call_upsample((const int16_t *)cee_call.out.data, cee_call.out.length / 2);
+            }
+            more = hr == S_OK && (out.dwStatus & DMO_OUTPUT_DATA_BUFFERF_INCOMPLETE) != 0;
+        }
+        /* What is to play, as much as the output has room for; silence when nothing waits. */
+        UINT32 padding = 0;
+        if (SUCCEEDED(IAudioClient_GetCurrentPadding(client, &padding)) && padding < frames) {
+            UINT32 room = frames - padding;
+            BYTE *space = NULL;
+            if (SUCCEEDED(IAudioRenderClient_GetBuffer(render, room, &space))) {
+                uint32_t got = cee_call_ring_pop(&cee_call.playing, (int16_t *)space, room);
+                for (uint32_t k = got; k < room; k++) {
+                    ((int16_t *)space)[k] = 0;
+                }
+                (void)IAudioRenderClient_ReleaseBuffer(render, room, 0);
+            }
+        }
+        Sleep(10);
+    }
+    if (client != NULL) {
+        (void)IAudioClient_Stop(client);
+        IAudioRenderClient_Release(render);
+        IAudioClient_Release(client);
+    }
+    if (dmo != NULL) {
+        (void)IMediaObject_FreeStreamingResources(dmo);
+        IMediaObject_Release(dmo);
+    }
+    if (com) {
+        cee_ole.uninitialize();
+    }
+    return 0;
+}
+
+int64_t ceesafe_call_audio_start(int32_t speaker) {
+    (void)speaker; /* a desktop plays through its output */
+    if (cee_call.started) {
+        return -CEE_WINDOW_RESOURCES; /* one call at a time */
+    }
+    if (!cee_ole_load()) {
+        return -CEE_WINDOW_UNSUPPORTED;
+    }
+    cee_call.captured.head = cee_call.captured.tail = 0;
+    cee_call.playing.head = cee_call.playing.tail = 0;
+    cee_call.out.face.lpVtbl = &cee_dmo_vtable;
+    cee_call.stop = 0;
+    cee_call.muted = 0;
+    cee_call.previous = 0;
+    cee_call.ready = CreateEventW(NULL, TRUE, FALSE, NULL);
+    if (cee_call.ready == NULL) {
+        return -CEE_WINDOW_RESOURCES;
+    }
+    cee_call.thread = CreateThread(NULL, 0, cee_call_run, NULL, 0, NULL);
+    if (cee_call.thread == NULL) {
+        CloseHandle(cee_call.ready);
+        return -CEE_WINDOW_RESOURCES;
+    }
+    (void)WaitForSingleObject(cee_call.ready, INFINITE);
+    CloseHandle(cee_call.ready);
+    if (cee_call.failure != 0) {
+        (void)WaitForSingleObject(cee_call.thread, INFINITE);
+        CloseHandle(cee_call.thread);
+        return cee_call.failure;
+    }
+    cee_call.started = 1;
+    return 1;
+}
+
+uint64_t ceesafe_call_audio_read(int64_t handle, int16_t *into, uint64_t capacity) {
+    if (handle != 1 || !cee_call.started) {
+        return 0;
+    }
+    return cee_call_ring_pop(&cee_call.captured, into, capacity > CEE_CALL_RING ? CEE_CALL_RING : (uint32_t)capacity);
+}
+
+uint64_t ceesafe_call_audio_write(int64_t handle, const int16_t *from, uint64_t count) {
+    if (handle != 1 || !cee_call.started) {
+        return 0;
+    }
+    return cee_call_ring_push(&cee_call.playing, from, count > CEE_CALL_RING ? CEE_CALL_RING : (uint32_t)count);
+}
+
+uint64_t ceesafe_call_audio_queued(int64_t handle) {
+    return handle == 1 && cee_call.started ? cee_call_ring_count(&cee_call.playing) : 0;
+}
+
+void ceesafe_call_audio_set(int64_t handle, int32_t what, int32_t on) {
+    if (handle == 1 && what == 0) {
+        cee_call.muted = on != 0; /* the speaker (1) is the desktop's output: nothing to route */
+    }
+}
+
+void ceesafe_call_audio_stop(int64_t handle) {
+    if (handle != 1 || !cee_call.started) {
+        return;
+    }
+    cee_call.stop = 1;
+    (void)WaitForSingleObject(cee_call.thread, INFINITE);
+    CloseHandle(cee_call.thread);
+    cee_call.started = 0;
 }
 #else
 int64_t ceesafe_call_audio_start(int32_t speaker) {
@@ -27414,6 +27760,10 @@ int64_t ceesafe_window_dialog(void *window, int32_t kind, const uint8_t *title, 
         } else if (kind == CEE_DIALOG_MICROPHONE) {
 #if defined(__APPLE__) || defined(__ANDROID__)
             result = cee_audio_permission(w); /* ADR 0272 */
+#elif defined(_WIN32) && !defined(CEE_WINDOW_NO_NATIVE)
+            /* A desktop program is not asked: the system's privacy settings allow its microphone or not, and a refusal
+               is seen when the call audio starts (ADR 0281). */
+            result = 0;
 #else
             result = -CEE_WINDOW_UNSUPPORTED; /* no recording here (ADR 0272 §2) */
 #endif

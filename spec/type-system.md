@@ -4035,8 +4035,11 @@ Diagnostics: none new.
     give zeros; `setSpeaker(on)` routes to the loudspeaker or the earpiece (phones). Stopped at its drop. iOS and macOS:
     a VoiceProcessingIO audio unit (iOS's session PlayAndRecord in VoiceChat mode); Android: `CallAudio.java`'s
     AudioRecord from `VOICE_COMMUNICATION` with the AcousticEchoCanceler, NoiseSuppressor and AutomaticGainControl it
-    has, an AudioTrack for voice communication, the AudioManager in communication mode. Windows, Linux and FreeBSD:
-    `Unsupported`. A scripted window answers the permission with its next `dialog` item (none: refused).
+    has, an AudioTrack for voice communication, the AudioManager in communication mode. Windows (ADR 0281): the
+    Voice Capture DSP in system mode (the default microphone, the default output's echo cancelled, noise suppression
+    and gain control) at 16 kHz, interpolated to 48 kHz, and a WASAPI shared stream on the default output; there is
+    no permission to ask (the system's privacy settings allow the microphone or not, and a refused or missing device
+    is `Resources` at the start), and `setSpeaker` does nothing. Linux and FreeBSD: `Unsupported`. A scripted window answers the permission with its next `dialog` item (none: refused).
   - **Incoming calls** (ADR 0278): `IncomingCalls` for calls that ring while the app is not running. iOS: an app
     with the `voip` background mode (CeeUI's packer's `--calls`) starts a PushKit registry and a CallKit provider as it
     launches; a VoIP push is reported to CallKit at once from its payload's `callId`, `fromName` (or `fromPhone`) and

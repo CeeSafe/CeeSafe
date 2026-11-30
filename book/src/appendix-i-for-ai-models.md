@@ -235,7 +235,7 @@ and run. The first table is the list that `ceesafec new` writes into `AGENTS.md`
 |---|---|---|---|
 | `~x` or `x & 1` on an `i32` | `N0207` | `truncate<u32>(x)` first: `~`, `& \| ^` and shifts take unsigned integers only. | [20.4](./ch20-04-arithmetic) |
 | `type Id = u32;` | `N0101` | The type itself, or a struct with one field. There are no type aliases. | [3.2](./ch03-02-data-types) |
-| `let p = (1, 2);` | `N0100`, expected `)` | A struct with named fields. There are no tuples. | [3.2](./ch03-02-data-types) |
+| `let p = (1, 2);` | `N0100`, expected `)` | `let (a, b) = (1, 2);`, or a struct with named fields: a tuple is taken apart where it is written. | [3.2](./ch03-02-data-types) |
 | `a == b` on two structs | `N0207` | `@derive(Equal)` on the line before the struct, or compare the fields. | [5.1](./ch05-01-defining-structs), [20.5](./ch20-05-derives-and-macros) |
 | `o.unwrapOr(7)` on an optional | `N0234`, and the message lists the real methods | `o ?? 7`. `o.isSome()` and `o.isNull()` test it. | [6.3](./ch06-03-optionals) |
 | `v.push(1);`, a `Result` that nothing reads | the warning `N0402` | `v.push(1)!;` to panic on failure, `v.push(1)?;` to return it, or `let _ = v.push(1);` to discard it. | [9.2](./ch09-02-result), [8.1](./ch08-01-vectors) |

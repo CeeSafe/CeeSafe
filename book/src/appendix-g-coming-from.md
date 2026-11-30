@@ -169,12 +169,13 @@ Most rows are a change of spelling.
 
 In Rust and not in CeeSafe:
 
-- shadowing (`let x = x + 1;` is N0203), tuples, type aliases and a `char` type;
+- shadowing (`let x = x + 1;` is N0203), tuples kept as values (a tuple is taken apart where it is written), type
+  aliases and a `char` type;
 - macros, `format!` and derives for `Clone`, `Debug` and `Default`;
 - iterator adapters (`map`, `filter`, `collect`), `iter()` and `into_iter()`, and a range as a value;
 - `Rc` and `Weak`: use borrows, or a `SlotMap` and handles ([15.5](./ch15-05-shared-ownership));
 - `impl Trait`, blanket implementations over a bare `T`, `where` clauses, and operator traits such as `Add`;
-- tuple and struct patterns, `ref` and `&` patterns, and open ranges;
+- `ref` and `&` patterns, and open ranges;
 - `FnOnce`, and a `loop` with `break value`;
 - `Pin`, and a `Future` kept as a value: a task is awaited, run or spawned where its call is written
   ([17.1](./ch17-01-tasks-and-await));

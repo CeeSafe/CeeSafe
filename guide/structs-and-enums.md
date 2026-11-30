@@ -573,7 +573,8 @@ A struct pattern is written like a struct literal: the struct's name, then its f
 the field to a name `x` (`var x` to one that can change); `y: 0` tests the field against a pattern, which can be
 any pattern, another struct's or a variant's included. Every field is named, or the pattern ends with `..`, which
 stands for the others. Struct patterns go wherever a pattern does, and inside variant patterns: `Some(Point { x,
-y })`. CeeSafe has no tuples: to match two values at once, put them in a small struct.
+y })`. To match two values at once, write both: `match (a, b) { (Some(x), null) => … }` (a tuple, taken apart where
+it is written; ADR 0285).
 
 ```ceesafe
 struct Point {

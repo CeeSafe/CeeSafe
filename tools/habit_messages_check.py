@@ -71,7 +71,7 @@ CASES = [
         "fn tupleValue() -> i32 {\n    let p = (1, 2);\n    return 0;\n}\n",
         2,
         "N0100",
-        "no tuples"
+        "taken apart where it is written"
     ],
     [
         "a tuple type",

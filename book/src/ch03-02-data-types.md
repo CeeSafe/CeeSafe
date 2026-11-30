@@ -378,11 +378,12 @@ main.cee:4:30: error[N0205]: expected 'usize', found 'i32'
 
 Declare it as `let index: usize = 2;`.
 
-::: warning Mistake: writing a tuple
-Parentheses only group an expression.
+::: warning Mistake: keeping a tuple
+A tuple is taken apart where it is written ([Chapter 19](./ch19-03-the-syntax-whole)): `let (a, b) = (1, 2);` and
+`match (a, b) { … }`. It is never a value to keep.
 :::
 
-<span class="listing-caption"><strong>Listing 3-21</strong>, <code>main.cee</code>: There is no pair of values. This does not compile.</span>
+<span class="listing-caption"><strong>Listing 3-21</strong>, <code>main.cee</code>: A pair of values kept in one variable. This does not compile.</span>
 
 <!-- ceesafe: fail N0100 -->
 ```ceesafe
@@ -392,7 +393,7 @@ fn main() {
 ```
 
 ```text
-main.cee:2:18: error[N0100]: expected ')', found ',': CeeSafe has no tuples; declare a struct for the values, 'struct Pair { first: i32; second: i32; }'
+main.cee:2:18: error[N0100]: expected ')', found ',': a tuple is taken apart where it is written, 'let (a, b) = (1, 2);' or 'match (a, b) { (x, y) => … }' (ADR 0285); to keep values together, declare a struct, 'struct Pair { first: i32; second: i32; }'
   |
 2 |     let pair = (1, 2);
   |                  ^

@@ -311,6 +311,7 @@ LocalDecl = ('let' | 'var') Identifier (':' Type)? ('=' Expr)? ';'
           | 'let' '_' '=' Expr ';'          (* ADR 0072: evaluates Expr and destroys its value, as `Expr;` *)
           | 'let' Pattern '=' Expr 'else' Block ';'   (* ADR 0117; type-system.md §15.5: Block must leave *)
           | 'let' StructPattern '=' Expr ';'          (* ADR 0123; §15.5: the pattern cannot fail *)
+          | 'let' TuplePattern '=' Tuple ('else' Block)? ';'   (* ADR 0285; §15.5: as many values as patterns *)
 IfStmt    = 'if' '(' Expr ')' Block ('else' (IfStmt | Block))?
 AssignOp  = '=' | '+=' | '-=' | '*=' | '/=' | '%=' | '&=' | '|=' | '^=' | '<<=' | '>>='
 ```
@@ -383,7 +384,7 @@ IsTest  = Operand 'is' Pattern                       (* level 3; Pattern: type-s
 Operand = Expr                                       (* of levels 4 to 12: what a level 3 operator takes on its left *)
 ClosureParam = Identifier (':' Type)?             (* a '(' … ')' followed by '=>' is a closure *)
 IfExpr    = 'if' '(' Expr ')' Branch 'else' (IfExpr | Branch)
-MatchExpr = 'match' '(' Expr ')' '{' (ValueArm (',' ValueArm)* ','?)? '}'
+MatchExpr = 'match' Scrutinee '{' (ValueArm (',' ValueArm)* ','?)? '}'   (* Scrutinee, Tuple: type-system.md §15.2 *)
 ValueArm  = Pattern Guard? '=>' Branch               (* Guard: type-system.md §15.2 *)
 Guard     = 'if' '(' Expr ')'                        (* ADR 0085 §2.2; an `Arm` of a MatchStmt takes one too *)
 Branch    = Expr | Block | ValueBlock                (* a Block branch must not complete *)
@@ -429,13 +430,16 @@ The grammar names `Pattern` and `MatchStmt` and leaves their productions to the 
 is that section's.
 
 ```text
-MatchStmt = 'match' '(' Expr ')' '{' Arm* '}'
+MatchStmt = 'match' Scrutinee '{' Arm* '}'
+Scrutinee = '(' Expr ')' | Tuple                                   -- values matched together: ADR 0285
+Tuple     = '(' Expr (',' Expr)+ ','? ')'                          -- 2 to 6 values (N0100)
 Arm       = Pattern Guard? '=>' Block ','?
 Guard     = 'if' '(' Expr ')'                                      -- ADR 0085 §2.2
 Pattern   = '|'? AltPattern ('|' AltPattern)*                     -- or-patterns: ADR 0085 §2.3
 AltPattern = (Identifier '@')? PrimPattern                         -- `name @ P`: ADR 0085 §2.5
 PrimPattern = '_' | Literal | 'true' | 'false' | 'null'
           | '(' Pattern ')'
+          | '(' Pattern (',' Pattern)+ ','? ')'                    -- a tuple pattern, 2 to 6: ADR 0285
           | 'var'? Identifier                                      -- a constant in scope, else a binding: ADR 0085 §2.6
           | Bound '..=' Bound | Bound '..' Bound                  -- ranges: ADR 0085 §2.4
           | QualifiedName ('(' Payload (',' Payload)* ')')?        -- E.V, E.V(x, _), Ok(E.A(x)) (M11)

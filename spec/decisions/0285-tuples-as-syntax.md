@@ -204,6 +204,26 @@ src/nir/move_check.cee are unchanged.
   a place) and `check-fail/adr0285-literal-kept.cee` (N0241 for a pair that is built and kept: ADR 0214 unchanged).
 - The runs are recorded in ROADMAP §10.
 
+### 7.1 Stage 2 as implemented (2026-11-30)
+
+- **Parser** (src/syntax/parser.cee). `parseScrutinee` reads `match`'s `( e )` or a tuple of values; `tupleLiteral`
+  makes it a `StructLiteral` named `<tupleN>`, its fields `item0` to `item5`, every such name of no width and not
+  missing, which no other name is (`isTupleName`). A `( Pattern )` with commas is `tuplePattern`, a `Struct` pattern
+  of the same name. `checkTupleArm` holds a match on a tuple to tuple patterns of as many values, or-patterns of them
+  and `_`; `parseLetElse` holds `let (…) =` to a tuple of as many values; `tupleArity` to two to six. Each is N0100.
+- **Checker.** `packageItem` (src/check/packages.cee) gives `<tupleN>` lib/core's `TupleN` (lib/core/tuples.cee,
+  not public), and hides lib/core's `TupleN` from a program's names, so a program's own `Tuple2` is its own and
+  lib/core's cannot be named. A missing case prints as a tuple (`isTupleType`, src/check/usefulness.cee). Nothing
+  else in the checker knows tuples: the literal and the patterns are a struct's, and stage 1 never builds it.
+- **Formatter.** A tuple's parentheses are its list's container (`isTupleName`, src/formatting/formatter.cee), with
+  the trailing comma a broken list gets, which the parser takes.
+- **Messages.** N0100 for a tuple kept, `let p = (1, 2);`, says what to write (book Listing 3-21,
+  tools/habit_messages_check.py, a reviewed edit); the guide, the book (chapters 3 and 19, the glossary, appendices G
+  and I), the agents' template and diagnostics.md say what a tuple is now.
+- Tests: run-pass `adr0285-tuple-match.cee` (every form, a guard, moves and drop order, two views, six values);
+  check-fail `adr0285-tuple-match.cee` (N0256 with `(Some(_), false)`, N0205, N0204 for `Tuple2`) and
+  `adr0285-own-tuple2.cee`; parse-fail `adr0285-tuple-forms.cee` (each N0100 above).
+
 ## 8. Questions for the owner (answered 2026-11-30: accepted as recommended)
 
 1. Tuples as syntax over what exists, in the three stages of §3, superseding ADR 0216? Recommended: yes.

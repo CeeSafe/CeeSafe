@@ -46,8 +46,9 @@ run code in a sandbox. The specification is embedded in `ceesafec`, so its answe
 
 ## Common mistakes
 
-- `~x`, `& | ^` and shifts take unsigned integers only; `!` is for `bool`. There are no type aliases or tuples, and
-  `==` on a struct needs `@derive(Equal)`.
+- `~x`, `& | ^` and shifts take unsigned integers only; `!` is for `bool`. There are no type aliases, and
+  `==` on a struct needs `@derive(Equal)`. A tuple is taken apart where it is written, `match (a, b) { (x, y) => … }`
+  and `let (q, r) = (a, b);`; values kept together are a struct.
 - An optional's fallback is `o ?? value`, or a block that leaves, `o ?? { return Err(e); }`; `o.isSome()` and
   `o.isNull()` test it, and `o == Some(3)` compares. `let _ = f();` discards a value.
 - Indexes are `usize`. `0..4` is a `usize` range when the body indexes with its variable, else `i32`; `0..values.length` is `usize`.

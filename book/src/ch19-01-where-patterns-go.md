@@ -323,7 +323,7 @@ do.
 ::: details Coming from Rust
 `is` is one construct where Rust has four. `if let P = e` is `if (e is P)`. `while let P = e` is
 `while (e is P)`. `matches!(e, P)` is `e is P`. A let chain is `e is P && …`. `let P = e else { … };` is Rust's
-`let … else`. There are no tuples, so there is nothing for `let (a, b) = …` to take apart. `for` and parameters
+`let … else`. `let (a, b) = (x, y);` takes apart values written as a tuple there, and nothing else. `for` and parameters
 take a name only. A plain `let` takes a name, or a struct pattern that cannot fail: `let Point { x, y } = p;`.
 :::
 

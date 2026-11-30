@@ -794,13 +794,16 @@ fn area(s: Shape) -> i64 {
 
 ### 15.2 `match`
 ```text
-MatchStmt = 'match' '(' Expr ')' '{' Arm* '}'
+MatchStmt = 'match' Scrutinee '{' Arm* '}'
+Scrutinee = '(' Expr ')' | Tuple                                   -- values matched together: ADR 0285
+Tuple     = '(' Expr (',' Expr)+ ','? ')'                          -- 2 to 6 values (N0100)
 Arm       = Pattern Guard? '=>' Block ','?
 Guard     = 'if' '(' Expr ')'                                      -- ADR 0085 §2.2
 Pattern   = '|'? AltPattern ('|' AltPattern)*                     -- or-patterns: ADR 0085 §2.3
 AltPattern = (Identifier '@')? PrimPattern                         -- `name @ P`: ADR 0085 §2.5
 PrimPattern = '_' | Literal | 'true' | 'false' | 'null'
           | '(' Pattern ')'
+          | '(' Pattern (',' Pattern)+ ','? ')'                    -- a tuple pattern, 2 to 6: ADR 0285
           | 'var'? Identifier                                      -- a constant in scope, else a binding: ADR 0085 §2.6
           | Bound '..=' Bound | Bound '..' Bound                  -- ranges: ADR 0085 §2.4
           | QualifiedName ('(' Payload (',' Payload)* ')')?        -- E.V, E.V(x, _), Ok(E.A(x)) (M11)
@@ -865,6 +868,14 @@ and `E.V…` there are patterns.
     patterns are all irrefutable. A variant pattern never is (§15.4, §15.5 use this).
 - This section's `match` is a **statement**; §15.3 has the expression form. Arms are tried in order; the first
   that matches, and whose guard holds, runs its block.
+- **Values matched together** (ADR 0285 §3.2). `match (e1, …, en) { … }`, n from 2 to 6, matches the values of
+  the expressions together; each arm's pattern is a tuple pattern of n patterns, `(p1, …, pn)`, an or-pattern of
+  them, or `_` (N0100 otherwise, also for a tuple pattern of another number). It is a match on a literal of lib/core's
+  `Tuple2` to `Tuple6` (fields `item0` to `item5`) taken apart where it is written (§15.5's last rule): the
+  expressions are evaluated in order, each into a temporary of its own that keeps its own loans, nothing is built,
+  and exhaustiveness is checked over the n columns, a missing case written as a tuple, `(Some(_), false)`.
+  `let (p1, …, pn) = (e1, …, en);` binds or tests the same way (§15.5). A tuple is never a value: `let p = (1, 2);`
+  and a tuple anywhere else is N0100, and a program cannot name `Tuple2` (its own struct of that name is its own).
 - **Guards** (ADR 0085 §2.2). `P if (g) => …`: the guard `g` is a `bool` (N0205 otherwise), parenthesised like every
   condition (§9). For one arm: the pattern is tested; if it matches, its bindings are made, then the guard is
   evaluated; if it is `false`, the next arm is tried.

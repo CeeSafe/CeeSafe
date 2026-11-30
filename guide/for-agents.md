@@ -134,23 +134,26 @@ main.cee:1:1: error[N0101]: expected 'fn', 'const', 'struct' or 'enum', found 't
 
 Write the type itself, or wrap it in a struct when it deserves a name of its own.
 
-### There are no tuples
+### A tuple is taken apart where it is written
+
+`match (a, b) { (Some(x), null) => … }` matches two values together, and `let (q, r) = (n / d, n % d);` binds two at
+once. A tuple is never a value to keep (ADR 0285):
 
 <!-- ceesafe: fail N0100 -->
 ```ceesafe
 fn main() {
-    let (a, b) = (1, 2);
+    let pair = (1, 2);
 }
 ```
 
 ```text
-main.cee:2:9: error[N0100]: expected identifier, found '('
+main.cee:2:18: error[N0100]: expected ')', found ',': a tuple is taken apart where it is written, 'let (a, b) = (1, 2);' or 'match (a, b) { (x, y) => … }' (ADR 0285); to keep values together, declare a struct, 'struct Pair { first: i32; second: i32; }'
   |
-2 |     let (a, b) = (1, 2);
-  |         ^
+2 |     let pair = (1, 2);
+  |                  ^
 ```
 
-Declare two variables, or return a struct with named fields.
+Name each value, `let (a, b) = (1, 2);`, or declare a struct with named fields to keep them together.
 
 ### Arrays of structs are not compared with `==`
 

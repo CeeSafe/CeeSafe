@@ -422,8 +422,8 @@ A struct pattern is written like a struct literal: the struct's name, then its f
 pattern, which may be any pattern. Every field is named, or the pattern ends with `..`, which stands for the
 others. A struct pattern goes wherever a pattern goes, and inside other patterns.
 
-There are no tuples, so there is no pattern for two values at once. To match two values together, put them in a
-small struct.
+To match two values together, write both: `match (a, b) { (Some(x), null) => … }`. The two are a tuple, which is
+taken apart where it is written and never kept (ADR 0285); a struct is for values kept together, as below.
 
 <span class="listing-caption"><strong>Listing 19-26</strong>, <code>main.cee</code>: A struct pattern inside a variant, two enums matched together through a struct, and a plain <code>let</code> that takes a struct apart.</span>
 
@@ -629,7 +629,8 @@ Write `Point { x: 0, .. }`. The rule means that a field added to the struct late
 What is the same: `_`, literals, `..=` and `..` ranges, nested variants, `|`, `name @ pattern`, slice patterns with
 `..` and `rest @ ..`, guards (here with parentheses). What is not there:
 
-- **Tuple patterns.** No `(a, b)`: match a small struct, as Listing 19-26 does. A struct pattern names every
+- **Tuple patterns.** `(a, b)` takes apart values matched together, `match (x, y)`, or bound together,
+  `let (a, b) = (x, y);`, and nothing else: a tuple is never kept (ADR 0285). A struct pattern names every
   field or ends with `..`, as in Rust.
 - **`ref`, `ref mut`, `&` and `box` patterns.** How a name binds is decided by the matched value: write
   `match (borrow x)` or `match (borrow mut x)`. A payload that is itself a borrow is bound and matched in a second
@@ -665,6 +666,7 @@ counterparts. What is not there:
 - A pattern name is a new local and cannot repeat an existing one (`N0203`).
 - A struct pattern, `P { x, y: 0, .. }`, names every field or ends with `..` (`N0229`). One that cannot fail may
   stand in a plain `let`. Two values are matched together through a small struct.
-- There are no tuple, float or type patterns: bind and use a guard, or match a small struct.
+- There are no float or type patterns: bind and use a guard, or match a small struct. Tuple patterns take apart
+  only values written as a tuple there.
 
 This is the end of the chapter. Chapter 20 turns to advanced features.

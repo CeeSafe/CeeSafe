@@ -25442,6 +25442,9 @@ uint64_t ceesafe_call_audio_write(int64_t handle, const int16_t *from, uint64_t 
 uint64_t ceesafe_call_audio_queued(int64_t handle);
 void ceesafe_call_audio_set(int64_t handle, int32_t what, int32_t on);
 void ceesafe_call_audio_stop(int64_t handle);
+int64_t ceesafe_desktop_sound_start(void);
+uint64_t ceesafe_desktop_sound_read(int64_t handle, int16_t *into, uint64_t capacity);
+void ceesafe_desktop_sound_stop(int64_t handle);
 
 #if !defined(CEE_WINDOW_NO_NATIVE) && defined(__APPLE__)
 #define CEE_CALL_RING 48000u
@@ -26215,6 +26218,531 @@ void ceesafe_call_audio_set(int64_t handle, int32_t what, int32_t on) {
     (void)on;
 }
 void ceesafe_call_audio_stop(int64_t handle) {
+    (void)handle;
+}
+#endif
+
+/* ---- Desktop sound (ADR 0282) -------------------------------------------------------------------------------------
+   What the computer plays, without this process's own sound, as 48 kHz mono 16-bit samples in a second's ring that the
+   program's thread empties without waiting: one capture at a time, its handle 1. Windows 10 2004 or later: WASAPI's
+   process loopback (ActivateAudioInterfaceAsync on VAD\Process_Loopback, excluding this process's tree), read by a
+   thread of the runtime's every 10 ms. macOS 13 or later: an SCStream of the main display that captures audio and
+   excludes this process's, its samples given to a queue of its own; the process needs the Screen Recording
+   permission. Elsewhere: Unsupported. It reuses the call audio's ring (ADR 0277, 0281). */
+#if !defined(CEE_WINDOW_NO_NATIVE) && defined(_WIN32)
+static const GUID cee_iid_capture_client = {0xc8adbd64, 0xe71e, 0x48a0, {0xa4, 0xde, 0x18, 0x5c, 0x39, 0x5c, 0xd3, 0x17}};
+static const GUID cee_iid_activate_handler = {0x41d949ab, 0x9862, 0x444a, {0x80, 0xf6, 0xc2, 0x61, 0x33, 0x4d, 0xa5, 0xeb}};
+static const GUID cee_iid_agile = {0x94ea2b94, 0xe9cc, 0x49e0, {0xc0, 0xff, 0xee, 0x64, 0xca, 0x8f, 0x5b, 0x90}};
+
+/* IActivateAudioInterfaceAsyncOperation, as far as it is called: GetActivateResult. */
+struct cee_activate_op;
+struct cee_activate_op_vtbl {
+    HRESULT(STDMETHODCALLTYPE *query)(struct cee_activate_op *, REFIID, void **);
+    ULONG(STDMETHODCALLTYPE *add)(struct cee_activate_op *);
+    ULONG(STDMETHODCALLTYPE *release)(struct cee_activate_op *);
+    HRESULT(STDMETHODCALLTYPE *result)(struct cee_activate_op *, HRESULT *, IUnknown **);
+};
+struct cee_activate_op {
+    const struct cee_activate_op_vtbl *v;
+};
+
+/* The IActivateAudioInterfaceCompletionHandler the activation calls back (on a thread of its own; it is agile). */
+struct cee_activate_handler;
+struct cee_activate_handler_vtbl {
+    HRESULT(STDMETHODCALLTYPE *query)(struct cee_activate_handler *, REFIID, void **);
+    ULONG(STDMETHODCALLTYPE *add)(struct cee_activate_handler *);
+    ULONG(STDMETHODCALLTYPE *release)(struct cee_activate_handler *);
+    HRESULT(STDMETHODCALLTYPE *completed)(struct cee_activate_handler *, struct cee_activate_op *);
+};
+struct cee_activate_handler {
+    const struct cee_activate_handler_vtbl *v;
+    HANDLE done;
+    IAudioClient *client;
+};
+static HRESULT STDMETHODCALLTYPE cee_activate_query(struct cee_activate_handler *self, REFIID iid, void **out) {
+    if (IsEqualGUID(iid, &cee_iid_unknown) || IsEqualGUID(iid, &cee_iid_activate_handler) ||
+        IsEqualGUID(iid, &cee_iid_agile)) {
+        *out = self;
+        return S_OK;
+    }
+    *out = NULL;
+    return E_NOINTERFACE;
+}
+static ULONG STDMETHODCALLTYPE cee_activate_ref(struct cee_activate_handler *self) {
+    (void)self;
+    return 1;
+}
+static HRESULT STDMETHODCALLTYPE cee_activate_completed(struct cee_activate_handler *self, struct cee_activate_op *op) {
+    HRESULT hr = E_FAIL;
+    IUnknown *unknown = NULL;
+    if (SUCCEEDED(op->v->result(op, &hr, &unknown)) && SUCCEEDED(hr) && unknown != NULL) {
+        if (FAILED(IUnknown_QueryInterface(unknown, &cee_iid_audio_client, (void **)&self->client))) {
+            self->client = NULL;
+        }
+    }
+    if (unknown != NULL) {
+        IUnknown_Release(unknown);
+    }
+    SetEvent(self->done);
+    return S_OK;
+}
+static const struct cee_activate_handler_vtbl cee_activate_vtable = {cee_activate_query, cee_activate_ref,
+                                                                      cee_activate_ref, cee_activate_completed};
+
+static struct {
+    struct cee_call_ring ring;
+    HANDLE thread, ready;
+    volatile LONG stop, started;
+    int64_t failure;
+} cee_sound;
+
+/* The process loopback client, excluding this process's tree, initialized for 48 kHz stereo 16-bit and started:
+   null, and `failure` set, if it could not be. */
+static IAudioClient *cee_sound_client(IAudioCaptureClient **capture) {
+    HMODULE mmdev = LoadLibraryW(L"mmdevapi.dll");
+    FARPROC p = mmdev != NULL ? GetProcAddress(mmdev, "ActivateAudioInterfaceAsync") : NULL;
+    if (p == NULL) {
+        cee_sound.failure = -CEE_WINDOW_UNSUPPORTED;
+        return NULL;
+    }
+    HRESULT(WINAPI * activate)(LPCWSTR, REFIID, PROPVARIANT *, void *, void **);
+    memcpy(&activate, &p, sizeof p);
+    /* AUDIOCLIENT_ACTIVATION_PARAMS: PROCESS_LOOPBACK (1), this process, EXCLUDE_TARGET_PROCESS_TREE (1). */
+    DWORD params[3] = {1, GetCurrentProcessId(), 1};
+    PROPVARIANT blob;
+    memset(&blob, 0, sizeof blob);
+    blob.vt = VT_BLOB;
+    blob.blob.cbSize = sizeof params;
+    blob.blob.pBlobData = (BYTE *)params;
+    struct cee_activate_handler handler = {&cee_activate_vtable, CreateEventW(NULL, TRUE, FALSE, NULL), NULL};
+    struct cee_activate_op *op = NULL;
+    cee_sound.failure = -CEE_WINDOW_RESOURCES;
+    if (handler.done == NULL) {
+        return NULL;
+    }
+    if (SUCCEEDED(activate(L"VAD\\Process_Loopback", &cee_iid_audio_client, &blob, &handler, (void **)&op))) {
+        (void)WaitForSingleObject(handler.done, 5000);
+    }
+    CloseHandle(handler.done);
+    if (op != NULL) {
+        op->v->release(op);
+    }
+    IAudioClient *client = handler.client;
+    if (client == NULL) {
+        return NULL;
+    }
+    WAVEFORMATEX wave;
+    memset(&wave, 0, sizeof wave);
+    wave.wFormatTag = WAVE_FORMAT_PCM;
+    wave.nChannels = 2;
+    wave.nSamplesPerSec = 48000;
+    wave.wBitsPerSample = 16;
+    wave.nBlockAlign = 4;
+    wave.nAvgBytesPerSec = 192000;
+    /* AUDCLNT_STREAMFLAGS_LOOPBACK, 200 ms of buffer. */
+    if (FAILED(IAudioClient_Initialize(client, AUDCLNT_SHAREMODE_SHARED, 0x00020000, 2000000, 0, &wave, NULL)) ||
+        FAILED(IAudioClient_GetService(client, &cee_iid_capture_client, (void **)capture)) ||
+        FAILED(IAudioClient_Start(client))) {
+        if (*capture != NULL) {
+            IAudioCaptureClient_Release(*capture);
+            *capture = NULL;
+        }
+        IAudioClient_Release(client);
+        return NULL;
+    }
+    cee_sound.failure = 0;
+    return client;
+}
+
+static DWORD WINAPI cee_sound_run(LPVOID unused) {
+    (void)unused;
+    int com = SUCCEEDED(cee_ole.initialize(NULL, COINIT_MULTITHREADED));
+    IAudioCaptureClient *capture = NULL;
+    IAudioClient *client = cee_sound_client(&capture);
+    SetEvent(cee_sound.ready);
+    while (client != NULL && !cee_sound.stop) {
+        UINT32 packet = 0;
+        while (SUCCEEDED(IAudioCaptureClient_GetNextPacketSize(capture, &packet)) && packet > 0) {
+            BYTE *data = NULL;
+            UINT32 frames = 0;
+            DWORD flags = 0;
+            if (FAILED(IAudioCaptureClient_GetBuffer(capture, &data, &frames, &flags, NULL, NULL))) {
+                break;
+            }
+            int16_t mono[480];
+            const int16_t *pairs = (const int16_t *)data;
+            for (UINT32 at = 0; at < frames;) {
+                uint32_t n = frames - at < 480 ? frames - at : 480;
+                for (uint32_t k = 0; k < n; k++) {
+                    /* AUDCLNT_BUFFERFLAGS_SILENT (2): the buffer is to be taken as silence. */
+                    mono[k] = (flags & 2) != 0 ? 0
+                                               : (int16_t)(((int32_t)pairs[2 * (at + k)] + pairs[2 * (at + k) + 1]) / 2);
+                }
+                (void)cee_call_ring_push(&cee_sound.ring, mono, n);
+                at += n;
+            }
+            (void)IAudioCaptureClient_ReleaseBuffer(capture, frames);
+        }
+        Sleep(10);
+    }
+    if (client != NULL) {
+        (void)IAudioClient_Stop(client);
+        IAudioCaptureClient_Release(capture);
+        IAudioClient_Release(client);
+    }
+    if (com) {
+        cee_ole.uninitialize();
+    }
+    return 0;
+}
+
+int64_t ceesafe_desktop_sound_start(void) {
+    if (cee_sound.started) {
+        return -CEE_WINDOW_RESOURCES;
+    }
+    if (!cee_ole_load()) {
+        return -CEE_WINDOW_UNSUPPORTED;
+    }
+    cee_sound.ring.head = cee_sound.ring.tail = 0;
+    cee_sound.stop = 0;
+    cee_sound.ready = CreateEventW(NULL, TRUE, FALSE, NULL);
+    if (cee_sound.ready == NULL) {
+        return -CEE_WINDOW_RESOURCES;
+    }
+    cee_sound.thread = CreateThread(NULL, 0, cee_sound_run, NULL, 0, NULL);
+    if (cee_sound.thread == NULL) {
+        CloseHandle(cee_sound.ready);
+        return -CEE_WINDOW_RESOURCES;
+    }
+    (void)WaitForSingleObject(cee_sound.ready, INFINITE);
+    CloseHandle(cee_sound.ready);
+    if (cee_sound.failure != 0) {
+        (void)WaitForSingleObject(cee_sound.thread, INFINITE);
+        CloseHandle(cee_sound.thread);
+        return cee_sound.failure;
+    }
+    cee_sound.started = 1;
+    return 1;
+}
+
+uint64_t ceesafe_desktop_sound_read(int64_t handle, int16_t *into, uint64_t capacity) {
+    if (handle != 1 || !cee_sound.started) {
+        return 0;
+    }
+    return cee_call_ring_pop(&cee_sound.ring, into, capacity > CEE_CALL_RING ? CEE_CALL_RING : (uint32_t)capacity);
+}
+
+void ceesafe_desktop_sound_stop(int64_t handle) {
+    if (handle != 1 || !cee_sound.started) {
+        return;
+    }
+    cee_sound.stop = 1;
+    (void)WaitForSingleObject(cee_sound.thread, INFINITE);
+    CloseHandle(cee_sound.thread);
+    cee_sound.started = 0;
+}
+#elif !defined(CEE_WINDOW_NO_NATIVE) && defined(__APPLE__) && !defined(CEE_WINDOW_UIKIT)
+typedef struct {
+    double rate;
+    uint32_t format, flags, bytes_per_packet, frames_per_packet, bytes_per_frame, channels, bits, reserved;
+} cee_sound_asbd;
+typedef struct {
+    int64_t value;
+    int32_t timescale;
+    uint32_t flags;
+    int64_t epoch;
+} cee_sound_time;
+struct cee_sound_block_descriptor {
+    unsigned long reserved, size;
+};
+/* The two completion handlers, blocks without captures: getShareableContent's (content, error) and
+   startCapture's (error). */
+struct cee_sound_content_block {
+    void *isa;
+    int flags, reserved;
+    void (*invoke)(void *, cee_av_id, cee_av_id);
+    const struct cee_sound_block_descriptor *descriptor;
+};
+struct cee_sound_error_block {
+    void *isa;
+    int flags, reserved;
+    void (*invoke)(void *, cee_av_id);
+    const struct cee_sound_block_descriptor *descriptor;
+};
+
+static struct {
+    int state; /* 0 not tried, 1 loaded, -1 failed */
+    void *(*data)(void *);                                   /* CMSampleBufferGetDataBuffer */
+    void *(*format)(void *);                                 /* CMSampleBufferGetFormatDescription */
+    const cee_sound_asbd *(*asbd)(void *);                   /* CMAudioFormatDescriptionGetStreamBasicDescription */
+    size_t (*length)(void *);                                /* CMBlockBufferGetDataLength */
+    int32_t (*copy)(void *, size_t, size_t, void *);         /* CMBlockBufferCopyDataBytes */
+    void *(*queue)(const char *, void *);                    /* dispatch_queue_create */
+    void *(*allocate)(cee_av_id, const char *, size_t);      /* objc_allocateClassPair */
+    signed char (*add)(void *, void *, void (*)(void), const char *); /* class_addMethod */
+    void (*register_class)(void *);                          /* objc_registerClassPair */
+    void *(*protocol)(const char *);                         /* objc_getProtocol */
+    signed char (*conform)(void *, void *);                  /* class_addProtocol */
+    signed char (*preflight)(void);                          /* CGPreflightScreenCaptureAccess */
+    uint32_t (*main_display)(void);                          /* CGMainDisplayID */
+    void *output_class;
+} cee_snd;
+
+static struct {
+    struct cee_call_ring ring;
+    cee_av_id content, stream, output, filter, config;
+    void *queue;
+    volatile int answered, started;
+    int running;
+    float scratch[48000];
+} cee_sound;
+
+static int cee_sound_load(void) {
+    if (cee_snd.state != 0) {
+        return cee_snd.state == 1;
+    }
+    cee_snd.state = -1;
+    if (!cee_av_load()) {
+        return 0;
+    }
+    (void)dlopen("/System/Library/Frameworks/ScreenCaptureKit.framework/ScreenCaptureKit", RTLD_NOW | RTLD_GLOBAL);
+    (void)dlopen("/System/Library/Frameworks/CoreMedia.framework/CoreMedia", RTLD_NOW | RTLD_GLOBAL);
+    (void)dlopen("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics", RTLD_NOW | RTLD_GLOBAL);
+#define CEE_SND(field, name) *(void **)&cee_snd.field = dlsym(RTLD_DEFAULT, name)
+    CEE_SND(data, "CMSampleBufferGetDataBuffer");
+    CEE_SND(format, "CMSampleBufferGetFormatDescription");
+    CEE_SND(asbd, "CMAudioFormatDescriptionGetStreamBasicDescription");
+    CEE_SND(length, "CMBlockBufferGetDataLength");
+    CEE_SND(copy, "CMBlockBufferCopyDataBytes");
+    CEE_SND(queue, "dispatch_queue_create");
+    CEE_SND(allocate, "objc_allocateClassPair");
+    CEE_SND(add, "class_addMethod");
+    CEE_SND(register_class, "objc_registerClassPair");
+    CEE_SND(protocol, "objc_getProtocol");
+    CEE_SND(conform, "class_addProtocol");
+    CEE_SND(preflight, "CGPreflightScreenCaptureAccess");
+    CEE_SND(main_display, "CGMainDisplayID");
+#undef CEE_SND
+    if (cee_snd.data == NULL || cee_snd.format == NULL || cee_snd.asbd == NULL || cee_snd.length == NULL ||
+        cee_snd.copy == NULL || cee_snd.queue == NULL || cee_snd.allocate == NULL || cee_snd.add == NULL ||
+        cee_snd.register_class == NULL || cee_snd.preflight == NULL || cee_snd.main_display == NULL ||
+        cee_av.cls("SCStream") == NULL || cee_av.cls("SCStreamConfiguration") == NULL) {
+        return 0;
+    }
+    cee_snd.state = 1;
+    return 1;
+}
+
+/* SCStreamOutput's stream:didOutputSampleBuffer:ofType: on the capture's queue: the audio's samples, as 16-bit, into
+   the ring (the screen's, which a stream always makes, are dropped). */
+static void cee_sound_output(cee_av_id self, void *cmd, cee_av_id stream, void *buffer, long type) {
+    (void)self;
+    (void)cmd;
+    (void)stream;
+    if (type != 1 /* SCStreamOutputTypeAudio */ || buffer == NULL) {
+        return;
+    }
+    const cee_sound_asbd *f = cee_snd.asbd(cee_snd.format(buffer));
+    void *block = cee_snd.data(buffer);
+    if (f == NULL || block == NULL || f->bytes_per_frame == 0) {
+        return;
+    }
+    size_t bytes = cee_snd.length(block);
+    if (bytes > sizeof cee_sound.scratch) {
+        bytes = sizeof cee_sound.scratch;
+    }
+    if (cee_snd.copy(block, 0, bytes, cee_sound.scratch) != 0) {
+        return;
+    }
+    /* Not interleaved (kAudioFormatFlagIsNonInterleaved, 1 << 5): the first channel's plane comes first. */
+    int planar = (f->flags & (1u << 5)) != 0 || f->channels <= 1;
+    uint32_t step = planar ? 1u : f->channels;
+    size_t frames = bytes / f->bytes_per_frame / (planar ? (f->channels > 0 ? f->channels : 1) : 1);
+    int16_t out[480];
+    uint32_t n = 0;
+    for (size_t k = 0; k < frames; k++) {
+        int32_t v;
+        if ((f->flags & 1u) != 0 && f->bits == 32) { /* kAudioFormatFlagIsFloat */
+            float x = cee_sound.scratch[k * step];
+            x = x > 1.0f ? 1.0f : (x < -1.0f ? -1.0f : x);
+            v = (int32_t)(x * 32767.0f);
+        } else if (f->bits == 16) {
+            v = ((const int16_t *)(const void *)cee_sound.scratch)[k * step];
+        } else {
+            v = 0;
+        }
+        out[n++] = (int16_t)v;
+        if (n == 480) {
+            (void)cee_call_ring_push(&cee_sound.ring, out, n);
+            n = 0;
+        }
+    }
+    if (n > 0) {
+        (void)cee_call_ring_push(&cee_sound.ring, out, n);
+    }
+}
+
+static void cee_sound_content_answer(void *block, cee_av_id content, cee_av_id error) {
+    (void)block;
+    (void)error;
+    if (content != NULL) {
+        cee_sound.content = cee_av_msg(content, "retain");
+    }
+    __atomic_store_n(&cee_sound.answered, 1, __ATOMIC_RELEASE);
+}
+static void cee_sound_start_answer(void *block, cee_av_id error) {
+    (void)block;
+    __atomic_store_n(&cee_sound.started, error == NULL ? 1 : 2, __ATOMIC_RELEASE);
+}
+static const struct cee_sound_block_descriptor cee_sound_content_descriptor = {0ul, sizeof(struct cee_sound_content_block)};
+static struct cee_sound_content_block cee_sound_content_block = {NULL, 1 << 28, 0, cee_sound_content_answer,
+                                                                  &cee_sound_content_descriptor};
+static const struct cee_sound_block_descriptor cee_sound_error_descriptor = {0ul, sizeof(struct cee_sound_error_block)};
+static struct cee_sound_error_block cee_sound_start_block = {NULL, 1 << 28, 0, cee_sound_start_answer,
+                                                              &cee_sound_error_descriptor};
+
+/* Waits up to 5 s for `flag` to leave 0. */
+static int cee_sound_wait(volatile int *flag) {
+    for (int k = 0; k < 500 && __atomic_load_n(flag, __ATOMIC_ACQUIRE) == 0; k++) {
+        struct timespec ten = {0, 10000000};
+        nanosleep(&ten, NULL);
+    }
+    return __atomic_load_n(flag, __ATOMIC_ACQUIRE);
+}
+
+static void cee_sound_release(void) {
+    cee_av_id *held[] = {&cee_sound.stream, &cee_sound.output, &cee_sound.filter, &cee_sound.config, &cee_sound.content};
+    for (size_t k = 0; k < sizeof held / sizeof held[0]; k++) {
+        if (*held[k] != NULL) {
+            (void)cee_av_msg(*held[k], "release");
+            *held[k] = NULL;
+        }
+    }
+}
+
+int64_t ceesafe_desktop_sound_start(void) {
+    if (cee_sound.running) {
+        return -CEE_WINDOW_RESOURCES;
+    }
+    if (!cee_sound_load()) {
+        return -CEE_WINDOW_UNSUPPORTED;
+    }
+    if (!cee_snd.preflight()) {
+        return -CEE_WINDOW_RESOURCES; /* no Screen Recording permission */
+    }
+    void *global = dlsym(RTLD_DEFAULT, "_NSConcreteGlobalBlock");
+    cee_sound_content_block.isa = global;
+    cee_sound_start_block.isa = global;
+    cee_sound.ring.head = cee_sound.ring.tail = 0;
+    cee_sound.answered = 0;
+    cee_sound.started = 0;
+    ((void (*)(cee_av_id, void *, signed char, signed char, void *))cee_av.send)(
+        cee_av.cls("SCShareableContent"), cee_av.sel("getShareableContentExcludingDesktopWindows:onScreenWindowsOnly:completionHandler:"),
+        0, 1, &cee_sound_content_block);
+    if (!cee_sound_wait(&cee_sound.answered) || cee_sound.content == NULL) {
+        return -CEE_WINDOW_RESOURCES;
+    }
+    /* The main display, which the filter needs though only its sound is taken. */
+    cee_av_id displays = cee_av_msg(cee_sound.content, "displays");
+    unsigned long count = displays != NULL ? ((unsigned long (*)(cee_av_id, void *))cee_av.send)(displays, cee_av.sel("count")) : 0;
+    cee_av_id display = NULL;
+    uint32_t main = cee_snd.main_display();
+    for (unsigned long k = 0; k < count; k++) {
+        cee_av_id d = ((cee_av_id(*)(cee_av_id, void *, unsigned long))cee_av.send)(displays, cee_av.sel("objectAtIndex:"), k);
+        if (display == NULL || ((uint32_t(*)(cee_av_id, void *))cee_av.send)(d, cee_av.sel("displayID")) == main) {
+            display = d;
+        }
+    }
+    if (display == NULL) {
+        cee_sound_release();
+        return -CEE_WINDOW_RESOURCES;
+    }
+    cee_av_id none = cee_av_msg(cee_av.cls("NSArray"), "array");
+    cee_sound.filter = ((cee_av_id(*)(cee_av_id, void *, cee_av_id, cee_av_id))cee_av.send)(
+        cee_av_msg(cee_av.cls("SCContentFilter"), "alloc"), cee_av.sel("initWithDisplay:excludingWindows:"), display, none);
+    cee_sound.config = cee_av_msg(cee_av_msg(cee_av.cls("SCStreamConfiguration"), "alloc"), "init");
+    void (*set_bool)(cee_av_id, void *, signed char) = (void (*)(cee_av_id, void *, signed char))cee_av.send;
+    void (*set_long)(cee_av_id, void *, long) = (void (*)(cee_av_id, void *, long))cee_av.send;
+    set_bool(cee_sound.config, cee_av.sel("setCapturesAudio:"), 1);
+    set_bool(cee_sound.config, cee_av.sel("setExcludesCurrentProcessAudio:"), 1);
+    set_long(cee_sound.config, cee_av.sel("setSampleRate:"), 48000);
+    set_long(cee_sound.config, cee_av.sel("setChannelCount:"), 1);
+    /* The picture a stream always makes, as small and as rare as it may be. */
+    set_long(cee_sound.config, cee_av.sel("setWidth:"), 2);
+    set_long(cee_sound.config, cee_av.sel("setHeight:"), 2);
+    cee_sound_time second = {1, 1, 1, 0};
+    ((void (*)(cee_av_id, void *, cee_sound_time))cee_av.send)(cee_sound.config, cee_av.sel("setMinimumFrameInterval:"),
+                                                                second);
+    cee_sound.stream = ((cee_av_id(*)(cee_av_id, void *, cee_av_id, cee_av_id, cee_av_id))cee_av.send)(
+        cee_av_msg(cee_av.cls("SCStream"), "alloc"), cee_av.sel("initWithFilter:configuration:delegate:"),
+        cee_sound.filter, cee_sound.config, NULL);
+    if (cee_snd.output_class == NULL) {
+        void *c = cee_snd.allocate(cee_av.cls("NSObject"), "CeeSafeDesktopSoundOutput", 0);
+        if (c != NULL) {
+            (void)cee_snd.add(c, cee_av.sel("stream:didOutputSampleBuffer:ofType:"), (void (*)(void))cee_sound_output,
+                              "v@:@^vq");
+            void *protocol = cee_snd.protocol != NULL ? cee_snd.protocol("SCStreamOutput") : NULL;
+            if (protocol != NULL && cee_snd.conform != NULL) {
+                (void)cee_snd.conform(c, protocol);
+            }
+            cee_snd.register_class(c);
+        }
+        cee_snd.output_class = c;
+    }
+    if (cee_sound.stream == NULL || cee_snd.output_class == NULL) {
+        cee_sound_release();
+        return -CEE_WINDOW_RESOURCES;
+    }
+    cee_sound.output = cee_av_msg(cee_av_msg((cee_av_id)cee_snd.output_class, "alloc"), "init");
+    if (cee_sound.queue == NULL) {
+        cee_sound.queue = cee_snd.queue("org.ceesafe.desktop-sound", NULL);
+    }
+    signed char (*add_output)(cee_av_id, void *, cee_av_id, long, void *, cee_av_id *) =
+        (signed char (*)(cee_av_id, void *, cee_av_id, long, void *, cee_av_id *))cee_av.send;
+    if (!add_output(cee_sound.stream, cee_av.sel("addStreamOutput:type:sampleHandlerQueue:error:"), cee_sound.output, 1,
+                    cee_sound.queue, NULL)) {
+        cee_sound_release();
+        return -CEE_WINDOW_RESOURCES;
+    }
+    (void)add_output(cee_sound.stream, cee_av.sel("addStreamOutput:type:sampleHandlerQueue:error:"), cee_sound.output, 0,
+                     cee_sound.queue, NULL);
+    ((void (*)(cee_av_id, void *, void *))cee_av.send)(cee_sound.stream, cee_av.sel("startCaptureWithCompletionHandler:"),
+                                                        &cee_sound_start_block);
+    if (cee_sound_wait(&cee_sound.started) != 1) {
+        cee_sound_release();
+        return -CEE_WINDOW_RESOURCES;
+    }
+    cee_sound.running = 1;
+    return 1;
+}
+
+uint64_t ceesafe_desktop_sound_read(int64_t handle, int16_t *into, uint64_t capacity) {
+    if (handle != 1 || !cee_sound.running) {
+        return 0;
+    }
+    return cee_call_ring_pop(&cee_sound.ring, into, capacity > CEE_CALL_RING ? CEE_CALL_RING : (uint32_t)capacity);
+}
+
+void ceesafe_desktop_sound_stop(int64_t handle) {
+    if (handle != 1 || !cee_sound.running) {
+        return;
+    }
+    ((void (*)(cee_av_id, void *, void *))cee_av.send)(cee_sound.stream, cee_av.sel("stopCaptureWithCompletionHandler:"),
+                                                        NULL);
+    cee_sound_release();
+    cee_sound.running = 0;
+}
+#else
+int64_t ceesafe_desktop_sound_start(void) {
+    return -CEE_WINDOW_UNSUPPORTED;
+}
+uint64_t ceesafe_desktop_sound_read(int64_t handle, int16_t *into, uint64_t capacity) {
+    (void)handle;
+    (void)into;
+    (void)capacity;
+    return 0;
+}
+void ceesafe_desktop_sound_stop(int64_t handle) {
     (void)handle;
 }
 #endif

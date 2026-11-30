@@ -113,6 +113,11 @@ extern "C" {
     @effects()
     fn ceesafe_call_audio_set(handle: i64, what: i32, on: i32);
     fn ceesafe_call_audio_stop(handle: i64);
+    fn ceesafe_desktop_sound_start() -> i64;
+    // ADR 0282: taking samples from the ring never waits, so a task may.
+    @effects()
+    fn ceesafe_desktop_sound_read(handle: i64, into: *mut i16, capacity: u64) -> u64;
+    fn ceesafe_desktop_sound_stop(handle: i64);
     fn ceesafe_call_video_start(window: *mut void, width: i32, height: i32, fps: i32, bitrate: i32, front: i32) -> i64;
     // ADR 0279: a frame's copy, a flag and a frame handed to the system's decoder never wait, so a call's task may.
     @effects()
@@ -2137,6 +2142,43 @@ public struct EncodedFrame {
     public data: Vector<u8>;
     public timestamp: u32;
     public keyframe: bool;
+}
+
+/// What the computer plays (§26.13, ADR 0282): the sound of the system's output, without this process's own (nor,
+/// on Windows, its children's), 48 kHz mono 16-bit samples: what a desktop-sharing session sends with its picture. One
+/// at a time. Windows 10 2004 or later: WASAPI's process loopback, excluding this process's tree; macOS 13 or later:
+/// ScreenCaptureKit's audio of the main display, excluding this process's (the process needs the Screen Recording
+/// permission, which a program without a window cannot ask: `Resources` without it). iOS, Android, Linux and
+/// FreeBSD: `Unsupported`. `read` never waits: the system's audio thread fills a second's ring.
+///
+/// ```
+/// var sound = DesktopSound.start()?;
+/// let n = sound.read(mut samples[..]);   // what the computer played since
+/// ```
+@noncopy
+public struct DesktopSound {
+    private handle: i64;
+
+    /// Starts capturing what the computer plays. `Resources` when the system refuses it (no permission, no output).
+    /// Safety: the runtime's capture is given back once, at the drop.
+    public fn start() -> Result<DesktopSound, WindowError> {
+        let handle = unsafe { ceesafe_desktop_sound_start() };
+        if (handle < 0) {
+            return Err(Window.errorOf(truncate<i32>(0 - handle)));
+        }
+        return Ok(DesktopSound { handle: handle });
+    }
+
+    /// The samples played since the last call, as many as fit in `into`: how many.
+    /// Safety: the runtime writes at most `into.length` samples.
+    public fn read(borrow mut this, into: SliceMut<i16>) -> usize =>
+        truncate<usize>(unsafe { ceesafe_desktop_sound_read(this.handle, into.ptr, into.length as u64) });
+
+    /// Stops the capture.
+    /// Safety: the handle is the runtime's, given back once.
+    drop {
+        unsafe { ceesafe_desktop_sound_stop(this.handle); }
+    }
 }
 
 /// A call's video (§26.13, ADR 0279): the camera encoded as H.264 by the system, and the other side's H.264 decoded

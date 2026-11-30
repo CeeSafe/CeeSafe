@@ -168,6 +168,7 @@
 - [struct CallAudio](#struct-callaudio)
 - [struct VideoSettings](#struct-videosettings)
 - [struct EncodedFrame](#struct-encodedframe)
+- [struct DesktopSound](#struct-desktopsound)
 - [struct CallVideo](#struct-callvideo)
 - [enum IncomingCallKind](#enum-incomingcallkind)
 - [struct IncomingCallEvent](#struct-incomingcallevent)
@@ -7220,6 +7221,45 @@ public struct EncodedFrame {
 
 One frame the camera's encoder gave: an H.264 access unit, Annex B (00 00 00 01 before each NAL unit; the SPS and
 PPS before an IDR), its RTP timestamp at 90 kHz from the capture clock, and whether it is a keyframe.
+
+## struct DesktopSound
+
+```ceesafe
+@noncopy
+public struct DesktopSound {
+    drop { … }
+}
+```
+
+What the computer plays (§26.13, ADR 0282): the sound of the system's output, without this process's own (nor,
+on Windows, its children's), 48 kHz mono 16-bit samples: what a desktop-sharing session sends with its picture. One
+at a time. Windows 10 2004 or later: WASAPI's process loopback, excluding this process's tree; macOS 13 or later:
+ScreenCaptureKit's audio of the main display, excluding this process's (the process needs the Screen Recording
+permission, which a program without a window cannot ask: `Resources` without it). iOS, Android, Linux and
+FreeBSD: `Unsupported`. `read` never waits: the system's audio thread fills a second's ring.
+
+```
+var sound = DesktopSound.start()?;
+let n = sound.read(mut samples[..]);   // what the computer played since
+```
+
+### DesktopSound.start
+
+```ceesafe
+public fn start() -> Result<DesktopSound, WindowError>
+```
+
+Starts capturing what the computer plays. `Resources` when the system refuses it (no permission, no output).
+Safety: the runtime's capture is given back once, at the drop.
+
+### DesktopSound.read
+
+```ceesafe
+public fn read(borrow mut this, into: SliceMut<i16>) -> usize
+```
+
+The samples played since the last call, as many as fit in `into`: how many.
+Safety: the runtime writes at most `into.length` samples.
 
 ## struct CallVideo
 

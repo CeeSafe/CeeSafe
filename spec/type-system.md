@@ -4039,7 +4039,14 @@ Diagnostics: none new.
     Voice Capture DSP in system mode (the default microphone, the default output's echo cancelled, noise suppression
     and gain control) at 16 kHz, interpolated to 48 kHz, and a WASAPI shared stream on the default output; there is
     no permission to ask (the system's privacy settings allow the microphone or not, and a refused or missing device
-    is `Resources` at the start), and `setSpeaker` does nothing. Linux and FreeBSD: `Unsupported`. A scripted window answers the permission with its next `dialog` item (none: refused).
+    is `Resources` at the start), and `setSpeaker` does nothing. Linux and FreeBSD: `Unsupported`.
+  - **Desktop sound** (ADR 0282): `DesktopSound.start()` is `Result<DesktopSound, WindowError>`: what the computer
+    plays, without this process's own sound, 48 kHz mono `i16`; one at a time. `read(mut into)` gives the samples
+    played since (as many as fit) and never waits; stopped at its drop. Windows 10 2004 or later: WASAPI's process
+    loopback excluding this process's tree (so a call's audio it plays, and its children's, are left out); macOS 13 or
+    later: ScreenCaptureKit's audio of the main display with `excludesCurrentProcessAudio`, which needs the process's
+    Screen Recording permission (`Resources` without it: a program without a window cannot ask). iOS, Android, Linux
+    and FreeBSD: `Unsupported`. A scripted window answers the permission with its next `dialog` item (none: refused).
   - **Incoming calls** (ADR 0278): `IncomingCalls` for calls that ring while the app is not running. iOS: an app
     with the `voip` background mode (CeeUI's packer's `--calls`) starts a PushKit registry and a CallKit provider as it
     launches; a VoIP push is reported to CallKit at once from its payload's `callId`, `fromName` (or `fromPhone`) and

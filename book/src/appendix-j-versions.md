@@ -25,10 +25,11 @@ A package can state the oldest compiler it builds with, as `ceesafec = ">=0.42.0
 compiler then refuses it with a message that names the version it needs.
 [Dependencies and the lock file](./ch07-04-dependencies) covers that line.
 
-## Releases 0.25.0 to 0.95.36
+## Releases 0.25.0 to 0.95.37
 
 | Release | Date | Added | Sections |
 |---|---|---|---|
+| 0.95.37 | 2026-11-30 | Linux desktop control (ADR 0286): `DesktopPicture` and `DesktopInput` through xdg-desktop-portal's remote desktop session, which the desktop asks the user for once (its restore token kept under `$XDG_STATE_HOME/ceesafe`); pictures over PipeWire (loaded with `dlopen`), input as the portal's pointer, scroll and keysym calls. `DesktopAccess` is true on Linux with a session bus and PipeWire; `SystemClipboard` stays `Unsupported` there. No program changes meaning, and `--emit c` output is unchanged | — |
 | 0.95.36 | 2026-11-30 | A `cfg` block inside another, as an `else if (cfg("B"))` after `if (cfg("A"))`, compiles where the C backend writes labelled blocks (async functions among them): its condition, the earlier ones' negations joined with its own (`!A && B`), is tested part by part, where earlier releases wrote the joined text as one macro's name (`#if !(defined(A && B) && …)`), which C rejects. The `--emit c` of such a program changes; no program changes meaning | — |
 | 0.95.35 | 2026-11-30 | `ProcessMemory.disableTransparentHugePages()` (ADR 0284): a process opts out of Linux transparent huge pages, so khugepaged no longer backs sparse allocations such as pre-spawned task frames whole; `false` and no change on other systems. | §26.25 |
 | 0.95.34 | 2026-11-30 | N0207's message for `==` on an enum whose variants carry payloads names the two other ways besides `match`: `e is P` for one variant (§15.4) and `@derive(Equal)` on the enum (§28.7, ADR 0087). A message only: no program changes meaning, and `--emit c` output is unchanged | — |

@@ -629,8 +629,8 @@ Write `Point { x: 0, .. }`. The rule means that a field added to the struct late
 What is the same: `_`, literals, `..=` and `..` ranges, nested variants, `|`, `name @ pattern`, slice patterns with
 `..` and `rest @ ..`, guards (here with parentheses). What is not there:
 
-- **Tuple patterns.** `(a, b)` takes apart values matched together, `match (x, y)`, or bound together,
-  `let (a, b) = (x, y);`, and nothing else: a tuple is never kept (ADR 0285). A struct pattern names every
+- **Tuple patterns.** `(a, b)` takes apart values matched together, `match (x, y)`, bound together,
+  `let (a, b) = (x, y);`, or returned together, `let (a, b) = f()?;` (ADR 0285). A struct pattern names every
   field or ends with `..`, as in Rust.
 - **`ref`, `ref mut`, `&` and `box` patterns.** How a name binds is decided by the matched value: write
   `match (borrow x)` or `match (borrow mut x)`. A payload that is itself a borrow is bound and matched in a second
@@ -666,7 +666,6 @@ counterparts. What is not there:
 - A pattern name is a new local and cannot repeat an existing one (`N0203`).
 - A struct pattern, `P { x, y: 0, .. }`, names every field or ends with `..` (`N0229`). One that cannot fail may
   stand in a plain `let`. Two values are matched together through a small struct.
-- There are no float or type patterns: bind and use a guard, or match a small struct. Tuple patterns take apart
-  only values written as a tuple there.
+- There are no float or type patterns: bind and use a guard, or match a small struct.
 
 This is the end of the chapter. Chapter 20 turns to advanced features.

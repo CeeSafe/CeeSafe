@@ -73,7 +73,7 @@ one error that names CeeSafe's form, and goes on as if that form had been writte
 | `for x in xs {` | a `for` loop's variable and sequence are written in parentheses, `for (x in xs) { … }` | N0100 |
 | `Some(v) if v > 3 => …` | an arm's guard is written in parentheses, `Some(v) if (v > 3) => …` | N0100 |
 | `Some(v) => return v,` in a `match` statement | an arm's body is a block, `=> { return v; }` | N0100 |
-| `let p = (1, 2);`, `-> (i32, i32)` | a tuple is taken apart where it is written, `let (a, b) = (1, 2);` or `match (a, b)` (ADR 0285); values kept together are a struct | N0100 |
+| `let p = (1, 2);`, `p: (i32, i32)` | a tuple is taken apart where it is written, `let (a, b) = (1, 2);` or `match (a, b)`, and a tuple type is a function's result, `-> (A, B)` (ADR 0285); values kept together are a struct | N0100 |
 | `let mut n = 1;` | a variable that changes is `var n = …;`; the statement is taken as that `var` | N0100 |
 | `type Id = i32;` | CeeSafe has no type aliases: write the type where it is used, or declare a struct that holds it | N0101 |
 | `\|a\| a + 1` | a closure is written `(a) => a + 1` | N0102 |

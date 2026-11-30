@@ -874,8 +874,16 @@ and `E.V…` there are patterns.
   `Tuple2` to `Tuple6` (fields `item0` to `item5`) taken apart where it is written (§15.5's last rule): the
   expressions are evaluated in order, each into a temporary of its own that keeps its own loans, nothing is built,
   and exhaustiveness is checked over the n columns, a missing case written as a tuple, `(Some(_), false)`.
-  `let (p1, …, pn) = (e1, …, en);` binds or tests the same way (§15.5). A tuple is never a value: `let p = (1, 2);`
-  and a tuple anywhere else is N0100, and a program cannot name `Tuple2` (its own struct of that name is its own).
+  `let (p1, …, pn) = (e1, …, en);` binds or tests the same way (§15.5). `let p = (1, 2);` and a tuple written
+  anywhere else below is N0100, and a program cannot name `Tuple2` (its own struct of that name is its own).
+- **Results of several values** (ADR 0285 §3.3). A tuple type `(A, B)`, two to six types, is written only as a
+  function's or a function type's result: bare, as `(A, B)?`, or as the first argument of that result's `Result`
+  (N0100 anywhere else, a tuple inside a tuple included). It is lib/core's `Tuple2<A, B>` (Copy, drop and Send as
+  its fields make them). A tuple value `(e1, …, en)` is written where it is returned, as a function's body, or as an
+  argument (`Ok((a, b))`, `Some((a, b))`); it is that struct's literal, checked against the expected type. A value
+  of a tuple type is held (`let t = f();`), returned, passed and given to a type parameter, and taken apart only by
+  a tuple pattern: `let (a, b) = f()?;` (§14.3's unwrapped temporary moves its fields), `Some((a, b))`, `Ok((k, v))`.
+  It has no fields (N0230) and no `==` (N0207). Messages write its type `(A, B)`.
 - **Guards** (ADR 0085 §2.2). `P if (g) => …`: the guard `g` is a `bool` (N0205 otherwise), parenthesised like every
   condition (§9). For one arm: the pattern is tested; if it matches, its bindings are made, then the guard is
   evaluated; if it is `false`, the next arm is tried.

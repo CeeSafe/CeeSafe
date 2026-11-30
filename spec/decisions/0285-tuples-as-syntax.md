@@ -224,6 +224,26 @@ src/nir/move_check.cee are unchanged.
   check-fail `adr0285-tuple-match.cee` (N0256 with `(Some(_), false)`, N0205, N0204 for `Tuple2`) and
   `adr0285-own-tuple2.cee`; parse-fail `adr0285-tuple-forms.cee` (each N0100 above).
 
+### 7.2 Stage 3 as implemented (2026-11-30)
+
+- **Parser.** `parseResultType` sets `tupleTypes` for a function's result and a function type's; `parseTypeCore`
+  then makes `(A, B)` a `Generic` type named `<tupleN>` (`tupleType`), and nowhere else (no tuple inside a tuple,
+  N0100 with what to write). `resultTuple` gives the same to the first argument of that result's `Result`; a
+  generic argument with a comma elsewhere is said to be a tuple type (`groupHasComma`). `parseTupleOrExpr` sets
+  `tupleValue` for a value returned, a function's body and an argument; `parsePrimary` takes it for its first operand
+  alone. `let (…) =` now takes any value.
+- **Checker.** Nothing new reads a tuple: the type is lib/core's TupleN, which `packageItem` gives for `<tupleN>`.
+  A member of a tuple is N0230 (src/check/expr.cee); `==` on one is N0207 with a tuple's reason; a tuple pattern on
+  a value that is no tuple, or one of another number, says so (src/check/patterns.cee). `appendTypeText` writes
+  `Tuple2<A, B>` as `(A, B)` at any depth, unless the program declares its own `Tuple2` to `Tuple6`
+  (`Checker.ownTupleNames`).
+- **Formatter.** A tuple type's parentheses hold its list (`fmtWalkType`), not stripped as a parenthesised type's.
+- Tests: run-pass `adr0285-tuple-results.cee` (results bare, optional and in `Result`, `?`, owned fields, a held
+  tuple, generics, a function type, async); check-fail `adr0285-tuple-results.cee` (N0205, N0230, N0207, the
+  pattern messages); parse-fail `adr0285-tuple-types.cee` (a tuple type as a parameter's, a field's, a `Vector`'s
+  argument and inside a tuple). `parse-fail/adr0285-tuple-forms.cee` loses `let (a, b) = two();`, now the checker's
+  (a reviewed edit). Probed by hand: a library returning tuples used from another package, `--split`, `ceesafec doc`.
+
 ## 8. Questions for the owner (answered 2026-11-30: accepted as recommended)
 
 1. Tuples as syntax over what exists, in the three stages of §3, superseding ADR 0216? Recommended: yes.

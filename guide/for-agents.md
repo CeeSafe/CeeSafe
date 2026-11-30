@@ -137,7 +137,9 @@ Write the type itself, or wrap it in a struct when it deserves a name of its own
 ### A tuple is taken apart where it is written
 
 `match (a, b) { (Some(x), null) => … }` matches two values together, and `let (q, r) = (n / d, n % d);` binds two at
-once. A tuple is never a value to keep (ADR 0285):
+once. A function returns several values as a tuple, `fn divide(n: u32, d: u32) -> (u32, u32) => (n / d, n % d);`,
+taken apart by `let (q, r) = divide(17, 5);` or `let (k, v) = parse(text)?;`. A tuple has no fields, and a tuple type
+is written only as a result: values kept together are a struct (ADR 0285):
 
 <!-- ceesafe: fail N0100 -->
 ```ceesafe

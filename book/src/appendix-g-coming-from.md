@@ -169,7 +169,7 @@ Most rows are a change of spelling.
 
 In Rust and not in CeeSafe:
 
-- shadowing (`let x = x + 1;` is N0203), tuples kept as values (a tuple is taken apart where it is written), type
+- shadowing (`let x = x + 1;` is N0203), tuple fields (`.0`) and tuple types other than a function's result, type
   aliases and a `char` type;
 - macros, `format!` and derives for `Clone`, `Debug` and `Default`;
 - iterator adapters (`map`, `filter`, `collect`), `iter()` and `into_iter()`, and a range as a value;

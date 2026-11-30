@@ -75,10 +75,10 @@ CASES = [
     ],
     [
         "a tuple type",
-        "fn tupleType() -> (i32, i32) {\n    return 0;\n}\n",
+        "fn tupleType(p: (i32, i32)) -> i32 {\n    return 0;\n}\n",
         1,
         "N0100",
-        "no tuple types"
+        "only as a function's result"
     ],
     [
         "a type alias",

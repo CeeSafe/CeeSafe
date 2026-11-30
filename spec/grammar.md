@@ -254,7 +254,7 @@ Statement = Block
           | 'unsafe' Block                                  (* M8a; type-system.md §27.4 *)
           | Expr AssignOp Expr ';'        (* assignment: a statement, not an expression *)
           | Expr ';'
-LocalDecl = ('let' | 'var') Identifier (':' Type)? ('=' Expr)? ';'
+LocalDecl = ('let' | 'var') Identifier (':' Type)? ('=' Expr)? ';'   (* a function's result type may be a tuple: ADR 0285 §3.3 *)
           | 'let' '_' '=' Expr ';'          (* ADR 0072: evaluates Expr and destroys its value, as `Expr;` *)
           | 'let' Pattern '=' Expr 'else' Block ';'   (* ADR 0117; type-system.md §15.5: Block must leave *)
           | 'let' StructPattern '=' Expr ';'          (* ADR 0123; §15.5: the pattern cannot fail *)

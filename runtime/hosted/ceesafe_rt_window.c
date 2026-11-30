@@ -26747,6 +26747,1200 @@ void ceesafe_desktop_sound_stop(int64_t handle) {
 }
 #endif
 
+/* ---- Desktop control (ADR 0283) -----------------------------------------------------------------------------------
+   What a remote-support tool needs of the desktop it shares, with no window: the main display's picture as 3-byte BGR
+   rows, synthetic pointer and key input, the clipboard (text and copied files) and the permissions. Windows: GDI,
+   SendInput and the clipboard through a hidden window of the runtime's. macOS: ScreenCaptureKit's screenshots,
+   CGEvent, NSPasteboard, and CoreGraphics' and the accessibility API's permissions. Elsewhere: Unsupported. Keys come
+   as lib/std's kind and value: 1 Tab, 2 Enter, 3 Escape, 4 Backspace, 5 Delete, 6 Left, 7 Right, 8 Up, 9 Down,
+   10 Home, 11 End, 12 PageUp, 13 PageDown, 14 Space, 15 a character, 16 a function key; modifiers shift 1, control 2,
+   alt 4, command or the Windows key 8. */
+int32_t ceesafe_desktop_access(int32_t what);
+int64_t ceesafe_desktop_picture(uint32_t longest, uint8_t *into, uint64_t capacity, uint32_t *size);
+int64_t ceesafe_desktop_input_start(void);
+void ceesafe_desktop_input_pointer(int64_t handle, uint32_t x, uint32_t y, uint32_t buttons);
+void ceesafe_desktop_input_scroll(int64_t handle, int32_t lines, int32_t columns);
+void ceesafe_desktop_input_text(int64_t handle, uint32_t codepoint);
+void ceesafe_desktop_input_key(int64_t handle, uint32_t kind, uint32_t value, uint32_t modifiers);
+void ceesafe_desktop_input_release(int64_t handle);
+void ceesafe_desktop_input_stop(int64_t handle);
+int64_t ceesafe_desktop_clipboard_open(void);
+uint64_t ceesafe_desktop_clipboard_changes(int64_t handle);
+int64_t ceesafe_desktop_clipboard_text(int64_t handle, uint8_t *into, uint64_t capacity);
+int64_t ceesafe_desktop_clipboard_files(int64_t handle, uint8_t *into, uint64_t capacity);
+int32_t ceesafe_desktop_clipboard_set_text(int64_t handle, const uint8_t *text, uint64_t length);
+int32_t ceesafe_desktop_clipboard_set_file(int64_t handle, const uint8_t *path, uint64_t length);
+void ceesafe_desktop_clipboard_clear(int64_t handle);
+void ceesafe_desktop_clipboard_close(int64_t handle);
+
+/* The picture's size: the display's, scaled so its longer side is at most `longest`, never enlarged. */
+static void cee_desktop_scaled(uint32_t width, uint32_t height, uint32_t longest, uint32_t *w, uint32_t *h) {
+    uint32_t larger = width > height ? width : height;
+    if (longest == 0 || larger <= longest) {
+        *w = width;
+        *h = height;
+        return;
+    }
+    *w = (uint32_t)((uint64_t)width * longest / larger);
+    *h = (uint32_t)((uint64_t)height * longest / larger);
+    *w = *w > 0 ? *w : 1;
+    *h = *h > 0 ? *h : 1;
+}
+
+/* `bytes` (`length` of them) into `into` when it has room: the length, which the caller grows to when it had not. */
+static int64_t cee_desktop_give(const uint8_t *bytes, size_t length, uint8_t *into, uint64_t capacity) {
+    if (length <= capacity && length > 0) {
+        memcpy(into, bytes, length);
+    }
+    return (int64_t)length;
+}
+
+#if !defined(CEE_WINDOW_NO_NATIVE) && defined(_WIN32)
+/* UTF-8 text from code point `cp`'s bytes appended to `out` (at most 4). */
+static size_t cee_desktop_utf8(uint32_t cp, uint8_t *out) {
+    if (cp < 0x80) {
+        out[0] = (uint8_t)cp;
+        return 1;
+    }
+    if (cp < 0x800) {
+        out[0] = (uint8_t)(0xc0 | (cp >> 6));
+        out[1] = (uint8_t)(0x80 | (cp & 63));
+        return 2;
+    }
+    if (cp < 0x10000) {
+        out[0] = (uint8_t)(0xe0 | (cp >> 12));
+        out[1] = (uint8_t)(0x80 | ((cp >> 6) & 63));
+        out[2] = (uint8_t)(0x80 | (cp & 63));
+        return 3;
+    }
+    out[0] = (uint8_t)(0xf0 | (cp >> 18));
+    out[1] = (uint8_t)(0x80 | ((cp >> 12) & 63));
+    out[2] = (uint8_t)(0x80 | ((cp >> 6) & 63));
+    out[3] = (uint8_t)(0x80 | (cp & 63));
+    return 4;
+}
+
+/* Whether this process runs on a visible window station: a signed-in desktop, not a service's (.NET's
+   Environment.UserInteractive). Unknown is interactive. */
+static int cee_desktop_interactive(void) {
+    HWINSTA station = GetProcessWindowStation();
+    USEROBJECTFLAGS flags;
+    DWORD needed = 0;
+    if (station == NULL) {
+        return 0;
+    }
+    if (!GetUserObjectInformationW(station, UOI_FLAGS, &flags, sizeof flags, &needed)) {
+        return 1;
+    }
+    return (flags.dwFlags & WSF_VISIBLE) != 0;
+}
+
+int32_t ceesafe_desktop_access(int32_t what) {
+    return what == 2 ? 1 : cee_desktop_interactive();
+}
+
+int64_t ceesafe_desktop_picture(uint32_t longest, uint8_t *into, uint64_t capacity, uint32_t *size) {
+    (void)SetProcessDPIAware();
+    int w = GetSystemMetrics(SM_CXSCREEN), h = GetSystemMetrics(SM_CYSCREEN);
+    if (w <= 0 || h <= 0) {
+        return -CEE_WINDOW_RESOURCES;
+    }
+    uint32_t tw, th;
+    cee_desktop_scaled((uint32_t)w, (uint32_t)h, longest, &tw, &th);
+    size[0] = tw;
+    size[1] = th;
+    uint64_t needed = (uint64_t)tw * th * 3;
+    if (capacity < needed) {
+        return (int64_t)needed;
+    }
+    uint32_t stride = (tw * 3 + 3) / 4 * 4;
+    uint8_t *rows = (uint8_t *)malloc((size_t)stride * th);
+    HDC screen = GetDC(NULL);
+    HDC memory = screen != NULL ? CreateCompatibleDC(screen) : NULL;
+    HBITMAP bitmap = screen != NULL ? CreateCompatibleBitmap(screen, (int)tw, (int)th) : NULL;
+    int ok = rows != NULL && memory != NULL && bitmap != NULL;
+    if (ok) {
+        HGDIOBJ previous = SelectObject(memory, bitmap);
+        (void)SetStretchBltMode(memory, HALFTONE);
+        (void)SetBrushOrgEx(memory, 0, 0, NULL);
+        ok = StretchBlt(memory, 0, 0, (int)tw, (int)th, screen, 0, 0, w, h, SRCCOPY) != 0;
+        (void)SelectObject(memory, previous);
+        if (ok) {
+            BITMAPINFO info;
+            memset(&info, 0, sizeof info);
+            info.bmiHeader.biSize = sizeof info.bmiHeader;
+            info.bmiHeader.biWidth = (LONG)tw;
+            info.bmiHeader.biHeight = -(LONG)th; /* top-down */
+            info.bmiHeader.biPlanes = 1;
+            info.bmiHeader.biBitCount = 24;
+            info.bmiHeader.biCompression = BI_RGB;
+            ok = GetDIBits(memory, bitmap, 0, th, rows, &info, DIB_RGB_COLORS) == (int)th;
+        }
+    }
+    if (ok) {
+        for (uint32_t y = 0; y < th; y++) {
+            memcpy(into + (size_t)y * tw * 3, rows + (size_t)y * stride, (size_t)tw * 3);
+        }
+    }
+    if (bitmap != NULL) {
+        DeleteObject(bitmap);
+    }
+    if (memory != NULL) {
+        DeleteDC(memory);
+    }
+    if (screen != NULL) {
+        ReleaseDC(NULL, screen);
+    }
+    free(rows);
+    return ok ? (int64_t)needed : -CEE_WINDOW_RESOURCES;
+}
+
+/* The input's buttons held (left 1, right 2, middle 4). */
+static struct {
+    int started;
+    uint32_t buttons;
+} cee_desktop_input;
+
+static void cee_desktop_mouse(DWORD flags, LONG x, LONG y, DWORD data) {
+    INPUT e;
+    memset(&e, 0, sizeof e);
+    e.type = INPUT_MOUSE;
+    e.mi.dx = x;
+    e.mi.dy = y;
+    e.mi.mouseData = data;
+    e.mi.dwFlags = flags;
+    (void)SendInput(1, &e, sizeof e);
+}
+
+static void cee_desktop_keyboard(WORD vk, WORD scan, DWORD flags) {
+    INPUT e;
+    memset(&e, 0, sizeof e);
+    e.type = INPUT_KEYBOARD;
+    e.ki.wVk = vk;
+    e.ki.wScan = scan;
+    e.ki.dwFlags = flags;
+    (void)SendInput(1, &e, sizeof e);
+}
+
+static void cee_desktop_buttons(uint32_t mask) {
+    static const DWORD down[3] = {MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_MIDDLEDOWN};
+    static const DWORD up[3] = {MOUSEEVENTF_LEFTUP, MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_MIDDLEUP};
+    for (int i = 0; i < 3; i++) {
+        uint32_t bit = 1u << i;
+        if (((cee_desktop_input.buttons ^ mask) & bit) != 0) {
+            cee_desktop_mouse((mask & bit) != 0 ? down[i] : up[i], 0, 0, 0);
+        }
+    }
+    cee_desktop_input.buttons = mask;
+}
+
+int64_t ceesafe_desktop_input_start(void) {
+    if (!cee_desktop_interactive()) {
+        return -CEE_WINDOW_RESOURCES;
+    }
+    cee_desktop_input.started = 1;
+    cee_desktop_input.buttons = 0;
+    return 1;
+}
+
+void ceesafe_desktop_input_pointer(int64_t handle, uint32_t x, uint32_t y, uint32_t buttons) {
+    if (handle != 1) {
+        return;
+    }
+    cee_desktop_mouse(MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE, (LONG)x, (LONG)y, 0);
+    cee_desktop_buttons(buttons & 7);
+}
+
+void ceesafe_desktop_input_scroll(int64_t handle, int32_t lines, int32_t columns) {
+    if (handle != 1) {
+        return;
+    }
+    if (lines != 0) {
+        cee_desktop_mouse(MOUSEEVENTF_WHEEL, 0, 0, (DWORD)(lines * WHEEL_DELTA));
+    }
+    if (columns != 0) {
+        cee_desktop_mouse(MOUSEEVENTF_HWHEEL, 0, 0, (DWORD)(columns * WHEEL_DELTA));
+    }
+}
+
+void ceesafe_desktop_input_text(int64_t handle, uint32_t codepoint) {
+    if (handle != 1) {
+        return;
+    }
+    WORD units[2];
+    int n = 1;
+    if (codepoint >= 0x10000) {
+        units[0] = (WORD)(0xd800 + ((codepoint - 0x10000) >> 10));
+        units[1] = (WORD)(0xdc00 + ((codepoint - 0x10000) & 0x3ff));
+        n = 2;
+    } else {
+        units[0] = (WORD)codepoint;
+    }
+    for (int k = 0; k < n; k++) {
+        cee_desktop_keyboard(0, units[k], KEYEVENTF_UNICODE);
+        cee_desktop_keyboard(0, units[k], KEYEVENTF_UNICODE | KEYEVENTF_KEYUP);
+    }
+}
+
+/* lib/std's key as a virtual key; 0 when there is none. */
+static WORD cee_desktop_vk(uint32_t kind, uint32_t value) {
+    static const WORD named[15] = {0,         VK_TAB,  VK_RETURN, VK_ESCAPE, VK_BACK,  VK_DELETE, VK_LEFT, VK_RIGHT,
+                                   VK_UP,     VK_DOWN, VK_HOME,   VK_END,    VK_PRIOR, VK_NEXT,   VK_SPACE};
+    if (kind >= 1 && kind <= 14) {
+        return named[kind];
+    }
+    if (kind == 16) {
+        return value >= 1 && value <= 24 ? (WORD)(VK_F1 + value - 1) : 0;
+    }
+    if (kind != 15) {
+        return 0;
+    }
+    if (value >= 'a' && value <= 'z') {
+        return (WORD)('A' + value - 'a');
+    }
+    if ((value >= 'A' && value <= 'Z') || (value >= '0' && value <= '9')) {
+        return (WORD)value;
+    }
+    if (value < 0x80) {
+        SHORT scan = VkKeyScanW((WCHAR)value);
+        return scan == -1 ? 0 : (WORD)(scan & 0xff);
+    }
+    return 0;
+}
+
+void ceesafe_desktop_input_key(int64_t handle, uint32_t kind, uint32_t value, uint32_t modifiers) {
+    static const WORD keys[4] = {VK_SHIFT, VK_CONTROL, VK_MENU, VK_LWIN};
+    WORD vk = cee_desktop_vk(kind, value);
+    if (handle != 1 || vk == 0) {
+        return;
+    }
+    for (int i = 0; i < 4; i++) {
+        if ((modifiers & (1u << i)) != 0) {
+            cee_desktop_keyboard(keys[i], 0, 0);
+        }
+    }
+    DWORD extended = (vk >= VK_PRIOR && vk <= VK_DOWN) || vk == VK_DELETE ? KEYEVENTF_EXTENDEDKEY : 0;
+    cee_desktop_keyboard(vk, 0, extended);
+    cee_desktop_keyboard(vk, 0, extended | KEYEVENTF_KEYUP);
+    for (int i = 3; i >= 0; i--) {
+        if ((modifiers & (1u << i)) != 0) {
+            cee_desktop_keyboard(keys[i], 0, KEYEVENTF_KEYUP);
+        }
+    }
+}
+
+void ceesafe_desktop_input_release(int64_t handle) {
+    if (handle == 1) {
+        cee_desktop_buttons(0);
+    }
+}
+
+void ceesafe_desktop_input_stop(int64_t handle) {
+    if (handle == 1) {
+        cee_desktop_buttons(0);
+        cee_desktop_input.started = 0;
+    }
+}
+
+/* The clipboard: a hidden window owns what is put on it (with no owner, SetClipboardData fails), and its messages are
+   handled at each call, so programs waiting on the clipboard's owner are not kept waiting. */
+static struct {
+    HWND owner;
+    UINT(WINAPI *query)(HANDLE, UINT, LPWSTR, UINT); /* DragQueryFileW, shell32.dll's, found at first use */
+} cee_desktop_board;
+
+static void cee_desktop_pump(void) {
+    MSG message;
+    while (PeekMessageW(&message, cee_desktop_board.owner, 0, 0, PM_REMOVE)) {
+        TranslateMessage(&message);
+        DispatchMessageW(&message);
+    }
+}
+
+/* The clipboard opened, retried ten times 20 ms apart. */
+static int cee_desktop_board_open(void) {
+    cee_desktop_pump();
+    for (int k = 0; k < 10; k++) {
+        if (OpenClipboard(cee_desktop_board.owner)) {
+            return 1;
+        }
+        Sleep(20);
+    }
+    return 0;
+}
+
+int64_t ceesafe_desktop_clipboard_open(void) {
+    if (cee_desktop_board.owner == NULL) {
+        cee_desktop_board.owner = CreateWindowExW(0, L"STATIC", L"CeeSafe clipboard", 0, 0, 0, 0, 0, HWND_MESSAGE, NULL,
+                                                  GetModuleHandleW(NULL), NULL);
+        HMODULE shell = LoadLibraryW(L"shell32.dll");
+        FARPROC p = shell != NULL ? GetProcAddress(shell, "DragQueryFileW") : NULL;
+        if (p != NULL) {
+            memcpy(&cee_desktop_board.query, &p, sizeof p);
+        }
+    }
+    return cee_desktop_board.owner != NULL ? 1 : -CEE_WINDOW_RESOURCES;
+}
+
+uint64_t ceesafe_desktop_clipboard_changes(int64_t handle) {
+    return handle == 1 ? GetClipboardSequenceNumber() : 0;
+}
+
+/* UTF-16 `units` (to a zero) as UTF-8 appended to `out` (`*used` of `room`): false when it did not fit. */
+static int cee_desktop_narrow(const WCHAR *units, size_t count, uint8_t *out, size_t room, size_t *used) {
+    for (size_t i = 0; i < count && units[i] != 0; i++) {
+        uint32_t cp = units[i];
+        if (cp >= 0xd800 && cp <= 0xdbff && i + 1 < count && units[i + 1] >= 0xdc00 && units[i + 1] <= 0xdfff) {
+            cp = 0x10000 + ((cp - 0xd800) << 10) + (uint32_t)(units[i + 1] - 0xdc00);
+            i++;
+        } else if (cp >= 0xd800 && cp <= 0xdfff) {
+            cp = 0xfffd;
+        }
+        if (*used + 4 > room) {
+            return 0;
+        }
+        *used += cee_desktop_utf8(cp, out + *used);
+    }
+    return 1;
+}
+
+int64_t ceesafe_desktop_clipboard_text(int64_t handle, uint8_t *into, uint64_t capacity) {
+    if (handle != 1 || IsClipboardFormatAvailable(CF_HDROP) || !IsClipboardFormatAvailable(CF_UNICODETEXT) ||
+        !cee_desktop_board_open()) {
+        return -1;
+    }
+    int64_t result = -1;
+    HANDLE memory = GetClipboardData(CF_UNICODETEXT);
+    const WCHAR *units = memory != NULL ? (const WCHAR *)GlobalLock(memory) : NULL;
+    if (units != NULL) {
+        size_t count = GlobalSize(memory) / sizeof(WCHAR);
+        size_t room = count * 3 + 4, used = 0;
+        uint8_t *text = (uint8_t *)malloc(room);
+        if (text != NULL && cee_desktop_narrow(units, count, text, room, &used)) {
+            result = cee_desktop_give(text, used, into, capacity);
+        }
+        free(text);
+        GlobalUnlock(memory);
+    }
+    CloseClipboard();
+    return result;
+}
+
+int64_t ceesafe_desktop_clipboard_files(int64_t handle, uint8_t *into, uint64_t capacity) {
+    if (handle != 1 || cee_desktop_board.query == NULL || !IsClipboardFormatAvailable(CF_HDROP) ||
+        !cee_desktop_board_open()) {
+        return -1;
+    }
+    int64_t result = -1;
+    HANDLE drop = GetClipboardData(CF_HDROP);
+    UINT count = drop != NULL ? cee_desktop_board.query(drop, 0xffffffffu, NULL, 0) : 0;
+    size_t room = 0, used = 0;
+    for (UINT k = 0; k < count; k++) {
+        room += (size_t)cee_desktop_board.query(drop, k, NULL, 0) * 3 + 1;
+    }
+    uint8_t *paths = room > 0 ? (uint8_t *)malloc(room + 4) : NULL;
+    WCHAR *one = (WCHAR *)malloc(32768 * sizeof(WCHAR));
+    int ok = paths != NULL && one != NULL;
+    for (UINT k = 0; ok && k < count; k++) {
+        UINT n = cee_desktop_board.query(drop, k, one, 32767);
+        ok = cee_desktop_narrow(one, n, paths, room + 4, &used) && used < room + 4;
+        if (ok) {
+            paths[used++] = 0;
+        }
+    }
+    if (ok) {
+        result = cee_desktop_give(paths, used, into, capacity);
+    }
+    free(one);
+    free(paths);
+    CloseClipboard();
+    return result;
+}
+
+/* UTF-8 `text` as UTF-16 with a terminating zero, in a new block the caller frees; null on a failure. */
+static WCHAR *cee_desktop_wide(const uint8_t *text, uint64_t length, int *units) {
+    if (length > 0x7ffffffeu) {
+        return NULL;
+    }
+    int n = length > 0 ? MultiByteToWideChar(CP_UTF8, 0, (const char *)text, (int)length, NULL, 0) : 0;
+    WCHAR *out = (WCHAR *)malloc(((size_t)n + 1) * sizeof(WCHAR));
+    if (out == NULL) {
+        return NULL;
+    }
+    if (n > 0) {
+        (void)MultiByteToWideChar(CP_UTF8, 0, (const char *)text, (int)length, out, n);
+    }
+    out[n] = 0;
+    *units = n;
+    return out;
+}
+
+/* `bytes` in a new movable global block; null on a failure. */
+static HGLOBAL cee_desktop_global(const void *bytes, size_t length) {
+    HGLOBAL memory = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, length);
+    void *data = memory != NULL ? GlobalLock(memory) : NULL;
+    if (data == NULL) {
+        if (memory != NULL) {
+            GlobalFree(memory);
+        }
+        return NULL;
+    }
+    memcpy(data, bytes, length);
+    GlobalUnlock(memory);
+    return memory;
+}
+
+/* `format` with `bytes`, and `second` with `more` if not 0, put on the emptied clipboard. SetClipboardData owns each
+   block it accepts; one it refuses is freed here. */
+static int32_t cee_desktop_board_put(UINT format, const void *bytes, size_t length, UINT second, const void *more,
+                                     size_t more_length) {
+    if (!cee_desktop_board_open()) {
+        return -CEE_WINDOW_RESOURCES;
+    }
+    int ok = EmptyClipboard() != 0;
+    if (ok) {
+        HGLOBAL memory = cee_desktop_global(bytes, length);
+        ok = memory != NULL && SetClipboardData(format, memory) != NULL;
+        if (!ok && memory != NULL) {
+            GlobalFree(memory);
+        }
+    }
+    if (ok && second != 0) {
+        HGLOBAL memory = cee_desktop_global(more, more_length);
+        if (memory != NULL && SetClipboardData(second, memory) == NULL) {
+            GlobalFree(memory);
+        }
+    }
+    CloseClipboard();
+    return ok ? 0 : -CEE_WINDOW_RESOURCES;
+}
+
+int32_t ceesafe_desktop_clipboard_set_text(int64_t handle, const uint8_t *text, uint64_t length) {
+    int units = 0;
+    WCHAR *wide = handle == 1 ? cee_desktop_wide(text, length, &units) : NULL;
+    if (wide == NULL) {
+        return -CEE_WINDOW_RESOURCES;
+    }
+    int32_t r = cee_desktop_board_put(CF_UNICODETEXT, wide, ((size_t)units + 1) * sizeof(WCHAR), 0, NULL, 0);
+    free(wide);
+    return r;
+}
+
+int32_t ceesafe_desktop_clipboard_set_file(int64_t handle, const uint8_t *path, uint64_t length) {
+    int units = 0;
+    WCHAR *wide = handle == 1 ? cee_desktop_wide(path, length, &units) : NULL;
+    if (wide == NULL) {
+        return -CEE_WINDOW_RESOURCES;
+    }
+    /* DROPFILES (pFiles 20, pt 0 0, fNC 0, fWide 1), then the path, its zero and the list's. */
+    size_t size = 20 + ((size_t)units + 2) * sizeof(WCHAR);
+    uint8_t *drop = (uint8_t *)calloc(1, size);
+    int32_t r = -CEE_WINDOW_RESOURCES;
+    if (drop != NULL) {
+        DWORD header[5] = {20, 0, 0, 0, 1};
+        memcpy(drop, header, sizeof header);
+        memcpy(drop + 20, wide, (size_t)units * sizeof(WCHAR));
+        DWORD copy = DROPEFFECT_COPY;
+        r = cee_desktop_board_put(CF_HDROP, drop, size, RegisterClipboardFormatW(L"Preferred DropEffect"), &copy,
+                                  sizeof copy);
+        free(drop);
+    }
+    free(wide);
+    return r;
+}
+
+void ceesafe_desktop_clipboard_clear(int64_t handle) {
+    if (handle == 1 && cee_desktop_board_open()) {
+        EmptyClipboard();
+        CloseClipboard();
+    }
+}
+
+void ceesafe_desktop_clipboard_close(int64_t handle) {
+    (void)handle; /* the hidden window stays for the process's life, for the clipboard it owns */
+}
+#elif !defined(CEE_WINDOW_NO_NATIVE) && defined(__APPLE__) && !defined(CEE_WINDOW_UIKIT)
+typedef struct {
+    double x, y, width, height;
+} cee_desktop_rect;
+typedef struct {
+    double x, y;
+} cee_desktop_point;
+
+static struct {
+    int state; /* 0 not tried, 1 loaded, -1 failed */
+    signed char (*preflight)(void);
+    signed char (*request)(void);
+    uint32_t (*main_display)(void);
+    cee_desktop_rect (*bounds)(uint32_t);
+    unsigned char (*trusted)(void);
+    unsigned char (*trusted_with)(const void *);
+    const void *prompt_key;
+    void *(*source_create)(int32_t);
+    void *(*mouse_event)(void *, uint32_t, cee_desktop_point, uint32_t);
+    void *(*scroll_event)(void *, uint32_t, uint32_t, int32_t, int32_t, int32_t);
+    void *(*key_event)(void *, uint16_t, unsigned char);
+    void (*set_unicode)(void *, unsigned long, const uint16_t *);
+    void (*set_flags)(void *, uint64_t);
+    void (*post)(uint32_t, void *);
+    void (*release)(const void *);
+    void *(*retain)(const void *);
+    const void *(*dictionary)(const void *, const void **, const void **, long, const void *, const void *);
+    const void *dict_keys, *dict_values, *true_value;
+    void *(*color_space)(void);
+    void *(*bitmap)(void *, size_t, size_t, size_t, size_t, void *, uint32_t);
+    void (*draw)(void *, cee_desktop_rect, void *);
+    size_t (*image_width)(void *);
+    size_t (*image_height)(void *);
+} cee_dk;
+
+static int cee_desktop_load(void) {
+    if (cee_dk.state != 0) {
+        return cee_dk.state == 1;
+    }
+    cee_dk.state = -1;
+    if (!cee_av_load()) {
+        return 0;
+    }
+    (void)dlopen("/System/Library/Frameworks/AppKit.framework/AppKit", RTLD_NOW | RTLD_GLOBAL);
+    (void)dlopen("/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices", RTLD_NOW | RTLD_GLOBAL);
+    (void)dlopen("/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics", RTLD_NOW | RTLD_GLOBAL);
+    (void)dlopen("/System/Library/Frameworks/ScreenCaptureKit.framework/ScreenCaptureKit", RTLD_NOW | RTLD_GLOBAL);
+#define CEE_DK(field, name) *(void **)&cee_dk.field = dlsym(RTLD_DEFAULT, name)
+    CEE_DK(preflight, "CGPreflightScreenCaptureAccess");
+    CEE_DK(request, "CGRequestScreenCaptureAccess");
+    CEE_DK(main_display, "CGMainDisplayID");
+    CEE_DK(bounds, "CGDisplayBounds");
+    CEE_DK(trusted, "AXIsProcessTrusted");
+    CEE_DK(trusted_with, "AXIsProcessTrustedWithOptions");
+    CEE_DK(source_create, "CGEventSourceCreate");
+    CEE_DK(mouse_event, "CGEventCreateMouseEvent");
+    CEE_DK(scroll_event, "CGEventCreateScrollWheelEvent2");
+    CEE_DK(key_event, "CGEventCreateKeyboardEvent");
+    CEE_DK(set_unicode, "CGEventKeyboardSetUnicodeString");
+    CEE_DK(set_flags, "CGEventSetFlags");
+    CEE_DK(post, "CGEventPost");
+    CEE_DK(release, "CFRelease");
+    CEE_DK(retain, "CFRetain");
+    CEE_DK(dictionary, "CFDictionaryCreate");
+    CEE_DK(color_space, "CGColorSpaceCreateDeviceRGB");
+    CEE_DK(bitmap, "CGBitmapContextCreate");
+    CEE_DK(draw, "CGContextDrawImage");
+    CEE_DK(image_width, "CGImageGetWidth");
+    CEE_DK(image_height, "CGImageGetHeight");
+#undef CEE_DK
+    const void **prompt = (const void **)dlsym(RTLD_DEFAULT, "kAXTrustedCheckOptionPrompt");
+    const void **yes = (const void **)dlsym(RTLD_DEFAULT, "kCFBooleanTrue");
+    cee_dk.prompt_key = prompt != NULL ? *prompt : NULL;
+    cee_dk.true_value = yes != NULL ? *yes : NULL;
+    cee_dk.dict_keys = dlsym(RTLD_DEFAULT, "kCFTypeDictionaryKeyCallBacks");
+    cee_dk.dict_values = dlsym(RTLD_DEFAULT, "kCFTypeDictionaryValueCallBacks");
+    if (cee_dk.preflight == NULL || cee_dk.main_display == NULL || cee_dk.bounds == NULL || cee_dk.trusted == NULL ||
+        cee_dk.source_create == NULL || cee_dk.mouse_event == NULL || cee_dk.key_event == NULL ||
+        cee_dk.post == NULL || cee_dk.release == NULL || cee_dk.bitmap == NULL || cee_dk.draw == NULL ||
+        cee_dk.color_space == NULL || cee_dk.image_width == NULL) {
+        return 0;
+    }
+    cee_dk.state = 1;
+    return 1;
+}
+
+int32_t ceesafe_desktop_access(int32_t what) {
+    if (!cee_desktop_load()) {
+        return 0;
+    }
+    if (what == 0) {
+        return cee_dk.preflight() ? 1 : 0;
+    }
+    if (what == 1) {
+        return cee_dk.trusted() ? 1 : 0;
+    }
+    /* Both prompts: Screen Recording, then Accessibility (its dictionary asks for the prompt). */
+    if (!cee_dk.preflight() && cee_dk.request != NULL) {
+        (void)cee_dk.request();
+    }
+    if (cee_dk.trusted_with != NULL && cee_dk.dictionary != NULL && cee_dk.prompt_key != NULL &&
+        cee_dk.true_value != NULL) {
+        const void *keys[1] = {cee_dk.prompt_key};
+        const void *values[1] = {cee_dk.true_value};
+        const void *options = cee_dk.dictionary(NULL, keys, values, 1, cee_dk.dict_keys, cee_dk.dict_values);
+        (void)cee_dk.trusted_with(options);
+        if (options != NULL) {
+            cee_dk.release(options);
+        }
+    }
+    return 1;
+}
+
+/* ScreenCaptureKit's screenshots: the main display's filter and a configuration of the picture's size, made at the
+   first capture and kept, and each capture's image handed over by a completion block. */
+struct cee_desktop_block_descriptor {
+    unsigned long reserved, size;
+};
+struct cee_desktop_content_block {
+    void *isa;
+    int flags, reserved;
+    void (*invoke)(void *, cee_av_id, cee_av_id);
+    const struct cee_desktop_block_descriptor *descriptor;
+};
+struct cee_desktop_image_block {
+    void *isa;
+    int flags, reserved;
+    void (*invoke)(void *, void *, cee_av_id);
+    const struct cee_desktop_block_descriptor *descriptor;
+};
+static struct {
+    cee_av_id display, filter, config;
+    uint32_t display_width, display_height, width, height, longest;
+    volatile int answered;
+    cee_av_id content;
+    void *image;
+} cee_desktop_shot;
+
+static void cee_desktop_content_answer(void *block, cee_av_id content, cee_av_id error) {
+    (void)block;
+    (void)error;
+    cee_desktop_shot.content = content != NULL ? cee_av_msg(content, "retain") : NULL;
+    __atomic_store_n(&cee_desktop_shot.answered, 1, __ATOMIC_RELEASE);
+}
+static void cee_desktop_image_answer(void *block, void *image, cee_av_id error) {
+    (void)block;
+    (void)error;
+    cee_desktop_shot.image = image != NULL ? cee_dk.retain(image) : NULL;
+    __atomic_store_n(&cee_desktop_shot.answered, 1, __ATOMIC_RELEASE);
+}
+static const struct cee_desktop_block_descriptor cee_desktop_content_descriptor = {0ul,
+                                                                                    sizeof(struct cee_desktop_content_block)};
+static struct cee_desktop_content_block cee_desktop_content_block = {NULL, 1 << 28, 0, cee_desktop_content_answer,
+                                                                      &cee_desktop_content_descriptor};
+static const struct cee_desktop_block_descriptor cee_desktop_image_descriptor = {0ul,
+                                                                                  sizeof(struct cee_desktop_image_block)};
+static struct cee_desktop_image_block cee_desktop_image_block = {NULL, 1 << 28, 0, cee_desktop_image_answer,
+                                                                  &cee_desktop_image_descriptor};
+
+/* Waits up to 5 s for the block's answer. */
+static int cee_desktop_wait(void) {
+    for (int k = 0; k < 500 && __atomic_load_n(&cee_desktop_shot.answered, __ATOMIC_ACQUIRE) == 0; k++) {
+        struct timespec ten = {0, 10000000};
+        nanosleep(&ten, NULL);
+    }
+    return __atomic_load_n(&cee_desktop_shot.answered, __ATOMIC_ACQUIRE);
+}
+
+/* The main display and its filter, found at the first capture. */
+static int cee_desktop_display(void) {
+    if (cee_desktop_shot.filter != NULL) {
+        return 1;
+    }
+    cee_desktop_content_block.isa = dlsym(RTLD_DEFAULT, "_NSConcreteGlobalBlock");
+    cee_desktop_image_block.isa = cee_desktop_content_block.isa;
+    if (cee_av.cls("SCShareableContent") == NULL || cee_av.cls("SCScreenshotManager") == NULL) {
+        return 0;
+    }
+    __atomic_store_n(&cee_desktop_shot.answered, 0, __ATOMIC_RELEASE);
+    ((void (*)(cee_av_id, void *, signed char, signed char, void *))cee_av.send)(
+        cee_av.cls("SCShareableContent"),
+        cee_av.sel("getShareableContentExcludingDesktopWindows:onScreenWindowsOnly:completionHandler:"), 0, 1,
+        &cee_desktop_content_block);
+    if (!cee_desktop_wait() || cee_desktop_shot.content == NULL) {
+        return 0;
+    }
+    cee_av_id displays = cee_av_msg(cee_desktop_shot.content, "displays");
+    unsigned long count =
+        displays != NULL ? ((unsigned long (*)(cee_av_id, void *))cee_av.send)(displays, cee_av.sel("count")) : 0;
+    uint32_t main = cee_dk.main_display();
+    for (unsigned long k = 0; k < count; k++) {
+        cee_av_id d =
+            ((cee_av_id(*)(cee_av_id, void *, unsigned long))cee_av.send)(displays, cee_av.sel("objectAtIndex:"), k);
+        if (cee_desktop_shot.display == NULL ||
+            ((uint32_t(*)(cee_av_id, void *))cee_av.send)(d, cee_av.sel("displayID")) == main) {
+            cee_desktop_shot.display = d;
+        }
+    }
+    if (cee_desktop_shot.display == NULL) {
+        return 0;
+    }
+    cee_desktop_shot.display_width =
+        (uint32_t)((long (*)(cee_av_id, void *))cee_av.send)(cee_desktop_shot.display, cee_av.sel("width"));
+    cee_desktop_shot.display_height =
+        (uint32_t)((long (*)(cee_av_id, void *))cee_av.send)(cee_desktop_shot.display, cee_av.sel("height"));
+    cee_av_id none = cee_av_msg(cee_av.cls("NSArray"), "array");
+    cee_desktop_shot.filter = ((cee_av_id(*)(cee_av_id, void *, cee_av_id, cee_av_id))cee_av.send)(
+        cee_av_msg(cee_av.cls("SCContentFilter"), "alloc"), cee_av.sel("initWithDisplay:excludingWindows:"),
+        cee_desktop_shot.display, none);
+    return cee_desktop_shot.filter != NULL;
+}
+
+int64_t ceesafe_desktop_picture(uint32_t longest, uint8_t *into, uint64_t capacity, uint32_t *size) {
+    if (!cee_desktop_load()) {
+        return -CEE_WINDOW_UNSUPPORTED;
+    }
+    if (!cee_dk.preflight() || !cee_desktop_display()) {
+        return -CEE_WINDOW_RESOURCES;
+    }
+    uint32_t w, h;
+    cee_desktop_scaled(cee_desktop_shot.display_width, cee_desktop_shot.display_height, longest, &w, &h);
+    size[0] = w;
+    size[1] = h;
+    uint64_t needed = (uint64_t)w * h * 3;
+    if (capacity < needed) {
+        return (int64_t)needed;
+    }
+    if (cee_desktop_shot.config == NULL || cee_desktop_shot.width != w || cee_desktop_shot.height != h) {
+        if (cee_desktop_shot.config != NULL) {
+            (void)cee_av_msg(cee_desktop_shot.config, "release");
+        }
+        cee_desktop_shot.config = cee_av_msg(cee_av_msg(cee_av.cls("SCStreamConfiguration"), "alloc"), "init");
+        ((void (*)(cee_av_id, void *, long))cee_av.send)(cee_desktop_shot.config, cee_av.sel("setWidth:"), (long)w);
+        ((void (*)(cee_av_id, void *, long))cee_av.send)(cee_desktop_shot.config, cee_av.sel("setHeight:"), (long)h);
+        ((void (*)(cee_av_id, void *, signed char))cee_av.send)(cee_desktop_shot.config, cee_av.sel("setShowsCursor:"), 1);
+        cee_desktop_shot.width = w;
+        cee_desktop_shot.height = h;
+    }
+    __atomic_store_n(&cee_desktop_shot.answered, 0, __ATOMIC_RELEASE);
+    cee_desktop_shot.image = NULL;
+    ((void (*)(cee_av_id, void *, cee_av_id, cee_av_id, void *))cee_av.send)(
+        cee_av.cls("SCScreenshotManager"), cee_av.sel("captureImageWithFilter:configuration:completionHandler:"),
+        cee_desktop_shot.filter, cee_desktop_shot.config, &cee_desktop_image_block);
+    if (!cee_desktop_wait() || cee_desktop_shot.image == NULL) {
+        return -CEE_WINDOW_RESOURCES;
+    }
+    void *image = cee_desktop_shot.image;
+    /* The image drawn into 32-bit RGBX rows at the picture's size, then turned into BGR. */
+    size_t iw = w, ih = h;
+    uint8_t *rgbx = (uint8_t *)malloc(iw * ih * 4);
+    void *space = cee_dk.color_space();
+    void *context = rgbx != NULL && space != NULL
+                        ? cee_dk.bitmap(rgbx, iw, ih, 8, iw * 4, space, 5u /* kCGImageAlphaNoneSkipLast */ | (4u << 12))
+                        : NULL;
+    int ok = context != NULL;
+    if (ok) {
+        cee_desktop_rect all = {0, 0, (double)iw, (double)ih};
+        cee_dk.draw(context, all, image);
+        for (size_t p = 0; p < iw * ih; p++) {
+            into[p * 3] = rgbx[p * 4 + 2];
+            into[p * 3 + 1] = rgbx[p * 4 + 1];
+            into[p * 3 + 2] = rgbx[p * 4];
+        }
+    }
+    if (context != NULL) {
+        cee_dk.release(context);
+    }
+    if (space != NULL) {
+        cee_dk.release(space);
+    }
+    cee_dk.release(image);
+    free(rgbx);
+    return ok ? (int64_t)needed : -CEE_WINDOW_RESOURCES;
+}
+
+static struct {
+    int started;
+    void *source;
+    uint32_t buttons;
+    cee_desktop_point point;
+} cee_desktop_hid;
+
+static void cee_desktop_mouse(uint32_t type, uint32_t button) {
+    void *e = cee_dk.mouse_event(cee_desktop_hid.source, type, cee_desktop_hid.point, button);
+    if (e != NULL) {
+        cee_dk.post(0 /* kCGHIDEventTap */, e);
+        cee_dk.release(e);
+    }
+}
+
+int64_t ceesafe_desktop_input_start(void) {
+    if (!cee_desktop_load()) {
+        return -CEE_WINDOW_UNSUPPORTED;
+    }
+    if (!cee_dk.trusted()) {
+        return -CEE_WINDOW_RESOURCES;
+    }
+    if (cee_desktop_hid.source == NULL) {
+        cee_desktop_hid.source = cee_dk.source_create(1 /* kCGEventSourceStateHIDSystemState */);
+    }
+    cee_desktop_hid.started = 1;
+    cee_desktop_hid.buttons = 0;
+    return 1;
+}
+
+/* Each button's mouse button, and its down, up and dragged events. */
+static const uint32_t cee_desktop_mice[3][4] = {{0, 1, 2, 6}, {1, 3, 4, 7}, {2, 25, 26, 27}};
+
+void ceesafe_desktop_input_pointer(int64_t handle, uint32_t x, uint32_t y, uint32_t buttons) {
+    if (handle != 1 || !cee_desktop_hid.started) {
+        return;
+    }
+    cee_desktop_rect b = cee_dk.bounds(cee_dk.main_display());
+    double width = b.width > 1 ? b.width - 1 : 0, height = b.height > 1 ? b.height - 1 : 0;
+    cee_desktop_hid.point.x = b.x + (double)x / 65535.0 * width;
+    cee_desktop_hid.point.y = b.y + (double)y / 65535.0 * height;
+    int changed = 0;
+    for (int i = 0; i < 3; i++) {
+        uint32_t bit = 1u << i;
+        if ((cee_desktop_hid.buttons & bit) != (buttons & bit)) {
+            changed = 1;
+            cee_desktop_mouse((buttons & bit) != 0 ? cee_desktop_mice[i][1] : cee_desktop_mice[i][2], cee_desktop_mice[i][0]);
+        }
+    }
+    if (!changed) {
+        int held = -1;
+        for (int i = 0; i < 3 && held < 0; i++) {
+            if ((buttons & (1u << i)) != 0) {
+                held = i;
+            }
+        }
+        if (held >= 0) {
+            cee_desktop_mouse(cee_desktop_mice[held][3], cee_desktop_mice[held][0]);
+        } else {
+            cee_desktop_mouse(5 /* kCGEventMouseMoved */, 0);
+        }
+    }
+    cee_desktop_hid.buttons = buttons;
+}
+
+void ceesafe_desktop_input_scroll(int64_t handle, int32_t lines, int32_t columns) {
+    if (handle != 1 || !cee_desktop_hid.started || cee_dk.scroll_event == NULL) {
+        return;
+    }
+    void *e = cee_dk.scroll_event(cee_desktop_hid.source, 1 /* kCGScrollEventUnitLine */, 2, lines, columns, 0);
+    if (e != NULL) {
+        cee_dk.post(0, e);
+        cee_dk.release(e);
+    }
+}
+
+void ceesafe_desktop_input_text(int64_t handle, uint32_t codepoint) {
+    if (handle != 1 || !cee_desktop_hid.started || cee_dk.set_unicode == NULL) {
+        return;
+    }
+    uint16_t units[2];
+    unsigned long n = 1;
+    if (codepoint >= 0x10000) {
+        units[0] = (uint16_t)(0xd800 + ((codepoint - 0x10000) >> 10));
+        units[1] = (uint16_t)(0xdc00 + ((codepoint - 0x10000) & 0x3ff));
+        n = 2;
+    } else {
+        units[0] = (uint16_t)codepoint;
+    }
+    for (int down = 1; down >= 0; down--) {
+        void *e = cee_dk.key_event(cee_desktop_hid.source, 0, (unsigned char)down);
+        if (e != NULL) {
+            cee_dk.set_unicode(e, n, units);
+            if (cee_dk.set_flags != NULL) {
+                cee_dk.set_flags(e, 0);
+            }
+            cee_dk.post(0, e);
+            cee_dk.release(e);
+        }
+    }
+}
+
+/* lib/std's key as a Mac virtual key code (a US layout's for characters); -1 when there is none. */
+static int cee_desktop_keycode(uint32_t kind, uint32_t value) {
+    static const int named[15] = {-1, 48, 36, 53, 51, 117, 123, 124, 126, 125, 115, 119, 116, 121, 49};
+    static const int functions[12] = {122, 120, 99, 118, 96, 97, 98, 100, 101, 109, 103, 111};
+    static const char *const characters = "asdfhgzxcv\0bqweryt123465=97-80]ou[ip\0lj'k;\\,/nm.\0\0`";
+    if (kind >= 1 && kind <= 14) {
+        return named[kind];
+    }
+    if (kind == 16) {
+        return value >= 1 && value <= 12 ? functions[value - 1] : -1;
+    }
+    if (kind != 15 || value == 0 || value >= 0x80) {
+        return -1;
+    }
+    uint32_t c = value >= 'A' && value <= 'Z' ? value - 'A' + 'a' : value;
+    for (int k = 0; k < 51; k++) {
+        if ((unsigned char)characters[k] == c) {
+            return k;
+        }
+    }
+    return -1;
+}
+
+void ceesafe_desktop_input_key(int64_t handle, uint32_t kind, uint32_t value, uint32_t modifiers) {
+    int code = cee_desktop_keycode(kind, value);
+    if (handle != 1 || !cee_desktop_hid.started || code < 0) {
+        return;
+    }
+    uint64_t flags = 0;
+    if ((modifiers & 1) != 0) {
+        flags |= 0x20000; /* shift */
+    }
+    if ((modifiers & 2) != 0) {
+        flags |= 0x40000; /* control */
+    }
+    if ((modifiers & 4) != 0) {
+        flags |= 0x80000; /* option */
+    }
+    if ((modifiers & 8) != 0) {
+        flags |= 0x100000; /* command */
+    }
+    for (int down = 1; down >= 0; down--) {
+        void *e = cee_dk.key_event(cee_desktop_hid.source, (uint16_t)code, (unsigned char)down);
+        if (e != NULL) {
+            if (cee_dk.set_flags != NULL) {
+                cee_dk.set_flags(e, flags);
+            }
+            cee_dk.post(0, e);
+            cee_dk.release(e);
+        }
+    }
+}
+
+void ceesafe_desktop_input_release(int64_t handle) {
+    if (handle != 1 || !cee_desktop_hid.started) {
+        return;
+    }
+    for (int i = 0; i < 3; i++) {
+        if ((cee_desktop_hid.buttons & (1u << i)) != 0) {
+            cee_desktop_mouse(cee_desktop_mice[i][2], cee_desktop_mice[i][0]);
+        }
+    }
+    cee_desktop_hid.buttons = 0;
+}
+
+void ceesafe_desktop_input_stop(int64_t handle) {
+    ceesafe_desktop_input_release(handle);
+    if (handle == 1) {
+        cee_desktop_hid.started = 0;
+    }
+}
+
+/* NSPasteboard's general board, through the Objective-C runtime; the types and the option, AppKit's constants. */
+static struct {
+    cee_av_id board;
+    cee_av_id string_type, file_type, files_only;
+} cee_desktop_paste;
+
+static cee_av_id cee_desktop_constant(const char *name) {
+    cee_av_id *p = (cee_av_id *)dlsym(RTLD_DEFAULT, name);
+    return p != NULL ? *p : NULL;
+}
+
+int64_t ceesafe_desktop_clipboard_open(void) {
+    if (!cee_desktop_load() || cee_av.cls("NSPasteboard") == NULL) {
+        return -CEE_WINDOW_UNSUPPORTED;
+    }
+    if (cee_desktop_paste.board == NULL) {
+        cee_desktop_paste.board = cee_av_msg(cee_av.cls("NSPasteboard"), "generalPasteboard");
+        cee_desktop_paste.string_type = cee_desktop_constant("NSPasteboardTypeString");
+        cee_desktop_paste.file_type = cee_desktop_constant("NSPasteboardTypeFileURL");
+        cee_desktop_paste.files_only = cee_desktop_constant("NSPasteboardURLReadingFileURLsOnlyKey");
+    }
+    return cee_desktop_paste.board != NULL && cee_desktop_paste.string_type != NULL ? 1 : -CEE_WINDOW_RESOURCES;
+}
+
+uint64_t ceesafe_desktop_clipboard_changes(int64_t handle) {
+    if (handle != 1) {
+        return 0;
+    }
+    return (uint64_t)((long (*)(cee_av_id, void *))cee_av.send)(cee_desktop_paste.board, cee_av.sel("changeCount"));
+}
+
+/* Whether the board holds files. */
+static int cee_desktop_has_files(void) {
+    cee_av_id types = cee_av_msg(cee_desktop_paste.board, "types");
+    return types != NULL && cee_desktop_paste.file_type != NULL &&
+           ((signed char (*)(cee_av_id, void *, cee_av_id))cee_av.send)(types, cee_av.sel("containsObject:"),
+                                                                       cee_desktop_paste.file_type);
+}
+
+int64_t ceesafe_desktop_clipboard_text(int64_t handle, uint8_t *into, uint64_t capacity) {
+    if (handle != 1 || cee_desktop_has_files()) {
+        return -1;
+    }
+    void *pool = cee_av_msg(cee_av_msg(cee_av.cls("NSAutoreleasePool"), "alloc"), "init");
+    cee_av_id text =
+        cee_av_msg_id(cee_desktop_paste.board, "stringForType:", cee_desktop_paste.string_type);
+    int64_t result = -1;
+    const char *utf8 = text != NULL ? ((const char *(*)(cee_av_id, void *))cee_av.send)(text, cee_av.sel("UTF8String")) : NULL;
+    if (utf8 != NULL) {
+        result = cee_desktop_give((const uint8_t *)utf8, strlen(utf8), into, capacity);
+    }
+    (void)cee_av_msg(pool, "drain");
+    return result;
+}
+
+int64_t ceesafe_desktop_clipboard_files(int64_t handle, uint8_t *into, uint64_t capacity) {
+    if (handle != 1 || !cee_desktop_has_files()) {
+        return -1;
+    }
+    void *pool = cee_av_msg(cee_av_msg(cee_av.cls("NSAutoreleasePool"), "alloc"), "init");
+    cee_av_id classes = cee_av_msg_id(cee_av.cls("NSArray"), "arrayWithObject:", cee_av.cls("NSURL"));
+    cee_av_id options = NULL;
+    if (cee_desktop_paste.files_only != NULL) {
+        cee_av_id yes = ((cee_av_id(*)(cee_av_id, void *, signed char))cee_av.send)(cee_av.cls("NSNumber"),
+                                                                                      cee_av.sel("numberWithBool:"), 1);
+        options = ((cee_av_id(*)(cee_av_id, void *, cee_av_id, cee_av_id))cee_av.send)(
+            cee_av.cls("NSDictionary"), cee_av.sel("dictionaryWithObject:forKey:"), yes, cee_desktop_paste.files_only);
+    }
+    cee_av_id urls = ((cee_av_id(*)(cee_av_id, void *, cee_av_id, cee_av_id))cee_av.send)(
+        cee_desktop_paste.board, cee_av.sel("readObjectsForClasses:options:"), classes, options);
+    unsigned long count = urls != NULL ? ((unsigned long (*)(cee_av_id, void *))cee_av.send)(urls, cee_av.sel("count")) : 0;
+    size_t room = 0;
+    for (unsigned long k = 0; k < count; k++) {
+        cee_av_id url = ((cee_av_id(*)(cee_av_id, void *, unsigned long))cee_av.send)(urls, cee_av.sel("objectAtIndex:"), k);
+        const char *path =
+            ((const char *(*)(cee_av_id, void *))cee_av.send)(cee_av_msg(url, "path"), cee_av.sel("UTF8String"));
+        room += path != NULL ? strlen(path) + 1 : 0;
+    }
+    int64_t result = -1;
+    uint8_t *paths = room > 0 ? (uint8_t *)malloc(room) : NULL;
+    if (paths != NULL) {
+        size_t used = 0;
+        for (unsigned long k = 0; k < count; k++) {
+            cee_av_id url =
+                ((cee_av_id(*)(cee_av_id, void *, unsigned long))cee_av.send)(urls, cee_av.sel("objectAtIndex:"), k);
+            const char *path =
+                ((const char *(*)(cee_av_id, void *))cee_av.send)(cee_av_msg(url, "path"), cee_av.sel("UTF8String"));
+            if (path != NULL) {
+                size_t n = strlen(path);
+                memcpy(paths + used, path, n);
+                paths[used + n] = 0;
+                used += n + 1;
+            }
+        }
+        result = cee_desktop_give(paths, used, into, capacity);
+        free(paths);
+    }
+    (void)cee_av_msg(pool, "drain");
+    return result;
+}
+
+/* UTF-8 `bytes` as a new NSString, autoreleased; null for invalid UTF-8. */
+static cee_av_id cee_desktop_nsstring(const uint8_t *bytes, uint64_t length) {
+    cee_av_id s = ((cee_av_id(*)(cee_av_id, void *, const void *, unsigned long, unsigned long))cee_av.send)(
+        cee_av_msg(cee_av.cls("NSString"), "alloc"), cee_av.sel("initWithBytes:length:encoding:"), bytes,
+        (unsigned long)length, 4ul /* NSUTF8StringEncoding */);
+    return s != NULL ? cee_av_msg(s, "autorelease") : NULL;
+}
+
+int32_t ceesafe_desktop_clipboard_set_text(int64_t handle, const uint8_t *text, uint64_t length) {
+    if (handle != 1) {
+        return -CEE_WINDOW_RESOURCES;
+    }
+    void *pool = cee_av_msg(cee_av_msg(cee_av.cls("NSAutoreleasePool"), "alloc"), "init");
+    cee_av_id value = cee_desktop_nsstring(text, length);
+    signed char ok = 0;
+    if (value != NULL) {
+        (void)((long (*)(cee_av_id, void *))cee_av.send)(cee_desktop_paste.board, cee_av.sel("clearContents"));
+        ok = ((signed char (*)(cee_av_id, void *, cee_av_id, cee_av_id))cee_av.send)(
+            cee_desktop_paste.board, cee_av.sel("setString:forType:"), value, cee_desktop_paste.string_type);
+    }
+    (void)cee_av_msg(pool, "drain");
+    return ok ? 0 : -CEE_WINDOW_RESOURCES;
+}
+
+int32_t ceesafe_desktop_clipboard_set_file(int64_t handle, const uint8_t *path, uint64_t length) {
+    if (handle != 1) {
+        return -CEE_WINDOW_RESOURCES;
+    }
+    void *pool = cee_av_msg(cee_av_msg(cee_av.cls("NSAutoreleasePool"), "alloc"), "init");
+    cee_av_id text = cee_desktop_nsstring(path, length);
+    cee_av_id url = text != NULL ? cee_av_msg_id(cee_av.cls("NSURL"), "fileURLWithPath:", text) : NULL;
+    signed char ok = 0;
+    if (url != NULL) {
+        (void)((long (*)(cee_av_id, void *))cee_av.send)(cee_desktop_paste.board, cee_av.sel("clearContents"));
+        cee_av_id objects = cee_av_msg_id(cee_av.cls("NSArray"), "arrayWithObject:", url);
+        ok = ((signed char (*)(cee_av_id, void *, cee_av_id))cee_av.send)(cee_desktop_paste.board,
+                                                                          cee_av.sel("writeObjects:"), objects);
+    }
+    (void)cee_av_msg(pool, "drain");
+    return ok ? 0 : -CEE_WINDOW_RESOURCES;
+}
+
+void ceesafe_desktop_clipboard_clear(int64_t handle) {
+    if (handle == 1) {
+        (void)((long (*)(cee_av_id, void *))cee_av.send)(cee_desktop_paste.board, cee_av.sel("clearContents"));
+    }
+}
+
+void ceesafe_desktop_clipboard_close(int64_t handle) {
+    (void)handle;
+}
+#else
+int32_t ceesafe_desktop_access(int32_t what) {
+    (void)what;
+    return 0;
+}
+int64_t ceesafe_desktop_picture(uint32_t longest, uint8_t *into, uint64_t capacity, uint32_t *size) {
+    (void)longest;
+    (void)into;
+    (void)capacity;
+    (void)size;
+    return -CEE_WINDOW_UNSUPPORTED;
+}
+int64_t ceesafe_desktop_input_start(void) {
+    return -CEE_WINDOW_UNSUPPORTED;
+}
+void ceesafe_desktop_input_pointer(int64_t handle, uint32_t x, uint32_t y, uint32_t buttons) {
+    (void)handle;
+    (void)x;
+    (void)y;
+    (void)buttons;
+}
+void ceesafe_desktop_input_scroll(int64_t handle, int32_t lines, int32_t columns) {
+    (void)handle;
+    (void)lines;
+    (void)columns;
+}
+void ceesafe_desktop_input_text(int64_t handle, uint32_t codepoint) {
+    (void)handle;
+    (void)codepoint;
+}
+void ceesafe_desktop_input_key(int64_t handle, uint32_t kind, uint32_t value, uint32_t modifiers) {
+    (void)handle;
+    (void)kind;
+    (void)value;
+    (void)modifiers;
+}
+void ceesafe_desktop_input_release(int64_t handle) {
+    (void)handle;
+}
+void ceesafe_desktop_input_stop(int64_t handle) {
+    (void)handle;
+}
+int64_t ceesafe_desktop_clipboard_open(void) {
+    return -CEE_WINDOW_UNSUPPORTED;
+}
+uint64_t ceesafe_desktop_clipboard_changes(int64_t handle) {
+    (void)handle;
+    return 0;
+}
+int64_t ceesafe_desktop_clipboard_text(int64_t handle, uint8_t *into, uint64_t capacity) {
+    (void)handle;
+    (void)into;
+    (void)capacity;
+    return -1;
+}
+int64_t ceesafe_desktop_clipboard_files(int64_t handle, uint8_t *into, uint64_t capacity) {
+    (void)handle;
+    (void)into;
+    (void)capacity;
+    return -1;
+}
+int32_t ceesafe_desktop_clipboard_set_text(int64_t handle, const uint8_t *text, uint64_t length) {
+    (void)handle;
+    (void)text;
+    (void)length;
+    return -CEE_WINDOW_UNSUPPORTED;
+}
+int32_t ceesafe_desktop_clipboard_set_file(int64_t handle, const uint8_t *path, uint64_t length) {
+    (void)handle;
+    (void)path;
+    (void)length;
+    return -CEE_WINDOW_UNSUPPORTED;
+}
+void ceesafe_desktop_clipboard_clear(int64_t handle) {
+    (void)handle;
+}
+void ceesafe_desktop_clipboard_close(int64_t handle) {
+    (void)handle;
+}
+#endif
+
 /* ---- Call video (ADR 0279): lib/std's CallVideo ----
    The camera encoded as H.264 by the system; the other side's H.264 decoded and shown by the system in a layer under
    the window's pixels; the camera's preview in another. One at a time: its handle is 1.

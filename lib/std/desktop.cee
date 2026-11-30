@@ -1,0 +1,272 @@
+// Desktop control (type-system.md §26.13, ADR 0283): what a remote-support tool needs of the desktop it shares, with no
+// window of its own: the main display's picture, synthetic pointer and key input, the system's clipboard (text and
+// copied files), and the permissions these take. macOS and Windows; elsewhere `Unsupported`.
+
+extern "C" {
+    @effects()
+    fn ceesafe_desktop_access(what: i32) -> i32;
+    fn ceesafe_desktop_picture(longest: u32, into: *mut u8, capacity: u64, size: *mut u32) -> i64;
+    fn ceesafe_desktop_input_start() -> i64;
+    @effects()
+    fn ceesafe_desktop_input_pointer(handle: i64, x: u32, y: u32, buttons: u32);
+    @effects()
+    fn ceesafe_desktop_input_scroll(handle: i64, lines: i32, columns: i32);
+    @effects()
+    fn ceesafe_desktop_input_text(handle: i64, codepoint: u32);
+    @effects()
+    fn ceesafe_desktop_input_key(handle: i64, kind: u32, value: u32, modifiers: u32);
+    @effects()
+    fn ceesafe_desktop_input_release(handle: i64);
+    fn ceesafe_desktop_input_stop(handle: i64);
+    fn ceesafe_desktop_clipboard_open() -> i64;
+    @effects()
+    fn ceesafe_desktop_clipboard_changes(handle: i64) -> u64;
+    fn ceesafe_desktop_clipboard_text(handle: i64, into: *mut u8, capacity: u64) -> i64;
+    fn ceesafe_desktop_clipboard_files(handle: i64, into: *mut u8, capacity: u64) -> i64;
+    fn ceesafe_desktop_clipboard_set_text(handle: i64, text: *u8, length: u64) -> i32;
+    fn ceesafe_desktop_clipboard_set_file(handle: i64, path: *u8, length: u64) -> i32;
+    fn ceesafe_desktop_clipboard_clear(handle: i64);
+    fn ceesafe_desktop_clipboard_close(handle: i64);
+}
+
+/// What the system lets this process do to the desktop (ADR 0283).
+public struct DesktopAccess {
+    /// Whether it may see the screen: macOS, the Screen Recording permission; Windows, a signed-in, visible desktop
+    /// (not a service's); elsewhere false.
+    /// Safety: the runtime only asks the system.
+    public fn screen() -> bool => unsafe { ceesafe_desktop_access(0) } == 1;
+
+    /// Whether it may post input: macOS, the Accessibility permission; Windows, as `screen`; elsewhere false.
+    /// Safety: as `screen`.
+    public fn input() -> bool => unsafe { ceesafe_desktop_access(1) } == 1;
+
+    /// Asks for both where the system asks: macOS shows its prompts for Screen Recording and Accessibility (the user
+    /// grants them in System Settings, and the process may need starting again); elsewhere nothing.
+    /// Safety: as `screen`.
+    public fn ask() {
+        let _ = unsafe { ceesafe_desktop_access(2) };
+    }
+}
+
+/// A picture's size, in pixels.
+public struct DesktopSize {
+    public width: u32;
+    public height: u32;
+}
+
+/// The main display's picture (ADR 0283).
+public struct DesktopPicture {
+    /// The main display now, scaled so that its longer side is at most `longest` (its shape kept; never enlarged),
+    /// with the pointer, as 3-byte pixels in blue-green-red order, rows `width * 3` bytes apart, top row first, in
+    /// `into` (resized to fit): its size. macOS: ScreenCaptureKit (macOS 14 or later; the Screen Recording
+    /// permission); Windows: GDI. `Resources` when the system refuses, `Unsupported` elsewhere.
+    /// Safety: the runtime writes at most the vector's length, and says the size it needs when that is more.
+    public fn capture(longest: u32, into: borrow mut Vector<u8>) -> Result<DesktopSize, WindowError> {
+        var size = [0u32; 2];
+        loop {
+            let n = unsafe {
+                ceesafe_desktop_picture(longest, into.viewMut().ptr, into.length as u64, borrow mut size[0] as *mut u32)
+            };
+            if (n < 0) {
+                return Err(Window.errorOf(truncate<i32>(0 - n)));
+            }
+            let needed = truncate<usize>(n);
+            if (needed <= into.length) {
+                into.truncate(needed);
+                return Ok(DesktopSize { width: size[0], height: size[1] });
+            }
+            if (into.resize(needed, 0).isErr()) {
+                return Err(WindowError.Resources);
+            }
+        }
+    }
+}
+
+/// Synthetic input to the desktop, as if from its own mouse and keyboard (ADR 0283). macOS: CGEvent (the
+/// Accessibility permission); Windows: SendInput. The buttons it holds are let go at its drop.
+@noncopy
+public struct DesktopInput {
+    private handle: i64;
+
+    /// Ready to post input. `Resources` without the permission, `Unsupported` elsewhere.
+    /// Safety: the runtime's input is given back once, at the drop.
+    public fn start() -> Result<DesktopInput, WindowError> {
+        let handle = unsafe { ceesafe_desktop_input_start() };
+        if (handle < 0) {
+            return Err(Window.errorOf(truncate<i32>(0 - handle)));
+        }
+        return Ok(DesktopInput { handle: handle });
+    }
+
+    /// The pointer to (`x`, `y`), each 0 to 65535 across the main display, with `buttons` held (left 1, right 2,
+    /// middle 4): a button whose state changed is pressed or let go there; with none changed and one held, a drag.
+    /// Safety: the runtime posts events.
+    public fn pointer(borrow mut this, x: u32, y: u32, buttons: u32) {
+        unsafe { ceesafe_desktop_input_pointer(this.handle, x.min(65535), y.min(65535), buttons & 7); }
+    }
+
+    /// A wheel's turn by `lines` (positive away from the user) and `columns` (positive to the right), at most 120
+    /// each way.
+    /// Safety: as `pointer`.
+    public fn scroll(borrow mut this, lines: i32, columns: i32) {
+        unsafe { ceesafe_desktop_input_scroll(this.handle, lines.max(-120).min(120), columns.max(-120).min(120)); }
+    }
+
+    /// `codepoint` typed, whatever the keyboard's layout (not a control character, a surrogate, or past U+10FFFF).
+    /// Safety: as `pointer`.
+    public fn text(borrow mut this, codepoint: u32) {
+        if (codepoint < 32 || codepoint == 127 || codepoint > 0x10ffff || (codepoint >= 0xd800 && codepoint <= 0xdfff)) {
+            return;
+        }
+        unsafe { ceesafe_desktop_input_text(this.handle, codepoint); }
+    }
+
+    /// `key` pressed and let go with `modifiers` held (shift 1, control 2, alt or option 4, command or the Windows
+    /// key 8): a shortcut. A `Character` is a letter, digit or punctuation key of a US layout; keys the system has no
+    /// code for do nothing.
+    /// Safety: as `pointer`.
+    public fn key(borrow mut this, key: WindowKey, modifiers: u32) {
+        let code: [u32; 2] = match (key) {
+            WindowKey.Tab => [1, 0],
+            WindowKey.Enter => [2, 0],
+            WindowKey.Escape => [3, 0],
+            WindowKey.Backspace => [4, 0],
+            WindowKey.Delete => [5, 0],
+            WindowKey.Left => [6, 0],
+            WindowKey.Right => [7, 0],
+            WindowKey.Up => [8, 0],
+            WindowKey.Down => [9, 0],
+            WindowKey.Home => [10, 0],
+            WindowKey.End => [11, 0],
+            WindowKey.PageUp => [12, 0],
+            WindowKey.PageDown => [13, 0],
+            WindowKey.Space => [14, 0],
+            WindowKey.Character(c) => [15, c],
+            WindowKey.Function(n) => [16, n as u32],
+            _ => [0, 0],
+        };
+        if (code[0] != 0) {
+            unsafe { ceesafe_desktop_input_key(this.handle, code[0], code[1], modifiers & 15); }
+        }
+    }
+
+    /// Every button this input holds let go.
+    /// Safety: as `pointer`.
+    public fn release(borrow mut this) {
+        unsafe { ceesafe_desktop_input_release(this.handle); }
+    }
+
+    /// Lets go of the buttons it holds.
+    /// Safety: the handle is the runtime's, given back once.
+    drop {
+        unsafe { ceesafe_desktop_input_stop(this.handle); }
+    }
+}
+
+/// The system's clipboard, without a window (ADR 0283): text, and copied files as a file manager copies them.
+/// macOS: NSPasteboard; Windows: the clipboard through a hidden window of the runtime's, which owns what is put on it.
+@noncopy
+public struct SystemClipboard {
+    private handle: i64;
+
+    /// The clipboard. `Unsupported` where there is none to reach.
+    /// Safety: the runtime's clipboard is given back once, at the drop.
+    public fn open() -> Result<SystemClipboard, WindowError> {
+        let handle = unsafe { ceesafe_desktop_clipboard_open() };
+        if (handle < 0) {
+            return Err(Window.errorOf(truncate<i32>(0 - handle)));
+        }
+        return Ok(SystemClipboard { handle: handle });
+    }
+
+    /// A number that changes whenever the clipboard's contents do (macOS's change count, Windows' sequence number).
+    /// Safety: the runtime only asks the system.
+    public fn changes(borrow this) -> u64 => unsafe { ceesafe_desktop_clipboard_changes(this.handle) };
+
+    /// Its text, when it holds text and no files; null otherwise (or when it is busy).
+    /// Safety: the runtime writes at most the vector's length, and says the length it needs when that is more.
+    public fn text(borrow mut this) -> String? {
+        var bytes = Vector<u8>.create();
+        if (!SystemClipboard.fetch(this.handle, false, mut bytes)) {
+            return null;
+        }
+        var text = String.create();
+        let view = StringView.fromUtf8(bytes.view()) ?? { return null; };
+        if (text.append(view).isErr()) {
+            return null;
+        }
+        return Some(text);
+    }
+
+    /// The paths of the files it holds, as a file manager copied them; empty when it holds none.
+    /// Safety: as `text`.
+    public fn files(borrow mut this) -> Vector<String> {
+        var bytes = Vector<u8>.create();
+        var paths = Vector<String>.create();
+        if (!SystemClipboard.fetch(this.handle, true, mut bytes)) {
+            return paths;
+        }
+        // The runtime gives the paths one after another, each ended by a zero byte.
+        var start: usize = 0;
+        for (i in 0..bytes.length) {
+            if (bytes[i] == 0) {
+                match (StringView.fromUtf8(bytes.view()[start..i])) {
+                    Some(view) => {
+                        var path = String.create();
+                        if (path.append(view).isOk()) { let _ = paths.push(path); }
+                    }
+                    null => {}
+                }
+                start = i + 1;
+            }
+        }
+        return paths;
+    }
+
+    /// The text or the files' bytes into `into`: false when there are none.
+    /// Safety: as `text`.
+    fn fetch(handle: i64, files: bool, into: borrow mut Vector<u8>) -> bool {
+        loop {
+            let n = unsafe {
+                if (files) ceesafe_desktop_clipboard_files(handle, into.viewMut().ptr, into.length as u64)
+                else ceesafe_desktop_clipboard_text(handle, into.viewMut().ptr, into.length as u64)
+            };
+            if (n < 0) {
+                return false;
+            }
+            let needed = truncate<usize>(n);
+            if (needed <= into.length) {
+                into.truncate(needed);
+                return needed > 0;
+            }
+            if (into.resize(needed, 0).isErr()) {
+                return false;
+            }
+        }
+    }
+
+    /// `text` put on the clipboard, replacing what it held.
+    /// Safety: the runtime copies the text during the call.
+    public fn setText(borrow mut this, text: StringView) -> Result<void, WindowError> {
+        let r = unsafe { ceesafe_desktop_clipboard_set_text(this.handle, text.ptr, text.length as u64) };
+        return if (r < 0) Err(Window.errorOf(0 - r)) else Ok();
+    }
+
+    /// The file at `path` (absolute) put on the clipboard as a file manager copies one, for pasting into a folder.
+    /// Safety: as `setText`.
+    public fn setFile(borrow mut this, path: StringView) -> Result<void, WindowError> {
+        let r = unsafe { ceesafe_desktop_clipboard_set_file(this.handle, path.ptr, path.length as u64) };
+        return if (r < 0) Err(Window.errorOf(0 - r)) else Ok();
+    }
+
+    /// The clipboard emptied.
+    /// Safety: the runtime only asks the system.
+    public fn clear(borrow mut this) {
+        unsafe { ceesafe_desktop_clipboard_clear(this.handle); }
+    }
+
+    /// Safety: the handle is the runtime's, given back once.
+    drop {
+        unsafe { ceesafe_desktop_clipboard_close(this.handle); }
+    }
+}

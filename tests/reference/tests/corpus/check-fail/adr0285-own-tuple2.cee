@@ -1,0 +1,12 @@
+// ADR 0285: a program's own struct named Tuple2 is the program's; a tuple's struct is lib/core's, which the program
+// cannot name. The program's struct works as any struct does, and a tuple beside it is still a tuple.
+struct Tuple2 {
+    x: i32;
+}
+
+fn main() {
+    let t = Tuple2 { x: 1 };
+    let (a, b) = (t.x, 2);
+    let u: Tuple2 = Tuple2 { x: a + b, y: 0 }; // error[N0230]
+    Console.writeLine(u.x);
+}

@@ -1,0 +1,22 @@
+// ADR 0285 §3.2: a match on several values is checked as any match is, its missing case written as a tuple; lib/core's
+// Tuple2 is a tuple's, never named by a program, which may have a struct of that name of its own.
+fn missing(a: i32?, b: bool) -> i32 {
+    match (a, b) { // error[N0256]
+        (Some(x), true) => { return x; }
+        (null, _) => { return 0; }
+    }
+}
+
+fn typed(a: i32?) -> i32 {
+    match (a, 1) {
+        (Some(x), "no") => { return x; } // error[N0205]
+        _ => { return 0; }
+    }
+}
+
+fn named() -> i32 {
+    let t = Tuple2 { item0: 1, item1: 2 }; // error[N0204]
+    return 0;
+}
+
+fn main() {}

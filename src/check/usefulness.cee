@@ -467,6 +467,18 @@ fn renderConstructor(
         }
         return Ok();
     }
+    if (k.structType != none() && isTupleType(c, k.structType)) {
+        // A tuple's values, `(Some(_), false)` (ADR 0285): as the program writes them.
+        out.push('(')?;
+        for (i in from..to) {
+            if (i > from) {
+                appendText(out, ", ")?;
+            }
+            appendBytes(out, arguments[i].view())?;
+        }
+        out.push(')')?;
+        return Ok();
+    }
     if (k.structType != none()) {
         // `P { x: 0, .. }` (ADR 0123): the fields the witness constrains; `..` for the others.
         let definition = c.types.info(k.structType).structDef;

@@ -880,6 +880,11 @@ fn itemIsPublic(c: borrow Checker, item: u32) -> bool =>
 /// another file of the package (or of the dependency), which the name cannot mean: it is found so that the use is
 /// N0296 (or N0312), saying whose it is, and not an unknown name (ADR 0109 §2.4).
 fn packageItem(c: borrow Checker, symbol: u32) -> Entity {
+    let tuple = tupleItem(c, symbol);
+    match (tuple) {
+        Entity.None => {}
+        _ => { return tuple; }
+    }
     let package = currentPackage(c);
     if (package == none()) {
         return foundEntity(c.coreItems, Word { value: symbol as u64 });
@@ -956,8 +961,56 @@ fn visiblePackageItem(c: borrow Checker, package: u32, symbol: u32) -> Entity {
             return found;
         }
     }
+    if (namesTupleStruct(c.name(symbol))) {
+        return Entity.None; // lib/core's TupleN is a tuple's, never named by a program (ADR 0285 §3.3)
+    }
     return foundEntity(c.coreItems, Word { value: symbol as u64 });
 }
+
+/// lib/core's struct behind a tuple (ADR 0285): `<tuple2>` to `<tuple6>`, the names the parser gives a tuple's literal
+/// and patterns, which no program can write, are lib/core's `Tuple2` to `Tuple6`; Entity.None for any other name.
+fn tupleItem(c: borrow Checker, symbol: u32) -> Entity {
+    let text = c.name(symbol);
+    if (text.length != 8 || text[0] != '<' || text[7] != '>' || text[6] < '2' || text[6] > '6' ||
+        text[1..6] != "tuple".bytes()) {
+        return Entity.None;
+    }
+    var name = [0u8; 6];
+    name[0..5].copyFrom("Tuple".bytes());
+    name[5] = text[6];
+    return match (c.front.symbols.find(name[..])) {
+        Some(s) => foundEntity(c.coreItems, Word { value: s.id as u64 }),
+        null => Entity.None,
+    };
+}
+
+/// Whether `t` is an instance of lib/core's struct behind a tuple (ADR 0285), not a program's struct of its name:
+/// messages write such a value as a tuple, `(Some(_), false)`.
+fn isTupleType(c: borrow Checker, t: u32) -> bool {
+    if (t == none() || !c.types.is(t, TypeKind.Struct)) {
+        return false;
+    }
+    let definition = c.types.info(t).structDef;
+    if (definition == none()) {
+        return false;
+    }
+    let item = c.types.structs[definition as usize].item;
+    if (item == none()) {
+        return false;
+    }
+    let symbol = c.front.ast.idents[c.front.ast.items[item as usize].name as usize].symbol;
+    if (!namesTupleStruct(c.name(symbol))) {
+        return false;
+    }
+    return match (foundEntity(c.coreItems, Word { value: symbol as u64 })) {
+        Entity.Struct(index) => c.structs[index as usize].item == item,
+        _ => false,
+    };
+}
+
+/// Whether `text` is the name of lib/core's struct behind a tuple, `Tuple2` to `Tuple6` (ADR 0285).
+fn namesTupleStruct(text: Slice<u8>) -> bool =>
+    text.length == 6 && text[0..5] == "Tuple".bytes() && text[5] >= '2' && text[5] <= '6';
 
 /// An item's name as messages and the C backend write it (Qualified): with its package's name for a dependency's,
 /// and for the root's in the check that makes its interface record (ADR 0082 §2.7), named as its dependents name it.

@@ -376,6 +376,10 @@ fn stmtLast(l: borrow mut FmtLayout, ast: borrow Ast, s: u32) -> u32 => l.last(a
 
 fn identLast(l: borrow mut FmtLayout, ast: borrow Ast, ident: u32) -> u32 => l.last(ast.idents[ident as usize].end);
 
+/// Whether `ident` names a tuple's struct (ADR 0285): only the parser makes a name of no width that is not missing.
+fn isTupleName(ast: borrow Ast, ident: u32) -> bool =>
+    ast.idents[ident as usize].start == ast.idents[ident as usize].end && !ast.idents[ident as usize].missing;
+
 /// An item's first token: its first attribute's if it has one before it.
 fn firstWithAttributes(l: borrow mut FmtLayout, ast: borrow Ast, start: u32, attributes: Range) -> u32 {
     let first = l.first(start);
@@ -1017,6 +1021,20 @@ fn fmtWalkPattern(l: borrow mut FmtLayout, ast: borrow Ast, p: u32) -> Result<vo
                 }
             }
         }
+        PatternNode.Struct(path, fields, _) if (path.parts.count == 1 && isTupleName(ast, ast.at(path.parts, 0))) => {
+            // A tuple pattern, `(Some(a), null)` (ADR 0285): a list in its parentheses.
+            let open = l.first(ast.patternSpans[p as usize].start);
+            let container = l.addContainer(open, false, true, priorityList())?;
+            for (k in 0..fields.count) {
+                let nested = ast.bindings[ast.at(fields, k) as usize].nested;
+                l.addElement(
+                    container,
+                    l.first(ast.patternSpans[nested as usize].start),
+                    l.last(ast.patternSpans[nested as usize].end),
+                )?;
+                fmtWalkPattern(l, ast, nested)?;
+            }
+        }
         PatternNode.Struct(path, fields, hasRest) => {
             // `P { x, y: 0, .. }` (ADR 0123): a list in braces, as a struct literal's fields are.
             let pathLast = l.last(path.end);
@@ -1227,6 +1245,16 @@ fn fmtWalkExpr(l: borrow mut FmtLayout, ast: borrow Ast, e: u32) -> Result<void,
             fmtWalkExpr(l, ast, operand)?;
         }
         ExprNode.MutArg(operand) => { fmtWalkExpr(l, ast, operand)?; }
+        ExprNode.StructLiteral(typeName, fields, _) if (isTupleName(ast, typeName)) => {
+            // A tuple's values, `match (a, b)` and `let (x, y) = (a, b);` (ADR 0285): a list in its parentheses.
+            let open = exprFirst(l, ast, e);
+            let container = l.addContainer(open, false, true, priorityList())?;
+            for (k in 0..fields.count) {
+                let field = borrow ast.fieldInits[ast.at(fields, k) as usize];
+                l.addElement(container, l.first(field.start), l.last(field.end))?;
+                fmtWalkExpr(l, ast, field.value)?;
+            }
+        }
         ExprNode.StructLiteral(typeName, fields, typeArguments) => {
             let nameToken = identLast(l, ast, typeName);
             if (typeArguments.count > 0) {

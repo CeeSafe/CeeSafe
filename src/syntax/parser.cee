@@ -1955,13 +1955,15 @@ struct Parser {
 
     fn parseMatch(borrow mut this) -> Result<u32, AllocError> {
         let start = this.advance().start;
-        let scrutinee = this.parseParenthesizedCondition()?;
+        let scrutinee = this.parseScrutinee()?;
+        let values = this.tupleValueCount(scrutinee);
         var arms = Vector<u32>.create();
         this.expect(TokenKind.OpenBrace)?;
         while (!this.at(TokenKind.CloseBrace) && !this.at(TokenKind.EndOfFile)) {
             let armStart = this.current().start;
             let startPos = this.pos;
             let pattern = this.parsePattern()?;
+            this.checkTupleArm(pattern, values)?;
             let guard = this.parseGuard()?;
             this.expect(TokenKind.FatArrow)?;
             if (!this.at(TokenKind.OpenBrace)) {
@@ -2008,13 +2010,15 @@ struct Parser {
     /// `match (e) { p => v, ... }` in expression position (type-system.md §15.3).
     fn parseMatchExpr(borrow mut this) -> Result<u32, AllocError> {
         let start = this.advance().start;
-        let scrutinee = this.parseParenthesizedCondition()?;
+        let scrutinee = this.parseScrutinee()?;
+        let values = this.tupleValueCount(scrutinee);
         var arms = Vector<u32>.create();
         this.expect(TokenKind.OpenBrace)?;
         while (!this.at(TokenKind.CloseBrace) && !this.at(TokenKind.EndOfFile)) {
             let armStart = this.current().start;
             let startPos = this.pos;
             let pattern = this.parsePattern()?;
+            this.checkTupleArm(pattern, values)?;
             let guard = this.parseGuard()?;
             this.expect(TokenKind.FatArrow)?;
             let value = this.parseBranch()?;
@@ -2275,11 +2279,21 @@ struct Parser {
             }
             TokenKind.OpenBracket => { return this.slicePattern(start); }
             TokenKind.OpenParen => {
-                // `( Pattern )` (ADR 0085 §2.1): grouping, as in `quote @ ('"' | '\'')`.
+                // `( Pattern )` (ADR 0085 §2.1): grouping, as in `quote @ ('"' | '\'')`; with commas, a tuple's
+                // patterns, `(Some(a), null)` (ADR 0285 §3.2).
                 this.advance();
                 let inner = this.parsePattern()?;
+                if (!this.at(TokenKind.Comma)) {
+                    this.expect(TokenKind.CloseParen)?;
+                    return Ok(inner);
+                }
+                var items = Vector<u32>.create();
+                items.push(inner)?;
+                while (this.eat(TokenKind.Comma) && !this.at(TokenKind.CloseParen)) {
+                    items.push(this.parsePattern()?)?;
+                }
                 this.expect(TokenKind.CloseParen)?;
-                return Ok(inner);
+                return this.tuplePattern(start, items);
             }
             TokenKind.Identifier => {
                 if (this.peekIs(1, TokenKind.At)) {
@@ -2647,8 +2661,8 @@ struct Parser {
                 TokenKind.DotDotEquals,
             ),
         TokenKind.Pipe => true,
-        // `let (a, b) = …`: a tuple of another language, not a parenthesised pattern; reported as a missing name.
-        TokenKind.OpenParen => !(this.peekIs(1, TokenKind.Identifier) && this.peekIs(2, TokenKind.Comma)),
+        // `let (a, b) = (x, y);` (ADR 0285 §3.2), or a parenthesised pattern.
+        TokenKind.OpenParen => true,
         _ => this.startsNestedPattern(),
     };
 
@@ -2662,7 +2676,30 @@ struct Parser {
             )?;
         }
         this.expect(TokenKind.Equals)?;
-        let value = this.parseExpr()?;
+        let values = this.tuplePatternCount(pattern);
+        if (values == 0) {
+            let value = this.parseExpr()?;
+            return this.finishLetElse(start, pattern, value);
+        }
+        // `let (p1, …, pn) = (e1, …, en);` (ADR 0285 §3.2): values written as a tuple, taken apart where they are.
+        let valueStart = this.current().start;
+        let value = if (this.at(TokenKind.OpenParen)) this.parseScrutinee()? else this.parseExpr()?;
+        let given = this.tupleValueCount(value);
+        if (given != values) {
+            var message = Vector<u8>.create();
+            if (given == 0) {
+                appendText(
+                    mut message,
+                    "a tuple pattern takes apart values written as a tuple where it is, 'let (a, b) = (x, y);' (ADR 0285 §3.2); to name one value, write 'let a = …;'",
+                )?;
+            } else {
+                appendText(mut message, "this pattern takes apart ")?;
+                appendDecimal(mut message, values as u64)?;
+                appendText(mut message, " values, and the tuple has ")?;
+                appendDecimal(mut message, given as u64)?;
+            }
+            this.error(expectedToken(), valueStart, this.endFrom(valueStart), message)?;
+        }
         return this.finishLetElse(start, pattern, value);
     }
 
@@ -2770,6 +2807,159 @@ struct Parser {
         this.noStructLiteral = saved;
         this.expect(TokenKind.CloseParen)?;
         return Ok(condition);
+    }
+
+    /// `( e )` after `match`, or `( e1, …, en )`: values matched together (ADR 0285 §3.2), a literal of lib/core's
+    /// TupleN that the checker takes apart where it is and never builds. Also the value of `let (a, b) = (x, y);`.
+    fn parseScrutinee(borrow mut this) -> Result<u32, AllocError> {
+        if (!this.at(TokenKind.OpenParen)) {
+            return this.parseParenthesizedCondition();
+        }
+        let start = this.advance().start;
+        let saved = this.noStructLiteral;
+        this.noStructLiteral = false;
+        let first = this.parseExpr()?;
+        if (!this.at(TokenKind.Comma)) {
+            this.noStructLiteral = saved;
+            this.expect(TokenKind.CloseParen)?;
+            return Ok(first);
+        }
+        var values = Vector<u32>.create();
+        values.push(first)?;
+        while (this.eat(TokenKind.Comma) && !this.at(TokenKind.CloseParen)) {
+            values.push(this.parseExpr()?)?; // a comma after the last is the formatter's, when it breaks the line
+        }
+        this.noStructLiteral = saved;
+        this.expect(TokenKind.CloseParen)?;
+        return this.tupleLiteral(start, values);
+    }
+
+    /// A tuple's values as a literal of lib/core's TupleN (ADR 0285): `<tupleN> { item0: e1, … }`, whose names have
+    /// no width and are not missing, which tells a tuple's apart (isTupleName). Two to six values (N0100 beyond).
+    fn tupleLiteral(borrow mut this, start: u32, values: borrow Vector<u32>) -> Result<u32, AllocError> {
+        if (!this.tupleArity(values.length, start)?) {
+            return Ok(values[0]);
+        }
+        let name = this.tupleName(values.length, start)?;
+        var fields = Vector<u32>.create();
+        for (k in 0..values.length) {
+            let span = this.front.ast.exprSpans[values[k] as usize];
+            let item = this.itemName(k, span.start)?;
+            this.front.ast.fieldInits.push(
+                FieldInit { name: item, value: values[k], start: span.start, end: span.end },
+            )?;
+            fields.push(truncate<u32>(this.front.ast.fieldInits.length - 1))?;
+        }
+        let range = this.list(fields)?;
+        return this.front.ast.addExpr(ExprNode.StructLiteral(name, range, emptyRange()), start, this.endFrom(start));
+    }
+
+    /// A tuple pattern, `(p1, …, pn)` (ADR 0285 §3.2): a struct pattern of lib/core's TupleN, every field named.
+    fn tuplePattern(borrow mut this, start: u32, items: borrow Vector<u32>) -> Result<u32, AllocError> {
+        if (!this.tupleArity(items.length, start)?) {
+            return Ok(items[0]);
+        }
+        let name = this.tupleName(items.length, start)?;
+        var parts = Vector<u32>.create();
+        parts.push(name)?;
+        let path = QualifiedName { parts: this.list(parts)?, start: start, end: start };
+        var fields = Vector<u32>.create();
+        for (k in 0..items.length) {
+            let span = this.front.ast.patternSpans[items[k] as usize];
+            let item = this.itemName(k, span.start)?;
+            this.front.ast.bindings.push(Binding { name: item, mutable: false, nested: items[k] })?;
+            fields.push(truncate<u32>(this.front.ast.bindings.length - 1))?;
+        }
+        let range = this.list(fields)?;
+        return this.front.ast.addPattern(PatternNode.Struct(path, range, false), start, this.endFrom(start));
+    }
+
+    /// Whether a tuple of `count` values may be written: two to six (ADR 0285 §3.2); else N0100.
+    fn tupleArity(borrow mut this, count: usize, start: u32) -> Result<bool, AllocError> {
+        if (count >= 2 && count <= 6) {
+            return Ok(true);
+        }
+        let message = textMessage(
+            if (count <
+                2) "a tuple has two values at least; '(e)' is 'e' in parentheses, without a comma (ADR 0285 §3.2)"
+                else "a tuple has at most six values; declare a struct with names for more (ADR 0285 §3.2)",
+        )?;
+        this.error(expectedToken(), start, this.endFrom(start), message)?;
+        return Ok(false);
+    }
+
+    /// `<tuple2>` to `<tuple6>` at `at`: the name of lib/core's TupleN that only the parser writes (ADR 0285).
+    fn tupleName(borrow mut this, count: usize, at: u32) -> Result<u32, AllocError> {
+        let names = ["<tuple2>", "<tuple3>", "<tuple4>", "<tuple5>", "<tuple6>"];
+        let symbol = this.intern(names[count - 2])?;
+        return this.front.ast.addIdent(Ident { symbol: symbol, start: at, end: at, missing: false });
+    }
+
+    /// `item0` to `item5`: the field of a tuple's value or pattern at position `k`, of no width at `at`.
+    fn itemName(borrow mut this, k: usize, at: u32) -> Result<u32, AllocError> {
+        let names = ["item0", "item1", "item2", "item3", "item4", "item5"];
+        let symbol = this.intern(names[k])?;
+        return this.front.ast.addIdent(Ident { symbol: symbol, start: at, end: at, missing: false });
+    }
+
+    /// Whether `ident` is the name of a tuple's struct (ADR 0285): of no width, not missing, and `<tupleN>`.
+    fn isTupleName(borrow this, ident: u32) -> bool {
+        let id = this.front.ast.idents[ident as usize];
+        if (id.start != id.end || id.missing) {
+            return false;
+        }
+        let text = this.front.symbols.name(Symbol { id: id.symbol });
+        return text.length == 8 && text[0..6] == "<tuple".bytes();
+    }
+
+    /// How many values a tuple's literal has (ADR 0285), or 0 for any other expression.
+    fn tupleValueCount(borrow this, e: u32) -> usize => match (this.front.ast.exprs[e as usize]) {
+        ExprNode.StructLiteral(name, fields, _) => if (this.isTupleName(name)) fields.count as usize else 0usize,
+        _ => 0usize,
+    };
+
+    /// How many values a tuple pattern takes apart (ADR 0285), or 0 for any other pattern.
+    fn tuplePatternCount(borrow this, p: u32) -> usize => match (this.front.ast.patterns[p as usize]) {
+        PatternNode.Struct(path, fields, _) =>
+            if (path.parts.count == 1 && this.isTupleName(this.front.ast.at(path.parts, 0))) fields.count as usize
+                else 0usize,
+        _ => 0usize,
+    };
+
+    /// An arm of a match on `values` values (ADR 0285 §3.2; none when 0): a tuple pattern of as many, an
+    /// or-pattern of them, or `_`. Anything else is N0100: the values are not one value to bind or to test.
+    fn checkTupleArm(borrow mut this, pattern: u32, values: usize) -> Result<void, AllocError> {
+        if (values == 0) {
+            return Ok();
+        }
+        match (this.front.ast.patterns[pattern as usize]) {
+            PatternNode.Wildcard => { return Ok(); }
+            PatternNode.Or(alternatives) => {
+                for (k in 0..alternatives.count) {
+                    this.checkTupleArm(this.front.ast.at(alternatives, k), values)?;
+                }
+                return Ok();
+            }
+            _ => {}
+        }
+        let count = this.tuplePatternCount(pattern);
+        if (count == values) {
+            return Ok();
+        }
+        let span = this.front.ast.patternSpans[pattern as usize];
+        var message = Vector<u8>.create();
+        if (count == 0) {
+            appendText(
+                mut message,
+                "an arm of a match on several values is a tuple pattern of as many, '(Some(a), null) => …', or '_' (ADR 0285 §3.2)",
+            )?;
+        } else {
+            appendText(mut message, "this pattern takes apart ")?;
+            appendDecimal(mut message, count as u64)?;
+            appendText(mut message, " values, and the match has ")?;
+            appendDecimal(mut message, values as u64)?;
+        }
+        return this.error(expectedToken(), span.start, span.end, message);
     }
 
     fn parseExpressionOrAssignment(borrow mut this, values: bool) -> Result<u32, AllocError> {
@@ -3273,7 +3463,7 @@ struct Parser {
                     this.errorFound(
                         expectedToken(),
                         "expected ')', found ",
-                        ": CeeSafe has no tuples; declare a struct for the values, 'struct Pair { first: i32; second: i32; }'",
+                        ": a tuple is taken apart where it is written, 'let (a, b) = (1, 2);' or 'match (a, b) { (x, y) => … }' (ADR 0285); to keep values together, declare a struct, 'struct Pair { first: i32; second: i32; }'",
                     )?;
                 }
                 this.expect(TokenKind.CloseParen)?;

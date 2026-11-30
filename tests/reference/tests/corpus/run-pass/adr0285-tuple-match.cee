@@ -1,0 +1,128 @@
+// ADR 0285 §3.2: several values matched together, `match (a, b) { (p, q) => … }`, and taken apart where they are
+// written, `let (x, y) = (a, b);`. The values are a literal of lib/core's Tuple2 to Tuple6 that is never built: each
+// is evaluated as written into a temporary of its own, so what is bound moves out of it, what is not is dropped at
+// the end of the statement, and each keeps its own loans (`lengths` changes `a` while a view of `b` is in use).
+// Expected values worked by hand: both 5 + 4 + 5 + 0 = 14; the light Red -> Green -> Amber; 17 / 5 and 17 % 5 are 3
+// and 2; firstSome 7 + -1; pick's guard; drops in reverse order of binding (§14.5).
+enum Light {
+    Red,
+    Amber,
+    Green,
+}
+
+struct Noisy {
+    id: u32;
+    drop {
+        Console.write("drop ");
+        Console.writeLine(this.id);
+    }
+}
+
+fn noisy(id: u32) -> Noisy {
+    Console.write("make ");
+    Console.writeLine(id);
+    return Noisy { id: id };
+}
+
+fn both(a: i32?, b: i32?) -> i32 {
+    match (a, b) {
+        (Some(x), Some(y)) => { return x + y; }
+        (Some(x), null) | (null, Some(x)) => { return x; }
+        (null, null) => { return 0; }
+    }
+}
+
+fn next(light: Light, pressed: bool) -> Light => match (light, pressed) {
+    (Light.Red, _) => Light.Green,
+    (Light.Green, true) => Light.Amber,
+    (Light.Green, false) => Light.Green,
+    (Light.Amber, _) => Light.Red,
+};
+
+fn divide(n: u32, d: u32) -> u32 {
+    let (q, r) = (n / d, n % d);
+    return q * 10 + r;
+}
+
+fn firstSome(a: i32?, b: i32?) -> i32 {
+    let (Some(x), _) = (a, b) else {
+        return -1;
+    };
+    return x;
+}
+
+fn pick(left: Noisy?, right: Noisy?) -> u32 {
+    match (left, right) {
+        (Some(l), _) if (l.id > 10) => {
+            Console.writeLine("guarded");
+            return l.id;
+        }
+        (Some(l), Some(r)) => { return l.id + r.id; }
+        (null, Some(r)) => { return r.id; }
+        _ => { return 0; }
+    }
+}
+
+fn lengths(a: borrow mut String, b: borrow mut String) -> usize {
+    let (x, y) = (a.view(), b.view());
+    let n = x.length;
+    a.clear();
+    return n + y.length;
+}
+
+fn order() -> u32 {
+    let (second, first) = (noisy(2), noisy(1));
+    Console.writeLine("bound");
+    return first.id * 10 + second.id;
+}
+
+fn six(a: u8, b: u16, c: u32, d: u64, e: i8, f: bool) -> u64 {
+    match (a, b, c, d, e, f) {
+        (1, 2, 3, 4, -5, true) => { return 1; }
+        (_, _, _, _, _, false) => { return 2; }
+        _ => { return 3; }
+    }
+}
+
+fn main() {
+    Console.writeLine(both(Some(2), Some(3)) + both(null, Some(4)) + both(Some(5), null) + both(null, null));
+    Console.writeLine(next(next(Light.Red, false), true) is Light.Amber);
+    Console.writeLine(divide(17, 5));
+    Console.writeLine(firstSome(Some(7), null) + firstSome(null, Some(1)));
+    Console.writeLine(pick(Some(noisy(20)), Some(noisy(21))));
+    Console.writeLine(pick(Some(noisy(1)), Some(noisy(2))));
+    Console.writeLine(pick(null, Some(noisy(9))));
+    Console.writeLine(pick(null, null));
+    var s = String.from("abc")!;
+    var t = String.from("de")!;
+    Console.writeLine(lengths(mut s, mut t) as u64);
+    Console.writeLine(order());
+    Console.writeLine(six(1, 2, 3, 4, -5, true) + six(0, 0, 0, 0, 0, false) + six(0, 0, 0, 0, 0, true));
+}
+// expect-stdout: 14
+// expect-stdout: true
+// expect-stdout: 32
+// expect-stdout: 6
+// expect-stdout: make 20
+// expect-stdout: make 21
+// expect-stdout: guarded
+// expect-stdout: drop 20
+// expect-stdout: drop 21
+// expect-stdout: 20
+// expect-stdout: make 1
+// expect-stdout: make 2
+// expect-stdout: drop 2
+// expect-stdout: drop 1
+// expect-stdout: 3
+// expect-stdout: make 9
+// expect-stdout: drop 9
+// expect-stdout: 9
+// expect-stdout: 0
+// expect-stdout: 5
+// expect-stdout: make 2
+// expect-stdout: make 1
+// expect-stdout: bound
+// expect-stdout: drop 1
+// expect-stdout: drop 2
+// expect-stdout: 12
+// expect-stdout: 6

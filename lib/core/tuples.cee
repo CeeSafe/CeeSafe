@@ -1,0 +1,44 @@
+// SPDX-License-Identifier: GPL-2.0-only WITH Classpath-exception-2.0
+// lib/core: the structs behind tuples (ADR 0285). `match (a, b) { (p, q) => … }` and `let (x, y) = (a, b);` are a
+// literal and patterns of these, which the checker finds itself; a program cannot name them, and has its own names
+// for its own structs (`Tuple2` in a program is the program's). Bundled with ceesafec and part of every package.
+
+/// Two values, as a tuple holds them.
+struct Tuple2<A, B> {
+    item0: A;
+    item1: B;
+}
+
+/// Three values, as a tuple holds them.
+struct Tuple3<A, B, C> {
+    item0: A;
+    item1: B;
+    item2: C;
+}
+
+/// Four values, as a tuple holds them.
+struct Tuple4<A, B, C, D> {
+    item0: A;
+    item1: B;
+    item2: C;
+    item3: D;
+}
+
+/// Five values, as a tuple holds them.
+struct Tuple5<A, B, C, D, E> {
+    item0: A;
+    item1: B;
+    item2: C;
+    item3: D;
+    item4: E;
+}
+
+/// Six values, as a tuple holds them.
+struct Tuple6<A, B, C, D, E, F> {
+    item0: A;
+    item1: B;
+    item2: C;
+    item3: D;
+    item4: E;
+    item5: F;
+}

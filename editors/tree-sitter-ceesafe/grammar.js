@@ -55,7 +55,6 @@ module.exports = grammar({
     [$.qualified_pattern_name],
     [$.closure_expression],
     [$._type, $.sources, $._expression, $.closure_parameter],
-    [$.sources, $.closure_parameter],
     [$.sources, $.this],
     [$.binary_expression],
     [$.constant_pattern, $.variant_pattern],
@@ -275,6 +274,7 @@ module.exports = grammar({
         $.array_type,
         $.optional_type,
         $.parenthesized_type,
+        $.tuple_type,
         $.function_type,
         $.dyn_type,
       ),
@@ -306,6 +306,8 @@ module.exports = grammar({
     array_type: ($) => seq("[", field("element", $._type), ";", field("length", $._expression), "]"),
     optional_type: ($) => prec(2, seq(field("type", $._type), choice("?", "??"))),
     parenthesized_type: ($) => seq("(", $._type, ")"),
+    // A function's results, `-> (A, B)` (ADR 0285 §3.3).
+    tuple_type: ($) => seq("(", $._type, repeat1(seq(",", $._type)), optional(","), ")"),
     function_type: ($) =>
       prec.right(
         seq(
@@ -365,7 +367,7 @@ module.exports = grammar({
           "let",
           field("pattern", $._pattern),
           "=",
-          field("value", choice($._expression, $.tuple_expression)),
+          field("value", $._expression),
           optional(seq("else", field("else", $.block))),
           ";",
         ),
@@ -433,6 +435,7 @@ module.exports = grammar({
         $.char_literal,
         $.generic_name,
         $.parenthesized_expression,
+        $.tuple_expression,
         $.struct_literal,
         $.array_expression,
         $.if_expression,

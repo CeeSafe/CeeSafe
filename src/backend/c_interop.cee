@@ -816,10 +816,40 @@ fn emitExports(
     return Ok();
 }
 
-/// A `cfg` condition, "X" or "!X", as C's `#if` tests it (ADR 0080 §3.3): `defined(X) && X`, or `!(defined(X) && X)`.
-/// That is `X`, or `!X`, in every build, an undefined macro being 0 in `#if`; it is written out so that a build which
-/// does not define the macro gets no -Wundef warning, which is in the strict set (c-backend.md §1).
+/// A `cfg` condition as C's `#if` tests it (ADR 0080 §3.3): "X" or "!X", or the conditions of nested `cfg` blocks
+/// joined as "A && !B" (the lowering's joined condition), each part tested as its own, in parentheses.
 fn appendCfgTest(out: borrow mut Vector<u8>, cfg: Slice<u8>) -> Result<void, AllocError> {
+    let separator = " && ".bytes();
+    var start: usize = 0;
+    var i: usize = 0;
+    var joined = false;
+    while (i + separator.length <= cfg.length) {
+        if (sameBytes(cfg[i..i + separator.length], separator)) {
+            if (!joined) {
+                appendText(out, "(")?;
+                joined = true;
+            } else {
+                appendText(out, ") && (")?;
+            }
+            appendCfgTerm(out, cfg[start..i])?;
+            i += separator.length;
+            start = i;
+        } else {
+            i += 1;
+        }
+    }
+    if (!joined) {
+        return appendCfgTerm(out, cfg);
+    }
+    appendText(out, ") && (")?;
+    appendCfgTerm(out, cfg[start..])?;
+    return appendText(out, ")");
+}
+
+/// One `cfg` condition, "X" or "!X": `defined(X) && X`, or `!(defined(X) && X)`. That is `X`, or `!X`, in every
+/// build, an undefined macro being 0 in `#if`; it is written out so that a build which does not define the macro gets
+/// no -Wundef warning, which is in the strict set (c-backend.md §1).
+fn appendCfgTerm(out: borrow mut Vector<u8>, cfg: Slice<u8>) -> Result<void, AllocError> {
     let negated = cfg.length > 0 && cfg[0] == '!';
     let name = if (negated) cfg[1..] else cfg;
     let target = targetTest(name);

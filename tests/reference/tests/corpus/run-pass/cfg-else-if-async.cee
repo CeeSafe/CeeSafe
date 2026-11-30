@@ -1,0 +1,24 @@
+// An `else if (cfg(…))` chain in an async function (ADR 0080 §3.3): each later block's condition is the earlier ones'
+// negations joined with its own ("!NOTICE_FIRST && NOTICE_SECOND"), and the C tests each part on its own. 0.95.33
+// wrote the joined text as one macro's name, `#if !(defined(NOTICE_FIRST && NOTICE_SECOND) && …)`, which C rejects.
+// No build defines either macro, so the last `else` is the program.
+// expect-stdout: neither
+// expect-stdout: done
+
+async fn which(after: u64) -> StringView {
+    var name = "none";
+    if (cfg("NOTICE_FIRST")) {
+        name = "first";
+    } else if (cfg("NOTICE_SECOND")) {
+        name = "second";
+    } else {
+        name = "neither";
+    }
+    let _ = await Timer.sleep(after);
+    return name;
+}
+
+fn main() {
+    Console.writeLine(Async.run(which(1)));
+    Console.writeLine("done");
+}

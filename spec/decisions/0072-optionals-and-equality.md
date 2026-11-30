@@ -83,6 +83,8 @@ if (kind == RecipientKind.User) { … }
   variant. Each operand is only read.
 - An enum with any payload is still N0207, with a hint to use `match`. Its equality would have to compare payloads,
   which is an equality interface's job (§4).
+  *Since ADR 0087 (2026-11-09):* `@derive(Equal)` gives such an enum `==`, comparing the variant and then its
+  payloads (type-system.md §28.7); N0207's message names it, beside `is` and `match`.
 - `<`, `>` and the other orderings stay undefined (N0207): the declaration order of variants isn't an ordering.
 - `Result` and optionals are enums with payloads, so nothing changes for them (`o == null` stays as it is).
 

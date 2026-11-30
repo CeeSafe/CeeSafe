@@ -325,13 +325,15 @@ fn main() {
 ```
 
 ```text
-main.cee:8:23: error[N0207]: '==' compares enums whose variants have no payloads; 'Shape' has payloads: compare with 'match' (type-system.md §15.1)
+main.cee:8:23: error[N0207]: '==' compares enums whose variants have no payloads; 'Shape' has payloads: test a variant with 'is' or 'match' (type-system.md §15.4), or give the enum @derive(Equal) (§28.7)
   |
 8 |     Console.writeLine(s == Shape.Empty);
   |                       ^^^^^^^^^^^^^^^^
 ```
 
-Ask the question with `match`, as the message says. The next section also shows a shorter form, `s is Shape.Empty`.
+Ask the question with `match`, or with the shorter `s is Shape.Empty` that the next section shows, as the message says.
+It also names the third way: `@derive(Equal)` on the enum gives it `==`, which compares the variant and then its
+payloads ([appendix D](./appendix-d-derives)).
 
 ::: warning Mistake: a function inside the enum's body
 A struct's body can hold methods. An enum's body is a list of variants, and a `fn` in it is refused.

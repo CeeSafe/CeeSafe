@@ -155,7 +155,7 @@ These are what the compiler reports when a derive is missing. Each is fixed by a
 | What the program does | The compiler reports | The derive that is missing |
 |---|---|---|
 | `a == b` on a struct without `@derive(Equal)` | `error[N0207]: operator '==' cannot be applied to type 'Plain'` | `@derive(Equal)` on the struct |
-| `a == b` on an enum with payloads and without `@derive(Equal)` | `error[N0207]: '==' compares enums whose variants have no payloads; 'Shape' has payloads: compare with 'match' (type-system.md §15.1)` | `@derive(Equal)` on the enum, or a `match` ([6.2](./ch06-02-match)) |
+| `a == b` on an enum with payloads and without `@derive(Equal)` | `error[N0207]: '==' compares enums whose variants have no payloads; 'Shape' has payloads: test a variant with 'is' or 'match' (type-system.md §15.4), or give the enum @derive(Equal) (§28.7)` | `@derive(Equal)` on the enum, or a `match` ([6.2](./ch06-02-match)) |
 | `HashMap<V, u32>` where `V` is not a `HashKey` | `error[N0268]: 'V' does not implement 'HashKey<V>', which 'K' requires` | `@derive(Equal, HashKey)` on `V` |
 | `OrderedMap<V, u32>` where `V` is not an `OrderKey` | `error[N0268]: 'V' does not implement 'OrderKey<V>', which 'K' requires` | `@derive(OrderKey)` on `V` |
 | `a < b` on a type with `@derive(OrderKey)` | `error[N0207]: operator '<' cannot be applied to type 'V'` | none: write `a.compareKey(b) < 0` |

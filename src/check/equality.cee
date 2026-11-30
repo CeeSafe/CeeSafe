@@ -135,7 +135,7 @@ fn checkEquality(
         appendText(mut message, binaryOpText(op))?;
         appendText(mut message, "' compares enums whose variants have no payloads; ")?;
         appendQuotedType(mut message, c, lt)?;
-        appendText(mut message, " has payloads: compare with 'match' (type-system.md §15.1)")?;
+        appendText(mut message, " has payloads: test a variant with 'is' or 'match' (type-system.md §15.4), or give the enum @derive(Equal) (§28.7)")?;
         c.error(invalidOperandTypes(), span.start, span.end, message)?;
         return c.errorResult(span.start, span.end);
     }

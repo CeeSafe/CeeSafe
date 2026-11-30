@@ -25,10 +25,11 @@ A package can state the oldest compiler it builds with, as `ceesafec = ">=0.42.0
 compiler then refuses it with a message that names the version it needs.
 [Dependencies and the lock file](./ch07-04-dependencies) covers that line.
 
-## Releases 0.25.0 to 0.95.37
+## Releases 0.25.0 to 0.95.38
 
 | Release | Date | Added | Sections |
 |---|---|---|---|
+| 0.95.38 | 2026-11-30 | Tuples as syntax (ADR 0285): `let (a, b) = (x, y);` and `match (a, b) { (x, y) => … }` take values apart where they are written, and a function's result can be several values, `-> (A, B)` or `-> Result<(A, B), E>`, taken apart by its caller. A tuple is never kept: there is no tuple variable, field, parameter or `.0`, and `==` does not compare tuples. A struct pattern also takes apart an unwrapped temporary (`f()!`) and a struct literal that is never built, each field in its own temporary. No program that compiled before changes meaning | §14.3, §15.2, §15.5 |
 | 0.95.37 | 2026-11-30 | Linux desktop control (ADR 0286): `DesktopPicture` and `DesktopInput` through xdg-desktop-portal's remote desktop session, which the desktop asks the user for once (its restore token kept under `$XDG_STATE_HOME/ceesafe`); pictures over PipeWire (loaded with `dlopen`), input as the portal's pointer, scroll and keysym calls. `DesktopAccess` is true on Linux with a session bus and PipeWire; `SystemClipboard` stays `Unsupported` there. A program using the window runtime builds with `-Werror` on Linux, FreeBSD, iOS and Android again: 0.95.33 to 0.95.36 left desktop control's two picture helpers unused there (`-Wunused-function`). No program changes meaning, and `--emit c` output is unchanged | — |
 | 0.95.36 | 2026-11-30 | A `cfg` block inside another, as an `else if (cfg("B"))` after `if (cfg("A"))`, compiles where the C backend writes labelled blocks (async functions among them): its condition, the earlier ones' negations joined with its own (`!A && B`), is tested part by part, where earlier releases wrote the joined text as one macro's name (`#if !(defined(A && B) && …)`), which C rejects. The `--emit c` of such a program changes; no program changes meaning | — |
 | 0.95.35 | 2026-11-30 | `ProcessMemory.disableTransparentHugePages()` (ADR 0284): a process opts out of Linux transparent huge pages, so khugepaged no longer backs sparse allocations such as pre-spawned task frames whole; `false` and no change on other systems. | §26.25 |

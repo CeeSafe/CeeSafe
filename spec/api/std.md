@@ -2382,7 +2382,8 @@ public fn screen() -> bool
 ```
 
 Whether it may see the screen: macOS, the Screen Recording permission; Windows, a signed-in, visible desktop
-(not a service's); elsewhere false.
+(not a service's); Linux, a session bus and PipeWire, the desktop asking the user itself when the picture or
+input starts (ADR 0286); elsewhere false.
 Safety: the runtime only asks the system.
 
 ### DesktopAccess.input
@@ -2391,7 +2392,7 @@ Safety: the runtime only asks the system.
 public fn input() -> bool
 ```
 
-Whether it may post input: macOS, the Accessibility permission; Windows, as `screen`; elsewhere false.
+Whether it may post input: macOS, the Accessibility permission; Windows and Linux, as `screen`; elsewhere false.
 Safety: as `screen`.
 
 ### DesktopAccess.ask
@@ -2401,7 +2402,8 @@ public fn ask()
 ```
 
 Asks for both where the system asks: macOS shows its prompts for Screen Recording and Accessibility (the user
-grants them in System Settings, and the process may need starting again); elsewhere nothing.
+grants them in System Settings, and the process may need starting again); elsewhere nothing (Linux asks at the
+start).
 Safety: as `screen`.
 
 ## struct DesktopSize
@@ -2432,7 +2434,8 @@ public fn capture(longest: u32, into: borrow mut Vector<u8>) -> Result<DesktopSi
 The main display now, scaled so that its longer side is at most `longest` (its shape kept; never enlarged),
 with the pointer, as 3-byte pixels in blue-green-red order, rows `width * 3` bytes apart, top row first, in
 `into` (resized to fit): its size. macOS: ScreenCaptureKit (macOS 14 or later; the Screen Recording
-permission); Windows: GDI. `Resources` when the system refuses, `Unsupported` elsewhere.
+permission); Windows: GDI; Linux: the portals' screen cast over PipeWire, which the user allows once in the
+desktop's dialog (ADR 0286). `Resources` when the system or the user refuses, `Unsupported` elsewhere.
 Safety: the runtime writes at most the vector's length, and says the size it needs when that is more.
 
 ## struct DesktopInput
@@ -2445,7 +2448,8 @@ public struct DesktopInput {
 ```
 
 Synthetic input to the desktop, as if from its own mouse and keyboard (ADR 0283). macOS: CGEvent (the
-Accessibility permission); Windows: SendInput. The buttons it holds are let go at its drop.
+Accessibility permission); Windows: SendInput; Linux: the portals' remote desktop, by keysym (ADR 0286). The buttons
+it holds are let go at its drop.
 
 ### DesktopInput.start
 
@@ -2515,7 +2519,8 @@ public struct SystemClipboard {
 ```
 
 The system's clipboard, without a window (ADR 0283): text, and copied files as a file manager copies them.
-macOS: NSPasteboard; Windows: the clipboard through a hidden window of the runtime's, which owns what is put on it.
+macOS: NSPasteboard; Windows: the clipboard through a hidden window of the runtime's, which owns what is put on it;
+Linux: `Unsupported` (Wayland gives no clipboard to a process without a window).
 
 ### SystemClipboard.open
 

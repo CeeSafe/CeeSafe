@@ -26751,7 +26751,8 @@ void ceesafe_desktop_sound_stop(int64_t handle) {
    What a remote-support tool needs of the desktop it shares, with no window: the main display's picture as 3-byte BGR
    rows, synthetic pointer and key input, the clipboard (text and copied files) and the permissions. Windows: GDI,
    SendInput and the clipboard through a hidden window of the runtime's. macOS: ScreenCaptureKit's screenshots,
-   CGEvent, NSPasteboard, and CoreGraphics' and the accessibility API's permissions. Elsewhere: Unsupported. Keys come
+   CGEvent, NSPasteboard, and CoreGraphics' and the accessibility API's permissions. Linux (ADR 0286): the portals'
+   remote desktop session, its picture over PipeWire; no clipboard. Elsewhere: Unsupported. Keys come
    as lib/std's kind and value: 1 Tab, 2 Enter, 3 Escape, 4 Backspace, 5 Delete, 6 Left, 7 Right, 8 Up, 9 Down,
    10 Home, 11 End, 12 PageUp, 13 PageDown, 14 Space, 15 a character, 16 a function key; modifiers shift 1, control 2,
    alt 4, command or the Windows key 8. */
@@ -26787,13 +26788,16 @@ static void cee_desktop_scaled(uint32_t width, uint32_t height, uint32_t longest
     *h = *h > 0 ? *h : 1;
 }
 
-/* `bytes` (`length` of them) into `into` when it has room: the length, which the caller grows to when it had not. */
+#if !defined(CEE_WINDOW_NO_NATIVE) && (defined(_WIN32) || (defined(__APPLE__) && !defined(CEE_WINDOW_UIKIT)))
+/* `bytes` (`length` of them) into `into` when it has room: the length, which the caller grows to when it had not (the
+   clipboards of Windows and macOS). */
 static int64_t cee_desktop_give(const uint8_t *bytes, size_t length, uint8_t *into, uint64_t capacity) {
     if (length <= capacity && length > 0) {
         memcpy(into, bytes, length);
     }
     return (int64_t)length;
 }
+#endif
 
 #if !defined(CEE_WINDOW_NO_NATIVE) && defined(_WIN32)
 /* UTF-8 text from code point `cp`'s bytes appended to `out` (at most 4). */
@@ -27857,6 +27861,901 @@ void ceesafe_desktop_clipboard_clear(int64_t handle) {
     }
 }
 
+void ceesafe_desktop_clipboard_close(int64_t handle) {
+    (void)handle;
+}
+#elif !defined(CEE_WINDOW_NO_NATIVE) && defined(__linux__) && !defined(__ANDROID__)
+/* Linux (ADR 0286): one remote desktop session of xdg-desktop-portal's, made at the first picture or input start, with
+   the main monitor's ScreenCast stream in it. The desktop asks the user once (GNOME: "Share screen" with remote
+   control); the restore token it gives back is kept in $XDG_STATE_HOME/ceesafe/desktop-<program>.token, so the next
+   process of the same program starts without asking while the user's choice stands. Pictures come over PipeWire
+   (libpipewire-0.3.so.0, loaded with dlopen; the few structs used are declared here, so no headers are needed), the
+   latest frame kept; input goes as the portal's Notify calls, by keysym, so the layout's own keys are used. libdbus is
+   AT-SPI's loader above, here on the session bus. The clipboard is Unsupported (no windowless clipboard on Wayland). */
+#include <pthread.h>
+#include <sys/stat.h>
+
+#define CEE_LX_PORTAL "org.freedesktop.portal.Desktop"
+#define CEE_LX_PATH "/org/freedesktop/portal/desktop"
+#define CEE_LX_REMOTE "org.freedesktop.portal.RemoteDesktop"
+#define CEE_LX_SCREEN "org.freedesktop.portal.ScreenCast"
+
+/* PipeWire's structs, as libpipewire 0.3 lays them out (spa/utils/hook.h, pipewire/stream.h, spa/buffer/buffer.h). */
+typedef struct {
+    void *next, *prev;
+} cee_spa_list;
+typedef struct {
+    cee_spa_list link;
+    const void *funcs;
+    void *data;
+    void (*removed)(void *);
+    void *priv;
+} cee_spa_hook;
+typedef struct {
+    uint32_t version; /* 2 */
+    void (*destroy)(void *);
+    void (*state_changed)(void *, int, int, const char *);
+    void (*control_info)(void *, uint32_t, const void *);
+    void (*io_changed)(void *, uint32_t, void *, uint32_t);
+    void (*param_changed)(void *, uint32_t, const uint32_t *);
+    void (*add_buffer)(void *, void *);
+    void (*remove_buffer)(void *, void *);
+    void (*process)(void *);
+    void (*drained)(void *);
+    void (*command)(void *, const void *);
+    void (*trigger_done)(void *);
+} cee_pw_stream_events;
+typedef struct {
+    uint32_t offset;
+    uint32_t size;
+    int32_t stride;
+    int32_t flags;
+} cee_spa_chunk;
+typedef struct {
+    uint32_t type;
+    uint32_t flags;
+    int64_t fd;
+    uint32_t mapoffset;
+    uint32_t maxsize;
+    void *data;
+    cee_spa_chunk *chunk;
+} cee_spa_data;
+typedef struct {
+    uint32_t n_metas;
+    uint32_t n_datas;
+    void *metas;
+    cee_spa_data *datas;
+} cee_spa_buffer;
+typedef struct {
+    cee_spa_buffer *buffer;
+} cee_pw_buffer;
+
+static struct {
+    int state; /* 0 not tried, 1 loaded, -1 failed */
+    void (*init)(int *, char ***);
+    void *(*loop_new)(const char *, const void *);
+    void *(*loop_get)(void *);
+    int (*loop_start)(void *);
+    void (*loop_lock)(void *);
+    void (*loop_unlock)(void *);
+    void *(*context_new)(void *, void *, size_t);
+    void *(*connect_fd)(void *, int, void *, size_t);
+    void *(*properties_new)(const char *, ...);
+    void *(*stream_new)(void *, const char *, void *);
+    void (*add_listener)(void *, cee_spa_hook *, const cee_pw_stream_events *, void *);
+    int (*stream_connect)(void *, int, uint32_t, int, const uint32_t **, uint32_t);
+    cee_pw_buffer *(*dequeue)(void *);
+    int (*queue)(void *, cee_pw_buffer *);
+} cee_pw;
+
+static int cee_pw_load(void) {
+    if (cee_pw.state != 0) {
+        return cee_pw.state == 1;
+    }
+    cee_pw.state = -1;
+    void *d = dlopen("libpipewire-0.3.so.0", RTLD_NOW | RTLD_LOCAL);
+    if (d == NULL) {
+        return 0;
+    }
+#define CEE_PW(field, type, name)                                                                                      \
+    cee_pw.field = (type)cee_x_symbol(d, name);                                                                        \
+    if (cee_pw.field == NULL) {                                                                                        \
+        return 0;                                                                                                      \
+    }
+    CEE_PW(init, void (*)(int *, char ***), "pw_init")
+    CEE_PW(loop_new, void *(*)(const char *, const void *), "pw_thread_loop_new")
+    CEE_PW(loop_get, void *(*)(void *), "pw_thread_loop_get_loop")
+    CEE_PW(loop_start, int (*)(void *), "pw_thread_loop_start")
+    CEE_PW(loop_lock, void (*)(void *), "pw_thread_loop_lock")
+    CEE_PW(loop_unlock, void (*)(void *), "pw_thread_loop_unlock")
+    CEE_PW(context_new, void *(*)(void *, void *, size_t), "pw_context_new")
+    CEE_PW(connect_fd, void *(*)(void *, int, void *, size_t), "pw_context_connect_fd")
+    CEE_PW(properties_new, void *(*)(const char *, ...), "pw_properties_new")
+    CEE_PW(stream_new, void *(*)(void *, const char *, void *), "pw_stream_new")
+    CEE_PW(add_listener, void (*)(void *, cee_spa_hook *, const cee_pw_stream_events *, void *),
+           "pw_stream_add_listener")
+    CEE_PW(stream_connect, int (*)(void *, int, uint32_t, int, const uint32_t **, uint32_t), "pw_stream_connect")
+    CEE_PW(dequeue, cee_pw_buffer * (*)(void *), "pw_stream_dequeue_buffer")
+    CEE_PW(queue, int (*)(void *, cee_pw_buffer *), "pw_stream_queue_buffer")
+#undef CEE_PW
+    cee_pw.init(NULL, NULL);
+    cee_pw.state = 1;
+    return 1;
+}
+
+/* The process's portal session and its stream: started once (state 1), or failed for good (-1). */
+static struct {
+    int state;
+    cee_dbus_connection *bus;
+    char session[256];
+    uint32_t node;
+    int32_t width, height; /* the stream's size in the desktop's coordinates, for the pointer */
+    unsigned tokens;
+    void *loop, *stream;
+    cee_spa_hook hook;
+    pthread_mutex_t lock;
+    int broken;                /* the stream ended: the user stopped sharing */
+    uint32_t format;           /* SPA_VIDEO_FORMAT_*: 7 RGBx, 8 BGRx, 11 RGBA, 12 BGRA */
+    uint32_t frame_w, frame_h; /* the negotiated format's size */
+    uint8_t *frame;            /* the latest frame, 4-byte pixels, rows frame_w * 4 apart */
+    size_t frame_capacity;
+    int have_frame;
+    uint32_t held;             /* the pointer buttons the input holds */
+    double x, y;               /* where it last put the pointer */
+} cee_lx = {.lock = PTHREAD_MUTEX_INITIALIZER};
+
+/* `{key: variant}` appended to an a{sv} array being built. */
+static void cee_lx_option(cee_dbus_iter *dict, const char *key, int type, const void *value) {
+    cee_dbus_iter entry, variant;
+    char signature[2] = {(char)type, 0};
+    (void)cee_dbus.open_container(dict, 'e', NULL, &entry);
+    (void)cee_dbus.append_basic(&entry, 's', &key);
+    (void)cee_dbus.open_container(&entry, 'v', signature, &variant);
+    (void)cee_dbus.append_basic(&variant, type, value);
+    (void)cee_dbus.close_container(&entry, &variant);
+    (void)cee_dbus.close_container(dict, &entry);
+}
+
+/* A fresh handle token's text, "cee<pid>_<n>". */
+static void cee_lx_token(char *out, size_t size) {
+    snprintf(out, size, "cee%ld_%u", (long)getpid(), ++cee_lx.tokens);
+}
+
+/* The Request.Response for the request at `handle`: its message (the caller unrefs it), or NULL past `ms`. */
+static cee_dbus_message *cee_lx_response(const char *handle, int ms) {
+    struct timespec start;
+    clock_gettime(CLOCK_MONOTONIC, &start);
+    for (;;) {
+        cee_dbus_message *m;
+        while ((m = cee_dbus.pop_message(cee_lx.bus)) != NULL) {
+            const char *path = cee_dbus.message_path(m);
+            const char *member = cee_dbus.message_member(m);
+            if (cee_dbus.message_type(m) == 4 && path != NULL && member != NULL && strcmp(member, "Response") == 0 &&
+                strcmp(path, handle) == 0) {
+                return m;
+            }
+            cee_dbus.message_unref(m);
+        }
+        struct timespec now;
+        clock_gettime(CLOCK_MONOTONIC, &now);
+        long spent = (long)(now.tv_sec - start.tv_sec) * 1000 + (now.tv_nsec - start.tv_nsec) / 1000000;
+        if (spent >= ms || !cee_dbus.read_write(cee_lx.bus, 100)) {
+            return NULL;
+        }
+    }
+}
+
+/* A method call's message on the portal, its first argument the session's path when `with_session`. */
+static cee_dbus_message *cee_lx_call(const char *interface, const char *method, int with_session, cee_dbus_iter *args) {
+    cee_dbus_message *m = cee_dbus.new_method_call(CEE_LX_PORTAL, CEE_LX_PATH, interface, method);
+    if (m != NULL) {
+        cee_dbus.iter_init_append(m, args);
+        if (with_session) {
+            const char *session = cee_lx.session;
+            (void)cee_dbus.append_basic(args, 'o', &session);
+        }
+    }
+    return m;
+}
+
+/* `m` sent and its request answered: the Response's results iterator in `results` (an a{sv}) and the message to unref,
+   or NULL when the call failed or the user said no. */
+static cee_dbus_message *cee_lx_request(cee_dbus_message *m, int ms, cee_dbus_iter *results) {
+    cee_dbus_error error;
+    cee_dbus.error_init(&error);
+    cee_dbus_message *reply = cee_dbus.send_with_reply_and_block(cee_lx.bus, m, 10000, &error);
+    cee_dbus.message_unref(m);
+    if (reply == NULL) {
+        cee_dbus.error_free(&error);
+        return NULL;
+    }
+    char handle[256] = {0};
+    cee_dbus_iter it;
+    if (cee_dbus.iter_init(reply, &it) && cee_dbus.arg_type(&it) == 'o') {
+        const char *path = NULL;
+        cee_dbus.get_basic(&it, &path);
+        snprintf(handle, sizeof handle, "%s", path != NULL ? path : "");
+    }
+    cee_dbus.message_unref(reply);
+    if (handle[0] == 0) {
+        return NULL;
+    }
+    cee_dbus_message *response = cee_lx_response(handle, ms);
+    if (response == NULL) {
+        return NULL;
+    }
+    uint32_t code = 2;
+    if (cee_dbus.iter_init(response, &it) && cee_dbus.arg_type(&it) == 'u') {
+        cee_dbus.get_basic(&it, &code);
+    }
+    if (code != 0 || !cee_dbus.iter_next(&it) || cee_dbus.arg_type(&it) != 'a') {
+        cee_dbus.message_unref(response);
+        return NULL;
+    }
+    cee_dbus.recurse(&it, results);
+    return response;
+}
+
+/* The variant's iterator of key `key` in the a{sv} at `dict`, in `value`: 1 when there is one. */
+static int cee_lx_lookup(cee_dbus_iter dict, const char *key, cee_dbus_iter *value) {
+    while (cee_dbus.arg_type(&dict) == 'e') {
+        cee_dbus_iter entry;
+        cee_dbus.recurse(&dict, &entry);
+        const char *name = NULL;
+        if (cee_dbus.arg_type(&entry) == 's') {
+            cee_dbus.get_basic(&entry, &name);
+        }
+        if (name != NULL && strcmp(name, key) == 0 && cee_dbus.iter_next(&entry) && cee_dbus.arg_type(&entry) == 'v') {
+            cee_dbus.recurse(&entry, value);
+            return 1;
+        }
+        if (!cee_dbus.iter_next(&dict)) {
+            break;
+        }
+    }
+    return 0;
+}
+
+/* The restore token's file: $XDG_STATE_HOME (or ~/.local/state) /ceesafe/desktop-<program>.token. 0 without a home. */
+static int cee_lx_token_path(char *out, size_t size, int make) {
+    char program[128] = "program";
+    char exe[4096];
+    ssize_t n = readlink("/proc/self/exe", exe, sizeof exe - 1);
+    if (n > 0) {
+        exe[n] = 0;
+        const char *slash = strrchr(exe, '/');
+        snprintf(program, sizeof program, "%.127s", slash != NULL ? slash + 1 : exe);
+    }
+    const char *state = getenv("XDG_STATE_HOME");
+    const char *home = getenv("HOME");
+    char base[4096];
+    if (state != NULL && state[0] == '/') {
+        snprintf(base, sizeof base, "%s/ceesafe", state);
+    } else if (home != NULL && home[0] == '/') {
+        snprintf(base, sizeof base, "%s/.local/state/ceesafe", home);
+        if (make) {
+            char parent[4096];
+            snprintf(parent, sizeof parent, "%s/.local", home);
+            (void)mkdir(parent, 0700);
+            snprintf(parent, sizeof parent, "%s/.local/state", home);
+            (void)mkdir(parent, 0700);
+        }
+    } else {
+        return 0;
+    }
+    if (make) {
+        (void)mkdir(base, 0700);
+    }
+    return snprintf(out, size, "%s/desktop-%s.token", base, program) < (int)size;
+}
+
+/* The format the stream settled on: its video format and size, from the Format param's object pod. */
+static void cee_lx_param(void *data, uint32_t id, const uint32_t *pod) {
+    (void)data;
+    if (id != 4 /* SPA_PARAM_Format */ || pod == NULL || pod[1] != 15 /* Object */) {
+        return;
+    }
+    uint32_t end = 8 + pod[0];
+    uint32_t at = 16; /* past the pod's header and the object's type and id */
+    uint32_t format = 0, w = 0, h = 0;
+    while (at + 16 <= end) {
+        const uint32_t *prop = (const uint32_t *)((const uint8_t *)pod + at);
+        uint32_t key = prop[0], size = prop[2], type = prop[3];
+        const uint32_t *value = prop + 4;
+        if (type == 19 /* Choice: its first value is the default */ && size >= 16) {
+            type = value[3];
+            value += 4;
+        }
+        if (key == 0x20001 && type == 3) {
+            format = value[0];
+        } else if (key == 0x20003 && type == 10) {
+            w = value[0];
+            h = value[1];
+        }
+        at += 16 + ((size + 7u) & ~7u);
+    }
+    pthread_mutex_lock(&cee_lx.lock);
+    cee_lx.format = format;
+    cee_lx.frame_w = w;
+    cee_lx.frame_h = h;
+    cee_lx.have_frame = 0;
+    pthread_mutex_unlock(&cee_lx.lock);
+}
+
+static void cee_lx_state(void *data, int old, int state, const char *error) {
+    (void)data;
+    (void)error;
+    if (state < 0 || (old >= 2 && state <= 0)) { /* an error, or unconnected after it ran */
+        pthread_mutex_lock(&cee_lx.lock);
+        cee_lx.broken = 1;
+        pthread_mutex_unlock(&cee_lx.lock);
+    }
+}
+
+/* The newest buffer's pixels kept as the latest frame. */
+static void cee_lx_process(void *data) {
+    (void)data;
+    cee_pw_buffer *newest = NULL, *b;
+    while ((b = cee_pw.dequeue(cee_lx.stream)) != NULL) {
+        if (newest != NULL) {
+            (void)cee_pw.queue(cee_lx.stream, newest);
+        }
+        newest = b;
+    }
+    if (newest == NULL) {
+        return;
+    }
+    cee_spa_buffer *buffer = newest->buffer;
+    if (buffer != NULL && buffer->n_datas > 0 && buffer->datas[0].data != NULL && buffer->datas[0].chunk != NULL &&
+        buffer->datas[0].chunk->size > 0) {
+        const cee_spa_data *d = &buffer->datas[0];
+        pthread_mutex_lock(&cee_lx.lock);
+        uint32_t w = cee_lx.frame_w, h = cee_lx.frame_h;
+        size_t stride = d->chunk->stride > 0 ? (size_t)d->chunk->stride : (size_t)w * 4;
+        size_t row = (size_t)w * 4, need = row * h;
+        if (w > 0 && h > 0 && (size_t)d->chunk->offset + stride * (h - 1) + row <= d->maxsize) {
+            if (cee_lx.frame_capacity < need) {
+                uint8_t *grown = (uint8_t *)realloc(cee_lx.frame, need);
+                if (grown != NULL) {
+                    cee_lx.frame = grown;
+                    cee_lx.frame_capacity = need;
+                }
+            }
+            if (cee_lx.frame_capacity >= need) {
+                const uint8_t *from = (const uint8_t *)d->data + d->chunk->offset;
+                for (uint32_t y = 0; y < h; y++) {
+                    memcpy(cee_lx.frame + row * y, from + stride * y, row);
+                }
+                cee_lx.have_frame = 1;
+            }
+        }
+        pthread_mutex_unlock(&cee_lx.lock);
+    }
+    (void)cee_pw.queue(cee_lx.stream, newest);
+}
+
+static const cee_pw_stream_events cee_lx_events = {
+    2, NULL, cee_lx_state, NULL, NULL, cee_lx_param, NULL, NULL, cee_lx_process, NULL, NULL, NULL};
+
+/* The stream's EnumFormat param: raw video in a 4-byte RGB layout, any size, up to 60 frames a second. */
+static size_t cee_lx_formats(uint32_t *pod) {
+    size_t n = 0;
+    pod[n++] = 0;        /* the object's size, below */
+    pod[n++] = 15;       /* Object */
+    pod[n++] = 0x40003;  /* SPA_TYPE_OBJECT_Format */
+    pod[n++] = 3;        /* SPA_PARAM_EnumFormat */
+    uint32_t ids[][2] = {{1, 2 /* mediaType video */}, {2, 1 /* mediaSubtype raw */}};
+    for (size_t i = 0; i < 2; i++) {
+        pod[n++] = ids[i][0];
+        pod[n++] = 0;
+        pod[n++] = 4;
+        pod[n++] = 3; /* Id */
+        pod[n++] = ids[i][1];
+        pod[n++] = 0;
+    }
+    /* format: an enum of BGRx (the default), BGRA, RGBx, RGBA */
+    pod[n++] = 0x20001;
+    pod[n++] = 0;
+    pod[n++] = 16 + 5 * 4;
+    pod[n++] = 19; /* Choice */
+    pod[n++] = 3;  /* Enum */
+    pod[n++] = 0;
+    pod[n++] = 4;
+    pod[n++] = 3; /* Id */
+    pod[n++] = 8;
+    pod[n++] = 8;
+    pod[n++] = 12;
+    pod[n++] = 7;
+    pod[n++] = 11;
+    pod[n++] = 0; /* padding to 8 */
+    /* size: a range, 1x1 to 16384x16384 */
+    pod[n++] = 0x20003;
+    pod[n++] = 0;
+    pod[n++] = 16 + 3 * 8;
+    pod[n++] = 19;
+    pod[n++] = 1; /* Range */
+    pod[n++] = 0;
+    pod[n++] = 8;
+    pod[n++] = 10; /* Rectangle */
+    pod[n++] = 1920;
+    pod[n++] = 1080;
+    pod[n++] = 1;
+    pod[n++] = 1;
+    pod[n++] = 16384;
+    pod[n++] = 16384;
+    /* framerate: a range, 0/1 to 60/1 */
+    pod[n++] = 0x20004;
+    pod[n++] = 0;
+    pod[n++] = 16 + 3 * 8;
+    pod[n++] = 19;
+    pod[n++] = 1;
+    pod[n++] = 0;
+    pod[n++] = 8;
+    pod[n++] = 11; /* Fraction */
+    pod[n++] = 10;
+    pod[n++] = 1;
+    pod[n++] = 0;
+    pod[n++] = 1;
+    pod[n++] = 60;
+    pod[n++] = 1;
+    pod[0] = (uint32_t)((n - 2) * 4);
+    return n;
+}
+
+/* The stream read from PipeWire's remote `fd` (the portal's), node `node`. */
+static int cee_lx_pipewire(int fd) {
+    if (!cee_pw_load()) {
+        close(fd);
+        return 0;
+    }
+    cee_lx.loop = cee_pw.loop_new("ceesafe-desktop", NULL);
+    void *context = cee_lx.loop != NULL ? cee_pw.context_new(cee_pw.loop_get(cee_lx.loop), NULL, 0) : NULL;
+    if (context == NULL || cee_pw.loop_start(cee_lx.loop) < 0) {
+        close(fd);
+        return 0;
+    }
+    cee_pw.loop_lock(cee_lx.loop);
+    void *core = cee_pw.connect_fd(context, fd, NULL, 0);
+    int ok = 0;
+    if (core != NULL) {
+        void *props = cee_pw.properties_new("media.type", "Video", "media.category", "Capture", "media.role", "Screen",
+                                            (const char *)NULL);
+        cee_lx.stream = cee_pw.stream_new(core, "ceesafe-desktop", props);
+        if (cee_lx.stream != NULL) {
+            cee_pw.add_listener(cee_lx.stream, &cee_lx.hook, &cee_lx_events, NULL);
+            uint32_t pod[64];
+            (void)cee_lx_formats(pod);
+            const uint32_t *params[1] = {pod};
+            ok = cee_pw.stream_connect(cee_lx.stream, 0 /* SPA_DIRECTION_INPUT */, cee_lx.node,
+                                       (1 << 0) | (1 << 2) /* AUTOCONNECT | MAP_BUFFERS */, params, 1) >= 0;
+        }
+    }
+    cee_pw.loop_unlock(cee_lx.loop);
+    return ok;
+}
+
+/* The portal session started: CreateSession, SelectDevices (keyboard and pointer, persisted), SelectSources (one
+   monitor, the cursor drawn in), Start (the user's approval, up to two minutes), then PipeWire. */
+static int cee_lx_start(void) {
+    if (cee_lx.state != 0) {
+        return cee_lx.state == 1;
+    }
+    cee_lx.state = -1;
+    if (!cee_dbus_load()) {
+        return 0;
+    }
+    cee_dbus_error error;
+    cee_dbus.error_init(&error);
+    cee_lx.bus = cee_dbus.bus_get_private(0 /* DBUS_BUS_SESSION */, &error);
+    if (cee_lx.bus == NULL) {
+        cee_dbus.error_free(&error);
+        return 0;
+    }
+    cee_dbus.set_exit_on_disconnect(cee_lx.bus, 0);
+    /* Every request's Response, matched before any request is made. */
+    cee_dbus_message *match = cee_dbus.new_method_call("org.freedesktop.DBus", "/org/freedesktop/DBus",
+                                                       "org.freedesktop.DBus", "AddMatch");
+    cee_dbus_iter args, dict, results, value;
+    const char *rule = "type='signal',interface='org.freedesktop.portal.Request',member='Response'";
+    cee_dbus.iter_init_append(match, &args);
+    (void)cee_dbus.append_basic(&args, 's', &rule);
+    cee_dbus_message *ack = cee_dbus.send_with_reply_and_block(cee_lx.bus, match, 10000, &error);
+    cee_dbus.message_unref(match);
+    if (ack == NULL) {
+        cee_dbus.error_free(&error);
+        return 0;
+    }
+    cee_dbus.message_unref(ack);
+    char token[64], session_token[64];
+    const char *text;
+    uint32_t number;
+
+    cee_dbus_message *m = cee_lx_call(CEE_LX_REMOTE, "CreateSession", 0, &args);
+    cee_lx_token(token, sizeof token);
+    cee_lx_token(session_token, sizeof session_token);
+    (void)cee_dbus.open_container(&args, 'a', "{sv}", &dict);
+    text = token;
+    cee_lx_option(&dict, "handle_token", 's', &text);
+    text = session_token;
+    cee_lx_option(&dict, "session_handle_token", 's', &text);
+    (void)cee_dbus.close_container(&args, &dict);
+    cee_dbus_message *r = cee_lx_request(m, 10000, &results);
+    if (r == NULL) {
+        return 0;
+    }
+    if (cee_lx_lookup(results, "session_handle", &value) &&
+        (cee_dbus.arg_type(&value) == 's' || cee_dbus.arg_type(&value) == 'o')) {
+        cee_dbus.get_basic(&value, &text);
+        snprintf(cee_lx.session, sizeof cee_lx.session, "%s", text);
+    }
+    cee_dbus.message_unref(r);
+    if (cee_lx.session[0] == 0) {
+        return 0;
+    }
+
+    char saved[512] = {0}, path[4096];
+    if (cee_lx_token_path(path, sizeof path, 0)) {
+        FILE *f = fopen(path, "r");
+        if (f != NULL) {
+            if (fgets(saved, sizeof saved, f) == NULL) {
+                saved[0] = 0;
+            }
+            fclose(f);
+            saved[strcspn(saved, "\r\n")] = 0;
+        }
+    }
+    m = cee_lx_call(CEE_LX_REMOTE, "SelectDevices", 1, &args);
+    cee_lx_token(token, sizeof token);
+    (void)cee_dbus.open_container(&args, 'a', "{sv}", &dict);
+    text = token;
+    cee_lx_option(&dict, "handle_token", 's', &text);
+    number = 3; /* keyboard | pointer */
+    cee_lx_option(&dict, "types", 'u', &number);
+    number = 2; /* persist until revoked */
+    cee_lx_option(&dict, "persist_mode", 'u', &number);
+    if (saved[0] != 0) {
+        text = saved;
+        cee_lx_option(&dict, "restore_token", 's', &text);
+    }
+    (void)cee_dbus.close_container(&args, &dict);
+    r = cee_lx_request(m, 10000, &results);
+    if (r == NULL) {
+        return 0;
+    }
+    cee_dbus.message_unref(r);
+
+    m = cee_lx_call(CEE_LX_SCREEN, "SelectSources", 1, &args);
+    cee_lx_token(token, sizeof token);
+    (void)cee_dbus.open_container(&args, 'a', "{sv}", &dict);
+    text = token;
+    cee_lx_option(&dict, "handle_token", 's', &text);
+    number = 1; /* a monitor */
+    cee_lx_option(&dict, "types", 'u', &number);
+    uint32_t no = 0;
+    cee_lx_option(&dict, "multiple", 'b', &no);
+    number = 2; /* the cursor drawn into the picture */
+    cee_lx_option(&dict, "cursor_mode", 'u', &number);
+    (void)cee_dbus.close_container(&args, &dict);
+    r = cee_lx_request(m, 10000, &results);
+    if (r == NULL) {
+        return 0;
+    }
+    cee_dbus.message_unref(r);
+
+    m = cee_lx_call(CEE_LX_REMOTE, "Start", 1, &args);
+    text = "";
+    (void)cee_dbus.append_basic(&args, 's', &text); /* no parent window */
+    cee_lx_token(token, sizeof token);
+    (void)cee_dbus.open_container(&args, 'a', "{sv}", &dict);
+    text = token;
+    cee_lx_option(&dict, "handle_token", 's', &text);
+    (void)cee_dbus.close_container(&args, &dict);
+    r = cee_lx_request(m, 120000, &results);
+    if (r == NULL) {
+        return 0;
+    }
+    int found = 0;
+    if (cee_lx_lookup(results, "streams", &value) && cee_dbus.arg_type(&value) == 'a') {
+        cee_dbus_iter streams, stream, props, size, field;
+        cee_dbus.recurse(&value, &streams);
+        if (cee_dbus.arg_type(&streams) == 'r') {
+            cee_dbus.recurse(&streams, &stream);
+            if (cee_dbus.arg_type(&stream) == 'u') {
+                cee_dbus.get_basic(&stream, &cee_lx.node);
+                found = 1;
+            }
+            if (cee_dbus.iter_next(&stream) && cee_dbus.arg_type(&stream) == 'a') {
+                cee_dbus.recurse(&stream, &props);
+                if (cee_lx_lookup(props, "size", &size) && cee_dbus.arg_type(&size) == 'r') {
+                    cee_dbus.recurse(&size, &field);
+                    if (cee_dbus.arg_type(&field) == 'i') {
+                        cee_dbus.get_basic(&field, &cee_lx.width);
+                    }
+                    if (cee_dbus.iter_next(&field) && cee_dbus.arg_type(&field) == 'i') {
+                        cee_dbus.get_basic(&field, &cee_lx.height);
+                    }
+                }
+            }
+        }
+    }
+    if (cee_lx_lookup(results, "restore_token", &value) && cee_dbus.arg_type(&value) == 's' &&
+        cee_lx_token_path(path, sizeof path, 1)) {
+        cee_dbus.get_basic(&value, &text);
+        int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+        if (fd >= 0) {
+            size_t length = strlen(text);
+            if (write(fd, text, length) != (ssize_t)length) {
+                (void)unlink(path);
+            }
+            close(fd);
+        }
+    }
+    cee_dbus.message_unref(r);
+    if (!found) {
+        return 0;
+    }
+
+    m = cee_lx_call(CEE_LX_SCREEN, "OpenPipeWireRemote", 1, &args);
+    (void)cee_dbus.open_container(&args, 'a', "{sv}", &dict);
+    (void)cee_dbus.close_container(&args, &dict);
+    cee_dbus_message *reply = cee_dbus.send_with_reply_and_block(cee_lx.bus, m, 10000, &error);
+    cee_dbus.message_unref(m);
+    if (reply == NULL) {
+        cee_dbus.error_free(&error);
+        return 0;
+    }
+    int fd = -1;
+    if (cee_dbus.iter_init(reply, &args) && cee_dbus.arg_type(&args) == 'h') {
+        cee_dbus.get_basic(&args, &fd); /* libdbus's duplicate, ours to close */
+    }
+    cee_dbus.message_unref(reply);
+    if (fd < 0 || !cee_lx_pipewire(fd)) {
+        return 0;
+    }
+    cee_lx.state = 1;
+    return 1;
+}
+
+int32_t ceesafe_desktop_access(int32_t what) {
+    if (what == 2) {
+        return 0; /* the portal asks when the session starts */
+    }
+    /* The portal's session bus and PipeWire: the desktop asks the user itself at the start. */
+    return getenv("DBUS_SESSION_BUS_ADDRESS") != NULL && cee_dbus_load() && cee_pw_load() ? 1 : 0;
+}
+
+int64_t ceesafe_desktop_picture(uint32_t longest, uint8_t *into, uint64_t capacity, uint32_t *size) {
+    if (!cee_dbus_load() || !cee_pw_load()) {
+        return -CEE_WINDOW_UNSUPPORTED;
+    }
+    if (!cee_lx_start()) {
+        return -CEE_WINDOW_RESOURCES;
+    }
+    /* The first frame, up to 5 s after the start. */
+    for (int waited = 0;; waited += 20) {
+        pthread_mutex_lock(&cee_lx.lock);
+        int ready = cee_lx.have_frame, broken = cee_lx.broken;
+        pthread_mutex_unlock(&cee_lx.lock);
+        if (broken || (!ready && waited >= 5000)) {
+            return -CEE_WINDOW_RESOURCES;
+        }
+        if (ready) {
+            break;
+        }
+        struct timespec pause = {0, 20000000};
+        nanosleep(&pause, NULL);
+    }
+    pthread_mutex_lock(&cee_lx.lock);
+    uint32_t sw = cee_lx.frame_w, sh = cee_lx.frame_h, w, h;
+    cee_desktop_scaled(sw, sh, longest, &w, &h);
+    size[0] = w;
+    size[1] = h;
+    uint64_t needed = (uint64_t)w * h * 3;
+    if (capacity < needed) {
+        pthread_mutex_unlock(&cee_lx.lock);
+        return (int64_t)needed;
+    }
+    /* Each pixel the average of the source pixels it covers; blue first. */
+    int rgb = cee_lx.format == 7 || cee_lx.format == 11;
+    const uint8_t *frame = cee_lx.frame;
+    for (uint32_t ty = 0; ty < h; ty++) {
+        uint32_t y0 = (uint32_t)((uint64_t)ty * sh / h), y1 = (uint32_t)((uint64_t)(ty + 1) * sh / h);
+        y1 = y1 > y0 ? y1 : y0 + 1;
+        for (uint32_t tx = 0; tx < w; tx++) {
+            uint32_t x0 = (uint32_t)((uint64_t)tx * sw / w), x1 = (uint32_t)((uint64_t)(tx + 1) * sw / w);
+            x1 = x1 > x0 ? x1 : x0 + 1;
+            uint32_t sum[3] = {0, 0, 0}, count = 0;
+            for (uint32_t y = y0; y < y1; y++) {
+                const uint8_t *p = frame + ((size_t)y * sw + x0) * 4;
+                for (uint32_t x = x0; x < x1; x++, p += 4) {
+                    sum[0] += p[0];
+                    sum[1] += p[1];
+                    sum[2] += p[2];
+                    count++;
+                }
+            }
+            uint8_t *out = into + ((size_t)ty * w + tx) * 3;
+            out[0] = (uint8_t)(sum[rgb ? 2 : 0] / count);
+            out[1] = (uint8_t)(sum[1] / count);
+            out[2] = (uint8_t)(sum[rgb ? 0 : 2] / count);
+        }
+    }
+    pthread_mutex_unlock(&cee_lx.lock);
+    return (int64_t)needed;
+}
+
+/* A Notify call on the remote desktop, its arguments after the session and the empty options: sent, not awaited. */
+static void cee_lx_notify(const char *method, int type1, const void *value1, int type2, const void *value2,
+                          int type3, const void *value3) {
+    cee_dbus_iter args, dict;
+    cee_dbus_message *m = cee_lx_call(CEE_LX_REMOTE, method, 1, &args);
+    if (m == NULL) {
+        return;
+    }
+    (void)cee_dbus.open_container(&args, 'a', "{sv}", &dict);
+    (void)cee_dbus.close_container(&args, &dict);
+    (void)cee_dbus.append_basic(&args, type1, value1);
+    (void)cee_dbus.append_basic(&args, type2, value2);
+    if (type3 != 0) {
+        (void)cee_dbus.append_basic(&args, type3, value3);
+    }
+    (void)cee_dbus.send(cee_lx.bus, m, NULL);
+    cee_dbus.message_unref(m);
+    cee_dbus.flush(cee_lx.bus);
+}
+
+static void cee_lx_button(uint32_t bit, uint32_t down) {
+    static const int32_t codes[3] = {0x110 /* BTN_LEFT */, 0x111 /* BTN_RIGHT */, 0x112 /* BTN_MIDDLE */};
+    int32_t code = codes[bit == 1 ? 0 : bit == 2 ? 1 : 2];
+    cee_lx_notify("NotifyPointerButton", 'i', &code, 'u', &down, 0, NULL);
+}
+
+static void cee_lx_keysym(int32_t keysym, uint32_t down) {
+    cee_lx_notify("NotifyKeyboardKeysym", 'i', &keysym, 'u', &down, 0, NULL);
+}
+
+int64_t ceesafe_desktop_input_start(void) {
+    if (!cee_dbus_load() || !cee_pw_load()) {
+        return -CEE_WINDOW_UNSUPPORTED;
+    }
+    if (!cee_lx_start()) {
+        return -CEE_WINDOW_RESOURCES;
+    }
+    cee_lx.held = 0;
+    return 1;
+}
+
+void ceesafe_desktop_input_pointer(int64_t handle, uint32_t x, uint32_t y, uint32_t buttons) {
+    if (handle != 1) {
+        return;
+    }
+    double width = cee_lx.width > 0 ? (double)cee_lx.width : (double)cee_lx.frame_w;
+    double height = cee_lx.height > 0 ? (double)cee_lx.height : (double)cee_lx.frame_h;
+    cee_lx.x = (double)x * width / 65536.0;
+    cee_lx.y = (double)y * height / 65536.0;
+    cee_lx_notify("NotifyPointerMotionAbsolute", 'u', &cee_lx.node, 'd', &cee_lx.x, 'd', &cee_lx.y);
+    for (uint32_t bit = 1; bit <= 4; bit <<= 1) {
+        if ((buttons & bit) != (cee_lx.held & bit)) {
+            cee_lx_button(bit, (buttons & bit) != 0);
+        }
+    }
+    cee_lx.held = buttons & 7;
+}
+
+void ceesafe_desktop_input_scroll(int64_t handle, int32_t lines, int32_t columns) {
+    if (handle != 1) {
+        return;
+    }
+    /* The portal's steps are positive down and right; lib/std's lines are positive away from the user. */
+    uint32_t axis;
+    int32_t steps;
+    if (lines != 0) {
+        axis = 0;
+        steps = -lines;
+        cee_lx_notify("NotifyPointerAxisDiscrete", 'u', &axis, 'i', &steps, 0, NULL);
+    }
+    if (columns != 0) {
+        axis = 1;
+        steps = columns;
+        cee_lx_notify("NotifyPointerAxisDiscrete", 'u', &axis, 'i', &steps, 0, NULL);
+    }
+}
+
+void ceesafe_desktop_input_text(int64_t handle, uint32_t codepoint) {
+    if (handle != 1) {
+        return;
+    }
+    /* Latin-1's keysyms are its code points; the rest are 0x01000000 plus the code point. */
+    int32_t keysym = (int32_t)((codepoint >= 0x20 && codepoint <= 0x7e) || (codepoint >= 0xa0 && codepoint <= 0xff)
+                                   ? codepoint
+                                   : 0x01000000u | codepoint);
+    cee_lx_keysym(keysym, 1);
+    cee_lx_keysym(keysym, 0);
+}
+
+void ceesafe_desktop_input_key(int64_t handle, uint32_t kind, uint32_t value, uint32_t modifiers) {
+    if (handle != 1) {
+        return;
+    }
+    static const int32_t named[15] = {0,      0xff09, 0xff0d, 0xff1b, 0xff08, 0xffff, 0xff51, 0xff53,
+                                      0xff52, 0xff54, 0xff50, 0xff57, 0xff55, 0xff56, 0x20};
+    int32_t keysym = 0;
+    if (kind >= 1 && kind <= 14) {
+        keysym = named[kind];
+    } else if (kind == 15 && value >= 0x20 && value <= 0x7e) {
+        keysym = (int32_t)(value >= 'A' && value <= 'Z' ? value + 32 : value);
+    } else if (kind == 16 && value >= 1 && value <= 24) {
+        keysym = (int32_t)(0xffbe + value - 1);
+    }
+    if (keysym == 0) {
+        return;
+    }
+    static const int32_t mods[4] = {0xffe1 /* Shift_L */, 0xffe3 /* Control_L */, 0xffe9 /* Alt_L */,
+                                    0xffeb /* Super_L */};
+    for (int i = 0; i < 4; i++) {
+        if (modifiers & (1u << i)) {
+            cee_lx_keysym(mods[i], 1);
+        }
+    }
+    cee_lx_keysym(keysym, 1);
+    cee_lx_keysym(keysym, 0);
+    for (int i = 3; i >= 0; i--) {
+        if (modifiers & (1u << i)) {
+            cee_lx_keysym(mods[i], 0);
+        }
+    }
+}
+
+void ceesafe_desktop_input_release(int64_t handle) {
+    if (handle != 1) {
+        return;
+    }
+    for (uint32_t bit = 1; bit <= 4; bit <<= 1) {
+        if (cee_lx.held & bit) {
+            cee_lx_button(bit, 0);
+        }
+    }
+    cee_lx.held = 0;
+}
+
+void ceesafe_desktop_input_stop(int64_t handle) {
+    ceesafe_desktop_input_release(handle);
+}
+
+int64_t ceesafe_desktop_clipboard_open(void) {
+    return -CEE_WINDOW_UNSUPPORTED;
+}
+uint64_t ceesafe_desktop_clipboard_changes(int64_t handle) {
+    (void)handle;
+    return 0;
+}
+int64_t ceesafe_desktop_clipboard_text(int64_t handle, uint8_t *into, uint64_t capacity) {
+    (void)handle;
+    (void)into;
+    (void)capacity;
+    return -1;
+}
+int64_t ceesafe_desktop_clipboard_files(int64_t handle, uint8_t *into, uint64_t capacity) {
+    (void)handle;
+    (void)into;
+    (void)capacity;
+    return -1;
+}
+int32_t ceesafe_desktop_clipboard_set_text(int64_t handle, const uint8_t *text, uint64_t length) {
+    (void)handle;
+    (void)text;
+    (void)length;
+    return -CEE_WINDOW_UNSUPPORTED;
+}
+int32_t ceesafe_desktop_clipboard_set_file(int64_t handle, const uint8_t *path, uint64_t length) {
+    (void)handle;
+    (void)path;
+    (void)length;
+    return -CEE_WINDOW_UNSUPPORTED;
+}
+void ceesafe_desktop_clipboard_clear(int64_t handle) {
+    (void)handle;
+}
 void ceesafe_desktop_clipboard_close(int64_t handle) {
     (void)handle;
 }

@@ -4063,8 +4063,16 @@ Diagnostics: none new.
     clipboard without a window (macOS: NSPasteboard; Windows: through a hidden window of the runtime's, which owns
     what is put on it): `changes()` a counter that moves with its contents, `text()` its text when it holds text and
     no files, `files()` the paths of its copied files, `setText(text)`, `setFile(path)` (one file, as a file
-    manager copies one), `clear()`. Without the permission, `Resources`; iOS, Android, Linux and FreeBSD:
-    `Unsupported` (the two `DesktopAccess` answers false).
+    manager copies one), `clear()`. Without the permission, `Resources`. Linux (ADR 0286): one remote desktop session
+    of xdg-desktop-portal's for the process, started at the first picture or input, with one monitor's screen cast
+    (the cursor drawn in): the desktop asks the user once (GNOME's "Share screen" dialog, two minutes to answer;
+    `Resources` past that or on a refusal), and the restore token it gives is kept in
+    `$XDG_STATE_HOME/ceesafe/desktop-<program>.token` (`~/.local/state` without the variable), so later processes of
+    the program start without asking while the user's choice stands. Pictures come over PipeWire (the latest frame
+    kept, averaged down to the size asked); input is the portal's absolute pointer, buttons, discrete scroll steps and
+    keysyms (text by its keysym, keys by their names'); `DesktopAccess`'s answers are true where there are a session
+    bus and PipeWire; `SystemClipboard.open()` is `Unsupported`. iOS, Android and FreeBSD: `Unsupported` (the two
+    `DesktopAccess` answers false).
   - **Incoming calls** (ADR 0278): `IncomingCalls` for calls that ring while the app is not running. iOS: an app
     with the `voip` background mode (CeeUI's packer's `--calls`) starts a PushKit registry and a CallKit provider as it
     launches; a VoIP push is reported to CallKit at once from its payload's `callId`, `fromName` (or `fromPhone`) and

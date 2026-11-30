@@ -1,6 +1,7 @@
 // Desktop control (type-system.md §26.13, ADR 0283): what a remote-support tool needs of the desktop it shares, with no
 // window of its own: the main display's picture, synthetic pointer and key input, the system's clipboard (text and
-// copied files), and the permissions these take. macOS and Windows; elsewhere `Unsupported`.
+// copied files), and the permissions these take. macOS and Windows; Linux (ADR 0286) through the desktop's portals,
+// without the clipboard; elsewhere `Unsupported`.
 
 extern "C" {
     @effects()
@@ -32,16 +33,18 @@ extern "C" {
 /// What the system lets this process do to the desktop (ADR 0283).
 public struct DesktopAccess {
     /// Whether it may see the screen: macOS, the Screen Recording permission; Windows, a signed-in, visible desktop
-    /// (not a service's); elsewhere false.
+    /// (not a service's); Linux, a session bus and PipeWire, the desktop asking the user itself when the picture or
+    /// input starts (ADR 0286); elsewhere false.
     /// Safety: the runtime only asks the system.
     public fn screen() -> bool => unsafe { ceesafe_desktop_access(0) } == 1;
 
-    /// Whether it may post input: macOS, the Accessibility permission; Windows, as `screen`; elsewhere false.
+    /// Whether it may post input: macOS, the Accessibility permission; Windows and Linux, as `screen`; elsewhere false.
     /// Safety: as `screen`.
     public fn input() -> bool => unsafe { ceesafe_desktop_access(1) } == 1;
 
     /// Asks for both where the system asks: macOS shows its prompts for Screen Recording and Accessibility (the user
-    /// grants them in System Settings, and the process may need starting again); elsewhere nothing.
+    /// grants them in System Settings, and the process may need starting again); elsewhere nothing (Linux asks at the
+    /// start).
     /// Safety: as `screen`.
     public fn ask() {
         let _ = unsafe { ceesafe_desktop_access(2) };
@@ -59,7 +62,8 @@ public struct DesktopPicture {
     /// The main display now, scaled so that its longer side is at most `longest` (its shape kept; never enlarged),
     /// with the pointer, as 3-byte pixels in blue-green-red order, rows `width * 3` bytes apart, top row first, in
     /// `into` (resized to fit): its size. macOS: ScreenCaptureKit (macOS 14 or later; the Screen Recording
-    /// permission); Windows: GDI. `Resources` when the system refuses, `Unsupported` elsewhere.
+    /// permission); Windows: GDI; Linux: the portals' screen cast over PipeWire, which the user allows once in the
+    /// desktop's dialog (ADR 0286). `Resources` when the system or the user refuses, `Unsupported` elsewhere.
     /// Safety: the runtime writes at most the vector's length, and says the size it needs when that is more.
     public fn capture(longest: u32, into: borrow mut Vector<u8>) -> Result<DesktopSize, WindowError> {
         var size = [0u32; 2];
@@ -83,7 +87,8 @@ public struct DesktopPicture {
 }
 
 /// Synthetic input to the desktop, as if from its own mouse and keyboard (ADR 0283). macOS: CGEvent (the
-/// Accessibility permission); Windows: SendInput. The buttons it holds are let go at its drop.
+/// Accessibility permission); Windows: SendInput; Linux: the portals' remote desktop, by keysym (ADR 0286). The buttons
+/// it holds are let go at its drop.
 @noncopy
 public struct DesktopInput {
     private handle: i64;
@@ -164,7 +169,8 @@ public struct DesktopInput {
 }
 
 /// The system's clipboard, without a window (ADR 0283): text, and copied files as a file manager copies them.
-/// macOS: NSPasteboard; Windows: the clipboard through a hidden window of the runtime's, which owns what is put on it.
+/// macOS: NSPasteboard; Windows: the clipboard through a hidden window of the runtime's, which owns what is put on it;
+/// Linux: `Unsupported` (Wayland gives no clipboard to a process without a window).
 @noncopy
 public struct SystemClipboard {
     private handle: i64;

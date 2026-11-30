@@ -4890,6 +4890,20 @@ Diagnostics: none new.
   and iOS: AVFoundation's `AVAssetImageGenerator`; Android: `Photos.videoFrame` (`MediaMetadataRetriever`); elsewhere
   `Unsupported`.
 
+### 26.25 Transparent huge pages (ADR 0284)
+
+- **`ProcessMemory.disableTransparentHugePages()`** (lib/std) is `Result<bool, IoError>`. It opts the process out of
+  transparent huge pages: Linux `prctl(PR_SET_THP_DISABLE, 1)` (kernel 3.15 and later), after which neither
+  khugepaged nor a page fault backs the process's anonymous memory with huge pages. Its threads share the setting and
+  its children inherit it. Memory already backed by huge pages stays so until it is freed.
+- **`true`** once the process is out; **`false`** where the system has no transparent huge pages for a process to opt
+  out of (macOS, iOS, Windows, FreeBSD), and nothing changes there.
+- **Why a program calls it:** with THP `always`, khugepaged collapses any 2 MiB range with as few pages in use as its
+  `max_ptes_none` allows (by default one) into a huge page, so a large, mostly untouched allocation becomes resident
+  whole. A server that pre-spawns task frames calls it once at start.
+- **Errors:** the system's (`Other(errno)`). Hosted only: in freestanding code the type is not defined (N0200). The
+  interpreter answers `Unsupported`.
+
 ## 27. Raw pointers and `unsafe` (M8a)
 
 The contract that unsafe code must keep, and what the compiler and the interpreter check, is in

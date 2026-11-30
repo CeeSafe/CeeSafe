@@ -1156,8 +1156,10 @@ fn hostService(it: borrow mut Interp, name: Slice<u8>, arguments: borrow Vector<
         };
         return Ok(hostResult(kind));
     }
-    if (sameText(name, "ceesafe_host_open_files") || sameText(name, "ceesafe_host_raise_open_files")) {
-        // ADR 0104: the interpreter's limits are its own process's, not the program's, so it answers none.
+    if (sameText(name, "ceesafe_host_open_files") || sameText(name, "ceesafe_host_raise_open_files") ||
+        sameText(name, "ceesafe_host_disable_huge_pages")) {
+        // ADRs 0104 and 0284: the interpreter's limits and memory are its own process's, not the program's, so it
+        // answers none.
         return Ok(hostFailure(errnoFor(hostErrnos(), 95, 102, 130))); // EOPNOTSUPP: IoError.Unsupported
     }
     if (sameText(name, "ceesafe_host_space")) {
@@ -1467,6 +1469,9 @@ fn cLibraryShape(name: Slice<u8>) -> StringView? {
     }
     if (sameText(name, "ceesafe_host_raise_open_files")) {
         return "sP:l";
+    }
+    if (sameText(name, "ceesafe_host_disable_huge_pages")) {
+        return ":l";
     }
     if (sameText(name, "ceesafe_host_modified")) {
         return "PsPP:l";

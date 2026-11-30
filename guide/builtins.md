@@ -161,6 +161,7 @@ name that is not UTF-8.
 | `f.mapSharedReadOnly(offset, length)` | `Result<ReadOnlyMapping, IoError>`: the same, for reading only, from a `File` open for reading (`File.open` too); `readAt`, `load16`, `load32`, and no method that writes; the file must already hold the range (ADR 0235) |
 | `MappedRead` | the interface of both mappings' reads (`length`, `offset`, `readAt`, `load16`, `load32`), for code generic over them (ADR 0254) |
 | `ProcessLimits.openFiles()`, `ProcessLimits.raiseOpenFiles(n)` | the open-file limit's `current` and `maximum`; raise the soft limit, once, at a server's start (ADR 0104) |
+| `ProcessMemory.disableTransparentHugePages()` | opt the process out of Linux transparent huge pages (`true`), once at a server's start; `false` elsewhere (ADR 0284) |
 | `TcpListener.bind(address, port)` | `Result<TcpListener, IoError>`; then `port()`, `accept()` |
 | `listener.shutdown()` | every `accept` on the listener, one another thread waits in and every later one, returns `Err(IoError.ConnectionAborted)`; the socket closes when the listener is destroyed ([Threads](threads.md), ADR 0126) |
 | `ProcessSignals.subscribe()` | `Result<ProcessSignals, IoError>`; then `poll()`, `wait()` and `await waitAsync()` give Ctrl+C (`SIGINT`), `SIGTERM` and `SIGHUP` as `ProcessSignal.Interrupt`, `Terminate` and `Hangup` instead of ending the process, until the value is dropped (ADRs 0125 and 0140) |

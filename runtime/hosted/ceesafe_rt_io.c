@@ -69,6 +69,9 @@
 #include <limits.h>     /* OPEN_MAX */
 #include <sys/sysctl.h> /* kern.maxfilesperproc */
 #endif
+#if defined(__linux__)
+#include <sys/prctl.h> /* PR_SET_THP_DISABLE (ADR 0284) */
+#endif
 #include <netinet/in.h>
 #include <spawn.h>
 #include <sys/socket.h>
@@ -3258,6 +3261,22 @@ int64_t ceesafe_host_raise_open_files(uint64_t to, uint64_t *now) {
 #else
     (void)to;
     return -(int64_t)EOPNOTSUPP;
+#endif
+}
+
+/* `ProcessMemory.disableTransparentHugePages()` (ADR 0284): Linux `prctl(PR_SET_THP_DISABLE, 1)` (since 3.15), so
+   neither khugepaged nor a page fault backs this process's anonymous memory with transparent huge pages; its threads
+   share the setting and its children inherit it. 1 once the process is out; 0 where the system has no transparent
+   huge pages to opt out of; negated errno on failure. */
+int64_t ceesafe_host_disable_huge_pages(void) {
+#if defined(__linux__)
+#ifndef PR_SET_THP_DISABLE
+#define PR_SET_THP_DISABLE 41
+#endif
+    if (prctl(PR_SET_THP_DISABLE, 1, 0, 0, 0) != 0) return -(int64_t)errno;
+    return 1;
+#else
+    return 0;
 #endif
 }
 

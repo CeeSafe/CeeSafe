@@ -68,6 +68,7 @@
 - [struct Environment](#struct-environment)
 - [struct OpenFileLimit](#struct-openfilelimit)
 - [struct ProcessLimits](#struct-processlimits)
+- [struct ProcessMemory](#struct-processmemory)
 - [enum ProcessSignal](#enum-processsignal)
 - [struct ProcessSignals](#struct-processsignals)
 - [struct VolumeSpace](#struct-volumespace)
@@ -3217,6 +3218,28 @@ Raises the soft open-file limit to `to`, at most the hard limit (and, on Apple s
 `kern.maxfilesperproc`, or `OPEN_MAX` where an older release refuses more), and returns the soft limit
 afterwards. It never lowers it. A server calls it once at start: `ProcessLimits.raiseOpenFiles(u64.max)`.
 Safety: the runtime writes the value during the call only.
+
+## struct ProcessMemory
+
+```ceesafe
+public struct ProcessMemory
+```
+
+How the system backs the process's memory (type-system.md §26.25, ADR 0284). Hosted only; the interpreter answers
+`Unsupported`.
+
+### ProcessMemory.disableTransparentHugePages
+
+```ceesafe
+public fn disableTransparentHugePages() -> Result<bool, IoError>
+```
+
+Opts the process out of transparent huge pages: Linux `prctl(PR_SET_THP_DISABLE, 1)`, which its threads
+share and its children inherit. `true` once it is out; `false` where the system has no transparent huge pages
+to opt out of (macOS, Windows, FreeBSD), which changes nothing. A server that keeps large, mostly untouched
+allocations (pre-spawned task frames) calls it once at start: with THP `always`, khugepaged would otherwise
+back them whole.
+Safety: the runtime takes no argument and keeps nothing of the program's.
 
 ## enum ProcessSignal
 

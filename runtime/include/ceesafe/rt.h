@@ -1725,6 +1725,8 @@ int64_t ceesafe_host_space(uint8_t const *path, uint64_t length, uint64_t *total
 /* ADR 0104: the open-file limit (soft and hard; UINT64_MAX when unlimited), and raising the soft one. */
 int64_t ceesafe_host_open_files(uint64_t *current, uint64_t *maximum);
 int64_t ceesafe_host_raise_open_files(uint64_t to, uint64_t *now);
+/* ADR 0284: opts the process out of transparent huge pages (Linux PR_SET_THP_DISABLE); 1 done, 0 nothing to do. */
+int64_t ceesafe_host_disable_huge_pages(void);
 int64_t ceesafe_host_modified(uint8_t const *path, uint64_t length, int64_t *seconds, uint32_t *nanoseconds);
 /* ADR 0078 §3: an open File's (its first field is the descriptor) modification time, and kind (1 regular file,
    2 directory, 3 other), from fstat; negated errno on failure. */

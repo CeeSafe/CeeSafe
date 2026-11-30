@@ -26774,7 +26774,10 @@ int32_t ceesafe_desktop_clipboard_set_file(int64_t handle, const uint8_t *path, 
 void ceesafe_desktop_clipboard_clear(int64_t handle);
 void ceesafe_desktop_clipboard_close(int64_t handle);
 
-/* The picture's size: the display's, scaled so its longer side is at most `longest`, never enlarged. */
+#if !defined(CEE_WINDOW_NO_NATIVE) &&                                                                                   \
+    (defined(_WIN32) || (defined(__APPLE__) && !defined(CEE_WINDOW_UIKIT)) || (defined(__linux__) && !defined(__ANDROID__)))
+/* The picture's size: the display's, scaled so its longer side is at most `longest`, never enlarged (the systems with
+   a picture; the others' stubs use neither this nor cee_desktop_give, which -Werror's unused-function would reject). */
 static void cee_desktop_scaled(uint32_t width, uint32_t height, uint32_t longest, uint32_t *w, uint32_t *h) {
     uint32_t larger = width > height ? width : height;
     if (longest == 0 || larger <= longest) {
@@ -26787,6 +26790,7 @@ static void cee_desktop_scaled(uint32_t width, uint32_t height, uint32_t longest
     *w = *w > 0 ? *w : 1;
     *h = *h > 0 ? *h : 1;
 }
+#endif
 
 #if !defined(CEE_WINDOW_NO_NATIVE) && (defined(_WIN32) || (defined(__APPLE__) && !defined(CEE_WINDOW_UIKIT)))
 /* `bytes` (`length` of them) into `into` when it has room: the length, which the caller grows to when it had not (the

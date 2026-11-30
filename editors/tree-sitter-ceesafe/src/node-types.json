@@ -178,6 +178,10 @@
         "named": true
       },
       {
+        "type": "tuple_pattern",
+        "named": true
+      },
+      {
         "type": "variant_pattern",
         "named": true
       },
@@ -1857,6 +1861,10 @@
           {
             "type": "_expression",
             "named": true
+          },
+          {
+            "type": "tuple_expression",
+            "named": true
           }
         ]
       }
@@ -1968,6 +1976,10 @@
         "types": [
           {
             "type": "_expression",
+            "named": true
+          },
+          {
+            "type": "tuple_expression",
             "named": true
           }
         ]
@@ -2665,6 +2677,36 @@
       "types": [
         {
           "type": "_expression",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "tuple_expression",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "_expression",
+          "named": true
+        }
+      ]
+    }
+  },
+  {
+    "type": "tuple_pattern",
+    "named": true,
+    "fields": {},
+    "children": {
+      "multiple": true,
+      "required": true,
+      "types": [
+        {
+          "type": "_pattern",
           "named": true
         }
       ]

@@ -365,7 +365,7 @@ module.exports = grammar({
           "let",
           field("pattern", $._pattern),
           "=",
-          field("value", $._expression),
+          field("value", choice($._expression, $.tuple_expression)),
           optional(seq("else", field("else", $.block))),
           ";",
         ),
@@ -527,7 +527,13 @@ module.exports = grammar({
       ),
 
     match_expression: ($) =>
-      seq("match", "(", field("value", $._expression), ")", field("body", $.match_block)),
+      seq(
+        "match",
+        choice(seq("(", field("value", $._expression), ")"), field("value", $.tuple_expression)),
+        field("body", $.match_block),
+      ),
+    // Values matched together, `match (a, b)`, or bound together, `let (x, y) = (a, b);` (ADR 0285).
+    tuple_expression: ($) => seq("(", $._expression, repeat1(seq(",", $._expression)), optional(","), ")"),
     match_block: ($) => seq("{", repeat($.match_arm), "}"),
     // An arm whose value is a block ends there: `0 => { … }` then `-1 => …` is two arms, not `{ … } - 1`.
     match_arm: ($) =>
@@ -642,6 +648,7 @@ module.exports = grammar({
         $.or_pattern,
         $.at_pattern,
         $.parenthesized_pattern,
+        $.tuple_pattern,
         $.null,
         $.boolean_literal,
         $.string_literal,
@@ -689,6 +696,7 @@ module.exports = grammar({
     or_pattern: ($) => prec.left(PREC.bitor + 1, seq(optional("|"), $._pattern, "|", $._pattern)),
     at_pattern: ($) => prec(1, seq(field("name", $.identifier), "@", field("pattern", $._pattern))),
     parenthesized_pattern: ($) => seq("(", $._pattern, ")"),
+    tuple_pattern: ($) => seq("(", $._pattern, repeat1(seq(",", $._pattern)), optional(","), ")"),
 
     // ---- Lexical (spec/grammar.md §1) ----
 

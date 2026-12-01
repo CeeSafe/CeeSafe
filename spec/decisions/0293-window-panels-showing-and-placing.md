@@ -79,5 +79,7 @@ main window it could minimize at most, and no corner to put anything in.
   and back; Open showed the main window; End closed the panel and showed the main window.
 - 2026-12-01, the owner's session between the Fedora PC and the Mac: the Mac's panel in its corner, Fedora's (a
   Wayland toplevel then) in the centre of the screen, as GNOME places it; hence the X11 panel on Wayland.
+  With it, the owner's next session had Fedora's panel in its corner too ("Perfect! Now it's rightly placed on
+  Fedora too").
 - The window runtime compiles with gcc and clang, `-std=c11 -Wall -Wextra -Wcast-qual -Werror`, at -O0 and -O2 on
   Fedora 45, and macOS's clang.

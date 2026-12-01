@@ -25,10 +25,11 @@ A package can state the oldest compiler it builds with, as `ceesafec = ">=0.42.0
 compiler then refuses it with a message that names the version it needs.
 [Dependencies and the lock file](./ch07-04-dependencies) covers that line.
 
-## Releases 0.25.0 to 0.95.43
+## Releases 0.25.0 to 0.95.44
 
 | Release | Date | Added | Sections |
 |---|---|---|---|
+| 0.95.44 | 2026-12-01 | Panels, and showing, hiding and placing windows (ADR 0293): `WindowStyle.Panel`, a window without a frame kept above other windows and out of the taskbar and Dock, not taking the keyboard, in the work area's corner (on Wayland an X11 window through Xwayland, so it keeps its place); `Window.setVisible`, `workArea` and `setFrame`, with which a program animates a window. No program changes meaning | — |
 | 0.95.43 | 2026-12-01 | Virtio sockets on Linux (ADR 0292): `VsockAddress` (the host is CID 2, the loopback 1), `AsyncVsockListener` and `AsyncVsockStream`, so a guest's programs talk to the host of their virtual machine without a network; elsewhere, and in the interpreter, they fail with `Unsupported`. No program changes meaning | §40.4 |
 | 0.95.42 | 2026-12-01 | Linux's `CallAudio` (PipeWire's WebRTC echo canceller), `DesktopSound` (other programs' playback streams linked to a capture of the runtime's) and `SystemClipboard` (text and copied files through the portal's Clipboard on the desktop's remote desktop session), ADR 0288; `StreamCloser.closeCrashed` on Windows too (ADR 0289); a thread's index of its isolated units (ADR 0290) is freed when its last unit goes, so `Async.runWorkers`' workers no longer leak it. No program changes meaning | — |
 | 0.95.41 | 2026-12-01 | `StreamCloser.closeCrashed(crash)` (`unsafe`) closes the descriptor a crashed isolated task held, which was otherwise never closed (ADR 0289); a crash counts its task's frame and what its maker gave it with `Isolation.given(task, bytes)` (ADR 0290). No program changes meaning | — |

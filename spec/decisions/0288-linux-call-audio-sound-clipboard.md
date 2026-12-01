@@ -77,3 +77,10 @@ program sharing its desktop already holds (ADR 0286).
     sound captured at rms 4589.
   - The window runtime compiles with gcc and clang, `-std=c11 -Wall -Wextra -Wcast-qual -Werror`, at -O0 and -O2;
     macOS's clang too.
+- 2026-12-01, the owner's sessions between a Fedora 45 PC (GNOME, PipeWire 1.6.9, its own microphone and speakers)
+  sharing its desktop and a Mac helping, in Cee Support built by this branch's compiler: voice both ways and the
+  microphone worked. The first clipboard test pasted a file copied in GNOME Files on the Mac as its path's text (the
+  draft had no files), which led to `files()`, `setFile` and no text while files are offered; then a file copied in
+  Finder pasted into a Files folder on Fedora, and a file copied in Files pasted into Finder (Cee Support's protocol
+  version 5 carrying it from the host). The URI list's encoding and decoding were checked on their own (spaces, `%`,
+  `#`, UTF-8, GNOME's "copy" line, another host's and `%00` URIs left out).

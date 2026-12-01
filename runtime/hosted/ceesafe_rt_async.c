@@ -2250,6 +2250,14 @@ static void cee_units_remove(uint64_t id) {
     uint32_t mask = cee_units_capacity - 1u;
     cee_units[hole] = NULL;
     cee_units_count -= 1u;
+    if (cee_units_count == 0u) {
+        /* A thread with no live units holds no index: a worker of Async.runWorkers ends with none, and its
+           thread-local table would otherwise be lost with it. */
+        ceesafe_platform_free(cee_units);
+        cee_units = NULL;
+        cee_units_capacity = 0u;
+        return;
+    }
     for (uint32_t j = (hole + 1u) & mask; cee_units[j] != NULL; j = (j + 1u) & mask) {
         uint32_t home = cee_units_home(cee_units[j]->id, cee_units_capacity);
         if (((j - home) & mask) >= ((j - hole) & mask)) {

@@ -3542,6 +3542,31 @@ fn main() -> i32 {
         Console.writeLine(styled.systemButtons().width > 0.0);
         return 0;
     }
+    if (mode == "panel") {
+        // A panel, hidden and shown, its work area and a frame (ADR 0293): a script run has no work area, takes the
+        // size and says it did not place it.
+        var panel = match (Window.openStyled("window_check panel", 8, 6, WindowSurface.Frames, WindowStyle.Panel)) {
+            Ok(w) => w,
+            Err(_) => { Console.writeLine("open failed"); return 1; }
+        };
+        panel.setVisible(false);
+        panel.setVisible(true);
+        let area = panel.workArea();
+        let placed = panel.setFrame(WindowArea { x: 1.0, y: 2.0, width: 20.0, height: 10.0 });
+        let refused = panel.setFrame(WindowArea { x: 0.0, y: 0.0, width: 0.0, height: 10.0 });
+        let size = panel.size();
+        Console.write("panel ");
+        Console.write(area.width == 0.0 && area.height == 0.0);
+        Console.write(" ");
+        Console.write(placed);
+        Console.write(" ");
+        Console.write(refused);
+        Console.write(" ");
+        Console.write(size.width);
+        Console.write("x");
+        Console.writeLine(size.height);
+        return 0;
+    }
     let surface = if (mode == "external") WindowSurface.External else WindowSurface.Frames;
     var window = match (Window.openWith("window_check surface", 8, 6, surface)) {
         Ok(w) => w,
@@ -3989,6 +4014,8 @@ def main():
             ("a scripted External window", [surface, "external"], "0 1 1", 0, False),
             ("a scripted window asking for its own title bar (ADR 0206)", [surface, "bar"], "bar false false false", 0,
              False),
+            ("a scripted panel: hidden, shown, no work area, a frame's size (ADR 0293)", [surface, "panel"],
+             "panel true false false 20x10", 0, False),
             ("openWith in the interpreter", [compiler, "run", "--interp", surface_source, "--", "external"],
              "open failed", 1, False),
         ]

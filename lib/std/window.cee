@@ -54,6 +54,12 @@ extern "C" {
     @effects()
     fn ceesafe_window_maximized(window: *mut void) -> i32;
     @effects(sleep)
+    fn ceesafe_window_set_visible(window: *mut void, visible: i32);
+    @effects()
+    fn ceesafe_window_work_area(window: *mut void, area: *mut f32);
+    @effects(sleep)
+    fn ceesafe_window_set_frame(window: *mut void, area: *f32) -> i32;
+    @effects(sleep)
     fn ceesafe_window_set_title(window: *mut void, title: *u8, length: u64);
     @effects(sleep)
     fn ceesafe_window_wait(window: *mut void);
@@ -355,6 +361,11 @@ public enum WindowStyle {
     /// The program, at the top of its content, giving the runtime its layout with `setTitleBar`. Where the system
     /// does not allow it the window is `System`'s, which `programTitleBar` says.
     ProgramTitleBar,
+    /// None: a panel (ADR 0293), a small window without a frame that the person neither moves nor resizes, kept
+    /// above other programs' windows, left out of the taskbar, the Dock and the window switcher, and not taking the
+    /// keyboard when it is shown or clicked. It opens in the work area's bottom right. On Wayland the compositor
+    /// places it and may put other windows above it.
+    Panel,
 }
 
 /// An area in points from the content's top left (`WindowTitleBar`). One of 0 by 0 is none.
@@ -604,6 +615,7 @@ public struct Window {
         let code: u32 = kind | match (style) {
             WindowStyle.System => 0u32,
             WindowStyle.ProgramTitleBar => 256u32, /* the style rides above the surface's number */
+            WindowStyle.Panel => 512u32,
         };
         var error: i32 = 0;
         let raw = unsafe { ceesafe_window_open(
@@ -1005,6 +1017,33 @@ public struct Window {
     /// Whether the window is maximized (ADR 0206); a change of it is a `Resized`.
     /// Safety: the runtime only reads the window's record.
     public fn maximized(borrow this) -> bool => unsafe { ceesafe_window_maximized(this.raw) } != 0;
+
+    /// Hides the window, or shows it again (ADR 0293). Hidden, it is open but not on the screen, in the taskbar or
+    /// the Dock's window list, and has no events; shown, it comes to the front (a panel without taking the keyboard)
+    /// and has a `Resized` at its size, so the program draws it.
+    /// Safety: the runtime only asks the system.
+    public fn setVisible(borrow mut this, visible: bool) {
+        unsafe { ceesafe_window_set_visible(this.raw, if (visible) 1 else 0); }
+    }
+
+    /// The work area of the screen the window is on (ADR 0293): x, y, width and height in points from the top left of
+    /// the desktop, without the menu bar, the Dock or the taskbar; all 0 where the system says none (Wayland, iOS,
+    /// Android).
+    /// Safety: the runtime writes four numbers.
+    public fn workArea(borrow this) -> WindowArea {
+        var area = [0.0f32; 4];
+        unsafe { ceesafe_window_work_area(this.raw, borrow mut area[0] as *mut f32); }
+        return WindowArea { x: area[0], y: area[1], width: area[2], height: area[3] };
+    }
+
+    /// Places the window's content at `area`, in `workArea`'s points, and makes it that size (ADR 0293); the size
+    /// comes back as a `Resized`. False where only the size was taken (Wayland, where the compositor places windows) or
+    /// nothing was (iOS, Android, a side under 1 point or over the greatest).
+    /// Safety: the runtime reads four numbers during the call.
+    public fn setFrame(borrow mut this, area: WindowArea) -> bool {
+        let values = [area.x, area.y, area.width, area.height];
+        return unsafe { ceesafe_window_set_frame(this.raw, values[..].ptr) } != 0;
+    }
 
     /// Returns about 1/60 s after the previous call, or earlier when an event arrives or the window is woken
     /// (`WindowWaker`, ADR 0142).

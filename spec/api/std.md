@@ -6274,6 +6274,7 @@ The pointer's shape over the content.
 public enum WindowStyle {
     System,
     ProgramTitleBar,
+    Panel,
 }
 ```
 
@@ -6826,6 +6827,39 @@ public fn maximized(borrow this) -> bool
 
 Whether the window is maximized (ADR 0206); a change of it is a `Resized`.
 Safety: the runtime only reads the window's record.
+
+### Window.setVisible
+
+```ceesafe
+public fn setVisible(borrow mut this, visible: bool)
+```
+
+Hides the window, or shows it again (ADR 0293). Hidden, it is open but not on the screen, in the taskbar or
+the Dock's window list, and has no events; shown, it comes to the front (a panel without taking the keyboard)
+and has a `Resized` at its size, so the program draws it.
+Safety: the runtime only asks the system.
+
+### Window.workArea
+
+```ceesafe
+public fn workArea(borrow this) -> WindowArea
+```
+
+The work area of the screen the window is on (ADR 0293): x, y, width and height in points from the top left of
+the desktop, without the menu bar, the Dock or the taskbar; all 0 where the system says none (Wayland, iOS,
+Android).
+Safety: the runtime writes four numbers.
+
+### Window.setFrame
+
+```ceesafe
+public fn setFrame(borrow mut this, area: WindowArea) -> bool
+```
+
+Places the window's content at `area`, in `workArea`'s points, and makes it that size (ADR 0293); the size
+comes back as a `Resized`. False where only the size was taken (Wayland, where the compositor places windows) or
+nothing was (iOS, Android, a side under 1 point or over the greatest).
+Safety: the runtime reads four numbers during the call.
 
 ### Window.waitFrame
 

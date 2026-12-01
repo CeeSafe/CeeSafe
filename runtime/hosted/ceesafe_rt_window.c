@@ -467,6 +467,9 @@ struct cee_window {
        points (its height, then the minimize, maximize, close and menu boxes, x, y, width, height each); whether the
        window is maximized, or tiled or fullscreen (no edge resizes then). */
     int wants_bar, program_bar, maximized, tiled;
+    /* ADR 0293: a panel (WindowStyle.Panel: no frame, above other programs' windows, not taking the keyboard when
+       shown, not in the taskbar or Dock), and whether the program has hidden the window (setVisible). */
+    int panel, hidden;
     /* The area the system's own buttons take in the program's bar, in points from the content's top left (macOS's
        traffic lights, with their margins); 0 by 0 where the program draws them. */
     float sys_buttons[4];
@@ -533,6 +536,9 @@ void ceesafe_window_set_title_bar(void *window, const float *bar);
 void ceesafe_window_minimize(void *window);
 void ceesafe_window_toggle_maximized(void *window);
 int32_t ceesafe_window_maximized(void *window);
+void ceesafe_window_set_visible(void *window, int32_t visible);
+void ceesafe_window_work_area(void *window, float *area);
+int32_t ceesafe_window_set_frame(void *window, const float *area);
 void ceesafe_window_set_return_key(void *window, int32_t key);
 int32_t ceesafe_window_app_event(void *window);
 int32_t ceesafe_window_set_access(void *window, const void *nodes, uint32_t count, const uint8_t *text, uint32_t length);
@@ -6163,6 +6169,15 @@ static signed char cee_mac_accepts_first_responder(cee_id self, cee_sel cmd) {
     return 1;
 }
 
+/* A panel's first click acts (ADR 0293): the panel does not become the key window, so every click would otherwise be
+   only a first one. Other windows' first click brings them forward, as AppKit's own do. */
+static signed char cee_mac_accepts_first_mouse(cee_id self, cee_sel cmd, cee_id event) {
+    (void)cmd;
+    (void)event;
+    struct cee_window *w = cee_mac_owner(cee_send(self, "window"));
+    return w != NULL && w->panel;
+}
+
 /* The wake source's callback (ADR 0142), on the main thread inside the run loop AppKit's wait runs: an
    application-defined event, which ends nextEventMatchingMask: and which the pump drops. */
 static void cee_mac_wake_perform(void *info) {
@@ -6938,6 +6953,7 @@ static int cee_mac_load(void) {
         cee_objc.add_method(view, cee_mac_sel("doCommandBySelector:"), (cee_fn)cee_mac_do_command, "v@::");
         cee_objc.add_method(view, cee_mac_sel("acceptsFirstResponder"), (cee_fn)cee_mac_accepts_first_responder,
                             "c@:");
+        cee_objc.add_method(view, cee_mac_sel("acceptsFirstMouse:"), (cee_fn)cee_mac_accepts_first_mouse, "c@:@");
         /* An NSDraggingDestination for file URLs (ADR 0150). */
         cee_objc.add_method(view, cee_mac_sel("draggingEntered:"), (cee_fn)cee_mac_dragging_entered, "Q@:@");
         cee_objc.add_method(view, cee_mac_sel("draggingUpdated:"), (cee_fn)cee_mac_dragging_updated, "Q@:@");
@@ -7050,6 +7066,68 @@ static int cee_mac_load(void) {
     return cee_objc.state == 1;
 }
 
+/* ADR 0293: the work area of the screen a window is on (the main one before it is shown), in points from the top
+   left of the screen with the menu bar, y going down: AppKit's visibleFrame, without the menu bar and the Dock. */
+static cee_rect cee_mac_work_area(cee_id window) {
+    cee_id screen = window != NULL ? cee_send(window, "screen") : NULL;
+    if (screen == NULL) {
+        screen = cee_send(cee_mac_cls("NSScreen"), "mainScreen");
+    }
+    cee_id screens = cee_send(cee_mac_cls("NSScreen"), "screens");
+    cee_id first = screens != NULL && cee_send_ulong(screens, "count") > 0 ? cee_send_id_ulong(screens, "objectAtIndex:", 0)
+                                                                         : screen;
+    cee_rect none = {{0.0, 0.0}, {0.0, 0.0}};
+    if (screen == NULL || first == NULL) {
+        return none;
+    }
+    cee_rect area = cee_send_rect(screen, "visibleFrame");
+    double top = cee_send_rect(first, "frame").size.height; /* AppKit's y goes up from the first screen's bottom */
+    area.origin.y = top - (area.origin.y + area.size.height);
+    return area;
+}
+
+/* A content area in those points made the window's: its frame, in AppKit's coordinates. */
+static void cee_mac_set_frame(struct cee_window *w, cee_rect content) {
+    struct cee_mac *m = (struct cee_mac *)w->native;
+    cee_id screens = cee_send(cee_mac_cls("NSScreen"), "screens");
+    if (screens == NULL || cee_send_ulong(screens, "count") == 0) {
+        return;
+    }
+    double top = cee_send_rect(cee_send_id_ulong(screens, "objectAtIndex:", 0), "frame").size.height;
+    content.origin.y = top - content.origin.y - content.size.height;
+    cee_rect frame = cee_send_rect_rect(m->window, "frameRectForContentRect:", content);
+    ((void (*)(cee_id, cee_sel, cee_rect, signed char))cee_objc.send)(m->window, cee_mac_sel("setFrame:display:"),
+                                                                       frame, 1);
+}
+
+/* A panel (ADR 0293): floating over other applications' windows, on every Space and beside full-screen ones, out of
+   the window cycle, not hidden when the application is not active; transparent round corners with a shadow; its
+   picture kept at the top left while a resize waits for the next frame; shown without becoming key or activating the
+   application, in the work area's bottom right. */
+static void cee_mac_panel(struct cee_window *w, cee_id window, cee_id layer) {
+    cee_send_v_bool(window, "setFloatingPanel:", 1);
+    cee_send_v_long(window, "setLevel:", 3 /* NSFloatingWindowLevel */);
+    cee_send_v_bool(window, "setHidesOnDeactivate:", 0);
+    cee_send_v_bool(window, "setBecomesKeyOnlyIfNeeded:", 1);
+    cee_send_v_long(window, "setCollectionBehavior:",
+                    (1L << 0) /* CanJoinAllSpaces */ | (1L << 4) /* Stationary */ | (1L << 6) /* IgnoresCycle */ |
+                        (1L << 8) /* FullScreenAuxiliary */);
+    cee_send_v_bool(window, "setOpaque:", 0);
+    cee_send_v_id(window, "setBackgroundColor:", cee_send(cee_mac_cls("NSColor"), "clearColor"));
+    cee_send_v_bool(window, "setHasShadow:", 1);
+    ((void (*)(cee_id, cee_sel, double))cee_objc.send)(layer, cee_mac_sel("setCornerRadius:"), 10.0);
+    cee_send_v_bool(layer, "setMasksToBounds:", 1);
+    cee_send_v_id(layer, "setContentsGravity:", cee_nsstring("topLeft"));
+    cee_rect area = cee_mac_work_area(NULL);
+    if (area.size.width > 0.0 && area.size.height > 0.0) {
+        cee_rect place = {{area.origin.x + area.size.width - (double)w->width - 16.0,
+                           area.origin.y + area.size.height - (double)w->height - 16.0},
+                          {(double)w->width, (double)w->height}};
+        cee_mac_set_frame(w, place);
+    }
+    cee_send_v(window, "orderFrontRegardless");
+}
+
 static int cee_native_open(struct cee_window *w, const char *title) {
     if (!cee_mac_load()) {
         return CEE_WINDOW_NO_DISPLAY;
@@ -7068,11 +7146,12 @@ static int cee_native_open(struct cee_window *w, const char *title) {
     }
     void *pool = cee_objc.pool_push();
     cee_rect frame = {{0.0, 0.0}, {(double)w->width, (double)w->height}};
-    cee_id window = cee_send(cee_mac_cls("NSWindow"), "alloc");
+    cee_id window = cee_send(cee_mac_cls(w->panel ? "NSPanel" : "NSWindow"), "alloc");
     /* Titled, closable, miniaturizable, resizable; for the program's title bar (ADR 0206) also a full-size content
-       view; buffered backing. */
+       view; a panel (ADR 0293) borderless and non-activating; buffered backing. */
     w->program_bar = w->wants_bar;
-    unsigned long style = 15ul | (w->program_bar ? 1ul << 15 /* NSWindowStyleMaskFullSizeContentView */ : 0ul);
+    unsigned long style = w->panel ? 1ul << 7 /* NSWindowStyleMaskNonactivatingPanel, borderless */
+                                   : 15ul | (w->program_bar ? 1ul << 15 /* FullSizeContentView */ : 0ul);
     window = ((cee_id(*)(cee_id, cee_sel, cee_rect, unsigned long, unsigned long, signed char))cee_objc.send)(
         window, cee_mac_sel("initWithContentRect:styleMask:backing:defer:"), frame, style, 2ul, 0);
     if (window == NULL) {
@@ -7113,10 +7192,14 @@ static int cee_native_open(struct cee_window *w, const char *title) {
     cee_id layer = cee_send(m->view, "layer");
     cee_send_v_id(layer, "setContentsGravity:", *cee_objc.gravity_resize);
     cee_send_v_id(layer, "setBackgroundColor:", NULL);
-    cee_send_v(window, "center");
     cee_send_bool_id(window, "makeFirstResponder:", m->view);
-    cee_send_v_id(window, "makeKeyAndOrderFront:", NULL);
-    cee_send_v_bool(cee_objc.app, "activateIgnoringOtherApps:", 1);
+    if (w->panel) {
+        cee_mac_panel(w, window, layer);
+    } else {
+        cee_send_v(window, "center");
+        cee_send_v_id(window, "makeKeyAndOrderFront:", NULL);
+        cee_send_v_bool(cee_objc.app, "activateIgnoringOtherApps:", 1);
+    }
     w->scale = (float)cee_send_double(window, "backingScaleFactor");
     cee_mac_place_buttons(w);
     cee_objc.pool_pop(pool);
@@ -10584,6 +10667,57 @@ static wchar_t *cee_win32_wide(const char *text) {
     return wide;
 }
 
+/* ADR 0293: the work area (the monitor's, without the taskbar) of the monitor the window is on, in its points. */
+static void cee_win32_work_area(struct cee_window *w, HWND hwnd, float *area) {
+    MONITORINFO info;
+    memset(&info, 0, sizeof info);
+    info.cbSize = sizeof info;
+    area[0] = area[1] = area[2] = area[3] = 0.0f;
+    if (GetMonitorInfoW(MonitorFromWindow(hwnd, 2 /* MONITOR_DEFAULTTONEAREST */), &info)) {
+        float scale = w->scale > 0.0f ? w->scale : 1.0f;
+        area[0] = (float)info.rcWork.left / scale;
+        area[1] = (float)info.rcWork.top / scale;
+        area[2] = (float)(info.rcWork.right - info.rcWork.left) / scale;
+        area[3] = (float)(info.rcWork.bottom - info.rcWork.top) / scale;
+    }
+}
+
+/* A content area in points made the window's: its frame around it (a program's bar keeps no caption), placed without
+   activating it or changing its order. */
+static void cee_win32_set_frame(struct cee_window *w, HWND hwnd, const float *area) {
+    float scale = w->scale > 0.0f ? w->scale : 1.0f;
+    LONG left = (LONG)(area[0] * scale + 0.5f), top = (LONG)(area[1] * scale + 0.5f);
+    LONG width = (LONG)(area[2] * scale + 0.5f), height = (LONG)(area[3] * scale + 0.5f);
+    RECT r = {left, top, left + width, top + height};
+    AdjustWindowRectEx(&r, (DWORD)GetWindowLongPtrW(hwnd, GWL_STYLE), FALSE,
+                       (DWORD)GetWindowLongPtrW(hwnd, GWL_EXSTYLE));
+    if (w->program_bar) {
+        r.top = top;
+    }
+    SetWindowPos(hwnd, NULL, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
+}
+
+/* A panel's place, the work area's bottom right, and Windows 11's round corners (DWM's corner preference, which
+   earlier Windows does not have: the corners stay square there). */
+static void cee_win32_panel(struct cee_window *w, HWND hwnd) {
+    HMODULE dwm = LoadLibraryW(L"dwmapi.dll");
+    FARPROC p = dwm != NULL ? GetProcAddress(dwm, "DwmSetWindowAttribute") : NULL;
+    if (p != NULL) {
+        typedef LONG(WINAPI * set_attribute)(HWND, DWORD, const void *, DWORD);
+        set_attribute f;
+        memcpy(&f, &p, sizeof f);
+        DWORD round = 2; /* DWMWCP_ROUND */
+        f(hwnd, 33 /* DWMWA_WINDOW_CORNER_PREFERENCE */, &round, sizeof round);
+    }
+    float area[4];
+    cee_win32_work_area(w, hwnd, area);
+    if (area[2] > 0.0f && area[3] > 0.0f) {
+        float place[4] = {area[0] + area[2] - (float)w->width - 16.0f, area[1] + area[3] - (float)w->height - 16.0f,
+                          (float)w->width, (float)w->height};
+        cee_win32_set_frame(w, hwnd, place);
+    }
+}
+
 static int cee_native_open(struct cee_window *w, const char *title) {
     HINSTANCE instance = GetModuleHandleW(NULL);
     if (!cee_win32_registered) {
@@ -10615,9 +10749,12 @@ static int cee_native_open(struct cee_window *w, const char *title) {
         ceesafe_platform_free(wide);
         return CEE_WINDOW_RESOURCES;
     }
-    DWORD style = WS_OVERLAPPEDWINDOW;
-    HWND hwnd = CreateWindowExW(0, cee_win32_class, wide, style, CW_USEDEFAULT, CW_USEDEFAULT, 640, 480, NULL, NULL,
-                                instance, NULL);
+    /* A panel (ADR 0293): a popup without a frame, above other windows, left out of the taskbar and Alt+Tab, and not
+       activated when shown or clicked. */
+    DWORD style = w->panel ? WS_POPUP : WS_OVERLAPPEDWINDOW;
+    DWORD extended = w->panel ? WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE : 0;
+    HWND hwnd = CreateWindowExW(extended, cee_win32_class, wide, style, CW_USEDEFAULT, CW_USEDEFAULT, 640, 480, NULL,
+                                NULL, instance, NULL);
     ceesafe_platform_free(wide);
     if (hwnd == NULL) {
         ceesafe_platform_free(n);
@@ -10628,7 +10765,7 @@ static int cee_native_open(struct cee_window *w, const char *title) {
     w->scale = cee_win32_scale(hwnd);
     w->program_bar = w->wants_bar; /* ADR 0206: the caption goes at WM_NCCALCSIZE */
     RECT r = {0, 0, (LONG)((float)w->width * w->scale + 0.5f), (LONG)((float)w->height * w->scale + 0.5f)};
-    AdjustWindowRectEx(&r, style, FALSE, 0);
+    AdjustWindowRectEx(&r, style, FALSE, extended);
     if (w->program_bar) {
         /* The content and the frame's left, right and bottom borders: no caption above it. */
         r.top = 0;
@@ -10637,8 +10774,13 @@ static int cee_native_open(struct cee_window *w, const char *title) {
     SetWindowLongPtrW(hwnd, GWLP_USERDATA, (LONG_PTR)w);
     SetWindowPos(hwnd, NULL, 0, 0, r.right - r.left, r.bottom - r.top,
                  SWP_NOMOVE | SWP_NOZORDER | SWP_FRAMECHANGED); /* the frame asked again: WM_NCCALCSIZE */
-    ShowWindow(hwnd, SW_SHOW);
-    SetForegroundWindow(hwnd);
+    if (w->panel) {
+        cee_win32_panel(w, hwnd);
+        ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+    } else {
+        ShowWindow(hwnd, SW_SHOW);
+        SetForegroundWindow(hwnd);
+    }
     UpdateWindow(hwnd);
     cee_win32_drop_open(w);
     return 0;
@@ -18543,6 +18685,8 @@ static struct {
                                     unsigned long, unsigned long);
     int (*select_input)(cee_x_display *, cee_xid, long);
     int (*map_window)(cee_x_display *, cee_xid);
+    int (*unmap_window)(cee_x_display *, cee_xid);
+    int (*move_resize_window)(cee_x_display *, cee_xid, int, int, unsigned int, unsigned int);
     int (*destroy_window)(cee_x_display *, cee_xid);
     int (*store_name)(cee_x_display *, cee_xid, const char *);
     unsigned long (*intern_atom)(cee_x_display *, const char *, int);
@@ -18694,6 +18838,9 @@ static int cee_x_load(void) {
           "XCreateSimpleWindow")
     CEE_X(select_input, int (*)(cee_x_display *, cee_xid, long), "XSelectInput")
     CEE_X(map_window, int (*)(cee_x_display *, cee_xid), "XMapWindow")
+    CEE_X(unmap_window, int (*)(cee_x_display *, cee_xid), "XUnmapWindow")
+    CEE_X(move_resize_window, int (*)(cee_x_display *, cee_xid, int, int, unsigned int, unsigned int),
+          "XMoveResizeWindow")
     CEE_X(destroy_window, int (*)(cee_x_display *, cee_xid), "XDestroyWindow")
     CEE_X(store_name, int (*)(cee_x_display *, cee_xid, const char *), "XStoreName")
     CEE_X(intern_atom, unsigned long (*)(cee_x_display *, const char *, int), "XInternAtom")
@@ -22118,6 +22265,18 @@ static void cee_wl_wait(struct pollfd *fds, nfds_t count, double seconds) {
     }
 }
 
+/* A panel's size is its own (ADR 0293): xdg_toplevel's least and greatest sizes both the window's, so the compositor
+   neither resizes nor tiles it. */
+static void cee_wl_fix_size(struct cee_window *w) {
+    struct cee_wl_window *ww = cee_wl_of(w);
+    if (ww == NULL || ww->toplevel == NULL) {
+        return;
+    }
+    uint32_t v = cee_wl.get_version(ww->toplevel);
+    cee_wl.marshal_flags(ww->toplevel, 7 /* set_max_size */, NULL, v, 0, (int32_t)w->width, (int32_t)w->height);
+    cee_wl.marshal_flags(ww->toplevel, 8 /* set_min_size */, NULL, v, 0, (int32_t)w->width, (int32_t)w->height);
+}
+
 static int cee_wl_open(struct cee_window *w, const char *title) {
     if (!cee_wl_connect()) {
         return CEE_WINDOW_NO_DISPLAY;
@@ -22155,14 +22314,16 @@ static int cee_wl_open(struct cee_window *w, const char *title) {
     }
     /* A program's own title bar (ADR 0206): no libdecor frame; a compositor that draws decorations is asked for none. */
     w->program_bar = w->wants_bar;
-    if (cee_wls.decor == NULL && !w->wants_bar && cee_wls.decoration_manager == NULL && cee_wl_load_decor()) {
+    /* A panel (ADR 0293) has no title bar at all: no libdecor frame, and none asked of the compositor. */
+    int bare = w->wants_bar || w->panel;
+    if (cee_wls.decor == NULL && !bare && cee_wls.decoration_manager == NULL && cee_wl_load_decor()) {
         cee_wl_cairo_plugin();
         /* Should libdecor still take its GTK plugin, GTK's accessibility bridge would make this process a second
            application for readers beside the runtime's own (ADR 0164 §11). */
         setenv("NO_AT_BRIDGE", "1", 0);
         cee_wls.decor = cee_wl.decor_new(cee_wls.display, &cee_wl_decor_interface);
     }
-    if (cee_wls.decor != NULL && !w->wants_bar) {
+    if (cee_wls.decor != NULL && !bare) {
         ww->frame = cee_wl.decor_decorate(cee_wls.decor, ww->surface, &cee_wl_frame_interface, w);
     }
     if (ww->frame != NULL) {
@@ -22184,7 +22345,10 @@ static int cee_wl_open(struct cee_window *w, const char *title) {
                                                   &cee_decoration_interface, 1, 0, NULL, ww->toplevel);
             cee_wl.add_listener(ww->decoration, cee_wl_decoration_listener, w);
             cee_wl.marshal_flags(ww->decoration, 1 /* set_mode */, NULL, 1, 0,
-                                 w->wants_bar ? 1u /* client-side */ : 2u /* server-side */);
+                                 bare ? 1u /* client-side */ : 2u /* server-side */);
+        }
+        if (w->panel) {
+            cee_wl_fix_size(w);
         }
         cee_wl.marshal_flags(ww->surface, 6 /* commit */, NULL, cee_wl.get_version(ww->surface), 0);
     }
@@ -22315,6 +22479,9 @@ static struct cee_wl_buffer *cee_wl_buffer_for(struct cee_wl_window *ww, uint32_
 static int32_t cee_wl_present(struct cee_window *w, const uint32_t *pixels, uint32_t width, uint32_t height,
                               const struct cee_window_box *boxes, size_t count) {
     struct cee_wl_window *ww = cee_wl_of(w);
+    if (w->hidden || !ww->configured) {
+        return 0; /* a buffer would map it again (ADR 0293); showing it asks the program for a frame */
+    }
     struct cee_wl_buffer *b = cee_wl_buffer_for(ww, width, height);
     if (b == NULL) {
         return -CEE_WINDOW_RESOURCES;
@@ -22439,6 +22606,47 @@ static void cee_wl_toggle_maximized(struct cee_window *w) {
     }
 }
 
+/* ADR 0293: hidden, the surface has no buffer, which unmaps its toplevel (libdecor's frame with it); shown, it is
+   committed without one, which is the initial commit again, and is mapped by the program's next frame after the
+   compositor's configure (cee_wl_present waits for it). */
+static void cee_wl_set_visible(struct cee_window *w, int visible) {
+    struct cee_wl_window *ww = cee_wl_of(w);
+    if (ww == NULL) {
+        return;
+    }
+    uint32_t sv = cee_wl.get_version(ww->surface);
+    if (!visible) {
+        cee_wl.marshal_flags(ww->surface, 1 /* attach */, NULL, sv, 0, NULL, 0, 0);
+        cee_wl.marshal_flags(ww->surface, 6 /* commit */, NULL, sv, 0);
+        ww->configured = 0;
+        cee_wl.flush(cee_wls.display);
+        return;
+    }
+    cee_wl.marshal_flags(ww->surface, 6 /* commit */, NULL, sv, 0);
+    double deadline = cee_window_now() + 2.0;
+    while (!ww->configured && cee_window_now() < deadline) {
+        cee_wl.roundtrip(cee_wls.display);
+        if (cee_wls.decor != NULL) {
+            cee_wl.decor_dispatch(cee_wls.decor, 0);
+        }
+    }
+}
+
+/* Wayland lets no program place its windows (ADR 0293): a window without libdecor's frame takes the size, a panel
+   keeping it as its least and greatest; 0, as the place is not taken. */
+static int32_t cee_wl_set_frame(struct cee_window *w, uint32_t width, uint32_t height) {
+    struct cee_wl_window *ww = cee_wl_of(w);
+    if (ww == NULL || ww->frame != NULL) {
+        return 0;
+    }
+    cee_window_resized(w, width, height);
+    if (w->panel) {
+        cee_wl_fix_size(w);
+        cee_wl.flush(cee_wls.display);
+    }
+    return 0;
+}
+
 /* ---- A title bar the program draws, on X11 (ADR 0206 step 3): the window manager draws no frame (_MOTIF_WM_HINTS,
    decorations none) and does what only it can when the runtime asks it, as EWMH says: moving and resizing by the
    pointer (_NET_WM_MOVERESIZE), the window menu (_GTK_SHOW_WINDOW_MENU, GNOME's and KDE's), maximizing
@@ -22505,6 +22713,84 @@ static void cee_x_toggle_maximized(struct cee_window *w) {
 static void cee_x_minimize(struct cee_window *w) {
     struct cee_x11 *n = (struct cee_x11 *)w->native;
     cee_x_ask_wm(n, n->wm_change_state, 3 /* IconicState */, 0, 0, 0, 0);
+}
+
+/* ADR 0293: the desktop's work area (EWMH's _NET_WORKAREA for the current desktop), in pixels, which are X11's points;
+   0 when the window manager gives none. */
+static int cee_x_work_area(struct cee_x11 *n, long *area) {
+    cee_xid root = cee_x.root_window(n->display, n->screen);
+    unsigned long type = 0, count = 0, after = 0, desktop = 0;
+    int format = 0, found = 0;
+    unsigned char *data = NULL;
+    if (cee_x.get_window_property(n->display, root, cee_x.intern_atom(n->display, "_NET_CURRENT_DESKTOP", 0), 0, 1, 0,
+                                  6 /* XA_CARDINAL */, &type, &format, &count, &after, &data) == 0 &&
+        data != NULL && count == 1 && format == 32) {
+        desktop = *(const unsigned long *)data;
+    }
+    if (data != NULL) {
+        cee_x.release(data);
+        data = NULL;
+    }
+    if (cee_x.get_window_property(n->display, root, cee_x.intern_atom(n->display, "_NET_WORKAREA", 0), 0, 4096, 0,
+                                  6 /* XA_CARDINAL */, &type, &format, &count, &after, &data) == 0 &&
+        data != NULL && format == 32 && count >= 4) {
+        const long *values = (const long *)data; /* format 32 is longs */
+        unsigned long at = desktop * 4u + 4u <= count ? desktop * 4u : 0u;
+        for (int k = 0; k < 4; k++) {
+            area[k] = values[at + (unsigned long)k];
+        }
+        found = area[2] > 0 && area[3] > 0;
+    }
+    if (data != NULL) {
+        cee_x.release(data);
+    }
+    return found;
+}
+
+/* The window's place and size asked of the window manager (WM_NORMAL_HINTS, a panel's least and greatest sizes its
+   own), then made: the hints first, as a window manager reads them at the map or the change. */
+static void cee_x_place(struct cee_window *w, struct cee_x11 *n, long x, long y, unsigned long width,
+                        unsigned long height) {
+    long hints[18];
+    memset(hints, 0, sizeof hints);
+    hints[0] = 1L /* USPosition */ | 2L /* USSize */ | (w->panel ? 16L /* PMinSize */ | 32L /* PMaxSize */ : 0L) |
+               512L /* PWinGravity */;
+    hints[1] = x;
+    hints[2] = y;
+    hints[3] = (long)width;
+    hints[4] = (long)height;
+    hints[5] = hints[7] = (long)width;
+    hints[6] = hints[8] = (long)height;
+    hints[17] = 10L; /* StaticGravity: the place is the content's, not the frame's */
+    cee_x.change_property(n->display, n->window, 40 /* XA_WM_NORMAL_HINTS */, 41 /* XA_WM_SIZE_HINTS */, 32,
+                          0 /* PropModeReplace */, (const unsigned char *)hints, 18);
+    cee_x.move_resize_window(n->display, n->window, (int)x, (int)y, (unsigned int)width, (unsigned int)height);
+    cee_x.flush(n->display);
+}
+
+/* A panel on X11 (ADR 0293): no frame (_MOTIF_WM_HINTS), a utility window kept above the others and left out of the
+   taskbar and pager (EWMH), not given the keyboard (WM_HINTS' input false), placed in the work area's bottom right. */
+static void cee_x_panel(struct cee_window *w, struct cee_x11 *n) {
+    unsigned long motif_hints[5] = {2ul /* decorations */, 0ul, 0ul /* none */, 0ul, 0ul};
+    unsigned long motif = cee_x.intern_atom(n->display, "_MOTIF_WM_HINTS", 0);
+    cee_x.change_property(n->display, n->window, motif, motif, 32, 0, (const unsigned char *)motif_hints, 5);
+    unsigned long kind = cee_x.intern_atom(n->display, "_NET_WM_WINDOW_TYPE_UTILITY", 0);
+    cee_x.change_property(n->display, n->window, cee_x.intern_atom(n->display, "_NET_WM_WINDOW_TYPE", 0),
+                          4 /* XA_ATOM */, 32, 0, (const unsigned char *)&kind, 1);
+    unsigned long states[4] = {cee_x.intern_atom(n->display, "_NET_WM_STATE_ABOVE", 0),
+                               cee_x.intern_atom(n->display, "_NET_WM_STATE_SKIP_TASKBAR", 0),
+                               cee_x.intern_atom(n->display, "_NET_WM_STATE_SKIP_PAGER", 0),
+                               cee_x.intern_atom(n->display, "_NET_WM_STATE_STICKY", 0)};
+    cee_x.change_property(n->display, n->window, cee_x.intern_atom(n->display, "_NET_WM_STATE", 0), 4 /* XA_ATOM */,
+                          32, 0, (const unsigned char *)states, 4);
+    long wm_hints[9] = {1L /* InputHint */, 0L /* no keyboard */, 0, 0, 0, 0, 0, 0, 0};
+    cee_x.change_property(n->display, n->window, 35 /* XA_WM_HINTS */, 35 /* XA_WM_HINTS */, 32, 0,
+                          (const unsigned char *)wm_hints, 9);
+    long area[4];
+    if (cee_x_work_area(n, area)) {
+        cee_x_place(w, n, area[0] + area[2] - (long)w->width - 16, area[1] + area[3] - (long)w->height - 16,
+                    w->width, w->height);
+    }
 }
 
 /* Whether the window is maximized, from its _NET_WM_STATE, kept for every window; a change is a Resized. */
@@ -22700,6 +22986,9 @@ static int cee_native_open(struct cee_window *w, const char *title) {
                           (const unsigned char *)&version, 1);
     cee_x_title(display, n->window, n->utf8_atom, title);
     cee_x_program_bar(w, n);
+    if (w->panel) {
+        cee_x_panel(w, n);
+    }
     cee_x.map_window(display, n->window);
     cee_x.flush(display);
     size_t title_length = strlen(title);
@@ -23922,9 +24211,9 @@ static char *cee_window_cstring(const uint8_t *text, uint64_t length) {
 void *ceesafe_window_open(const uint8_t *title, uint64_t length, uint32_t width, uint32_t height, uint32_t surface,
                           int32_t *error) {
     *error = 0;
-    uint32_t style = surface >> 8; /* WindowStyle (ADR 0206), above the surface's number */
+    uint32_t style = surface >> 8; /* WindowStyle (ADR 0206; Panel, ADR 0293), above the surface's number */
     surface &= 0xffu;
-    if (style > 1u) {
+    if (style > 2u) {
         *error = CEE_WINDOW_UNSUPPORTED;
         return NULL;
     }
@@ -23953,6 +24242,7 @@ void *ceesafe_window_open(const uint8_t *title, uint64_t length, uint32_t width,
     w->height = height;
     w->external = surface == CEE_SURFACE_EXTERNAL;
     w->wants_bar = style == 1u;
+    w->panel = style == 2u;
     w->scale = 1.0f;
     w->focused = 1;
     w->text_input = -1;
@@ -24469,6 +24759,127 @@ void ceesafe_window_set_title_bar(void *window, const float *bar) {
 }
 
 int32_t ceesafe_window_maximized(void *window) { return ((struct cee_window *)window)->maximized; }
+
+/* ---- Showing, hiding and placing a window (ADR 0293) ---------------------------------------------------------------
+   Hidden, a window is not on the screen, in the taskbar or the Dock's window list, and gets no events, but stays
+   open; shown again, a panel does not take the keyboard and any other window comes to the front with it. A shown
+   window is RESIZED at its own size, so the program presents a frame (on Wayland that frame maps it). */
+void ceesafe_window_set_visible(void *window, int32_t visible) {
+    struct cee_window *w = (struct cee_window *)window;
+    int hide = visible == 0;
+    if (hide == w->hidden) {
+        return;
+    }
+    w->hidden = hide;
+    if (!w->scripted && w->native != NULL) {
+#if (defined(__linux__) || defined(__FreeBSD__)) && !defined(__ANDROID__)
+        if (cee_wl_of(w) != NULL) {
+            cee_wl_set_visible(w, !hide);
+        } else {
+            struct cee_x11 *n = (struct cee_x11 *)w->native;
+            if (hide) {
+                cee_x.unmap_window(n->display, n->window);
+            } else {
+                cee_x.map_window(n->display, n->window);
+            }
+            cee_x.flush(n->display);
+        }
+#elif defined(_WIN32)
+        HWND hwnd = ((struct cee_win32 *)w->native)->hwnd;
+        ShowWindow(hwnd, hide ? SW_HIDE : w->panel ? SW_SHOWNOACTIVATE : SW_SHOW);
+        if (!hide && !w->panel) {
+            SetForegroundWindow(hwnd);
+        }
+#elif defined(__APPLE__) && !defined(CEE_WINDOW_UIKIT)
+        void *pool = cee_objc.pool_push();
+        cee_id nswindow = ((struct cee_mac *)w->native)->window;
+        if (hide) {
+            cee_send_v_id(nswindow, "orderOut:", NULL);
+        } else if (w->panel) {
+            cee_send_v(nswindow, "orderFrontRegardless");
+        } else {
+            cee_send_v_id(nswindow, "makeKeyAndOrderFront:", NULL);
+            cee_send_v_bool(cee_objc.app, "activateIgnoringOtherApps:", 1);
+        }
+        cee_objc.pool_pop(pool);
+#endif
+    }
+    if (!hide) {
+        cee_window_push(w, CEE_EVENT_RESIZED, (int32_t)w->width, (int32_t)w->height, 0, 0, 0.0f, 0.0f);
+    }
+}
+
+/* The work area of the screen the window is on, x, y, width, height in points from the top left of the desktop
+   (macOS: of the screen with the menu bar; Windows: of the primary monitor; X11: of the root window), without the
+   menu bar, Dock or taskbar; all 0 where the system says none (Wayland, a scripted window, iOS, Android). */
+void ceesafe_window_work_area(void *window, float *area) {
+    struct cee_window *w = (struct cee_window *)window;
+    area[0] = area[1] = area[2] = area[3] = 0.0f;
+    if (w->scripted || w->native == NULL) {
+        return;
+    }
+#if (defined(__linux__) || defined(__FreeBSD__)) && !defined(__ANDROID__)
+    long found[4];
+    if (cee_wl_of(w) == NULL && cee_x_work_area((struct cee_x11 *)w->native, found)) {
+        for (int k = 0; k < 4; k++) {
+            area[k] = (float)found[k];
+        }
+    }
+#elif defined(_WIN32)
+    cee_win32_work_area(w, ((struct cee_win32 *)w->native)->hwnd, area);
+#elif defined(__APPLE__) && !defined(CEE_WINDOW_UIKIT)
+    void *pool = cee_objc.pool_push();
+    cee_rect r = cee_mac_work_area(((struct cee_mac *)w->native)->window);
+    cee_objc.pool_pop(pool);
+    area[0] = (float)r.origin.x;
+    area[1] = (float)r.origin.y;
+    area[2] = (float)r.size.width;
+    area[3] = (float)r.size.height;
+#endif
+}
+
+/* The window's content placed at x, y with that width and height, in the work area's points: 1 when it was placed;
+   0 when only the size was taken (Wayland, a scripted window) or nothing (iOS, Android, a size under 1 or beyond
+   CEE_WINDOW_MAX_SIDE). The size comes back as RESIZED, as a resize by the person would. */
+int32_t ceesafe_window_set_frame(void *window, const float *area) {
+    struct cee_window *w = (struct cee_window *)window;
+    if (!(area[2] >= 1.0f && area[3] >= 1.0f && area[2] <= (float)CEE_WINDOW_MAX_SIDE &&
+          area[3] <= (float)CEE_WINDOW_MAX_SIDE && area[0] > -1e6f && area[0] < 1e6f && area[1] > -1e6f &&
+          area[1] < 1e6f)) {
+        return 0;
+    }
+    uint32_t width = (uint32_t)(area[2] + 0.5f), height = (uint32_t)(area[3] + 0.5f);
+#if defined(CEE_WINDOW_UIKIT) || defined(__ANDROID__)
+    (void)w;
+    (void)width;
+    (void)height;
+    return 0;
+#else
+    if (w->scripted || w->native == NULL) {
+        cee_window_resized(w, width, height);
+        return 0;
+    }
+#if defined(__linux__) || defined(__FreeBSD__)
+    if (cee_wl_of(w) != NULL) {
+        return cee_wl_set_frame(w, width, height);
+    }
+    cee_x_place(w, (struct cee_x11 *)w->native, (long)area[0], (long)area[1], width, height);
+    cee_window_resized(w, width, height); /* X11's points are pixels; ConfigureNotify says the same */
+    return 1;
+#elif defined(_WIN32)
+    cee_win32_set_frame(w, ((struct cee_win32 *)w->native)->hwnd, area);
+    return 1;
+#elif defined(__APPLE__)
+    void *pool = cee_objc.pool_push();
+    cee_rect content = {{(double)area[0], (double)area[1]}, {(double)width, (double)height}};
+    cee_mac_set_frame(w, content);
+    cee_objc.pool_pop(pool);
+    return 1;
+#else
+    return 0;
+#endif
+#endif
+}
 
 void ceesafe_window_minimize(void *window) {
     struct cee_window *w = (struct cee_window *)window;

@@ -3874,6 +3874,29 @@ Diagnostics: none new.
     other's. On macOS they are `miniaturize:` and `zoom:`, and `maximized()` is `isZoomed`; on X11 they are EWMH's
     `WM_CHANGE_STATE` and `_NET_WM_STATE`, and `maximized()` is both of `_NET_WM_STATE`'s maximized states. In script
     runs they do nothing and `maximized()` is false.
+- **Panels, showing and placing** (ADR 0293). `WindowStyle.Panel` opens a panel: a window without a frame or a title
+  bar that the person neither moves nor resizes, kept above other programs' windows, left out of the taskbar, the
+  Dock and the window switcher, and not taking the keyboard when it is shown or clicked (its first click acts). It
+  opens 16 points in from the work area's bottom right. On macOS it is a non-activating `NSPanel` at the floating
+  level, on every Space, with round corners and a shadow; on Windows a `WS_POPUP` with `WS_EX_TOPMOST`,
+  `WS_EX_TOOLWINDOW` and `WS_EX_NOACTIVATE`, its corners round on Windows 11; on X11 a utility window without
+  decorations, `_NET_WM_STATE_ABOVE`, out of the taskbar and pager, its `WM_HINTS` taking no input; on Wayland an
+  `xdg_toplevel` without decorations whose least and greatest sizes are its own, which the compositor places and
+  stacks as it chooses.
+  - `w.setVisible(visible)` hides the window or shows it again. Hidden, it stays open but is not on the screen, in the
+    taskbar or the Dock's window list, and has no events. Shown, it comes to the front (a panel without the keyboard,
+    any other window activated) and has a `Resized` at its size, so the program draws it; on Wayland the hidden
+    surface has no buffer, and the frame after the compositor's configure maps it again. Script runs keep the flag
+    only.
+  - `w.workArea()` is the work area of the screen the window is on, a `WindowArea` in points from the desktop's top
+    left without the menu bar, the Dock or the taskbar: AppKit's `visibleFrame` (y from the top of the screen with
+    the menu bar), the monitor's `rcWork` on Windows, `_NET_WORKAREA` for the current desktop on X11. It is all 0 on
+    Wayland, which tells a program no positions, in script runs, and on iOS and Android.
+  - `w.setFrame(area: WindowArea) -> bool` places the window's content at `area`, in `workArea`'s points, and makes it
+    that size; the size comes back as a `Resized`. True when it was placed. On Wayland only the size is taken (a
+    window with libdecor's frame takes neither) and it is false, as in script runs (which take the size); on iOS and
+    Android, and for a side under 1 point or over the greatest, nothing is taken. A program animates a window by
+    calling it once a frame.
 - **Native handles** (ADR 0137). `w.nativeHandle()` is a `WindowHandle`:
   - `AppKit(window, view)`: macOS's `NSWindow` and its content `NSView`, which is layer-backed;
   - `Win32(window, instance)`: the `HWND` and the `HINSTANCE` that registered its class;
@@ -4490,10 +4513,10 @@ Diagnostics: none new.
     `TextCaretMoved` for a field, `StateChanged` for the flags, `Window` `Activate` and `Deactivate`, and an
     `Announcement` for `announce`. Every question is answered on the program's first thread, from the window's
     pump and its waits, which wake for the bus too; the first makes `accessActive` true.
-- **Effects.** `open`, `openWith`, `openStyled`, `minimize`, `toggleMaximized`, `present`, `presentChanged`, `waitFrame`, `waitEvent`, `waitAny` and `setTitle` may
+- **Effects.** `open`, `openWith`, `openStyled`, `minimize`, `toggleMaximized`, `setVisible`, `setFrame`, `present`, `presentChanged`, `waitFrame`, `waitEvent`, `waitAny` and `setTitle` may
   sleep (`@effects(sleep)`). `setTextInput`, `setClipboardText`, `clipboardText`, `setMenu` and the `FileDialog`
   functions may sleep and allocate. `Menu`'s `addMenu`, `addItem` and `addSeparator`, and `nextDrop` and `setAccessNodes`, allocate.
-  `nextEvent`, `nextMenuChoice`, `dragOver`, `setTouches`, `setBackWanted`, `nextTouch`, `size`, `scale`, `safeArea`, `keyboardInset`, `setTextInputKind`, `setReturnKey`, `nextAppEvent`, `takeAccessAction`, `accessActive`, `announce`, `nativeHandle`, `setCursor`, `setTextInputArea`,
+  `nextEvent`, `nextMenuChoice`, `dragOver`, `setTouches`, `setBackWanted`, `nextTouch`, `size`, `scale`, `workArea`, `safeArea`, `keyboardInset`, `setTextInputKind`, `setReturnKey`, `nextAppEvent`, `takeAccessAction`, `accessActive`, `announce`, `nativeHandle`, `setCursor`, `setTextInputArea`,
   `programTitleBar`, `setTitleBar`, `maximized`, `composition`, `compositionCaret`, `waker`, `WindowWaker.wake` and the drop have no effect.
 - **Backends** (`runtime/hosted/ceesafe_rt_window.c`):
   - **macOS:** AppKit through the Objective-C runtime, loaded with `dlopen` at the first `open`, so no program

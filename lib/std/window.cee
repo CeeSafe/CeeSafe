@@ -2048,8 +2048,9 @@ public struct AudioPlayer {
 /// VoiceProcessingIO audio unit, iOS's audio session in VoiceChat mode; Android: AudioRecord from VOICE_COMMUNICATION
 /// with the platform's AcousticEchoCanceler, and an AudioTrack for voice communication. Windows (ADR 0281): the Voice
 /// Capture DSP's echo canceller on the default microphone and output, and WASAPI to play; no permission is asked (the
-/// system's privacy settings decide). Linux and FreeBSD: `Unsupported`. `read` and `write` never wait: the system's
-/// audio threads fill and drain a second's ring each way.
+/// system's privacy settings decide). Linux (ADR 0288): PipeWire, through its echo canceller (WebRTC's processing) on
+/// the default microphone and output, or those alone where the canceller is missing; no permission is asked. FreeBSD:
+/// `Unsupported`. `read` and `write` never wait: the system's audio threads fill and drain a second's ring each way.
 ///
 /// ```
 /// var audio = CallAudio.start(mut window, false)?;   // the microphone's permission, then the earpiece
@@ -2148,8 +2149,9 @@ public struct EncodedFrame {
 /// on Windows, its children's), 48 kHz mono 16-bit samples: what a desktop-sharing session sends with its picture. One
 /// at a time. Windows 10 2004 or later: WASAPI's process loopback, excluding this process's tree; macOS 13 or later:
 /// ScreenCaptureKit's audio of the main display, excluding this process's (the process needs the Screen Recording
-/// permission, which a program without a window cannot ask: `Resources` without it). iOS, Android, Linux and
-/// FreeBSD: `Unsupported`. `read` never waits: the system's audio thread fills a second's ring.
+/// permission, which a program without a window cannot ask: `Resources` without it). Linux (ADR 0288): PipeWire, the
+/// other programs' playback streams linked to a capture of this process's (its own and its children's left out). iOS,
+/// Android and FreeBSD: `Unsupported`. `read` never waits: the system's audio thread fills a second's ring.
 ///
 /// ```
 /// var sound = DesktopSound.start()?;

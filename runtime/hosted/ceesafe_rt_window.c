@@ -25428,6 +25428,287 @@ int64_t ceesafe_audio_play_time(int64_t handle, int32_t which) {
 }
 #endif
 
+#if !defined(CEE_WINDOW_NO_NATIVE) && defined(__linux__) && !defined(__ANDROID__)
+/* ---- PipeWire (ADR 0286, 0288) ------------------------------------------------------------------------------------
+   libpipewire-0.3.so.0, loaded with dlopen at first use, for the desktop's picture, call audio and desktop sound. Its
+   few structs are declared here as libpipewire 0.3 lays them out (spa/utils/hook.h, spa/utils/dict.h,
+   spa/buffer/buffer.h, pipewire/stream.h, pipewire/core.h), so building needs no headers. */
+#include <pthread.h>
+
+typedef struct {
+    void *next, *prev;
+} cee_spa_list;
+typedef struct {
+    cee_spa_list link;
+    const void *funcs;
+    void *data;
+    void (*removed)(void *);
+    void *priv;
+} cee_spa_hook;
+typedef struct {
+    const char *key;
+    const char *value;
+} cee_spa_dict_item;
+typedef struct {
+    uint32_t flags;
+    uint32_t n_items;
+    const cee_spa_dict_item *items;
+} cee_spa_dict;
+/* The interface every proxy (the core, the registry) begins with: its methods' table and their object. */
+typedef struct {
+    const char *type;
+    uint32_t version;
+    const void *funcs;
+    void *data;
+} cee_spa_interface;
+typedef struct {
+    uint32_t version;
+    int (*add_listener)(void *, cee_spa_hook *, const void *, void *);
+    int (*hello)(void *, uint32_t);
+    int (*sync)(void *, uint32_t, int);
+    int (*pong)(void *, uint32_t, int);
+    int (*error)(void *, uint32_t, int, int, const char *);
+    void *(*get_registry)(void *, uint32_t, size_t);
+    void *(*create_object)(void *, const char *, const char *, uint32_t, const cee_spa_dict *, size_t);
+    int (*destroy)(void *, void *);
+} cee_pw_core_methods;
+typedef struct {
+    uint32_t version;
+    int (*add_listener)(void *, cee_spa_hook *, const void *, void *);
+} cee_pw_registry_methods;
+typedef struct {
+    uint32_t version; /* 0 */
+    void (*global)(void *, uint32_t, uint32_t, const char *, uint32_t, const cee_spa_dict *);
+    void (*global_remove)(void *, uint32_t);
+} cee_pw_registry_events;
+typedef struct {
+    uint32_t version; /* 2 */
+    void (*destroy)(void *);
+    void (*state_changed)(void *, int, int, const char *);
+    void (*control_info)(void *, uint32_t, const void *);
+    void (*io_changed)(void *, uint32_t, void *, uint32_t);
+    void (*param_changed)(void *, uint32_t, const uint32_t *);
+    void (*add_buffer)(void *, void *);
+    void (*remove_buffer)(void *, void *);
+    void (*process)(void *);
+    void (*drained)(void *);
+    void (*command)(void *, const void *);
+    void (*trigger_done)(void *);
+} cee_pw_stream_events;
+typedef struct {
+    uint32_t offset;
+    uint32_t size;
+    int32_t stride;
+    int32_t flags;
+} cee_spa_chunk;
+typedef struct {
+    uint32_t type;
+    uint32_t flags;
+    int64_t fd;
+    uint32_t mapoffset;
+    uint32_t maxsize;
+    void *data;
+    cee_spa_chunk *chunk;
+} cee_spa_data;
+typedef struct {
+    uint32_t n_metas;
+    uint32_t n_datas;
+    void *metas;
+    cee_spa_data *datas;
+} cee_spa_buffer;
+typedef struct {
+    cee_spa_buffer *buffer;
+    void *user_data;
+    uint64_t size;
+    uint64_t requested; /* the frames a playback stream is asked for (0.3.49); 0 when unknown */
+} cee_pw_buffer;
+
+static struct {
+    int state; /* 0 not tried, 1 loaded, -1 failed */
+    void (*init)(int *, char ***);
+    void *(*loop_new)(const char *, const void *);
+    void *(*loop_get)(void *);
+    int (*loop_start)(void *);
+    void (*loop_stop)(void *);
+    void (*loop_destroy)(void *);
+    void (*loop_lock)(void *);
+    void (*loop_unlock)(void *);
+    void *(*context_new)(void *, void *, size_t);
+    void (*context_destroy)(void *);
+    void *(*context_connect)(void *, void *, size_t);
+    void *(*connect_fd)(void *, int, void *, size_t);
+    void *(*load_module)(void *, const char *, const char *, void *);
+    int (*core_disconnect)(void *);
+    void *(*properties_new)(const char *, ...);
+    void *(*stream_new)(void *, const char *, void *);
+    void (*stream_destroy)(void *);
+    void (*add_listener)(void *, cee_spa_hook *, const cee_pw_stream_events *, void *);
+    int (*stream_connect)(void *, int, uint32_t, int, const uint32_t **, uint32_t);
+    uint32_t (*node_id)(void *);
+    cee_pw_buffer *(*dequeue)(void *);
+    int (*queue)(void *, cee_pw_buffer *);
+} cee_pw;
+
+static int cee_pw_load(void) {
+    if (cee_pw.state != 0) {
+        return cee_pw.state == 1;
+    }
+    cee_pw.state = -1;
+    void *d = dlopen("libpipewire-0.3.so.0", RTLD_NOW | RTLD_LOCAL);
+    if (d == NULL) {
+        return 0;
+    }
+#define CEE_PW(field, type, name)                                                                                      \
+    cee_pw.field = (type)cee_x_symbol(d, name);                                                                        \
+    if (cee_pw.field == NULL) {                                                                                        \
+        return 0;                                                                                                      \
+    }
+    CEE_PW(init, void (*)(int *, char ***), "pw_init")
+    CEE_PW(loop_new, void *(*)(const char *, const void *), "pw_thread_loop_new")
+    CEE_PW(loop_get, void *(*)(void *), "pw_thread_loop_get_loop")
+    CEE_PW(loop_start, int (*)(void *), "pw_thread_loop_start")
+    CEE_PW(loop_stop, void (*)(void *), "pw_thread_loop_stop")
+    CEE_PW(loop_destroy, void (*)(void *), "pw_thread_loop_destroy")
+    CEE_PW(loop_lock, void (*)(void *), "pw_thread_loop_lock")
+    CEE_PW(loop_unlock, void (*)(void *), "pw_thread_loop_unlock")
+    CEE_PW(context_new, void *(*)(void *, void *, size_t), "pw_context_new")
+    CEE_PW(context_destroy, void (*)(void *), "pw_context_destroy")
+    CEE_PW(context_connect, void *(*)(void *, void *, size_t), "pw_context_connect")
+    CEE_PW(connect_fd, void *(*)(void *, int, void *, size_t), "pw_context_connect_fd")
+    CEE_PW(load_module, void *(*)(void *, const char *, const char *, void *), "pw_context_load_module")
+    CEE_PW(core_disconnect, int (*)(void *), "pw_core_disconnect")
+    CEE_PW(properties_new, void *(*)(const char *, ...), "pw_properties_new")
+    CEE_PW(stream_new, void *(*)(void *, const char *, void *), "pw_stream_new")
+    CEE_PW(stream_destroy, void (*)(void *), "pw_stream_destroy")
+    CEE_PW(add_listener, void (*)(void *, cee_spa_hook *, const cee_pw_stream_events *, void *),
+           "pw_stream_add_listener")
+    CEE_PW(stream_connect, int (*)(void *, int, uint32_t, int, const uint32_t **, uint32_t), "pw_stream_connect")
+    CEE_PW(node_id, uint32_t(*)(void *), "pw_stream_get_node_id")
+    CEE_PW(dequeue, cee_pw_buffer * (*)(void *), "pw_stream_dequeue_buffer")
+    CEE_PW(queue, int (*)(void *, cee_pw_buffer *), "pw_stream_queue_buffer")
+#undef CEE_PW
+    cee_pw.init(NULL, NULL);
+    cee_pw.state = 1;
+    return 1;
+}
+
+/* An EnumFormat param for raw audio, 16-bit signed little-endian at 48 kHz, `channels` channels (1: MONO; 2: FL, FR),
+   in `pod` (CEE_PW_AUDIO_POD words; it takes 42): its length in words. */
+#define CEE_PW_AUDIO_POD 64
+static size_t cee_pw_audio_format(uint32_t *pod, uint32_t channels) {
+    size_t n = 0;
+    pod[n++] = 0;       /* the object's size, below */
+    pod[n++] = 15;      /* Object */
+    pod[n++] = 0x40003; /* SPA_TYPE_OBJECT_Format */
+    pod[n++] = 3;       /* SPA_PARAM_EnumFormat */
+    /* mediaType audio, mediaSubtype raw, format S16LE (Id); rate 48000, channels (Int) */
+    const uint32_t props[5][3] = {
+        {1, 3, 1}, {2, 3, 1}, {0x10001, 3, 0x103}, {0x10003, 4, 48000}, {0x10004, 4, channels}};
+    for (size_t i = 0; i < 5; i++) {
+        pod[n++] = props[i][0];
+        pod[n++] = 0;
+        pod[n++] = 4;
+        pod[n++] = props[i][1];
+        pod[n++] = props[i][2];
+        pod[n++] = 0;
+    }
+    /* position: an Array of Id */
+    pod[n++] = 0x10005;
+    pod[n++] = 0;
+    pod[n++] = 8 + 4 * channels;
+    pod[n++] = 13; /* Array */
+    pod[n++] = 4;
+    pod[n++] = 3; /* Id */
+    if (channels == 1) {
+        pod[n++] = 2; /* MONO */
+        pod[n++] = 0;
+    } else {
+        pod[n++] = 3; /* FL */
+        pod[n++] = 4; /* FR */
+    }
+    pod[0] = (uint32_t)((n - 2) * 4);
+    return n;
+}
+
+/* A ring of one producer and one consumer, as Windows' and Apple's (ADR 0277, 0281): `head` counts the samples written,
+   `tail` those taken, each published with release and read with acquire ordering. */
+#define CEE_CALL_RING 48000u
+struct cee_call_ring {
+    int16_t data[CEE_CALL_RING];
+    uint32_t head, tail;
+};
+static uint32_t cee_call_ring_push(struct cee_call_ring *r, const int16_t *from, uint32_t count) {
+    uint32_t head = __atomic_load_n(&r->head, __ATOMIC_RELAXED);
+    uint32_t tail = __atomic_load_n(&r->tail, __ATOMIC_ACQUIRE);
+    uint32_t room = CEE_CALL_RING - (head - tail);
+    uint32_t n = count < room ? count : room;
+    for (uint32_t k = 0; k < n; k++) {
+        r->data[(head + k) % CEE_CALL_RING] = from != NULL ? from[k] : 0;
+    }
+    __atomic_store_n(&r->head, head + n, __ATOMIC_RELEASE);
+    return n;
+}
+static uint32_t cee_call_ring_pop(struct cee_call_ring *r, int16_t *into, uint32_t capacity) {
+    uint32_t tail = __atomic_load_n(&r->tail, __ATOMIC_RELAXED);
+    uint32_t head = __atomic_load_n(&r->head, __ATOMIC_ACQUIRE);
+    uint32_t have = head - tail;
+    uint32_t n = capacity < have ? capacity : have;
+    for (uint32_t k = 0; k < n; k++) {
+        into[k] = r->data[(tail + k) % CEE_CALL_RING];
+    }
+    __atomic_store_n(&r->tail, tail + n, __ATOMIC_RELEASE);
+    return n;
+}
+static uint32_t cee_call_ring_count(struct cee_call_ring *r) {
+    uint32_t head = __atomic_load_n(&r->head, __ATOMIC_ACQUIRE);
+    return head - __atomic_load_n(&r->tail, __ATOMIC_ACQUIRE);
+}
+
+/* A thread loop with a context connected to the user's PipeWire: 1, or 0 with nothing left behind. */
+static int cee_pw_open(const char *name, void **loop, void **context, void **core) {
+    *loop = cee_pw.loop_new(name, NULL);
+    if (*loop == NULL) {
+        return 0;
+    }
+    *context = cee_pw.context_new(cee_pw.loop_get(*loop), NULL, 0);
+    *core = *context != NULL ? cee_pw.context_connect(*context, NULL, 0) : NULL;
+    if (*core == NULL || cee_pw.loop_start(*loop) < 0) {
+        if (*core != NULL) {
+            (void)cee_pw.core_disconnect(*core);
+        }
+        if (*context != NULL) {
+            cee_pw.context_destroy(*context);
+        }
+        cee_pw.loop_destroy(*loop);
+        return 0;
+    }
+    return 1;
+}
+
+/* The loop stopped, then its streams, core, context and loop given back. */
+static void cee_pw_close(void *loop, void *context, void *core, void **streams, size_t count) {
+    cee_pw.loop_stop(loop);
+    for (size_t i = 0; i < count; i++) {
+        if (streams[i] != NULL) {
+            cee_pw.stream_destroy(streams[i]);
+        }
+    }
+    (void)cee_pw.core_disconnect(core);
+    cee_pw.context_destroy(context);
+    cee_pw.loop_destroy(loop);
+}
+
+/* A dict's value of `key`, or NULL. */
+static const char *cee_pw_lookup(const cee_spa_dict *props, const char *key) {
+    for (uint32_t i = 0; props != NULL && i < props->n_items; i++) {
+        if (props->items[i].key != NULL && strcmp(props->items[i].key, key) == 0) {
+            return props->items[i].value;
+        }
+    }
+    return NULL;
+}
+#endif
+
 /* ---- Call audio (ADR 0277) ----------------------------------------------------------------------------------------
    The microphone and the speaker at once, 48 kHz mono 16-bit, through the system's voice processing (its echo
    canceller, noise suppressor and gain control): one call at a time, its handle 1. The program's thread reads what was
@@ -26191,6 +26472,222 @@ void ceesafe_call_audio_stop(int64_t handle) {
     CloseHandle(cee_call.thread);
     cee_call.started = 0;
 }
+#elif !defined(CEE_WINDOW_NO_NATIVE) && defined(__linux__) && !defined(__ANDROID__)
+/* Linux (ADR 0288): PipeWire. PipeWire's echo canceller (libpipewire-module-echo-cancel with WebRTC's processing,
+   aec/libspa-aec-webrtc), loaded into this process's own context, makes a source and a sink of its own: the
+   microphone with the echo of what went to its sink taken out, and that sink playing to the default output. The call's
+   capture stream reads the source and its playback stream plays to the sink, 48 kHz mono 16-bit, on a thread loop of
+   the runtime's that turns the two rings. The canceller's nodes have the lowest session priority, so the desktop never
+   makes them its default. Without the canceller (its module or WebRTC's library missing) the streams use the default
+   microphone and output. A desktop's programs are not asked for the microphone: kind 13 answers granted. */
+static struct {
+    int started;
+    void *loop, *context, *core, *registry;
+    void *capture, *playback;
+    cee_spa_hook capture_hook, playback_hook, registry_hook;
+    struct cee_call_ring captured, playing;
+    int muted;
+    int failed;
+    char source[64], sink[64]; /* the canceller's nodes' names */
+    int seen;                  /* which of them the registry has shown: 1 the source, 2 the sink */
+} cee_call;
+
+/* The canceller's nodes as they reach the server: the call's streams connect to them only then, as the session
+   manager links a stream to a target that exists when it connects. */
+static void cee_call_global(void *data, uint32_t id, uint32_t permissions, const char *type, uint32_t version,
+                            const cee_spa_dict *props) {
+    (void)data;
+    (void)id;
+    (void)permissions;
+    (void)version;
+    const char *name = type != NULL && strcmp(type, "PipeWire:Interface:Node") == 0 ? cee_pw_lookup(props, "node.name")
+                                                                                     : NULL;
+    if (name != NULL) {
+        int bit = strcmp(name, cee_call.source) == 0 ? 1 : strcmp(name, cee_call.sink) == 0 ? 2 : 0;
+        __atomic_fetch_or(&cee_call.seen, bit, __ATOMIC_ACQ_REL);
+    }
+}
+
+static const cee_pw_registry_events cee_call_registry_events = {0, cee_call_global, NULL};
+
+static void cee_call_state(void *data, int old, int state, const char *error) {
+    (void)data;
+    (void)old;
+    (void)error;
+    if (state < 0) {
+        __atomic_store_n(&cee_call.failed, 1, __ATOMIC_RELEASE);
+    }
+}
+
+static void cee_call_capture(void *data) {
+    (void)data;
+    cee_pw_buffer *b = cee_pw.dequeue(cee_call.capture);
+    if (b == NULL) {
+        return;
+    }
+    cee_spa_buffer *buffer = b->buffer;
+    if (buffer != NULL && buffer->n_datas > 0 && buffer->datas[0].data != NULL && buffer->datas[0].chunk != NULL) {
+        const cee_spa_data *d = &buffer->datas[0];
+        uint32_t offset = d->chunk->offset < d->maxsize ? d->chunk->offset : d->maxsize;
+        uint32_t size = d->chunk->size < d->maxsize - offset ? d->chunk->size : d->maxsize - offset;
+        const int16_t *samples = (const int16_t *)((const uint8_t *)d->data + offset);
+        int muted = __atomic_load_n(&cee_call.muted, __ATOMIC_ACQUIRE);
+        (void)cee_call_ring_push(&cee_call.captured, muted ? NULL : samples, size / 2);
+    }
+    (void)cee_pw.queue(cee_call.capture, b);
+}
+
+static void cee_call_play(void *data) {
+    (void)data;
+    cee_pw_buffer *b = cee_pw.dequeue(cee_call.playback);
+    if (b == NULL) {
+        return;
+    }
+    cee_spa_buffer *buffer = b->buffer;
+    if (buffer != NULL && buffer->n_datas > 0 && buffer->datas[0].data != NULL && buffer->datas[0].chunk != NULL) {
+        cee_spa_data *d = &buffer->datas[0];
+        uint32_t room = d->maxsize / 2;
+        uint32_t frames = b->requested > 0 && b->requested < room ? (uint32_t)b->requested : (room < 480 ? room : 480);
+        int16_t *into = (int16_t *)d->data;
+        uint32_t got = cee_call_ring_pop(&cee_call.playing, into, frames);
+        for (uint32_t k = got; k < frames; k++) {
+            into[k] = 0;
+        }
+        d->chunk->offset = 0;
+        d->chunk->stride = 2;
+        d->chunk->size = frames * 2;
+    }
+    (void)cee_pw.queue(cee_call.playback, b);
+}
+
+static const cee_pw_stream_events cee_call_capture_events = {
+    2, NULL, cee_call_state, NULL, NULL, NULL, NULL, NULL, cee_call_capture, NULL, NULL, NULL};
+static const cee_pw_stream_events cee_call_play_events = {
+    2, NULL, cee_call_state, NULL, NULL, NULL, NULL, NULL, cee_call_play, NULL, NULL, NULL};
+
+/* A call stream: capture (`input`) from, or playback to, node `target` (NULL: the default). */
+static void *cee_call_stream(int input, const char *target, cee_spa_hook *hook, const cee_pw_stream_events *events) {
+    /* With a target: target.object, and node.dont-fallback to wait for it (the canceller's nodes come a moment after
+       its module) rather than take the default. The properties are the stream's from here. */
+    void *props = target != NULL
+                      ? cee_pw.properties_new("media.type", "Audio", "media.category", input ? "Capture" : "Playback",
+                                              "media.role", "Communication", "node.latency", "480/48000",
+                                              "target.object", target, "node.dont-fallback", "true", (const char *)NULL)
+                      : cee_pw.properties_new("media.type", "Audio", "media.category", input ? "Capture" : "Playback",
+                                              "media.role", "Communication", "node.latency", "480/48000",
+                                              (const char *)NULL);
+    if (props == NULL) {
+        return NULL;
+    }
+    void *stream = cee_pw.stream_new(cee_call.core, input ? "ceesafe-call-capture" : "ceesafe-call-playback", props);
+    if (stream == NULL) {
+        return NULL;
+    }
+    cee_pw.add_listener(stream, hook, events, NULL);
+    uint32_t pod[CEE_PW_AUDIO_POD];
+    (void)cee_pw_audio_format(pod, 1);
+    const uint32_t *params[1] = {pod};
+    if (cee_pw.stream_connect(stream, input ? 0 : 1 /* SPA_DIRECTION_INPUT, OUTPUT */, 0xffffffffu /* any */,
+                              (1 << 0) | (1 << 2) /* AUTOCONNECT | MAP_BUFFERS */, params, 1) < 0) {
+        cee_pw.stream_destroy(stream);
+        return NULL;
+    }
+    return stream;
+}
+
+int64_t ceesafe_call_audio_start(int32_t speaker) {
+    (void)speaker; /* a desktop plays through its output */
+    if (cee_call.started) {
+        return -CEE_WINDOW_RESOURCES; /* one call at a time */
+    }
+    if (!cee_pw_load()) {
+        return -CEE_WINDOW_UNSUPPORTED;
+    }
+    cee_call.captured.head = cee_call.captured.tail = 0;
+    cee_call.playing.head = cee_call.playing.tail = 0;
+    cee_call.muted = 0;
+    cee_call.failed = 0;
+    if (!cee_pw_open("ceesafe-call", &cee_call.loop, &cee_call.context, &cee_call.core)) {
+        return -CEE_WINDOW_RESOURCES;
+    }
+    long pid = (long)getpid();
+    char *source = cee_call.source, *sink = cee_call.sink, args[1024];
+    snprintf(source, sizeof cee_call.source, "ceesafe-call-source-%ld", pid);
+    snprintf(sink, sizeof cee_call.sink, "ceesafe-call-sink-%ld", pid);
+    cee_call.seen = 0;
+    snprintf(args, sizeof args,
+             "{ library.name = aec/libspa-aec-webrtc node.latency = 480/48000 audio.rate = 48000 audio.channels = 1 "
+             "audio.position = [ MONO ] "
+             "capture.props = { node.name = ceesafe-call-aec-capture-%ld node.description = \"CeeSafe call\" } "
+             "source.props = { node.name = %s node.description = \"CeeSafe call\" priority.session = 0 "
+             "priority.driver = 0 } "
+             "sink.props = { node.name = %s node.description = \"CeeSafe call\" priority.session = 0 "
+             "priority.driver = 0 } "
+             "playback.props = { node.name = ceesafe-call-aec-playback-%ld node.description = \"CeeSafe call\" } }",
+             pid, source, sink, pid);
+    cee_pw.loop_lock(cee_call.loop);
+    int cancels = cee_pw.load_module(cee_call.context, "libpipewire-module-echo-cancel", args, NULL) != NULL;
+    if (cancels) {
+        cee_spa_interface *core = (cee_spa_interface *)cee_call.core;
+        cee_call.registry = ((const cee_pw_core_methods *)core->funcs)->get_registry(core->data, 3, 0);
+        if (cee_call.registry != NULL) {
+            cee_spa_interface *registry = (cee_spa_interface *)cee_call.registry;
+            (void)((const cee_pw_registry_methods *)registry->funcs)
+                ->add_listener(registry->data, &cee_call.registry_hook, &cee_call_registry_events, NULL);
+        }
+        /* Up to 2 s for both of the canceller's nodes; without them, the defaults. */
+        cee_pw.loop_unlock(cee_call.loop);
+        for (int waited = 0; waited < 2000 && __atomic_load_n(&cee_call.seen, __ATOMIC_ACQUIRE) != 3; waited += 10) {
+            struct timespec pause = {0, 10000000};
+            nanosleep(&pause, NULL);
+        }
+        cee_pw.loop_lock(cee_call.loop);
+        cancels = __atomic_load_n(&cee_call.seen, __ATOMIC_ACQUIRE) == 3;
+    }
+    cee_call.capture = cee_call_stream(1, cancels ? source : NULL, &cee_call.capture_hook, &cee_call_capture_events);
+    cee_call.playback = cee_call_stream(0, cancels ? sink : NULL, &cee_call.playback_hook, &cee_call_play_events);
+    cee_pw.loop_unlock(cee_call.loop);
+    if (cee_call.capture == NULL || cee_call.playback == NULL) {
+        void *streams[2] = {cee_call.capture, cee_call.playback};
+        cee_pw_close(cee_call.loop, cee_call.context, cee_call.core, streams, 2);
+        return -CEE_WINDOW_RESOURCES;
+    }
+    cee_call.started = 1;
+    return 1;
+}
+
+uint64_t ceesafe_call_audio_read(int64_t handle, int16_t *into, uint64_t capacity) {
+    if (handle != 1 || !cee_call.started) {
+        return 0;
+    }
+    return cee_call_ring_pop(&cee_call.captured, into, capacity > CEE_CALL_RING ? CEE_CALL_RING : (uint32_t)capacity);
+}
+
+uint64_t ceesafe_call_audio_write(int64_t handle, const int16_t *from, uint64_t count) {
+    if (handle != 1 || !cee_call.started) {
+        return 0;
+    }
+    return cee_call_ring_push(&cee_call.playing, from, count > CEE_CALL_RING ? CEE_CALL_RING : (uint32_t)count);
+}
+
+uint64_t ceesafe_call_audio_queued(int64_t handle) {
+    return handle == 1 && cee_call.started ? cee_call_ring_count(&cee_call.playing) : 0;
+}
+
+void ceesafe_call_audio_set(int64_t handle, int32_t what, int32_t on) {
+    if (handle == 1 && what == 0) {
+        __atomic_store_n(&cee_call.muted, on != 0, __ATOMIC_RELEASE); /* the speaker (1): the desktop's output */
+    }
+}
+
+void ceesafe_call_audio_stop(int64_t handle) {
+    if (handle != 1 || !cee_call.started) {
+        return;
+    }
+    void *streams[2] = {cee_call.capture, cee_call.playback};
+    cee_pw_close(cee_call.loop, cee_call.context, cee_call.core, streams, 2);
+    cee_call.started = 0;
+}
 #else
 int64_t ceesafe_call_audio_start(int32_t speaker) {
     (void)speaker;
@@ -26732,6 +27229,277 @@ void ceesafe_desktop_sound_stop(int64_t handle) {
     cee_sound_release();
     cee_sound.running = 0;
 }
+#elif !defined(CEE_WINDOW_NO_NATIVE) && defined(__linux__) && !defined(__ANDROID__)
+/* Linux (ADR 0288): PipeWire. A stereo capture stream that is linked to nothing by the session manager; the runtime
+   links every other program's playback streams (Stream/Output/Audio nodes whose process is neither this one nor one of
+   its children) to it itself, port by port, as they come and go in the registry, so PipeWire mixes them into it: what
+   the computer plays, without this process's own call audio (whose canceller's playback is this process's too). Read
+   on a thread loop of the runtime's, made mono, into the ring. */
+#define CEE_SOUND_PORTS 512
+#define CEE_SOUND_NODES 256
+static struct {
+    int running;
+    void *loop, *context, *core, *registry, *stream;
+    cee_spa_hook stream_hook, registry_hook;
+    struct cee_call_ring ring;
+    struct {
+        uint32_t id, node;
+        char channel; /* 'L', 'R', 'M' (both), or 0: not linked */
+        char out;     /* an output port, not a monitor's */
+        char in;      /* an input port */
+    } ports[CEE_SOUND_PORTS];
+    uint32_t port_count;
+    struct {
+        uint32_t id;
+    } nodes[CEE_SOUND_NODES]; /* the other programs' playback streams */
+    uint32_t node_count;
+    struct {
+        uint32_t out, in;
+    } links[CEE_SOUND_PORTS];
+    uint32_t link_count;
+} cee_sound;
+
+/* Whether `pid` is this process or one of its descendants (by /proc's parents). */
+static int cee_sound_ours(long pid) {
+    long self = (long)getpid();
+    for (int depth = 0; pid > 1 && depth < 64; depth++) {
+        if (pid == self) {
+            return 1;
+        }
+        char path[64], line[512];
+        snprintf(path, sizeof path, "/proc/%ld/stat", pid);
+        FILE *f = fopen(path, "r");
+        if (f == NULL) {
+            return 0;
+        }
+        size_t n = fread(line, 1, sizeof line - 1, f);
+        fclose(f);
+        line[n] = 0;
+        const char *close = strrchr(line, ')'); /* past the name, which may hold spaces */
+        long parent = 0;
+        if (close == NULL || sscanf(close + 1, " %*c %ld", &parent) != 1) {
+            return 0;
+        }
+        pid = parent;
+    }
+    return 0;
+}
+
+static int cee_sound_node(uint32_t id) {
+    for (uint32_t i = 0; i < cee_sound.node_count; i++) {
+        if (cee_sound.nodes[i].id == id) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* Each other program's output port linked to this stream's input port(s) of its side, once. */
+static void cee_sound_link(void) {
+    uint32_t self = cee_pw.node_id(cee_sound.stream);
+    if (self == 0xffffffffu) {
+        return;
+    }
+    cee_spa_interface *core = (cee_spa_interface *)cee_sound.core;
+    const cee_pw_core_methods *methods = (const cee_pw_core_methods *)core->funcs;
+    for (uint32_t i = 0; i < cee_sound.port_count; i++) {
+        if (!cee_sound.ports[i].out || cee_sound.ports[i].channel == 0 || !cee_sound_node(cee_sound.ports[i].node)) {
+            continue;
+        }
+        for (uint32_t j = 0; j < cee_sound.port_count; j++) {
+            char side = cee_sound.ports[j].channel, from = cee_sound.ports[i].channel;
+            if (!cee_sound.ports[j].in || cee_sound.ports[j].node != self || (from != 'M' && side != from)) {
+                continue;
+            }
+            uint32_t k = 0;
+            while (k < cee_sound.link_count &&
+                   !(cee_sound.links[k].out == cee_sound.ports[i].id && cee_sound.links[k].in == cee_sound.ports[j].id)) {
+                k++;
+            }
+            if (k < cee_sound.link_count || cee_sound.link_count == CEE_SOUND_PORTS) {
+                continue;
+            }
+            char values[4][16];
+            snprintf(values[0], sizeof values[0], "%u", cee_sound.ports[i].node);
+            snprintf(values[1], sizeof values[1], "%u", cee_sound.ports[i].id);
+            snprintf(values[2], sizeof values[2], "%u", self);
+            snprintf(values[3], sizeof values[3], "%u", cee_sound.ports[j].id);
+            const cee_spa_dict_item items[5] = {{"link.output.node", values[0]},
+                                                {"link.output.port", values[1]},
+                                                {"link.input.node", values[2]},
+                                                {"link.input.port", values[3]},
+                                                {"object.linger", "false"}};
+            const cee_spa_dict dict = {0, 5, items};
+            if (methods->create_object(core->data, "link-factory", "PipeWire:Interface:Link", 3, &dict, 0) != NULL) {
+                cee_sound.links[cee_sound.link_count].out = cee_sound.ports[i].id;
+                cee_sound.links[cee_sound.link_count].in = cee_sound.ports[j].id;
+                cee_sound.link_count++;
+            }
+        }
+    }
+}
+
+static void cee_sound_global(void *data, uint32_t id, uint32_t permissions, const char *type, uint32_t version,
+                             const cee_spa_dict *props) {
+    (void)data;
+    (void)permissions;
+    (void)version;
+    if (type == NULL) {
+        return;
+    }
+    if (strcmp(type, "PipeWire:Interface:Node") == 0) {
+        const char *kind = cee_pw_lookup(props, "media.class");
+        const char *pid = cee_pw_lookup(props, "application.process.id");
+        if (kind != NULL && strcmp(kind, "Stream/Output/Audio") == 0 && cee_sound.node_count < CEE_SOUND_NODES &&
+            (pid == NULL || !cee_sound_ours(strtol(pid, NULL, 10)))) {
+            cee_sound.nodes[cee_sound.node_count++].id = id;
+        }
+    } else if (strcmp(type, "PipeWire:Interface:Port") == 0 && cee_sound.port_count < CEE_SOUND_PORTS) {
+        const char *direction = cee_pw_lookup(props, "port.direction");
+        const char *node = cee_pw_lookup(props, "node.id");
+        const char *channel = cee_pw_lookup(props, "audio.channel");
+        const char *monitor = cee_pw_lookup(props, "port.monitor");
+        if (direction == NULL || node == NULL || channel == NULL) {
+            return;
+        }
+        char side = 0;
+        if (strcmp(channel, "FL") == 0 || strcmp(channel, "RL") == 0 || strcmp(channel, "SL") == 0) {
+            side = 'L';
+        } else if (strcmp(channel, "FR") == 0 || strcmp(channel, "RR") == 0 || strcmp(channel, "SR") == 0) {
+            side = 'R';
+        } else if (strcmp(channel, "MONO") == 0 || strcmp(channel, "FC") == 0) {
+            side = 'M';
+        }
+        uint32_t i = cee_sound.port_count++;
+        cee_sound.ports[i].id = id;
+        cee_sound.ports[i].node = (uint32_t)strtoul(node, NULL, 10);
+        cee_sound.ports[i].channel = side;
+        cee_sound.ports[i].out = strcmp(direction, "out") == 0 && (monitor == NULL || strcmp(monitor, "true") != 0);
+        cee_sound.ports[i].in = strcmp(direction, "in") == 0;
+    } else {
+        return;
+    }
+    cee_sound_link();
+}
+
+static void cee_sound_global_remove(void *data, uint32_t id) {
+    (void)data;
+    for (uint32_t i = 0; i < cee_sound.node_count; i++) {
+        if (cee_sound.nodes[i].id == id) {
+            cee_sound.nodes[i] = cee_sound.nodes[--cee_sound.node_count];
+            return;
+        }
+    }
+    for (uint32_t i = 0; i < cee_sound.port_count; i++) {
+        if (cee_sound.ports[i].id == id) {
+            cee_sound.ports[i] = cee_sound.ports[--cee_sound.port_count];
+            for (uint32_t k = 0; k < cee_sound.link_count;) {
+                if (cee_sound.links[k].out == id || cee_sound.links[k].in == id) {
+                    cee_sound.links[k] = cee_sound.links[--cee_sound.link_count];
+                } else {
+                    k++;
+                }
+            }
+            return;
+        }
+    }
+}
+
+static const cee_pw_registry_events cee_sound_registry_events = {0, cee_sound_global, cee_sound_global_remove};
+
+/* Stereo frames made mono into the ring. */
+static void cee_sound_process(void *data) {
+    (void)data;
+    cee_pw_buffer *b = cee_pw.dequeue(cee_sound.stream);
+    if (b == NULL) {
+        return;
+    }
+    cee_spa_buffer *buffer = b->buffer;
+    if (buffer != NULL && buffer->n_datas > 0 && buffer->datas[0].data != NULL && buffer->datas[0].chunk != NULL) {
+        const cee_spa_data *d = &buffer->datas[0];
+        uint32_t offset = d->chunk->offset < d->maxsize ? d->chunk->offset : d->maxsize;
+        uint32_t size = d->chunk->size < d->maxsize - offset ? d->chunk->size : d->maxsize - offset;
+        const int16_t *frames = (const int16_t *)((const uint8_t *)d->data + offset);
+        int16_t mono[1024];
+        for (uint32_t done = 0, count = size / 4; done < count;) {
+            uint32_t n = count - done < 1024 ? count - done : 1024;
+            for (uint32_t k = 0; k < n; k++) {
+                mono[k] = (int16_t)(((int32_t)frames[(done + k) * 2] + frames[(done + k) * 2 + 1]) / 2);
+            }
+            (void)cee_call_ring_push(&cee_sound.ring, mono, n);
+            done += n;
+        }
+    }
+    (void)cee_pw.queue(cee_sound.stream, b);
+}
+
+/* The stream's ports appear once its format is set: the registry's events link them. */
+static const cee_pw_stream_events cee_sound_events = {
+    2, NULL, NULL, NULL, NULL, NULL, NULL, NULL, cee_sound_process, NULL, NULL, NULL};
+
+int64_t ceesafe_desktop_sound_start(void) {
+    if (cee_sound.running) {
+        return -CEE_WINDOW_RESOURCES;
+    }
+    if (!cee_pw_load()) {
+        return -CEE_WINDOW_UNSUPPORTED;
+    }
+    cee_sound.ring.head = cee_sound.ring.tail = 0;
+    cee_sound.port_count = cee_sound.node_count = cee_sound.link_count = 0;
+    cee_sound.stream = cee_sound.registry = NULL;
+    if (!cee_pw_open("ceesafe-desktop-sound", &cee_sound.loop, &cee_sound.context, &cee_sound.core)) {
+        return -CEE_WINDOW_RESOURCES;
+    }
+    cee_pw.loop_lock(cee_sound.loop);
+    void *props = cee_pw.properties_new("media.type", "Audio", "media.category", "Capture", "media.role", "Music",
+                                        "node.name", "ceesafe-desktop-sound", "node.autoconnect", "false",
+                                        "node.latency", "1024/48000", (const char *)NULL);
+    cee_sound.stream = props != NULL ? cee_pw.stream_new(cee_sound.core, "ceesafe-desktop-sound", props) : NULL;
+    int ok = 0;
+    if (cee_sound.stream != NULL) {
+        cee_pw.add_listener(cee_sound.stream, &cee_sound.stream_hook, &cee_sound_events, NULL);
+        uint32_t pod[CEE_PW_AUDIO_POD];
+        (void)cee_pw_audio_format(pod, 2);
+        const uint32_t *params[1] = {pod};
+        ok = cee_pw.stream_connect(cee_sound.stream, 0 /* input */, 0xffffffffu, 1 << 2 /* MAP_BUFFERS */, params, 1) >=
+             0;
+    }
+    if (ok) {
+        cee_spa_interface *core = (cee_spa_interface *)cee_sound.core;
+        cee_sound.registry = ((const cee_pw_core_methods *)core->funcs)->get_registry(core->data, 3, 0);
+        if (cee_sound.registry != NULL) {
+            cee_spa_interface *registry = (cee_spa_interface *)cee_sound.registry;
+            (void)((const cee_pw_registry_methods *)registry->funcs)
+                ->add_listener(registry->data, &cee_sound.registry_hook, &cee_sound_registry_events, NULL);
+        } else {
+            ok = 0;
+        }
+    }
+    cee_pw.loop_unlock(cee_sound.loop);
+    if (!ok) {
+        void *streams[1] = {cee_sound.stream};
+        cee_pw_close(cee_sound.loop, cee_sound.context, cee_sound.core, streams, 1);
+        return -CEE_WINDOW_RESOURCES;
+    }
+    cee_sound.running = 1;
+    return 1;
+}
+
+uint64_t ceesafe_desktop_sound_read(int64_t handle, int16_t *into, uint64_t capacity) {
+    if (handle != 1 || !cee_sound.running) {
+        return 0;
+    }
+    return cee_call_ring_pop(&cee_sound.ring, into, capacity > CEE_CALL_RING ? CEE_CALL_RING : (uint32_t)capacity);
+}
+
+void ceesafe_desktop_sound_stop(int64_t handle) {
+    if (handle != 1 || !cee_sound.running) {
+        return;
+    }
+    void *streams[1] = {cee_sound.stream};
+    cee_pw_close(cee_sound.loop, cee_sound.context, cee_sound.core, streams, 1);
+    cee_sound.running = 0;
+}
 #else
 int64_t ceesafe_desktop_sound_start(void) {
     return -CEE_WINDOW_UNSUPPORTED;
@@ -26775,7 +27543,8 @@ void ceesafe_desktop_clipboard_clear(int64_t handle);
 void ceesafe_desktop_clipboard_close(int64_t handle);
 
 #if !defined(CEE_WINDOW_NO_NATIVE) &&                                                                                   \
-    (defined(_WIN32) || (defined(__APPLE__) && !defined(CEE_WINDOW_UIKIT)) || (defined(__linux__) && !defined(__ANDROID__)))
+    (defined(_WIN32) || (defined(__APPLE__) && !defined(CEE_WINDOW_UIKIT)) ||                                          \
+     (defined(__linux__) && !defined(__ANDROID__)))
 /* The picture's size: the display's, scaled so its longer side is at most `longest`, never enlarged (the systems with
    a picture; the others' stubs use neither this nor cee_desktop_give, which -Werror's unused-function would reject). */
 static void cee_desktop_scaled(uint32_t width, uint32_t height, uint32_t longest, uint32_t *w, uint32_t *h) {
@@ -26792,7 +27561,9 @@ static void cee_desktop_scaled(uint32_t width, uint32_t height, uint32_t longest
 }
 #endif
 
-#if !defined(CEE_WINDOW_NO_NATIVE) && (defined(_WIN32) || (defined(__APPLE__) && !defined(CEE_WINDOW_UIKIT)))
+#if !defined(CEE_WINDOW_NO_NATIVE) &&                                                                                   \
+    (defined(_WIN32) || (defined(__APPLE__) && !defined(CEE_WINDOW_UIKIT)) ||                                          \
+     (defined(__linux__) && !defined(__ANDROID__)))
 /* `bytes` (`length` of them) into `into` when it has room: the length, which the caller grows to when it had not (the
    clipboards of Windows and macOS). */
 static int64_t cee_desktop_give(const uint8_t *bytes, size_t length, uint8_t *into, uint64_t capacity) {
@@ -27875,117 +28646,15 @@ void ceesafe_desktop_clipboard_close(int64_t handle) {
    process of the same program starts without asking while the user's choice stands. Pictures come over PipeWire
    (libpipewire-0.3.so.0, loaded with dlopen; the few structs used are declared here, so no headers are needed), the
    latest frame kept; input goes as the portal's Notify calls, by keysym, so the layout's own keys are used. libdbus is
-   AT-SPI's loader above, here on the session bus. The clipboard is Unsupported (no windowless clipboard on Wayland). */
-#include <pthread.h>
+   AT-SPI's loader above, here on the session bus. The clipboard's text goes through the same session's Clipboard
+   portal (ADR 0288): Wayland gives no other clipboard to a program without a focused window. */
 #include <sys/stat.h>
 
 #define CEE_LX_PORTAL "org.freedesktop.portal.Desktop"
 #define CEE_LX_PATH "/org/freedesktop/portal/desktop"
 #define CEE_LX_REMOTE "org.freedesktop.portal.RemoteDesktop"
 #define CEE_LX_SCREEN "org.freedesktop.portal.ScreenCast"
-
-/* PipeWire's structs, as libpipewire 0.3 lays them out (spa/utils/hook.h, pipewire/stream.h, spa/buffer/buffer.h). */
-typedef struct {
-    void *next, *prev;
-} cee_spa_list;
-typedef struct {
-    cee_spa_list link;
-    const void *funcs;
-    void *data;
-    void (*removed)(void *);
-    void *priv;
-} cee_spa_hook;
-typedef struct {
-    uint32_t version; /* 2 */
-    void (*destroy)(void *);
-    void (*state_changed)(void *, int, int, const char *);
-    void (*control_info)(void *, uint32_t, const void *);
-    void (*io_changed)(void *, uint32_t, void *, uint32_t);
-    void (*param_changed)(void *, uint32_t, const uint32_t *);
-    void (*add_buffer)(void *, void *);
-    void (*remove_buffer)(void *, void *);
-    void (*process)(void *);
-    void (*drained)(void *);
-    void (*command)(void *, const void *);
-    void (*trigger_done)(void *);
-} cee_pw_stream_events;
-typedef struct {
-    uint32_t offset;
-    uint32_t size;
-    int32_t stride;
-    int32_t flags;
-} cee_spa_chunk;
-typedef struct {
-    uint32_t type;
-    uint32_t flags;
-    int64_t fd;
-    uint32_t mapoffset;
-    uint32_t maxsize;
-    void *data;
-    cee_spa_chunk *chunk;
-} cee_spa_data;
-typedef struct {
-    uint32_t n_metas;
-    uint32_t n_datas;
-    void *metas;
-    cee_spa_data *datas;
-} cee_spa_buffer;
-typedef struct {
-    cee_spa_buffer *buffer;
-} cee_pw_buffer;
-
-static struct {
-    int state; /* 0 not tried, 1 loaded, -1 failed */
-    void (*init)(int *, char ***);
-    void *(*loop_new)(const char *, const void *);
-    void *(*loop_get)(void *);
-    int (*loop_start)(void *);
-    void (*loop_lock)(void *);
-    void (*loop_unlock)(void *);
-    void *(*context_new)(void *, void *, size_t);
-    void *(*connect_fd)(void *, int, void *, size_t);
-    void *(*properties_new)(const char *, ...);
-    void *(*stream_new)(void *, const char *, void *);
-    void (*add_listener)(void *, cee_spa_hook *, const cee_pw_stream_events *, void *);
-    int (*stream_connect)(void *, int, uint32_t, int, const uint32_t **, uint32_t);
-    cee_pw_buffer *(*dequeue)(void *);
-    int (*queue)(void *, cee_pw_buffer *);
-} cee_pw;
-
-static int cee_pw_load(void) {
-    if (cee_pw.state != 0) {
-        return cee_pw.state == 1;
-    }
-    cee_pw.state = -1;
-    void *d = dlopen("libpipewire-0.3.so.0", RTLD_NOW | RTLD_LOCAL);
-    if (d == NULL) {
-        return 0;
-    }
-#define CEE_PW(field, type, name)                                                                                      \
-    cee_pw.field = (type)cee_x_symbol(d, name);                                                                        \
-    if (cee_pw.field == NULL) {                                                                                        \
-        return 0;                                                                                                      \
-    }
-    CEE_PW(init, void (*)(int *, char ***), "pw_init")
-    CEE_PW(loop_new, void *(*)(const char *, const void *), "pw_thread_loop_new")
-    CEE_PW(loop_get, void *(*)(void *), "pw_thread_loop_get_loop")
-    CEE_PW(loop_start, int (*)(void *), "pw_thread_loop_start")
-    CEE_PW(loop_lock, void (*)(void *), "pw_thread_loop_lock")
-    CEE_PW(loop_unlock, void (*)(void *), "pw_thread_loop_unlock")
-    CEE_PW(context_new, void *(*)(void *, void *, size_t), "pw_context_new")
-    CEE_PW(connect_fd, void *(*)(void *, int, void *, size_t), "pw_context_connect_fd")
-    CEE_PW(properties_new, void *(*)(const char *, ...), "pw_properties_new")
-    CEE_PW(stream_new, void *(*)(void *, const char *, void *), "pw_stream_new")
-    CEE_PW(add_listener, void (*)(void *, cee_spa_hook *, const cee_pw_stream_events *, void *),
-           "pw_stream_add_listener")
-    CEE_PW(stream_connect, int (*)(void *, int, uint32_t, int, const uint32_t **, uint32_t), "pw_stream_connect")
-    CEE_PW(dequeue, cee_pw_buffer * (*)(void *), "pw_stream_dequeue_buffer")
-    CEE_PW(queue, int (*)(void *, cee_pw_buffer *), "pw_stream_queue_buffer")
-#undef CEE_PW
-    cee_pw.init(NULL, NULL);
-    cee_pw.state = 1;
-    return 1;
-}
+#define CEE_LX_CLIPBOARD "org.freedesktop.portal.Clipboard"
 
 /* The process's portal session and its stream: started once (state 1), or failed for good (-1). */
 static struct {
@@ -28006,7 +28675,20 @@ static struct {
     int have_frame;
     uint32_t held;             /* the pointer buttons the input holds */
     double x, y;               /* where it last put the pointer */
+    /* The clipboard (ADR 0288), through the session's Clipboard portal; only the program's thread touches these. */
+    int clipboard;             /* the session has the clipboard */
+    uint64_t changes;          /* bumped at each new owner of the selection, and at this program's own set */
+    char mime[64];             /* the text type the selection offers, or empty */
+    uint8_t *ours;             /* the text this program set, while it owns the selection */
+    size_t ours_length;
+    int owner;                 /* this program owns the selection */
+    uint8_t *cache;            /* the selection's text read at `cached` */
+    size_t cache_length;
+    uint64_t cached;           /* the changes count the cache is of; 0 none */
 } cee_lx = {.lock = PTHREAD_MUTEX_INITIALIZER};
+
+static void cee_lx_signal(cee_dbus_message *m);
+static void cee_lx_pump(void);
 
 /* `{key: variant}` appended to an a{sv} array being built. */
 static void cee_lx_option(cee_dbus_iter *dict, const char *key, int type, const void *value) {
@@ -28038,7 +28720,7 @@ static cee_dbus_message *cee_lx_response(const char *handle, int ms) {
                 strcmp(path, handle) == 0) {
                 return m;
             }
-            cee_dbus.message_unref(m);
+            cee_lx_signal(m);
         }
         struct timespec now;
         clock_gettime(CLOCK_MONOTONIC, &now);
@@ -28370,6 +29052,20 @@ static int cee_lx_start(void) {
         return 0;
     }
     cee_dbus.message_unref(ack);
+    /* The clipboard's signals too (its owner changing, a paste asking for this program's text). */
+    match = cee_dbus.new_method_call("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus",
+                                     "AddMatch");
+    rule = "type='signal',interface='" CEE_LX_CLIPBOARD "'";
+    cee_dbus.iter_init_append(match, &args);
+    (void)cee_dbus.append_basic(&args, 's', &rule);
+    ack = cee_dbus.send_with_reply_and_block(cee_lx.bus, match, 10000, &error);
+    cee_dbus.message_unref(match);
+    if (ack == NULL) {
+        cee_dbus.error_free(&error);
+        cee_dbus.error_init(&error);
+    } else {
+        cee_dbus.message_unref(ack);
+    }
     char token[64], session_token[64];
     const char *text;
     uint32_t number;
@@ -28395,6 +29091,20 @@ static int cee_lx_start(void) {
     cee_dbus.message_unref(r);
     if (cee_lx.session[0] == 0) {
         return 0;
+    }
+    /* The clipboard asked for before Start (a portal without the Clipboard interface answers an error: none). */
+    m = cee_lx_call(CEE_LX_CLIPBOARD, "RequestClipboard", 1, &args);
+    if (m != NULL) {
+        (void)cee_dbus.open_container(&args, 'a', "{sv}", &dict);
+        (void)cee_dbus.close_container(&args, &dict);
+        cee_dbus_message *granted = cee_dbus.send_with_reply_and_block(cee_lx.bus, m, 10000, &error);
+        cee_dbus.message_unref(m);
+        if (granted != NULL) {
+            cee_dbus.message_unref(granted);
+        } else {
+            cee_dbus.error_free(&error);
+            cee_dbus.error_init(&error);
+        }
     }
 
     char saved[512] = {0}, path[4096];
@@ -28482,6 +29192,11 @@ static int cee_lx_start(void) {
             }
         }
     }
+    if (cee_lx_lookup(results, "clipboard_enabled", &value) && cee_dbus.arg_type(&value) == 'b') {
+        uint32_t enabled = 0;
+        cee_dbus.get_basic(&value, &enabled);
+        cee_lx.clipboard = enabled != 0;
+    }
     if (cee_lx_lookup(results, "restore_token", &value) && cee_dbus.arg_type(&value) == 's' &&
         cee_lx_token_path(path, sizeof path, 1)) {
         cee_dbus.get_basic(&value, &text);
@@ -28535,6 +29250,7 @@ int64_t ceesafe_desktop_picture(uint32_t longest, uint8_t *into, uint64_t capaci
     if (!cee_lx_start()) {
         return -CEE_WINDOW_RESOURCES;
     }
+    cee_lx_pump(); /* the clipboard's signals, between pictures */
     /* The first frame, up to 5 s after the start. */
     for (int waited = 0;; waited += 20) {
         pthread_mutex_lock(&cee_lx.lock);
@@ -28726,40 +29442,323 @@ void ceesafe_desktop_input_stop(int64_t handle) {
     ceesafe_desktop_input_release(handle);
 }
 
-int64_t ceesafe_desktop_clipboard_open(void) {
-    return -CEE_WINDOW_UNSUPPORTED;
-}
-uint64_t ceesafe_desktop_clipboard_changes(int64_t handle) {
-    (void)handle;
+/* The clipboard (ADR 0288): the portal's Clipboard on the session, asked for before Start. The selection's owner
+   changing is a signal (SelectionOwnerChanged) that bumps the changes count; its text is read through a pipe the
+   portal gives (SelectionRead), once per change; this program's text is given to a paste through another
+   (SelectionTransfer, then SelectionWrite and SelectionWriteDone). The signals are taken whenever the program reaches
+   the clipboard or takes a picture. Text only: a file's copy on Linux is a URI list of the copying side's paths. */
+#define CEE_LX_TEXT_LIMIT (16u << 20)
+
+/* Whether `mime` is one of the text types, the best first. */
+static int cee_lx_text_rank(const char *mime) {
+    static const char *const kinds[] = {"text/plain;charset=utf-8", "UTF8_STRING", "text/plain"};
+    for (int i = 0; i < 3; i++) {
+        if (strcmp(mime, kinds[i]) == 0) {
+            return 3 - i;
+        }
+    }
     return 0;
 }
-int64_t ceesafe_desktop_clipboard_text(int64_t handle, uint8_t *into, uint64_t capacity) {
-    (void)handle;
-    (void)into;
-    (void)capacity;
-    return -1;
+
+/* A selection request's answer: this program's text written to the portal's pipe for `serial`, then done. */
+static void cee_lx_transfer(const char *mime, uint32_t serial) {
+    cee_dbus_iter args;
+    cee_dbus_error error;
+    cee_dbus.error_init(&error);
+    uint32_t success = 0;
+    if (cee_lx.owner && cee_lx.ours != NULL && cee_lx_text_rank(mime) > 0) {
+        cee_dbus_message *m = cee_lx_call(CEE_LX_CLIPBOARD, "SelectionWrite", 1, &args);
+        if (m != NULL) {
+            (void)cee_dbus.append_basic(&args, 'u', &serial);
+            cee_dbus_message *reply = cee_dbus.send_with_reply_and_block(cee_lx.bus, m, 5000, &error);
+            cee_dbus.message_unref(m);
+            int fd = -1;
+            if (reply != NULL) {
+                if (cee_dbus.iter_init(reply, &args) && cee_dbus.arg_type(&args) == 'h') {
+                    cee_dbus.get_basic(&args, &fd);
+                }
+                cee_dbus.message_unref(reply);
+            } else {
+                cee_dbus.error_free(&error);
+                cee_dbus.error_init(&error);
+            }
+            if (fd >= 0) {
+                size_t done = 0;
+                while (done < cee_lx.ours_length) {
+                    ssize_t n = write(fd, cee_lx.ours + done, cee_lx.ours_length - done);
+                    if (n < 0 && errno == EINTR) {
+                        continue;
+                    }
+                    if (n <= 0) {
+                        break;
+                    }
+                    done += (size_t)n;
+                }
+                success = done == cee_lx.ours_length;
+                close(fd);
+            }
+        }
+    }
+    cee_dbus_message *m = cee_lx_call(CEE_LX_CLIPBOARD, "SelectionWriteDone", 1, &args);
+    if (m != NULL) {
+        (void)cee_dbus.append_basic(&args, 'u', &serial);
+        (void)cee_dbus.append_basic(&args, 'b', &success);
+        (void)cee_dbus.send(cee_lx.bus, m, NULL);
+        cee_dbus.message_unref(m);
+        cee_dbus.flush(cee_lx.bus);
+    }
 }
+
+/* A message that was not a request's answer: the clipboard's signals taken, the rest dropped; `m` unref'd. */
+static void cee_lx_signal(cee_dbus_message *m) {
+    const char *interface = cee_dbus.message_interface(m);
+    const char *member = cee_dbus.message_member(m);
+    cee_dbus_iter it;
+    if (cee_dbus.message_type(m) == 4 && interface != NULL && member != NULL &&
+        strcmp(interface, CEE_LX_CLIPBOARD) == 0 && cee_dbus.iter_init(m, &it) && cee_dbus.arg_type(&it) == 'o') {
+        const char *session = NULL;
+        cee_dbus.get_basic(&it, &session);
+        if (session != NULL && strcmp(session, cee_lx.session) == 0 && cee_dbus.iter_next(&it)) {
+            if (strcmp(member, "SelectionOwnerChanged") == 0 && cee_dbus.arg_type(&it) == 'a') {
+                cee_dbus_iter options, value;
+                cee_dbus.recurse(&it, &options);
+                uint32_t mine = 0;
+                if (cee_lx_lookup(options, "session_is_owner", &value) && cee_dbus.arg_type(&value) == 'b') {
+                    cee_dbus.get_basic(&value, &mine);
+                }
+                if (!mine) {
+                    cee_lx.owner = 0;
+                    cee_lx.mime[0] = 0;
+                    int best = 0;
+                    cee_dbus_iter types;
+                    if (cee_lx_lookup(options, "mime_types", &value) && cee_dbus.arg_type(&value) == 'a') {
+                        cee_dbus.recurse(&value, &types);
+                        while (cee_dbus.arg_type(&types) == 's') {
+                            const char *mime = NULL;
+                            cee_dbus.get_basic(&types, &mime);
+                            int rank = mime != NULL ? cee_lx_text_rank(mime) : 0;
+                            if (rank > best && strlen(mime) < sizeof cee_lx.mime) {
+                                best = rank;
+                                snprintf(cee_lx.mime, sizeof cee_lx.mime, "%s", mime);
+                            }
+                            if (!cee_dbus.iter_next(&types)) {
+                                break;
+                            }
+                        }
+                    }
+                    cee_lx.changes++;
+                }
+            } else if (strcmp(member, "SelectionTransfer") == 0 && cee_dbus.arg_type(&it) == 's') {
+                const char *mime = NULL;
+                uint32_t serial = 0;
+                cee_dbus.get_basic(&it, &mime);
+                if (mime != NULL && cee_dbus.iter_next(&it) && cee_dbus.arg_type(&it) == 'u') {
+                    cee_dbus.get_basic(&it, &serial);
+                    char kind[64];
+                    snprintf(kind, sizeof kind, "%s", mime);
+                    cee_lx_transfer(kind, serial);
+                }
+            }
+        }
+    }
+    cee_dbus.message_unref(m);
+}
+
+/* The bus's waiting messages taken, without blocking. */
+static void cee_lx_pump(void) {
+    if (cee_lx.state != 1) {
+        return;
+    }
+    (void)cee_dbus.read_write(cee_lx.bus, 0);
+    cee_dbus_message *m;
+    while ((m = cee_dbus.pop_message(cee_lx.bus)) != NULL) {
+        cee_lx_signal(m);
+    }
+}
+
+int64_t ceesafe_desktop_clipboard_open(void) {
+    if (!cee_dbus_load() || !cee_pw_load()) {
+        return -CEE_WINDOW_UNSUPPORTED;
+    }
+    if (!cee_lx_start()) {
+        return -CEE_WINDOW_RESOURCES;
+    }
+    if (!cee_lx.clipboard) {
+        return -CEE_WINDOW_UNSUPPORTED;
+    }
+    /* The portal names the selection's current owner when the clipboard is enabled: taken now (up to 300 ms), so the
+       count the program starts from already includes it, as the other systems' do. */
+    for (int waited = 0; waited < 300; waited += 50) {
+        (void)cee_dbus.read_write(cee_lx.bus, 50);
+        cee_dbus_message *m;
+        while ((m = cee_dbus.pop_message(cee_lx.bus)) != NULL) {
+            cee_lx_signal(m);
+        }
+    }
+    return 1;
+}
+
+uint64_t ceesafe_desktop_clipboard_changes(int64_t handle) {
+    if (handle != 1) {
+        return 0;
+    }
+    cee_lx_pump();
+    return cee_lx.changes;
+}
+
+/* The selection's text read from the portal's pipe into the cache: 1, or 0 when there is none or it took too long. */
+static int cee_lx_read_selection(void) {
+    cee_dbus_iter args;
+    cee_dbus_error error;
+    cee_dbus.error_init(&error);
+    cee_dbus_message *m = cee_lx_call(CEE_LX_CLIPBOARD, "SelectionRead", 1, &args);
+    if (m == NULL) {
+        return 0;
+    }
+    const char *mime = cee_lx.mime;
+    (void)cee_dbus.append_basic(&args, 's', &mime);
+    cee_dbus_message *reply = cee_dbus.send_with_reply_and_block(cee_lx.bus, m, 5000, &error);
+    cee_dbus.message_unref(m);
+    if (reply == NULL) {
+        cee_dbus.error_free(&error);
+        return 0;
+    }
+    int fd = -1;
+    if (cee_dbus.iter_init(reply, &args) && cee_dbus.arg_type(&args) == 'h') {
+        cee_dbus.get_basic(&args, &fd);
+    }
+    cee_dbus.message_unref(reply);
+    if (fd < 0) {
+        return 0;
+    }
+    size_t length = 0, capacity = 4096;
+    uint8_t *text = (uint8_t *)malloc(capacity);
+    int ok = text != NULL;
+    struct timespec start, now;
+    clock_gettime(CLOCK_MONOTONIC, &start);
+    while (ok) {
+        struct pollfd ready = {fd, POLLIN, 0};
+        clock_gettime(CLOCK_MONOTONIC, &now);
+        long spent = (long)(now.tv_sec - start.tv_sec) * 1000 + (now.tv_nsec - start.tv_nsec) / 1000000;
+        if (spent >= 3000 || poll(&ready, 1, (int)(3000 - spent)) <= 0) {
+            ok = 0; /* the owner did not answer in 3 s */
+            break;
+        }
+        if (length == capacity) {
+            uint8_t *grown = capacity < CEE_LX_TEXT_LIMIT ? (uint8_t *)realloc(text, capacity * 2) : NULL;
+            if (grown == NULL) {
+                ok = 0;
+                break;
+            }
+            text = grown;
+            capacity *= 2;
+        }
+        ssize_t n = read(fd, text + length, capacity - length);
+        if (n < 0 && errno == EINTR) {
+            continue;
+        }
+        if (n < 0) {
+            ok = 0;
+        } else if (n == 0) {
+            break;
+        } else {
+            length += (size_t)n;
+        }
+    }
+    close(fd);
+    if (!ok) {
+        free(text);
+        return 0;
+    }
+    free(cee_lx.cache);
+    cee_lx.cache = text;
+    cee_lx.cache_length = length;
+    cee_lx.cached = cee_lx.changes;
+    return 1;
+}
+
+int64_t ceesafe_desktop_clipboard_text(int64_t handle, uint8_t *into, uint64_t capacity) {
+    if (handle != 1) {
+        return -1;
+    }
+    cee_lx_pump();
+    if (cee_lx.owner) {
+        return cee_desktop_give(cee_lx.ours, cee_lx.ours_length, into, capacity);
+    }
+    if (cee_lx.mime[0] == 0) {
+        return -1;
+    }
+    if (cee_lx.cached != cee_lx.changes && !cee_lx_read_selection()) {
+        return -1;
+    }
+    return cee_desktop_give(cee_lx.cache, cee_lx.cache_length, into, capacity);
+}
+
 int64_t ceesafe_desktop_clipboard_files(int64_t handle, uint8_t *into, uint64_t capacity) {
     (void)handle;
     (void)into;
     (void)capacity;
     return -1;
 }
+
 int32_t ceesafe_desktop_clipboard_set_text(int64_t handle, const uint8_t *text, uint64_t length) {
-    (void)handle;
-    (void)text;
-    (void)length;
-    return -CEE_WINDOW_UNSUPPORTED;
+    if (handle != 1 || length > CEE_LX_TEXT_LIMIT) {
+        return -CEE_WINDOW_RESOURCES;
+    }
+    uint8_t *copy = (uint8_t *)malloc(length > 0 ? (size_t)length : 1);
+    if (copy == NULL) {
+        return -CEE_WINDOW_RESOURCES;
+    }
+    memcpy(copy, text, (size_t)length);
+    cee_dbus_iter args, dict, entry, variant, types;
+    cee_dbus_message *m = cee_lx_call(CEE_LX_CLIPBOARD, "SetSelection", 1, &args);
+    if (m == NULL) {
+        free(copy);
+        return -CEE_WINDOW_RESOURCES;
+    }
+    (void)cee_dbus.open_container(&args, 'a', "{sv}", &dict);
+    (void)cee_dbus.open_container(&dict, 'e', NULL, &entry);
+    const char *key = "mime_types";
+    (void)cee_dbus.append_basic(&entry, 's', &key);
+    (void)cee_dbus.open_container(&entry, 'v', "as", &variant);
+    (void)cee_dbus.open_container(&variant, 'a', "s", &types);
+    static const char *const kinds[] = {"text/plain;charset=utf-8", "UTF8_STRING", "text/plain", "STRING", "TEXT"};
+    for (int i = 0; i < 5; i++) {
+        (void)cee_dbus.append_basic(&types, 's', &kinds[i]);
+    }
+    (void)cee_dbus.close_container(&variant, &types);
+    (void)cee_dbus.close_container(&entry, &variant);
+    (void)cee_dbus.close_container(&dict, &entry);
+    (void)cee_dbus.close_container(&args, &dict);
+    cee_dbus_error error;
+    cee_dbus.error_init(&error);
+    cee_dbus_message *reply = cee_dbus.send_with_reply_and_block(cee_lx.bus, m, 5000, &error);
+    cee_dbus.message_unref(m);
+    if (reply == NULL) {
+        cee_dbus.error_free(&error);
+        free(copy);
+        return -CEE_WINDOW_RESOURCES;
+    }
+    cee_dbus.message_unref(reply);
+    free(cee_lx.ours);
+    cee_lx.ours = copy;
+    cee_lx.ours_length = (size_t)length;
+    cee_lx.owner = 1;
+    cee_lx.changes++;
+    return 0;
 }
+
 int32_t ceesafe_desktop_clipboard_set_file(int64_t handle, const uint8_t *path, uint64_t length) {
     (void)handle;
     (void)path;
     (void)length;
     return -CEE_WINDOW_UNSUPPORTED;
 }
+
 void ceesafe_desktop_clipboard_clear(int64_t handle) {
-    (void)handle;
+    (void)handle; /* the portal has no way to empty the selection */
 }
+
 void ceesafe_desktop_clipboard_close(int64_t handle) {
     (void)handle;
 }
@@ -30385,9 +31384,9 @@ int64_t ceesafe_window_dialog(void *window, int32_t kind, const uint8_t *title, 
         } else if (kind == CEE_DIALOG_MICROPHONE) {
 #if defined(__APPLE__) || defined(__ANDROID__)
             result = cee_audio_permission(w); /* ADR 0272 */
-#elif defined(_WIN32) && !defined(CEE_WINDOW_NO_NATIVE)
+#elif (defined(_WIN32) || defined(__linux__)) && !defined(CEE_WINDOW_NO_NATIVE)
             /* A desktop program is not asked: the system's privacy settings allow its microphone or not, and a refusal
-               is seen when the call audio starts (ADR 0281). */
+               is seen when the call audio starts (ADR 0281; Linux's, ADR 0288). */
             result = 0;
 #else
             result = -CEE_WINDOW_UNSUPPORTED; /* no recording here (ADR 0272 §2) */

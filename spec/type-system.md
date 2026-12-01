@@ -4074,15 +4074,21 @@ Diagnostics: none new.
     Voice Capture DSP in system mode (the default microphone, the default output's echo cancelled, noise suppression
     and gain control) at 16 kHz, interpolated to 48 kHz, and a WASAPI shared stream on the default output; there is
     no permission to ask (the system's privacy settings allow the microphone or not, and a refused or missing device
-    is `Resources` at the start), and `setSpeaker` does nothing. Linux and FreeBSD: `Unsupported`. A scripted window
-    answers the permission with its next `dialog` item (none: refused).
+    is `Resources` at the start), and `setSpeaker` does nothing. Linux (ADR 0288): PipeWire's echo canceller
+    (`libpipewire-module-echo-cancel` with WebRTC's processing) loaded into the call's own context, whose source (the
+    default microphone, the echo taken out) the call captures and whose sink (the default output, the echo's
+    reference) it plays to, its nodes at session priority 0 so they never become the desktop's defaults; without the
+    canceller, the default microphone and output; no permission is asked, as on Windows. FreeBSD: `Unsupported`. A
+    scripted window answers the permission with its next `dialog` item (none: refused).
   - **Desktop sound** (ADR 0282): `DesktopSound.start()` is `Result<DesktopSound, WindowError>`: what the computer
     plays, without this process's own sound, 48 kHz mono `i16`; one at a time. `read(mut into)` gives the samples
     played since (as many as fit) and never waits; stopped at its drop. Windows 10 2004 or later: WASAPI's process
     loopback excluding this process's tree (so a call's audio it plays, and its children's, are left out); macOS 13 or
     later: ScreenCaptureKit's audio of the main display with `excludesCurrentProcessAudio`, which needs the process's
-    Screen Recording permission (`Resources` without it: a program without a window cannot ask). iOS, Android, Linux
-    and FreeBSD: `Unsupported`.
+    Screen Recording permission (`Resources` without it: a program without a window cannot ask). Linux (ADR 0288):
+    a PipeWire capture that the session manager links to nothing; the runtime links every playback stream whose
+    process is neither this one nor a descendant of it to it, port by port, as they come and go, and makes the mix
+    mono. iOS, Android and FreeBSD: `Unsupported`.
   - **Desktop control** (ADR 0283): what a remote-support tool needs of the desktop it shares, with no window.
     `DesktopAccess.screen()` and `input()` are `bool`s: macOS's Screen Recording and Accessibility permissions;
     Windows, a signed-in, visible desktop for both; `DesktopAccess.ask()` shows macOS's prompts (nothing elsewhere).
@@ -4106,8 +4112,11 @@ Diagnostics: none new.
     the program start without asking while the user's choice stands. Pictures come over PipeWire (the latest frame
     kept, averaged down to the size asked); input is the portal's absolute pointer, buttons, discrete scroll steps and
     keysyms (text by its keysym, keys by their names'); `DesktopAccess`'s answers are true where there are a session
-    bus and PipeWire; `SystemClipboard.open()` is `Unsupported`. iOS, Android and FreeBSD: `Unsupported` (the two
-    `DesktopAccess` answers false).
+    bus and PipeWire. `SystemClipboard` (ADR 0288) is the text through the portal's Clipboard on that session, asked
+    for before it starts (`open()` starts it, and is `Unsupported` when the desktop does not give the clipboard): a new
+    owner moves `changes()`, `text()` reads the offered text once per change, `setText` offers this program's and
+    answers each paste with it; no files. iOS, Android and FreeBSD: `Unsupported` (the two `DesktopAccess` answers
+    false).
   - **Incoming calls** (ADR 0278): `IncomingCalls` for calls that ring while the app is not running. iOS: an app
     with the `voip` background mode (CeeUI's packer's `--calls`) starts a PushKit registry and a CallKit provider as it
     launches; a VoIP push is reported to CallKit at once from its payload's `callId`, `fromName` (or `fromPhone`) and

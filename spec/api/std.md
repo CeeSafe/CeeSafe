@@ -2542,7 +2542,9 @@ public struct SystemClipboard {
 
 The system's clipboard, without a window (ADR 0283): text, and copied files as a file manager copies them.
 macOS: NSPasteboard; Windows: the clipboard through a hidden window of the runtime's, which owns what is put on it;
-Linux: `Unsupported` (Wayland gives no clipboard to a process without a window).
+Linux (ADR 0288): the text, through the portals' Clipboard on the process's remote desktop session, which `open`
+starts (the desktop's one dialog, as for the picture and input), `Unsupported` when the desktop does not give it
+(Wayland gives no other clipboard to a process without a window); no copied files.
 
 ### SystemClipboard.open
 
@@ -7380,8 +7382,9 @@ system's voice processing (its echo canceller, noise suppressor and gain control
 VoiceProcessingIO audio unit, iOS's audio session in VoiceChat mode; Android: AudioRecord from VOICE_COMMUNICATION
 with the platform's AcousticEchoCanceler, and an AudioTrack for voice communication. Windows (ADR 0281): the Voice
 Capture DSP's echo canceller on the default microphone and output, and WASAPI to play; no permission is asked (the
-system's privacy settings decide). Linux and FreeBSD: `Unsupported`. `read` and `write` never wait: the system's
-audio threads fill and drain a second's ring each way.
+system's privacy settings decide). Linux (ADR 0288): PipeWire, through its echo canceller (WebRTC's processing) on
+the default microphone and output, or those alone where the canceller is missing; no permission is asked. FreeBSD:
+`Unsupported`. `read` and `write` never wait: the system's audio threads fill and drain a second's ring each way.
 
 ```
 var audio = CallAudio.start(mut window, false)?;   // the microphone's permission, then the earpiece
@@ -7503,8 +7506,9 @@ What the computer plays (§26.13, ADR 0282): the sound of the system's output, w
 on Windows, its children's), 48 kHz mono 16-bit samples: what a desktop-sharing session sends with its picture. One
 at a time. Windows 10 2004 or later: WASAPI's process loopback, excluding this process's tree; macOS 13 or later:
 ScreenCaptureKit's audio of the main display, excluding this process's (the process needs the Screen Recording
-permission, which a program without a window cannot ask: `Resources` without it). iOS, Android, Linux and
-FreeBSD: `Unsupported`. `read` never waits: the system's audio thread fills a second's ring.
+permission, which a program without a window cannot ask: `Resources` without it). Linux (ADR 0288): PipeWire, the
+other programs' playback streams linked to a capture of this process's (its own and its children's left out). iOS,
+Android and FreeBSD: `Unsupported`. `read` never waits: the system's audio thread fills a second's ring.
 
 ```
 var sound = DesktopSound.start()?;

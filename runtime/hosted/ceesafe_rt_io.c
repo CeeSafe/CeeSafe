@@ -1546,6 +1546,9 @@ static SRWLOCK cee_socket_lock = SRWLOCK_INIT;
 static SOCKET *cee_sockets;
 static HANDLE *cee_socket_events; /* by slot: the event the socket signals (ceesafe_socket_select), or NULL */
 static HANDLE *cee_socket_ports;  /* by slot: the completion port it is tied to (ceesafe_socket_associate), or NULL */
+/* by slot: how many times its id was closed, which a closer reads when it is made and an owner checks before it closes
+   a crashed unit's id (ADR 0289): an id closed since, and maybe another socket's now, is left alone. */
+static uint32_t *cee_socket_closes;
 static int32_t cee_socket_add(SOCKET s);
 static uint32_t cee_socket_count;
 static uint32_t cee_socket_capacity;
@@ -1686,7 +1689,12 @@ static int32_t cee_socket_add(SOCKET s) {
                     HANDLE *ports = (HANDLE *)ceesafe_platform_realloc(cee_socket_ports, (size_t)capacity * sizeof *ports);
                     if (ports != NULL) {
                         cee_socket_ports = ports;
-                        cee_socket_capacity = capacity;
+                        uint32_t *closes =
+                            (uint32_t *)ceesafe_platform_realloc(cee_socket_closes, (size_t)capacity * sizeof *closes);
+                        if (closes != NULL) {
+                            cee_socket_closes = closes;
+                            cee_socket_capacity = capacity;
+                        }
                     }
                 }
             }
@@ -1695,6 +1703,7 @@ static int32_t cee_socket_add(SOCKET s) {
             cee_sockets[cee_socket_count] = s;
             cee_socket_events[cee_socket_count] = NULL;
             cee_socket_ports[cee_socket_count] = NULL;
+            cee_socket_closes[cee_socket_count] = 0u;
             id = CEE_SOCKET_BASE + (int32_t)cee_socket_count;
             cee_socket_count += 1u;
         }
@@ -1714,11 +1723,48 @@ static void cee_socket_close(int32_t id) {
         cee_sockets[id - CEE_SOCKET_BASE] = INVALID_SOCKET;
         cee_socket_events[id - CEE_SOCKET_BASE] = NULL;
         cee_socket_ports[id - CEE_SOCKET_BASE] = NULL;
+        if (s != INVALID_SOCKET) {
+            cee_socket_closes[id - CEE_SOCKET_BASE] += 1u;
+        }
     }
     ReleaseSRWLockExclusive(&cee_socket_lock);
     if (s != INVALID_SOCKET) {
         (void)closesocket(s);
     }
+}
+
+/* ADR 0289: how many times the id `id` has been closed (0 for an id the table never had). */
+uint32_t ceesafe_socket_closes(int32_t id) {
+    uint32_t n = 0u;
+    AcquireSRWLockShared(&cee_socket_lock);
+    if (id >= CEE_SOCKET_BASE && (uint32_t)(id - CEE_SOCKET_BASE) < cee_socket_count) {
+        n = cee_socket_closes[id - CEE_SOCKET_BASE];
+    }
+    ReleaseSRWLockShared(&cee_socket_lock);
+    return n;
+}
+
+/* ADR 0289: closes the id `id` if it is open and has not been closed since its count was `closes`: 1 if it closed
+   it, 0 if it left it (closed since, and maybe another socket's now). */
+int64_t ceesafe_socket_close_unmoved(int32_t id, uint32_t closes) {
+    SOCKET s = INVALID_SOCKET;
+    AcquireSRWLockExclusive(&cee_socket_lock);
+    if (id >= CEE_SOCKET_BASE && (uint32_t)(id - CEE_SOCKET_BASE) < cee_socket_count) {
+        uint32_t k = (uint32_t)(id - CEE_SOCKET_BASE);
+        if (cee_sockets[k] != INVALID_SOCKET && cee_socket_closes[k] == closes) {
+            s = cee_sockets[k];
+            cee_sockets[k] = INVALID_SOCKET;
+            cee_socket_events[k] = NULL;
+            cee_socket_ports[k] = NULL;
+            cee_socket_closes[k] += 1u;
+        }
+    }
+    ReleaseSRWLockExclusive(&cee_socket_lock);
+    if (s == INVALID_SOCKET) {
+        return 0;
+    }
+    (void)closesocket(s);
+    return 1;
 }
 
 static cee_io_result cee_socket_read(int32_t id, uint8_t *buffer, size_t chunk) {

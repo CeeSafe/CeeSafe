@@ -2204,6 +2204,9 @@ void ceesafe_socket_unselect(void *event);
 int32_t ceesafe_socket_associate(int32_t id, void *port);
 int32_t ceesafe_socket_adopt(uintptr_t s, void *port);
 int32_t ceesafe_socket_errno(int error);
+/* ADR 0289: how many times an id was closed, and its close only if that count has not moved since (1 closed, 0 left). */
+uint32_t ceesafe_socket_closes(int32_t id);
+int64_t ceesafe_socket_close_unmoved(int32_t id, uint32_t closes);
 #endif
 /* Dotted IPv4 text to its four bytes; false if malformed (the TCP calls' own check, for completion-based connects). */
 bool ceesafe_ipv4_address(cee_str text, uint8_t out[4]);

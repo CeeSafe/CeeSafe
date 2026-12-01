@@ -159,8 +159,15 @@ Implemented as §2 decided, on POSIX, with these differences.
   the queue; the slot's state is cleared. Then `ceesafe_fd_close`, which moves the epoch.
 - **The epoch is read by the runtime** (`ceesafe_host_closer_epoch`), not by lib/std: `ceesafe_fd_epoch` exists only
   in POSIX builds, and lib/std is linked on Windows too.
-- **Windows is not done:** `closeCrashed` answers `Ok(false)` there, as the interpreter does (§2.1 said the epoch
-  check applies through the runtime's socket table). A later change, with a Windows machine to run it on.
+- **Windows** (done 2026-12-01, after the release): the socket table (`ceesafe_rt_io.c`) keeps, for each id, how many
+  times it was closed (`ceesafe_socket_closes`), the Windows form of the close epoch, exact to the id where POSIX's
+  epoch shares a bucket among numbers 4 096 apart; `closeCrashed` closes the id only if that count has not moved,
+  checked again under the table's lock (`ceesafe_socket_close_unmoved`). The executor keeps no slot there: a task of a
+  live unit parked on the id refuses the close, and the dead unit's tasks parked on it are readied by the executor's
+  own poll once the id is closed ("closed while it waited", `cee_poll_sockets`). Built with MSVC 19.5 for ARM64
+  (Windows 11 on ARM, in a VM): `tools/isolated_check.py` 13 cases, 0 problems; the case `closed` (two hundred
+  crashed connections closed, `Ok(false)` the second time, every peer seeing the end) runs there without a descriptor
+  limit, which Windows does not have.
 - **Tests:** `tools/isolated_check.py`, case `closed`: two hundred connections, each given to an isolated child that
   traps with a reader parked on the socket; the owner shuts and closes each; a second `closeCrashed` answers
   `Ok(false)`; every peer sees the end. It runs under a limit of 128 descriptors (64 cannot be used: a closer's hold

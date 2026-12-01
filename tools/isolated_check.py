@@ -25,7 +25,8 @@ Two programs are built and run:
      Also with the sanitizers.
    - `closed` (ADR 0289): two hundred connections, each given to an isolated child that traps with a reader parked
      on the socket; the owner shuts and closes each with `closeCrashed`, under a limit of 128 descriptors, which the
-     leak of ADR 0175 §2.4 would pass; a second `closeCrashed` leaves the number alone. POSIX; also sanitized.
+     leak of ADR 0175 §2.4 would pass (POSIX; Windows has no such limit, and checks each answer); a second
+     `closeCrashed` leaves the number alone. Also sanitized.
    - `given` (ADR 0290): a crash counts its child's root frame, and 64 KiB its maker gave it only once told with
      `Isolation.given`; `given` to a child that has ended changes nothing. Also sanitized.
 
@@ -1038,18 +1039,20 @@ def main():
                 expect(key + " given", r.stdout.splitlines(), GIVEN_LINES,
                        f"(status {r.returncode}, {r.stderr.strip()[-400:]!r})")
         # 3. ADR 0289: a crashed unit's descriptor closed by its owner, under a descriptor limit the leak would pass.
+        # Windows has no descriptor limit to set: there the case checks each close's answer and every peer's end.
+        limited = None
         if not windows:
             import resource
 
             def limited():
                 resource.setrlimit(resource.RLIMIT_NOFILE, (CLOSED_LIMIT, CLOSED_LIMIT))
 
-            for key in ("ends", "ends-san"):
-                if key in built:
-                    r = subprocess.run([built[key], "closed"], capture_output=True, text=True, timeout=DEADLINE,
-                                       env=environment, preexec_fn=limited)
-                    expect(key + " closed", r.stdout.splitlines(), CLOSED_LINES,
-                           f"(status {r.returncode}, {r.stderr.strip()[-400:]!r})")
+        for key in ("ends", "ends-san"):
+            if key in built:
+                r = subprocess.run([built[key], "closed"], capture_output=True, text=True, timeout=DEADLINE,
+                                   env=environment, preexec_fn=limited)
+                expect(key + " closed", r.stdout.splitlines(), CLOSED_LINES,
+                       f"(status {r.returncode}, {r.stderr.strip()[-400:]!r})")
         for key in ("ends", "ends-san"):
             if key in built:
                 r = run(key, "sockets")

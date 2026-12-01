@@ -7621,8 +7621,9 @@ scope's children); N0334 (`Async.blocking`'s captures and result, and `spawnSend
   gives to an isolated child. Once that child has crashed, `unsafe closer.closeCrashed(crash)` closes the stream's
   own descriptor, which the crash would otherwise leave open for the life of the process (ADR 0289): `Ok(true)` if
   closed, `Ok(false)` if left open because the number was closed since the closer was made (its close epoch moved;
-  on Linux, also when its inode is not the hold's), a task of a live unit waits on it, or the platform cannot tell
-  (Windows). Its `Safety:` is the caller's: the stream was given to that child and never left it.
+  on Linux, also when its inode is not the hold's; on Windows, the socket id's count of closes), a task of a live
+  unit waits on it, or the platform cannot tell (the interpreter). Its `Safety:` is the caller's: the stream was given
+  to that child and never left it.
 - **Cost.** A program with no isolated child runs the code it ran. While a unit exists, every allocation goes
   through the runtime's functions (as under a budget, §40.9), each resume of a unit's task sets a jump point, and
   each entry from C is counted.

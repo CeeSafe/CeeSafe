@@ -1061,11 +1061,23 @@ void ceesafe_async_fd_closing(int32_t fd) {
    any task of a dead unit is (ADR 0175 §2.2); the reactor forgets the number (epoll's registration, which a duplicate
    of the socket would otherwise keep alive under the old number; kqueue's changes not yet sent), so its next owner
    starts from an empty slot. False, and nothing changed, if a task of a live unit waits on it, or where there is no
-   reactor (Windows, freestanding). */
+   reactor (freestanding). On Windows the executor keeps no slot: a task parked on a socket id is found on the parked
+   list, and once the id is closed cee_poll_sockets readies it ("closed while it waited"), so only a live waiter is
+   looked for. */
 bool ceesafe_async_fd_forget_dead(int32_t fd) {
-#if defined(_WIN32) || defined(CEE_FREESTANDING) || defined(CEE_NO_REACTOR)
+#if defined(CEE_FREESTANDING) || (defined(CEE_NO_REACTOR) && !defined(_WIN32))
     (void)fd;
     return false;
+#elif defined(_WIN32)
+    if (fd < CEE_SOCKET_BASE) {
+        return false;
+    }
+    for (cee_task *t = cee_exec.parked; t != NULL; t = t->next) {
+        if (t->fd == fd && (t->unit == NULL || !cee_unit_dead(t->unit))) {
+            return false;
+        }
+    }
+    return true;
 #else
     if (fd < 0) {
         return false;
@@ -1110,12 +1122,15 @@ bool ceesafe_async_fd_forget_dead(int32_t fd) {
 #endif
 }
 
-/* ADR 0289: the close epoch of `fd` when a closer of its stream is made (ceesafe_fd_epoch); 0 where there is none
-   (Windows, freestanding), where ceesafe_host_closer_close_crashed never closes. */
+/* ADR 0289: the close epoch of `fd` when a closer of its stream is made (ceesafe_fd_epoch; on Windows, how many times
+   the socket id was closed, ceesafe_socket_closes); 0 where there is none (freestanding), where
+   ceesafe_host_closer_close_crashed never closes. */
 uint32_t ceesafe_host_closer_epoch(int32_t fd) {
-#if defined(_WIN32) || defined(CEE_FREESTANDING) || defined(CEE_NO_REACTOR)
+#if defined(CEE_FREESTANDING) || (defined(CEE_NO_REACTOR) && !defined(_WIN32))
     (void)fd;
     return 0u;
+#elif defined(_WIN32)
+    return fd < CEE_SOCKET_BASE ? 0u : ceesafe_socket_closes(fd);
 #else
     return fd < 0 ? 0u : ceesafe_fd_epoch(fd);
 #endif
@@ -1125,14 +1140,24 @@ uint32_t ceesafe_host_closer_epoch(int32_t fd) {
    (a duplicate, ceesafe_host_handover_hold) and recorded `epoch` (the number's close epoch when the closer was made).
    1 if it was closed; 0 if it was left open: the number's epoch moved since (it was closed, and may be another
    socket's now), on Linux its inode is not the duplicate's, a task of a live unit waits on it, or the platform has
-   no such check (Windows); a negated errno if the duplicate cannot be read. The caller's `unsafe` guarantees the
-   stream never left the dead unit (lib/std's StreamCloser.closeCrashed). */
+   no such check (freestanding); a negated errno if the duplicate cannot be read. On Windows the epoch is the id's
+   count of closes in the socket table, checked again under the table's lock as the id is closed. The caller's
+   `unsafe` guarantees the stream never left the dead unit (lib/std's StreamCloser.closeCrashed). */
 int64_t ceesafe_host_closer_close_crashed(uint64_t held, int32_t fd, uint32_t epoch) {
-#if defined(_WIN32) || defined(CEE_FREESTANDING) || defined(CEE_NO_REACTOR)
+#if defined(CEE_FREESTANDING) || (defined(CEE_NO_REACTOR) && !defined(_WIN32))
     (void)held;
     (void)fd;
     (void)epoch;
     return 0;
+#elif defined(_WIN32)
+    (void)held;
+    if (fd < CEE_SOCKET_BASE) {
+        return -(int64_t)EINVAL;
+    }
+    if (ceesafe_socket_closes(fd) != epoch || !ceesafe_async_fd_forget_dead(fd)) {
+        return 0;
+    }
+    return ceesafe_socket_close_unmoved(fd, epoch);
 #else
     if (fd < 0) {
         return -(int64_t)EINVAL;

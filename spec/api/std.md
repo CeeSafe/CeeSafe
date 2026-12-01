@@ -347,8 +347,7 @@ public unsafe fn closeCrashed(borrow this, crash: borrow TaskCrash) -> Result<bo
 Closes the stream's own descriptor, the one the stream held, after the isolated task the stream was given to
 has crashed (ADR 0289): a crashed unit's descriptors are otherwise never closed (ADR 0175 §2.4). `Ok(true)` if
 it was closed; `Ok(false)` if it was left open, as before: the number was closed since this closer was made (and
-may be another socket's now), a task of a live unit waits on it, or the platform cannot tell (Windows, the
-interpreter). Shut it first (`shutdown`), so the peer sees the end; this closer's own hold stays until its drop.
+may be another socket's now), a task of a live unit waits on it, or the platform cannot tell (the interpreter). Shut it first (`shutdown`), so the peer sees the end; this closer's own hold stays until its drop.
 Safety: the caller guarantees that the stream was given to the task whose crash is `crash`, and that the
 stream never left that task: it was not sent, returned or moved into another task, so no live code holds it.
 

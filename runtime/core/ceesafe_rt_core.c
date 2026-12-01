@@ -744,6 +744,17 @@ uint64_t ceesafe_budget_held_of(void *budget) {
     return budget == NULL ? 0u : ceesafe_atomic_load_u64(&((cee_budget *)budget)->held);
 }
 
+/* ADR 0290: `bytes` the record `budget` holds from now though they were taken under another: blocks an isolated
+   unit's maker allocated and gave it (its root frame, its captures). Only this record changes. The budgets it is
+   inside already hold them, since they were taken under one of those (a budget holds what the budgets inside it
+   take), and a free of them under this one gives them back to all of these as any free does. No bound is checked:
+   the blocks exist already. */
+void ceesafe_budget_note(void *budget, uint64_t bytes) {
+    if (budget != NULL && bytes != 0u) {
+        (void)ceesafe_atomic_add_u64(&((cee_budget *)budget)->held, bytes);
+    }
+}
+
 void ceesafe_budget_leave(void *budget) {
     cee_budget *b = (cee_budget *)budget;
     if (b == NULL) {

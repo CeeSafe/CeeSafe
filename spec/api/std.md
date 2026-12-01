@@ -325,8 +325,9 @@ public struct StreamCloser {
 }
 ```
 
-A second hold on a stream's socket (`AsyncTcpStream.closer()`, ADR 0175 §2.7): it can end the connection, and
-nothing else. The socket is closed when the stream and every closer of it are dropped.
+A second hold on a stream's socket (`AsyncTcpStream.closer()`, ADR 0175 §2.7): it can end the connection, and,
+once the isolated task the stream was given to has crashed, close the stream's own descriptor (ADR 0289). The
+socket is closed when the stream and every closer of it are dropped.
 
 ### StreamCloser.shutdown
 
@@ -336,6 +337,19 @@ public fn shutdown(borrow this) -> Result<void, IoError>
 
 Ends the connection in both directions: the peer sees the end, and the stream's reads and writes fail.
 Safety: the hold is the runtime's, alive until this value's drop.
+
+### StreamCloser.closeCrashed
+
+```ceesafe
+public unsafe fn closeCrashed(borrow this, crash: borrow TaskCrash) -> Result<bool, IoError>
+```
+
+Closes the stream's own descriptor, the one the stream held, after the isolated task the stream was given to
+has crashed (ADR 0289): a crashed unit's descriptors are otherwise never closed (ADR 0175 §2.4). `Ok(true)` if
+it was closed; `Ok(false)` if it was left open, as before: the number was closed since this closer was made (and
+may be another socket's now), a task of a live unit waits on it, or the platform cannot tell (the interpreter). Shut it first (`shutdown`), so the peer sees the end; this closer's own hold stays until its drop.
+Safety: the caller guarantees that the stream was given to the task whose crash is `crash`, and that the
+stream never left that task: it was not sent, returned or moved into another task, so no live code holds it.
 
 ## struct AsyncTcpStream
 
@@ -357,7 +371,7 @@ public fn closer(borrow this) -> Result<StreamCloser, IoError>
 
 A second hold on this stream's socket, for an owner that gives the stream away (to an isolated task, ADR
 0175 §2.7): `shutdown()` on it ends the connection whoever holds the stream.
-Safety: the runtime duplicates the socket's descriptor, or says why not.
+Safety: the runtime duplicates the socket's descriptor, or says why not, and reads the number's close epoch.
 
 ### AsyncTcpStream.connect
 
@@ -3993,6 +4007,18 @@ Has each crash of `set`'s isolated children put in `crashes` from now, without w
 fit is counted (`set.missedCrashes()`). The set keeps a handle of the channel until it ends. False if there
 is no memory for it.
 Safety: the runtime takes a count of the channel, which it gives back when the set ends.
+
+### Isolation.given
+
+```ceesafe
+public fn given(task: u64, bytes: u64)
+```
+
+Charges the isolated child `task` (what `spawnIsolated` returned) with `bytes` it was given: buffers the caller
+allocated and moved into its captures (ADR 0290). They are counted in what it leaks if it crashes. A task that
+has ended or crashed, or is not a live isolated child begun on this thread, is left as it is. Too few bytes and
+a crash counts less than it leaks; too many and a program that recycles on `leakedBytes` does so sooner.
+Safety: the runtime only adds to a count of the child's, if it finds the child.
 
 ## interface MappedRead
 

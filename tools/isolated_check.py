@@ -23,6 +23,12 @@ Two programs are built and run:
      the peer's later write is read by nobody, the peer ends its side, and the owner's `closer` still ends the
      connection, which the peer sees (on macOS that took amendment 1's fix).
      Also with the sanitizers.
+   - `closed` (ADR 0289): two hundred connections, each given to an isolated child that traps with a reader parked
+     on the socket; the owner shuts and closes each with `closeCrashed`, under a limit of 128 descriptors, which the
+     leak of ADR 0175 §2.4 would pass (POSIX; Windows has no such limit, and checks each answer); a second
+     `closeCrashed` leaves the number alone. Also sanitized.
+   - `given` (ADR 0290): a crash counts its child's root frame, and 64 KiB its maker gave it only once told with
+     `Isolation.given`; `given` to a child that has ended changes nothing. Also sanitized.
 
 usage: python3 tools/isolated_check.py --compiler out/ceesafec
 """
@@ -635,6 +641,166 @@ async fn served(stream: AsyncTcpStream, got: Arc<AtomicU64>) -> Result<void, Fai
     });
 }
 
+struct Given {
+    bare: u64;        // leakedBytes of a child that allocated nothing and was given nothing: its root frame
+    untold: u64;      // of a child that captured 64 KiB its maker allocated, not told with `given`
+    told: u64;        // of the same, told with `Isolation.given`
+    afterEnd: bool;   // `given` on a child that had ended changed nothing
+}
+
+/// A child that owns `held` (64 KiB its maker allocated) and traps after a wait, so its maker can tell first.
+async fn holder(held: Vector<u8>) -> Result<void, Fail> {
+    await nap(5)?;
+    let n = trap(held.length);
+    return Ok();
+}
+
+/// The `leakedBytes` of the one crash of a set made by `start`'s child.
+async fn leakOf(crashes: borrow Channel<TaskCrash>) -> u64 => match (crashes.tryRecv()) {
+    Some(crash) => crash.leakedBytes,
+    null => 0,
+};
+
+/// ADR 0290: what a crash counts of what the child was given.
+async fn givenCase() -> Result<Given, Fail> {
+    let crashes = match (Channel<TaskCrash>.create(4)) {
+        Ok(c) => c,
+        Err(_) => { return Err(Fail.NoMemory); },
+    };
+    // A child that allocates nothing: its root frame is counted (§2.1).
+    let _ = await Async.tasks(2, Fail.NoMemory, async (set) => {
+        if (!Isolation.watch(set, borrow crashes)) {
+            return Err(Fail.NoMemory);
+        }
+        let _ = await set.spawnIsolated(Fail.Crashed, async move () => {
+            let n = trap(0);
+            return Ok();
+        })?;
+        return Ok();
+    });
+    let bare = await leakOf(borrow crashes);
+    // 64 KiB moved in, not told and told (§2.2).
+    var results = [0u64; 2];
+    for (k in 0..2usize) {
+        var buffer = Vector<u8>.create();
+        match (buffer.resize(65536, 7)) {
+            Ok() => {}
+            Err(_) => { return Err(Fail.NoMemory); }
+        }
+        var handed = Vector<Vector<u8>>.create();
+        match (handed.push(buffer)) {
+            Ok() => {}
+            Err(_) => { return Err(Fail.NoMemory); }
+        }
+        let tell = k == 1;
+        let _ = await Async.tasks(2, Fail.NoMemory, async (set) => {
+            if (!Isolation.watch(set, borrow crashes)) {
+                return Err(Fail.NoMemory);
+            }
+            let held = handed.pop() ?? { return Err(Fail.Other); };
+            let id = await set.spawnIsolated(Fail.Crashed, async move () => await holder(held))?;
+            if (tell) {
+                Isolation.given(id, 65536);
+            }
+            return Ok();
+        });
+        results[k] = await leakOf(borrow crashes);
+    }
+    // A child that has ended: `given` leaves the process's count as it is.
+    let before = Isolation.report().leakedBytes;
+    let _ = await Async.tasks(2, Fail.NoMemory, async (set) => {
+        let id = await set.spawnIsolated(Fail.Crashed, async move () => {
+            return Ok();
+        })?;
+        await nap(5)?;
+        Isolation.given(id, 1073741824);
+        return Ok();
+    });
+    let after = Isolation.report().leakedBytes;
+    return Ok(Given { bare: bare, untold: results[0], told: results[1], afterEnd: after == before });
+}
+
+struct Closed {
+    crashes: u64;     // children that trapped
+    closed: u64;      // descriptors closeCrashed closed
+    again: u64;       // second closeCrashed calls that left the number alone (it was closed, and may be reused)
+    ends: u64;        // peers that saw the end
+}
+
+/// ADR 0289: `count` connections, each given to an isolated child whose unit traps with a reader parked on the
+/// socket; the owner shuts each one, closes its descriptor, and asks again. The check runs it under a descriptor limit
+/// far below `count`, so the accepts after the first few succeed only if each crashed descriptor was closed.
+/// Safety: each stream is given to one child, which never sends, returns or moves it out of its unit.
+async fn closedCrashes(count: u64) -> Result<Closed, Fail> {
+    let listener = match (AsyncTcpListener.bind("127.0.0.1", 0)) {
+        Ok(l) => l,
+        Err(_) => { return Err(Fail.Other); },
+    };
+    let port = match (listener.port()) {
+        Ok(p) => p,
+        Err(_) => { return Err(Fail.Other); },
+    };
+    let crashes = match (Channel<TaskCrash>.create(4)) {
+        Ok(c) => c,
+        Err(_) => { return Err(Fail.NoMemory); },
+    };
+    var result = Closed { crashes: 0, closed: 0, again: 0, ends: 0 };
+    var i: u64 = 0;
+    while (i < count) {
+        let peer = match (await AsyncTcpStream.connect("127.0.0.1", port)) {
+            Ok(s) => s,
+            Err(_) => { return Err(Fail.Other); },
+        };
+        let accepted = match (await listener.accept()) {
+            Ok(s) => s,
+            Err(_) => { return Err(Fail.Other); },
+        };
+        let closer = match (accepted.closer()) {
+            Ok(c) => c,
+            Err(_) => { return Err(Fail.Other); },
+        };
+        let got = match (Arc<AtomicU64>.create(AtomicU64.create(0))) {
+            Ok(a) => a,
+            Err(_) => { return Err(Fail.NoMemory); },
+        };
+        var handed = Vector<AsyncTcpStream>.create();
+        match (handed.push(accepted)) {
+            Ok() => {}
+            Err(_) => { return Err(Fail.NoMemory); }
+        }
+        let _ = await Async.tasks(2, Fail.NoMemory, async (set) => {
+            if (!Isolation.watch(set, borrow crashes)) {
+                return Err(Fail.NoMemory);
+            }
+            let stream = handed.pop() ?? { return Err(Fail.Other); };
+            let mine = got.clone();
+            let _ = await set.spawnIsolated(Fail.Crashed, async move () => await served(stream, mine))?;
+            return Ok();
+        });
+        let crash = crashes.tryRecv() ?? { return Err(Fail.Other); };
+        result.crashes += 1;
+        match (closer.shutdown()) {
+            Ok() => {}
+            Err(_) => { return Err(Fail.Other); }
+        }
+        match (unsafe { closer.closeCrashed(borrow crash) }) {
+            Ok(true) => { result.closed += 1; }
+            _ => {}
+        }
+        match (unsafe { closer.closeCrashed(borrow crash) }) {
+            Ok(false) => { result.again += 1; }
+            _ => {}
+        }
+        var buffer = [0u8; 16];
+        match (await peer.read(mut buffer[..])) {
+            Ok(0) => { result.ends += 1; }
+            _ => {}
+        }
+        i += 1;
+    }
+    return Ok(result);
+}
+
 struct Sockets {
     crashes: u64;
     readAfter: u64;   // what the unit's reader counted after the trap: nothing
@@ -725,6 +891,30 @@ fn main() {
         }
         return;
     }
+    if (how == "given") {
+        match (Async.run(givenCase())) {
+            Ok(g) => {
+                Console.writeLine(if (g.bare > 0) "a crash counts its root frame" else "a root frame is not counted");
+                Console.writeLine(if (g.untold < 65536) "what it was not told of is not counted" else "the untold buffer was counted");
+                Console.writeLine(if (g.told >= 65536 + g.bare && g.told < 3 * 65536) "what it was given is counted" else "the given buffer was not counted");
+                Console.writeLine(if (g.afterEnd) "given to an ended child changes nothing" else "given to an ended child counted");
+            }
+            Err(_) => { Console.writeLine("failed"); }
+        }
+        return;
+    }
+    if (how == "closed") {
+        match (Async.run(closedCrashes(200))) {
+            Ok(c) => {
+                Console.writeLine(c.crashes);
+                Console.writeLine(if (c.closed == c.crashes) "each crashed descriptor was closed" else "some were left open");
+                Console.writeLine(if (c.again == c.crashes) "a second close left the number alone" else "a second close closed something");
+                Console.writeLine(if (c.ends == c.crashes) "every peer saw the end" else "a peer saw no end");
+            }
+            Err(_) => { Console.writeLine("failed"); }
+        }
+        return;
+    }
     if (how == "sockets") {
         match (Async.run(sockets())) {
             Ok(s) => {
@@ -769,6 +959,11 @@ SURVIVE_LINES = [
 MANY_LINES = ["10000", "one crash leaks what it held", "ten thousand leak ten thousand times that"]
 SOCKET_LINES = ["the unit trapped", "the peer wrote after it", "nobody read it",
                 "the owner's closer ended the connection"]
+GIVEN_LINES = ["a crash counts its root frame", "what it was not told of is not counted",
+               "what it was given is counted", "given to an ended child changes nothing"]
+CLOSED_LINES = ["200", "each crashed descriptor was closed", "a second close left the number alone",
+                "every peer saw the end"]
+CLOSED_LIMIT = 128  # descriptors: fewer than the 200 crashes, so a leaked one a crash runs out; holds are at 64 and above (ADR 0289)
 PANIC = "ceesafe panic: index out of bounds at "
 DEADLINE = 240.0
 
@@ -837,6 +1032,27 @@ def main():
                                     f"{r.stderr.strip()[:300]!r}")
             r = run("ends", "many")
             expect("many", r.stdout.splitlines(), MANY_LINES, f"(status {r.returncode})")
+        # 4. ADR 0290: what a crash counts of what its child was given.
+        for key in ("ends", "ends-san"):
+            if key in built:
+                r = run(key, "given")
+                expect(key + " given", r.stdout.splitlines(), GIVEN_LINES,
+                       f"(status {r.returncode}, {r.stderr.strip()[-400:]!r})")
+        # 3. ADR 0289: a crashed unit's descriptor closed by its owner, under a descriptor limit the leak would pass.
+        # Windows has no descriptor limit to set: there the case checks each close's answer and every peer's end.
+        limited = None
+        if not windows:
+            import resource
+
+            def limited():
+                resource.setrlimit(resource.RLIMIT_NOFILE, (CLOSED_LIMIT, CLOSED_LIMIT))
+
+        for key in ("ends", "ends-san"):
+            if key in built:
+                r = subprocess.run([built[key], "closed"], capture_output=True, text=True, timeout=DEADLINE,
+                                   env=environment, preexec_fn=limited)
+                expect(key + " closed", r.stdout.splitlines(), CLOSED_LINES,
+                       f"(status {r.returncode}, {r.stderr.strip()[-400:]!r})")
         for key in ("ends", "ends-san"):
             if key in built:
                 r = run(key, "sockets")

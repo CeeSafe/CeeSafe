@@ -4112,11 +4112,12 @@ Diagnostics: none new.
     the program start without asking while the user's choice stands. Pictures come over PipeWire (the latest frame
     kept, averaged down to the size asked); input is the portal's absolute pointer, buttons, discrete scroll steps and
     keysyms (text by its keysym, keys by their names'); `DesktopAccess`'s answers are true where there are a session
-    bus and PipeWire. `SystemClipboard` (ADR 0288) is the text through the portal's Clipboard on that session, asked
-    for before it starts (`open()` starts it, and is `Unsupported` when the desktop does not give the clipboard): a new
-    owner moves `changes()`, `text()` reads the offered text once per change, `setText` offers this program's and
-    answers each paste with it; no files. iOS, Android and FreeBSD: `Unsupported` (the two `DesktopAccess` answers
-    false).
+    bus and PipeWire. `SystemClipboard` (ADR 0288) is the portal's Clipboard on that session, asked for before it
+    starts (`open()` starts it, and is `Unsupported` when the desktop does not give the clipboard): a new owner moves
+    `changes()`, `text()` reads the offered text once per change (none while files are offered), `files()` the local
+    paths of an offered URI list (`text/uri-list`, or GNOME Files' `x-special/gnome-copied-files`), `setText` and
+    `setFile` offer this program's text or file (its `file:` URI in both list types) and answer each paste with it;
+    `clear()` offers nothing. iOS, Android and FreeBSD: `Unsupported` (the two `DesktopAccess` answers false).
   - **Incoming calls** (ADR 0278): `IncomingCalls` for calls that ring while the app is not running. iOS: an app
     with the `voip` background mode (CeeUI's packer's `--calls`) starts a PushKit registry and a CallKit provider as it
     launches; a VoIP push is reported to CallKit at once from its payload's `callId`, `fromName` (or `fromPhone`) and

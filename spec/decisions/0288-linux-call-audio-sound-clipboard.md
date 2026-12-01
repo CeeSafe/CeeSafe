@@ -31,14 +31,18 @@ program sharing its desktop already holds (ADR 0286).
   `application.process.id` is neither this process nor a descendant of it to the stream, each output port to the input
   port of its side (a mono or centre port to both), as they come and go. PipeWire mixes them; the runtime makes them
   mono into the ring. This process's own call audio, its canceller's playback included, is left out, as ADR 0282 asks.
-- **`SystemClipboard`**: text through the portal's Clipboard on the process's remote desktop session.
+- **`SystemClipboard`**: the portal's Clipboard on the process's remote desktop session.
   `RequestClipboard` is asked between `CreateSession` and `Start`, and `Start`'s `clipboard_enabled` says whether the
   session has it; `open` starts the session (the desktop's one dialog, ADR 0286) and is `Unsupported` without it.
-  `SelectionOwnerChanged` bumps `changes()` and names the offered text type (UTF-8 text first); `text()` reads it
-  through `SelectionRead`'s pipe once per change, giving up after 3 s; `setText` offers the text types with
-  `SetSelection` and answers each `SelectionTransfer` by writing the text to `SelectionWrite`'s pipe. The bus's
-  signals are taken whenever the program reaches the clipboard or takes a picture. Copied files stay unsupported: a
-  Linux file copy is a list of the copying computer's paths.
+  `SelectionOwnerChanged` bumps `changes()` and names the offered text type (UTF-8 text first) and files type;
+  `text()` reads the text through `SelectionRead`'s pipe once per change, giving up after 3 s; `setText` offers the
+  text types with `SetSelection` and answers each `SelectionTransfer` by writing the text to `SelectionWrite`'s pipe.
+  Copied files are a URI list: `files()` reads `text/uri-list` (or GNOME Files' `x-special/gnome-copied-files`, its
+  "copy" or "cut" line skipped) and gives the local paths of its `file:` URIs (no host, or `localhost`),
+  percent-decoded; while files are offered `text()` has none, as on macOS and Windows (GNOME Files offers the paths as
+  text too). `setFile` offers the file's percent-encoded URI in both types; `clear()` offers no types, as the portal
+  cannot empty the selection. The bus's signals are taken whenever the program reaches the clipboard or takes a
+  picture.
 
 ## 3. Alternatives
 
@@ -54,7 +58,9 @@ program sharing its desktop already holds (ADR 0286).
 
 ## 4. Questions
 
-- Copied files between a Linux side and the others.
+- None open. The first draft left copied files out, taking a URI list for a list of paths only the copying computer
+  could use; but the program reading the clipboard runs on that computer, as on macOS and Windows, and the owner's
+  first session test pasted a Fedora file's path on the Mac as text.
 
 ## 5. Testing
 

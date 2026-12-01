@@ -2542,9 +2542,9 @@ public struct SystemClipboard {
 
 The system's clipboard, without a window (ADR 0283): text, and copied files as a file manager copies them.
 macOS: NSPasteboard; Windows: the clipboard through a hidden window of the runtime's, which owns what is put on it;
-Linux (ADR 0288): the text, through the portals' Clipboard on the process's remote desktop session, which `open`
-starts (the desktop's one dialog, as for the picture and input), `Unsupported` when the desktop does not give it
-(Wayland gives no other clipboard to a process without a window); no copied files.
+Linux (ADR 0288): through the portals' Clipboard on the process's remote desktop session, which `open` starts (the
+desktop's one dialog, as for the picture and input), `Unsupported` when the desktop does not give it (Wayland gives
+no other clipboard to a process without a window); copied files are a URI list of this computer's `file:` URIs.
 
 ### SystemClipboard.open
 

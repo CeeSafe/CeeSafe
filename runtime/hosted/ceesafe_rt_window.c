@@ -28679,12 +28679,15 @@ static struct {
     int clipboard;             /* the session has the clipboard */
     uint64_t changes;          /* bumped at each new owner of the selection, and at this program's own set */
     char mime[64];             /* the text type the selection offers, or empty */
-    uint8_t *ours;             /* the text this program set, while it owns the selection */
+    char files_mime[64];       /* the copied files' type it offers (a URI list), or empty */
+    uint8_t *ours;             /* the text, or the file's path, this program set, while it owns the selection */
     size_t ours_length;
+    int ours_file;             /* `ours` is a file's path, offered as copied files */
     int owner;                 /* this program owns the selection */
-    uint8_t *cache;            /* the selection's text read at `cached` */
+    uint8_t *cache;            /* the selection's text, or its files' paths, read at `cached` */
     size_t cache_length;
     uint64_t cached;           /* the changes count the cache is of; 0 none */
+    int cached_files;          /* the cache holds the paths */
 } cee_lx = {.lock = PTHREAD_MUTEX_INITIALIZER};
 
 static void cee_lx_signal(cee_dbus_message *m);
@@ -29446,7 +29449,9 @@ void ceesafe_desktop_input_stop(int64_t handle) {
    changing is a signal (SelectionOwnerChanged) that bumps the changes count; its text is read through a pipe the
    portal gives (SelectionRead), once per change; this program's text is given to a paste through another
    (SelectionTransfer, then SelectionWrite and SelectionWriteDone). The signals are taken whenever the program reaches
-   the clipboard or takes a picture. Text only: a file's copy on Linux is a URI list of the copying side's paths. */
+   the clipboard or takes a picture. Copied files are a URI list of `file:` URIs (text/uri-list, and GNOME Files'
+   x-special/gnome-copied-files, "copy" or "cut" on a line before it); while the selection offers them it has no
+   text, as on the other systems. */
 #define CEE_LX_TEXT_LIMIT (16u << 20)
 
 /* Whether `mime` is one of the text types, the best first. */
@@ -29460,13 +29465,122 @@ static int cee_lx_text_rank(const char *mime) {
     return 0;
 }
 
-/* A selection request's answer: this program's text written to the portal's pipe for `serial`, then done. */
+/* Whether `mime` is one of the copied files' types, the best first. */
+static int cee_lx_files_rank(const char *mime) {
+    if (strcmp(mime, "text/uri-list") == 0) {
+        return 2;
+    }
+    return strcmp(mime, "x-special/gnome-copied-files") == 0 ? 1 : 0;
+}
+
+/* `path` as a `file://` URI, the bytes other than unreserved ones and '/' percent-encoded, into a new buffer (with
+   `prefix` before it and "\r\n" after when `crlf`); NULL when out of memory. */
+static uint8_t *cee_lx_file_uri(const char *prefix, const uint8_t *path, size_t length, int crlf, size_t *size) {
+    size_t lead = strlen(prefix);
+    uint8_t *uri = (uint8_t *)malloc(lead + 7 + length * 3 + 3);
+    if (uri == NULL) {
+        return NULL;
+    }
+    memcpy(uri, prefix, lead);
+    memcpy(uri + lead, "file://", 7);
+    size_t at = lead + 7;
+    static const char hex[] = "0123456789ABCDEF";
+    for (size_t i = 0; i < length; i++) {
+        uint8_t b = path[i];
+        if ((b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '-' || b == '.' ||
+            b == '_' || b == '~' || b == '/') {
+            uri[at++] = b;
+        } else {
+            uri[at++] = '%';
+            uri[at++] = (uint8_t)hex[b >> 4];
+            uri[at++] = (uint8_t)hex[b & 15];
+        }
+    }
+    if (crlf) {
+        uri[at++] = '\r';
+        uri[at++] = '\n';
+    }
+    *size = at;
+    return uri;
+}
+
+static int cee_lx_hex(uint8_t c) {
+    return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
+}
+
+/* A URI list's local files' paths, each ended by a zero byte, in place over `list` (a path is never longer than its
+   URI): the `file:` URIs of this computer (no host, or localhost), percent-decoded; comment lines and other URIs, and
+   GNOME's "copy"/"cut" line, left out. The paths' length. */
+static size_t cee_lx_uri_paths(uint8_t *list, size_t length) {
+    size_t out = 0, at = 0;
+    while (at < length) {
+        size_t end = at;
+        while (end < length && list[end] != '\n' && list[end] != '\r') {
+            end++;
+        }
+        size_t line = at, line_end = end;
+        at = end;
+        while (at < length && (list[at] == '\n' || list[at] == '\r')) {
+            at++;
+        }
+        const char *scheme = "file://";
+        if (line_end - line < 8 || memcmp(list + line, scheme, 7) != 0) {
+            continue;
+        }
+        line += 7;
+        if (line_end - line >= 9 && memcmp(list + line, "localhost", 9) == 0) {
+            line += 9;
+        }
+        if (line == line_end || list[line] != '/') {
+            continue; /* another computer's, or not a path */
+        }
+        size_t start = out;
+        int bad = 0;
+        while (line < line_end) {
+            uint8_t b = list[line];
+            if (b == '%' && line + 2 < line_end && cee_lx_hex(list[line + 1]) >= 0 && cee_lx_hex(list[line + 2]) >= 0) {
+                b = (uint8_t)(cee_lx_hex(list[line + 1]) * 16 + cee_lx_hex(list[line + 2]));
+                line += 3;
+            } else {
+                line++;
+            }
+            if (b == 0) {
+                bad = 1;
+                break;
+            }
+            list[out++] = b;
+        }
+        if (bad) {
+            out = start;
+            continue;
+        }
+        list[out++] = 0;
+    }
+    return out;
+}
+
+/* A selection request's answer: this program's text, or its file's URI, written to the portal's pipe for `serial`,
+   then done. */
 static void cee_lx_transfer(const char *mime, uint32_t serial) {
     cee_dbus_iter args;
     cee_dbus_error error;
     cee_dbus.error_init(&error);
     uint32_t success = 0;
-    if (cee_lx.owner && cee_lx.ours != NULL && cee_lx_text_rank(mime) > 0) {
+    const uint8_t *payload = cee_lx.ours;
+    size_t payload_length = cee_lx.ours_length;
+    uint8_t *uri = NULL;
+    int fits = 0;
+    if (cee_lx.owner && cee_lx.ours != NULL) {
+        if (!cee_lx.ours_file) {
+            fits = cee_lx_text_rank(mime) > 0;
+        } else if (cee_lx_files_rank(mime) > 0) {
+            int gnome = strcmp(mime, "x-special/gnome-copied-files") == 0;
+            uri = cee_lx_file_uri(gnome ? "copy\n" : "", cee_lx.ours, cee_lx.ours_length, !gnome, &payload_length);
+            payload = uri;
+            fits = uri != NULL;
+        }
+    }
+    if (fits) {
         cee_dbus_message *m = cee_lx_call(CEE_LX_CLIPBOARD, "SelectionWrite", 1, &args);
         if (m != NULL) {
             (void)cee_dbus.append_basic(&args, 'u', &serial);
@@ -29484,8 +29598,8 @@ static void cee_lx_transfer(const char *mime, uint32_t serial) {
             }
             if (fd >= 0) {
                 size_t done = 0;
-                while (done < cee_lx.ours_length) {
-                    ssize_t n = write(fd, cee_lx.ours + done, cee_lx.ours_length - done);
+                while (done < payload_length) {
+                    ssize_t n = write(fd, payload + done, payload_length - done);
                     if (n < 0 && errno == EINTR) {
                         continue;
                     }
@@ -29494,11 +29608,12 @@ static void cee_lx_transfer(const char *mime, uint32_t serial) {
                     }
                     done += (size_t)n;
                 }
-                success = done == cee_lx.ours_length;
+                success = done == payload_length;
                 close(fd);
             }
         }
     }
+    free(uri);
     cee_dbus_message *m = cee_lx_call(CEE_LX_CLIPBOARD, "SelectionWriteDone", 1, &args);
     if (m != NULL) {
         (void)cee_dbus.append_basic(&args, 'u', &serial);
@@ -29529,7 +29644,8 @@ static void cee_lx_signal(cee_dbus_message *m) {
                 if (!mine) {
                     cee_lx.owner = 0;
                     cee_lx.mime[0] = 0;
-                    int best = 0;
+                    cee_lx.files_mime[0] = 0;
+                    int best = 0, best_files = 0;
                     cee_dbus_iter types;
                     if (cee_lx_lookup(options, "mime_types", &value) && cee_dbus.arg_type(&value) == 'a') {
                         cee_dbus.recurse(&value, &types);
@@ -29540,6 +29656,11 @@ static void cee_lx_signal(cee_dbus_message *m) {
                             if (rank > best && strlen(mime) < sizeof cee_lx.mime) {
                                 best = rank;
                                 snprintf(cee_lx.mime, sizeof cee_lx.mime, "%s", mime);
+                            }
+                            rank = mime != NULL ? cee_lx_files_rank(mime) : 0;
+                            if (rank > best_files) {
+                                best_files = rank;
+                                snprintf(cee_lx.files_mime, sizeof cee_lx.files_mime, "%s", mime);
                             }
                             if (!cee_dbus.iter_next(&types)) {
                                 break;
@@ -29606,8 +29727,9 @@ uint64_t ceesafe_desktop_clipboard_changes(int64_t handle) {
     return cee_lx.changes;
 }
 
-/* The selection's text read from the portal's pipe into the cache: 1, or 0 when there is none or it took too long. */
-static int cee_lx_read_selection(void) {
+/* The selection as `mime` read from the portal's pipe into the cache (`files`: as the paths of its URI list): 1, or 0
+   when there is none or it took too long. */
+static int cee_lx_read_selection(const char *mime, int files) {
     cee_dbus_iter args;
     cee_dbus_error error;
     cee_dbus.error_init(&error);
@@ -29615,7 +29737,6 @@ static int cee_lx_read_selection(void) {
     if (m == NULL) {
         return 0;
     }
-    const char *mime = cee_lx.mime;
     (void)cee_dbus.append_basic(&args, 's', &mime);
     cee_dbus_message *reply = cee_dbus.send_with_reply_and_block(cee_lx.bus, m, 5000, &error);
     cee_dbus.message_unref(m);
@@ -29670,10 +29791,14 @@ static int cee_lx_read_selection(void) {
         free(text);
         return 0;
     }
+    if (files) {
+        length = cee_lx_uri_paths(text, length);
+    }
     free(cee_lx.cache);
     cee_lx.cache = text;
     cee_lx.cache_length = length;
     cee_lx.cached = cee_lx.changes;
+    cee_lx.cached_files = files;
     return 1;
 }
 
@@ -29683,33 +29808,42 @@ int64_t ceesafe_desktop_clipboard_text(int64_t handle, uint8_t *into, uint64_t c
     }
     cee_lx_pump();
     if (cee_lx.owner) {
-        return cee_desktop_give(cee_lx.ours, cee_lx.ours_length, into, capacity);
+        return cee_lx.ours_file ? -1 : cee_desktop_give(cee_lx.ours, cee_lx.ours_length, into, capacity);
     }
-    if (cee_lx.mime[0] == 0) {
+    /* Copied files have no text (GNOME Files offers their paths as text too). */
+    if (cee_lx.mime[0] == 0 || cee_lx.files_mime[0] != 0) {
         return -1;
     }
-    if (cee_lx.cached != cee_lx.changes && !cee_lx_read_selection()) {
+    if ((cee_lx.cached != cee_lx.changes || cee_lx.cached_files) && !cee_lx_read_selection(cee_lx.mime, 0)) {
         return -1;
     }
     return cee_desktop_give(cee_lx.cache, cee_lx.cache_length, into, capacity);
 }
 
 int64_t ceesafe_desktop_clipboard_files(int64_t handle, uint8_t *into, uint64_t capacity) {
-    (void)handle;
-    (void)into;
-    (void)capacity;
-    return -1;
+    if (handle != 1) {
+        return -1;
+    }
+    cee_lx_pump();
+    if (cee_lx.owner) {
+        if (!cee_lx.ours_file) {
+            return -1;
+        }
+        /* The path and its zero byte: the path was copied with one more byte, zero. */
+        return cee_desktop_give(cee_lx.ours, cee_lx.ours_length + 1, into, capacity);
+    }
+    if (cee_lx.files_mime[0] == 0) {
+        return -1;
+    }
+    if ((cee_lx.cached != cee_lx.changes || !cee_lx.cached_files) && !cee_lx_read_selection(cee_lx.files_mime, 1)) {
+        return -1;
+    }
+    return cee_desktop_give(cee_lx.cache, cee_lx.cache_length, into, capacity);
 }
 
-int32_t ceesafe_desktop_clipboard_set_text(int64_t handle, const uint8_t *text, uint64_t length) {
-    if (handle != 1 || length > CEE_LX_TEXT_LIMIT) {
-        return -CEE_WINDOW_RESOURCES;
-    }
-    uint8_t *copy = (uint8_t *)malloc(length > 0 ? (size_t)length : 1);
-    if (copy == NULL) {
-        return -CEE_WINDOW_RESOURCES;
-    }
-    memcpy(copy, text, (size_t)length);
+/* This program's selection offered as `kinds`, owning `copy` (`length` bytes; `file`: a path); a WindowError's
+   negative code when the portal refuses it. */
+static int32_t cee_lx_offer(const char *const *kinds, int count, uint8_t *copy, size_t length, int file) {
     cee_dbus_iter args, dict, entry, variant, types;
     cee_dbus_message *m = cee_lx_call(CEE_LX_CLIPBOARD, "SetSelection", 1, &args);
     if (m == NULL) {
@@ -29722,8 +29856,7 @@ int32_t ceesafe_desktop_clipboard_set_text(int64_t handle, const uint8_t *text, 
     (void)cee_dbus.append_basic(&entry, 's', &key);
     (void)cee_dbus.open_container(&entry, 'v', "as", &variant);
     (void)cee_dbus.open_container(&variant, 'a', "s", &types);
-    static const char *const kinds[] = {"text/plain;charset=utf-8", "UTF8_STRING", "text/plain", "STRING", "TEXT"};
-    for (int i = 0; i < 5; i++) {
+    for (int i = 0; i < count; i++) {
         (void)cee_dbus.append_basic(&types, 's', &kinds[i]);
     }
     (void)cee_dbus.close_container(&variant, &types);
@@ -29742,21 +29875,49 @@ int32_t ceesafe_desktop_clipboard_set_text(int64_t handle, const uint8_t *text, 
     cee_dbus.message_unref(reply);
     free(cee_lx.ours);
     cee_lx.ours = copy;
-    cee_lx.ours_length = (size_t)length;
+    cee_lx.ours_length = length;
+    cee_lx.ours_file = file;
     cee_lx.owner = 1;
     cee_lx.changes++;
     return 0;
 }
 
-int32_t ceesafe_desktop_clipboard_set_file(int64_t handle, const uint8_t *path, uint64_t length) {
-    (void)handle;
-    (void)path;
-    (void)length;
-    return -CEE_WINDOW_UNSUPPORTED;
+int32_t ceesafe_desktop_clipboard_set_text(int64_t handle, const uint8_t *text, uint64_t length) {
+    if (handle != 1 || length > CEE_LX_TEXT_LIMIT) {
+        return -CEE_WINDOW_RESOURCES;
+    }
+    uint8_t *copy = (uint8_t *)malloc(length > 0 ? (size_t)length : 1);
+    if (copy == NULL) {
+        return -CEE_WINDOW_RESOURCES;
+    }
+    memcpy(copy, text, (size_t)length);
+    static const char *const kinds[] = {"text/plain;charset=utf-8", "UTF8_STRING", "text/plain", "STRING", "TEXT"};
+    return cee_lx_offer(kinds, 5, copy, (size_t)length, 0);
 }
 
+/* The file offered as GNOME Files and the toolkits copy one: its URI as a URI list. */
+int32_t ceesafe_desktop_clipboard_set_file(int64_t handle, const uint8_t *path, uint64_t length) {
+    if (handle != 1 || length == 0 || length > 4096 || path[0] != '/' || memchr(path, 0, (size_t)length) != NULL) {
+        return -CEE_WINDOW_RESOURCES;
+    }
+    uint8_t *copy = (uint8_t *)malloc((size_t)length + 1);
+    if (copy == NULL) {
+        return -CEE_WINDOW_RESOURCES;
+    }
+    memcpy(copy, path, (size_t)length);
+    copy[length] = 0; /* `files` gives the path with its zero byte */
+    static const char *const kinds[] = {"text/uri-list", "x-special/gnome-copied-files"};
+    return cee_lx_offer(kinds, 2, copy, (size_t)length, 1);
+}
+
+/* The portal has no way to empty the selection: this program owns it, offering nothing. */
 void ceesafe_desktop_clipboard_clear(int64_t handle) {
-    (void)handle; /* the portal has no way to empty the selection */
+    uint8_t *none = (uint8_t *)malloc(1);
+    if (handle == 1 && none != NULL) {
+        (void)cee_lx_offer(NULL, 0, none, 0, 0);
+    } else {
+        free(none);
+    }
 }
 
 void ceesafe_desktop_clipboard_close(int64_t handle) {

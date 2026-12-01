@@ -187,6 +187,14 @@ fn appendUsage(out: borrow mut Vector<u8>) -> Result<void, AllocError> {
     appendText(out, "                    cross builds) instead of the C compiler\n")?;
     appendText(
         out,
+        "  --sign <identity> (build) sign the macOS executable with this certificate (its name or SHA-1), with the\n",
+    )?;
+    appendText(
+        out,
+        "                    hardened runtime; '-' signs ad hoc; default $CEESAFE_SIGN_IDENTITY (ADR 0295)\n",
+    )?;
+    appendText(
+        out,
         "  --ar <archiver>   (build --emit lib) the archiver; default: llvm-ar beside an LLVM clang, else ar\n",
     )?;
     appendText(
@@ -367,6 +375,8 @@ struct Options {
     cc: Vector<u8>;             // --cc, else $CC (build)
     cflags: Vector<Vector<u8>>; // --cflag (build)
     linker: Vector<u8>;         // --ld (build --emit obj)
+    sign: Vector<u8>;           // --sign (build, run, test): the identity that signs a macOS executable (ADR 0295)
+    signGiven: bool;
     archiver: Vector<u8>;       // --ar (build --emit lib)
     cNames: Vector<Vector<u8>>; // C files given or the manifest's (type-system.md §28.6): names
     cTexts: Vector<Vector<u8>>; // and texts
@@ -509,7 +519,7 @@ fn readOptions(options: borrow mut Options) -> i32 {
             options.pollsGiven = given;
             options.polls = given == 1;
         } else if (options.building && (arg == "--emit" || arg == "-o" || arg == "--exports-header" || arg == "--cc" ||
-            arg == "--cflag" || arg == "--ld" || arg == "--ar" || arg == "--program")) {
+            arg == "--cflag" || arg == "--ld" || arg == "--ar" || arg == "--program" || arg == "--sign")) {
             let value = match (Process.argument(a)) {
                 Some(v) => v,
                 null => {
@@ -539,6 +549,9 @@ fn readOptions(options: borrow mut Options) -> i32 {
                 options.cflags.push(copyBytes(value.bytes())!)!;
             } else if (arg == "--ld") {
                 options.linker = copyBytes(value.bytes())!;
+            } else if (arg == "--sign") {
+                options.sign = copyBytes(value.bytes())!;
+                options.signGiven = true;
             } else if (arg == "--ar") {
                 options.archiver = copyBytes(value.bytes())!;
             } else if (arg == "--program") {
@@ -1060,6 +1073,8 @@ fn parseCommand() -> i32 {
         },
         cflags: Vector<Vector<u8>>.create(),
         linker: Vector<u8>.create(),
+        sign: Vector<u8>.create(),
+        signGiven: false,
         archiver: Vector<u8>.create(),
         cNames: Vector<Vector<u8>>.create(),
         cTexts: Vector<Vector<u8>>.create(),
@@ -1452,6 +1467,8 @@ fn defaultOptions(building: bool) -> Options => Options {
     },
     cflags: Vector<Vector<u8>>.create(),
     linker: Vector<u8>.create(),
+    sign: Vector<u8>.create(),
+    signGiven: false,
     archiver: Vector<u8>.create(),
     cNames: Vector<Vector<u8>>.create(),
     cTexts: Vector<Vector<u8>>.create(),
@@ -2043,6 +2060,9 @@ fn collectNativeLinks(workspace: borrow Workspace, native: borrow mut NativeBuil
             let manifest = workspace.dependentManifest(if (p == 0) none() else truncate<u32>(p - 1));
             for (l in manifest.links.view()) {
                 links.push(copyBytes(l.view())?)?;
+            }
+            if (p == 0 && manifest.entitlements.length > 0) {
+                native.entitlements = copyBytes(manifest.entitlements.view())?; // the root's alone (ADR 0295)
             }
             for (f in manifest.frameworks.view()) {
                 var seen = false;

@@ -342,6 +342,15 @@ the default, builds without them, at no cost. `--polls` and `--no-polls` overrid
   (`frameworks = ["IOKit", "CoreFoundation"]`: `-framework IOKit -framework CoreFoundation`), named as `links` are.
   They reach the link as libraries do, each once. In `[package]`, or another system's table, `frameworks` is N0321:
   only Apple's linkers have them.
+- **Entitlements** (ADR 0295). `[target.macos]` also takes `entitlements`, a property-list file relative to the
+  package (a leading `$NAME` as for directories; not starting with `-`). After `build` or `test` links an executable for
+  macOS, it is signed: `codesign --force --sign <identity> --entitlements <file> <executable>`. Only the root
+  package's applies; a dependency's is checked and has no effect. The identity is `--sign`'s (a certificate's name or
+  its SHA-1), else `$CEESAFE_SIGN_IDENTITY`'s, else `-` (ad hoc); a certificate adds `--options runtime --timestamp`,
+  which notarization needs. With neither entitlements nor an identity nothing is signed beyond what the linker does.
+  `--emit c`, `obj` and `lib` sign nothing, and `--sign` with them, or for another `--target`, is a usage error
+  (status 2). A file that cannot be read, a `codesign` that cannot be run or that fails, fails the build and leaves
+  the executable unsigned. In `[package]` or another system's table, or not a string, `entitlements` is N0321.
 - The libraries and library directories of every package in the build reach the executable's link, a library's
   included. Packages are taken dependents first (by their longest path from the root). A library named twice keeps
   its last place, so it follows what uses it; a directory keeps its first.
@@ -1401,6 +1410,7 @@ for it.
 | `--lto` | build | build, with `--split` and `--emit exe` (otherwise a usage error) | test answers `unknown option` |
 | `--kernel`, `--profile`, `--no-float` | parse, check, build, run, fix, test | check, build, fix, test | parse: nothing. run: nothing, the interpreter runs hosted code with floats |
 | `--ld` | build, test | build, with `--emit obj` | test: nothing. With `--emit lib` it is a usage error in both |
+| `--sign` | build, test | build and test: signs the macOS executable with this identity (ADR 0295; §4.1) | with `--emit c`, `obj` or `lib`, or for another `--target`, a usage error |
 | `--lib-main` | build, test | build, with `--emit lib` | test: nothing. Without `--emit lib` it is a usage error in both |
 | `--library-diagnostics` | parse, check, build, run, fix, test | check, build, run, fix, test | internal (§12.2). parse: nothing |
 | `--line-directives`, `-g` | build, test | build, test | |

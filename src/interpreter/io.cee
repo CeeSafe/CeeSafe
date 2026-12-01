@@ -1326,6 +1326,10 @@ fn hostService(it: borrow mut Interp, name: Slice<u8>, arguments: borrow Vector<
     if (sameText(name, "ceesafe_host_handover_release")) {
         return Ok(hostResult(0));
     }
+    // ADR 0289: no closer's hold here (above), so nothing to close: an epoch of 0, and `Ok(false)`.
+    if (sameText(name, "ceesafe_host_closer_epoch") || sameText(name, "ceesafe_host_closer_close_crashed")) {
+        return Ok(hostResult(0));
+    }
     // Named shared memory (ADR 0172) is the system's, at an address of the system's: the interpreter's memory is
     // its own model, with no word at an address. `Unsupported`.
     if (sameText(name, "ceesafe_host_shared_map") || sameText(name, "ceesafe_host_shared_remove")) {
@@ -1689,6 +1693,9 @@ fn cLibraryShape(name: Slice<u8>) -> StringView? {
         sameText(name, "ceesafe_async_lock_released") || sameText(name, "ceesafe_async_isolation_report")) {
         return "P:-";
     }
+    if (sameText(name, "ceesafe_async_isolation_given")) {
+        return "ss:-"; // ADR 0290
+    }
     if (sameText(name, "ceesafe_async_critical_enter")) {
         return ":P";
     }
@@ -1700,6 +1707,12 @@ fn cLibraryShape(name: Slice<u8>) -> StringView? {
     }
     if (sameText(name, "ceesafe_host_handover_shutdown")) {
         return "s:l";
+    }
+    if (sameText(name, "ceesafe_host_closer_epoch")) {
+        return "i:u"; // ADR 0289
+    }
+    if (sameText(name, "ceesafe_host_closer_close_crashed")) {
+        return "siu:l"; // ADR 0289
     }
     if (sameText(name, "ceesafe_async_set_cancel")) {
         return "P:-";
@@ -2501,6 +2514,9 @@ fn callC(
         sameText(n0, "ceesafe_async_lock_held") || sameText(n0, "ceesafe_async_lock_released") ||
         sameText(n0, "ceesafe_async_isolation_report") || sameText(n0, "ceesafe_panic_poisoned")) {
         return isolationService(it, n0, arguments); // ADR 0175
+    }
+    if (sameText(n0, "ceesafe_async_isolation_given")) {
+        return Ok(null); // ADR 0290: the interpreter's leakedBytes is 0, so there is nothing to add to
     }
     if (sameText(n0, "ceesafe_host_handover_shutdown")) {
         return Ok(hostFailure(errnoFor(hostErrnos(), 95, 102, 130))); // no closer's hold in the interpreter

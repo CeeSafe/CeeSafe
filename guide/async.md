@@ -214,7 +214,11 @@ connection in a task of a set can have one connection's trap end that task alone
   while `limit` tasks run, as `trySpawn` is `false`.
 - What the task held is left as it was, never freed: its memory, which `Isolation.report()` counts, and its
   sockets. Keep a socket's `stream.closer()` before you give the stream away, and call `shutdown()` on it when the
-  task traps, so the peer is not left waiting. `Isolation.watch(set, channel)` tells you of each crash.
+  task traps, so the peer is not left waiting. `Isolation.watch(set, channel)` tells you of each crash. If the
+  stream never left the task, `unsafe closer.closeCrashed(crash)` then closes its descriptor too, which a server that
+  meets many crashes needs: each one otherwise keeps a descriptor open for good (ADR 0289).
+- The count includes the task's frame and what it allocated. Buffers you allocated and moved into it are counted
+  only if you say so after starting it: `Isolation.given(task, bytes)` (ADR 0290).
 - What it captures must also be `Send` (N0334). A `Mutex` it held at the trap is poisoned: the next `lock()` traps
   too, and `recover()` takes it anyway. A change to state with no lock, such as two atomics that must agree, goes
   inside `Critical.enter()`, where a trap still ends the process.

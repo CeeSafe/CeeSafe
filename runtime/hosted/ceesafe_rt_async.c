@@ -101,6 +101,7 @@
 #if defined(__linux__)
 #include <signal.h>       /* pthread_sigmask, sigtimedwait: sendfile's SIGPIPE (ADR 0078 §2) */
 #include <sys/sendfile.h> /* sendfile (ADR 0051) */
+#include <sys/stat.h>     /* fstat: a crashed unit's socket is still the closer's (ADR 0289) */
 #endif
 #include <unistd.h>
 /* Empties a wake pipe, or reads an eventfd's counter, whose value nothing needs: how many bytes, and a failure
@@ -1052,6 +1053,110 @@ void ceesafe_async_fd_closing(int32_t fd) {
     ceesafe_fd_closing(fd);
 #else
     (void)fd;
+#endif
+}
+
+/* ADR 0289: what this executor knows of `fd`, before an owner closes the number a crashed unit held. True if no task
+   of a live unit waits on it: the dead unit's tasks parked on it are readied, and are dropped when taken to run, as
+   any task of a dead unit is (ADR 0175 §2.2); the reactor forgets the number (epoll's registration, which a duplicate
+   of the socket would otherwise keep alive under the old number; kqueue's changes not yet sent), so its next owner
+   starts from an empty slot. False, and nothing changed, if a task of a live unit waits on it, or where there is no
+   reactor (Windows, freestanding). */
+bool ceesafe_async_fd_forget_dead(int32_t fd) {
+#if defined(_WIN32) || defined(CEE_FREESTANDING) || defined(CEE_NO_REACTOR)
+    (void)fd;
+    return false;
+#else
+    if (fd < 0) {
+        return false;
+    }
+    if ((uint32_t)fd < cee_exec.slot_count) {
+        cee_fd_slot *slot = &cee_exec.slots[fd];
+        for (unsigned d = 0; d < 2u; d++) {
+            for (cee_task *t = slot->head[d]; t != NULL; t = t->link_next) {
+                if (t->unit == NULL || !cee_unit_dead(t->unit)) {
+                    return false;
+                }
+            }
+        }
+        for (unsigned d = 0; d < 2u; d++) {
+            while (slot->head[d] != NULL) {
+                cee_unpark(slot->head[d]);
+            }
+        }
+#if defined(CEE_EPOLL)
+        if (slot->added && cee_exec.reactor >= 0) {
+            (void)epoll_ctl(cee_exec.reactor, EPOLL_CTL_DEL, fd, NULL);
+        }
+#endif
+        slot->added = false;
+        slot->armed = 0u;
+        slot->registered = 0u;
+        slot->ready = 0u;
+        slot->stream = false;
+        slot->eof = false;
+    }
+#if defined(CEE_KQUEUE)
+    /* Changes for the number not yet sent would reach whatever socket has it next. */
+    int kept = 0;
+    for (int k = 0; k < cee_exec.change_count; k++) {
+        if (cee_exec.changes[k].ident != (uintptr_t)fd) {
+            cee_exec.changes[kept++] = cee_exec.changes[k];
+        }
+    }
+    cee_exec.change_count = kept;
+#endif
+    return true;
+#endif
+}
+
+/* ADR 0289: the close epoch of `fd` when a closer of its stream is made (ceesafe_fd_epoch); 0 where there is none
+   (Windows, freestanding), where ceesafe_host_closer_close_crashed never closes. */
+uint32_t ceesafe_host_closer_epoch(int32_t fd) {
+#if defined(_WIN32) || defined(CEE_FREESTANDING) || defined(CEE_NO_REACTOR)
+    (void)fd;
+    return 0u;
+#else
+    return fd < 0 ? 0u : ceesafe_fd_epoch(fd);
+#endif
+}
+
+/* ADR 0289: closes `fd`, the descriptor of a stream an isolated unit held when it crashed, whose closer holds `held`
+   (a duplicate, ceesafe_host_handover_hold) and recorded `epoch` (the number's close epoch when the closer was made).
+   1 if it was closed; 0 if it was left open: the number's epoch moved since (it was closed, and may be another
+   socket's now), on Linux its inode is not the duplicate's, a task of a live unit waits on it, or the platform has
+   no such check (Windows); a negated errno if the duplicate cannot be read. The caller's `unsafe` guarantees the
+   stream never left the dead unit (lib/std's StreamCloser.closeCrashed). */
+int64_t ceesafe_host_closer_close_crashed(uint64_t held, int32_t fd, uint32_t epoch) {
+#if defined(_WIN32) || defined(CEE_FREESTANDING) || defined(CEE_NO_REACTOR)
+    (void)held;
+    (void)fd;
+    (void)epoch;
+    return 0;
+#else
+    if (fd < 0) {
+        return -(int64_t)EINVAL;
+    }
+    if (ceesafe_fd_epoch(fd) != epoch) {
+        return 0;
+    }
+#if defined(__linux__)
+    struct stat mine;
+    struct stat theirs;
+    if (fstat((int)held, &theirs) != 0) {
+        return -(int64_t)errno;
+    }
+    if (fstat(fd, &mine) != 0 || mine.st_dev != theirs.st_dev || mine.st_ino != theirs.st_ino) {
+        return 0;
+    }
+#else
+    (void)held; /* sockets report no inode here (macOS, the BSDs): the epoch is the check */
+#endif
+    if (!ceesafe_async_fd_forget_dead(fd)) {
+        return 0;
+    }
+    (void)ceesafe_fd_close(fd); /* the epoch moves first; a close that fails (EINTR on Linux) still frees the number */
+    return 1;
 #endif
 }
 
@@ -2049,6 +2154,87 @@ static uint32_t cee_isolate_installed; /* ceesafe_atomic_*: 0, 1 while ceesafe_p
 static uint64_t cee_crashes;      /* the process's, ceesafe_atomic_* */
 static uint64_t cee_leaked;
 
+/* ADR 0290: this thread's live units by id, for Isolation.given, which a maker calls after its child may already have
+   run (spawnIsolated waits for room). A unit's tasks stay on the thread that began it (ADR 0175 §10), where it also
+   ends or crashes. Open addressing with linear probing, at most half full; a unit that finds no room is not indexed,
+   and `given` then leaves it as it is. */
+static _Thread_local cee_unit **cee_units;
+static _Thread_local uint32_t cee_units_capacity; /* 0, or a power of two */
+static _Thread_local uint32_t cee_units_count;
+
+static uint32_t cee_units_home(uint64_t id, uint32_t capacity) {
+    return (uint32_t)((id * 0x9E3779B97F4A7C15ull) >> 32) & (capacity - 1u);
+}
+
+static void cee_units_put(cee_unit *u) {
+    if ((cee_units_count + 1u) * 2u > cee_units_capacity) {
+        uint32_t capacity = cee_units_capacity == 0u ? 64u : cee_units_capacity * 2u;
+        cee_unit **grown = (cee_unit **)ceesafe_platform_alloc_zeroed((size_t)capacity * sizeof *grown);
+        if (grown == NULL) {
+            return;
+        }
+        for (uint32_t k = 0; k < cee_units_capacity; k++) {
+            if (cee_units[k] != NULL) {
+                uint32_t j = cee_units_home(cee_units[k]->id, capacity);
+                while (grown[j] != NULL) {
+                    j = (j + 1u) & (capacity - 1u);
+                }
+                grown[j] = cee_units[k];
+            }
+        }
+        if (cee_units != NULL) {
+            ceesafe_platform_free(cee_units);
+        }
+        cee_units = grown;
+        cee_units_capacity = capacity;
+    }
+    uint32_t k = cee_units_home(u->id, cee_units_capacity);
+    while (cee_units[k] != NULL) {
+        k = (k + 1u) & (cee_units_capacity - 1u);
+    }
+    cee_units[k] = u;
+    cee_units_count += 1u;
+}
+
+/* The place of unit `id` in the index, or UINT32_MAX. */
+static uint32_t cee_units_at(uint64_t id) {
+    if (cee_units_capacity == 0u) {
+        return UINT32_MAX;
+    }
+    uint32_t k = cee_units_home(id, cee_units_capacity);
+    while (cee_units[k] != NULL) {
+        if (cee_units[k]->id == id) {
+            return k;
+        }
+        k = (k + 1u) & (cee_units_capacity - 1u);
+    }
+    return UINT32_MAX;
+}
+
+static cee_unit *cee_units_find(uint64_t id) {
+    uint32_t k = cee_units_at(id);
+    return k == UINT32_MAX ? NULL : cee_units[k];
+}
+
+/* Takes unit `id` out, shifting back the entries after it that its place had pushed on. */
+static void cee_units_remove(uint64_t id) {
+    uint32_t hole = cee_units_at(id);
+    if (hole == UINT32_MAX) {
+        return;
+    }
+    uint32_t mask = cee_units_capacity - 1u;
+    cee_units[hole] = NULL;
+    cee_units_count -= 1u;
+    for (uint32_t j = (hole + 1u) & mask; cee_units[j] != NULL; j = (j + 1u) & mask) {
+        uint32_t home = cee_units_home(cee_units[j]->id, cee_units_capacity);
+        if (((j - home) & mask) >= ((j - hole) & mask)) {
+            cee_units[hole] = cee_units[j];
+            cee_units[j] = NULL;
+            hole = j;
+        }
+    }
+}
+
 static bool cee_unit_dead(const cee_unit *u) {
     for (; u != NULL; u = u->outer) {
         if (u->dead) {
@@ -2095,7 +2281,13 @@ static void cee_unit_begin(cee_task *t, void *crashed, size_t crashed_size, uint
         u->counted = true;
     }
     u->budget = t->budget;
+    if (u->counted) {
+        /* Its root's block (its task and frame, its captures in it) was allocated before its budget was: the unit's
+           now, counted if it crashes (ADR 0290 §2.1). */
+        ceesafe_budget_note(own, (uint64_t)t->block_size);
+    }
     t->unit = u;
+    cee_units_put(u);
     /* The panic path's hook, written once: units begun on two workers at once would race on it otherwise (a
        ThreadSanitizer report with ADR 0189's check under Async.runWorkers). The first writes it; the others wait
        until it is written, so every thread with a unit sees it. */
@@ -2122,6 +2314,7 @@ static void cee_unit_forget_lock(cee_unit *u, void *lock) {
 
 /* A unit whose root returned: nothing of it is left. */
 static void cee_unit_end(cee_unit *u) {
+    cee_units_remove(u->id);
     if (u->locks != NULL) ceesafe_platform_free(u->locks);
     if (u->crashed != NULL) ceesafe_platform_free(u->crashed);
     ceesafe_platform_free(u);
@@ -2133,6 +2326,7 @@ static void cee_unit_end(cee_unit *u) {
 static void cee_unit_crash(cee_task *t) {
     cee_unit *u = t->unit;
     u->dead = true;
+    cee_units_remove(u->id); /* its record stays, but nothing is given to it any more (ADR 0290) */
     uint64_t leaked = u->counted ? ceesafe_budget_held_of(u->budget) : 0u;
     /* What the unit reaches stays live, and is counted at the end (ADR 0175 amendment 2): from its root's block,
        and from the task that trapped, which may be under it. */
@@ -3254,6 +3448,16 @@ void ceesafe_async_isolation_report(uint64_t *out) {
     out[0] = ceesafe_atomic_load_u64(&cee_crashes);
     out[1] = ceesafe_atomic_load_u64(&cee_leaked);
 }
+
+/* lib/std's Isolation.given (ADR 0290): the live unit `task` (what spawnIsolated returned) holds `bytes` more that its
+   maker allocated and gave it. A unit that has ended or crashed, one of another thread, or one with no budget of its
+   own is left as it is. */
+void ceesafe_async_isolation_given(uint64_t task, uint64_t bytes) {
+    cee_unit *u = cee_units_find(task);
+    if (u != NULL && !u->dead && u->counted) {
+        ceesafe_budget_note(u->budget, bytes);
+    }
+}
 #else
 /* Freestanding: no isolated tasks (ADR 0175 is the hosted runtime's). lib/core names these, so they exist. */
 void ceesafe_async_isolate_next(void *set, const void *crashed, uint64_t size) { (void)set; (void)crashed; (void)size; }
@@ -3267,6 +3471,7 @@ void ceesafe_async_critical_leave(void *unit) { (void)unit; }
 void ceesafe_async_lock_held(uint32_t kind, void *lock, uint32_t *flag) { (void)kind; (void)lock; (void)flag; }
 void ceesafe_async_lock_released(void *lock) { (void)lock; }
 void ceesafe_async_isolation_report(uint64_t *out) { out[0] = 0u; out[1] = 0u; }
+void ceesafe_async_isolation_given(uint64_t task, uint64_t bytes) { (void)task; (void)bytes; }
 #endif
 
 uint32_t ceesafe_async_set_admit(void *set, bool wait) {

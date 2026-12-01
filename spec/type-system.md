@@ -7611,14 +7611,23 @@ scope's children); N0334 (`Async.blocking`'s captures and result, and `spawnSend
   many of the set's isolated children have trapped. `Isolation.watch(set, channel)` (lib/std) has each put in a
   `Channel<TaskCrash>` without waiting: `task`, `kind()` (a `PanicKind`) and `leakedBytes`; one that does not fit
   is counted (`set.missedCrashes()`). `Isolation.report()` gives the process's `crashes` and `leakedBytes`.
+- **What `leakedBytes` counts** is what the unit's budget holds at the trap: what its tasks allocated and did not
+  free, its root's block (its task and frame, with the captures in it), and what its maker said it gave it with
+  `Isolation.given(task, bytes)` (lib/std) after starting it: buffers the maker allocated and moved into its captures
+  (ADR 0290). `given` adds to the live child's count only; a child that has ended or crashed, or is not one begun on
+  this thread, is left as it is.
 - **`stream.closer()`** (lib/std, `AsyncTcpStream`) is a `StreamCloser`, a second hold on the stream's socket:
   `shutdown()` ends the connection for the peer whoever holds the stream. An owner keeps it for a connection it
-  gives to an isolated child.
+  gives to an isolated child. Once that child has crashed, `unsafe closer.closeCrashed(crash)` closes the stream's
+  own descriptor, which the crash would otherwise leave open for the life of the process (ADR 0289): `Ok(true)` if
+  closed, `Ok(false)` if left open because the number was closed since the closer was made (its close epoch moved;
+  on Linux, also when its inode is not the hold's), a task of a live unit waits on it, or the platform cannot tell
+  (Windows). Its `Safety:` is the caller's: the stream was given to that child and never left it.
 - **Cost.** A program with no isolated child runs the code it ran. While a unit exists, every allocation goes
   through the runtime's functions (as under a budget, §40.9), each resume of a unit's task sets a jump point, and
   each entry from C is counted.
 - **The interpreter** does the same, so a program's handling of a crash runs under `ceesafec test`. There
-  `leakedBytes` is 0, and `closer()` is `Unsupported`.
+  `leakedBytes` is 0 (so `Isolation.given` does nothing), and `closer()` is `Unsupported`.
 - **Under `ceesafec test`** a crash is the child's, not the test's: its panic line does not make the test panicked,
   and the blocks the crashed units still reach at the end, what they captured included (`ceesafe alloc: isolated
   leaked=<k>`, memory-model.md), are not its leak (tooling.md, the test outcomes; amendments 1 and 2).

@@ -5,6 +5,8 @@ extern "C" {
     fn ceesafe_async_isolation_report(out: *mut u64);
     @effects()
     fn ceesafe_async_set_watch(set: *mut void, channel: *mut void) -> bool;
+    @effects()
+    fn ceesafe_async_isolation_given(task: u64, bytes: u64);
 }
 
 /// What the isolated tasks that trapped in this process have cost it (`Isolation.report()`).
@@ -31,4 +33,13 @@ public struct Isolation {
     /// Safety: the runtime takes a count of the channel, which it gives back when the set ends.
     public fn watch<E: Copy>(set: borrow TaskSet<E>, crashes: borrow Channel<TaskCrash>) -> bool =>
         unsafe { ceesafe_async_set_watch(set.recordOf(), crashes.handle()) };
+
+    /// Charges the isolated child `task` (what `spawnIsolated` returned) with `bytes` it was given: buffers the caller
+    /// allocated and moved into its captures (ADR 0290). They are counted in what it leaks if it crashes. A task that
+    /// has ended or crashed, or is not a live isolated child begun on this thread, is left as it is. Too few bytes and
+    /// a crash counts less than it leaks; too many and a program that recycles on `leakedBytes` does so sooner.
+    /// Safety: the runtime only adds to a count of the child's, if it finds the child.
+    public fn given(task: u64, bytes: u64) {
+        unsafe { ceesafe_async_isolation_given(task, bytes); }
+    }
 }

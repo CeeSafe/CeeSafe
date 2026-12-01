@@ -120,6 +120,10 @@ extern "C" {
     @effects()
     fn ceesafe_host_handover_shutdown(held: u64) -> i64;
     @effects()
+    fn ceesafe_host_closer_epoch(fd: i32) -> u32;
+    @effects()
+    fn ceesafe_host_closer_close_crashed(held: u64, fd: i32, epoch: u32) -> i64;
+    @effects()
     fn ceesafe_host_inherited(kinds: *mut u8, capacity: u64) -> i64;
     @effects()
     fn ceesafe_host_inherited_take(place: u32, kind: u32, out: *mut u64) -> i64;

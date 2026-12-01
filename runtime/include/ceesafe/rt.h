@@ -1127,6 +1127,7 @@ void *ceesafe_budget_enter(uint64_t limit);
 void ceesafe_budget_leave(void *budget);
 void *ceesafe_budget_make(uint64_t limit);
 uint64_t ceesafe_budget_held_of(void *budget);
+void ceesafe_budget_note(void *budget, uint64_t bytes); /* ADR 0290 */
 /* A task block of an isolated unit that crashed (ADR 0175 amendment 2): what it reaches at the end, in a run that
    counts allocations, is reported as `isolated leaked`. Nothing in a run that does not count. */
 void ceesafe_alloc_dead_root(const void *block);
@@ -1693,6 +1694,11 @@ void ceesafe_host_pipe_close(uint64_t end);
 int64_t ceesafe_host_handover_hold(uint32_t kind, uint64_t handle);
 void ceesafe_host_handover_release(uint32_t kind, uint64_t held);
 int64_t ceesafe_host_handover_shutdown(uint64_t held);
+/* ADR 0289 (runtime/hosted/ceesafe_rt_async.c says what each returns): an owner closes the descriptor of a stream a
+   crashed isolated unit held, and the executor forgets what of it waited. */
+uint32_t ceesafe_host_closer_epoch(int32_t fd);
+int64_t ceesafe_host_closer_close_crashed(uint64_t held, int32_t fd, uint32_t epoch);
+bool ceesafe_async_fd_forget_dead(int32_t fd);
 int64_t ceesafe_host_inherited(uint8_t *kinds, uint64_t capacity);
 int64_t ceesafe_host_inherited_take(uint32_t place, uint32_t kind, uint64_t *out);
 int64_t ceesafe_host_shared_map(const uint8_t *name, uint64_t name_length, uint64_t bytes, uint32_t create, uint64_t *out);
@@ -1934,6 +1940,7 @@ void ceesafe_async_critical_leave(void *unit);
 void ceesafe_async_lock_held(uint32_t kind, void *lock, uint32_t *flag);
 void ceesafe_async_lock_released(void *lock);
 void ceesafe_async_isolation_report(uint64_t *out);
+void ceesafe_async_isolation_given(uint64_t task, uint64_t bytes); /* ADR 0290 */
 /* lib/std's Mutex.lock and AsyncMutex.lock, for a poisoned lock: the panic of kind CEE_PANIC_POISONED. */
 _Noreturn void ceesafe_panic_poisoned(void);
 /* A panic of `kind` with the runtime's own text and the program's place (ADR 0186's overrun), which ends an isolated

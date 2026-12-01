@@ -27,6 +27,8 @@ extern "C" {
     @effects()
     fn ceesafe_async_read(fd: i32, buffer: *mut u8, length: u64) -> i64;
     @effects()
+    fn ceesafe_async_peek(fd: i32, buffer: *mut u8, length: u64) -> i64;
+    @effects()
     fn ceesafe_async_send(fd: i32, bytes: *u8, length: u64) -> i64;
     @effects()
     fn ceesafe_async_shutdown_write(fd: i32) -> i64;
@@ -503,6 +505,25 @@ public struct AsyncTcpStream {
         return Ok();
     }
 
+    /// What has arrived, copied into `into` without taking it and without waiting (ADR 0287): the count, the bytes
+    /// still there for the next `read`; 0 when the peer has ended its writing (a close, or a half-close); null when
+    /// nothing has arrived yet. One system call, no timer and no wait: a pool checks an idle connection with it before
+    /// reusing it (0 or a stray byte: the peer closed it, or broke the protocol), and a server can sniff a protocol
+    /// before deciding how to read. `into` must not be empty (`InvalidInput`).
+    public fn peekNow(borrow this, into: SliceMut<u8>) -> Result<usize?, IoError> {
+        if (into.length == 0) {
+            return Err(IoError.InvalidInput);
+        }
+        let r = AsyncSockets.peek(this.fd, into);
+        if (r == AsyncSockets.wouldBlock()) {
+            return Ok(null);
+        }
+        if (r < 0) {
+            return Err(AsyncIo.ioError(r));
+        }
+        return Ok(Some(truncate<usize>(r)));
+    }
+
     /// Reads into `buffer`: the count, 0 at the end of the stream; the task parks until there is something to read.
     /// Safety: the runtime writes at most the buffer's length, during the call only.
     public async fn read(borrow this, buffer: SliceMut<u8>) -> Result<usize, AsyncError> {
@@ -854,6 +875,12 @@ public struct AsyncSockets {
     /// Safety: the runtime writes at most the buffer's length, during the call only.
     public fn read(fd: i32, buffer: SliceMut<u8>) -> i64 =>
         unsafe { ceesafe_async_read(fd, buffer.ptr, buffer.length as u64) };
+
+    /// What has arrived, copied into `buffer` without taking it and without waiting (ADR 0287): the count (0: the
+    /// peer has ended its writing), `wouldBlock()` when nothing has, or a negated errno (-EINVAL for an empty buffer).
+    /// Safety: the runtime writes at most the buffer's length, during the call only.
+    public fn peek(fd: i32, buffer: SliceMut<u8>) -> i64 =>
+        unsafe { ceesafe_async_peek(fd, buffer.ptr, buffer.length as u64) };
 
     /// Safety: the runtime reads at most the slice's length, during the call only.
     public fn send(fd: i32, bytes: Slice<u8>) -> i64 =>

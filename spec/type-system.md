@@ -7361,6 +7361,10 @@ A channel's `create(0)` panics ("a channel needs a capacity of at least 1", ADR 
   `bind(text, port)` takes IPv4 or IPv6 text and the defaults. `await AsyncTcpStream.connectTo(address)`; on a stream,
   `peerAddress()`, `localAddress()`, `shutdownRead()` and the setters of §26.4, none async. A dual-stack listener's
   IPv4 peer is `V4`, not `::ffff:a.b.c.d`.
+- `stream.peekNow(into)` (ADR 0287), not async: `Result<usize?, IoError>`, what has arrived copied into `into` without
+  taking it and without waiting (`recv` with `MSG_PEEK | MSG_DONTWAIT`; on Windows a `MSG_PEEK` on the non-blocking
+  socket). The count, the bytes still there for the next `read`; 0 when the peer has ended its writing (a close or a
+  half-close); null when nothing has arrived. An empty `into` is `InvalidInput`. The interpreter answers `Unsupported`.
 
 **The machine's addresses** (lib/std, ADR 0276): `NetworkInterfaces.addresses()` is `Result<Vector<NetworkAddress>,
 IoError>`, every IPv4 and IPv6 address of every interface in the system's order, each with `interfaceName`,

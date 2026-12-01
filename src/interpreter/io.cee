@@ -1552,7 +1552,8 @@ fn cLibraryShape(name: Slice<u8>) -> StringView? {
         sameText(name, "ceesafe_async_tcp_connected") || sameText(name, "ceesafe_async_shutdown_write")) {
         return "i:l";
     }
-    if (sameText(name, "ceesafe_async_read") || sameText(name, "ceesafe_async_send")) {
+    if (sameText(name, "ceesafe_async_read") || sameText(name, "ceesafe_async_send") ||
+        sameText(name, "ceesafe_async_peek")) {
         return "iPs:l";
     }
     if (sameText(name, "ceesafe_async_poll")) {
@@ -4627,6 +4628,7 @@ fn n0IsAsyncSocketCall(name: Slice<u8>) -> bool =>
         sameText(name, "ceesafe_async_tcp_port") || sameText(name, "ceesafe_async_tcp_accept") ||
         sameText(name, "ceesafe_async_tcp_connect") || sameText(name, "ceesafe_async_tcp_connected") ||
         sameText(name, "ceesafe_async_read") || sameText(name, "ceesafe_async_send") ||
+        sameText(name, "ceesafe_async_peek") ||
         sameText(name, "ceesafe_async_shutdown_write") || sameText(name, "ceesafe_async_close") ||
         sameText(name, "ceesafe_async_poll") || sameText(name, "ceesafe_async_op_read") ||
         sameText(name, "ceesafe_async_op_send") || sameText(name, "ceesafe_async_op_accept") ||
@@ -4987,6 +4989,10 @@ fn asyncSocketService(it: borrow mut Interp, name: Slice<u8>, arguments: borrow 
             "ceesafe_async_tcp_listen",
         )) AsyncSockets.listen(address, port) else AsyncSockets.connect(address, port);
         return Ok(valueOf(truncate<u64>(r), 8));
+    }
+    if (sameText(name, "ceesafe_async_peek")) {
+        // ADR 0287: the interpreter cannot call a socket function its own build (stage 0) lacks, so it answers none
+        return Ok(hostFailure(errnoFor(hostErrnos(), 95, 102, 130))); // EOPNOTSUPP: IoError.Unsupported
     }
     if (sameText(name, "ceesafe_async_read")) {
         let fd = truncate<i32>(truncate<u32>(arguments[0].bits(0, 4)?));

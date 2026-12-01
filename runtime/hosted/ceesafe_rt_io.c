@@ -2478,6 +2478,19 @@ int64_t ceesafe_async_shutdown_read(int32_t fd) {
     return shutdown(fd, SHUT_RD) < 0 ? -(int64_t)errno : 0;
 }
 
+/* `AsyncTcpStream.peekNow` (ADR 0287): one recv with MSG_PEEK | MSG_DONTWAIT, so nothing is taken and nothing waits,
+   whatever the descriptor's own blocking mode: the count copied (0: the peer has ended its writing),
+   CEE_ASYNC_WOULD_BLOCK when nothing has arrived, or a negated errno. */
+int64_t ceesafe_async_peek(int32_t fd, uint8_t *buffer, uint64_t length) {
+    size_t chunk = length > (1u << 30) ? (size_t)1u << 30 : (size_t)length;
+    if (chunk == 0) return -(int64_t)EINVAL; /* 0 would mean the end of the stream */
+    for (;;) {
+        ssize_t n = recv(fd, buffer, chunk, MSG_PEEK | MSG_DONTWAIT);
+        if (n >= 0) return (int64_t)n;
+        if (errno != EINTR) return cee_async_errno();
+    }
+}
+
 int64_t ceesafe_async_socket_option(int32_t fd, uint32_t option, int64_t value) {
     int32_t error = cee_option_set(fd, option, value);
     return error != 0 ? -(int64_t)error : 0;
@@ -2604,6 +2617,18 @@ int64_t ceesafe_async_send(int32_t fd, const uint8_t *bytes, uint64_t length) {
 int64_t ceesafe_async_shutdown_write(int32_t fd) { return cee_async_result(ceesafe_tcp_shutdown_write(fd)); }
 
 int64_t ceesafe_async_shutdown_read(int32_t fd) { return cee_async_result(ceesafe_tcp_shutdown_read(fd)); }
+
+/* ADR 0287: Windows has no MSG_DONTWAIT; the async types' sockets are non-blocking (FIONBIO), so a plain MSG_PEEK
+   returns WSAEWOULDBLOCK when nothing has arrived. */
+int64_t ceesafe_async_peek(int32_t fd, uint8_t *buffer, uint64_t length) {
+    if (fd < CEE_SOCKET_BASE) return -(int64_t)ENOTSOCK;
+    SOCKET s = (SOCKET)ceesafe_socket_handle(fd);
+    if (s == INVALID_SOCKET) return -(int64_t)EBADF;
+    int chunk = length > (1u << 30) ? 1 << 30 : (int)length;
+    if (chunk == 0) return -(int64_t)EINVAL;
+    int n = recv(s, (char *)buffer, chunk, MSG_PEEK);
+    return n == SOCKET_ERROR ? cee_async_result(cee_wsa_fail()) : (int64_t)n;
+}
 
 int64_t ceesafe_async_socket_option(int32_t fd, uint32_t option, int64_t value) {
     return cee_async_result(ceesafe_tcp_option(fd, option, value));

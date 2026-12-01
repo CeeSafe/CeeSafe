@@ -445,6 +445,18 @@ public fn shutdownRead(borrow this) -> Result<void, IoError>
 Ends this side's reading: what arrives afterwards is discarded, and a read returns 0.
 Safety: the descriptor is this stream's.
 
+### AsyncTcpStream.peekNow
+
+```ceesafe
+public fn peekNow(borrow this, into: SliceMut<u8>) -> Result<usize?, IoError>
+```
+
+What has arrived, copied into `into` without taking it and without waiting (ADR 0287): the count, the bytes
+still there for the next `read`; 0 when the peer has ended its writing (a close, or a half-close); null when
+nothing has arrived yet. One system call, no timer and no wait: a pool checks an idle connection with it before
+reusing it (0 or a stray byte: the peer closed it, or broke the protocol), and a server can sniff a protocol
+before deciding how to read. `into` must not be empty (`InvalidInput`).
+
 ### AsyncTcpStream.read
 
 ```ceesafe
@@ -641,6 +653,16 @@ Safety: as port.
 public fn read(fd: i32, buffer: SliceMut<u8>) -> i64
 ```
 
+Safety: the runtime writes at most the buffer's length, during the call only.
+
+### AsyncSockets.peek
+
+```ceesafe
+public fn peek(fd: i32, buffer: SliceMut<u8>) -> i64
+```
+
+What has arrived, copied into `buffer` without taking it and without waiting (ADR 0287): the count (0: the
+peer has ended its writing), `wouldBlock()` when nothing has, or a negated errno (-EINVAL for an empty buffer).
 Safety: the runtime writes at most the buffer's length, during the call only.
 
 ### AsyncSockets.send

@@ -169,7 +169,9 @@ name that is not UTF-8.
 | `e.message()` | the `IoError`'s text, a `StringView` |
 
 A `File` closes when it is destroyed. These block their thread: async code uses lib/std's `AsyncFiles`,
-`AsyncTcpListener` and `AsyncTcpStream`.
+`AsyncTcpListener` and `AsyncTcpStream`. On an `AsyncTcpStream`, `s.peekNow(mut buffer)` looks without waiting or
+taking: the count of bytes waiting (left for the next `read`), 0 once the peer has closed its side, or null when nothing
+has arrived; a pool checks an idle connection with it before reusing it (ADR 0287).
 
 ```ceesafe
 fn main() {

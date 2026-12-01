@@ -3880,7 +3880,8 @@ Diagnostics: none new.
   opens 16 points in from the work area's bottom right. On macOS it is a non-activating `NSPanel` at the floating
   level, on every Space, with round corners and a shadow; on Windows a `WS_POPUP` with `WS_EX_TOPMOST`,
   `WS_EX_TOOLWINDOW` and `WS_EX_NOACTIVATE`, its corners round on Windows 11; on X11 a utility window without
-  decorations, `_NET_WM_STATE_ABOVE`, out of the taskbar and pager, its `WM_HINTS` taking no input; on Wayland an
+  decorations, `_NET_WM_STATE_ABOVE`, out of the taskbar and pager, its `WM_HINTS` taking no input; on Wayland the same X11
+  window through Xwayland when `DISPLAY` is set (the process's other windows staying Wayland's), else an
   `xdg_toplevel` without decorations whose least and greatest sizes are its own, which the compositor places and
   stacks as it chooses.
   - `w.setVisible(visible)` hides the window or shows it again. Hidden, it stays open but is not on the screen, in the

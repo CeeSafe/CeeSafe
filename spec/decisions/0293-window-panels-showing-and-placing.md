@@ -27,9 +27,12 @@ main window it could minimize at most, and no corner to put anything in.
     with DWM's round corner preference (Windows 11; square before).
   - X11: `_MOTIF_WM_HINTS` without decorations, `_NET_WM_WINDOW_TYPE_UTILITY`, `_NET_WM_STATE` above, sticky and out
     of the taskbar and pager, `WM_HINTS` taking no input, and `WM_NORMAL_HINTS` with the place and fixed size.
-  - Wayland: an `xdg_toplevel` with neither libdecor's frame nor the compositor's decorations, its least and greatest
-    sizes its own. xdg-shell lets no client place or stack a toplevel, so the compositor does (GNOME: centred, among
-    the other windows). wlr-layer-shell would, but GNOME has none.
+  - Wayland: an X11 window through Xwayland when there is one (`DISPLAY` set), as above: xdg-shell lets no client
+    place or stack a toplevel (GNOME centres it among the other windows), and wlr-layer-shell, which would, GNOME has
+    not. The process's other windows stay Wayland's; each window is pumped and waited for on its own connection, and
+    `waitAny` watches the Wayland connection and up to eight X11 panels' together. Without Xwayland, or if the X11
+    window cannot be opened, the panel is an `xdg_toplevel` with neither libdecor's frame nor the compositor's
+    decorations, its least and greatest sizes its own, which the compositor places.
 - **`w.setVisible(visible: bool)`**: hidden, a window stays open but is not on the screen, in the taskbar or the
   Dock's window list, and has no events; shown, it comes to the front (a panel without the keyboard, any other window
   activated) and has a `Resized` at its size so that the program draws it. macOS `orderOut:` and
@@ -63,8 +66,8 @@ main window it could minimize at most, and no corner to put anything in.
 
 ## 4. Questions
 
-- On Wayland under GNOME a panel is a small window wherever GNOME puts it; a GNOME extension or layer-shell support
-  would give it its corner.
+- A Wayland session without Xwayland (rare now; GNOME starts it on demand) has a panel GNOME places. wlr-layer-shell
+  could give KDE's and wlroots' compositors a native one.
 
 ## 5. Testing
 
@@ -74,5 +77,7 @@ main window it could minimize at most, and no corner to put anything in.
   it at the screen's edge. Cee Support's session panel (its trial with a stand-in relay client): it slid in when the
   session opened with the main window hidden; its tab, clicked through System Events, slid it out to the tab alone
   and back; Open showed the main window; End closed the panel and showed the main window.
+- 2026-12-01, the owner's session between the Fedora PC and the Mac: the Mac's panel in its corner, Fedora's (a
+  Wayland toplevel then) in the centre of the screen, as GNOME places it; hence the X11 panel on Wayland.
 - The window runtime compiles with gcc and clang, `-std=c11 -Wall -Wextra -Wcast-qual -Werror`, at -O0 and -O2 on
   Fedora 45, and macOS's clang.

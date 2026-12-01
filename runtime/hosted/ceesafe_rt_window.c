@@ -22923,10 +22923,24 @@ static int cee_wl_on(void) {
     return cee_wl_chosen;
 }
 
+static int cee_x_open(struct cee_window *w, const char *title);
+
+/* A panel on Wayland is an X11 window, through Xwayland, when there is one (ADR 0293 §2.1): xdg-shell lets no client
+   place or stack its windows, and an X11 window keeps its corner and stays above. It shares the process with the
+   Wayland windows: each is pumped and waited for by its own connection, waitAny watching both. Without Xwayland, or
+   if the X11 window cannot be opened, it is a Wayland window, which the compositor places. */
 static int cee_native_open(struct cee_window *w, const char *title) {
     if (cee_wl_on()) {
+        const char *x_display = getenv("DISPLAY");
+        if (w->panel && x_display != NULL && x_display[0] != '\0' && cee_x_open(w, title) == 0) {
+            return 0;
+        }
         return cee_wl_open(w, title);
     }
+    return cee_x_open(w, title);
+}
+
+static int cee_x_open(struct cee_window *w, const char *title) {
     if (!cee_x_load()) {
         return CEE_WINDOW_NO_DISPLAY;
     }
@@ -23902,10 +23916,26 @@ static void cee_native_wait(struct cee_window *w, double seconds) {
    queues, with the process's pipe. Past 16 windows the descriptors are allocated; if that fails, the first 15 are
    polled for at most 10 ms at a time, so the loop around this still sees the others. */
 static void cee_native_wait_any(double seconds) {
-    if (cee_wls.state == 1) { /* one connection for every window (ADR 0205) */
+    if (cee_wls.state == 1) { /* one connection for every Wayland window (ADR 0205) */
+        /* With the X11 panels' connections (ADR 0293): at most 8 of them are watched, the others seen by the loop. */
         int bus = cee_atspi_fd();
-        struct pollfd q[3] = {{-1, POLLIN, 0}, {cee_wake_any_read, POLLIN, 0}, {bus, POLLIN, 0}};
-        cee_wl_wait(q, bus >= 0 ? 3 : 2, seconds);
+        struct pollfd q[11] = {{-1, POLLIN, 0}, {cee_wake_any_read, POLLIN, 0}, {bus, POLLIN, 0}};
+        nfds_t used = 3;
+        for (struct cee_window *w = cee_wake_windows; w != NULL; w = w->wake_link) {
+            struct cee_x11 *x = w->scripted ? NULL : (struct cee_x11 *)w->native;
+            if (x == NULL || x->wl != NULL) {
+                continue;
+            }
+            if (cee_x.pending(x->display) > 0) {
+                return;
+            }
+            if (used < 11) {
+                q[used].fd = cee_x.connection_number(x->display);
+                q[used].events = POLLIN;
+                q[used++].revents = 0;
+            }
+        }
+        cee_wl_wait(q, used, seconds);
         return;
     }
     struct pollfd few[16];

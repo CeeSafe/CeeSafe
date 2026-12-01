@@ -5,6 +5,9 @@
 - [struct AsyncTcpListener](#struct-asynctcplistener)
 - [struct StreamCloser](#struct-streamcloser)
 - [struct AsyncTcpStream](#struct-asynctcpstream)
+- [struct VsockAddress](#struct-vsockaddress)
+- [struct AsyncVsockListener](#struct-asyncvsocklistener)
+- [struct AsyncVsockStream](#struct-asyncvsockstream)
 - [struct AsyncUdpSocket](#struct-asyncudpsocket)
 - [struct AsyncSockets](#struct-asyncsockets)
 - [struct AsyncFiles](#struct-asyncfiles)
@@ -529,6 +532,179 @@ Sends `length` bytes of `file` from `offset`, in as many steps as the socket nee
 result is `Io(InvalidInput)`, with the bytes before its end sent.
 
 ### AsyncTcpStream.shutdownWrite
+
+```ceesafe
+public fn shutdownWrite(borrow this) -> Result<void, IoError>
+```
+
+Ends this side's writing, so the peer reads the end of the stream.
+Safety: the descriptor is this stream's.
+
+## struct VsockAddress
+
+```ceesafe
+@derive(Equal)
+public struct VsockAddress
+```
+
+A virtio socket address (ADR 0292): a context id (CID) and a port. CID 2 is the host, 1 this machine's loopback,
+`0xFFFFFFFF` any (to listen); a virtual machine has its own CID, which its host gives it. Ports are 32-bit; binding
+one below 1024 needs `CAP_NET_BIND_SERVICE`.
+
+### VsockAddress.of
+
+```ceesafe
+public fn of(cid: u32, port: u32) -> VsockAddress
+```
+
+`port` at `cid`.
+
+### VsockAddress.host
+
+```ceesafe
+public fn host(port: u32) -> VsockAddress
+```
+
+`port` on the host of this virtual machine (CID 2, VMADDR_CID_HOST).
+
+### VsockAddress.local
+
+```ceesafe
+public fn local(port: u32) -> VsockAddress
+```
+
+`port` on this machine, through the loopback transport (CID 1, VMADDR_CID_LOCAL; Linux's `vsock_loopback`).
+
+### VsockAddress.any
+
+```ceesafe
+public fn any(port: u32) -> VsockAddress
+```
+
+`port` on any CID: a listener's (VMADDR_CID_ANY).
+
+### VsockAddress.anyPort
+
+```ceesafe
+public fn anyPort() -> u32
+```
+
+The port that lets the system choose one (VMADDR_PORT_ANY).
+
+## struct AsyncVsockListener
+
+```ceesafe
+@noncopy
+public struct AsyncVsockListener {
+    drop { … }
+}
+```
+
+A virtio socket listener for tasks (ADR 0292): `accept` parks the task until a connection arrives. Linux only: on
+other systems, or on one with no vsock transport, `bind` is `IoError.Unsupported`. Its socket is non-blocking; the
+drop closes it.
+
+### AsyncVsockListener.bind
+
+```ceesafe
+public fn bind(port: u32) -> Result<AsyncVsockListener, IoError>
+```
+
+Listens on `port` of any CID (`VsockAddress.anyPort()`: a port the system chooses), with the system's backlog.
+
+### AsyncVsockListener.bindTo
+
+```ceesafe
+public fn bindTo(address: VsockAddress, backlog: u32) -> Result<AsyncVsockListener, IoError>
+```
+
+Listens on `address` with `backlog` pending connections (0: the system's maximum).
+Safety: the runtime takes integers only; the descriptor becomes the listener's at once.
+
+### AsyncVsockListener.localAddress
+
+```ceesafe
+public fn localAddress(borrow this) -> Result<VsockAddress, IoError>
+```
+
+The address it listens on (its port, if the system chose it).
+
+### AsyncVsockListener.accept
+
+```ceesafe
+public async fn accept(borrow this) -> Result<AsyncVsockStream, AsyncError>
+```
+
+The next connection; the task parks until one arrives.
+Safety: the descriptor is this listener's; a new one becomes the stream's.
+
+## struct AsyncVsockStream
+
+```ceesafe
+@noncopy
+public struct AsyncVsockStream {
+    drop { … }
+}
+```
+
+A virtio socket stream for tasks (ADR 0292): `read` and `write` park the task until the socket is ready. Linux
+only: elsewhere, or with no vsock transport, `connect` is `IoError.Unsupported`. Its socket is non-blocking; the drop
+closes it.
+
+### AsyncVsockStream.connect
+
+```ceesafe
+public async fn connect(address: VsockAddress) -> Result<AsyncVsockStream, AsyncError>
+```
+
+Connects to `address` (`VsockAddress.host(port)` from a virtual machine); the task parks until the connection is
+made or refused (a CID with nothing listening on the port: `ConnectionReset` or `ConnectionRefused`).
+Safety: the runtime takes integers only; the descriptor becomes the stream's at once.
+
+### AsyncVsockStream.localAddress
+
+```ceesafe
+public fn localAddress(borrow this) -> Result<VsockAddress, IoError>
+```
+
+This end's address.
+
+### AsyncVsockStream.peerAddress
+
+```ceesafe
+public fn peerAddress(borrow this) -> Result<VsockAddress, IoError>
+```
+
+The other end's address.
+
+### AsyncVsockStream.read
+
+```ceesafe
+public async fn read(borrow this, buffer: SliceMut<u8>) -> Result<usize, AsyncError>
+```
+
+Reads into `buffer`: the count (0: the peer ended its writing); the task parks until something arrives.
+Safety: the runtime writes at most the buffer's length, during the call only.
+
+### AsyncVsockStream.write
+
+```ceesafe
+public async fn write(borrow this, bytes: Slice<u8>) -> Result<void, AsyncError>
+```
+
+Writes every byte; the task parks whenever the socket cannot take more.
+Safety: the runtime reads at most the slice's length, during the call only.
+
+### AsyncVsockStream.shutdownRead
+
+```ceesafe
+public fn shutdownRead(borrow this) -> Result<void, IoError>
+```
+
+Ends this side's reading.
+Safety: the descriptor is this stream's.
+
+### AsyncVsockStream.shutdownWrite
 
 ```ceesafe
 public fn shutdownWrite(borrow this) -> Result<void, IoError>

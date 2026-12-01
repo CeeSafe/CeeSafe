@@ -49,6 +49,12 @@ extern "C" {
     @effects()
     fn ceesafe_async_tcp_listen_at(family: u32, bytes: *u8, port: u16, scope: u32, backlog: u32, flags: u32) -> i64;
     @effects()
+    fn ceesafe_async_vsock_listen(cid: u32, port: u32, backlog: u32) -> i64;
+    @effects()
+    fn ceesafe_async_op_vsock_connect(op: *mut void, cid: u32, port: u32) -> i64;
+    @effects()
+    fn ceesafe_async_vsock_name(fd: i32, peer: u32, cid: *mut u32, port: *mut u32) -> i64;
+    @effects()
     fn ceesafe_async_tcp_connect_at(family: u32, bytes: *u8, port: u16, scope: u32) -> i64;
     @effects()
     fn ceesafe_async_socket_name(fd: i32, peer: u32, bytes: *mut u8, scope: *mut u32) -> i64;
@@ -654,6 +660,174 @@ public struct AsyncTcpStream {
         let filled = buffer.view();
         await this.write(filled[0..got])?;
         return Ok(got as u64);
+    }
+
+    /// Ends this side's writing, so the peer reads the end of the stream.
+    /// Safety: the descriptor is this stream's.
+    public fn shutdownWrite(borrow this) -> Result<void, IoError> {
+        let r = unsafe { ceesafe_async_shutdown_write(this.fd) };
+        if (r < 0) {
+            return Err(AsyncIo.ioError(r));
+        }
+        return Ok();
+    }
+
+    /// Safety: the descriptor is closed once, here.
+    drop {
+        unsafe { ceesafe_async_close(this.fd); }
+    }
+}
+
+/// A virtio socket address (ADR 0292): a context id (CID) and a port. CID 2 is the host, 1 this machine's loopback,
+/// `0xFFFFFFFF` any (to listen); a virtual machine has its own CID, which its host gives it. Ports are 32-bit; binding
+/// one below 1024 needs `CAP_NET_BIND_SERVICE`.
+@derive(Equal)
+public struct VsockAddress {
+    cid: u32;
+    port: u32;
+
+    /// `port` at `cid`.
+    public fn of(cid: u32, port: u32) -> VsockAddress => VsockAddress { cid: cid, port: port };
+
+    /// `port` on the host of this virtual machine (CID 2, VMADDR_CID_HOST).
+    public fn host(port: u32) -> VsockAddress => VsockAddress { cid: 2, port: port };
+
+    /// `port` on this machine, through the loopback transport (CID 1, VMADDR_CID_LOCAL; Linux's `vsock_loopback`).
+    public fn local(port: u32) -> VsockAddress => VsockAddress { cid: 1, port: port };
+
+    /// `port` on any CID: a listener's (VMADDR_CID_ANY).
+    public fn any(port: u32) -> VsockAddress => VsockAddress { cid: 4294967295, port: port };
+
+    /// The port that lets the system choose one (VMADDR_PORT_ANY).
+    public fn anyPort() -> u32 => 4294967295;
+
+    /// A vsock socket's own (`peer` 0) or its peer's (1) address.
+    /// Safety: the runtime writes the two locals during the call only.
+    fn name(fd: i32, peer: u32) -> Result<VsockAddress, IoError> {
+        var cid: u32 = 0;
+        var port: u32 = 0;
+        let r = unsafe { ceesafe_async_vsock_name(fd, peer, borrow mut cid as *mut u32, borrow mut port as *mut u32) };
+        if (r < 0) {
+            return Err(AsyncIo.ioError(r));
+        }
+        return Ok(VsockAddress { cid: cid, port: port });
+    }
+}
+
+/// A virtio socket listener for tasks (ADR 0292): `accept` parks the task until a connection arrives. Linux only: on
+/// other systems, or on one with no vsock transport, `bind` is `IoError.Unsupported`. Its socket is non-blocking; the
+/// drop closes it.
+@noncopy
+public struct AsyncVsockListener {
+    private fd: i32;
+
+    /// Listens on `port` of any CID (`VsockAddress.anyPort()`: a port the system chooses), with the system's backlog.
+    public fn bind(port: u32) -> Result<AsyncVsockListener, IoError> =>
+        AsyncVsockListener.bindTo(VsockAddress.any(port), 0);
+
+    /// Listens on `address` with `backlog` pending connections (0: the system's maximum).
+    /// Safety: the runtime takes integers only; the descriptor becomes the listener's at once.
+    public fn bindTo(address: VsockAddress, backlog: u32) -> Result<AsyncVsockListener, IoError> {
+        let r = unsafe { ceesafe_async_vsock_listen(address.cid, address.port, backlog) };
+        if (r < 0) {
+            return Err(AsyncIo.ioError(r));
+        }
+        return Ok(AsyncVsockListener { fd: truncate<i32>(r) });
+    }
+
+    /// The address it listens on (its port, if the system chose it).
+    public fn localAddress(borrow this) -> Result<VsockAddress, IoError> => VsockAddress.name(this.fd, 0);
+
+    /// The next connection; the task parks until one arrives.
+    /// Safety: the descriptor is this listener's; a new one becomes the stream's.
+    public async fn accept(borrow this) -> Result<AsyncVsockStream, AsyncError> {
+        var op = AsyncOp.create();
+        loop {
+            op.check()?;
+            let r = unsafe { ceesafe_async_op_accept(op.raw(), this.fd) };
+            if (r != AsyncOp.pending()) {
+                return Ok(AsyncVsockStream { fd: truncate<i32>(op.result(r)?) });
+            }
+            await Async.park();
+        }
+    }
+
+    /// Safety: the descriptor is closed once, here.
+    drop {
+        unsafe { ceesafe_async_close(this.fd); }
+    }
+}
+
+/// A virtio socket stream for tasks (ADR 0292): `read` and `write` park the task until the socket is ready. Linux
+/// only: elsewhere, or with no vsock transport, `connect` is `IoError.Unsupported`. Its socket is non-blocking; the drop
+/// closes it.
+@noncopy
+public struct AsyncVsockStream {
+    private fd: i32;
+
+    /// Connects to `address` (`VsockAddress.host(port)` from a virtual machine); the task parks until the connection is
+    /// made or refused (a CID with nothing listening on the port: `ConnectionReset` or `ConnectionRefused`).
+    /// Safety: the runtime takes integers only; the descriptor becomes the stream's at once.
+    public async fn connect(address: VsockAddress) -> Result<AsyncVsockStream, AsyncError> {
+        var op = AsyncOp.create();
+        loop {
+            op.check()?;
+            let r = unsafe { ceesafe_async_op_vsock_connect(op.raw(), address.cid, address.port) };
+            if (r != AsyncOp.pending()) {
+                return Ok(AsyncVsockStream { fd: truncate<i32>(op.result(r)?) });
+            }
+            await Async.park();
+        }
+    }
+
+    /// This end's address.
+    public fn localAddress(borrow this) -> Result<VsockAddress, IoError> => VsockAddress.name(this.fd, 0);
+
+    /// The other end's address.
+    public fn peerAddress(borrow this) -> Result<VsockAddress, IoError> => VsockAddress.name(this.fd, 1);
+
+    /// Reads into `buffer`: the count (0: the peer ended its writing); the task parks until something arrives.
+    /// Safety: the runtime writes at most the buffer's length, during the call only.
+    public async fn read(borrow this, buffer: SliceMut<u8>) -> Result<usize, AsyncError> {
+        var op = AsyncOp.create();
+        loop {
+            op.check()?;
+            let r = unsafe { ceesafe_async_op_read(op.raw(), this.fd, buffer.ptr, buffer.length as u64) };
+            if (r != AsyncOp.pending()) {
+                return Ok(truncate<usize>(op.result(r)?));
+            }
+            await Async.park();
+        }
+    }
+
+    /// Writes every byte; the task parks whenever the socket cannot take more.
+    /// Safety: the runtime reads at most the slice's length, during the call only.
+    public async fn write(borrow this, bytes: Slice<u8>) -> Result<void, AsyncError> {
+        var done: usize = 0;
+        while (done < bytes.length) {
+            var op = AsyncOp.create();
+            loop {
+                op.check()?;
+                let rest = bytes[done..];
+                let r = unsafe { ceesafe_async_op_send(op.raw(), this.fd, rest.ptr, rest.length as u64) };
+                if (r != AsyncOp.pending()) {
+                    done += truncate<usize>(op.result(r)?);
+                    break;
+                }
+                await Async.park();
+            }
+        }
+        return Ok();
+    }
+
+    /// Ends this side's reading.
+    /// Safety: the descriptor is this stream's.
+    public fn shutdownRead(borrow this) -> Result<void, IoError> {
+        let r = unsafe { ceesafe_async_shutdown_read(this.fd) };
+        if (r < 0) {
+            return Err(AsyncIo.ioError(r));
+        }
+        return Ok();
     }
 
     /// Ends this side's writing, so the peer reads the end of the stream.

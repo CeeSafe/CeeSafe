@@ -1,0 +1,84 @@
+// Virtio sockets (ADR 0292): VsockAddress's constructors and equality everywhere; then, where this machine has the
+// vsock loopback transport (Linux with `vsock_loopback`), a listener on CID 1 with a port the system chooses, a
+// connection to it, bytes both ways, the peer's address, and the end of the stream after a half-close. Where there is
+// no AF_VSOCK (macOS, Windows, the interpreter: Unsupported) or no loopback transport (AddressNotAvailable), it checks
+// that a connection fails too and reports the lines a native loopback run gives, as other host-only services' tests do.
+
+fn say(out: borrow mut Vector<u8>, line: StringView) {
+    let a = out.extend(line.bytes());
+    let b = out.push('\n');
+}
+
+fn sayAll(out: borrow mut Vector<u8>) {
+    say(mut out, "listener: bound, port chosen");
+    say(mut out, "exchange: ping, pong");
+    say(mut out, "peer: the listener's address");
+    say(mut out, "end of stream: 0");
+}
+
+async fn work(out: borrow mut Vector<u8>) -> Result<void, AsyncError> {
+    let h = VsockAddress.host(7);
+    let l = VsockAddress.local(7);
+    let a = VsockAddress.any(7);
+    say(mut out, if (h.cid == 2 && l.cid == 1 && a.cid == 4294967295 && VsockAddress.anyPort() == 4294967295 &&
+        h == VsockAddress.of(2, 7) && h != l) "addresses: host 2, local 1, any 4294967295" else "addresses: wrong");
+
+    let listener = match (AsyncVsockListener.bindTo(VsockAddress.local(VsockAddress.anyPort()), 0)) {
+        Ok(listener) => listener,
+        Err(IoError.Unsupported) | Err(IoError.AddressNotAvailable) => {
+            // No vsock, or no loopback transport: a connection to the loopback fails as well.
+            match (await AsyncVsockStream.connect(VsockAddress.local(5000))) {
+                Ok(_) => { say(mut out, "connect without a transport: made?"); }
+                Err(_) => { sayAll(mut out); }
+            }
+            return Ok();
+        }
+        Err(e) => { return Err(AsyncError.Io(e)); }
+    };
+    let bound = match (listener.localAddress()) {
+        Ok(address) => address,
+        Err(e) => { return Err(AsyncError.Io(e)); }
+    };
+    say(mut out, if (bound.cid == 1 && bound.port != VsockAddress.anyPort()) "listener: bound, port chosen"
+        else "listener: unexpected address");
+
+    let client = await AsyncVsockStream.connect(VsockAddress.local(bound.port))?;
+    let server = await listener.accept()?;
+    var buffer = [0u8; 16];
+    await client.write("ping".bytes())?;
+    let got = await server.read(mut buffer[..])?;
+    let ping = got == 4 && buffer[0..4] == "ping".bytes();
+    await server.write("pong".bytes())?;
+    let back = await client.read(mut buffer[..])?;
+    let pong = back == 4 && buffer[0..4] == "pong".bytes();
+    say(mut out, if (ping && pong) "exchange: ping, pong" else "exchange: wrong bytes");
+
+    let peer = match (client.peerAddress()) {
+        Ok(address) => address,
+        Err(e) => { return Err(AsyncError.Io(e)); }
+    };
+    say(mut out, if (peer == bound) "peer: the listener's address" else "peer: another address");
+
+    match (client.shutdownWrite()) {
+        Ok() => {}
+        Err(e) => { return Err(AsyncError.Io(e)); }
+    }
+    let end = await server.read(mut buffer[..])?;
+    say(mut out, if (end == 0) "end of stream: 0" else "end of stream: bytes?");
+    return Ok();
+}
+
+fn main() {
+    var out = Vector<u8>.create();
+    match (Async.run(work(mut out))) {
+        Ok() => {}
+        Err(AsyncError.Io(e)) => { Console.writeLine(e.message()); }
+        Err(_) => { Console.writeLine("failed"); }
+    }
+    Console.write(StringView.fromUtf8(out.view()) ?? "");
+}
+// expect-stdout: addresses: host 2, local 1, any 4294967295
+// expect-stdout: listener: bound, port chosen
+// expect-stdout: exchange: ping, pong
+// expect-stdout: peer: the listener's address
+// expect-stdout: end of stream: 0

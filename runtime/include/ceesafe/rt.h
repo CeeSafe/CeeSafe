@@ -2248,6 +2248,12 @@ int64_t ceesafe_async_tcp_listen_at(uint32_t family, const uint8_t *bytes, uint1
 int64_t ceesafe_async_tcp_connect_at(uint32_t family, const uint8_t *bytes, uint16_t port, uint32_t scope);
 int64_t ceesafe_async_tcp_connect_endpoint(const ceesafe_endpoint *e);
 int64_t ceesafe_async_op_connect_at(void *op, uint32_t family, const uint8_t *bytes, uint16_t port, uint32_t scope);
+/* Virtio sockets (ADR 0292, Linux; EAFNOSUPPORT elsewhere): a listening socket, a connection started (connected once
+ * writable and ceesafe_async_tcp_connected is 0), a task's connect step, and a socket's own or peer's CID and port. */
+int64_t ceesafe_async_vsock_listen(uint32_t cid, uint32_t port, uint32_t backlog);
+int64_t ceesafe_async_vsock_connect(uint32_t cid, uint32_t port);
+int64_t ceesafe_async_op_vsock_connect(void *op, uint32_t cid, uint32_t port);
+int64_t ceesafe_async_vsock_name(int32_t fd, uint32_t peer, uint32_t *cid, uint32_t *port);
 /* A socket's own (peer 0) or its peer's (peer 1) address: its 16 bytes and scope written, the result
  * (family << 16) | port, or a negated errno. IPv4-mapped IPv6 addresses are reported as IPv4. */
 int64_t ceesafe_async_socket_name(int32_t fd, uint32_t peer, uint8_t *bytes, uint32_t *scope);

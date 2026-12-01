@@ -7315,7 +7315,8 @@ to the body: after the deadline it is gone, dropped as the cancelled body return
 other). The library
 (`lib/std/async.cee`, Decision 0008) builds everything that waits for the outside world on `park` and `waker`: timers,
 console (`AsyncConsole`), files (`AsyncFiles`: each operation on a worker thread, through `Async.blocking`, since a
-regular file is always ready), sockets (`AsyncTcpListener`, `AsyncTcpStream`, on non-blocking descriptors; and
+regular file is always ready), sockets (`AsyncTcpListener`, `AsyncTcpStream`, and the virtio sockets
+`AsyncVsockListener`, `AsyncVsockStream`, on non-blocking descriptors; and
 `AsyncSockets`, the same calls on raw descriptors for code with its own wait loop; their addresses below), a
 descriptor the program owns (`AsyncFd`, ADR 0183: `await AsyncFd.readable(fd)` and `writable(fd)` park the task until
 the executor's reactor says the descriptor may be ready, after an operation on it would have blocked, as the reactor
@@ -7423,6 +7424,20 @@ empty.
 - A send to a connection the peer has reset is an error (`BrokenPipe` or `ConnectionReset`), never a signal
   (ADR 0078 §2): on Linux, where `sendfile` has no `MSG_NOSIGNAL`, the runtime blocks SIGPIPE on the thread for each
   call and takes one the call raised, whatever the call returned. The process's disposition of SIGPIPE is unchanged.
+
+**Virtio sockets** (lib/std, ADR 0292): stream sockets of `AF_VSOCK`, between a virtual machine and its host.
+
+- `VsockAddress` is a context id and a port (`cid`, `port`, `u32`; `@derive(Equal)`): `of(cid, port)`, `host(port)`
+  (CID 2), `local(port)` (CID 1, the loopback transport), `any(port)` (CID `0xFFFFFFFF`, a listener's);
+  `VsockAddress.anyPort()` is `0xFFFFFFFF`, a port the system chooses. It is not a `SocketAddress` variant: no text
+  form, no DNS, no TCP options.
+- `AsyncVsockListener.bind(port)` (any CID, the system's backlog) and `bindTo(address, backlog)` are
+  `Result<AsyncVsockListener, IoError>`, not async; `await listener.accept()` is a `Result<AsyncVsockStream,
+  AsyncError>`; `localAddress()`. `await AsyncVsockStream.connect(address)`; on a stream, `read`, `write` (every
+  byte), `shutdownRead()`, `shutdownWrite()`, `localAddress()`, `peerAddress()`. Each type owns its descriptor and
+  closes it when destroyed.
+- Linux only. Every call is `IoError.Unsupported` on other systems, on a Linux machine with no vsock transport (no
+  virtio socket device: the kernel's `ENODEV`), and in the interpreter.
 
 **UDP** (lib/std, ADR 0050):
 

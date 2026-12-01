@@ -7069,3 +7069,88 @@ int64_t ceesafe_file_read_at(const void *file, uint8_t *buffer, uint64_t length,
     return n < 0 ? -(int64_t)errno : (int64_t)n;
 #endif
 }
+
+/* ---- Virtio sockets (ADR 0292): AF_VSOCK stream sockets for tasks, between a virtual machine and its host. Linux
+   only; elsewhere every call fails with EAFNOSUPPORT (IoError.Unsupported). Accept, read, write, shutdown, close and
+   the connection check are TCP's own calls on the descriptor, which never look at its family. ---- */
+#if defined(__linux__) && !defined(CEE_COSMOOS) && !defined(COSMO_AF_INET)
+#include <linux/vm_sockets.h>
+
+/* A failure's negated errno; a machine with no vsock transport (no virtio socket device: ENODEV) reads as
+   unsupported, not as an unknown error. */
+static int64_t cee_vsock_failure(int error) { return -(int64_t)(error == ENODEV ? EAFNOSUPPORT : error); }
+
+static void cee_vsock_address(struct sockaddr_vm *a, uint32_t cid, uint32_t port) {
+    memset(a, 0, sizeof *a);
+    a->svm_family = AF_VSOCK;
+    a->svm_cid = cid;
+    a->svm_port = port;
+}
+
+/* A non-blocking, close-on-exec AF_VSOCK stream socket bound to (cid, port) and listening (`backlog`, 0: SOMAXCONN):
+   the descriptor, or a negated errno. */
+int64_t ceesafe_async_vsock_listen(uint32_t cid, uint32_t port, uint32_t backlog) {
+    int fd = socket(AF_VSOCK, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+    if (fd < 0) return cee_vsock_failure(errno);
+    struct sockaddr_vm a;
+    cee_vsock_address(&a, cid, port);
+    int depth = backlog == 0u || backlog > (uint32_t)SOMAXCONN ? SOMAXCONN : (int)backlog;
+    if (bind(fd, (struct sockaddr *)&a, (socklen_t)sizeof a) < 0 || listen(fd, depth) < 0) {
+        int failed = errno;
+        (void)ceesafe_fd_close(fd);
+        return cee_vsock_failure(failed);
+    }
+    return fd;
+}
+
+/* A non-blocking, close-on-exec AF_VSOCK stream socket with its connection to (cid, port) started: the descriptor,
+   connected once it is writable and ceesafe_async_tcp_connected is 0; or a negated errno. */
+int64_t ceesafe_async_vsock_connect(uint32_t cid, uint32_t port) {
+    int fd = socket(AF_VSOCK, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+    if (fd < 0) return cee_vsock_failure(errno);
+    struct sockaddr_vm a;
+    cee_vsock_address(&a, cid, port);
+    if (connect(fd, (struct sockaddr *)&a, (socklen_t)sizeof a) < 0 && errno != EINPROGRESS && errno != EINTR) {
+        int failed = errno;
+        (void)ceesafe_fd_close(fd);
+        return cee_vsock_failure(failed);
+    }
+    return fd;
+}
+
+/* A vsock socket's own (peer 0) or its peer's (peer 1) CID and port, written to `cid` and `port`: 0, or a negated
+   errno (EAFNOSUPPORT if the descriptor is not a vsock socket). */
+int64_t ceesafe_async_vsock_name(int32_t fd, uint32_t peer, uint32_t *cid, uint32_t *port) {
+    struct sockaddr_vm a;
+    socklen_t length = (socklen_t)sizeof a;
+    memset(&a, 0, sizeof a);
+    int r = peer != 0u ? getpeername(fd, (struct sockaddr *)&a, &length)
+                       : getsockname(fd, (struct sockaddr *)&a, &length);
+    if (r < 0) return -(int64_t)errno;
+    if (a.svm_family != AF_VSOCK) return -(int64_t)EAFNOSUPPORT;
+    *cid = a.svm_cid;
+    *port = a.svm_port;
+    return 0;
+}
+#else
+int64_t ceesafe_async_vsock_listen(uint32_t cid, uint32_t port, uint32_t backlog) {
+    (void)cid;
+    (void)port;
+    (void)backlog;
+    return -(int64_t)EAFNOSUPPORT;
+}
+
+int64_t ceesafe_async_vsock_connect(uint32_t cid, uint32_t port) {
+    (void)cid;
+    (void)port;
+    return -(int64_t)EAFNOSUPPORT;
+}
+
+int64_t ceesafe_async_vsock_name(int32_t fd, uint32_t peer, uint32_t *cid, uint32_t *port) {
+    (void)fd;
+    (void)peer;
+    (void)cid;
+    (void)port;
+    return -(int64_t)EAFNOSUPPORT;
+}
+#endif

@@ -5538,15 +5538,9 @@ static int64_t cee_ready_accept(int32_t fd) {
     return r;
 }
 
-static int64_t cee_ready_connect(cee_op *o, const ceesafe_endpoint *e) {
-    if (o->backend != 1u) {
-        int64_t fd = ceesafe_async_tcp_connect_endpoint(e);
-        if (fd < 0) {
-            return fd;
-        }
-        o->backend = 1u;
-        o->fd = (int32_t)fd;
-    }
+/* A readiness connect's step once its socket is open (o->backend 1, o->fd): pending until it is writable, then the
+   stream's descriptor or the failure (the socket closed). The connection check is family-free (ADR 0292). */
+static int64_t cee_ready_connected(cee_op *o) {
     int64_t done = ceesafe_async_tcp_connected(o->fd);
     if (done == CEE_ASYNC_WOULD_BLOCK) {
         ceesafe_async_wait_writable(o->fd);
@@ -5559,6 +5553,18 @@ static int64_t cee_ready_connect(cee_op *o, const ceesafe_endpoint *e) {
         return done;
     }
     return fd; /* the stream's from now on */
+}
+
+static int64_t cee_ready_connect(cee_op *o, const ceesafe_endpoint *e) {
+    if (o->backend != 1u) {
+        int64_t fd = ceesafe_async_tcp_connect_endpoint(e);
+        if (fd < 0) {
+            return fd;
+        }
+        o->backend = 1u;
+        o->fd = (int32_t)fd;
+    }
+    return cee_ready_connected(o);
 }
 
 #if defined(_WIN32)
@@ -6198,6 +6204,21 @@ int64_t ceesafe_async_op_connect_at(void *op, uint32_t family, const uint8_t *by
         return -(int64_t)EINVAL;
     }
     return cee_op_connect((cee_op *)op, &e);
+}
+
+/* A task's connect step to a vsock (cid, port) (ADR 0292): the readiness path only (a vsock connection is made once
+   per agent); a cancel closes the half-made socket as for TCP (backend 1). */
+int64_t ceesafe_async_op_vsock_connect(void *op, uint32_t cid, uint32_t port) {
+    cee_op *o = (cee_op *)op;
+    if (o->backend != 1u) {
+        int64_t fd = ceesafe_async_vsock_connect(cid, port);
+        if (fd < 0) {
+            return fd;
+        }
+        o->backend = 1u;
+        o->fd = (int32_t)fd;
+    }
+    return cee_ready_connected(o);
 }
 
 bool ceesafe_async_op_cancel(void *op) {

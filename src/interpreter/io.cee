@@ -1623,6 +1623,15 @@ fn cLibraryShape(name: Slice<u8>) -> StringView? {
     if (sameText(name, "ceesafe_async_tcp_listen_at")) {
         return "uPhuuu:l";
     }
+    if (sameText(name, "ceesafe_async_vsock_listen")) {
+        return "uuu:l";
+    }
+    if (sameText(name, "ceesafe_async_op_vsock_connect")) {
+        return "Puu:l";
+    }
+    if (sameText(name, "ceesafe_async_vsock_name")) {
+        return "iuPP:l";
+    }
     if (sameText(name, "ceesafe_async_tcp_connect_at")) {
         return "uPhu:l";
     }
@@ -4651,6 +4660,8 @@ fn n0IsAsyncSocketCall(name: Slice<u8>) -> bool =>
         sameText(name, "ceesafe_async_op_connect") || sameText(name, "ceesafe_async_op_cancel") ||
         sameText(name, "ceesafe_async_op_connect_at") || sameText(name, "ceesafe_async_tcp_listen_at") ||
         sameText(name, "ceesafe_async_tcp_connect_at") || sameText(name, "ceesafe_async_socket_name") ||
+        sameText(name, "ceesafe_async_vsock_listen") || sameText(name, "ceesafe_async_op_vsock_connect") ||
+        sameText(name, "ceesafe_async_vsock_name") ||
         sameText(name, "ceesafe_async_socket_option") || sameText(name, "ceesafe_async_shutdown_read") ||
         sameText(name, "ceesafe_interface_index") || sameText(name, "ceesafe_async_msg_part") ||
         sameText(name, "ceesafe_async_op_sendv") || sameText(name, "ceesafe_dns_start") ||
@@ -4857,6 +4868,11 @@ fn storeBytes(it: borrow mut Interp, address: u64, bytes: Slice<u8>, count: u64)
 /// lib/std's async sockets on real descriptors, through lib/std's AsyncSockets (the interpreter cannot name the
 /// runtime's functions itself): non-blocking, so a task waits for readiness as in C (§40.8).
 fn asyncSocketService(it: borrow mut Interp, name: Slice<u8>, arguments: borrow Vector<Value>) -> Result<Value?, Stop> {
+    // ADR 0292: the interpreter models no virtio sockets (§40.8); every call answers IoError.Unsupported.
+    if (sameText(name, "ceesafe_async_vsock_listen") || sameText(name, "ceesafe_async_op_vsock_connect") ||
+        sameText(name, "ceesafe_async_vsock_name")) {
+        return Ok(hostFailure(errnoFor(hostErrnos(), 95, 102, 130))); // EOPNOTSUPP: IoError.Unsupported
+    }
     if (sameText(name, "ceesafe_async_op_read") || sameText(name, "ceesafe_async_op_send") ||
         sameText(name, "ceesafe_async_op_accept") || sameText(name, "ceesafe_async_op_connect") ||
         sameText(name, "ceesafe_async_op_connect_at") || sameText(name, "ceesafe_async_op_cancel")) {

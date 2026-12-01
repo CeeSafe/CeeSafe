@@ -25,10 +25,11 @@ A package can state the oldest compiler it builds with, as `ceesafec = ">=0.42.0
 compiler then refuses it with a message that names the version it needs.
 [Dependencies and the lock file](./ch07-04-dependencies) covers that line.
 
-## Releases 0.25.0 to 0.95.40
+## Releases 0.25.0 to 0.95.41
 
 | Release | Date | Added | Sections |
 |---|---|---|---|
+| 0.95.41 | 2026-12-01 | `StreamCloser.closeCrashed(crash)` (`unsafe`) closes the descriptor a crashed isolated task held, which was otherwise never closed (ADR 0289); a crash counts its task's frame and what its maker gave it with `Isolation.given(task, bytes)` (ADR 0290). No program changes meaning | — |
 | 0.95.40 | 2026-12-01 | `Directory.list` sorts the names it returns with a heap sort, O(n log n), where it used an insertion sort, which is quadratic: a directory of 277k names lists in 1.5 s where it took 158 s. The order is unchanged, by bytes. No program changes meaning | — |
 | 0.95.39 | 2026-12-01 | `AsyncTcpStream.peekNow(into)` (ADR 0287): what has arrived on a stream, copied without taking it and without waiting; 0 at the peer's end, null when nothing has arrived. A pool checks an idle connection with it before reusing it. | §26 |
 | 0.95.38 | 2026-11-30 | Tuples as syntax (ADR 0285): `let (a, b) = (x, y);` and `match (a, b) { (x, y) => … }` take values apart where they are written, and a function's result can be several values, `-> (A, B)` or `-> Result<(A, B), E>`, taken apart by its caller. A tuple is never kept: there is no tuple variable, field, parameter or `.0`, and `==` does not compare tuples. A struct pattern also takes apart an unwrapped temporary (`f()!`) and a struct literal that is never built, each field in its own temporary. No program that compiled before changes meaning | §14.3, §15.2, §15.5 |

@@ -99,8 +99,9 @@ jobs:
       matrix:
         include:
           - os: ubuntu-22.04
-          # The image the macOS builds have (macos-26 now): v0.95.44's check on macos-15 waited for a runner that never
-          # came, and GitHub cancelled it unrun, on the first run and its rerun.
+          # The image the macOS builds have (macos-26 now). GitHub cancels a job no hosted runner acquires within about 15
+          # minutes ("not acquired by Runner of type hosted"); on 2026-12-01 macOS arm64 runners were short, and this
+          # job, for v0.95.44 on macos-15 and v0.95.45 here, was cancelled unrun: rerun the failed jobs.
           - os: macos-latest
           - os: windows-2022
             msvc: x64

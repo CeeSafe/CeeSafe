@@ -125,3 +125,21 @@ closes it, which the client sees as today's drain does.
 2. lib/std: `SocketChannel`, `Handover.channel`, `Inherited.channel`; the spec, the guide's processes page.
 3. The corpus tests of §5 on the three systems.
 4. CeeSafe.Web's Web ADR (the drain's handing over), httpserver's supervisor relay, and the benchmark of §1 again.
+
+## 9. Measured, and not scheduled (2026-12-01)
+
+§7 question 4 put this after ADRs 0289 and 0290 were measured. They were, in httpserver's bench on the Xeon (four
+workers, 10 000 healthy requests a second over 64 keep-alive connections, 1 000 crashing requests a second beside
+them, workers replaced only on leaked bytes since httpserver moved to 0.95.41; three runs each):
+
+| | before 0289 and 0290 (a replacement every 100 crashes) | after |
+|---|---|---|
+| workers replaced in 11 s | 83 to 85 | 7 to 8 (per connection), 4 (per request) |
+| healthy connections opened | 1 443 to 1 540 | 131 to 181 (per connection), 144 to 162 (per request) |
+| healthy p99 / p99.9 | 5.7 to 6.8 / 13 to 16 ms | 1.58 to 1.68 / 2.3 to 5.3 ms, 1.51 to 1.59 / 4.1 to 4.8 ms |
+
+Bandit, on the same load: 1.76 / 5.2 ms. What this ADR would remove is what is left of the second row's reconnections,
+about 70 to 120 in 11 s, at the cost of §8's three-system mechanism and changes in CeeSafe.Web and httpserver's
+supervisor. That is not worth it now. The ADR stays accepted and unimplemented; what would bring it back is a program
+whose replacements cost its clients again: a higher crash rate, a smaller `recycleLeakedBytes`, or connections that
+are expensive to open (TLS, which §2.1 leaves out, would need its own design).

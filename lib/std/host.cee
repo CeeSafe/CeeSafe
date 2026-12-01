@@ -854,16 +854,49 @@ public struct Directory {
             };
             HostServices.pushed(names.push(copy))?;
         }
-        // An insertion sort rather than sortBy: an instance of lib/core's generic sort made here would be emitted in every
-        // hosted program, used or not.
-        for (i in 1..names.length) {
-            var j = i;
-            while (j > 0 && HostServices.compareBytes(names[j - 1].bytes(), names[j].bytes()) > 0) {
-                names.swap(j - 1, j);
-                j -= 1;
-            }
-        }
+        Directory.sortNames(mut names);
         return Ok(names);
+    }
+
+    /// Sorts names by their bytes: a heap sort, in place, O(n log n). It is written for `Vector<OsString>` rather than
+    /// calling lib/core's generic sortBy, whose instance made here would be emitted in every hosted program, used or
+    /// not. (It replaced an insertion sort, quadratic: 158 s for a directory of 277k names, CosmoStore's G46.)
+    fn sortNames(names: borrow mut Vector<OsString>) {
+        let n = names.length;
+        if (n < 2) {
+            return;
+        }
+        var start = n / 2;
+        while (start > 0) {
+            start -= 1;
+            Directory.siftName(mut names, start, n);
+        }
+        var end = n;
+        while (end > 1) {
+            end -= 1;
+            names.swap(0, end);
+            Directory.siftName(mut names, 0, end);
+        }
+    }
+
+    /// Moves the name at `root` down the heap of `names[0..end]` until both its children are not greater.
+    fn siftName(names: borrow mut Vector<OsString>, root: usize, end: usize) {
+        var at = root;
+        loop {
+            let left = 2 * at + 1;
+            if (left >= end) {
+                return;
+            }
+            var child = left;
+            if (left + 1 < end && HostServices.compareBytes(names[left].bytes(), names[left + 1].bytes()) < 0) {
+                child = left + 1;
+            }
+            if (HostServices.compareBytes(names[at].bytes(), names[child].bytes()) >= 0) {
+                return;
+            }
+            names.swap(at, child);
+            at = child;
+        }
     }
 
     /// A new, empty directory that only this user can enter, under the platform's temporary directory. The caller

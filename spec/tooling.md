@@ -1294,7 +1294,9 @@ Types: the C integer and floating types and `<stdint.h>`'s names by §28.3's tab
 `bool`, `char *` as `*mut CChar`, `const T *` as `*T`, `T *` as `*mut T`, `void *` as `*mut void`, `T name[N]` as
 `[T; N]`, `_Atomic` integers as `AtomicU8`, `AtomicU32`, `AtomicU64`, `AtomicUSize` (not of `long`, which is left
 out: there is no atomic of `CLong`), a function pointer as `extern "C" fn(…) -> R`. A `char` member is `u8` (§31.1 has no
-`CChar` member). A pointer to a function pointer's typedef is a pointer to the typedef's name.
+`CChar` member). A pointer to a function pointer's typedef is a pointer to the typedef's name. Clang's nullability
+qualifiers (`_Nonnull`, `_Nullable`, `_Nullable_result`, `_Null_unspecified`) are left out of a type: `uint32_t *
+_Nonnull` is `*mut u32` (ADR 0294). An enumerator's documentation comment is not an initialiser (ADR 0294).
 
 A declaration that CeeSafe cannot spell is left out, never guessed: a function that takes or returns a struct by
 value or a type with no spelling, `union name`, anything `volatile`, a macro that is not an integer constant or a

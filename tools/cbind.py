@@ -79,9 +79,17 @@ def reserved(name: str) -> bool:
 
 RESERVED = "a type whose name C reserves: CeeSafe has no name for it (N0292)"
 
+def collapse(c: str) -> str:
+    """A C type's spelling in one line, without clang's nullability qualifiers (`_Nonnull`, `_Nullable`,
+    `_Nullable_result`, `_Null_unspecified`; ADR 0294): CeeSafe's pointer types say nothing of them, so a pointer is
+    written as it would be without them."""
+    c = re.sub(r"\b(?:_Nonnull|_Nullable_result|_Nullable|_Null_unspecified)\b", "", c)
+    return re.sub(r"\s+", " ", c).strip()
+
+
 def top_const(c: str) -> bool:
     """Is the object itself `const`: `const int`, `char *const`, `const char *const [4]`, not `const char *`?"""
-    c = re.sub(r"\s+", " ", c).strip()
+    c = collapse(c)
     c = re.sub(r" ?(\[\d*\])+$", "", c)
     if "*" in c:
         return "const" in c[c.rindex("*"):]
@@ -312,7 +320,7 @@ class Reading:
     def type_of(self, c: str, depth: int = 0, member: bool = False) -> str | None:
         """A C type's CeeSafe spelling, or None when CeeSafe has none; the names it mentions go to `self.used`. A struct's
         member (`member`) that is a `char` or an array of them is `u8`: §31.1 has no `CChar` member."""
-        c = re.sub(r"\s+", " ", c).strip()
+        c = collapse(c)
         if depth > 16 or not c or re.search(r"\bvolatile\b", c):       # CeeSafe has no volatile type
             return None
         if m := re.fullmatch(r"(.*?) ?\(\*(?: ?const)?\)\((.*)\)", c):
@@ -408,11 +416,16 @@ class Reading:
         out, value = [], -1
         for constant in self.constants_of(enum):
             found = self.value_of(constant)
-            if found is None and constant.get("inner"):
+            if found is None and self.initialised(constant):
                 return None
             value = found if found is not None else value + 1
             out.append((constant["name"], value))
         return out
+
+    def initialised(self, constant: dict) -> bool:
+        """Has the enumerator an initialiser: a child that is neither its documentation comment nor an attribute
+        (ADR 0294)? An enumerator with a `/*! ... */` comment has a FullComment child and no initialiser."""
+        return any(not re.search(r"(Comment|Attr)$", child.get("kind", "")) for child in constant.get("inner") or [])
 
     def value_of(self, node: dict) -> int | None:
         for child in node.get("inner", []) or []:

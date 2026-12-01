@@ -33,7 +33,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 FIXTURE = HERE.parent / "tests" / "cbind"
-EXIT = 47       # tests/cbind/use.cee's sum
+EXIT = 50       # tests/cbind/use.cee's sum
 
 # ADR 0095 §2.2, row by row, for tests/cbind/fixture.h (each a line of the formatted output, without its indent).
 DECLARED = [
@@ -68,6 +68,11 @@ DECLARED = [
     'fn fx_pick(box: *mut fx_box, cb: extern "C" fn(*mut void) -> i32, argv: **CChar) -> fx_color;',
     'fn fx_visit(n: *mut fx_node, cb: extern "C" fn(*mut void) -> i32, mode: other_mode);',
     "struct fx_node;", "struct other_thing;", "enum other_mode: u32;",     # types of elsewhere: opaque
+    # Nullability qualifiers are left out of a pointer's type, and an enumerator's documentation comment is not an
+    # initialiser (ADR 0294).
+    "fn fx_fill(out: *mut u32, name: *CChar, handle: *mut fx_handle_s) -> i32;", "fn fx_handle() -> *mut fx_handle_s;",
+    "struct fx_handle_s;", "enum fx_doc: u32;", "const FX_DOC_FIRST: fx_doc = 0;", "const FX_DOC_SECOND: fx_doc = 4;",
+    "const FX_DOC_THIRD: fx_doc = 5;",
 ]
 # Names that must be in no declaration, each with the words of its comment.
 LEFT_OUT = [
@@ -299,7 +304,7 @@ def main() -> int:
             problem("one configuration: the output is not formatted")
         small = work / "small.cee"       # use.cee needs other.h's struct whole; this needs the one binding alone
         small.write_text("/// Safety: fx_add takes any two integers.\n"
-                         "fn main() -> i32 => FX_LIMIT + truncate<i32>(FX_GREEN as u32) + unsafe { fx_add(fx_count, 17) };\n")
+                         "fn main() -> i32 => FX_LIMIT + truncate<i32>(FX_GREEN as u32) + unsafe { fx_add(fx_count, 20) };\n")
         build_and_run(ceesafec, small, [one], work, ["-DFX_WIDE=0"], "one configuration")
 
         # 4: two headers, one file each; they compile together, and the program uses both.

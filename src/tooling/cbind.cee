@@ -30,8 +30,36 @@ fn cbStrip(text: Slice<u8>) -> Slice<u8> {
     return text[start..end];
 }
 
-/// `re.sub(r"\s+", " ", text).strip()`.
-fn cbCollapse(text: Slice<u8>) -> Vector<u8> {
+/// The length of the nullability qualifier at `i`, a whole word, or 0: the script's
+/// `\b(?:_Nonnull|_Nullable_result|_Nullable|_Null_unspecified)\b`.
+fn cbNullabilityAt(text: Slice<u8>, i: usize) -> usize {
+    if (i > 0 && cbIsWord(text[i - 1])) {
+        return 0;
+    }
+    for (word in ["_Nonnull", "_Nullable_result", "_Nullable", "_Null_unspecified"]) {
+        let end = i + word.length;
+        if (startsWithAt(text, i, word) && (end == text.length || !cbIsWord(text[end]))) {
+            return word.length;
+        }
+    }
+    return 0;
+}
+
+/// The script's collapse: `re.sub(r"\s+", " ", text).strip()` after removing clang's nullability qualifiers, which
+/// CeeSafe's pointer types say nothing of (ADR 0294).
+fn cbCollapse(spelled: Slice<u8>) -> Vector<u8> {
+    var without = Vector<u8>.create();
+    var i: usize = 0;
+    while (i < spelled.length) {
+        let skip = cbNullabilityAt(spelled, i);
+        if (skip > 0) {
+            i += skip;
+            continue;
+        }
+        without.push(spelled[i])!;
+        i += 1;
+    }
+    let text = without.view();
     var out = Vector<u8>.create();
     var space = false;
     for (c in text) {
@@ -691,6 +719,20 @@ fn cbTruthy(r: borrow CbReading, node: u32, key: StringView) -> bool {
 /// The first of `node.get("inner", []) or []`.
 fn cbInner(r: borrow CbReading, node: u32) -> u32 => r.tree.first(cbMember(r, node, "inner"));
 
+/// The script's initialised: has the enumerator an initialiser, a child whose kind ends in neither `Comment` nor
+/// `Attr` (ADR 0294)? An enumerator with a `/*! ... */` comment has a FullComment child and no initialiser.
+fn cbInitialised(r: borrow CbReading, constant: u32) -> bool {
+    var child = cbInner(r, constant);
+    while (child != none()) {
+        let kind = cbTextOf(r, child, "kind");
+        if (!cbEndsWith(kind.view(), "Comment") && !cbEndsWith(kind.view(), "Attr")) {
+            return true;
+        }
+        child = r.tree.next(child);
+    }
+    return false;
+}
+
 /// The script's Locations.at: clang's JSON gives a location's file only when it changes.
 fn cbAt(r: borrow mut CbReading, location: u32) {
     if (r.tree.kind(location) != jsonObject() || location == none()) {
@@ -1240,7 +1282,7 @@ fn cbValuesOf(r: borrow CbReading, enumNode: u32) -> CbValues {
             negative = found.negative;
             magnitude = found.magnitude;
         } else {
-            if (cbTruthy(r, constant, "inner")) {
+            if (cbInitialised(r, constant)) {
                 out.given = false;
                 return out;
             }

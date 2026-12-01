@@ -14,8 +14,19 @@ fn main() -> i32 {
         let picked = fx_pick(borrow mut box as *mut fx_box, box.notify, borrow fx_names[0] as **CChar);
         let sum = fx_add(box.origin.x, fx_origin.y) + type_(fx_count) + other_get(borrow thing as *other_thing);
         // 22 + 2, + 3 + 1, + 4, + 5 (FX_GREEN), + 7, + 2, + 2 * 3, - 5, + (7 + 9) - 16 (ADR 0241's CLong and CULong)
+        // + 5 + 2 - 4 (ADR 0294's nullability and documented enumerators)
         return sum + truncate<i32>(picked as u32) + (box.label[0] as i32) + (box.type_ as i32) +
             truncate<i32>(fx_twice(3)) +
-            FX_NEGATIVE + truncate<i32>(fx_span(FX_LONG, FX_ULONG) as u64) - 16;
+            FX_NEGATIVE + truncate<i32>(fx_span(FX_LONG, FX_ULONG) as u64) - 16 + filled(fx_handle());
+    }
+}
+
+/// ADR 0294's declarations: `fx_fill` writes 2 for a name and no handle, and returns FX_DOC_THIRD, 5.
+/// Safety: `fx_fill` writes one `u32` at the pointer it is given, a live local, and reads the C string.
+fn filled(handle: *mut fx_handle_s) -> i32 {
+    var out: u32 = 0;
+    unsafe {
+        let third = fx_fill(borrow mut out as *mut u32, c"x".ptr(), handle);
+        return third + truncate<i32>(out) - truncate<i32>(FX_DOC_SECOND as u32);
     }
 }

@@ -1,6 +1,7 @@
 # ADR 0297 — Stopping an async listener: `AsyncTcpListener.stopAccepting()`
 
-- Status: **Proposed**, 2026-12-02; implemented on branch `adr/listener-stop`, not merged or released. Asked for by
+- Status: **Accepted**, 2026-12-02 (the owner: "I accept CeeSafe ADR 0297 and Web ADR 0028. Go ahead"); released in
+  0.95.46. Asked for by
   CosmoStore (its ADR-0155 slice 1, gap G45; the owner: "Go ahead with the defaults"), for CeeSafe.Web's drain (Web
   ADR 0028). Amends ADR 0126 §2 ("Async listeners have no `shutdown`: cancellation is theirs").
 - Scope: lib/std `async.cee` (`AsyncTcpListener.stopAccepting`, a flag in the listener), `host.cee`

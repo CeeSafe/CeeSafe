@@ -1,6 +1,7 @@
 # ADR 0301 — ICMP echo (ping) for tasks
 
-- Status: **Proposed**, 2026-12-02. Raised by CeeVM (`~/dev/CeeSafeApps/CeeVM`), a virtual machine manager written in
+- Status: **Accepted** by the owner, 2026-12-02 ("go ahead with your proposals"), its three questions as proposed;
+  implemented for macOS and Linux, with Windows a later step (§2.2). Raised by CeeVM (`~/dev/CeeSafeApps/CeeVM`), a virtual machine manager written in
   CeeSafe. Its user-mode NAT carries a guest's TCP and UDP through host sockets, but a guest's `ping 1.1.1.1` gets no
   answer: the NAT has no way to send an ICMP echo request from the host. Parallels and QEMU's user networking both
   forward a guest's pings; CeeVM's owner noticed the gap on Ubuntu.
@@ -50,7 +51,7 @@ let reply = socket.recv(mut buffer[..]).await?;            // a PingReply: from,
   payload's bytes in `buffer`, cut at its end; `truncated: bool` says so), `hopLimit: u8?` (the reply's TTL or hop
   limit, where the system gives it: macOS IPv4 from the header; null elsewhere).
 - **The identifier.** On Linux the kernel decides it: `identifier()` on the socket answers the one replies will carry
-  (Linux: the socket's bound port; macOS: the last one sent). A program that must answer someone else's identifier (a
+  (Linux: the socket's bound port), or null where the system keeps the program's own (macOS). A program that must answer someone else's identifier (a
   NAT) keeps its own table from (address, sequence) to the original identifier.
 - **Only echo** is offered: no other ICMP types, no raw sockets, no options beyond the family. The IP header of
   macOS's IPv4 messages is removed by the runtime, so every system gives the same `PingReply`.
@@ -90,8 +91,24 @@ small out-structure of the library's. No new `unsafe` contract reaches programs.
 - **CeeVM** is the first user: the NAT answers the router and DNS addresses itself, as now, and sends every other
   echo request from the guest through one `AsyncPingSocket`, giving the reply back with the guest's identifier.
 
-## 6. Questions for the owner
+## 6. Questions for the owner (answered as proposed)
 
 1. The typed echo-only API (proposed), or a general ICMP datagram type?
 2. Windows through `IcmpSendEcho2` as a later step (proposed), or now?
 3. IPv6 too (proposed: yes, the same type opened with `openV6()`), or IPv4 only for now?
+
+## 7. Implementation and evidence
+
+Built with `ceesafec build` twice (the compiler, then the compiler it built), after `tools/gen_runtime.py`,
+`tools/gen_library.py`, `ceesafec doc lib/std` and `tools/gen_docs.py`.
+
+- **Runtime** (`ceesafe_rt_io.c`): `ceesafe_async_ping_open(family)` opens `socket(AF_INET, SOCK_DGRAM,
+  IPPROTO_ICMP)` or its ICMPv6 twin, close-on-exec and nonblocking; `EPROTONOSUPPORT` and its kin become
+  `EOPNOTSUPP`. Windows, the BSDs and CosmoOS answer `EOPNOTSUPP`. Sending and receiving are UDP's operations on the
+  descriptor (`ceesafe_async_msg_send_to`, `ceesafe_async_op_sendmsg`, `ceesafe_async_op_recvmsg`): the library's
+  `AsyncPingSocket` holds an `AsyncUdpSocket` over it and builds and reads the echo messages itself.
+- `tests/reference/tests/corpus/run-pass/adr0301-icmp-echo.cee` passes natively on macOS (M1, macOS 27): 127.0.0.1 and
+  ::1 answered, the identifier kept, a 64-byte payload truncated to 16; and in the interpreter (every call
+  `Unsupported`, the same lines). A program pinging 1.1.1.1 from a normal user got its reply (TTL 54). The I/O runtime
+  compiles for aarch64 and x86_64 Linux and x86_64 Windows with `zig cc -Wall -Wextra` and no new warnings.
+- **Windows is not yet done** (§2.2): every call is `Unsupported` there until a run on Windows.

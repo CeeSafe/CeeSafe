@@ -93,6 +93,8 @@ extern "C" {
         receiveBuffer: u32,
     ) -> i64;
     @effects()
+    fn ceesafe_async_ping_open(family: u32) -> i64;
+    @effects()
     fn ceesafe_async_msg_send_to(
         op: *mut void,
         socketFamily: u32,
@@ -1247,6 +1249,130 @@ public struct AsyncUdpSocket {
     drop {
         unsafe { ceesafe_async_close(this.fd); }
     }
+}
+
+/// ICMP echo (ping) for tasks (ADR 0301): the ICMP datagram socket a normal user may open on macOS and Linux (within
+/// `net.ipv4.ping_group_range`). Only echo requests go out and only the echo replies that answer this socket come back.
+/// `Unsupported` on the BSDs, Windows (a later step), CosmoOS and in the interpreter; `PermissionDenied` where Linux
+/// refuses this user.
+public struct AsyncPingSocket {
+    private socket: AsyncUdpSocket;
+    private v6: bool;
+
+    /// An ICMP (IPv4) echo socket.
+    public fn openV4() -> Result<AsyncPingSocket, IoError> => AsyncPingSocket.open(4);
+
+    /// An ICMPv6 echo socket.
+    public fn openV6() -> Result<AsyncPingSocket, IoError> => AsyncPingSocket.open(6);
+
+    /// Safety: the descriptor becomes the socket's at once, which closes it when dropped.
+    fn open(family: u32) -> Result<AsyncPingSocket, IoError> {
+        let r = unsafe { ceesafe_async_ping_open(family) };
+        if (r < 0) {
+            return Err(AsyncIo.ioError(r));
+        }
+        return Ok(AsyncPingSocket { socket: AsyncUdpSocket.adopt(truncate<i32>(r), family, 0), v6: family == 6 });
+    }
+
+    /// The identifier replies carry where the system chooses it (Linux: the socket's own); null where the system keeps
+    /// the one `send` was given (macOS).
+    public fn identifier(borrow this) -> u16? {
+        let local = this.socket.localAddress().ok() ?? { return null; };
+        let port = local.port();
+        return if (port == 0) null else Some(port);
+    }
+
+    /// Sends an echo request to `to` (its port is ignored): `identifier`, `sequence` and `payload`, at most 65000 bytes.
+    /// `to` of the other family is `Io(InvalidInput)`.
+    public async fn send(
+        borrow this,
+        to: SocketAddress,
+        identifier: u16,
+        sequence: u16,
+        payload: Slice<u8>,
+    ) -> Result<void, AsyncError> {
+        let toV6 = match (to) {
+            SocketAddress.V4(_, _) => false,
+            SocketAddress.V6(_, _, _) => true,
+        };
+        if (toV6 != this.v6 || payload.length > 65000) {
+            return Err(AsyncError.Io(IoError.InvalidInput));
+        }
+        var message = Vector<u8>.create();
+        match (message.resize(8 + payload.length, 0)) {
+            Ok() => {}
+            Err(_) => { return Err(AsyncError.Io(IoError.OutOfMemory)); }
+        }
+        let bytes = message.viewMut();
+        bytes[0] = if (this.v6) 128 else 8; // echo request
+        bytes[4] = truncate<u8>(identifier >> 8);
+        bytes[5] = truncate<u8>(identifier);
+        bytes[6] = truncate<u8>(sequence >> 8);
+        bytes[7] = truncate<u8>(sequence);
+        for (i in 0..payload.length) {
+            bytes[8 + i] = payload[i];
+        }
+        if (!this.v6) { // ICMPv6's checksum covers a pseudo-header the kernel fills in
+            let sum = pingChecksum(message.view());
+            let out = message.viewMut();
+            out[2] = truncate<u8>(sum >> 8);
+            out[3] = truncate<u8>(sum);
+        }
+        await this.socket.sendTo(message.view(), to.withPort(0))?;
+        return Ok();
+    }
+
+    /// Waits for an echo reply and copies its payload into `buffer`.
+    public async fn recv(borrow this, buffer: SliceMut<u8>) -> Result<PingReply, AsyncError> {
+        var raw = Vector<u8>.create();
+        match (raw.resize(buffer.length + 68, 0)) { // room for an IPv4 header (at most 60 bytes) and ICMP's 8
+            Ok() => {}
+            Err(_) => { return Err(AsyncError.Io(IoError.OutOfMemory)); }
+        }
+        loop {
+            let got = await this.socket.recvFrom(raw.viewMut())?;
+            let bytes = raw.view();
+            var at: usize = 0;
+            var hop: u8? = null;
+            if (!this.v6 && got.length >= 20 && bytes[0] >> 4 == 4) { // macOS: the IPv4 header in front
+                at = ((bytes[0] & 15) as usize) * 4;
+                hop = Some(bytes[8]);
+            }
+            if (got.length < at + 8 || bytes[at] != (if (this.v6) 129u8 else 0u8)) {
+                continue; // not an echo reply
+            }
+            let size = got.length - at - 8;
+            let n = if (size < buffer.length) size else buffer.length;
+            for (i in 0..n) {
+                buffer[i] = bytes[at + 8 + i];
+            }
+            return Ok(PingReply {
+                from: got.from.withPort(0),
+                identifier: ((bytes[at + 4] as u16) << 8) | (bytes[at + 5] as u16),
+                sequence: ((bytes[at + 6] as u16) << 8) | (bytes[at + 7] as u16),
+                length: n,
+                truncated: got.truncated || size > buffer.length,
+                hopLimit: hop,
+            });
+        }
+    }
+}
+
+/// The Internet checksum (RFC 1071) of an ICMP message whose checksum field is zero.
+fn pingChecksum(bytes: Slice<u8>) -> u16 {
+    var sum: u32 = 0;
+    var i: usize = 0;
+    while (i + 1 < bytes.length) {
+        sum += ((bytes[i] as u32) << 8) | (bytes[i + 1] as u32);
+        i += 2;
+    }
+    if (i < bytes.length) {
+        sum += (bytes[i] as u32) << 8;
+    }
+    while (sum >> 16 != 0) {
+        sum = (sum & 0xFFFF) + (sum >> 16);
+    }
+    return truncate<u16>(~sum);
 }
 
 /// The non-blocking socket calls under AsyncTcpListener and AsyncTcpStream, one at a time, on descriptors: a value

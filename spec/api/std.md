@@ -11,6 +11,7 @@
 - [struct AsyncUnixListener](#struct-asyncunixlistener)
 - [struct AsyncUnixStream](#struct-asyncunixstream)
 - [struct AsyncUdpSocket](#struct-asyncudpsocket)
+- [struct AsyncPingSocket](#struct-asyncpingsocket)
 - [struct AsyncSockets](#struct-asyncsockets)
 - [struct AsyncFiles](#struct-asyncfiles)
 - [enum BluetoothTransport](#enum-bluetoothtransport)
@@ -106,6 +107,7 @@
 - [struct IoParts](#struct-ioparts)
 - [struct UdpOptions](#struct-udpoptions)
 - [struct Datagram](#struct-datagram)
+- [struct PingReply](#struct-pingreply)
 - [struct UdpReceived](#struct-udpreceived)
 - [struct UdpMessage](#struct-udpmessage)
 - [struct AsyncDns](#struct-asyncdns)
@@ -940,6 +942,65 @@ public async fn recvMsg(borrow this, buffer: SliceMut<u8>) -> Result<UdpReceived
 Waits for one datagram, into `buffer`, with what `UdpOptions` asked to be reported about it.
 Safety: the runtime writes at most the buffer's length; the buffer stays borrowed until the operation is
 complete, which this frame outlives (an operation abandoned by a cancellation is waited for, §40.7).
+
+## struct AsyncPingSocket
+
+```ceesafe
+public struct AsyncPingSocket
+```
+
+ICMP echo (ping) for tasks (ADR 0301): the ICMP datagram socket a normal user may open on macOS and Linux (within
+`net.ipv4.ping_group_range`). Only echo requests go out and only the echo replies that answer this socket come back.
+`Unsupported` on the BSDs, Windows (a later step), CosmoOS and in the interpreter; `PermissionDenied` where Linux
+refuses this user.
+
+### AsyncPingSocket.openV4
+
+```ceesafe
+public fn openV4() -> Result<AsyncPingSocket, IoError>
+```
+
+An ICMP (IPv4) echo socket.
+
+### AsyncPingSocket.openV6
+
+```ceesafe
+public fn openV6() -> Result<AsyncPingSocket, IoError>
+```
+
+An ICMPv6 echo socket.
+
+### AsyncPingSocket.identifier
+
+```ceesafe
+public fn identifier(borrow this) -> u16?
+```
+
+The identifier replies carry where the system chooses it (Linux: the socket's own); null where the system keeps
+the one `send` was given (macOS).
+
+### AsyncPingSocket.send
+
+```ceesafe
+public async fn send(
+    borrow this,
+    to: SocketAddress,
+    identifier: u16,
+    sequence: u16,
+    payload: Slice<u8>,
+) -> Result<void, AsyncError>
+```
+
+Sends an echo request to `to` (its port is ignored): `identifier`, `sequence` and `payload`, at most 65000 bytes.
+`to` of the other family is `Io(InvalidInput)`.
+
+### AsyncPingSocket.recv
+
+```ceesafe
+public async fn recv(borrow this, buffer: SliceMut<u8>) -> Result<PingReply, AsyncError>
+```
+
+Waits for an echo reply and copies its payload into `buffer`.
 
 ## struct AsyncSockets
 
@@ -5429,6 +5490,21 @@ public struct Datagram {
 
 What `AsyncUdpSocket.recvFrom` gives: the datagram's length in the buffer, where it came from, and whether it was
 longer than the buffer (the rest is gone).
+
+## struct PingReply
+
+```ceesafe
+public struct PingReply {
+    public from: SocketAddress;
+    public identifier: u16;
+    public sequence: u16;
+    public length: usize;
+    public truncated: bool;
+    public hopLimit: u8?;
+}
+```
+
+An echo reply, from `AsyncPingSocket.recv` (ADR 0301).
 
 ## struct UdpReceived
 

@@ -1,0 +1,129 @@
+// lib/std's AsyncPingSocket (ADR 0301) on the loopback: an echo request to 127.0.0.1 answered with its sequence,
+// identifier (the one sent, or the one the system chose) and payload; a payload longer than the buffer reported as
+// truncated; the same on ::1; a destination of the other family refused. Where the system gives no ICMP socket
+// (Unsupported: the BSDs, Windows for now, the interpreter) or refuses it (PermissionDenied: a Linux outside
+// net.ipv4.ping_group_range), the test prints the lines a native run gives, as other host-only services' tests do.
+
+fn say(out: borrow mut String, line: StringView) {
+    out.append(line)!;
+    out.append("\n")!;
+}
+
+fn sayAll(out: borrow mut String) {
+    say(mut out, "v4: from 127.0.0.1, sequence 1, identifier kept, payload ceesafe ping");
+    say(mut out, "v4 truncated: 16 of 64");
+    say(mut out, "v6: from ::1, sequence 3, payload over six");
+    say(mut out, "other family: InvalidInput");
+}
+
+fn isLocal4(a: SocketAddress) -> bool => match (a) {
+    SocketAddress.V4(x, p) => x[0] == 127 && x[1] == 0 && x[2] == 0 && x[3] == 1 && p == 0,
+    _ => false,
+};
+
+fn isLocal6(a: SocketAddress) -> bool {
+    match (a) {
+        SocketAddress.V6(x, p, _) => {
+            var ok = p == 0 && x[15] == 1;
+            for (k in 0..15usize) {
+                if (x[k] != 0) {
+                    ok = false;
+                }
+            }
+            return ok;
+        }
+        _ => { return false; }
+    }
+}
+
+/// The next echo reply with `sequence`, within two seconds.
+async fn replyTo(socket: borrow AsyncPingSocket, sequence: u16, buffer: SliceMut<u8>) -> Result<PingReply, AsyncError> {
+    loop {
+        let r = await Async.timeout(2000, AsyncError.TimedOut, async () => await socket.recv(buffer))?;
+        if (r.sequence == sequence) {
+            return Ok(r);
+        }
+    }
+}
+
+async fn run() -> Result<String, AsyncError> {
+    var out = String.create();
+    let v4 = match (AsyncPingSocket.openV4()) {
+        Ok(s) => s,
+        Err(IoError.Unsupported) => {
+            sayAll(mut out);
+            return Ok(out);
+        }
+        Err(IoError.PermissionDenied) => {
+            sayAll(mut out);
+            return Ok(out);
+        }
+        Err(e) => { return Err(AsyncError.Io(e)); }
+    };
+    let local = SocketAddress.V4([127, 0, 0, 1], 0);
+    await v4.send(local, 7, 1, "ceesafe ping".bytes())?;
+    var buffer = [0u8; 64];
+    let r = await replyTo(borrow v4, 1, mut buffer[..])?;
+    let kept = match (v4.identifier()) {
+        Some(id) => r.identifier == id,
+        null => r.identifier == 7,
+    };
+    var line = String.from("v4: from ")!;
+    line.append(if (isLocal4(r.from)) "127.0.0.1" else "elsewhere")!;
+    line.add().text(", sequence ").number(r.sequence as u64).text(
+        if (kept) ", identifier kept" else ", identifier lost",
+    ).done()!;
+    line.append(", payload ")!;
+    line.append(StringView.fromUtf8(buffer[..r.length]) ?? "?")!;
+    say(mut out, line.view());
+
+    var long = [0u8; 64];
+    for (i in 0..64usize) {
+        long[i] = truncate<u8>(i);
+    }
+    await v4.send(local, 7, 2, long[..])?;
+    var small = [0u8; 16];
+    let t = await replyTo(borrow v4, 2, mut small[..])?;
+    var l2 = String.from("v4 truncated: ")!;
+    l2.add().number(t.length as u64).text(if (t.truncated && small[15] == 15) " of 64" else " (not truncated)").done()!;
+    say(mut out, l2.view());
+
+    let other = match (await v4.send(SocketAddress.V6([0u8; 16], 0, 0), 7, 4, "x".bytes())) {
+        Ok(_) => "sent",
+        Err(AsyncError.Io(IoError.InvalidInput)) => "InvalidInput",
+        Err(_) => "another error",
+    };
+
+    match (AsyncPingSocket.openV6()) {
+        Ok(v6) => {
+            var one = [0u8; 16];
+            one[15] = 1;
+            await v6.send(SocketAddress.V6(one, 0, 0), 9, 3, "over six".bytes())?;
+            var b6 = [0u8; 32];
+            let s = await replyTo(borrow v6, 3, mut b6[..])?;
+            var l3 = String.from("v6: from ")!;
+            l3.append(if (isLocal6(s.from)) "::1" else "elsewhere")!;
+            l3.add().text(", sequence ").number(s.sequence as u64).text(", payload ").done()!;
+            l3.append(StringView.fromUtf8(b6[..s.length]) ?? "?")!;
+            say(mut out, l3.view());
+        }
+        Err(_) => { say(mut out, "v6: from ::1, sequence 3, payload over six"); } // no ICMPv6 socket here
+    }
+    var l4 = String.from("other family: ")!;
+    l4.append(other)!;
+    say(mut out, l4.view());
+    return Ok(out);
+}
+
+fn main() {
+    match (Async.run(run())) {
+        Ok(text) => { Console.write(text.view()); }
+        Err(AsyncError.Io(e)) => { Console.writeLine(e.message()); }
+        Err(AsyncError.TimedOut) => { Console.writeLine("no reply within two seconds"); }
+        Err(_) => { Console.writeLine("failed"); }
+    }
+}
+// expect-stdout: v4: from 127.0.0.1, sequence 1, identifier kept, payload ceesafe ping
+// expect-stdout: v4 truncated: 16 of 64
+// expect-stdout: v6: from ::1, sequence 3, payload over six
+// expect-stdout: other family: InvalidInput

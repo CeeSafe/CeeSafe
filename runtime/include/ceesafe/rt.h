@@ -2232,6 +2232,12 @@ void ceesafe_async_msg_send_to(void *op, uint32_t socket_family, uint32_t family
                                uint32_t segment);
 int64_t ceesafe_async_op_sendmsg(void *op, int32_t fd, uint32_t count);
 int64_t ceesafe_async_op_recvmsg(void *op, int32_t fd, uint8_t *buffer, uint64_t length);
+/* ICMP echo (ADR 0301). ceesafe_async_ping_open makes a nonblocking ICMP (family 4) or ICMPv6 (6) datagram socket, the
+   kind a normal user may open on macOS and Linux (within net.ipv4.ping_group_range): echo requests are sent on it with
+   ceesafe_async_msg_send_to and ceesafe_async_op_sendmsg, and its echo replies received with
+   ceesafe_async_op_recvmsg, as UDP's datagrams are. -EOPNOTSUPP where the system has no such socket (the BSDs,
+   Windows for now, CosmoOS); -EACCES where it refuses this user. */
+int64_t ceesafe_async_ping_open(uint32_t family);
 int64_t ceesafe_async_msg_address(void *op, uint32_t which, uint8_t *bytes, uint32_t *scope);
 uint32_t ceesafe_async_msg_flags(void *op);
 int64_t ceesafe_async_udp_send(int32_t fd, const uint8_t *data, uint64_t length, uint32_t socket_family, uint32_t family,

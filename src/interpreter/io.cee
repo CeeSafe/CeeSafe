@@ -1982,6 +1982,9 @@ fn cLibraryShape(name: Slice<u8>) -> StringView? {
     if (sameText(name, "ceesafe_vnet_start")) {
         return "uuPsPP:l"; // ADR 0300
     }
+    if (sameText(name, "ceesafe_async_ping_open")) {
+        return "u:l"; // ADR 0301
+    }
     if (sameText(name, "ceesafe_vnet_read") || sameText(name, "ceesafe_vnet_write")) {
         return "lPs:l";
     }
@@ -2531,6 +2534,10 @@ fn callC(
     }
     if (sameText(n0, "ceesafe_vnet_stop")) {
         return Ok(null);
+    }
+    if (sameText(n0, "ceesafe_async_ping_open")) {
+        // ICMP echo (ADR 0301): the interpreter opens no ICMP socket, so a ping is IoError.Unsupported.
+        return Ok(hostFailure(errnoFor(hostErrnos(), 95, 102, 130))); // EOPNOTSUPP
     }
     if (sameText(n0, "ceesafe_image_shrink")) {
         // Making a photo smaller (ADR 0266): the interpreter has no system codec, so IoError.Unsupported (-1).

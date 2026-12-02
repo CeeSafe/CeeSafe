@@ -7419,8 +7419,8 @@ other). The library
 (`lib/std/async.cee`, Decision 0008) builds everything that waits for the outside world on `park` and `waker`: timers,
 console (`AsyncConsole`), files (`AsyncFiles`: each operation on a worker thread, through `Async.blocking`, since a
 regular file is always ready), sockets (`AsyncTcpListener`, `AsyncTcpStream`, and the virtio sockets
-`AsyncVsockListener`, `AsyncVsockStream`, and the Unix domain sockets `AsyncUnixListener`, `AsyncUnixStream`, on
-non-blocking descriptors; and
+`AsyncVsockListener`, `AsyncVsockStream`, the Unix domain sockets `AsyncUnixListener`, `AsyncUnixStream`, and the ICMP
+echo socket `AsyncPingSocket`, on non-blocking descriptors; and
 `AsyncSockets`, the same calls on raw descriptors for code with its own wait loop; their addresses below), a
 descriptor the program owns (`AsyncFd`, ADR 0183: `await AsyncFd.readable(fd)` and `writable(fd)` park the task until
 the executor's reactor says the descriptor may be ready, after an operation on it would have blocked, as the reactor
@@ -7591,6 +7591,22 @@ empty.
   a sender's ECN value 3 (CE) as `Io(InvalidInput)`. CosmoOS userland has no UDP yet: `bind` is `Io(Unsupported)`.
 - Cancellation is `read`'s and `write`'s (§40.7). `AsyncSockets.udpBind`, `udpSend` and `udpRecv` are the raw calls
   on descriptors, one try each, for code that runs its own wait loop.
+
+**ICMP echo** (lib/std, ADR 0301): ping without privileges, on the ICMP datagram socket of macOS and Linux.
+
+- `AsyncPingSocket.openV4()` and `openV6()` are `Result<AsyncPingSocket, IoError>`, not async. `await s.send(to,
+  identifier, sequence, payload)` sends one echo request (type 8, or 128 for ICMPv6; the IPv4 checksum computed by the
+  library, ICMPv6's by the kernel); `to`'s port is ignored, `to` of the other family or a payload over 65000 bytes is
+  `Io(InvalidInput)`. `await s.recv(buffer)` waits for the next echo reply to this socket and is `PingReply { from,
+  identifier, sequence, length, truncated, hopLimit }`, the payload copied into `buffer` (`truncated` when it was
+  longer); `hopLimit` is the reply's TTL where the system gives it (macOS, IPv4), else null. Other ICMP messages are
+  skipped; macOS's IPv4 header in front of each message is removed.
+- The identifier: macOS keeps the one sent; Linux replaces it with the socket's own, which `s.identifier()` answers
+  (null where the system keeps the program's). A program answering for someone else (a NAT) maps (address, sequence)
+  back to the original identifier itself.
+- macOS, and Linux for the groups in `net.ipv4.ping_group_range` (`PermissionDenied` outside them). Every call is
+  `IoError.Unsupported` on the BSDs (raw sockets need root), on Windows (`IcmpSendEcho2`, a later step, ADR 0301 §2.2),
+  on CosmoOS and in the interpreter.
 
 ### 40.5 Scopes
 - **`await Async.scopeIn(alloc, oom, (s) => { … })`**, and `Async.scope(oom, body)` with the system heap (and the

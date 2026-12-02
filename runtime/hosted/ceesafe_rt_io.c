@@ -6990,6 +6990,11 @@ int64_t ceesafe_async_udp_recv(int32_t fd, uint8_t *buffer, uint64_t length, uin
     (void)fd; (void)buffer; (void)length; (void)bytes; (void)scope; (void)info;
     return -(int64_t)EOPNOTSUPP;
 }
+
+int64_t ceesafe_async_ping_open(uint32_t family) {
+    (void)family;
+    return -(int64_t)EOPNOTSUPP; /* no ICMP sockets in CosmoOS userland (ADR 0301) */
+}
 #else
 #if defined(_WIN32)
 typedef SOCKET cee_udp_socket;
@@ -7148,6 +7153,28 @@ int64_t ceesafe_async_udp_send(int32_t fd, const uint8_t *data, uint64_t length,
     } while (n < 0 && errno == EINTR);
     if (n < 0) return errno == EAGAIN || errno == EWOULDBLOCK ? CEE_ASYNC_WOULD_BLOCK : -(int64_t)errno;
     return (int64_t)n;
+#endif
+}
+
+/* ICMP echo for tasks (ADR 0301): the unprivileged ICMP datagram socket of macOS and Linux. */
+int64_t ceesafe_async_ping_open(uint32_t family) {
+    if (family != 4u && family != 6u) return -(int64_t)EINVAL;
+#if defined(_WIN32) || !(defined(__APPLE__) || defined(__linux__))
+    return -(int64_t)EOPNOTSUPP; /* Windows: IcmpSendEcho2, a later step (ADR 0301 §2.2); the BSDs: raw sockets only */
+#else
+    int s = socket(family == 6u ? AF_INET6 : AF_INET, SOCK_DGRAM, family == 6u ? IPPROTO_ICMPV6 : IPPROTO_ICMP);
+    if (s < 0) {
+        int failure = errno;
+        if (failure == EPROTONOSUPPORT || failure == ESOCKTNOSUPPORT || failure == EPROTOTYPE) failure = EOPNOTSUPP;
+        return -(int64_t)failure;
+    }
+    cee_cloexec(s);
+    if (!cee_nonblocking(s)) {
+        int failure = errno;
+        cee_udp_close(s);
+        return -(int64_t)failure;
+    }
+    return (int64_t)s;
 #endif
 }
 

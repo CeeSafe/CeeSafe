@@ -637,6 +637,20 @@ public struct Datagram {
     public truncated: bool;
 }
 
+/// An echo reply, from `AsyncPingSocket.recv` (ADR 0301).
+public struct PingReply {
+    /// Who answered (port 0).
+    public from: SocketAddress;
+    public identifier: u16;
+    public sequence: u16;
+    /// The payload's bytes in the buffer.
+    public length: usize;
+    /// The payload was longer than the buffer; `length` is the buffer's.
+    public truncated: bool;
+    /// The reply's TTL, where the system gives it (macOS, IPv4); null elsewhere.
+    public hopLimit: u8?;
+}
+
 /// What `AsyncUdpSocket.recvMsg` gives (ADR 0050 §3.1).
 public struct UdpReceived {
     /// The bytes in the buffer.

@@ -9,6 +9,7 @@
 - Scope: tooling.md §4.1 (the manifest's `[target.macos]`) and the build (§4.4: `build`, `test`); a new option
   `--sign`; `src/packages/manifest.cee`, `src/host/build.cee`, `src/host/toolchain.cee`; a contract test. No language
   change, no runtime change. Notarization is not in this ADR (§5).
+- Released: ceesafec 0.95.47, 2026-12-02.
 
 ## 1. Context
 

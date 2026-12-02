@@ -13,6 +13,7 @@
   vmnet.framework when used); `rt.h`; the interpreter and other systems (`Unsupported`); type-system.md,
   `spec/api/std.md`; the corpus (a run-pass that asks for an interface and accepts `Unsupported` or `Denied`). No
   language change.
+- Released: ceesafec 0.95.47, 2026-12-02.
 
 ## 1. Context
 

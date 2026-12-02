@@ -5,6 +5,7 @@
   `Hypervisor/hv_vm.h`, `hv_vcpu.h`, `hv_vcpu_types.h` and `hv_gic.h` (macOS 27 SDK).
 - Scope: tooling.md §11.2; `src/tooling/cbind.cee` and its oracle `tools/cbind.py`; `tools/cbind_check.py` and its
   fixture. No language change.
+- Released: ceesafec 0.95.47, 2026-12-02.
 
 ## 1. Context
 

@@ -7,6 +7,7 @@
 - Scope: lib/std `window.cee` (type-system.md §26.13): `Window.setRawKeys`, `WindowEvent.RawKey`; the hosted
   runtime's window back ends (`ceesafe_rt_window.c`: macOS, Windows, X11, Wayland); `tools/window_check.py`. No
   language change.
+- Released: ceesafec 0.95.47, 2026-12-02.
 
 ## 1. Context
 

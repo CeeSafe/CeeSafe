@@ -17,6 +17,7 @@
 - Scope: lib/std `host.cee` (`File`, `Directory`, `FileMetadata`, `VolumeSpace`); the hosted runtime (`ceesafe_rt_io.c`
   or a new `ceesafe_rt_fs.c`); `rt.h`; the interpreter (`Unsupported`); type-system.md, `spec/api/std.md`; the corpus.
   No language change.
+- Released: ceesafec 0.95.47, 2026-12-02.
 
 ## 1. Context
 

@@ -10,6 +10,7 @@
 - Scope: lib/std `async.cee` (`AsyncUnixListener`, `AsyncUnixStream`); the hosted runtime (`ceesafe_rt_io.c`: open,
   bind, connect, the peer's credentials); `rt.h`; the interpreter (`Unsupported`); type-system.md §40.4,
   `spec/api/std.md`; the corpus. No language change.
+- Released: ceesafec 0.95.47, 2026-12-02.
 
 ## 1. Context
 

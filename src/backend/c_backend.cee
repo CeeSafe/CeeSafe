@@ -239,6 +239,9 @@ fn generateC(
         if (containsBytes(mainText.view(), "ceesafe_image_")) {
             out.push(runtimeFile(16, "")?)?; // making a photo smaller (type-system.md §26.24, ADR 0266)
         }
+        if (containsBytes(mainText.view(), "ceesafe_vnet_")) {
+            out.push(runtimeFile(17, "")?)?; // virtual network interfaces (type-system.md §26.26, ADR 0300)
+        }
     }
     if (hasHeader) {
         out.push(CFile { name: copyBytes(exportsHeaderName)?, text: header })?;

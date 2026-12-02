@@ -25,7 +25,7 @@ fn checkResourceFunction(
     appendBytes(mut textBytes, c.name(ident.symbol))?;
     let text = textBytes.view();
     if (owner == builtinFile() && (sameText(text, "kind") || sameText(text, "rename") || sameText(text, "modified") ||
-        sameText(text, "setPermissions") || sameText(text, "link")) && !c.freestanding) {
+        sameText(text, "setPermissions") || sameText(text, "link") || isFileSystemService(text)) && !c.freestanding) {
         return checkHostService(c, member, arguments, span); // lib/std's HostServices.kind (§26.8, ADR 0028)
     }
     var function = none();
@@ -54,6 +54,9 @@ fn checkResourceFunction(
     } else if (owner == builtinFile() && sameText(text, "createReadWrite")) {
         function = bfFileCreateReadWrite(); // ADR 0221 §2.1
         ok = c.types.file;
+    } else if (owner == builtinFile() && sameText(text, "openFlags")) {
+        function = bfFileOpenFlags(); // ADR 0299 §2.3
+        ok = c.types.file;
     } else if (owner == builtinFile() && sameText(text, "remove")) {
         function = bfFileRemove();
         ok = c.types.voidType;
@@ -76,6 +79,9 @@ fn checkResourceFunction(
         return c.errorResult(span.start, span.end);
     }
     let result = ioResult(c, ok)?;
+    if (function == bfFileOpenFlags()) {
+        return checkOpenFlags(c, arguments, result, span);
+    }
     let withPort = function == bfTcpListen() || function == bfTcpConnect();
     if (arguments.count != (if (withPort) 2u32 else 1u32)) {
         var message = Vector<u8>.create();
@@ -106,6 +112,40 @@ fn checkResourceFunction(
     }
     let list = c.hir.list(values.view())?;
     return c.expr(HirExpr.BuiltinCall(function, list), result, span.start, span.end);
+}
+
+/// The `File` functions of ADR 0299 that are lib/std's HostServices: status, symbolic links, owners, times, a link's
+/// permissions, the `…With` forms that refuse symbolic links on the way, and `openWith`.
+fn isFileSystemService(text: Slice<u8>) -> bool =>
+    sameText(text, "status") || sameText(text, "linkStatus") || sameText(text, "statusWith") ||
+        sameText(text, "linkStatusWith") || sameText(text, "createSymbolicLink") ||
+        sameText(text, "createSymbolicLinkWith") || sameText(text, "readSymbolicLink") ||
+        sameText(text, "readSymbolicLinkWith") || sameText(text, "setOwner") || sameText(text, "setOwnerWith") ||
+        sameText(text, "setTimes") || sameText(text, "setTimesWith") || sameText(text, "setLinkPermissions") ||
+        sameText(text, "setLinkPermissionsWith") || sameText(text, "removeWith") || sameText(text, "renameWith") ||
+        sameText(text, "linkWith") || sameText(text, "openWith");
+
+/// `File.openFlags(path, flags: u32, mode: u32)` (ADR 0299 §2.3).
+fn checkOpenFlags(c: borrow mut Checker, arguments: Range, result: u32, span: Span) -> Result<u32, AllocError> {
+    if (arguments.count != 3) {
+        var message = Vector<u8>.create();
+        appendText(mut message, "write 'File.openFlags(path, flags, mode)'")?;
+        c.error(argumentCount(), span.start, span.end, message)?;
+        checkArgumentsLoosely(c, arguments)?;
+        return c.errorResult(span.start, span.end);
+    }
+    var values = Vector<u32>.create();
+    values.push(checkPathArgument(c, c.front.ast.at(arguments, 0))?)?;
+    let u32Type = c.types.u32;
+    values.push(checkExpr(c, c.front.ast.at(arguments, 1), u32Type)?)?;
+    values.push(checkExpr(c, c.front.ast.at(arguments, 2), u32Type)?)?;
+    for (v in values.view()) {
+        if (c.isBottom(v)) {
+            return c.errorResult(span.start, span.end);
+        }
+    }
+    let list = c.hir.list(values.view())?;
+    return c.expr(HirExpr.BuiltinCall(bfFileOpenFlags(), list), result, span.start, span.end);
 }
 
 /// The path of a `File` built-in (§26.3, ADR 0257 §2.4): a `StringView` (or a lent `String`), passed as it was, or an
@@ -197,7 +237,8 @@ fn checkResourceMethod(
     var textBytes = Vector<u8>.create();
     appendBytes(mut textBytes, c.name(ident.symbol))?;
     let text = textBytes.view();
-    if (isFile && (sameText(text, "modified") || sameText(text, "kind")) && !c.freestanding) {
+    if (isFile && (sameText(text, "modified") || sameText(text, "kind") || sameText(text, "status") ||
+        sameText(text, "setTimes")) && !c.freestanding) {
         return checkFileMetadata(c, "FileMetadata", member, arguments, resource, targetSpan, span);
     }
     if (isFile && (sameText(text, "lock") || sameText(text, "tryLock") || sameText(text, "unlock") ||

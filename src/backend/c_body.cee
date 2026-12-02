@@ -1295,7 +1295,8 @@ fn isRvalueBuiltin(b: u32) -> bool =>
         b == bfVectorExtend() || b == bfVectorResize() || b == bfVectorReserve() ||
         b == bfVectorClear() || b == bfVectorWithCapacity() || b == bfStableVectorPush() || b == bfSlotMapInsert() ||
         b == bfSlotMapGet() || b == bfSlotMapRemove() || b == bfSlotMapContains() || b == bfFileOpen() ||
-        b == bfFileCreate() || b == bfFileRemove() || isDurableFileBuiltin(b) || b == bfResourceRead() ||
+        b == bfFileCreate() || b == bfFileRemove() || isDurableFileBuiltin(b) || b == bfFileOpenFlags() ||
+        b == bfResourceRead() ||
         b == bfResourceWrite() ||
         b == bfConsoleRead() || b == bfTcpListen() || b == bfTcpConnect() || b == bfTcpPort() || b == bfTcpAccept() ||
         b == bfTcpShutdownWrite() || b == bfTcpShutdownRead() || b == bfTcpListenerShutdown() || isTcpOptionBuiltin(
@@ -2500,6 +2501,23 @@ fn appendBuiltinRvalue(
     if (b == bfFileRemove()) {
         var call = Vector<u8>.create();
         appendPathCall(e, c, n, sources, f, mut call, "ceesafe_file_remove".bytes(), arguments)?;
+        return appendIoCall(c, out, t, call.view());
+    }
+    if (b == bfFileOpenFlags()) {
+        // File.openFlags(path, flags, mode) (ADR 0299 §2.3): ceesafe_file_open_with. A byte path (an OsStringView's) is
+        // written alone by appendPathCall: the two numbers follow it.
+        var call = Vector<u8>.create();
+        appendPathCall(e, c, n, sources, f, mut call, "ceesafe_file_open_with".bytes(), arguments)?;
+        if (c.types.isSlice(argumentType(n, arguments, 0))) {
+            call.pop();
+            let flags = operandText(e, c, n, sources, f, n.at(arguments, 1))?;
+            let mode = operandText(e, c, n, sources, f, n.at(arguments, 2))?;
+            appendText(mut call, ", ")?;
+            appendBytes(mut call, flags.view())?;
+            appendText(mut call, ", ")?;
+            appendBytes(mut call, mode.view())?;
+            appendText(mut call, ")")?;
+        }
         return appendIoCall(c, out, t, call.view());
     }
     if (b == bfFileOpenReadWrite() || b == bfFileOpenOrCreate() || b == bfFileCreateNew() || b == bfFileOpenAppend() ||

@@ -1642,6 +1642,9 @@ typedef struct cee_io_result { int64_t value; int32_t error; } cee_io_result;
 /* ADR 0221 §2.2: after TooManyOpenFiles. EBADF: a read of a file opened only for writing, a write of one opened only
    for reading; Windows' ERROR_INVALID_HANDLE, which the runtime maps to EBADF. */
 #define CEE_IO_BAD_DESCRIPTOR 22u
+/* ADR 0299 §2.3: after BadDescriptor. ELOOP: a symbolic link refused (O_NOFOLLOW, O_NOFOLLOW_ANY, RESOLVE_NO_SYMLINKS)
+   or too many on the way. */
+#define CEE_IO_SYMBOLIC_LINK 23u
 
 /* The IoError variant for an errno value (hosted), and its message (core: static text). */
 uint32_t ceesafe_io_kind(int32_t error);
@@ -1708,6 +1711,33 @@ int64_t ceesafe_host_shared_remove(const uint8_t *name, uint64_t name_length);
 /* Files: `mode` 0 opens for reading, 1 creates or truncates for writing; 2 opens for reading and writing, 3 also
    creates a missing file, 4 creates a new one (ADR 0075 §2.1); `value` is the descriptor. */
 cee_io_result ceesafe_file_open(cee_str path, uint32_t mode);
+/* File.openFlags (ADR 0299 §2.3): flags 1 read, 2 write, 4 append, 8 truncate, 16 create, 32 exclusive, 64 no link as
+ * the last name, 128 no link anywhere, 256 only a directory; `permissions` for a created file. */
+cee_io_result ceesafe_file_open_with(cee_str path, uint32_t flags, uint32_t permissions);
+/* File status, symbolic links, owners, times, directories and volumes (ADR 0299; ceesafe_rt_io.c's comment says the
+ * layouts). `follow` 1 follows a link as the last name; `links` 1 refuses a link anywhere (ELOOP). Negated errnos. */
+int64_t ceesafe_host_fs_status(uint8_t const *path, uint64_t length, uint32_t follow, uint32_t links, uint8_t *out);
+int64_t ceesafe_host_file_status(void const *file, uint8_t *out);
+int64_t ceesafe_host_fs_symlink(uint8_t const *target, uint64_t targetLength, uint8_t const *path, uint64_t length,
+                                uint32_t links);
+int64_t ceesafe_host_fs_readlink(uint8_t const *path, uint64_t length, uint32_t links, uint8_t *into, uint64_t capacity);
+int64_t ceesafe_host_fs_chown(uint8_t const *path, uint64_t length, int64_t user, int64_t group, uint32_t follow,
+                              uint32_t links);
+int64_t ceesafe_host_fs_utimes(uint8_t const *path, uint64_t length, uint32_t accessedHow, int64_t accessedSeconds,
+                               uint32_t accessedNanoseconds, uint32_t modifiedHow, int64_t modifiedSeconds,
+                               uint32_t modifiedNanoseconds, uint32_t follow, uint32_t links);
+int64_t ceesafe_host_file_utimes(void const *file, uint32_t accessedHow, int64_t accessedSeconds,
+                                 uint32_t accessedNanoseconds, uint32_t modifiedHow, int64_t modifiedSeconds,
+                                 uint32_t modifiedNanoseconds);
+int64_t ceesafe_host_fs_chmod(uint8_t const *path, uint64_t length, uint32_t mode, uint32_t follow, uint32_t links);
+int64_t ceesafe_host_fs_unlink(uint8_t const *path, uint64_t length, uint32_t directory, uint32_t links);
+int64_t ceesafe_host_fs_mkdir(uint8_t const *path, uint64_t length, uint32_t mode, uint32_t links);
+int64_t ceesafe_host_fs_rename(uint8_t const *from, uint64_t fromLength, uint8_t const *to, uint64_t toLength,
+                               uint32_t links);
+int64_t ceesafe_host_fs_link(uint8_t const *existing, uint64_t existingLength, uint8_t const *made, uint64_t madeLength,
+                             uint32_t links);
+int64_t ceesafe_host_fs_entries(uint8_t const *path, uint64_t length, uint32_t links, uint8_t *into, uint64_t capacity);
+int64_t ceesafe_host_fs_volume(uint8_t const *path, uint64_t length, uint8_t *out);
 cee_io_result ceesafe_file_remove(cee_str path);
 /* Reads up to `length` bytes (0 at the end); retries interrupted calls. Descriptor 0 is standard input: what
    `Console.readLine` left in its buffer comes first, and standard output is flushed before the read (ADR 0106). */
@@ -2262,6 +2292,19 @@ int64_t ceesafe_async_unix_connect(const uint8_t *path, uint64_t length);
 int64_t ceesafe_async_op_unix_connect(void *op, const uint8_t *path, uint64_t length);
 int64_t ceesafe_async_unix_peer_user(int32_t fd, uint32_t *user);
 int64_t ceesafe_async_unix_unlink(const uint8_t *path, uint64_t length);
+/* Virtual network interfaces (ADR 0300, ceesafe_rt_vnet.c; macOS's vmnet, -EOPNOTSUPP elsewhere). start: mode 1000
+ * shared, 1001 host-only, 1002 bridged; flags 1 isolated, 2 the program's own MAC (`mac`, 6 bytes); `text` is the
+ * bridged interface's name or "START END MASK" (may be empty); writes 24 bytes of `info` (MAC, 2 zero, MTU u32, largest
+ * packet u32, the host's address, the mask) and returns a handle. read: one frame into `into`, its length, 0 when none
+ * waits. wait: 1 when packets became available since the last wait, 0 after `timeout_ms`. bridgeable: the interface
+ * names, each ended by a zero byte, and the length they need. Errors are negated errnos (EACCES: refused). */
+int64_t ceesafe_vnet_start(uint32_t mode, uint32_t flags, const uint8_t *text, uint64_t text_length, const uint8_t *mac,
+                           uint8_t *info);
+int64_t ceesafe_vnet_read(int64_t handle, uint8_t *into, uint64_t capacity);
+int64_t ceesafe_vnet_write(int64_t handle, const uint8_t *frame, uint64_t length);
+int64_t ceesafe_vnet_wait(int64_t handle, uint32_t timeout_ms);
+void ceesafe_vnet_stop(int64_t handle);
+int64_t ceesafe_vnet_bridgeable(uint8_t *into, uint64_t capacity);
 /* A socket's own (peer 0) or its peer's (peer 1) address: its 16 bytes and scope written, the result
  * (family << 16) | port, or a negated errno. IPv4-mapped IPv6 addresses are reported as IPv4. */
 int64_t ceesafe_async_socket_name(int32_t fd, uint32_t peer, uint8_t *bytes, uint32_t *scope);

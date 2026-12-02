@@ -141,6 +141,39 @@ extern "C" {
     fn ceesafe_host_executable(buffer: *mut u8, capacity: u64) -> i64;
     @effects()
     fn ceesafe_io_kind(error: i32) -> u32;
+    fn ceesafe_host_fs_status(path: *u8, length: u64, follow: u32, links: u32, out: *mut u8) -> i64;
+    fn ceesafe_host_file_status(file: *void, out: *mut u8) -> i64;
+    fn ceesafe_host_fs_symlink(target: *u8, targetLength: u64, path: *u8, length: u64, links: u32) -> i64;
+    fn ceesafe_host_fs_readlink(path: *u8, length: u64, links: u32, into: *mut u8, capacity: u64) -> i64;
+    fn ceesafe_host_fs_chown(path: *u8, length: u64, user: i64, group: i64, follow: u32, links: u32) -> i64;
+    fn ceesafe_host_fs_utimes(
+        path: *u8,
+        length: u64,
+        accessedHow: u32,
+        accessedSeconds: i64,
+        accessedNanoseconds: u32,
+        modifiedHow: u32,
+        modifiedSeconds: i64,
+        modifiedNanoseconds: u32,
+        follow: u32,
+        links: u32,
+    ) -> i64;
+    fn ceesafe_host_file_utimes(
+        file: *void,
+        accessedHow: u32,
+        accessedSeconds: i64,
+        accessedNanoseconds: u32,
+        modifiedHow: u32,
+        modifiedSeconds: i64,
+        modifiedNanoseconds: u32,
+    ) -> i64;
+    fn ceesafe_host_fs_chmod(path: *u8, length: u64, mode: u32, follow: u32, links: u32) -> i64;
+    fn ceesafe_host_fs_unlink(path: *u8, length: u64, directory: u32, links: u32) -> i64;
+    fn ceesafe_host_fs_mkdir(path: *u8, length: u64, mode: u32, links: u32) -> i64;
+    fn ceesafe_host_fs_rename(from: *u8, fromLength: u64, to: *u8, toLength: u64, links: u32) -> i64;
+    fn ceesafe_host_fs_link(existing: *u8, existingLength: u64, made: *u8, madeLength: u64, links: u32) -> i64;
+    fn ceesafe_host_fs_entries(path: *u8, length: u64, links: u32, into: *mut u8, capacity: u64) -> i64;
+    fn ceesafe_host_fs_volume(path: *u8, length: u64, out: *mut u8) -> i64;
 }
 
 /// What is at a path (`File.kind`, type-system.md §26.8).
@@ -761,6 +794,115 @@ public struct VolumeSpace {
 }
 
 public struct Directory {
+    /// One directory made with `mode` (less the umask) (ADR 0299 §2.5); `AlreadyExists` if something is there.
+    /// Safety: the runtime reads the path's bytes during the call only.
+    public fn createWith(path: OsStringView, mode: u32) -> Result<void, IoError> =>
+        Directory.createWithOptions(path, mode, PathOptions.of());
+
+    /// `createWith`, refusing symbolic links on the way with `noSymbolicLinks` (ADR 0299 §2.4).
+    /// Safety: the runtime reads the paths' bytes (or the file's descriptor) during the call only, and writes at
+    /// most the buffers' lengths.
+    public fn createWithOptions(path: OsStringView, mode: u32, options: PathOptions) -> Result<void, IoError> {
+        let p = path.bytes();
+        let result = unsafe { ceesafe_host_fs_mkdir(p.ptr, p.length as u64, mode, if (options.refuses()) 1u32 else 0) };
+        return if (result < 0) Err(HostServices.hostError(result)) else Ok();
+    }
+
+    /// `Directory.remove`, refusing symbolic links on the way (ADR 0299 §2.4).
+    /// Safety: the runtime reads the paths' bytes (or the file's descriptor) during the call only, and writes at
+    /// most the buffers' lengths.
+    public fn removeWith(path: OsStringView, options: PathOptions) -> Result<void, IoError> {
+        let p = path.bytes();
+        let result = unsafe { ceesafe_host_fs_unlink(p.ptr, p.length as u64, 1, if (options.refuses()) 1u32 else 0) };
+        return if (result < 0) Err(HostServices.hostError(result)) else Ok();
+    }
+
+    /// The directory's entries, `.` and `..` left out, with their kinds and inodes (ADR 0299 §2.5).
+    public fn entries(path: OsStringView) -> Result<Vector<DirectoryEntry>, IoError> =>
+        Directory.entriesWith(path, PathOptions.of());
+
+    /// `entries`, refusing symbolic links on the way, the directory itself included (ADR 0299 §2.4).
+    /// Safety: the runtime writes at most the vector's length and says the length it needs.
+    public fn entriesWith(path: OsStringView, options: PathOptions) -> Result<Vector<DirectoryEntry>, IoError> {
+        let p = path.bytes();
+        var bytes = Vector<u8>.create();
+        if (bytes.resize(4096, 0).isErr()) {
+            return Err(IoError.OutOfMemory);
+        }
+        loop {
+            let n = unsafe { ceesafe_host_fs_entries(
+                p.ptr,
+                p.length as u64,
+                if (options.refuses()) 1u32 else 0,
+                bytes.viewMut().ptr,
+                bytes.length as u64,
+            ) };
+            if (n < 0) {
+                return Err(HostServices.hostError(n));
+            }
+            let needed = truncate<usize>(n);
+            if (needed <= bytes.length) {
+                bytes.truncate(needed);
+                break;
+            }
+            if (bytes.resize(needed, 0).isErr()) {
+                return Err(IoError.OutOfMemory);
+            }
+        }
+        var out = Vector<DirectoryEntry>.create();
+        let b = bytes.view();
+        var at: usize = 0;
+        while (at + 11 <= b.length) {
+            let length = (b[at + 9] as usize) | ((b[at + 10] as usize) << 8);
+            if (at + 11 + length > b.length) {
+                break;
+            }
+            var name = Vector<u8>.create();
+            if (name.extend(b[at + 11..at + 11 + length]).isErr()) {
+                return Err(IoError.OutOfMemory);
+            }
+            let entry = DirectoryEntry {
+                name: OsString.fromBytes(name),
+                kind: fsKind(b[at + 8] as u32),
+                inode: fsU64(b, at),
+            };
+            if (out.push(entry).isErr()) {
+                return Err(IoError.OutOfMemory);
+            }
+            at += 11 + length;
+        }
+        return Ok(out);
+    }
+
+    /// The volume holding `path` (`statvfs`, ADR 0299 §2.5).
+    /// Safety: the runtime reads the path's bytes and writes the 64 bytes of the buffer during the call only.
+    public fn volume(path: OsStringView) -> Result<VolumeStatus, IoError> {
+        let p = path.bytes();
+        var out = Vector<u8>.create();
+        if (out.resize(64, 0).isErr()) {
+            return Err(IoError.OutOfMemory);
+        }
+        let result = unsafe { ceesafe_host_fs_volume(p.ptr, p.length as u64, out.viewMut().ptr) };
+        if (result < 0) {
+            return Err(HostServices.hostError(result));
+        }
+        let b = out.view();
+        let fragment = fsU64(b, 8);
+        return Ok(VolumeStatus {
+            total: fsU64(b, 16) * fragment,
+            free: fsU64(b, 24) * fragment,
+            available: fsU64(b, 32) * fragment,
+            blockSize: fsU64(b, 0),
+            fragmentSize: fragment,
+            blocks: fsU64(b, 16),
+            freeBlocks: fsU64(b, 24),
+            availableBlocks: fsU64(b, 32),
+            files: fsU64(b, 40),
+            freeFiles: fsU64(b, 48),
+            nameMax: fsU64(b, 56),
+        });
+    }
+
     /// Makes one directory; `AlreadyExists` if something is there already.
     /// Safety: the runtime reads the path's bytes during the call only.
     public fn create(path: OsStringView) -> Result<void, IoError> {
@@ -1389,6 +1531,258 @@ public struct HostServices {
         return if (result < 0) Err(HostServices.hostError(result)) else Ok();
     }
 
+    /// `File.status(path)` (ADR 0299 §2.1): the file's status, symbolic links followed (`stat`).
+    /// Safety: the runtime reads the path's bytes and writes the 136 bytes of the buffer during the call only.
+    public fn status(path: OsStringView) -> Result<FileStatus, IoError> => HostServices.fsStatus(path, true, false);
+
+    /// `File.linkStatus(path)` (ADR 0299 §2.1): a symbolic link's own status, not its target's (`lstat`).
+    public fn linkStatus(path: OsStringView) -> Result<FileStatus, IoError> =>
+        HostServices.fsStatus(path, false, false);
+
+    /// `File.statusWith(path, options)`: with `noSymbolicLinks`, no link anywhere is followed, the last name
+    /// included: a link there is `SymbolicLink` (ADR 0299 §2.4).
+    public fn statusWith(path: OsStringView, options: PathOptions) -> Result<FileStatus, IoError> {
+        if (!options.refuses()) {
+            return HostServices.fsStatus(path, true, false);
+        }
+        let s = HostServices.fsStatus(path, false, true)?;
+        return match (s.kind) {
+            FileKind.SymbolicLink => Err(IoError.SymbolicLink),
+            _ => Ok(s),
+        };
+    }
+
+    /// `File.linkStatusWith(path, options)`: `linkStatus`, refusing links on the way with `noSymbolicLinks`.
+    public fn linkStatusWith(path: OsStringView, options: PathOptions) -> Result<FileStatus, IoError> =>
+        HostServices.fsStatus(path, false, options.refuses());
+
+    /// Safety: the runtime reads the paths' bytes (or the file's descriptor) during the call only, and writes at
+    /// most the buffers' lengths.
+    fn fsStatus(path: OsStringView, follow: bool, links: bool) -> Result<FileStatus, IoError> {
+        let bytes = path.bytes();
+        var out = Vector<u8>.create();
+        if (out.resize(136, 0).isErr()) {
+            return Err(IoError.OutOfMemory);
+        }
+        let result = unsafe { ceesafe_host_fs_status(
+            bytes.ptr,
+            bytes.length as u64,
+            if (follow) 1u32 else 0,
+            if (links) 1u32 else 0,
+            out.viewMut().ptr,
+        ) };
+        return if (result < 0) Err(HostServices.hostError(result)) else Ok(fsStatus(out.view()));
+    }
+
+    /// `File.createSymbolicLink(target, path)` (ADR 0299 §2.2): `path` becomes a link to `target`, kept as given.
+    /// Safety: the runtime reads both texts' bytes during the call only.
+    public fn createSymbolicLink(target: OsStringView, path: OsStringView) -> Result<void, IoError> =>
+        HostServices.createSymbolicLinkWith(target, path, PathOptions.of());
+
+    /// `File.createSymbolicLinkWith(target, path, options)`.
+    /// Safety: the runtime reads the paths' bytes (or the file's descriptor) during the call only, and writes at
+    /// most the buffers' lengths.
+    public fn createSymbolicLinkWith(
+        target: OsStringView,
+        path: OsStringView,
+        options: PathOptions,
+    ) -> Result<void, IoError> {
+        let t = target.bytes();
+        let p = path.bytes();
+        let result = unsafe { ceesafe_host_fs_symlink(
+            t.ptr,
+            t.length as u64,
+            p.ptr,
+            p.length as u64,
+            if (options.refuses()) 1u32 else 0,
+        ) };
+        return if (result < 0) Err(HostServices.hostError(result)) else Ok();
+    }
+
+    /// `File.readSymbolicLink(path)` (ADR 0299 §2.2): where the link points, its bytes as stored.
+    public fn readSymbolicLink(path: OsStringView) -> Result<OsString, IoError> =>
+        HostServices.readSymbolicLinkWith(path, PathOptions.of());
+
+    /// `File.readSymbolicLinkWith(path, options)`.
+    /// Safety: the runtime writes at most the vector's length and says the length it needs.
+    public fn readSymbolicLinkWith(path: OsStringView, options: PathOptions) -> Result<OsString, IoError> {
+        let p = path.bytes();
+        var into = Vector<u8>.create();
+        if (into.resize(256, 0).isErr()) {
+            return Err(IoError.OutOfMemory);
+        }
+        loop {
+            let n = unsafe { ceesafe_host_fs_readlink(
+                p.ptr,
+                p.length as u64,
+                if (options.refuses()) 1u32 else 0,
+                into.viewMut().ptr,
+                into.length as u64,
+            ) };
+            if (n < 0) {
+                return Err(HostServices.hostError(n));
+            }
+            let needed = truncate<usize>(n);
+            if (needed <= into.length) {
+                into.truncate(needed);
+                return Ok(OsString.fromBytes(into));
+            }
+            if (into.resize(needed, 0).isErr()) {
+                return Err(IoError.OutOfMemory);
+            }
+        }
+    }
+
+    /// `File.setOwner(path, user, group, follow)` (ADR 0299 §2.2): null leaves that one as it is; `follow` false
+    /// changes a link itself (`lchown`). The system decides who may (`PermissionDenied`).
+    public fn setOwner(path: OsStringView, user: u32?, group: u32?, follow: bool) -> Result<void, IoError> =>
+        HostServices.fsChown(path, user, group, follow, false);
+
+    /// `File.setOwnerWith(path, user, group, options)`: a link as the last name is changed itself.
+    public fn setOwnerWith(
+        path: OsStringView,
+        user: u32?,
+        group: u32?,
+        options: PathOptions,
+    ) -> Result<void, IoError> =>
+        HostServices.fsChown(path, user, group, false, options.refuses());
+
+    /// Safety: the runtime reads the paths' bytes (or the file's descriptor) during the call only, and writes at
+    /// most the buffers' lengths.
+    fn fsChown(path: OsStringView, user: u32?, group: u32?, follow: bool, links: bool) -> Result<void, IoError> {
+        let p = path.bytes();
+        let u: i64 = match (user) {
+            Some(v) => v as i64,
+            null => -1,
+        };
+        let g: i64 = match (group) {
+            Some(v) => v as i64,
+            null => -1,
+        };
+        let result = unsafe { ceesafe_host_fs_chown(
+            p.ptr,
+            p.length as u64,
+            u,
+            g,
+            if (follow) 1u32 else 0,
+            if (links) 1u32 else 0,
+        ) };
+        return if (result < 0) Err(HostServices.hostError(result)) else Ok();
+    }
+
+    /// `File.setTimes(path, accessed, modified, follow)` (ADR 0299 §2.2, `utimensat`).
+    /// Safety: the runtime reads the paths' bytes (or the file's descriptor) during the call only, and writes at
+    /// most the buffers' lengths.
+    public fn setTimes(
+        path: OsStringView,
+        accessed: FileTime,
+        modified: FileTime,
+        follow: bool,
+    ) -> Result<void, IoError> =>
+        HostServices.fsTimes(path, accessed, modified, follow, false);
+
+    /// `File.setTimesWith(path, accessed, modified, options)`: a link as the last name is changed itself.
+    public fn setTimesWith(
+        path: OsStringView,
+        accessed: FileTime,
+        modified: FileTime,
+        options: PathOptions,
+    ) -> Result<void, IoError> =>
+        HostServices.fsTimes(path, accessed, modified, false, options.refuses());
+
+    /// Safety: the runtime reads the paths' bytes (or the file's descriptor) during the call only, and writes at
+    /// most the buffers' lengths.
+    fn fsTimes(
+        path: OsStringView,
+        accessed: FileTime,
+        modified: FileTime,
+        follow: bool,
+        links: bool,
+    ) -> Result<void, IoError> {
+        let p = path.bytes();
+        let a = fsTimeAt(accessed);
+        let m = fsTimeAt(modified);
+        let result = unsafe { ceesafe_host_fs_utimes(
+            p.ptr,
+            p.length as u64,
+            fsTimeHow(accessed),
+            a.seconds,
+            a.nanoseconds,
+            fsTimeHow(modified),
+            m.seconds,
+            m.nanoseconds,
+            if (follow) 1u32 else 0,
+            if (links) 1u32 else 0,
+        ) };
+        return if (result < 0) Err(HostServices.hostError(result)) else Ok();
+    }
+
+    /// `File.setLinkPermissions(path, mode)` (ADR 0299 §2.2): a link's own mode (`fchmodat(AT_SYMLINK_NOFOLLOW)`);
+    /// Linux changes none: `Unsupported` for a link there.
+    public fn setLinkPermissions(path: OsStringView, mode: u32) -> Result<void, IoError> =>
+        HostServices.setLinkPermissionsWith(path, mode, PathOptions.of());
+
+    /// `File.setLinkPermissionsWith(path, mode, options)`.
+    /// Safety: the runtime reads the paths' bytes (or the file's descriptor) during the call only, and writes at
+    /// most the buffers' lengths.
+    public fn setLinkPermissionsWith(path: OsStringView, mode: u32, options: PathOptions) -> Result<void, IoError> {
+        let p = path.bytes();
+        let result = unsafe { ceesafe_host_fs_chmod(
+            p.ptr,
+            p.length as u64,
+            mode,
+            0,
+            if (options.refuses()) 1u32 else 0,
+        ) };
+        return if (result < 0) Err(HostServices.hostError(result)) else Ok();
+    }
+
+    /// `File.removeWith(path, options)` (ADR 0299 §2.4): `File.remove`, refusing links on the way.
+    /// Safety: the runtime reads the paths' bytes (or the file's descriptor) during the call only, and writes at
+    /// most the buffers' lengths.
+    public fn removeWith(path: OsStringView, options: PathOptions) -> Result<void, IoError> {
+        let p = path.bytes();
+        let result = unsafe { ceesafe_host_fs_unlink(p.ptr, p.length as u64, 0, if (options.refuses()) 1u32 else 0) };
+        return if (result < 0) Err(HostServices.hostError(result)) else Ok();
+    }
+
+    /// `File.renameWith(from, to, options)` (ADR 0299 §2.4): `File.rename`, refusing links on the way.
+    /// Safety: the runtime reads the paths' bytes (or the file's descriptor) during the call only, and writes at
+    /// most the buffers' lengths.
+    public fn renameWith(from: OsStringView, to: OsStringView, options: PathOptions) -> Result<void, IoError> {
+        let a = from.bytes();
+        let b = to.bytes();
+        let result = unsafe { ceesafe_host_fs_rename(
+            a.ptr,
+            a.length as u64,
+            b.ptr,
+            b.length as u64,
+            if (options.refuses()) 1u32 else 0,
+        ) };
+        return if (result < 0) Err(HostServices.hostError(result)) else Ok();
+    }
+
+    /// `File.linkWith(existing, new, options)` (ADR 0299 §2.4): `File.link`, refusing links on the way; a link named
+    /// `existing` is linked itself.
+    /// Safety: the runtime reads the paths' bytes (or the file's descriptor) during the call only, and writes at
+    /// most the buffers' lengths.
+    public fn linkWith(existing: OsStringView, new: OsStringView, options: PathOptions) -> Result<void, IoError> {
+        let a = existing.bytes();
+        let b = new.bytes();
+        let result = unsafe { ceesafe_host_fs_link(
+            a.ptr,
+            a.length as u64,
+            b.ptr,
+            b.length as u64,
+            if (options.refuses()) 1u32 else 0,
+        ) };
+        return if (result < 0) Err(HostServices.hostError(result)) else Ok();
+    }
+
+    /// `File.openWith(path, options)` (ADR 0299 §2.3).
+    public fn openWith(path: OsStringView, options: OpenOptions) -> Result<File, IoError> =>
+        File.openFlags(path, options.bits(), options.permissions());
+
     /// Safety: `texts` holds a view per argument and outlives the call; the runtime reads it and the paths during
     /// the call only.
     fn captureIn(
@@ -1565,6 +1959,7 @@ public struct HostServices {
             20 => IoError.StorageFull,
             21 => IoError.TooManyOpenFiles,
             22 => IoError.BadDescriptor,
+            23 => IoError.SymbolicLink,
             _ => IoError.Other(error),
         };
     }
@@ -1601,6 +1996,34 @@ public struct FileMetadata {
             2 => Ok(PathKind.Directory),
             _ => if (kind < 0) Err(HostServices.hostError(kind)) else Ok(PathKind.Other),
         };
+    }
+
+    /// `f.status()` (ADR 0299 §2.1): the open file's status (`fstat`).
+    /// Safety: the runtime reads the file's descriptor and writes the 136 bytes of the buffer during the call only.
+    public fn status(file: borrow File) -> Result<FileStatus, IoError> {
+        var out = Vector<u8>.create();
+        if (out.resize(136, 0).isErr()) {
+            return Err(IoError.OutOfMemory);
+        }
+        let result = unsafe { ceesafe_host_file_status(file as *File as *void, out.viewMut().ptr) };
+        return if (result < 0) Err(HostServices.hostError(result)) else Ok(fsStatus(out.view()));
+    }
+
+    /// `f.setTimes(accessed, modified)` (ADR 0299 §2.2, `futimens`).
+    /// Safety: the runtime reads the file's descriptor during the call only.
+    public fn setTimes(file: borrow File, accessed: FileTime, modified: FileTime) -> Result<void, IoError> {
+        let a = fsTimeAt(accessed);
+        let m = fsTimeAt(modified);
+        let result = unsafe { ceesafe_host_file_utimes(
+            file as *File as *void,
+            fsTimeHow(accessed),
+            a.seconds,
+            a.nanoseconds,
+            fsTimeHow(modified),
+            m.seconds,
+            m.nanoseconds,
+        ) };
+        return if (result < 0) Err(HostServices.hostError(result)) else Ok();
     }
 }
 

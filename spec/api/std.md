@@ -59,6 +59,13 @@
 - [struct TextAppender](#struct-textappender)
 - [struct ByteAppend](#struct-byteappend)
 - [struct ByteAppender](#struct-byteappender)
+- [enum FileKind](#enum-filekind)
+- [struct FileStatus](#struct-filestatus)
+- [enum FileTime](#enum-filetime)
+- [struct PathOptions](#struct-pathoptions)
+- [struct OpenOptions](#struct-openoptions)
+- [struct DirectoryEntry](#struct-directoryentry)
+- [struct VolumeStatus](#struct-volumestatus)
 - [enum PathKind](#enum-pathkind)
 - [struct ProcessOutput](#struct-processoutput)
 - [enum ChildStream](#enum-childstream)
@@ -135,6 +142,10 @@
 - [struct Check](#struct-check)
 - [struct CheckResult](#struct-checkresult)
 - [struct TestRun](#struct-testrun)
+- [struct VirtualNetworkOptions](#struct-virtualnetworkoptions)
+- [struct VirtualSubnet](#struct-virtualsubnet)
+- [struct VirtualNetwork](#struct-virtualnetwork)
+- [struct VirtualNetworkWriter](#struct-virtualnetworkwriter)
 - [enum WindowError](#enum-windowerror)
 - [enum WindowSurface](#enum-windowsurface)
 - [enum WindowHandle](#enum-windowhandle)
@@ -3136,6 +3147,200 @@ public fn done(borrow mut this) -> Result<void, AllocError>
 
 Whether every step appended: `Err(AllocError.OutOfMemory)` if one could not allocate.
 
+## enum FileKind
+
+```ceesafe
+public enum FileKind {
+    File,
+    Directory,
+    SymbolicLink,
+    Fifo,
+    Socket,
+    CharacterDevice,
+    BlockDevice,
+    Other,
+}
+```
+
+What a path names (ADR 0299 §2.1). A symbolic link is told apart only by `File.linkStatus`.
+
+## struct FileStatus
+
+```ceesafe
+public struct FileStatus {
+    public kind: FileKind;
+    public permissions: u32;
+    public size: u64;
+    public allocated: u64;
+    public links: u64;
+    public user: u32;
+    public group: u32;
+    public inode: u64;
+    public device: u64;
+    public specialDevice: u64;
+    public blockSize: u32;
+    public accessed: UnixTime;
+    public modified: UnixTime;
+    public changed: UnixTime;
+    public created: UnixTime?;
+}
+```
+
+`stat`'s answer (ADR 0299 §2.1).
+
+## enum FileTime
+
+```ceesafe
+public enum FileTime {
+    Keep,
+    Now,
+    At(UnixTime),
+}
+```
+
+A time to set (ADR 0299 §2.2): left as it is, the current time, or a given one.
+
+## struct PathOptions
+
+```ceesafe
+public struct PathOptions
+```
+
+How a path operation treats symbolic links on the way (ADR 0299 §2.4).
+
+### PathOptions.of
+
+```ceesafe
+public fn of() -> PathOptions
+```
+
+Links followed as the operation's own rules say.
+
+### PathOptions.noSymbolicLinks
+
+```ceesafe
+public fn noSymbolicLinks(this) -> PathOptions
+```
+
+No symbolic link anywhere in the path is followed: one on the way is `IoError.SymbolicLink`, and the last name
+is acted on itself. `Unsupported` where the system cannot promise it, never a silent follow.
+
+## struct OpenOptions
+
+```ceesafe
+public struct OpenOptions
+```
+
+How `File.openWith` opens (ADR 0299 §2.3): `OpenOptions.of().read()`, `.write().create(0o644).exclusive()`, ...
+
+### OpenOptions.of
+
+```ceesafe
+public fn of() -> OpenOptions
+```
+
+No access yet: add `read()`, `write()` or `append()`.
+
+### OpenOptions.read
+
+```ceesafe
+public fn read(this) -> OpenOptions
+```
+
+### OpenOptions.write
+
+```ceesafe
+public fn write(this) -> OpenOptions
+```
+
+### OpenOptions.append
+
+```ceesafe
+public fn append(this) -> OpenOptions
+```
+
+Each write goes to the file's end.
+
+### OpenOptions.truncate
+
+```ceesafe
+public fn truncate(this) -> OpenOptions
+```
+
+An existing file is emptied.
+
+### OpenOptions.create
+
+```ceesafe
+public fn create(this, mode: u32) -> OpenOptions
+```
+
+A missing file is made, with `mode` (less the process's umask).
+
+### OpenOptions.exclusive
+
+```ceesafe
+public fn exclusive(this) -> OpenOptions
+```
+
+With `create`: `AlreadyExists` when the file is there.
+
+### OpenOptions.noFollow
+
+```ceesafe
+public fn noFollow(this) -> OpenOptions
+```
+
+A symbolic link as the last name is refused (`IoError.SymbolicLink`).
+
+### OpenOptions.noSymbolicLinks
+
+```ceesafe
+public fn noSymbolicLinks(this) -> OpenOptions
+```
+
+A symbolic link anywhere in the path is refused (`IoError.SymbolicLink`); `Unsupported` where the system cannot.
+
+### OpenOptions.directory
+
+```ceesafe
+public fn directory(this) -> OpenOptions
+```
+
+Only a directory is opened.
+
+## struct DirectoryEntry
+
+```ceesafe
+public struct DirectoryEntry {
+    public name: OsString;
+    public kind: FileKind;
+    public inode: u64;
+}
+```
+
+One entry of `Directory.entries` (ADR 0299 §2.5).
+
+## struct VolumeStatus
+
+```ceesafe
+public struct VolumeStatus {
+    public total: u64;
+    public free: u64;
+    public available: u64;
+    public blockSize: u64;
+    public fragmentSize: u64;
+    public blocks: u64;
+    public freeBlocks: u64;
+    public availableBlocks: u64;
+    public files: u64;
+    public freeFiles: u64;
+    public nameMax: u64;
+}
+```
+
+`statvfs`'s answer (ADR 0299 §2.5), with `VolumeSpace`'s three in bytes.
+
 ## enum PathKind
 
 ```ceesafe
@@ -3694,6 +3899,61 @@ A volume's bytes (`Directory.space`, ADR 0077).
 public struct Directory
 ```
 
+### Directory.createWith
+
+```ceesafe
+public fn createWith(path: OsStringView, mode: u32) -> Result<void, IoError>
+```
+
+One directory made with `mode` (less the umask) (ADR 0299 §2.5); `AlreadyExists` if something is there.
+Safety: the runtime reads the path's bytes during the call only.
+
+### Directory.createWithOptions
+
+```ceesafe
+public fn createWithOptions(path: OsStringView, mode: u32, options: PathOptions) -> Result<void, IoError>
+```
+
+`createWith`, refusing symbolic links on the way with `noSymbolicLinks` (ADR 0299 §2.4).
+Safety: the runtime reads the paths' bytes (or the file's descriptor) during the call only, and writes at
+most the buffers' lengths.
+
+### Directory.removeWith
+
+```ceesafe
+public fn removeWith(path: OsStringView, options: PathOptions) -> Result<void, IoError>
+```
+
+`Directory.remove`, refusing symbolic links on the way (ADR 0299 §2.4).
+Safety: the runtime reads the paths' bytes (or the file's descriptor) during the call only, and writes at
+most the buffers' lengths.
+
+### Directory.entries
+
+```ceesafe
+public fn entries(path: OsStringView) -> Result<Vector<DirectoryEntry>, IoError>
+```
+
+The directory's entries, `.` and `..` left out, with their kinds and inodes (ADR 0299 §2.5).
+
+### Directory.entriesWith
+
+```ceesafe
+public fn entriesWith(path: OsStringView, options: PathOptions) -> Result<Vector<DirectoryEntry>, IoError>
+```
+
+`entries`, refusing symbolic links on the way, the directory itself included (ADR 0299 §2.4).
+Safety: the runtime writes at most the vector's length and says the length it needs.
+
+### Directory.volume
+
+```ceesafe
+public fn volume(path: OsStringView) -> Result<VolumeStatus, IoError>
+```
+
+The volume holding `path` (`statvfs`, ADR 0299 §2.5).
+Safety: the runtime reads the path's bytes and writes the 64 bytes of the buffer during the call only.
+
 ### Directory.create
 
 ```ceesafe
@@ -4075,6 +4335,188 @@ is missing, `IsDirectory` if `existing` is a directory, `Unsupported` where the 
 (`Directory.sync`).
 Safety: the runtime reads both paths' bytes during the call only.
 
+### HostServices.status
+
+```ceesafe
+public fn status(path: OsStringView) -> Result<FileStatus, IoError>
+```
+
+`File.status(path)` (ADR 0299 §2.1): the file's status, symbolic links followed (`stat`).
+Safety: the runtime reads the path's bytes and writes the 136 bytes of the buffer during the call only.
+
+### HostServices.linkStatus
+
+```ceesafe
+public fn linkStatus(path: OsStringView) -> Result<FileStatus, IoError>
+```
+
+`File.linkStatus(path)` (ADR 0299 §2.1): a symbolic link's own status, not its target's (`lstat`).
+
+### HostServices.statusWith
+
+```ceesafe
+public fn statusWith(path: OsStringView, options: PathOptions) -> Result<FileStatus, IoError>
+```
+
+`File.statusWith(path, options)`: with `noSymbolicLinks`, no link anywhere is followed, the last name
+included: a link there is `SymbolicLink` (ADR 0299 §2.4).
+
+### HostServices.linkStatusWith
+
+```ceesafe
+public fn linkStatusWith(path: OsStringView, options: PathOptions) -> Result<FileStatus, IoError>
+```
+
+`File.linkStatusWith(path, options)`: `linkStatus`, refusing links on the way with `noSymbolicLinks`.
+
+### HostServices.createSymbolicLink
+
+```ceesafe
+public fn createSymbolicLink(target: OsStringView, path: OsStringView) -> Result<void, IoError>
+```
+
+`File.createSymbolicLink(target, path)` (ADR 0299 §2.2): `path` becomes a link to `target`, kept as given.
+Safety: the runtime reads both texts' bytes during the call only.
+
+### HostServices.createSymbolicLinkWith
+
+```ceesafe
+public fn createSymbolicLinkWith(
+    target: OsStringView,
+    path: OsStringView,
+    options: PathOptions,
+) -> Result<void, IoError>
+```
+
+`File.createSymbolicLinkWith(target, path, options)`.
+Safety: the runtime reads the paths' bytes (or the file's descriptor) during the call only, and writes at
+most the buffers' lengths.
+
+### HostServices.readSymbolicLink
+
+```ceesafe
+public fn readSymbolicLink(path: OsStringView) -> Result<OsString, IoError>
+```
+
+`File.readSymbolicLink(path)` (ADR 0299 §2.2): where the link points, its bytes as stored.
+
+### HostServices.readSymbolicLinkWith
+
+```ceesafe
+public fn readSymbolicLinkWith(path: OsStringView, options: PathOptions) -> Result<OsString, IoError>
+```
+
+`File.readSymbolicLinkWith(path, options)`.
+Safety: the runtime writes at most the vector's length and says the length it needs.
+
+### HostServices.setOwner
+
+```ceesafe
+public fn setOwner(path: OsStringView, user: u32?, group: u32?, follow: bool) -> Result<void, IoError>
+```
+
+`File.setOwner(path, user, group, follow)` (ADR 0299 §2.2): null leaves that one as it is; `follow` false
+changes a link itself (`lchown`). The system decides who may (`PermissionDenied`).
+
+### HostServices.setOwnerWith
+
+```ceesafe
+public fn setOwnerWith(
+    path: OsStringView,
+    user: u32?,
+    group: u32?,
+    options: PathOptions,
+) -> Result<void, IoError>
+```
+
+`File.setOwnerWith(path, user, group, options)`: a link as the last name is changed itself.
+
+### HostServices.setTimes
+
+```ceesafe
+public fn setTimes(
+    path: OsStringView,
+    accessed: FileTime,
+    modified: FileTime,
+    follow: bool,
+) -> Result<void, IoError>
+```
+
+`File.setTimes(path, accessed, modified, follow)` (ADR 0299 §2.2, `utimensat`).
+Safety: the runtime reads the paths' bytes (or the file's descriptor) during the call only, and writes at
+most the buffers' lengths.
+
+### HostServices.setTimesWith
+
+```ceesafe
+public fn setTimesWith(
+    path: OsStringView,
+    accessed: FileTime,
+    modified: FileTime,
+    options: PathOptions,
+) -> Result<void, IoError>
+```
+
+`File.setTimesWith(path, accessed, modified, options)`: a link as the last name is changed itself.
+
+### HostServices.setLinkPermissions
+
+```ceesafe
+public fn setLinkPermissions(path: OsStringView, mode: u32) -> Result<void, IoError>
+```
+
+`File.setLinkPermissions(path, mode)` (ADR 0299 §2.2): a link's own mode (`fchmodat(AT_SYMLINK_NOFOLLOW)`);
+Linux changes none: `Unsupported` for a link there.
+
+### HostServices.setLinkPermissionsWith
+
+```ceesafe
+public fn setLinkPermissionsWith(path: OsStringView, mode: u32, options: PathOptions) -> Result<void, IoError>
+```
+
+`File.setLinkPermissionsWith(path, mode, options)`.
+Safety: the runtime reads the paths' bytes (or the file's descriptor) during the call only, and writes at
+most the buffers' lengths.
+
+### HostServices.removeWith
+
+```ceesafe
+public fn removeWith(path: OsStringView, options: PathOptions) -> Result<void, IoError>
+```
+
+`File.removeWith(path, options)` (ADR 0299 §2.4): `File.remove`, refusing links on the way.
+Safety: the runtime reads the paths' bytes (or the file's descriptor) during the call only, and writes at
+most the buffers' lengths.
+
+### HostServices.renameWith
+
+```ceesafe
+public fn renameWith(from: OsStringView, to: OsStringView, options: PathOptions) -> Result<void, IoError>
+```
+
+`File.renameWith(from, to, options)` (ADR 0299 §2.4): `File.rename`, refusing links on the way.
+Safety: the runtime reads the paths' bytes (or the file's descriptor) during the call only, and writes at
+most the buffers' lengths.
+
+### HostServices.linkWith
+
+```ceesafe
+public fn linkWith(existing: OsStringView, new: OsStringView, options: PathOptions) -> Result<void, IoError>
+```
+
+`File.linkWith(existing, new, options)` (ADR 0299 §2.4): `File.link`, refusing links on the way; a link named
+`existing` is linked itself.
+Safety: the runtime reads the paths' bytes (or the file's descriptor) during the call only, and writes at
+most the buffers' lengths.
+
+### HostServices.openWith
+
+```ceesafe
+public fn openWith(path: OsStringView, options: OpenOptions) -> Result<File, IoError>
+```
+
+`File.openWith(path, options)` (ADR 0299 §2.3).
+
 ## struct FileMetadata
 
 ```ceesafe
@@ -4103,6 +4545,24 @@ public fn kind(file: borrow File) -> Result<PathKind, IoError>
 
 `f.kind()`: what the open file is. A directory opened for reading is `Directory`; a device, FIFO or socket is
 `Other`.
+Safety: the runtime reads the file's descriptor during the call only.
+
+### FileMetadata.status
+
+```ceesafe
+public fn status(file: borrow File) -> Result<FileStatus, IoError>
+```
+
+`f.status()` (ADR 0299 §2.1): the open file's status (`fstat`).
+Safety: the runtime reads the file's descriptor and writes the 136 bytes of the buffer during the call only.
+
+### FileMetadata.setTimes
+
+```ceesafe
+public fn setTimes(file: borrow File, accessed: FileTime, modified: FileTime) -> Result<void, IoError>
+```
+
+`f.setTimes(accessed, modified)` (ADR 0299 §2.2, `futimens`).
 Safety: the runtime reads the file's descriptor during the call only.
 
 ## enum FileLock
@@ -6225,6 +6685,190 @@ public fn unknown() -> i32
 ```
 
 No test has the name the runner asked for.
+
+## struct VirtualNetworkOptions
+
+```ceesafe
+public struct VirtualNetworkOptions
+```
+
+How a `VirtualNetwork` reaches the world: built with `shared()`, `hostOnly()` or `bridged(name)`, then the other
+methods.
+
+### VirtualNetworkOptions.shared
+
+```ceesafe
+public fn shared() -> VirtualNetworkOptions
+```
+
+Out through the computer's own connection (NAT), with its DHCP and DNS: the computer is the network's router.
+
+### VirtualNetworkOptions.hostOnly
+
+```ceesafe
+public fn hostOnly() -> VirtualNetworkOptions
+```
+
+The computer and its virtual machines only.
+
+### VirtualNetworkOptions.bridged
+
+```ceesafe
+public fn bridged(name: StringView) -> VirtualNetworkOptions
+```
+
+On the network of the physical interface `name` (one of `VirtualNetwork.bridgeableInterfaces()`).
+
+### VirtualNetworkOptions.isolated
+
+```ceesafe
+public fn isolated(this) -> VirtualNetworkOptions
+```
+
+The interface cannot reach the network's other interfaces (other VMs).
+
+### VirtualNetworkOptions.macAddress
+
+```ceesafe
+public fn macAddress(this, mac: [u8; 6]) -> VirtualNetworkOptions
+```
+
+Frames carry this MAC address (a VM's saved card); without it, the system gives one (`macAddress()`).
+
+### VirtualNetworkOptions.subnet
+
+```ceesafe
+public fn subnet(this, start: StringView, end: StringView, mask: StringView) -> VirtualNetworkOptions
+```
+
+The addresses DHCP hands out, `start` to `end`, with `mask` (shared and host-only): "192.168.70.1",
+"192.168.70.254", "255.255.255.0". The computer takes `start`.
+
+## struct VirtualSubnet
+
+```ceesafe
+public struct VirtualSubnet {
+    public address: [u8; 4];
+    public mask: [u8; 4];
+}
+```
+
+The computer's address on a shared or host-only network, and its mask (zeros when the system does not say).
+
+## struct VirtualNetwork
+
+```ceesafe
+@noncopy
+public struct VirtualNetwork {
+    drop { … }
+}
+```
+
+A virtual Ethernet interface (ADR 0300). Its drop stops it. One thread reads; `writer()` gives a handle another
+thread writes with.
+
+### VirtualNetwork.start
+
+```ceesafe
+public fn start(options: VirtualNetworkOptions) -> Result<VirtualNetwork, IoError>
+```
+
+Starts the interface; it waits until the system has made it (a moment, the first time a network is made).
+Safety: the runtime reads the options' text and MAC and writes the 24 bytes of `info` during the call only.
+
+### VirtualNetwork.macAddress
+
+```ceesafe
+public fn macAddress(borrow this) -> [u8; 6]
+```
+
+The MAC address the interface's frames carry.
+
+### VirtualNetwork.mtu
+
+```ceesafe
+public fn mtu(borrow this) -> u32
+```
+
+The largest IP packet a frame carries.
+
+### VirtualNetwork.maxPacketSize
+
+```ceesafe
+public fn maxPacketSize(borrow this) -> u32
+```
+
+The largest frame, its Ethernet header included.
+
+### VirtualNetwork.subnet
+
+```ceesafe
+public fn subnet(borrow this) -> VirtualSubnet
+```
+
+The computer's address on the network, and its mask.
+
+### VirtualNetwork.read
+
+```ceesafe
+public fn read(borrow this, frames: borrow mut Vector<Vector<u8>>) -> Result<void, IoError>
+```
+
+Appends the waiting frames to `frames`, at most 64; none waiting is not an error.
+Safety: the runtime writes at most the buffer's length.
+
+### VirtualNetwork.write
+
+```ceesafe
+public fn write(borrow this, frame: Slice<u8>) -> Result<void, IoError>
+```
+
+Sends one Ethernet frame.
+Safety: the runtime reads the frame during the call only.
+
+### VirtualNetwork.wait
+
+```ceesafe
+public fn wait(borrow this, timeoutMs: u32) -> Result<bool, IoError>
+```
+
+Waits until frames arrive (true) or `timeoutMs` has passed (false). Read until none is left after each true:
+frames that arrive later wake the next wait.
+Safety: the runtime waits on its own state.
+
+### VirtualNetwork.writer
+
+```ceesafe
+public fn writer(borrow this) -> VirtualNetworkWriter
+```
+
+A handle that writes frames from another thread; it fails with `BadDescriptor` once the interface is stopped.
+
+### VirtualNetwork.bridgeableInterfaces
+
+```ceesafe
+public fn bridgeableInterfaces() -> Result<Vector<String>, IoError>
+```
+
+The physical interfaces a bridged interface can be on ("en0", ...).
+Safety: the runtime writes at most the vector's length and says the length it needs.
+
+## struct VirtualNetworkWriter
+
+```ceesafe
+public struct VirtualNetworkWriter
+```
+
+Writes frames to a `VirtualNetwork` from another thread (vmnet's writes are safe beside its reads).
+
+### VirtualNetworkWriter.write
+
+```ceesafe
+public fn write(borrow this, frame: Slice<u8>) -> Result<void, IoError>
+```
+
+Sends one Ethernet frame; `BadDescriptor` once the interface is stopped.
+Safety: the runtime reads the frame during the call only, and refuses a stopped interface's handle.
 
 ## enum WindowError
 

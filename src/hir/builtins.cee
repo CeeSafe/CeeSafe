@@ -262,6 +262,8 @@ fn libmName(b: u32) -> StringView => match (b) {
 fn bfFileCreateReadWrite() -> u32 => 177;
 /// `t.isFinished()` (ADR 0222 §2.3): whether a thread's body has returned; it never waits.
 fn bfThreadFinished() -> u32 => 178;
+/// `File.openFlags(path, flags, mode)` (ADR 0299 §2.3): lib/std's `File.openWith(path, OpenOptions)` opens through it.
+fn bfFileOpenFlags() -> u32 => 179;
 
 /// Whether `b` is one of ADR 0075 §2.1's file builtins, or a later open of a file for reading and writing.
 fn isDurableFileBuiltin(b: u32) -> bool =>
@@ -448,6 +450,7 @@ fn builtinFunctionName(index: u32) -> StringView => match (index) {
     176 => "FloatCopySign",
     177 => "FileCreateReadWrite",
     178 => "ThreadFinished",
+    179 => "FileOpenFlags",
     1000 => "AsyncPark",
     1001 => "AsyncSpawn",
     1002 => "AsyncScopeWait",

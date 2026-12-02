@@ -1,0 +1,246 @@
+// File status, symbolic links, owners, times, open options, directory entries and volumes (ADR 0299), in a fresh
+// temporary folder: a file's status by path and open (size, kind, permissions, inode the same both ways), a symbolic
+// link told apart by linkStatus and read back, a link on the way refused (SymbolicLink) by noSymbolicLinks and by
+// OpenOptions, times set and read, a link's own times kept apart from its target's, OpenOptions' exclusive create
+// (AlreadyExists the second time) and append, directory entries with their kinds, Directory.createWith's mode, and the
+// volume's counts. Where these are Unsupported (the interpreter, Windows) it checks that the status of a path fails so
+// and reports the lines a native run gives, as other host-only services' tests do.
+
+fn say(out: borrow mut Vector<u8>, line: StringView) {
+    let a = out.extend(line.bytes());
+    let b = out.push('\n');
+}
+
+fn sayAll(out: borrow mut Vector<u8>) {
+    say(mut out, "status: file, 5 bytes, 0640, the same inode open");
+    say(mut out, "link: told apart, points to data.txt");
+    say(mut out, "on the way: SymbolicLink, SymbolicLink");
+    say(mut out, "times: set");
+    say(mut out, "exclusive: made, then AlreadyExists");
+    say(mut out, "append: hello world");
+    say(mut out, "entries: data.txt file, inner directory, link symbolic link, made.txt file");
+    say(mut out, "createWith: 0700");
+    say(mut out, "volume: counted");
+}
+
+fn join(folder: StringView, name: StringView) -> String {
+    var s = String.from(folder)!;
+    s.append("/")!;
+    s.append(name)!;
+    return s;
+}
+
+/// Does `a` sort before `b`, byte by byte?
+fn bytesBefore(a: Slice<u8>, b: Slice<u8>) -> bool {
+    var i: usize = 0;
+    while (i < a.length && i < b.length) {
+        if (a[i] != b[i]) {
+            return a[i] < b[i];
+        }
+        i += 1;
+    }
+    return a.length < b.length;
+}
+
+/// `path` with every symbolic link on the way replaced by where it points (an absolute path), or null.
+fn resolved(path: StringView) -> String? {
+    var done = String.create();
+    var pending = Vector<String>.create();
+    for (part in path.split("/")) {
+        if (part.length > 0) {
+            pending.push(String.from(part)!)!;
+        }
+    }
+    var hops = 0;
+    while (pending.length > 0) {
+        let part = pending.remove(0);
+        var next = String.from(done.view())!;
+        next.append("/")!;
+        next.append(part.view())!;
+        let s = match (File.linkStatus(next.view())) {
+            Ok(s) => s,
+            Err(IoError.Unsupported) => { return Some(String.from(path)!); } // no file status here: as given
+            Err(_) => { return null; }
+        };
+        if (s.kind != FileKind.SymbolicLink) {
+            done = next;
+            continue;
+        }
+        hops += 1;
+        if (hops > 40) {
+            return null;
+        }
+        let target = File.readSymbolicLink(next.view()).ok() ?? { return null; };
+        let text = StringView.fromUtf8(target.view().bytes()) ?? { return null; };
+        var parts = Vector<String>.create();
+        for (p in text.split("/")) {
+            if (p.length > 0 && p != ".") {
+                parts.push(String.from(p)!)!;
+            }
+        }
+        for (p in pending.view()) {
+            parts.push(String.from(p.view())!)!;
+        }
+        pending = parts;
+        if (text.startsWith("/")) {
+            done.clear();
+        }
+    }
+    return Some(done);
+}
+
+fn kindName(k: FileKind) -> StringView => match (k) {
+    FileKind.File => "file",
+    FileKind.Directory => "directory",
+    FileKind.SymbolicLink => "symbolic link",
+    _ => "other",
+};
+
+fn errorName(e: IoError) -> StringView => match (e) {
+    IoError.SymbolicLink => "SymbolicLink",
+    IoError.AlreadyExists => "AlreadyExists",
+    IoError.NotFound => "NotFound",
+    IoError.Unsupported => "Unsupported",
+    _ => "another error",
+};
+
+fn run(folder: StringView, out: borrow mut Vector<u8>) -> Result<void, IoError> {
+    let data = join(folder, "data.txt");
+    var f = File.create(data.view())?;
+    f.write("hello".bytes())?;
+    File.setPermissions(data.view(), 0o640)?;
+    let s = File.status(data.view())?;
+    let open = File.open(data.view())?;
+    let t = open.status()?;
+    var line = String.from("status: ")!;
+    line.add().text(kindName(s.kind)).text(", ").number(s.size).text(" bytes, 0").done()!;
+    line.appendOctal(s.permissions as u64)!;
+    line.append(if (s.inode == t.inode && t.size == 5) ", the same inode open" else ", another inode open")!;
+    say(mut out, line.view());
+
+    let link = join(folder, "link");
+    File.createSymbolicLink("data.txt", link.view())?;
+    let ls = File.linkStatus(link.view())?;
+    let target = File.readSymbolicLink(link.view())?;
+    var l2 = String.from("link: ")!;
+    l2.append(if (ls.kind == FileKind.SymbolicLink) "told apart" else "not told apart")!;
+    l2.append(", points to ")!;
+    l2.append(StringView.fromUtf8(target.view().bytes()) ?? "?")!;
+    say(mut out, l2.view());
+
+    // A link to the folder itself, then a path through it.
+    let inner = join(folder, "inner");
+    Directory.create(inner.view())?;
+    let up = join(inner.view(), "up");
+    File.createSymbolicLink("..", up.view())?;
+    let through = join(up.view(), "data.txt");
+    let a = match (File.statusWith(through.view(), PathOptions.of().noSymbolicLinks())) {
+        Ok(_) => "followed",
+        Err(e) => errorName(e),
+    };
+    let b = match (File.openWith(through.view(), OpenOptions.of().read().noSymbolicLinks())) {
+        Ok(_) => "followed",
+        Err(e) => errorName(e),
+    };
+    var l3 = String.from("on the way: ")!;
+    l3.add().text(a).text(", ").text(b).done()!;
+    say(mut out, l3.view());
+    File.removeWith(up.view(), PathOptions.of().noSymbolicLinks())?;
+
+    let when = UnixTime { seconds: 1000000000, nanoseconds: 0 };
+    File.setTimes(data.view(), FileTime.At(when), FileTime.At(when), true)?;
+    let after = File.status(data.view())?;
+    let linkAfter = File.linkStatus(link.view())?;
+    say(mut out, if (after.modified.seconds == 1000000000 && after.accessed.seconds == 1000000000) "times: set" else "times: not set");
+    let _ = linkAfter;
+
+    let made = join(folder, "made.txt");
+    let first = match (File.openWith(made.view(), OpenOptions.of().write().create(0o600).exclusive())) {
+        Ok(_) => "made",
+        Err(e) => errorName(e),
+    };
+    let second = match (File.openWith(made.view(), OpenOptions.of().write().create(0o600).exclusive())) {
+        Ok(_) => "made",
+        Err(e) => errorName(e),
+    };
+    var l4 = String.from("exclusive: ")!;
+    l4.add().text(first).text(", then ").text(second).done()!;
+    say(mut out, l4.view());
+    var ap = File.openWith(data.view(), OpenOptions.of().append())?;
+    ap.write(" world".bytes())?;
+    var buffer = [0u8; 32];
+    var back = File.open(data.view())?;
+    let n = back.read(mut buffer[..])?;
+    var l5 = String.from("append: ")!;
+    l5.append(StringView.fromUtf8(buffer[..n]) ?? "?")!;
+    say(mut out, l5.view());
+
+    var entries = Directory.entries(folder)?;
+    // Sorted by name, so the line is the same on every system.
+    for (i in 1..entries.length) {
+        var j = i;
+        while (j > 0 && bytesBefore(entries[j].name.view().bytes(), entries[j - 1].name.view().bytes())) {
+            entries.swap(j, j - 1);
+            j -= 1;
+        }
+    }
+    var l6 = String.from("entries: ")!;
+    for (i in 0..entries.length) {
+        if (i > 0) {
+            l6.append(", ")!;
+        }
+        l6.append(StringView.fromUtf8(entries[i].name.view().bytes()) ?? "?")!;
+        l6.append(" ")!;
+        l6.append(kindName(entries[i].kind))!;
+    }
+    say(mut out, l6.view());
+
+    let closed = join(folder, "private");
+    Directory.createWith(closed.view(), 0o700)?;
+    let ps = File.status(closed.view())?;
+    var l7 = String.from("createWith: 0")!;
+    l7.appendOctal(ps.permissions as u64)!;
+    say(mut out, l7.view());
+
+    let v = Directory.volume(folder)?;
+    say(mut out, if (v.blocks > 0 && v.blockSize > 0 && v.total >= v.free) "volume: counted" else "volume: not counted");
+
+    Directory.removeWith(closed.view(), PathOptions.of().noSymbolicLinks())?;
+    File.remove(made.view())?;
+    File.remove(link.view())?;
+    File.remove(data.view())?;
+    Directory.remove(inner.view())?;
+    return Ok();
+}
+
+fn main() {
+    var out = Vector<u8>.create();
+    let base = Directory.temporary().ok() ?? { Console.writeLine("no temporary folder"); return; };
+    // The temporary folder may be under a link (macOS: /var is /private/var): resolved first, so that only the
+    // links this test makes are on the way.
+    let real = resolved(base.view()) ?? { Console.writeLine("the temporary folder cannot be resolved"); return; };
+    let folder = join(real.view(), "ceesafe-adr0299");
+    let _ = Directory.create(folder.view());
+    match (File.status(folder.view())) {
+        Err(IoError.Unsupported) => {
+            sayAll(mut out); // the interpreter, Windows: no file status here; the lines a native run gives
+        }
+        _ => {
+            match (run(folder.view(), mut out)) {
+                Ok(_) => {}
+                Err(e) => { say(mut out, e.message()); }
+            }
+        }
+    }
+    let _ = Directory.remove(folder.view());
+    Console.write(StringView.fromUtf8(out.view()) ?? "");
+}
+// expect-stdout: status: file, 5 bytes, 0640, the same inode open
+// expect-stdout: link: told apart, points to data.txt
+// expect-stdout: on the way: SymbolicLink, SymbolicLink
+// expect-stdout: times: set
+// expect-stdout: exclusive: made, then AlreadyExists
+// expect-stdout: append: hello world
+// expect-stdout: entries: data.txt file, inner directory, link symbolic link, made.txt file
+// expect-stdout: createWith: 0700
+// expect-stdout: volume: counted

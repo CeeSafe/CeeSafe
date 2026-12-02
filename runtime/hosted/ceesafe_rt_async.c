@@ -6047,6 +6047,8 @@ static void cee_uring_cancel_fd(int32_t fd) {
 #if defined(IORING_ASYNC_CANCEL_FD) && defined(IORING_ASYNC_CANCEL_ALL)
     struct io_uring_sqe *e = cee_uring_entry();
     if (e == NULL) {
+        /* The submission queue is full: nothing is cancelled. As without IORING_ASYNC_CANCEL_FD, an accept in flight
+           holds the socket, listening, until a connection completes it (ADR 0297 §2.3). */
         return;
     }
     e->opcode = IORING_OP_ASYNC_CANCEL;

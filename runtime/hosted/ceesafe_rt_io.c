@@ -2594,7 +2594,8 @@ uint32_t ceesafe_interface_index(const uint8_t *name, uint64_t length) {
 
 /* ADR 0297: what a stopped listener's number points at until the listener's drop closes it. The read end of a pipe
    whose write end is closed: kqueue, epoll and poll() report it ready (its end), and accept on it fails (ENOTSOCK).
-   Made once, by the first listener (so a stop under a full descriptor table needs none), and kept for the process.
+   Made once, by the first listener bound or inherited (so a stop under a full descriptor table needs none), and kept
+   for the process.
    The descriptor, or a negated errno if it could not be made (none on CosmoOS, which has no dup2). */
 static uint32_t cee_listener_placeholder; /* 1 + the descriptor; 0 until made (ceesafe_atomic_*) */
 
@@ -2607,10 +2608,16 @@ int32_t ceesafe_listener_placeholder(void) {
         return (int32_t)(kept - 1u);
     }
     int ends[2];
+#if defined(__linux__)
+    if (pipe2(ends, O_CLOEXEC) < 0) { /* close-on-exec from the start: no fork between can inherit it */
+        return -(int32_t)errno;
+    }
+#else
     if (pipe(ends) < 0) {
         return -(int32_t)errno;
     }
     (void)fcntl(ends[0], F_SETFD, FD_CLOEXEC);
+#endif
     (void)ceesafe_fd_close(ends[1]);
     uint32_t previous = ceesafe_atomic_cas_u32(&cee_listener_placeholder, 0u, (uint32_t)ends[0] + 1u);
     if (previous != 0u) { /* another thread made one first */
@@ -5430,6 +5437,9 @@ int64_t ceesafe_host_inherited_take(uint32_t place, uint32_t kind, uint64_t *out
         int error = errno;
         (void)close(fd);
         return -(int64_t)error;
+    }
+    if (kind == 1u) {
+        (void)ceesafe_listener_placeholder(); /* ADR 0297: a successor's first stop needs no new descriptor either */
     }
     out[0] = (uint64_t)fd;
     out[1] = local.ss_family == AF_INET6 ? 6u : 4u;

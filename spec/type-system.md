@@ -7404,7 +7404,10 @@ A channel's `create(0)` panics ("a channel needs a capacity of at least 1", ADR 
   closed now, so the kernel refuses new connections; a task waiting in `accept`, and every later `accept`, gets
   `Err(AsyncError.Closed)`; a second stop is `Ok`. Only this process's hold closes (a `Handover`'s copy keeps
   listening). The number stays the listener's, pointing at the runtime's placeholder, until the drop closes it once.
-  `Unsupported` on Windows and in the interpreter.
+  A waiting `accept` is not woken when the stop comes from a thread that is not a worker of its run (a plain thread,
+  an `Async.blocking` call), and one in flight in io_uring on another worker or before Linux 5.19 waits for a
+  connection and may return it after the stop (ADR 0297 §2.3). `Unsupported` on Windows, CosmoOS, freestanding and in
+  the interpreter.
 
 **The machine's addresses** (lib/std, ADR 0276): `NetworkInterfaces.addresses()` is `Result<Vector<NetworkAddress>,
 IoError>`, every IPv4 and IPv6 address of every interface in the system's order, each with `interfaceName`,

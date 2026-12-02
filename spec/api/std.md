@@ -336,8 +336,14 @@ Only this process's hold on the socket is closed: one that another process inher
 keeps listening. The number stays the listener's until its drop, pointing at a placeholder, so no other socket
 takes it while a task may still use it; `localAddress` and `port` fail after the stop.
 
-`Unsupported` where the runtime has no such stop: on Windows, and in the interpreter (whose stage-0 build has no
-such call). The listener is then left as it was.
+A waiting `accept` does not wake with `Closed` in two cases. The stop comes from a thread that is not a worker of
+the waiter's run (a plain thread, or an `Async.blocking` call): nothing tells the waiter's executor, whose reactor
+forgot the socket, so the accept may wait for ever; call it from a task of the run. Or the accept is in flight in
+io_uring (`CEESAFE_REACTOR_URING=1`) on another worker, or on Linux before 5.19: it holds the socket, which keeps
+listening until a connection comes, and the accept may then return that connection after the stop.
+
+`Unsupported` where the runtime has no such stop: on Windows, CosmoOS and freestanding, and in the interpreter
+(whose stage-0 build has no such call). The listener is then left as it was.
 Safety: the runtime points the descriptor at its placeholder, which only this listener's drop closes.
 
 ## struct StreamCloser

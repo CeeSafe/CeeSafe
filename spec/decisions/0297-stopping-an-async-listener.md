@@ -53,7 +53,7 @@ listener.stopAccepting()   // AsyncTcpListener, borrow this: Result<void, IoErro
 
 1. **A placeholder.** The process keeps one descriptor for stopped listeners: the read end of a pipe whose write end is
    closed. kqueue, epoll and `poll` report it ready (its end), and `accept` on it fails (`ENOTSOCK`). It is made by
-   the first listener the process binds (`ceesafe_listener_placeholder`, best effort, again at the first stop if that
+   the first listener the process binds or inherits (`Inherited.listener`) (`ceesafe_listener_placeholder`, best effort, again at the first stop if that
    failed), so a stop under a full descriptor table needs no new descriptor. One descriptor per process that listens.
 2. **This executor forgets the number** while it still names the socket: io_uring's operations on it are cancelled
    (`IORING_ASYNC_CANCEL_FD | IORING_ASYNC_CANCEL_ALL`, Linux 5.19; an accept in flight holds the socket open
@@ -76,12 +76,17 @@ change to the streams' closers or to ADR 0289's epochs, which the stop uses as a
 
 ### 2.3 Not covered
 
-- A task of **another thread's `Async.run`** that is not a worker of the caller's run (a listener shared through an
-  `Arc` between unrelated runs) is not woken: its reactor forgot the socket, and nothing tells it. It wakes at its
-  next readiness on another descriptor in poll mode, or not at all. Within one run, every worker is.
+- **A stop from outside the waiter's run** is not seen by the waiter: from a plain thread, from an `Async.blocking`
+  call (its pool thread has no executor of the run: `cee_exec.run` is NULL there), or from another thread's
+  `Async.run` sharing the listener through an `Arc`. The waiter's reactor forgot the socket, and nothing tells it, so
+  its `accept` may wait for ever. Within one run, every worker is told. A process-wide epoch was weighed and not
+  taken: an executor of a run with one worker does not watch its wake pipe (it opens none), so it could not be poked
+  without giving every `Async.run` a pipe and a registry of executors. The documentation says to stop from a task of
+  the run, as CeeSafe.Web's drain does.
 - **io_uring on another worker** (`CEESAFE_REACTOR_URING=1` with `Async.runWorkers`), and io_uring before Linux 5.19
   or with headers without `IORING_ASYNC_CANCEL_FD`: an accept in flight in a ring the stopping thread cannot cancel
-  holds the socket, which keeps listening, and its task waits until a connection completes it. Only the caller's own
+  holds the socket, which keeps listening, and its task waits until a connection completes it; that `accept` then
+  returns the connection, after the stop. The same when the caller's own submission queue is full. Only the caller's own
   ring is cancelled; another worker's would need the old socket kept (a `dup`) until every worker had cancelled by it.
   Measured: four accepts on four workers, one stop, hang under io_uring (§5). io_uring is opt-in.
 - **Windows**: the socket ids of its table are reused like numbers, and an `AcceptEx` in flight holds the socket; the
@@ -116,6 +121,11 @@ A stage 0 that has it can implement the call through `AsyncSockets` later.
   woken with `Closed`; the listener's drop closing only its own number (a listener bound after the stop, which would
   have reused a freed number, still serves after the first one's drop). The interpreter takes its `Unsupported`
   branch and reports the same lines.
+- Corpus `run-pass/async-tcp-listener-stop-workers.cee`: under `Async.runWorkers(4, …)`, ten rounds of eight
+  `spawnSend` accepts and a `spawnSend` stop; all 80 end `Closed`. Mutation-checked (macOS, five runs each): with the
+  `stop_epoch` bump removed, or `cee_listener_readers_ready` readying nobody, every run hung (one round alone passed
+  two runs of three with the second mutant, as all its accepts can land on the stopping worker: hence ten rounds).
+  Under `CEESAFE_REACTOR_URING=1` it reports its lines without running (§2.3).
 
 ## 5. Runs (2026-12-02)
 
@@ -133,4 +143,8 @@ A stage 0 that has it can implement the call through `AsyncSockets` later.
   and in the interpreter): `Async.runWorkers(4, …)`, four `spawnSend` accepts and a `spawnSend` stop; all four woke
   `Closed`, five runs on macOS, three each on Linux with epoll edge-triggered, one-shot and poll. Under io_uring all
   three hung (§2.3).
+- **After the review** (same day): the caveats of §2.3 in the API's documentation; the placeholder made by an
+  inherited listener too, and with `pipe2(O_CLOEXEC)` on Linux; the workers' test above. Rerun: the corpus, every
+  family, 1,258 files, 0 failures (macOS); both listener tests natively with `--check-leaks` and `--interp`; on Linux
+  both under epoll edge, one-shot, poll and io_uring; the fixed point; spec, MCP and guide checks.
 - Not run: Windows, FreeBSD, the contract suite.

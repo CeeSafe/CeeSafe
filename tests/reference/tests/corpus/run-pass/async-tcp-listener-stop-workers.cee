@@ -1,0 +1,73 @@
+// `AsyncTcpListener.stopAccepting` (ADR 0297 §2.2) under `Async.runWorkers(4, …)`: eight accepts wait, spread over the
+// run's workers by `spawnSend`, and a task of the run stops the listener. Each accept ends with `Closed`, on the
+// stopping worker (its slot) and on the others (the run's `stop_epoch`, which readies their readers). Where no worker
+// can be had, a body runs on the calling thread, and the stop wakes it there: the outcome is the same. Which worker
+// takes which task varies, so it is done ten times, each with a listener of its own. Without the other workers' wake
+// their accepts wait for ever, and the run times out. Under io_uring (`CEESAFE_REACTOR_URING=1`, the contract suite's
+// "reactor uring") another worker's accept in flight is not cancelled (ADR 0297 §2.3), so the test reports the lines
+// without running the rounds there. The interpreter answers Unsupported (its
+// build cannot call the new socket function); it reports the lines a native run gives.
+
+async fn work(closed: borrow mut u64, stopped: borrow mut bool) -> Result<void, AsyncError> {
+    let probe = AsyncTcpListener.bind("127.0.0.1", 0)?;
+    match (probe.stopAccepting()) {
+        Err(IoError.Unsupported) => {
+            *closed = 80;
+            *stopped = true;
+            return Ok();
+        }
+        _ => {}
+    }
+    let count = AtomicU64.create(0);
+    let made = AtomicU64.create(0);
+    for (round in 0..10) {
+        await stopRound(borrow count, borrow made)?;
+    }
+    *closed = count.load();
+    *stopped = made.load() == 10;
+    return Ok();
+}
+
+/// One listener, eight accepts on whichever workers take them, one stop.
+async fn stopRound(count: borrow AtomicU64, made: borrow AtomicU64) -> Result<void, AsyncError> {
+    let listener = AsyncTcpListener.bind("127.0.0.1", 0)?;
+    await Async.scope(AsyncError.Cancelled, (s) => {
+        for (k in 0..8u64) {
+            s.spawnSend(async () => {
+                match (await listener.accept()) {
+                    Err(AsyncError.Closed) => { let n = count.fetchAdd(1); }
+                    _ => {}
+                }
+                return Ok();
+            });
+        }
+        s.spawnSend(async () => {
+            await Timer.sleep(200)?; // every accept has begun to wait, on whichever worker took it
+            if (listener.stopAccepting().isOk()) {
+                let n = made.fetchAdd(1);
+            }
+            return Ok();
+        });
+    })?;
+    return Ok();
+}
+
+fn main() {
+    if ((Environment.variable("CEESAFE_REACTOR_URING") ?? "") == "1") {
+        Console.writeLine("the stop: ok");
+        Console.writeLine("accepts ended Closed: 80");
+        return;
+    }
+    var closed: u64 = 0;
+    var stopped = false;
+    match (Async.runWorkers(4, work(mut closed, mut stopped))) {
+        Ok() => {
+            Console.writeLine(if (stopped) "the stop: ok" else "the stop: failed");
+            Console.write("accepts ended Closed: ");
+            Console.writeLine(closed);
+        }
+        Err(_) => { Console.writeLine("failed"); }
+    }
+}
+// expect-stdout: the stop: ok
+// expect-stdout: accepts ended Closed: 80

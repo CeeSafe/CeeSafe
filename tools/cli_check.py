@@ -33,7 +33,7 @@ COMMANDS = ["parse", "check", "build", "run", "fix", "test"]
 VALUES = {"--target": "macos", "--arch": "arm64", "--emit": "exe", "-o": "x", "--exports-header": "x.h", "--cc": "cc", "--cflag": "-O1", "--ld": "ld",
           "--ar": "ar", "--program": "p", "--profile": "hosted", "--kernel": "cosmoos", "--filter": "x",
           "--jobs": "2", "--timeout": "5", "--sweep": "alloc", "--format": "text", "--ceesafe-harness": "h.cee",
-          "--package": "p", "--diagnostics-format": "text"}
+          "--package": "p", "--diagnostics-format": "text", "--sign": "-"}
 REPORT = re.compile(r"ceesafe alloc: attempts=(\d+) live=(\d+)")
 
 # Six allocation attempts and two more for the vector that keeps them, each one's failure taken: no panic at any k.

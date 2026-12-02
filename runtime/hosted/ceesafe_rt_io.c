@@ -7154,3 +7154,140 @@ int64_t ceesafe_async_vsock_name(int32_t fd, uint32_t peer, uint32_t *cid, uint3
     return -(int64_t)EAFNOSUPPORT;
 }
 #endif
+
+/* ---- Unix domain sockets (ADR 0298): AF_UNIX stream sockets for tasks, named by a path. POSIX; on Windows and
+   CosmoOS every call fails with EAFNOSUPPORT (IoError.Unsupported) for now (ADR 0298 §6). Accept, read, write,
+   shutdown, close and the connection check are TCP's own calls on the descriptor, which never look at its family. ---- */
+#if !defined(_WIN32) && !defined(CEE_COSMOOS)
+#include <sys/un.h>
+
+/* `path` (`length` bytes, no terminator) as a sockaddr_un, its size in `size`: 0, or EINVAL for an empty path, one
+   with a zero byte, or one too long for sun_path with its terminator. */
+static int cee_unix_address(struct sockaddr_un *a, const uint8_t *path, uint64_t length, socklen_t *size) {
+    memset(a, 0, sizeof *a);
+    if (length == 0u || length >= (uint64_t)sizeof a->sun_path || memchr(path, 0, (size_t)length) != NULL) {
+        return EINVAL;
+    }
+    a->sun_family = AF_UNIX;
+    memcpy(a->sun_path, path, (size_t)length);
+    *size = (socklen_t)(offsetof(struct sockaddr_un, sun_path) + (size_t)length + 1u);
+#if defined(__APPLE__) || defined(__FreeBSD__) || defined(__NetBSD__) || defined(__OpenBSD__) || defined(__DragonFly__)
+    a->sun_len = (unsigned char)*size;
+#endif
+    return 0;
+}
+
+/* A new AF_UNIX stream socket, non-blocking and close-on-exec, which never raises SIGPIPE where the system offers
+   SO_NOSIGPIPE (sends use MSG_NOSIGNAL elsewhere): the descriptor, or -1 with errno set. */
+static int cee_unix_socket(void) {
+    int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    if (fd < 0) return -1;
+    int flags = fcntl(fd, F_GETFL, 0);
+    if (flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) != 0 || fcntl(fd, F_SETFD, FD_CLOEXEC) != 0) {
+        int failed = errno;
+        (void)ceesafe_fd_close(fd);
+        errno = failed;
+        return -1;
+    }
+#ifdef SO_NOSIGPIPE
+    int one = 1;
+    (void)setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof one);
+#endif
+    return fd;
+}
+
+/* A socket bound to `path` and listening (`backlog`, 0: SOMAXCONN): the descriptor, or a negated errno (EADDRINUSE
+   when the path exists, a stale socket file among others). */
+int64_t ceesafe_async_unix_listen(const uint8_t *path, uint64_t length, uint32_t backlog) {
+    struct sockaddr_un a;
+    socklen_t size = 0;
+    int bad = cee_unix_address(&a, path, length, &size);
+    if (bad != 0) return -(int64_t)bad;
+    int fd = cee_unix_socket();
+    if (fd < 0) return -(int64_t)errno;
+    int depth = backlog == 0u || backlog > (uint32_t)SOMAXCONN ? SOMAXCONN : (int)backlog;
+    if (bind(fd, (struct sockaddr *)&a, size) < 0) {
+        int failed = errno;
+        (void)ceesafe_fd_close(fd);
+        return -(int64_t)failed;
+    }
+    if (listen(fd, depth) < 0) {
+        int failed = errno;
+        (void)ceesafe_fd_close(fd);
+        (void)unlink(a.sun_path); /* the file bind made */
+        return -(int64_t)failed;
+    }
+    return fd;
+}
+
+/* A socket with its connection to `path` started: the descriptor, connected once it is writable and
+   ceesafe_async_tcp_connected is 0; or a negated errno (ECONNREFUSED when nothing listens, ENOENT when there is no
+   such file). */
+int64_t ceesafe_async_unix_connect(const uint8_t *path, uint64_t length) {
+    struct sockaddr_un a;
+    socklen_t size = 0;
+    int bad = cee_unix_address(&a, path, length, &size);
+    if (bad != 0) return -(int64_t)bad;
+    int fd = cee_unix_socket();
+    if (fd < 0) return -(int64_t)errno;
+    if (connect(fd, (struct sockaddr *)&a, size) < 0 && errno != EINPROGRESS && errno != EINTR && errno != EAGAIN) {
+        int failed = errno;
+        (void)ceesafe_fd_close(fd);
+        return -(int64_t)failed;
+    }
+    return fd;
+}
+
+/* The effective user id of the process at the other end of `fd`, when it connected: 0 with `*user` written, or a
+   negated errno. */
+int64_t ceesafe_async_unix_peer_user(int32_t fd, uint32_t *user) {
+#if defined(__linux__)
+    struct ucred c;
+    socklen_t size = (socklen_t)sizeof c;
+    if (getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &c, &size) < 0) return -(int64_t)errno;
+    *user = (uint32_t)c.uid;
+    return 0;
+#else
+    uid_t u = 0;
+    gid_t g = 0;
+    if (getpeereid(fd, &u, &g) < 0) return -(int64_t)errno;
+    *user = (uint32_t)u;
+    return 0;
+#endif
+}
+
+/* Removes the file at `path` (a listener's, at its drop): 0, also when it is already gone; or a negated errno. */
+int64_t ceesafe_async_unix_unlink(const uint8_t *path, uint64_t length) {
+    struct sockaddr_un a;
+    socklen_t size = 0;
+    int bad = cee_unix_address(&a, path, length, &size);
+    if (bad != 0) return -(int64_t)bad;
+    if (unlink(a.sun_path) < 0 && errno != ENOENT) return -(int64_t)errno;
+    return 0;
+}
+#else
+int64_t ceesafe_async_unix_listen(const uint8_t *path, uint64_t length, uint32_t backlog) {
+    (void)path;
+    (void)length;
+    (void)backlog;
+    return -(int64_t)EAFNOSUPPORT;
+}
+
+int64_t ceesafe_async_unix_connect(const uint8_t *path, uint64_t length) {
+    (void)path;
+    (void)length;
+    return -(int64_t)EAFNOSUPPORT;
+}
+
+int64_t ceesafe_async_unix_peer_user(int32_t fd, uint32_t *user) {
+    (void)fd;
+    (void)user;
+    return -(int64_t)EAFNOSUPPORT;
+}
+
+int64_t ceesafe_async_unix_unlink(const uint8_t *path, uint64_t length) {
+    (void)path;
+    (void)length;
+    return -(int64_t)EAFNOSUPPORT;
+}
+#endif

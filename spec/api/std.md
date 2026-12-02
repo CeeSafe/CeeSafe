@@ -8,6 +8,8 @@
 - [struct VsockAddress](#struct-vsockaddress)
 - [struct AsyncVsockListener](#struct-asyncvsocklistener)
 - [struct AsyncVsockStream](#struct-asyncvsockstream)
+- [struct AsyncUnixListener](#struct-asyncunixlistener)
+- [struct AsyncUnixStream](#struct-asyncunixstream)
 - [struct AsyncUdpSocket](#struct-asyncudpsocket)
 - [struct AsyncSockets](#struct-asyncsockets)
 - [struct AsyncFiles](#struct-asyncfiles)
@@ -705,6 +707,125 @@ Ends this side's reading.
 Safety: the descriptor is this stream's.
 
 ### AsyncVsockStream.shutdownWrite
+
+```ceesafe
+public fn shutdownWrite(borrow this) -> Result<void, IoError>
+```
+
+Ends this side's writing, so the peer reads the end of the stream.
+Safety: the descriptor is this stream's.
+
+## struct AsyncUnixListener
+
+```ceesafe
+@noncopy
+public struct AsyncUnixListener {
+    drop { … }
+}
+```
+
+A Unix domain socket listener for tasks (ADR 0298): a stream socket bound to a path in the file system, which a
+client connects to by that path; connecting needs write permission on the file, so a socket in a folder only its
+user can enter is private to that user. `accept` parks the task until a client connects. The drop closes the socket
+and removes its file. macOS, Linux and the BSDs; on Windows, CosmoOS and in the interpreter `bind` is
+`IoError.Unsupported`.
+
+### AsyncUnixListener.bind
+
+```ceesafe
+public fn bind(path: StringView) -> Result<AsyncUnixListener, IoError>
+```
+
+Listens on `path` with the system's backlog. A path that exists (a socket file a listener left when its program
+crashed, among others) is `AddressInUse`; an empty path, one with a zero byte, or one longer than the system
+allows (103 bytes on macOS and the BSDs, 107 on Linux) is `InvalidInput`.
+
+### AsyncUnixListener.bindWith
+
+```ceesafe
+public fn bindWith(path: StringView, backlog: u32) -> Result<AsyncUnixListener, IoError>
+```
+
+Listens on `path` with `backlog` pending connections (0: the system's maximum).
+Safety: the runtime reads the path's bytes during the call only; the descriptor becomes the listener's at once.
+
+### AsyncUnixListener.path
+
+```ceesafe
+public fn path(borrow this) -> StringView
+```
+
+The path it listens on.
+
+### AsyncUnixListener.accept
+
+```ceesafe
+public async fn accept(borrow this) -> Result<AsyncUnixStream, AsyncError>
+```
+
+The next connection; the task parks until one arrives.
+Safety: the descriptor is this listener's; a new one becomes the stream's.
+
+## struct AsyncUnixStream
+
+```ceesafe
+@noncopy
+public struct AsyncUnixStream {
+    drop { … }
+}
+```
+
+A Unix domain socket stream for tasks (ADR 0298): `read` and `write` park the task until the socket is ready. The
+drop closes it. macOS, Linux and the BSDs; elsewhere `connect` is `IoError.Unsupported`.
+
+### AsyncUnixStream.connect
+
+```ceesafe
+public async fn connect(path: StringView) -> Result<AsyncUnixStream, AsyncError>
+```
+
+Connects to the listener at `path`; the task parks until the connection is made. A file with nothing listening
+is `ConnectionRefused`, no file `NotFound`, a path the system cannot take `InvalidInput`.
+Safety: the runtime reads the path's bytes during each call only; the descriptor becomes the stream's at once.
+
+### AsyncUnixStream.peerUserId
+
+```ceesafe
+public fn peerUserId(borrow this) -> Result<u32, IoError>
+```
+
+The effective user id of the process at the other end, as it was when it connected (`getpeereid`,
+`SO_PEERCRED`).
+Safety: the runtime writes the local during the call only.
+
+### AsyncUnixStream.read
+
+```ceesafe
+public async fn read(borrow this, buffer: SliceMut<u8>) -> Result<usize, AsyncError>
+```
+
+Reads into `buffer`: the count (0: the peer ended its writing); the task parks until something arrives.
+Safety: the runtime writes at most the buffer's length, during the call only.
+
+### AsyncUnixStream.write
+
+```ceesafe
+public async fn write(borrow this, bytes: Slice<u8>) -> Result<void, AsyncError>
+```
+
+Writes every byte; the task parks whenever the socket cannot take more.
+Safety: the runtime reads at most the slice's length, during the call only.
+
+### AsyncUnixStream.shutdownRead
+
+```ceesafe
+public fn shutdownRead(borrow this) -> Result<void, IoError>
+```
+
+Ends this side's reading.
+Safety: the descriptor is this stream's.
+
+### AsyncUnixStream.shutdownWrite
 
 ```ceesafe
 public fn shutdownWrite(borrow this) -> Result<void, IoError>

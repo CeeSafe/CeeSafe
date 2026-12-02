@@ -6221,6 +6221,21 @@ int64_t ceesafe_async_op_vsock_connect(void *op, uint32_t cid, uint32_t port) {
     return cee_ready_connected(o);
 }
 
+/* A task's connect step to a Unix domain socket's path (ADR 0298): the readiness path, as vsock's; a cancel closes the
+   half-made socket as for TCP (backend 1). */
+int64_t ceesafe_async_op_unix_connect(void *op, const uint8_t *path, uint64_t length) {
+    cee_op *o = (cee_op *)op;
+    if (o->backend != 1u) {
+        int64_t fd = ceesafe_async_unix_connect(path, length);
+        if (fd < 0) {
+            return fd;
+        }
+        o->backend = 1u;
+        o->fd = (int32_t)fd;
+    }
+    return cee_ready_connected(o);
+}
+
 bool ceesafe_async_op_cancel(void *op) {
     cee_op *o = (cee_op *)op;
 #if defined(_WIN32)

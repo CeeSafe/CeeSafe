@@ -7361,7 +7361,8 @@ other). The library
 (`lib/std/async.cee`, Decision 0008) builds everything that waits for the outside world on `park` and `waker`: timers,
 console (`AsyncConsole`), files (`AsyncFiles`: each operation on a worker thread, through `Async.blocking`, since a
 regular file is always ready), sockets (`AsyncTcpListener`, `AsyncTcpStream`, and the virtio sockets
-`AsyncVsockListener`, `AsyncVsockStream`, on non-blocking descriptors; and
+`AsyncVsockListener`, `AsyncVsockStream`, and the Unix domain sockets `AsyncUnixListener`, `AsyncUnixStream`, on
+non-blocking descriptors; and
 `AsyncSockets`, the same calls on raw descriptors for code with its own wait loop; their addresses below), a
 descriptor the program owns (`AsyncFd`, ADR 0183: `await AsyncFd.readable(fd)` and `writable(fd)` park the task until
 the executor's reactor says the descriptor may be ready, after an operation on it would have blocked, as the reactor
@@ -7483,6 +7484,23 @@ empty.
   closes it when destroyed.
 - Linux only. Every call is `IoError.Unsupported` on other systems, on a Linux machine with no vsock transport (no
   virtio socket device: the kernel's `ENODEV`), and in the interpreter.
+
+**Unix domain sockets** (lib/std, ADR 0298): stream sockets of `AF_UNIX`, named by a path in the file system.
+
+- `AsyncUnixListener.bind(path)` (the system's backlog) and `bindWith(path, backlog)` are
+  `Result<AsyncUnixListener, IoError>`, not async; `path()` is the path it was bound to; `await listener.accept()` is
+  a `Result<AsyncUnixStream, AsyncError>`. Destroying the listener closes its socket **and removes its file**; a file
+  left by a program that ended without that (a crash) makes the next `bind` of the path `AddressInUse`.
+- `await AsyncUnixStream.connect(path)`: `NotFound` with no file, `ConnectionRefused` with nothing listening on it; on
+  a stream, `read`, `write` (every byte), `shutdownRead()`, `shutdownWrite()`, and `peerUserId()`, the effective user
+  id of the process at the other end when it connected (`getpeereid`, `SO_PEERCRED`). Each type owns its descriptor
+  and closes it when destroyed.
+- A path is UTF-8, relative ones from the working directory. An empty path, one with a zero byte, or one longer than
+  the system's `sun_path` takes with its terminator (103 bytes on macOS and the BSDs, 107 on Linux) is
+  `InvalidInput`; Linux's abstract names are not offered. The socket file gets the process's umask: a socket private
+  to its user goes in a folder only that user can enter.
+- macOS, Linux and the BSDs. Every call is `IoError.Unsupported` on Windows and CosmoOS (ADR 0298 §6) and in the
+  interpreter.
 
 **UDP** (lib/std, ADR 0050):
 

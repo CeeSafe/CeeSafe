@@ -6322,6 +6322,7 @@ public enum WindowEvent {
     Key(WindowKey, bool, bool, WindowModifiers),
     Text(u32),
     Composition,
+    RawKey(u32, bool),
 }
 ```
 
@@ -6917,6 +6918,20 @@ on, the input method may take keys: it composes text (`Composition` events, `com
 `Text` events, and a key it takes gives no `Key` event. Turning it off ends a composition. Until the first call,
 the window takes text as it always did. On iOS and Android, on also shows the soft keyboard and off hides it
 (ADR 0157); its Backspace and Enter are `Key` events.
+Safety: the runtime only reads the flag.
+
+### Window.setRawKeys
+
+```ceesafe
+public fn setRawKeys(borrow mut this, on: bool) -> bool
+```
+
+Raw keys (ADR 0296), for a window that passes the keyboard on (a virtual machine, a remote desktop): while on,
+every key is a `RawKey` with its USB HID usage, modifiers and Caps Lock included, and the keyboard gives no
+`Key`, `Text` or `Composition`. The input method is off meanwhile, a menu's key equivalents and ⌘Q and ⌘W are
+the program's keys, and the system's own repeat gives nothing. Losing focus, or turning raw keys off, gives a
+release for every key still down. True when the window can give raw keys; false on iOS and Android, where
+nothing changes. Off until the program asks.
 Safety: the runtime only reads the flag.
 
 ### Window.setTextInputArea

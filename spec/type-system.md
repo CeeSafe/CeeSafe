@@ -3926,6 +3926,7 @@ Diagnostics: none new.
   - `Text(u32)`: a Unicode scalar the user typed, after the key's own `Key` event, or that the input method committed;
     control characters are not reported as `Text`;
   - `Composition`: the input method's composition or its caret changed, or the composition ended (ADR 0141, below).
+  - `RawKey(u32, down)`: a physical key, while raw keys are on (ADR 0296, below).
 - **Keys.** `WindowKey` is one of:
   - `Tab`, `Enter`, `Escape`, `Backspace`, `Delete`, `Left`, `Right`, `Up`, `Down`, `Home`, `End`, `PageUp`,
     `PageDown` and `Space`;
@@ -3972,6 +3973,26 @@ Diagnostics: none new.
     `GCS_CURSORPOS` as the composition and `GCS_RESULTSTR` as `Text`; off removes the window's input context. X11: an
     XIM input context, over the spot where the input method offers it: the input method draws the composition, and
     **X11 gives no `Composition` events**.
+- **Raw keys** (ADR 0296), for a window that passes the keyboard on (a virtual machine, a remote desktop):
+  - **`w.setRawKeys(on: bool) -> bool`** (`borrow mut`) turns them on or off; off until asked for. It is true when the
+    window can give them (macOS, Windows, X11, Wayland, a scripted window) and false on iOS and Android, where nothing
+    changes; in the interpreter no window opens.
+  - While on, every key of the keyboard is `RawKey(usage, down)` and nothing else: `usage` is the key's USB HID usage
+    on the Keyboard/Keypad page (0x07), a position the same on every system and layout (`0x04` is the key a US layout
+    labels A, `0xE0`–`0xE7` left and right Control, Shift, Alt/Option and ⌘/Windows). Modifiers are keys, each with
+    its down and up; Caps Lock gives a down and an up at each press. A key with no usage is not reported. The
+    system's auto-repeat gives nothing: a down comes once until its up.
+  - The keyboard gives no `Key`, `Text` or `Composition`, and the input method is off (it returns as the program
+    left it when raw keys go off). A menu's key equivalents, ⌘Q and ⌘W, and Windows' Alt menu and Alt+F4 are the
+    program's keys; the close button still gives `Closed`. Keys the system keeps (⌘Tab, Ctrl+Alt+Del, a compositor's
+    shortcuts) are not seen.
+  - Losing focus, or turning raw keys off, gives `RawKey(usage, false)` for every key reported down and not up, so
+    nothing stays held. Pointer events are unchanged.
+  - **Backends.** macOS: `keyDown:`/`keyUp:`'s `keyCode`, and `flagsChanged:` with the device-dependent bits for left
+    and right modifiers. Windows: the scan code and extended bit of `WM_KEYDOWN`/`WM_SYSKEYDOWN`. X11: the key code
+    less 8, unfiltered by the input method. Wayland: `wl_keyboard.key`'s evdev code. A scripted window reads
+    `mackey:CODE,DOWN`, `winkey:SCAN,DOWN` (`0xE000` for the extended bit) and `evdevkey:CODE,DOWN` items through the
+    same tables.
 - **The clipboard** (ADR 0141), as UTF-8 text:
   - `w.setClipboardText(text: StringView)` is `Result<void, WindowError>`: `Resources` when the system refuses, or,
     on X11, when the text is larger than one request carries;
@@ -4515,7 +4536,7 @@ Diagnostics: none new.
     `Announcement` for `announce`. Every question is answered on the program's first thread, from the window's
     pump and its waits, which wake for the bus too; the first makes `accessActive` true.
 - **Effects.** `open`, `openWith`, `openStyled`, `minimize`, `toggleMaximized`, `setVisible`, `setFrame`, `present`, `presentChanged`, `waitFrame`, `waitEvent`, `waitAny` and `setTitle` may
-  sleep (`@effects(sleep)`). `setTextInput`, `setClipboardText`, `clipboardText`, `setMenu` and the `FileDialog`
+  sleep (`@effects(sleep)`). `setTextInput`, `setRawKeys`, `setClipboardText`, `clipboardText`, `setMenu` and the `FileDialog`
   functions may sleep and allocate. `Menu`'s `addMenu`, `addItem` and `addSeparator`, and `nextDrop` and `setAccessNodes`, allocate.
   `nextEvent`, `nextMenuChoice`, `dragOver`, `setTouches`, `setBackWanted`, `nextTouch`, `size`, `scale`, `workArea`, `safeArea`, `keyboardInset`, `setTextInputKind`, `setReturnKey`, `nextAppEvent`, `takeAccessAction`, `accessActive`, `announce`, `nativeHandle`, `setCursor`, `setTextInputArea`,
   `programTitleBar`, `setTitleBar`, `maximized`, `composition`, `compositionCaret`, `waker`, `WindowWaker.wake` and the drop have no effect.

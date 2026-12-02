@@ -64,6 +64,8 @@ extern "C" {
     @effects(sleep)
     fn ceesafe_window_wait(window: *mut void);
     @effects(sleep, alloc)
+    fn ceesafe_window_set_raw_keys(window: *mut void, on: i32) -> i32;
+    @effects(sleep, alloc)
     fn ceesafe_window_set_text_input(window: *mut void, on: i32);
     @effects()
     fn ceesafe_window_set_text_area(window: *mut void, x: u32, y: u32, width: u32, height: u32);
@@ -408,6 +410,9 @@ public enum WindowEvent {
     /// The input method's composition (`Window.composition`) or its caret changed, or the composition ended
     /// (ADR 0141).
     Composition,
+    /// A physical key went down or up while raw keys are on (`Window.setRawKeys`, ADR 0296): its USB HID usage on the
+    /// Keyboard/Keypad page (0x07), the same on every system and layout, and whether it went down.
+    RawKey(u32, bool),
 }
 
 /// Files dropped on a window (§26.13, ADR 0150): where, in points from the content's top left as pointer events are,
@@ -682,6 +687,7 @@ public struct Window {
             ),
             8 => WindowEvent.Text(truncate<u32>(fields[0])),
             9 => WindowEvent.Composition,
+            10 => WindowEvent.RawKey(truncate<u32>(fields[0]), fields[1] != 0),
             _ => null,
         };
     }
@@ -1086,6 +1092,17 @@ public struct Window {
     /// Safety: the runtime only reads the flag.
     public fn setTextInput(borrow mut this, on: bool) {
         unsafe { ceesafe_window_set_text_input(this.raw, if (on) 1 else 0); }
+    }
+
+    /// Raw keys (ADR 0296), for a window that passes the keyboard on (a virtual machine, a remote desktop): while on,
+    /// every key is a `RawKey` with its USB HID usage, modifiers and Caps Lock included, and the keyboard gives no
+    /// `Key`, `Text` or `Composition`. The input method is off meanwhile, a menu's key equivalents and ⌘Q and ⌘W are
+    /// the program's keys, and the system's own repeat gives nothing. Losing focus, or turning raw keys off, gives a
+    /// release for every key still down. True when the window can give raw keys; false on iOS and Android, where
+    /// nothing changes. Off until the program asks.
+    /// Safety: the runtime only reads the flag.
+    public fn setRawKeys(borrow mut this, on: bool) -> bool {
+        return unsafe { ceesafe_window_set_raw_keys(this.raw, if (on) 1 else 0) } != 0;
     }
 
     /// Where the text being composed, or the caret, is: a box in points from the content's top left. The input method

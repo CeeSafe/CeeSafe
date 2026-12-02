@@ -156,6 +156,7 @@ fn show(e: WindowEvent) -> bool {
         }
         WindowEvent.Text(c) => { Console.write("text "); Console.writeLine(c); }
         WindowEvent.Composition => { Console.writeLine("composition"); }
+        WindowEvent.RawKey(usage, down) => { Console.write("raw "); Console.write(usage); Console.write(" "); Console.writeLine(bit(down)); }
     }
     return false;
 }
@@ -1432,6 +1433,75 @@ fn main() -> i32 {
 # items are delivered as the window opens, before the program can want Back: the first is on frame 1.
 BACK_SCRIPT = "1:key:back;4:key:back"
 BACK_EXPECTED = ["has back", "back 1", "back 0", "back let go", "closed"]
+
+RAW = r"""
+fn say(text: StringView) {
+    Console.writeLine(text);
+    Console.flush();
+}
+
+fn main() -> i32 {
+    var window = match (Window.open("window_check raw keys", 8, 8)) {
+        Ok(w) => w,
+        Err(_) => {
+            say("open failed");
+            return 1;
+        }
+    };
+    say(if (window.setRawKeys(true)) "raw keys true" else "raw keys false");
+    var pixels = Vector<u32>.create();
+    for (i in 0..64) {
+        pixels.push(0)!;
+    }
+    for (frame in 0u32..10) {
+        if (frame == 5) {
+            let _ = window.setRawKeys(false);
+            say("raw off");
+        }
+        if (frame == 7) {
+            let _ = window.setRawKeys(true);
+            say("raw on");
+        }
+        let _ = window.present(pixels.view(), 8, 8);
+        loop {
+            match (window.nextEvent()) {
+                Some(e) => {
+                    match (e) {
+                        WindowEvent.RawKey(usage, down) => {
+                            Console.write("raw ");
+                            Console.write(usage);
+                            say(if (down) " 1" else " 0");
+                        }
+                        WindowEvent.Key(_, down, _, _) => { say(if (down) "key 1" else "key 0"); }
+                        WindowEvent.Text(_) => { say("text"); }
+                        WindowEvent.Focus(f) => { say(if (f) "focus 1" else "focus 0"); }
+                        _ => {}
+                    }
+                }
+                null => { break; }
+            }
+        }
+    }
+    say("end");
+    return 0;
+}
+"""
+
+# ADR 0296: each system's key codes as USB HID usages (macOS kVK_A 0 is 4, Shift 56 and right Shift 60 are 225 and
+# 229, Up 126 is 82; Windows scan 0x1E is 4, 0xE038 right Alt 230, 0x1D left Control 224, 0xE05B the left Windows key
+# 227; evdev 16 Q is 20, 58 Caps Lock 57); the system's repeat and an up never reported down give nothing; Key and Text
+# give nothing while raw keys are on; focus lost and raw keys off release what is down; codes with no usage give
+# nothing. Iteration i reads the script's frame i + 1, as for Back.
+RAW_SCRIPT = ("1:mackey:0,1;1:mackey:0,1;1:mackey:0,0;1:key:tab;1:type:x;"
+              "2:mackey:56,1;2:mackey:60,1;2:mackey:60,0;2:mackey:56,0;"
+              "3:winkey:30,1;3:winkey:57400,1;3:winkey:29,1;4:focus:0;4:focus:1;"
+              "5:evdevkey:16,1;5:evdevkey:58,1;5:evdevkey:58,0;"
+              "6:mackey:0,1;6:key:tab;8:mackey:0,0;8:mackey:126,1;"
+              "9:mackey:200,1;9:mackey:52,1;9:winkey:57435,1")
+RAW_EXPECTED = ["raw keys true", "raw 4 1", "raw 4 0", "raw 225 1", "raw 229 1", "raw 229 0", "raw 225 0",
+                "raw 4 1", "raw 230 1", "raw 224 1", "raw 4 0", "raw 224 0", "raw 230 0", "focus 0", "focus 1",
+                "raw 20 1", "raw 57 1", "raw 57 0", "raw off", "raw 20 0", "key 1", "key 0", "raw on", "raw 82 1",
+                "raw 227 1", "end"]
 
 TOUCH = r"""
 fn say(text: StringView) {
@@ -4165,6 +4235,20 @@ def main():
             ("Back in the interpreter", [compiler, "run", "--interp", back_source], ["open failed"], 1),
         ):
             r = run(command, {"CEESAFE_WINDOW_SCRIPT": back_script}, work)
+            got = r.stdout.splitlines()
+            if r.returncode != status or got != want:
+                problems.append(f"{what}: expected\n  " + "\n  ".join(want) + f"\ngot (status {r.returncode})\n  " +
+                                "\n  ".join(got) + "\n" + r.stderr)
+
+        raw_source, raw = build(compiler, RAW, work, "window_check_raw")
+        raw_script = os.path.join(work, "raw.txt")
+        with open(raw_script, "w", encoding="utf-8") as f:
+            f.write(RAW_SCRIPT)
+        for what, command, want, status in (
+            ("raw keys (ADR 0296)", [raw], RAW_EXPECTED, 0),
+            ("raw keys in the interpreter", [compiler, "run", "--interp", raw_source], ["open failed"], 1),
+        ):
+            r = run(command, {"CEESAFE_WINDOW_SCRIPT": raw_script}, work)
             got = r.stdout.splitlines()
             if r.returncode != status or got != want:
                 problems.append(f"{what}: expected\n  " + "\n  ".join(want) + f"\ngot (status {r.returncode})\n  " +

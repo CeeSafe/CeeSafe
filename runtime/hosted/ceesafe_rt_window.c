@@ -67,6 +67,7 @@
 #define CEE_EVENT_KEY 7
 #define CEE_EVENT_TEXT 8
 #define CEE_EVENT_COMPOSITION 9 /* ADR 0141 */
+#define CEE_EVENT_RAW_KEY 10      /* ADR 0296: a USB HID usage (page 7), whether it went down */
 /* A queued event taken back (a key the input method consumed, ADR 0141): ceesafe_window_poll skips it. */
 #define CEE_EVENT_DROPPED 0
 /* A scripted scale change (`scale:S`, ADR 0137): never queued, it updates the window and queues RESIZED. */
@@ -95,6 +96,10 @@
 /* A scripted request of a screen reader (`access:ID,ACTION`, ADR 0164): never queued as an event, it is queued for
    takeAccessAction if the window's list has the element. */
 #define CEE_SCRIPT_ACCESS 110
+/* A scripted physical key (`mackey:CODE,DOWN`, `winkey:SCAN,DOWN`, `evdevkey:CODE,DOWN`, ADR 0296): a system's key
+   code, turned into its USB HID usage by that system's table when the script is read (field 0); never queued as an
+   event, it is a RAW_KEY while raw keys are on, and nothing while they are off. */
+#define CEE_SCRIPT_RAW_KEY 111
 
 /* App events (ADR 0159): WindowAppEvent's numbers, and how many a window keeps that the program has not taken. */
 #define CEE_APP_BACKGROUND 0
@@ -392,6 +397,9 @@ struct cee_window {
        1 on; the area in points from the content's top left. */
     int text_input;
     struct cee_window_box text_area;
+    /* Raw keys (ADR 0296): whether they are on, and the usages reported down and not yet up (a bit per usage). */
+    int raw_keys;
+    unsigned char raw_down[32];
     /* The composition: the backend's copy and the program's (the file's comment); each caret is a byte offset. */
     char *composing;
     size_t composing_length, composing_capacity, composing_caret;
@@ -509,6 +517,7 @@ void ceesafe_window_set_cursor(void *window, int32_t cursor);
 void ceesafe_window_set_title(void *window, const uint8_t *title, uint64_t length);
 void ceesafe_window_wait(void *window);
 void ceesafe_window_set_text_input(void *window, int32_t on);
+int32_t ceesafe_window_set_raw_keys(void *window, int32_t on);
 void ceesafe_window_set_text_area(void *window, uint32_t x, uint32_t y, uint32_t width, uint32_t height);
 uint64_t ceesafe_window_composition(void *window, const uint8_t **text, uint64_t *caret);
 int32_t ceesafe_window_set_clipboard(void *window, const uint8_t *text, uint64_t length);
@@ -586,6 +595,95 @@ static struct cee_window_event *cee_window_push(struct cee_window *w, int32_t ki
     e->y = y;
     w->count++;
     return e;
+}
+
+/* ---- Raw keys (ADR 0296) ------------------------------------------------------------------------------------- */
+/* Each system's key codes as USB HID usages on the Keyboard/Keypad page (0x07); 0 where a code has none. They are
+   plain tables, compiled everywhere, so the scripted window can check each of them. */
+
+/* macOS virtual key codes (Events.h's kVK_ constants), 0x00 to 0x7E. */
+static const unsigned char cee_raw_mac[128] = {
+    0x04, 0x16, 0x07, 0x09, 0x0B, 0x0A, 0x1D, 0x1B, 0x06, 0x19, 0x64, 0x05, 0x14, 0x1A, 0x08, 0x15, /* 0x00 */
+    0x1C, 0x17, 0x1E, 0x1F, 0x20, 0x21, 0x23, 0x22, 0x2E, 0x26, 0x24, 0x2D, 0x25, 0x27, 0x30, 0x12, /* 0x10 */
+    0x18, 0x2F, 0x0C, 0x13, 0x28, 0x0F, 0x0D, 0x34, 0x0E, 0x33, 0x31, 0x36, 0x38, 0x11, 0x10, 0x37, /* 0x20 */
+    0x2B, 0x2C, 0x35, 0x2A, 0x00, 0x29, 0xE7, 0xE3, 0xE1, 0x39, 0xE2, 0xE0, 0xE5, 0xE6, 0xE4, 0x00, /* 0x30 */
+    0x6C, 0x63, 0x00, 0x55, 0x00, 0x57, 0x00, 0x53, 0x80, 0x81, 0x7F, 0x54, 0x58, 0x00, 0x56, 0x6D, /* 0x40 */
+    0x6E, 0x67, 0x62, 0x59, 0x5A, 0x5B, 0x5C, 0x5D, 0x5E, 0x5F, 0x6F, 0x60, 0x61, 0x89, 0x87, 0x85, /* 0x50 */
+    0x3E, 0x3F, 0x40, 0x3C, 0x41, 0x42, 0x91, 0x44, 0x90, 0x68, 0x6B, 0x69, 0x00, 0x43, 0x65, 0x45, /* 0x60 */
+    0x00, 0x6A, 0x49, 0x4A, 0x4B, 0x4C, 0x3D, 0x4D, 0x3B, 0x4E, 0x3A, 0x50, 0x4F, 0x51, 0x52, 0x00, /* 0x70 */
+};
+
+/* Windows scan codes (set 1, as WM_KEYDOWN's lParam gives them), 0x00 to 0x7F, without and with the extended bit. */
+static const unsigned char cee_raw_win[128] = {
+    0x00, 0x29, 0x1E, 0x1F, 0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x2D, 0x2E, 0x2A, 0x2B, /* 0x00 */
+    0x14, 0x1A, 0x08, 0x15, 0x17, 0x1C, 0x18, 0x0C, 0x12, 0x13, 0x2F, 0x30, 0x28, 0xE0, 0x04, 0x16, /* 0x10 */
+    0x07, 0x09, 0x0A, 0x0B, 0x0D, 0x0E, 0x0F, 0x33, 0x34, 0x35, 0xE1, 0x31, 0x1D, 0x1B, 0x06, 0x19, /* 0x20 */
+    0x05, 0x11, 0x10, 0x36, 0x37, 0x38, 0xE5, 0x55, 0xE2, 0x2C, 0x39, 0x3A, 0x3B, 0x3C, 0x3D, 0x3E, /* 0x30 */
+    0x3F, 0x40, 0x41, 0x42, 0x43, 0x48, 0x47, 0x5F, 0x60, 0x61, 0x56, 0x5C, 0x5D, 0x5E, 0x57, 0x59, /* 0x40 */
+    0x5A, 0x5B, 0x62, 0x63, 0x46, 0x00, 0x64, 0x44, 0x45, 0x67, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, /* 0x50 */
+    0x00, 0x00, 0x00, 0x00, 0x68, 0x69, 0x6A, 0x6B, 0x6C, 0x6D, 0x6E, 0x6F, 0x70, 0x71, 0x72, 0x00, /* 0x60 */
+    0x88, 0x00, 0x00, 0x87, 0x00, 0x00, 0x73, 0x00, 0x00, 0x8A, 0x00, 0x8B, 0x00, 0x89, 0x85, 0x00, /* 0x70 */
+};
+static const unsigned char cee_raw_win_extended[128] = {
+    [0x1C] = 0x58, [0x1D] = 0xE4, [0x35] = 0x54, [0x37] = 0x46, [0x38] = 0xE6, [0x45] = 0x53, [0x46] = 0x48,
+    [0x47] = 0x4A, [0x48] = 0x52, [0x49] = 0x4B, [0x4B] = 0x50, [0x4D] = 0x4F, [0x4F] = 0x4D, [0x50] = 0x51,
+    [0x51] = 0x4E, [0x52] = 0x49, [0x53] = 0x4C, [0x5B] = 0xE3, [0x5C] = 0xE7, [0x5D] = 0x65, [0x5E] = 0x66,
+};
+
+/* Linux evdev codes (linux/input-event-codes.h; X11's key code less 8, and Wayland's key), 0 to 194. */
+static const unsigned char cee_raw_evdev[195] = {
+    0x00, 0x29, 0x1E, 0x1F, 0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x2D, 0x2E, 0x2A, 0x2B, /* 0 */
+    0x14, 0x1A, 0x08, 0x15, 0x17, 0x1C, 0x18, 0x0C, 0x12, 0x13, 0x2F, 0x30, 0x28, 0xE0, 0x04, 0x16, /* 16 */
+    0x07, 0x09, 0x0A, 0x0B, 0x0D, 0x0E, 0x0F, 0x33, 0x34, 0x35, 0xE1, 0x31, 0x1D, 0x1B, 0x06, 0x19, /* 32 */
+    0x05, 0x11, 0x10, 0x36, 0x37, 0x38, 0xE5, 0x55, 0xE2, 0x2C, 0x39, 0x3A, 0x3B, 0x3C, 0x3D, 0x3E, /* 48 */
+    0x3F, 0x40, 0x41, 0x42, 0x43, 0x53, 0x47, 0x5F, 0x60, 0x61, 0x56, 0x5C, 0x5D, 0x5E, 0x57, 0x59, /* 64 */
+    0x5A, 0x5B, 0x62, 0x63, 0x00, 0x94, 0x64, 0x44, 0x45, 0x87, 0x92, 0x93, 0x8A, 0x88, 0x8B, 0x8C, /* 80 */
+    0x58, 0xE4, 0x54, 0x46, 0xE6, 0x00, 0x4A, 0x52, 0x4B, 0x50, 0x4F, 0x4D, 0x51, 0x4E, 0x49, 0x4C, /* 96 */
+    0x00, 0x7F, 0x81, 0x80, 0x66, 0x67, 0x00, 0x48, 0x00, 0x85, 0x90, 0x91, 0x89, 0xE3, 0xE7, 0x65, /* 112 */
+    [183] = 0x68, 0x69, 0x6A, 0x6B, 0x6C, 0x6D, 0x6E, 0x6F, 0x70, 0x71, 0x72, 0x73,
+};
+
+static uint32_t cee_raw_of_mac(uint32_t code) { return code < 128u ? cee_raw_mac[code] : 0u; }
+
+/* A scan code with 0xE000 for the extended bit (lParam's bit 24). */
+static uint32_t cee_raw_of_win(uint32_t scan) {
+    uint32_t low = scan & 0x7fu;
+    if ((scan & ~0xe07fu) != 0) {
+        return 0u;
+    }
+    return (scan & 0xe000u) ? cee_raw_win_extended[low] : cee_raw_win[low];
+}
+
+static uint32_t cee_raw_of_evdev(uint32_t code) { return code < 195u ? cee_raw_evdev[code] : 0u; }
+
+/* A physical key went down or up (`usage` from a table above): RAW_KEY, once. A down while it is down is the system's
+   repeat, and an up of a key never reported down (it went down before raw keys came on) is nothing. */
+static void cee_window_raw_key(struct cee_window *w, uint32_t usage, int down) {
+    if (!w->raw_keys || usage == 0u || usage > 0xffu) {
+        return;
+    }
+    unsigned char bit = (unsigned char)(1u << (usage % 8u));
+    int was = (w->raw_down[usage / 8u] & bit) != 0;
+    if ((down != 0) == was) {
+        return;
+    }
+    if (down) {
+        w->raw_down[usage / 8u] = (unsigned char)(w->raw_down[usage / 8u] | bit);
+    } else {
+        w->raw_down[usage / 8u] = (unsigned char)(w->raw_down[usage / 8u] & ~bit);
+    }
+    cee_window_push(w, CEE_EVENT_RAW_KEY, (int32_t)usage, down != 0, 0, 0, 0.0f, 0.0f);
+}
+
+/* Every key reported down and not up goes up (focus lost, raw keys off): nothing stays held. */
+static void cee_window_raw_release(struct cee_window *w) {
+    for (uint32_t usage = 1u; usage < 256u; usage++) {
+        unsigned char bit = (unsigned char)(1u << (usage % 8u));
+        if (w->raw_down[usage / 8u] & bit) {
+            w->raw_down[usage / 8u] = (unsigned char)(w->raw_down[usage / 8u] & ~bit);
+            cee_window_push(w, CEE_EVENT_RAW_KEY, (int32_t)usage, 0, 0, 0, 0.0f, 0.0f);
+        }
+    }
 }
 
 static void cee_window_resized(struct cee_window *w, uint32_t width, uint32_t height) {
@@ -670,6 +768,7 @@ static void cee_window_focus(struct cee_window *w, int focused) {
     w->focused = focused;
     if (!focused) {
         cee_touch_cancel_all(w); /* the system took the screen (ADR 0155) */
+        cee_window_raw_release(w); /* the keys' ups go elsewhere now (ADR 0296) */
     }
     cee_window_push(w, CEE_EVENT_FOCUS, focused, 0, 0, 0, 0.0f, 0.0f);
 }
@@ -1697,6 +1796,16 @@ static int cee_window_script_item(struct cee_window *w, size_t *capacity, const 
         }
         return ok;
     }
+    if (CEE_IS("mackey") || CEE_IS("winkey") || CEE_IS("evdevkey")) { /* CODE,DOWN (ADR 0296) */
+        if (cee_window_numbers(args, args_length, v, 3) != 2 || v[0] < 0 || v[0] > 65535 || (v[1] != 0 && v[1] != 1)) {
+            return 0;
+        }
+        uint32_t code = (uint32_t)v[0];
+        uint32_t usage = CEE_IS("mackey") ? cee_raw_of_mac(code) : CEE_IS("winkey") ? cee_raw_of_win(code)
+                                                                                     : cee_raw_of_evdev(code);
+        return cee_window_script_add(w, capacity, frame, CEE_SCRIPT_RAW_KEY, (int32_t)usage, (int32_t)v[1], 0, 0, 0.0,
+                                     0.0);
+    }
     if (CEE_IS("type")) {
         size_t i = 0;
         while (i < args_length) {
@@ -1960,7 +2069,7 @@ static void cee_window_script_pump(struct cee_window *w) {
         } else if (e.kind == CEE_EVENT_FOCUS) {
             cee_window_focus(w, e.fields[0]);
         } else if (e.kind == CEE_EVENT_COMPOSITION) {
-            if (w->text_input == 1) { /* with text input off, there is no input method to compose */
+            if (w->text_input == 1 && !w->raw_keys) { /* text input off (or raw keys on): no input method */
                 cee_window_compose(w, w->script_text + e.fields[0], (size_t)e.fields[1], (size_t)e.fields[2]);
             }
         } else if (e.kind == CEE_SCRIPT_CLIPBOARD) {
@@ -1974,6 +2083,8 @@ static void cee_window_script_pump(struct cee_window *w) {
                 w->clipboard_length = (size_t)e.fields[1];
                 w->scripted_clipboard = e.fields[3];
             }
+        } else if (e.kind == CEE_SCRIPT_RAW_KEY) {
+            cee_window_raw_key(w, (uint32_t)e.fields[0], e.fields[1]);
         } else if (e.kind == CEE_SCRIPT_MENU) {
             cee_window_choose(w, (uint32_t)e.fields[0]);
         } else if (e.kind == CEE_SCRIPT_DIALOG) {
@@ -2010,6 +2121,8 @@ static void cee_window_script_pump(struct cee_window *w) {
             } else {
                 cee_touch_ended(w, key, e.x, e.y, time, e.fields[1] == CEE_TOUCH_CANCELLED);
             }
+        } else if (w->raw_keys && (e.kind == CEE_EVENT_KEY || e.kind == CEE_EVENT_TEXT)) {
+            /* raw keys on: the keyboard gives RAW_KEY and nothing else (ADR 0296) */
         } else if (e.kind == CEE_EVENT_KEY && e.fields[0] == CEE_KEY_BACK && !w->back_wanted) {
             /* Back that the program does not want is the system's, as on a phone (ADR 0233): it ends the window,
                which is Closed; its release goes with it. */
@@ -7352,6 +7465,27 @@ static int cee_mac_translate(struct cee_window *w, cee_id event) {
         }
         return 1;
     }
+    case 12: { /* flags changed: a modifier key went down or up, which only raw keys report (ADR 0296) */
+        if (target != m->window || !w->raw_keys) {
+            return 1;
+        }
+        unsigned short code = cee_send_ushort(event, "keyCode");
+        unsigned long flags = cee_send_ulong(event, "modifierFlags");
+        uint32_t usage = cee_raw_of_mac(code);
+        if (code == 0x39) { /* Caps Lock reports its lock, not the key: a press is a down and an up */
+            cee_window_raw_key(w, usage, 1);
+            cee_window_raw_key(w, usage, 0);
+            return 0;
+        }
+        /* IOKit's device-dependent bits (NX_DEVICE*KEYMASK) tell left from right. */
+        unsigned long mask = code == 0x38 ? 0x2ul : code == 0x3C ? 0x4ul : code == 0x3B ? 0x1ul : code == 0x3E ? 0x2000ul
+                           : code == 0x3A ? 0x20ul : code == 0x3D ? 0x40ul : code == 0x37 ? 0x8ul : code == 0x36 ? 0x10ul
+                                                                                                    : 0ul;
+        if (mask != 0ul) {
+            cee_window_raw_key(w, usage, (flags & mask) != 0ul);
+        }
+        return 0;
+    }
     case 22: { /* scroll wheel */
         if (target != m->window) {
             return 1;
@@ -7369,6 +7503,10 @@ static int cee_mac_translate(struct cee_window *w, cee_id event) {
     case 10: case 11: { /* key down, key up */
         if (target != m->window) {
             return 1;
+        }
+        if (w->raw_keys) { /* ADR 0296: the key is the program's, not a menu's, the input method's or ⌘Q's */
+            cee_window_raw_key(w, cee_raw_of_mac(cee_send_ushort(event, "keyCode")), type == 10);
+            return 0;
         }
         unsigned short code = cee_send_ushort(event, "keyCode");
         int32_t modifiers = cee_mac_modifiers(cee_send_ulong(event, "modifierFlags"));
@@ -10560,6 +10698,14 @@ static LRESULT CALLBACK cee_win32_proc(HWND hwnd, UINT message, WPARAM wparam, L
     case WM_KEYUP:
     case WM_SYSKEYUP: {
         int32_t down = message == WM_KEYDOWN || message == WM_SYSKEYDOWN;
+        if (w->raw_keys) { /* ADR 0296: the scan code, and no Alt menu, Alt+F4 or input method */
+            uint32_t scan = (uint32_t)((lparam >> 16) & 0xff) | (((lparam >> 24) & 1) ? 0xe000u : 0u);
+            if ((scan & 0x7fu) == 0) { /* an injected key may have none: the virtual key's */
+                scan = MapVirtualKeyW((UINT)wparam, 4 /* MAPVK_VK_TO_VSC_EX */) & 0xe0ffu;
+            }
+            cee_window_raw_key(w, cee_raw_of_win(scan), down);
+            return 0;
+        }
         if (w->text_input == 1) {
             /* A key the input method takes comes as VK_PROCESSKEY: no KEY for it, nor for its up (ADR 0141). */
             UINT vk = (UINT)wparam;
@@ -10597,7 +10743,17 @@ static LRESULT CALLBACK cee_win32_proc(HWND hwnd, UINT message, WPARAM wparam, L
             return 0;
         }
         break;
+    case WM_SYSCHAR:
+    case WM_DEADCHAR:
+    case WM_SYSDEADCHAR:
+        if (w->raw_keys) {
+            return 0; /* raw keys give no text, nor a menu's mnemonic (ADR 0296) */
+        }
+        break;
     case WM_CHAR: {
+        if (w->raw_keys) {
+            return 0;
+        }
         uint32_t unit = (uint32_t)wparam;
         if (unit >= 0xd800u && unit <= 0xdbffu) {
             high_surrogate = unit;
@@ -21391,6 +21547,11 @@ static void cee_wl_keyboard_key(void *data, cee_wl_proxy *k, uint32_t serial, ui
     if (w == NULL || cee_wls.xkb_state == NULL) {
         return;
     }
+    if (w->raw_keys) { /* ADR 0296: the evdev code, with no text and no client-side repeat */
+        cee_wls.repeat_key = 0;
+        cee_window_raw_key(w, cee_raw_of_evdev(key), state == 1);
+        return;
+    }
     uint32_t code = key + 8u; /* evdev to XKB */
     if (state == 1) {
         cee_wl_key_down(w, code, 0);
@@ -23425,7 +23586,8 @@ static void cee_native_pump(struct cee_window *w) {
         /* The key code before XFilterEvent, which may rewrite the event it puts back (Xlib's own input method). */
         unsigned int taken = e.input.code & 0xffu;
         int press = e.type == 2;
-        if (n->im != NULL && cee_x.filter_event(&e, 0)) {
+        int raw = w->raw_keys && (e.type == 2 || e.type == 3); /* raw keys skip the input method (ADR 0296) */
+        if (!raw && n->im != NULL && cee_x.filter_event(&e, 0)) {
             if (press) { /* a KeyPress the input method took: its release is no event either (ADR 0141) */
                 n->ime_keys[taken / 8u] = (unsigned char)(n->ime_keys[taken / 8u] | (1u << (taken % 8u)));
             }
@@ -23441,6 +23603,10 @@ static void cee_native_pump(struct cee_window *w) {
                 n->keys[code / 8u] = (unsigned char)(n->keys[code / 8u] | (1u << (code % 8u)));
             } else {
                 n->keys[code / 8u] = (unsigned char)(n->keys[code / 8u] & ~(1u << (code % 8u)));
+            }
+            if (raw) { /* an X key code is the evdev code plus 8 */
+                cee_window_raw_key(w, code >= 8u ? cee_raw_of_evdev(code - 8u) : 0u, down);
+                break;
             }
             if (n->ime_keys[code / 8u] & (1u << (code % 8u))) {
                 n->ime_keys[code / 8u] = (unsigned char)(n->ime_keys[code / 8u] & ~(1u << (code % 8u)));
@@ -24740,6 +24906,40 @@ void ceesafe_window_set_text_input(void *window, int32_t on) {
         cee_native_text_input(w, value);
     }
 #endif
+}
+
+/* ---- Raw keys (ADR 0296) ------------------------------------------------------------------------------------- */
+
+/* Turns raw keys on or off; 1 when the window can give them (the scripted window, AppKit, Win32, X11 and Wayland), and
+   0, changing nothing, where it cannot (UIKit, Android). While on, the input method is off for the window (text
+   input as if off), and comes back as the program left it when raw keys go off; off releases every key held. */
+int32_t ceesafe_window_set_raw_keys(void *window, int32_t on) {
+    struct cee_window *w = (struct cee_window *)window;
+#if defined(CEE_WINDOW_UIKIT) || defined(__ANDROID__)
+    if (!w->scripted) {
+        (void)on;
+        return 0;
+    }
+#endif
+    int value = on != 0;
+    if (w->raw_keys == value) {
+        return 1;
+    }
+    if (value) {
+        if (w->text_input == 1) {
+            cee_window_compose(w, "", 0, 0); /* a composition ends: the keys are no longer its */
+        }
+        w->raw_keys = 1;
+    } else {
+        cee_window_raw_release(w);
+        w->raw_keys = 0;
+    }
+#if !defined(CEE_WINDOW_NO_NATIVE)
+    if (!w->scripted && w->text_input == 1) {
+        cee_native_text_input(w, !value);
+    }
+#endif
+    return 1;
 }
 
 /* The soft keyboard's inset, in points (ADR 0157). */

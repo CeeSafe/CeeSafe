@@ -7377,9 +7377,9 @@ int64_t ceesafe_async_unix_unlink(const uint8_t *path, uint64_t length) {
  *
  * Every function takes a path as (bytes, length) and returns 0 (or a length) or a negated errno. `links` 1 asks that no
  * symbolic link anywhere in the path be followed (ADR 0299 §2.4): the path's parent is opened refusing links on the way
- * (macOS O_NOFOLLOW_ANY; Linux openat2's RESOLVE_NO_SYMLINKS) and the last name is acted on relative to it without
- * following it (AT_SYMLINK_NOFOLLOW, O_NOFOLLOW); a link on the way is ELOOP (IoError.SymbolicLink). Elsewhere that
- * request is EOPNOTSUPP, never a silent follow. Windows: every function here is EOPNOTSUPP for now (ADR 0299 §2.6). */
+ * (macOS O_NOFOLLOW_ANY; Linux openat2's RESOLVE_NO_SYMLINKS; FreeBSD and the other POSIX systems one name at a time
+ * with openat(O_NOFOLLOW), cee_fs_walk_dir) and the last name is acted on relative to it without following it
+ * (AT_SYMLINK_NOFOLLOW, O_NOFOLLOW); a link on the way is ELOOP (IoError.SymbolicLink), never a silent follow. Windows: every function here is EOPNOTSUPP for now (ADR 0299 §2.6). */
 
 #ifndef _WIN32
 
@@ -7397,6 +7397,77 @@ int64_t ceesafe_async_unix_unlink(const uint8_t *path, uint64_t length) {
 
 #if defined(__APPLE__) && !defined(O_NOFOLLOW_ANY)
 #define O_NOFOLLOW_ANY 0x20000000
+#endif
+
+#if !defined(__APPLE__) && !(defined(__linux__) && defined(SYS_openat2) && defined(CEE_HAVE_OPENAT2))
+#define CEE_FS_WALK 1
+#if defined(O_SEARCH)
+#define CEE_FS_WALK_ACCESS O_SEARCH
+#elif defined(O_PATH)
+#define CEE_FS_WALK_ACCESS O_PATH
+#else
+#define CEE_FS_WALK_ACCESS O_RDONLY
+#endif
+
+/* `name` in `dir` opened with `flags | O_NOFOLLOW`, or -errno, a symbolic link being -ELOOP whatever the system says
+   for it (FreeBSD's open says EMLINK, and a link opened for a directory may be ENOTDIR). */
+static int cee_fs_walk_open(int dir, const char *name, int flags, mode_t mode) {
+    int fd;
+    do {
+        fd = openat(dir, name, flags | O_NOFOLLOW | O_CLOEXEC, mode);
+    } while (fd < 0 && errno == EINTR);
+    if (fd >= 0) return fd;
+    int error = errno;
+    if (error == EMLINK || error == ENOTDIR || error == ELOOP) {
+        struct stat st;
+        if (fstatat(dir, name, &st, AT_SYMLINK_NOFOLLOW) == 0 && S_ISLNK(st.st_mode)) return -ELOOP;
+    }
+    return -error;
+}
+
+/* The directory `path` names, walked one name at a time from "/" (or the working directory) with O_NOFOLLOW, so that
+   no symbolic link anywhere in it is followed: what macOS's O_NOFOLLOW_ANY and Linux's RESOLVE_NO_SYMLINKS do in one
+   call, for the systems with neither (FreeBSD, the other BSDs, a Linux built without openat2's header). */
+static int cee_fs_walk_dir(const char *path) {
+    int dir = AT_FDCWD;
+    const char *p = path;
+    if (*p == '/') {
+        int fd;
+        do {
+            fd = open("/", CEE_FS_WALK_ACCESS | O_DIRECTORY | O_CLOEXEC);
+        } while (fd < 0 && errno == EINTR);
+        if (fd < 0) return -errno;
+        dir = fd;
+    }
+    for (;;) {
+        while (*p == '/') p++;
+        if (*p == 0) break;
+        const char *end = p;
+        while (*end != 0 && *end != '/') end++;
+        size_t n = (size_t)(end - p);
+        if (n >= 256) {
+            if (dir != AT_FDCWD) (void)close(dir);
+            return -ENAMETOOLONG;
+        }
+        char name[256];
+        memcpy(name, p, n);
+        name[n] = 0;
+        p = end;
+        if (n == 1 && name[0] == '.') continue;
+        int fd = cee_fs_walk_open(dir, name, CEE_FS_WALK_ACCESS | O_DIRECTORY, 0);
+        if (dir != AT_FDCWD) (void)close(dir);
+        if (fd < 0) return fd;
+        dir = fd;
+    }
+    if (dir == AT_FDCWD) {
+        int fd;
+        do {
+            fd = open(".", CEE_FS_WALK_ACCESS | O_DIRECTORY | O_CLOEXEC);
+        } while (fd < 0 && errno == EINTR);
+        return fd < 0 ? -errno : fd;
+    }
+    return dir;
+}
 #endif
 
 /* A directory opened refusing symbolic links anywhere in `path`, or -errno. */
@@ -7418,8 +7489,7 @@ static int cee_fs_open_dir_nolinks(const char *path) {
     } while (fd < 0 && errno == EINTR);
     return fd < 0 ? -errno : (int)fd;
 #else
-    (void)path;
-    return -EOPNOTSUPP;
+    return cee_fs_walk_dir(path);
 #endif
 }
 
@@ -7889,12 +7959,22 @@ cee_io_result ceesafe_file_open_with(cee_str path, uint32_t flags, uint32_t perm
         } while (r < 0 && errno == EINTR);
         fd = (int)r;
 #else
-        return ceesafe_io_fail(EOPNOTSUPP);
+        int dir;
+        char last[4096];
+        int r = cee_fs_at(name, 1, &dir, last);
+        if (r < 0) return ceesafe_io_fail(-r);
+        fd = cee_fs_walk_open(dir, last, o, (mode_t)(permissions & 07777));
+        cee_fs_close_at(dir);
+        if (fd < 0) return ceesafe_io_fail(-fd);
 #endif
     } else {
         do {
             fd = open(name, o, (mode_t)(permissions & 07777));
         } while (fd < 0 && errno == EINTR);
+        struct stat st;
+        if (fd < 0 && errno == EMLINK && (flags & 64u) && lstat(name, &st) == 0 && S_ISLNK(st.st_mode)) {
+            return ceesafe_io_fail(ELOOP); /* FreeBSD's O_NOFOLLOW on a link: EMLINK; IoError.SymbolicLink everywhere */
+        }
     }
 #endif
     if (fd < 0) return ceesafe_io_errno();

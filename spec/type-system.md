@@ -5048,9 +5048,10 @@ Diagnostics: none new.
 - **No links on the way** (`PathOptions.of().noSymbolicLinks()`): `File.statusWith` (a link as the last name refused
   too), `linkStatusWith`, `createSymbolicLinkWith`, `readSymbolicLinkWith`, `setOwnerWith`, `setTimesWith`,
   `setLinkPermissionsWith`, `removeWith`, `renameWith`, `linkWith`, and `Directory.createWithOptions`, `removeWith`,
-  `entriesWith`: the parent is opened refusing links anywhere (macOS `O_NOFOLLOW_ANY`, Linux `openat2`) and the last
-  name is acted on relative to it without following it. A link on the way is `SymbolicLink`. A server that builds paths
-  from names it was given (a file server for a virtual machine) never leaves its folder through a link.
+  `entriesWith`: the parent is opened refusing links anywhere (macOS `O_NOFOLLOW_ANY`, Linux `openat2`, other POSIX
+  systems one name at a time with `openat(O_NOFOLLOW)`) and the last name is acted on relative to it without following
+  it. A link on the way is `SymbolicLink`. A server that builds paths from names it was given (a file server for a
+  virtual machine) never leaves its folder through a link.
 - **Directories and volumes**: `Directory.entries(path) -> Vector<DirectoryEntry>` (`name: OsString`, `kind`, `inode`;
   `.` and `..` left out), `Directory.createWith(path, mode)`, `Directory.volume(path) -> VolumeStatus` (`statvfs`:
   `total`, `free`, `available` in bytes, `blockSize`, `fragmentSize`, `blocks`, `freeBlocks`, `availableBlocks`,

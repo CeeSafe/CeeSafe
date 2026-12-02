@@ -1915,6 +1915,21 @@ fn cLibraryShape(name: Slice<u8>) -> StringView? {
     if (sameText(name, "ceesafe_image_shrink")) {
         return "PsPsuuPP:i"; // ADR 0266
     }
+    if (sameText(name, "ceesafe_vnet_start")) {
+        return "uuPsPP:l"; // ADR 0300
+    }
+    if (sameText(name, "ceesafe_vnet_read") || sameText(name, "ceesafe_vnet_write")) {
+        return "lPs:l";
+    }
+    if (sameText(name, "ceesafe_vnet_wait")) {
+        return "lu:l";
+    }
+    if (sameText(name, "ceesafe_vnet_stop")) {
+        return "l:-";
+    }
+    if (sameText(name, "ceesafe_vnet_bridgeable")) {
+        return "Ps:l";
+    }
     if (sameText(name, "ceesafe_push_extension_next")) {
         return "uPsP:l"; // ADR 0246
     }
@@ -2415,6 +2430,15 @@ fn callC(
     if (sameText(n0, "ceesafe_push_extension_deliver") || sameText(n0, "ceesafe_secrets_group_write") ||
         sameText(n0, "ceesafe_secrets_group_remove")) {
         return Ok(valueOf(0xFFFFFFFE, 4)); // -2 as an i32
+    }
+    if (sameText(n0, "ceesafe_vnet_start") || sameText(n0, "ceesafe_vnet_read") || sameText(n0, "ceesafe_vnet_write") ||
+        sameText(n0, "ceesafe_vnet_wait") || sameText(n0, "ceesafe_vnet_bridgeable")) {
+        // Virtual network interfaces (ADR 0300): the interpreter has no vmnet, so every call is IoError.Unsupported;
+        // no interface is ever made, so `ceesafe_vnet_stop` is never reached with one.
+        return Ok(hostFailure(errnoFor(hostErrnos(), 95, 102, 130))); // EOPNOTSUPP
+    }
+    if (sameText(n0, "ceesafe_vnet_stop")) {
+        return Ok(null);
     }
     if (sameText(n0, "ceesafe_image_shrink")) {
         // Making a photo smaller (ADR 0266): the interpreter has no system codec, so IoError.Unsupported (-1).

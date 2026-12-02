@@ -5002,6 +5002,28 @@ Diagnostics: none new.
 - **Errors:** the system's (`Other(errno)`). Hosted only: in freestanding code the type is not defined (N0200). The
   interpreter answers `Unsupported`.
 
+### 26.26 Virtual network interfaces (ADR 0300)
+
+- **`VirtualNetwork.start(options: VirtualNetworkOptions)`** (lib/std `vnet.cee`) is `Result<VirtualNetwork, IoError>`:
+  a virtual Ethernet interface on a network the computer makes for virtual machines, whose frames the program reads
+  and writes as a VM's network card would. It waits until the system has made the interface.
+- **`VirtualNetworkOptions`**: `shared()` (NAT through the computer, its DHCP and DNS; the computer is the router),
+  `hostOnly()`, `bridged(name)` (on a physical interface's network: one of `VirtualNetwork.bridgeableInterfaces()`);
+  then `.isolated()` (no traffic with the network's other interfaces), `.macAddress(mac)` (frames carry the program's
+  MAC address; without it the system gives one), `.subnet(start, end, mask)` (shared and host-only).
+- **`VirtualNetwork`** (`@noncopy`; its drop stops the interface and waits for it): `macAddress()`, `mtu()`,
+  `maxPacketSize()` (a frame's largest, its header included), `subnet()` (a `VirtualSubnet`: the computer's address
+  on the network and the mask); `read(mut frames)` appends the frames waiting, at most 64 (none is not an error);
+  `write(frame)` sends one; `wait(timeoutMs) -> Result<bool, IoError>` is true when frames arrived since the last wait
+  (read until none is left after each true); `writer()` is a `VirtualNetworkWriter` that writes from another thread
+  and fails with `BadDescriptor` once the interface is stopped.
+- **Systems**: macOS's vmnet.framework, loaded with dlopen at the first start (no program links it); its blocks are
+  the runtime's (`ceesafe_rt_vnet.c`, linked into a program that calls it). The program needs the
+  `com.apple.security.virtualization` entitlement (ADR 0295's signing carries it); without it the system refuses:
+  `PermissionDenied`. Elsewhere, and in the interpreter, every call is `Unsupported`.
+- **Errors**: `PermissionDenied` (refused), `InvalidInput` (an option the system does not take), `OutOfMemory`,
+  `Other(errno)` for the rest; `BadDescriptor` for a writer whose interface stopped.
+
 ## 27. Raw pointers and `unsafe` (M8a)
 
 The contract that unsafe code must keep, and what the compiler and the interpreter check, is in

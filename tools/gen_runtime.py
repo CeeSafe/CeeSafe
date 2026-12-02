@@ -37,6 +37,7 @@ FILES = (
     ("ceesafe_rt_notify.c", "hosted/ceesafe_rt_notify.c"),
     ("ceesafe_rt_push.c", "hosted/ceesafe_rt_push.c"),
     ("ceesafe_rt_image.c", "hosted/ceesafe_rt_image.c"),
+    ("ceesafe_rt_vnet.c", "hosted/ceesafe_rt_vnet.c"),
 )
 
 

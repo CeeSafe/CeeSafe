@@ -135,6 +135,10 @@
 - [struct Check](#struct-check)
 - [struct CheckResult](#struct-checkresult)
 - [struct TestRun](#struct-testrun)
+- [struct VirtualNetworkOptions](#struct-virtualnetworkoptions)
+- [struct VirtualSubnet](#struct-virtualsubnet)
+- [struct VirtualNetwork](#struct-virtualnetwork)
+- [struct VirtualNetworkWriter](#struct-virtualnetworkwriter)
 - [enum WindowError](#enum-windowerror)
 - [enum WindowSurface](#enum-windowsurface)
 - [enum WindowHandle](#enum-windowhandle)
@@ -6197,6 +6201,190 @@ public fn unknown() -> i32
 ```
 
 No test has the name the runner asked for.
+
+## struct VirtualNetworkOptions
+
+```ceesafe
+public struct VirtualNetworkOptions
+```
+
+How a `VirtualNetwork` reaches the world: built with `shared()`, `hostOnly()` or `bridged(name)`, then the other
+methods.
+
+### VirtualNetworkOptions.shared
+
+```ceesafe
+public fn shared() -> VirtualNetworkOptions
+```
+
+Out through the computer's own connection (NAT), with its DHCP and DNS: the computer is the network's router.
+
+### VirtualNetworkOptions.hostOnly
+
+```ceesafe
+public fn hostOnly() -> VirtualNetworkOptions
+```
+
+The computer and its virtual machines only.
+
+### VirtualNetworkOptions.bridged
+
+```ceesafe
+public fn bridged(name: StringView) -> VirtualNetworkOptions
+```
+
+On the network of the physical interface `name` (one of `VirtualNetwork.bridgeableInterfaces()`).
+
+### VirtualNetworkOptions.isolated
+
+```ceesafe
+public fn isolated(this) -> VirtualNetworkOptions
+```
+
+The interface cannot reach the network's other interfaces (other VMs).
+
+### VirtualNetworkOptions.macAddress
+
+```ceesafe
+public fn macAddress(this, mac: [u8; 6]) -> VirtualNetworkOptions
+```
+
+Frames carry this MAC address (a VM's saved card); without it, the system gives one (`macAddress()`).
+
+### VirtualNetworkOptions.subnet
+
+```ceesafe
+public fn subnet(this, start: StringView, end: StringView, mask: StringView) -> VirtualNetworkOptions
+```
+
+The addresses DHCP hands out, `start` to `end`, with `mask` (shared and host-only): "192.168.70.1",
+"192.168.70.254", "255.255.255.0". The computer takes `start`.
+
+## struct VirtualSubnet
+
+```ceesafe
+public struct VirtualSubnet {
+    public address: [u8; 4];
+    public mask: [u8; 4];
+}
+```
+
+The computer's address on a shared or host-only network, and its mask (zeros when the system does not say).
+
+## struct VirtualNetwork
+
+```ceesafe
+@noncopy
+public struct VirtualNetwork {
+    drop { … }
+}
+```
+
+A virtual Ethernet interface (ADR 0300). Its drop stops it. One thread reads; `writer()` gives a handle another
+thread writes with.
+
+### VirtualNetwork.start
+
+```ceesafe
+public fn start(options: VirtualNetworkOptions) -> Result<VirtualNetwork, IoError>
+```
+
+Starts the interface; it waits until the system has made it (a moment, the first time a network is made).
+Safety: the runtime reads the options' text and MAC and writes the 24 bytes of `info` during the call only.
+
+### VirtualNetwork.macAddress
+
+```ceesafe
+public fn macAddress(borrow this) -> [u8; 6]
+```
+
+The MAC address the interface's frames carry.
+
+### VirtualNetwork.mtu
+
+```ceesafe
+public fn mtu(borrow this) -> u32
+```
+
+The largest IP packet a frame carries.
+
+### VirtualNetwork.maxPacketSize
+
+```ceesafe
+public fn maxPacketSize(borrow this) -> u32
+```
+
+The largest frame, its Ethernet header included.
+
+### VirtualNetwork.subnet
+
+```ceesafe
+public fn subnet(borrow this) -> VirtualSubnet
+```
+
+The computer's address on the network, and its mask.
+
+### VirtualNetwork.read
+
+```ceesafe
+public fn read(borrow this, frames: borrow mut Vector<Vector<u8>>) -> Result<void, IoError>
+```
+
+Appends the waiting frames to `frames`, at most 64; none waiting is not an error.
+Safety: the runtime writes at most the buffer's length.
+
+### VirtualNetwork.write
+
+```ceesafe
+public fn write(borrow this, frame: Slice<u8>) -> Result<void, IoError>
+```
+
+Sends one Ethernet frame.
+Safety: the runtime reads the frame during the call only.
+
+### VirtualNetwork.wait
+
+```ceesafe
+public fn wait(borrow this, timeoutMs: u32) -> Result<bool, IoError>
+```
+
+Waits until frames arrive (true) or `timeoutMs` has passed (false). Read until none is left after each true:
+frames that arrive later wake the next wait.
+Safety: the runtime waits on its own state.
+
+### VirtualNetwork.writer
+
+```ceesafe
+public fn writer(borrow this) -> VirtualNetworkWriter
+```
+
+A handle that writes frames from another thread; it fails with `BadDescriptor` once the interface is stopped.
+
+### VirtualNetwork.bridgeableInterfaces
+
+```ceesafe
+public fn bridgeableInterfaces() -> Result<Vector<String>, IoError>
+```
+
+The physical interfaces a bridged interface can be on ("en0", ...).
+Safety: the runtime writes at most the vector's length and says the length it needs.
+
+## struct VirtualNetworkWriter
+
+```ceesafe
+public struct VirtualNetworkWriter
+```
+
+Writes frames to a `VirtualNetwork` from another thread (vmnet's writes are safe beside its reads).
+
+### VirtualNetworkWriter.write
+
+```ceesafe
+public fn write(borrow this, frame: Slice<u8>) -> Result<void, IoError>
+```
+
+Sends one Ethernet frame; `BadDescriptor` once the interface is stopped.
+Safety: the runtime reads the frame during the call only, and refuses a stopped interface's handle.
 
 ## enum WindowError
 

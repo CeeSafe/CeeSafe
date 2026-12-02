@@ -1,0 +1,222 @@
+// Virtual network interfaces (type-system.md §26.26, ADR 0300): an Ethernet interface on a network the computer
+// makes for virtual machines, whose frames a program reads and writes, as a VM's network card would. macOS: vmnet
+// (shared: NAT through the Mac, its DHCP and DNS; host-only; bridged onto a physical interface), which needs the
+// `com.apple.security.virtualization` entitlement (the system's refusal is `PermissionDenied`). Elsewhere, and in the
+// interpreter, `Unsupported`.
+
+extern "C" {
+    fn ceesafe_vnet_start(mode: u32, flags: u32, text: *u8, length: u64, mac: *u8, info: *mut u8) -> i64;
+    fn ceesafe_vnet_read(handle: i64, into: *mut u8, capacity: u64) -> i64;
+    fn ceesafe_vnet_write(handle: i64, frame: *u8, length: u64) -> i64;
+    fn ceesafe_vnet_wait(handle: i64, timeoutMs: u32) -> i64;
+    fn ceesafe_vnet_stop(handle: i64);
+    fn ceesafe_vnet_bridgeable(into: *mut u8, capacity: u64) -> i64;
+}
+
+/// How a `VirtualNetwork` reaches the world: built with `shared()`, `hostOnly()` or `bridged(name)`, then the other
+/// methods.
+public struct VirtualNetworkOptions {
+    private mode: u32;
+    private bridge: String;
+    private isolate: bool;
+    private ownMacBytes: [u8; 6];
+    private ownMac: bool;
+    private range: String;
+
+    fn of(mode: u32) -> VirtualNetworkOptions => VirtualNetworkOptions {
+        mode: mode,
+        bridge: String.create(),
+        isolate: false,
+        ownMacBytes: [0u8; 6],
+        ownMac: false,
+        range: String.create(),
+    };
+
+    /// Out through the computer's own connection (NAT), with its DHCP and DNS: the computer is the network's router.
+    public fn shared() -> VirtualNetworkOptions => VirtualNetworkOptions.of(1001);
+    /// The computer and its virtual machines only.
+    public fn hostOnly() -> VirtualNetworkOptions => VirtualNetworkOptions.of(1000);
+    /// On the network of the physical interface `name` (one of `VirtualNetwork.bridgeableInterfaces()`).
+    public fn bridged(name: StringView) -> VirtualNetworkOptions {
+        var o = VirtualNetworkOptions.of(1002);
+        let _ = o.bridge.append(name);
+        return o;
+    }
+
+    /// The interface cannot reach the network's other interfaces (other VMs).
+    public fn isolated(this) -> VirtualNetworkOptions {
+        var o = this;
+        o.isolate = true;
+        return o;
+    }
+
+    /// Frames carry this MAC address (a VM's saved card); without it, the system gives one (`macAddress()`).
+    public fn macAddress(this, mac: [u8; 6]) -> VirtualNetworkOptions {
+        var o = this;
+        o.ownMacBytes = mac;
+        o.ownMac = true;
+        return o;
+    }
+
+    /// The addresses DHCP hands out, `start` to `end`, with `mask` (shared and host-only): "192.168.70.1",
+    /// "192.168.70.254", "255.255.255.0". The computer takes `start`.
+    public fn subnet(this, start: StringView, end: StringView, mask: StringView) -> VirtualNetworkOptions {
+        var o = this;
+        o.range.clear();
+        let _ = o.range.add().text(start).text(" ").text(end).text(" ").text(mask).done();
+        return o;
+    }
+}
+
+/// The computer's address on a shared or host-only network, and its mask (zeros when the system does not say).
+public struct VirtualSubnet {
+    public address: [u8; 4];
+    public mask: [u8; 4];
+}
+
+/// A virtual Ethernet interface (ADR 0300). Its drop stops it. One thread reads; `writer()` gives a handle another
+/// thread writes with.
+@noncopy
+public struct VirtualNetwork {
+    private handle: i64;
+    private mac: [u8; 6];
+    private mtuValue: u32;
+    private maxPacket: u32;
+    private subnetValue: VirtualSubnet;
+
+    /// Safety: the handle is the runtime's, given back once; the runtime refuses a stale one.
+    drop {
+        unsafe { ceesafe_vnet_stop(this.handle); }
+    }
+
+    /// Starts the interface; it waits until the system has made it (a moment, the first time a network is made).
+    /// Safety: the runtime reads the options' text and MAC and writes the 24 bytes of `info` during the call only.
+    public fn start(options: VirtualNetworkOptions) -> Result<VirtualNetwork, IoError> {
+        var info = Vector<u8>.create();
+        if (info.resize(24, 0).isErr()) {
+            return Err(IoError.OutOfMemory);
+        }
+        let text = if (options.mode == 1002) options.bridge.view() else options.range.view();
+        let flags = (if (options.isolate) 1u32 else 0) | (if (options.ownMac) 2u32 else 0);
+        let handle = unsafe {
+            ceesafe_vnet_start(options.mode, flags, text.ptr, text.length as u64, options.ownMacBytes[..].ptr, info.viewMut().ptr)
+        };
+        if (handle < 0) {
+            return Err(HostServices.hostError(handle));
+        }
+        var mac = [0u8; 6];
+        for (i in 0..6usize) {
+            mac[i] = info[i];
+        }
+        let mtu = (info[8] as u32) | ((info[9] as u32) << 8) | ((info[10] as u32) << 16) | ((info[11] as u32) << 24);
+        let max = (info[12] as u32) | ((info[13] as u32) << 8) | ((info[14] as u32) << 16) | ((info[15] as u32) << 24);
+        return Ok(VirtualNetwork {
+            handle: handle,
+            mac: mac,
+            mtuValue: mtu,
+            maxPacket: max,
+            subnetValue: VirtualSubnet {
+                address: [info[16], info[17], info[18], info[19]],
+                mask: [info[20], info[21], info[22], info[23]],
+            },
+        });
+    }
+
+    /// The MAC address the interface's frames carry.
+    public fn macAddress(borrow this) -> [u8; 6] => this.mac;
+    /// The largest IP packet a frame carries.
+    public fn mtu(borrow this) -> u32 => this.mtuValue;
+    /// The largest frame, its Ethernet header included.
+    public fn maxPacketSize(borrow this) -> u32 => this.maxPacket;
+    /// The computer's address on the network, and its mask.
+    public fn subnet(borrow this) -> VirtualSubnet => this.subnetValue;
+
+    /// Appends the waiting frames to `frames`, at most 64; none waiting is not an error.
+    /// Safety: the runtime writes at most the buffer's length.
+    public fn read(borrow this, frames: borrow mut Vector<Vector<u8>>) -> Result<void, IoError> {
+        for (k in 0..64usize) {
+            let _ = k;
+            var buffer = Vector<u8>.create();
+            if (buffer.resize(this.maxPacket as usize + 64, 0).isErr()) {
+                return Err(IoError.OutOfMemory);
+            }
+            let n = unsafe { ceesafe_vnet_read(this.handle, buffer.viewMut().ptr, buffer.length as u64) };
+            if (n < 0) {
+                return Err(HostServices.hostError(n));
+            }
+            if (n == 0) {
+                return Ok();
+            }
+            buffer.truncate(truncate<usize>(n));
+            if (frames.push(buffer).isErr()) {
+                return Err(IoError.OutOfMemory);
+            }
+        }
+        return Ok();
+    }
+
+    /// Sends one Ethernet frame.
+    /// Safety: the runtime reads the frame during the call only.
+    public fn write(borrow this, frame: Slice<u8>) -> Result<void, IoError> {
+        let r = unsafe { ceesafe_vnet_write(this.handle, frame.ptr, frame.length as u64) };
+        return if (r < 0) Err(HostServices.hostError(r)) else Ok();
+    }
+
+    /// Waits until frames arrive (true) or `timeoutMs` has passed (false). Read until none is left after each true:
+    /// frames that arrive later wake the next wait.
+    /// Safety: the runtime waits on its own state.
+    public fn wait(borrow this, timeoutMs: u32) -> Result<bool, IoError> {
+        let r = unsafe { ceesafe_vnet_wait(this.handle, timeoutMs) };
+        return if (r < 0) Err(HostServices.hostError(r)) else Ok(r == 1);
+    }
+
+    /// A handle that writes frames from another thread; it fails with `BadDescriptor` once the interface is stopped.
+    public fn writer(borrow this) -> VirtualNetworkWriter => VirtualNetworkWriter { handle: this.handle };
+
+    /// The physical interfaces a bridged interface can be on ("en0", ...).
+    /// Safety: the runtime writes at most the vector's length and says the length it needs.
+    public fn bridgeableInterfaces() -> Result<Vector<String>, IoError> {
+        var bytes = Vector<u8>.create();
+        loop {
+            let n = unsafe { ceesafe_vnet_bridgeable(bytes.viewMut().ptr, bytes.length as u64) };
+            if (n < 0) {
+                return Err(HostServices.hostError(n));
+            }
+            let needed = truncate<usize>(n);
+            if (needed <= bytes.length) {
+                bytes.truncate(needed);
+                break;
+            }
+            if (bytes.resize(needed, 0).isErr()) {
+                return Err(IoError.OutOfMemory);
+            }
+        }
+        var names = Vector<String>.create();
+        var start: usize = 0;
+        for (i in 0..bytes.length) {
+            if (bytes[i] == 0) {
+                match (StringView.fromUtf8(bytes.view()[start..i])) {
+                    Some(view) => {
+                        var name = String.create();
+                        if (name.append(view).isOk()) { let _ = names.push(name); }
+                    }
+                    null => {}
+                }
+                start = i + 1;
+            }
+        }
+        return Ok(names);
+    }
+}
+
+/// Writes frames to a `VirtualNetwork` from another thread (vmnet's writes are safe beside its reads).
+public struct VirtualNetworkWriter {
+    private handle: i64;
+
+    /// Sends one Ethernet frame; `BadDescriptor` once the interface is stopped.
+    /// Safety: the runtime reads the frame during the call only, and refuses a stopped interface's handle.
+    public fn write(borrow this, frame: Slice<u8>) -> Result<void, IoError> {
+        let r = unsafe { ceesafe_vnet_write(this.handle, frame.ptr, frame.length as u64) };
+        return if (r < 0) Err(HostServices.hostError(r)) else Ok();
+    }
+}

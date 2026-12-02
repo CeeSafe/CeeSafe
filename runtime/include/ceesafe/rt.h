@@ -2262,6 +2262,19 @@ int64_t ceesafe_async_unix_connect(const uint8_t *path, uint64_t length);
 int64_t ceesafe_async_op_unix_connect(void *op, const uint8_t *path, uint64_t length);
 int64_t ceesafe_async_unix_peer_user(int32_t fd, uint32_t *user);
 int64_t ceesafe_async_unix_unlink(const uint8_t *path, uint64_t length);
+/* Virtual network interfaces (ADR 0300, ceesafe_rt_vnet.c; macOS's vmnet, -EOPNOTSUPP elsewhere). start: mode 1000
+ * shared, 1001 host-only, 1002 bridged; flags 1 isolated, 2 the program's own MAC (`mac`, 6 bytes); `text` is the
+ * bridged interface's name or "START END MASK" (may be empty); writes 24 bytes of `info` (MAC, 2 zero, MTU u32, largest
+ * packet u32, the host's address, the mask) and returns a handle. read: one frame into `into`, its length, 0 when none
+ * waits. wait: 1 when packets became available since the last wait, 0 after `timeout_ms`. bridgeable: the interface
+ * names, each ended by a zero byte, and the length they need. Errors are negated errnos (EACCES: refused). */
+int64_t ceesafe_vnet_start(uint32_t mode, uint32_t flags, const uint8_t *text, uint64_t text_length, const uint8_t *mac,
+                           uint8_t *info);
+int64_t ceesafe_vnet_read(int64_t handle, uint8_t *into, uint64_t capacity);
+int64_t ceesafe_vnet_write(int64_t handle, const uint8_t *frame, uint64_t length);
+int64_t ceesafe_vnet_wait(int64_t handle, uint32_t timeout_ms);
+void ceesafe_vnet_stop(int64_t handle);
+int64_t ceesafe_vnet_bridgeable(uint8_t *into, uint64_t capacity);
 /* A socket's own (peer 0) or its peer's (peer 1) address: its 16 bytes and scope written, the result
  * (family << 16) | port, or a negated errno. IPv4-mapped IPv6 addresses are reported as IPv4. */
 int64_t ceesafe_async_socket_name(int32_t fd, uint32_t peer, uint8_t *bytes, uint32_t *scope);

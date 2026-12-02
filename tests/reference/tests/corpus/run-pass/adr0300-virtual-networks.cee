@@ -1,0 +1,30 @@
+// Virtual network interfaces (ADR 0300). A corpus program is not signed with com.apple.security.virtualization, so
+// on macOS the system refuses the interface (PermissionDenied); elsewhere, and in the interpreter, there is no vmnet
+// (Unsupported). Either way no interface is made, and the program says so the same way. The options' builder is
+// used in full (shared with a subnet and a MAC, host-only isolated, bridged), and the list of bridgeable interfaces
+// answers (a list on macOS, Unsupported elsewhere).
+
+fn refusedOrMissing(r: Result<VirtualNetwork, IoError>) -> StringView => match (r) {
+    Ok(_) => "made (a signed program?)",
+    Err(IoError.PermissionDenied) => "refused or unsupported",
+    Err(IoError.Unsupported) => "refused or unsupported",
+    Err(_) => "another error",
+};
+
+fn main() {
+    let shared = VirtualNetworkOptions.shared()
+        .subnet("192.168.70.1", "192.168.70.254", "255.255.255.0")
+        .macAddress([0x52u8, 0x54, 0x00, 0x12, 0x34, 0x56]);
+    Console.writeLine(refusedOrMissing(VirtualNetwork.start(shared)));
+    Console.writeLine(refusedOrMissing(VirtualNetwork.start(VirtualNetworkOptions.hostOnly().isolated())));
+    Console.writeLine(refusedOrMissing(VirtualNetwork.start(VirtualNetworkOptions.bridged("en0"))));
+    Console.writeLine(match (VirtualNetwork.bridgeableInterfaces()) {
+        Ok(_) => "bridgeable: answered",
+        Err(IoError.Unsupported) => "bridgeable: answered",
+        Err(_) => "bridgeable: failed",
+    });
+}
+// expect-stdout: refused or unsupported
+// expect-stdout: refused or unsupported
+// expect-stdout: refused or unsupported
+// expect-stdout: bridgeable: answered

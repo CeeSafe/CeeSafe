@@ -98,9 +98,14 @@ public struct VirtualNetwork {
         }
         let text = if (options.mode == 1002) options.bridge.view() else options.range.view();
         let flags = (if (options.isolate) 1u32 else 0) | (if (options.ownMac) 2u32 else 0);
-        let handle = unsafe {
-            ceesafe_vnet_start(options.mode, flags, text.ptr, text.length as u64, options.ownMacBytes[..].ptr, info.viewMut().ptr)
-        };
+        let handle = unsafe { ceesafe_vnet_start(
+            options.mode,
+            flags,
+            text.ptr,
+            text.length as u64,
+            options.ownMacBytes[..].ptr,
+            info.viewMut().ptr,
+        ) };
         if (handle < 0) {
             return Err(HostServices.hostError(handle));
         }

@@ -332,6 +332,9 @@ uint32_t ceesafe_io_kind(int32_t error) {
 #endif
     case EMFILE: case ENFILE: return CEE_IO_TOO_MANY_OPEN_FILES; /* ADR 0104 */
     case EBADF: return CEE_IO_BAD_DESCRIPTOR; /* ADR 0221 §2.2 */
+#ifdef ELOOP
+    case ELOOP: return CEE_IO_SYMBOLIC_LINK; /* ADR 0299 §2.3 */
+#endif
     default: return CEE_IO_OTHER;
     }
 }
@@ -7291,3 +7294,531 @@ int64_t ceesafe_async_unix_unlink(const uint8_t *path, uint64_t length) {
     return -(int64_t)EAFNOSUPPORT;
 }
 #endif
+
+/* ---- File status, symbolic links, owners, times, open options, directory entries, volumes (ADR 0299) ----------------
+ *
+ * Every function takes a path as (bytes, length) and returns 0 (or a length) or a negated errno. `links` 1 asks that no
+ * symbolic link anywhere in the path be followed (ADR 0299 §2.4): the path's parent is opened refusing links on the way
+ * (macOS O_NOFOLLOW_ANY; Linux openat2's RESOLVE_NO_SYMLINKS) and the last name is acted on relative to it without
+ * following it (AT_SYMLINK_NOFOLLOW, O_NOFOLLOW); a link on the way is ELOOP (IoError.SymbolicLink). Elsewhere that
+ * request is EOPNOTSUPP, never a silent follow. Windows: every function here is EOPNOTSUPP for now (ADR 0299 §2.6). */
+
+#ifndef _WIN32
+
+#include <dirent.h>
+#include <sys/statvfs.h>
+#if defined(__linux__)
+#include <sys/syscall.h>
+#if defined(__has_include)
+#if __has_include(<linux/openat2.h>)
+#include <linux/openat2.h>
+#define CEE_HAVE_OPENAT2 1
+#endif
+#endif
+#endif
+
+#if defined(__APPLE__) && !defined(O_NOFOLLOW_ANY)
+#define O_NOFOLLOW_ANY 0x20000000
+#endif
+
+/* A directory opened refusing symbolic links anywhere in `path`, or -errno. */
+static int cee_fs_open_dir_nolinks(const char *path) {
+#if defined(__APPLE__)
+    int fd;
+    do {
+        fd = open(path, O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW_ANY);
+    } while (fd < 0 && errno == EINTR);
+    return fd < 0 ? -errno : fd;
+#elif defined(__linux__) && defined(SYS_openat2) && defined(CEE_HAVE_OPENAT2)
+    struct open_how how;
+    memset(&how, 0, sizeof how);
+    how.flags = O_RDONLY | O_DIRECTORY | O_CLOEXEC;
+    how.resolve = RESOLVE_NO_SYMLINKS;
+    long fd;
+    do {
+        fd = syscall(SYS_openat2, AT_FDCWD, path, &how, sizeof how);
+    } while (fd < 0 && errno == EINTR);
+    return fd < 0 ? -errno : (int)fd;
+#else
+    (void)path;
+    return -EOPNOTSUPP;
+#endif
+}
+
+/* Where a path's last name is: a directory descriptor (AT_FDCWD, or one opened refusing links when `links`) and the
+   name in it. `name` is a copy of the last name ("." for "/"). Returns 0 or -errno; `*dir` is to be given to
+   cee_fs_close_at. */
+static int cee_fs_at(const char *path, int links, int *dir, char name[4096]) {
+    *dir = AT_FDCWD;
+    if (!links) {
+        strcpy(name, path);
+        return 0;
+    }
+    char parent[4096];
+    strcpy(parent, path);
+    size_t n = strlen(parent);
+    while (n > 1 && parent[n - 1] == '/') {
+        parent[--n] = 0;
+    }
+    char *slash = strrchr(parent, '/');
+    if (slash == NULL) {
+        strcpy(name, parent);
+        strcpy(parent, ".");
+    } else if (slash == parent) {
+        strcpy(name, slash[1] != 0 ? slash + 1 : ".");
+        strcpy(parent, "/");
+    } else {
+        strcpy(name, slash + 1);
+        *slash = 0;
+    }
+    int fd = cee_fs_open_dir_nolinks(parent);
+    if (fd < 0) {
+        return fd;
+    }
+    *dir = fd;
+    return 0;
+}
+
+static void cee_fs_close_at(int dir) {
+    if (dir != AT_FDCWD) {
+        (void)close(dir);
+    }
+}
+
+static uint32_t cee_fs_kind(mode_t mode) {
+    switch (mode & S_IFMT) {
+    case S_IFREG: return 0;
+    case S_IFDIR: return 1;
+    case S_IFLNK: return 2;
+    case S_IFIFO: return 3;
+    case S_IFSOCK: return 4;
+    case S_IFCHR: return 5;
+    case S_IFBLK: return 6;
+    default: return 7;
+    }
+}
+
+static void cee_fs_put64(uint8_t *out, size_t at, uint64_t v) { memcpy(out + at, &v, 8); }
+static void cee_fs_put32(uint8_t *out, size_t at, uint32_t v) { memcpy(out + at, &v, 4); }
+
+/* The 136 bytes lib/std's FileStatus is read from (little-endian, as the host's): 0 kind, 4 permissions, 8 size,
+   16 allocated, 24 links, 32 user, 36 group, 40 inode, 48 device, 56 special device, 64 block size, 68 1 when the
+   birth time is known, then (seconds i64, nanoseconds u32, 4 zero) for access 72, modification 88, change 104,
+   birth 120. */
+static void cee_fs_fill(const struct stat *st, uint8_t *out) {
+    memset(out, 0, 136);
+    cee_fs_put32(out, 0, cee_fs_kind(st->st_mode));
+    cee_fs_put32(out, 4, (uint32_t)(st->st_mode & 07777));
+    cee_fs_put64(out, 8, (uint64_t)st->st_size);
+    cee_fs_put64(out, 16, (uint64_t)st->st_blocks * 512u);
+    cee_fs_put64(out, 24, (uint64_t)st->st_nlink);
+    cee_fs_put32(out, 32, (uint32_t)st->st_uid);
+    cee_fs_put32(out, 36, (uint32_t)st->st_gid);
+    cee_fs_put64(out, 40, (uint64_t)st->st_ino);
+    cee_fs_put64(out, 48, (uint64_t)st->st_dev);
+    cee_fs_put64(out, 56, (uint64_t)st->st_rdev);
+    cee_fs_put32(out, 64, (uint32_t)st->st_blksize);
+#if defined(__APPLE__)
+    struct timespec a = st->st_atimespec, m = st->st_mtimespec, c = st->st_ctimespec, b = st->st_birthtimespec;
+    cee_fs_put32(out, 68, 1u);
+#else
+    struct timespec a = st->st_atim, m = st->st_mtim, c = st->st_ctim, b = {0, 0};
+#endif
+    cee_fs_put64(out, 72, (uint64_t)(int64_t)a.tv_sec);
+    cee_fs_put32(out, 80, (uint32_t)a.tv_nsec);
+    cee_fs_put64(out, 88, (uint64_t)(int64_t)m.tv_sec);
+    cee_fs_put32(out, 96, (uint32_t)m.tv_nsec);
+    cee_fs_put64(out, 104, (uint64_t)(int64_t)c.tv_sec);
+    cee_fs_put32(out, 112, (uint32_t)c.tv_nsec);
+    cee_fs_put64(out, 120, (uint64_t)(int64_t)b.tv_sec);
+    cee_fs_put32(out, 128, (uint32_t)b.tv_nsec);
+}
+
+int64_t ceesafe_host_fs_status(uint8_t const *path, uint64_t length, uint32_t follow, uint32_t links, uint8_t *out) {
+    char name[4096];
+    if (!ceesafe_c_path(ceesafe_host_text(path, length), name)) return -(int64_t)EINVAL;
+    if (links && follow) return -(int64_t)EINVAL; /* refusing links and following the last: no such request */
+    int dir;
+    char last[4096];
+    int r = cee_fs_at(name, (int)links, &dir, last);
+    if (r < 0) return r;
+    struct stat st;
+    r = fstatat(dir, last, &st, follow ? 0 : AT_SYMLINK_NOFOLLOW);
+    int error = errno;
+    cee_fs_close_at(dir);
+    if (r != 0) return -(int64_t)error;
+    cee_fs_fill(&st, out);
+    return 0;
+}
+
+int64_t ceesafe_host_file_status(void const *file, uint8_t *out) {
+    struct stat st;
+    if (fstat(*(const int32_t *)file, &st) != 0) return -(int64_t)errno;
+    cee_fs_fill(&st, out);
+    return 0;
+}
+
+int64_t ceesafe_host_fs_symlink(uint8_t const *target, uint64_t targetLength, uint8_t const *path, uint64_t length,
+                                uint32_t links) {
+    char to[4096], name[4096], last[4096];
+    if (!ceesafe_c_path(ceesafe_host_text(target, targetLength), to)) return -(int64_t)EINVAL;
+    if (!ceesafe_c_path(ceesafe_host_text(path, length), name)) return -(int64_t)EINVAL;
+    int dir;
+    int r = cee_fs_at(name, (int)links, &dir, last);
+    if (r < 0) return r;
+    r = symlinkat(to, dir, last);
+    int error = errno;
+    cee_fs_close_at(dir);
+    return r == 0 ? 0 : -(int64_t)error;
+}
+
+/* The link's target into `into` (its bytes as stored); the length it has, which may exceed `capacity`. */
+int64_t ceesafe_host_fs_readlink(uint8_t const *path, uint64_t length, uint32_t links, uint8_t *into, uint64_t capacity) {
+    char name[4096], last[4096], target[4096];
+    if (!ceesafe_c_path(ceesafe_host_text(path, length), name)) return -(int64_t)EINVAL;
+    int dir;
+    int r = cee_fs_at(name, (int)links, &dir, last);
+    if (r < 0) return r;
+    ssize_t n = readlinkat(dir, last, target, sizeof target);
+    int error = errno;
+    cee_fs_close_at(dir);
+    if (n < 0) return -(int64_t)error;
+    if ((uint64_t)n <= capacity) memcpy(into, target, (size_t)n);
+    return (int64_t)n;
+}
+
+int64_t ceesafe_host_fs_chown(uint8_t const *path, uint64_t length, int64_t user, int64_t group, uint32_t follow,
+                              uint32_t links) {
+    char name[4096], last[4096];
+    if (!ceesafe_c_path(ceesafe_host_text(path, length), name)) return -(int64_t)EINVAL;
+    if (links && follow) return -(int64_t)EINVAL;
+    int dir;
+    int r = cee_fs_at(name, (int)links, &dir, last);
+    if (r < 0) return r;
+    r = fchownat(dir, last, user < 0 ? (uid_t)-1 : (uid_t)user, group < 0 ? (gid_t)-1 : (gid_t)group,
+                 follow ? 0 : AT_SYMLINK_NOFOLLOW);
+    int error = errno;
+    cee_fs_close_at(dir);
+    return r == 0 ? 0 : -(int64_t)error;
+}
+
+/* `how`: 0 keep (UTIME_OMIT), 1 now (UTIME_NOW), 2 the time given. */
+static struct timespec cee_fs_time(uint32_t how, int64_t seconds, uint32_t nanoseconds) {
+    struct timespec t;
+    t.tv_sec = (time_t)seconds;
+    t.tv_nsec = how == 0 ? UTIME_OMIT : how == 1 ? UTIME_NOW : (long)nanoseconds;
+    return t;
+}
+
+int64_t ceesafe_host_fs_utimes(uint8_t const *path, uint64_t length, uint32_t accessedHow, int64_t accessedSeconds,
+                               uint32_t accessedNanoseconds, uint32_t modifiedHow, int64_t modifiedSeconds,
+                               uint32_t modifiedNanoseconds, uint32_t follow, uint32_t links) {
+    char name[4096], last[4096];
+    if (!ceesafe_c_path(ceesafe_host_text(path, length), name)) return -(int64_t)EINVAL;
+    if (links && follow) return -(int64_t)EINVAL;
+    struct timespec times[2] = {cee_fs_time(accessedHow, accessedSeconds, accessedNanoseconds),
+                                cee_fs_time(modifiedHow, modifiedSeconds, modifiedNanoseconds)};
+    int dir;
+    int r = cee_fs_at(name, (int)links, &dir, last);
+    if (r < 0) return r;
+    r = utimensat(dir, last, times, follow ? 0 : AT_SYMLINK_NOFOLLOW);
+    int error = errno;
+    cee_fs_close_at(dir);
+    return r == 0 ? 0 : -(int64_t)error;
+}
+
+int64_t ceesafe_host_file_utimes(void const *file, uint32_t accessedHow, int64_t accessedSeconds,
+                                 uint32_t accessedNanoseconds, uint32_t modifiedHow, int64_t modifiedSeconds,
+                                 uint32_t modifiedNanoseconds) {
+    struct timespec times[2] = {cee_fs_time(accessedHow, accessedSeconds, accessedNanoseconds),
+                                cee_fs_time(modifiedHow, modifiedSeconds, modifiedNanoseconds)};
+    return futimens(*(const int32_t *)file, times) == 0 ? 0 : -(int64_t)errno;
+}
+
+int64_t ceesafe_host_fs_chmod(uint8_t const *path, uint64_t length, uint32_t mode, uint32_t follow, uint32_t links) {
+    char name[4096], last[4096];
+    if (!ceesafe_c_path(ceesafe_host_text(path, length), name)) return -(int64_t)EINVAL;
+    if (links && follow) return -(int64_t)EINVAL;
+    int dir;
+    int r = cee_fs_at(name, (int)links, &dir, last);
+    if (r < 0) return r;
+    r = fchmodat(dir, last, (mode_t)(mode & 07777), follow ? 0 : AT_SYMLINK_NOFOLLOW);
+    int error = errno;
+    cee_fs_close_at(dir);
+#if defined(__linux__)
+    if (r != 0 && !follow && error == ENOTSUP) error = EOPNOTSUPP; /* Linux changes no link's own mode */
+#endif
+    return r == 0 ? 0 : -(int64_t)error;
+}
+
+/* `directory` 1: rmdir. */
+int64_t ceesafe_host_fs_unlink(uint8_t const *path, uint64_t length, uint32_t directory, uint32_t links) {
+    char name[4096], last[4096];
+    if (!ceesafe_c_path(ceesafe_host_text(path, length), name)) return -(int64_t)EINVAL;
+    int dir;
+    int r = cee_fs_at(name, (int)links, &dir, last);
+    if (r < 0) return r;
+    r = unlinkat(dir, last, directory ? AT_REMOVEDIR : 0);
+    int error = errno;
+    cee_fs_close_at(dir);
+    return r == 0 ? 0 : -(int64_t)error;
+}
+
+int64_t ceesafe_host_fs_mkdir(uint8_t const *path, uint64_t length, uint32_t mode, uint32_t links) {
+    char name[4096], last[4096];
+    if (!ceesafe_c_path(ceesafe_host_text(path, length), name)) return -(int64_t)EINVAL;
+    int dir;
+    int r = cee_fs_at(name, (int)links, &dir, last);
+    if (r < 0) return r;
+    r = mkdirat(dir, last, (mode_t)(mode & 07777));
+    int error = errno;
+    cee_fs_close_at(dir);
+    return r == 0 ? 0 : -(int64_t)error;
+}
+
+int64_t ceesafe_host_fs_rename(uint8_t const *from, uint64_t fromLength, uint8_t const *to, uint64_t toLength,
+                               uint32_t links) {
+    char a[4096], b[4096], lastA[4096], lastB[4096];
+    if (!ceesafe_c_path(ceesafe_host_text(from, fromLength), a)) return -(int64_t)EINVAL;
+    if (!ceesafe_c_path(ceesafe_host_text(to, toLength), b)) return -(int64_t)EINVAL;
+    int dirA, dirB;
+    int r = cee_fs_at(a, (int)links, &dirA, lastA);
+    if (r < 0) return r;
+    r = cee_fs_at(b, (int)links, &dirB, lastB);
+    if (r < 0) {
+        cee_fs_close_at(dirA);
+        return r;
+    }
+    r = renameat(dirA, lastA, dirB, lastB);
+    int error = errno;
+    cee_fs_close_at(dirA);
+    cee_fs_close_at(dirB);
+    return r == 0 ? 0 : -(int64_t)error;
+}
+
+int64_t ceesafe_host_fs_link(uint8_t const *existing, uint64_t existingLength, uint8_t const *made, uint64_t madeLength,
+                             uint32_t links) {
+    char a[4096], b[4096], lastA[4096], lastB[4096];
+    if (!ceesafe_c_path(ceesafe_host_text(existing, existingLength), a)) return -(int64_t)EINVAL;
+    if (!ceesafe_c_path(ceesafe_host_text(made, madeLength), b)) return -(int64_t)EINVAL;
+    int dirA, dirB;
+    int r = cee_fs_at(a, (int)links, &dirA, lastA);
+    if (r < 0) return r;
+    r = cee_fs_at(b, (int)links, &dirB, lastB);
+    if (r < 0) {
+        cee_fs_close_at(dirA);
+        return r;
+    }
+    r = linkat(dirA, lastA, dirB, lastB, 0); /* 0: a link named `existing` is linked itself, not its target */
+    int error = errno;
+    cee_fs_close_at(dirA);
+    cee_fs_close_at(dirB);
+    return r == 0 ? 0 : -(int64_t)error;
+}
+
+/* A directory's entries into `into`, each: inode (8 bytes), kind (1: cee_fs_kind's, 7 when the system does not say),
+   the name's length (2), the name; "." and ".." left out. The length they need, which may exceed `capacity`. */
+int64_t ceesafe_host_fs_entries(uint8_t const *path, uint64_t length, uint32_t links, uint8_t *into, uint64_t capacity) {
+    char name[4096];
+    if (!ceesafe_c_path(ceesafe_host_text(path, length), name)) return -(int64_t)EINVAL;
+    int fd;
+    if (links) {
+        fd = cee_fs_open_dir_nolinks(name);
+        if (fd < 0) return fd;
+    } else {
+        do {
+            fd = open(name, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+        } while (fd < 0 && errno == EINTR);
+        if (fd < 0) return -(int64_t)errno;
+    }
+    DIR *d = fdopendir(fd);
+    if (d == NULL) {
+        int error = errno;
+        (void)close(fd);
+        return -(int64_t)error;
+    }
+    uint64_t needed = 0;
+    for (;;) {
+        errno = 0;
+        struct dirent *e = readdir(d);
+        if (e == NULL) {
+            if (errno != 0) {
+                int error = errno;
+                (void)closedir(d);
+                return -(int64_t)error;
+            }
+            break;
+        }
+        if (strcmp(e->d_name, ".") == 0 || strcmp(e->d_name, "..") == 0) continue;
+        size_t n = strlen(e->d_name);
+        uint8_t kind = 7;
+#ifdef DT_REG
+        switch (e->d_type) {
+        case DT_REG: kind = 0; break;
+        case DT_DIR: kind = 1; break;
+        case DT_LNK: kind = 2; break;
+        case DT_FIFO: kind = 3; break;
+        case DT_SOCK: kind = 4; break;
+        case DT_CHR: kind = 5; break;
+        case DT_BLK: kind = 6; break;
+        default: kind = 7; break;
+        }
+#endif
+        if (needed + 11 + n <= capacity) {
+            uint64_t inode = (uint64_t)e->d_ino;
+            uint16_t nameLength = (uint16_t)n;
+            memcpy(into + needed, &inode, 8);
+            into[needed + 8] = kind;
+            memcpy(into + needed + 9, &nameLength, 2);
+            memcpy(into + needed + 11, e->d_name, n);
+        }
+        needed += 11 + n;
+    }
+    (void)closedir(d);
+    return (int64_t)needed;
+}
+
+/* statvfs into 64 bytes: block size, fragment size, blocks, free blocks, available blocks, files, free files,
+   longest name (each 8). */
+int64_t ceesafe_host_fs_volume(uint8_t const *path, uint64_t length, uint8_t *out) {
+    char name[4096];
+    if (!ceesafe_c_path(ceesafe_host_text(path, length), name)) return -(int64_t)EINVAL;
+    struct statvfs v;
+    if (statvfs(name, &v) != 0) return -(int64_t)errno;
+    cee_fs_put64(out, 0, (uint64_t)v.f_bsize);
+    cee_fs_put64(out, 8, (uint64_t)v.f_frsize);
+    cee_fs_put64(out, 16, (uint64_t)v.f_blocks);
+    cee_fs_put64(out, 24, (uint64_t)v.f_bfree);
+    cee_fs_put64(out, 32, (uint64_t)v.f_bavail);
+    cee_fs_put64(out, 40, (uint64_t)v.f_files);
+    cee_fs_put64(out, 48, (uint64_t)v.f_ffree);
+    cee_fs_put64(out, 56, (uint64_t)v.f_namemax);
+    return 0;
+}
+
+#else /* _WIN32: a later step (ADR 0299 §2.6) */
+
+int64_t ceesafe_host_fs_status(uint8_t const *path, uint64_t length, uint32_t follow, uint32_t links, uint8_t *out) {
+    (void)path; (void)length; (void)follow; (void)links; (void)out;
+    return -(int64_t)EOPNOTSUPP;
+}
+int64_t ceesafe_host_file_status(void const *file, uint8_t *out) {
+    (void)file; (void)out;
+    return -(int64_t)EOPNOTSUPP;
+}
+int64_t ceesafe_host_fs_symlink(uint8_t const *target, uint64_t targetLength, uint8_t const *path, uint64_t length,
+                                uint32_t links) {
+    (void)target; (void)targetLength; (void)path; (void)length; (void)links;
+    return -(int64_t)EOPNOTSUPP;
+}
+int64_t ceesafe_host_fs_readlink(uint8_t const *path, uint64_t length, uint32_t links, uint8_t *into, uint64_t capacity) {
+    (void)path; (void)length; (void)links; (void)into; (void)capacity;
+    return -(int64_t)EOPNOTSUPP;
+}
+int64_t ceesafe_host_fs_chown(uint8_t const *path, uint64_t length, int64_t user, int64_t group, uint32_t follow,
+                              uint32_t links) {
+    (void)path; (void)length; (void)user; (void)group; (void)follow; (void)links;
+    return -(int64_t)EOPNOTSUPP;
+}
+int64_t ceesafe_host_fs_utimes(uint8_t const *path, uint64_t length, uint32_t accessedHow, int64_t accessedSeconds,
+                               uint32_t accessedNanoseconds, uint32_t modifiedHow, int64_t modifiedSeconds,
+                               uint32_t modifiedNanoseconds, uint32_t follow, uint32_t links) {
+    (void)path; (void)length; (void)accessedHow; (void)accessedSeconds; (void)accessedNanoseconds; (void)modifiedHow;
+    (void)modifiedSeconds; (void)modifiedNanoseconds; (void)follow; (void)links;
+    return -(int64_t)EOPNOTSUPP;
+}
+int64_t ceesafe_host_file_utimes(void const *file, uint32_t accessedHow, int64_t accessedSeconds,
+                                 uint32_t accessedNanoseconds, uint32_t modifiedHow, int64_t modifiedSeconds,
+                                 uint32_t modifiedNanoseconds) {
+    (void)file; (void)accessedHow; (void)accessedSeconds; (void)accessedNanoseconds; (void)modifiedHow;
+    (void)modifiedSeconds; (void)modifiedNanoseconds;
+    return -(int64_t)EOPNOTSUPP;
+}
+int64_t ceesafe_host_fs_chmod(uint8_t const *path, uint64_t length, uint32_t mode, uint32_t follow, uint32_t links) {
+    (void)path; (void)length; (void)mode; (void)follow; (void)links;
+    return -(int64_t)EOPNOTSUPP;
+}
+int64_t ceesafe_host_fs_unlink(uint8_t const *path, uint64_t length, uint32_t directory, uint32_t links) {
+    (void)path; (void)length; (void)directory; (void)links;
+    return -(int64_t)EOPNOTSUPP;
+}
+int64_t ceesafe_host_fs_mkdir(uint8_t const *path, uint64_t length, uint32_t mode, uint32_t links) {
+    (void)path; (void)length; (void)mode; (void)links;
+    return -(int64_t)EOPNOTSUPP;
+}
+int64_t ceesafe_host_fs_rename(uint8_t const *from, uint64_t fromLength, uint8_t const *to, uint64_t toLength,
+                               uint32_t links) {
+    (void)from; (void)fromLength; (void)to; (void)toLength; (void)links;
+    return -(int64_t)EOPNOTSUPP;
+}
+int64_t ceesafe_host_fs_link(uint8_t const *existing, uint64_t existingLength, uint8_t const *made, uint64_t madeLength,
+                             uint32_t links) {
+    (void)existing; (void)existingLength; (void)made; (void)madeLength; (void)links;
+    return -(int64_t)EOPNOTSUPP;
+}
+int64_t ceesafe_host_fs_entries(uint8_t const *path, uint64_t length, uint32_t links, uint8_t *into, uint64_t capacity) {
+    (void)path; (void)length; (void)links; (void)into; (void)capacity;
+    return -(int64_t)EOPNOTSUPP;
+}
+int64_t ceesafe_host_fs_volume(uint8_t const *path, uint64_t length, uint8_t *out) {
+    (void)path; (void)length; (void)out;
+    return -(int64_t)EOPNOTSUPP;
+}
+
+#endif
+
+/* File.openWith (ADR 0299 §2.3), through lib/std's OpenOptions: `flags` 1 read, 2 write, 4 append, 8 truncate,
+   16 create, 32 exclusive, 64 no link as the last name, 128 no link anywhere, 256 only a directory; `permissions`
+   for a created file (the umask applies). */
+cee_io_result ceesafe_file_open_with(cee_str path, uint32_t flags, uint32_t permissions) {
+    char name[4096];
+    if (!ceesafe_c_path(path, name)) return ceesafe_io_fail(EINVAL);
+    int write = (flags & (2u | 4u)) != 0;
+    int fd;
+#ifdef _WIN32
+    if (flags & (64u | 128u | 256u)) return ceesafe_io_fail(EOPNOTSUPP); /* a later step (ADR 0299 §2.6) */
+    int o = (write && (flags & 1u)) ? _O_RDWR : write ? _O_WRONLY : _O_RDONLY;
+    if (flags & 4u) o |= _O_APPEND;
+    if (flags & 8u) o |= _O_TRUNC;
+    if (flags & 16u) o |= _O_CREAT;
+    if (flags & 32u) o |= _O_EXCL;
+    (void)permissions;
+    fd = cee_win_open(name, o);
+#else
+    int o = (write && (flags & 1u)) ? O_RDWR : write ? O_WRONLY : O_RDONLY;
+    if (flags & 4u) o |= O_APPEND;
+    if (flags & 8u) o |= O_TRUNC;
+    if (flags & 16u) o |= O_CREAT;
+    if (flags & 32u) o |= O_EXCL;
+    if (flags & 64u) o |= O_NOFOLLOW;
+    if (flags & 256u) o |= O_DIRECTORY;
+    o |= O_CLOEXEC;
+    if (flags & 128u) {
+#if defined(__APPLE__)
+        o |= O_NOFOLLOW_ANY;
+        do {
+            fd = open(name, o, (mode_t)(permissions & 07777));
+        } while (fd < 0 && errno == EINTR);
+#elif defined(__linux__) && defined(SYS_openat2) && defined(CEE_HAVE_OPENAT2)
+        struct open_how how;
+        memset(&how, 0, sizeof how);
+        how.flags = (uint64_t)o;
+        how.mode = (flags & 16u) ? (uint64_t)(permissions & 07777) : 0;
+        how.resolve = RESOLVE_NO_SYMLINKS;
+        long r;
+        do {
+            r = syscall(SYS_openat2, AT_FDCWD, name, &how, sizeof how);
+        } while (r < 0 && errno == EINTR);
+        fd = (int)r;
+#else
+        return ceesafe_io_fail(EOPNOTSUPP);
+#endif
+    } else {
+        do {
+            fd = open(name, o, (mode_t)(permissions & 07777));
+        } while (fd < 0 && errno == EINTR);
+    }
+#endif
+    if (fd < 0) return ceesafe_io_errno();
+    return ceesafe_io_ok(fd);
+}

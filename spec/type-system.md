@@ -3427,13 +3427,14 @@ and (ADR 0077) `StorageFull`: `ENOSPC` or `EDQUOT`, Windows' `ERROR_DISK_FULL`, 
 (ADR 0257), a name the file system refuses as macOS's does one that is not UTF-8. And (ADR 0221 §2.2)
 `BadDescriptor`: `EBADF`, Windows' `ERROR_INVALID_HANDLE`. It is what reading a `File` opened only for writing
 (`File.create`, `File.openAppend`) or writing one opened only for reading (`File.open`) gives, and a lock of the wrong
-kind (§26.3).
+kind (§26.3). And (ADR 0299 §2.3) `SymbolicLink`: `ELOOP`, a symbolic link refused where a path was to have none
+(`OpenOptions.noFollow`, `noSymbolicLinks`, `PathOptions.noSymbolicLinks`, §26.27), or too many links on the way.
 `e.message()` is a `StringView` of static text describing it, glibc's `strerror` wording on every
 platform: "No such file or directory", "Permission denied", …, "Connection reset by peer",
 "Software caused connection abort", "Transport endpoint is not connected", "Connection timed out",
 "No route to host", "Network is unreachable", "Cannot assign requested address", "Operation not
-supported", "Host not found", which no errno has, "No space left on device", "Too many open files" and "Bad file
-descriptor"; `Other`'s is "Input/output error".
+supported", "Host not found", which no errno has, "No space left on device", "Too many open files", "Bad file
+descriptor" and "Too many levels of symbolic links"; `Other`'s is "Input/output error".
 
 | Variant | POSIX | Winsock |
 |---|---|---|
@@ -3453,7 +3454,7 @@ not cover the network kinds (N0256): a source change of 0.7.0; one that names th
 `HostNotFound` (N0256): a source change of ADR 0060's release; one that names the first twenty does not cover
 `StorageFull`: a source change of ADR 0077's; one that names the first twenty-one does not cover `TooManyOpenFiles`: a
 source change of ADR 0104's; one that names the first twenty-two does not cover `BadDescriptor`: a source change of
-ADR 0221's.
+ADR 0221's; one that names the first twenty-three does not cover `SymbolicLink`: a source change of ADR 0299's.
 
 ### 26.3 Files and the console
 - `File` owns an open file. It is a **move type that needs drop**: destroying it closes the file
@@ -5023,6 +5024,40 @@ Diagnostics: none new.
   `PermissionDenied`. Elsewhere, and in the interpreter, every call is `Unsupported`.
 - **Errors**: `PermissionDenied` (refused), `InvalidInput` (an option the system does not take), `OutOfMemory`,
   `Other(errno)` for the rest; `BadDescriptor` for a writer whose interface stopped.
+
+### 26.27 File status, symbolic links, owners, times, open options, directories and volumes (ADR 0299)
+
+- **Status** (lib/std `fs.cee`'s types; the functions are `File`'s, `Directory`'s and an open file's): `File.status(path)`
+  (`stat`), `File.linkStatus(path)` (`lstat`: a link's own) and `f.status()` (`fstat`) are `Result<FileStatus, IoError>`.
+  A `FileStatus` has `kind: FileKind` (`File`, `Directory`, `SymbolicLink`, `Fifo`, `Socket`, `CharacterDevice`,
+  `BlockDevice`, `Other`), `permissions` (the low twelve mode bits), `size`, `allocated` (`st_blocks` × 512), `links`,
+  `user`, `group`, `inode`, `device`, `specialDevice`, `blockSize`, `accessed`, `modified`, `changed` (`UnixTime`s;
+  `changed` is the status change time) and `created: UnixTime?` (macOS's birth time).
+- **Symbolic links**: `File.createSymbolicLink(target, path)` (the target stored as given) and
+  `File.readSymbolicLink(path) -> Result<OsString, IoError>`.
+- **Owners, times, a link's mode**: `File.setOwner(path, user: u32?, group: u32?, follow: bool)` (null keeps one;
+  `follow` false is `lchown`); `File.setTimes(path, accessed: FileTime, modified: FileTime, follow: bool)` and
+  `f.setTimes(accessed, modified)`, with `enum FileTime { Keep, Now, At(UnixTime) }`; `File.setLinkPermissions(path,
+  mode)` (`fchmodat(AT_SYMLINK_NOFOLLOW)`; Linux changes no link's own mode: `Unsupported` there).
+- **Opening**: `File.openWith(path, OpenOptions)`, the builder `OpenOptions.of()` with `read()`, `write()`, `append()`,
+  `truncate()`, `create(mode)`, `exclusive()`, `noFollow()` (no link as the last name), `noSymbolicLinks()` (none
+  anywhere: `O_NOFOLLOW_ANY`, `openat2(RESOLVE_NO_SYMLINKS)`; `Unsupported` where the system cannot) and `directory()`.
+  It opens through the built-in `File.openFlags(path, flags: u32, mode: u32)` (flags 1 read, 2 write, 4 append,
+  8 truncate, 16 create, 32 exclusive, 64 no follow, 128 no links, 256 a directory). An open file's `syncAll()`,
+  `syncData()` and `setLength(n)` (ADR 0075) are the ADR's `sync`, `syncData` and `setLength`.
+- **No links on the way** (`PathOptions.of().noSymbolicLinks()`): `File.statusWith` (a link as the last name refused
+  too), `linkStatusWith`, `createSymbolicLinkWith`, `readSymbolicLinkWith`, `setOwnerWith`, `setTimesWith`,
+  `setLinkPermissionsWith`, `removeWith`, `renameWith`, `linkWith`, and `Directory.createWithOptions`, `removeWith`,
+  `entriesWith`: the parent is opened refusing links anywhere (macOS `O_NOFOLLOW_ANY`, Linux `openat2`) and the last
+  name is acted on relative to it without following it. A link on the way is `SymbolicLink`. A server that builds paths
+  from names it was given (a file server for a virtual machine) never leaves its folder through a link.
+- **Directories and volumes**: `Directory.entries(path) -> Vector<DirectoryEntry>` (`name: OsString`, `kind`, `inode`;
+  `.` and `..` left out), `Directory.createWith(path, mode)`, `Directory.volume(path) -> VolumeStatus` (`statvfs`:
+  `total`, `free`, `available` in bytes, `blockSize`, `fragmentSize`, `blocks`, `freeBlocks`, `availableBlocks`,
+  `files`, `freeFiles`, `nameMax`).
+- **Systems**: macOS, Linux, the BSDs (`ceesafe_rt_io.c`). Windows, CosmoOS and the interpreter answer `Unsupported`
+  (the interpreter's `File.openFlags` models read, write, append, truncate, create and exclusive); Windows is a later
+  step (ADR 0299 §2.6).
 
 ## 27. Raw pointers and `unsafe` (M8a)
 

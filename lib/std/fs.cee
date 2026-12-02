@@ -1,0 +1,171 @@
+// File status, symbolic links, owners, times, open options, directory entries and volumes (type-system.md §26.27,
+// ADR 0299): the types. The functions are `File`'s (lib/std HostServices, by name), `Directory`'s and an open file's
+// (FileMetadata). POSIX systems; `Unsupported` on Windows (a later step, ADR 0299 §2.6), CosmoOS and in the
+// interpreter.
+
+/// What a path names (ADR 0299 §2.1). A symbolic link is told apart only by `File.linkStatus`.
+public enum FileKind {
+    File,
+    Directory,
+    SymbolicLink,
+    Fifo,
+    Socket,
+    CharacterDevice,
+    BlockDevice,
+    Other,
+}
+
+/// `stat`'s answer (ADR 0299 §2.1).
+public struct FileStatus {
+    public kind: FileKind;
+    /// The low twelve mode bits: setuid, setgid, sticky, and read, write, execute for owner, group, others.
+    public permissions: u32;
+    public size: u64;
+    /// The bytes the volume gives it (`st_blocks` × 512): less than `size` for a sparse file.
+    public allocated: u64;
+    public links: u64;
+    public user: u32;
+    public group: u32;
+    public inode: u64;
+    public device: u64;
+    /// A device file's own device number (`st_rdev`).
+    public specialDevice: u64;
+    public blockSize: u32;
+    public accessed: UnixTime;
+    public modified: UnixTime;
+    /// The status change time (`st_ctime`), not the creation time.
+    public changed: UnixTime;
+    /// The creation time where the system keeps one (macOS); null elsewhere.
+    public created: UnixTime?;
+}
+
+/// A time to set (ADR 0299 §2.2): left as it is, the current time, or a given one.
+public enum FileTime {
+    Keep,
+    Now,
+    At(UnixTime),
+}
+
+/// How a path operation treats symbolic links on the way (ADR 0299 §2.4).
+public struct PathOptions {
+    private refuseLinks: bool;
+
+    /// Links followed as the operation's own rules say.
+    public fn of() -> PathOptions => PathOptions { refuseLinks: false };
+
+    /// No symbolic link anywhere in the path is followed: one on the way is `IoError.SymbolicLink`, and the last name
+    /// is acted on itself. `Unsupported` where the system cannot promise it, never a silent follow.
+    public fn noSymbolicLinks(this) -> PathOptions => PathOptions { refuseLinks: true };
+
+    fn refuses(borrow this) -> bool => this.refuseLinks;
+}
+
+/// How `File.openWith` opens (ADR 0299 §2.3): `OpenOptions.of().read()`, `.write().create(0o644).exclusive()`, ...
+public struct OpenOptions {
+    private flags: u32;
+    private mode: u32;
+
+    /// No access yet: add `read()`, `write()` or `append()`.
+    public fn of() -> OpenOptions => OpenOptions { flags: 0, mode: 0o666 };
+
+    fn with(this, flag: u32) -> OpenOptions => OpenOptions { flags: this.flags | flag, mode: this.mode };
+
+    public fn read(this) -> OpenOptions => this.with(1);
+    public fn write(this) -> OpenOptions => this.with(2);
+    /// Each write goes to the file's end.
+    public fn append(this) -> OpenOptions => this.with(4);
+    /// An existing file is emptied.
+    public fn truncate(this) -> OpenOptions => this.with(8);
+    /// A missing file is made, with `mode` (less the process's umask).
+    public fn create(this, mode: u32) -> OpenOptions => OpenOptions { flags: this.flags | 16, mode: mode };
+    /// With `create`: `AlreadyExists` when the file is there.
+    public fn exclusive(this) -> OpenOptions => this.with(32);
+    /// A symbolic link as the last name is refused (`IoError.SymbolicLink`).
+    public fn noFollow(this) -> OpenOptions => this.with(64);
+    /// A symbolic link anywhere in the path is refused (`IoError.SymbolicLink`); `Unsupported` where the system cannot.
+    public fn noSymbolicLinks(this) -> OpenOptions => this.with(128);
+    /// Only a directory is opened.
+    public fn directory(this) -> OpenOptions => this.with(256);
+
+    fn bits(borrow this) -> u32 => this.flags;
+    fn permissions(borrow this) -> u32 => this.mode;
+}
+
+/// One entry of `Directory.entries` (ADR 0299 §2.5).
+public struct DirectoryEntry {
+    public name: OsString;
+    /// The entry's own kind (a link is `SymbolicLink`); `Other` where the system does not say: ask `File.linkStatus`.
+    public kind: FileKind;
+    public inode: u64;
+}
+
+/// `statvfs`'s answer (ADR 0299 §2.5), with `VolumeSpace`'s three in bytes.
+public struct VolumeStatus {
+    public total: u64;
+    public free: u64;
+    public available: u64;
+    public blockSize: u64;
+    public fragmentSize: u64;
+    public blocks: u64;
+    public freeBlocks: u64;
+    public availableBlocks: u64;
+    public files: u64;
+    public freeFiles: u64;
+    public nameMax: u64;
+}
+
+fn fsKind(k: u32) -> FileKind => match (k) {
+    0 => FileKind.File,
+    1 => FileKind.Directory,
+    2 => FileKind.SymbolicLink,
+    3 => FileKind.Fifo,
+    4 => FileKind.Socket,
+    5 => FileKind.CharacterDevice,
+    6 => FileKind.BlockDevice,
+    _ => FileKind.Other,
+};
+
+fn fsU64(b: Slice<u8>, at: usize) -> u64 {
+    var v: u64 = 0;
+    for (i in 0..8usize) {
+        v = v | ((b[at + i] as u64) << (i * 8) as u64);
+    }
+    return v;
+}
+
+fn fsU32(b: Slice<u8>, at: usize) -> u32 =>
+    (b[at] as u32) | ((b[at + 1] as u32) << 8) | ((b[at + 2] as u32) << 16) | ((b[at + 3] as u32) << 24);
+
+fn fsTime(b: Slice<u8>, at: usize) -> UnixTime =>
+    UnixTime { seconds: truncate<i64>(fsU64(b, at)), nanoseconds: fsU32(b, at + 8) };
+
+/// A FileStatus from the runtime's 136 bytes (ceesafe_rt_io.c's cee_fs_fill).
+fn fsStatus(b: Slice<u8>) -> FileStatus => FileStatus {
+    kind: fsKind(fsU32(b, 0)),
+    permissions: fsU32(b, 4),
+    size: fsU64(b, 8),
+    allocated: fsU64(b, 16),
+    links: fsU64(b, 24),
+    user: fsU32(b, 32),
+    group: fsU32(b, 36),
+    inode: fsU64(b, 40),
+    device: fsU64(b, 48),
+    specialDevice: fsU64(b, 56),
+    blockSize: fsU32(b, 64),
+    accessed: fsTime(b, 72),
+    modified: fsTime(b, 88),
+    changed: fsTime(b, 104),
+    created: if (fsU32(b, 68) == 1) Some(fsTime(b, 120)) else null,
+};
+
+/// A FileTime as the runtime's (how, seconds, nanoseconds).
+fn fsTimeHow(t: FileTime) -> u32 => match (t) {
+    FileTime.Keep => 0,
+    FileTime.Now => 1,
+    FileTime.At(_) => 2,
+};
+
+fn fsTimeAt(t: FileTime) -> UnixTime => match (t) {
+    FileTime.At(u) => u,
+    _ => UnixTime { seconds: 0, nanoseconds: 0 },
+};

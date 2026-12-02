@@ -65,8 +65,9 @@ cee_str ceesafe_io_message(uint32_t kind) {
         "Software caused connection abort", "Transport endpoint is not connected", "Connection timed out",
         "No route to host", "Network is unreachable", "Cannot assign requested address", "Operation not supported",
         "Host not found", "No space left on device", "Too many open files", "Bad file descriptor",
+        "Too many levels of symbolic links",
     };
-    const char *text = messages[kind <= CEE_IO_BAD_DESCRIPTOR ? kind : CEE_IO_OTHER];
+    const char *text = messages[kind <= CEE_IO_SYMBOLIC_LINK ? kind : CEE_IO_OTHER];
     cee_usize length = 0; /* a C string in memory: its length fits the address space */
     while (text[length] != 0) length++;
     return (cee_str){ .ptr = (const uint8_t *)text, .len = length };

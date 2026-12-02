@@ -46,6 +46,11 @@ fn buildFiles(
     files: borrow Vector<CFile>,
     firstSource: Slice<u8>,
 ) -> i32 {
+    if (options.signGiven && (!sameText(options.emit.view(), "exe") || manifestTarget() != "macos")) {
+        return failPlain(
+            "--sign signs an executable built for macOS: not with --emit c, obj or lib, nor for another --target (ADR 0295)".bytes(),
+        );
+    }
     var defaultName = Vector<u8>.create();
     if (options.defaultOutput.length > 0) {
         appendBytes(mut defaultName, options.defaultOutput.view())!;
@@ -184,6 +189,9 @@ fn buildFiles(
         program.view(),
     );
     removeTree(workBytes.view());
+    if (status == 0 && !object) {
+        return signExecutable(options, output.view());
+    }
     if (status == 0 && object) {
         // The headers of the object's or the archive's user, beside it (ADR 0088 §2.1, ADR 0121).
         let headers = writeHostHeaders(options, files, output.view(), true, !library);
@@ -309,6 +317,75 @@ fn writeLinkFile(options: borrow Options, directory: Slice<u8>, name: Slice<u8>,
             return failPlain(message.view());
         }
     }
+}
+
+/// Signs the executable just linked for macOS (ADR 0295), with the root package's `[target.macos]` entitlements and the
+/// identity of `--sign`, else `$CEESAFE_SIGN_IDENTITY`, else `-` (ad hoc). A certificate adds the hardened runtime and
+/// a secure timestamp, which notarization needs. With neither entitlements nor an identity, nothing is run. A failure
+/// leaves the unsigned executable where it is.
+fn signExecutable(options: borrow Options, output: Slice<u8>) -> i32 {
+    if (manifestTarget() != "macos") {
+        return 0;
+    }
+    var identity = copyBytes(options.sign.view())!;
+    if (identity.length == 0) {
+        match (Environment.variable("CEESAFE_SIGN_IDENTITY")) {
+            Some(v) => { appendBytes(mut identity, v.bytes())!; }
+            null => {}
+        }
+    }
+    let entitlements = options.native.entitlements.view();
+    if (identity.length == 0 && entitlements.length == 0) {
+        return 0;
+    }
+    if (identity.length == 0) {
+        identity.push('-')!;
+    }
+    if (entitlements.length > 0) {
+        match (File.open(StringView.fromUtf8(entitlements)!)) {
+            Ok(_) => {}
+            Err(e) => {
+                var message = copyBytes("the entitlements file '".bytes())!;
+                appendBytes(mut message, entitlements)!;
+                appendText(mut message, "' that [target.macos] names cannot be read: ")!;
+                appendText(mut message, e.message())!;
+                appendText(mut message, " (ADR 0295)")!;
+                Console.writeError("ceesafec: ");
+                Console.writeErrorLine(StringView.fromUtf8(message.view())!);
+                return 1;
+            }
+        }
+    }
+    let adHoc = sameText(identity.view(), "-");
+    var arguments = Vector<Vector<u8>>.create();
+    pushText(mut arguments, "--force")!;
+    pushText(mut arguments, "--sign")!;
+    pushBytes(mut arguments, identity.view())!;
+    if (entitlements.length > 0) {
+        pushText(mut arguments, "--entitlements")!;
+        pushBytes(mut arguments, entitlements)!;
+    }
+    if (!adHoc) {
+        pushText(mut arguments, "--options")!;
+        pushText(mut arguments, "runtime")!;
+        pushText(mut arguments, "--timestamp")!;
+    }
+    pushBytes(mut arguments, output)!;
+    let outcome = runTool("codesign".bytes(), arguments)!;
+    if (!outcome.started) {
+        var message = copyBytes("signing a macOS executable needs macOS's codesign, which cannot be run: ".bytes())!;
+        appendText(mut message, outcome.error.message())!;
+        appendText(mut message, " (ADR 0295)")!;
+        Console.writeError("ceesafec: ");
+        Console.writeErrorLine(StringView.fromUtf8(message.view())!);
+        return 1;
+    }
+    if (outcome.status != 0) {
+        relayTool(outcome);
+        Console.writeErrorLine("ceesafec: codesign failed; the executable is left unsigned (ADR 0295)");
+        return 1;
+    }
+    return 0;
 }
 
 fn compileIn(

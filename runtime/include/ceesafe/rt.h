@@ -2254,6 +2254,14 @@ int64_t ceesafe_async_vsock_listen(uint32_t cid, uint32_t port, uint32_t backlog
 int64_t ceesafe_async_vsock_connect(uint32_t cid, uint32_t port);
 int64_t ceesafe_async_op_vsock_connect(void *op, uint32_t cid, uint32_t port);
 int64_t ceesafe_async_vsock_name(int32_t fd, uint32_t peer, uint32_t *cid, uint32_t *port);
+/* Unix domain sockets (ADR 0298, POSIX; EAFNOSUPPORT on Windows and CosmoOS): a socket listening on a path, a
+ * connection started (connected once writable and ceesafe_async_tcp_connected is 0), a task's connect step, the peer's
+ * effective user id, and the removal of a listener's file. A path is `length` bytes without a terminator. */
+int64_t ceesafe_async_unix_listen(const uint8_t *path, uint64_t length, uint32_t backlog);
+int64_t ceesafe_async_unix_connect(const uint8_t *path, uint64_t length);
+int64_t ceesafe_async_op_unix_connect(void *op, const uint8_t *path, uint64_t length);
+int64_t ceesafe_async_unix_peer_user(int32_t fd, uint32_t *user);
+int64_t ceesafe_async_unix_unlink(const uint8_t *path, uint64_t length);
 /* A socket's own (peer 0) or its peer's (peer 1) address: its 16 bytes and scope written, the result
  * (family << 16) | port, or a negated errno. IPv4-mapped IPv6 addresses are reported as IPv4. */
 int64_t ceesafe_async_socket_name(int32_t fd, uint32_t peer, uint8_t *bytes, uint32_t *scope);

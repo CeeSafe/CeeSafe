@@ -1,0 +1,135 @@
+// Unix domain sockets (ADR 0298): a listener on a path in a fresh temporary folder, the socket file it makes, a second
+// bind of the path refused (AddressInUse), a connection, bytes both ways, the end of the stream after a half-close, the
+// peer's user id (this process's, from either end), the file removed by the listener's drop, NotFound for a path with
+// no file and InvalidInput for one longer than the system allows. Where there are no Unix domain sockets (the
+// interpreter, Windows: Unsupported) it checks that a connection fails too and reports the lines a native run gives,
+// as other host-only services' tests do.
+
+fn say(out: borrow mut Vector<u8>, line: StringView) {
+    let a = out.extend(line.bytes());
+    let b = out.push('\n');
+}
+
+fn sayAll(out: borrow mut Vector<u8>) {
+    say(mut out, "listener: bound, its file is there");
+    say(mut out, "second bind: AddressInUse");
+    say(mut out, "exchange: ping, pong");
+    say(mut out, "end of stream: 0");
+    say(mut out, "peer user: the same from both ends");
+    say(mut out, "drop: the file is gone");
+    say(mut out, "no file: NotFound");
+    say(mut out, "too long: InvalidInput");
+}
+
+fn exists(path: StringView) -> bool => match (File.kind(path)) {
+    Ok(Some(_)) => true,
+    _ => false,
+};
+
+/// The listener's part: false where there are no Unix domain sockets. The listener is dropped on return.
+async fn withListener(path: StringView, out: borrow mut Vector<u8>) -> Result<bool, AsyncError> {
+    let listener = match (AsyncUnixListener.bind(path)) {
+        Ok(listener) => listener,
+        Err(IoError.Unsupported) => {
+            match (await AsyncUnixStream.connect(path)) {
+                Ok(_) => { say(mut out, "connect without Unix sockets: made?"); }
+                Err(_) => { sayAll(mut out); }
+            }
+            return Ok(false);
+        }
+        Err(e) => { return Err(AsyncError.Io(e)); }
+    };
+    let made = await Async.blocking(() => exists(path));
+    say(mut out, if (made && listener.path() == path) "listener: bound, its file is there"
+        else "listener: no file?");
+    match (AsyncUnixListener.bind(path)) {
+        Ok(_) => { say(mut out, "second bind: made?"); }
+        Err(IoError.AddressInUse) => { say(mut out, "second bind: AddressInUse"); }
+        Err(e) => { say(mut out, e.message()); }
+    }
+
+    let client = await AsyncUnixStream.connect(path)?;
+    let server = await listener.accept()?;
+    var buffer = [0u8; 16];
+    await client.write("ping".bytes())?;
+    let got = await server.read(mut buffer[..])?;
+    let ping = got == 4 && buffer[0..4] == "ping".bytes();
+    await server.write("pong".bytes())?;
+    let back = await client.read(mut buffer[..])?;
+    let pong = back == 4 && buffer[0..4] == "pong".bytes();
+    say(mut out, if (ping && pong) "exchange: ping, pong" else "exchange: wrong bytes");
+    match (client.shutdownWrite()) {
+        Ok() => {}
+        Err(e) => { return Err(AsyncError.Io(e)); }
+    }
+    let end = await server.read(mut buffer[..])?;
+    say(mut out, if (end == 0) "end of stream: 0" else "end of stream: bytes?");
+
+    let fromServer = match (server.peerUserId()) {
+        Ok(u) => u,
+        Err(e) => { return Err(AsyncError.Io(e)); }
+    };
+    let fromClient = match (client.peerUserId()) {
+        Ok(u) => u,
+        Err(e) => { return Err(AsyncError.Io(e)); }
+    };
+    say(mut out, if (fromServer == fromClient) "peer user: the same from both ends" else "peer user: differs?");
+    return Ok(true);
+}
+
+async fn work(folder: StringView, out: borrow mut Vector<u8>) -> Result<void, AsyncError> {
+    var path = String.from(folder)!;
+    path.append("/control.sock")!;
+    if (!await withListener(path.view(), mut out)?) {
+        return Ok();
+    }
+    let view = path.view();
+    let stays = await Async.blocking(() => exists(view));
+    say(mut out, if (!stays) "drop: the file is gone" else "drop: the file stays?");
+
+    var missing = String.from(folder)!;
+    missing.append("/nothing.sock")!;
+    match (await AsyncUnixStream.connect(missing.view())) {
+        Ok(_) => { say(mut out, "no file: connected?"); }
+        Err(AsyncError.Io(IoError.NotFound)) => { say(mut out, "no file: NotFound"); }
+        Err(AsyncError.Io(e)) => { say(mut out, e.message()); }
+        Err(_) => { say(mut out, "no file: another error"); }
+    }
+    var long = String.from(folder)!;
+    long.append("/")!;
+    for (i in 0..200) {
+        long.append("x")!;
+    }
+    match (AsyncUnixListener.bind(long.view())) {
+        Ok(_) => { say(mut out, "too long: bound?"); }
+        Err(IoError.InvalidInput) => { say(mut out, "too long: InvalidInput"); }
+        Err(e) => { say(mut out, e.message()); }
+    }
+    return Ok();
+}
+
+fn main() {
+    let folder = match (Directory.temporary()) {
+        Ok(f) => f,
+        Err(e) => {
+            Console.writeLine(e.message());
+            return;
+        }
+    };
+    var out = Vector<u8>.create();
+    match (Async.run(work(folder.view(), mut out))) {
+        Ok() => {}
+        Err(AsyncError.Io(e)) => { Console.writeLine(e.message()); }
+        Err(_) => { Console.writeLine("failed"); }
+    }
+    let _ = Directory.remove(folder.view());
+    Console.write(StringView.fromUtf8(out.view()) ?? "");
+}
+// expect-stdout: listener: bound, its file is there
+// expect-stdout: second bind: AddressInUse
+// expect-stdout: exchange: ping, pong
+// expect-stdout: end of stream: 0
+// expect-stdout: peer user: the same from both ends
+// expect-stdout: drop: the file is gone
+// expect-stdout: no file: NotFound
+// expect-stdout: too long: InvalidInput

@@ -57,6 +57,14 @@ extern "C" {
     @effects()
     fn ceesafe_async_vsock_name(fd: i32, peer: u32, cid: *mut u32, port: *mut u32) -> i64;
     @effects()
+    fn ceesafe_async_unix_listen(path: *u8, length: u64, backlog: u32) -> i64;
+    @effects()
+    fn ceesafe_async_op_unix_connect(op: *mut void, path: *u8, length: u64) -> i64;
+    @effects()
+    fn ceesafe_async_unix_peer_user(fd: i32, user: *mut u32) -> i64;
+    @effects()
+    fn ceesafe_async_unix_unlink(path: *u8, length: u64) -> i64;
+    @effects()
     fn ceesafe_async_tcp_connect_at(family: u32, bytes: *u8, port: u16, scope: u32) -> i64;
     @effects()
     fn ceesafe_async_socket_name(fd: i32, peer: u32, bytes: *mut u8, scope: *mut u32) -> i64;
@@ -834,6 +842,155 @@ public struct AsyncVsockStream {
 
     /// The other end's address.
     public fn peerAddress(borrow this) -> Result<VsockAddress, IoError> => VsockAddress.name(this.fd, 1);
+
+    /// Reads into `buffer`: the count (0: the peer ended its writing); the task parks until something arrives.
+    /// Safety: the runtime writes at most the buffer's length, during the call only.
+    public async fn read(borrow this, buffer: SliceMut<u8>) -> Result<usize, AsyncError> {
+        var op = AsyncOp.create();
+        loop {
+            op.check()?;
+            let r = unsafe { ceesafe_async_op_read(op.raw(), this.fd, buffer.ptr, buffer.length as u64) };
+            if (r != AsyncOp.pending()) {
+                return Ok(truncate<usize>(op.result(r)?));
+            }
+            await Async.park();
+        }
+    }
+
+    /// Writes every byte; the task parks whenever the socket cannot take more.
+    /// Safety: the runtime reads at most the slice's length, during the call only.
+    public async fn write(borrow this, bytes: Slice<u8>) -> Result<void, AsyncError> {
+        var done: usize = 0;
+        while (done < bytes.length) {
+            var op = AsyncOp.create();
+            loop {
+                op.check()?;
+                let rest = bytes[done..];
+                let r = unsafe { ceesafe_async_op_send(op.raw(), this.fd, rest.ptr, rest.length as u64) };
+                if (r != AsyncOp.pending()) {
+                    done += truncate<usize>(op.result(r)?);
+                    break;
+                }
+                await Async.park();
+            }
+        }
+        return Ok();
+    }
+
+    /// Ends this side's reading.
+    /// Safety: the descriptor is this stream's.
+    public fn shutdownRead(borrow this) -> Result<void, IoError> {
+        let r = unsafe { ceesafe_async_shutdown_read(this.fd) };
+        if (r < 0) {
+            return Err(AsyncIo.ioError(r));
+        }
+        return Ok();
+    }
+
+    /// Ends this side's writing, so the peer reads the end of the stream.
+    /// Safety: the descriptor is this stream's.
+    public fn shutdownWrite(borrow this) -> Result<void, IoError> {
+        let r = unsafe { ceesafe_async_shutdown_write(this.fd) };
+        if (r < 0) {
+            return Err(AsyncIo.ioError(r));
+        }
+        return Ok();
+    }
+
+    /// Safety: the descriptor is closed once, here.
+    drop {
+        unsafe { ceesafe_async_close(this.fd); }
+    }
+}
+
+/// A Unix domain socket listener for tasks (ADR 0298): a stream socket bound to a path in the file system, which a
+/// client connects to by that path; connecting needs write permission on the file, so a socket in a folder only its
+/// user can enter is private to that user. `accept` parks the task until a client connects. The drop closes the socket
+/// and removes its file. macOS, Linux and the BSDs; on Windows, CosmoOS and in the interpreter `bind` is
+/// `IoError.Unsupported`.
+@noncopy
+public struct AsyncUnixListener {
+    private fd: i32;
+    private bound: String;
+
+    /// Listens on `path` with the system's backlog. A path that exists (a socket file a listener left when its program
+    /// crashed, among others) is `AddressInUse`; an empty path, one with a zero byte, or one longer than the system
+    /// allows (103 bytes on macOS and the BSDs, 107 on Linux) is `InvalidInput`.
+    public fn bind(path: StringView) -> Result<AsyncUnixListener, IoError> => AsyncUnixListener.bindWith(path, 0);
+
+    /// Listens on `path` with `backlog` pending connections (0: the system's maximum).
+    /// Safety: the runtime reads the path's bytes during the call only; the descriptor becomes the listener's at once.
+    public fn bindWith(path: StringView, backlog: u32) -> Result<AsyncUnixListener, IoError> {
+        let bound = match (String.from(path)) {
+            Ok(p) => p,
+            Err(_) => { return Err(IoError.OutOfMemory); }
+        };
+        let bytes = path.bytes();
+        let r = unsafe { ceesafe_async_unix_listen(bytes.ptr, bytes.length as u64, backlog) };
+        if (r < 0) {
+            return Err(AsyncIo.ioError(r));
+        }
+        return Ok(AsyncUnixListener { fd: truncate<i32>(r), bound: bound });
+    }
+
+    /// The path it listens on.
+    public fn path(borrow this) -> StringView => this.bound.view();
+
+    /// The next connection; the task parks until one arrives.
+    /// Safety: the descriptor is this listener's; a new one becomes the stream's.
+    public async fn accept(borrow this) -> Result<AsyncUnixStream, AsyncError> {
+        var op = AsyncOp.create();
+        loop {
+            op.check()?;
+            let r = unsafe { ceesafe_async_op_accept(op.raw(), this.fd) };
+            if (r != AsyncOp.pending()) {
+                return Ok(AsyncUnixStream { fd: truncate<i32>(op.result(r)?) });
+            }
+            await Async.park();
+        }
+    }
+
+    /// Safety: the descriptor is closed once, here; the runtime reads the path's bytes during the call only.
+    drop {
+        unsafe { ceesafe_async_close(this.fd); }
+        let bytes = this.bound.view().bytes();
+        let _ = unsafe { ceesafe_async_unix_unlink(bytes.ptr, bytes.length as u64) };
+    }
+}
+
+/// A Unix domain socket stream for tasks (ADR 0298): `read` and `write` park the task until the socket is ready. The
+/// drop closes it. macOS, Linux and the BSDs; elsewhere `connect` is `IoError.Unsupported`.
+@noncopy
+public struct AsyncUnixStream {
+    private fd: i32;
+
+    /// Connects to the listener at `path`; the task parks until the connection is made. A file with nothing listening
+    /// is `ConnectionRefused`, no file `NotFound`, a path the system cannot take `InvalidInput`.
+    /// Safety: the runtime reads the path's bytes during each call only; the descriptor becomes the stream's at once.
+    public async fn connect(path: StringView) -> Result<AsyncUnixStream, AsyncError> {
+        let bytes = path.bytes();
+        var op = AsyncOp.create();
+        loop {
+            op.check()?;
+            let r = unsafe { ceesafe_async_op_unix_connect(op.raw(), bytes.ptr, bytes.length as u64) };
+            if (r != AsyncOp.pending()) {
+                return Ok(AsyncUnixStream { fd: truncate<i32>(op.result(r)?) });
+            }
+            await Async.park();
+        }
+    }
+
+    /// The effective user id of the process at the other end, as it was when it connected (`getpeereid`,
+    /// `SO_PEERCRED`).
+    /// Safety: the runtime writes the local during the call only.
+    public fn peerUserId(borrow this) -> Result<u32, IoError> {
+        var user: u32 = 0;
+        let r = unsafe { ceesafe_async_unix_peer_user(this.fd, borrow mut user as *mut u32) };
+        if (r < 0) {
+            return Err(AsyncIo.ioError(r));
+        }
+        return Ok(user);
+    }
 
     /// Reads into `buffer`: the count (0: the peer ended its writing); the task parks until something arrives.
     /// Safety: the runtime writes at most the buffer's length, during the call only.

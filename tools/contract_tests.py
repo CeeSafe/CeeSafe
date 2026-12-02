@@ -35,6 +35,8 @@
 - `extern "C"` blocks generated from C headers, by `ceesafec cbind` and by its oracle tools/cbind.py
   (tools/cbind_check.py; ADR 0095, ADR 0127), and a binding of the system's zlib written afresh, built and run against
   Python's zlib (tools/cbind_zlib_check.py; skipped without clang or zlib.h).
+- Signing a macOS executable with the root package's `[target.macos]` entitlements and `--sign`'s identity, against
+  `codesign` and Hypervisor.framework (tools/signing_check.py, ADR 0295; skipped off macOS).
 - Plain statics of scalar data emitted `const` (tools/const_statics_check.py; ADR 0098).
 - The Android window's embedded dex made from its Java source as it is now (tools/gen_android_dex.py --check;
   ADR 0157).
@@ -242,6 +244,7 @@ def main():
             ("fix kinds", py + [f"{HERE}/fix_kinds_check.py", "--compiler", cee]),
             ("cbind", py + [f"{HERE}/cbind_check.py", "--ceesafec", cee]),
             ("cbind zlib", py + [f"{HERE}/cbind_zlib_check.py", "--ceesafec", cee]),
+            ("signing", py + [f"{HERE}/signing_check.py", "--ceesafec", cee]),
             ("const statics", py + [f"{HERE}/const_statics_check.py", "--ceesafec", cee]),
             ("android dex", py + [f"{HERE}/gen_android_dex.py", "--check"]),
             # The release's seed job builds HEAD from the stage 0 (0.95.10): the compiler's own sources may use only
@@ -282,7 +285,7 @@ def main():
                                                          "run tsan share", "run tsan scratch") else (
                 lines[-1] if lines else "(no output)")
             ok = p.returncode == 0
-            if name in ("freestanding", "cbind zlib") and p.returncode == 2:
+            if name in ("freestanding", "cbind zlib", "signing") and p.returncode == 2:
                 print(f"{name:14} skip {summary}")  # no clang (or no zlib.h) on this host: not a pass
                 sys.stdout.flush()
                 continue

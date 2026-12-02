@@ -51,10 +51,16 @@ links = ["libssl", "libcrypto"]
 
 [target.macos]                           # and [target.ios]: Apple's frameworks, -framework IOKit
 frameworks = ["IOKit", "CoreFoundation"]
+entitlements = "app.entitlements"        # macOS only: the executable is signed with them (ADR 0295)
 ```
 
 `frameworks` exists only in `[target.macos]` and `[target.ios]`, since only Apple's linkers have frameworks
-([ADR 0184](../spec/decisions/0184-apple-frameworks.md)). Nothing runs to find the library: no pkg-config, no scripts. A directory is literal, or starts with an environment
+([ADR 0184](../spec/decisions/0184-apple-frameworks.md)). `entitlements` names a property list the macOS
+executable is signed with when `build` or `test` links it, as a program that uses Hypervisor.framework needs
+(`com.apple.security.hypervisor`). It is signed ad hoc unless `--sign "Developer ID Application: …"` (or
+`$CEESAFE_SIGN_IDENTITY`) names a certificate, which also turns on the hardened runtime that notarization needs. Only
+the package being built is signed, so a library's `entitlements` has no effect: put them in the program's manifest
+([ADR 0295](../spec/decisions/0295-signing-macos-executables.md)). Nothing runs to find the library: no pkg-config, no scripts. A directory is literal, or starts with an environment
 variable, which must be set. The include directories are where the package's C files find their headers, and where
 the program's generated C finds the headers the package names with `@header`. `ceesafec build --emit c` writes the link line to `ceesafe_link.txt`, for building by hand.
 

@@ -127,6 +127,8 @@ struct NativeBuild {
     links: Vector<Vector<u8>>;
     /// Apple frameworks (ADR 0184), each once: `-framework NAME` after the libraries.
     frameworks: Vector<Vector<u8>>;
+    /// The root package's `[target.macos]` entitlements, absolute, or empty (ADR 0295).
+    entitlements: Vector<u8>;
     libDirs: Vector<Vector<u8>>;
     separate: Vector<SeparateC>;
     includeDirs: Vector<Vector<u8>>;
@@ -134,6 +136,7 @@ struct NativeBuild {
     fn create() -> NativeBuild => NativeBuild {
         links: Vector<Vector<u8>>.create(),
         frameworks: Vector<Vector<u8>>.create(),
+        entitlements: Vector<u8>.create(),
         libDirs: Vector<Vector<u8>>.create(),
         separate: Vector<SeparateC>.create(),
         includeDirs: Vector<Vector<u8>>.create(),

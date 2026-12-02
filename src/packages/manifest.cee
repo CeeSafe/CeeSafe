@@ -195,6 +195,7 @@ struct Manifest {
     links: Vector<Vector<u8>>;       // ADR 0047: libraries to link, [package]'s then the host's [target.OS]'s
     libDirs: Vector<Vector<u8>>;     // their directories, absolute
     frameworks: Vector<Vector<u8>>;  // ADR 0184: Apple frameworks to link, from the build's [target.macos]/[target.ios]
+    entitlements: Vector<u8>;        // ADR 0295: [target.macos]'s property list, absolute; empty for none
     includeDirs: Vector<Vector<u8>>; // for this package's own C files, absolute
     tests: Vector<Vector<u8>>;       // test directories (ADR 0049): sources for `check` and `test` only
     embedRoots: Vector<Vector<u8>>;  // [embed] roots (ADR 0087 §2.8): the directory, `/`, the root as written
@@ -393,6 +394,7 @@ fn parseManifest(file: u32, directory: Vector<u8>, report: borrow mut PackageRep
         links: Vector<Vector<u8>>.create(),
         libDirs: Vector<Vector<u8>>.create(),
         frameworks: Vector<Vector<u8>>.create(),
+        entitlements: Vector<u8>.create(),
         includeDirs: Vector<Vector<u8>>.create(),
         tests: Vector<Vector<u8>>.create(),
         embedRoots: Vector<Vector<u8>>.create(),
@@ -483,6 +485,17 @@ fn parseManifest(file: u32, directory: Vector<u8>, report: borrow mut PackageRep
             if (valid) {
                 checkCompilerRequirement(report, file, v.start, v.end, v.text.view())?;
             }
+        } else if (sameText(key, "entitlements")) {
+            // Entitlements exist only on macOS: they belong in its target table (ADR 0295).
+            manifestError(
+                report,
+                file,
+                e.keyStart,
+                e.keyEnd,
+                copyBytes(
+                    "'entitlements' belongs in [target.macos]: entitlements exist only there (ADR 0295)".bytes(),
+                )?,
+            )?;
         } else if (sameText(key, "frameworks")) {
             // A framework exists only on Apple systems: it belongs in their target tables (ADR 0184).
             manifestError(
@@ -655,6 +668,23 @@ fn parseManifest(file: u32, directory: Vector<u8>, report: borrow mut PackageRep
                         )?,
                     )?;
                 }
+            } else if (sameText(key, "entitlements")) {
+                if (!sameText(t.name[7..], "macos")) {
+                    var message = copyBytes("'entitlements' is for [target.macos], not [".bytes())?;
+                    appendBytes(mut message, t.name.view())?;
+                    appendText(mut message, "]: entitlements exist only on macOS (ADR 0295)")?;
+                    manifestError(report, file, e.keyStart, e.keyEnd, message)?;
+                } else if (!readEntitlements(mut manifest, file, borrow e.value, apply, report)?) {
+                    manifestError(
+                        report,
+                        file,
+                        e.value.start,
+                        e.value.end,
+                        copyBytes(
+                            "'entitlements' is a property-list file relative to the package: entitlements = \"app.entitlements\" (ADR 0295)".bytes(),
+                        )?,
+                    )?;
+                }
             } else if (sameText(key, "polls")) {
                 var message = copyBytes("'polls' belongs in [package], not [".bytes())?;
                 appendBytes(mut message, t.name.view())?;
@@ -665,8 +695,10 @@ fn parseManifest(file: u32, directory: Vector<u8>, report: borrow mut PackageRep
                 appendBytes(mut message, t.name.view())?;
                 appendText(
                     mut message,
-                    if (apple) "]: a target table has links, lib-dirs, include-dirs and frameworks"
-                        else "]: a target table has links, lib-dirs and include-dirs",
+                    if (sameText(t.name[7..], "macos"))
+                        "]: [target.macos] has links, lib-dirs, include-dirs, frameworks and entitlements"
+                    else if (apple) "]: a target table has links, lib-dirs, include-dirs and frameworks"
+                    else "]: a target table has links, lib-dirs and include-dirs",
                 )?;
                 manifestError(report, file, e.keyStart, e.keyEnd, message)?;
             } else if (!readNativeField(mut manifest, file, key, borrow e.value, apply, report)?) {
@@ -912,41 +944,104 @@ fn readNativeField(
         if (!apply) {
             continue;
         }
-        var expanded = Vector<u8>.create();
-        if (text[0] == '$') {
-            let braced = text.length > 1 && text[1] == '{';
-            var end: usize = if (braced) 2 else 1;
-            while (end < text.length && text[end] != '/' && text[end] != '\\' && text[end] != '}') {
-                end += 1;
-            }
-            let nameStart: usize = if (braced) 2 else 1;
-            if (end == nameStart || (braced && (end >= text.length || text[end] != '}'))) {
-                return Ok(false);
-            }
-            let name = text[nameStart..end];
-            let rest = if (braced) end + 1 else end;
-            match (Environment.variable(StringView.fromUtf8(name)!)) {
-                Some(value) => { appendBytes(mut expanded, value.bytes())?; }
-                null => {
-                    var message = copyBytes("the environment variable '".bytes())?;
-                    appendBytes(mut message, name)?;
-                    appendText(mut message, "' that '")?;
-                    appendBytes(mut message, key)?;
-                    appendText(mut message, "' names is not set (ADR 0047)")?;
-                    manifestError(report, file, v.start, v.end, message)?;
-                    return Ok(true); // reported
+        var unset = Vector<u8>.create();
+        let directory = match (manifestPath(manifest.directory.view(), text, mut unset)?) {
+            Some(d) => d,
+            null => {
+                if (unset.length == 0) {
+                    return Ok(false);
                 }
+                unsetVariable(report, file, v, key, unset.view())?;
+                return Ok(true); // reported
             }
-            appendBytes(mut expanded, text[rest..])?;
-        } else {
-            appendBytes(mut expanded, text)?;
-        }
-        let absolute = expanded.length > 0 && (expanded[0] == '/' || expanded[0] == '\\' || hasDrive(expanded.view()));
-        let directory = if (absolute) expanded else joinPath(manifest.directory.view(), expanded.view())?;
+        };
         if (sameText(key, "lib-dirs")) {
             manifest.libDirs.push(directory)?;
         } else {
             manifest.includeDirs.push(directory)?;
+        }
+    }
+    return Ok(true);
+}
+
+/// A path the manifest gives, its leading `$NAME` or `${NAME}` replaced by the variable's value (ADR 0047) and made
+/// absolute from the package's directory; null when the variable is malformed or, with its name in `unset`, not set.
+fn manifestPath(
+    directory: Slice<u8>,
+    text: Slice<u8>,
+    unset: borrow mut Vector<u8>,
+) -> Result<Vector<u8>?, AllocError> {
+    var expanded = Vector<u8>.create();
+    if (text.length > 0 && text[0] == '$') {
+        let braced = text.length > 1 && text[1] == '{';
+        var end: usize = if (braced) 2 else 1;
+        while (end < text.length && text[end] != '/' && text[end] != '\\' && text[end] != '}') {
+            end += 1;
+        }
+        let nameStart: usize = if (braced) 2 else 1;
+        if (end == nameStart || (braced && (end >= text.length || text[end] != '}'))) {
+            return Ok(null);
+        }
+        let name = text[nameStart..end];
+        let rest = if (braced) end + 1 else end;
+        match (Environment.variable(StringView.fromUtf8(name)!)) {
+            Some(value) => { appendBytes(mut expanded, value.bytes())?; }
+            null => {
+                appendBytes(mut unset, name)?;
+                return Ok(null);
+            }
+        }
+        appendBytes(mut expanded, text[rest..])?;
+    } else {
+        appendBytes(mut expanded, text)?;
+    }
+    let absolute = expanded.length > 0 && (expanded[0] == '/' || expanded[0] == '\\' || hasDrive(expanded.view()));
+    return Ok(Some(if (absolute) expanded else joinPath(directory, expanded.view())?));
+}
+
+/// Reports a `$NAME` that is not set, in the field `key` (ADR 0047).
+fn unsetVariable(
+    report: borrow mut PackageReport,
+    file: u32,
+    v: borrow TomlValue,
+    key: Slice<u8>,
+    name: Slice<u8>,
+) -> Result<void, AllocError> {
+    var message = copyBytes("the environment variable '".bytes())?;
+    appendBytes(mut message, name)?;
+    appendText(mut message, "' that '")?;
+    appendBytes(mut message, key)?;
+    appendText(mut message, "' names is not set (ADR 0047)")?;
+    return manifestError(report, file, v.start, v.end, message);
+}
+
+/// Reads `[target.macos]`'s `entitlements` (ADR 0295): false if its shape is wrong. With `apply`, the manifest keeps
+/// the file's absolute path; whether the file exists is checked when the build signs.
+fn readEntitlements(
+    manifest: borrow mut Manifest,
+    file: u32,
+    v: borrow TomlValue,
+    apply: bool,
+    report: borrow mut PackageReport,
+) -> Result<bool, AllocError> {
+    if (!v.isString()) {
+        return Ok(false);
+    }
+    let text = v.text.view();
+    if (text.length == 0 || text[0] == '-') {
+        return Ok(false);
+    }
+    if (!apply) {
+        return Ok(true);
+    }
+    var unset = Vector<u8>.create();
+    match (manifestPath(manifest.directory.view(), text, mut unset)?) {
+        Some(path) => { manifest.entitlements = path; }
+        null => {
+            if (unset.length == 0) {
+                return Ok(false);
+            }
+            unsetVariable(report, file, v, "entitlements".bytes(), unset.view())?;
         }
     }
     return Ok(true);

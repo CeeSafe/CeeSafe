@@ -106,6 +106,7 @@ files named with the `.cee` files are compiled and linked with the program. Taug
 | `--cflag` | `<flag>` | Passes one more flag to the C compiler. It can be given several times ([14.1](./ch14-01-build-settings)). | none; the C is compiled with `-O2` |
 | `--arch` | `arm64`, `x86_64`, `armv7` or `x86` | Names the processor the program is built for, whose pointer width lays out every type: `usize` is 32 bits on `armv7` and `x86`. A 32-bit one is for `--target android`, or `--target linux` to test it; with `--target linux --arch x86` on an x86_64 Linux, also pass `--cflag -m32 --cflag -msse2 --cflag -mfpmath=sse`. | this machine's |
 | `--ld` | `<linker>` | With `--emit obj`, joins the objects with `<linker> -r` instead of the C compiler, as `ld.lld` does for another processor ([22.1](./ch22-01-the-freestanding-profile)). With `--emit lib` it is a usage error. | the C compiler joins them |
+| `--sign` | `<identity>` | Signs the macOS executable with this certificate, named as Keychain Access shows it or by its SHA-1, with the hardened runtime that notarization needs; `-` signs ad hoc. The root package's `[target.macos] entitlements` go in the signature (ADR 0295). With `--emit c`, `obj` or `lib`, or another `--target`, a usage error. | `$CEESAFE_SIGN_IDENTITY`, else ad hoc when the manifest has entitlements, else no signing beyond the linker's |
 | `--ar` | `<archiver>` | With `--emit lib`, names the archiver that makes the library. Without `--emit lib` it is a usage error. | `llvm-ar` beside an LLVM clang, else `ar` |
 | `--lib-main` | none | With `--emit lib`, keeps the C `main` of a package that has a CeeSafe `main`. Without `--emit lib` it is a usage error. | off: a library has no C `main`, since its host has one |
 | `--windowed` | none | Builds a program with a window: on Windows it is linked as a GUI program, so no console window opens beneath it, and its output still reaches a terminal that starts it. Nothing changes on other systems. With `--emit obj`, `--emit lib` or the freestanding profile it is a usage error. | off, or the manifest's `windowed` |
@@ -358,6 +359,7 @@ those of their own tables. Those commands, `publish` and `explain` also accept `
 | `--jobs` | `build`, `test` |
 | `--kernel` | `parse`, `check`, `build`, `run`, `fix`, `test` |
 | `--ld` | `build`, `test` |
+| `--sign` | `build`, `test` |
 | `--lib-main` | `build`, `test` |
 | `--library-diagnostics` | `parse`, `check`, `build`, `run`, `fix`, `test` |
 | `--line-directives` | `build`, `test` |

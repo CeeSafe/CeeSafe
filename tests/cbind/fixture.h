@@ -115,4 +115,26 @@ int fx_takes_alias(const fx_reserved_t *p);
 static inline uint32_t fx_twice(uint32_t v) { return v * 2; }
 unsigned long fx_span(long from, unsigned long count);
 
+/* Clang's nullability qualifiers, which CeeSafe's pointer types say nothing of, and enumerators with documentation
+   comments, which are not initialisers (ADR 0294): Apple's headers have both on nearly every declaration. */
+#if defined(__clang__)
+#pragma clang diagnostic ignored "-Wnullability-extension"
+#else
+#define _Nonnull
+#define _Nullable
+#define _Null_unspecified
+#endif
+typedef struct fx_handle_s *fx_handle_t;
+int fx_fill(uint32_t *_Nonnull out, const char *_Nullable name, fx_handle_t _Null_unspecified handle);
+fx_handle_t _Nullable fx_handle(void);
+/*! Documented enumerators. */
+enum fx_doc {
+    /*! The first. */
+    FX_DOC_FIRST,
+    /*! The second, after a gap. */
+    FX_DOC_SECOND = 4,
+    /*! The third, one after the second. */
+    FX_DOC_THIRD,
+};
+
 #endif

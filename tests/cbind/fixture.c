@@ -26,3 +26,8 @@ void fx_vprint(const char *fmt, __builtin_va_list ap) {
     (void)ap;
 }
 int other_get(const struct other_thing *t) { return t->a; }
+int fx_fill(uint32_t *out, const char *name, fx_handle_t handle) {
+    *out = name != 0 && handle == 0 ? 2u : 1u;
+    return FX_DOC_THIRD;
+}
+fx_handle_t fx_handle(void) { return 0; }

@@ -171,7 +171,9 @@ name that is not UTF-8.
 A `File` closes when it is destroyed. These block their thread: async code uses lib/std's `AsyncFiles`,
 `AsyncTcpListener` and `AsyncTcpStream`. On an `AsyncTcpStream`, `s.peekNow(mut buffer)` looks without waiting or
 taking: the count of bytes waiting (left for the next `read`), 0 once the peer has closed its side, or null when nothing
-has arrived; a pool checks an idle connection with it before reusing it (ADR 0287).
+has arrived; a pool checks an idle connection with it before reusing it (ADR 0287). A server that drains calls
+`listener.stopAccepting()` on its `AsyncTcpListener`: the socket closes at once, through a shared borrow, so new
+clients are refused instead of waiting in the backlog, and every `accept` is `Err(Closed)` (ADR 0297).
 
 ```ceesafe
 fn main() {

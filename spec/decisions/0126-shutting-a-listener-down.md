@@ -42,7 +42,8 @@ listener.shutdown()    // TcpListener, `borrow this`: Result<void, IoError>
   connected and reset before it was accepted) was passed to the program before; the runtime now passes over such a
   connection and accepts the next. So `Err(IoError.ConnectionAborted)` ends an accepting loop, and no existing
   variant had to change meaning for a program that matches it.
-- **Async listeners have no `shutdown`:** cancellation is theirs (§1).
+- **Async listeners have no `shutdown`:** cancellation is theirs (§1). Amended by ADR 0297: cancelling the accepting
+  tasks leaves the socket listening, so `AsyncTcpListener.stopAccepting()` closes it under a shared borrow.
 
 ### 2.1 The runtime: one mechanism
 

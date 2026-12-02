@@ -247,6 +247,7 @@ typedef struct {
     struct cee_task *root;     /* freestanding: the run's root (the hosted runtime's cee_cancel_root) */
     uint64_t wake_sequence;    /* freestanding: the hosted runtime's global cee_wake_sequence */
     uint64_t cancel_seen;      /* the run's cancel_epoch when this executor last rechecked its parked tasks */
+    uint64_t stop_seen;        /* the run's stop_epoch when this executor last readied its readers (ADR 0297) */
     struct cee_chunk *chunks;  /* frame-stack chunks no task uses, for the next (ADR 0056) */
     uint32_t chunk_count;
     struct cee_woken *woken;   /* the woken tasks one wait readies, sorted by wake (ADR 0062 §7); grown on need */
@@ -304,6 +305,7 @@ typedef struct cee_run {
     uint32_t queued;          /* their number, read atomically without the lock */
     uint32_t done;            /* atomic: the root has returned, so the workers stop */
     uint64_t cancel_epoch;    /* atomic: incremented when a shared scope is cancelled */
+    uint64_t stop_epoch;      /* atomic: incremented when a listener is stopped (ADR 0297) */
     cee_executor *executors[CEE_MAX_WORKERS]; /* the workers' executors, for wakes */
     uint32_t executor_count;
     uint32_t workers;         /* asked for, the caller included */
@@ -542,6 +544,9 @@ static void cee_heap_remove(cee_task *t) { (void)t; }
 
 static void cee_unpark(cee_task *t);
 static void cee_open_wake_pipe(void);
+#if !defined(CEE_FREESTANDING)
+static bool cee_listener_readers_ready(void); /* ADR 0297 */
+#endif
 #if defined(CEE_URING)
 static void cee_uring_close(void);
 static int cee_uring_eventfd(void);
@@ -4187,6 +4192,16 @@ static void cee_wait(void) {
                 cee_wake_waiters();
                 any = true;
             }
+            /* A listener stopped on another worker (ADR 0297): its number's events went with its socket, so every
+               task here waiting to read runs again; a task that waited to accept on it sees the stop, any other
+               retries and waits again. Rare (a server's drain), so the walk is not narrowed to the number. */
+            uint64_t stops = ceesafe_atomic_load_u64(&cee_exec.run->stop_epoch);
+            if (stops != cee_exec.stop_seen) {
+                cee_exec.stop_seen = stops;
+                if (cee_listener_readers_ready()) {
+                    any = true;
+                }
+            }
             if (ceesafe_atomic_load_u32(&cee_exec.run->queued) > 0u || ceesafe_atomic_load_u32(&cee_exec.run->done) != 0u) {
                 return;
             }
@@ -4273,10 +4288,12 @@ static void cee_exec_begin(cee_run *run) {
     cee_exec.run = run;
     cee_exec.pool = NULL; /* set by ceesafe_async_run and cee_worker after this (ADR 0094) */
     cee_exec.cancel_seen = 0u;
+    cee_exec.stop_seen = 0u;
     if (run != NULL) {
         cee_open_wake_pipe();
         cee_exec.wake_count += 1u; /* the run's own wakes: new work, a cancellation, its end */
         cee_exec.cancel_seen = ceesafe_atomic_load_u64(&run->cancel_epoch);
+        cee_exec.stop_seen = ceesafe_atomic_load_u64(&run->stop_epoch);
         ceesafe_mutex_lock(run->lock);
         run->executors[run->executor_count] = &cee_exec;
         run->executor_count += 1u;
@@ -6021,7 +6038,116 @@ static void cee_uring_cancel(cee_op *o) {
     e->user_data = (uint64_t)(uintptr_t)o | CEE_URING_CANCEL_TAG;
     (void)cee_uring_submit();
 }
+
+/* ADR 0297: cancels every operation of this ring on the socket `fd` names now (Linux 5.19's IORING_ASYNC_CANCEL_FD),
+   before a stop points the number elsewhere: an accept in flight holds the socket, which would otherwise stay open
+   and listening. Each completes with -ECANCELED; the cancellation's own completion is skipped by its tag. Where the
+   kernel or its headers lack it, nothing: the accept completes when a connection comes. */
+static void cee_uring_cancel_fd(int32_t fd) {
+#if defined(IORING_ASYNC_CANCEL_FD) && defined(IORING_ASYNC_CANCEL_ALL)
+    struct io_uring_sqe *e = cee_uring_entry();
+    if (e == NULL) {
+        return;
+    }
+    e->opcode = IORING_OP_ASYNC_CANCEL;
+    e->fd = fd;
+    e->cancel_flags = IORING_ASYNC_CANCEL_FD | IORING_ASYNC_CANCEL_ALL;
+    e->user_data = (uint64_t)CEE_URING_CANCEL_TAG;
+    (void)cee_uring_submit();
+#else
+    (void)fd;
 #endif
+}
+#endif
+
+#if !defined(_WIN32) && !defined(CEE_FREESTANDING) && !defined(CEE_NO_REACTOR)
+/* ADR 0297: readies every task of this executor waiting to read on any descriptor. True if one was. From the end of
+   the active list: a slot left empty is replaced by the last, which was already seen. */
+static bool cee_listener_readers_ready(void) {
+    bool any = false;
+    uint32_t k = cee_exec.active_count;
+    while (k > 0u) {
+        k -= 1u;
+        if (k >= cee_exec.active_count) {
+            continue;
+        }
+        int32_t fd = cee_exec.active_fds[k];
+        if (cee_exec.slots[fd].head[0] != NULL) {
+            cee_fd_ready(fd, 0u);
+            any = true;
+        }
+    }
+    return any;
+}
+#else
+static bool cee_listener_readers_ready(void) { return false; }
+#endif
+
+/* ADR 0297: `AsyncTcpListener.stopAccepting`, on POSIX. This executor forgets the number first, while it still names
+   the socket: io_uring's operations on it are cancelled, epoll's registration is deleted, kqueue's unsent changes for
+   it are dropped, and its tasks waiting on it run again (an accept sees the stop: lib/std's flag). Then the socket is
+   closed under the number (ceesafe_async_listener_retire), and the run's other workers are told (stop_epoch), since
+   their reactors forget the socket silently when it closes. The number stays the listener's until its drop, so it is
+   never closed twice and never names another descriptor while a task may still use it. 0, or a negated errno: the
+   placeholder could not be made, or the dup2 failed (the socket is then left listening, and the tasks readied wait
+   again); -EOPNOTSUPP on Windows, CosmoOS and freestanding, which have no such stop. */
+int64_t ceesafe_async_listener_stop(int32_t fd) {
+#if defined(_WIN32) || defined(CEE_FREESTANDING) || defined(CEE_NO_REACTOR)
+    (void)fd;
+    return -(int64_t)EOPNOTSUPP;
+#else
+    if (fd < 0) {
+        return -(int64_t)EBADF;
+    }
+    int32_t placeholder = ceesafe_listener_placeholder();
+    if (placeholder < 0) {
+        return (int64_t)placeholder;
+    }
+#if defined(CEE_URING)
+    if (cee_exec.uring != NULL) {
+        cee_uring_cancel_fd(fd);
+    }
+#endif
+    if ((uint32_t)fd < cee_exec.slot_count) {
+        cee_fd_slot *slot = &cee_exec.slots[fd];
+#if defined(CEE_EPOLL)
+        if ((slot->added || slot->registered != 0u) && cee_exec.reactor >= 0) {
+            (void)epoll_ctl(cee_exec.reactor, EPOLL_CTL_DEL, fd, NULL);
+        }
+#endif
+        /* Cleared before the tasks leave, so leaving disarms nothing (no EV_DELETE for a number about to close). */
+        slot->added = false;
+        slot->armed = 0u;
+        slot->registered = 0u;
+        slot->ready = 0u;
+        slot->stream = false;
+        slot->eof = false;
+        for (unsigned d = 0; d < 2u; d++) {
+            while (slot->head[d] != NULL) {
+                cee_unpark(slot->head[d]);
+            }
+        }
+    }
+#if defined(CEE_KQUEUE)
+    int kept = 0;
+    for (int k = 0; k < cee_exec.change_count; k++) {
+        if (cee_exec.changes[k].ident != (uintptr_t)fd) {
+            cee_exec.changes[kept++] = cee_exec.changes[k];
+        }
+    }
+    cee_exec.change_count = kept;
+#endif
+    int64_t r = ceesafe_async_listener_retire(fd, placeholder);
+    if (r < 0) {
+        return r;
+    }
+    if (cee_exec.run != NULL) {
+        (void)ceesafe_atomic_add_u64(&cee_exec.run->stop_epoch, 1u);
+        cee_run_poke(cee_exec.run);
+    }
+    return 0;
+#endif
+}
 
 int64_t ceesafe_async_op_read(void *op, int32_t fd, uint8_t *buffer, uint64_t length) {
     cee_op *o = (cee_op *)op;

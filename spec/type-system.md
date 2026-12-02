@@ -7400,6 +7400,11 @@ A channel's `create(0)` panics ("a channel needs a capacity of at least 1", ADR 
   taking it and without waiting (`recv` with `MSG_PEEK | MSG_DONTWAIT`; on Windows a `MSG_PEEK` on the non-blocking
   socket). The count, the bytes still there for the next `read`; 0 when the peer has ended its writing (a close or a
   half-close); null when nothing has arrived. An empty `into` is `InvalidInput`. The interpreter answers `Unsupported`.
+- `listener.stopAccepting()` (ADR 0297), not async, `borrow this`: `Result<void, IoError>`. The listening socket is
+  closed now, so the kernel refuses new connections; a task waiting in `accept`, and every later `accept`, gets
+  `Err(AsyncError.Closed)`; a second stop is `Ok`. Only this process's hold closes (a `Handover`'s copy keeps
+  listening). The number stays the listener's, pointing at the runtime's placeholder, until the drop closes it once.
+  `Unsupported` on Windows and in the interpreter.
 
 **The machine's addresses** (lib/std, ADR 0276): `NetworkInterfaces.addresses()` is `Result<Vector<NetworkAddress>,
 IoError>`, every IPv4 and IPv6 address of every interface in the system's order, each with `interfaceName`,

@@ -2395,7 +2395,11 @@ int64_t ceesafe_async_tcp_listen(const uint8_t *address, uint64_t length, uint16
     if (!ceesafe_endpoint_parse(text, port, &e)) {
         return -(int64_t)EINVAL;
     }
-    return cee_listen_endpoint(&e, 0u, CEE_LISTEN_REUSE_ADDRESS, true);
+    int64_t r = cee_listen_endpoint(&e, 0u, CEE_LISTEN_REUSE_ADDRESS, true);
+    if (r >= 0) {
+        (void)ceesafe_listener_placeholder(); /* ADR 0297: made now, so a stop never needs a descriptor */
+    }
+    return r;
 }
 
 int64_t ceesafe_async_tcp_listen_at(uint32_t family, const uint8_t *bytes, uint16_t port, uint32_t scope,
@@ -2404,7 +2408,11 @@ int64_t ceesafe_async_tcp_listen_at(uint32_t family, const uint8_t *bytes, uint1
     if (!ceesafe_endpoint_make(family, bytes, port, scope, &e)) {
         return -(int64_t)EINVAL;
     }
-    return cee_listen_endpoint(&e, backlog, flags, true);
+    int64_t r = cee_listen_endpoint(&e, backlog, flags, true);
+    if (r >= 0) {
+        (void)ceesafe_listener_placeholder(); /* ADR 0297, as above */
+    }
+    return r;
 }
 
 int64_t ceesafe_async_tcp_port(int32_t fd) {
@@ -2581,6 +2589,66 @@ uint32_t ceesafe_interface_index(const uint8_t *name, uint64_t length) {
     (void)name;
     (void)length;
     return 0;
+#endif
+}
+
+/* ADR 0297: what a stopped listener's number points at until the listener's drop closes it. The read end of a pipe
+   whose write end is closed: kqueue, epoll and poll() report it ready (its end), and accept on it fails (ENOTSOCK).
+   Made once, by the first listener (so a stop under a full descriptor table needs none), and kept for the process.
+   The descriptor, or a negated errno if it could not be made (none on CosmoOS, which has no dup2). */
+static uint32_t cee_listener_placeholder; /* 1 + the descriptor; 0 until made (ceesafe_atomic_*) */
+
+int32_t ceesafe_listener_placeholder(void) {
+#if defined(CEE_COSMOOS)
+    return -(int32_t)EOPNOTSUPP;
+#else
+    uint32_t kept = ceesafe_atomic_load_u32(&cee_listener_placeholder);
+    if (kept != 0u) {
+        return (int32_t)(kept - 1u);
+    }
+    int ends[2];
+    if (pipe(ends) < 0) {
+        return -(int32_t)errno;
+    }
+    (void)fcntl(ends[0], F_SETFD, FD_CLOEXEC);
+    (void)ceesafe_fd_close(ends[1]);
+    uint32_t previous = ceesafe_atomic_cas_u32(&cee_listener_placeholder, 0u, (uint32_t)ends[0] + 1u);
+    if (previous != 0u) { /* another thread made one first */
+        (void)ceesafe_fd_close(ends[0]);
+        return (int32_t)(previous - 1u);
+    }
+    return ends[0];
+#endif
+}
+
+/* ADR 0297: closes the listening socket under `fd` by pointing the number at `placeholder` (dup2, atomic): the socket
+   is closed if no other descriptor holds it (a Handover's hold, a child's inherited copy), so the kernel refuses new
+   connections and resets those in its backlog; the number stays allocated, close-on-exec, until the listener's drop
+   closes it once. The close epoch moves first, as for any close (c-backend.md §6). 0, or a negated errno. */
+int64_t ceesafe_async_listener_retire(int32_t fd, int32_t placeholder) {
+#if defined(CEE_COSMOOS)
+    (void)fd;
+    (void)placeholder;
+    return -(int64_t)EOPNOTSUPP;
+#else
+    if (fd < 0 || placeholder < 0 || fd == placeholder) {
+        return -(int64_t)EBADF;
+    }
+    ceesafe_fd_closing(fd);
+    int r;
+#if defined(__linux__)
+    do {
+        r = dup3(placeholder, fd, O_CLOEXEC);
+    } while (r < 0 && errno == EINTR);
+#else
+    do {
+        r = dup2(placeholder, fd);
+    } while (r < 0 && errno == EINTR);
+    if (r >= 0) {
+        (void)fcntl(fd, F_SETFD, FD_CLOEXEC);
+    }
+#endif
+    return r < 0 ? -(int64_t)errno : 0;
 #endif
 }
 

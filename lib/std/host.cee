@@ -224,9 +224,14 @@ public struct Handover {
         return Ok(at);
     }
 
-    /// Lists a TCP listener: its place. `InvalidInput` past 16 places.
-    public fn listener(borrow mut this, listener: borrow AsyncTcpListener) -> Result<u32, IoError> =>
-        this.hold(1, truncate<u64>(listener.descriptor() as i64));
+    /// Lists a TCP listener: its place. `InvalidInput` past 16 places, or for a listener that has stopped accepting
+    /// (ADR 0297: its socket is closed).
+    public fn listener(borrow mut this, listener: borrow AsyncTcpListener) -> Result<u32, IoError> {
+        if (listener.hasStopped()) {
+            return Err(IoError.InvalidInput);
+        }
+        return this.hold(1, truncate<u64>(listener.descriptor() as i64));
+    }
 
     /// Lists a UDP socket: its place. `InvalidInput` past 16 places.
     public fn datagrams(borrow mut this, socket: borrow AsyncUdpSocket) -> Result<u32, IoError> =>

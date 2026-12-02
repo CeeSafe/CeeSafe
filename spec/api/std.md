@@ -272,7 +272,7 @@ public struct AsyncTcpListener {
 ```
 
 A TCP listener for tasks (type-system.md §40.4): `accept` parks the task until a connection arrives. Its socket is
-non-blocking; the drop closes it.
+non-blocking; the drop closes it. `stopAccepting` closes it sooner, through a shared borrow (ADR 0297).
 
 ### AsyncTcpListener.bind
 
@@ -316,8 +316,29 @@ Safety: the descriptor is this listener's.
 public async fn accept(borrow this) -> Result<AsyncTcpStream, AsyncError>
 ```
 
-The next connection; the task parks until one arrives.
+The next connection; the task parks until one arrives. `Err(Closed)` once `stopAccepting` has closed the
+socket, at once for a call after it and on waking for one that waited (ADR 0297).
 Safety: the descriptor is this listener's; a new one becomes the stream's.
+
+### AsyncTcpListener.stopAccepting
+
+```ceesafe
+public fn stopAccepting(borrow this) -> Result<void, IoError>
+```
+
+Stops accepting (ADR 0297): the listening socket is closed now, through a shared borrow, so the tasks that
+share the listener need not give it back first. The kernel then refuses new connections at once (a client gets
+a refusal, `ConnectionRefused`, not a wait) and resets those it had completed but not yet handed over. A task
+waiting in `accept` wakes with `Err(Closed)`, and every later `accept` is `Closed` at once. A second stop is
+`Ok` and does nothing; the drop closes what is left once.
+
+Only this process's hold on the socket is closed: one that another process inherited (`Handover`, ADR 0173)
+keeps listening. The number stays the listener's until its drop, pointing at a placeholder, so no other socket
+takes it while a task may still use it; `localAddress` and `port` fail after the stop.
+
+`Unsupported` where the runtime has no such stop: on Windows, and in the interpreter (whose stage-0 build has no
+such call). The listener is then left as it was.
+Safety: the runtime points the descriptor at its placeholder, which only this listener's drop closes.
 
 ## struct StreamCloser
 
@@ -3083,7 +3104,8 @@ How many places it has.
 public fn listener(borrow mut this, listener: borrow AsyncTcpListener) -> Result<u32, IoError>
 ```
 
-Lists a TCP listener: its place. `InvalidInput` past 16 places.
+Lists a TCP listener: its place. `InvalidInput` past 16 places, or for a listener that has stopped accepting
+(ADR 0297: its socket is closed).
 
 ### Handover.datagrams
 

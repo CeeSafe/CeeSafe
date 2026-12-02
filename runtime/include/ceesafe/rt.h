@@ -2278,6 +2278,13 @@ uint32_t ceesafe_fd_epoch(int32_t fd);
 int64_t ceesafe_async_send(int32_t fd, const uint8_t *bytes, uint64_t length);
 int64_t ceesafe_async_shutdown_write(int32_t fd);
 void ceesafe_async_close(int32_t fd);
+/* ADR 0297: `AsyncTcpListener.stopAccepting`. The listener's socket is closed under its number, which points at the
+   process's placeholder (ceesafe_listener_placeholder: the read end of a pipe whose writer is closed) until the
+   listener's drop; this executor's tasks waiting on the number, and its run's other workers', run again. 0, or a
+   negated errno (-EOPNOTSUPP on Windows, CosmoOS and freestanding). POSIX only: the placeholder and the dup2. */
+int64_t ceesafe_async_listener_stop(int32_t fd);
+int32_t ceesafe_listener_placeholder(void);
+int64_t ceesafe_async_listener_retire(int32_t fd, int32_t placeholder);
 /* Waits up to `timeout` ms (-1: no limit) for any of `count` descriptors: `events` 1 readable, 2 writable; `ready`
  * receives each one's readiness the same way. The count ready, 0 on timeout, or a negated errno. For the interpreter,
  * which has no executor of its own descriptors (src/host). */

@@ -34,6 +34,8 @@ extern "C" {
     fn ceesafe_async_shutdown_write(fd: i32) -> i64;
     @effects()
     fn ceesafe_async_close(fd: i32);
+    @effects()
+    fn ceesafe_async_listener_stop(fd: i32) -> i64;
     @effects(sleep)
     fn ceesafe_async_poll(fds: *i32, events: *u32, ready: *mut u32, count: u64, timeout: i64) -> i64;
     @effects()
@@ -321,10 +323,12 @@ struct AsyncMsgOp {
 }
 
 /// A TCP listener for tasks (type-system.md §40.4): `accept` parks the task until a connection arrives. Its socket is
-/// non-blocking; the drop closes it.
+/// non-blocking; the drop closes it. `stopAccepting` closes it sooner, through a shared borrow (ADR 0297).
 @noncopy
 public struct AsyncTcpListener {
     private fd: i32;
+    /// Set by `stopAccepting` as it closes the socket: every `accept` from then on is `Closed` (ADR 0297).
+    private stopped: AtomicBool;
 
     /// Listens on `address` (IPv4 or IPv6 text, without a zone) and `port` (0: any free port), with
     /// `ListenOptions.defaults()`.
@@ -334,14 +338,17 @@ public struct AsyncTcpListener {
         if (r < 0) {
             return Err(AsyncIo.ioError(r));
         }
-        return Ok(AsyncTcpListener { fd: truncate<i32>(r) });
+        return Ok(AsyncTcpListener { fd: truncate<i32>(r), stopped: AtomicBool.create(false) });
     }
 
     /// The runtime's descriptor, for `Handover` (ADR 0173).
     fn descriptor(borrow this) -> i32 => this.fd;
 
     /// The listener of a descriptor this process was handed: `Inherited.listener` (ADR 0173).
-    fn adopt(fd: i32) -> AsyncTcpListener => AsyncTcpListener { fd: fd };
+    fn adopt(fd: i32) -> AsyncTcpListener => AsyncTcpListener { fd: fd, stopped: AtomicBool.create(false) };
+
+    /// Whether `stopAccepting` has closed its socket: `Handover` then has nothing to hand over (ADR 0297).
+    fn hasStopped(borrow this) -> bool => this.stopped.load();
 
     /// Listens on `address` with `options` (ADR 0044 §3.2).
     /// Safety: the runtime reads the address only during the call.
@@ -358,7 +365,7 @@ public struct AsyncTcpListener {
         if (r < 0) {
             return Err(AsyncIo.ioError(r));
         }
-        return Ok(AsyncTcpListener { fd: truncate<i32>(r) });
+        return Ok(AsyncTcpListener { fd: truncate<i32>(r), stopped: AtomicBool.create(false) });
     }
 
     /// The address it listens on.
@@ -374,18 +381,54 @@ public struct AsyncTcpListener {
         return Ok(truncate<u16>(r));
     }
 
-    /// The next connection; the task parks until one arrives.
+    /// The next connection; the task parks until one arrives. `Err(Closed)` once `stopAccepting` has closed the
+    /// socket, at once for a call after it and on waking for one that waited (ADR 0297).
     /// Safety: the descriptor is this listener's; a new one becomes the stream's.
     public async fn accept(borrow this) -> Result<AsyncTcpStream, AsyncError> {
+        if (this.stopped.load()) {
+            return Err(AsyncError.Closed);
+        }
+        // Once an operation has begun it is stepped to its end, even after a stop: io_uring's may still be in flight.
         var op = AsyncOp.create();
         loop {
             op.check()?;
             let r = unsafe { ceesafe_async_op_accept(op.raw(), this.fd) };
             if (r != AsyncOp.pending()) {
-                return Ok(AsyncTcpStream { fd: truncate<i32>(op.result(r)?) });
+                return match (op.result(r)) {
+                    Ok(fd) => Ok(AsyncTcpStream { fd: truncate<i32>(fd) }),
+                    // Stopped while it waited: the retry failed on the placeholder (ENOTSOCK), or io_uring's accept
+                    // was cancelled. On another thread, the flag may come a moment after the close.
+                    Err(e) => if (this.stopped.load()) Err(AsyncError.Closed) else Err(e),
+                };
             }
             await Async.park();
         }
+    }
+
+    /// Stops accepting (ADR 0297): the listening socket is closed now, through a shared borrow, so the tasks that
+    /// share the listener need not give it back first. The kernel then refuses new connections at once (a client gets
+    /// a refusal, `ConnectionRefused`, not a wait) and resets those it had completed but not yet handed over. A task
+    /// waiting in `accept` wakes with `Err(Closed)`, and every later `accept` is `Closed` at once. A second stop is
+    /// `Ok` and does nothing; the drop closes what is left once.
+    ///
+    /// Only this process's hold on the socket is closed: one that another process inherited (`Handover`, ADR 0173)
+    /// keeps listening. The number stays the listener's until its drop, pointing at a placeholder, so no other socket
+    /// takes it while a task may still use it; `localAddress` and `port` fail after the stop.
+    ///
+    /// `Unsupported` where the runtime has no such stop: on Windows, and in the interpreter (whose stage-0 build has no
+    /// such call). The listener is then left as it was.
+    /// Safety: the runtime points the descriptor at its placeholder, which only this listener's drop closes.
+    public fn stopAccepting(borrow this) -> Result<void, IoError> {
+        // Set before the close, so a task on another thread that the close wakes sees it; taken back if it failed.
+        if (this.stopped.swap(true)) {
+            return Ok();
+        }
+        let r = unsafe { ceesafe_async_listener_stop(this.fd) };
+        if (r < 0) {
+            this.stopped.store(false);
+            return Err(AsyncIo.ioError(r));
+        }
+        return Ok();
     }
 
     /// Safety: the descriptor is closed once, here.

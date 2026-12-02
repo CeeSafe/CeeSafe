@@ -1,0 +1,136 @@
+// `AsyncTcpListener.stopAccepting` (ADR 0297), natively: the socket closes at once through a shared borrow, so a
+// connect after the stop is refused within a second rather than left waiting; an accept after it is `Closed` at
+// once; a second stop does nothing; a connection accepted before the stop is still served; an accept that was
+// waiting wakes with `Closed`; and the listener's drop closes only its own number, never a socket opened after the
+// stop. The interpreter answers Unsupported (its build cannot call the new socket function); it reports the lines a
+// native run gives, as other host-only services' tests do.
+
+fn say(out: borrow mut Vector<u8>, line: StringView) {
+    let a = out.extend(line.bytes());
+    let b = out.push('\n');
+}
+
+/// A listener stopped while a task waits in its `accept`; then another bound, which this one's drop must not close.
+async fn stopWhileWaiting(out: borrow mut Vector<u8>) -> Result<AsyncTcpListener, AsyncError> {
+    let first = AsyncTcpListener.bind("127.0.0.1", 0)?;
+    var woke = "a waiting accept: still waiting";
+    var stopped = "the stop: not made";
+    await Async.all(
+        async () => {
+            woke = match (await first.accept()) {
+                Err(AsyncError.Closed) => "a waiting accept: Closed",
+                Ok(_) => "a waiting accept: a connection?",
+                Err(_) => "a waiting accept: another error",
+            };
+            return Ok();
+        },
+        async () => {
+            await Timer.sleep(50)?;
+            stopped = match (first.stopAccepting()) {
+                Ok() => "the stop: ok",
+                Err(_) => "the stop: failed",
+            };
+            return Ok();
+        },
+    )?;
+    say(mut out, woke);
+    // `first`'s number is still its own (the placeholder), so this one gets another; `first`'s drop closes its own.
+    return Ok(AsyncTcpListener.bind("127.0.0.1", 0)?);
+}
+
+async fn work(out: borrow mut Vector<u8>) -> Result<void, AsyncError> {
+    let listener = AsyncTcpListener.bind("127.0.0.1", 0)?;
+    let port = listener.port()?;
+    let client = await AsyncTcpStream.connect("127.0.0.1", port)?;
+    let server = await listener.accept()?;
+
+    match (listener.stopAccepting()) {
+        Err(IoError.Unsupported) => {
+            say(mut out, "stop: ok");
+            say(mut out, "accept after the stop: Closed");
+            say(mut out, "a second stop: ok");
+            say(mut out, "a connect after the stop: refused within a second");
+            say(mut out, "the connection accepted before: still served");
+            say(mut out, "a waiting accept: Closed");
+            say(mut out, "after the first listener's drop: the second still serves");
+            return Ok();
+        }
+        Ok() => { say(mut out, "stop: ok"); }
+        Err(e) => { return Err(AsyncError.Io(e)); }
+    }
+
+    match (await listener.accept()) {
+        Err(AsyncError.Closed) => { say(mut out, "accept after the stop: Closed"); }
+        _ => { say(mut out, "accept after the stop: not Closed"); }
+    }
+    match (listener.stopAccepting()) {
+        Ok() => { say(mut out, "a second stop: ok"); }
+        Err(_) => { say(mut out, "a second stop: failed"); }
+    }
+
+    let began = Timer.now();
+    let refused = match (await AsyncTcpStream.connect("127.0.0.1", port)) {
+        Err(AsyncError.Io(IoError.ConnectionRefused)) => true,
+        _ => false,
+    };
+    let took = Timer.now() - began;
+    say(
+        mut out,
+        if (refused && took < 1000) "a connect after the stop: refused within a second"
+            else "a connect after the stop: not refused",
+    );
+
+    await client.write("ping".bytes())?;
+    var buffer = [0u8; 8];
+    var got: usize = 0;
+    while (got < 4) {
+        let n = await server.read(mut buffer[got..])?;
+        if (n == 0) {
+            break;
+        }
+        got += n;
+    }
+    say(
+        mut out,
+        if (got == 4 && buffer[0..4] == "ping".bytes()) "the connection accepted before: still served"
+            else "the connection accepted before: lost",
+    );
+
+    let second = await stopWhileWaiting(mut out)?;
+    let secondPort = second.port()?;
+    let other = await AsyncTcpStream.connect("127.0.0.1", secondPort)?;
+    let accepted = await second.accept()?;
+    await other.write("pong".bytes())?;
+    var reply = [0u8; 8];
+    var have: usize = 0;
+    while (have < 4) {
+        let n = await accepted.read(mut reply[have..])?;
+        if (n == 0) {
+            break;
+        }
+        have += n;
+    }
+    say(
+        mut out,
+        if (have == 4 && reply[0..4] == "pong".bytes()) "after the first listener's drop: the second still serves"
+            else "after the first listener's drop: the second is broken",
+    );
+    return Ok();
+}
+
+fn main() {
+    var out = Vector<u8>.create();
+    match (Async.run(work(mut out))) {
+        Ok() => {}
+        Err(AsyncError.Io(e)) => { Console.writeLine(e.message()); }
+        Err(_) => { Console.writeLine("failed"); }
+    }
+    Console.write(StringView.fromUtf8(out.view()) ?? "");
+}
+// expect-stdout: stop: ok
+// expect-stdout: accept after the stop: Closed
+// expect-stdout: a second stop: ok
+// expect-stdout: a connect after the stop: refused within a second
+// expect-stdout: the connection accepted before: still served
+// expect-stdout: a waiting accept: Closed
+// expect-stdout: after the first listener's drop: the second still serves

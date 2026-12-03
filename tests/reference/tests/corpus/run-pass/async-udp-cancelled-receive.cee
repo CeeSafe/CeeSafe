@@ -1,0 +1,96 @@
+// A receive cancelled as its datagram arrives keeps the datagram (type-system.md §40.7): a race's loser that completed
+// is taken as its value. One task sends 2000 datagrams over loopback in bursts, another posts to a channel, and the
+// receiver races each receive against the channel, as a QUIC listener does. Windows' IOCP reactor lost about one in
+// forty from ceesafec 0.83.0 (ADR 0191 §2.1: a busy executor collects completions between resumes, and a cancelled
+// receive whose completion was already collected was dropped); WSAPoll, epoll, kqueue and io_uring lost none.
+// expect-stdout: datagrams received 2000 of 2000
+
+fn io<T>(r: Result<T, IoError>) -> Result<T, AsyncError> => match (r) {
+    Ok(v) => Ok(v),
+    Err(e) => Err(AsyncError.Io(e)),
+};
+
+enum Got {
+    Datagram,
+    Message,
+    Gone,
+}
+
+async fn run() -> Result<[u64; 2], AsyncError> {
+    let r = io(AsyncUdpSocket.bind(SocketAddresses.v4Loopback(0), UdpOptions.defaults()))?;
+    let to = io(r.localAddress())?;
+    let ch = match (Channel<u32>.create(4096)) {
+        Ok(c) => c,
+        Err(_) => { return Err(AsyncError.Cancelled); },
+    };
+    let total: u64 = 2000;
+    var got: u64 = 0;
+    var messages: u64 = 0;
+    let _ = await Async.tasks(4, AsyncError.Cancelled, async (set) => {
+        let posts = ch.clone();
+        await set.spawn(async move () => {
+            for (i in 0..30000u32) {
+                let _ = posts.trySend(i);
+                if (i % 8 == 7) {
+                    await Timer.sleep(1)?;
+                }
+            }
+            return Ok();
+        })?;
+        await set.spawn(async move () => {
+            let s = io(AsyncUdpSocket.bind(SocketAddresses.v4Loopback(0), UdpOptions.defaults()))?;
+            var d = [0u8; 100];
+            for (i in 0..total) {
+                await s.sendTo(d[..], to)?;
+                if (i % 5 == 4) {
+                    await Timer.sleep(1)?;
+                }
+            }
+            return Ok();
+        })?;
+        var buffer = [0u8; 2048];
+        loop {
+            let raced: Result<Raced<Got>, AsyncError> = await Async.timeout(300, AsyncError.TimedOut, async () =>
+                await Async.race(
+                    async () => {
+                        let m = await r.recvMsg(mut buffer[..])?;
+                        return Ok(Got.Datagram);
+                    },
+                    async () => {
+                        match (await ch.recvAsync()) {
+                            Ok(Some(_)) => { return Ok(Got.Message); }
+                            Ok(null) => { return Ok(Got.Gone); }
+                            Err(e) => { return Err(e); }
+                        }
+                    },
+                ));
+            match (raced) {
+                Ok(w) => {
+                    match (w.value) {
+                        Got.Datagram => { got += 1; }
+                        Got.Message => { messages += 1; }
+                        Got.Gone => {}
+                    }
+                    match (w.other) {
+                        Some(Got.Datagram) => { got += 1; }
+                        Some(Got.Message) => { messages += 1; }
+                        _ => {}
+                    }
+                }
+                Err(_) => { return Ok(); } // nothing for 300 ms: the sender is done
+            }
+        }
+    });
+    return Ok([got, messages]);
+}
+
+fn main() {
+    match (Async.run(run())) {
+        Ok(n) => {
+            Console.write("datagrams received ");
+            Console.write(n[0]);
+            Console.writeLine(" of 2000");
+        }
+        Err(_) => { Console.writeLine("failed"); }
+    }
+}

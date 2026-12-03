@@ -6366,6 +6366,15 @@ int64_t ceesafe_async_op_unix_connect(void *op, const uint8_t *path, uint64_t le
 
 bool ceesafe_async_op_cancel(void *op) {
     cee_op *o = (cee_op *)op;
+#if defined(_WIN32) || defined(CEE_URING)
+    if ((o->backend == 2u || o->backend == 3u) && o->state == 2u) {
+        /* Complete, its result not yet taken: a busy executor collects completions between resumes (ADR 0191 §2.1), so
+           an operation can be done before its task, cancelled meanwhile (a race's loser), steps again. The task steps on
+           and takes the result as for one done while in flight: a value is kept, not lost (type-system.md §40.7). Without
+           this a datagram received as its receive was cancelled was dropped on Windows' IOCP reactor. */
+        return true;
+    }
+#endif
 #if defined(_WIN32)
     if (o->backend == 2u && o->state == 1u) {
         /* In flight: the kernel stops it, and its completion (aborted, or done meanwhile) still comes. Until then the

@@ -172,6 +172,8 @@ extern "C" {
     fn ceesafe_host_fs_mkdir(path: *u8, length: u64, mode: u32, links: u32) -> i64;
     fn ceesafe_host_fs_rename(from: *u8, fromLength: u64, to: *u8, toLength: u64, links: u32) -> i64;
     fn ceesafe_host_fs_link(existing: *u8, existingLength: u64, made: *u8, madeLength: u64, links: u32) -> i64;
+    fn ceesafe_host_fs_clone(from: *u8, fromLength: u64, to: *u8, toLength: u64) -> i64;
+    fn ceesafe_host_fs_copy(from: *u8, fromLength: u64, to: *u8, toLength: u64, copied: *mut u64) -> i64;
     fn ceesafe_host_fs_entries(path: *u8, length: u64, links: u32, into: *mut u8, capacity: u64) -> i64;
     fn ceesafe_host_fs_volume(path: *u8, length: u64, out: *mut u8) -> i64;
 }
@@ -1529,6 +1531,28 @@ public struct HostServices {
     public fn link(existing: StringView, new: StringView) -> Result<void, IoError> {
         let result = unsafe { ceesafe_host_link(existing.ptr, existing.length as u64, new.ptr, new.length as u64) };
         return if (result < 0) Err(HostServices.hostError(result)) else Ok();
+    }
+
+    /// `File.clone(from, to)` (ADR 0303): `to` becomes a copy-on-write clone of the regular file `from`, at once and
+    /// sharing its blocks until either changes (macOS `clonefile` on APFS; Linux `ioctl(FICLONE)` on btrfs, XFS,
+    /// bcachefs). `AlreadyExists` if `to` exists; `InvalidInput` if `from` is not a regular file (a symbolic link is
+    /// not followed); `Unsupported` where the file system cannot clone, or `to` is on another volume, with nothing
+    /// left at `to`. The clone has `from`'s permissions. Windows: `Unsupported` for now.
+    /// Safety: the runtime reads both paths' bytes during the call only.
+    public fn clone(from: StringView, to: StringView) -> Result<void, IoError> {
+        let result = unsafe { ceesafe_host_fs_clone(from.ptr, from.length as u64, to.ptr, to.length as u64) };
+        return if (result < 0) Err(HostServices.hostError(result)) else Ok();
+    }
+
+    /// `File.copy(from, to)` (ADR 0303): `to` gets the bytes of the regular file `from`: a clone where the file system
+    /// can, else copied in the kernel (`fcopyfile`, `copy_file_range`), else read and written; the bytes copied (the
+    /// file's length). `to` must not exist (`AlreadyExists`); its permissions are a created file's; on failure nothing
+    /// is left at `to`. Windows: `Unsupported` for now.
+    /// Safety: the runtime reads both paths' bytes and writes the count during the call only.
+    public fn copy(from: StringView, to: StringView) -> Result<u64, IoError> {
+        var copied: u64 = 0;
+        let result = unsafe { ceesafe_host_fs_copy(from.ptr, from.length as u64, to.ptr, to.length as u64, borrow mut copied as *mut u64) };
+        return if (result < 0) Err(HostServices.hostError(result)) else Ok(copied);
     }
 
     /// `File.status(path)` (ADR 0299 §2.1): the file's status, symbolic links followed (`stat`).

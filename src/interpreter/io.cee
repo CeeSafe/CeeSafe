@@ -1976,6 +1976,12 @@ fn cLibraryShape(name: Slice<u8>) -> StringView? {
     if (sameText(name, "ceesafe_host_fs_entries")) {
         return "PsuPs:l"; // ADR 0299
     }
+    if (sameText(name, "ceesafe_host_fs_clone")) {
+        return "PsPs:l"; // ADR 0303
+    }
+    if (sameText(name, "ceesafe_host_fs_copy")) {
+        return "PsPsP:l"; // ADR 0303
+    }
     if (sameText(name, "ceesafe_host_fs_volume")) {
         return "PsP:l"; // ADR 0299
     }
@@ -2521,9 +2527,11 @@ fn callC(
         sameText(n0, "ceesafe_host_fs_rename") ||
         sameText(n0, "ceesafe_host_fs_link") ||
         sameText(n0, "ceesafe_host_fs_entries") ||
-        sameText(n0, "ceesafe_host_fs_volume")) {
-        // File status, symbolic links, owners, times, entries and volumes (ADR 0299): the interpreter models none of
-        // them, so every call is IoError.Unsupported.
+        sameText(n0, "ceesafe_host_fs_volume") ||
+        sameText(n0, "ceesafe_host_fs_clone") ||
+        sameText(n0, "ceesafe_host_fs_copy")) {
+        // File status, symbolic links, owners, times, entries and volumes (ADR 0299), clones and copies (ADR 0303):
+        // the interpreter models none of them, so every call is IoError.Unsupported.
         return Ok(hostFailure(errnoFor(hostErrnos(), 95, 102, 130))); // EOPNOTSUPP
     }
     if (sameText(n0, "ceesafe_vnet_start") || sameText(n0, "ceesafe_vnet_read") || sameText(n0, "ceesafe_vnet_write") ||

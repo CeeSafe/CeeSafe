@@ -3487,6 +3487,14 @@ ADR 0221's; one that names the first twenty-three does not cover `SymbolicLink`:
     handle on the same file (`ReOpenFile`), which has its own position: the descriptor's position never moves, even for
     a `read` or `write` on another thread during the call. The descriptor must still be open for reading (`readAt`) or
     writing (`writeAt`), as with `pread` and `pwrite`, and each call opens and closes that second handle.
+- **Copies and clones** (ADR 0303, lib/std's `HostServices`): `File.clone(from, to)` is `Result<void, IoError>`:
+  `to` becomes a copy-on-write clone of the regular file `from`, at once, sharing its blocks until either changes
+  (macOS `clonefile` on APFS; Linux `ioctl(FICLONE)` on btrfs, XFS, bcachefs), with `from`'s permissions;
+  `Unsupported` where the file system cannot clone or `to` is on another volume, nothing left at `to`.
+  `File.copy(from, to)` is `Result<u64, IoError>`, the bytes copied: a clone where it can, else the data copied in
+  the kernel (`fcopyfile`, `copy_file_range`), else read and written; its permissions a created file's; on failure
+  nothing left at `to`. For both, `to` must not exist (`AlreadyExists`) and `from` must be a regular file, a symbolic
+  link not followed (`InvalidInput`). Windows, FreeBSD and the interpreter: `Unsupported`.
 - `File.openAppend(path)` (ADR 0077): write-only, created if missing, every write at the end (`O_APPEND`).
 - `File.modified(path)` (ADR 0077, lib/std): `Result<UnixTime, IoError>`, the last modification time.
 - `File.openRegular(path)` (ADR 0078 §3): opens `path` for reading if it is a regular file, never waiting on a FIFO

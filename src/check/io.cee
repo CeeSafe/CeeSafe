@@ -123,7 +123,7 @@ fn isFileSystemService(text: Slice<u8>) -> bool =>
         sameText(text, "readSymbolicLinkWith") || sameText(text, "setOwner") || sameText(text, "setOwnerWith") ||
         sameText(text, "setTimes") || sameText(text, "setTimesWith") || sameText(text, "setLinkPermissions") ||
         sameText(text, "setLinkPermissionsWith") || sameText(text, "removeWith") || sameText(text, "renameWith") ||
-        sameText(text, "linkWith") || sameText(text, "openWith");
+        sameText(text, "linkWith") || sameText(text, "openWith") || sameText(text, "clone") || sameText(text, "copy");
 
 /// `File.openFlags(path, flags: u32, mode: u32)` (ADR 0299 §2.3).
 fn checkOpenFlags(c: borrow mut Checker, arguments: Range, result: u32, span: Span) -> Result<u32, AllocError> {

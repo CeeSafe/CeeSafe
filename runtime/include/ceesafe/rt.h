@@ -1770,6 +1770,10 @@ int64_t ceesafe_host_rename(uint8_t const *from, uint64_t fromLength, uint8_t co
    `new`. 0, or a negated errno: EISDIR when `existing` is a directory, EOPNOTSUPP where the file system has no hard
    links. */
 int64_t ceesafe_host_link(uint8_t const *existing, uint64_t existingLength, uint8_t const *made, uint64_t madeLength);
+/* ADR 0303: File.clone and File.copy. */
+int64_t ceesafe_host_fs_clone(uint8_t const *from, uint64_t fromLength, uint8_t const *to, uint64_t toLength);
+int64_t ceesafe_host_fs_copy(uint8_t const *from, uint64_t fromLength, uint8_t const *to, uint64_t toLength,
+                             uint64_t *copied);
 int64_t ceesafe_host_dir_sync(uint8_t const *path, uint64_t length);
 int64_t ceesafe_host_space(uint8_t const *path, uint64_t length, uint64_t *total, uint64_t *free, uint64_t *available);
 /* ADR 0104: the open-file limit (soft and hard; UINT64_MAX when unlimited), and raising the soft one. */

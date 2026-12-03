@@ -4452,6 +4452,31 @@ is missing, `IsDirectory` if `existing` is a directory, `Unsupported` where the 
 (`Directory.sync`).
 Safety: the runtime reads both paths' bytes during the call only.
 
+### HostServices.clone
+
+```ceesafe
+public fn clone(from: StringView, to: StringView) -> Result<void, IoError>
+```
+
+`File.clone(from, to)` (ADR 0303): `to` becomes a copy-on-write clone of the regular file `from`, at once and
+sharing its blocks until either changes (macOS `clonefile` on APFS; Linux `ioctl(FICLONE)` on btrfs, XFS,
+bcachefs). `AlreadyExists` if `to` exists; `InvalidInput` if `from` is not a regular file (a symbolic link is
+not followed); `Unsupported` where the file system cannot clone, or `to` is on another volume, with nothing
+left at `to`. The clone has `from`'s permissions. Windows: `Unsupported` for now.
+Safety: the runtime reads both paths' bytes during the call only.
+
+### HostServices.copy
+
+```ceesafe
+public fn copy(from: StringView, to: StringView) -> Result<u64, IoError>
+```
+
+`File.copy(from, to)` (ADR 0303): `to` gets the bytes of the regular file `from`: a clone where the file system
+can, else copied in the kernel (`fcopyfile`, `copy_file_range`), else read and written; the bytes copied (the
+file's length). `to` must not exist (`AlreadyExists`); its permissions are a created file's; on failure nothing
+is left at `to`. Windows: `Unsupported` for now.
+Safety: the runtime reads both paths' bytes and writes the count during the call only.
+
 ### HostServices.status
 
 ```ceesafe

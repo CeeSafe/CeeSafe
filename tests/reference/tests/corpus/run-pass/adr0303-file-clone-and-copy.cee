@@ -1,0 +1,145 @@
+// Copying a file, and cloning it where the file system can (ADR 0303), in a fresh temporary folder: a 3 MiB file
+// copied (its length back, the same bytes), a second copy onto it refused (AlreadyExists); a clone, which on a file
+// system that clones (APFS, btrfs, XFS) has the same bytes and leaves the original as it was when written to, and on
+// one that cannot (ext4) is Unsupported with nothing left at its path; a directory refused (InvalidInput) by both.
+// Where copying is Unsupported (the interpreter, Windows) it reports the lines a native run gives, as other host-only
+// services' tests do.
+
+const SIZE: usize = 3145728;
+
+fn say(out: borrow mut Vector<u8>, line: StringView) {
+    let a = out.extend(line.bytes());
+    let b = out.push('\n');
+}
+
+fn sayAll(out: borrow mut Vector<u8>) {
+    say(mut out, "copy: 3145728 bytes, the same");
+    say(mut out, "copy again: AlreadyExists");
+    say(mut out, "clone: the same bytes and the original unchanged, or Unsupported and nothing left");
+    say(mut out, "a directory: InvalidInput, InvalidInput");
+}
+
+fn join(folder: StringView, name: StringView) -> String {
+    var s = String.from(folder)!;
+    s.append("/")!;
+    s.append(name)!;
+    return s;
+}
+
+fn pattern(k: usize) -> u8 => truncate<u8>((k * 7 + k / 4096) & 0xFF);
+
+/// The file's bytes, whole.
+fn contents(path: StringView) -> Result<Vector<u8>, IoError> {
+    let file = File.open(path)?;
+    var v = Vector<u8>.create();
+    v.resize(file.length()? as usize, 0)!;
+    var done: usize = 0;
+    while (done < v.length) {
+        let n = file.readAt(mut v.viewMut()[done..], done as u64)?;
+        if (n == 0) {
+            break;
+        }
+        done += n;
+    }
+    return Ok(v);
+}
+
+fn isPattern(v: borrow Vector<u8>) -> bool {
+    if (v.length != SIZE) {
+        return false;
+    }
+    for (k in 0..SIZE) {
+        if (v[k] != pattern(k)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+fn run(folder: StringView, out: borrow mut Vector<u8>) -> Result<void, IoError> {
+    let a = join(folder, "a.bin");
+    let b = join(folder, "b.bin");
+    let c = join(folder, "c.bin");
+    var bytes = Vector<u8>.create();
+    for (k in 0..SIZE) {
+        bytes.push(pattern(k))!;
+    }
+    {
+        let file = File.create(a.view())?;
+        file.writeAt(bytes.view(), 0)?;
+    }
+    let copied = File.copy(a.view(), b.view())?;
+    let same = isPattern(contents(b.view())?);
+    var line = String.create();
+    line.add().text("copy: ").number(copied).text(" bytes, ").text(if (same) "the same" else "different").done()!;
+    say(mut out, line.view());
+    match (File.copy(a.view(), b.view())) {
+        Err(IoError.AlreadyExists) => { say(mut out, "copy again: AlreadyExists"); }
+        _ => { say(mut out, "copy again: not refused"); }
+    }
+    match (File.clone(a.view(), c.view())) {
+        Ok(_) => {
+            let cloned = isPattern(contents(c.view())?);
+            {
+                let file = File.openReadWrite(c.view())?;
+                file.writeAt([0xFFu8, 0xFF, 0xFF, 0xFF][..], 4096)?;
+            }
+            let original = isPattern(contents(a.view())?);
+            let changed = !isPattern(contents(c.view())?);
+            say(mut out, if (cloned && original && changed)
+                "clone: the same bytes and the original unchanged, or Unsupported and nothing left"
+                else "clone: wrong");
+        }
+        Err(IoError.Unsupported) => {
+            let left = File.open(c.view()).isOk();
+            say(mut out, if (left) "clone: Unsupported, but something left"
+                else "clone: the same bytes and the original unchanged, or Unsupported and nothing left");
+        }
+        Err(e) => { say(mut out, e.message()); }
+    }
+    let inner = join(folder, "inner");
+    let _ = Directory.create(inner.view());
+    let d1 = join(folder, "d1");
+    let d2 = join(folder, "d2");
+    let first = match (File.clone(inner.view(), d1.view())) { Err(IoError.InvalidInput) => "InvalidInput", _ => "accepted" };
+    let second = match (File.copy(inner.view(), d2.view())) { Err(IoError.InvalidInput) => "InvalidInput", _ => "accepted" };
+    var both = String.create();
+    both.add().text("a directory: ").text(first).text(", ").text(second).done()!;
+    say(mut out, both.view());
+    for (name in [a.view(), b.view(), c.view()]) {
+        let _ = File.remove(name);
+    }
+    let _ = Directory.remove(inner.view());
+    return Ok();
+}
+
+fn main() {
+    var out = Vector<u8>.create();
+    let base = Directory.temporary().ok() ?? { Console.writeLine("no temporary folder"); return; };
+    let folder = join(base.view(), "ceesafe-adr0303");
+    let _ = Directory.create(folder.view());
+    let probe = join(folder.view(), "probe");
+    let made = join(folder.view(), "probe-copy");
+    let created = File.create(probe.view()).isOk();
+    match (File.copy(probe.view(), made.view())) {
+        Err(IoError.Unsupported) => {
+            sayAll(mut out); // the interpreter, Windows: no copy here; the lines a native run gives
+        }
+        _ => {
+            let _ = File.remove(made.view());
+            match (run(folder.view(), mut out)) {
+                Ok(_) => {}
+                Err(e) => { say(mut out, e.message()); }
+            }
+        }
+    }
+    if (created) {
+        let _ = File.remove(probe.view());
+    }
+    let _ = Directory.remove(folder.view());
+    Console.write(StringView.fromUtf8(out.view()) ?? "");
+}
+// expect-stdout: copy: 3145728 bytes, the same
+// expect-stdout: copy again: AlreadyExists
+// expect-stdout: clone: the same bytes and the original unchanged, or Unsupported and nothing left
+// expect-stdout: a directory: InvalidInput, InvalidInput

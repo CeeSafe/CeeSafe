@@ -3313,6 +3313,168 @@ int64_t ceesafe_host_link(uint8_t const *existing, uint64_t existingLength, uint
 #endif
 }
 
+/* `File.clone(from, to)` and `File.copy(from, to)` (ADR 0303). `to` must not exist (EEXIST); `from` must be a regular
+   file, not followed if it is a symbolic link (EINVAL otherwise). A clone is copy-on-write: macOS `clonefile` (APFS),
+   Linux `ioctl(FICLONE)` (btrfs, XFS, bcachefs); a file system that cannot, or `to` on another volume, is EOPNOTSUPP
+   with nothing left at `to`. A copy clones where it can, else copies the data in the kernel (`fcopyfile`,
+   `copy_file_range`), else by reading and writing; its permissions are a created file's (0666 less the umask) and on
+   failure nothing is left at `to`; `*copied` is the file's length. Windows: EOPNOTSUPP for now (a later step). */
+#if !defined(_WIN32)
+#if defined(__APPLE__)
+#include <copyfile.h>
+#include <sys/clonefile.h>
+#elif defined(__linux__)
+#include <sys/ioctl.h>
+#define CEE_FICLONE 0x40049409u /* _IOW(0x94, 9, int), linux/fs.h */
+#endif
+
+/* `from`'s status, refusing anything but a regular file (a symbolic link is not followed). */
+static int64_t cee_clone_source(char const *source, struct stat *st) {
+    if (lstat(source, st) != 0) return -(int64_t)errno;
+    return S_ISREG(st->st_mode) ? 0 : -(int64_t)EINVAL;
+}
+
+static int64_t cee_clone_unsupported(int error) {
+    return -(int64_t)(error == ENOTSUP || error == EOPNOTSUPP || error == EXDEV || error == ENOTTY ||
+                              error == EINVAL || error == ENOSYS
+                          ? EOPNOTSUPP
+                          : error);
+}
+
+#if defined(__linux__)
+/* `to`, open for writing, made a clone of `from`'s data: 0, or a negative errno. */
+static int64_t cee_ficlone(int from, int to) {
+    return ioctl(to, CEE_FICLONE, from) == 0 ? 0 : cee_clone_unsupported(errno);
+}
+#endif
+#endif
+
+int64_t ceesafe_host_fs_clone(uint8_t const *from, uint64_t fromLength, uint8_t const *to, uint64_t toLength) {
+    char source[4096];
+    char target[4096];
+    if (!ceesafe_c_path(ceesafe_host_text(from, fromLength), source)) return -(int64_t)EINVAL;
+    if (!ceesafe_c_path(ceesafe_host_text(to, toLength), target)) return -(int64_t)EINVAL;
+#if defined(_WIN32)
+    return -(int64_t)EOPNOTSUPP;
+#else
+    struct stat st;
+    int64_t status = cee_clone_source(source, &st);
+    if (status != 0) return status;
+#if defined(__APPLE__)
+    if (clonefile(source, target, CLONE_NOFOLLOW | CLONE_NOOWNERCOPY) == 0) return 0;
+    return errno == EEXIST ? -(int64_t)EEXIST : cee_clone_unsupported(errno);
+#elif defined(__linux__)
+    int in = open(source, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    if (in < 0) return -(int64_t)errno;
+    int out = open(target, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, st.st_mode & 07777);
+    if (out < 0) {
+        int error = errno;
+        close(in);
+        return -(int64_t)error;
+    }
+    status = cee_ficlone(in, out);
+    close(in);
+    if (close(out) != 0 && status == 0) status = -(int64_t)errno;
+    if (status != 0) unlink(target);
+    return status;
+#else
+    return -(int64_t)EOPNOTSUPP;
+#endif
+#endif
+}
+
+int64_t ceesafe_host_fs_copy(uint8_t const *from, uint64_t fromLength, uint8_t const *to, uint64_t toLength,
+                             uint64_t *copied) {
+    char source[4096];
+    char target[4096];
+    *copied = 0;
+    if (!ceesafe_c_path(ceesafe_host_text(from, fromLength), source)) return -(int64_t)EINVAL;
+    if (!ceesafe_c_path(ceesafe_host_text(to, toLength), target)) return -(int64_t)EINVAL;
+#if defined(_WIN32)
+    return -(int64_t)EOPNOTSUPP;
+#else
+    struct stat st;
+    int64_t status = cee_clone_source(source, &st);
+    if (status != 0) return status;
+    int in = open(source, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    if (in < 0) return -(int64_t)errno;
+    /* `to` created as File.create makes a file (0666 less the umask): its mode is what a clone gets too. */
+    int out = open(target, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0666);
+    if (out < 0) {
+        int error = errno;
+        close(in);
+        return -(int64_t)error;
+    }
+    struct stat made;
+    if (fstat(out, &made) != 0) made.st_mode = 0644;
+    status = -(int64_t)EOPNOTSUPP;
+#if defined(__APPLE__)
+    close(out);
+    unlink(target);
+    if (clonefile(source, target, CLONE_NOFOLLOW | CLONE_NOOWNERCOPY) == 0) {
+        status = chmod(target, made.st_mode & 07777) == 0 ? 0 : -(int64_t)errno;
+        out = -1;
+    } else {
+        out = open(target, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0666);
+        if (out < 0) {
+            int error = errno;
+            close(in);
+            return -(int64_t)error;
+        }
+        status = fcopyfile(in, out, NULL, COPYFILE_DATA) == 0 ? 0 : -(int64_t)errno;
+    }
+#elif defined(__linux__)
+    status = cee_ficlone(in, out);
+    if (status != 0) {
+        status = 0;
+        int kernel = 1;
+        char *block = NULL;
+        for (;;) {
+            ssize_t n = -1;
+            if (kernel) {
+                n = copy_file_range(in, NULL, out, NULL, 1u << 30, 0);
+                if (n < 0 && (errno == ENOSYS || errno == EXDEV || errno == EINVAL || errno == EOPNOTSUPP) &&
+                    lseek(out, 0, SEEK_CUR) == 0) {
+                    kernel = 0;
+                    continue;
+                }
+            } else {
+                if (block == NULL && (block = (char *)malloc(1u << 20)) == NULL) {
+                    status = -(int64_t)ENOMEM;
+                    break;
+                }
+                n = read(in, block, 1u << 20);
+                for (ssize_t done = 0; n > 0 && done < n;) {
+                    ssize_t w = write(out, block + done, (size_t)(n - done));
+                    if (w < 0) {
+                        if (errno == EINTR) continue;
+                        n = -1;
+                        break;
+                    }
+                    done += w;
+                }
+            }
+            if (n == 0) break;
+            if (n < 0) {
+                if (errno == EINTR) continue;
+                status = -(int64_t)errno;
+                break;
+            }
+        }
+        free(block);
+    }
+#endif
+    close(in);
+    if (out >= 0 && close(out) != 0 && status == 0) status = -(int64_t)errno;
+    if (status != 0) {
+        unlink(target);
+        return status;
+    }
+    *copied = (uint64_t)st.st_size;
+    return 0;
+#endif
+}
+
 /* `Directory.space(path)` (ADR 0077): the bytes of the volume holding `path`: total, free, and available to an
    unprivileged process. */
 int64_t ceesafe_host_space(uint8_t const *path, uint64_t length, uint64_t *total, uint64_t *free, uint64_t *available) {

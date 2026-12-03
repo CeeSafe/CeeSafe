@@ -5926,6 +5926,9 @@ static cee_id cee_send_id_id(cee_id o, const char *s, cee_id a) {
 static signed char cee_send_bool_id(cee_id o, const char *s, cee_id a) {
     return ((signed char (*)(cee_id, cee_sel, cee_id))cee_objc.send)(o, cee_mac_sel(s), a);
 }
+static cee_id cee_send_id_id_id(cee_id o, const char *s, cee_id a, cee_id b) {
+    return ((cee_id(*)(cee_id, cee_sel, cee_id, cee_id))cee_objc.send)(o, cee_mac_sel(s), a, b);
+}
 static signed char cee_send_bool_id_id(cee_id o, const char *s, cee_id a, cee_id b) {
     return ((signed char (*)(cee_id, cee_sel, cee_id, cee_id))cee_objc.send)(o, cee_mac_sel(s), a, b);
 }
@@ -8151,13 +8154,26 @@ static int cee_mac_uttypes(void) {
     return state == 1;
 }
 
-/* One extension into the lists: [0] its NSString, [1] (if there) its UTType. */
+/* One extension into the lists: [0] its NSString, [1] (if there) its UTType. typeWithFilenameExtension: looks only
+   among types that are data; an extension whose declared type is a package (a folder the Finder shows as one file:
+   an app's document bundle, a Parallels .pvm) gets a dynamic type from it, which the package does not have, so the
+   panel would grey it out. A declared package type is taken instead. */
 static void cee_mac_extension(const char *extension, size_t length, void *context) {
     cee_id *lists = (cee_id *)context;
     cee_id text = cee_mac_string(extension, length);
     cee_send_v_id(lists[0], "addObject:", text);
     if (lists[1] != NULL) {
-        cee_id type = cee_send_id_id(cee_mac_cls("UTType"), "typeWithFilenameExtension:", text);
+        cee_id uttype = cee_mac_cls("UTType");
+        cee_id type = cee_send_id_id(uttype, "typeWithFilenameExtension:", text);
+        if (type == NULL || cee_send_bool(type, "isDynamic")) {
+            cee_id package = cee_send_id_id(uttype, "typeWithIdentifier:", cee_nsstring("com.apple.package"));
+            cee_id declared = package != NULL
+                                  ? cee_send_id_id_id(uttype, "typeWithFilenameExtension:conformingTo:", text, package)
+                                  : NULL;
+            if (declared != NULL && !cee_send_bool(declared, "isDynamic")) {
+                type = declared;
+            }
+        }
         if (type != NULL) {
             cee_send_v_id(lists[1], "addObject:", type);
         }

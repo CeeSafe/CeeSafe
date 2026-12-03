@@ -121,6 +121,17 @@ extern "C" {
     @effects()
     fn ceesafe_call_audio_set(handle: i64, what: i32, on: i32);
     fn ceesafe_call_audio_stop(handle: i64);
+    fn ceesafe_sound_output_start(rate: u32, channels: u32) -> i64;
+    // ADR 0302: moving samples into the ring and setting the stream's volume never wait, so a task may.
+    @effects()
+    fn ceesafe_sound_output_write(handle: i64, from: *i16, count: u64) -> u64;
+    @effects()
+    fn ceesafe_sound_output_queued(handle: i64) -> u64;
+    @effects()
+    fn ceesafe_sound_output_underruns(handle: i64) -> u64;
+    @effects()
+    fn ceesafe_sound_output_set(handle: i64, what: i32, value: i32);
+    fn ceesafe_sound_output_stop(handle: i64);
     fn ceesafe_desktop_sound_start() -> i64;
     // ADR 0282: taking samples from the ring never waits, so a task may.
     @effects()
@@ -2171,6 +2182,66 @@ public struct CallAudio {
     /// Safety: the call audio is the one the runtime gave, given back once.
     drop {
         unsafe { ceesafe_call_audio_stop(this.handle); }
+    }
+}
+
+/// A program's own sound to the default output (§26.13, ADR 0302): interleaved 16-bit samples at a rate (8000 to
+/// 192000) and one or two channels, as they are made: a virtual machine's guest, a synthesizer, a game. No microphone
+/// and no permission; no voice processing. `write` never waits: a second's ring between the program and the system's
+/// audio thread, which plays silence where it runs dry (counted in `underruns` once something was written). Several
+/// may play at once, the system mixing them. macOS: a DefaultOutput audio unit, following the user's choice of output;
+/// Linux: a PipeWire playback stream. Windows, iOS, Android, FreeBSD: `Unsupported`. Stopped at its drop.
+///
+/// ```
+/// var out = SoundOutput.start(48000, 2)?;   // the default output; Resources when there is none
+/// let taken = out.write(samples[..]);       // interleaved; fewer when the ring is full
+/// let waiting = out.queued();               // frames not yet played
+/// out.setVolume(0.5);
+/// ```
+@noncopy
+public struct SoundOutput {
+    handle: i64;
+
+    /// Starts an output at `rate` (8000 to 192000) with `channels` (1 or 2): `Unsupported` for others or where the
+    /// system has none of these, `Resources` when the system refuses (no output device).
+    /// Safety: the runtime's output is given back once (the drop).
+    public fn start(rate: u32, channels: u32) -> Result<SoundOutput, WindowError> {
+        let handle = unsafe { ceesafe_sound_output_start(rate, channels) };
+        if (handle < 0) {
+            return Err(Window.errorOf(truncate<i32>(0 - handle)));
+        }
+        return Ok(SoundOutput { handle: handle });
+    }
+
+    /// Queues interleaved samples to be played: how many were taken (whole frames; fewer when the ring is full).
+    /// Safety: the runtime reads at most `samples.length` samples.
+    public fn write(borrow mut this, samples: Slice<i16>) -> usize =>
+        truncate<usize>(unsafe { ceesafe_sound_output_write(this.handle, samples.ptr, samples.length as u64) });
+
+    /// The frames written and not yet played.
+    /// Safety: the runtime reads its ring's counters.
+    public fn queued(borrow this) -> usize => truncate<usize>(unsafe { ceesafe_sound_output_queued(this.handle) });
+
+    /// How often the system found the ring dry after something was written.
+    /// Safety: the runtime reads a counter.
+    public fn underruns(borrow this) -> u64 => unsafe { ceesafe_sound_output_underruns(this.handle) };
+
+    /// The stream's own volume, 0.0 (silent) to 1.0 (as written).
+    /// Safety: the runtime sets a value.
+    public fn setVolume(borrow mut this, v: f32) {
+        let clamped = if (v < 0.0) 0.0f32 else if (v > 1.0) 1.0f32 else v;
+        unsafe { ceesafe_sound_output_set(this.handle, 0, saturatingTruncate<i32>(clamped * 65536.0)); }
+    }
+
+    /// Silences the stream, or not.
+    /// Safety: the runtime sets a flag.
+    public fn setMuted(borrow mut this, on: bool) {
+        unsafe { ceesafe_sound_output_set(this.handle, 1, if (on) 1 else 0); }
+    }
+
+    /// Safety: the output is the one the runtime gave, given back once.
+    drop {
+        unsafe { ceesafe_sound_output_stop(this.handle); }
     }
 }
 

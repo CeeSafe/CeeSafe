@@ -4135,6 +4135,15 @@ Diagnostics: none new.
     a PipeWire capture that the session manager links to nothing; the runtime links every playback stream whose
     process is neither this one nor a descendant of it to it, port by port, as they come and go, and makes the mix
     mono. iOS, Android and FreeBSD: `Unsupported`.
+  - **Sound output** (ADR 0302): `SoundOutput.start(rate, channels)` is `Result<SoundOutput, WindowError>`: a
+    program's own sound to the default output, interleaved `i16` at `rate` (8000 to 192000) with one or two
+    `channels` (`Unsupported` otherwise); no microphone, no permission, no voice processing; several at once, the
+    system mixing them; no window needed. `write(samples)` puts whole frames into a second's ring and never waits,
+    giving how many samples it took (fewer when the ring is full); `queued()` is the frames not yet played;
+    `underruns()` counts the times the system found the ring dry after something was written (it plays silence then);
+    `setVolume(v)` (0.0 to 1.0) and `setMuted(on)` are the stream's own; stopped at its drop. macOS: a DefaultOutput
+    audio unit, which follows the user's choice of output and converts the format; Linux: a PipeWire playback stream on
+    a thread loop of its own. Windows, iOS, Android and FreeBSD: `Unsupported`.
   - **Desktop control** (ADR 0283): what a remote-support tool needs of the desktop it shares, with no window.
     `DesktopAccess.screen()` and `input()` are `bool`s: macOS's Screen Recording and Accessibility permissions;
     Windows, a signed-in, visible desktop for both; `DesktopAccess.ask()` shows macOS's prompts (nothing elsewhere).

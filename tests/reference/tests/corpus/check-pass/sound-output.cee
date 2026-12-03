@@ -1,0 +1,63 @@
+// ADR 0302: a program's own sound to the default output. It writes half a second of a 440 Hz stereo tone, muted (the
+// stream plays silence: no sound from a test), then watches the system drain the ring in real time, refills it past
+// full (a full ring takes fewer samples, it does not wait), and lets it run dry (an underrun). Without an output
+// (Unsupported, Resources) it says so and passes. (It needs an output device to run.)
+
+const RATE: u32 = 48000;
+
+/// `frames` frames of a 440 Hz tone, both channels, from frame `start`.
+fn tone(start: u32, frames: usize) -> Vector<i16> {
+    var v = Vector<i16>.create();
+    for (k in 0..frames) {
+        let t = ((start + truncate<u32>(k)) as f64) / (RATE as f64);
+        let s = saturatingTruncate<i16>((t * 440.0 * 6.283185307179586).sin() * 8000.0);
+        v.push(s)!;
+        v.push(s)!;
+    }
+    return v;
+}
+
+fn play(out: borrow mut SoundOutput) -> i32 {
+    out.setMuted(true);
+    let half = tone(0, 24000);
+    if (out.write(half.view()) != half.length) {
+        return 2;
+    }
+    let before = out.queued();
+    let began = Clock.monotonicNanos();
+    Thread.sleep(250);
+    let after = out.queued();
+    let elapsed = Clock.monotonicNanos() - began;
+    // Played: about 48 frames a millisecond, within 20% (the system drains in blocks).
+    let played = (before - after) as u64;
+    let expected = elapsed * (RATE as u64) / 1000000000;
+    Console.write("played ");
+    Console.write(played);
+    Console.write(" frames, expected about ");
+    Console.writeLine(expected);
+    if (played * 5 < expected * 4 || played * 5 > expected * 6) {
+        return 3;
+    }
+    // Past full: a second's ring takes what fits, and returns at once.
+    let second = tone(24000, 48000);
+    let taken = out.write(second.view());
+    if (taken >= second.length || taken == 0) {
+        return 4;
+    }
+    // Dry: once all has played, the system counts its underruns.
+    Thread.sleep(1300);
+    if (out.queued() != 0 || out.underruns() == 0) {
+        return 5;
+    }
+    Console.writeLine("drained; underruns counted");
+    return 0;
+}
+
+fn main() -> i32 {
+    var out = match (SoundOutput.start(RATE, 2)) {
+        Ok(o) => o,
+        Err(WindowError.Unsupported) => { Console.writeLine("no sound output here"); return 0; }
+        Err(_) => { Console.writeLine("no output device"); return 0; }
+    };
+    return play(mut out);
+}

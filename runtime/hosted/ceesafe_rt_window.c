@@ -26249,10 +26249,16 @@ static int cee_pw_load(void) {
     return 1;
 }
 
-/* An EnumFormat param for raw audio, 16-bit signed little-endian at 48 kHz, `channels` channels (1: MONO; 2: FL, FR),
+/* An EnumFormat param for raw audio, 16-bit signed little-endian at 48 kHz (or `rate`), `channels` channels (1: MONO;
+   2: FL, FR),
    in `pod` (CEE_PW_AUDIO_POD words; it takes 42): its length in words. */
 #define CEE_PW_AUDIO_POD 64
+static size_t cee_pw_audio_format_at(uint32_t *pod, uint32_t rate, uint32_t channels);
 static size_t cee_pw_audio_format(uint32_t *pod, uint32_t channels) {
+    return cee_pw_audio_format_at(pod, 48000u, channels);
+}
+/* As cee_pw_audio_format, at `rate` (ADR 0302's outputs). */
+static size_t cee_pw_audio_format_at(uint32_t *pod, uint32_t rate, uint32_t channels) {
     size_t n = 0;
     pod[n++] = 0;       /* the object's size, below */
     pod[n++] = 15;      /* Object */
@@ -26260,7 +26266,7 @@ static size_t cee_pw_audio_format(uint32_t *pod, uint32_t channels) {
     pod[n++] = 3;       /* SPA_PARAM_EnumFormat */
     /* mediaType audio, mediaSubtype raw, format S16LE (Id); rate 48000, channels (Int) */
     const uint32_t props[5][3] = {
-        {1, 3, 1}, {2, 3, 1}, {0x10001, 3, 0x103}, {0x10003, 4, 48000}, {0x10004, 4, channels}};
+        {1, 3, 1}, {2, 3, 1}, {0x10001, 3, 0x103}, {0x10003, 4, rate}, {0x10004, 4, channels}};
     for (size_t i = 0; i < 5; i++) {
         pod[n++] = props[i][0];
         pod[n++] = 0;
@@ -27372,6 +27378,298 @@ void ceesafe_call_audio_set(int64_t handle, int32_t what, int32_t on) {
     (void)on;
 }
 void ceesafe_call_audio_stop(int64_t handle) {
+    (void)handle;
+}
+#endif
+
+/* ---- Sound output (ADR 0302) --------------------------------------------------------------------------------------
+   A program's own sound to the default output: interleaved 16-bit samples at a rate (8000 to 192000) and one or two
+   channels, no microphone, no voice processing. Each output is a slot (up to CEE_SO_SLOTS at once, the system mixing
+   them), its handle the slot's index + 1, with a ring of a second's samples that the program's thread fills without
+   waiting and the system's audio thread drains, playing silence where it runs out (counted as an underrun once the
+   program has written). The volume (0 to 65536) and mute are the stream's own, applied as the samples are taken.
+   macOS: a DefaultOutput audio unit (AudioToolbox), which follows the user's choice of output and converts the format.
+   Linux: a PipeWire playback stream on a thread loop of its own. Elsewhere: Unsupported. */
+int64_t ceesafe_sound_output_start(uint32_t rate, uint32_t channels);
+uint64_t ceesafe_sound_output_write(int64_t handle, const int16_t *from, uint64_t count);
+uint64_t ceesafe_sound_output_queued(int64_t handle);
+uint64_t ceesafe_sound_output_underruns(int64_t handle);
+void ceesafe_sound_output_set(int64_t handle, int32_t what, int32_t value);
+void ceesafe_sound_output_stop(int64_t handle);
+
+#if !defined(CEE_WINDOW_NO_NATIVE) &&                                                                                  \
+    ((defined(__APPLE__) && !defined(CEE_WINDOW_UIKIT)) || (defined(__linux__) && !defined(__ANDROID__)))
+#define CEE_SO_SLOTS 8
+struct cee_so {
+    int used;
+    uint32_t channels;
+    int16_t *data;
+    uint32_t capacity; /* samples */
+    uint32_t head, tail;
+    uint32_t volume; /* of 65536 */
+    int muted;
+    int fed;
+    uint64_t underruns;
+#if defined(__APPLE__)
+    void *unit;
+#else
+    void *loop, *context, *core, *stream;
+    cee_spa_hook hook;
+#endif
+};
+static struct cee_so cee_so_slots[CEE_SO_SLOTS];
+
+static struct cee_so *cee_so_of(int64_t handle) {
+    if (handle < 1 || handle > CEE_SO_SLOTS || !cee_so_slots[handle - 1].used) {
+        return NULL;
+    }
+    return &cee_so_slots[handle - 1];
+}
+
+/* Up to `want` samples (whole frames) from the ring into `out`, scaled by the volume, silence after them. */
+static void cee_so_take(struct cee_so *s, int16_t *out, uint32_t want) {
+    uint32_t tail = s->tail;
+    uint32_t head = __atomic_load_n(&s->head, __ATOMIC_ACQUIRE);
+    uint32_t have = head - tail;
+    uint32_t n = want < have ? want : have;
+    n -= n % s->channels;
+    int muted = __atomic_load_n(&s->muted, __ATOMIC_ACQUIRE);
+    int64_t volume = (int64_t)__atomic_load_n(&s->volume, __ATOMIC_ACQUIRE);
+    for (uint32_t k = 0; k < n; k++) {
+        int16_t v = s->data[(tail + k) % s->capacity];
+        out[k] = muted ? 0 : (int16_t)(((int64_t)v * volume) / 65536);
+    }
+    for (uint32_t k = n; k < want; k++) {
+        out[k] = 0;
+    }
+    __atomic_store_n(&s->tail, tail + n, __ATOMIC_RELEASE);
+    if (n < want && __atomic_load_n(&s->fed, __ATOMIC_ACQUIRE)) {
+        __atomic_fetch_add(&s->underruns, 1, __ATOMIC_ACQ_REL);
+    }
+}
+
+static void cee_so_release(struct cee_so *s);
+
+#if defined(__APPLE__)
+static int32_t cee_so_render(void *context, uint32_t *flags, const void *stamp, uint32_t bus, uint32_t frames,
+                             cee_ablist *data) {
+    (void)flags;
+    (void)stamp;
+    (void)bus;
+    struct cee_so *s = (struct cee_so *)context;
+    for (uint32_t b = 0; b < data->count; b++) {
+        uint32_t room = data->buffers[b].bytes / 2u;
+        uint32_t want = frames * s->channels < room ? frames * s->channels : room;
+        cee_so_take(s, (int16_t *)data->buffers[b].data, want);
+    }
+    return 0;
+}
+
+static int cee_so_open(struct cee_so *s, uint32_t rate) {
+    if (!cee_au_load()) {
+        return -CEE_WINDOW_UNSUPPORTED;
+    }
+    cee_acd description = {0x61756f75u /* 'auou' */, 0x64656620u /* 'def ' */, 0x6170706cu /* 'appl' */, 0, 0};
+    void *component = cee_au.find(NULL, &description);
+    void *unit = NULL;
+    if (component == NULL || cee_au.make(component, &unit) != 0 || unit == NULL) {
+        return -CEE_WINDOW_RESOURCES;
+    }
+    s->unit = unit;
+    uint32_t frame = 2u * s->channels;
+    cee_asbd format = {(double)rate, 0x6c70636du /* 'lpcm' */, 4u | 8u /* signed integer, packed */, frame, 1, frame,
+                       s->channels, 16, 0};
+    cee_au_callback render = {cee_so_render, s};
+    /* StreamFormat (8) of what the program gives (input scope 1, element 0), the render callback (23); then
+       initialize and start. */
+    if (cee_au.set(unit, 8u, 1u, 0u, &format, sizeof format) != 0 ||
+        cee_au.set(unit, 23u, 1u, 0u, &render, sizeof render) != 0 || cee_au.initialize(unit) != 0 ||
+        cee_au.start(unit) != 0) {
+        return -CEE_WINDOW_RESOURCES;
+    }
+    return 0;
+}
+
+static void cee_so_close(struct cee_so *s) {
+    if (s->unit != NULL) {
+        (void)cee_au.stop(s->unit);
+        (void)cee_au.uninitialize(s->unit);
+        (void)cee_au.dispose(s->unit);
+        s->unit = NULL;
+    }
+}
+#else
+static void cee_so_play(void *data) {
+    struct cee_so *s = (struct cee_so *)data;
+    cee_pw_buffer *b = cee_pw.dequeue(s->stream);
+    if (b == NULL) {
+        return;
+    }
+    cee_spa_buffer *buffer = b->buffer;
+    if (buffer != NULL && buffer->n_datas > 0 && buffer->datas[0].data != NULL && buffer->datas[0].chunk != NULL) {
+        cee_spa_data *d = &buffer->datas[0];
+        uint32_t frame = 2u * s->channels;
+        uint32_t room = d->maxsize / frame;
+        uint32_t frames = b->requested > 0 && b->requested < room ? (uint32_t)b->requested : (room < 480 ? room : 480);
+        cee_so_take(s, (int16_t *)d->data, frames * s->channels);
+        d->chunk->offset = 0;
+        d->chunk->stride = (int32_t)frame;
+        d->chunk->size = frames * frame;
+    }
+    (void)cee_pw.queue(s->stream, b);
+}
+
+static const cee_pw_stream_events cee_so_events = {2, NULL, NULL, NULL, NULL, NULL, NULL, NULL, cee_so_play,
+                                                   NULL, NULL, NULL};
+
+static int cee_so_open(struct cee_so *s, uint32_t rate) {
+    if (!cee_pw_load()) {
+        return -CEE_WINDOW_UNSUPPORTED;
+    }
+    if (!cee_pw_open("ceesafe-sound", &s->loop, &s->context, &s->core)) {
+        return -CEE_WINDOW_RESOURCES;
+    }
+    char latency[32];
+    snprintf(latency, sizeof latency, "%u/%u", rate / 100u, rate);
+    cee_pw.loop_lock(s->loop);
+    void *props = cee_pw.properties_new("media.type", "Audio", "media.category", "Playback", "media.role", "Music",
+                                        "node.latency", latency, (const char *)NULL);
+    s->stream = props != NULL ? cee_pw.stream_new(s->core, "ceesafe-sound-output", props) : NULL;
+    int ok = s->stream != NULL;
+    if (ok) {
+        cee_pw.add_listener(s->stream, &s->hook, &cee_so_events, s);
+        uint32_t pod[CEE_PW_AUDIO_POD];
+        (void)cee_pw_audio_format_at(pod, rate, s->channels);
+        const uint32_t *params[1] = {pod};
+        ok = cee_pw.stream_connect(s->stream, 1 /* SPA_DIRECTION_OUTPUT */, 0xffffffffu,
+                                   (1 << 0) | (1 << 2) /* AUTOCONNECT | MAP_BUFFERS */, params, 1) >= 0;
+    }
+    cee_pw.loop_unlock(s->loop);
+    return ok ? 0 : -CEE_WINDOW_RESOURCES;
+}
+
+static void cee_so_close(struct cee_so *s) {
+    if (s->loop != NULL) {
+        void *streams[1] = {s->stream};
+        cee_pw_close(s->loop, s->context, s->core, streams, s->stream != NULL ? 1 : 0);
+    }
+    s->loop = s->context = s->core = s->stream = NULL;
+}
+#endif
+
+static void cee_so_release(struct cee_so *s) {
+    cee_so_close(s);
+    free(s->data);
+    memset(s, 0, sizeof *s);
+}
+
+int64_t ceesafe_sound_output_start(uint32_t rate, uint32_t channels) {
+    if (rate < 8000u || rate > 192000u || channels < 1u || channels > 2u) {
+        return -CEE_WINDOW_UNSUPPORTED;
+    }
+    for (int i = 0; i < CEE_SO_SLOTS; i++) {
+        struct cee_so *s = &cee_so_slots[i];
+        if (s->used) {
+            continue;
+        }
+        memset(s, 0, sizeof *s);
+        s->channels = channels;
+        s->capacity = rate * channels;
+        s->data = (int16_t *)calloc(s->capacity, sizeof(int16_t));
+        if (s->data == NULL) {
+            return -CEE_WINDOW_RESOURCES;
+        }
+        s->volume = 65536u;
+        s->used = 1;
+        int status = cee_so_open(s, rate);
+        if (status != 0) {
+            cee_so_release(s);
+            return status;
+        }
+        return i + 1;
+    }
+    return -CEE_WINDOW_RESOURCES;
+}
+
+uint64_t ceesafe_sound_output_write(int64_t handle, const int16_t *from, uint64_t count) {
+    struct cee_so *s = cee_so_of(handle);
+    if (s == NULL || from == NULL) {
+        return 0;
+    }
+    uint32_t head = s->head;
+    uint32_t tail = __atomic_load_n(&s->tail, __ATOMIC_ACQUIRE);
+    uint32_t room = s->capacity - (head - tail);
+    uint32_t n = count < room ? (uint32_t)count : room;
+    n -= n % s->channels;
+    for (uint32_t k = 0; k < n; k++) {
+        s->data[(head + k) % s->capacity] = from[k];
+    }
+    __atomic_store_n(&s->head, head + n, __ATOMIC_RELEASE);
+    if (n > 0) {
+        __atomic_store_n(&s->fed, 1, __ATOMIC_RELEASE);
+    }
+    return n;
+}
+
+uint64_t ceesafe_sound_output_queued(int64_t handle) {
+    struct cee_so *s = cee_so_of(handle);
+    if (s == NULL) {
+        return 0;
+    }
+    uint32_t have = __atomic_load_n(&s->head, __ATOMIC_ACQUIRE) - __atomic_load_n(&s->tail, __ATOMIC_ACQUIRE);
+    return have / s->channels;
+}
+
+uint64_t ceesafe_sound_output_underruns(int64_t handle) {
+    struct cee_so *s = cee_so_of(handle);
+    return s != NULL ? __atomic_load_n(&s->underruns, __ATOMIC_ACQUIRE) : 0;
+}
+
+void ceesafe_sound_output_set(int64_t handle, int32_t what, int32_t value) {
+    struct cee_so *s = cee_so_of(handle);
+    if (s == NULL) {
+        return;
+    }
+    if (what == 0) {
+        uint32_t v = value < 0 ? 0u : value > 65536 ? 65536u : (uint32_t)value;
+        __atomic_store_n(&s->volume, v, __ATOMIC_RELEASE);
+    } else if (what == 1) {
+        __atomic_store_n(&s->muted, value != 0, __ATOMIC_RELEASE);
+    }
+}
+
+void ceesafe_sound_output_stop(int64_t handle) {
+    struct cee_so *s = cee_so_of(handle);
+    if (s != NULL) {
+        cee_so_release(s);
+    }
+}
+#else
+int64_t ceesafe_sound_output_start(uint32_t rate, uint32_t channels) {
+    (void)rate;
+    (void)channels;
+    return -CEE_WINDOW_UNSUPPORTED;
+}
+uint64_t ceesafe_sound_output_write(int64_t handle, const int16_t *from, uint64_t count) {
+    (void)handle;
+    (void)from;
+    (void)count;
+    return 0;
+}
+uint64_t ceesafe_sound_output_queued(int64_t handle) {
+    (void)handle;
+    return 0;
+}
+uint64_t ceesafe_sound_output_underruns(int64_t handle) {
+    (void)handle;
+    return 0;
+}
+void ceesafe_sound_output_set(int64_t handle, int32_t what, int32_t value) {
+    (void)handle;
+    (void)what;
+    (void)value;
+}
+void ceesafe_sound_output_stop(int64_t handle) {
     (void)handle;
 }
 #endif

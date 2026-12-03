@@ -1,0 +1,65 @@
+(program
+  (const RATE: u32 = 48000:u32)
+  (fn tone ((start#0: u32) (frames#1: usize)) -> Vector<i16>
+    (block
+      (var v#2: Vector<i16> = (Process.exit))
+      (for k#3 in 0:usize .. frames#1
+        (block
+          (let t#4: f64 = (/ (as (+ start#0 (truncate u32 k#3)):u32 f64) (as 48000:u32 f64)):f64)
+          (let s#5: i16 = (saturating-truncate i16 (* (Process.exit (* (* t#4 440:f64):f64 6.283185307179586:f64):f64) 8000:f64):f64))
+          (expr (unwrap (Process.exit (borrow-mut v#2) s#5)):void)
+          (expr (unwrap (Process.exit (borrow-mut v#2) s#5)):void)
+        )
+      )
+      (return v#2)
+    )
+  )
+  (fn play ((out#0: borrow mut SoundOutput)) -> i32
+    (block
+      (expr (call SoundOutput.setMuted (reborrow-mut out#0) true):void)
+      (let half#1: Vector<i16> = (call tone 0:u32 24000:usize):Vector<i16>)
+      (if (!= (call SoundOutput.write (reborrow-mut out#0) (borrow (*half#1))):usize (length half#1):usize):bool
+        (block
+          (return 2:i32)
+        )
+      )
+      (let before#2: usize = (call SoundOutput.queued (reborrow out#0)):usize)
+      (let began#3: u64 = (call Clock.monotonicNanos):u64)
+      (expr (call ThreadServices.sleep 250:u64):void)
+      (let after#4: usize = (call SoundOutput.queued (reborrow out#0)):usize)
+      (let elapsed#5: u64 = (- (call Clock.monotonicNanos):u64 began#3):u64)
+      (let played#6: u64 = (as (- before#2 after#4):usize u64))
+      (let expected#7: u64 = (/ (* elapsed#5 (as 48000:u32 u64)):u64 1000000000:u64):u64)
+      (expr (Console.write "played "))
+      (expr (Console.write played#6))
+      (expr (Console.write " frames, expected about "))
+      (expr (Console.writeLine expected#7))
+      (if (|| (< (* played#6 5:u64):u64 (* expected#7 4:u64):u64):bool (> (* played#6 5:u64):u64 (* expected#7 6:u64):u64):bool):bool
+        (block
+          (return 3:i32)
+        )
+      )
+      (let second#8: Vector<i16> = (call tone 24000:u32 48000:usize):Vector<i16>)
+      (let taken#9: usize = (call SoundOutput.write (reborrow-mut out#0) (borrow (*second#8))):usize)
+      (if (|| (>= taken#9 (length second#8):usize):bool (== taken#9 0:usize):bool):bool
+        (block
+          (return 4:i32)
+        )
+      )
+      (expr (call ThreadServices.sleep 1300:u64):void)
+      (if (|| (!= (call SoundOutput.queued (reborrow out#0)):usize 0:usize):bool (== (call SoundOutput.underruns (reborrow out#0)):u64 0:u64):bool):bool
+        (block
+          (return 5:i32)
+        )
+      )
+      (expr (Console.writeLine "drained; underruns counted"))
+      (return 0:i32)
+    )
+  )
+  (fn main () -> i32
+    (block
+      (var out#1: SoundOutput = (value (match-consume (call SoundOutput.start 48000:u32 2:u32):Result<SoundOutput, WindowError> (arm Ok((o#0: SoundOutput)) (block (yield o#0))) (arm Err(Unsupported) (block (expr (Console.writeLine "no sound output here")) (return 0:i32))) (arm Err(_) (block (expr (Console.writeLine "no output device")) (return 0:i32))))):SoundOutput)
+      (return (call play (borrow-mut out#1)):i32)
+    )
+  )
+)

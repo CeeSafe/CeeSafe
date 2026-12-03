@@ -191,6 +191,7 @@
 - [struct AudioRecorder](#struct-audiorecorder)
 - [struct AudioPlayer](#struct-audioplayer)
 - [struct CallAudio](#struct-callaudio)
+- [struct SoundOutput](#struct-soundoutput)
 - [struct VideoSettings](#struct-videosettings)
 - [struct EncodedFrame](#struct-encodedframe)
 - [struct DesktopSound](#struct-desktopsound)
@@ -8632,6 +8633,84 @@ public fn setSpeaker(borrow mut this, on: bool)
 
 The loudspeaker, or the earpiece (the phones).
 Safety: the runtime routes its audio.
+
+## struct SoundOutput
+
+```ceesafe
+@noncopy
+public struct SoundOutput {
+    drop { … }
+}
+```
+
+A program's own sound to the default output (§26.13, ADR 0302): interleaved 16-bit samples at a rate (8000 to
+192000) and one or two channels, as they are made: a virtual machine's guest, a synthesizer, a game. No microphone
+and no permission; no voice processing. `write` never waits: a second's ring between the program and the system's
+audio thread, which plays silence where it runs dry (counted in `underruns` once something was written). Several
+may play at once, the system mixing them. macOS: a DefaultOutput audio unit, following the user's choice of output;
+Linux: a PipeWire playback stream. Windows, iOS, Android, FreeBSD: `Unsupported`. Stopped at its drop.
+
+```
+var out = SoundOutput.start(48000, 2)?;   // the default output; Resources when there is none
+let taken = out.write(samples[..]);       // interleaved; fewer when the ring is full
+let waiting = out.queued();               // frames not yet played
+out.setVolume(0.5);
+```
+
+### SoundOutput.start
+
+```ceesafe
+public fn start(rate: u32, channels: u32) -> Result<SoundOutput, WindowError>
+```
+
+Starts an output at `rate` (8000 to 192000) with `channels` (1 or 2): `Unsupported` for others or where the
+system has none of these, `Resources` when the system refuses (no output device).
+Safety: the runtime's output is given back once (the drop).
+
+### SoundOutput.write
+
+```ceesafe
+public fn write(borrow mut this, samples: Slice<i16>) -> usize
+```
+
+Queues interleaved samples to be played: how many were taken (whole frames; fewer when the ring is full).
+Safety: the runtime reads at most `samples.length` samples.
+
+### SoundOutput.queued
+
+```ceesafe
+public fn queued(borrow this) -> usize
+```
+
+The frames written and not yet played.
+Safety: the runtime reads its ring's counters.
+
+### SoundOutput.underruns
+
+```ceesafe
+public fn underruns(borrow this) -> u64
+```
+
+How often the system found the ring dry after something was written.
+Safety: the runtime reads a counter.
+
+### SoundOutput.setVolume
+
+```ceesafe
+public fn setVolume(borrow mut this, v: f32)
+```
+
+The stream's own volume, 0.0 (silent) to 1.0 (as written).
+Safety: the runtime sets a value.
+
+### SoundOutput.setMuted
+
+```ceesafe
+public fn setMuted(borrow mut this, on: bool)
+```
+
+Silences the stream, or not.
+Safety: the runtime sets a flag.
 
 ## struct VideoSettings
 

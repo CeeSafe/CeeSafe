@@ -25,10 +25,11 @@ A package can state the oldest compiler it builds with, as `ceesafec = ">=0.42.0
 compiler then refuses it with a message that names the version it needs.
 [Dependencies and the lock file](./ch07-04-dependencies) covers that line.
 
-## Releases 0.25.0 to 0.95.47
+## Releases 0.25.0 to 0.95.48
 
 | Release | Date | Added | Sections |
 |---|---|---|---|
+| 0.95.48 | 2026-12-03 | Fixes: a cancelled operation that has already completed keeps its result, so a datagram received as its receive was cancelled (a race's loser) is no longer dropped on Windows' IOCP reactor, where from 0.83.0 about one in forty was lost (ADR 0191's executor collects completions between resumes); on FreeBSD, path operations that refuse a symbolic link on the way walk the path (ADR 0299 §2.4) | §26.27, §40.7 |
 | 0.95.47 | 2026-12-02 | For CeeVM, a virtual machine manager: `cbind` reads Apple's headers (nullability, documented enumerators; ADR 0294); a macOS executable signed with its manifest's entitlements (ADR 0295); raw keys, every physical key for programs that pass the keyboard on (ADR 0296); Unix domain sockets for tasks (`AsyncUnixListener`, `AsyncUnixStream`; ADR 0298); file status, symbolic links, owners, times, open options, directory entries and volumes, with path operations that refuse a symbolic link anywhere on the way, and `IoError.SymbolicLink` (ADR 0299); virtual network interfaces over macOS's vmnet (`VirtualNetwork`; ADR 0300) | §26.2, §26.26, §26.27, §40.4 |
 | 0.95.46 | 2026-12-02 | `AsyncTcpListener.stopAccepting()` closes a listening socket through a shared borrow: a waiting `accept` wakes with `Closed`, and new connections are refused at once (ADR 0297) | — |
 | 0.95.45 | 2026-12-01 | 0.95.44's language and library, published: its release's macOS seed check was cancelled unrun, three times, for want of a GitHub macOS runner, so nothing was published; the check now runs on the macOS builds' image. No program changes meaning | — |

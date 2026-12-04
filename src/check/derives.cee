@@ -746,7 +746,7 @@ fn hasPlainEquality(c: borrow Checker, t: u32) -> bool {
     if (c.types.is(t, TypeKind.Integer) || c.types.is(t, TypeKind.Float) || c.types.is(t, TypeKind.Bool) ||
         c.types.is(t, TypeKind.Handle) || c.types.is(t, TypeKind.RawPointer) || c.types.is(t, TypeKind.CChar) ||
         c.types.is(t, TypeKind.FunctionPointer) || c.types.isStringView(t) || isFieldlessEnum(c, t) ||
-        c.types.isBottom(t)) {
+        c.types.is(t, TypeKind.CU8x16) || c.types.isBottom(t)) {
         return true;
     }
     let element = sequenceElement(c, t);

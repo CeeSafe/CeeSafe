@@ -1,0 +1,77 @@
+// ADR 0304 §2: CU8x16's operations without C, natively and in the interpreter, which hold it as its 16 bytes:
+// `CU8x16.of` and `bytes()` keep the bytes in order (element 0 is lane 0), `zero()` is sixteen zeros, `==` and `!=`
+// compare all 16 bytes, and it is copied, held in a struct (also @repr(C), at a 16-byte aligned offset), an array
+// and an optional, and compared through `@derive(Equal)`.
+@repr(C)
+struct Saved {
+    tag: u8;
+    q: CU8x16;
+    tail: u32;
+}
+
+@derive(Equal)
+struct Pair {
+    first: CU8x16;
+    second: CU8x16;
+}
+
+fn lanes(first: u8) -> [u8; 16] {
+    var bytes: [u8; 16] = [0; 16];
+    for (i in 0..16) {
+        bytes[i] = first + truncate<u8>(i);
+    }
+    return bytes;
+}
+
+fn sum(v: CU8x16) -> u32 {
+    var total: u32 = 0;
+    for (b in v.bytes()) {
+        total += b as u32;
+    }
+    return total;
+}
+
+fn pick(values: borrow [CU8x16; 3], k: usize) -> CU8x16? => if (k < 3) values[k] else null;
+
+fn main() {
+    let bytes = lanes(10);
+    let v = CU8x16.of(bytes);
+    let copy = v;
+    Console.writeLine(if (v.bytes() == bytes) "bytes kept" else "bytes changed");
+    Console.writeLine(v.bytes()[0]);
+    Console.writeLine(v.bytes()[15]);
+    Console.writeLine(if (copy == v) "equal" else "not equal");
+    Console.writeLine(if (v != CU8x16.zero()) "not zero" else "zero");
+    Console.writeLine(sum(CU8x16.zero()));
+    Console.writeLine(sum(v));
+    var changed = v.bytes();
+    changed[15] = 0;
+    Console.writeLine(if (CU8x16.of(changed) == v) "same" else "last lane differs");
+    let saved = Saved { tag: 1, q: v, tail: 2 };
+    Console.writeLine(if (saved.q == v) "held" else "lost");
+    Console.writeLine(offsetOf<Saved>(q));
+    Console.writeLine(offsetOf<Saved>(tail));
+    let table: [CU8x16; 3] = [CU8x16.zero(), v, CU8x16.of(lanes(200))];
+    match (pick(table, 2)) {
+        Some(w) => { Console.writeLine(w.bytes()[1]); }
+        null => { Console.writeLine("none"); }
+    }
+    Console.writeLine(if (pick(table, 3).isNull()) "none" else "some");
+    let a = Pair { first: v, second: CU8x16.zero() };
+    let b = Pair { first: CU8x16.of(bytes), second: CU8x16.of([0; 16]) };
+    Console.writeLine(if (a == b) "pairs equal" else "pairs differ");
+}
+// expect-stdout: bytes kept
+// expect-stdout: 10
+// expect-stdout: 25
+// expect-stdout: equal
+// expect-stdout: not zero
+// expect-stdout: 0
+// expect-stdout: 280
+// expect-stdout: last lane differs
+// expect-stdout: held
+// expect-stdout: 16
+// expect-stdout: 32
+// expect-stdout: 201
+// expect-stdout: none
+// expect-stdout: pairs equal

@@ -1,0 +1,107 @@
+// A 16-byte vector of bytes across the C boundary (ADR 0304): `CU8x16` by value to and from C, through a pointer C
+// writes, as the member of an imported struct, and in a @repr(C) struct of CeeSafe's, which C lays out as the checker
+// does (the vector at a 16-byte aligned offset). The bytes come back as sent, lane 0 first. The C half,
+// adr0304-u8x16.c, keeps a file of vectors and calls the exports below.
+
+@header("adr0304-u8x16.types.h")
+extern "C" {
+    struct cv_file {
+        count: u32;
+        q: [CU8x16; 4];
+        last: CU8x16;
+    }
+}
+
+@header("adr0304-u8x16.types.h")
+extern "C" {
+    fn cv_set(reg: i32, value: CU8x16) -> i32;
+    fn cv_get(reg: i32, value: *mut CU8x16) -> i32;
+    fn cv_reverse(value: CU8x16) -> CU8x16;
+    fn cv_weigh(value: *CU8x16) -> u32;
+    fn cv_registers() -> *mut cv_file;
+    fn c_main() -> i32;
+}
+
+@repr(C)
+struct cv_saved {
+    tag: u8;
+    q: CU8x16;
+    tail: u32;
+}
+
+/// Each lane doubled, wrapping.
+@export("cv_double")
+fn double(v: CU8x16) -> CU8x16 {
+    var bytes = v.bytes();
+    for (i in 0..16) {
+        bytes[i] = truncate<u8>(bytes[i] as u32 * 2);
+    }
+    return CU8x16.of(bytes);
+}
+
+/// The tag, the lanes and the tail, summed.
+/// Safety: `p` points to a struct the caller owns.
+@export("cv_saved_sum")
+unsafe fn savedSum(p: *cv_saved) -> u32 {
+    let saved = Ptr.toBorrow(p);
+    var sum = saved.tag as u32 + saved.tail;
+    for (b in saved.q.bytes()) {
+        sum += b as u32;
+    }
+    return sum;
+}
+
+fn lanes(first: u8) -> [u8; 16] {
+    var bytes: [u8; 16] = [0; 16];
+    for (i in 0..16) {
+        bytes[i] = first + truncate<u8>(i);
+    }
+    return bytes;
+}
+
+fn show(v: CU8x16) {
+    let bytes = v.bytes();
+    Console.write(bytes[0]);
+    Console.write(" ");
+    Console.write(bytes[1]);
+    Console.write(" ");
+    Console.writeLine(bytes[15]);
+}
+
+/// Safety: the C half's functions take and give vectors as declared, and c_main only calls the exports above.
+fn main() -> i32 {
+    let sent = CU8x16.of(lanes(1));
+    if (unsafe { cv_set(2, sent) } != 0) {
+        return 1;
+    }
+    var got = CU8x16.zero();
+    if (unsafe { cv_get(2, borrow mut got as *mut CU8x16) } != 0) {
+        return 2;
+    }
+    Console.writeLine(if (got == sent) "same" else "different");
+    Console.writeLine(if (got.bytes() == lanes(1)) "lane 0 first" else "lanes moved");
+    show(got);
+    let reversed = unsafe { cv_reverse(got) };
+    show(reversed);
+    Console.writeLine(if (reversed != got) "reversed" else "not reversed");
+    Console.writeLine(unsafe { cv_weigh(borrow got as *CU8x16) });
+    let file = unsafe { Ptr.toBorrow(cv_registers()) };
+    Console.write(file.count);
+    Console.write(" ");
+    Console.writeLine(if (file.q[2] == sent && file.last == sent && file.q[0] == CU8x16.zero()) "kept" else "lost");
+    Console.write(offsetOf<cv_saved>(q));
+    Console.write(" ");
+    Console.writeLine(offsetOf<cv_saved>(tail));
+    return unsafe { c_main() };
+}
+// expect-stdout: same
+// expect-stdout: lane 0 first
+// expect-stdout: 1 2 16
+// expect-stdout: 16 15 1
+// expect-stdout: reversed
+// expect-stdout: 1496
+// expect-stdout: 1 kept
+// expect-stdout: 16 32
+// expect-stdout: 16 32 48 16
+// expect-stdout: 200 202 230
+// expect-stdout: 1892

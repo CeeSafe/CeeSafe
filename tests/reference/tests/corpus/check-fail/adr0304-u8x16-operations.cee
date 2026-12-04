@@ -1,0 +1,21 @@
+// ADR 0304 §2: a CU8x16 crosses the C boundary and has no other operations: no arithmetic, comparison or bitwise
+// operator (N0207), no `as` to or from it (N0208), and a `[u8; 16]` is not one where one is wanted (N0205): its
+// bytes become one through `CU8x16.of`. Its only methods are `of`, `zero` and `bytes` (N0200).
+fn take(v: CU8x16) -> CU8x16 => v;
+
+fn main() {
+    let a = CU8x16.zero();
+    let b = CU8x16.of([1; 16]);
+    let sum = a + b; // error[N0207]
+    let mixed = a ^ b; // error[N0207]
+    let less = a < b; // error[N0207]
+    let negated = -a; // error[N0207]
+    let wide = a as u64; // error[N0208]
+    let narrow = 3u8 as CU8x16; // error[N0208]
+    let bytes: [u8; 16] = [0; 16];
+    let passed = take(bytes); // error[N0205]
+    let held: CU8x16 = bytes; // error[N0205]
+    let short = CU8x16.of([1u8; 8]); // error[N0205]
+    let lanes = a.lane(0); // error[N0200]
+    let splat = CU8x16.splat(1); // error[N0200]
+}

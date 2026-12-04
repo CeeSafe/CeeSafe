@@ -1082,6 +1082,86 @@ fn cbFunctionType(r: borrow mut CbReading, result: Slice<u8>, params: Slice<u8>,
     return out;
 }
 
+/// Where the digits at `at` end (`\d+`): `at` when there are none.
+fn cbDigitsEnd(text: Slice<u8>, at: usize) -> usize {
+    var i = at;
+    while (i < text.length && cbIsDigit(text[i])) {
+        i += 1;
+    }
+    return i;
+}
+
+/// The script's vector_type, for a vector of `lanes` lanes of `element`: 2 when it is `CU8x16` (16 lanes of a byte), 1
+/// when CeeSafe has no type for it.
+fn cbVectorOf(r: borrow mut CbReading, element: Slice<u8>, lanes: Slice<u8>, depth: u32) -> u32 {
+    if (!sameText(lanes, "16")) {
+        return 1;
+    }
+    return match (cbTypeOf(r, element, depth + 1, false)) {
+        Some(t) => if (sameText(t.view(), "u8")) 2 else 1,
+        null => 1,
+    };
+}
+
+/// The script's VECTOR (ADR 0304): 0 when `c` is not a C vector type as clang spells it, else what cbVectorOf says.
+/// `__attribute__((ext_vector_type(N))) E` or `neon_vector_type`, GCC's `__attribute__((__vector_size__(N * sizeof(E))))
+/// E` (or of N bytes), and `E __attribute__((ext_vector_type(N)))`.
+fn cbVector(r: borrow mut CbReading, c: Slice<u8>, depth: u32) -> u32 {
+    let ext: StringView = "__attribute__((ext_vector_type(";
+    let neon: StringView = "__attribute__((neon_vector_type(";
+    let size: StringView = "__attribute__((__vector_size__(";
+    let sizeOf: StringView = " * sizeof(";
+    var start: usize = 0;
+    if (startsWithAt(c, 0, ext)) {
+        start = ext.length;
+    } else if (startsWithAt(c, 0, neon)) {
+        start = neon.length;
+    }
+    if (start > 0) {
+        let end = cbDigitsEnd(c, start);
+        if (end > start && startsWithAt(c, end, "))) ") && end + 4 < c.length) {
+            return cbVectorOf(r, c[(end + 4)..], c[start..end], depth);
+        }
+    } else if (startsWithAt(c, 0, size)) {
+        let s = size.length;
+        let end = cbDigitsEnd(c, s);
+        if (end > s && startsWithAt(c, end, sizeOf)) {
+            // `(.+)\)\)\)\) (.+)`: the last `)))) ` that leaves both non-empty.
+            let from = end + sizeOf.length;
+            var close = c.length;
+            var k = from + 1;
+            while (k + 5 < c.length) {
+                if (startsWithAt(c, k, ")))) ")) {
+                    close = k;
+                }
+                k += 1;
+            }
+            if (close < c.length) {
+                let element = c[(close + 5)..];
+                if (!sameBytes(c[from..close], element)) {
+                    return 1;
+                }
+                return cbVectorOf(r, element, c[s..end], depth);
+            }
+        }
+        if (end > s && startsWithAt(c, end, "))) ") && end + 4 < c.length) {
+            return cbVectorOf(r, c[(end + 4)..], c[s..end], depth);
+        }
+    }
+    let tail: StringView = " __attribute__((ext_vector_type(";
+    if (cbEndsWith(c, ")))")) {
+        let close = c.length - 3;
+        var digits = close;
+        while (digits > 0 && cbIsDigit(c[digits - 1])) {
+            digits -= 1;
+        }
+        if (digits < close && digits > tail.length && sameText(c[(digits - tail.length)..digits], tail)) {
+            return cbVectorOf(r, c[..(digits - tail.length)], c[digits..close], depth);
+        }
+    }
+    return 0;
+}
+
 /// `[element; count]`.
 fn cbArrayOf(element: Slice<u8>, count: Slice<u8>) -> Vector<u8> {
     var out = cbFrom("[");
@@ -1197,6 +1277,10 @@ fn cbTypeOf(r: borrow mut CbReading, spelled: Slice<u8>, depth: u32, member: boo
     }
     let unqualified = cbWithoutQualifiers(c);
     let plain = unqualified.view();
+    let vector = cbVector(r, plain, depth);
+    if (vector != 0) {
+        return if (vector == 2) cbFrom("CU8x16") else null;
+    }
     match (cbScalar(plain)) {
         Some(t) => { return if (member && t == "CChar") cbFrom("u8") else cbFrom(t); }
         null => {}

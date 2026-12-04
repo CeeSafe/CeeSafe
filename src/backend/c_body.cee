@@ -331,7 +331,7 @@ fn localZero(c: borrow Checker, t: u32) -> StringView {
     }
     if (isKind(kind, TypeKind.Struct) || isKind(kind, TypeKind.Enum) || isKind(kind, TypeKind.Array) ||
         isKind(kind, TypeKind.Region) || isKind(kind, TypeKind.Vector) || isKind(kind, TypeKind.StableVector) ||
-        isKind(kind, TypeKind.SlotMap) || isKind(kind, TypeKind.Handle)) {
+        isKind(kind, TypeKind.SlotMap) || isKind(kind, TypeKind.Handle) || isKind(kind, TypeKind.CU8x16)) {
         return "{0}";
     }
     if (isKind(kind, TypeKind.Reference) && c.types.isSlice(t)) {
@@ -1309,7 +1309,7 @@ fn isRvalueBuiltin(b: u32) -> bool =>
         b == bfPtrReadUnaligned() || b == bfPtrWriteUnaligned() ||
         b == bfPtrPlace() || b == bfSpinHint() || b == bfTargetIsX8664() || b == bfTargetIsAArch64() ||
         b == bfCallPointer() || b == bfCallFunction() || b == bfCallClosure() || b == bfFloatBits() ||
-        b == bfFloatFromBits() ||
+        b == bfFloatFromBits() || b == bfU8x16Of() || b == bfU8x16Zero() || b == bfU8x16Bytes() ||
         b == bfFloatSqrt() || b == bfFloatAbs() || b == bfFloatFloor() || b == bfFloatCeil() ||
         b == bfFloatMin() || b == bfFloatMax() || isFloatMathBuiltin(
         b,
@@ -2386,6 +2386,34 @@ fn appendBuiltinRvalue(
         appendDecimal(out, c.types.info(t).bits as u64)?;
         return appendBuiltinCall(e, c, n, sources, f, out, "_from_bits".bytes(), arguments);
     }
+    if (b == bfU8x16Zero()) {
+        return appendText(out, "(ceesafe_u8x16){0}"); // ADR 0304
+    }
+    if (b == bfU8x16Of() || b == bfU8x16Bytes()) {
+        // ADR 0304: lane i is the array's element i, both ways; GCC and clang make one load or store of it. The
+        // operand is a place or a constant, read once for each byte.
+        let value = operandText(e, c, n, sources, f, n.at(arguments, 0))?;
+        if (b == bfU8x16Of()) {
+            appendText(out, "(ceesafe_u8x16){")?;
+        } else {
+            out.push('(')?;
+            appendCTypeName(c, out, t)?;
+            appendText(out, "){{")?;
+        }
+        var i: u64 = 0;
+        while (i < 16) {
+            if (i > 0) {
+                appendText(out, ", ")?;
+            }
+            out.push('(')?;
+            appendBytes(out, value.view())?;
+            appendText(out, if (b == bfU8x16Of()) ").e[" else ")[")?;
+            appendDecimal(out, i)?;
+            out.push(']')?;
+            i += 1;
+        }
+        return appendText(out, if (b == bfU8x16Of()) "}" else "}}");
+    }
     if (b == bfFloatSqrt() || b == bfFloatAbs() || b == bfFloatFloor() || b == bfFloatCeil() || b == bfFloatMin() ||
         b == bfFloatMax()) {
         // rt.h's helpers (§35.8): exact portable C, and the hardware square root; never a libm call.
@@ -3076,6 +3104,17 @@ fn appendBinary(
     let r = operandText(e, c, n, sources, f, right)?;
     let operandType = n.operandTypes[left as usize];
     let index = binaryIndex(op);
+    if (c.types.is(operandType, TypeKind.CU8x16)) {
+        // All 16 bytes (ADR 0304); C's `==` on vectors gives a vector.
+        if (index == 3) {
+            out.push('!')?;
+        }
+        appendText(out, "cee_mem_eq(&(")?;
+        appendBytes(out, l.view())?;
+        appendText(out, "), &(")?;
+        appendBytes(out, r.view())?;
+        return appendText(out, "), 16)");
+    }
     if ((c.types.isSlice(operandType) && !c.types.isStringView(operandType)) ||
         c.types.is(operandType, TypeKind.Array)) {
         // Slices and arrays of integers, bools and fieldless enums compare their bytes (ADR 0072 §2.4).

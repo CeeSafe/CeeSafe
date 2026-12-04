@@ -1,7 +1,7 @@
 # ADR 0304 — A 128-bit vector of bytes across the C boundary (`CU8x16`)
 
 - Status: **Accepted** by the owner, 2026-12-04 ("I accept as proposed"), its two questions as proposed (the name
-  `CU8x16`; MSVC a later step). Raised by CeeVM (`~/dev/CeeSafeApps/CeeVM`), a virtual machine manager written
+  `CU8x16`; MSVC a later step); implemented for GCC and clang, with MSVC (`__n128`, `__m128i`) a later step. Raised by CeeVM (`~/dev/CeeSafeApps/CeeVM`), a virtual machine manager written
   in CeeSafe: suspending a running VM must save and restore each virtual CPU's 32 SIMD and floating-point registers
   (Q0 to Q31), and Hypervisor.framework's two calls for them take a 16-byte vector, which CeeSafe cannot express.
 - Scope: a new FFI-safe built-in type (type-system.md §28.3), the C emitter (its C type), cbind (which maps the C

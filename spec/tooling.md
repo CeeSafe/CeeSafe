@@ -1302,7 +1302,9 @@ Types: the C integer and floating types and `<stdint.h>`'s names by §28.3's tab
 `usize`; `long` and `unsigned long` are `CLong` and `CULong`, of the target's width, ADR 0241; `long long` is `i64`),
 `bool`, `char *` as `*mut CChar`, `const T *` as `*T`, `T *` as `*mut T`, `void *` as `*mut void`, `T name[N]` as
 `[T; N]`, `_Atomic` integers as `AtomicU8`, `AtomicU32`, `AtomicU64`, `AtomicUSize` (not of `long`, which is left
-out: there is no atomic of `CLong`), a function pointer as `extern "C" fn(…) -> R`. A `char` member is `u8` (§31.1 has no
+out: there is no atomic of `CLong`), a function pointer as `extern "C" fn(…) -> R`, and a vector of 16 `uint8_t` or
+`unsigned char` (clang's `ext_vector_type(16)` or `neon_vector_type(16)`, GCC's `vector_size(16)`, or a typedef of one
+such as NEON's `uint8x16_t`) as `CU8x16` (ADR 0304); every other vector type is left out. A `char` member is `u8` (§31.1 has no
 `CChar` member). A pointer to a function pointer's typedef is a pointer to the typedef's name. Clang's nullability
 qualifiers (`_Nonnull`, `_Nullable`, `_Nullable_result`, `_Null_unspecified`) are left out of a type: `uint32_t *
 _Nonnull` is `*mut u32` (ADR 0294). An enumerator's documentation comment is not an initialiser (ADR 0294).

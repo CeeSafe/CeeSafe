@@ -19,11 +19,16 @@ first line), and succeed or fail as the script does.
 7. The two write the same for the book's header (book/projects/ch20/clock), with --no-fmt, and for other targets.
 8. The command's own behaviour: --help, usage errors (exit status 2), a header that is not found, a C compiler that
    is not clang or cannot be run, $CC, and the compiler it finds when none is named.
+9. C vectors (ADR 0304, tests/cbind/vectors.h): a vector of 16 bytes, as clang's ext_vector_type, GCC's vector_size,
+   a typedef of one and NEON's uint8x16_t, is CU8x16 in parameters, results, pointers and struct members; a vector of
+   floats or of 8 bytes, and NEON's float32x4_t, is still left out with its note. A program over the binding builds
+   and runs, the bytes coming back as sent.
 
 usage: python3 tools/cbind_check.py --ceesafec out/ceesafec
 """
 import argparse
 import os
+import platform
 import re
 import shutil
 import subprocess
@@ -272,6 +277,64 @@ def behaviour(ceesafec: str, work: Path):
             problem("--cc does not come before $CC")
 
 
+# ADR 0304 §2, for tests/cbind/vectors.h.
+VECTOR_DECLARED = [
+    "struct vx_regs {", "count: u32;", "q: [CU8x16; 2];", "last: CU8x16;",
+    "fn vx_set(reg: i32, value: CU8x16) -> i32;",                         # ext_vector_type(16) uint8_t, by value
+    "fn vx_get(reg: i32, value: *mut CU8x16) -> i32;",                    # and through a pointer
+    "fn vx_swap(value: CU8x16, other: *CU8x16) -> CU8x16;",               # vector_size(16) unsigned char
+    "fn vx_again(value: CU8x16) -> CU8x16;",                              # a typedef of a typedef
+    "fn vx_file() -> *mut vx_regs;",
+]
+VECTOR_LEFT_OUT = [("vx_floats", "result CeeSafe cannot take"), ("vx_half", "result CeeSafe cannot take")]
+NEON = platform.machine().lower() in ("arm64", "aarch64")
+if NEON:
+    VECTOR_DECLARED.append("fn vx_neon(value: CU8x16) -> CU8x16;")    # NEON's uint8x16_t
+    VECTOR_LEFT_OUT.append(("vx_neon_floats", "result CeeSafe cannot take"))   # and its float32x4_t
+
+
+def vectors(ceesafec: str, work: Path):
+    """9: C vectors of 16 bytes are CU8x16 (ADR 0304), other vectors are left out, and a program over them runs."""
+    out = work / "vectors.cee"
+    run = cbind(["--header", "vectors.h", "-I", FIXTURE, "-o", out], ceesafec)
+    if run.returncode != 0:
+        problem(f"vectors.h: cbind failed:\n{run.stderr[:3000]}")
+        return
+    have, code, text = lines_of(out), declarations(out), out.read_text()
+    for line in VECTOR_DECLARED:
+        if line not in have:
+            problem(f"vectors.h: no line `{line}`")
+    for name, why in VECTOR_LEFT_OUT:
+        if re.search(rf"\b{name}\b", code):
+            problem(f"vectors.h: {name} is declared")
+        if not re.search(rf"//\s+{name}: .*{re.escape(why)}", text):
+            problem(f"vectors.h: no comment says why {name} is left out ('{why}')")
+    program = work / "vectors-use.cee"
+    program.write_text(
+        "fn lanes(first: u8) -> [u8; 16] {\n    var b: [u8; 16] = [0; 16];\n"
+        "    for (i in 0..16) {\n        b[i] = first + truncate<u8>(i);\n    }\n    return b;\n}\n\n"
+        "/// Safety: vectors.c takes and gives the vectors as vectors.h declares them.\n"
+        "fn main() -> i32 {\n    let sent = CU8x16.of(lanes(1));\n"
+        "    if (unsafe { vx_set(1, sent) } != 0) {\n        return 1;\n    }\n"
+        "    var got = CU8x16.zero();\n"
+        "    if (unsafe { vx_get(1, borrow mut got as *mut CU8x16) } != 0 || got != sent) {\n        return 2;\n    }\n"
+        "    let other = CU8x16.of(lanes(100));\n"
+        "    let mixed = unsafe { vx_swap(vx_again(got), borrow other as *CU8x16) }.bytes();\n"
+        "    if (mixed[0] != 1 || mixed[1] != 101 || mixed[15] != 115) {\n        return 3;\n    }\n"
+        "    let regs = unsafe { Ptr.toBorrow(vx_file()) };\n"
+        "    if (regs.count != 1 || regs.q[1] != sent || regs.last.bytes()[15] != 16) {\n        return 4;\n    }\n"
+        "    return 50;\n}\n")
+    exe = work / "vectors-program"
+    build = subprocess.run([ceesafec, "build", str(program), str(out), str(FIXTURE / "vectors.c"),
+                            "--cflag", f"-I{FIXTURE}", "-o", str(exe)], capture_output=True, text=True)
+    if build.returncode != 0:
+        problem(f"vectors.h: the program does not build:\n{(build.stdout + build.stderr)[:3000]}")
+        return
+    code = subprocess.run([str(exe)]).returncode
+    if code != EXIT:
+        problem(f"vectors.h: the program exits {code}, not {EXIT}")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--ceesafec", required=True)
@@ -420,6 +483,9 @@ def main() -> int:
         # 8: the command's own behaviour.
         behaviour(ceesafec, work)
 
+        # 9: C vectors (ADR 0304).
+        vectors(ceesafec, work)
+
     # 6: the keywords.
     sys.path.insert(0, str(HERE))
     import cbind as tool
@@ -429,7 +495,7 @@ def main() -> int:
         problem(f"cbind.py's KEYWORDS differ from the lexer's: {sorted(tool.KEYWORDS ^ lexer)}")
 
     print(f"cbind_check: {len(DECLARED)} declarations, {len(LEFT_OUT)} left out, 2 configurations, 2 headers, "
-          f"--only, --with, --leave; {compared} files of ceesafec cbind compared with the script's; the command's "
+          f"--only, --with, --leave, {len(VECTOR_DECLARED)} vector declarations; {compared} files of ceesafec cbind compared with the script's; the command's "
           f"help, usage errors and compiler: {len(problems)} problems")
     return 1 if problems else 0
 

@@ -60,6 +60,10 @@ KEYWORDS = {
     "unsafe", "using", "var", "where", "while", "yield",
 }
 IDENTIFIER = re.compile(r"[A-Za-z_]\w*\Z")
+# A C vector type as clang spells it (ADR 0304): `__attribute__((ext_vector_type(N))) E` or `neon_vector_type`, GCC's
+# `__attribute__((__vector_size__(N * sizeof(E)))) E` (or of N bytes), and `E __attribute__((ext_vector_type(N)))`.
+VECTOR = re.compile(r"__attribute__\(\((?:(?:ext|neon)_vector_type\((\d+)\)|__vector_size__\((\d+)(?: \* sizeof\((.+)\))?\))"
+                    r"\)\) (.+)|(.+) __attribute__\(\(ext_vector_type\((\d+)\)\)\)")
 
 
 def fail(message: str):
@@ -357,6 +361,8 @@ class Reading:
             return ATOMICS.get(self.type_of(m.group(1) or m.group(2), depth + 1) or "")
         c = re.sub(r"\b(const|volatile) ", "", c)
         c = re.sub(r" (const|volatile)$", "", c)
+        if m := VECTOR.fullmatch(c):
+            return self.vector_type(m, depth)
         if c in SCALARS or c in NAMED:
             t = SCALARS.get(c) or NAMED[c]
             return "u8" if member and t == "CChar" else t
@@ -375,6 +381,19 @@ class Reading:
         if c in self.typedefs:
             return self.type_of(self.typedefs[c], depth + 1)
         return None
+
+    def vector_type(self, m: re.Match, depth: int) -> str | None:
+        """A C vector (ADR 0304): 16 lanes of `uint8_t` or `unsigned char` (a typedef of one included) is `CU8x16`;
+        CeeSafe has no other vector type."""
+        if m.group(5) is not None:
+            element, lanes = m.group(5), m.group(6)
+        elif m.group(1) is not None:
+            element, lanes = m.group(4), m.group(1)
+        else:
+            element, lanes = m.group(4), m.group(2)        # N lanes of E, or N bytes: 16 either way for a byte
+            if m.group(3) is not None and m.group(3) != element:
+                return None
+        return "CU8x16" if lanes == "16" and self.type_of(element, depth + 1) == "u8" else None
 
     def resolve(self, name: str) -> str:
         seen = set()

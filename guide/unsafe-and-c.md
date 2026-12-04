@@ -588,6 +588,36 @@ async fn readSome(pipe: Pipe, self: *mut void, buffer: *mut u8, length: u32) -> 
 `long` and `unsigned long`, an imported struct's member may be an array of pointers, and `AtomicU8` is a byte member C
 changes atomically.
 
+`CU8x16` is a C vector of 16 bytes, which C APIs use for a SIMD register: Hypervisor.framework's
+`hv_simd_fp_uchar16_t`, NEON's `uint8x16_t`. It is passed by value (in a SIMD register) and through pointers, and may
+be a field of a `@repr(C)` struct. It has no arithmetic: `CU8x16.of(bytes)` makes one from a `[u8; 16]`,
+`CU8x16.zero()` is sixteen zeros, `v.bytes()` gives the bytes back, lane 0 first, and `==` compares all of them. GCC
+and clang build it; MSVC does not yet
+([ADR 0304](../spec/decisions/0304-simd-vectors-across-the-c-boundary.md)):
+
+<!-- ceesafe: check -->
+```ceesafe
+@header("Hypervisor/hv_vcpu.h")
+extern "C" {
+    fn hv_vcpu_get_simd_fp_reg(vcpu: u64, reg: u32, value: *mut CU8x16) -> i32;
+    fn hv_vcpu_set_simd_fp_reg(vcpu: u64, reg: u32, value: CU8x16) -> i32;
+}
+
+/// Safety: `vcpu` is a virtual CPU of this thread, and `reg` one of its SIMD registers.
+fn clearLowByte(vcpu: u64, reg: u32) -> i32 {
+    var q = CU8x16.zero();
+    let got = unsafe { hv_vcpu_get_simd_fp_reg(vcpu, reg, borrow mut q as *mut CU8x16) };
+    if (got != 0) {
+        return got;
+    }
+    var bytes = q.bytes();
+    bytes[0] = 0;
+    return unsafe { hv_vcpu_set_simd_fp_reg(vcpu, reg, CU8x16.of(bytes)) };
+}
+
+fn main() {}
+```
+
 ## C code that allocates
 
 A package's C files can allocate through CeeSafe's allocator, so the allocation-failure sweep reaches their

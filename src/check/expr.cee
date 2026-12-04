@@ -898,7 +898,7 @@ fn checkOperatorApplies(c: borrow mut Checker, op: BinaryOp, typ: u32, span: Spa
         TypeKind.Bool,
     ) ||
         c.types.is(typ, TypeKind.Handle) || c.types.is(typ, TypeKind.RawPointer) ||
-        c.types.is(typ, TypeKind.CChar) || c.types.is(
+        c.types.is(typ, TypeKind.CChar) || c.types.is(typ, TypeKind.CU8x16) || c.types.is(
         typ,
         TypeKind.FunctionPointer,
     ) else if (isComparison(op)) integer || float else c.types.is(typ, TypeKind.Bool);
@@ -1561,6 +1561,9 @@ fn synthCall(
                         };
                         if (isNone && floatType != none() && c.types.is(floatType, TypeKind.Float)) {
                             return checkFromBits(c, floatType, member, arguments, span);
+                        }
+                        if (isNone && floatType != none() && c.types.is(floatType, TypeKind.CU8x16)) {
+                            return checkU8x16Function(c, member, arguments, span); // ADR 0304
                         }
                         match (entity) {
                             Entity.Builtin(b) => {

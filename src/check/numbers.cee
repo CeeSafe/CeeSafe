@@ -320,3 +320,71 @@ fn checkFromBits(
     let list = c.hir.list(codes[..])?;
     return c.expr(HirExpr.BuiltinCall(bfFloatFromBits(), list), floatType, span.start, span.end);
 }
+
+/// `CU8x16.of(bytes)` and `CU8x16.zero()` (ADR 0304 §2): C's 16-byte vector from a `[u8; 16]`, or of zeros.
+fn checkU8x16Function(c: borrow mut Checker, member: u32, arguments: Range, span: Span) -> Result<u32, AllocError> {
+    let memberIdent = c.front.ast.idents[member as usize];
+    let name = c.name(memberIdent.symbol);
+    let vectorType = c.types.cu8x16;
+    let isOf = sameText(name, "of");
+    if (!isOf && !sameText(name, "zero")) {
+        var message = Vector<u8>.create();
+        appendText(mut message, "'CU8x16' has no static function ")?;
+        appendQuotedName(mut message, c, memberIdent.symbol)?;
+        appendText(mut message, "; it has 'of' and 'zero' (ADR 0304)")?;
+        c.error(undefinedName(), memberIdent.start, memberIdent.end, message)?;
+        checkArgumentsLoosely(c, arguments)?;
+        return c.errorResult(span.start, span.end);
+    }
+    let arity: u32 = if (isOf) 1 else 0;
+    if (arguments.count != arity) {
+        var message = Vector<u8>.create();
+        appendText(mut message, if (isOf) "'of' takes one argument" else "'zero' takes no arguments")?;
+        c.error(argumentCount(), span.start, span.end, message)?;
+        checkArgumentsLoosely(c, arguments)?;
+        return c.errorResult(span.start, span.end);
+    }
+    if (!isOf) {
+        return c.expr(HirExpr.BuiltinCall(bfU8x16Zero(), emptyRange()), vectorType, span.start, span.end);
+    }
+    let bytesType = c.types.arrayOf(c.types.u8, 16)?;
+    let argument = c.front.ast.at(arguments, 0);
+    let bytes = checkExpr(c, argument, bytesType)?;
+    if (c.isBottom(bytes)) {
+        return c.errorResult(span.start, span.end);
+    }
+    let codes = [bytes];
+    let list = c.hir.list(codes[..])?;
+    return c.expr(HirExpr.BuiltinCall(bfU8x16Of(), list), vectorType, span.start, span.end);
+}
+
+/// `v.bytes()` (ADR 0304 §2): the vector's 16 bytes as a `[u8; 16]`, lane 0 (the lowest address) first.
+fn checkU8x16Method(
+    c: borrow mut Checker,
+    member: u32,
+    arguments: Range,
+    receiver: u32,
+    span: Span,
+) -> Result<u32, AllocError> {
+    let memberIdent = c.front.ast.idents[member as usize];
+    if (!sameText(c.name(memberIdent.symbol), "bytes")) {
+        var message = Vector<u8>.create();
+        appendText(mut message, "'CU8x16' has no method ")?;
+        appendQuotedName(mut message, c, memberIdent.symbol)?;
+        appendText(mut message, "; it has 'bytes' (ADR 0304)")?;
+        c.error(undefinedName(), memberIdent.start, memberIdent.end, message)?;
+        checkArgumentsLoosely(c, arguments)?;
+        return c.errorResult(span.start, span.end);
+    }
+    if (arguments.count != 0) {
+        var message = Vector<u8>.create();
+        appendText(mut message, "'bytes' takes no arguments")?;
+        c.error(argumentCount(), span.start, span.end, message)?;
+        checkArgumentsLoosely(c, arguments)?;
+        return c.errorResult(span.start, span.end);
+    }
+    let bytesType = c.types.arrayOf(c.types.u8, 16)?;
+    let values = [receiver];
+    let list = c.hir.list(values[..])?;
+    return c.expr(HirExpr.BuiltinCall(bfU8x16Bytes(), list), bytesType, span.start, span.end);
+}

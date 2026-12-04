@@ -118,8 +118,8 @@ fn isFfiSafe(c: borrow Checker, typ: u32, isResult: bool, inStruct: bool) -> boo
     let t = c.types.info(typ);
     if (c.types.is(typ, TypeKind.Integer) || c.types.is(typ, TypeKind.Float) || c.types.is(typ, TypeKind.Bool) ||
         c.types.is(typ, TypeKind.Error) || c.types.is(typ, TypeKind.FunctionPointer) ||
-        c.types.is(typ, TypeKind.CChar)) {
-        return true; // `CChar` by value: C's `char` (ADR 0080 §3.5)
+        c.types.is(typ, TypeKind.CChar) || c.types.is(typ, TypeKind.CU8x16)) {
+        return true; // `CChar` by value: C's `char` (ADR 0080 §3.5); `CU8x16`, C's 16-byte vector (ADR 0304)
     }
     if (c.types.is(typ, TypeKind.RawPointer)) {
         return isCPointee(c, t.pointee);
@@ -149,10 +149,12 @@ fn isFfiSafe(c: borrow Checker, typ: u32, isResult: bool, inStruct: bool) -> boo
     return false;
 }
 
-/// A pointee C can name (IsCPointee): an integer, bool, void, CChar, a @repr(C) or imported struct, or such a pointer.
+/// A pointee C can name (IsCPointee): an integer, bool, void, CChar, CU8x16, a @repr(C) or imported struct, or such a
+/// pointer.
 fn isCPointee(c: borrow Checker, typ: u32) -> bool {
     if (c.types.is(typ, TypeKind.Integer) || c.types.is(typ, TypeKind.Float) || c.types.is(typ, TypeKind.Bool) ||
-        c.types.is(typ, TypeKind.Void) || c.types.is(typ, TypeKind.CChar) || c.types.is(typ, TypeKind.Error)) {
+        c.types.is(typ, TypeKind.Void) || c.types.is(typ, TypeKind.CChar) || c.types.is(typ, TypeKind.CU8x16) ||
+        c.types.is(typ, TypeKind.Error)) {
         return true;
     }
     if (c.types.is(typ, TypeKind.Struct)) {
@@ -1469,7 +1471,8 @@ fn identSpan(c: borrow Checker, ident: u32) -> Span {
 /// A type every bit pattern of whose size is a value of (ADR 0041 §3.2): an integer, a raw pointer, an array of
 /// these, or an imported type whose declared fields are; what a union's members may be.
 fn anyBitPattern(c: borrow Checker, t: u32, depth: u32) -> bool {
-    if (c.types.is(t, TypeKind.Integer) || c.types.is(t, TypeKind.RawPointer) || c.types.is(t, TypeKind.Error)) {
+    if (c.types.is(t, TypeKind.Integer) || c.types.is(t, TypeKind.RawPointer) || c.types.is(t, TypeKind.CU8x16) ||
+        c.types.is(t, TypeKind.Error)) {
         return true;
     }
     if (c.types.is(t, TypeKind.Array)) {
@@ -1558,7 +1561,7 @@ fn checkForeignInterfaces(c: borrow mut Checker) -> Result<void, AllocError> {
                 appendQuotedType(mut message, c, t)?;
                 appendText(
                     mut message,
-                    ": only integers, bool, raw pointers to C types, @repr(C) structs, imported C types, arrays of these, and AtomicU32, AtomicU64 or AtomicUSize (laid out as their integer) have C layouts (type-system.md §28.5)",
+                    ": only integers, bool, raw pointers to C types, @repr(C) structs, imported C types, arrays of these, AtomicU32, AtomicU64 or AtomicUSize (laid out as their integer), and CU8x16 have C layouts (type-system.md §28.5)",
                 )?;
                 c.error(notFfiSafe(), span.start, span.end, message)?;
             }
@@ -1707,7 +1710,7 @@ fn checkForeignInterfaces(c: borrow mut Checker) -> Result<void, AllocError> {
                 let pointerElement = (c.types.is(element, TypeKind.RawPointer) &&
                     isCPointee(c, c.types.info(element).pointee)) || c.types.is(element, TypeKind.FunctionPointer);
                 if (c.types.is(element, TypeKind.Integer) || c.types.is(element, TypeKind.Bool) ||
-                    c.types.is(element, TypeKind.Error) || pointerElement ||
+                    c.types.is(element, TypeKind.CU8x16) || c.types.is(element, TypeKind.Error) || pointerElement ||
                     (elementDef != none() && c.types.structs[elementDef as usize].isImported)) {
                     continue; // a C array member (C9, §31.1), of pointers too (ADR 0080 §3.5)
                 }
@@ -1716,7 +1719,7 @@ fn checkForeignInterfaces(c: borrow mut Checker) -> Result<void, AllocError> {
             let simple = c.types.is(
                 t,
                 TypeKind.Integer,
-            ) || c.types.is(t, TypeKind.Bool) || c.types.is(t, TypeKind.Error);
+            ) || c.types.is(t, TypeKind.Bool) || c.types.is(t, TypeKind.CU8x16) || c.types.is(t, TypeKind.Error);
             let cPointer = c.types.is(t, TypeKind.RawPointer) && isCPointee(c, c.types.info(t).pointee);
             let embedded = fieldDef != none() && c.types.structs[fieldDef as usize].isImported; // §33.1
             let callback = c.types.is(t, TypeKind.FunctionPointer);                             // a C function pointer (§34.3)
@@ -1728,7 +1731,7 @@ fn checkForeignInterfaces(c: borrow mut Checker) -> Result<void, AllocError> {
                 appendQuotedType(mut message, c, t)?;
                 appendText(
                     mut message,
-                    ": only integers, bool, raw pointers to C types, embedded imported types, arrays of integers, bool or imported types, and AtomicU32, AtomicU64 or AtomicUSize over the matching integer are spelled alike in C and CeeSafe (type-system.md §31.1)",
+                    ": only integers, bool, raw pointers to C types, embedded imported types, arrays of integers, bool or imported types, AtomicU32, AtomicU64 or AtomicUSize over the matching integer, and CU8x16 are spelled alike in C and CeeSafe (type-system.md §31.1)",
                 )?;
                 c.error(notFfiSafe(), span.start, span.end, message)?;
             }

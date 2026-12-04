@@ -5322,9 +5322,10 @@ attribute twice is N0290.
 | `usize`, `isize` | `size_t`, `ptrdiff_t` |
 | `CLong`, `CULong` (ADR 0080) | `long`, `unsigned long` |
 | `CChar` (ADR 0080) | `char` |
+| `CU8x16` (ADR 0304) | `ceesafe_u8x16`: `uint8_t __attribute__((vector_size(16)))` |
 | `bool` | `bool` |
 | `f32`, `f64` (§35.1) | `float`, `double` |
-| `*T`, `*mut T` | `T const *`, `T *`, where `T` is an integer, `bool`, a float, a `@repr(C)` struct, or (recursively) such a pointer |
+| `*T`, `*mut T` | `T const *`, `T *`, where `T` is an integer, `bool`, a float, `CU8x16`, a `@repr(C)` struct, or (recursively) such a pointer |
 | `*void`, `*mut void` | `const void *`, `void *` |
 | `*CChar`, `*mut CChar` | `const char *`, `char *` |
 | a `@repr(C)` struct `S` | `struct S` |
@@ -5341,6 +5342,21 @@ result, local or field of C's `char`, 8 bits with no arithmetic. `b as CChar` (f
 (C's conversion, modulo 256 on every target), `==` and `!=` compare it, and nothing else applies (N0207, N0208); `p as
 *u8` and `q as *CChar` convert pointers. It exists so that declarations of C library functions match the C library's own
 prototypes exactly.
+
+`CU8x16` (ADR 0304) is C's 128-bit vector of 16 bytes, as C APIs hand SIMD registers across (Hypervisor.framework's
+`hv_simd_fp_uchar16_t`, NEON's `uint8x16_t`). It is a value of 16 bytes aligned to 16, copyable, `Send` and `Share`:
+a parameter, a result, a pointer's target (`*CU8x16`, `*mut CU8x16`), a field of a `@repr(C)` struct (at a 16-byte
+aligned offset, which the layout computes and asserts as for any field, §28.5) and a member of an imported struct
+(§31.1). Its C type is `typedef uint8_t ceesafe_u8x16 __attribute__((vector_size(16)));`, defined by the generated C
+and by `ceesafe_exports.h` where they use it: with GCC and clang this is the same type and calling convention as
+clang's `ext_vector_type(16) uint8_t`, NEON's `uint8x16_t` and x86-64's 16-byte vectors, so a C prototype spelled
+with any of them takes it (AArch64 passes it in a SIMD register). MSVC has no `vector_size`: a program that uses
+`CU8x16` stops there at `#error "CU8x16 needs GCC or clang (ADR 0304)"`. Its operations are these and no others:
+- `CU8x16.of(bytes: [u8; 16]) -> CU8x16` and `CU8x16.zero() -> CU8x16`;
+- `v.bytes() -> [u8; 16]`, element 0 first: element `i` is lane `i`, the byte at the `i`-th lowest address;
+- `==` and `!=`, over all 16 bytes.
+There is no arithmetic, comparison or lane access (N0207), no `as` to or from it (N0208), and a `[u8; 16]` is not a
+`CU8x16` (N0205): `CU8x16.of` makes one. The interpreter holds it as its 16 bytes.
 
 `CLong` and `CULong` (ADR 0080 §3.5) are C's `long` and `unsigned long`: integer types of their own, of the target's
 width, spelled `long` and `unsigned long` in C. The width is 32 bits on Windows (LLP64), the target of a hosted build
@@ -5427,7 +5443,8 @@ when the C is compiled for the host's own kind of system (hosted Windows, or any
 - `@repr(C)` on a struct fixes its layout to C's rules (fields in declaration order, each aligned,
   the size rounded up to the alignment; CeeSafe's layout already is this, and M9 may reorder only
   structs without it). Its fields must be integers, `bool`, raw pointers as in §28.3, `@repr(C)`
-  structs, imported C types by value (§31; ADR 0029), arrays `[E; N]` of any of these (ADR 0029), or `AtomicU32`,
+  structs, imported C types by value (§31; ADR 0029), `CU8x16` (ADR 0304, at a 16-byte aligned offset), arrays
+  `[E; N]` of any of these (ADR 0029), or `AtomicU32`,
   `AtomicU64` and `AtomicUSize` (ADR 0041; not `AtomicBool`, a `u32` where C's `bool` is a byte), and their
   names valid, unreserved C identifiers (N0291, N0292). In C it is `struct S`
   with members named as in CeeSafe, of the types CeeSafe uses inside its own C (`usize` is `uint64_t`,
@@ -5808,7 +5825,7 @@ fn copyOut(info: borrow cosmoboot_info, out: borrow mut bootinfo_framebuffer) {
   `bool`, imported types or (ADR 0080 §3.5) raw pointers and `extern "C" fn` types, for C array members `CE name[N]`
   (`struct dev *spare[4]` is `spare: [*mut dev; 4]`; its elements are read and assigned), or (ADR 0041) `AtomicU32`,
   `AtomicU64` or `AtomicUSize` for a `uint32_t`, `uint64_t` or `size_t` member, and (ADR 0080 §3.5) `AtomicU8` for a
-  `uint8_t` one; otherwise N0291. An embedded member is checked
+  `uint8_t` one, or (ADR 0304) `CU8x16`, or an array of them, for a vector of 16 bytes; otherwise N0291. An embedded member is checked
   with `_Generic` only, since CeeSafe has no size for it. A field's declared type must be exactly the member's C type, under §28.3's mapping (`u32`
   is `uint32_t`, `usize` is `size_t`, `*CChar` is `const char *`, `*mut T` is `T *`, `[u8; 16]` is `uint8_t[16]`).
   This is checked when the C is compiled (§31.3), not by ceesafec. A C `char`, `signed char` or `unsigned char`

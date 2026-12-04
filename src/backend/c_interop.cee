@@ -1009,6 +1009,15 @@ fn emitMainWrapper(e: borrow mut CEmitter, c: borrow Checker, n: borrow NirProgr
     return e.line("}");
 }
 
+/// `CU8x16`'s C type (ADR 0304): GCC's and clang's 16-byte vector of bytes, the type and calling convention of clang's
+/// `ext_vector_type(16) uint8_t` and NEON's `uint8x16_t`. MSVC has no `vector_size`: a program that uses the type stops
+/// here. The program and its exports header each define it, once.
+fn appendU8x16Typedef(out: borrow mut Vector<u8>) -> Result<void, AllocError> =>
+    appendText(
+        out,
+        "#ifndef CEESAFE_U8X16\n#if defined(__GNUC__) || defined(__clang__)\n#define CEESAFE_U8X16 1\ntypedef uint8_t ceesafe_u8x16 __attribute__((vector_size(16)));\n#else\n#error \"CU8x16 needs GCC or clang (ADR 0304)\"\n#endif\n#endif\n",
+    );
+
 /// `ceesafe_exports.h` (ExportsHeader, c-backend §2.3): the `@repr(C)` structs and `@repr` enums, and the exports'
 /// prototypes; none when the program has none.
 fn exportsHeader(
@@ -1079,6 +1088,25 @@ fn exportsHeader(
         if (c.types.structs[c.types.info(t).structDef as usize].explicitAlign > 1) {
             aligned = true;
         }
+    }
+    var mentioned = Vector<bool>.create();
+    for (t in ordered.view()) {
+        addUsedType(c, mut mentioned, t)?;
+    }
+    for (function in exports.view()) {
+        addFunctionSignature(c, mut mentioned, function)?;
+    }
+    for (t in c.types.functionPointerList.view()) {
+        if (!c.types.isGeneric(t)) {
+            addUsedType(c, mut mentioned, t)?;
+        }
+    }
+    for (k in data.view()) {
+        addUsedType(c, mut mentioned, c.hir.statics[k as usize].typ)?;
+    }
+    if (inSet(mentioned, c.types.cu8x16)) {
+        out.push('\n')?;
+        appendU8x16Typedef(out)?; // ADR 0304
     }
     if (aligned) {
         // C++ spells C11's `_Alignas` `alignas`.

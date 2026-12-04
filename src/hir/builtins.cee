@@ -264,6 +264,12 @@ fn bfFileCreateReadWrite() -> u32 => 177;
 fn bfThreadFinished() -> u32 => 178;
 /// `File.openFlags(path, flags, mode)` (ADR 0299 §2.3): lib/std's `File.openWith(path, OpenOptions)` opens through it.
 fn bfFileOpenFlags() -> u32 => 179;
+/// `CU8x16.of(bytes)` (ADR 0304 §2): a `[u8; 16]`'s bytes as C's 16-byte vector, element 0 in lane 0.
+fn bfU8x16Of() -> u32 => 180;
+/// `CU8x16.zero()` (ADR 0304 §2): sixteen zero bytes.
+fn bfU8x16Zero() -> u32 => 181;
+/// `v.bytes()` (ADR 0304 §2): the vector's bytes as a `[u8; 16]`, lane 0 first.
+fn bfU8x16Bytes() -> u32 => 182;
 
 /// Whether `b` is one of ADR 0075 §2.1's file builtins, or a later open of a file for reading and writing.
 fn isDurableFileBuiltin(b: u32) -> bool =>
@@ -451,6 +457,9 @@ fn builtinFunctionName(index: u32) -> StringView => match (index) {
     177 => "FileCreateReadWrite",
     178 => "ThreadFinished",
     179 => "FileOpenFlags",
+    180 => "U8x16Of",
+    181 => "U8x16Zero",
+    182 => "U8x16Bytes",
     1000 => "AsyncPark",
     1001 => "AsyncSpawn",
     1002 => "AsyncScopeWait",

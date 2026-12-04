@@ -175,6 +175,12 @@ fn emitProgram(
     e.line("#if CEESAFE_ABI_VERSION != 1")?;
     e.line("#error \"this C was generated for CeeSafe's runtime ABI version 1\"")?;
     e.line("#endif")?;
+    if (inSet(e.usedTypes, c.types.cu8x16)) {
+        var block = Vector<u8>.create();
+        appendU8x16Typedef(mut block)?; // ADR 0304
+        e.b(block[..(block.length - 1)])?;
+        e.emitNoCode()?;
+    }
     for (k in 0..c.headers.length) {
         let configured = c.headerCfgs[k].length > 0;
         if (configured) {

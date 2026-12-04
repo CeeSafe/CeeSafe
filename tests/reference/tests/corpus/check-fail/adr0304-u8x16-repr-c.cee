@@ -1,0 +1,16 @@
+// ADR 0304 §2: a CU8x16 is FFI-safe, by value, through a pointer and in a @repr(C) struct; its bytes as an array are
+// not a parameter C can take (type-system.md §28.3).
+@repr(C)
+struct Saved {
+    tag: u8;
+    q: CU8x16;
+    all: [CU8x16; 2];
+}
+
+extern "C" {
+    fn by_value(v: CU8x16) -> CU8x16;
+    fn by_pointer(v: *mut CU8x16, saved: *Saved) -> i32;
+    fn as_bytes(v: [u8; 16]) -> i32; // error[N0291]
+}
+
+fn main() {}

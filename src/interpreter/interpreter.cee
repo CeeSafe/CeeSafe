@@ -1736,10 +1736,11 @@ fn binary(
         let equal = sameBytes(a.view(), b.view());
         return Ok(valueOf(if (equal == (k == 2)) 1 else 0, 1));
     }
-    if (c.types.isSlice(t) || c.types.is(t, TypeKind.Array)) {
-        // Slices and arrays of integers, bools and fieldless enums: their bytes (ADR 0072 §2.4).
+    if (c.types.isSlice(t) || c.types.is(t, TypeKind.Array) || c.types.is(t, TypeKind.CU8x16)) {
+        // Slices and arrays of integers, bools and fieldless enums: their bytes (ADR 0072 §2.4); a CU8x16's 16
+        // bytes (ADR 0304).
         var equal = false;
-        if (c.types.is(t, TypeKind.Array)) {
+        if (!c.types.isSlice(t)) {
             equal = left.size() == right.size();
             for (i in 0..left.size()) {
                 if (equal && left.bits(i, 1)? != right.bits(i, 1)?) {

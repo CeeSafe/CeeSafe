@@ -154,7 +154,8 @@ slice starts from a kept reading), and never less.
 
 ## 8. Implementation notes (2026-12-04)
 
-Implemented on `adr/0306-a-clock-read-a-tick` from `main` at `cfacc43b` (0.95.49), as written.
+Implemented on `adr/0306-a-clock-read-a-tick` from `main` at `cfacc43b` (0.95.49), as written; rebased on
+`750f3c20` (0.95.50, ADR 0305), which another session released meanwhile.
 
 - **§2.1**: `cee_bound_tick`, one more each time the monitor wakes, before it reads the stamps; each executor's
   `clock_ms` and `clock_tick`; `cee_slice_clock()`, which reads the clock again when the tick has moved, and also each
@@ -174,3 +175,7 @@ Implemented on `adr/0306-a-clock-read-a-tick` from `main` at `cfacc43b` (0.95.49
 - **CI on the branch** (`25e0cb40` and the regenerated documents): checks, windows, freebsd and linux32 green (runs
   47384660817, 47384669809, 47384677848, 47384686860).
 - httpserver's packages' tests pass with this compiler (auth 9, root 33, compress 3, vite 3, ws 3, otel 1, static 1).
+- **The contract suite** on macOS arm64, before the rebase: 74 steps ok, the fixed point, the release chain from
+  0.95.10 and `slice_check` under ASan and TSan among them. `run tsan` failed one async program once while
+  httpserver's tests ran beside the suite; the step passed four times after, alone (65 of 65 each). `spec` and `book`
+  failed on my own doing: this section edited during the run, and the tag v0.95.50 that the rebase brings in.

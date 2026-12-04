@@ -1720,12 +1720,12 @@ static int64_t cee_vz_run_window(int slot, const char *title, uint32_t width, ui
     cee_vz_slots[slot].window = window;
     cee_vz_slots[slot].closed = 0;
     pthread_mutex_unlock(&cee_vz_lock);
+    /* As the window runtime shows its windows: in front even while another application is active (a program started
+       by a launcher in the background), and the application activated outright, not by macOS 14's cooperative
+       `activate`, which another application may decline. */
     cee_vz_msg_v_id(window, "makeKeyAndOrderFront:", NULL);
-    if (cee_vz_responds(app, "activate")) {
-        cee_vz_msg_v(app, "activate");
-    } else {
-        cee_vz_msg_v_bool(app, "activateIgnoringOtherApps:", 1);
-    }
+    cee_vz_msg_v(window, "orderFrontRegardless");
+    cee_vz_msg_v_bool(app, "activateIgnoringOtherApps:", 1);
     cee_vz.pool_pop(pool);
 
     for (;;) {

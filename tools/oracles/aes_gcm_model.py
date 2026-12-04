@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""A model of AES-256-GCM for the tests of lib/std's Aes256Gcm (ADR 0135), written from the definitions and sharing
-nothing with the code under test: the S-box from the field inverse and the affine map, the cipher byte by byte, and
-GHASH as integer arithmetic on 128-bit numbers.
+"""A model of AES-GCM for the tests of lib/std's Aes256Gcm and Aes128Gcm (ADRs 0135 and 0305), written from the
+definitions and sharing nothing with the code under test: the S-box from the field inverse and the affine map, the
+cipher byte by byte, and GHASH as integer arithmetic on 128-bit numbers. The key is 32 bytes (14 rounds) or 16 (10).
 
-self_check() runs the four AES-256 test cases of the GCM specification (McGrew and Viega, test cases 13 to 16) and,
-when the `cryptography` package can be imported, 300 random cases against it (OpenSSL).
+self_check() runs the eight test cases of the GCM specification for those key sizes (McGrew and Viega, test cases 1
+to 4 for AES-128 and 13 to 16 for AES-256) and, when the `cryptography` package can be imported, 300 random cases of
+each size against it (OpenSSL).
 """
 
 import os
@@ -41,26 +42,30 @@ SBOX = [_sbox_of(x) for x in range(256)]
 
 
 def expand_key(key):
-    assert len(key) == 32
-    words = [list(key[4 * i:4 * i + 4]) for i in range(8)]
+    """FIPS 197's key expansion: Nk = 8 words and 15 round keys for a 32-byte key, 4 and 11 for a 16-byte one."""
+    assert len(key) in (16, 32)
+    nk = len(key) // 4
+    rounds = nk + 6
+    words = [list(key[4 * i:4 * i + 4]) for i in range(nk)]
     rcon = 1
-    for i in range(8, 60):
+    for i in range(nk, 4 * (rounds + 1)):
         t = list(words[i - 1])
-        if i % 8 == 0:
+        if i % nk == 0:
             t = [SBOX[t[1]] ^ rcon, SBOX[t[2]], SBOX[t[3]], SBOX[t[0]]]
             rcon = _gmul(rcon, 2)
-        elif i % 8 == 4:
+        elif nk > 6 and i % nk == 4:
             t = [SBOX[b] for b in t]
-        words.append([words[i - 8][j] ^ t[j] for j in range(4)])
-    return [sum(words[4 * r:4 * r + 4], []) for r in range(15)]
+        words.append([words[i - nk][j] ^ t[j] for j in range(4)])
+    return [sum(words[4 * r:4 * r + 4], []) for r in range(rounds + 1)]
 
 
 def encrypt_block(round_keys, block):
+    rounds = len(round_keys) - 1
     s = [block[i] ^ round_keys[0][i] for i in range(16)]
-    for r in range(1, 15):
+    for r in range(1, rounds + 1):
         s = [SBOX[b] for b in s]
         s = [s[((i // 4 + i % 4) % 4) * 4 + i % 4] for i in range(16)]
-        if r < 14:
+        if r < rounds:
             mixed = []
             for c in range(4):
                 a = s[4 * c:4 * c + 4]
@@ -128,21 +133,34 @@ def self_check():
         (key, nonce, b"", text, cipher, "b094dac5d93471bdec1a502270e3cc6c"),
         (key, nonce, aad, text[:60], cipher[:60], "76fc6ece0f4e1768cddf8853bb2d551b"),
     ]
+    # AES-128: test cases 1 to 4.
+    key128 = key[:16]
+    cipher128 = bytes.fromhex(
+        "42831ec2217774244b7221b784d0d49ce3aa212f2c02a4e035c17e2329aca12e"
+        "21d514b25466931c7d8f6a5aac84aa051ba30b396a0aac973d58e091473f5985")
+    cases += [
+        (bytes(16), bytes(12), b"", b"", b"", "58e2fccefa7e3061367f1d57a4e7455a"),
+        (bytes(16), bytes(12), b"", bytes(16), bytes.fromhex("0388dace60b6a392f328c2b971b2fe78"),
+         "ab6e47d42cec13bdf53a67b21257bddf"),
+        (key128, nonce, b"", text, cipher128, "4d5c2af327cd64a62cf35abd2ba6fab4"),
+        (key128, nonce, aad, text[:60], cipher128[:60], "5bc94fbc3221a5db94fae95ae7121a47"),
+    ]
     for k, n, a, p, c, t in cases:
         got_c, got_t = seal(k, n, a, p)
         assert got_c == c and got_t.hex() == t, "a test case of the GCM specification"
     try:
         from cryptography.hazmat.primitives.ciphers.aead import AESGCM
     except ImportError:
-        return "4 specification cases (the cryptography package is not installed)"
+        return "8 specification cases (the cryptography package is not installed)"
     import random
     rng = random.Random(135)
-    for _ in range(300):
-        k, n = os.urandom(32), os.urandom(12)
-        a, p = os.urandom(rng.randrange(0, 70)), os.urandom(rng.randrange(0, 300))
-        c, t = seal(k, n, a, p)
-        assert AESGCM(k).encrypt(n, p, a) == c + t, "a random case against the cryptography package"
-    return "4 specification cases and 300 random cases against the cryptography package"
+    for size in (32, 16):
+        for _ in range(300):
+            k, n = os.urandom(size), os.urandom(12)
+            a, p = os.urandom(rng.randrange(0, 70)), os.urandom(rng.randrange(0, 300))
+            c, t = seal(k, n, a, p)
+            assert AESGCM(k).encrypt(n, p, a) == c + t, "a random case against the cryptography package"
+    return "8 specification cases and 600 random cases (300 of each key size) against the cryptography package"
 
 
 if __name__ == "__main__":

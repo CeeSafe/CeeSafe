@@ -1,8 +1,10 @@
-// Ciphers (ADR 0135): AES-256-GCM, authenticated encryption in place. Where the CPU has AES and carry-less multiply
+// Ciphers (ADRs 0135 and 0305): AES-GCM, authenticated encryption in place, with a 32-byte key (Aes256Gcm) or a
+// 16-byte one (Aes128Gcm, for formats that others write with such keys). Where the CPU has AES and carry-less multiply
 // instructions (AES-NI and PCLMULQDQ on x86-64, the AES extension on AArch64) the runtime runs them; elsewhere, and in
 // the interpreter, the code below runs: the same cipher with no table indexed by a secret, the S-box as a circuit over
 // the bits of 64 bytes at once and GHASH as a shift-and-add multiply with masks in place of branches. Both give the
-// same bytes. And ConstantTime.equal, a comparison whose time does not depend on where two slices differ.
+// same bytes. The two key sizes share everything but the key schedule and the number of rounds (14 and 10). And
+// ConstantTime.equal, a comparison whose time does not depend on where two slices differ.
 
 extern "C" {
     @effects()
@@ -29,6 +31,30 @@ extern "C" {
         length: u64,
         tag: *u8,
     ) -> u32;
+    @effects()
+    fn ceesafe_aes128gcm_available() -> u32;
+    @effects()
+    fn ceesafe_aes128gcm_expand(key: *u8, schedule: *mut u8);
+    @effects()
+    fn ceesafe_aes128gcm_seal(
+        schedule: *u8,
+        nonce: *u8,
+        aad: *u8,
+        aadLength: u64,
+        data: *mut u8,
+        length: u64,
+        tag: *mut u8,
+    );
+    @effects()
+    fn ceesafe_aes128gcm_open(
+        schedule: *u8,
+        nonce: *u8,
+        aad: *u8,
+        aadLength: u64,
+        data: *mut u8,
+        length: u64,
+        tag: *u8,
+    ) -> u32;
 }
 
 /// The most bytes one call seals or opens: GCM's limit for one nonce, 2^36 - 32. (A function: a library's constant
@@ -42,24 +68,19 @@ fn aesGcmMostBytes() -> u64 => 68719476704;
 /// XOR of their texts and let tags be forged. Use a counter that never repeats under the key, or a key made for one
 /// message; `Random.fill` gives keys. The value holds the expanded key, and wipes it when it is dropped.
 public struct Aes256Gcm {
-    // With the CPU's instructions: the 15 round keys and four powers of the GHASH key, as the runtime wrote them.
-    // Without: the round keys, and the GHASH key in `h0` and `h1`.
-    schedule: [u8; 304];
-    h0: u64;
-    h1: u64;
-    hardware: bool;
+    state: AesGcmState;
 
     /// A cipher for `key`; null unless the key is 32 bytes.
     /// Safety: the runtime reads 32 bytes of the key and writes the 304 of the schedule, during the call only.
     public fn create(key: Slice<u8>) -> Aes256Gcm? {
         if (key.length != 32) { return null; }
-        var c = Aes256Gcm { schedule: [0u8; 304], h0: 0, h1: 0, hardware: false };
+        var c = Aes256Gcm { state: AesGcmState { schedule: [0u8; 304], h0: 0, h1: 0, hardware: false, rounds: 14 } };
         if (unsafe { ceesafe_aes256gcm_available() } != 0) {
-            c.hardware = true;
-            hardExpand(key, mut c.schedule[..]);
+            c.state.hardware = true;
+            hardExpand(14, key, mut c.state.schedule[..]);
             return c;
         }
-        softExpand(mut c, key);
+        softExpand(mut c.state, key, 8);
         return c;
     }
 
@@ -71,13 +92,7 @@ public struct Aes256Gcm {
         if (data.length as u64 > aesGcmMostBytes()) {
             panic("Aes256Gcm seals at most 2^36 - 32 bytes under one nonce");
         }
-        if (!this.hardware) {
-            softCtr(this, borrow nonce, data);
-            return softTag(this, borrow nonce, associated, data);
-        }
-        var tag = [0u8; 16];
-        hardSeal(this.schedule[..], nonce[..], associated, data, mut tag[..]);
-        return tag;
+        return stateSeal(this.state, nonce, associated, data);
     }
 
     /// Checks `tag` against `associated` and the ciphertext `data`, in time that does not depend on where they
@@ -94,32 +109,76 @@ public struct Aes256Gcm {
         if (data.length as u64 > aesGcmMostBytes()) {
             panic("Aes256Gcm opens at most 2^36 - 32 bytes under one nonce");
         }
-        if (this.hardware) {
-            return unsafe { ceesafe_aes256gcm_open(
-                this.schedule[..].ptr,
-                nonce[..].ptr,
-                associated.ptr,
-                associated.length as u64,
-                data.ptr,
-                data.length as u64,
-                tag[..].ptr,
-            ) } != 0;
-        }
-        let expected = softTag(this, borrow nonce, associated, data);
-        if (!ConstantTime.equal(expected[..], tag[..])) {
-            for (i in 0..data.length) { data[i] = 0; }
-            return false;
-        }
-        softCtr(this, borrow nonce, data);
-        return true;
+        return stateOpen(this.state, nonce, associated, data, tag);
     }
 
     /// The schedule and the GHASH key wiped, in a way the C compiler keeps (ADR 0197 §2.1, §2.5): plain stores to a
     /// value about to die are dead to the optimiser, and a local cipher kept its schedule (CosmoStore's G43).
     drop {
-        Secret.wipe(mut this.schedule);
-        Secret.wipe(mut this.h0);
-        Secret.wipe(mut this.h1);
+        Secret.wipe(mut this.state.schedule);
+        Secret.wipe(mut this.state.h0);
+        Secret.wipe(mut this.state.h1);
+    }
+}
+
+/// AES-128 in Galois/Counter Mode (ADR 0305): `Aes256Gcm` with a 16-byte key and ten rounds, for formats whose
+/// writers choose 128-bit keys (Iceberg's and Parquet's encryption do by default). For a format of one's own, choose
+/// `Aes256Gcm`. `seal` encrypts a buffer in place and returns a 16-byte tag over it and over associated data that is
+/// authenticated and not encrypted; `open` checks the tag and decrypts, or refuses.
+///
+/// **A nonce must never be used twice with one key.** Two messages sealed under the same key and nonce give away the
+/// XOR of their texts and let tags be forged. Use a counter that never repeats under the key, or a key made for one
+/// message; `Random.fill` gives keys. The value holds the expanded key, and wipes it when it is dropped.
+public struct Aes128Gcm {
+    state: AesGcmState;
+
+    /// A cipher for `key`; null unless the key is 16 bytes.
+    /// Safety: the runtime reads 16 bytes of the key and writes the 240 of its schedule, during the call only.
+    public fn create(key: Slice<u8>) -> Aes128Gcm? {
+        if (key.length != 16) { return null; }
+        var c = Aes128Gcm { state: AesGcmState { schedule: [0u8; 304], h0: 0, h1: 0, hardware: false, rounds: 10 } };
+        if (unsafe { ceesafe_aes128gcm_available() } != 0) {
+            c.state.hardware = true;
+            hardExpand(10, key, mut c.state.schedule[..]);
+            return c;
+        }
+        softExpand(mut c.state, key, 4);
+        return c;
+    }
+
+    /// Encrypts `data` in place under `nonce` and returns the tag of `associated` and the ciphertext. Panics if
+    /// `data` is longer than 2^36 - 32 bytes, GCM's limit for one nonce.
+    /// Safety: the runtime reads the schedule, the nonce's 12 bytes and the associated data, reads and writes
+    /// `data`'s length, and writes the tag's 16 bytes, during the call only.
+    public fn seal(borrow this, nonce: [u8; 12], associated: Slice<u8>, data: SliceMut<u8>) -> [u8; 16] {
+        if (data.length as u64 > aesGcmMostBytes()) {
+            panic("Aes128Gcm seals at most 2^36 - 32 bytes under one nonce");
+        }
+        return stateSeal(this.state, nonce, associated, data);
+    }
+
+    /// Checks `tag` against `associated` and the ciphertext `data`, in time that does not depend on where they
+    /// differ. True, and `data` decrypted in place, when the tag is theirs; false, and `data` zeroed, when it is not:
+    /// nothing of a text that was changed is given back. Panics as `seal` does for a longer `data`.
+    /// Safety: as `seal`; the tag's 16 bytes are read.
+    public fn open(
+        borrow this,
+        nonce: [u8; 12],
+        associated: Slice<u8>,
+        data: SliceMut<u8>,
+        tag: [u8; 16],
+    ) -> bool {
+        if (data.length as u64 > aesGcmMostBytes()) {
+            panic("Aes128Gcm opens at most 2^36 - 32 bytes under one nonce");
+        }
+        return stateOpen(this.state, nonce, associated, data, tag);
+    }
+
+    /// The schedule and the GHASH key wiped, as `Aes256Gcm`'s are (ADR 0197).
+    drop {
+        Secret.wipe(mut this.state.schedule);
+        Secret.wipe(mut this.state.h0);
+        Secret.wipe(mut this.state.h1);
     }
 }
 
@@ -136,18 +195,106 @@ public struct ConstantTime {
     }
 }
 
-// ---- With the CPU's instructions ----
-
-/// Safety: the runtime reads 32 bytes of the key and writes the 304 of the schedule, during the call only.
-fn hardExpand(key: Slice<u8>, schedule: SliceMut<u8>) {
-    unsafe { ceesafe_aes256gcm_expand(key.ptr, schedule.ptr); }
+/// What both ciphers hold. With the CPU's instructions: the round keys (15 for AES-256, 11 for AES-128) and four
+/// powers of the GHASH key after them, as the runtime wrote them. Without: the round keys, and the GHASH key in `h0`
+/// and `h1`. `rounds` is 14 or 10.
+struct AesGcmState {
+    schedule: [u8; 304];
+    h0: u64;
+    h1: u64;
+    hardware: bool;
+    rounds: usize;
 }
 
-/// Safety: the runtime reads the schedule's 304 bytes, the nonce's 12 and the associated data, reads and writes
-/// `data`'s length, and writes the tag's 16 bytes, during the call only.
-fn hardSeal(schedule: Slice<u8>, nonce: Slice<u8>, associated: Slice<u8>, data: SliceMut<u8>, tag: SliceMut<u8>) {
-    unsafe {
-        ceesafe_aes256gcm_seal(
+fn stateSeal(k: borrow AesGcmState, nonce: [u8; 12], associated: Slice<u8>, data: SliceMut<u8>) -> [u8; 16] {
+    if (!k.hardware) {
+        softCtr(k, borrow nonce, data);
+        return softTag(k, borrow nonce, associated, data);
+    }
+    var tag = [0u8; 16];
+    hardSeal(k.rounds, k.schedule[..], nonce[..], associated, data, mut tag[..]);
+    return tag;
+}
+
+fn stateOpen(
+    k: borrow AesGcmState,
+    nonce: [u8; 12],
+    associated: Slice<u8>,
+    data: SliceMut<u8>,
+    tag: [u8; 16],
+) -> bool {
+    if (k.hardware) {
+        return hardOpen(k.rounds, k.schedule[..], nonce[..], associated, data, tag[..]);
+    }
+    let expected = softTag(k, borrow nonce, associated, data);
+    if (!ConstantTime.equal(expected[..], tag[..])) {
+        for (i in 0..data.length) { data[i] = 0; }
+        return false;
+    }
+    softCtr(k, borrow nonce, data);
+    return true;
+}
+
+// ---- With the CPU's instructions ----
+
+/// Safety: the runtime reads the key (32 bytes for 14 rounds, 16 for 10) and writes the schedule (304 or 240 bytes),
+/// during the call only.
+fn hardExpand(rounds: usize, key: Slice<u8>, schedule: SliceMut<u8>) {
+    if (rounds == 14) {
+        unsafe { ceesafe_aes256gcm_expand(key.ptr, schedule.ptr); }
+    } else {
+        unsafe { ceesafe_aes128gcm_expand(key.ptr, schedule.ptr); }
+    }
+}
+
+/// Safety: the runtime reads the schedule's round keys and GHASH powers (304 or 240 bytes), the nonce's 12 and the
+/// associated data, reads and writes `data`'s length, and writes the tag's 16 bytes, during the call only.
+fn hardSeal(
+    rounds: usize,
+    schedule: Slice<u8>,
+    nonce: Slice<u8>,
+    associated: Slice<u8>,
+    data: SliceMut<u8>,
+    tag: SliceMut<u8>,
+) {
+    if (rounds == 14) {
+        unsafe {
+            ceesafe_aes256gcm_seal(
+                schedule.ptr,
+                nonce.ptr,
+                associated.ptr,
+                associated.length as u64,
+                data.ptr,
+                data.length as u64,
+                tag.ptr,
+            );
+        }
+    } else {
+        unsafe {
+            ceesafe_aes128gcm_seal(
+                schedule.ptr,
+                nonce.ptr,
+                associated.ptr,
+                associated.length as u64,
+                data.ptr,
+                data.length as u64,
+                tag.ptr,
+            );
+        }
+    }
+}
+
+/// Safety: as `hardSeal`; the tag's 16 bytes are read.
+fn hardOpen(
+    rounds: usize,
+    schedule: Slice<u8>,
+    nonce: Slice<u8>,
+    associated: Slice<u8>,
+    data: SliceMut<u8>,
+    tag: Slice<u8>,
+) -> bool {
+    if (rounds == 14) {
+        return unsafe { ceesafe_aes256gcm_open(
             schedule.ptr,
             nonce.ptr,
             associated.ptr,
@@ -155,28 +302,40 @@ fn hardSeal(schedule: Slice<u8>, nonce: Slice<u8>, associated: Slice<u8>, data: 
             data.ptr,
             data.length as u64,
             tag.ptr,
-        );
+        ) } != 0;
     }
+    return unsafe { ceesafe_aes128gcm_open(
+        schedule.ptr,
+        nonce.ptr,
+        associated.ptr,
+        associated.length as u64,
+        data.ptr,
+        data.length as u64,
+        tag.ptr,
+    ) } != 0;
 }
 
 // ---- Without the CPU's instructions ----
 
-/// The key schedule of AES-256 into `k`, and the GHASH key, the zero block encrypted.
-fn softExpand(k: borrow mut Aes256Gcm, key: Slice<u8>) {
-    for (i in 0..32) { k.schedule[i] = key[i]; }
-    let rcon = [0x01u8, 0x02u8, 0x04u8, 0x08u8, 0x10u8, 0x20u8, 0x40u8];
+/// The key schedule of a key of `nk` words (8 for AES-256, 4 for AES-128) into `k`, and the GHASH key, the zero
+/// block encrypted. Which words take SubWord depends on the word's index only, not on the key.
+fn softExpand(k: borrow mut AesGcmState, key: Slice<u8>, nk: usize) {
+    for (i in 0..nk * 4) { k.schedule[i] = key[i]; }
+    let rcon = [0x01u8, 0x02u8, 0x04u8, 0x08u8, 0x10u8, 0x20u8, 0x40u8, 0x80u8, 0x1Bu8, 0x36u8];
     var box = [0u8; 64];
-    for (i in 8..60) {
+    let words = 4 * (k.rounds + 1);
+    for (i in nk..words) {
         var t = [k.schedule[i * 4 - 4], k.schedule[i * 4 - 3], k.schedule[i * 4 - 2], k.schedule[i * 4 - 1]];
-        if (i % 4 == 0) {
+        let first = i % nk == 0;
+        if (first || (nk > 6 && i % nk == 4)) {
             // SubWord by the circuit, after RotWord for the first word of each key.
-            if (i % 8 == 0) { t = [t[1], t[2], t[3], t[0]]; }
+            if (first) { t = [t[1], t[2], t[3], t[0]]; }
             for (j in 0..4) { box[j] = t[j]; }
             softSubBytes(mut box);
             for (j in 0..4) { t[j] = box[j]; }
-            if (i % 8 == 0) { t[0] = t[0] ^ rcon[i / 8 - 1]; }
+            if (first) { t[0] = t[0] ^ rcon[i / nk - 1]; }
         }
-        for (j in 0..4) { k.schedule[i * 4 + j] = k.schedule[i * 4 - 32 + j] ^ t[j]; }
+        for (j in 0..4) { k.schedule[i * 4 + j] = k.schedule[i * 4 - nk * 4 + j] ^ t[j]; }
     }
     var zero = [0u8; 64];
     softEncrypt4(k, mut zero);
@@ -333,11 +492,11 @@ fn softXtime(b: u8) -> u8 {
     return truncate<u8>(((v << 1) & 0xFF) ^ (0x1B * (v >> 7)));
 }
 
-/// The rounds of AES-256 on four blocks at once, in place.
-fn softEncrypt4(k: borrow Aes256Gcm, s: borrow mut [u8; 64]) {
+/// The rounds of AES (14 or 10) on four blocks at once, in place.
+fn softEncrypt4(k: borrow AesGcmState, s: borrow mut [u8; 64]) {
     for (i in 0..64) { s[i] = s[i] ^ k.schedule[i % 16]; }
     var t = [0u8; 64];
-    for (round in 1..15) {
+    for (round in 1..k.rounds + 1) {
         softSubBytes(s);
         // ShiftRows: row r of each block moves r columns to the left.
         for (i in 0..64) {
@@ -346,7 +505,7 @@ fn softEncrypt4(k: borrow Aes256Gcm, s: borrow mut [u8; 64]) {
             let row = i % 4;
             t[i] = s[block * 16 + ((column + row) % 4) * 4 + row];
         }
-        if (round < 14) {
+        if (round < k.rounds) {
             // MixColumns: each column times the fixed polynomial.
             for (c in 0..16) {
                 let a0 = t[c * 4];
@@ -374,7 +533,7 @@ struct SoftHash {
 
 /// Adds a block (16 bytes at `at`, or fewer padded with zeros) to the state and multiplies by the key: 128 steps,
 /// each adding the multiplicand under a mask and shifting it with the reduction under another.
-fn softHashBlock(y: borrow mut SoftHash, k: borrow Aes256Gcm, bytes: Slice<u8>, at: usize, length: usize) {
+fn softHashBlock(y: borrow mut SoftHash, k: borrow AesGcmState, bytes: Slice<u8>, at: usize, length: usize) {
     var xa: u64 = 0;
     var xb: u64 = 0;
     for (i in 0..8) {
@@ -406,7 +565,7 @@ fn softHashBlock(y: borrow mut SoftHash, k: borrow Aes256Gcm, bytes: Slice<u8>, 
     y.b = zb;
 }
 
-fn softHash(y: borrow mut SoftHash, k: borrow Aes256Gcm, bytes: Slice<u8>) {
+fn softHash(y: borrow mut SoftHash, k: borrow AesGcmState, bytes: Slice<u8>) {
     var at: usize = 0;
     while (at < bytes.length) {
         let n = if (bytes.length - at < 16) bytes.length - at else 16;
@@ -416,7 +575,7 @@ fn softHash(y: borrow mut SoftHash, k: borrow Aes256Gcm, bytes: Slice<u8>) {
 }
 
 /// Four counter blocks from `counter` on, encrypted.
-fn softStream(k: borrow Aes256Gcm, nonce: borrow [u8; 12], counter: u32, out: borrow mut [u8; 64]) {
+fn softStream(k: borrow AesGcmState, nonce: borrow [u8; 12], counter: u32, out: borrow mut [u8; 64]) {
     for (j in 0..4) {
         for (i in 0..12) { out[j * 16 + i] = nonce[i]; }
         let c = counter + truncate<u32>(j);
@@ -429,7 +588,7 @@ fn softStream(k: borrow Aes256Gcm, nonce: borrow [u8; 12], counter: u32, out: bo
 }
 
 /// Counter mode from counter 2 on, in place.
-fn softCtr(k: borrow Aes256Gcm, nonce: borrow [u8; 12], data: SliceMut<u8>) {
+fn softCtr(k: borrow AesGcmState, nonce: borrow [u8; 12], data: SliceMut<u8>) {
     var stream = [0u8; 64];
     var counter: u32 = 2;
     var at: usize = 0;
@@ -443,7 +602,7 @@ fn softCtr(k: borrow Aes256Gcm, nonce: borrow [u8; 12], data: SliceMut<u8>) {
 }
 
 /// The tag of the associated data and the ciphertext.
-fn softTag(k: borrow Aes256Gcm, nonce: borrow [u8; 12], associated: Slice<u8>, data: Slice<u8>) -> [u8; 16] {
+fn softTag(k: borrow AesGcmState, nonce: borrow [u8; 12], associated: Slice<u8>, data: Slice<u8>) -> [u8; 16] {
     var y = SoftHash { a: 0, b: 0 };
     softHash(mut y, k, associated);
     softHash(mut y, k, data);

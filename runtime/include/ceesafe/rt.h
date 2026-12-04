@@ -2157,6 +2157,14 @@ void ceesafe_aes256gcm_seal(const uint8_t *schedule, const uint8_t *nonce, const
     uint8_t *data, uint64_t length, uint8_t *tag);
 uint32_t ceesafe_aes256gcm_open(const uint8_t *schedule, const uint8_t *nonce, const uint8_t *aad, uint64_t aadLength,
     uint8_t *data, uint64_t length, const uint8_t *tag);
+/* AES-128-GCM (ADR 0305), for lib/std's Aes128Gcm: the same four, from a 16-byte key, with a schedule of 240 bytes
+ * (the 11 round keys, then the GHASH key and three powers of it). */
+uint32_t ceesafe_aes128gcm_available(void);
+void ceesafe_aes128gcm_expand(const uint8_t *key, uint8_t *schedule);
+void ceesafe_aes128gcm_seal(const uint8_t *schedule, const uint8_t *nonce, const uint8_t *aad, uint64_t aadLength,
+    uint8_t *data, uint64_t length, uint8_t *tag);
+uint32_t ceesafe_aes128gcm_open(const uint8_t *schedule, const uint8_t *nonce, const uint8_t *aad, uint64_t aadLength,
+    uint8_t *data, uint64_t length, const uint8_t *tag);
 void *ceesafe_dns_start(const uint8_t *host, uint64_t length, uint16_t port);
 int32_t ceesafe_dns_poll(void *lookup);
 uint32_t ceesafe_dns_count(void *lookup);

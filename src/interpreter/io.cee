@@ -1874,6 +1874,18 @@ fn cLibraryShape(name: Slice<u8>) -> StringView? {
     if (sameText(name, "ceesafe_aes256gcm_open")) {
         return "PPPsPsP:u";
     }
+    if (sameText(name, "ceesafe_aes128gcm_available")) {
+        return ":u";
+    }
+    if (sameText(name, "ceesafe_aes128gcm_expand")) {
+        return "PP:-";
+    }
+    if (sameText(name, "ceesafe_aes128gcm_seal")) {
+        return "PPPsPsP:-";
+    }
+    if (sameText(name, "ceesafe_aes128gcm_open")) {
+        return "PPPsPsP:u";
+    }
     if (sameText(name, "ceesafe_clock_realtime")) {
         return "PP:-";
     }
@@ -2396,6 +2408,16 @@ fn callC(
     }
     if (sameText(n0, "ceesafe_aes256gcm_open")) {
         // Not reached either; a tag that was not checked is not a tag that checked.
+        return Ok(valueOf(0, 4));
+    }
+    if (sameText(n0, "ceesafe_aes128gcm_available")) {
+        // Aes128Gcm (ADR 0305): as AES-256's, lib/std's own code runs.
+        return Ok(valueOf(0, 4));
+    }
+    if (sameText(n0, "ceesafe_aes128gcm_expand") || sameText(n0, "ceesafe_aes128gcm_seal")) {
+        return Ok(null);
+    }
+    if (sameText(n0, "ceesafe_aes128gcm_open")) {
         return Ok(valueOf(0, 4));
     }
     if (sameText(n0, "ceesafe_random_fill")) {

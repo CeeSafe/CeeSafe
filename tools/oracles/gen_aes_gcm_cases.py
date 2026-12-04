@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Writes tests/reference/tests/corpus/run-pass/aes-gcm.cee: lib/std's Aes256Gcm and ConstantTime.equal (ADR 0135)
-against an oracle outside the code under test, tools/oracles/aes_gcm_model.py (AES-256-GCM from its definitions,
-checked against the specification's test cases and, where the package is installed, against `cryptography`).
+against an oracle outside the code under test, tools/oracles/aes_gcm_model.py (AES-GCM from its definitions,
+checked against the specification's test cases and, where the package is installed, against `cryptography`); and
+run-pass/aes-gcm-128.cee, the same program for Aes128Gcm (ADR 0305) with the specification's AES-128 cases 1 to 4.
 
 The program and this file build the same bytes (byte k of message(n, seed) is (k * 167 + seed * 13 + (k >> 7)) mod
 256). Compiled, the program runs the CPU's instructions where the machine has them; interpreted, lib/std's own
@@ -10,7 +11,7 @@ constant-time code: both must print these lines. The cases:
 2. for each pair of ROUNDS, associated data and a text of those lengths: `seal`'s tag and the SHA-256 of its
    ciphertext; `open` giving the text back; and one tampering, in turn a bit of the tag, of the ciphertext, of the
    associated data and of the nonce, refused with the buffer zeroed;
-3. keys that are not 32 bytes; ConstantTime.equal.
+3. keys that are not 32 bytes (16 for Aes128Gcm); ConstantTime.equal.
 
 The corpus program is short (two of the specification's cases, four rounds): the interpreter runs lib/std's
 bit-sliced AES some thousand times slower than compiled code, and the corpus runs every program in it. The long list
@@ -39,6 +40,11 @@ LONG_ROUNDS = ([(a, n) for a in (0, 1, 20, 64, 257)
                + [(a, n) for a in (0, 20) for n in (4095, 4096, 65535, 65536, 65537)])
 LONG_CASES = ["tc13", "tc14", "tc15", "tc16"]
 KEY_LENGTHS = [0, 16, 31, 33, 64]
+# Aes128Gcm's (ADR 0305): every AES-128 case of the specification in both lists (the cipher has 10 rounds, not 14),
+# and keys of the other AES sizes among the refused.
+CASES_128 = ["tc1", "tc2", "tc3", "tc4"]
+LONG_CASES_128 = ["tc1", "tc2", "tc3", "tc4"]
+KEY_LENGTHS_128 = [0, 15, 17, 24, 32]
 
 
 def message(n, seed):
@@ -222,11 +228,17 @@ SPECIFICATION = {
     "tc14": (ZERO_KEY, bytes(12), bytes(16), b""),
     "tc15": (KEY, NONCE, TEXT, b""),
     "tc16": (KEY, NONCE, TEXT[:60], AAD),
+    "tc1": (bytes(16), bytes(12), b"", b""),
+    "tc2": (bytes(16), bytes(12), bytes(16), b""),
+    "tc3": (KEY[:16], NONCE, TEXT, b""),
+    "tc4": (KEY[:16], NONCE, TEXT[:60], AAD),
 }
 
 
-def program(cases, rounds):
-    """The program's source (not formatted) and the lines it must print."""
+def program(cases, rounds, key_bytes=32):
+    """The program's source (not formatted) and the lines it must print: for Aes256Gcm, or for Aes128Gcm when
+    `key_bytes` is 16."""
+    key_lengths = KEY_LENGTHS if key_bytes == 32 else KEY_LENGTHS_128
     lines = []
     calls = []
     for name in cases:
@@ -237,31 +249,37 @@ def program(cases, rounds):
     seed = 0
     for a, n in rounds:
         seed += 1
-        c, t = seal(message(32, seed), message(12, seed + 100), message(a, seed + 200), message(n, seed + 300))
+        c, t = seal(message(key_bytes, seed), message(12, seed + 100), message(a, seed + 200), message(n, seed + 300))
         lines.append("seal %d %d %s %s" % (a, n, t.hex(), hashlib.sha256(c).hexdigest()))
         lines.append("open ok")
         lines.append("tamper refused")
-    for k in KEY_LENGTHS:
+    for k in key_lengths:
         lines.append("key %d refused" % k)
     lines += ["equal same", "equal last byte", "equal first byte", "equal lengths", "equal empty"]
     source = (PROGRAM.replace("SPECIFICATION_CALLS\n", "".join(calls))
               .replace("ROUND_COUNT", str(len(rounds)))
               .replace("AAD_LIST", ", ".join(str(a) for a, _ in rounds))
               .replace("LENGTH_LIST", ", ".join(str(n) for _, n in rounds))
-              .replace("KEY_COUNT", str(len(KEY_LENGTHS))).replace("KEY_LIST", ", ".join(str(n) for n in KEY_LENGTHS)))
+              .replace("KEY_COUNT", str(len(key_lengths))).replace("KEY_LIST", ", ".join(str(n) for n in key_lengths)))
+    if key_bytes == 16:
+        source = (source.replace("lib/std's Aes256Gcm and ConstantTime.equal (ADR 0135)",
+                                 "lib/std's Aes128Gcm and ConstantTime.equal (ADR 0305)")
+                  .replace("AES-256-GCM from its definitions", "AES-128-GCM from its definitions")
+                  .replace("Aes256Gcm", "Aes128Gcm").replace("message(32, seed)", "message(16, seed)"))
     return source, lines
 
 
 def main():
     print("gen_aes_gcm_cases: the model:", self_check())
-    source, lines = program(CASES, ROUNDS)
-    source = source + "\n" + "".join(f"// expect-stdout: {line}\n" for line in lines)
-    path = os.path.join(ROOT, "tests", "reference", "tests", "corpus", "run-pass", "aes-gcm.cee")
-    with open(path, "w", encoding="utf-8", newline="\n") as f:
-        f.write(source)
     ceesafec = os.environ.get("CEESAFEC", os.path.join(ROOT, "out", "ceesafec"))
-    subprocess.run([ceesafec, "fmt", path], check=True)
-    print(f"gen_aes_gcm_cases: wrote {path} ({len(lines)} expected lines)")
+    for name, cases, key_bytes in (("aes-gcm.cee", CASES, 32), ("aes-gcm-128.cee", CASES_128, 16)):
+        source, lines = program(cases, ROUNDS, key_bytes)
+        source = source + "\n" + "".join(f"// expect-stdout: {line}\n" for line in lines)
+        path = os.path.join(ROOT, "tests", "reference", "tests", "corpus", "run-pass", name)
+        with open(path, "w", encoding="utf-8", newline="\n") as f:
+            f.write(source)
+        subprocess.run([ceesafec, "fmt", path], check=True)
+        print(f"gen_aes_gcm_cases: wrote {path} ({len(lines)} expected lines)")
 
 
 if __name__ == "__main__":

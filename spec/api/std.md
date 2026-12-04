@@ -33,6 +33,7 @@
 - [struct Sha256](#struct-sha256)
 - [struct HmacSha256](#struct-hmacsha256)
 - [struct Aes256Gcm](#struct-aes256gcm)
+- [struct Aes128Gcm](#struct-aes128gcm)
 - [struct ConstantTime](#struct-constanttime)
 - [interface HashKey](#interface-hashkey)
 - [struct Hasher](#struct-hasher)
@@ -2129,6 +2130,60 @@ Safety: the runtime reads the schedule, the nonce's 12 bytes and the associated 
 `data`'s length, and writes the tag's 16 bytes, during the call only.
 
 ### Aes256Gcm.open
+
+```ceesafe
+public fn open(
+    borrow this,
+    nonce: [u8; 12],
+    associated: Slice<u8>,
+    data: SliceMut<u8>,
+    tag: [u8; 16],
+) -> bool
+```
+
+Checks `tag` against `associated` and the ciphertext `data`, in time that does not depend on where they
+differ. True, and `data` decrypted in place, when the tag is theirs; false, and `data` zeroed, when it is not:
+nothing of a text that was changed is given back. Panics as `seal` does for a longer `data`.
+Safety: as `seal`; the tag's 16 bytes are read.
+
+## struct Aes128Gcm
+
+```ceesafe
+public struct Aes128Gcm {
+    drop { … }
+}
+```
+
+AES-128 in Galois/Counter Mode (ADR 0305): `Aes256Gcm` with a 16-byte key and ten rounds, for formats whose
+writers choose 128-bit keys (Iceberg's and Parquet's encryption do by default). For a format of one's own, choose
+`Aes256Gcm`. `seal` encrypts a buffer in place and returns a 16-byte tag over it and over associated data that is
+authenticated and not encrypted; `open` checks the tag and decrypts, or refuses.
+
+**A nonce must never be used twice with one key.** Two messages sealed under the same key and nonce give away the
+XOR of their texts and let tags be forged. Use a counter that never repeats under the key, or a key made for one
+message; `Random.fill` gives keys. The value holds the expanded key, and wipes it when it is dropped.
+
+### Aes128Gcm.create
+
+```ceesafe
+public fn create(key: Slice<u8>) -> Aes128Gcm?
+```
+
+A cipher for `key`; null unless the key is 16 bytes.
+Safety: the runtime reads 16 bytes of the key and writes the 240 of its schedule, during the call only.
+
+### Aes128Gcm.seal
+
+```ceesafe
+public fn seal(borrow this, nonce: [u8; 12], associated: Slice<u8>, data: SliceMut<u8>) -> [u8; 16]
+```
+
+Encrypts `data` in place under `nonce` and returns the tag of `associated` and the ciphertext. Panics if
+`data` is longer than 2^36 - 32 bytes, GCM's limit for one nonce.
+Safety: the runtime reads the schedule, the nonce's 12 bytes and the associated data, reads and writes
+`data`'s length, and writes the tag's 16 bytes, during the call only.
+
+### Aes128Gcm.open
 
 ```ceesafe
 public fn open(

@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """The wipe is kept (ADR 0197 §4.4): `Secret.wipe` survives the C compiler's optimiser, where plain stores do not.
 
-Two programs, built as ADR 0197 §1.3 measured them, each with the secret on the stack:
+Three programs, built as ADR 0197 §1.3 measured them, each with the secret on the stack:
 - `key`: a `Key { bytes: [u8; 32] }` whose `drop` calls `Secret.wipe(mut this.bytes)`, filled by `Random.fill`,
   summed and dropped;
-- `aes`: `Aes256Gcm.create(key)` in a function, one `seal`, the tag returned; lib/std's drop wipes the schedule.
+- `aes`: `Aes256Gcm.create(key)` in a function, one `seal`, the tag returned; lib/std's drop wipes the schedule;
+- `aes128`: the same with `Aes128Gcm` and a 16-byte key (ADR 0305).
 
 Each is built at -O0, -O2, -O3 and -O2 -flto, with every C compiler found (clang; a real gcc, not Apple's alias of
 clang; cl is not looked for). In the disassembly (objdump), some function must call, after its last use of the
@@ -198,6 +199,7 @@ def main():
     anchor = "wipe_check_sink"
     programs = [("key", KEY.replace("WIPE", WIPE), anchor, True),
                 ("aes", AES, anchor, True),
+                ("aes128", AES.replace("Aes256Gcm", "Aes128Gcm").replace("[0u8; 32]", "[0u8; 16]"), anchor, True),
                 ("key without Secret.wipe", KEY.replace("WIPE", LOOP), anchor, False)]
     ccs = compilers()
     problems, rows = 0, 0

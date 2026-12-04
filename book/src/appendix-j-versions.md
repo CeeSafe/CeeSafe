@@ -25,10 +25,11 @@ A package can state the oldest compiler it builds with, as `ceesafec = ">=0.42.0
 compiler then refuses it with a message that names the version it needs.
 [Dependencies and the lock file](./ch07-04-dependencies) covers that line.
 
-## Releases 0.25.0 to 0.95.50
+## Releases 0.25.0 to 0.95.51
 
 | Release | Date | Added | Sections |
 |---|---|---|---|
+| 0.95.51 | 2026-12-04 | A sliced resume's start is the clock as the executor last read it, read again once the bound's monitor wakes (ADR 0306): an HTTP/2 server under a time slice reads the clock 15 times a request instead of 37, +4 % requests a second; a resume may be counted up to one monitor period more than it ran, never less (amends ADR 0193); on Windows the performance counter's frequency is read once | ADR 0306 |
 | 0.95.50 | 2026-12-04 | AES-128-GCM in lib/std: `Aes128Gcm` is `Aes256Gcm` with a 16-byte key and ten rounds, for files that others encrypt with 128-bit keys (Iceberg's and Parquet's encryption do by default). The same `create`, `seal` and `open`, on the CPU's AES and carry-less multiply instructions where the machine has them and otherwise on lib/std's own constant-time code; the expanded key is wiped when it is dropped. For a format of one's own, `Aes256Gcm` remains the one to choose (ADR 0305). | [Appendix C](./appendix-c-built-in-types) |
 | 0.95.49 | 2026-12-04 | Faster isolated units under a time slice (ADR 0304): the executor's loop runs on a pooled stack once a slice is in force, so a resume switches stacks only when its task is paused, not every time (an HTTP/2 server: 42 switches a request to none, +5 % requests a second); with polls, a counted loop's chunk check is folded into its test and small functions with such a loop stay inlined | ADR 0304 |
 | 0.95.48 | 2026-12-03 | Fixes: a cancelled operation that has already completed keeps its result, so a datagram received as its receive was cancelled (a race's loser) is no longer dropped on Windows' IOCP reactor, where from 0.83.0 about one in forty was lost (ADR 0191's executor collects completions between resumes); on FreeBSD, path operations that refuse a symbolic link on the way walk the path (ADR 0299 §2.4) | §26.27, §40.7 |

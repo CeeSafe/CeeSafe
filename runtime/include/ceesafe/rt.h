@@ -170,8 +170,9 @@ const char *ceesafe_panic_reason(cee_panic_kind kind);
 
 /* ---- Polls (ADR 0186; type-system.md §40.11) ----
  * The backend writes CEE_POLL(&ceeL_<n>) at every loop header and at the entry of every function that may recurse,
- * and runs an innermost counted loop in chunks of 1 024 iterations under `#if defined(CEE_POLLS)`: an outer loop that
- * polls and sets the chunk's end (CEE_CHUNK_END), around the loop, which tests against that end. Without CEE_POLLS
+ * and runs an innermost counted loop in chunks of 1 024 iterations under `#if defined(CEE_POLLS)`: the loop tests
+ * against the chunk's end, and when its counter reaches that end below its own (CEE_CHUNK_DUE) it polls and sets the
+ * next (CEE_CHUNK_END), in a cold block of the one loop (ADR 0304 §2.4). Without CEE_POLLS
  * the poll is empty and the chunks are not compiled, so the program is what it was. With it, a poll
  * is one relaxed load of ceesafe_poll_any, a global, and a branch: no thread-local access, which on Mach-O and Windows
  * costs a call or a lookup in each function. The monitor sets the overdue thread's own ceesafe_poll_word to the epoch
@@ -206,9 +207,20 @@ void ceesafe_poll_clear(void);
  * if the loop is done. The difference is taken as unsigned, which is right for a signed counter below its end too,
  * and `i + 1024` is below `end` where it is taken, so it does not overflow. */
 #define CEE_CHUNK_END(i, end) ((i) < (end) ? ((uint64_t)(end) - (uint64_t)(i) > 1024u ? (i) + 1024 : (end)) : (i))
+/* Whether the loop's counter has reached its chunk's end, which the loop's test asks before it tests against that end:
+ * rare, so the poll and the next chunk's end are a cold block of the one loop (ADR 0304 §2.4). */
+#if defined(_MSC_VER) && !defined(__clang__)
+#define CEE_CHUNK_DUE(i, chunk) ((i) == (chunk))
+#else
+#define CEE_CHUNK_DUE(i, chunk) __builtin_expect((i) == (chunk), 0)
+#endif
+/* A small function with a counted loop run in chunks (ADR 0304 §2.4): the chunk's cold block takes it past the size the
+ * C compiler inlines unasked, which it was under without polls; `inline` raises that limit. */
+#define CEE_POLLED_INLINE inline
 #else
 #define CEE_POLL(loc) ((void)0)
 #define CEE_POLL_END(loc) ((void)0)
+#define CEE_POLLED_INLINE
 #endif
 
 /* ---- Checked arithmetic: + - * ---------------------------------------------------------- */

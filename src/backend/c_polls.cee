@@ -1,7 +1,8 @@
 // Polls (ADR 0186; c-backend.md §3b): where the C backend writes `CEE_POLL(&ceeL_<n>)`, so that every cycle a task can
 // run passes one. A poll at the head of every block that a retreating edge of the function's graph targets (in a
 // reducible graph, the natural loops' headers), but for an innermost counted loop whose end is known only when it
-// starts, which runs in chunks of 1 024 iterations inside an outer loop that polls once a chunk, and one whose
+// starts, which runs in chunks of 1 024 iterations, polling in a cold block of its own test once a chunk (ADR 0304
+// §2.4), and one whose
 // bounds are constants at most 1 024 apart, which has no poll;
 // and a poll at the entry of every function on a cycle of the call graph. A function marked `@noPoll` has none.
 // Without CEE_POLLS (ceesafe/rt.h) a poll is empty and the chunks are not compiled, so the program does not change.
@@ -517,6 +518,31 @@ fn countedLoopOf(
     );
 }
 
+/// Whether the function being emitted is small and runs an innermost counted loop in chunks (ADR 0304 §2.4): with polls,
+/// the chunk's cold block takes it past the size the C compiler inlines without a hint, which it was under without
+/// them, so its definition says `CEE_POLLED_INLINE` (`inline` with polls, nothing without).
+fn smallChunked(polls: borrow FunctionPolls, function: borrow NirFunction) -> bool {
+    var chunked = false;
+    for (counted in polls.counted.view()) {
+        if (!counted.bounded && !counted.constant) {
+            chunked = true;
+        }
+    }
+    if (!chunked) {
+        return false;
+    }
+    var statements: usize = 0;
+    for (block in function.blocks.view()) {
+        statements += block.statements.length;
+    }
+    return statements <= SMALL_CHUNKED_STATEMENTS;
+}
+
+/// A function of at most this many NIR statements is small for `smallChunked`: HPACK's `same` and the header checks
+/// (CeeSafe.Web's `isText`, `named`, `goodName`) are under it. `inline` only raises the C compiler's limit; it still
+/// weighs each call.
+const SMALL_CHUNKED_STATEMENTS: usize = 64;
+
 /// The polls of NIR function `f` (ADR 0186 §2.2). `structured`: its body is written as a statement tree, the only
 /// form in which a counted loop's test is rewritten.
 fn functionPolls(
@@ -636,8 +662,10 @@ fn emitBlockPoll(
     return emitPollAt(e, c, n, sources, f, start);
 }
 
-/// A counted loop's test (ADR 0186 §2.2): with polls, against the chunk's end, which stays the same while the loop
-/// runs, so the C compiler still knows how often it runs; without, the statement as it always was.
+/// A counted loop's test (ADR 0186 §2.2): with polls, against the chunk's end, and before it, on the rare iteration
+/// that reaches that end below the loop's own, the poll and the next chunk's end (ADR 0304 §2.4); without, the
+/// statement as it always was. One loop with a cold block, not a loop of chunks around it, so a small function with a
+/// counted loop stays small enough for the C compiler to inline.
 fn emitCountedTest(
     e: borrow mut CEmitter,
     c: borrow Checker,
@@ -649,7 +677,32 @@ fn emitCountedTest(
 ) -> Result<void, AllocError> {
     let counted = e.polls.counted[k as usize];
     let function = borrow n.functions[f as usize];
+    let header = borrow function.blocks[counted.header as usize];
     pollDirective(e, "#if defined(CEE_POLLS)")?;
+    var due = copyBytes("    if (CEE_CHUNK_DUE(".bytes())?;
+    appendLocalName(c, mut due, function, counted.counter)?;
+    appendText(mut due, ", cee_chunk_")?;
+    appendDecimal(mut due, k as u64)?;
+    appendText(mut due, ") && ")?;
+    appendLocalName(c, mut due, function, counted.counter)?;
+    appendText(mut due, " < ")?;
+    appendLocalName(c, mut due, function, counted.end)?;
+    appendText(mut due, ") {")?;
+    e.writeLine(due.view(), true)?;
+    var poll = copyBytes("        ".bytes())?;
+    appendText(mut poll, pollMacro(e))?;
+    appendSite(e, c, n, sources, f, mut poll, n.statementSpans[header.statements[0] as usize].start)?;
+    appendText(mut poll, ");")?;
+    e.writeLine(poll.view(), true)?;
+    var next = copyBytes("        cee_chunk_".bytes())?;
+    appendDecimal(mut next, k as u64)?;
+    appendText(mut next, " = CEE_CHUNK_END(")?;
+    appendLocalName(c, mut next, function, counted.counter)?;
+    appendText(mut next, ", ")?;
+    appendLocalName(c, mut next, function, counted.end)?;
+    appendText(mut next, ");")?;
+    e.writeLine(next.view(), true)?;
+    e.writeLine("    }".bytes(), true)?;
     var line = copyBytes("    ".bytes())?;
     appendLocalName(c, mut line, function, counted.target)?;
     appendText(mut line, " = (")?;
@@ -673,75 +726,26 @@ fn countedWithHeader(e: borrow CEmitter, n: borrow NirProgram, f: u32, id: u32) 
     return none();
 }
 
-/// Before a counted loop (the structurer's loop node, at `depth`): with polls, the chunks' loop, which polls and sets
-/// the chunk's end.
+/// Before a counted loop (the structurer's loop node, at `depth`): with polls, the chunk's end set to the counter, so
+/// that the loop's first test polls and sets it (ADR 0304 §2.4).
 fn emitChunkOpen(
     e: borrow mut CEmitter,
     c: borrow Checker,
     n: borrow NirProgram,
-    sources: borrow Vector<SourceText>,
     f: u32,
     k: u32,
     depth: u32,
 ) -> Result<void, AllocError> {
     let counted = e.polls.counted[k as usize];
     let function = borrow n.functions[f as usize];
-    let header = borrow function.blocks[counted.header as usize];
     pollDirective(e, "#if defined(CEE_POLLS)")?;
     appendIndent(mut e.buf, depth)?;
-    e.t("for (;;) {")?;
-    e.emitNoCode()?;
-    var poll = Vector<u8>.create();
-    appendIndent(mut poll, depth + 1)?;
-    appendText(mut poll, pollMacro(e))?;
-    appendSite(e, c, n, sources, f, mut poll, n.statementSpans[header.statements[0] as usize].start)?;
-    appendText(mut poll, ");")?;
-    e.writeLine(poll.view(), true)?;
-    appendIndent(mut e.buf, depth + 1)?;
     e.t("cee_chunk_")?;
     e.d(k as u64)?;
-    e.t(" = CEE_CHUNK_END(")?;
+    e.t(" = ")?;
     appendLocalName(c, mut e.buf, function, counted.counter)?;
-    e.t(", ")?;
-    appendLocalName(c, mut e.buf, function, counted.end)?;
-    e.t(");")?;
+    e.t(";")?;
     e.emit()?;
-    return pollDirective(e, "#endif");
-}
-
-/// After it: the next chunk if the loop ran to its chunk's end and not to its own (a `break` leaves the counter
-/// below the chunk's end, since only the loop's step raises it).
-fn emitChunkClose(
-    e: borrow mut CEmitter,
-    c: borrow Checker,
-    n: borrow NirProgram,
-    f: u32,
-    k: u32,
-    depth: u32,
-) -> Result<void, AllocError> {
-    let counted = e.polls.counted[k as usize];
-    let function = borrow n.functions[f as usize];
-    pollDirective(e, "#if defined(CEE_POLLS)")?;
-    appendIndent(mut e.buf, depth + 1)?;
-    e.t("if (")?;
-    appendLocalName(c, mut e.buf, function, counted.counter)?;
-    e.t(" != cee_chunk_")?;
-    e.d(k as u64)?;
-    e.t(" || !(")?;
-    appendLocalName(c, mut e.buf, function, counted.counter)?;
-    e.t(" < ")?;
-    appendLocalName(c, mut e.buf, function, counted.end)?;
-    e.t(")) {")?;
-    e.emit()?;
-    appendIndent(mut e.buf, depth + 2)?;
-    e.t("break;")?;
-    e.emit()?;
-    appendIndent(mut e.buf, depth + 1)?;
-    e.t("}")?;
-    e.emitNoCode()?;
-    appendIndent(mut e.buf, depth)?;
-    e.t("}")?;
-    e.emitNoCode()?;
     return pollDirective(e, "#endif");
 }
 

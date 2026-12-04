@@ -2162,6 +2162,7 @@ typedef struct cee_unit {
     uint32_t lock_count;
     uint32_t lock_capacity;
     uint64_t bound_ms;      /* `spawnIsolatedBound`: how long one resume of its tasks may run (ADR 0186), or 0 */
+    uint64_t bound_in_force; /* bound_ms, or the nearest outer unit's, or 0: kept so a resume walks nothing (ADR 0304 §2.3) */
     struct cee_stack *paused; /* the stacks of its tasks that are paused (ADR 0189 §2.3), linked by `next` */
 } cee_unit;
 
@@ -2312,6 +2313,7 @@ static void cee_unit_begin(cee_task *t, void *crashed, size_t crashed_size, uint
     u->crashed = copy;
     u->crashed_size = crashed_size;
     u->bound_ms = bound;
+    u->bound_in_force = bound != 0u ? bound : (u->outer != NULL ? u->outer->bound_in_force : 0u);
     void *own = ceesafe_budget_make(UINT64_MAX); /* inside its maker's, with no bound of its own */
     if (own != NULL) {
         ceesafe_budget_release(t->budget);
@@ -2479,9 +2481,11 @@ uint64_t ceesafe_async_pauses(void) { return ceesafe_atomic_load_u64(&cee_pauses
 #error "CEE_POLLS: CosmoOS has no monitor thread (ADR 0186 §3)"
 #endif
 typedef struct cee_bound_slot {
-    uint32_t epoch;         /* atomic: the resume running, never 0 once one has run */
+    /* atomic: the resume running and its bound, in one word so that the monitor never pairs one resume's epoch with
+       another's bound and a resume is one store (ADR 0304 §2.3): CEE_STAMP_EPOCH, never 0 once one has run, and
+       CEE_STAMP_BOUND in ms, 0 while no bounded task runs. */
+    uint64_t stamp;
     uint32_t excused;       /* atomic: the epoch whose overrun was counted and let go on (RunBound.Count) */
-    uint64_t running_bound; /* atomic: that resume's bound in ms, 0 while no bounded task runs */
     uint64_t overdue_since; /* atomic: when the monitor first saw that resume, written with the word */
     uint32_t seen_epoch;    /* the monitor's, under cee_bound_lock: the epoch it saw last, and when */
     uint64_t seen_at;
@@ -2496,6 +2500,13 @@ typedef struct cee_bound_slot {
 } cee_bound_slot;
 
 static _Thread_local cee_bound_slot cee_bound;
+
+/* A bound past 2^32 - 1 ms (about 49 days) is kept as that, which no resume reaches. */
+static inline uint64_t cee_stamp(uint32_t epoch, uint64_t bound) {
+    return (uint64_t)epoch | ((bound > 0xFFFFFFFFu ? (uint64_t)0xFFFFFFFFu : bound) << 32);
+}
+#define CEE_STAMP_EPOCH(stamp) ((uint32_t)((stamp) & 0xFFFFFFFFu))
+#define CEE_STAMP_BOUND(stamp) ((stamp) >> 32)
 static cee_bound_slot *cee_bound_slots;
 static uint64_t cee_bound_min;      /* atomic: the smallest bound in force, which paces the monitor */
 static uint32_t cee_bound_started;  /* atomic: the monitor thread runs */
@@ -3086,8 +3097,9 @@ static void cee_bound_watch(void) {
         uint64_t now = ceesafe_async_now();
         cee_bound_lock_take();
         for (cee_bound_slot *s = cee_bound_slots; s != NULL; s = s->next) {
-            uint32_t epoch = ceesafe_atomic_load_ord_u32(&s->epoch, 0);
-            uint64_t bound = ceesafe_atomic_load_ord_u64(&s->running_bound, 0);
+            uint64_t stamp = ceesafe_atomic_load_ord_u64(&s->stamp, 0);
+            uint32_t epoch = CEE_STAMP_EPOCH(stamp);
+            uint64_t bound = CEE_STAMP_BOUND(stamp);
             if (epoch != s->seen_epoch || bound == 0u) {
                 s->seen_epoch = epoch;
                 s->seen_at = now; /* a new resume, or none bounded: counted from here */
@@ -3152,25 +3164,30 @@ static void cee_bound_note(uint64_t ms) {
 
 /* The bound of a resume of `t`: its innermost unit's own, else the program's (ADR 0186 §2.1). */
 static uint64_t cee_bound_of(const cee_task *t) {
-    for (const cee_unit *u = t->unit; u != NULL; u = u->outer) {
-        if (u->bound_ms != 0u) {
-            return u->bound_ms;
-        }
+    /* A unit's bound is fixed when it is made, and so is its outer units' (ADR 0304 §2.3): only the run's can change. */
+    if (t->unit != NULL && t->unit->bound_in_force != 0u) {
+        return t->unit->bound_in_force;
     }
     return ceesafe_atomic_load_ord_u64(&cee_run_bound_ms, 0);
+}
+
+/* ceesafe_poll_clear for the executor's own resumes, which almost always find the word clear: the test here, the core
+   runtime's call only when it is set (ADR 0304 §2.3). */
+static inline void cee_poll_clear_mine(void) {
+    if (ceesafe_atomic_load_ord_u32(&ceesafe_poll_word, 0) != 0u) {
+        ceesafe_poll_clear();
+    }
 }
 
 /* A new epoch on this thread, never 0, with its bound; and the word cleared, so that one set for the resume before
    does not end this one (§2.2, step 5). */
 static void cee_bound_begin(uint64_t bound) {
-    uint32_t epoch = cee_bound.epoch + 1u;
+    uint32_t epoch = CEE_STAMP_EPOCH(cee_bound.stamp) + 1u; /* only this thread writes it */
     if (epoch == 0u) {
         epoch = 1u;
     }
-    ceesafe_poll_clear();
-    ceesafe_atomic_store_ord_u64(&cee_bound.running_bound, 0u, 0);
-    ceesafe_atomic_store_ord_u32(&cee_bound.epoch, epoch, 0);
-    ceesafe_atomic_store_ord_u64(&cee_bound.running_bound, bound, 0);
+    cee_poll_clear_mine();
+    ceesafe_atomic_store_ord_u64(&cee_bound.stamp, cee_stamp(epoch, bound), 0);
 }
 
 /* What the monitor watches a resume of `t` for: its slice when it runs on a stack of its own (ADR 0189 §2.3), else, or
@@ -3187,7 +3204,7 @@ static void cee_bound_resume(const cee_task *t, uint64_t slice) {
        epoch for the monitor's poll. */
     if (slice != 0u && cee_exec.reactor >= 0) {
         ceesafe_atomic_store_ord_u32(&cee_bound.io_reactor, (uint32_t)cee_exec.reactor, 0);
-        ceesafe_atomic_store_ord_u32(&cee_bound.io_epoch, ceesafe_atomic_load_ord_u32(&cee_bound.epoch, 0), 0);
+        ceesafe_atomic_store_ord_u32(&cee_bound.io_epoch, CEE_STAMP_EPOCH(cee_bound.stamp), 0);
     } else if (cee_bound.io_epoch != 0u) {
         ceesafe_atomic_store_ord_u32(&cee_bound.io_epoch, 0u, 0);
     }
@@ -3195,19 +3212,19 @@ static void cee_bound_resume(const cee_task *t, uint64_t slice) {
 }
 
 static void cee_bound_waited(void) {
-    ceesafe_atomic_store_ord_u64(&cee_bound.running_bound, 0u, 0);
+    ceesafe_atomic_store_ord_u64(&cee_bound.stamp, cee_stamp(CEE_STAMP_EPOCH(cee_bound.stamp), 0u), 0);
 #if defined(CEE_IO_SLICE)
     if (cee_bound.io_epoch != 0u) {
         ceesafe_atomic_store_ord_u32(&cee_bound.io_epoch, 0u, 0);
     }
 #endif
-    ceesafe_poll_clear();
+    cee_poll_clear_mine();
 }
 
 /* An executor loop starts on this thread: the thread joins the registry with its first. Returns the bound of the
    resume it runs inside, which goes on when this loop ends (a nested Async.run). */
 static uint64_t cee_bound_enter(uint64_t *outer_slice) {
-    uint64_t outer = ceesafe_atomic_load_ord_u64(&cee_bound.running_bound, 0);
+    uint64_t outer = CEE_STAMP_BOUND(cee_bound.stamp);
     *outer_slice = cee_bound.slice;
     cee_bound.slice = 0u;
     if (cee_bound.depth++ == 0u) {
@@ -3316,7 +3333,8 @@ static bool cee_slice_poll(cee_task *t, const cee_loc *loc, bool may_pause) {
 static void cee_bound_poll_slow(const cee_loc *loc, bool may_pause) {
     uint32_t word = ceesafe_atomic_load_ord_u32(&ceesafe_poll_word, 0);
     cee_task *t = cee_exec.current;
-    uint32_t epoch = ceesafe_atomic_load_ord_u32(&cee_bound.epoch, 0);
+    uint64_t stamp = ceesafe_atomic_load_ord_u64(&cee_bound.stamp, 0);
+    uint32_t epoch = CEE_STAMP_EPOCH(stamp);
     if (word == 0u) {
         return;
     }
@@ -3331,7 +3349,7 @@ static void cee_bound_poll_slow(const cee_loc *loc, bool may_pause) {
 #else
     (void)may_pause;
 #endif
-    uint64_t bound = ceesafe_atomic_load_ord_u64(&cee_bound.running_bound, 0);
+    uint64_t bound = CEE_STAMP_BOUND(stamp);
     uint64_t since = ceesafe_atomic_load_ord_u64(&cee_bound.overdue_since, 0);
     uint64_t now = ceesafe_async_now();
     char text[160];

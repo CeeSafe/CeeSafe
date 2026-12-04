@@ -1058,10 +1058,10 @@ fn printTree(
             e.t("}")?;
             e.emitNoCode()?;
         } else if (node.kind == nodeLoop()) {
-            // An innermost counted loop runs in chunks with polls (ADR 0186 §2.2, c-backend.md §3b).
+            // An innermost counted loop runs in chunks with polls (ADR 0186 §2.2, ADR 0304 §2.4, c-backend.md §3b).
             let chunked = countedWithHeader(e, n, s.function, node.block);
             if (chunked != none()) {
-                emitChunkOpen(e, c, n, sources, s.function, chunked, depth)?;
+                emitChunkOpen(e, c, n, s.function, chunked, depth)?;
             }
             appendIndent(mut e.buf, depth)?;
             e.t("for (;;) {")?;
@@ -1070,9 +1070,6 @@ fn printTree(
             appendIndent(mut e.buf, depth)?;
             e.t("}")?;
             e.emitNoCode()?;
-            if (chunked != none()) {
-                emitChunkClose(e, c, n, s.function, chunked, depth)?;
-            }
         } else if (node.kind == nodeSwitch()) {
             mapTo(e, c, n, sources, node.start, node.end);
             appendIndent(mut e.buf, depth)?;

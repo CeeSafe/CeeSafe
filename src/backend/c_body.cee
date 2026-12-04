@@ -215,6 +215,8 @@ fn emitFunction(
     e.fnPrefix()?;
     if (isOutOfLine(c, n, f)) {
         e.t("CEE_NOINLINE ")?;
+    } else if (!e.split && smallChunked(e.polls, n.functions[f as usize])) {
+        e.t("CEE_POLLED_INLINE ")?; // ADR 0304 §2.4
     }
     appendSignature(e, c, n, f, true)?;
     e.t(" {")?;

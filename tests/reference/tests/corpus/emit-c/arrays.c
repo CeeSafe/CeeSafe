@@ -8,8 +8,8 @@ _Static_assert(sizeof(void *) * 8 == 64, "ceesafec: generated for a 64-bit targe
 
 static CEE_UNUSED const char cee_file_0[] = "emit-c/arrays.cee";
 
-static CEE_UNUSED const cee_loc ceeL_0 = { cee_file_0, 5u, 21u };
-static CEE_UNUSED const cee_loc ceeL_1 = { cee_file_0, 5u, 5u };
+static CEE_UNUSED const cee_loc ceeL_0 = { cee_file_0, 5u, 5u };
+static CEE_UNUSED const cee_loc ceeL_1 = { cee_file_0, 5u, 21u };
 static CEE_UNUSED const cee_loc ceeL_2 = { cee_file_0, 10u, 8u };
 static CEE_UNUSED const cee_loc ceeL_3 = { cee_file_0, 19u, 12u };
 
@@ -46,7 +46,7 @@ static CEE_UNUSED int32_t ceeF_total(ceeSl_i32);
 static CEE_UNUSED void ceeF_zero(ceeSm_i32);
 static CEE_UNUSED int32_t ceeF_main(void);
 
-static int32_t ceeF_total(CEE_UNUSED ceeSl_i32 v_xs_0) {
+static CEE_POLLED_INLINE int32_t ceeF_total(CEE_UNUSED ceeSl_i32 v_xs_0) {
     CEE_UNUSED int32_t v_t_1 = 0;
     CEE_UNUSED int32_t v_x_2 = 0;
     CEE_TEMP uint64_t t_3 = 0;
@@ -60,12 +60,14 @@ static int32_t ceeF_total(CEE_UNUSED ceeSl_i32 v_xs_0) {
     t_3 = ((uint64_t)0);
     t_4 = v_xs_0.len;
 #if defined(CEE_POLLS)
-    for (;;) {
-        CEE_POLL(&ceeL_1);
-        cee_chunk_0 = CEE_CHUNK_END(t_3, t_4);
+    cee_chunk_0 = t_3;
 #endif
     for (;;) {
         #if defined(CEE_POLLS)
+        if (CEE_CHUNK_DUE(t_3, cee_chunk_0) && t_3 < t_4) {
+            CEE_POLL(&ceeL_0);
+            cee_chunk_0 = CEE_CHUNK_END(t_3, t_4);
+        }
         t_5 = (t_3 < cee_chunk_0);
         #else
         t_5 = (t_3 < t_4);
@@ -74,15 +76,9 @@ static int32_t ceeF_total(CEE_UNUSED ceeSl_i32 v_xs_0) {
             break;
         }
         v_x_2 = v_xs_0.ptr[t_3];
-        v_t_1 = cee_add_i32(v_t_1, v_x_2, &ceeL_0);
+        v_t_1 = cee_add_i32(v_t_1, v_x_2, &ceeL_1);
         t_3 = ((uint64_t)(t_3 + ((uint64_t)1)));
     }
-#if defined(CEE_POLLS)
-        if (t_3 != cee_chunk_0 || !(t_3 < t_4)) {
-            break;
-        }
-    }
-#endif
     t_6 = v_t_1;
     return t_6;
 }

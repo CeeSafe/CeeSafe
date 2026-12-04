@@ -8,9 +8,9 @@ _Static_assert(sizeof(void *) * 8 == 64, "ceesafec: generated for a 64-bit targe
 
 static CEE_UNUSED const char cee_file_0[] = "emit-c/placed-boxes.cee";
 
-static CEE_UNUSED const cee_loc ceeL_0 = { cee_file_0, 9u, 18u };
-static CEE_UNUSED const cee_loc ceeL_1 = { cee_file_0, 9u, 9u };
-static CEE_UNUSED const cee_loc ceeL_2 = { cee_file_0, 7u, 5u };
+static CEE_UNUSED const cee_loc ceeL_0 = { cee_file_0, 7u, 5u };
+static CEE_UNUSED const cee_loc ceeL_1 = { cee_file_0, 9u, 18u };
+static CEE_UNUSED const cee_loc ceeL_2 = { cee_file_0, 9u, 9u };
 
 typedef struct ceeT_SystemHeap ceeT_SystemHeap;
 typedef struct ceeT_Pair ceeT_Pair;
@@ -58,7 +58,7 @@ static CEE_UNUSED void ceeD_XS4PairS10SystemHeap(ceeT_Pair * *);
 static CEE_UNUSED void ceeD_RXS4PairS10SystemHeapE10AllocError(ceeR_XS4PairS10SystemHeapE10AllocError *);
 static CEE_UNUSED ceeR_XS4PairS10SystemHeapE10AllocError ceeB_XS4PairS10SystemHeap(ceeT_Pair);
 
-static uint64_t ceeF_sum(CEE_UNUSED uint64_t v_n_0) {
+static CEE_POLLED_INLINE uint64_t ceeF_sum(CEE_UNUSED uint64_t v_n_0) {
     CEE_UNUSED uint64_t v_total_1 = 0;
     CEE_UNUSED uint64_t v_i_2 = 0;
     CEE_UNUSED ceeT_Pair * v_p_3 = NULL;
@@ -78,12 +78,14 @@ static uint64_t ceeF_sum(CEE_UNUSED uint64_t v_n_0) {
     t_4 = ((uint64_t)0);
     t_5 = v_n_0;
 #if defined(CEE_POLLS)
-    for (;;) {
-        CEE_POLL(&ceeL_2);
-        cee_chunk_0 = CEE_CHUNK_END(t_4, t_5);
+    cee_chunk_0 = t_4;
 #endif
     for (;;) {
         #if defined(CEE_POLLS)
+        if (CEE_CHUNK_DUE(t_4, cee_chunk_0) && t_4 < t_5) {
+            CEE_POLL(&ceeL_0);
+            cee_chunk_0 = CEE_CHUNK_END(t_4, t_5);
+        }
         t_6 = (t_4 < cee_chunk_0);
         #else
         t_6 = (t_4 < t_5);
@@ -103,17 +105,11 @@ static uint64_t ceeF_sum(CEE_UNUSED uint64_t v_n_0) {
             ceesafe_panic(CEE_PANIC_UNWRAP, CEE_LOC(cee_file_0, 8u, 17u));
         }
         v_p_3 = t_9.u.v_Ok.f__0;
-        t_11 = cee_add_u64((*v_p_3).f_a, (*v_p_3).f_b, &ceeL_0);
-        v_total_1 = cee_add_u64(v_total_1, t_11, &ceeL_1);
+        t_11 = cee_add_u64((*v_p_3).f_a, (*v_p_3).f_b, &ceeL_1);
+        v_total_1 = cee_add_u64(v_total_1, t_11, &ceeL_2);
         t_4 = ((uint64_t)(t_4 + ((uint64_t)1)));
         continue;
     }
-#if defined(CEE_POLLS)
-        if (t_4 != cee_chunk_0 || !(t_4 < t_5)) {
-            break;
-        }
-    }
-#endif
     t_12 = v_total_1;
     return t_12;
 }

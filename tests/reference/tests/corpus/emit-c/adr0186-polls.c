@@ -8,13 +8,13 @@ _Static_assert(sizeof(void *) * 8 == 64, "ceesafec: generated for a 64-bit targe
 
 static CEE_UNUSED const char cee_file_0[] = "emit-c/adr0186-polls.cee";
 
-static CEE_UNUSED const cee_loc ceeL_0 = { cee_file_0, 8u, 9u };
-static CEE_UNUSED const cee_loc ceeL_1 = { cee_file_0, 7u, 5u };
+static CEE_UNUSED const cee_loc ceeL_0 = { cee_file_0, 7u, 5u };
+static CEE_UNUSED const cee_loc ceeL_1 = { cee_file_0, 8u, 9u };
 static CEE_UNUSED const cee_loc ceeL_2 = { cee_file_0, 15u, 5u };
 static CEE_UNUSED const cee_loc ceeL_3 = { cee_file_0, 25u, 16u };
 static CEE_UNUSED const cee_loc ceeL_4 = { cee_file_0, 33u, 5u };
-static CEE_UNUSED const cee_loc ceeL_5 = { cee_file_0, 35u, 13u };
-static CEE_UNUSED const cee_loc ceeL_6 = { cee_file_0, 34u, 9u };
+static CEE_UNUSED const cee_loc ceeL_5 = { cee_file_0, 34u, 9u };
+static CEE_UNUSED const cee_loc ceeL_6 = { cee_file_0, 35u, 13u };
 static CEE_UNUSED const cee_loc ceeL_7 = { cee_file_0, 41u, 4u };
 static CEE_UNUSED const cee_loc ceeL_8 = { cee_file_0, 45u, 12u };
 static CEE_UNUSED const cee_loc ceeL_9 = { cee_file_0, 48u, 4u };
@@ -66,7 +66,7 @@ static CEE_UNUSED uint32_t ceeF_twice(uint32_t);
 static CEE_UNUSED uint64_t ceeF_quiet(uint64_t);
 static CEE_UNUSED int32_t ceeF_main(void);
 
-static uint64_t ceeF_sum(CEE_UNUSED ceeSl_u64 v_v_0) {
+static CEE_POLLED_INLINE uint64_t ceeF_sum(CEE_UNUSED ceeSl_u64 v_v_0) {
     CEE_UNUSED uint64_t v_total_1 = 0;
     CEE_UNUSED uint64_t v_i_2 = 0;
     CEE_TEMP uint64_t t_3 = 0;
@@ -84,12 +84,14 @@ static uint64_t ceeF_sum(CEE_UNUSED ceeSl_u64 v_v_0) {
     t_4 = ((uint64_t)0);
     t_5 = t_3;
 #if defined(CEE_POLLS)
-    for (;;) {
-        CEE_POLL(&ceeL_1);
-        cee_chunk_0 = CEE_CHUNK_END(t_4, t_5);
+    cee_chunk_0 = t_4;
 #endif
     for (;;) {
         #if defined(CEE_POLLS)
+        if (CEE_CHUNK_DUE(t_4, cee_chunk_0) && t_4 < t_5) {
+            CEE_POLL(&ceeL_0);
+            cee_chunk_0 = CEE_CHUNK_END(t_4, t_5);
+        }
         t_6 = (t_4 < cee_chunk_0);
         #else
         t_6 = (t_4 < t_5);
@@ -100,20 +102,14 @@ static uint64_t ceeF_sum(CEE_UNUSED ceeSl_u64 v_v_0) {
         v_i_2 = t_4;
         t_7 = v_i_2;
         t_8 = v_v_0.len;
-        v_total_1 = cee_add_u64(v_total_1, v_v_0.ptr[t_7], &ceeL_0);
+        v_total_1 = cee_add_u64(v_total_1, v_v_0.ptr[t_7], &ceeL_1);
         t_4 = ((uint64_t)(t_4 + ((uint64_t)1)));
     }
-#if defined(CEE_POLLS)
-        if (t_4 != cee_chunk_0 || !(t_4 < t_5)) {
-            break;
-        }
-    }
-#endif
     t_9 = v_total_1;
     return t_9;
 }
 
-static uint32_t ceeF_each(CEE_UNUSED ceeSl_u32 v_v_0) {
+static CEE_POLLED_INLINE uint32_t ceeF_each(CEE_UNUSED ceeSl_u32 v_v_0) {
     CEE_UNUSED uint32_t v_most_1 = 0;
     CEE_UNUSED uint32_t v_x_2 = 0;
     CEE_TEMP uint64_t t_3 = 0;
@@ -128,12 +124,14 @@ static uint32_t ceeF_each(CEE_UNUSED ceeSl_u32 v_v_0) {
     t_3 = ((uint64_t)0);
     t_4 = v_v_0.len;
 #if defined(CEE_POLLS)
-    for (;;) {
-        CEE_POLL(&ceeL_2);
-        cee_chunk_0 = CEE_CHUNK_END(t_3, t_4);
+    cee_chunk_0 = t_3;
 #endif
     for (;;) {
         #if defined(CEE_POLLS)
+        if (CEE_CHUNK_DUE(t_3, cee_chunk_0) && t_3 < t_4) {
+            CEE_POLL(&ceeL_2);
+            cee_chunk_0 = CEE_CHUNK_END(t_3, t_4);
+        }
         t_5 = (t_3 < cee_chunk_0);
         #else
         t_5 = (t_3 < t_4);
@@ -148,12 +146,6 @@ static uint32_t ceeF_each(CEE_UNUSED ceeSl_u32 v_v_0) {
         }
         t_3 = ((uint64_t)(t_3 + ((uint64_t)1)));
     }
-#if defined(CEE_POLLS)
-        if (t_3 != cee_chunk_0 || !(t_3 < t_4)) {
-            break;
-        }
-    }
-#endif
     t_7 = v_most_1;
     return t_7;
 }
@@ -188,7 +180,7 @@ static uint64_t ceeF_scan(CEE_UNUSED ceeSl_u8 v_b_0) {
     }
 }
 
-static uint32_t ceeF_table(CEE_UNUSED uint32_t v_n_0) {
+static CEE_POLLED_INLINE uint32_t ceeF_table(CEE_UNUSED uint32_t v_n_0) {
     CEE_UNUSED uint32_t v_cells_1 = 0;
     CEE_UNUSED uint32_t v_row_2 = 0;
     CEE_UNUSED uint32_t v_column_3 = 0;
@@ -215,12 +207,14 @@ static uint32_t ceeF_table(CEE_UNUSED uint32_t v_n_0) {
         t_7 = ((uint32_t)0);
         t_8 = v_row_2;
 #if defined(CEE_POLLS)
-        for (;;) {
-            CEE_POLL(&ceeL_6);
-            cee_chunk_0 = CEE_CHUNK_END(t_7, t_8);
+        cee_chunk_0 = t_7;
 #endif
         for (;;) {
             #if defined(CEE_POLLS)
+            if (CEE_CHUNK_DUE(t_7, cee_chunk_0) && t_7 < t_8) {
+                CEE_POLL(&ceeL_5);
+                cee_chunk_0 = CEE_CHUNK_END(t_7, t_8);
+            }
             t_9 = (t_7 < cee_chunk_0);
             #else
             t_9 = (t_7 < t_8);
@@ -229,15 +223,9 @@ static uint32_t ceeF_table(CEE_UNUSED uint32_t v_n_0) {
                 break;
             }
             v_column_3 = t_7;
-            v_cells_1 = cee_add_u32(v_cells_1, ((uint32_t)1), &ceeL_5);
+            v_cells_1 = cee_add_u32(v_cells_1, ((uint32_t)1), &ceeL_6);
             t_7 = ((uint32_t)(t_7 + ((uint32_t)1)));
         }
-#if defined(CEE_POLLS)
-            if (t_7 != cee_chunk_0 || !(t_7 < t_8)) {
-                break;
-            }
-        }
-#endif
         t_4 = ((uint32_t)(t_4 + ((uint32_t)1)));
     }
     t_10 = v_cells_1;

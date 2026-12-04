@@ -1,6 +1,7 @@
 # ADR 0306 — A sliced resume's start from the executor's clock, read again once the monitor's tick moves
 
-- Status: **Proposed**, 2026-12-04, written at the owner's request ("Start on the clock ADR next"). It is the clock
+- Status: **Accepted** by the owner, 2026-12-04 ("I accept the ADR 0306 as written": §7's three questions as
+  recommended). Proposed the same day, written at the owner's request ("Start on the clock ADR next"). It is the clock
   ADR that ADR 0304 §2.2 left the per-resume clock read to.
 - It amends ADR 0193 §2 (the clock read "when its stack is switched to") and §3's first consequence (the bound's
   accuracy); ADR 0193's other guarantee, that a resume's counted time is never less than the wall time it ran, is

@@ -253,3 +253,60 @@ proposal. If the answer is yes, it gets its own ADR.
    other threads charge during one resume (§2.5)? Recommended: no for now. Ask again after §2.1 to §2.4 are
    measured, if the budget is still the largest part of isolation's cost.
 5. Make the bound's per-resume bookkeeping smaller (§2.3)? Recommended: yes.
+
+## 8. Implementation notes (2026-12-04)
+
+Implemented on `adr/0304-isolated-resume-cost` from `main` at `dfa81450` (0.95.48), §6's steps 1 to 3. Measured on
+`rq` as in §1.1: httpserver's benchmark server with CeeSafe.Web `38e7c02`, one worker on one CPU, h2c `GET /small`,
+16 connections, three rounds interleaved with the 0.95.48 build of the same sources.
+
+- **§2.3, as proposed, with one deviation**: the epoch and the bound are one 64-bit `stamp` on every target, 32-bit
+  ones included. They already used 64-bit atomics for `running_bound`, so the stamp is never read torn, and §5's
+  "those keep the three stores" was not needed. A unit keeps `bound_in_force`, and the executor tests its poll word
+  before it calls `ceesafe_poll_clear`. **It gained nothing measurable** (44 833 against 44 809 requests a second).
+  §1.2's 0.23 µs was not these stores. Annotated, the executor loop's hot spots are the atomic swap of `t->woken`
+  after a task parks (a fifth of the loop's samples) and the walk up a task's units in `cee_unit_dead`. Polls
+  change neither of them, so the difference between the builds came from how the loop was compiled, not from the
+  bookkeeping.
+- **§2.4: (b) and (c) together.** (b) alone, the chunk's poll folded into the loop's test as a cold block
+  (`CEE_CHUNK_DUE`, then `CEE_CHUNK_END`), lowered GCC's estimate for `same` only from 24 to 21. The early inliner
+  still refused it, and the later one hit `max-inline-insns-auto`. Within noise (48 864 against 48 607 without a
+  slice). (c) was added: a function with a chunked loop and at most 64 NIR statements is `CEE_POLLED_INLINE`, which
+  is `inline` with polls and nothing without. CeeSafe.Web's `same`, `isText`, `named`, `goodName` and `goodValue` are
+  inlined again, with 73 functions marked in the benchmark server. Its binary is 1.6 % larger. Result: +1.1 % without
+  a slice (49 354 against 48 831) and +1.3 % with the default slice (45 186 against 44 601). The emit-c snapshots
+  `adr0186-polls`, `arrays` and `placed-boxes` were updated for the new shape after review.
+- **§2.1, with one addition: the loop moves onto a stack when a slice comes into force.** httpserver sets its slice
+  from its own async code (`App.run`'s `applyLimits` calls `Async.runSlice`), after the executor's loop has started
+  on the thread's own stack. The first build therefore never ran the loop on a stack: still 42 switches a request,
+  and no gain. Now, at the top of each turn, an outermost loop on the thread's own stack that finds a slice in force
+  starts a loop instance on a pooled stack (`cee_slice_loop_run`) and waits there for the run's end. Only a turn's
+  boundary is checked, where no task is running. Counted with uprobes, a request now makes no stack switches
+  (42 before) and 30.6 clock reads (33.8). Result: **46 841 against 44 574 requests a second, +5.1 %** over 0.95.48,
+  and +3.5 % over §2.3 and §2.4 alone. The slice now costs about 1.0 µs a request (49 161 without it), against
+  1.84. Most of what is left is ADR 0193's clock read at each resume, which §2.2 leaves to the clock ADR.
+- **How it is built** (`ceesafe_rt_async.c`):
+  - A stack has a `mode` (`CEE_STACK_RESUME`: ADR 0189's stack, which runs one task's resumes; `CEE_STACK_LOOP`: the
+    executor's loop). It is `dirty` once its frames have been left behind. `cee_slice_take` starts a pooled stack
+    again for the mode asked for (`cee_slice_reset`: a fresh frame; on Windows, a fiber made again; ASan's redzones
+    cleared; a new TSan fiber), and `cee_slice_hop` switches between any two stacks or the thread's own.
+  - `cee_slice_run_here` resumes a unit's task on the loop's stack and remembers the loop's state around it.
+    `cee_slice_pause` on the loop's own stack keeps that stack with the task and starts a loop on another, which
+    requeues the task first (`cee_slice_loop_main`, `cee_exec_requeue_paused`).
+  - `cee_slice_continue` switches to a paused task's stack. When its resume ends in the old loop's frames,
+    `cee_slice_run_here` sees that the loop has moved, hands the result over, and leaves the stack to be started
+    again.
+  - The old path, ADR 0189's stack for each resume, remains for a nested `Async.run` and for when no stack can be had
+    (`no_loop`).
+- **The check §5 asked for** was already there: `slice_check.py`'s `dies` (a paused task of a unit that another task
+  trapped never runs again, and its neighbour finishes), with `trap`, `cancel` and `workers`. All 15 cases pass on
+  macOS arm64 and Linux x86-64, and `bound_check.py` passes (33 cases on macOS, 16 on Linux).
+- **Four workers** (servers on CPUs 0, 1, 4 and 5, h2load on 2, 3, 6 and 7, three rounds): with 16 connections,
+  101 953, 97 147 and 103 913 against 91 654, 87 647 and 97 454, about +9 %. With 128 connections, 99 772,
+  112 251 and 110 512 against 107 995, 107 377 and 106 870: within the noise of the rounds, no gain claimed.
+- **The benchmark suite with polls** (`benchmarks/run.py --cee-flag=--polls`, 0.95.48 against this branch): all
+  within about ±1 % except `vector-growth` (−2.5 %) and `nbody`, rerun three times each: 933.7, 966.0 and 940.7
+  against 972.4, 955.0 and 958.3, perhaps 1 to 2 % slower. Neither is a regression this ADR accepts silently: both
+  are recorded here for §2.4's chunk test, which moved the counted loop's chunk test into its condition.
+- **The contract suite** (`tools/contract_tests.py`) passes on macOS arm64, the release chain from stage 0 0.95.10
+  included.

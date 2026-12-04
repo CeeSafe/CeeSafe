@@ -2554,6 +2554,7 @@ static int cee_resume_isolated(cee_task *t);
 /* AddressSanitizer is told of each switch, or it takes the other stack's frames for errors (ADR 0189 §2.6). */
 void __sanitizer_start_switch_fiber(void **fake_stack_save, const void *bottom, size_t size);
 void __sanitizer_finish_switch_fiber(void *fake_stack_save, const void **bottom_old, size_t *size_old);
+void __asan_unpoison_memory_region(void const volatile *addr, size_t size);
 #endif
 #if defined(CEE_SLICE_TSAN)
 /* ThreadSanitizer is too, or a switch looks like a race with itself. */
@@ -2571,10 +2572,14 @@ void __tsan_switch_to_fiber(void *fiber, unsigned flags);
 
 #define CEE_SLICE_STACK ((size_t)8u << 20) /* each stack's address space, as the C backend's thread stack (§2.5) */
 #define CEE_SLICE_KEPT 16u                 /* free stacks an executor keeps */
+#define CEE_STACK_RESUME 0u                /* runs one task's resumes, switching back after each (ADR 0189 §2.2) */
+#define CEE_STACK_LOOP 1u                  /* runs the executor's loop itself (ADR 0304 §2.1) */
 
 typedef struct cee_stack {
     struct cee_stack *next; /* the executor's free stacks, or its unit's paused ones */
     cee_task *task;         /* the task whose resume it runs */
+    uint8_t mode;           /* what it runs from its start: CEE_STACK_RESUME, or CEE_STACK_LOOP (ADR 0304 §2.1) */
+    bool dirty;             /* left with frames on it: started again (cee_slice_reset) before it is used */
     int result;             /* that resume's end: 1 returned, 0 waits, -1 trapped, 2 paused */
     uint32_t slices;        /* the slices this resume has used (§2.3, step 2) */
     uint64_t ran;           /* the ms this resume has run over its slices, measured at each pause (ADR 0193) */
@@ -2601,6 +2606,19 @@ static _Thread_local struct {
     cee_stack *free;        /* stacks no task holds */
     uint32_t free_count;
     cee_stack *running;     /* the stack the running resume is on, or NULL */
+    /* ADR 0304 §2.1: the stack the outermost loop runs on while a slice is in force, NULL while it runs on the thread's
+       own; what a new loop instance starts with; and what passes from one stack to the loop that switched to it. */
+    cee_stack *loop;
+    cee_task *root;         /* cee_exec_tasks' arguments, for each loop instance */
+    uint64_t cancel_at;
+    cee_task *pending;      /* a task that paused on the loop's stack, which the new loop requeues first */
+    void *outer_budget;     /* the loop's state around the resume running on its stack, for that requeue */
+    jmp_buf *outer_jump;
+    int32_t outer_depth;
+    int handed;             /* a continued resume's end, handed to the loop that continued it */
+    cee_stack *ended;       /* the stack the run ended on */
+    bool from_home;         /* the next arrival on a loop's stack comes from the thread's own */
+    bool no_loop;           /* no stack could be had for the loop: it stays on the thread's own until the run ends */
 #if defined(CEE_SLICE_FIBERS)
     void *fiber;            /* the executor's own fiber */
     bool converted;         /* made a fiber by the runtime, which makes it a thread again when its loop ends */
@@ -2722,19 +2740,50 @@ static bool cee_slice_possible(void) {
 }
 
 static void cee_slice_main_loop(cee_stack *s);
+static void cee_slice_loop_main(cee_stack *s);
+
+/* A stack's start: the loop its mode names. */
+static void cee_slice_start(cee_stack *s) {
+    if (s->mode == CEE_STACK_LOOP) {
+        cee_slice_loop_main(s);
+    } else {
+        cee_slice_main_loop(s);
+    }
+}
 
 #if defined(CEE_SLICE_FIBERS)
-static VOID CALLBACK cee_slice_fiber(LPVOID record) { cee_slice_main_loop((cee_stack *)record); }
+static VOID CALLBACK cee_slice_fiber(LPVOID record) { cee_slice_start((cee_stack *)record); }
 #else
-void cee_slice_main(cee_stack *s) { cee_slice_main_loop(s); }
+void cee_slice_main(cee_stack *s) { cee_slice_start(s); }
 #endif
 
-/* A new stack, or NULL if none can be had (the resume then runs on the executor's stack and is never paused). */
-static cee_stack *cee_slice_make(void) {
+#if defined(CEE_SLICE_SWITCH)
+/* The frame a stack starts from: the switch's saved registers, returning to cee_slice_boot with the stack's record. */
+static void cee_slice_frame(cee_stack *s) {
+    uintptr_t top = ((uintptr_t)s->map + s->map_size) & ~(uintptr_t)15u;
+    uint64_t *frame = (uint64_t *)(top - CEE_SLICE_FRAME);
+    ceesafe_mem_set(frame, 0, CEE_SLICE_FRAME);
+#if defined(__aarch64__)
+    frame[0] = (uint64_t)(uintptr_t)s;                     /* x19 */
+    frame[11] = (uint64_t)(uintptr_t)&cee_slice_boot;      /* x30: the switch returns there */
+#else
+    ((uint32_t *)(void *)frame)[0] = 0x1F80u;              /* MXCSR: every exception masked, round to nearest */
+    ((uint16_t *)(void *)frame)[2] = 0x037Fu;              /* the x87 control word's default */
+    frame[5] = (uint64_t)(uintptr_t)s;                     /* rbx */
+    frame[7] = (uint64_t)(uintptr_t)&cee_slice_boot;       /* the switch's return */
+#endif
+    s->sp = frame;
+}
+#endif
+
+/* A new stack that runs `mode` from its start, or NULL if none can be had (a resume then runs on the executor's stack
+   and is never paused; a loop runs on the thread's own stack, ADR 0189's way). */
+static cee_stack *cee_slice_make(uint8_t mode) {
     cee_stack *s = (cee_stack *)ceesafe_platform_alloc_zeroed(sizeof *s);
     if (s == NULL) {
         return NULL;
     }
+    s->mode = mode;
 #if defined(CEE_SLICE_FIBERS)
     if (cee_slice.fiber == NULL) {
         if (IsThreadAFiber()) {
@@ -2778,19 +2827,7 @@ static cee_stack *cee_slice_make(void) {
     s->map_size = CEE_SLICE_STACK + page;
     s->bottom = s->map + page;
     s->size = CEE_SLICE_STACK;
-    uintptr_t top = ((uintptr_t)s->map + s->map_size) & ~(uintptr_t)15u;
-    uint64_t *frame = (uint64_t *)(top - CEE_SLICE_FRAME);
-    ceesafe_mem_set(frame, 0, CEE_SLICE_FRAME);
-#if defined(__aarch64__)
-    frame[0] = (uint64_t)(uintptr_t)s;                     /* x19 */
-    frame[11] = (uint64_t)(uintptr_t)&cee_slice_boot;      /* x30: the switch returns there */
-#else
-    ((uint32_t *)(void *)frame)[0] = 0x1F80u;              /* MXCSR: every exception masked, round to nearest */
-    ((uint16_t *)(void *)frame)[2] = 0x037Fu;              /* the x87 control word's default */
-    frame[5] = (uint64_t)(uintptr_t)s;                     /* rbx */
-    frame[7] = (uint64_t)(uintptr_t)&cee_slice_boot;       /* the switch's return */
-#endif
-    s->sp = frame;
+    cee_slice_frame(s);
 #endif
 #if defined(CEE_SLICE_TSAN)
     if (cee_slice.tsan == NULL) {
@@ -2806,11 +2843,40 @@ static void cee_slice_destroy(cee_stack *s) {
     __tsan_destroy_fiber(s->tsan);
 #endif
 #if defined(CEE_SLICE_FIBERS)
-    DeleteFiber(s->fiber);
+    if (s->fiber != NULL) {
+        DeleteFiber(s->fiber);
+    }
 #else
     (void)munmap(s->map, s->map_size);
 #endif
     ceesafe_platform_free(s);
+}
+
+/* Starts stack `s` again from nothing, to run `mode`: the frames left on it, if any, are dropped (ADR 0304 §2.1).
+   Nothing outside them points into them: a stack is left with frames only by a loop that handed its resume's end
+   over, or by the run's end. False if it cannot be (no new fiber): the caller destroys it. */
+static bool cee_slice_reset(cee_stack *s, uint8_t mode) {
+    s->mode = mode;
+    s->dirty = false;
+    s->task = NULL;
+    s->next = NULL;
+#if defined(CEE_SLICE_FIBERS)
+    DeleteFiber(s->fiber);
+    s->fiber = CreateFiberEx(64u * 1024u, CEE_SLICE_STACK, FIBER_FLAG_FLOAT_SWITCH, cee_slice_fiber, s);
+    if (s->fiber == NULL) {
+        return false;
+    }
+#else
+#if defined(CEE_SLICE_ASAN)
+    __asan_unpoison_memory_region(s->bottom, s->size); /* the dropped frames' redzones */
+#endif
+    cee_slice_frame(s);
+#endif
+#if defined(CEE_SLICE_TSAN)
+    __tsan_destroy_fiber(s->tsan);
+    s->tsan = __tsan_create_fiber(0u);
+#endif
+    return true;
 }
 
 /* From the executor to stack `s`, until it switches back. */
@@ -2863,15 +2929,90 @@ static void cee_slice_main_loop(cee_stack *s) {
     }
 }
 
-/* Stack `s` is paused in its task's poll: back to the executor, which puts the task at the back of its queue. The
-   jump point is this stack's own, set again when the task goes on, since other tasks have set theirs meanwhile. */
-static void cee_slice_pause(cee_stack *s) {
+/* A free stack that runs `mode` from its start, or that goes on in a stack's loop (a CEE_STACK_RESUME stack given back
+   after a resume): from the pool, started again if it must be, else a new one; NULL if none can be had. */
+static cee_stack *cee_slice_take(uint8_t mode) {
+    while (cee_slice.free != NULL) {
+        cee_stack *s = cee_slice.free;
+        cee_slice.free = s->next;
+        cee_slice.free_count -= 1u;
+        s->next = NULL;
+        if ((s->dirty || s->mode != mode || mode == CEE_STACK_LOOP) && !cee_slice_reset(s, mode)) {
+            cee_slice_destroy(s);
+            continue;
+        }
+        return s;
+    }
+    return cee_slice_make(mode);
+}
+
+/* A stack whose frames are left behind (a loop's, after it handed over or after the run's end) goes back to the pool,
+   to be started again when it is taken. */
+static void cee_slice_recycle(cee_stack *s) {
+    s->task = NULL;
+    s->dirty = true;
+    if (cee_slice.free_count >= CEE_SLICE_KEPT) {
+        cee_slice_destroy(s);
+        return;
+    }
+    s->next = cee_slice.free;
+    cee_slice.free = s;
+    cee_slice.free_count += 1u;
+}
+
+/* From `from` to `to` (NULL for the thread's own stack): it returns when something switches back to `from`. A
+   `dying` side is never switched back to: its frames are left, and the stack is started again before it runs. */
+static void cee_slice_hop(cee_stack *from, cee_stack *to, bool dying) {
+#if defined(CEE_SLICE_ASAN)
+    __sanitizer_start_switch_fiber(dying ? NULL : (from != NULL ? &from->fake : &cee_slice.fake),
+                                   to != NULL ? to->bottom : cee_slice.bottom, to != NULL ? to->size : cee_slice.size);
+#endif
+#if defined(CEE_SLICE_TSAN)
+    __tsan_switch_to_fiber(to != NULL ? to->tsan : cee_slice.tsan, 0u);
+#endif
+#if defined(CEE_SLICE_FIBERS)
+    (void)dying;
+    SwitchToFiber(to != NULL ? to->fiber : cee_slice.fiber);
+#else
+    void *left = NULL;
+    cee_slice_switch(dying ? &left : (from != NULL ? &from->sp : &cee_slice.sp), to != NULL ? to->sp : cee_slice.sp);
+#endif
+#if defined(CEE_SLICE_ASAN)
+    __sanitizer_finish_switch_fiber(from != NULL ? from->fake : cee_slice.fake, NULL, NULL);
+#endif
+}
+
+/* Stack `s` is paused in its task `t`'s poll: back to the executor, which puts the task at the back of its queue. The
+   jump point is this stack's own, set again when the task goes on, since other tasks have set theirs meanwhile.
+   - With the loop on the thread's own stack (ADR 0189), `s` switches back to it with the result 2.
+   - With the loop on a stack (ADR 0304 §2.1), a task the loop went on with on its own stack switches back to the loop
+     the same way; a task running on the loop's own stack keeps that stack, with the loop's frames under it, and a new
+     instance of the loop starts on another, requeueing it first (cee_slice_loop_main). False if no stack can be had
+     for it: the task is then not paused. */
+static bool cee_slice_pause(cee_stack *s, cee_task *t) {
     jmp_buf *jump = cee_exec.jump;
     int32_t depth = cee_exec.jump_depth;
-    s->result = 2;
-    cee_slice_back(s);
+    if (cee_slice.loop == NULL) {
+        s->result = 2;
+        cee_slice_back(s);
+    } else if (s != cee_slice.loop) {
+        cee_slice.handed = 2;
+        cee_slice_hop(s, cee_slice.loop, false);
+    } else {
+        cee_stack *next = cee_slice_take(CEE_STACK_LOOP);
+        if (next == NULL) {
+            return false;
+        }
+        s->next = t->unit->paused;
+        t->unit->paused = s;
+        cee_slice.pending = t;
+        cee_slice.loop = next;
+        cee_slice.running = NULL;
+        cee_slice_hop(s, next, false); /* back here when a loop goes on with the task */
+    }
     cee_exec.jump = jump;
     cee_exec.jump_depth = depth;
+    return true;
 }
 
 /* The stack `t`, a task of a unit, is resumed on: its own if it is paused, else one from the pool while a slice is in
@@ -2888,16 +3029,9 @@ static cee_stack *cee_slice_stack_for(cee_task *t) {
     if (ceesafe_atomic_load_ord_u64(&cee_run_slice_ms, 0) == 0u || cee_bound.depth != 1u) {
         return NULL;
     }
-    cee_stack *s = cee_slice.free;
-    if (s != NULL) {
-        cee_slice.free = s->next;
-        cee_slice.free_count -= 1u;
-        s->next = NULL;
-    } else {
-        s = cee_slice_make();
-        if (s == NULL) {
-            return NULL;
-        }
+    cee_stack *s = cee_slice_take(CEE_STACK_RESUME);
+    if (s == NULL) {
+        return NULL;
     }
     s->task = t;
     s->slices = 0u;
@@ -2945,6 +3079,7 @@ static void cee_slice_drop(cee_task *t) {
 
 /* The outermost loop on this thread ends: its free stacks go. */
 static void cee_slice_end(void) {
+    cee_slice.no_loop = false;
     while (cee_slice.free != NULL) {
         cee_stack *s = cee_slice.free;
         cee_slice.free = s->next;
@@ -3309,7 +3444,12 @@ static bool cee_slice_poll(cee_task *t, const cee_loc *loc, bool may_pause) {
         }
         ceesafe_poll_clear();
         (void)ceesafe_atomic_add_u64(&cee_pauses, 1u);
-        cee_slice_pause(s); /* the executor runs the others; this returns when the task's turn comes again */
+        if (cee_slice_pause(s, t)) { /* the executor runs the others; this returns when the task's turn comes again */
+            return true;
+        }
+        (void)ceesafe_atomic_add_u64(&cee_pauses, UINT64_MAX); /* no stack for a new loop: not paused after all */
+        s->since = now;
+        cee_bound_begin(cee_bound_threshold(slice, bound));
         return true;
     }
     /* A poll that may only end the task (it calls C, it holds a Mutex): ended past its bound, else watched again for
@@ -4466,9 +4606,149 @@ static int cee_resume_isolated(cee_task *t) {
 }
 #endif
 
+#if defined(CEE_SLICES)
+/* A task paused past its slice: at the back of the paused tasks' queue, on this thread (ADR 0189 §2.3, ADR 0191
+   §2.2), with the loop's state as it was around the resume. It registered no wait, so a wake that comes meanwhile is
+   stale and is dropped as one. */
+static void cee_exec_requeue_paused(cee_task *t, void *outer, jmp_buf *outer_jump, int32_t outer_depth) {
+    cee_exec.current = NULL;
+    cee_exec.jump = outer_jump;
+    cee_exec.jump_depth = outer_depth;
+    t->budget = ceesafe_budget_swap(outer);
+    cee_collect();
+    t->next = NULL;
+    if (cee_exec.paused_tail != NULL) {
+        cee_exec.paused_tail->next = t;
+    } else {
+        cee_exec.paused_head = t;
+    }
+    cee_exec.paused_tail = t;
+    cee_exec.paused_ran = ceesafe_async_now();
+}
+
+/* ---- The outermost loop on a stack of its own while a slice is in force (ADR 0304 §2.1) ----
+ * The loop starts on a pooled stack (cee_slice_loop_run) and resumes a unit's task there with a plain call, over a
+ * jump point, as it resumes any other task. Only a pause takes another stack: the paused task keeps the loop's stack,
+ * with the loop's frames under it, and a new instance of the loop starts on another (cee_slice_pause), requeueing it
+ * first. When a loop goes on with a paused task it switches to that task's stack; the resume ends there, in the old
+ * loop's frames, which hand its end over and switch back (cee_slice_run_here), and the stack is started again when it
+ * is next taken. The run ends on whichever stack its loop is on, which switches back to the thread's own. */
+static void cee_exec_tasks(cee_task *root, uint64_t cancel_at);
+
+/* The stack `t`, a task of a unit, was paused on, taken from its unit; NULL if it was not paused. */
+static cee_stack *cee_slice_paused_of(cee_task *t) {
+    for (cee_stack **at = &t->unit->paused; *at != NULL; at = &(*at)->next) {
+        if ((*at)->task == t) {
+            cee_stack *s = *at;
+            *at = s->next;
+            s->next = NULL;
+            return s;
+        }
+    }
+    return NULL;
+}
+
+/* Resumes `t` on the loop's own stack. If it paused there and its resume ended later, under a loop that went on with
+   it from another stack, this loop instance is an old one: it hands the end over to the live loop and is left. */
+static int cee_slice_run_here(cee_task *t, void *outer, jmp_buf *outer_jump, int32_t outer_depth) {
+    cee_stack *here = cee_slice.loop;
+    here->task = t;
+    here->slices = 0u;
+    here->ran = 0u;
+    here->since = ceesafe_async_now(); /* ADR 0193: what a resume has run, measured at each pause */
+    cee_slice.outer_budget = outer;
+    cee_slice.outer_jump = outer_jump;
+    cee_slice.outer_depth = outer_depth;
+    cee_slice.running = here;
+    int resumed = cee_resume_isolated(t);
+    if (cee_slice.loop != here) {
+        cee_slice.handed = resumed;
+        cee_slice_hop(here, cee_slice.loop, true); /* never back: the live loop starts this stack again */
+    }
+    cee_slice.running = NULL;
+    here->task = NULL;
+    return resumed;
+}
+
+/* Goes on with `t`, paused on stack `s`: 1 returned, 0 waits, -1 trapped, 2 paused again (`s` kept with its unit). */
+static int cee_slice_continue(cee_task *t, cee_stack *s) {
+    s->since = ceesafe_async_now();
+    cee_slice.running = s;
+    cee_slice_hop(cee_slice.loop, s, false);
+    cee_slice.running = NULL;
+    int resumed = cee_slice.handed;
+    if (resumed == 2) {
+        s->next = t->unit->paused;
+        t->unit->paused = s;
+    } else {
+        cee_slice_recycle(s); /* its frames are an old loop's, left */
+    }
+    return resumed;
+}
+
+/* A loop instance's start on stack `s`: the task whose pause started it requeued, then the loop until the run ends,
+   then back to the thread's own stack for good. */
+static void cee_slice_loop_main(cee_stack *s) {
+#if defined(CEE_SLICE_ASAN)
+    const void *bottom = NULL;
+    size_t size = 0u;
+    __sanitizer_finish_switch_fiber(NULL, &bottom, &size); /* the first arrival */
+    if (cee_slice.from_home) {
+        cee_slice.bottom = bottom;
+        cee_slice.size = size;
+    }
+#endif
+    cee_slice.from_home = false;
+    cee_task *t = cee_slice.pending;
+    if (t != NULL) {
+        cee_slice.pending = NULL;
+        cee_bound_waited();
+        cee_exec_requeue_paused(t, cee_slice.outer_budget, cee_slice.outer_jump, cee_slice.outer_depth);
+    }
+    cee_exec_tasks(cee_slice.root, cee_slice.cancel_at);
+    cee_slice.ended = s;
+    cee_slice_hop(s, NULL, true);
+    abort(); /* never switched back to */
+}
+
+/* The outermost loop of this thread, run on a stack of its own (§2.1): false if none can be had, and the loop then
+   runs on the thread's own stack. */
+static bool cee_slice_loop_run(cee_task *root, uint64_t cancel_at) {
+    if (cee_bound.depth != 1u || ceesafe_atomic_load_ord_u64(&cee_run_slice_ms, 0) == 0u) {
+        return false;
+    }
+    cee_stack *s = cee_slice_take(CEE_STACK_LOOP);
+    if (s == NULL) {
+        cee_slice.no_loop = true;
+        return false;
+    }
+    cee_slice.root = root;
+    cee_slice.cancel_at = cancel_at;
+    cee_slice.loop = s;
+    cee_slice.from_home = true;
+    cee_slice_hop(NULL, s, false);
+    cee_slice.loop = NULL;
+    cee_slice_recycle(cee_slice.ended);
+    cee_slice.ended = NULL;
+    return true;
+}
+#endif
+
 /* Runs tasks until `root` returns, or, for a worker (root NULL), until the run is done. */
 static void cee_exec_tasks(cee_task *root, uint64_t cancel_at) {
     for (;;) {
+#if defined(CEE_SLICES)
+        /* A slice set while the outermost loop runs on the thread's own stack (Async.runSlice in the program's own
+           async code, as httpserver's App.run does): between two resumes, the loop goes on on a stack of its own, and
+           this instance only waits for the run's end (ADR 0304 §2.1). */
+        if (cee_slice.loop == NULL && !cee_slice.no_loop && cee_bound.depth == 1u &&
+            ceesafe_atomic_load_ord_u64(&cee_run_slice_ms, 0) != 0u) {
+            if (cee_slice_loop_run(root, cancel_at)) {
+                return;
+            }
+            cee_slice.no_loop = true; /* no stack: ADR 0189's way for this run */
+        }
+#endif
 #if !defined(CEE_FREESTANDING)
         /* A busy executor, which never runs out of ready tasks and so never waits, collects what has come without
            blocking once a millisecond has passed since it last did, reading the clock every CEE_POLL_EVERY
@@ -4549,15 +4829,35 @@ static void cee_exec_tasks(cee_task *root, uint64_t cancel_at) {
         int resumed;
 #if defined(CEE_SLICES)
         /* A task of a unit, under a slice, runs on a stack of its own, or goes on on the one it was paused on (ADR
-           0189 §2.2). */
-        cee_stack *stack = t->unit != NULL ? cee_slice_stack_for(t) : NULL;
-        cee_bound_resume(t, stack != NULL ? ceesafe_atomic_load_ord_u64(&cee_run_slice_ms, 0) : 0u);
+           0189 §2.2). With the outermost loop itself on a stack (ADR 0304 §2.1), it runs on the loop's stack unless
+           it was paused. */
+        cee_stack *stack = NULL;
+        uint64_t slice = 0u;
+        bool on_loop = false;
+        if (t->unit != NULL) {
+            if (cee_slice.loop != NULL && cee_bound.depth == 1u) {
+                slice = ceesafe_atomic_load_ord_u64(&cee_run_slice_ms, 0);
+                stack = cee_slice_paused_of(t);
+                on_loop = stack == NULL && slice != 0u;
+            } else {
+                stack = cee_slice_stack_for(t);
+                slice = stack != NULL ? ceesafe_atomic_load_ord_u64(&cee_run_slice_ms, 0) : 0u;
+            }
+        }
+        cee_bound_resume(t, stack != NULL || on_loop ? slice : 0u);
 #elif defined(CEE_POLLS)
         cee_bound_resume(t, 0u); /* a new epoch for the monitor, with this task's bound (ADR 0186 §2.2) */
 #endif
         if (t->unit != NULL) {
 #if defined(CEE_SLICES)
-            resumed = stack != NULL ? cee_slice_resume(t, stack) : cee_resume_isolated(t);
+            if (on_loop) {
+                resumed = cee_slice_run_here(t, outer, outer_jump, outer_depth);
+            } else if (stack != NULL) {
+                resumed = cee_slice.loop != NULL && cee_bound.depth == 1u ? cee_slice_continue(t, stack)
+                                                                            : cee_slice_resume(t, stack);
+            } else {
+                resumed = cee_resume_isolated(t);
+            }
 #else
             resumed = cee_resume_isolated(t);
 #endif
@@ -4583,21 +4883,7 @@ static void cee_exec_tasks(cee_task *root, uint64_t cancel_at) {
         }
 #if defined(CEE_SLICES)
         if (resumed == 2) {
-            /* Paused past its slice: at the back of the paused tasks' queue, on this thread (ADR 0189 §2.3, ADR 0191
-               §2.2). It registered no wait, so a wake that comes meanwhile is stale and is dropped as one. */
-            cee_exec.current = NULL;
-            cee_exec.jump = outer_jump;
-            cee_exec.jump_depth = outer_depth;
-            t->budget = ceesafe_budget_swap(outer);
-            cee_collect();
-            t->next = NULL;
-            if (cee_exec.paused_tail != NULL) {
-                cee_exec.paused_tail->next = t;
-            } else {
-                cee_exec.paused_head = t;
-            }
-            cee_exec.paused_tail = t;
-            cee_exec.paused_ran = ceesafe_async_now();
+            cee_exec_requeue_paused(t, outer, outer_jump, outer_depth);
             continue;
         }
 #endif
@@ -4673,7 +4959,13 @@ static void cee_exec_loop(cee_task *root, uint64_t cancel_at) {
 #if defined(CEE_POLLS)
     uint64_t outer_slice;
     uint64_t outer = cee_bound_enter(&outer_slice);
+#if defined(CEE_SLICES)
+    if (!cee_slice_loop_run(root, cancel_at)) {
+        cee_exec_tasks(root, cancel_at);
+    }
+#else
     cee_exec_tasks(root, cancel_at);
+#endif
     cee_bound_leave(outer, outer_slice);
 #else
     cee_exec_tasks(root, cancel_at);

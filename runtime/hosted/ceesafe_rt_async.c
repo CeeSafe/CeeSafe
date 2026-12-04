@@ -254,6 +254,8 @@ typedef struct {
     uint32_t woken_capacity;
     uint32_t resumes;          /* tasks resumed since the clock was last read for a collection (ADR 0191 §2.1) */
     uint64_t collected_at;     /* when events were last collected without blocking, in ms (ADR 0191 §2.1) */
+    uint64_t clock_tick;       /* the monitor's tick when clock_ms was read (ADR 0306 §2.1) */
+    uint64_t clock_ms;         /* the clock as last read for a sliced resume's since, in ms (ADR 0306 §2.1) */
     uint64_t wakes;            /* ceesafe_atomic_*: wakes since the last look at the wake list, from any thread; a wait
                                   with none skips the walk, which costs every task waiting to be woken */
 #if !defined(CEE_FREESTANDING)
@@ -1006,10 +1008,18 @@ uint64_t ceesafe_async_now(void) {
     return ceesafe_env_now_ms();
 #elif defined(_WIN32)
     /* The performance counter, in ms: GetTickCount64 moves once a system tick, about 15.6 ms (ADR 0148). */
-    LARGE_INTEGER frequency, counter;
-    (void)QueryPerformanceFrequency(&frequency);
+    /* The counter's frequency is fixed at boot (QueryPerformanceFrequency's documentation): read once (ADR 0306
+       §2.2). A race between threads writes the same value. */
+    static uint64_t frequency;
+    uint64_t f = ceesafe_atomic_load_ord_u64(&frequency, 0);
+    if (f == 0u) {
+        LARGE_INTEGER q;
+        (void)QueryPerformanceFrequency(&q);
+        f = (uint64_t)q.QuadPart;
+        ceesafe_atomic_store_ord_u64(&frequency, f, 0);
+    }
+    LARGE_INTEGER counter;
     (void)QueryPerformanceCounter(&counter);
-    uint64_t f = (uint64_t)frequency.QuadPart;
     uint64_t c = (uint64_t)counter.QuadPart;
     return c / f * 1000u + c % f * 1000u / f;
 #else
@@ -2509,6 +2519,7 @@ static inline uint64_t cee_stamp(uint32_t epoch, uint64_t bound) {
 #define CEE_STAMP_BOUND(stamp) ((stamp) >> 32)
 static cee_bound_slot *cee_bound_slots;
 static uint64_t cee_bound_min;      /* atomic: the smallest bound in force, which paces the monitor */
+static uint64_t cee_bound_tick;     /* atomic: one more each time the monitor wakes (ADR 0306 §2.1) */
 static uint32_t cee_bound_started;  /* atomic: the monitor thread runs */
 #if defined(_WIN32)
 static SRWLOCK cee_bound_lock = SRWLOCK_INIT;
@@ -3050,9 +3061,22 @@ static void cee_slice_give(cee_stack *s) {
     cee_slice.free_count += 1u;
 }
 
+/* When a sliced resume begins, for its `since` (ADR 0306 §2.1): the clock as this executor last read it, read again
+   once the monitor's tick has moved. The reading is never after the resume began, and no more than a monitor period
+   and its lateness before: a resume is never counted less than it ran (ADR 0193), and at most that much more. Without
+   the monitor the tick never moves, so the clock is read each time. */
+static inline uint64_t cee_slice_clock(void) {
+    uint64_t tick = ceesafe_atomic_load_ord_u64(&cee_bound_tick, 0);
+    if (tick != cee_exec.clock_tick || cee_exec.clock_ms == 0u || ceesafe_atomic_load_ord_u32(&cee_bound_started, 0) == 0u) {
+        cee_exec.clock_tick = tick;
+        cee_exec.clock_ms = ceesafe_async_now();
+    }
+    return cee_exec.clock_ms;
+}
+
 /* Resumes `t` on `s`: 1 returned, 0 waits, -1 trapped, 2 paused (its stack kept with its unit). */
 static int cee_slice_resume(cee_task *t, cee_stack *s) {
-    s->since = ceesafe_async_now(); /* a slice's time is what it ran, not the slice it was given (ADR 0193) */
+    s->since = cee_slice_clock(); /* a slice's time is what it ran, not the slice it was given (ADR 0193, 0306) */
     cee_slice_go(s);
     int result = s->result;
     if (result == 2) {
@@ -3230,6 +3254,7 @@ static void cee_bound_watch(void) {
         cee_bound_sleep(period == 0u ? 1u : period);
 #endif
         uint64_t now = ceesafe_async_now();
+        (void)ceesafe_atomic_add_u64(&cee_bound_tick, 1u); /* executors read the clock again (ADR 0306 §2.1) */
         cee_bound_lock_take();
         for (cee_bound_slot *s = cee_bound_slots; s != NULL; s = s->next) {
             uint64_t stamp = ceesafe_atomic_load_ord_u64(&s->stamp, 0);
@@ -4655,7 +4680,7 @@ static int cee_slice_run_here(cee_task *t, void *outer, jmp_buf *outer_jump, int
     here->task = t;
     here->slices = 0u;
     here->ran = 0u;
-    here->since = ceesafe_async_now(); /* ADR 0193: what a resume has run, measured at each pause */
+    here->since = cee_slice_clock(); /* ADR 0193: what a resume has run, measured at each pause; ADR 0306 */
     cee_slice.outer_budget = outer;
     cee_slice.outer_jump = outer_jump;
     cee_slice.outer_depth = outer_depth;

@@ -25,6 +25,9 @@ Checks the corpus cannot make, since they need the clock, the threads' interleav
      beside a task that waits on 1 ms timers: its longest wait stays far below the 300 ms, with or without a slice;
    - `measured` (ADR 0193): under a 1 ms slice and a 200 ms bound, a unit alone that never ends is ended after about
      200 ms, the time it ran measured at each pause, where counting its pauses times the slice let it run twice that;
+   - `early` (ADR 0306): under a 2 ms slice and a 100 ms bound, a unit that waits 150 ms while two tasks keep the
+     executor busy, then computes 90 ms, is not ended: a resume's start, taken from the clock as the executor last
+     read it, is at most a monitor period early;
    - `readiness` (ADR 0203): beside a unit computing 500 ms under a 20 ms slice, a task reading what another thread
      writes over TCP every 13 ms gets each write within a few ms (mean <= 3, longest <= 8), where the slice ended by
      the clock alone made it wait for the slice's rest (about 10 ms on average; still so on Windows, which keeps the
@@ -203,6 +206,13 @@ fn fib(n: u64) -> u64 => if (n < 2) n else fib(n - 1) + fib(n - 2);
 
 async fn computes(ms: u64, done: Arc<AtomicU64>) -> Result<void, Fail> {
     await nap(1)?;
+    let x = busy(ms);
+    done.get().store(1 + (x & 0));
+    return Ok();
+}
+
+async fn computesAfter(wait: u64, ms: u64, done: Arc<AtomicU64>) -> Result<void, Fail> {
+    await nap(wait)?;
     let x = busy(ms);
     done.get().store(1 + (x & 0));
     return Ok();
@@ -416,6 +426,15 @@ async fn one(
             await set.spawn(async move () => await gaps(100, c))?;
         } else if (how == 14) {
             await set.spawnIsolated(Fail.Crashed, async move () => await forever(a))?;
+        } else if (how == 16) {
+            // early: round trips keep the executor busy while the unit waits 150 ms, then it computes 90 ms.
+            let there = numbers()?;
+            let back = numbers()?;
+            let p1 = there.clone();
+            let p2 = back.clone();
+            await set.spawn(async move () => await pong(p1, p2))?;
+            await set.spawn(async move () => await ping(0, 300, there, back, b))?;
+            await set.spawnIsolated(Fail.Crashed, async move () => await computesAfter(150, 90, a))?;
         } else if (how == 7) {
             await set.spawnIsolated(Fail.Crashed, async move () => await foreverC(a))?;
             await set.spawn(async move () => await gaps(60, c))?;
@@ -572,9 +591,9 @@ fn main() {
         else if (how == "endonly") 6 else if (how == "endbound") 7 else if (how == "trap") 8
         else if (how == "dies") 9 else if (how == "cancel") 10 else if (how == "workers") 11
         else if (how == "handoff") 12 else if (how == "busy") 13 else if (how == "measured") 14
-        else if (how == "readiness") 15 else 99;
+        else if (how == "readiness") 15 else if (how == "early") 16 else 99;
     let slice: u64 = if (none) 0 else if (which == 1 || which == 14) 1 else if (which == 8 || which == 9) 5
-        else if (which == 15) 20 else 10;
+        else if (which == 15) 20 else if (which == 16) 2 else 10;
     let sliced = Async.runSlice(slice);
     Console.writeLine(if (sliced) "sliced" else "no slice");
     if (which == 2) {
@@ -583,6 +602,8 @@ fn main() {
         let _ = Async.runBound(50, RunBound.Count);
     } else if (which == 14) {
         let _ = Async.runBound(200, RunBound.Count);
+    } else if (which == 16) {
+        let _ = Async.runBound(100, RunBound.Count);
     }
     let a = cell()!;
     let b = cell()!;
@@ -740,6 +761,14 @@ def main():
     expect("measured: ended near its bound of 200 ms, not past it by its slices' lateness",
            200 <= v.get("ms", 0) < 300, str(v))
 
+    # early (ADR 0306): a resume's start is the clock as the executor last read it, read again once the monitor's tick
+    # moves. A unit that waited 150 ms while other tasks ran, then computes 90 ms under a 100 ms bound, is not ended:
+    # a reading kept since before its wait would count the 150 ms too. Three runs.
+    for _ in range(3):
+        v = case("early")
+        expect("early: the unit finished, not ended before its bound", v.get("a") == 1 and v.get("overruns") == 0, str(v))
+        expect("early: paused while it computed", v.get("pauses", 0) >= 10, str(v))
+
     # readiness (ADR 0203): beside a unit computing 500 ms under a 20 ms slice, a task reading what another thread
     # writes every 13 ms gets each write within a few ms: the monitor saw the socket ready and ended the slice. With
     # the slice ended by the clock alone, a write waited for the rest of the slice: about 10 ms on average.
@@ -812,7 +841,7 @@ def main():
 
     for p in problems:
         print("FAIL " + p)
-    print(f"slice_check: 15 cases: {len(problems)} problems")
+    print(f"slice_check: 16 cases: {len(problems)} problems")
     return 1 if problems else 0
 
 

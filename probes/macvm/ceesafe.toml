@@ -1,0 +1,7 @@
+[package]
+name = "macvm"
+version = "0.1.0"
+kind = "executable"
+
+[target.macos]
+entitlements = "macvm.entitlements"

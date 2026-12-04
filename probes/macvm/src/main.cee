@@ -1,0 +1,179 @@
+// ADR 0305 §5's probe, on an Apple silicon Mac: an install image (the IPSW given as the argument, else the newest
+// this Mac supports, as Apple's servers name it, whose requirements come without downloading it), its version and
+// requirements; a platform made from them (a new machine identifier and auxiliary storage file) and opened again from
+// its identity; a machine of that platform with a sparse disk, a NAT network, a display, a shared folder and sound,
+// validated by MacVirtualMachine.create; and the refusals (a second platform on the same file, 0 CPUs, saving the
+// state of a stopped machine). It installs and boots nothing. Everything is made in a temporary folder, removed at the
+// end.
+//
+// `ceesafec build` in this folder signs the program with com.apple.security.virtualization ([target.macos]
+// entitlements, ADR 0295); signed again without it (`codesign -f -s - out/macvm`), the machine is PermissionDenied.
+//
+// usage: out/macvm [IPSW]
+
+fn failed(label: StringView, e: IoError) {
+    Console.write(label);
+    Console.write(": ");
+    Console.write(e.message());
+    let said = MacVirtualMachine.lastErrorText();
+    if (said.length > 0) {
+        Console.write(" (");
+        Console.write(said.view());
+        Console.write(")");
+    }
+    Console.writeLine("");
+}
+
+fn stopName(stop: MacVmStop?) -> StringView => match (stop) {
+    Some(MacVmStop.GuestShutDown) => "the guest shut down",
+    Some(MacVmStop.Stopped) => "stopped",
+    Some(MacVmStop.Error(_)) => "an error",
+    null => "not yet",
+};
+
+fn stateName(state: MacVmState) -> StringView => match (state) {
+    MacVmState.Stopped => "Stopped",
+    MacVmState.Starting => "Starting",
+    MacVmState.Running => "Running",
+    MacVmState.Pausing => "Pausing",
+    MacVmState.Paused => "Paused",
+    MacVmState.Resuming => "Resuming",
+    MacVmState.Stopping => "Stopping",
+    MacVmState.Saving => "Saving",
+    MacVmState.Restoring => "Restoring",
+    MacVmState.Error => "Error",
+};
+
+fn joined(dir: StringView, name: StringView) -> String {
+    var path = String.create();
+    path.append(dir)!;
+    path.append(name)!;
+    return path;
+}
+
+fn machine(dir: StringView, platform: MacPlatform, cpus: u32, memoryMib: u64) -> Result<MacVirtualMachine, IoError> {
+    let disk = joined(dir, "/disk.img");
+    let config = MacVmConfig.create(platform, cpus, memoryMib)
+        .disk(disk.view(), false)
+        .network(MacNetwork.nat([0x52u8, 0x54, 0x00, 0x05, 0x03, 0x05]))
+        .display(1920, 1200, 144)
+        .share("Probe", dir, true)
+        .sound(true, false);
+    return MacVirtualMachine.create(config);
+}
+
+fn main() -> i32 {
+    let loaded = match (Process.argument(1)) {
+        Some(path) => MacRestoreImage.load(path),
+        null => MacRestoreImage.latest(),
+    };
+    let image = match (loaded) {
+        Ok(i) => i,
+        Err(e) => {
+            failed("image", e);
+            return 1;
+        }
+    };
+    if (Process.argument(1).isNull()) {
+        match (MacRestoreImage.latestUrl()) {
+            Ok(url) => {
+                Console.write("latestUrl: ");
+                Console.writeLine(url.view());
+            }
+            Err(e) => { failed("latestUrl", e); }
+        }
+    }
+    Console.write("image: ");
+    Console.writeLine(image.url().view());
+    Console.write("version: ");
+    Console.writeLine(image.version().view());
+    let needs = match (image.requirements()) {
+        Some(r) => r,
+        null => {
+            Console.writeLine("requirements: none (this Mac cannot run that macOS)");
+            return 0;
+        }
+    };
+    Console.write("requirements: ");
+    Console.write(needs.minimumCpus);
+    Console.write(" CPUs, ");
+    Console.write(needs.minimumMemoryMib);
+    Console.write(" MiB, a hardware model of ");
+    Console.write(needs.hardwareModel.length);
+    Console.writeLine(" bytes");
+
+    let dir = Directory.temporary()!;
+    let aux = joined(dir.view(), "/aux.img");
+    let disk = joined(dir.view(), "/disk.img");
+    let state = joined(dir.view(), "/state.vzvmsave");
+    {
+        let f = File.create(disk.view())!;
+        f.setLength(64u64 << 30)!; // a sparse 64 GiB raw image
+    }
+    var status = 0;
+    match (MacPlatform.create(aux.view(), needs.hardwareModel.view())) {
+        Ok(platform) => {
+            let identity = platform.identity();
+            Console.write("platform: made, its identity ");
+            Console.write(identity.length);
+            Console.writeLine(" bytes");
+            match (MacPlatform.create(aux.view(), needs.hardwareModel.view())) {
+                Ok(_) => { Console.writeLine("platform again: made (wrong)"); }
+                Err(e) => { failed("platform again", e); }
+            }
+            let cpus = if (needs.minimumCpus > 2) needs.minimumCpus else 2;
+            let memory = if (needs.minimumMemoryMib > 4096) needs.minimumMemoryMib else 4096;
+            match (machine(dir.view(), MacPlatform.open(aux.view(), identity.view())!, cpus, memory)) {
+                Ok(vm) => {
+                    Console.write("machine: validated, ");
+                    Console.writeLine(stateName(vm.state()));
+                    Console.write("waitUntilStopped(0): ");
+                    Console.writeLine(stopName(vm.waitUntilStopped(0)!));
+                    match (vm.saveState(state.view())) {
+                        Ok() => { Console.writeLine("saveState while stopped: saved (wrong)"); }
+                        Err(e) => { failed("saveState while stopped", e); }
+                    }
+                    // Another thread's calls run on the main queue, which this thread serves while it waits in a
+                    // call of the framework's (here: fetching the newest image again, until the other is done).
+                    let done = AtomicBool.create(false);
+                    var seen = MacVmState.Error;
+                    var paused = false;
+                    Thread.both(() => {
+                        seen = vm.state();
+                        paused = vm.pause().isOk();
+                        done.store(true);
+                    }, () => {
+                        while (!done.load()) {
+                            let _ = MacRestoreImage.latest();
+                        }
+                    });
+                    Console.write("from another thread: ");
+                    Console.write(stateName(seen));
+                    Console.writeLine(if (paused) ", paused (wrong)" else ", pause refused");
+                }
+                Err(e) => {
+                    failed("machine", e);
+                    status = 3;
+                }
+            }
+            match (machine(dir.view(), MacPlatform.open(aux.view(), identity.view())!, 0, memory)) {
+                Ok(_) => { Console.writeLine("0 CPUs: made (wrong)"); }
+                Err(e) => { failed("0 CPUs", e); }
+            }
+            let garbage = [1u8, 2, 3];
+            match (machine(dir.view(), MacPlatform.open(aux.view(), garbage[..])!, cpus, memory)) {
+                Ok(_) => { Console.writeLine("a garbled identity: made (wrong)"); }
+                Err(e) => { failed("a garbled identity", e); }
+            }
+        }
+        Err(e) => {
+            failed("platform", e);
+            status = 2;
+        }
+    }
+    let _ = File.remove(aux.view());
+    let _ = File.remove(disk.view());
+    let _ = File.remove(state.view());
+    let _ = Directory.remove(dir.view());
+    return status;
+}

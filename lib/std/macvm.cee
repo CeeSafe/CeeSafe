@@ -1,0 +1,529 @@
+// macOS virtual machines (type-system.md §26.28, ADR 0305): macOS guests on Apple silicon, through Apple's
+// Virtualization.framework, which the runtime drives (`ceesafe_rt_vz.c`). A program loads an install image (an
+// IPSW), makes a platform from its requirements once (the machine's identity and NVRAM), describes a machine
+// (`MacVmConfig`), installs macOS on its disk, then starts it and shows it in a window (or none). The program needs
+// the `com.apple.security.virtualization` entitlement (`[target.macos] entitlements`, ADR 0295): without it the system
+// refuses, `PermissionDenied`. Elsewhere (other systems, Intel Macs, before macOS 12) and in the interpreter every call
+// that reaches the system is `Unsupported`.
+
+extern "C" {
+    fn ceesafe_vz_image_load(path: *u8, length: u64, info: *mut u8, capacity: u64) -> i64;
+    fn ceesafe_vz_image_latest(info: *mut u8, capacity: u64) -> i64;
+    fn ceesafe_vz_platform_create(
+        aux: *u8,
+        auxLength: u64,
+        model: *u8,
+        modelLength: u64,
+        identity: *mut u8,
+        capacity: u64,
+    ) -> i64;
+    fn ceesafe_vz_create(config: *u8, length: u64) -> i64;
+    fn ceesafe_vz_install_begin(handle: i64, ipsw: *u8, length: u64) -> i64;
+    fn ceesafe_vz_install_poll(handle: i64, timeoutMs: u32) -> i64;
+    fn ceesafe_vz_control(handle: i64, what: u32, path: *u8, length: u64) -> i64;
+    fn ceesafe_vz_state(handle: i64) -> i64;
+    fn ceesafe_vz_wait(handle: i64, timeoutMs: u32) -> i64;
+    fn ceesafe_vz_run(handle: i64, window: u32, title: *u8, length: u64, width: u32, height: u32) -> i64;
+    fn ceesafe_vz_close(handle: i64);
+    fn ceesafe_vz_message(into: *mut u8, capacity: u64) -> i64;
+}
+
+/// What a macOS needs of its virtual machine on this Mac (`MacRestoreImage.requirements()`).
+public struct MacRequirements {
+    /// The hardware model, as the framework's bytes: `MacPlatform.create` takes them.
+    public hardwareModel: Vector<u8>;
+    /// The least CPUs.
+    public minimumCpus: u32;
+    /// The least memory, in MiB.
+    public minimumMemoryMib: u64;
+}
+
+/// A macOS install image (an IPSW): its version and what it needs of a virtual machine on this Mac.
+public struct MacRestoreImage {
+    private location: String;
+    private versionText: String;
+    private supported: bool;
+    private model: Vector<u8>;
+    private cpus: u32;
+    private memoryMib: u64;
+
+    /// Reads the image file at `path` (a leading `~` is the home folder): `NotFound` when it is not there,
+    /// `InvalidInput` when it is not an install image.
+    /// Safety: the runtime reads the path and writes at most `info`'s length during the call only.
+    public fn load(path: StringView) -> Result<MacRestoreImage, IoError> {
+        var info = Vector<u8>.create();
+        var capacity: usize = 65536;
+        loop {
+            if (info.resize(capacity, 0).isErr()) {
+                return Err(IoError.OutOfMemory);
+            }
+            let n = unsafe { ceesafe_vz_image_load(
+                path.ptr,
+                path.length as u64,
+                info.viewMut().ptr,
+                info.length as u64,
+            ) };
+            if (n < 0) {
+                return Err(HostServices.hostError(n));
+            }
+            let needed = truncate<usize>(n);
+            if (needed <= info.length) {
+                info.truncate(needed);
+                break;
+            }
+            capacity = needed;
+        }
+        return MacRestoreImage.describe(info.view());
+    }
+
+    /// The newest image this Mac supports, as Apple's servers name it, with its requirements and version, without
+    /// downloading it: `url()` is where to download it from.
+    /// Safety: the runtime writes at most `info`'s length during the call only.
+    public fn latest() -> Result<MacRestoreImage, IoError> {
+        var info = Vector<u8>.create();
+        var capacity: usize = 65536;
+        loop {
+            if (info.resize(capacity, 0).isErr()) {
+                return Err(IoError.OutOfMemory);
+            }
+            let n = unsafe { ceesafe_vz_image_latest(info.viewMut().ptr, info.length as u64) };
+            if (n < 0) {
+                return Err(HostServices.hostError(n));
+            }
+            let needed = truncate<usize>(n);
+            if (needed <= info.length) {
+                info.truncate(needed);
+                break;
+            }
+            capacity = needed;
+        }
+        return MacRestoreImage.describe(info.view());
+    }
+
+    /// The URL of the newest image this Mac supports, for the program to download (`latest().url()`).
+    public fn latestUrl() -> Result<String, IoError> {
+        let image = MacRestoreImage.latest()?;
+        return Ok(image.url());
+    }
+
+    /// The runtime's description: flags, CPUs, MiB, three lengths, then the URL, the version and the model.
+    fn describe(info: Slice<u8>) -> Result<MacRestoreImage, IoError> {
+        if (info.length < 32) {
+            return Err(IoError.InvalidInput);
+        }
+        let urlLength = info.readLE<u32>(16) as usize;
+        let versionLength = info.readLE<u32>(20) as usize;
+        let modelLength = info.readLE<u32>(24) as usize;
+        if (32 + urlLength + versionLength + modelLength != info.length) {
+            return Err(IoError.InvalidInput);
+        }
+        let versionAt = 32 + urlLength;
+        let modelAt = versionAt + versionLength;
+        let urlText = StringView.fromUtf8(info[32..versionAt]) ?? { return Err(IoError.InvalidInput); };
+        let versionView = StringView.fromUtf8(info[versionAt..modelAt]) ?? { return Err(IoError.InvalidInput); };
+        var location = String.create();
+        var versionText = String.create();
+        var model = Vector<u8>.create();
+        if (location.append(urlText).isErr() || versionText.append(versionView).isErr() ||
+            model.extend(info[modelAt..info.length]).isErr()) {
+            return Err(IoError.OutOfMemory);
+        }
+        return Ok(MacRestoreImage {
+            location: location,
+            versionText: versionText,
+            supported: (info.readLE<u32>(0) & 1) != 0,
+            model: model,
+            cpus: info.readLE<u32>(4),
+            memoryMib: info.readLE<u64>(8),
+        });
+    }
+
+    /// What a virtual machine of this macOS needs on this Mac; null when this Mac cannot run it.
+    public fn requirements(borrow this) -> MacRequirements? {
+        if (!this.supported) {
+            return null;
+        }
+        return Some(MacRequirements {
+            hardwareModel: this.model.clone()!,
+            minimumCpus: this.cpus,
+            minimumMemoryMib: this.memoryMib,
+        });
+    }
+
+    /// Its version and build: "26.1 (25B78)".
+    public fn version(borrow this) -> String => String.from(this.versionText.view())!;
+
+    /// Where it is: the file's path, or for `latest()` the URL to download it from.
+    public fn url(borrow this) -> String => String.from(this.location.view())!;
+}
+
+/// A virtual Mac's identity and NVRAM: its hardware model, its machine identifier (made once, as a Mac's serial
+/// number is) and its auxiliary storage file. `create` makes them; the program keeps `identity()` beside the machine
+/// and `open`s the platform again from it every time after.
+public struct MacPlatform {
+    private auxPath: String;
+    private identityBytes: Vector<u8>;
+
+    /// A new machine identifier, and a new auxiliary storage file at `auxPath` for `hardwareModel` (a restore image's
+    /// `requirements().hardwareModel`): `AlreadyExists` if the file is there, `InvalidInput` for bytes that are not
+    /// a hardware model, `Unsupported` for one this Mac cannot run.
+    /// Safety: the runtime reads the path and the model and writes at most `identity`'s length during the call only.
+    public fn create(auxPath: StringView, hardwareModel: Slice<u8>) -> Result<MacPlatform, IoError> {
+        var identity = Vector<u8>.create();
+        var path = String.create();
+        if (identity.resize(65536 + hardwareModel.length, 0).isErr() || path.append(auxPath).isErr()) {
+            return Err(IoError.OutOfMemory);
+        }
+        let n = unsafe { ceesafe_vz_platform_create(
+            auxPath.ptr,
+            auxPath.length as u64,
+            hardwareModel.ptr,
+            hardwareModel.length as u64,
+            identity.viewMut().ptr,
+            identity.length as u64,
+        ) };
+        if (n < 0) {
+            return Err(HostServices.hostError(n));
+        }
+        identity.truncate(truncate<usize>(n));
+        return Ok(MacPlatform { auxPath: path, identityBytes: identity });
+    }
+
+    /// The platform of a machine made before: its auxiliary storage file and the `identity()` it had. Nothing is read
+    /// here: `MacVirtualMachine.create` reads the file (`NotFound`) and the identity (`InvalidInput`).
+    public fn open(auxPath: StringView, identity: Slice<u8>) -> Result<MacPlatform, IoError> {
+        var path = String.create();
+        var bytes = Vector<u8>.create();
+        if (path.append(auxPath).isErr() || bytes.extend(identity).isErr()) {
+            return Err(IoError.OutOfMemory);
+        }
+        return Ok(MacPlatform { auxPath: path, identityBytes: bytes });
+    }
+
+    /// The hardware model and the machine identifier, as one opaque byte string (the runtime's layout) for the
+    /// program to keep beside the machine.
+    public fn identity(borrow this) -> Vector<u8> => this.identityBytes.clone()!;
+}
+
+/// A virtual machine's network: `nat(mac)`, the Mac's own connection shared (NAT, its DHCP and DNS), with the card's
+/// MAC address; or `none()`.
+public struct MacNetwork {
+    private shared: bool;
+    private address: [u8; 6];
+
+    /// The Mac's connection, shared: the guest's card has the MAC address `mac` (a unicast address).
+    public fn nat(mac: [u8; 6]) -> MacNetwork => MacNetwork { shared: true, address: mac };
+    /// No network.
+    public fn none() -> MacNetwork => MacNetwork { shared: false, address: [0u8; 6] };
+}
+
+/// A virtual machine's description, built with `create` and the other methods; nothing touches the system until
+/// `MacVirtualMachine.create`. Entropy and a memory balloon are always there; the Mac keyboard and trackpad are on
+/// by default.
+public struct MacVmConfig {
+    private platform: MacPlatform;
+    private cpus: u32;
+    private memoryMib: u64;
+    private flags: u32; // 1 the keyboard and trackpad, 2 sound output, 4 sound input, 8 a NAT network
+    private address: [u8; 6];
+    private disks: Vector<u8>;
+    private diskCount: u32;
+    private displays: Vector<u8>;
+    private displayCount: u32;
+    private shares: Vector<u8>;
+    private shareCount: u32;
+    private failed: bool; // a method ran out of memory: `MacVirtualMachine.create` says so
+
+    /// A machine of `platform`, `cpus` CPUs and `memoryMib` MiB of memory (checked by `MacVirtualMachine.create`).
+    public fn create(platform: MacPlatform, cpus: u32, memoryMib: u64) -> MacVmConfig => MacVmConfig {
+        platform: platform,
+        cpus: cpus,
+        memoryMib: memoryMib,
+        flags: 1,
+        address: [0u8; 6],
+        disks: Vector<u8>.create(),
+        diskCount: 0,
+        displays: Vector<u8>.create(),
+        displayCount: 0,
+        shares: Vector<u8>.create(),
+        shareCount: 0,
+        failed: false,
+    };
+
+    /// A length and the bytes.
+    fn putText(into: borrow mut Vector<u8>, text: Slice<u8>) -> bool =>
+        into.pushLE(truncate<u32>(text.length)).isOk() && into.extend(text).isOk();
+
+    /// A disk: a raw image file, read-only or not. The first is the boot disk.
+    public fn disk(this, path: StringView, readOnly: bool) -> MacVmConfig {
+        var c = this;
+        let flag = if (readOnly) 1u32 else 0;
+        if (c.disks.pushLE(flag).isErr() || !MacVmConfig.putText(mut c.disks, path.bytes())) {
+            c.failed = true;
+        }
+        c.diskCount += 1;
+        return c;
+    }
+
+    /// The network (`MacNetwork.nat(mac)` or `MacNetwork.none()`, the default).
+    public fn network(this, network: MacNetwork) -> MacVmConfig {
+        var c = this;
+        c.flags = (c.flags & ~8u32) | (if (network.shared) 8u32 else 0);
+        c.address = network.address;
+        return c;
+    }
+
+    /// A display of `width` by `height` pixels at `pixelsPerInch` (a Mac's: 144 for a Retina display, 80 else).
+    public fn display(this, width: u32, height: u32, pixelsPerInch: u32) -> MacVmConfig {
+        var c = this;
+        if (c.displays.pushLE(width).isErr() || c.displays.pushLE(height).isErr() ||
+            c.displays.pushLE(pixelsPerInch).isErr()) {
+            c.failed = true;
+        }
+        c.displayCount += 1;
+        return c;
+    }
+
+    /// A folder of the Mac shared with the guest, under the automount tag: it appears in the guest's Finder as `tag`.
+    /// Several may be given, each with a tag of its own.
+    public fn share(this, tag: StringView, folder: StringView, readOnly: bool) -> MacVmConfig {
+        var c = this;
+        let flag = if (readOnly) 1u32 else 0;
+        if (c.shares.pushLE(flag).isErr() || !MacVmConfig.putText(mut c.shares, tag.bytes()) ||
+            !MacVmConfig.putText(mut c.shares, folder.bytes())) {
+            c.failed = true;
+        }
+        c.shareCount += 1;
+        return c;
+    }
+
+    /// Virtio sound: the guest's output to the Mac's speakers, its input from the Mac's microphone.
+    public fn sound(this, output: bool, input: bool) -> MacVmConfig {
+        var c = this;
+        c.flags = (c.flags & ~6u32) | (if (output) 2u32 else 0) | (if (input) 4u32 else 0);
+        return c;
+    }
+
+    /// The Mac keyboard and trackpad (USB ones before macOS 14 and 13); on by default.
+    public fn keyboardAndTrackpad(this) -> MacVmConfig {
+        var c = this;
+        c.flags = c.flags | 1;
+        return c;
+    }
+
+    /// The runtime's encoding (ceesafe_rt_vz.c, `struct cee_vz_config`).
+    fn encode(borrow this) -> Result<Vector<u8>, AllocError> {
+        var b = Vector<u8>.create();
+        b.pushLE(1u32)?;
+        b.pushLE(this.cpus)?;
+        b.pushLE(this.memoryMib)?;
+        b.pushLE(this.flags)?;
+        b.extend(this.address[..])?;
+        b.pushLE(0u16)?;
+        if (!MacVmConfig.putText(mut b, this.platform.auxPath.view().bytes()) ||
+            !MacVmConfig.putText(mut b, this.platform.identityBytes.view())) {
+            return Err(AllocError.OutOfMemory);
+        }
+        b.pushLE(this.diskCount)?;
+        b.extend(this.disks.view())?;
+        b.pushLE(this.displayCount)?;
+        b.extend(this.displays.view())?;
+        b.pushLE(this.shareCount)?;
+        b.extend(this.shares.view())?;
+        return Ok(b);
+    }
+}
+
+/// A virtual machine's state (the framework's).
+public enum MacVmState {
+    Stopped,
+    Starting,
+    Running,
+    Pausing,
+    Paused,
+    Resuming,
+    Stopping,
+    Saving,
+    Restoring,
+    Error,
+}
+
+/// Why a virtual machine stopped.
+public enum MacVmStop {
+    /// The guest shut down (its own shutdown, or after `requestStop`).
+    GuestShutDown,
+    /// It was stopped at once (`stop()`, a window's close that the guest did not answer in 20 s), or never started.
+    Stopped,
+    /// It stopped with an error: the framework's text.
+    Error(String),
+}
+
+/// A macOS virtual machine (ADR 0305), made of a validated `MacVmConfig`. Its drop stops it at once and waits.
+///
+/// The machine lives on the main thread's queue: `runWindow` and `runHeadless` run on the main thread (the program's
+/// first) until the machine stops. Every other method is safe from any thread (the type is Send and Share): it runs
+/// its part on the main queue and waits, so while another thread calls it the main thread must be in `runWindow` or
+/// `runHeadless` (or in a call of this type).
+@noncopy
+public struct MacVirtualMachine {
+    private handle: i64;
+
+    /// Safety: the handle is the runtime's, given back once; the runtime refuses a stale one.
+    drop {
+        unsafe { ceesafe_vz_close(this.handle); }
+    }
+
+    /// The machine of `config`, validated: a configuration the framework refuses (0 CPUs, more memory than the Mac
+    /// has, a device it does not take) is `InvalidInput`, its reason in `lastErrorText()`; a missing file `NotFound`;
+    /// a program without the entitlement `PermissionDenied`.
+    /// Safety: the runtime reads the encoded configuration during the call only.
+    public fn create(config: borrow MacVmConfig) -> Result<MacVirtualMachine, IoError> {
+        if (config.failed) {
+            return Err(IoError.OutOfMemory);
+        }
+        let bytes = match (config.encode()) {
+            Ok(b) => b,
+            Err(_) => { return Err(IoError.OutOfMemory); }
+        };
+        let handle = unsafe { ceesafe_vz_create(bytes.view().ptr, bytes.length as u64) };
+        if (handle < 0) {
+            return Err(HostServices.hostError(handle));
+        }
+        return Ok(MacVirtualMachine { handle: handle });
+    }
+
+    /// Installs the macOS of the image file `ipsw` on the stopped machine's boot disk, calling `progress` with the
+    /// fraction done (0 to 1) a few times a second; it returns when the install has ended.
+    /// Safety: the runtime reads the path during the call only, and answers the polls from its own state.
+    public fn install(borrow this, ipsw: StringView, progress: borrow mut fn(f64) -> void) -> Result<void, IoError> {
+        let begun = unsafe { ceesafe_vz_install_begin(this.handle, ipsw.ptr, ipsw.length as u64) };
+        if (begun < 0) {
+            return Err(HostServices.hostError(begun));
+        }
+        loop {
+            let r = unsafe { ceesafe_vz_install_poll(this.handle, 250) };
+            if (r < 0) {
+                return Err(HostServices.hostError(r));
+            }
+            if (r == 1000001) {
+                progress(1.0);
+                return Ok();
+            }
+            progress((truncate<u32>(r) as f64) / 1000000.0);
+        }
+    }
+
+    /// A control: 1 start, 2 request stop, 3 stop, 4 pause, 5 resume, 6 save, 7 restore.
+    /// Safety: the runtime reads the path during the call only.
+    fn control(borrow this, what: u32, path: StringView) -> Result<void, IoError> {
+        let r = unsafe { ceesafe_vz_control(this.handle, what, path.ptr, path.length as u64) };
+        return if (r < 0) Err(HostServices.hostError(r)) else Ok();
+    }
+
+    /// Starts the machine; it returns once the machine runs.
+    public fn start(borrow this) -> Result<void, IoError> => this.control(1, "");
+    /// Presses the power button: the guest is asked to shut down (`waitUntilStopped` sees it).
+    public fn requestStop(borrow this) -> Result<void, IoError> => this.control(2, "");
+    /// Stops the machine at once, as pulling its plug would.
+    public fn stop(borrow this) -> Result<void, IoError> => this.control(3, "");
+    /// Pauses the running machine.
+    public fn pause(borrow this) -> Result<void, IoError> => this.control(4, "");
+    /// Resumes the paused machine.
+    public fn resume(borrow this) -> Result<void, IoError> => this.control(5, "");
+    /// Saves the paused machine's state to the file `path` (macOS 14 and later, else `Unsupported`); the file is tied
+    /// to this configuration.
+    public fn saveState(borrow this, path: StringView) -> Result<void, IoError> => this.control(6, path);
+    /// Restores a state `saveState` wrote, into the stopped machine, which is then paused (`resume` runs it); macOS 14
+    /// and later, else `Unsupported`.
+    public fn restoreState(borrow this, path: StringView) -> Result<void, IoError> => this.control(7, path);
+
+    /// Its state now; `Error` when the runtime cannot say.
+    /// Safety: the runtime only asks the framework.
+    public fn state(borrow this) -> MacVmState => match (unsafe { ceesafe_vz_state(this.handle) }) {
+        0 => MacVmState.Stopped,
+        1 => MacVmState.Running,
+        2 => MacVmState.Paused,
+        4 => MacVmState.Starting,
+        5 => MacVmState.Pausing,
+        6 => MacVmState.Resuming,
+        7 => MacVmState.Stopping,
+        8 => MacVmState.Saving,
+        9 => MacVmState.Restoring,
+        _ => MacVmState.Error,
+    };
+
+    /// The stop the runtime names (1 the guest, 2 stopped, 3 an error, whose text is this thread's message).
+    fn stopOf(code: i64) -> MacVmStop => match (code) {
+        1 => MacVmStop.GuestShutDown,
+        3 => MacVmStop.Error(MacVirtualMachine.lastErrorText()),
+        _ => MacVmStop.Stopped,
+    };
+
+    /// A failure's text: this thread's message, or the error's own words.
+    fn failureText(code: i64) -> String {
+        let said = MacVirtualMachine.lastErrorText();
+        if (said.length > 0) {
+            return said;
+        }
+        return String.from(HostServices.hostError(code).message())!;
+    }
+
+    /// Waits until the machine stops (null after `timeoutMs`; 0xFFFFFFFF waits with no limit): why it stopped. A
+    /// machine that is not running (never started, or already stopped) answers at once.
+    /// Safety: the runtime waits on its own state.
+    public fn waitUntilStopped(borrow this, timeoutMs: u32) -> Result<MacVmStop?, IoError> {
+        let r = unsafe { ceesafe_vz_wait(this.handle, timeoutMs) };
+        if (r < 0) {
+            return Err(HostServices.hostError(r));
+        }
+        if (r == 0) {
+            return Ok(null);
+        }
+        return Ok(Some(MacVirtualMachine.stopOf(r)));
+    }
+
+    /// On the main thread: a window of `title`, `width` by `height` points, that shows the machine and takes the
+    /// keyboard and trackpad (the guest's display follows its size on macOS 14), until the machine stops or the window
+    /// is closed; a close presses the power button and, if the guest has not shut down in 20 s, stops it at once.
+    /// Off the main thread, or where it is unsupported, `Error` with the reason.
+    /// Safety: the runtime reads the title during the call only.
+    public fn runWindow(borrow this, title: StringView, width: u32, height: u32) -> MacVmStop {
+        let r = unsafe { ceesafe_vz_run(this.handle, 1, title.ptr, title.length as u64, width, height) };
+        return if (r < 0) MacVmStop.Error(MacVirtualMachine.failureText(r)) else MacVirtualMachine.stopOf(r);
+    }
+
+    /// On the main thread, with no window: serves the machine until it stops (another thread controls it).
+    /// Safety: the runtime waits on its own state.
+    public fn runHeadless(borrow this) -> MacVmStop {
+        let r = unsafe { ceesafe_vz_run(this.handle, 0, "".ptr, 0, 0, 0) };
+        return if (r < 0) MacVmStop.Error(MacVirtualMachine.failureText(r)) else MacVirtualMachine.stopOf(r);
+    }
+
+    /// The framework's text (or the runtime's reason) for this thread's last call of these types that failed; empty
+    /// when there is none.
+    /// Safety: the runtime writes at most the vector's length and says the length it needs.
+    public fn lastErrorText() -> String {
+        var bytes = Vector<u8>.create();
+        loop {
+            let n = unsafe { ceesafe_vz_message(bytes.viewMut().ptr, bytes.length as u64) };
+            let needed = if (n < 0) 0 else truncate<usize>(n);
+            if (needed <= bytes.length) {
+                bytes.truncate(needed);
+                break;
+            }
+            if (bytes.resize(needed, 0).isErr()) {
+                return String.create();
+            }
+        }
+        var text = String.create();
+        match (StringView.fromUtf8(bytes.view())) {
+            Some(view) => {
+                if (text.append(view).isErr()) {
+                    return String.create();
+                }
+            }
+            null => {}
+        }
+        return text;
+    }
+}

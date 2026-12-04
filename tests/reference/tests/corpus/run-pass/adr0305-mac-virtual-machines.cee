@@ -1,0 +1,59 @@
+// macOS virtual machines (ADR 0305). A corpus program loads no install image and is not signed with
+// com.apple.security.virtualization, so it makes no machine: on an Apple silicon Mac the framework answers (a missing
+// image is NotFound, bytes that are not a hardware model InvalidInput, a machine of 0 CPUs or of more memory than any
+// Mac has InvalidInput, checked before the entitlement); elsewhere, and in the interpreter, every call is Unsupported.
+// Either way the program says so the same way. The builder is used in full; nothing touches the system before
+// MacVirtualMachine.create.
+
+// `missing`: the refusal expected is NotFound, else InvalidInput.
+fn said(r: Result<void, IoError>, missing: bool) -> StringView => match (r) {
+    Ok(_) => "made (a signed program with an image?)",
+    Err(IoError.Unsupported) => "refused or unsupported",
+    Err(IoError.NotFound) => if (missing) "refused or unsupported" else "another error",
+    Err(IoError.InvalidInput) => if (missing) "another error" else "refused or unsupported",
+    Err(_) => "another error",
+};
+
+fn image(path: StringView) -> Result<void, IoError> {
+    let loaded = MacRestoreImage.load(path)?;
+    let _ = loaded.version();
+    return Ok();
+}
+
+fn platform(model: Slice<u8>) -> Result<void, IoError> {
+    let _ = MacPlatform.create("/nonexistent-ceesafe-macvm/aux.img", model)?;
+    return Ok();
+}
+
+fn machine(cpus: u32, memoryMib: u64) -> Result<void, IoError> {
+    let identity = [0x43u8, 0x56, 0x5A, 0x31];
+    let made = MacPlatform.open("/nonexistent-ceesafe-macvm/aux.img", identity[..])?;
+    let config = MacVmConfig.create(made, cpus, memoryMib)
+        .disk("/nonexistent-ceesafe-macvm/disk.img", false)
+        .network(MacNetwork.nat([0x52u8, 0x54, 0, 1, 2, 3]))
+        .display(1920, 1200, 144)
+        .share("Home", "/nonexistent-ceesafe-macvm/shared", true)
+        .sound(true, false)
+        .keyboardAndTrackpad();
+    let vm = MacVirtualMachine.create(config)?;
+    let _ = vm.state();
+    return Ok();
+}
+
+fn main() {
+    let bytes = [1u8, 2, 3];
+    Console.writeLine(said(image("/nonexistent-ceesafe-macvm/UniversalMac.ipsw"), true));
+    Console.writeLine(said(platform(bytes[..]), false));
+    Console.writeLine(said(machine(0, 4096), false));
+    Console.writeLine(said(machine(2, 0xFFFFFFFFFFFu64), false));
+    let identity = MacPlatform.open("aux.img", bytes[..]).map((p) => p.identity().length);
+    Console.writeLine(match (identity) {
+        Ok(3) => "identity kept",
+        _ => "identity lost",
+    });
+}
+// expect-stdout: refused or unsupported
+// expect-stdout: refused or unsupported
+// expect-stdout: refused or unsupported
+// expect-stdout: refused or unsupported
+// expect-stdout: identity kept

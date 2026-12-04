@@ -5077,6 +5077,48 @@ Diagnostics: none new.
   (the interpreter's `File.openFlags` models read, write, append, truncate, create and exclusive); Windows is a later
   step (ADR 0299 §2.6).
 
+### 26.28 macOS virtual machines (ADR 0305)
+
+lib/std `macvm.cee`: macOS guests on Apple silicon through Apple's Virtualization.framework.
+
+- **`MacRestoreImage`**: `load(path)` reads an install image (an IPSW; `NotFound`, `InvalidInput` for a file that is
+  not one); `latest()` names the newest this Mac supports without downloading it, `latestUrl()` its URL;
+  `requirements() -> MacRequirements?` (`hardwareModel: Vector<u8>`, `minimumCpus: u32`, `minimumMemoryMib: u64`;
+  null when this Mac cannot run that macOS); `version() -> String` ("26.1 (25B78)"); `url() -> String`.
+- **`MacPlatform`**: `create(auxPath, hardwareModel)` makes a machine identifier and the auxiliary storage file (the
+  machine's NVRAM; `AlreadyExists` when the file is there, `InvalidInput` for bytes that are not a hardware model,
+  `Unsupported` for one this Mac cannot run); `identity() -> Vector<u8>`, the hardware model and machine identifier
+  as one opaque byte string of the runtime's layout, which the program keeps; `open(auxPath, identity)` takes them
+  back (read by `MacVirtualMachine.create`).
+- **`MacVmConfig`**: a builder, `create(platform, cpus, memoryMib)`, then `.disk(path, readOnly)` (raw images, the
+  first the boot disk), `.network(MacNetwork.nat(mac) | MacNetwork.none())`, `.display(width, height,
+  pixelsPerInch)`, `.share(tag, folder, readOnly)` (each a folder in the guest's Finder, under the automount tag),
+  `.sound(output, input)`, `.keyboardAndTrackpad()` (the Mac's, on by default; USB ones before macOS 14 and 13).
+  Entropy and a memory balloon are always there. Nothing touches the system before `MacVirtualMachine.create`.
+- **`MacVirtualMachine`** (`@noncopy`, Send and Share; its drop stops the machine at once and waits): `create(config)`
+  validates (a size or device the framework refuses is `InvalidInput`, the CPUs and memory checked first against
+  the framework's limits and the Mac's memory); `install(ipsw, progress)`, `progress` a `fn(f64)` called with the
+  fraction done; `start()`, `requestStop()` (the power button), `stop()` (at once), `pause()`, `resume()`,
+  `saveState(path)` (a paused machine) and `restoreState(path)` (into a stopped one, which is then paused), macOS 14
+  and later, else `Unsupported`; `state() -> MacVmState` (`Stopped`, `Starting`, `Running`, `Pausing`, `Paused`,
+  `Resuming`, `Stopping`, `Saving`, `Restoring`, `Error`); `waitUntilStopped(timeoutMs) -> Result<MacVmStop?,
+  IoError>` (null after the time; `MacVmStop` is `GuestShutDown`, `Stopped` — at once, or never started — or
+  `Error(text)`); `runWindow(title, width, height) -> MacVmStop` and `runHeadless() -> MacVmStop`, on the main thread
+  only, the application's loop with a window of the machine's view (keyboard and trackpad; the guest's display
+  follows the window on macOS 14) or none, until the machine stops or the window is closed (then `requestStop`, and
+  `stop` if the guest has not stopped in 20 s); `lastErrorText() -> String`, the framework's text for this thread's
+  last failed call.
+- **Threads**: the machine lives on the main queue (a view needs it). A call on the main thread runs there and waits
+  running the main run loop; a call on another thread runs its part on the main queue and waits, so the main thread
+  must then be serving it (in `runWindow`, `runHeadless` or a call of these types).
+- **Systems**: `ceesafe_rt_vz.c`, linked into a program that uses it, loads Virtualization.framework (and AppKit for
+  the window) with dlopen. The program needs the `com.apple.security.virtualization` entitlement (ADR 0295's
+  signing): without it `create` and the framework's image calls are `PermissionDenied`. On other systems, Intel
+  Macs, before macOS 12 and in the interpreter every call that reaches the system is `Unsupported`.
+- **Errors**: `PermissionDenied`, `InvalidInput`, `NotFound`, `AlreadyExists`, `StorageFull`, `Unsupported`,
+  `OutOfMemory`; `Other(errno)` for the framework's other errors. `IoError` carries no text: the framework's is
+  `MacVirtualMachine.lastErrorText()`.
+
 ## 27. Raw pointers and `unsafe` (M8a)
 
 The contract that unsafe code must keep, and what the compiler and the interpreter check, is in

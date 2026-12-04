@@ -97,6 +97,14 @@
 - [struct Random](#struct-random)
 - [struct IsolationReport](#struct-isolationreport)
 - [struct Isolation](#struct-isolation)
+- [struct MacRequirements](#struct-macrequirements)
+- [struct MacRestoreImage](#struct-macrestoreimage)
+- [struct MacPlatform](#struct-macplatform)
+- [struct MacNetwork](#struct-macnetwork)
+- [struct MacVmConfig](#struct-macvmconfig)
+- [enum MacVmState](#enum-macvmstate)
+- [enum MacVmStop](#enum-macvmstop)
+- [struct MacVirtualMachine](#struct-macvirtualmachine)
 - [interface MappedRead](#interface-mappedread)
 - [struct SharedMapping](#struct-sharedmapping)
 - [struct ReadOnlyMapping](#struct-readonlymapping)
@@ -4946,6 +4954,385 @@ allocated and moved into its captures (ADR 0290). They are counted in what it le
 has ended or crashed, or is not a live isolated child begun on this thread, is left as it is. Too few bytes and
 a crash counts less than it leaks; too many and a program that recycles on `leakedBytes` does so sooner.
 Safety: the runtime only adds to a count of the child's, if it finds the child.
+
+## struct MacRequirements
+
+```ceesafe
+public struct MacRequirements {
+    public hardwareModel: Vector<u8>;
+    public minimumCpus: u32;
+    public minimumMemoryMib: u64;
+}
+```
+
+What a macOS needs of its virtual machine on this Mac (`MacRestoreImage.requirements()`).
+
+## struct MacRestoreImage
+
+```ceesafe
+public struct MacRestoreImage
+```
+
+A macOS install image (an IPSW): its version and what it needs of a virtual machine on this Mac.
+
+### MacRestoreImage.load
+
+```ceesafe
+public fn load(path: StringView) -> Result<MacRestoreImage, IoError>
+```
+
+Reads the image file at `path` (a leading `~` is the home folder): `NotFound` when it is not there,
+`InvalidInput` when it is not an install image.
+Safety: the runtime reads the path and writes at most `info`'s length during the call only.
+
+### MacRestoreImage.latest
+
+```ceesafe
+public fn latest() -> Result<MacRestoreImage, IoError>
+```
+
+The newest image this Mac supports, as Apple's servers name it, with its requirements and version, without
+downloading it: `url()` is where to download it from.
+Safety: the runtime writes at most `info`'s length during the call only.
+
+### MacRestoreImage.latestUrl
+
+```ceesafe
+public fn latestUrl() -> Result<String, IoError>
+```
+
+The URL of the newest image this Mac supports, for the program to download (`latest().url()`).
+
+### MacRestoreImage.requirements
+
+```ceesafe
+public fn requirements(borrow this) -> MacRequirements?
+```
+
+What a virtual machine of this macOS needs on this Mac; null when this Mac cannot run it.
+
+### MacRestoreImage.version
+
+```ceesafe
+public fn version(borrow this) -> String
+```
+
+Its version and build: "26.1 (25B78)".
+
+### MacRestoreImage.url
+
+```ceesafe
+public fn url(borrow this) -> String
+```
+
+Where it is: the file's path, or for `latest()` the URL to download it from.
+
+## struct MacPlatform
+
+```ceesafe
+public struct MacPlatform
+```
+
+A virtual Mac's identity and NVRAM: its hardware model, its machine identifier (made once, as a Mac's serial
+number is) and its auxiliary storage file. `create` makes them; the program keeps `identity()` beside the machine
+and `open`s the platform again from it every time after.
+
+### MacPlatform.create
+
+```ceesafe
+public fn create(auxPath: StringView, hardwareModel: Slice<u8>) -> Result<MacPlatform, IoError>
+```
+
+A new machine identifier, and a new auxiliary storage file at `auxPath` for `hardwareModel` (a restore image's
+`requirements().hardwareModel`): `AlreadyExists` if the file is there, `InvalidInput` for bytes that are not
+a hardware model, `Unsupported` for one this Mac cannot run.
+Safety: the runtime reads the path and the model and writes at most `identity`'s length during the call only.
+
+### MacPlatform.open
+
+```ceesafe
+public fn open(auxPath: StringView, identity: Slice<u8>) -> Result<MacPlatform, IoError>
+```
+
+The platform of a machine made before: its auxiliary storage file and the `identity()` it had. Nothing is read
+here: `MacVirtualMachine.create` reads the file (`NotFound`) and the identity (`InvalidInput`).
+
+### MacPlatform.identity
+
+```ceesafe
+public fn identity(borrow this) -> Vector<u8>
+```
+
+The hardware model and the machine identifier, as one opaque byte string (the runtime's layout) for the
+program to keep beside the machine.
+
+## struct MacNetwork
+
+```ceesafe
+public struct MacNetwork
+```
+
+A virtual machine's network: `nat(mac)`, the Mac's own connection shared (NAT, its DHCP and DNS), with the card's
+MAC address; or `none()`.
+
+### MacNetwork.nat
+
+```ceesafe
+public fn nat(mac: [u8; 6]) -> MacNetwork
+```
+
+The Mac's connection, shared: the guest's card has the MAC address `mac` (a unicast address).
+
+### MacNetwork.none
+
+```ceesafe
+public fn none() -> MacNetwork
+```
+
+No network.
+
+## struct MacVmConfig
+
+```ceesafe
+public struct MacVmConfig
+```
+
+A virtual machine's description, built with `create` and the other methods; nothing touches the system until
+`MacVirtualMachine.create`. Entropy and a memory balloon are always there; the Mac keyboard and trackpad are on
+by default.
+
+### MacVmConfig.create
+
+```ceesafe
+public fn create(platform: MacPlatform, cpus: u32, memoryMib: u64) -> MacVmConfig
+```
+
+A machine of `platform`, `cpus` CPUs and `memoryMib` MiB of memory (checked by `MacVirtualMachine.create`).
+
+### MacVmConfig.disk
+
+```ceesafe
+public fn disk(this, path: StringView, readOnly: bool) -> MacVmConfig
+```
+
+A disk: a raw image file, read-only or not. The first is the boot disk.
+
+### MacVmConfig.network
+
+```ceesafe
+public fn network(this, network: MacNetwork) -> MacVmConfig
+```
+
+The network (`MacNetwork.nat(mac)` or `MacNetwork.none()`, the default).
+
+### MacVmConfig.display
+
+```ceesafe
+public fn display(this, width: u32, height: u32, pixelsPerInch: u32) -> MacVmConfig
+```
+
+A display of `width` by `height` pixels at `pixelsPerInch` (a Mac's: 144 for a Retina display, 80 else).
+
+### MacVmConfig.share
+
+```ceesafe
+public fn share(this, tag: StringView, folder: StringView, readOnly: bool) -> MacVmConfig
+```
+
+A folder of the Mac shared with the guest, under the automount tag: it appears in the guest's Finder as `tag`.
+Several may be given, each with a tag of its own.
+
+### MacVmConfig.sound
+
+```ceesafe
+public fn sound(this, output: bool, input: bool) -> MacVmConfig
+```
+
+Virtio sound: the guest's output to the Mac's speakers, its input from the Mac's microphone.
+
+### MacVmConfig.keyboardAndTrackpad
+
+```ceesafe
+public fn keyboardAndTrackpad(this) -> MacVmConfig
+```
+
+The Mac keyboard and trackpad (USB ones before macOS 14 and 13); on by default.
+
+## enum MacVmState
+
+```ceesafe
+public enum MacVmState {
+    Stopped,
+    Starting,
+    Running,
+    Pausing,
+    Paused,
+    Resuming,
+    Stopping,
+    Saving,
+    Restoring,
+    Error,
+}
+```
+
+A virtual machine's state (the framework's).
+
+## enum MacVmStop
+
+```ceesafe
+public enum MacVmStop {
+    GuestShutDown,
+    Stopped,
+    Error(String),
+}
+```
+
+Why a virtual machine stopped.
+
+## struct MacVirtualMachine
+
+```ceesafe
+@noncopy
+public struct MacVirtualMachine {
+    drop { … }
+}
+```
+
+A macOS virtual machine (ADR 0305), made of a validated `MacVmConfig`. Its drop stops it at once and waits.
+
+The machine lives on the main thread's queue: `runWindow` and `runHeadless` run on the main thread (the program's
+first) until the machine stops. Every other method is safe from any thread (the type is Send and Share): it runs
+its part on the main queue and waits, so while another thread calls it the main thread must be in `runWindow` or
+`runHeadless` (or in a call of this type).
+
+### MacVirtualMachine.create
+
+```ceesafe
+public fn create(config: borrow MacVmConfig) -> Result<MacVirtualMachine, IoError>
+```
+
+The machine of `config`, validated: a configuration the framework refuses (0 CPUs, more memory than the Mac
+has, a device it does not take) is `InvalidInput`, its reason in `lastErrorText()`; a missing file `NotFound`;
+a program without the entitlement `PermissionDenied`.
+Safety: the runtime reads the encoded configuration during the call only.
+
+### MacVirtualMachine.install
+
+```ceesafe
+public fn install(borrow this, ipsw: StringView, progress: borrow mut fn(f64) -> void) -> Result<void, IoError>
+```
+
+Installs the macOS of the image file `ipsw` on the stopped machine's boot disk, calling `progress` with the
+fraction done (0 to 1) a few times a second; it returns when the install has ended.
+Safety: the runtime reads the path during the call only, and answers the polls from its own state.
+
+### MacVirtualMachine.start
+
+```ceesafe
+public fn start(borrow this) -> Result<void, IoError>
+```
+
+Starts the machine; it returns once the machine runs.
+
+### MacVirtualMachine.requestStop
+
+```ceesafe
+public fn requestStop(borrow this) -> Result<void, IoError>
+```
+
+Presses the power button: the guest is asked to shut down (`waitUntilStopped` sees it).
+
+### MacVirtualMachine.stop
+
+```ceesafe
+public fn stop(borrow this) -> Result<void, IoError>
+```
+
+Stops the machine at once, as pulling its plug would.
+
+### MacVirtualMachine.pause
+
+```ceesafe
+public fn pause(borrow this) -> Result<void, IoError>
+```
+
+Pauses the running machine.
+
+### MacVirtualMachine.resume
+
+```ceesafe
+public fn resume(borrow this) -> Result<void, IoError>
+```
+
+Resumes the paused machine.
+
+### MacVirtualMachine.saveState
+
+```ceesafe
+public fn saveState(borrow this, path: StringView) -> Result<void, IoError>
+```
+
+Saves the paused machine's state to the file `path` (macOS 14 and later, else `Unsupported`); the file is tied
+to this configuration.
+
+### MacVirtualMachine.restoreState
+
+```ceesafe
+public fn restoreState(borrow this, path: StringView) -> Result<void, IoError>
+```
+
+Restores a state `saveState` wrote, into the stopped machine, which is then paused (`resume` runs it); macOS 14
+and later, else `Unsupported`.
+
+### MacVirtualMachine.state
+
+```ceesafe
+public fn state(borrow this) -> MacVmState
+```
+
+Its state now; `Error` when the runtime cannot say.
+Safety: the runtime only asks the framework.
+
+### MacVirtualMachine.waitUntilStopped
+
+```ceesafe
+public fn waitUntilStopped(borrow this, timeoutMs: u32) -> Result<MacVmStop?, IoError>
+```
+
+Waits until the machine stops (null after `timeoutMs`; 0xFFFFFFFF waits with no limit): why it stopped. A
+machine that is not running (never started, or already stopped) answers at once.
+Safety: the runtime waits on its own state.
+
+### MacVirtualMachine.runWindow
+
+```ceesafe
+public fn runWindow(borrow this, title: StringView, width: u32, height: u32) -> MacVmStop
+```
+
+On the main thread: a window of `title`, `width` by `height` points, that shows the machine and takes the
+keyboard and trackpad (the guest's display follows its size on macOS 14), until the machine stops or the window
+is closed; a close presses the power button and, if the guest has not shut down in 20 s, stops it at once.
+Off the main thread, or where it is unsupported, `Error` with the reason.
+Safety: the runtime reads the title during the call only.
+
+### MacVirtualMachine.runHeadless
+
+```ceesafe
+public fn runHeadless(borrow this) -> MacVmStop
+```
+
+On the main thread, with no window: serves the machine until it stops (another thread controls it).
+Safety: the runtime waits on its own state.
+
+### MacVirtualMachine.lastErrorText
+
+```ceesafe
+public fn lastErrorText() -> String
+```
+
+The framework's text (or the runtime's reason) for this thread's last call of these types that failed; empty
+when there is none.
+Safety: the runtime writes at most the vector's length and says the length it needs.
 
 ## interface MappedRead
 

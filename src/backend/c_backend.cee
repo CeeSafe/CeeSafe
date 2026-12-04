@@ -243,6 +243,9 @@ fn generateC(
         if (containsBytes(mainText.view(), "ceesafe_vnet_")) {
             out.push(runtimeFile(17, "")?)?; // virtual network interfaces (type-system.md §26.26, ADR 0300)
         }
+        if (containsBytes(mainText.view(), "ceesafe_vz_")) {
+            out.push(runtimeFile(18, "")?)?; // macOS virtual machines (type-system.md §26.28, ADR 0305)
+        }
     }
     if (hasHeader) {
         out.push(CFile { name: copyBytes(exportsHeaderName)?, text: header })?;

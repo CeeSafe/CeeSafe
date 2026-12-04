@@ -2337,6 +2337,32 @@ int64_t ceesafe_vnet_write(int64_t handle, const uint8_t *frame, uint64_t length
 int64_t ceesafe_vnet_wait(int64_t handle, uint32_t timeout_ms);
 void ceesafe_vnet_stop(int64_t handle);
 int64_t ceesafe_vnet_bridgeable(uint8_t *into, uint64_t capacity);
+/* macOS virtual machines (ADR 0305, ceesafe_rt_vz.c; Virtualization.framework on Apple silicon, -EOPNOTSUPP
+ * elsewhere). Errors are negated errnos (EACCES: no com.apple.security.virtualization; EINVAL: refused by the
+ * framework), the framework's text left as the calling thread's message (ceesafe_vz_message: its length, the bytes
+ * when they fit). image_load (a file) and image_latest (the newest this Mac supports, fetched without the image) write
+ * `info`: flags (u32, 1: requirements present), the least CPUs (u32), the least memory in MiB (u64), the lengths
+ * (u32) of the URL or path, the version text and the hardware model, 4 zero, then those bytes; the result is the
+ * length it needs. platform_create makes the auxiliary storage file and writes the identity (the runtime's layout),
+ * its length the result. create takes a configuration as macvm.cee encodes it and returns a handle. control: 1
+ * start, 2 request stop, 3 stop, 4 pause, 5 resume, 6 save to `path`, 7 restore from it. state: VZVirtualMachineState.
+ * wait (UINT32_MAX: no limit) and run (window 1: a window of `title`; 0: none; the main thread) give the stop: 0 none
+ * yet, 1 the guest shut down, 2 stopped, 3 an error (its text the message). install_poll: the progress in millionths
+ * while it runs, 1000001 once it has ended well. close stops the machine and waits. */
+int64_t ceesafe_vz_image_load(const uint8_t *path, uint64_t length, uint8_t *info, uint64_t capacity);
+int64_t ceesafe_vz_image_latest(uint8_t *info, uint64_t capacity);
+int64_t ceesafe_vz_platform_create(const uint8_t *aux, uint64_t aux_length, const uint8_t *model, uint64_t model_length,
+                                   uint8_t *identity, uint64_t capacity);
+int64_t ceesafe_vz_create(const uint8_t *bytes, uint64_t length);
+int64_t ceesafe_vz_install_begin(int64_t handle, const uint8_t *ipsw, uint64_t length);
+int64_t ceesafe_vz_install_poll(int64_t handle, uint32_t timeout_ms);
+int64_t ceesafe_vz_control(int64_t handle, uint32_t what, const uint8_t *path, uint64_t length);
+int64_t ceesafe_vz_state(int64_t handle);
+int64_t ceesafe_vz_wait(int64_t handle, uint32_t timeout_ms);
+int64_t ceesafe_vz_run(int64_t handle, uint32_t window, const uint8_t *title, uint64_t length, uint32_t width,
+                       uint32_t height);
+void ceesafe_vz_close(int64_t handle);
+int64_t ceesafe_vz_message(uint8_t *into, uint64_t capacity);
 /* A socket's own (peer 0) or its peer's (peer 1) address: its 16 bytes and scope written, the result
  * (family << 16) | port, or a negated errno. IPv4-mapped IPv6 addresses are reported as IPv4. */
 int64_t ceesafe_async_socket_name(int32_t fd, uint32_t peer, uint8_t *bytes, uint32_t *scope);

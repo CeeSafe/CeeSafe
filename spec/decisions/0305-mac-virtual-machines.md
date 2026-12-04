@@ -1,7 +1,17 @@
 # ADR 0305 — macOS virtual machines (Apple's Virtualization framework)
 
-- Status: **Accepted** by the owner, 2026-12-04 ("Yes, I accept it as proposed"), its two questions as proposed.
-  Raised by CeeVM (`~/dev/CeeSafeApps/CeeVM`), a virtual machine manager written
+- Status: **Accepted** by the owner, 2026-12-04 ("Yes, I accept it as proposed"), its two questions as proposed;
+  §2.1 implemented for macOS 12 and later on Apple silicon, `Unsupported` elsewhere and in the interpreter; §2.2
+  later (type-system.md §26.28). As vmnet and AppKit are, Virtualization.framework is loaded with dlopen by the
+  runtime's `ceesafe_rt_vz.c`, which only a program that uses `macvm.cee` carries. Beside §2.1: `IoError` carries no
+  text, so the framework's is `MacVirtualMachine.lastErrorText()`; `MacRestoreImage.latest()` (the newest image's
+  requirements and version without downloading it, `url()` its URL, which `latestUrl()` returns) lets a program make
+  a platform before it has the image; `MacVmStop.Stopped` names a stop that is neither the guest's nor an error
+  (`stop()`, a window's close the guest did not answer in 20 s, a machine never started). `MacPlatform.open` reads
+  nothing: `MacVirtualMachine.create` reads the file (`NotFound`) and the identity (`InvalidInput`).
+  `restoreState` restores into a stopped machine, as the framework requires, which is then paused. A hardware model
+  this Mac cannot run is `Unsupported`. Without the entitlement the framework's image calls fail with errors of its
+  own; the runtime answers `PermissionDenied` then. Raised by CeeVM (`~/dev/CeeSafeApps/CeeVM`), a virtual machine manager written
   in CeeSafe: it runs Linux, Windows and FreeBSD guests on its own engine (Hypervisor.framework, its own devices), and
   its next phase is **macOS guests**, which Apple allows on Apple silicon only through **Virtualization.framework**
   (Parallels does the same: its `prl_macvm_app` uses some fifty `VZ*` classes). Its owner chose (2026-12-04) a std

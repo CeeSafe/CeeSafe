@@ -1,8 +1,9 @@
 # ADR 0304 — What an isolated resume costs: a slice's stack taken only for a pause, and polls that leave small loops inlined
 
-- Status: **Proposed**, 2026-12-04. Written at the owner's request ("Draft the isolation and polls ADR first"), from
+- Status: **Accepted** by the owner, 2026-12-04 ("I accept the proposed ADR 0304 Go ahead": §7's five questions as
+  recommended). Proposed the same day, written at the owner's request ("Draft the isolation and polls ADR first"), from
   httpserver's h2c profile against Hyper (CeeSafe.Web's Web ADR 0027 §7; httpserver's `CEESAFE_FINDINGS.md`, "What
-  the h2c profile against Hyper asks of CeeSafe"). Nothing here is decided: §7's questions are the owner's.
+  the h2c profile against Hyper asks of CeeSafe").
 - It revisits ADR 0189's question 2, which chose a pooled stack for every resume over the handoff "and revisit if
   httpserver's numbers with a slice show the switch in its profile". They now do, though the switch itself is the
   smaller part (§1.3).

@@ -3,6 +3,8 @@
 // receiver races each receive against the channel, as a QUIC listener does. Windows' IOCP reactor lost about one in
 // forty from ceesafec 0.83.0 (ADR 0191 §2.1: a busy executor collects completions between resumes, and a cancelled
 // receive whose completion was already collected was dropped); WSAPoll, epoll, kqueue and io_uring lost none.
+// About 30 s alone in the interpreter on an M-series Mac, past --timeout's 60 s with eight at once.
+// interp-timeout: 180
 // expect-stdout: datagrams received 2000 of 2000
 
 fn io<T>(r: Result<T, IoError>) -> Result<T, AsyncError> => match (r) {

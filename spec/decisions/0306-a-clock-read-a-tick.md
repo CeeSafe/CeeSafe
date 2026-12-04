@@ -151,3 +151,26 @@ slice starts from a kept reading), and never less.
    Recommended: yes. The alternative that keeps ADR 0193's accuracy exactly is the read at each resume, about 4 %.
 2. Include §2.2 (Windows: the counter's frequency read once)? Recommended: yes; it is independent and small.
 3. Leave CeeSafe.Web's deadlines (§2.3) to a Web ADR, passed on through httpserver's findings? Recommended: yes.
+
+## 8. Implementation notes (2026-12-04)
+
+Implemented on `adr/0306-a-clock-read-a-tick` from `main` at `cfacc43b` (0.95.49), as written.
+
+- **§2.1**: `cee_bound_tick`, one more each time the monitor wakes, before it reads the stamps; each executor's
+  `clock_ms` and `clock_tick`; `cee_slice_clock()`, which reads the clock again when the tick has moved, and also each
+  time when no monitor runs (`cee_bound_started` is 0: its thread could not be made), so that a reading is never
+  kept without a limit. `cee_slice_run_here` and `cee_slice_resume` take `since` from it; `cee_slice_continue` and
+  `cee_slice_poll` read the clock as before. The tick and the started flag are relaxed loads.
+- **§2.2**: `ceesafe_async_now` on Windows keeps the counter's frequency in a static, read once (relaxed; two threads
+  that race write the same value).
+- **§5's `early`** is `slice_check.py`'s sixteenth case: a 2 ms slice and a 100 ms bound; while two tasks pass a number
+  to and fro for 300 ms, an isolated unit waits 150 ms, then computes 90 ms; three runs, each must finish with no
+  overrun and at least 10 pauses. A build whose kept reading is never read again fails all three ("a task ran 153 ms
+  without waiting, past its bound of 100 ms"); this one passes. `slice_check` (16 cases) and `bound_check` pass on
+  macOS arm64 (33 cases) and Linux x86-64 (16 cases, on `rq`).
+- **Measured on `rq`** as §1.3, the final code against 0.95.49, interleaved: one worker on one CPU, 48 241, 48 905 and
+  48 295 requests a second (mean 48 480) against 46 729, 46 746 and 46 490 (mean 46 655), **+3.9 %**; 14.7 clock reads
+  a request, from 36.9.
+- **CI on the branch** (`25e0cb40` and the regenerated documents): checks, windows, freebsd and linux32 green (runs
+  47384660817, 47384669809, 47384677848, 47384686860).
+- httpserver's packages' tests pass with this compiler (auth 9, root 33, compress 3, vite 3, ws 3, otel 1, static 1).

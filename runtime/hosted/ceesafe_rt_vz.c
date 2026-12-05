@@ -2225,13 +2225,16 @@ struct cee_vz_input {
     char text[CEE_VZ_TEXT];
 };
 
-/* MacModifiers' bits (1 shift, 2 control, 4 option, 8 command, 16 caps lock, 32 fn) as NSEventModifierFlags. */
+/* MacModifiers' bits (1 shift, 2 control, 4 option, 8 command, 16 caps lock, 32 fn) as NSEventModifierFlags, with
+   the device-dependent bits a keyboard's events carry (IOKit's NX_DEVICEL*KEYMASK: the left key of each, and
+   NX_NONCOALSESCEDMASK): the framework's view takes the guest's key from those, and ignored a Shift or Command held
+   with the generic bits alone (CeeVM, 2026-12-05: "Terminal" typed as "terminal", Cmd-Space opened nothing). */
 static unsigned long cee_vz_flags(int64_t modifiers) {
-    unsigned long f = 0;
-    if (modifiers & 1) f |= 1ul << 17;
-    if (modifiers & 2) f |= 1ul << 18;
-    if (modifiers & 4) f |= 1ul << 19;
-    if (modifiers & 8) f |= 1ul << 20;
+    unsigned long f = 0x100ul;
+    if (modifiers & 1) f |= (1ul << 17) | 0x02ul;
+    if (modifiers & 2) f |= (1ul << 18) | 0x01ul;
+    if (modifiers & 4) f |= (1ul << 19) | 0x20ul;
+    if (modifiers & 8) f |= (1ul << 20) | 0x08ul;
     if (modifiers & 16) f |= 1ul << 16;
     if (modifiers & 32) f |= 1ul << 23;
     return f;

@@ -1,6 +1,7 @@
 # ADR 0318 — Files dropped on and dragged out of a macOS virtual machine's window
 
-- Status: **Proposed**, 2026-12-05. Raised by CeeVM: the owner chose drag and drop for macOS guests, both ways, after
+- Status: **Accepted** by the owner, 2026-12-05 ("Yes, I approve ADR 0318 with those defaults"), §5's defaults;
+  implemented the same day (§7). Raised by CeeVM: the owner chose drag and drop for macOS guests, both ways, after
   Windows guests had it (CeeVM's engine draws its own window, a `Window`, and uses ADR 0150 and ADR 0315). A macOS
   guest's window is not a `Window`: `MacVirtualMachine.runWindow` (ADR 0309) shows Apple's `VZVirtualMachineView` in a
   window of the runtime's own, and holds the program's first thread until the machine stops, so the program can call
@@ -93,3 +94,14 @@ loop {
 - On the owner's Mac with the macOS guest (CeeVM): a Finder drop onto the window arrives as `nextDrop`'s paths; with an
   offer of a promise, pressing in the window and leaving it starts the drag, Finder asks for the promise, the program
   writes and keeps it, and `nextDragEnd` says dropped.
+
+## 7. Implementation (2026-12-05)
+
+- `lib/std/macvm.cee`: `nextDrop`, `offerDrag`, `withdrawDrag`, `nextPromise`, `keepPromise`, `nextDragEnd` (§2.1).
+- `runtime/hosted/ceesafe_rt_vz.c`: `CeeSafeVmContainer` (the window's content: the machine's view inside it,
+  autoresized; a file-URL drop target; the drags' source), `CeeSafeVmPromiseDelegate`, the run loop's look at each
+  left-button event (the press kept, its drags following it, one outside the view with an offer starting the drag),
+  the queues under `cee_vz_lock`, the promises failed when the window goes; stubs elsewhere than macOS.
+- `src/interpreter/io.cee`: the five calls' signatures, Unsupported.
+- `tests/reference/tests/corpus/run-pass/adr0318-mac-vm-drag-and-drop.cee`, natively and in the interpreter.
+- The owner's check with CeeVM's macOS guest: §6.

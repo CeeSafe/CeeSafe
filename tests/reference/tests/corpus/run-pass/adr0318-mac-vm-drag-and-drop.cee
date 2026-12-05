@@ -1,0 +1,29 @@
+// Drops on and drags out of a macOS virtual machine's window (ADR 0318). A corpus program makes no machine (ADR 0309's
+// test says why): a configuration of 0 CPUs is refused before anything else, and where there is no framework every
+// call is Unsupported; the drag calls are reached only through such a machine. Either way the program says so the
+// same way.
+
+fn exchange(cpus: u32) -> Result<usize, IoError> {
+    let identity = [0x43u8, 0x56, 0x5A, 0x31];
+    let made = MacPlatform.open("/nonexistent-ceesafe-macvm/aux.img", identity[..])?;
+    let config = MacVmConfig.create(made, cpus, 4096);
+    let vm = MacVirtualMachine.create(config)?;
+    var promised = Vector<WindowPromised>.create();
+    promised.push(WindowPromised { name: String.from("report.pdf")!, folder: false })!;
+    vm.offerDrag(borrow WindowDragItems.Promises(promised))?;
+    vm.withdrawDrag();
+    var dropped: usize = 0;
+    match (vm.nextDrop()) { Some(paths) => { dropped = paths.length; } null => {} }
+    match (vm.nextPromise()) { Some(p) => { vm.keepPromise(p.id, true); } null => {} }
+    let _ = vm.nextDragEnd();
+    return Ok(dropped);
+}
+
+fn main() {
+    Console.writeLine(match (exchange(0)) {
+        Ok(_) => "made (a signed program?)",
+        Err(IoError.Unsupported) | Err(IoError.InvalidInput) => "refused or unsupported",
+        Err(_) => "another error",
+    });
+}
+// expect-stdout: refused or unsupported

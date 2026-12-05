@@ -2046,6 +2046,21 @@ fn cLibraryShape(name: Slice<u8>) -> StringView? {
     if (sameText(name, "ceesafe_vz_input")) {
         return "lulll:l";
     }
+    if (sameText(name, "ceesafe_vz_next_drop")) {
+        return "lPs:l"; // ADR 0318
+    }
+    if (sameText(name, "ceesafe_vz_offer_drag")) {
+        return "liPsu:l";
+    }
+    if (sameText(name, "ceesafe_vz_next_promise")) {
+        return "lPPs:l";
+    }
+    if (sameText(name, "ceesafe_vz_keep_promise")) {
+        return "lsi:l";
+    }
+    if (sameText(name, "ceesafe_vz_next_drag_end")) {
+        return "lP:l";
+    }
     if (sameText(name, "ceesafe_vz_port_read")) {
         return "lPsPsu:l"; // ADR 0312
     }
@@ -2608,8 +2623,10 @@ fn callC(
         sameText(n0, "ceesafe_vz_control") || sameText(n0, "ceesafe_vz_state") || sameText(n0, "ceesafe_vz_wait") ||
         sameText(n0, "ceesafe_vz_run") || sameText(n0, "ceesafe_vz_screenshot") || sameText(n0, "ceesafe_vz_input") ||
         sameText(n0, "ceesafe_vz_port_read") || sameText(n0, "ceesafe_vz_port_write") ||
-        sameText(n0, "ceesafe_vz_port_open")) {
-        // macOS virtual machines (ADRs 0309, 0310, 0312): the interpreter has no Virtualization.framework, so every call is
+        sameText(n0, "ceesafe_vz_port_open") || sameText(n0, "ceesafe_vz_next_drop") ||
+        sameText(n0, "ceesafe_vz_offer_drag") || sameText(n0, "ceesafe_vz_next_promise") ||
+        sameText(n0, "ceesafe_vz_keep_promise") || sameText(n0, "ceesafe_vz_next_drag_end")) {
+        // macOS virtual machines (ADRs 0309, 0310, 0312, 0318): the interpreter has no Virtualization.framework, so every call is
         // IoError.Unsupported; no machine is ever made, so `ceesafe_vz_close` is never reached with one, and there
         // is no message.
         return Ok(hostFailure(errnoFor(hostErrnos(), 95, 102, 130))); // EOPNOTSUPP

@@ -5110,7 +5110,7 @@ Diagnostics: none new.
   (the interpreter's `File.openFlags` models read, write, append, truncate, create and exclusive); Windows is a later
   step (ADR 0299 §2.6).
 
-### 26.28 macOS virtual machines (ADRs 0309, 0310, 0312)
+### 26.28 macOS virtual machines (ADRs 0309, 0310, 0312, 0318)
 
 lib/std `macvm.cee`: macOS guests on Apple silicon through Apple's Virtualization.framework.
 
@@ -5166,6 +5166,15 @@ lib/std `macvm.cee`: macOS guests on Apple silicon through Apple's Virtualizatio
   `writePort(name, bytes)` queues bytes for it (1 MiB, then `StorageFull`), `portIsOpen(name) -> bool` says whether a
   program in the guest holds it; `NotFound` for another name; macOS 13 and later, else `Unsupported`. The runtime
   joins each port to two pipes (`VZFileHandleSerialPortAttachment`); the console's delegate tells it the opens.
+- **Drops and drags (ADR 0318)**, on any thread, while `runWindow` shows the machine: `vm.nextDrop()` is the paths of
+  the next files dropped on its window (`Vector<String>?`, files only, at most 64 queued); `vm.offerDrag(items: borrow
+  WindowDragItems)` gives what the window drags out when the pointer leaves the machine's view with the left button
+  held (pressed in the view): the runtime starts that drag from the event itself (an offer is used once, a new one
+  replaces it; `InvalidInput` for no item, more than 4096, or a name that is not one); `vm.withdrawDrag()` takes it
+  back. `vm.nextPromise()`, `vm.keepPromise(id, written)` and `vm.nextDragEnd()` are §26.13's (ADR 0315) on the
+  machine; its promises fail by themselves after 10 minutes, or when its window goes. The guest still holds its button
+  after the drag: the program releases it (`key`, then `button`). The window's content is a container view of the
+  runtime's around the framework's view, a file-URL drop target and the drag's source.
 
 ## 27. Raw pointers and `unsafe` (M8a)
 

@@ -2383,6 +2383,16 @@ int64_t ceesafe_vz_message(uint8_t *into, uint64_t capacity);
  * down), 4 a scroll of (a, b) lines (b < 0 down; -EOPNOTSUPP: the view takes none); 0 or a negated errno. */
 int64_t ceesafe_vz_screenshot(int64_t handle, uint8_t *pixels, uint64_t capacity);
 int64_t ceesafe_vz_input(int64_t handle, uint32_t kind, int64_t a, int64_t b, int64_t c);
+/* ADR 0318: drops on and drags out of the machine's window, any thread. next_drop: the next drop's paths, each
+ * followed by a zero byte, into `buffer`: their length, 0 for none, a length over `capacity` leaving it queued.
+ * offer_drag: the items the next drag out holds (kind 0 paths, 1 promises; ADR 0315's encoding), count 0 for none.
+ * next_promise: a promise's path (no zero byte) and fields id, drag, index, folder, as next_drop's. keep_promise: the
+ * target told. next_drag_end: 1 dropped, 0 not, -1 none, the drag's number at *drag. */
+int64_t ceesafe_vz_next_drop(int64_t handle, uint8_t *buffer, uint64_t capacity);
+int64_t ceesafe_vz_offer_drag(int64_t handle, int32_t kind, const uint8_t *items, uint64_t length, uint32_t count);
+int64_t ceesafe_vz_next_promise(int64_t handle, uint64_t *fields, uint8_t *buffer, uint64_t capacity);
+int64_t ceesafe_vz_keep_promise(int64_t handle, uint64_t id, int32_t written);
+int64_t ceesafe_vz_next_drag_end(int64_t handle, uint64_t *drag);
 /* ADR 0312: a machine's console ports, by name. port_read: what the guest wrote, at most `capacity` bytes, waiting up
  * to timeout_ms (0 when none came); port_write: bytes for the guest, buffered (up to 1 MiB, -ENOSPC); port_open: 1
  * when a program in the guest holds the port, else 0. -ENOENT for a name that is not a port. */

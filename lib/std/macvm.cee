@@ -27,6 +27,11 @@ extern "C" {
     fn ceesafe_vz_close(handle: i64);
     fn ceesafe_vz_message(into: *mut u8, capacity: u64) -> i64;
     fn ceesafe_vz_screenshot(handle: i64, pixels: *mut u8, capacity: u64) -> i64;
+    fn ceesafe_vz_next_drop(handle: i64, buffer: *mut u8, capacity: u64) -> i64;
+    fn ceesafe_vz_offer_drag(handle: i64, kind: i32, items: *u8, length: u64, count: u32) -> i64;
+    fn ceesafe_vz_next_promise(handle: i64, fields: *mut u64, buffer: *mut u8, capacity: u64) -> i64;
+    fn ceesafe_vz_keep_promise(handle: i64, id: u64, written: i32) -> i64;
+    fn ceesafe_vz_next_drag_end(handle: i64, drag: *mut u64) -> i64;
     fn ceesafe_vz_input(handle: i64, kind: u32, a: i64, b: i64, c: i64) -> i64;
     fn ceesafe_vz_port_read(handle: i64, name: *u8, length: u64, into: *mut u8, capacity: u64, timeoutMs: u32) -> i64;
     fn ceesafe_vz_port_write(handle: i64, name: *u8, length: u64, bytes: *u8, count: u64) -> i64;
@@ -612,6 +617,160 @@ public struct MacVirtualMachine {
     public fn runHeadless(borrow this) -> MacVmStop {
         let r = unsafe { ceesafe_vz_run(this.handle, 0, "".ptr, 0, 0, 0) };
         return if (r < 0) MacVmStop.Error(MacVirtualMachine.failureText(r)) else MacVirtualMachine.stopOf(r);
+    }
+
+    /// The paths of the next files dropped on the machine's window (ADR 0318), or null; any thread, never blocking.
+    /// Only `runWindow`'s window takes drops; a machine not in it, or elsewhere than macOS, has none.
+    /// Safety: the runtime writes at most `buffer`'s length and says the length it needs.
+    public fn nextDrop(borrow this) -> Vector<String>? {
+        var buffer = Vector<u8>.create();
+        loop {
+            let r = unsafe { ceesafe_vz_next_drop(this.handle, buffer.viewMut().ptr, buffer.length as u64) };
+            if (r <= 0) {
+                return null;
+            }
+            let needed = truncate<usize>(r);
+            if (needed > buffer.length) {
+                if (buffer.resize(needed, 0).isErr()) {
+                    return null;
+                }
+                continue;
+            }
+            var paths = Vector<String>.create();
+            var start: usize = 0;
+            for (k in 0..needed) {
+                if (buffer[k] == 0) {
+                    match (StringView.fromUtf8(buffer.view()[start..k])) {
+                        Some(path) => {
+                            match (String.from(path)) {
+                                Ok(copy) => { let _ = paths.push(copy); }
+                                Err(_) => {}
+                            }
+                        }
+                        null => {}
+                    }
+                    start = k + 1;
+                }
+            }
+            if (paths.length > 0) {
+                return Some(paths);
+            }
+        }
+    }
+
+    /// What the machine's window drags out (ADR 0318) when the pointer leaves the machine's view with the left
+    /// button held, pressed in the view: the runtime starts the drag from that event; an offer is used once and
+    /// replaces an earlier one. Any thread. `InvalidInput` for no item, more than 4096, a name holding `/` or a path
+    /// that is not absolute; `Unsupported` elsewhere than macOS.
+    /// Safety: the runtime copies `length` bytes of the encoded items.
+    public fn offerDrag(borrow this, items: borrow WindowDragItems) -> Result<void, IoError> {
+        var bytes = Vector<u8>.create();
+        var count: usize = 0;
+        var kind: i32 = 0;
+        match (items) {
+            WindowDragItems.Files(paths) => {
+                for (path in paths.view()) {
+                    if (!path.view().startsWith("/") || MacVirtualMachine.hasZeroByte(path.view())) {
+                        return Err(IoError.InvalidInput);
+                    }
+                    if (bytes.extend(path.view().bytes()) is Err(_) || bytes.push(0) is Err(_)) {
+                        return Err(IoError.OutOfMemory);
+                    }
+                    count += 1;
+                }
+            }
+            WindowDragItems.Promises(promised) => {
+                kind = 1;
+                for (p in promised.view()) {
+                    let name = p.name.view();
+                    if (name.length == 0 || name == "." || name == ".." || name.contains("/") ||
+                        MacVirtualMachine.hasZeroByte(name)) {
+                        return Err(IoError.InvalidInput);
+                    }
+                    if (bytes.push(if (p.folder) '1' else '0') is Err(_) || bytes.extend(name.bytes()) is Err(_) ||
+                        bytes.push(0) is Err(_)) {
+                        return Err(IoError.OutOfMemory);
+                    }
+                    count += 1;
+                }
+            }
+        }
+        if (count == 0 || count > 4096) {
+            return Err(IoError.InvalidInput);
+        }
+        let r = unsafe { ceesafe_vz_offer_drag(this.handle, kind, bytes.view().ptr, bytes.length as u64,
+            truncate<u32>(count)) };
+        return if (r < 0) Err(HostServices.hostError(r)) else Ok();
+    }
+
+    /// No drag out any more (ADR 0318): the guest's drag went back, or ended.
+    /// Safety: the runtime only forgets its copy.
+    public fn withdrawDrag(borrow this) {
+        let _ = unsafe { ceesafe_vz_offer_drag(this.handle, 0, "".ptr, 0, 0) };
+    }
+
+    /// The next promise a drop asks this machine's window to keep (ADR 0318, as `Window.nextPromise`), or null; any
+    /// thread, never blocking.
+    /// Safety: the runtime writes the four numbers and at most `buffer`'s length, and says the length it needs.
+    public fn nextPromise(borrow this) -> WindowPromise? {
+        var buffer = Vector<u8>.create();
+        var fields = [0u64; 4];
+        loop {
+            let r = unsafe { ceesafe_vz_next_promise(this.handle, borrow mut fields[0] as *mut u64,
+                buffer.viewMut().ptr, buffer.length as u64) };
+            if (r <= 0) {
+                return null;
+            }
+            let needed = truncate<usize>(r);
+            if (needed > buffer.length) {
+                if (buffer.resize(needed, 0).isErr()) {
+                    return null;
+                }
+                continue;
+            }
+            match (StringView.fromUtf8(buffer.view()[..needed])) {
+                Some(path) => {
+                    match (String.from(path)) {
+                        Ok(copy) => {
+                            return WindowPromise { id: fields[0], drag: fields[1], index: truncate<u32>(fields[2]),
+                                path: copy, folder: fields[3] != 0 };
+                        }
+                        Err(_) => {}
+                    }
+                }
+                null => {}
+            }
+            unsafe { let _ = ceesafe_vz_keep_promise(this.handle, fields[0], 0); }
+        }
+    }
+
+    /// Tells the drop's target that promise `id` is written (`written`), or failed (ADR 0318); any thread. A promise
+    /// not kept within 10 minutes fails by itself, as do those of a machine whose window has gone.
+    /// Safety: the runtime only looks the id up.
+    public fn keepPromise(borrow this, id: u64, written: bool) {
+        unsafe { let _ = ceesafe_vz_keep_promise(this.handle, id, if (written) 1 else 0); }
+    }
+
+    /// The next drag out's end (ADR 0318), or null; any thread. The guest still holds its button: release it
+    /// (`key` Escape first where its own drag must not land, then `button`).
+    /// Safety: the runtime writes the drag's number.
+    public fn nextDragEnd(borrow this) -> WindowDragEnd? {
+        var drag: u64 = 0;
+        let r = unsafe { ceesafe_vz_next_drag_end(this.handle, borrow mut drag as *mut u64) };
+        if (r < 0) {
+            return null;
+        }
+        return WindowDragEnd { drag: drag, dropped: r == 1 };
+    }
+
+    /// Whether a name or path holds a zero byte, which C would end it at.
+    fn hasZeroByte(text: StringView) -> bool {
+        for (b in text.bytes()) {
+            if (b == 0) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /// The guest's display now (ADR 0310): RGBA at its own size. The machine must be in `runWindow` or `runHeadless`

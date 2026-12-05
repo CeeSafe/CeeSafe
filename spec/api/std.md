@@ -5634,6 +5634,67 @@ On the main thread, with no window shown: serves the machine until it stops (ano
 view is in a window off screen, never shown or activated, so `screenshot` and input work as in `runWindow`.
 Safety: the runtime waits on its own state.
 
+### MacVirtualMachine.nextDrop
+
+```ceesafe
+public fn nextDrop(borrow this) -> Vector<String>?
+```
+
+The paths of the next files dropped on the machine's window (ADR 0318), or null; any thread, never blocking.
+Only `runWindow`'s window takes drops; a machine not in it, or elsewhere than macOS, has none.
+Safety: the runtime writes at most `buffer`'s length and says the length it needs.
+
+### MacVirtualMachine.offerDrag
+
+```ceesafe
+public fn offerDrag(borrow this, items: borrow WindowDragItems) -> Result<void, IoError>
+```
+
+What the machine's window drags out (ADR 0318) when the pointer leaves the machine's view with the left
+button held, pressed in the view: the runtime starts the drag from that event; an offer is used once and
+replaces an earlier one. Any thread. `InvalidInput` for no item, more than 4096, a name holding `/` or a path
+that is not absolute; `Unsupported` elsewhere than macOS.
+Safety: the runtime copies `length` bytes of the encoded items.
+
+### MacVirtualMachine.withdrawDrag
+
+```ceesafe
+public fn withdrawDrag(borrow this)
+```
+
+No drag out any more (ADR 0318): the guest's drag went back, or ended.
+Safety: the runtime only forgets its copy.
+
+### MacVirtualMachine.nextPromise
+
+```ceesafe
+public fn nextPromise(borrow this) -> WindowPromise?
+```
+
+The next promise a drop asks this machine's window to keep (ADR 0318, as `Window.nextPromise`), or null; any
+thread, never blocking.
+Safety: the runtime writes the four numbers and at most `buffer`'s length, and says the length it needs.
+
+### MacVirtualMachine.keepPromise
+
+```ceesafe
+public fn keepPromise(borrow this, id: u64, written: bool)
+```
+
+Tells the drop's target that promise `id` is written (`written`), or failed (ADR 0318); any thread. A promise
+not kept within 10 minutes fails by itself, as do those of a machine whose window has gone.
+Safety: the runtime only looks the id up.
+
+### MacVirtualMachine.nextDragEnd
+
+```ceesafe
+public fn nextDragEnd(borrow this) -> WindowDragEnd?
+```
+
+The next drag out's end (ADR 0318), or null; any thread. The guest still holds its button: release it
+(`key` Escape first where its own drag must not land, then `button`).
+Safety: the runtime writes the drag's number.
+
 ### MacVirtualMachine.screenshot
 
 ```ceesafe

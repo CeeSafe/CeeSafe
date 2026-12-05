@@ -75,6 +75,10 @@ typedef struct {
 /* This thread's last failure, in words (ceesafe_vz_message). */
 static _Thread_local char cee_vz_said[CEE_VZ_TEXT];
 
+#define CEE_VZ_DROPS 64u
+#define CEE_VZ_PROMISES 64u
+#define CEE_VZ_PROMISE_SECONDS 600.0
+
 static pthread_mutex_t cee_vz_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t cee_vz_changed = PTHREAD_COND_INITIALIZER;
 
@@ -102,6 +106,9 @@ static struct {
     const void *const *cf_true;
     void *malloc_block;            /* _NSConcreteMallocBlock: an operation's block is a heap block */
     void (*block_release)(const void *);
+    void *(*block_copy)(const void *); /* _Block_copy: a promise's completion handler kept (ADR 0318) */
+    cee_id container_class;           /* CeeSafeVmContainer: the window's content, a drop target and drag source */
+    cee_id promise_delegate;          /* the one CeeSafeVmPromiseDelegate the promises' providers share */
     cee_id delegate; /* the machines' and the windows' delegate: one object of CeeSafeVZDelegate */
 } cee_vz;
 
@@ -129,6 +136,41 @@ static struct cee_vz_slot {
         uint8_t *pending;           /* bytes for the guest the pipe has not taken yet */
         size_t pending_length;
     } port[4];
+    /* Drops and drags (ADR 0318), under cee_vz_lock unless said: the drops not taken (each its paths, every one
+       followed by a zero byte); the offer (ADR 0315's encoding: kind 0 paths, 1 promises each a '0' or '1' and a
+       name, every one followed by a zero byte); the drag under way and the last drag's number; the promises asked for
+       and not taken, and those taken and not kept (their completion handlers); the drags' ends not taken; the mouse
+       event a drag would start from (main thread only). */
+    struct cee_vz_drop {
+        char *paths;
+        size_t length;
+    } drops[CEE_VZ_DROPS];
+    unsigned drop_head, drop_count;
+    uint8_t *offer;
+    size_t offer_length;
+    uint32_t offer_count;
+    int offer_kind;
+    uint64_t dragging, drag_number, promise_number;
+    struct cee_vz_promise {
+        uint64_t id, drag;
+        uint32_t index;
+        int folder;
+        char *path;
+        size_t length;
+    } promises[CEE_VZ_PROMISES];
+    unsigned promise_head, promise_count;
+    struct cee_vz_kept {
+        uint64_t id;
+        void *handler;
+        double asked;
+    } kept[CEE_VZ_PROMISES];
+    unsigned kept_count;
+    struct cee_vz_end {
+        uint64_t drag;
+        int dropped;
+    } ends[16];
+    unsigned end_head, end_count;
+    cee_id mouse;
 } cee_vz_slots[CEE_VZ_SLOTS];
 
 /* ---- Messages --------------------------------------------------------------------------------------------------- */
@@ -388,6 +430,7 @@ static int cee_vz_load(void) {
                 (const void *(*)(void *, const void *, void *))cee_vz_symbol(security, "SecTaskCopyValueForEntitlement");
             cee_vz.malloc_block = dlsym(RTLD_DEFAULT, "_NSConcreteMallocBlock");
             cee_vz.block_release = (void (*)(const void *))cee_vz_symbol(RTLD_DEFAULT, "_Block_release");
+            cee_vz.block_copy = (void *(*)(const void *))cee_vz_symbol(RTLD_DEFAULT, "_Block_copy");
             if (cee_vz.get_class != NULL && cee_vz.sel != NULL && cee_vz.send != NULL && cee_vz.allocate_class != NULL &&
                 cee_vz.add_method != NULL && cee_vz.register_class != NULL && cee_vz.get_protocol != NULL &&
                 cee_vz.add_protocol != NULL && cee_vz.pool_push != NULL && cee_vz.pool_pop != NULL &&
@@ -1900,6 +1943,603 @@ static int cee_vz_appkit(void) {
     return state == 1;
 }
 
+/* ---- Drops on and drags out of the machine's window (ADR 0318) ------------------------------------------------------
+   The window's content is a CeeSafeVmContainer holding the machine's view at its full size: it takes file drops (as
+   ADR 0150's view does) and is the source of the drags the runtime starts from an offer (ADR 0315's promises, with a
+   CeeSafeVmPromiseDelegate of its own). Queues are under cee_vz_lock: the program takes from them on any thread. */
+
+/* A completion handler: its function takes the block and an NSError (nil when written). */
+struct cee_vz_handler {
+    void *isa;
+    int flags, reserved;
+    void (*invoke)(void *, cee_id);
+};
+
+/* The monotonic clock in seconds (a promise's age; any thread). */
+static double cee_vz_clock(void) {
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (double)t.tv_sec + (double)t.tv_nsec / 1e9;
+}
+
+static cee_id cee_vz_msg_id_ulong(cee_id o, const char *s, unsigned long a) {
+    return ((cee_id(*)(cee_id, cee_sel, unsigned long))cee_vz.send)(o, cee_vz_sel(s), a);
+}
+
+/* The slot whose window `window` is, or -1 (main thread). */
+static int cee_vz_window_slot(cee_id window) {
+    for (int k = 0; k < CEE_VZ_SLOTS; k++) {
+        if (cee_vz_slots[k].used && window != NULL && cee_vz_slots[k].window == window) {
+            return k;
+        }
+    }
+    return -1;
+}
+
+/* Calls a kept handler (not under the lock): written, or failed with an error the target shows. */
+static void cee_vz_complete(void *handler, int written) {
+    void *pool = cee_vz.pool_push();
+    cee_id error = NULL;
+    if (!written) {
+        error = ((cee_id(*)(cee_id, cee_sel, cee_id, long, cee_id))cee_vz.send)(
+            cee_vz_cls("NSError"), cee_vz_sel("errorWithDomain:code:userInfo:"), cee_vz_string("org.ceesafe.macvm"), 1l,
+            NULL);
+    }
+    ((struct cee_vz_handler *)handler)->invoke(handler, error);
+    cee_vz.block_release(handler);
+    cee_vz.pool_pop(pool);
+}
+
+/* The handler of promise `id`, taken out of the slot (under the lock), or NULL. */
+static void *cee_vz_take_kept(struct cee_vz_slot *s, uint64_t id) {
+    for (unsigned k = 0; k < s->kept_count; k++) {
+        if (s->kept[k].id == id) {
+            void *handler = s->kept[k].handler;
+            s->kept[k] = s->kept[s->kept_count - 1u];
+            s->kept_count--;
+            return handler;
+        }
+    }
+    return NULL;
+}
+
+/* Promises not kept in time failed (`all`: every one, and the queues emptied: the machine's window is gone). */
+static void cee_vz_expire(struct cee_vz_slot *s, int all) {
+    double now = cee_vz_clock();
+    for (;;) {
+        void *handler = NULL;
+        pthread_mutex_lock(&cee_vz_lock);
+        for (unsigned k = 0; k < s->kept_count; k++) {
+            if (all || now - s->kept[k].asked > CEE_VZ_PROMISE_SECONDS) {
+                handler = cee_vz_take_kept(s, s->kept[k].id);
+                break;
+            }
+        }
+        if (handler == NULL && all) {
+            while (s->drop_count > 0) {
+                free(s->drops[s->drop_head].paths);
+                s->drop_head = (s->drop_head + 1u) % CEE_VZ_DROPS;
+                s->drop_count--;
+            }
+            while (s->promise_count > 0) {
+                free(s->promises[s->promise_head].path);
+                s->promise_head = (s->promise_head + 1u) % CEE_VZ_PROMISES;
+                s->promise_count--;
+            }
+            free(s->offer);
+            s->offer = NULL;
+            s->offer_length = 0;
+            s->dragging = 0;
+        }
+        pthread_mutex_unlock(&cee_vz_lock);
+        if (handler == NULL) {
+            return;
+        }
+        cee_vz_complete(handler, 0);
+    }
+}
+
+/* The drag's file URLs, an autoreleased NSArray, or NULL. */
+static cee_id cee_vz_drag_urls(cee_id info) {
+    cee_id board = cee_vz_msg(info, "draggingPasteboard");
+    if (board == NULL) {
+        return NULL;
+    }
+    cee_id classes = cee_vz_msg_id(cee_vz_cls("NSArray"), "arrayWithObject:", cee_vz_cls("NSURL"));
+    cee_id yes = ((cee_id(*)(cee_id, cee_sel, signed char))cee_vz.send)(cee_vz_cls("NSNumber"),
+                                                                       cee_vz_sel("numberWithBool:"), 1);
+    cee_id options = ((cee_id(*)(cee_id, cee_sel, cee_id, cee_id))cee_vz.send)(
+        cee_vz_cls("NSDictionary"), cee_vz_sel("dictionaryWithObject:forKey:"), yes,
+        cee_vz_string("NSPasteboardURLReadingFileURLsOnlyKey"));
+    return cee_vz_msg_id_id(board, "readObjectsForClasses:options:", classes, options);
+}
+
+/* draggingEntered: and draggingUpdated:: copy for a drag of files, where the source allows it (else generic, link). */
+static unsigned long cee_vz_dragging(cee_id self, cee_sel cmd, cee_id info) {
+    (void)self;
+    (void)cmd;
+    void *pool = cee_vz.pool_push();
+    cee_id urls = cee_vz_drag_urls(info);
+    unsigned long count = urls != NULL ? cee_vz_msg_ulong(urls, "count") : 0ul;
+    unsigned long mask = cee_vz_msg_ulong(info, "draggingSourceOperationMask");
+    cee_vz.pool_pop(pool);
+    if (count == 0) {
+        return 0ul;
+    }
+    return (mask & 1ul) ? 1ul : (mask & 4ul) ? 4ul : (mask & 2ul) ? 2ul : 0ul;
+}
+
+/* performDragOperation:: the paths queued for the program. */
+static signed char cee_vz_perform_drag(cee_id self, cee_sel cmd, cee_id info) {
+    (void)cmd;
+    int slot = cee_vz_window_slot(cee_vz_msg(self, "window"));
+    if (slot < 0) {
+        return 0;
+    }
+    void *pool = cee_vz.pool_push();
+    cee_id urls = cee_vz_drag_urls(info);
+    unsigned long count = urls != NULL ? cee_vz_msg_ulong(urls, "count") : 0ul;
+    char *text = NULL;
+    size_t length = 0;
+    for (unsigned long k = 0; k < count; k++) {
+        cee_id url = cee_vz_msg(cee_vz_msg_id_ulong(urls, "objectAtIndex:", k), "filePathURL");
+        cee_id path = url != NULL ? cee_vz_msg(url, "path") : NULL;
+        const char *utf8 = path != NULL ? cee_vz_msg_cstr(path, "UTF8String") : NULL;
+        if (utf8 == NULL) {
+            continue;
+        }
+        size_t n = strlen(utf8);
+        char *grown = (char *)realloc(text, length + n + 1u);
+        if (grown == NULL) {
+            break;
+        }
+        text = grown;
+        memcpy(text + length, utf8, n + 1u);
+        length += n + 1u;
+    }
+    cee_vz.pool_pop(pool);
+    if (length == 0) {
+        free(text);
+        return 0;
+    }
+    struct cee_vz_slot *s = &cee_vz_slots[slot];
+    pthread_mutex_lock(&cee_vz_lock);
+    if (s->drop_count < CEE_VZ_DROPS) {
+        struct cee_vz_drop *d = &s->drops[(s->drop_head + s->drop_count) % CEE_VZ_DROPS];
+        d->paths = text;
+        d->length = length;
+        s->drop_count++;
+        text = NULL;
+    }
+    pthread_cond_broadcast(&cee_vz_changed);
+    pthread_mutex_unlock(&cee_vz_lock);
+    free(text);
+    return 1;
+}
+
+static signed char cee_vz_prepare_drag(cee_id self, cee_sel cmd, cee_id info) {
+    return cee_vz_dragging(self, cmd, info) != 0ul;
+}
+
+static signed char cee_vz_no_periodic(cee_id self, cee_sel cmd) {
+    (void)self;
+    (void)cmd;
+    return 0;
+}
+
+/* draggingSession:sourceOperationMaskForDraggingContext:: copy. */
+static unsigned long cee_vz_source_mask(cee_id self, cee_sel cmd, cee_id session, long context) {
+    (void)self;
+    (void)cmd;
+    (void)session;
+    (void)context;
+    return 1ul;
+}
+
+/* draggingSession:endedAtPoint:operation:: the drag's end queued; the button is up. */
+static void cee_vz_source_ended(cee_id self, cee_sel cmd, cee_id session, double x, double y, unsigned long operation) {
+    (void)cmd;
+    (void)session;
+    (void)x;
+    (void)y;
+    int slot = cee_vz_window_slot(cee_vz_msg(self, "window"));
+    if (slot < 0) {
+        return;
+    }
+    struct cee_vz_slot *s = &cee_vz_slots[slot];
+    if (s->mouse != NULL) {
+        cee_vz_release(s->mouse);
+        s->mouse = NULL;
+    }
+    pthread_mutex_lock(&cee_vz_lock);
+    if (s->dragging != 0 && s->end_count < 16u) {
+        struct cee_vz_end *e = &s->ends[(s->end_head + s->end_count) % 16u];
+        e->drag = s->dragging;
+        e->dropped = operation != 0ul;
+        s->end_count++;
+    }
+    s->dragging = 0;
+    pthread_cond_broadcast(&cee_vz_changed);
+    pthread_mutex_unlock(&cee_vz_lock);
+}
+
+/* A promise provider's userInfo, [drag, index, name, folder, slot]: the item k. */
+static cee_id cee_vz_promise_info(cee_id provider, unsigned long k) {
+    cee_id info = cee_vz_msg(provider, "userInfo");
+    return info != NULL && cee_vz_msg_ulong(info, "count") > k ? cee_vz_msg_id_ulong(info, "objectAtIndex:", k) : NULL;
+}
+
+/* filePromiseProvider:fileNameForType:. */
+static cee_id cee_vz_promise_name(cee_id self, cee_sel cmd, cee_id provider, cee_id type) {
+    (void)self;
+    (void)cmd;
+    (void)type;
+    cee_id name = cee_vz_promise_info(provider, 2);
+    return name != NULL ? name : cee_vz_string("Untitled");
+}
+
+/* filePromiseProvider:writePromiseToURL:completionHandler:: queued for the program, the handler kept; failed at once
+   when it cannot be. */
+static void cee_vz_promise_write(cee_id self, cee_sel cmd, cee_id provider, cee_id url, void *handler) {
+    (void)self;
+    (void)cmd;
+    if (handler == NULL) {
+        return;
+    }
+    void *pool = cee_vz.pool_push();
+    cee_id drag = cee_vz_promise_info(provider, 0), index = cee_vz_promise_info(provider, 1);
+    cee_id folder = cee_vz_promise_info(provider, 3), slot_number = cee_vz_promise_info(provider, 4);
+    cee_id path = url != NULL ? cee_vz_msg(url, "path") : NULL;
+    const char *utf8 = path != NULL ? cee_vz_msg_cstr(path, "UTF8String") : NULL;
+    void *copy = cee_vz.block_copy(handler);
+    int queued = 0;
+    long slot = slot_number != NULL ? cee_vz_msg_long(slot_number, "longValue") : -1;
+    if (utf8 != NULL && drag != NULL && index != NULL && slot >= 0 && slot < CEE_VZ_SLOTS) {
+        size_t n = strlen(utf8);
+        char *kept_path = (char *)malloc(n + 1u);
+        struct cee_vz_slot *s = &cee_vz_slots[slot];
+        pthread_mutex_lock(&cee_vz_lock);
+        if (kept_path != NULL && s->used && s->promise_count < CEE_VZ_PROMISES && s->kept_count < CEE_VZ_PROMISES) {
+            memcpy(kept_path, utf8, n + 1u);
+            struct cee_vz_promise *q = &s->promises[(s->promise_head + s->promise_count) % CEE_VZ_PROMISES];
+            q->id = ++s->promise_number;
+            q->drag = (uint64_t)cee_vz_msg_ulong(drag, "unsignedLongLongValue");
+            q->index = (uint32_t)cee_vz_msg_ulong(index, "unsignedLongValue");
+            q->folder = folder != NULL && cee_vz_msg_bool(folder, "boolValue");
+            q->path = kept_path;
+            q->length = n;
+            s->promise_count++;
+            s->kept[s->kept_count].id = q->id;
+            s->kept[s->kept_count].handler = copy;
+            s->kept[s->kept_count].asked = cee_vz_clock();
+            s->kept_count++;
+            queued = 1;
+            kept_path = NULL;
+            pthread_cond_broadcast(&cee_vz_changed);
+        }
+        pthread_mutex_unlock(&cee_vz_lock);
+        free(kept_path);
+    }
+    if (!queued) {
+        cee_vz_complete(copy, 0);
+    }
+    cee_vz.pool_pop(pool);
+}
+
+/* The container's and the promise delegate's classes, made once (main thread). */
+static void cee_vz_make_drag_classes(void) {
+    if (cee_vz.container_class != NULL) {
+        return;
+    }
+    cee_fn f;
+    cee_id c = cee_vz.allocate_class(cee_vz_cls("NSView"), "CeeSafeVmContainer", 0);
+    if (c != NULL) {
+        unsigned long (*dragging)(cee_id, cee_sel, cee_id) = cee_vz_dragging;
+        signed char (*perform)(cee_id, cee_sel, cee_id) = cee_vz_perform_drag;
+        signed char (*prepare)(cee_id, cee_sel, cee_id) = cee_vz_prepare_drag;
+        signed char (*periodic)(cee_id, cee_sel) = cee_vz_no_periodic;
+        unsigned long (*mask)(cee_id, cee_sel, cee_id, long) = cee_vz_source_mask;
+        void (*ended)(cee_id, cee_sel, cee_id, double, double, unsigned long) = cee_vz_source_ended;
+        memcpy(&f, &dragging, sizeof f);
+        cee_vz.add_method(c, cee_vz_sel("draggingEntered:"), f, "Q@:@");
+        cee_vz.add_method(c, cee_vz_sel("draggingUpdated:"), f, "Q@:@");
+        memcpy(&f, &prepare, sizeof f);
+        cee_vz.add_method(c, cee_vz_sel("prepareForDragOperation:"), f, "c@:@");
+        memcpy(&f, &perform, sizeof f);
+        cee_vz.add_method(c, cee_vz_sel("performDragOperation:"), f, "c@:@");
+        memcpy(&f, &periodic, sizeof f);
+        cee_vz.add_method(c, cee_vz_sel("wantsPeriodicDraggingUpdates"), f, "c@:");
+        memcpy(&f, &mask, sizeof f);
+        cee_vz.add_method(c, cee_vz_sel("draggingSession:sourceOperationMaskForDraggingContext:"), f, "Q@:@q");
+        memcpy(&f, &ended, sizeof f);
+        cee_vz.add_method(c, cee_vz_sel("draggingSession:endedAtPoint:operation:"), f, "v@:@{CGPoint=dd}Q");
+        void *source = cee_vz.get_protocol("NSDraggingSource");
+        if (source != NULL) {
+            cee_vz.add_protocol(c, source);
+        }
+        cee_vz.register_class(c);
+    } else {
+        c = cee_vz_cls("CeeSafeVmContainer");
+    }
+    cee_vz.container_class = c;
+    if (cee_vz.block_copy != NULL && cee_vz.block_release != NULL && cee_vz_cls("NSFilePromiseProvider") != NULL) {
+        cee_id d = cee_vz.allocate_class(cee_vz_cls("NSObject"), "CeeSafeVmPromiseDelegate", 0);
+        if (d != NULL) {
+            cee_id (*named)(cee_id, cee_sel, cee_id, cee_id) = cee_vz_promise_name;
+            void (*write)(cee_id, cee_sel, cee_id, cee_id, void *) = cee_vz_promise_write;
+            memcpy(&f, &named, sizeof f);
+            cee_vz.add_method(d, cee_vz_sel("filePromiseProvider:fileNameForType:"), f, "@@:@@");
+            memcpy(&f, &write, sizeof f);
+            cee_vz.add_method(d, cee_vz_sel("filePromiseProvider:writePromiseToURL:completionHandler:"), f, "v@:@@@?");
+            void *protocol = cee_vz.get_protocol("NSFilePromiseProviderDelegate");
+            if (protocol != NULL) {
+                cee_vz.add_protocol(d, protocol);
+            }
+            cee_vz.register_class(d);
+        } else {
+            d = cee_vz_cls("CeeSafeVmPromiseDelegate");
+        }
+        cee_vz.promise_delegate = d != NULL ? cee_vz_msg(cee_vz_msg(d, "alloc"), "init") : NULL;
+    }
+}
+
+static cee_id cee_vz_u64(uint64_t v) {
+    return ((cee_id(*)(cee_id, cee_sel, unsigned long long))cee_vz.send)(
+        cee_vz_cls("NSNumber"), cee_vz_sel("numberWithUnsignedLongLong:"), (unsigned long long)v);
+}
+
+/* The offer's drag, started from the kept event (main thread, in the run loop); the offer consumed. */
+static void cee_vz_start_drag(int slot, cee_id container) {
+    struct cee_vz_slot *s = &cee_vz_slots[slot];
+    pthread_mutex_lock(&cee_vz_lock);
+    uint8_t *items = s->offer;
+    size_t length = s->offer_length;
+    uint32_t count = s->offer_count;
+    int kind = s->offer_kind;
+    s->offer = NULL;
+    s->offer_length = 0;
+    uint64_t drag = s->drag_number + 1u;
+    pthread_mutex_unlock(&cee_vz_lock);
+    if (items == NULL) {
+        return;
+    }
+    void *pool = cee_vz.pool_push();
+    cee_id list = cee_vz_msg(cee_vz_cls("NSMutableArray"), "array");
+    cee_id workspace = cee_vz_msg(cee_vz_cls("NSWorkspace"), "sharedWorkspace");
+    typedef struct {
+        double x, y;
+    } cee_vz_point;
+    cee_vz_point location = ((cee_vz_point(*)(cee_id, cee_sel))cee_vz.send)(s->mouse, cee_vz_sel("locationInWindow"));
+    cee_vz_point at = ((cee_vz_point(*)(cee_id, cee_sel, cee_vz_point, cee_id))cee_vz.send)(
+        container, cee_vz_sel("convertPoint:fromView:"), location, NULL);
+    size_t offset = 0;
+    for (uint32_t k = 0; k < count; k++) {
+        int folder = 0;
+        if (kind == 1) {
+            if (offset >= length) {
+                break;
+            }
+            folder = items[offset] == '1';
+            offset++;
+        }
+        size_t end = offset;
+        while (end < length && items[end] != 0) {
+            end++;
+        }
+        if (end >= length) {
+            break;
+        }
+        const char *text = (const char *)items + offset;
+        offset = end + 1u;
+        cee_id writer = NULL, icon = NULL;
+        if (kind == 0) {
+            writer = cee_vz_file_url(text);
+            icon = cee_vz_msg_id(workspace, "iconForFile:", cee_vz_string(text));
+        } else if (cee_vz.promise_delegate != NULL) {
+            cee_id type = cee_vz_string(folder ? "public.folder" : "public.data");
+            writer = cee_vz_msg(cee_vz_msg_id_id(cee_vz_msg(cee_vz_cls("NSFilePromiseProvider"), "alloc"),
+                                                 "initWithFileType:delegate:", type, cee_vz.promise_delegate),
+                                "autorelease");
+            cee_id values[5] = {cee_vz_u64(drag), cee_vz_u64(k), cee_vz_string(text), cee_vz_u64(folder ? 1u : 0u),
+                                cee_vz_u64((uint64_t)slot)};
+            cee_id info = ((cee_id(*)(cee_id, cee_sel, cee_id *, unsigned long))cee_vz.send)(
+                cee_vz_cls("NSArray"), cee_vz_sel("arrayWithObjects:count:"), values, 5ul);
+            cee_vz_msg_v_id(writer, "setUserInfo:", info);
+            icon = cee_vz_msg_id(workspace, "iconForFileType:", type);
+        }
+        if (writer == NULL) {
+            continue;
+        }
+        cee_id item = cee_vz_msg(cee_vz_msg_id(cee_vz_msg(cee_vz_cls("NSDraggingItem"), "alloc"),
+                                               "initWithPasteboardWriter:", writer),
+                                 "autorelease");
+        double shift = (double)(k < 8u ? k : 8u) * 6.0;
+        cee_vz_rect frame = {at.x - 16.0 + shift, at.y - 16.0 - shift, 32.0, 32.0};
+        ((void (*)(cee_id, cee_sel, cee_vz_rect, cee_id))cee_vz.send)(item, cee_vz_sel("setDraggingFrame:contents:"),
+                                                                      frame, icon);
+        cee_vz_msg_v_id(list, "addObject:", item);
+    }
+    free(items);
+    if (cee_vz_msg_ulong(list, "count") > 0) {
+        cee_id session = ((cee_id(*)(cee_id, cee_sel, cee_id, cee_id, cee_id))cee_vz.send)(
+            container, cee_vz_sel("beginDraggingSessionWithItems:event:source:"), list, s->mouse, container);
+        if (session != NULL) {
+            cee_vz_msg_v_bool(session, "setAnimatesToStartingPositionsOnCancelOrFail:", 1);
+            pthread_mutex_lock(&cee_vz_lock);
+            s->drag_number = drag;
+            s->dragging = drag;
+            pthread_mutex_unlock(&cee_vz_lock);
+        }
+    }
+    cee_vz.pool_pop(pool);
+}
+
+/* Each event of the window's run loop before AppKit's: the left button's press in the view kept, its drags following
+   it (one outside the view, with an offer, starts the drag), its release dropping it. */
+static void cee_vz_watch_mouse(int slot, cee_id event) {
+    struct cee_vz_slot *s = &cee_vz_slots[slot];
+    unsigned long type = cee_vz_msg_ulong(event, "type");
+    if (type != 1ul && type != 2ul && type != 6ul) {
+        return;
+    }
+    if (cee_vz_msg(event, "window") != s->window || s->view == NULL) {
+        return;
+    }
+    cee_id container = cee_vz_msg(s->view, "superview");
+    if (type == 2ul) {
+        if (s->mouse != NULL) {
+            cee_vz_release(s->mouse);
+            s->mouse = NULL;
+        }
+        return;
+    }
+    if (type == 1ul) {
+        if (s->mouse != NULL) {
+            cee_vz_release(s->mouse);
+        }
+        cee_vz_msg(event, "retain");
+        s->mouse = event;
+        return;
+    }
+    if (s->mouse == NULL) {
+        return;
+    }
+    cee_vz_msg(event, "retain");
+    cee_vz_release(s->mouse);
+    s->mouse = event;
+    typedef struct {
+        double x, y;
+    } cee_vz_point;
+    cee_vz_point p = ((cee_vz_point(*)(cee_id, cee_sel))cee_vz.send)(event, cee_vz_sel("locationInWindow"));
+    cee_vz_rect bounds = ((cee_vz_rect(*)(cee_id, cee_sel))cee_vz.send)(s->view, cee_vz_sel("frame"));
+    int outside = p.x < bounds.x || p.y < bounds.y || p.x >= bounds.x + bounds.width || p.y >= bounds.y + bounds.height;
+    pthread_mutex_lock(&cee_vz_lock);
+    int ready = outside && s->offer != NULL && s->dragging == 0;
+    pthread_mutex_unlock(&cee_vz_lock);
+    if (ready && container != NULL) {
+        cee_vz_start_drag(slot, container);
+    }
+}
+
+/* ---- The program's side (any thread) ---- */
+
+/* The next drop's paths (each followed by a zero byte) into `buffer`: their length, 0 for none; a length over
+   `capacity` leaves the drop queued, for a call with room. */
+int64_t ceesafe_vz_next_drop(int64_t handle, uint8_t *buffer, uint64_t capacity) {
+    int slot = cee_vz_slot(handle);
+    if (slot < 0) {
+        return -EBADF;
+    }
+    struct cee_vz_slot *s = &cee_vz_slots[slot];
+    pthread_mutex_lock(&cee_vz_lock);
+    int64_t result = 0;
+    if (s->drop_count > 0) {
+        struct cee_vz_drop *d = &s->drops[s->drop_head];
+        result = (int64_t)d->length;
+        if (d->length <= capacity) {
+            memcpy(buffer, d->paths, d->length);
+            free(d->paths);
+            s->drop_head = (s->drop_head + 1u) % CEE_VZ_DROPS;
+            s->drop_count--;
+        }
+    }
+    pthread_mutex_unlock(&cee_vz_lock);
+    return result;
+}
+
+/* The offer for the next drag out (kind 0 files, 1 promises; ADR 0315's encoding), replacing any; or none. */
+int64_t ceesafe_vz_offer_drag(int64_t handle, int32_t kind, const uint8_t *items, uint64_t length, uint32_t count) {
+    int slot = cee_vz_slot(handle);
+    if (slot < 0) {
+        return -EBADF;
+    }
+    uint8_t *copy = NULL;
+    if (count > 0) {
+        if (count > 4096u || (kind != 0 && kind != 1) || length == 0) {
+            return -EINVAL;
+        }
+        copy = (uint8_t *)malloc((size_t)length);
+        if (copy == NULL) {
+            return -ENOMEM;
+        }
+        memcpy(copy, items, (size_t)length);
+    }
+    struct cee_vz_slot *s = &cee_vz_slots[slot];
+    pthread_mutex_lock(&cee_vz_lock);
+    free(s->offer);
+    s->offer = copy;
+    s->offer_length = copy != NULL ? (size_t)length : 0;
+    s->offer_count = count;
+    s->offer_kind = kind;
+    pthread_mutex_unlock(&cee_vz_lock);
+    return 0;
+}
+
+/* The next promise: its path's length (the path into `buffer`, no zero byte) and fields[0..3] = id, drag, index,
+   folder; 0 for none; a length over `capacity` leaves it queued. */
+int64_t ceesafe_vz_next_promise(int64_t handle, uint64_t *fields, uint8_t *buffer, uint64_t capacity) {
+    int slot = cee_vz_slot(handle);
+    if (slot < 0) {
+        return -EBADF;
+    }
+    struct cee_vz_slot *s = &cee_vz_slots[slot];
+    pthread_mutex_lock(&cee_vz_lock);
+    int64_t result = 0;
+    if (s->promise_count > 0) {
+        struct cee_vz_promise *q = &s->promises[s->promise_head];
+        result = q->length > 0 ? (int64_t)q->length : 0;
+        if (q->length <= capacity) {
+            memcpy(buffer, q->path, q->length);
+            fields[0] = q->id;
+            fields[1] = q->drag;
+            fields[2] = q->index;
+            fields[3] = (uint64_t)q->folder;
+            free(q->path);
+            s->promise_head = (s->promise_head + 1u) % CEE_VZ_PROMISES;
+            s->promise_count--;
+        }
+    }
+    pthread_mutex_unlock(&cee_vz_lock);
+    return result;
+}
+
+/* Promise `id` kept: written, or failed. Also fails those past their time. */
+int64_t ceesafe_vz_keep_promise(int64_t handle, uint64_t id, int32_t written) {
+    int slot = cee_vz_slot(handle);
+    if (slot < 0) {
+        return -EBADF;
+    }
+    struct cee_vz_slot *s = &cee_vz_slots[slot];
+    pthread_mutex_lock(&cee_vz_lock);
+    void *handler = cee_vz_take_kept(s, id);
+    pthread_mutex_unlock(&cee_vz_lock);
+    if (handler != NULL) {
+        cee_vz_complete(handler, written != 0);
+    }
+    cee_vz_expire(s, 0);
+    return 0;
+}
+
+/* The next drag's end: 1 dropped, 0 not, -1 none; its number at *drag. */
+int64_t ceesafe_vz_next_drag_end(int64_t handle, uint64_t *drag) {
+    int slot = cee_vz_slot(handle);
+    if (slot < 0) {
+        return -EBADF;
+    }
+    struct cee_vz_slot *s = &cee_vz_slots[slot];
+    pthread_mutex_lock(&cee_vz_lock);
+    int64_t result = -1;
+    if (s->end_count > 0) {
+        struct cee_vz_end *e = &s->ends[s->end_head];
+        *drag = e->drag;
+        result = e->dropped ? 1 : 0;
+        s->end_head = (s->end_head + 1u) % 16u;
+        s->end_count--;
+    }
+    pthread_mutex_unlock(&cee_vz_lock);
+    return result;
+}
+
 /* The main thread: the machine's window until it stops or the window is closed. With `shown` 0 (runHeadless, ADR
    0310) the window is borderless and off screen, never shown or activated, the application an accessory (no Dock
    icon, no menu bar): the machine's view draws in it all the same, for screenshots and input. */
@@ -1935,7 +2575,28 @@ static int64_t cee_vz_run_window(int slot, const char *title, uint32_t width, ui
     if (shown && cee_vz_responds(view, "setAutomaticallyReconfiguresDisplay:")) { /* macOS 14: the display follows */
         cee_vz_msg_v_bool(view, "setAutomaticallyReconfiguresDisplay:", 1);
     }
-    cee_vz_msg_v_id(window, "setContentView:", view);
+    if (shown) {
+        /* ADR 0318: a container holds the view, takes file drops and is the source of drags out. */
+        cee_vz_make_drag_classes();
+    }
+    cee_id container = shown && cee_vz.container_class != NULL ? cee_vz_msg(cee_vz.container_class, "alloc") : NULL;
+    if (container != NULL) {
+        cee_vz_rect inside = {0.0, 0.0, (double)width, (double)height};
+        container = ((cee_id(*)(cee_id, cee_sel, cee_vz_rect))cee_vz.send)(container, cee_vz_sel("initWithFrame:"),
+                                                                           inside);
+    }
+    if (container != NULL) {
+        cee_vz_rect inside = {0.0, 0.0, (double)width, (double)height};
+        ((void (*)(cee_id, cee_sel, cee_vz_rect))cee_vz.send)(view, cee_vz_sel("setFrame:"), inside);
+        cee_vz_msg_v_ulong(view, "setAutoresizingMask:", 2ul | 16ul); /* width and height sizable */
+        cee_vz_msg_v_id(container, "addSubview:", view);
+        cee_id types = cee_vz_msg_id(cee_vz_cls("NSArray"), "arrayWithObject:", cee_vz_string("public.file-url"));
+        cee_vz_msg_v_id(container, "registerForDraggedTypes:", types);
+        cee_vz_msg_v_id(window, "setContentView:", container);
+        cee_vz_release(container); /* the window holds it */
+    } else {
+        cee_vz_msg_v_id(window, "setContentView:", view);
+    }
     cee_vz_msg_v_id(window, "setDelegate:", cee_vz.delegate);
     ((signed char (*)(cee_id, cee_sel, cee_id))cee_vz.send)(window, cee_vz_sel("makeFirstResponder:"), view);
     if (shown) {
@@ -1975,10 +2636,18 @@ static int64_t cee_vz_run_window(int slot, const char *title, uint32_t width, ui
         cee_id event = ((cee_id(*)(cee_id, cee_sel, unsigned long long, cee_id, const void *, signed char))cee_vz.send)(
             app, cee_vz_sel("nextEventMatchingMask:untilDate:inMode:dequeue:"), ~0ull, until, *cee_vz.default_mode, 1);
         if (event != NULL) {
+            if (shown) {
+                cee_vz_watch_mouse(slot, event); /* ADR 0318 */
+            }
             cee_vz_msg_v_id(app, "sendEvent:", event);
         }
         cee_vz.pool_pop(pool);
     }
+    if (cee_vz_slots[slot].mouse != NULL) {
+        cee_vz_release(cee_vz_slots[slot].mouse);
+        cee_vz_slots[slot].mouse = NULL;
+    }
+    cee_vz_expire(&cee_vz_slots[slot], 1); /* the window is going: its promises fail, its queues empty */
 
     pool = cee_vz.pool_push();
     pthread_mutex_lock(&cee_vz_lock);
@@ -2628,6 +3297,26 @@ void ceesafe_vz_close(int64_t handle) {
 int64_t ceesafe_vz_message(uint8_t *into, uint64_t capacity) {
     (void)into; (void)capacity;
     return 0;
+}
+int64_t ceesafe_vz_next_drop(int64_t handle, uint8_t *buffer, uint64_t capacity) {
+    (void)handle; (void)buffer; (void)capacity;
+    return -EOPNOTSUPP;
+}
+int64_t ceesafe_vz_offer_drag(int64_t handle, int32_t kind, const uint8_t *items, uint64_t length, uint32_t count) {
+    (void)handle; (void)kind; (void)items; (void)length; (void)count;
+    return -EOPNOTSUPP;
+}
+int64_t ceesafe_vz_next_promise(int64_t handle, uint64_t *fields, uint8_t *buffer, uint64_t capacity) {
+    (void)handle; (void)fields; (void)buffer; (void)capacity;
+    return -EOPNOTSUPP;
+}
+int64_t ceesafe_vz_keep_promise(int64_t handle, uint64_t id, int32_t written) {
+    (void)handle; (void)id; (void)written;
+    return -EOPNOTSUPP;
+}
+int64_t ceesafe_vz_next_drag_end(int64_t handle, uint64_t *drag) {
+    (void)handle; (void)drag;
+    return -EOPNOTSUPP;
 }
 
 #endif

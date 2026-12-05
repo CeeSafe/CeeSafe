@@ -1,7 +1,12 @@
 # ADR 0306 — A macOS virtual machine's screen and input from the program
 
 - Status: **Accepted** by the owner, 2026-12-05 ("Accept as proposed"), its two questions as proposed. Extends
-  ADR 0305 (§2.2's first item). No language change.
+  ADR 0305 (§2.2's first item). No language change. Implemented: the runtime's `ceesafe_vz_screenshot` and
+  `ceesafe_vz_input`. `scroll` is `Unsupported`: wheel events made by the program (in lines, or continuous in pixels
+  with their phases; located in the view; handed to its `scrollWheel:` or to its window) changed nothing in the guest
+  (2026-12-05, macOS 27 host and guest), so it refuses rather than answer for nothing, as §3 says. `MacKey.code(u16)`
+  is `MacKey.of(u16)`: `code` is the key's field. The guest may change its display's size (a 1280×800 display ran at
+  2048×1280 in the setup assistant): `screenshot` and the pointer follow the size it has.
 - Raised by CeeVM (`~/dev/CeeSafeApps/CeeVM`): its engine for Linux, Windows and FreeBSD guests answers
   `screenshot`, `key`, `type`, `move`, `click` and `scroll` on its control socket, which its Control Center (the
   thumbnails and preview of each VM) and its tests use. Its macOS guests (ADR 0305's `MacVirtualMachine`) answer none
@@ -36,8 +41,8 @@
 ```ceesafe
 let screen = vm.screenshot()?;                       // the guest's display now: RGBA, its own size
 save(screen.width, screen.height, screen.pixels.view());
-vm.key(MacKey.code(0x00), MacModifiers.none(), true)?; // 'a' down (macOS virtual key code kVK_ANSI_A)
-vm.key(MacKey.code(0x00), MacModifiers.none(), false)?;
+vm.key(MacKey.of(0x00), MacModifiers.none(), true)?; // 'a' down (macOS virtual key code kVK_ANSI_A)
+vm.key(MacKey.of(0x00), MacModifiers.none(), false)?;
 vm.pointer(640, 400)?;                                // display pixels, from the top left
 vm.button(MacButton.Left, true)?;
 vm.button(MacButton.Left, false)?;
@@ -47,7 +52,7 @@ vm.scroll(0, -3)?;                                    // lines: down three
 - **`MacVirtualMachine.screenshot() -> Result<MacScreen, IoError>`**: `MacScreen { width: u32, height: u32,
   pixels: Vector<u8> }`, 8-bit RGBA rows from the top, the size of the guest's display (not the window's).
   `InvalidInput` before the machine has drawn its first frame (stopped, starting); a paused machine gives its last.
-- **`key(code: MacKey, modifiers: MacModifiers, down: bool)`**: a key by its macOS virtual key code (`MacKey.code(u16)`,
+- **`key(code: MacKey, modifiers: MacModifiers, down: bool)`**: a key by its macOS virtual key code (`MacKey.of(u16)`,
   Carbon's `kVK_*`; named constants for the letters, digits, return, tab, space, delete, escape, the arrows and the
   function keys), the modifiers held (`MacModifiers` flags: shift, control, option, command, caps lock, fn). A
   program maps text to keys itself (the guest's keyboard layout is the guest's): std gives the codes, not a layout.

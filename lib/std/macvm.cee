@@ -26,6 +26,8 @@ extern "C" {
     fn ceesafe_vz_run(handle: i64, window: u32, title: *u8, length: u64, width: u32, height: u32) -> i64;
     fn ceesafe_vz_close(handle: i64);
     fn ceesafe_vz_message(into: *mut u8, capacity: u64) -> i64;
+    fn ceesafe_vz_screenshot(handle: i64, pixels: *mut u8, capacity: u64) -> i64;
+    fn ceesafe_vz_input(handle: i64, kind: u32, a: i64, b: i64, c: i64) -> i64;
 }
 
 /// What a macOS needs of its virtual machine on this Mac (`MacRestoreImage.requirements()`).
@@ -348,6 +350,94 @@ public enum MacVmState {
     Error,
 }
 
+/// The guest's display at one moment (`MacVirtualMachine.screenshot`, ADR 0306): 8-bit RGBA rows from the top, at the
+/// display's own size in pixels.
+public struct MacScreen {
+    public width: u32;
+    public height: u32;
+    /// `width * height * 4` bytes.
+    public pixels: Vector<u8>;
+}
+
+/// A key of the Mac's keyboard by its macOS virtual key code (Carbon's `kVK_*`; ADR 0306). The codes name places on
+/// the keyboard, not characters: which character a key types is the guest's keyboard layout's, so a program maps its
+/// text to keys itself.
+public struct MacKey {
+    public code: u16;
+
+    /// The key of that virtual key code.
+    public fn of(code: u16) -> MacKey => MacKey { code: code };
+
+    /// The key that types `letter` (a to z, either case) on a US keyboard, or null.
+    public fn letter(letter: u8) -> MacKey? {
+        let codes: [u16; 26] = [
+            0x00, 0x0B, 0x08, 0x02, 0x0E, 0x03, 0x05, 0x04, 0x22, 0x26, 0x28, 0x25, 0x2E,
+            0x2D, 0x1F, 0x23, 0x0C, 0x0F, 0x01, 0x11, 0x20, 0x09, 0x0D, 0x07, 0x10, 0x06,
+        ];
+        let lower = if (letter >= 0x41 && letter <= 0x5A) letter + 0x20 else letter;
+        if (lower < 0x61 || lower > 0x7A) {
+            return null;
+        }
+        return Some(MacKey { code: codes[(lower - 0x61) as usize] });
+    }
+
+    /// The key of the digit `digit` (0 to 9) of the main keyboard, or null.
+    public fn digit(digit: u8) -> MacKey? {
+        let codes: [u16; 10] = [0x1D, 0x12, 0x13, 0x14, 0x15, 0x17, 0x16, 0x1A, 0x1C, 0x19];
+        return if (digit <= 9) Some(MacKey { code: codes[digit as usize] }) else null;
+    }
+
+    /// The function key F`n` (1 to 12), or null.
+    public fn function(n: u8) -> MacKey? {
+        let codes: [u16; 12] = [0x7A, 0x78, 0x63, 0x76, 0x60, 0x61, 0x62, 0x64, 0x65, 0x6D, 0x67, 0x6F];
+        return if (n >= 1 && n <= 12) Some(MacKey { code: codes[(n - 1) as usize] }) else null;
+    }
+
+    public fn returnKey() -> MacKey => MacKey { code: 0x24 };
+    public fn tab() -> MacKey => MacKey { code: 0x30 };
+    public fn space() -> MacKey => MacKey { code: 0x31 };
+    /// Delete (backspace).
+    public fn delete() -> MacKey => MacKey { code: 0x33 };
+    /// Forward delete.
+    public fn forwardDelete() -> MacKey => MacKey { code: 0x75 };
+    public fn escape() -> MacKey => MacKey { code: 0x35 };
+    public fn left() -> MacKey => MacKey { code: 0x7B };
+    public fn right() -> MacKey => MacKey { code: 0x7C };
+    public fn down() -> MacKey => MacKey { code: 0x7D };
+    public fn up() -> MacKey => MacKey { code: 0x7E };
+    public fn home() -> MacKey => MacKey { code: 0x73 };
+    public fn end() -> MacKey => MacKey { code: 0x77 };
+    public fn pageUp() -> MacKey => MacKey { code: 0x74 };
+    public fn pageDown() -> MacKey => MacKey { code: 0x79 };
+    /// The left shift key; the other modifiers' keys likewise (their presses are the guest's modifier changes).
+    public fn shift() -> MacKey => MacKey { code: 0x38 };
+    public fn control() -> MacKey => MacKey { code: 0x3B };
+    public fn option() -> MacKey => MacKey { code: 0x3A };
+    public fn command() -> MacKey => MacKey { code: 0x37 };
+    public fn capsLock() -> MacKey => MacKey { code: 0x39 };
+    public fn fnKey() -> MacKey => MacKey { code: 0x3F };
+}
+
+/// The modifiers held with a key (ADR 0306): `MacModifiers.none().shift().command()`.
+public struct MacModifiers {
+    public bits: u32;
+
+    public fn none() -> MacModifiers => MacModifiers { bits: 0 };
+    public fn shift(this) -> MacModifiers => MacModifiers { bits: this.bits | 1 };
+    public fn control(this) -> MacModifiers => MacModifiers { bits: this.bits | 2 };
+    public fn option(this) -> MacModifiers => MacModifiers { bits: this.bits | 4 };
+    public fn command(this) -> MacModifiers => MacModifiers { bits: this.bits | 8 };
+    public fn capsLock(this) -> MacModifiers => MacModifiers { bits: this.bits | 16 };
+    public fn fnKey(this) -> MacModifiers => MacModifiers { bits: this.bits | 32 };
+}
+
+/// A button of the guest's pointer (ADR 0306).
+public enum MacButton {
+    Left,
+    Right,
+    Middle,
+}
+
 /// Why a virtual machine stopped.
 public enum MacVmStop {
     /// The guest shut down (its own shutdown, or after `requestStop`).
@@ -492,12 +582,68 @@ public struct MacVirtualMachine {
         return if (r < 0) MacVmStop.Error(MacVirtualMachine.failureText(r)) else MacVirtualMachine.stopOf(r);
     }
 
-    /// On the main thread, with no window: serves the machine until it stops (another thread controls it).
+    /// On the main thread, with no window shown: serves the machine until it stops (another thread controls it). Its
+    /// view is in a window off screen, never shown or activated, so `screenshot` and input work as in `runWindow`.
     /// Safety: the runtime waits on its own state.
     public fn runHeadless(borrow this) -> MacVmStop {
         let r = unsafe { ceesafe_vz_run(this.handle, 0, "".ptr, 0, 0, 0) };
         return if (r < 0) MacVmStop.Error(MacVirtualMachine.failureText(r)) else MacVirtualMachine.stopOf(r);
     }
+
+    /// The guest's display now (ADR 0306): RGBA at its own size. The machine must be in `runWindow` or `runHeadless`
+    /// (another thread asks): before that, or before its first frame, `InvalidInput`; a paused machine gives its last.
+    /// Safety: the runtime writes at most `pixels`' length during the call only, and says the size it needs.
+    public fn screenshot(borrow this) -> Result<MacScreen, IoError> {
+        var pixels = Vector<u8>.create();
+        loop {
+            let r = unsafe { ceesafe_vz_screenshot(this.handle, pixels.viewMut().ptr, pixels.length as u64) };
+            if (r < 0) {
+                return Err(HostServices.hostError(r));
+            }
+            let bits = truncate<u64>(r);
+            let width = truncate<u32>(bits >> 32);
+            let height = truncate<u32>(bits & 0xFFFFFFFF);
+            let needed = (width as usize) * (height as usize) * 4;
+            if (needed == pixels.length) {
+                return Ok(MacScreen { width: width, height: height, pixels: pixels });
+            }
+            // The first call, or the display's size changed between two: again at its size.
+            pixels.clear();
+            if (pixels.resize(needed, 0).isErr()) {
+                return Err(IoError.OutOfMemory);
+            }
+        }
+    }
+
+    /// Safety: the runtime takes the values alone.
+    fn input(borrow this, kind: u32, a: i64, b: i64, c: i64) -> Result<void, IoError> {
+        let r = unsafe { ceesafe_vz_input(this.handle, kind, a, b, c) };
+        return if (r < 0) Err(HostServices.hostError(r)) else Ok();
+    }
+
+    /// A key down or up, with `modifiers` held (a modifier's own key changes the guest's modifiers).
+    public fn key(borrow this, key: MacKey, modifiers: MacModifiers, down: bool) -> Result<void, IoError> =>
+        this.input(1, key.code as i64, modifiers.bits as i64, if (down) 1 else 0);
+
+    /// The pointer to the point (`x`, `y`) of the guest's display, in its pixels from the top left (outside it:
+    /// `InvalidInput`); with a button held, a drag.
+    public fn pointer(borrow this, x: u32, y: u32) -> Result<void, IoError> =>
+        this.input(2, x as i64, y as i64, 0);
+
+    /// A button down or up, at the pointer.
+    public fn button(borrow this, button: MacButton, down: bool) -> Result<void, IoError> {
+        let which: i64 = match (button) {
+            MacButton.Left => 0,
+            MacButton.Right => 1,
+            MacButton.Middle => 2,
+        };
+        return this.input(3, which, if (down) 1 else 0, 0);
+    }
+
+    /// A scroll of `dx` and `dy` lines (negative `dy` scrolls down). `Unsupported` for now: the framework's view
+    /// takes no scroll a program makes (ADR 0306's status).
+    public fn scroll(borrow this, dx: i32, dy: i32) -> Result<void, IoError> =>
+        this.input(4, dx as i64, dy as i64, 0);
 
     /// The framework's text (or the runtime's reason) for this thread's last call of these types that failed; empty
     /// when there is none.

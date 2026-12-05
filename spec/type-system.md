@@ -5077,7 +5077,7 @@ Diagnostics: none new.
   (the interpreter's `File.openFlags` models read, write, append, truncate, create and exclusive); Windows is a later
   step (ADR 0299 §2.6).
 
-### 26.28 macOS virtual machines (ADR 0305)
+### 26.28 macOS virtual machines (ADRs 0305, 0306)
 
 lib/std `macvm.cee`: macOS guests on Apple silicon through Apple's Virtualization.framework.
 
@@ -5118,6 +5118,15 @@ lib/std `macvm.cee`: macOS guests on Apple silicon through Apple's Virtualizatio
 - **Errors**: `PermissionDenied`, `InvalidInput`, `NotFound`, `AlreadyExists`, `StorageFull`, `Unsupported`,
   `OutOfMemory`; `Other(errno)` for the framework's other errors. `IoError` carries no text: the framework's is
   `MacVirtualMachine.lastErrorText()`.
+- **Screen and input (ADR 0306)**: while the machine is in `runWindow` or `runHeadless` (whose view is in a window
+  off screen, never shown or activated), `screenshot() -> Result<MacScreen, IoError>` gives the guest's display as
+  8-bit RGBA rows from the top at the size the display has (`InvalidInput` before a view or a first frame);
+  `key(MacKey, MacModifiers, down)` sends a key by its macOS virtual key code (`MacKey.of(u16)`, `letter`, `digit`,
+  `function(n)` and named keys; a modifier's own key changes the modifiers), `pointer(x, y)` moves the pointer to a
+  pixel of the display (`InvalidInput` outside it; a drag with a button held), `button(MacButton, down)` presses or
+  releases `Left`, `Right` or `Middle` at the pointer. `scroll(dx, dy)` is `Unsupported`: the view takes no scroll
+  a program makes. No Screen Recording or Accessibility permission is involved: nothing is read from or posted to
+  the window server's event stream.
 
 ## 27. Raw pointers and `unsafe` (M8a)
 

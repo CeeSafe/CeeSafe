@@ -2363,6 +2363,13 @@ int64_t ceesafe_vz_run(int64_t handle, uint32_t window, const uint8_t *title, ui
                        uint32_t height);
 void ceesafe_vz_close(int64_t handle);
 int64_t ceesafe_vz_message(uint8_t *into, uint64_t capacity);
+/* ADR 0306: the machine's screen and input, while it is in run (a window, or one off screen). screenshot: the guest's
+ * display as RGBA rows from the top into `pixels` when `capacity` holds width * height * 4 bytes (else nothing is
+ * written); the result (width << 32) | height. input: 1 a key (a its macOS virtual key code, b MacModifiers' bits, c 1
+ * down or 0 up), 2 the pointer to (a, b) in the display's pixels, 3 a button (a: 0 left, 1 right, 2 middle; b 1
+ * down), 4 a scroll of (a, b) lines (b < 0 down; -EOPNOTSUPP: the view takes none); 0 or a negated errno. */
+int64_t ceesafe_vz_screenshot(int64_t handle, uint8_t *pixels, uint64_t capacity);
+int64_t ceesafe_vz_input(int64_t handle, uint32_t kind, int64_t a, int64_t b, int64_t c);
 /* A socket's own (peer 0) or its peer's (peer 1) address: its 16 bytes and scope written, the result
  * (family << 16) | port, or a negated errno. IPv4-mapped IPv6 addresses are reported as IPv4. */
 int64_t ceesafe_async_socket_name(int32_t fd, uint32_t peer, uint8_t *bytes, uint32_t *scope);

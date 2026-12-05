@@ -103,6 +103,10 @@
 - [struct MacNetwork](#struct-macnetwork)
 - [struct MacVmConfig](#struct-macvmconfig)
 - [enum MacVmState](#enum-macvmstate)
+- [struct MacScreen](#struct-macscreen)
+- [struct MacKey](#struct-mackey)
+- [struct MacModifiers](#struct-macmodifiers)
+- [enum MacButton](#enum-macbutton)
 - [enum MacVmStop](#enum-macvmstop)
 - [struct MacVirtualMachine](#struct-macvirtualmachine)
 - [interface MappedRead](#interface-mappedread)
@@ -5177,6 +5181,253 @@ public enum MacVmState {
 
 A virtual machine's state (the framework's).
 
+## struct MacScreen
+
+```ceesafe
+public struct MacScreen {
+    public width: u32;
+    public height: u32;
+    public pixels: Vector<u8>;
+}
+```
+
+The guest's display at one moment (`MacVirtualMachine.screenshot`, ADR 0306): 8-bit RGBA rows from the top, at the
+display's own size in pixels.
+
+## struct MacKey
+
+```ceesafe
+public struct MacKey {
+    public code: u16;
+}
+```
+
+A key of the Mac's keyboard by its macOS virtual key code (Carbon's `kVK_*`; ADR 0306). The codes name places on
+the keyboard, not characters: which character a key types is the guest's keyboard layout's, so a program maps its
+text to keys itself.
+
+### MacKey.of
+
+```ceesafe
+public fn of(code: u16) -> MacKey
+```
+
+The key of that virtual key code.
+
+### MacKey.letter
+
+```ceesafe
+public fn letter(letter: u8) -> MacKey?
+```
+
+The key that types `letter` (a to z, either case) on a US keyboard, or null.
+
+### MacKey.digit
+
+```ceesafe
+public fn digit(digit: u8) -> MacKey?
+```
+
+The key of the digit `digit` (0 to 9) of the main keyboard, or null.
+
+### MacKey.function
+
+```ceesafe
+public fn function(n: u8) -> MacKey?
+```
+
+The function key F`n` (1 to 12), or null.
+
+### MacKey.returnKey
+
+```ceesafe
+public fn returnKey() -> MacKey
+```
+
+### MacKey.tab
+
+```ceesafe
+public fn tab() -> MacKey
+```
+
+### MacKey.space
+
+```ceesafe
+public fn space() -> MacKey
+```
+
+### MacKey.delete
+
+```ceesafe
+public fn delete() -> MacKey
+```
+
+Delete (backspace).
+
+### MacKey.forwardDelete
+
+```ceesafe
+public fn forwardDelete() -> MacKey
+```
+
+Forward delete.
+
+### MacKey.escape
+
+```ceesafe
+public fn escape() -> MacKey
+```
+
+### MacKey.left
+
+```ceesafe
+public fn left() -> MacKey
+```
+
+### MacKey.right
+
+```ceesafe
+public fn right() -> MacKey
+```
+
+### MacKey.down
+
+```ceesafe
+public fn down() -> MacKey
+```
+
+### MacKey.up
+
+```ceesafe
+public fn up() -> MacKey
+```
+
+### MacKey.home
+
+```ceesafe
+public fn home() -> MacKey
+```
+
+### MacKey.end
+
+```ceesafe
+public fn end() -> MacKey
+```
+
+### MacKey.pageUp
+
+```ceesafe
+public fn pageUp() -> MacKey
+```
+
+### MacKey.pageDown
+
+```ceesafe
+public fn pageDown() -> MacKey
+```
+
+### MacKey.shift
+
+```ceesafe
+public fn shift() -> MacKey
+```
+
+The left shift key; the other modifiers' keys likewise (their presses are the guest's modifier changes).
+
+### MacKey.control
+
+```ceesafe
+public fn control() -> MacKey
+```
+
+### MacKey.option
+
+```ceesafe
+public fn option() -> MacKey
+```
+
+### MacKey.command
+
+```ceesafe
+public fn command() -> MacKey
+```
+
+### MacKey.capsLock
+
+```ceesafe
+public fn capsLock() -> MacKey
+```
+
+### MacKey.fnKey
+
+```ceesafe
+public fn fnKey() -> MacKey
+```
+
+## struct MacModifiers
+
+```ceesafe
+public struct MacModifiers {
+    public bits: u32;
+}
+```
+
+The modifiers held with a key (ADR 0306): `MacModifiers.none().shift().command()`.
+
+### MacModifiers.none
+
+```ceesafe
+public fn none() -> MacModifiers
+```
+
+### MacModifiers.shift
+
+```ceesafe
+public fn shift(this) -> MacModifiers
+```
+
+### MacModifiers.control
+
+```ceesafe
+public fn control(this) -> MacModifiers
+```
+
+### MacModifiers.option
+
+```ceesafe
+public fn option(this) -> MacModifiers
+```
+
+### MacModifiers.command
+
+```ceesafe
+public fn command(this) -> MacModifiers
+```
+
+### MacModifiers.capsLock
+
+```ceesafe
+public fn capsLock(this) -> MacModifiers
+```
+
+### MacModifiers.fnKey
+
+```ceesafe
+public fn fnKey(this) -> MacModifiers
+```
+
+## enum MacButton
+
+```ceesafe
+public enum MacButton {
+    Left,
+    Right,
+    Middle,
+}
+```
+
+A button of the guest's pointer (ADR 0306).
+
 ## enum MacVmStop
 
 ```ceesafe
@@ -5321,8 +5572,53 @@ Safety: the runtime reads the title during the call only.
 public fn runHeadless(borrow this) -> MacVmStop
 ```
 
-On the main thread, with no window: serves the machine until it stops (another thread controls it).
+On the main thread, with no window shown: serves the machine until it stops (another thread controls it). Its
+view is in a window off screen, never shown or activated, so `screenshot` and input work as in `runWindow`.
 Safety: the runtime waits on its own state.
+
+### MacVirtualMachine.screenshot
+
+```ceesafe
+public fn screenshot(borrow this) -> Result<MacScreen, IoError>
+```
+
+The guest's display now (ADR 0306): RGBA at its own size. The machine must be in `runWindow` or `runHeadless`
+(another thread asks): before that, or before its first frame, `InvalidInput`; a paused machine gives its last.
+Safety: the runtime writes at most `pixels`' length during the call only, and says the size it needs.
+
+### MacVirtualMachine.key
+
+```ceesafe
+public fn key(borrow this, key: MacKey, modifiers: MacModifiers, down: bool) -> Result<void, IoError>
+```
+
+A key down or up, with `modifiers` held (a modifier's own key changes the guest's modifiers).
+
+### MacVirtualMachine.pointer
+
+```ceesafe
+public fn pointer(borrow this, x: u32, y: u32) -> Result<void, IoError>
+```
+
+The pointer to the point (`x`, `y`) of the guest's display, in its pixels from the top left (outside it:
+`InvalidInput`); with a button held, a drag.
+
+### MacVirtualMachine.button
+
+```ceesafe
+public fn button(borrow this, button: MacButton, down: bool) -> Result<void, IoError>
+```
+
+A button down or up, at the pointer.
+
+### MacVirtualMachine.scroll
+
+```ceesafe
+public fn scroll(borrow this, dx: i32, dy: i32) -> Result<void, IoError>
+```
+
+A scroll of `dx` and `dy` lines (negative `dy` scrolls down). `Unsupported` for now: the framework's view
+takes no scroll a program makes (ADR 0306's status).
 
 ### MacVirtualMachine.lastErrorText
 

@@ -2031,6 +2031,12 @@ fn cLibraryShape(name: Slice<u8>) -> StringView? {
     if (sameText(name, "ceesafe_vz_close")) {
         return "l:-";
     }
+    if (sameText(name, "ceesafe_vz_screenshot")) {
+        return "lPs:l"; // ADR 0306
+    }
+    if (sameText(name, "ceesafe_vz_input")) {
+        return "lulll:l";
+    }
     if (sameText(name, "ceesafe_push_extension_next")) {
         return "uPsP:l"; // ADR 0246
     }
@@ -2575,8 +2581,8 @@ fn callC(
         sameText(n0, "ceesafe_vz_platform_create") || sameText(n0, "ceesafe_vz_create") ||
         sameText(n0, "ceesafe_vz_install_begin") || sameText(n0, "ceesafe_vz_install_poll") ||
         sameText(n0, "ceesafe_vz_control") || sameText(n0, "ceesafe_vz_state") || sameText(n0, "ceesafe_vz_wait") ||
-        sameText(n0, "ceesafe_vz_run")) {
-        // macOS virtual machines (ADR 0305): the interpreter has no Virtualization.framework, so every call is
+        sameText(n0, "ceesafe_vz_run") || sameText(n0, "ceesafe_vz_screenshot") || sameText(n0, "ceesafe_vz_input")) {
+        // macOS virtual machines (ADRs 0305, 0306): the interpreter has no Virtualization.framework, so every call is
         // IoError.Unsupported; no machine is ever made, so `ceesafe_vz_close` is never reached with one, and there
         // is no message.
         return Ok(hostFailure(errnoFor(hostErrnos(), 95, 102, 130))); // EOPNOTSUPP

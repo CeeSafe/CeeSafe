@@ -1,0 +1,39 @@
+// A macOS virtual machine's screen and input (ADR 0306). A corpus program makes no machine (ADR 0305's test says
+// why), so the calls are reached only through a machine that is refused; the keys and modifiers are plain values,
+// the same everywhere.
+
+fn drive(cpus: u32) -> Result<u32, IoError> {
+    let identity = [0x43u8, 0x56, 0x5A, 0x31];
+    let made = MacPlatform.open("/nonexistent-ceesafe-macvm/aux.img", identity[..])?;
+    let config = MacVmConfig.create(made, cpus, 4096).display(1280, 800, 80);
+    let vm = MacVirtualMachine.create(config)?;
+    let screen = vm.screenshot()?;
+    vm.pointer(screen.width / 2, screen.height / 2)?;
+    vm.button(MacButton.Left, true)?;
+    vm.button(MacButton.Left, false)?;
+    vm.key(MacKey.letter(0x61) ?? MacKey.space(), MacModifiers.none().shift(), true)?;
+    vm.key(MacKey.letter(0x61) ?? MacKey.space(), MacModifiers.none().shift(), false)?;
+    vm.scroll(0, -3)?;
+    return Ok(screen.width);
+}
+
+fn main() {
+    Console.writeLine(match (drive(0)) {
+        Ok(_) => "made (a signed program?)",
+        Err(IoError.Unsupported) | Err(IoError.InvalidInput) => "refused or unsupported",
+        Err(_) => "another error",
+    });
+    let a = MacKey.letter(0x41) ?? MacKey.escape();
+    let z = MacKey.letter(0x7A) ?? MacKey.escape();
+    let zero = MacKey.digit(0) ?? MacKey.escape();
+    let f12 = MacKey.function(12) ?? MacKey.escape();
+    Console.writeLine(if (a.code == 0x00 && z.code == 0x06 && zero.code == 0x1D && f12.code == 0x6F) "keys" else "wrong keys");
+    let none = MacKey.letter(0x31).isSome() || MacKey.digit(10).isSome() || MacKey.function(0).isSome();
+    Console.writeLine(if (none) "wrong refusals" else "refusals");
+    let held = MacModifiers.none().shift().command().fnKey();
+    Console.writeLine(if (held.bits == 41 && MacKey.returnKey().code == 0x24) "modifiers" else "wrong modifiers");
+}
+// expect-stdout: refused or unsupported
+// expect-stdout: keys
+// expect-stdout: refusals
+// expect-stdout: modifiers

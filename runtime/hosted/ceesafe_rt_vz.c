@@ -111,6 +111,11 @@ static struct cee_vz_slot {
     char stop_text[CEE_VZ_TEXT];    /* the error's text */
     cee_id window;                  /* runWindow's NSWindow (main thread only) */
     int closed;                     /* its window was closed */
+    cee_id view;                    /* the machine's view while it runs, in a window or off screen (main thread only) */
+    uint32_t display_width;         /* its first display's size in pixels, as configured (0: none) */
+    uint32_t display_height;
+    double pointer_x, pointer_y;    /* the pointer, in the view's points (ADR 0306; main thread only) */
+    unsigned buttons;               /* the buttons held: 1 left, 2 right, 4 middle (main thread only) */
 } cee_vz_slots[CEE_VZ_SLOTS];
 
 /* ---- Messages --------------------------------------------------------------------------------------------------- */
@@ -1267,6 +1272,10 @@ static void cee_vz_make_work(void *context) {
         } else {
             cee_vz_msg_v_id(vm, "setDelegate:", cee_vz.delegate);
             cee_vz_slots[m->slot].vm = vm;
+            cee_vz_slots[m->slot].display_width = c->displays > 0 ? c->display[0][0] : 0;
+            cee_vz_slots[m->slot].display_height = c->displays > 0 ? c->display[0][1] : 0;
+            cee_vz_slots[m->slot].view = NULL;
+            cee_vz_slots[m->slot].buttons = 0;
         }
     }
     cee_vz_release(config);
@@ -1681,23 +1690,27 @@ static int cee_vz_appkit(void) {
     return state == 1;
 }
 
-/* The main thread: the machine's window until it stops or the window is closed. */
-static int64_t cee_vz_run_window(int slot, const char *title, uint32_t width, uint32_t height) {
+/* The main thread: the machine's window until it stops or the window is closed. With `shown` 0 (runHeadless, ADR
+   0306) the window is borderless and off screen, never shown or activated, the application an accessory (no Dock
+   icon, no menu bar): the machine's view draws in it all the same, for screenshots and input. */
+static int64_t cee_vz_run_window(int slot, const char *title, uint32_t width, uint32_t height, int shown) {
     static int launched;
     if (!cee_vz_appkit()) {
         return cee_vz_fail(-EOPNOTSUPP, "AppKit did not load");
     }
     void *pool = cee_vz.pool_push();
     cee_id app = cee_vz_msg(cee_vz_cls("NSApplication"), "sharedApplication");
-    cee_vz_msg_bool_long(app, "setActivationPolicy:", 0); /* NSApplicationActivationPolicyRegular */
+    /* NSApplicationActivationPolicyRegular, or Accessory */
+    cee_vz_msg_bool_long(app, "setActivationPolicy:", shown ? 0 : 1);
     if (!launched) {
         launched = 1;
         cee_vz_msg_v(app, "finishLaunching");
     }
-    cee_vz_rect frame = {0, 0, (double)width, (double)height};
+    cee_vz_rect frame = {shown ? 0 : -30000.0, shown ? 0 : -30000.0, (double)width, (double)height};
     cee_id window = ((cee_id(*)(cee_id, cee_sel, cee_vz_rect, unsigned long, unsigned long, signed char))cee_vz.send)(
         cee_vz_msg(cee_vz_cls("NSWindow"), "alloc"), cee_vz_sel("initWithContentRect:styleMask:backing:defer:"), frame,
-        1ul | 2ul | 4ul | 8ul /* titled, closable, miniaturizable, resizable */, 2ul /* buffered */, 0);
+        shown ? 1ul | 2ul | 4ul | 8ul /* titled, closable, miniaturizable, resizable */ : 0ul /* borderless */,
+        2ul /* buffered */, 0);
     cee_id view = cee_vz_new("VZVirtualMachineView");
     if (window == NULL || view == NULL) {
         cee_vz_release(window);
@@ -1709,23 +1722,34 @@ static int64_t cee_vz_run_window(int slot, const char *title, uint32_t width, ui
     cee_vz_msg_v_id(window, "setTitle:", cee_vz_string(title));
     cee_vz_msg_v_id(view, "setVirtualMachine:", cee_vz_slots[slot].vm);
     cee_vz_msg_v_bool(view, "setCapturesSystemKeys:", 1);
-    if (cee_vz_responds(view, "setAutomaticallyReconfiguresDisplay:")) { /* macOS 14: the guest's display follows */
+    if (shown && cee_vz_responds(view, "setAutomaticallyReconfiguresDisplay:")) { /* macOS 14: the display follows */
         cee_vz_msg_v_bool(view, "setAutomaticallyReconfiguresDisplay:", 1);
     }
     cee_vz_msg_v_id(window, "setContentView:", view);
     cee_vz_msg_v_id(window, "setDelegate:", cee_vz.delegate);
     ((signed char (*)(cee_id, cee_sel, cee_id))cee_vz.send)(window, cee_vz_sel("makeFirstResponder:"), view);
-    cee_vz_msg_v(window, "center");
+    if (shown) {
+        cee_vz_msg_v(window, "center");
+    }
     pthread_mutex_lock(&cee_vz_lock);
     cee_vz_slots[slot].window = window;
     cee_vz_slots[slot].closed = 0;
+    cee_vz_slots[slot].view = view;
+    cee_vz_slots[slot].pointer_x = (double)width / 2;
+    cee_vz_slots[slot].pointer_y = (double)height / 2;
+    cee_vz_slots[slot].buttons = 0;
     pthread_mutex_unlock(&cee_vz_lock);
-    /* As the window runtime shows its windows: in front even while another application is active (a program started
-       by a launcher in the background), and the application activated outright, not by macOS 14's cooperative
-       `activate`, which another application may decline. */
-    cee_vz_msg_v_id(window, "makeKeyAndOrderFront:", NULL);
-    cee_vz_msg_v(window, "orderFrontRegardless");
-    cee_vz_msg_v_bool(app, "activateIgnoringOtherApps:", 1);
+    if (shown) {
+        /* As the window runtime shows its windows: in front even while another application is active (a program
+           started by a launcher in the background), and the application activated outright, not by macOS 14's
+           cooperative `activate`, which another application may decline. */
+        cee_vz_msg_v_id(window, "makeKeyAndOrderFront:", NULL);
+        cee_vz_msg_v(window, "orderFrontRegardless");
+        cee_vz_msg_v_bool(app, "activateIgnoringOtherApps:", 1);
+    } else {
+        /* In the window list (so that it draws), off every screen, without taking the focus. */
+        cee_vz_msg_v(window, "orderFrontRegardless");
+    }
     cee_vz.pool_pop(pool);
 
     for (;;) {
@@ -1750,6 +1774,7 @@ static int64_t cee_vz_run_window(int slot, const char *title, uint32_t width, ui
     pthread_mutex_lock(&cee_vz_lock);
     int closed = cee_vz_slots[slot].closed;
     cee_vz_slots[slot].window = NULL;
+    cee_vz_slots[slot].view = NULL;
     pthread_mutex_unlock(&cee_vz_lock);
     cee_vz_msg_v_id(window, "setDelegate:", NULL);
     if (!closed) {
@@ -1782,14 +1807,366 @@ int64_t ceesafe_vz_run(int64_t handle, uint32_t window, const uint8_t *title, ui
         words[n] = 0;
         uint32_t w = width < 200u ? 200u : width > 16384u ? 16384u : width;
         uint32_t h = height < 150u ? 150u : height > 16384u ? 16384u : height;
-        int64_t result = cee_vz_run_window(slot, words, w, h);
+        int64_t result = cee_vz_run_window(slot, words, w, h, 1);
         if (result < 0) {
             return result;
         }
     } else {
-        cee_vz_wait_for(&cee_vz_slots[slot].stop_kind, UINT32_MAX);
+        /* Off screen, at the display's size in points (ADR 0306); with no AppKit, no view: a wait alone. */
+        struct cee_vz_slot *s = &cee_vz_slots[slot];
+        uint32_t w = s->display_width > 0 ? s->display_width : 1280u;
+        uint32_t h = s->display_height > 0 ? s->display_height : 800u;
+        if (cee_vz_run_window(slot, "", w, h, 0) < 0) {
+            cee_vz_wait_for(&s->stop_kind, UINT32_MAX);
+        }
     }
     return cee_vz_stop_kind(slot);
+}
+
+/* ---- The screen and input (ADR 0306) ---------------------------------------------------------------------------- */
+
+/* NSPoint, two doubles (d0-d1 on arm64). */
+typedef struct {
+    double x, y;
+} cee_vz_point;
+
+/* IOSurface, loaded on the main thread at the first use. */
+static struct {
+    int loaded; /* 1 loaded, -1 failed */
+    unsigned long (*cf_type)(const void *);
+    unsigned long (*surface_type)(void);
+    int32_t (*lock)(void *, uint32_t, uint32_t *);
+    int32_t (*unlock)(void *, uint32_t, uint32_t *);
+    void *(*base)(void *);
+    size_t (*width)(void *);
+    size_t (*height)(void *);
+    size_t (*row)(void *);
+    uint32_t (*format)(void *);
+} cee_vz_screen;
+
+static int cee_vz_screen_load(void) {
+    if (cee_vz_screen.loaded == 0) {
+        cee_vz_screen.loaded = -1;
+        void *surface = dlopen("/System/Library/Frameworks/IOSurface.framework/IOSurface", RTLD_NOW | RTLD_GLOBAL);
+        if (surface != NULL) {
+            cee_vz_screen.cf_type = (unsigned long (*)(const void *))cee_vz_symbol(RTLD_DEFAULT, "CFGetTypeID");
+            cee_vz_screen.surface_type = (unsigned long (*)(void))cee_vz_symbol(surface, "IOSurfaceGetTypeID");
+            cee_vz_screen.lock = (int32_t(*)(void *, uint32_t, uint32_t *))cee_vz_symbol(surface, "IOSurfaceLock");
+            cee_vz_screen.unlock = (int32_t(*)(void *, uint32_t, uint32_t *))cee_vz_symbol(surface, "IOSurfaceUnlock");
+            cee_vz_screen.base = (void *(*)(void *))cee_vz_symbol(surface, "IOSurfaceGetBaseAddress");
+            cee_vz_screen.width = (size_t(*)(void *))cee_vz_symbol(surface, "IOSurfaceGetWidth");
+            cee_vz_screen.height = (size_t(*)(void *))cee_vz_symbol(surface, "IOSurfaceGetHeight");
+            cee_vz_screen.row = (size_t(*)(void *))cee_vz_symbol(surface, "IOSurfaceGetBytesPerRow");
+            cee_vz_screen.format = (uint32_t(*)(void *))cee_vz_symbol(surface, "IOSurfaceGetPixelFormat");
+            if (cee_vz_screen.cf_type != NULL && cee_vz_screen.surface_type != NULL && cee_vz_screen.lock != NULL &&
+                cee_vz_screen.unlock != NULL && cee_vz_screen.base != NULL && cee_vz_screen.width != NULL &&
+                cee_vz_screen.height != NULL && cee_vz_screen.row != NULL && cee_vz_screen.format != NULL) {
+                cee_vz_screen.loaded = 1;
+            }
+        }
+    }
+    return cee_vz_screen.loaded == 1;
+}
+
+/* The IOSurface the view's layers show (the guest's display, BGRA at its own size), or NULL: the framework's
+   arrangement, looked for each time, a few levels deep. */
+static void *cee_vz_surface_in(cee_id layer, int depth) {
+    if (layer == NULL || depth > 6) {
+        return NULL;
+    }
+    cee_id contents = cee_vz_msg(layer, "contents");
+    if (contents != NULL && cee_vz_screen.cf_type(contents) == cee_vz_screen.surface_type()) {
+        return contents;
+    }
+    cee_id sublayers = cee_vz_msg(layer, "sublayers");
+    unsigned long count = sublayers != NULL ? cee_vz_msg_ulong(sublayers, "count") : 0;
+    for (unsigned long i = 0; i < count; i++) {
+        cee_id sub = ((cee_id(*)(cee_id, cee_sel, unsigned long))cee_vz.send)(sublayers, cee_vz_sel("objectAtIndex:"), i);
+        void *found = cee_vz_surface_in(sub, depth + 1);
+        if (found != NULL) {
+            return found;
+        }
+    }
+    return NULL;
+}
+
+#define CEE_VZ_BGRA 0x42475241u /* 'BGRA' */
+
+/* The guest's display's size in pixels: its surface's, else as configured. */
+static void cee_vz_display_size(struct cee_vz_slot *s, uint32_t *width, uint32_t *height) {
+    void *surface = cee_vz_surface_in(cee_vz_msg(s->view, "layer"), 0);
+    if (surface != NULL) {
+        *width = (uint32_t)cee_vz_screen.width(surface);
+        *height = (uint32_t)cee_vz_screen.height(surface);
+    } else {
+        *width = s->display_width;
+        *height = s->display_height;
+    }
+}
+
+struct cee_vz_shot {
+    int slot;
+    uint8_t *pixels;
+    uint64_t capacity;
+    int64_t result; /* (width << 32) | height, or a negated errno */
+    char text[CEE_VZ_TEXT];
+};
+
+static void cee_vz_shot_work(void *context) {
+    struct cee_vz_shot *a = (struct cee_vz_shot *)context;
+    struct cee_vz_slot *s = &cee_vz_slots[a->slot];
+    if (s->view == NULL) {
+        a->result = -EINVAL;
+        cee_vz_copy(a->text, sizeof a->text, "the machine has no view: it is not in runWindow or runHeadless");
+        return;
+    }
+    if (!cee_vz_screen_load()) {
+        a->result = -EOPNOTSUPP;
+        cee_vz_copy(a->text, sizeof a->text, "IOSurface did not load");
+        return;
+    }
+    void *pool = cee_vz.pool_push();
+    a->result = -EINVAL;
+    cee_vz_copy(a->text, sizeof a->text, "the machine has drawn nothing yet");
+    void *surface = cee_vz_surface_in(cee_vz_msg(s->view, "layer"), 0);
+    if (surface != NULL && cee_vz_screen.format(surface) == CEE_VZ_BGRA) {
+        uint32_t w = (uint32_t)cee_vz_screen.width(surface), h = (uint32_t)cee_vz_screen.height(surface);
+        if (w > 0 && h > 0) {
+            a->result = ((int64_t)w << 32) | (int64_t)h;
+            if (a->capacity >= (uint64_t)w * h * 4u && cee_vz_screen.lock(surface, 1u /* read only */, NULL) == 0) {
+                const uint8_t *base = (const uint8_t *)cee_vz_screen.base(surface);
+                size_t row = cee_vz_screen.row(surface);
+                for (uint32_t y = 0; y < h; y++) {
+                    const uint8_t *from = base + (size_t)y * row;
+                    uint8_t *to = a->pixels + (size_t)y * w * 4u;
+                    for (uint32_t x = 0; x < w; x++) {
+                        to[4 * x] = from[4 * x + 2];
+                        to[4 * x + 1] = from[4 * x + 1];
+                        to[4 * x + 2] = from[4 * x];
+                        to[4 * x + 3] = 255;
+                    }
+                }
+                cee_vz_screen.unlock(surface, 1u, NULL);
+            }
+        }
+    } else {
+        /* No surface of the kind expected: AppKit's drawing of the view, sampled to the display's size. */
+        cee_vz_rect bounds = ((cee_vz_rect(*)(cee_id, cee_sel))cee_vz.send)(s->view, cee_vz_sel("bounds"));
+        cee_id rep = ((cee_id(*)(cee_id, cee_sel, cee_vz_rect))cee_vz.send)(
+            s->view, cee_vz_sel("bitmapImageRepForCachingDisplayInRect:"), bounds);
+        if (rep != NULL) {
+            ((void (*)(cee_id, cee_sel, cee_vz_rect, cee_id))cee_vz.send)(
+                s->view, cee_vz_sel("cacheDisplayInRect:toBitmapImageRep:"), bounds, rep);
+        }
+        const uint8_t *data = rep != NULL ? (const uint8_t *)cee_vz_msg_ptr(rep, "bitmapData") : NULL;
+        long bits = rep != NULL ? cee_vz_msg_long(rep, "bitsPerPixel") : 0;
+        long rw = rep != NULL ? cee_vz_msg_long(rep, "pixelsWide") : 0, rh = rep != NULL ? cee_vz_msg_long(rep, "pixelsHigh") : 0;
+        long row = rep != NULL ? cee_vz_msg_long(rep, "bytesPerRow") : 0;
+        uint32_t w = s->display_width > 0 ? s->display_width : (uint32_t)rw;
+        uint32_t h = s->display_height > 0 ? s->display_height : (uint32_t)rh;
+        if (data != NULL && bits == 32 && rw > 0 && rh > 0 && w > 0 && h > 0) {
+            int lit = 0;
+            a->result = ((int64_t)w << 32) | (int64_t)h;
+            if (a->capacity >= (uint64_t)w * h * 4u) {
+                for (uint32_t y = 0; y < h; y++) {
+                    const uint8_t *from = data + (size_t)((uint64_t)y * (uint64_t)rh / h) * (size_t)row;
+                    uint8_t *to = a->pixels + (size_t)y * w * 4u;
+                    for (uint32_t x = 0; x < w; x++) {
+                        const uint8_t *p = from + (size_t)((uint64_t)x * (uint64_t)rw / w) * 4u;
+                        to[4 * x] = p[0];
+                        to[4 * x + 1] = p[1];
+                        to[4 * x + 2] = p[2];
+                        to[4 * x + 3] = 255;
+                        lit |= p[0] | p[1] | p[2];
+                    }
+                }
+                if (!lit) { /* all black: nothing drawn yet */
+                    a->result = -EINVAL;
+                }
+            }
+        }
+    }
+    cee_vz.pool_pop(pool);
+}
+
+int64_t ceesafe_vz_screenshot(int64_t handle, uint8_t *pixels, uint64_t capacity) {
+    if (!cee_vz_load()) {
+        return -EOPNOTSUPP;
+    }
+    struct cee_vz_shot shot;
+    shot.slot = cee_vz_slot(handle);
+    if (shot.slot < 0) {
+        return -EBADF;
+    }
+    shot.pixels = pixels;
+    shot.capacity = pixels != NULL ? capacity : 0;
+    shot.result = 0;
+    shot.text[0] = 0;
+    cee_vz_on_main(cee_vz_shot_work, &shot);
+    return shot.result < 0 ? cee_vz_fail(shot.result, shot.text) : shot.result;
+}
+
+struct cee_vz_input {
+    int slot;
+    uint32_t kind; /* 1 key (a code, b modifiers, c down), 2 pointer (a x, b y), 3 button (a button, b down),
+                      4 scroll (a dx, b dy) */
+    int64_t a, b, c;
+    int64_t result;
+    char text[CEE_VZ_TEXT];
+};
+
+/* MacModifiers' bits (1 shift, 2 control, 4 option, 8 command, 16 caps lock, 32 fn) as NSEventModifierFlags. */
+static unsigned long cee_vz_flags(int64_t modifiers) {
+    unsigned long f = 0;
+    if (modifiers & 1) f |= 1ul << 17;
+    if (modifiers & 2) f |= 1ul << 18;
+    if (modifiers & 4) f |= 1ul << 19;
+    if (modifiers & 8) f |= 1ul << 20;
+    if (modifiers & 16) f |= 1ul << 16;
+    if (modifiers & 32) f |= 1ul << 23;
+    return f;
+}
+
+/* The modifier bit a key code is (shift, control, option, command and their right-hand keys, caps lock, fn), or 0. */
+static int64_t cee_vz_modifier_key(int64_t code) {
+    switch (code) {
+    case 0x38: case 0x3C: return 1;
+    case 0x3B: case 0x3E: return 2;
+    case 0x3A: case 0x3D: return 4;
+    case 0x37: case 0x36: return 8;
+    case 0x39: return 16;
+    case 0x3F: return 32;
+    default: return 0;
+    }
+}
+
+static double cee_vz_now(void) {
+    cee_id info = cee_vz_msg(cee_vz_cls("NSProcessInfo"), "processInfo");
+    return ((double (*)(cee_id, cee_sel))cee_vz.send)(info, cee_vz_sel("systemUptime"));
+}
+
+/* An NSEvent of the mouse at the pointer, handed to the view's `method`. */
+static void cee_vz_mouse(struct cee_vz_slot *s, long window_number, unsigned long type, const char *method) {
+    cee_vz_point at = {s->pointer_x, s->pointer_y};
+    cee_id event = ((cee_id(*)(cee_id, cee_sel, unsigned long, cee_vz_point, unsigned long, double, long, cee_id, long, long,
+                               float))cee_vz.send)(
+        cee_vz_cls("NSEvent"),
+        cee_vz_sel("mouseEventWithType:location:modifierFlags:timestamp:windowNumber:context:eventNumber:clickCount:pressure:"),
+        type, at, 0ul, cee_vz_now(), window_number, NULL, 0l, 1l, type == 1ul || type == 3ul || type == 25ul ? 1.0f : 0.0f);
+    if (event != NULL) {
+        cee_vz_msg_v_id(s->view, method, event);
+    }
+}
+
+static void cee_vz_input_work(void *context) {
+    struct cee_vz_input *a = (struct cee_vz_input *)context;
+    struct cee_vz_slot *s = &cee_vz_slots[a->slot];
+    if (s->view == NULL) {
+        a->result = -EINVAL;
+        cee_vz_copy(a->text, sizeof a->text, "the machine has no view: it is not in runWindow or runHeadless");
+        return;
+    }
+    if (!cee_vz_screen_load()) {
+        a->result = -EOPNOTSUPP;
+        cee_vz_copy(a->text, sizeof a->text, "IOSurface did not load");
+        return;
+    }
+    void *pool = cee_vz.pool_push();
+    cee_id window = cee_vz_msg(s->view, "window");
+    long number = window != NULL ? cee_vz_msg_long(window, "windowNumber") : 0;
+    a->result = 0;
+    switch (a->kind) {
+    case 1: {
+        int64_t own = cee_vz_modifier_key(a->a);
+        int64_t held = own != 0 ? (a->c ? (a->b | own) : (a->b & ~own)) : a->b;
+        unsigned long type = own != 0 ? 12ul /* flagsChanged */ : a->c ? 10ul /* keyDown */ : 11ul /* keyUp */;
+        cee_vz_point nowhere = {0, 0};
+        cee_id empty = cee_vz_string("");
+        cee_id event = ((cee_id(*)(cee_id, cee_sel, unsigned long, cee_vz_point, unsigned long, double, long, cee_id, cee_id,
+                                   cee_id, signed char, unsigned short))cee_vz.send)(
+            cee_vz_cls("NSEvent"),
+            cee_vz_sel("keyEventWithType:location:modifierFlags:timestamp:windowNumber:context:characters:"
+                       "charactersIgnoringModifiers:isARepeat:keyCode:"),
+            type, nowhere, cee_vz_flags(held), cee_vz_now(), number, NULL, empty, empty, 0, (unsigned short)a->a);
+        if (event == NULL) {
+            a->result = -EINVAL;
+            cee_vz_copy(a->text, sizeof a->text, "AppKit made no key event of that key");
+        } else {
+            cee_vz_msg_v_id(s->view, own != 0 ? "flagsChanged:" : a->c ? "keyDown:" : "keyUp:", event);
+        }
+        break;
+    }
+    case 2: {
+        uint32_t dw, dh;
+        cee_vz_display_size(s, &dw, &dh);
+        if (dw == 0 || dh == 0 || a->a < 0 || a->b < 0 || a->a >= (int64_t)dw || a->b >= (int64_t)dh) {
+            a->result = -EINVAL;
+            cee_vz_copy(a->text, sizeof a->text, "the point is outside the guest's display");
+            break;
+        }
+        cee_vz_rect bounds = ((cee_vz_rect(*)(cee_id, cee_sel))cee_vz.send)(s->view, cee_vz_sel("bounds"));
+        /* The display's pixel centre, in the view's points from its bottom left. */
+        s->pointer_x = ((double)a->a + 0.5) * bounds.width / (double)dw;
+        s->pointer_y = bounds.height - ((double)a->b + 0.5) * bounds.height / (double)dh;
+        if (s->buttons & 1) {
+            cee_vz_mouse(s, number, 6ul, "mouseDragged:");
+        } else if (s->buttons & 2) {
+            cee_vz_mouse(s, number, 7ul, "rightMouseDragged:");
+        } else if (s->buttons & 4) {
+            cee_vz_mouse(s, number, 27ul, "otherMouseDragged:");
+        } else {
+            cee_vz_mouse(s, number, 5ul, "mouseMoved:");
+        }
+        break;
+    }
+    case 3: {
+        unsigned bit = a->a == 1 ? 2u : a->a == 2 ? 4u : 1u;
+        if (a->b) {
+            s->buttons |= bit;
+        } else {
+            s->buttons &= ~bit;
+        }
+        if (bit == 1u) {
+            cee_vz_mouse(s, number, a->b ? 1ul : 2ul, a->b ? "mouseDown:" : "mouseUp:");
+        } else if (bit == 2u) {
+            cee_vz_mouse(s, number, a->b ? 3ul : 4ul, a->b ? "rightMouseDown:" : "rightMouseUp:");
+        } else {
+            cee_vz_mouse(s, number, a->b ? 25ul : 26ul, a->b ? "otherMouseDown:" : "otherMouseUp:");
+        }
+        break;
+    }
+    case 4:
+        /* The view takes no scroll a program makes: wheel events in lines and continuous ones in pixels with their
+           phases, located in the view and handed to its scrollWheel: or to its window, changed nothing in the guest
+           (probe, 2026-12-05, macOS 27). Refused rather than answered `ok` for nothing (ADR 0306 §3). */
+        a->result = -EOPNOTSUPP;
+        cee_vz_copy(a->text, sizeof a->text, "the framework's view takes no scroll made by a program");
+        break;
+    default:
+        a->result = -EINVAL;
+        cee_vz_copy(a->text, sizeof a->text, "not an input of a virtual machine");
+        break;
+    }
+    cee_vz.pool_pop(pool);
+}
+
+int64_t ceesafe_vz_input(int64_t handle, uint32_t kind, int64_t a, int64_t b, int64_t c) {
+    if (!cee_vz_load()) {
+        return -EOPNOTSUPP;
+    }
+    struct cee_vz_input input;
+    input.slot = cee_vz_slot(handle);
+    if (input.slot < 0) {
+        return -EBADF;
+    }
+    input.kind = kind;
+    input.a = a;
+    input.b = b;
+    input.c = c;
+    input.result = 0;
+    input.text[0] = 0;
+    cee_vz_on_main(cee_vz_input_work, &input);
+    return input.result < 0 ? cee_vz_fail(input.result, input.text) : 0;
 }
 
 /* ---- The drop --------------------------------------------------------------------------------------------------- */
@@ -1887,6 +2264,14 @@ int64_t ceesafe_vz_wait(int64_t handle, uint32_t timeout_ms) {
 int64_t ceesafe_vz_run(int64_t handle, uint32_t window, const uint8_t *title, uint64_t length, uint32_t width,
                        uint32_t height) {
     (void)handle; (void)window; (void)title; (void)length; (void)width; (void)height;
+    return -EOPNOTSUPP;
+}
+int64_t ceesafe_vz_screenshot(int64_t handle, uint8_t *pixels, uint64_t capacity) {
+    (void)handle; (void)pixels; (void)capacity;
+    return -EOPNOTSUPP;
+}
+int64_t ceesafe_vz_input(int64_t handle, uint32_t kind, int64_t a, int64_t b, int64_t c) {
+    (void)handle; (void)kind; (void)a; (void)b; (void)c;
     return -EOPNOTSUPP;
 }
 void ceesafe_vz_close(int64_t handle) {

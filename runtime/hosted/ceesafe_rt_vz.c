@@ -50,6 +50,8 @@
 #include <sys/sysctl.h>
 #include <time.h>
 #include <unistd.h>
+#include <fcntl.h>
+#include <poll.h>
 
 #define CEE_VZ_SLOTS 32
 #define CEE_VZ_TEXT 1024
@@ -118,6 +120,15 @@ static struct cee_vz_slot {
     uint32_t display_height;
     double pointer_x, pointer_y;    /* the pointer, in the view's points (ADR 0306; main thread only) */
     unsigned buttons;               /* the buttons held: 1 left, 2 right, 4 middle (main thread only) */
+    uint32_t ports;                 /* console ports (ADR 0308), under cee_vz_lock */
+    struct cee_vz_port {
+        char name[64];
+        int from_guest;             /* the pipe's read end: what the guest wrote */
+        int to_guest;               /* the other pipe's write end (non-blocking): for the guest */
+        int open;                   /* a program in the guest holds it (the console's delegate) */
+        uint8_t *pending;           /* bytes for the guest the pipe has not taken yet */
+        size_t pending_length;
+    } port[4];
 } cee_vz_slots[CEE_VZ_SLOTS];
 
 /* ---- Messages --------------------------------------------------------------------------------------------------- */
@@ -301,6 +312,10 @@ static cee_fn cee_vz_symbol(void *library, const char *name) {
 
 static void cee_vz_guest_stopped(cee_id self, cee_sel cmd, cee_id vm);
 static void cee_vz_stopped_with_error(cee_id self, cee_sel cmd, cee_id vm, cee_id error);
+static void cee_vz_did_open_port(cee_id self, cee_sel cmd, cee_id device, cee_id port);
+static void cee_vz_did_close_port(cee_id self, cee_sel cmd, cee_id device, cee_id port);
+struct cee_vz_slot;
+static void cee_vz_ports_close(struct cee_vz_slot *s);
 static void cee_vz_window_closing(cee_id self, cee_sel cmd, cee_id note);
 
 /* The delegate's class: the machine's two stops (VZVirtualMachineDelegate) and its window's close
@@ -319,6 +334,16 @@ static void cee_vz_make_delegate(void) {
         cee_vz.add_method(c, cee_vz_sel("virtualMachine:didStopWithError:"), f, "v@:@@");
         memcpy(&f, &closing, sizeof f);
         cee_vz.add_method(c, cee_vz_sel("windowWillClose:"), f, "v@:@");
+        void (*opened)(cee_id, cee_sel, cee_id, cee_id) = cee_vz_did_open_port;
+        void (*closed)(cee_id, cee_sel, cee_id, cee_id) = cee_vz_did_close_port;
+        memcpy(&f, &opened, sizeof f);
+        cee_vz.add_method(c, cee_vz_sel("consoleDevice:didOpenPort:"), f, "v@:@@");
+        memcpy(&f, &closed, sizeof f);
+        cee_vz.add_method(c, cee_vz_sel("consoleDevice:didClosePort:"), f, "v@:@@");
+        void *console_protocol = cee_vz.get_protocol("VZVirtioConsoleDeviceDelegate");
+        if (console_protocol != NULL) {
+            cee_vz.add_protocol(c, console_protocol);
+        }
         void *protocol = cee_vz.get_protocol("VZVirtualMachineDelegate");
         if (protocol != NULL) {
             cee_vz.add_protocol(c, protocol);
@@ -895,6 +920,8 @@ int64_t ceesafe_vz_platform_create(const uint8_t *aux, uint64_t aux_length, cons
 #define CEE_VZ_DISKS 16
 #define CEE_VZ_DISPLAYS 4
 #define CEE_VZ_SHARES 64
+#define CEE_VZ_PORTS 4         /* console ports (ADR 0308) */
+#define CEE_VZ_PORT_NAME 64
 
 /* A configuration as lib/std encodes it (macvm.cee, MacVmConfig.encode): little-endian, each text a u32 length and
    its bytes. 1 (u32), CPUs (u32), memory in MiB (u64), flags (u32: 1 the Mac keyboard and trackpad, 2 sound output,
@@ -915,6 +942,8 @@ struct cee_vz_config {
     char *share_tag[CEE_VZ_SHARES];
     char *share_folder[CEE_VZ_SHARES];
     uint32_t share_read_only[CEE_VZ_SHARES];
+    uint32_t ports;
+    char *port_name[CEE_VZ_PORTS];
 };
 
 struct cee_vz_reader {
@@ -987,6 +1016,9 @@ static void cee_vz_config_free(struct cee_vz_config *c) {
         free(c->share_tag[i]);
         free(c->share_folder[i]);
     }
+    for (uint32_t i = 0; i < CEE_VZ_PORTS; i++) {
+        free(c->port_name[i]);
+    }
 }
 
 static int64_t cee_vz_config_read(struct cee_vz_config *c, const uint8_t *bytes, uint64_t length) {
@@ -1036,8 +1068,27 @@ static int64_t cee_vz_config_read(struct cee_vz_config *c, const uint8_t *bytes,
         c->share_tag[i] = cee_vz_read_text(&r);
         c->share_folder[i] = cee_vz_read_path(&r);
     }
-    if (r.bad || r.left != 0) {
+    if (r.bad) {
         return cee_vz_fail(-EINVAL, "a shared folder's tag (1 to 255 bytes) or path is not one");
+    }
+    /* ADR 0308: the console ports' names (an encoding of before it ends here: none). */
+    c->ports = r.left > 0 ? cee_vz_read_u32(&r) : 0;
+    if (r.bad || c->ports > CEE_VZ_PORTS) {
+        return cee_vz_fail(-EINVAL, "more than 4 console ports");
+    }
+    for (uint32_t i = 0; i < c->ports; i++) {
+        c->port_name[i] = cee_vz_read_text(&r);
+        size_t n = c->port_name[i] != NULL ? strlen(c->port_name[i]) : 0;
+        int printable = n > 0 && n < CEE_VZ_PORT_NAME;
+        for (size_t k = 0; printable && k < n; k++) {
+            printable = c->port_name[i][k] > 0x20 && c->port_name[i][k] < 0x7F;
+        }
+        if (!printable) {
+            return cee_vz_fail(-EINVAL, "a console port's name is not 1 to 63 bytes of printable ASCII");
+        }
+    }
+    if (r.bad || r.left != 0) {
+        return cee_vz_fail(-EINVAL, "not a configuration of this runtime");
     }
     return 0;
 }
@@ -1077,6 +1128,128 @@ static int cee_vz_add(cee_id *list, unsigned long *count, cee_id object) {
 }
 
 /* The main queue: the configuration's objects, validated, and the machine. */
+/* ---- Console ports (ADR 0308) ------------------------------------------------------------------------------------ */
+
+/* A slot's ports' pipes closed and their pending bytes freed. Called with cee_vz_lock held (or before the slot is
+   shared). */
+static void cee_vz_ports_close(struct cee_vz_slot *s) {
+    for (uint32_t i = 0; i < s->ports && i < CEE_VZ_PORTS; i++) {
+        if (s->port[i].from_guest >= 0) close(s->port[i].from_guest);
+        if (s->port[i].to_guest >= 0) close(s->port[i].to_guest);
+        s->port[i].from_guest = -1;
+        s->port[i].to_guest = -1;
+        free(s->port[i].pending);
+        s->port[i].pending = NULL;
+        s->port[i].pending_length = 0;
+    }
+    s->ports = 0;
+}
+
+/* The main thread, making the machine: a virtio console of the configuration's ports, each joined to two pipes (the
+   guest's side's ends in the attachment, which closes them with it; this side's kept in the slot). */
+static int64_t cee_vz_add_ports(struct cee_vz_config *c, int slot, cee_id config, char *text, size_t capacity) {
+    if (c->ports == 0) {
+        return 0;
+    }
+    if (cee_vz_cls("VZVirtioConsoleDeviceConfiguration") == NULL || cee_vz_cls("VZVirtioConsolePortConfiguration") == NULL) {
+        cee_vz_copy(text, capacity, "console ports need macOS 13 or later");
+        return -EOPNOTSUPP;
+    }
+    cee_id console = cee_vz_new("VZVirtioConsoleDeviceConfiguration");
+    cee_id ports = cee_vz_msg(console, "ports");
+    struct cee_vz_slot *s = &cee_vz_slots[slot];
+    for (uint32_t i = 0; i < c->ports; i++) {
+        int from_guest[2], to_guest[2];
+        if (pipe(from_guest) != 0) {
+            cee_vz_release(console);
+            cee_vz_copy(text, capacity, "no pipe for a console port");
+            return -EMFILE;
+        }
+        if (pipe(to_guest) != 0) {
+            close(from_guest[0]);
+            close(from_guest[1]);
+            cee_vz_release(console);
+            cee_vz_copy(text, capacity, "no pipe for a console port");
+            return -EMFILE;
+        }
+        for (int k = 0; k < 2; k++) {
+            (void)fcntl(from_guest[k], F_SETFD, FD_CLOEXEC);
+            (void)fcntl(to_guest[k], F_SETFD, FD_CLOEXEC);
+        }
+        (void)fcntl(to_guest[1], F_SETFL, fcntl(to_guest[1], F_GETFL) | O_NONBLOCK);
+        cee_id reading = ((cee_id(*)(cee_id, cee_sel, int, signed char))cee_vz.send)(
+            cee_vz_msg(cee_vz_cls("NSFileHandle"), "alloc"), cee_vz_sel("initWithFileDescriptor:closeOnDealloc:"),
+            to_guest[0], 1);
+        cee_id writing = ((cee_id(*)(cee_id, cee_sel, int, signed char))cee_vz.send)(
+            cee_vz_msg(cee_vz_cls("NSFileHandle"), "alloc"), cee_vz_sel("initWithFileDescriptor:closeOnDealloc:"),
+            from_guest[1], 1);
+        cee_id attachment = cee_vz_msg_id_id(cee_vz_msg(cee_vz_cls("VZFileHandleSerialPortAttachment"), "alloc"),
+                                             "initWithFileHandleForReading:fileHandleForWriting:", reading, writing);
+        cee_vz_release(reading);
+        cee_vz_release(writing);
+        cee_id port = cee_vz_new("VZVirtioConsolePortConfiguration");
+        cee_vz_msg_v_id(port, "setName:", cee_vz_string(c->port_name[i]));
+        cee_vz_msg_v_bool(port, "setIsConsole:", 0);
+        cee_vz_msg_v_id(port, "setAttachment:", attachment);
+        cee_vz_release(attachment);
+        ((void (*)(cee_id, cee_sel, cee_id, unsigned long))cee_vz.send)(ports, cee_vz_sel("setObject:atIndexedSubscript:"),
+                                                                       port, (unsigned long)i);
+        cee_vz_release(port);
+        pthread_mutex_lock(&cee_vz_lock);
+        cee_vz_copy(s->port[i].name, sizeof s->port[i].name, c->port_name[i]);
+        s->port[i].from_guest = from_guest[0];
+        s->port[i].to_guest = to_guest[1];
+        s->port[i].open = 0;
+        s->port[i].pending = NULL;
+        s->port[i].pending_length = 0;
+        s->ports = i + 1;
+        pthread_mutex_unlock(&cee_vz_lock);
+    }
+    cee_id devices[1] = {console};
+    cee_vz_msg_v_id(config, "setConsoleDevices:", cee_vz_array(devices, 1));
+    cee_vz_release(console);
+    return 0;
+}
+
+/* The console's delegate: a program in the guest opened (1) or closed (0) a port. The main queue. */
+static void cee_vz_port_opened(cee_id device, cee_id port, int open) {
+    const char *name = cee_vz_msg_cstr(port, "name");
+    if (name == NULL) {
+        return;
+    }
+    pthread_mutex_lock(&cee_vz_lock);
+    for (int i = 0; i < CEE_VZ_SLOTS; i++) {
+        struct cee_vz_slot *s = &cee_vz_slots[i];
+        if (!s->used || s->vm == NULL || s->ports == 0) {
+            continue;
+        }
+        cee_id consoles = cee_vz_msg(s->vm, "consoleDevices");
+        cee_id first = consoles != NULL && cee_vz_msg_ulong(consoles, "count") > 0
+                           ? ((cee_id(*)(cee_id, cee_sel, unsigned long))cee_vz.send)(consoles, cee_vz_sel("objectAtIndex:"), 0ul)
+                           : NULL;
+        if (first != device) {
+            continue;
+        }
+        for (uint32_t k = 0; k < s->ports; k++) {
+            if (strcmp(s->port[k].name, name) == 0) {
+                s->port[k].open = open;
+            }
+        }
+    }
+    cee_vz_tell();
+    pthread_mutex_unlock(&cee_vz_lock);
+}
+
+static void cee_vz_did_open_port(cee_id self, cee_sel cmd, cee_id device, cee_id port) {
+    (void)self; (void)cmd;
+    cee_vz_port_opened(device, port, 1);
+}
+
+static void cee_vz_did_close_port(cee_id self, cee_sel cmd, cee_id device, cee_id port) {
+    (void)self; (void)cmd;
+    cee_vz_port_opened(device, port, 0);
+}
+
 static void cee_vz_make_work(void *context) {
     struct cee_vz_make *m = (struct cee_vz_make *)context;
     struct cee_vz_config *c = m->config;
@@ -1263,6 +1436,14 @@ static void cee_vz_make_work(void *context) {
     }
     cee_vz_msg_v_id(config, "setDirectorySharingDevices:", cee_vz_array(list, count));
 
+    /* Console ports (ADR 0308). */
+    if (m->result == 0) {
+        int64_t made = cee_vz_add_ports(c, m->slot, config, m->text, sizeof m->text);
+        if (made < 0) {
+            m->result = made;
+        }
+    }
+
     /* Always: entropy and a memory balloon. */
     count = 0;
     cee_vz_add(list, &count, cee_vz_new("VZVirtioEntropyDeviceConfiguration"));
@@ -1287,6 +1468,16 @@ static void cee_vz_make_work(void *context) {
         } else {
             cee_vz_msg_v_id(vm, "setDelegate:", cee_vz.delegate);
             cee_vz_slots[m->slot].vm = vm;
+            if (c->ports > 0) {
+                cee_id consoles = cee_vz_msg(vm, "consoleDevices");
+                if (consoles != NULL && cee_vz_msg_ulong(consoles, "count") > 0) {
+                    cee_id device = ((cee_id(*)(cee_id, cee_sel, unsigned long))cee_vz.send)(
+                        consoles, cee_vz_sel("objectAtIndex:"), 0ul);
+                    if (device != NULL && cee_vz_responds(device, "setDelegate:")) {
+                        cee_vz_msg_v_id(device, "setDelegate:", cee_vz.delegate);
+                    }
+                }
+            }
             cee_vz_slots[m->slot].display_width = c->displays > 0 ? c->display[0][0] : 0;
             cee_vz_slots[m->slot].display_height = c->displays > 0 ? c->display[0][1] : 0;
             cee_vz_slots[m->slot].view = NULL;
@@ -1366,6 +1557,7 @@ int64_t ceesafe_vz_create(const uint8_t *bytes, uint64_t length) {
             s->stop_text[0] = 0;
             s->window = NULL;
             s->closed = 0;
+            s->ports = 0;
             generation = s->generation;
         }
         pthread_mutex_unlock(&cee_vz_lock);
@@ -1383,6 +1575,7 @@ int64_t ceesafe_vz_create(const uint8_t *bytes, uint64_t length) {
         if (make.result < 0) {
             result = cee_vz_fail(make.result, make.text);
             pthread_mutex_lock(&cee_vz_lock);
+            cee_vz_ports_close(&cee_vz_slots[slot]);
             cee_vz_slots[slot].used = 0;
             pthread_mutex_unlock(&cee_vz_lock);
         }
@@ -2186,6 +2379,124 @@ int64_t ceesafe_vz_input(int64_t handle, uint32_t kind, int64_t a, int64_t b, in
     return input.result < 0 ? cee_vz_fail(input.result, input.text) : 0;
 }
 
+/* The port named `name` (its index), or -1. Called with cee_vz_lock held. */
+static int cee_vz_port_index(struct cee_vz_slot *s, const uint8_t *name, uint64_t length) {
+    for (uint32_t i = 0; i < s->ports; i++) {
+        if (strlen(s->port[i].name) == length && memcmp(s->port[i].name, name, (size_t)length) == 0) {
+            return (int)i;
+        }
+    }
+    return -1;
+}
+
+/* What waits for the guest, written as far as the pipe takes it. Called with cee_vz_lock held. */
+static void cee_vz_port_flush(struct cee_vz_port *p) {
+    size_t done = 0;
+    while (done < p->pending_length) {
+        ssize_t n = write(p->to_guest, p->pending + done, p->pending_length - done);
+        if (n <= 0) {
+            break; /* full (EAGAIN): later */
+        }
+        done += (size_t)n;
+    }
+    if (done > 0) {
+        memmove(p->pending, p->pending + done, p->pending_length - done);
+        p->pending_length -= done;
+    }
+}
+
+int64_t ceesafe_vz_port_read(int64_t handle, const uint8_t *name, uint64_t length, uint8_t *into, uint64_t capacity,
+                             uint32_t timeout_ms) {
+    if (!cee_vz_load()) {
+        return -EOPNOTSUPP;
+    }
+    int slot = cee_vz_slot(handle);
+    if (slot < 0) {
+        return -EBADF;
+    }
+    pthread_mutex_lock(&cee_vz_lock);
+    struct cee_vz_slot *s = &cee_vz_slots[slot];
+    int k = cee_vz_port_index(s, name, length);
+    int fd = k >= 0 ? s->port[k].from_guest : -1;
+    if (k >= 0) {
+        cee_vz_port_flush(&s->port[k]);
+    }
+    pthread_mutex_unlock(&cee_vz_lock);
+    if (k < 0) {
+        return cee_vz_fail(-ENOENT, "no console port of that name");
+    }
+    if (capacity == 0) {
+        return 0;
+    }
+    struct pollfd p = {fd, POLLIN, 0};
+    int ready;
+    do {
+        ready = poll(&p, 1, timeout_ms > 0x7FFFFFFFu ? -1 : (int)timeout_ms);
+    } while (ready < 0 && errno == EINTR);
+    if (ready <= 0) {
+        return 0;
+    }
+    ssize_t n;
+    do {
+        n = read(fd, into, (size_t)capacity);
+    } while (n < 0 && errno == EINTR);
+    return n < 0 ? -(int64_t)errno : (int64_t)n;
+}
+
+int64_t ceesafe_vz_port_write(int64_t handle, const uint8_t *name, uint64_t length, const uint8_t *bytes,
+                              uint64_t count) {
+    if (!cee_vz_load()) {
+        return -EOPNOTSUPP;
+    }
+    int slot = cee_vz_slot(handle);
+    if (slot < 0) {
+        return -EBADF;
+    }
+    pthread_mutex_lock(&cee_vz_lock);
+    struct cee_vz_slot *s = &cee_vz_slots[slot];
+    int k = cee_vz_port_index(s, name, length);
+    int64_t result = 0;
+    if (k < 0) {
+        result = -ENOENT;
+    } else {
+        struct cee_vz_port *p = &s->port[k];
+        if (p->pending_length + count > 1048576u) {
+            result = -ENOSPC;
+        } else if (count > 0) {
+            uint8_t *grown = (uint8_t *)realloc(p->pending, p->pending_length + (size_t)count);
+            if (grown == NULL) {
+                result = -ENOMEM;
+            } else {
+                p->pending = grown;
+                memcpy(p->pending + p->pending_length, bytes, (size_t)count);
+                p->pending_length += (size_t)count;
+                cee_vz_port_flush(p);
+            }
+        }
+    }
+    pthread_mutex_unlock(&cee_vz_lock);
+    if (result == -ENOENT) {
+        return cee_vz_fail(result, "no console port of that name");
+    }
+    return result < 0 ? cee_vz_fail(result, "the console port's buffer is full (1 MiB)") : 0;
+}
+
+int64_t ceesafe_vz_port_open(int64_t handle, const uint8_t *name, uint64_t length) {
+    if (!cee_vz_load()) {
+        return -EOPNOTSUPP;
+    }
+    int slot = cee_vz_slot(handle);
+    if (slot < 0) {
+        return -EBADF;
+    }
+    pthread_mutex_lock(&cee_vz_lock);
+    struct cee_vz_slot *s = &cee_vz_slots[slot];
+    int k = cee_vz_port_index(s, name, length);
+    int64_t result = k < 0 ? -ENOENT : s->port[k].open;
+    pthread_mutex_unlock(&cee_vz_lock);
+    return result;
+}
+
 /* ---- The drop --------------------------------------------------------------------------------------------------- */
 
 static void cee_vz_forget_work(void *context) {
@@ -2201,6 +2512,9 @@ static void cee_vz_forget_work(void *context) {
         cee_vz_release(s->vm);
         s->vm = NULL;
     }
+    pthread_mutex_lock(&cee_vz_lock);
+    cee_vz_ports_close(s);
+    pthread_mutex_unlock(&cee_vz_lock);
     cee_vz.pool_pop(pool);
 }
 
@@ -2285,6 +2599,20 @@ int64_t ceesafe_vz_run(int64_t handle, uint32_t window, const uint8_t *title, ui
 }
 int64_t ceesafe_vz_screenshot(int64_t handle, uint8_t *pixels, uint64_t capacity) {
     (void)handle; (void)pixels; (void)capacity;
+    return -EOPNOTSUPP;
+}
+int64_t ceesafe_vz_port_read(int64_t handle, const uint8_t *name, uint64_t length, uint8_t *into, uint64_t capacity,
+                             uint32_t timeout_ms) {
+    (void)handle; (void)name; (void)length; (void)into; (void)capacity; (void)timeout_ms;
+    return -EOPNOTSUPP;
+}
+int64_t ceesafe_vz_port_write(int64_t handle, const uint8_t *name, uint64_t length, const uint8_t *bytes,
+                              uint64_t count) {
+    (void)handle; (void)name; (void)length; (void)bytes; (void)count;
+    return -EOPNOTSUPP;
+}
+int64_t ceesafe_vz_port_open(int64_t handle, const uint8_t *name, uint64_t length) {
+    (void)handle; (void)name; (void)length;
     return -EOPNOTSUPP;
 }
 int64_t ceesafe_vz_input(int64_t handle, uint32_t kind, int64_t a, int64_t b, int64_t c) {

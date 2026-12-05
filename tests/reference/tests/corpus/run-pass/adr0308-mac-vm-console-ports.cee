@@ -1,0 +1,27 @@
+// A macOS virtual machine's console ports (ADR 0308). A corpus program makes no machine (ADR 0305's test says why):
+// a configuration with ports and 0 CPUs is refused before anything else, and where there is no framework every call
+// is Unsupported; the port calls are reached only through such a machine. Either way the program says so the same
+// way.
+
+fn talk(cpus: u32) -> Result<usize, IoError> {
+    let identity = [0x43u8, 0x56, 0x5A, 0x31];
+    let made = MacPlatform.open("/nonexistent-ceesafe-macvm/aux.img", identity[..])?;
+    let config = MacVmConfig.create(made, cpus, 4096)
+        .consolePort("org.ceevm.agent.0")
+        .consolePort("second");
+    let vm = MacVirtualMachine.create(config)?;
+    vm.writePort("org.ceevm.agent.0", "0 info\n".bytes())?;
+    var buffer = [0u8; 64];
+    let n = vm.readPort("org.ceevm.agent.0", mut buffer[..], 10)?;
+    let _ = vm.portIsOpen("second");
+    return Ok(n);
+}
+
+fn main() {
+    Console.writeLine(match (talk(0)) {
+        Ok(_) => "made (a signed program?)",
+        Err(IoError.Unsupported) | Err(IoError.InvalidInput) => "refused or unsupported",
+        Err(_) => "another error",
+    });
+}
+// expect-stdout: refused or unsupported

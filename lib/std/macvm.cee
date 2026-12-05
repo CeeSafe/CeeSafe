@@ -28,6 +28,9 @@ extern "C" {
     fn ceesafe_vz_message(into: *mut u8, capacity: u64) -> i64;
     fn ceesafe_vz_screenshot(handle: i64, pixels: *mut u8, capacity: u64) -> i64;
     fn ceesafe_vz_input(handle: i64, kind: u32, a: i64, b: i64, c: i64) -> i64;
+    fn ceesafe_vz_port_read(handle: i64, name: *u8, length: u64, into: *mut u8, capacity: u64, timeoutMs: u32) -> i64;
+    fn ceesafe_vz_port_write(handle: i64, name: *u8, length: u64, bytes: *u8, count: u64) -> i64;
+    fn ceesafe_vz_port_open(handle: i64, name: *u8, length: u64) -> i64;
 }
 
 /// What a macOS needs of its virtual machine on this Mac (`MacRestoreImage.requirements()`).
@@ -234,6 +237,8 @@ public struct MacVmConfig {
     private displayCount: u32;
     private shares: Vector<u8>;
     private shareCount: u32;
+    private ports: Vector<u8>;
+    private portCount: u32;
     private failed: bool; // a method ran out of memory: `MacVirtualMachine.create` says so
 
     /// A machine of `platform`, `cpus` CPUs and `memoryMib` MiB of memory (checked by `MacVirtualMachine.create`).
@@ -249,6 +254,8 @@ public struct MacVmConfig {
         displayCount: 0,
         shares: Vector<u8>.create(),
         shareCount: 0,
+        ports: Vector<u8>.create(),
+        portCount: 0,
         failed: false,
     };
 
@@ -299,6 +306,19 @@ public struct MacVmConfig {
         return c;
     }
 
+    /// A named port of a virtio console (ADR 0308), up to four: a program in the guest opens it as a file
+    /// (`/dev/cu.NAME` in macOS, `/dev/virtio-ports/NAME` in Linux), this program reads and writes it with
+    /// `MacVirtualMachine.readPort` and `writePort`. The name is 1 to 63 bytes of printable ASCII (checked by
+    /// `MacVirtualMachine.create`); macOS 13 and later.
+    public fn consolePort(this, name: StringView) -> MacVmConfig {
+        var c = this;
+        if (!MacVmConfig.putText(mut c.ports, name.bytes())) {
+            c.failed = true;
+        }
+        c.portCount += 1;
+        return c;
+    }
+
     /// Virtio sound: the guest's output to the Mac's speakers, its input from the Mac's microphone.
     public fn sound(this, output: bool, input: bool) -> MacVmConfig {
         var c = this;
@@ -332,6 +352,10 @@ public struct MacVmConfig {
         b.extend(this.displays.view())?;
         b.pushLE(this.shareCount)?;
         b.extend(this.shares.view())?;
+        if (this.portCount > 0) {
+            b.pushLE(this.portCount)?;
+            b.extend(this.ports.view())?;
+        }
         return Ok(b);
     }
 }
@@ -644,6 +668,31 @@ public struct MacVirtualMachine {
     /// takes no scroll a program makes (ADR 0306's status).
     public fn scroll(borrow this, dx: i32, dy: i32) -> Result<void, IoError> =>
         this.input(4, dx as i64, dy as i64, 0);
+
+    /// What the guest wrote to the console port `name` (ADR 0308) that this program has not read: at most
+    /// `into.length` bytes, after waiting up to `timeoutMs` for some; `Ok(0)` when none came. `NotFound` for a name
+    /// that is not one of the configuration's ports. Safe from any thread; it waits on the port alone.
+    /// Safety: the runtime writes at most `into.length` bytes during the call only.
+    public fn readPort(borrow this, name: StringView, into: SliceMut<u8>, timeoutMs: u32) -> Result<usize, IoError> {
+        let r = unsafe { ceesafe_vz_port_read(
+            this.handle, name.ptr, name.length as u64, into.ptr, into.length as u64, timeoutMs,
+        ) };
+        return if (r < 0) Err(HostServices.hostError(r)) else Ok(truncate<usize>(r));
+    }
+
+    /// Bytes for the program in the guest that reads the console port `name`: they wait, up to 1 MiB in all
+    /// (`StorageFull` past it), until it reads them.
+    /// Safety: the runtime reads the bytes during the call only.
+    public fn writePort(borrow this, name: StringView, bytes: Slice<u8>) -> Result<void, IoError> {
+        let r = unsafe { ceesafe_vz_port_write(this.handle, name.ptr, name.length as u64, bytes.ptr, bytes.length as u64) };
+        return if (r < 0) Err(HostServices.hostError(r)) else Ok();
+    }
+
+    /// Does a program in the guest hold the console port `name` open (as the framework tells it, macOS 13 and later)?
+    /// False when it does not, or the port is not one.
+    /// Safety: the runtime reads the name during the call only.
+    public fn portIsOpen(borrow this, name: StringView) -> bool =>
+        unsafe { ceesafe_vz_port_open(this.handle, name.ptr, name.length as u64) } == 1;
 
     /// The framework's text (or the runtime's reason) for this thread's last call of these types that failed; empty
     /// when there is none.

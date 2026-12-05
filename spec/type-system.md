@@ -5082,7 +5082,7 @@ Diagnostics: none new.
   (the interpreter's `File.openFlags` models read, write, append, truncate, create and exclusive); Windows is a later
   step (ADR 0299 §2.6).
 
-### 26.28 macOS virtual machines (ADRs 0305, 0306)
+### 26.28 macOS virtual machines (ADRs 0305, 0306, 0308)
 
 lib/std `macvm.cee`: macOS guests on Apple silicon through Apple's Virtualization.framework.
 
@@ -5132,6 +5132,12 @@ lib/std `macvm.cee`: macOS guests on Apple silicon through Apple's Virtualizatio
   releases `Left`, `Right` or `Middle` at the pointer. `scroll(dx, dy)` is `Unsupported`: the view takes no scroll
   a program makes. No Screen Recording or Accessibility permission is involved: nothing is read from or posted to
   the window server's event stream.
+- **Console ports (ADR 0308)**: `MacVmConfig.consolePort(name)` adds a named port (1 to 63 bytes of printable ASCII,
+  up to four) of a virtio console, which a program in the guest opens as a file (`/dev/cu.NAME` in macOS);
+  `readPort(name, into, timeoutMs) -> Result<usize, IoError>` gives what the guest wrote (0 after the timeout),
+  `writePort(name, bytes)` queues bytes for it (1 MiB, then `StorageFull`), `portIsOpen(name) -> bool` says whether a
+  program in the guest holds it; `NotFound` for another name; macOS 13 and later, else `Unsupported`. The runtime
+  joins each port to two pipes (`VZFileHandleSerialPortAttachment`); the console's delegate tells it the opens.
 
 ## 27. Raw pointers and `unsafe` (M8a)
 

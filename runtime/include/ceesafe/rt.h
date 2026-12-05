@@ -2373,6 +2373,14 @@ int64_t ceesafe_vz_message(uint8_t *into, uint64_t capacity);
  * down), 4 a scroll of (a, b) lines (b < 0 down; -EOPNOTSUPP: the view takes none); 0 or a negated errno. */
 int64_t ceesafe_vz_screenshot(int64_t handle, uint8_t *pixels, uint64_t capacity);
 int64_t ceesafe_vz_input(int64_t handle, uint32_t kind, int64_t a, int64_t b, int64_t c);
+/* ADR 0308: a machine's console ports, by name. port_read: what the guest wrote, at most `capacity` bytes, waiting up
+ * to timeout_ms (0 when none came); port_write: bytes for the guest, buffered (up to 1 MiB, -ENOSPC); port_open: 1
+ * when a program in the guest holds the port, else 0. -ENOENT for a name that is not a port. */
+int64_t ceesafe_vz_port_read(int64_t handle, const uint8_t *name, uint64_t length, uint8_t *into, uint64_t capacity,
+                             uint32_t timeout_ms);
+int64_t ceesafe_vz_port_write(int64_t handle, const uint8_t *name, uint64_t length, const uint8_t *bytes,
+                              uint64_t count);
+int64_t ceesafe_vz_port_open(int64_t handle, const uint8_t *name, uint64_t length);
 /* A socket's own (peer 0) or its peer's (peer 1) address: its 16 bytes and scope written, the result
  * (family << 16) | port, or a negated errno. IPv4-mapped IPv6 addresses are reported as IPv4. */
 int64_t ceesafe_async_socket_name(int32_t fd, uint32_t peer, uint8_t *bytes, uint32_t *scope);

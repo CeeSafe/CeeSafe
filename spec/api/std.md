@@ -5159,6 +5159,17 @@ public fn share(this, tag: StringView, folder: StringView, readOnly: bool) -> Ma
 A folder of the Mac shared with the guest, under the automount tag: it appears in the guest's Finder as `tag`.
 Several may be given, each with a tag of its own.
 
+### MacVmConfig.consolePort
+
+```ceesafe
+public fn consolePort(this, name: StringView) -> MacVmConfig
+```
+
+A named port of a virtio console (ADR 0308), up to four: a program in the guest opens it as a file
+(`/dev/cu.NAME` in macOS, `/dev/virtio-ports/NAME` in Linux), this program reads and writes it with
+`MacVirtualMachine.readPort` and `writePort`. The name is 1 to 63 bytes of printable ASCII (checked by
+`MacVirtualMachine.create`); macOS 13 and later.
+
 ### MacVmConfig.sound
 
 ```ceesafe
@@ -5632,6 +5643,37 @@ public fn scroll(borrow this, dx: i32, dy: i32) -> Result<void, IoError>
 
 A scroll of `dx` and `dy` lines (negative `dy` scrolls down). `Unsupported` for now: the framework's view
 takes no scroll a program makes (ADR 0306's status).
+
+### MacVirtualMachine.readPort
+
+```ceesafe
+public fn readPort(borrow this, name: StringView, into: SliceMut<u8>, timeoutMs: u32) -> Result<usize, IoError>
+```
+
+What the guest wrote to the console port `name` (ADR 0308) that this program has not read: at most
+`into.length` bytes, after waiting up to `timeoutMs` for some; `Ok(0)` when none came. `NotFound` for a name
+that is not one of the configuration's ports. Safe from any thread; it waits on the port alone.
+Safety: the runtime writes at most `into.length` bytes during the call only.
+
+### MacVirtualMachine.writePort
+
+```ceesafe
+public fn writePort(borrow this, name: StringView, bytes: Slice<u8>) -> Result<void, IoError>
+```
+
+Bytes for the program in the guest that reads the console port `name`: they wait, up to 1 MiB in all
+(`StorageFull` past it), until it reads them.
+Safety: the runtime reads the bytes during the call only.
+
+### MacVirtualMachine.portIsOpen
+
+```ceesafe
+public fn portIsOpen(borrow this, name: StringView) -> bool
+```
+
+Does a program in the guest hold the console port `name` open (as the framework tells it, macOS 13 and later)?
+False when it does not, or the port is not one.
+Safety: the runtime reads the name during the call only.
 
 ### MacVirtualMachine.lastErrorText
 

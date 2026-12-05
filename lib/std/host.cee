@@ -7,6 +7,7 @@
 extern "C" {
     @effects()
     fn ceesafe_clock_realtime(seconds: *mut i64, nanoseconds: *mut u32);
+    fn ceesafe_clock_set(seconds: i64, nanoseconds: u32) -> i64;
     @effects()
     fn ceesafe_clock_monotonic() -> u64;
     @effects()
@@ -2216,6 +2217,17 @@ public struct Clock {
 
     /// Now, in milliseconds since 1970.
     public fn unixMillis() -> i64 => Clock.now().millis();
+
+    /// Sets the system's real time to `at` (ADR 0307): one step, which `now()` sees at once; the monotonic clock is
+    /// not moved, nor the hardware clock written. `PermissionDenied` without the privilege (root, `CAP_SYS_TIME`;
+    /// Windows' `SeSystemtimePrivilege`, which the runtime enables for the call if the process holds it);
+    /// `InvalidInput` for a time the system refuses or nanoseconds over 999 999 999; `Unsupported` on iOS, CosmoOS
+    /// userland and in the interpreter.
+    /// Safety: the runtime takes the two values alone.
+    public fn set(at: UnixTime) -> Result<void, IoError> {
+        let r = unsafe { ceesafe_clock_set(at.seconds, at.nanoseconds) };
+        return if (r < 0) Err(HostServices.hostError(r)) else Ok();
+    }
 
     /// The seconds to add to UTC to get the local time at `at`, as the system's time zone gives it, daylight saving
     /// included (ADR 0153): 10800 for UTC+3, -18000 for New York in winter and -14400 in summer. 0 in the interpreter,

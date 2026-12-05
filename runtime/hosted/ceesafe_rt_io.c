@@ -7065,6 +7065,68 @@ void ceesafe_clock_realtime(int64_t *seconds, uint32_t *nanoseconds) {
 #endif
 }
 
+/* Sets the system's real time (ADR 0307): 0, or a negated errno (EPERM without the privilege, EINVAL for a time the
+   system refuses, EOPNOTSUPP where there is no such call). The hardware clock is not written. */
+int64_t ceesafe_clock_set(int64_t seconds, uint32_t nanoseconds) {
+    if (nanoseconds > 999999999u) return -(int64_t)EINVAL;
+#if defined(_WIN32)
+    /* SetSystemTime takes UTC to the millisecond, from 1601 on; the caller needs SeSystemtimePrivilege enabled. */
+    const int64_t before = INT64_C(11644473600);
+    if (seconds < -before || seconds > INT64_C(900000000000)) return -(int64_t)EINVAL;
+    uint64_t steps = (uint64_t)(seconds + before) * UINT64_C(10000000) + nanoseconds / 100u;
+    FILETIME file;
+    file.dwLowDateTime = (DWORD)steps;
+    file.dwHighDateTime = (DWORD)(steps >> 32);
+    SYSTEMTIME at;
+    if (!FileTimeToSystemTime(&file, &at)) return -(int64_t)EINVAL;
+    HANDLE token = NULL;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &token)) {
+        return -(int64_t)cee_win_errno(GetLastError());
+    }
+    TOKEN_PRIVILEGES wanted;
+    TOKEN_PRIVILEGES before_state;
+    DWORD size = 0;
+    wanted.PrivilegeCount = 1;
+    wanted.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
+    if (!LookupPrivilegeValueW(NULL, L"SeSystemtimePrivilege", &wanted.Privileges[0].Luid)) {
+        CloseHandle(token);
+        return -(int64_t)EPERM;
+    }
+    /* AdjustTokenPrivileges succeeds without enabling a privilege the token lacks: ERROR_NOT_ALL_ASSIGNED says so. */
+    BOOL adjusted = AdjustTokenPrivileges(token, FALSE, &wanted, sizeof before_state, &before_state, &size);
+    DWORD adjust_error = GetLastError();
+    int64_t result = 0;
+    if (!adjusted || adjust_error == ERROR_NOT_ALL_ASSIGNED) {
+        result = -(int64_t)EPERM;
+    } else {
+        if (!SetSystemTime(&at)) {
+            DWORD error = GetLastError();
+            result = -(int64_t)(error == ERROR_PRIVILEGE_NOT_HELD ? EPERM : cee_win_errno(error));
+        }
+        (void)AdjustTokenPrivileges(token, FALSE, &before_state, 0, NULL, NULL); /* as it was */
+    }
+    CloseHandle(token);
+    return result;
+#elif defined(__APPLE__) && TARGET_OS_IPHONE
+    (void)seconds;
+    return -(int64_t)EOPNOTSUPP; /* no app sets an iPhone's clock */
+#elif defined(CEE_COSMOOS) && !defined(CLOCK_REALTIME)
+    (void)seconds;
+    return -(int64_t)EOPNOTSUPP;
+#elif defined(__APPLE__)
+    struct timeval at;
+    at.tv_sec = (time_t)seconds;
+    at.tv_usec = (suseconds_t)(nanoseconds / 1000u);
+    return settimeofday(&at, NULL) == 0 ? 0 : -(int64_t)errno;
+#else
+    struct timespec at;
+    at.tv_sec = (time_t)seconds;
+    at.tv_nsec = (long)nanoseconds;
+    if ((int64_t)at.tv_sec != seconds) return -(int64_t)EINVAL; /* past a 32-bit time_t */
+    return clock_settime(CLOCK_REALTIME, &at) == 0 ? 0 : -(int64_t)errno;
+#endif
+}
+
 /* The local time zone's offset at `seconds` (ADR 0153), seconds east of UTC. */
 int32_t ceesafe_clock_local_offset(int64_t seconds) {
 #if defined(_WIN32)

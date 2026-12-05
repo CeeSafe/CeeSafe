@@ -4854,6 +4854,19 @@ public fn unixMillis() -> i64
 
 Now, in milliseconds since 1970.
 
+### Clock.set
+
+```ceesafe
+public fn set(at: UnixTime) -> Result<void, IoError>
+```
+
+Sets the system's real time to `at` (ADR 0307): one step, which `now()` sees at once; the monotonic clock is
+not moved, nor the hardware clock written. `PermissionDenied` without the privilege (root, `CAP_SYS_TIME`;
+Windows' `SeSystemtimePrivilege`, which the runtime enables for the call if the process holds it);
+`InvalidInput` for a time the system refuses or nanoseconds over 999 999 999; `Unsupported` on iOS, CosmoOS
+userland and in the interpreter.
+Safety: the runtime takes the two values alone.
+
 ### Clock.localOffset
 
 ```ceesafe

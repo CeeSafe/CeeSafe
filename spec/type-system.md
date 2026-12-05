@@ -3790,13 +3790,18 @@ Diagnostics: none new.
     (`runtime/hosted/ceesafe_rt_io.c`).
   - The interpreter models them, and its sandbox (`ceesafec mcp`, `ceesafe_run`) refuses them all.
 
-### 26.11 The wall clock (ADR 0055, ADR 0153)
+### 26.11 The wall clock (ADRs 0055, 0153, 0307)
 - `Clock.now()` (lib/std) is a `UnixTime`: `seconds: i64` since 1970-01-01T00:00:00Z, leap seconds not counted (POSIX
   time), negative before it, and `nanoseconds: u32`, 0 to 999,999,999. `t.millis()` is `seconds * 1000 + nanoseconds /
   1,000,000`, rounded toward minus infinity; `Clock.unixMillis()` is `Clock.now().millis()`.
 - It is the system's real time (`clock_gettime(CLOCK_REALTIME)`; Windows `GetSystemTimePreciseAsFileTime`), which may
   jump backward or forward: waits and measurements use `Timer`'s monotonic clock (§40.4). Where the system has no
   real-time clock (CosmoOS userland without one) it is 1970.
+- `Clock.set(at: UnixTime) -> Result<void, IoError>` (ADR 0307) sets the system's real time in one step:
+  `clock_settime(CLOCK_REALTIME)` on Linux, Android and FreeBSD, `settimeofday` on macOS, `SetSystemTime` on Windows
+  (the runtime enables `SeSystemtimePrivilege` for the call when the process holds it). The monotonic clock is not
+  moved and the hardware clock is not written. `PermissionDenied` without the privilege, `InvalidInput` for a time
+  the system refuses or nanoseconds over 999,999,999, `Unsupported` on iOS, CosmoOS userland and in the interpreter.
 - Hosted only: in freestanding code `Clock` and `UnixTime`, being lib/std's, are not defined (N0200).
 - The interpreter answers 2000-01-01T00:00:00Z (946,684,800 seconds) plus its virtual clock (§40.8), so a run stays
   reproducible. Calendar dates and formatting are not part of the library, and of time zones only the local offset is

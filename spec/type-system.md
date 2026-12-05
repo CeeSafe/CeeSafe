@@ -3843,7 +3843,7 @@ Diagnostics: none new.
     two. It is written in CeeSafe; it allocates nothing.
   - In the interpreter it follows `fill`'s fixed sequence, one 64-bit word a draw: the same numbers every run.
 
-### 26.13 Native windows (ADR 0069, ADR 0137, ADR 0141, ADR 0142, ADR 0145, ADR 0146, ADR 0150, ADR 0154, ADR 0155, ADR 0156, ADR 0157, ADR 0158, ADR 0159, ADR 0178)
+### 26.13 Native windows (ADR 0069, ADR 0137, ADR 0141, ADR 0142, ADR 0145, ADR 0146, ADR 0150, ADR 0154, ADR 0155, ADR 0156, ADR 0157, ADR 0158, ADR 0159, ADR 0178, ADR 0315)
 - **`Window.open(title, width, height)`** (lib/std; `width`, `height: u32` in points) is `Result<Window,
   WindowError>`. It is `Window.openWith(title, width, height, WindowSurface.Frames)`.
   - **The window.** It is titled, resizable and visible, and on top of the program's other windows. macOS keeps at
@@ -4269,6 +4269,24 @@ Diagnostics: none new.
     version 5 (`XdndAware`). The files are the source's `text/uri-list`, whose `file:` URIs of this host are
     percent-decoded; the window converts it while the drag hovers, so a drag shows in `dragOver` only once the source
     answered, and again at the drop. A list larger than one X11 request (an `INCR` transfer) gives no files.
+- **Drags out of a window** (ADR 0315). A program may start the system's drag from its window, of files that exist or
+  of promises, items it writes once the drop has landed and the target has said where:
+  - **`w.startDrag(items: borrow WindowDragItems) -> Result<u64, WindowError>`** (`borrow mut`): `WindowDragItems` is
+    `Files(Vector<String>)` (absolute paths) or `Promises(Vector<WindowPromised>)`, `WindowPromised { name: String,
+    folder: bool }` (a name with no `/`). It gives the drag's number (1 and up). Only while a pointer button is held
+    that was pressed in the window and whose release has not come; otherwise, with no item or more than 4096, a name
+    or path that is not one, or on a backend without drags (all but macOS), `Unsupported`. The operation offered is
+    copy, and the image is the system's icon for each item.
+  - **`w.nextPromise()`** is `WindowPromise?`, `{ id: u64, drag: u64, index: u32, path: String, folder: bool }`: a drop
+    asks for item `index` of drag `drag` at `path`, chosen by the target (a directory if `folder`). The program writes
+    it, on any thread, then calls **`w.keepPromise(id, written: bool)`**; the target waits until then, and shows a
+    failure. A promise not kept within 10 minutes fails by itself, as do those of a window that closes. Promises are
+    queued beside the events (64 at most) and a queued one ends a wait; they may come after the drag's end.
+  - **`w.nextDragEnd()`** is `WindowDragEnd?`, `{ drag: u64, dropped: bool }`: dropped where the drop was taken, or
+    not (released over nothing, Escape).
+  - **macOS**: `beginDraggingSessionWithItems:event:source:` from the latest mouse-down or mouse-dragged event, the
+    content view the `NSDraggingSource`; a file is an `NSURL`, a promise an `NSFilePromiseProvider` (`public.data` or
+    `public.folder`) whose delegate queues the promise and keeps the target's completion handler until `keepPromise`.
 - **Back** (ADR 0233). **`w.setBackWanted(on: bool) -> bool`** (`borrow mut`) says whether the program wants the
   system's Back, and returns whether the window has one: true on Android and for a scripted window, false elsewhere,
   where it changes nothing. Wanted, Back is a `Key(WindowKey.Back, down, repeat, …)` event, its press and its

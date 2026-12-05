@@ -1,6 +1,7 @@
 # ADR 0315 — Dragging files out of a window
 
-- Status: **Proposed**, 2026-12-05. Raised by CeeVM: a person drags files in a virtual machine's guest (Windows
+- Status: **Accepted** by the owner, 2026-12-05 ("Yes, I approve ADR 0315"), with §5's defaults; implemented the same
+  day (§7). Raised by CeeVM: a person drags files in a virtual machine's guest (Windows
   Explorer) out of the VM's window and drops them in Finder, as Parallels allows. ADR 0150 made a window a drop
   target; a program cannot yet start a drag. The owner chose "real drag out" over copy and paste of files and over
   the shared folder alone (2026-12-05).
@@ -46,8 +47,8 @@
 
 ```ceesafe
 // a press, then a move with the button held, out of the list or past the window's edge:
-match (window.startDrag(WindowDragItems.files(paths))) { ... }        // files that exist
-match (window.startDrag(WindowDragItems.promises(names))) { ... }     // files written after the drop
+match (window.startDrag(WindowDragItems.Files(paths))) { ... }        // files that exist
+match (window.startDrag(WindowDragItems.Promises(items))) { ... }     // files written after the drop
 
 loop {
     window.waitEvent(1000);
@@ -60,10 +61,10 @@ loop {
 }
 ```
 
-- **`WindowDragItems`**: `files(paths: Slice<StringView>)` (absolute paths of files and folders that exist) or
-  `promises(items: Slice<WindowPromised>)`, `WindowPromised { name: StringView, folder: bool }` (a name without a
-  separator). At least one item, at most 4096.
-- **`w.startDrag(items) -> Result<u64, WindowError>`** (`borrow mut`): starts the system's drag of the items from the
+- **`WindowDragItems`**: `Files(Vector<String>)` (absolute paths of files and folders that exist) or
+  `Promises(Vector<WindowPromised>)`, `WindowPromised { name: String, folder: bool }` (a name without a separator).
+  At least one item, at most 4096. (Owned values: a type holding borrowed views would need a region parameter.)
+- **`w.startDrag(items: borrow WindowDragItems) -> Result<u64, WindowError>`** (`borrow mut`): starts the system's drag of the items from the
   pointer, and gives the drag's number (1 and up, per program). Only while a pointer button is held that was pressed
   in the window, and before its release has been taken: otherwise `Unsupported`, as on a backend without drags
   (Windows, X11, Wayland, the interpreter and the scripted window for now). The operation offered is copy, and the
@@ -96,11 +97,11 @@ loop {
   none).
 - `writePromiseToURL:completionHandler:` queues a `WindowPromise` with the URL's path and keeps the completion
   handler (`_Block_copy`), posts the runtime's wake (ADR 0142 §2.4), and returns; `keepPromise` calls it with `nil` or
-  an `NSError` and releases it. The provider's operation queue is a serial `NSOperationQueue` of its own, so a target
-  that waits on the main thread does not stall the program's pump.
-- Run from the pump: AppKit tracks the session in `NSEventTrackingRunLoopMode`; the pump's `nextEventMatchingMask:`
-  is given that mode as well as the default while a drag of the window's is under way, so the drag follows the
-  pointer while the program waits.
+  an `NSError` and releases it. The provider's operation queue is its default, the main queue, so the delegate runs on
+  the program's first thread inside AppKit's run loop (a pump's or a wait's) and touches the window's queues as every
+  other callback does; the target is another process, so nothing waits on the program's thread.
+- Run from the pump: the session needs nothing more than the pump and waits the runtime already has (§7: the drag
+  followed the pointer and landed while the program waited in `waitEvent`).
 
 ### 2.3 The runtime
 
@@ -149,3 +150,20 @@ loop {
   failed (`keepPromise(id, false)`: the receiver's error).
 - The corpus: `check-pass/window-drag.cee` (the API's use), `run-pass/window-drag.cee` (the values built, natively and
   in the interpreter, where `startDrag` is `Unsupported`).
+
+## 7. Implementation and evidence (2026-12-05)
+
+**Files:**
+- `lib/std/window.cee`: `WindowPromised`, `WindowDragItems`, `WindowPromise`, `WindowDragEnd`, `Window.startDrag`,
+  `Window.nextPromise`, `Window.keepPromise`, `Window.nextDragEnd` (§2.1).
+- `runtime/hosted/ceesafe_rt_window.c`: the queues and the four entry points (shared), the macOS backend (§2.2): the
+  kept mouse event, the source's two methods on `CeeSafeContentView`, `CeeSafeFilePromiseDelegate`, the handlers kept
+  and failed at their time or at the window's close. Elsewhere `startDrag` is `Unsupported`.
+- `tests/reference/tests/corpus/run-pass/window-drag.cee`: the values, natively and in the interpreter.
+
+**Tests.** On the owner's Mac (macOS 27, M1), a CeeSafe program opened a window and started a drag of two promises,
+a file and a folder, when the pointer moved 8 points with the button held; the owner dragged it to the Finder
+desktop. Finder asked for both; the program wrote them after the drop (`CeeSafe promise.txt`, 43 bytes; `CeeSafe
+promised folder/inside.txt`, 28 bytes) and kept the promises; both were on the desktop with those bytes. The
+`window_check.py --display` case of §6 (a helper posting the mouse) is not yet written: it moves the person's own
+pointer, and is for a run the owner schedules.

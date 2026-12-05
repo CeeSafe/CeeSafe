@@ -170,6 +170,17 @@ extern "C" {
     fn ceesafe_window_drop(window: *mut void, position: *mut f32, paths: *mut (*u8)) -> i64;
     @effects()
     fn ceesafe_window_drag_over(window: *mut void, position: *mut f32) -> u32;
+    fn ceesafe_window_start_drag(window: *mut void, kind: i32, items: *u8, length: u64, count: u32) -> i64;
+    fn ceesafe_window_promise(
+        window: *mut void,
+        id: *mut u64,
+        drag: *mut u64,
+        index: *mut u32,
+        folder: *mut i32,
+        path: *mut (*u8),
+    ) -> i64;
+    fn ceesafe_window_keep_promise(window: *mut void, id: u64, written: i32);
+    fn ceesafe_window_drag_end(window: *mut void, drag: *mut u64) -> i32;
     @effects()
     fn ceesafe_window_set_touches(window: *mut void, on: i32) -> i32;
     fn ceesafe_window_set_back(window: *mut void, on: i32) -> i32;
@@ -440,6 +451,35 @@ public struct WindowDragOver {
     public x: f32;
     public y: f32;
     public count: u32;
+}
+
+/// A promised item of a drag out of a window (§26.13, ADR 0315): its name (no separator), and whether it is a folder.
+public struct WindowPromised {
+    public name: String;
+    public folder: bool;
+}
+
+/// What a drag out of a window holds (§26.13, ADR 0315): files that exist (absolute paths), or promises, written by
+/// the program after the drop at the paths `Window.nextPromise` gives.
+public enum WindowDragItems {
+    Files(Vector<String>),
+    Promises(Vector<WindowPromised>),
+}
+
+/// A promise a drop asks to be kept (§26.13, ADR 0315): write item `index` of drag `drag` at `path` (a directory if
+/// `folder`), then `Window.keepPromise(id, …)`.
+public struct WindowPromise {
+    public id: u64;
+    public drag: u64;
+    public index: u32;
+    public path: String;
+    public folder: bool;
+}
+
+/// A drag's end (§26.13, ADR 0315): dropped somewhere that took it, or not (released over nothing, or cancelled).
+public struct WindowDragEnd {
+    public drag: u64;
+    public dropped: bool;
 }
 
 /// Where a touch is in its finger's life (§26.13, ADR 0155).
@@ -1237,6 +1277,116 @@ public struct Window {
         return WindowDragOver { x: position[0], y: position[1], count: count };
     }
 
+    /// Starts the system's drag of `items` from the pointer (ADR 0315), and gives its number (1 and up). Only while a
+    /// pointer button is held that was pressed in this window and whose release the program has not taken: otherwise
+    /// `Unsupported`, as on a backend without drags (only macOS has them), with no items, more than 4096, a name
+    /// holding a separator or a path that is not absolute. The operation offered is copy; the image is the system's
+    /// icon for each item. Its end comes as `nextDragEnd`, a promise's asking as `nextPromise`.
+    /// Safety: the runtime reads `length` bytes of the encoded items.
+    public fn startDrag(borrow mut this, items: borrow WindowDragItems) -> Result<u64, WindowError> {
+        var bytes = Vector<u8>.create();
+        var count: usize = 0;
+        var kind: i32 = 0;
+        match (items) {
+            WindowDragItems.Files(paths) => {
+                for (path in paths.view()) {
+                    if (!path.view().startsWith("/") || Window.hasZeroByte(path.view())) {
+                        return Err(WindowError.Unsupported);
+                    }
+                    if (bytes.extend(path.view().bytes()) is Err(_) || bytes.push(0) is Err(_)) {
+                        return Err(WindowError.Resources);
+                    }
+                    count += 1;
+                }
+            }
+            WindowDragItems.Promises(promised) => {
+                kind = 1;
+                for (p in promised.view()) {
+                    let name = p.name.view();
+                    if (name.length == 0 || name == "." || name == ".." || name.contains("/") || Window.hasZeroByte(name)) {
+                        return Err(WindowError.Unsupported);
+                    }
+                    if (bytes.push(if (p.folder) '1' else '0') is Err(_) || bytes.extend(name.bytes()) is Err(_) ||
+                        bytes.push(0) is Err(_)) {
+                        return Err(WindowError.Resources);
+                    }
+                    count += 1;
+                }
+            }
+        }
+        if (count == 0 || count > 4096) {
+            return Err(WindowError.Unsupported);
+        }
+        let result = unsafe { ceesafe_window_start_drag(
+            this.raw,
+            kind,
+            bytes.view().ptr,
+            bytes.length as u64,
+            truncate<u32>(count),
+        ) };
+        if (result < 0) {
+            return Err(Window.errorOf(truncate<i32>(-result)));
+        }
+        return Ok(truncate<u64>(result));
+    }
+
+    /// The next promise a drop asks this window to keep, or null; it never blocks (ADR 0315). Queued beside the
+    /// events (64 at most), and a queued one ends `waitEvent`, `waitFrame` and `Window.waitAny`. A path that is not
+    /// UTF-8 fails the promise at once and is not given.
+    /// Safety: the runtime writes the numbers and gives its copy of the path, followed by a zero byte, which it keeps
+    /// until the next call; it is copied before this returns.
+    public fn nextPromise(borrow mut this) -> WindowPromise? {
+        loop {
+            var id: u64 = 0;
+            var drag: u64 = 0;
+            var index: u32 = 0;
+            var folder: i32 = 0;
+            var text = 0 as *u8;
+            let length = unsafe { ceesafe_window_promise(
+                this.raw,
+                borrow mut id as *mut u64,
+                borrow mut drag as *mut u64,
+                borrow mut index as *mut u32,
+                borrow mut folder as *mut i32,
+                borrow mut text as *mut (*u8),
+            ) };
+            if (length < 0) {
+                return null;
+            }
+            let bytes = unsafe { Slice.fromRaw(text, truncate<usize>(length)) };
+            match (StringView.fromUtf8(bytes)) {
+                Some(path) => {
+                    match (String.from(path)) {
+                        Ok(copy) => {
+                            return WindowPromise { id: id, drag: drag, index: index, path: copy, folder: folder != 0 };
+                        }
+                        Err(_) => {}
+                    }
+                }
+                null => {}
+            }
+            unsafe { ceesafe_window_keep_promise(this.raw, id, 0); }
+        }
+    }
+
+    /// Tells the drop's target that promise `id` is written (`written`), or that it failed, which the target shows
+    /// (ADR 0315). A promise not kept within 10 minutes fails by itself; an unknown or kept id does nothing.
+    /// Safety: the runtime only looks the id up.
+    public fn keepPromise(borrow mut this, id: u64, written: bool) {
+        unsafe { ceesafe_window_keep_promise(this.raw, id, if (written) 1 else 0); }
+    }
+
+    /// The next drag's end, or null; it never blocks (ADR 0315).
+    /// Safety: the runtime writes the drag's number.
+    public fn nextDragEnd(borrow mut this) -> WindowDragEnd? {
+        var drag: u64 = 0;
+        let result = unsafe { ceesafe_window_drag_end(this.raw, borrow mut drag as *mut u64) };
+        if (result < 0) {
+            return null;
+        }
+        return WindowDragEnd { drag: drag, dropped: result == 1 };
+    }
+
     /// Turns touches on or off (ADR 0155); whether the system gives this window touches: true on iOS and Android and
     /// for a scripted window, false elsewhere, where nothing changes. On, every finger is queued for `nextTouch` and no
     /// finger is the pointer any more (a finger that was, lifts it); off, the default, the first finger down is the
@@ -1303,6 +1453,16 @@ public struct Window {
             Ok(valid) => valid,
             Err(_) => false,
         };
+    }
+
+    /// Whether a name or path holds a zero byte, which C would end it at (ADR 0315).
+    fn hasZeroByte(text: StringView) -> bool {
+        for (b in text.bytes()) {
+            if (b == 0) {
+                return true;
+            }
+        }
+        return false;
     }
 
     fn errorOf(code: i32) -> WindowError => match (code) {

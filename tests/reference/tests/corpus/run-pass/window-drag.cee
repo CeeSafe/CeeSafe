@@ -1,0 +1,30 @@
+// ADR 0315: a drag out of a window's items, a promise and a drag's end are plain values, built without a window. They
+// run anywhere (natively and in the interpreter), with no display; only `Window.startDrag`, `Window.nextPromise` and
+// `Window.nextDragEnd` deal with the system's drags (macOS).
+
+fn count(items: borrow WindowDragItems) -> usize => match (items) {
+    WindowDragItems.Files(paths) => paths.length,
+    WindowDragItems.Promises(promised) => promised.length,
+};
+
+fn main() {
+    var paths = Vector<String>.create();
+    paths.push(String.from("/tmp/a.txt")!)!;
+    let files = WindowDragItems.Files(paths);
+    var promised = Vector<WindowPromised>.create();
+    promised.push(WindowPromised { name: String.from("report.pdf")!, folder: false })!;
+    promised.push(WindowPromised { name: String.from("Photos")!, folder: true })!;
+    let promises = WindowDragItems.Promises(promised);
+    Console.writeLine(count(borrow files));
+    Console.writeLine(count(borrow promises));
+    let asked = WindowPromise { id: 7, drag: 1, index: 1, path: String.from("/Users/x/Desktop/Photos")!, folder: true };
+    Console.write(asked.path.view());
+    Console.writeLine(if (asked.folder) " (a folder)" else " (a file)");
+    let end = WindowDragEnd { drag: 1, dropped: true };
+    Console.writeLine(if (end.dropped) "dropped" else "not dropped");
+}
+
+// expect-stdout: 1
+// expect-stdout: 2
+// expect-stdout: /Users/x/Desktop/Photos (a folder)
+// expect-stdout: dropped

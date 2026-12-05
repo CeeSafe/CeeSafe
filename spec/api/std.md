@@ -181,6 +181,10 @@
 - [enum WindowEvent](#enum-windowevent)
 - [struct WindowDrop](#struct-windowdrop)
 - [struct WindowDragOver](#struct-windowdragover)
+- [struct WindowPromised](#struct-windowpromised)
+- [enum WindowDragItems](#enum-windowdragitems)
+- [struct WindowPromise](#struct-windowpromise)
+- [struct WindowDragEnd](#struct-windowdragend)
 - [enum WindowTouchPhase](#enum-windowtouchphase)
 - [struct WindowTouch](#struct-windowtouch)
 - [enum WindowAccessRole](#enum-windowaccessrole)
@@ -8143,6 +8147,55 @@ public struct WindowDragOver {
 A drag of files over a window (§26.13, ADR 0150): where the pointer is, in points from the content's top left, and
 how many files the drag holds.
 
+## struct WindowPromised
+
+```ceesafe
+public struct WindowPromised {
+    public name: String;
+    public folder: bool;
+}
+```
+
+A promised item of a drag out of a window (§26.13, ADR 0315): its name (no separator), and whether it is a folder.
+
+## enum WindowDragItems
+
+```ceesafe
+public enum WindowDragItems {
+    Files(Vector<String>),
+    Promises(Vector<WindowPromised>),
+}
+```
+
+What a drag out of a window holds (§26.13, ADR 0315): files that exist (absolute paths), or promises, written by
+the program after the drop at the paths `Window.nextPromise` gives.
+
+## struct WindowPromise
+
+```ceesafe
+public struct WindowPromise {
+    public id: u64;
+    public drag: u64;
+    public index: u32;
+    public path: String;
+    public folder: bool;
+}
+```
+
+A promise a drop asks to be kept (§26.13, ADR 0315): write item `index` of drag `drag` at `path` (a directory if
+`folder`), then `Window.keepPromise(id, …)`.
+
+## struct WindowDragEnd
+
+```ceesafe
+public struct WindowDragEnd {
+    public drag: u64;
+    public dropped: bool;
+}
+```
+
+A drag's end (§26.13, ADR 0315): dropped somewhere that took it, or not (released over nothing, or cancelled).
+
 ## enum WindowTouchPhase
 
 ```ceesafe
@@ -8808,6 +8861,50 @@ is the window's state as of the last event the window took from the system: a ch
 moving or leaving) ends `waitEvent`, `waitFrame` and `Window.waitAny` as a wake does, so a program redraws its
 drop highlight after each wait. A drop ends the drag: the window then has none.
 Safety: the runtime only writes the position and returns the count, 0 for no drag.
+
+### Window.startDrag
+
+```ceesafe
+public fn startDrag(borrow mut this, items: borrow WindowDragItems) -> Result<u64, WindowError>
+```
+
+Starts the system's drag of `items` from the pointer (ADR 0315), and gives its number (1 and up). Only while a
+pointer button is held that was pressed in this window and whose release the program has not taken: otherwise
+`Unsupported`, as on a backend without drags (only macOS has them), with no items, more than 4096, a name
+holding a separator or a path that is not absolute. The operation offered is copy; the image is the system's
+icon for each item. Its end comes as `nextDragEnd`, a promise's asking as `nextPromise`.
+Safety: the runtime reads `length` bytes of the encoded items.
+
+### Window.nextPromise
+
+```ceesafe
+public fn nextPromise(borrow mut this) -> WindowPromise?
+```
+
+The next promise a drop asks this window to keep, or null; it never blocks (ADR 0315). Queued beside the
+events (64 at most), and a queued one ends `waitEvent`, `waitFrame` and `Window.waitAny`. A path that is not
+UTF-8 fails the promise at once and is not given.
+Safety: the runtime writes the numbers and gives its copy of the path, followed by a zero byte, which it keeps
+until the next call; it is copied before this returns.
+
+### Window.keepPromise
+
+```ceesafe
+public fn keepPromise(borrow mut this, id: u64, written: bool)
+```
+
+Tells the drop's target that promise `id` is written (`written`), or that it failed, which the target shows
+(ADR 0315). A promise not kept within 10 minutes fails by itself; an unknown or kept id does nothing.
+Safety: the runtime only looks the id up.
+
+### Window.nextDragEnd
+
+```ceesafe
+public fn nextDragEnd(borrow mut this) -> WindowDragEnd?
+```
+
+The next drag's end, or null; it never blocks (ADR 0315).
+Safety: the runtime writes the drag's number.
 
 ### Window.setTouches
 

@@ -119,6 +119,9 @@
 
 /* Drops (ADR 0150): the drops a window keeps that the program has not taken. */
 #define CEE_DROP_QUEUE 64u
+/* Drags out of a window (ADR 0315): the promises a drop asked for and the drags' ends not yet taken. */
+#define CEE_PROMISE_QUEUE 64u
+#define CEE_DRAG_ENDS 16u
 
 /* Menus (ADR 0146): lib/std's encoding is, per entry, a header of CEE_MENU_HEADER bytes (the kind, the flags, the
    shortcut's modifier bits, 0, then the id, the shortcut's key number and the title's length as little-endian u32s)
@@ -286,6 +289,22 @@ struct cee_window_drop {
     size_t length;
 };
 
+/* A promised item a drop asked to be written (ADR 0315): its number, its drag and index there, whether it is a folder,
+   and the path to write (followed by a zero byte). */
+struct cee_window_promise {
+    uint64_t id, drag;
+    uint32_t index;
+    int folder;
+    char *path;
+    size_t length;
+};
+
+/* A drag's end (ADR 0315): dropped somewhere that took it, or not. */
+struct cee_window_drag_end {
+    uint64_t drag;
+    int dropped;
+};
+
 /* An element of a window for a screen reader (ADR 0164), from the ten words lib/std gives for it. */
 struct cee_access_node {
     uint64_t id;
@@ -448,6 +467,15 @@ struct cee_window {
     uint32_t drag_count;
     float drag_x, drag_y;
     int drag_changed;
+    /* Drags out (ADR 0315): the last drag's and promise's numbers, the promises asked for and not yet taken (a ring),
+       the path of the one last handed out, and the drags' ends not yet taken (a ring). Only the program's first
+       thread touches them. */
+    uint64_t drag_number, promise_number;
+    struct cee_window_promise promises[CEE_PROMISE_QUEUE];
+    unsigned promise_head, promise_count;
+    char *promised;
+    struct cee_window_drag_end drag_ends[CEE_DRAG_ENDS];
+    unsigned end_head, end_count;
     /* Touches (ADR 0155): whether the program turned them on; the touches not yet taken (a ring); the fingers down,
        which the touch queue follows while on and the pointer follows while off (the one finger that is the pointer,
        `pointer_finger`, with its key and last place); the last number given and the last touch's time. Only the program's first
@@ -533,6 +561,11 @@ int64_t ceesafe_window_dialog(void *window, int32_t kind, const uint8_t *title, 
                               uint64_t extensions_length, const uint8_t **answer);
 int64_t ceesafe_window_drop(void *window, float *position, const uint8_t **paths);
 uint32_t ceesafe_window_drag_over(void *window, float *position);
+int64_t ceesafe_window_start_drag(void *window, int32_t kind, const uint8_t *items, uint64_t length, uint32_t count);
+int64_t ceesafe_window_promise(void *window, uint64_t *id, uint64_t *drag, uint32_t *index, int32_t *folder,
+                               const uint8_t **path);
+void ceesafe_window_keep_promise(void *window, uint64_t id, int32_t written);
+int32_t ceesafe_window_drag_end(void *window, uint64_t *drag);
 int32_t ceesafe_window_set_touches(void *window, int32_t on);
 int32_t ceesafe_window_set_back(void *window, int32_t on);
 int32_t ceesafe_window_touch(void *window, uint32_t *id, int32_t *phase, float *position, uint64_t *time);
@@ -1235,6 +1268,43 @@ static void cee_window_dropped(struct cee_window *w, float x, float y, struct ce
     p->length = 0;
     p->capacity = 0;
 }
+
+#if defined(__APPLE__) && !defined(CEE_WINDOW_UIKIT) && !defined(CEE_WINDOW_NO_NATIVE)
+/* Only the backends with drags out reach these (macOS). */
+/* A promise a drop asks to be kept (ADR 0315), queued with a copy of `path`; its number, or 0 when the queue is full or
+   memory ran out (the backend then fails it at once). */
+static uint64_t cee_window_promised(struct cee_window *w, uint64_t drag, uint32_t index, int folder, const char *path,
+                                    size_t length) {
+    if (w->promise_count == CEE_PROMISE_QUEUE) {
+        return 0;
+    }
+    char *copy = (char *)ceesafe_platform_alloc(length + 1u);
+    if (copy == NULL) {
+        return 0;
+    }
+    memcpy(copy, path, length);
+    copy[length] = 0;
+    struct cee_window_promise *q = &w->promises[(w->promise_head + w->promise_count) % CEE_PROMISE_QUEUE];
+    q->id = ++w->promise_number;
+    q->drag = drag;
+    q->index = index;
+    q->folder = folder;
+    q->path = copy;
+    q->length = length;
+    w->promise_count++;
+    return q->id;
+}
+
+/* A drag's end, queued (ADR 0315); with CEE_DRAG_ENDS not taken, the newest is lost. */
+static void cee_window_drag_ended(struct cee_window *w, uint64_t drag, int dropped) {
+    if (w->end_count < CEE_DRAG_ENDS) {
+        struct cee_window_drag_end *e = &w->drag_ends[(w->end_head + w->end_count) % CEE_DRAG_ENDS];
+        e->drag = drag;
+        e->dropped = dropped;
+        w->end_count++;
+    }
+}
+#endif
 
 /* A letter as lowercase, other printable ASCII as it is: WindowKey.Character. */
 static int32_t cee_window_character(uint32_t c) {
@@ -5787,6 +5857,11 @@ static struct {
     cee_id access_text_class; /* CeeSafeAccessText: a text field's element, which also answers for its text */
     void (*access_post)(cee_id, cee_id);
     void (*access_post_info)(cee_id, cee_id, cee_id);
+    /* Drags out (ADR 0315): the one CeeSafeFilePromiseDelegate every promise's provider shares, and _Block_copy and
+       _Block_release for the completion handlers kept until a promise is kept. NULL without them: no promises. */
+    cee_id promise_delegate;
+    void *(*block_copy)(const void *);
+    void (*block_release)(const void *);
 } cee_objc;
 
 /* CFRunLoopSourceContext, version 0 (CoreFoundation's CFRunLoop.h). */
@@ -5857,6 +5932,17 @@ struct cee_mac {
        the bar's height they were centered in. */
     float lights[4];
     float lights_bar;
+    /* Drags out (ADR 0315): the latest mouse-down or mouse-dragged event of a button pressed in the content and not
+       yet released (retained), which a drag starts from; the drag under way (0 none); the completion handlers of the
+       promises asked for and not yet kept, with when they were asked. */
+    cee_id mouse;
+    uint64_t dragging;
+    struct {
+        uint64_t id;
+        void *handler;
+        double asked;
+    } kept[CEE_PROMISE_QUEUE];
+    unsigned kept_count;
 };
 
 static cee_fn cee_mac_symbol(void *handle, const char *name) {
@@ -6439,6 +6525,247 @@ static signed char cee_mac_periodic_drags(cee_id self, cee_sel cmd) {
     (void)self;
     (void)cmd;
     return 0;
+}
+
+/* ---- Drags out of a window on macOS (ADR 0315) ------------------------------------------------------------------
+   The content view is the NSDraggingSource; a promise's NSFilePromiseProvider has the one CeeSafeFilePromiseDelegate,
+   which queues the promise for the program and keeps the target's completion handler until keepPromise. Its
+   operation queue is the main queue (the provider's default), so the delegate runs on the program's first thread,
+   inside AppKit's run loop of a pump or a wait. */
+#define CEE_WINDOW_DRAG_SOURCE 1
+#define CEE_MAC_PROMISE_SECONDS 600.0
+
+
+/* The block a completion handler is: its function takes the block and an NSError (nil when written). */
+struct cee_mac_block {
+    void *isa;
+    int flags, reserved;
+    void (*invoke)(void *, cee_id);
+};
+
+/* The mouse event a drag would start from: kept (retained), or none. */
+static void cee_mac_keep_mouse(struct cee_mac *m, cee_id event) {
+    if (event != NULL) {
+        cee_send(event, "retain");
+    }
+    if (m->mouse != NULL) {
+        cee_send_v(m->mouse, "release");
+    }
+    m->mouse = event;
+}
+
+/* Calls a kept completion handler: written, or failed with an error the target shows. */
+static void cee_mac_complete(void *handler, int written) {
+    void *pool = cee_objc.pool_push();
+    cee_id error = NULL;
+    if (!written) {
+        error = ((cee_id(*)(cee_id, cee_sel, cee_id, long, cee_id))cee_objc.send)(
+            cee_mac_cls("NSError"), cee_mac_sel("errorWithDomain:code:userInfo:"), cee_nsstring("org.ceesafe.window"),
+            1l, NULL);
+    }
+    ((struct cee_mac_block *)handler)->invoke(handler, error);
+    cee_objc.block_release(handler);
+    cee_objc.pool_pop(pool);
+}
+
+/* Keeps promise `id`: its handler called and forgotten. */
+static void cee_mac_keep(struct cee_mac *m, uint64_t id, int written) {
+    for (unsigned k = 0; k < m->kept_count; k++) {
+        if (m->kept[k].id == id) {
+            void *handler = m->kept[k].handler;
+            m->kept[k] = m->kept[m->kept_count - 1u];
+            m->kept_count--;
+            cee_mac_complete(handler, written);
+            return;
+        }
+    }
+}
+
+static void cee_native_keep_promise(struct cee_window *w, uint64_t id, int32_t written) {
+    cee_mac_keep((struct cee_mac *)w->native, id, written != 0);
+}
+
+/* Promises not kept in CEE_MAC_PROMISE_SECONDS, failed (`all`: every one, at the window's close). */
+static void cee_mac_expire_promises(struct cee_mac *m, int all) {
+    double now = cee_window_now();
+    unsigned k = 0;
+    while (k < m->kept_count) {
+        if (all || now - m->kept[k].asked > CEE_MAC_PROMISE_SECONDS) {
+            cee_mac_keep(m, m->kept[k].id, 0);
+        } else {
+            k++;
+        }
+    }
+}
+
+/* draggingSession:sourceOperationMaskForDraggingContext:: copy, inside the application and outside it. */
+static unsigned long cee_mac_source_mask(cee_id self, cee_sel cmd, cee_id session, long context) {
+    (void)self;
+    (void)cmd;
+    (void)session;
+    (void)context;
+    return 1ul; /* NSDragOperationCopy */
+}
+
+/* draggingSession:endedAtPoint:operation:: the drag's end, queued; the button is up, so no drag starts again from its
+   events. */
+static void cee_mac_source_ended(cee_id self, cee_sel cmd, cee_id session, cee_point at, unsigned long operation) {
+    (void)cmd;
+    (void)session;
+    (void)at;
+    struct cee_window *w = cee_mac_view_owner(self);
+    if (w == NULL) {
+        return;
+    }
+    struct cee_mac *m = (struct cee_mac *)w->native;
+    if (m->dragging != 0) {
+        cee_window_drag_ended(w, m->dragging, operation != 0ul);
+        m->dragging = 0;
+    }
+    cee_mac_keep_mouse(m, NULL);
+    cee_mac_wake_perform(NULL);
+}
+
+/* A provider's userInfo: [drag, index, name, folder, window], NSNumbers but the name. */
+static cee_id cee_mac_promise_info(cee_id provider, unsigned long k) {
+    cee_id info = cee_send(provider, "userInfo");
+    return info != NULL && cee_send_ulong(info, "count") > k ? cee_send_id_ulong(info, "objectAtIndex:", k) : NULL;
+}
+
+/* filePromiseProvider:fileNameForType:: the item's name. */
+static cee_id cee_mac_promise_name(cee_id self, cee_sel cmd, cee_id provider, cee_id type) {
+    (void)self;
+    (void)cmd;
+    (void)type;
+    cee_id name = cee_mac_promise_info(provider, 2);
+    return name != NULL ? name : cee_nsstring("Untitled");
+}
+
+/* filePromiseProvider:writePromiseToURL:completionHandler:: the promise queued for the program, its handler kept. A
+   promise of a window that has closed, or one that cannot be queued, fails at once. */
+static void cee_mac_promise_write(cee_id self, cee_sel cmd, cee_id provider, cee_id url, void *handler) {
+    (void)self;
+    (void)cmd;
+    if (handler == NULL) {
+        return;
+    }
+    void *pool = cee_objc.pool_push();
+    cee_id drag = cee_mac_promise_info(provider, 0), index = cee_mac_promise_info(provider, 1);
+    cee_id folder = cee_mac_promise_info(provider, 3), owner = cee_mac_promise_info(provider, 4);
+    struct cee_window *w = NULL;
+    if (owner != NULL) {
+        uintptr_t wanted = (uintptr_t)cee_send_ulong(owner, "unsignedLongLongValue");
+        for (int k = 0; k < CEE_MAC_WINDOWS; k++) {
+            if (cee_mac_windows[k].window != NULL && (uintptr_t)cee_mac_windows[k].window == wanted) {
+                w = cee_mac_windows[k].window;
+            }
+        }
+    }
+    cee_id path = url != NULL ? cee_send(url, "path") : NULL;
+    const char *utf8 = path != NULL ? cee_send_get_cstr(path, "UTF8String") : NULL;
+    struct cee_mac *m = w != NULL ? (struct cee_mac *)w->native : NULL;
+    uint64_t id = 0;
+    void *copy = cee_objc.block_copy(handler);
+    if (m != NULL && utf8 != NULL && drag != NULL && index != NULL && m->kept_count < CEE_PROMISE_QUEUE) {
+        id = cee_window_promised(w, (uint64_t)cee_send_ulong(drag, "unsignedLongLongValue"),
+                                 (uint32_t)cee_send_ulong(index, "unsignedLongValue"),
+                                 folder != NULL && cee_send_bool(folder, "boolValue"), utf8, strlen(utf8));
+    }
+    if (id == 0) {
+        cee_mac_complete(copy, 0);
+    } else {
+        m->kept[m->kept_count].id = id;
+        m->kept[m->kept_count].handler = copy;
+        m->kept[m->kept_count].asked = cee_window_now();
+        m->kept_count++;
+        cee_mac_wake_perform(NULL);
+    }
+    cee_objc.pool_pop(pool);
+}
+
+/* An autoreleased NSNumber. */
+static cee_id cee_mac_u64(uint64_t v) {
+    return ((cee_id(*)(cee_id, cee_sel, unsigned long long))cee_objc.send)(
+        cee_mac_cls("NSNumber"), cee_mac_sel("numberWithUnsignedLongLong:"), (unsigned long long)v);
+}
+
+/* The drag: one NSDraggingItem per item, its image the system's icon for the file or the kind, started from the kept
+   mouse event with the content view as its source. */
+static int64_t cee_native_start_drag(struct cee_window *w, int32_t kind, const uint8_t *items, size_t length,
+                                     uint32_t count) {
+    struct cee_mac *m = (struct cee_mac *)w->native;
+    if (m->mouse == NULL || m->dragging != 0 || (kind == 1 && (cee_objc.promise_delegate == NULL ||
+                                                                cee_mac_cls("NSFilePromiseProvider") == NULL))) {
+        return -CEE_WINDOW_UNSUPPORTED;
+    }
+    void *pool = cee_objc.pool_push();
+    uint64_t drag = w->drag_number + 1u;
+    cee_id list = cee_send(cee_mac_cls("NSMutableArray"), "array");
+    cee_id workspace = cee_send(cee_mac_cls("NSWorkspace"), "sharedWorkspace");
+    cee_point location = cee_send_point(m->mouse, "locationInWindow");
+    cee_point at = ((cee_point(*)(cee_id, cee_sel, cee_point, cee_id))cee_objc.send)(
+        m->view, cee_mac_sel("convertPoint:fromView:"), location, NULL);
+    size_t offset = 0;
+    for (uint32_t k = 0; k < count; k++) {
+        int folder = 0;
+        if (kind == 1) {
+            if (offset >= length) {
+                break;
+            }
+            folder = items[offset] == '1';
+            offset++;
+        }
+        size_t end = offset;
+        while (end < length && items[end] != 0) {
+            end++;
+        }
+        if (end >= length) {
+            break;
+        }
+        const char *text = (const char *)items + offset;
+        offset = end + 1u;
+        cee_id writer = NULL, icon = NULL;
+        if (kind == 0) {
+            writer = cee_send_id_id(cee_mac_cls("NSURL"), "fileURLWithPath:", cee_nsstring(text));
+            icon = cee_send_id_id(workspace, "iconForFile:", cee_nsstring(text));
+        } else {
+            cee_id type = cee_nsstring(folder ? "public.folder" : "public.data");
+            writer = cee_send(((cee_id(*)(cee_id, cee_sel, cee_id, cee_id))cee_objc.send)(
+                                  cee_send(cee_mac_cls("NSFilePromiseProvider"), "alloc"),
+                                  cee_mac_sel("initWithFileType:delegate:"), type, cee_objc.promise_delegate),
+                              "autorelease");
+            cee_id values[5] = {cee_mac_u64(drag), cee_mac_u64(k), cee_nsstring(text), cee_mac_u64(folder ? 1u : 0u),
+                                cee_mac_u64((uint64_t)(uintptr_t)w)};
+            cee_id info = ((cee_id(*)(cee_id, cee_sel, cee_id *, unsigned long))cee_objc.send)(
+                cee_mac_cls("NSArray"), cee_mac_sel("arrayWithObjects:count:"), values, 5ul);
+            cee_send_v_id(writer, "setUserInfo:", info);
+            icon = cee_send_id_id(workspace, "iconForFileType:", type);
+        }
+        if (writer == NULL) {
+            continue;
+        }
+        cee_id item = cee_send(cee_send_id_id(cee_send(cee_mac_cls("NSDraggingItem"), "alloc"),
+                                              "initWithPasteboardWriter:", writer),
+                               "autorelease");
+        double shift = (double)(k < 8u ? k : 8u) * 6.0;
+        cee_rect frame = {{at.x - 16.0 + shift, at.y - 16.0 - shift}, {32.0, 32.0}};
+        ((void (*)(cee_id, cee_sel, cee_rect, cee_id))cee_objc.send)(item, cee_mac_sel("setDraggingFrame:contents:"),
+                                                                     frame, icon);
+        cee_send_v_id(list, "addObject:", item);
+    }
+    int64_t result = -CEE_WINDOW_UNSUPPORTED;
+    if (cee_send_ulong(list, "count") > 0) {
+        cee_id session = ((cee_id(*)(cee_id, cee_sel, cee_id, cee_id, cee_id))cee_objc.send)(
+            m->view, cee_mac_sel("beginDraggingSessionWithItems:event:source:"), list, m->mouse, m->view);
+        if (session != NULL) {
+            cee_send_v_bool(session, "setAnimatesToStartingPositionsOnCancelOrFail:", 1);
+            w->drag_number = drag;
+            m->dragging = drag;
+            result = (int64_t)drag;
+        }
+    }
+    cee_objc.pool_pop(pool);
+    return result;
 }
 
 /* ---- Accessibility on macOS (ADR 0164) --------------------------------------------------------------------------
@@ -7079,6 +7406,15 @@ static int cee_mac_load(void) {
         cee_objc.add_method(view, cee_mac_sel("performDragOperation:"), (cee_fn)cee_mac_perform_drag, "c@:@");
         cee_objc.add_method(view, cee_mac_sel("wantsPeriodicDraggingUpdates"), (cee_fn)cee_mac_periodic_drags,
                             "c@:");
+        /* An NSDraggingSource (ADR 0315). */
+        cee_objc.add_method(view, cee_mac_sel("draggingSession:sourceOperationMaskForDraggingContext:"),
+                            (cee_fn)cee_mac_source_mask, "Q@:@q");
+        cee_objc.add_method(view, cee_mac_sel("draggingSession:endedAtPoint:operation:"), (cee_fn)cee_mac_source_ended,
+                            "v@:@{CGPoint=dd}Q");
+        void *source_protocol = cee_objc.get_protocol != NULL ? cee_objc.get_protocol("NSDraggingSource") : NULL;
+        if (source_protocol != NULL && cee_objc.add_protocol != NULL) {
+            cee_objc.add_protocol(view, source_protocol);
+        }
         void *protocol = cee_objc.get_protocol != NULL ? cee_objc.get_protocol("NSTextInputClient") : NULL;
         if (protocol != NULL && cee_objc.add_protocol != NULL) {
             cee_objc.add_protocol(view, protocol); /* NSView's inputContext asks for it */
@@ -7096,6 +7432,30 @@ static int cee_mac_load(void) {
         cee_objc.register_class(view);
     }
     cee_objc.view_class = view;
+    /* The promises' delegate (ADR 0315): one instance, kept for the program's life. */
+    cee_objc.block_copy = (void *(*)(const void *))dlsym(RTLD_DEFAULT, "_Block_copy");
+    cee_objc.block_release = (void (*)(const void *))dlsym(RTLD_DEFAULT, "_Block_release");
+    if (cee_objc.promise_delegate == NULL && cee_objc.block_copy != NULL && cee_objc.block_release != NULL &&
+        cee_mac_cls("NSFilePromiseProvider") != NULL) {
+        cee_id promises = cee_objc.allocate_class(cee_mac_cls("NSObject"), "CeeSafeFilePromiseDelegate", 0);
+        if (promises == NULL) {
+            promises = cee_mac_cls("CeeSafeFilePromiseDelegate");
+        } else {
+            cee_objc.add_method(promises, cee_mac_sel("filePromiseProvider:fileNameForType:"),
+                                (cee_fn)cee_mac_promise_name, "@@:@@");
+            cee_objc.add_method(promises, cee_mac_sel("filePromiseProvider:writePromiseToURL:completionHandler:"),
+                                (cee_fn)cee_mac_promise_write, "v@:@@@?");
+            void *promise_protocol =
+                cee_objc.get_protocol != NULL ? cee_objc.get_protocol("NSFilePromiseProviderDelegate") : NULL;
+            if (promise_protocol != NULL && cee_objc.add_protocol != NULL) {
+                cee_objc.add_protocol(promises, promise_protocol);
+            }
+            cee_objc.register_class(promises);
+        }
+        if (promises != NULL) {
+            cee_objc.promise_delegate = cee_send(cee_send(promises, "alloc"), "init");
+        }
+    }
     /* Accessibility (ADR 0164): the view's children are the window's elements; an element answers from its node. */
     cee_objc.access_post = (void (*)(cee_id, cee_id))cee_mac_symbol(appkit, "NSAccessibilityPostNotification");
     cee_objc.access_post_info =
@@ -7353,6 +7713,8 @@ static void cee_native_close(struct cee_window *w) {
     }
     cee_send_v_id(m->window, "setDelegate:", NULL);
     cee_send_v(m->view, "unregisterDraggedTypes");
+    cee_mac_keep_mouse(m, NULL);
+    cee_mac_expire_promises(m, 1); /* a target waiting on them hears they failed (ADR 0315) */
     cee_send_v_id(cee_send(m->view, "layer"), "setContents:", NULL);
     cee_send_v(m->window, "close");
     cee_send_v(m->window, "release");
@@ -7449,6 +7811,9 @@ static int cee_mac_translate(struct cee_window *w, cee_id event) {
         if (type == 5 || type == 6 || type == 7 || type == 27) {
             cee_window_push(w, CEE_EVENT_MOVED, 0, 0, 0, 0, x, y);
             cee_mac_cursor_set(inside ? w->cursor : 0);
+            if (type != 5 && m->mouse != NULL && target != NULL) {
+                cee_mac_keep_mouse(m, event); /* a drag would start from here (ADR 0315) */
+            }
         } else {
             int32_t button = (type == 1 || type == 2) ? 0 : (type == 3 || type == 4) ? 1 : 2;
             int32_t down = type == 1 || type == 3 || type == 25;
@@ -7461,6 +7826,11 @@ static int cee_mac_translate(struct cee_window *w, cee_id event) {
             }
             if (!down || inside) {
                 cee_window_push(w, CEE_EVENT_BUTTON, button, down, 0, 0, x, y);
+            }
+            if (down && inside && target != NULL) {
+                cee_mac_keep_mouse(m, event); /* ADR 0315 */
+            } else if (!down) {
+                cee_mac_keep_mouse(m, NULL);
             }
             if (bar == -1) {
                 return 0;
@@ -7597,6 +7967,9 @@ static void cee_native_pump(struct cee_window *w) {
     cee_send_v(cee_objc.app, "updateWindows");
     for (int k = 0; k < CEE_MAC_WINDOWS; k++) {
         struct cee_window *shown = cee_mac_windows[k].window;
+        if (shown != NULL && ((struct cee_mac *)shown->native)->kept_count > 0) {
+            cee_mac_expire_promises((struct cee_mac *)shown->native, 0);
+        }
         if (shown != NULL) {
             cee_window_rescaled(shown, (float)cee_send_double(((struct cee_mac *)shown->native)->window,
                                                              "backingScaleFactor"));
@@ -24534,6 +24907,10 @@ void ceesafe_window_close(void *window) {
         ceesafe_platform_free(w->drops[(w->drop_head + k) % CEE_DROP_QUEUE].paths);
     }
     ceesafe_platform_free(w->dropped);
+    for (unsigned k = 0; k < w->promise_count; k++) {
+        ceesafe_platform_free(w->promises[(w->promise_head + k) % CEE_PROMISE_QUEUE].path);
+    }
+    ceesafe_platform_free(w->promised);
     ceesafe_platform_free(w);
 }
 
@@ -24732,6 +25109,7 @@ void ceesafe_window_wait(void *window) {
     cee_window_saved(w);
     double target = w->last_wait + 1.0 / 60.0, now = cee_window_now();
     if (w->scripted || now >= target || w->count > 0 || w->choice_count > 0 || w->drop_count > 0 || w->drag_changed ||
+        w->promise_count > 0 || w->end_count > 0 ||
         w->touch_count > 0 || w->app_count > 0 || w->access_requests_count > 0 || cee_wake_pending(w)) {
         w->last_wait = now > target ? now : target;
         cee_wake_take(w);
@@ -24752,7 +25130,7 @@ void ceesafe_window_wait(void *window) {
    over the window changed (ADR 0150), or nextTouch a touch (ADR 0155), or nextAppEvent an app event (ADR 0159). */
 static int cee_window_has_event(struct cee_window *w) {
     if (w->drop_count > 0 || w->drag_changed || w->touch_count > 0 || w->app_count > 0 ||
-        w->access_requests_count > 0) {
+        w->access_requests_count > 0 || w->promise_count > 0 || w->end_count > 0) {
         return 1;
     }
     for (unsigned k = 0; k < w->count; k++) {
@@ -32603,6 +32981,89 @@ uint32_t ceesafe_window_drag_over(void *window, float *position) {
     position[0] = w->drag_x;
     position[1] = w->drag_y;
     return w->drag_count;
+}
+
+/* ---- Drags out of a window (ADR 0315) ---------------------------------------------------------------------------- */
+
+/* Starts a drag of `count` items from the pointer: kind 0 files (each an absolute path followed by a zero byte), kind 1
+   promises (each a byte, '1' for a folder or '0', then a name and a zero byte). The drag's number, or a negative
+   WindowError: Unsupported without a button held that was pressed in the window, or on a backend without drags. */
+int64_t ceesafe_window_start_drag(void *window, int32_t kind, const uint8_t *items, uint64_t length, uint32_t count) {
+    struct cee_window *w = (struct cee_window *)window;
+    if (w->scripted || count == 0 || count > 4096u || (kind != 0 && kind != 1)) {
+        return -CEE_WINDOW_UNSUPPORTED;
+    }
+#if defined(CEE_WINDOW_DRAG_SOURCE)
+    return cee_native_start_drag(w, kind, items, (size_t)length, count);
+#else
+    (void)items;
+    (void)length;
+    return -CEE_WINDOW_UNSUPPORTED;
+#endif
+}
+
+/* The next promise a drop asks to be kept: its path's length (the path at *path until the next call, followed by a
+   zero byte), with its number, drag, index and kind; or -1. With none queued, the window takes the system's events
+   first. */
+int64_t ceesafe_window_promise(void *window, uint64_t *id, uint64_t *drag, uint32_t *index, int32_t *folder,
+                               const uint8_t **path) {
+    struct cee_window *w = (struct cee_window *)window;
+    *path = NULL;
+    *id = 0;
+    *drag = 0;
+    *index = 0;
+    *folder = 0;
+    ceesafe_platform_free(w->promised);
+    w->promised = NULL;
+#if !defined(CEE_WINDOW_NO_NATIVE)
+    if (w->promise_count == 0 && !w->scripted) {
+        cee_native_pump(w);
+    }
+#endif
+    if (w->promise_count == 0) {
+        return -1;
+    }
+    struct cee_window_promise q = w->promises[w->promise_head];
+    w->promise_head = (w->promise_head + 1u) % CEE_PROMISE_QUEUE;
+    w->promise_count--;
+    w->promised = q.path;
+    *id = q.id;
+    *drag = q.drag;
+    *index = q.index;
+    *folder = q.folder;
+    *path = (const uint8_t *)q.path;
+    return (int64_t)q.length;
+}
+
+/* Tells the drop's target that promise `id` is written (or failed). An unknown or already kept id does nothing. */
+void ceesafe_window_keep_promise(void *window, uint64_t id, int32_t written) {
+    struct cee_window *w = (struct cee_window *)window;
+#if defined(CEE_WINDOW_DRAG_SOURCE)
+    cee_native_keep_promise(w, id, written);
+#else
+    (void)w;
+    (void)id;
+    (void)written;
+#endif
+}
+
+/* The next drag's end: 1 dropped, 0 not, -1 none; its number at *drag. */
+int32_t ceesafe_window_drag_end(void *window, uint64_t *drag) {
+    struct cee_window *w = (struct cee_window *)window;
+    *drag = 0;
+#if !defined(CEE_WINDOW_NO_NATIVE)
+    if (w->end_count == 0 && !w->scripted) {
+        cee_native_pump(w);
+    }
+#endif
+    if (w->end_count == 0) {
+        return -1;
+    }
+    struct cee_window_drag_end e = w->drag_ends[w->end_head];
+    w->end_head = (w->end_head + 1u) % CEE_DRAG_ENDS;
+    w->end_count--;
+    *drag = e.drag;
+    return e.dropped ? 1 : 0;
 }
 
 /* ---- Touches (ADR 0155) ------------------------------------------------------------------------------------------ */

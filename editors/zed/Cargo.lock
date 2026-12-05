@@ -762,7 +762,7 @@ dependencies = [
 
 [[package]]
 name = "zed_ceesafe"
-version = "0.95.52"
+version = "0.95.53"
 dependencies = [
  "zed_extension_api",
 ]

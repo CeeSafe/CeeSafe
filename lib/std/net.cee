@@ -594,6 +594,82 @@ public struct IoParts<region r> {
     }
 }
 
+/// A list of byte parts sent as one, of any length (ADR 0314): a streamed response's buffers, sent in one system call
+/// and without a copy. It grows in place: `var list = IoList.create(); list.push(head)?; list.push(body)?;`. Every part
+/// has the list's region, so each buffer stays alive and unchanged while the list lives. Empty parts are kept and send
+/// nothing. `AsyncTcpStream.writeList` sends it; one step gives the kernel at most the system's `IOV_MAX` parts.
+public struct IoList<region r> {
+    /// Each part as two words, its address and its length. A slice cannot be a vector's element (N0246); the region
+    /// parameter keeps the buffers borrowed, and `part` makes the slice again.
+    private words: Vector<u64>;
+    /// Only for the region: the list holds slices of `r`.
+    private anchor: Slice<r, u8>;
+
+    /// An empty list. It allocates on its first `push`.
+    public fn create() -> IoList<r> {
+        let none: Slice<r, u8> = "".bytes();
+        return IoList { words: Vector<u64>.create(), anchor: none };
+    }
+
+    /// Adds `part` after the others.
+    @effects(alloc)
+    public fn push(borrow mut this, part: Slice<r, u8>) -> Result<void, AllocError> {
+        this.words.push(part.ptr as usize as u64)?;
+        match (this.words.push(part.length as u64)) {
+            Ok() => { return Ok(); }
+            Err(e) => {
+                let _ = this.words.pop();
+                return Err(e);
+            }
+        }
+    }
+
+    /// Adds every part of `parts` after the others.
+    @effects(alloc)
+    public fn pushParts(borrow mut this, parts: IoParts<r>) -> Result<void, AllocError> {
+        for (i in 0..parts.count()) {
+            this.push(parts.part(i))?;
+        }
+        return Ok();
+    }
+
+    /// How many parts.
+    public fn count(borrow this) -> u32 => truncate<u32>(this.words.length / 2);
+
+    /// Part `i` (from 0); empty past the last.
+    /// Safety: the address and length are a part's, pushed as a `Slice<r, u8>`; the region keeps its buffer borrowed,
+    /// so the bytes are still there and unchanged.
+    public fn part(borrow this, i: u32) -> Slice<r, u8> {
+        let at = (i as usize) * 2;
+        if (at + 1 >= this.words.length) {
+            return this.anchor[0..0];
+        }
+        let length = truncate<usize>(this.words[at + 1]);
+        if (length == 0) {
+            return this.anchor[0..0];
+        }
+        let start = truncate<usize>(this.words[at]) as *u8;
+        let part: Slice<r, u8> = unsafe { Slice.fromRaw(start, length) };
+        return part;
+    }
+
+    /// The number of bytes in every part.
+    public fn totalLength(borrow this) -> usize {
+        var total: usize = 0;
+        var at: usize = 1;
+        while (at < this.words.length) {
+            total += truncate<usize>(this.words[at]);
+            at += 2;
+        }
+        return total;
+    }
+
+    /// Removes every part; the list keeps its capacity.
+    public fn clear(borrow mut this) {
+        this.words.clear();
+    }
+}
+
 /// How a UDP socket is made (ADR 0050 §3.1). `defaults()`: no option set, the system's buffer sizes, and dual stack for
 /// an IPv6 address.
 public struct UdpOptions {
@@ -814,8 +890,8 @@ public struct NetworkInterfaces {
             if (at + 8 + size + nameLength > bytes.length) {
                 break;
             }
-            let index = (bytes[at + 4] as u32) | ((bytes[at + 5] as u32) << 8) | ((bytes[at + 6] as u32) << 16)
-                | ((bytes[at + 7] as u32) << 24);
+            let index = (bytes[at + 4] as u32) | ((bytes[at + 5] as u32) << 8) | ((bytes[at + 6] as u32) << 16) |
+                ((bytes[at + 7] as u32) << 24);
             var name = String.create();
             if (name.appendUtf8(bytes[at + 8 + size..at + 8 + size + nameLength]) is Err(_)) {
                 return Err(IoError.OutOfMemory);

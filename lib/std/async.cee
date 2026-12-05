@@ -79,6 +79,10 @@ extern "C" {
     @effects()
     fn ceesafe_async_op_sendv(op: *mut void, fd: i32, count: u32) -> i64;
     @effects()
+    fn ceesafe_async_msg_list(op: *mut void, array: *mut void, capacity: u32);
+    @effects()
+    fn ceesafe_async_msg_buffer_size() -> u32;
+    @effects()
     fn ceesafe_async_op_sendfile(op: *mut void, socket: i32, file: *void, offset: u64, length: u64) -> i64;
     @effects()
     fn ceesafe_file_read_at(file: *void, buffer: *mut u8, length: u64, offset: u64) -> i64;
@@ -294,6 +298,56 @@ struct AsyncMsgOp {
         var filled: u32 = 0;
         for (i in 0..parts.count()) {
             let part = parts.part(i);
+            if (part.length > 0) {
+                unsafe { ceesafe_async_msg_part(this.raw(), filled, part.ptr, part.length as u64); }
+                filled += 1;
+            }
+        }
+        return filled;
+    }
+
+    /// `parts`' non-empty parts after the first `skip` bytes into the record, before the first step (ADR 0314 §3.3);
+    /// how many. Past eight, every part goes in `array`, which the caller keeps until the operation is complete; if it
+    /// cannot grow, the first eight are given, a legal partial send.
+    /// Safety: as `fill`; the runtime keeps `array`'s address in the record, and the caller's frame owns the vector
+    /// and outlives the operation, so the kernel never reads freed memory.
+    fn fillList(borrow mut this, parts: borrow IoList, skip: usize, array: borrow mut Vector<u64>) -> u32 {
+        // The first part with bytes after `skip`, and how far into it.
+        var first: u32 = 0;
+        var left = skip;
+        while (first < parts.count() && left >= parts.part(first).length) {
+            left -= parts.part(first).length;
+            first += 1;
+        }
+        var wanted: u32 = 0;
+        for (i in first..parts.count()) {
+            if (parts.part(i).length > (if (i == first) left else 0)) {
+                wanted += 1;
+            }
+        }
+        var room: u32 = 8;
+        if (wanted > 8) {
+            let words = (unsafe { ceesafe_async_msg_buffer_size() } as usize / 8) * (wanted as usize);
+            array.clear();
+            var grown = true;
+            while (array.length < words) {
+                if (array.push(0) is Err) {
+                    grown = false;
+                    break;
+                }
+            }
+            if (grown) {
+                unsafe { ceesafe_async_msg_list(this.raw(), array.viewMut().ptr as *mut void, wanted); }
+                room = wanted;
+            }
+        }
+        var filled: u32 = 0;
+        for (i in first..parts.count()) {
+            if (filled >= room) {
+                break;
+            }
+            let whole = parts.part(i);
+            let part = if (i == first) whole[left..] else whole;
             if (part.length > 0) {
                 unsafe { ceesafe_async_msg_part(this.raw(), filled, part.ptr, part.length as u64); }
                 filled += 1;
@@ -655,6 +709,22 @@ public struct AsyncTcpStream {
         while (sent < total) {
             let rest = parts.after(sent);
             sent += await AsyncSockets.sendVectored(this.fd, borrow rest)?;
+        }
+        return Ok();
+    }
+
+    /// Sends from `parts`, after its first `skip` bytes, in one step (ADR 0314 §3.2): the task parks until the socket
+    /// takes at least one byte, and the result is how many it took, which may stop inside any part. A step gives the
+    /// kernel at most the system's `IOV_MAX` parts. Nothing left after `skip` sends nothing and returns 0.
+    public async fn writeList(borrow this, parts: borrow IoList, skip: usize) -> Result<usize, AsyncError> =>
+        await AsyncSockets.sendList(this.fd, parts, skip);
+
+    /// Sends every byte of `parts`, in as many steps as the socket needs.
+    public async fn writeAllList(borrow this, parts: borrow IoList) -> Result<void, AsyncError> {
+        var sent: usize = 0;
+        let total = parts.totalLength();
+        while (sent < total) {
+            sent += await AsyncSockets.sendList(this.fd, parts, sent)?;
         }
         return Ok();
     }
@@ -1451,6 +1521,29 @@ public struct AsyncSockets {
 
     /// Safety: as port.
     public fn shutdownRead(fd: i32) -> i64 => unsafe { ceesafe_async_shutdown_read(fd) };
+
+    /// One send of `parts`, after its first `skip` bytes, on a descriptor (ADR 0314 §3.2): the task parks until the
+    /// socket takes at least one byte; the count may stop inside any part. A step gives the kernel at most the
+    /// system's `IOV_MAX` parts. Nothing left after `skip` sends nothing and returns 0.
+    /// Safety: the parts stay borrowed until the operation completes, and its record is in this task's frame.
+    public async fn sendList(fd: i32, parts: borrow IoList, skip: usize) -> Result<usize, AsyncError> {
+        // The array of the parts past eight is a local of this call: it is freed only once the operation is complete,
+        // after a cancellation too (ADR 0035 §3.4), so the kernel never reads freed memory (ADR 0314 §3.2).
+        var array = Vector<u64>.create();
+        var op = AsyncMsgOp.create();
+        let count = op.fillList(parts, skip, mut array);
+        if (count == 0) {
+            return Ok(0);
+        }
+        loop {
+            op.check()?;
+            let r = unsafe { ceesafe_async_op_sendv(op.raw(), fd, count) };
+            if (r != AsyncOp.pending()) {
+                return Ok(truncate<usize>(op.result(r)?));
+            }
+            await Async.park();
+        }
+    }
 
     /// One vectored send on a descriptor (ADR 0045 §3.2): the task parks until the socket takes at least one byte;
     /// the count may stop inside any part. Empty parts send nothing and return 0.

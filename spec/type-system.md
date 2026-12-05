@@ -7623,6 +7623,15 @@ empty.
   `Ok(0)` without a system call. `await stream.writeAllVectored(borrow parts)` sends every byte, as `write` does for
   one slice. `await AsyncSockets.sendVectored(fd, borrow parts)` is the one step on a raw descriptor. Errors and
   cancellation are `write`'s (§40.7): a send the kernel completed before the cancellation reports its count.
+- `IoList<region r>` (`net.cee`, ADR 0314) is a list of byte parts of any length, for many buffers sent at once without a
+  copy: `var list = IoList.create();`, then `list.push(part)` or `list.pushParts(parts)` (an `IoParts`), each
+  `Result<void, AllocError>`; `count()`, `part(i)` (empty past the last), `totalLength()`, `clear()` (the capacity
+  kept). Every part has the list's region, so each buffer stays alive and unchanged while the list lives.
+  `await stream.writeList(borrow list, skip)` is one step from byte `skip` on (`Ok(0)` when nothing is left), and
+  `await stream.writeAllList(borrow list)` sends every byte; `await AsyncSockets.sendList(fd, borrow list, skip)` is
+  the step on a raw descriptor. A step gives the kernel at most the system's `IOV_MAX` parts (`sysconf`, 1024 on
+  Windows), a partial send past it. Errors and cancellation are `writeVectored`'s: a cancelled step returns only once
+  the kernel is done with the parts.
 
 **Sending files** (lib/std, ADR 0051):
 

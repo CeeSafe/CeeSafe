@@ -6781,35 +6781,95 @@ typedef struct {
         uint32_t name_length;
         uint32_t control_length;
     } datagram;
+    /* A stream send of more than CEE_MSG_PARTS parts (ADR 0314): the capacity of the caller's array, whose address is
+       in `control` (which only datagrams use otherwise); 0 for the record's own parts. In the datagram fields'
+       padding, so the record keeps its size. */
+    uint32_t list_capacity;
 } cee_msg_op;
 
 _Static_assert(sizeof(cee_msg_op) <= sizeof(ceesafe_async_msg_op), "ceesafe_async_msg_op holds a message operation");
+_Static_assert(sizeof(void *) <= sizeof(uint64_t), "a list's address fits a control word");
+
+/* The parts a send reads (ADR 0314): the caller's array when one was given, else the record's own. */
+static cee_msg_buffer *cee_msg_buffers(cee_msg_op *m, uint32_t *capacity) {
+    if (m->list_capacity == 0u) {
+        *capacity = CEE_MSG_PARTS;
+        return m->parts;
+    }
+    *capacity = m->list_capacity;
+    return (cee_msg_buffer *)(uintptr_t)m->control[0];
+}
+
+void ceesafe_async_msg_list(void *op, void *array, uint32_t capacity) {
+    cee_msg_op *m = (cee_msg_op *)op;
+    if (array == NULL || capacity == 0u) {
+        m->list_capacity = 0u;
+        return;
+    }
+    m->control[0] = (uint64_t)(uintptr_t)array;
+    m->list_capacity = capacity;
+}
+
+uint32_t ceesafe_async_msg_buffer_size(void) {
+    return (uint32_t)sizeof(cee_msg_buffer);
+}
+
+/* The most parts one step gives the kernel (ADR 0314 §3.3): IOV_MAX, read once at run time where the system says,
+   1024 on Windows, whose WSASend documents no limit, and _XOPEN_IOV_MAX's 16 where nothing is known. */
+static uint32_t cee_iov_max(void) {
+#if defined(_WIN32)
+    return 1024u;
+#elif defined(CEE_COSMOOS)
+    return 1u;
+#else
+    static uint32_t known; /* a race only writes the same value */
+    if (known == 0u) {
+        uint32_t n = 0u;
+#if defined(_SC_IOV_MAX)
+        long r = sysconf(_SC_IOV_MAX);
+        if (r > 0) {
+            n = r > 65536 ? 65536u : (uint32_t)r;
+        }
+#endif
+#if defined(IOV_MAX)
+        if (n == 0u) {
+            n = (uint32_t)IOV_MAX;
+        }
+#endif
+        known = n == 0u ? 16u : n;
+    }
+    return known;
+#endif
+}
 
 void ceesafe_async_msg_part(void *op, uint32_t index, const uint8_t *bytes, uint64_t length) {
     cee_msg_op *m = (cee_msg_op *)op;
-    if (index >= CEE_MSG_PARTS) {
+    uint32_t capacity;
+    cee_msg_buffer *parts = cee_msg_buffers(m, &capacity);
+    if (index >= capacity) {
         return;
     }
     uint64_t n = length > (1u << 30) ? (uint64_t)1u << 30 : length; /* as a send's chunk: a partial count is normal */
 #if defined(CEE_COSMOOS)
-    m->parts[index].base = bytes;
-    m->parts[index].len = n;
+    parts[index].base = bytes;
+    parts[index].len = n;
 #elif defined(_WIN32)
-    m->parts[index].buf = (char *)(uintptr_t)bytes;
-    m->parts[index].len = (ULONG)n;
+    parts[index].buf = (char *)(uintptr_t)bytes;
+    parts[index].len = (ULONG)n;
 #else
-    m->parts[index].iov_base = (void *)(uintptr_t)bytes;
-    m->parts[index].iov_len = (size_t)n;
+    parts[index].iov_base = (void *)(uintptr_t)bytes;
+    parts[index].iov_len = (size_t)n;
 #endif
 }
 
 /* A readiness step: one vectored send, or the wait for writability. */
-static int64_t cee_ready_sendv(cee_msg_op *m, int32_t fd, uint32_t count) {
+static int64_t cee_ready_sendv(cee_msg_op *m, cee_msg_buffer *parts, int32_t fd, uint32_t count) {
+    (void)m; /* the message header, on POSIX only */
 #if defined(CEE_COSMOOS)
     /* One buffer per call there: the first non-empty part, a legal partial send. */
     for (uint32_t k = 0; k < count; k++) {
-        if (m->parts[k].len > 0u) {
-            return cee_ready_send(fd, m->parts[k].base, m->parts[k].len);
+        if (parts[k].len > 0u) {
+            return cee_ready_send(fd, parts[k].base, parts[k].len);
         }
     }
     return 0;
@@ -6819,7 +6879,7 @@ static int64_t cee_ready_sendv(cee_msg_op *m, int32_t fd, uint32_t count) {
         return -(int64_t)EBADF;
     }
     DWORD sent = 0;
-    if (WSASend(s, m->parts, (DWORD)count, &sent, 0, NULL, NULL) != 0) {
+    if (WSASend(s, parts, (DWORD)count, &sent, 0, NULL, NULL) != 0) {
         if (WSAGetLastError() == WSAEWOULDBLOCK) {
             ceesafe_async_wait_writable(fd);
             return CEE_ASYNC_PENDING;
@@ -6832,11 +6892,11 @@ static int64_t cee_ready_sendv(cee_msg_op *m, int32_t fd, uint32_t count) {
     do {
 #if defined(MSG_NOSIGNAL)
         ceesafe_mem_set(&m->msg, 0, sizeof m->msg);
-        m->msg.msg_iov = m->parts;
+        m->msg.msg_iov = parts;
         m->msg.msg_iovlen = (__typeof__(m->msg.msg_iovlen))count; /* int on macOS, size_t on Linux */
         n = sendmsg(fd, &m->msg, MSG_NOSIGNAL);
 #else
-        n = writev(fd, m->parts, (int)count); /* the socket has SO_NOSIGPIPE */
+        n = writev(fd, parts, (int)count); /* the socket has SO_NOSIGPIPE */
 #endif
     } while (n < 0 && errno == EINTR);
     if (n < 0) {
@@ -6853,8 +6913,14 @@ static int64_t cee_ready_sendv(cee_msg_op *m, int32_t fd, uint32_t count) {
 int64_t ceesafe_async_op_sendv(void *op, int32_t fd, uint32_t count) {
     cee_msg_op *m = (cee_msg_op *)op;
     cee_op *o = &m->op;
-    if (count > CEE_MSG_PARTS) {
-        count = CEE_MSG_PARTS;
+    uint32_t capacity;
+    cee_msg_buffer *parts = cee_msg_buffers(m, &capacity);
+    if (count > capacity) {
+        count = capacity;
+    }
+    uint32_t most = cee_iov_max(); /* past it, a partial send (ADR 0314 §3.3) */
+    if (count > most) {
+        count = most;
     }
 #if defined(_WIN32)
     if (o->backend == 2u) {
@@ -6863,7 +6929,7 @@ int64_t ceesafe_async_op_sendv(void *op, int32_t fd, uint32_t count) {
     SOCKET s = cee_iocp_socket(fd);
     if (s != INVALID_SOCKET) {
         cee_iocp_begin(o, 5u, s);
-        int status = WSASend(s, m->parts, (DWORD)count, NULL, 0, &o->overlapped, NULL);
+        int status = WSASend(s, parts, (DWORD)count, NULL, 0, &o->overlapped, NULL);
         return cee_iocp_submitted(o, status, status != 0);
     }
 #endif
@@ -6875,7 +6941,7 @@ int64_t ceesafe_async_op_sendv(void *op, int32_t fd, uint32_t count) {
         struct io_uring_sqe *e = cee_uring_entry();
         if (e != NULL) {
             ceesafe_mem_set(&m->msg, 0, sizeof m->msg);
-            m->msg.msg_iov = m->parts;
+            m->msg.msg_iov = parts;
             m->msg.msg_iovlen = (__typeof__(m->msg.msg_iovlen))count; /* int on macOS, size_t on Linux */
             cee_uring_begin(o, 5u);
             e->opcode = IORING_OP_SENDMSG;
@@ -6888,7 +6954,7 @@ int64_t ceesafe_async_op_sendv(void *op, int32_t fd, uint32_t count) {
     }
 #endif
     (void)o;
-    return cee_ready_sendv(m, fd, count);
+    return cee_ready_sendv(m, parts, fd, count);
 }
 
 /* ---- Datagrams (ADR 0050): a send with its destination and control messages, a receive with the peer's address and

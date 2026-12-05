@@ -2211,6 +2211,13 @@ typedef struct ceesafe_async_msg_op {
 } ceesafe_async_msg_op;
 void ceesafe_async_msg_part(void *op, uint32_t index, const uint8_t *bytes, uint64_t length);
 int64_t ceesafe_async_op_sendv(void *op, int32_t fd, uint32_t count);
+/* More than CEE_MSG_PARTS parts (ADR 0314): before the first part, ceesafe_async_msg_list gives a stream send's record
+ * `array`, room for `capacity` buffers of ceesafe_async_msg_buffer_size() bytes each (an iovec or a WSABUF), which the
+ * caller owns and keeps until the operation is complete. ceesafe_async_msg_part then puts part `index` (< capacity)
+ * there, and ceesafe_async_op_sendv sends from it. A step gives the kernel at most the system's IOV_MAX parts (1024 on
+ * Windows), a partial send past that. Not for datagrams: the array's address is kept in their control area. */
+void ceesafe_async_msg_list(void *op, void *array, uint32_t capacity);
+uint32_t ceesafe_async_msg_buffer_size(void);
 /* UDP (ADR 0050). ceesafe_async_udp_bind makes a nonblocking datagram socket bound to the address, with the CEE_UDP_*
  * flags and the buffer sizes (0: the system's): its descriptor, or a negated errno (EOPNOTSUPP for an option the
  * platform lacks; CosmoOS userland has no UDP). On Windows the port-unreachable reports on receive are off

@@ -117,6 +117,7 @@
 - [struct SocketAddresses](#struct-socketaddresses)
 - [struct ListenOptions](#struct-listenoptions)
 - [struct IoParts](#struct-ioparts)
+- [struct IoList](#struct-iolist)
 - [struct UdpOptions](#struct-udpoptions)
 - [struct Datagram](#struct-datagram)
 - [struct PingReply](#struct-pingreply)
@@ -561,6 +562,24 @@ result is how many it took, which may stop inside any part. Empty parts send not
 
 ```ceesafe
 public async fn writeAllVectored(borrow this, parts: borrow IoParts) -> Result<void, AsyncError>
+```
+
+Sends every byte of `parts`, in as many steps as the socket needs.
+
+### AsyncTcpStream.writeList
+
+```ceesafe
+public async fn writeList(borrow this, parts: borrow IoList, skip: usize) -> Result<usize, AsyncError>
+```
+
+Sends from `parts`, after its first `skip` bytes, in one step (ADR 0314 §3.2): the task parks until the socket
+takes at least one byte, and the result is how many it took, which may stop inside any part. A step gives the
+kernel at most the system's `IOV_MAX` parts. Nothing left after `skip` sends nothing and returns 0.
+
+### AsyncTcpStream.writeAllList
+
+```ceesafe
+public async fn writeAllList(borrow this, parts: borrow IoList) -> Result<void, AsyncError>
 ```
 
 Sends every byte of `parts`, in as many steps as the socket needs.
@@ -1150,6 +1169,17 @@ public fn shutdownRead(fd: i32) -> i64
 ```
 
 Safety: as port.
+
+### AsyncSockets.sendList
+
+```ceesafe
+public async fn sendList(fd: i32, parts: borrow IoList, skip: usize) -> Result<usize, AsyncError>
+```
+
+One send of `parts`, after its first `skip` bytes, on a descriptor (ADR 0314 §3.2): the task parks until the
+socket takes at least one byte; the count may stop inside any part. A step gives the kernel at most the
+system's `IOV_MAX` parts. Nothing left after `skip` sends nothing and returns 0.
+Safety: the parts stay borrowed until the operation completes, and its record is in this task's frame.
 
 ### AsyncSockets.sendVectored
 
@@ -6218,6 +6248,77 @@ public fn after(this, skip: usize) -> IoParts<r>
 
 The bytes after the first `skip`, as parts: whole parts dropped, the part where byte `skip` falls cut. Empty
 (no parts) from `totalLength()` on. What a write loop sends after a partial send.
+
+## struct IoList
+
+```ceesafe
+public struct IoList<region r>
+```
+
+A list of byte parts sent as one, of any length (ADR 0314): a streamed response's buffers, sent in one system call
+and without a copy. It grows in place: `var list = IoList.create(); list.push(head)?; list.push(body)?;`. Every part
+has the list's region, so each buffer stays alive and unchanged while the list lives. Empty parts are kept and send
+nothing. `AsyncTcpStream.writeList` sends it; one step gives the kernel at most the system's `IOV_MAX` parts.
+
+### IoList.create
+
+```ceesafe
+public fn create() -> IoList<r>
+```
+
+An empty list. It allocates on its first `push`.
+
+### IoList.push
+
+```ceesafe
+@effects(alloc)
+public fn push(borrow mut this, part: Slice<r, u8>) -> Result<void, AllocError>
+```
+
+Adds `part` after the others.
+
+### IoList.pushParts
+
+```ceesafe
+@effects(alloc)
+public fn pushParts(borrow mut this, parts: IoParts<r>) -> Result<void, AllocError>
+```
+
+Adds every part of `parts` after the others.
+
+### IoList.count
+
+```ceesafe
+public fn count(borrow this) -> u32
+```
+
+How many parts.
+
+### IoList.part
+
+```ceesafe
+public fn part(borrow this, i: u32) -> Slice<r, u8>
+```
+
+Part `i` (from 0); empty past the last.
+Safety: the address and length are a part's, pushed as a `Slice<r, u8>`; the region keeps its buffer borrowed,
+so the bytes are still there and unchanged.
+
+### IoList.totalLength
+
+```ceesafe
+public fn totalLength(borrow this) -> usize
+```
+
+The number of bytes in every part.
+
+### IoList.clear
+
+```ceesafe
+public fn clear(borrow mut this)
+```
+
+Removes every part; the list keeps its capacity.
 
 ## struct UdpOptions
 

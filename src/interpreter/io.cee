@@ -1582,6 +1582,12 @@ fn cLibraryShape(name: Slice<u8>) -> StringView? {
     if (sameText(name, "ceesafe_async_msg_part")) {
         return "PuPs:-";
     }
+    if (sameText(name, "ceesafe_async_msg_list")) {
+        return "PPu:-";
+    }
+    if (sameText(name, "ceesafe_async_msg_buffer_size")) {
+        return ":u";
+    }
     if (sameText(name, "ceesafe_dns_start")) {
         return "Psh:P";
     }
@@ -2501,8 +2507,10 @@ fn callC(
         // index 1, with 127.0.0.1/8 and ::1/128.
         let at = arguments[0].bits(0, 8)?;
         let capacity = arguments[1].bits(0, 8)?;
-        let records: [u8; 42] = [4, 3, 8, 2, 1, 0, 0, 0, 127, 0, 0, 1, 0x6C, 0x6F,
-            6, 3, 128, 2, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0x6C, 0x6F, 0, 0];
+        let records: [u8; 42] = [
+            4, 3, 8, 2, 1, 0, 0, 0, 127, 0, 0, 1, 0x6C, 0x6F,
+            6, 3, 128, 2, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0x6C, 0x6F, 0, 0,
+        ];
         let total: u64 = 40;
         if (total <= capacity) {
             var k: u64 = 0;
@@ -4879,6 +4887,7 @@ fn n0IsAsyncSocketCall(name: Slice<u8>) -> bool =>
         sameText(name, "ceesafe_async_unix_unlink") ||
         sameText(name, "ceesafe_async_socket_option") || sameText(name, "ceesafe_async_shutdown_read") ||
         sameText(name, "ceesafe_interface_index") || sameText(name, "ceesafe_async_msg_part") ||
+        sameText(name, "ceesafe_async_msg_list") || sameText(name, "ceesafe_async_msg_buffer_size") ||
         sameText(name, "ceesafe_async_op_sendv") || sameText(name, "ceesafe_dns_start") ||
         sameText(name, "ceesafe_dns_poll") || sameText(name, "ceesafe_dns_count") ||
         sameText(name, "ceesafe_dns_address") || sameText(name, "ceesafe_dns_end") ||
@@ -4903,6 +4912,22 @@ fn interpBytes(it: borrow Interp, address: u64, length: u64) -> Result<Vector<u8
 // and its local address from 272 (packed, or all ones for none; 16 bytes; the scope). The interpreter sends no
 // segments in one call and reports no ECN bits; the local address of a datagram is the socket's own when it is bound
 // to one (an unspecified one reports none), which is the packet info's on loopback.
+
+/// Where a message record's parts are (ADR 0314): the caller's array when `ceesafe_async_msg_list` gave one, else the
+/// record's own eight at byte 64.
+struct MsgParts {
+    base: u64;
+    capacity: u64;
+}
+
+fn msgParts(it: borrow Interp, record: u64) -> Result<MsgParts, Stop> {
+    let array = it.memory.loadBits(record + 480, 8)?;
+    let capacity = it.memory.loadBits(record + 488, 8)?;
+    if (array == 0 || capacity == 0) {
+        return Ok(MsgParts { base: record + 64, capacity: 8 });
+    }
+    return Ok(MsgParts { base: array, capacity: capacity });
+}
 
 fn udpService(it: borrow mut Interp, name: Slice<u8>, arguments: borrow Vector<Value>) -> Result<Value?, Stop> {
     let pending: u64 = 0x8000000000000001; // CEE_ASYNC_PENDING
@@ -5147,11 +5172,26 @@ fn asyncSocketService(it: borrow mut Interp, name: Slice<u8>, arguments: borrow 
     if (sameText(name, "ceesafe_dns_end")) {
         return Ok(null);
     }
+    if (sameText(name, "ceesafe_async_msg_list")) {
+        // ADR 0314: the caller's array of parts, its address and capacity in the record's bytes 480 and 488.
+        let record = arguments[0].bits(0, 8)?;
+        let array = arguments[1].bits(0, 8)?;
+        let capacity = arguments[2].bits(0, 4)?;
+        it.memory.storeBits(record + 480, if (capacity == 0) 0 else array, 8)?;
+        it.memory.storeBits(record + 488, if (array == 0) 0 else capacity, 8)?;
+        return Ok(null);
+    }
+    if (sameText(name, "ceesafe_async_msg_buffer_size")) {
+        return Ok(valueOf(16, 4)); // an address and a length, as the interpreter lays a part out
+    }
     if (sameText(name, "ceesafe_async_msg_part")) {
-        // ADR 0045: the part's address and length in the record's words 8 + 2 × index (the interpreter's own layout).
+        // ADR 0045: the part's address and length in the record's words 8 + 2 × index (the interpreter's own layout),
+        // or in the caller's array when one was given (ADR 0314).
+        let record = arguments[0].bits(0, 8)?;
         let index = arguments[1].bits(0, 4)?;
-        if (index < 8) {
-            let slot = arguments[0].bits(0, 8)? + 64 + 16 * index;
+        let parts = msgParts(it, record)?;
+        if (index < parts.capacity) {
+            let slot = parts.base + 16 * index;
             it.memory.storeBits(slot, arguments[2].bits(0, 8)?, 8)?;
             it.memory.storeBits(slot + 8, arguments[3].bits(0, 8)?, 8)?;
         }
@@ -5169,11 +5209,12 @@ fn asyncSocketService(it: borrow mut Interp, name: Slice<u8>, arguments: borrow 
         let record = arguments[0].bits(0, 8)?;
         let fd = truncate<i32>(truncate<u32>(arguments[1].bits(0, 4)?));
         let count = arguments[2].bits(0, 4)?;
-        for (k in 0..(if (count > 8) 8 else count)) {
-            let length = it.memory.loadBits(record + 64 + 16 * k + 8, 8)?;
+        let parts = msgParts(it, record)?;
+        for (k in 0..(if (count > parts.capacity) parts.capacity else count)) {
+            let length = it.memory.loadBits(parts.base + 16 * k + 8, 8)?;
             if (length > 0) {
                 let chunk = if (length > 65536) 65536 else length; // at most 64 KiB a step: still a partial send
-                let bytes = interpBytes(it, it.memory.loadBits(record + 64 + 16 * k, 8)?, chunk)?;
+                let bytes = interpBytes(it, it.memory.loadBits(parts.base + 16 * k, 8)?, chunk)?;
                 let r = truncate<u64>(AsyncSockets.send(fd, bytes.view()));
                 if (r == 0x8000000000000000) {
                     it.asyncFd = fd;

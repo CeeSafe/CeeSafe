@@ -1,6 +1,7 @@
 # ADR 0316 — A call to join: the system's quiet call notice
 
-- Status: **Proposed**, 2026-12-05. Raised by Marivil's CeeUI port: a group's call (the MAUI app's rooms) is joined,
+- Status: **Accepted** 2026-12-05 (the owner: "continue", after the device test of group calls), implemented the
+  same day for Android and iOS, tested on the owner's Moto (§5). Raised by Marivil's CeeUI port: a group's call (the MAUI app's rooms) is joined,
   not answered. While the port is in the background, the only way to show one today is `IncomingCalls.ring`
   (ADR 0278), which rings like a 1:1 call. The MAUI app shows such a call quietly, with Join and Dismiss.
 - Scope: `lib/std/window.cee` (`IncomingCalls.offer`), `runtime/hosted/ceesafe_rt_window.c` (`ceesafe_calls_offer`),
@@ -53,8 +54,8 @@ IncomingCalls.end(callId);                                        // the call is
 
 - **`ring` for a group's call**: what the port does today. It rings every member's phone, full screen, for a call
   that may already be full.
-- **`Notifications.show`**: quiet, but neither its tap nor an action reaches the program, and its channel (named after the app) is the
-  user's setting for every notification the app shows, not for calls.
+- **`Notifications.show`**: quiet, but neither its tap nor an action reaches the program, and its channel (named
+  after the app) is the user's setting for every notification the app shows, not for calls.
 - **A CallStyle notification** (Android 12's `Notification.CallStyle.forIncomingCall`), which the MAUI app uses: the
   system requires it to be a foreground service's notification or to have a full-screen intent. A full-screen intent
   turns the screen on over the lock screen for every group call, which is what a call to join should not do; and a
@@ -74,6 +75,12 @@ IncomingCalls.end(callId);                                        // the call is
 
 ## 5. Testing
 
-- Proposed: `tools/window_check.py` compiles `offer`, and a scripted window's does nothing. On the owner's Moto, with
-  Marivil's port in the background: a group call started from the iPhone shows the notice without ringing; Join
-  opens the port and joins the call; a swipe dismisses it; the call's end takes it away.
+- `tools/window_check.py` (2026-12-05, `--compiler out/ceesafec`): `offer` compiled, a scripted window's does
+  nothing; 71 checks, 0 problems. `tools/spec_check.py`: 0 problems.
+- On the owner's Moto (2026-12-05), Marivil's port in the background, built with this branch's compiler: two group
+  calls started from the iPhone's MAUI app each showed the notice as a heads-up on "Calls to join" (the system's log:
+  `sound=null`, the channel's vibration `[0, 400]`), with no ringtone; each Join started CeeUI's CallChoice, brought
+  the port forward and took the notice away (removal reason 8, a click), and the port joined the call (its audio
+  ran: the system's microphone indicator).
+- Not run: a swipe (the system's own, which tells the program nothing), the call's end before a Join, iOS (the
+  owner's iPhone runs the MAUI app).

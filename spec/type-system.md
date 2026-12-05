@@ -4202,7 +4202,11 @@ Diagnostics: none new.
     `name`); `ring(callId, name)` shows a call the program learnt of itself as the system's (CallKit's incoming call,
     Android's call notification); `answer(callId)` answers one the system shows from the program's own Accept (iOS:
     CallKit's answer, so CallKit activates the audio session, which `CallAudio.start` then waits for, up to 5 s;
-    Android: the notification goes); `end(callId)` takes the system's call away. Windows, Linux, FreeBSD and macOS: none.
+    Android: the notification goes); `end(callId)` takes the system's call away, and its call to join.
+    `offer(callId, title, text)` (ADR 0316) shows a call to join, quietly: Android's heads-up notification on a
+    channel of its own ("Calls to join", no sound, one vibration) with Join, gone after 40 s; iOS's local notification
+    (`Notifications.show`, the id `call:<callId>`). Joining it gives `Answered`; a swipe gives nothing. Windows, Linux,
+    FreeBSD and macOS: none.
   - **Call video** (ADR 0279): `CallVideo.start(window, settings)` is `Result<CallVideo, WindowError>`: the camera's
     permission (dialog kind 15), then the camera (`VideoSettings.call()`: the front one, 720 by 1280 portrait, 30 a
     second, 1.5 Mbit/s; the phones take their camera's whole 4:3 view, 960 by 1280) encoded as H.264 Constrained

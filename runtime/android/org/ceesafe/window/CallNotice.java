@@ -108,6 +108,49 @@ final class CallNotice {
         manager.notify("call:" + id, 1, builder.build());
     }
 
+    /**
+     * The call `id` as a call to join (ADR 0316): a heads-up notification with `title` and `text`, quiet (a channel
+     * of its own, no sound, one vibration), with Join, gone after 40 s. Its Join and its body start the app with the
+     * choice "answer" (take gives it, named `title`); a swipe takes it away and tells nothing. Tagged as show's is, so
+     * cancel takes it away too.
+     */
+    static void offer(Context context, String id, String title, String text) {
+        NotificationManager manager = (NotificationManager) context.getSystemService(Context.NOTIFICATION_SERVICE);
+        if (manager == null) {
+            return;
+        }
+        String channel = "ceesafe-call-offers";
+        if (Build.VERSION.SDK_INT >= 26) {
+            NotificationChannel offers = new NotificationChannel(channel, "Calls to join",
+                    NotificationManager.IMPORTANCE_HIGH);
+            offers.setSound(null, null);
+            offers.enableVibration(true);
+            offers.setVibrationPattern(new long[] {0, 400});
+            manager.createNotificationChannel(offers);
+        }
+        PendingIntent join = choice(context, id, title, "answer", 2);
+        if (join == null) {
+            return;
+        }
+        Notification.Builder builder = Build.VERSION.SDK_INT >= 26 ? new Notification.Builder(context, channel)
+                : new Notification.Builder(context);
+        int icon = context.getApplicationInfo().icon;
+        builder.setSmallIcon(icon != 0 ? icon : android.R.drawable.sym_call_incoming) // an APK may have no icon
+                .setContentTitle(title)
+                .setContentText(text)
+                .setCategory(Notification.CATEGORY_CALL)
+                .setAutoCancel(true)
+                .setContentIntent(join)
+                .addAction(new Notification.Action.Builder(null, "Join", join).build());
+        if (Build.VERSION.SDK_INT >= 26) {
+            builder.setTimeoutAfter(40000);
+        } else {
+            builder.setPriority(Notification.PRIORITY_HIGH);
+            builder.setVibrate(new long[] {0, 400});
+        }
+        manager.notify("call:" + id, 1, builder.build());
+    }
+
     private static PendingIntent choice(Context context, String id, String name, String action, int which) {
         // CeeUI's CallChoice (the packer's --calls) where the APK has it; the app's own activity otherwise.
         Intent launch = new Intent().setClassName(context.getPackageName(), "org.ceeui.pack.CallChoice");

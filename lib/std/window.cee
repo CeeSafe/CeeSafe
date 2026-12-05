@@ -154,6 +154,10 @@ extern "C" {
     fn ceesafe_calls_end(id: *u8, length: u64);
     fn ceesafe_calls_ring(id: *u8, idLength: u64, name: *u8, nameLength: u64);
     fn ceesafe_calls_answer(id: *u8, length: u64) -> i32;
+    // ADR 0316: a call to join. 1 shown, 2 to show as a local notification (iOS), 0 none.
+    fn ceesafe_calls_offer(id: *u8, idLength: u64, title: *u8, titleLength: u64, text: *u8, textLength: u64) -> i32;
+    @effects()
+    fn ceesafe_calls_offers_noticed() -> i32;
     fn ceesafe_scanner_open(window: *mut void) -> i64;
     fn ceesafe_scanner_poll(
         handle: i64,
@@ -2675,10 +2679,44 @@ public struct IncomingCalls {
     /// Safety: the runtime reads the id during the call.
     public fn answer(callId: StringView) -> bool => unsafe { ceesafe_calls_answer(callId.ptr, callId.length as u64) } != 0;
 
-    /// The call `callId` is over (ended here, or by the other side): the system's call screen or notification goes.
+    /// Shows the call `callId` as a call to join (ADR 0316), for a program that learnt of it itself while it was in the
+    /// background: the system's notice with `title` and `text`, without ringing. Joining it (its Join, or a tap) gives
+    /// an `Answered` event named `title`; a notice swiped away gives none; `end` takes it away. Android: a heads-up
+    /// notification on its own quiet channel, with Join, gone after 40 s. iOS: a local notification (as
+    /// `Notifications.show`, with the id `call:<callId>`) whose tap opens the app, not yet reported. Nothing
+    /// elsewhere. Not from the window's thread (iOS's notification waits for the system).
+    /// Safety: the runtime reads the three texts during the call.
+    public fn offer(callId: StringView, title: StringView, text: StringView) {
+        let how = unsafe { ceesafe_calls_offer(
+            callId.ptr,
+            callId.length as u64,
+            title.ptr,
+            title.length as u64,
+            text.ptr,
+            text.length as u64,
+        ) };
+        if (how == 2) {
+            let _ = Notifications.show(IncomingCalls.noticeId(callId).view(), title, text);
+        }
+    }
+
+    /// The call `callId` is over (ended here, or by the other side): the system's call screen or notification goes,
+    /// and its call to join (`offer`).
     /// Safety: the runtime reads the id during the call.
     public fn end(callId: StringView) {
         unsafe { ceesafe_calls_end(callId.ptr, callId.length as u64); }
+        if (unsafe { ceesafe_calls_offers_noticed() } != 0) {
+            let _ = Notifications.clear(IncomingCalls.noticeId(callId).view());
+        }
+    }
+
+    /// The id of the local notification `offer` shows for the call `callId` where the system has no call notice of its
+    /// own (iOS).
+    fn noticeId(callId: StringView) -> String {
+        var id = String.create();
+        let _ = id.append("call:");
+        let _ = id.append(callId);
+        return id;
     }
 }
 

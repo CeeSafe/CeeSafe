@@ -2081,6 +2081,7 @@ fn main() -> i32 {
     // Incoming calls (ADR 0278): a scripted window has no system calls.
     Console.writeLine(if (IncomingCalls.voipToken() == null && IncomingCalls.next() == null) "no system calls" else "system calls");
     IncomingCalls.ring("none", "Nobody");
+    IncomingCalls.offer("none", "Nobody", "started a call"); // ADR 0316: none here either
     let _ = IncomingCalls.answer("none");
     IncomingCalls.end("none");
     // A video (ADR 0273): the script's next dialog item is the player, closed.

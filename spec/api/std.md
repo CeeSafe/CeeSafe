@@ -9928,13 +9928,28 @@ The program's own Accept for the call `callId`: true when the system's call scre
 not have it (Android takes its notification away): the program answers as for any call.
 Safety: the runtime reads the id during the call.
 
+### IncomingCalls.offer
+
+```ceesafe
+public fn offer(callId: StringView, title: StringView, text: StringView)
+```
+
+Shows the call `callId` as a call to join (ADR 0316), for a program that learnt of it itself while it was in the
+background: the system's notice with `title` and `text`, without ringing. Joining it (its Join, or a tap) gives
+an `Answered` event named `title`; a notice swiped away gives none; `end` takes it away. Android: a heads-up
+notification on its own quiet channel, with Join, gone after 40 s. iOS: a local notification (as
+`Notifications.show`, with the id `call:<callId>`) whose tap opens the app, not yet reported. Nothing
+elsewhere. Not from the window's thread (iOS's notification waits for the system).
+Safety: the runtime reads the three texts during the call.
+
 ### IncomingCalls.end
 
 ```ceesafe
 public fn end(callId: StringView)
 ```
 
-The call `callId` is over (ended here, or by the other side): the system's call screen or notification goes.
+The call `callId` is over (ended here, or by the other side): the system's call screen or notification goes,
+and its call to join (`offer`).
 Safety: the runtime reads the id during the call.
 
 ## struct VideoPlayer

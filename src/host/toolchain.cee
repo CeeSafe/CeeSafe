@@ -272,13 +272,15 @@ fn pushGnuLinkFlags(arguments: borrow mut Vector<Vector<u8>>, native: borrow Nat
 }
 
 /// The Windows libraries the hosted runtime calls beyond MinGW's defaults (which have kernel32 and user32): Winsock
-/// (`ceesafe_rt_io.c`, `ceesafe_rt_async.c`), GDI (`ceesafe_rt_window.c`) and BCrypt (`Random`). The runtime names them
+/// (`ceesafe_rt_io.c`, `ceesafe_rt_async.c`), GDI (`ceesafe_rt_window.c`), BCrypt (`Random`) and Advapi32 (`Clock.set`'s
+/// privilege, ADR 0311). The runtime names them
 /// with `#pragma comment(lib)`, which clang and cl follow and MinGW's gcc ignores (tooling.md §8.3). After the objects,
 /// so ld takes from them what the objects use; a program that uses none of them links none.
 fn pushMinGwSystemLibraries(arguments: borrow mut Vector<Vector<u8>>) -> Result<void, AllocError> {
     pushText(arguments, "-lws2_32")?;
     pushText(arguments, "-lgdi32")?;
     pushText(arguments, "-lbcrypt")?;
+    pushText(arguments, "-ladvapi32")?;
     return Ok();
 }
 

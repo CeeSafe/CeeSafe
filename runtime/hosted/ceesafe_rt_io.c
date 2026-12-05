@@ -55,6 +55,7 @@
 #include <iphlpapi.h> /* GetAdaptersAddresses's types; the function is loaded at run time (ADR 0276) */
 #if defined(_MSC_VER)
 #pragma comment(lib, "ws2_32.lib")
+#pragma comment(lib, "advapi32.lib") /* Clock.set's privilege (ADR 0311): OpenProcessToken, AdjustTokenPrivileges */
 #endif
 #else
 #include <dirent.h>

@@ -25,10 +25,11 @@ A package can state the oldest compiler it builds with, as `ceesafec = ">=0.42.0
 compiler then refuses it with a message that names the version it needs.
 [Dependencies and the lock file](./ch07-04-dependencies) covers that line.
 
-## Releases 0.25.0 to 0.95.51
+## Releases 0.25.0 to 0.95.52
 
 | Release | Date | Added | Sections |
 |---|---|---|---|
+| 0.95.52 | 2026-12-05 | On Linux with glibc, a program's heap keeps up to 4 MiB it has freed and serves blocks under 1 MiB itself (ADR 0307): a large block freed and allocated again is no longer faulted in afresh each time, so an HTTP/2 server copying 64 KiB bodies holds about 21 600 requests a second where it swung from 12 800 to 21 000 between starts, and HTTP/1.1 streaming +8 %; `CEESAFE_MALLOC_DEFAULTS=1`, or glibc's own `MALLOC_*_` variables or `GLIBC_TUNABLES`, keep glibc's defaults; other systems and embedding hosts are unchanged | ADR 0307 |
 | 0.95.51 | 2026-12-04 | A sliced resume's start is the clock as the executor last read it, read again once the bound's monitor wakes (ADR 0306): an HTTP/2 server under a time slice reads the clock 15 times a request instead of 37, +4 % requests a second; a resume may be counted up to one monitor period more than it ran, never less (amends ADR 0193); on Windows the performance counter's frequency is read once | ADR 0306 |
 | 0.95.50 | 2026-12-04 | AES-128-GCM in lib/std: `Aes128Gcm` is `Aes256Gcm` with a 16-byte key and ten rounds, for files that others encrypt with 128-bit keys (Iceberg's and Parquet's encryption do by default). The same `create`, `seal` and `open`, on the CPU's AES and carry-less multiply instructions where the machine has them and otherwise on lib/std's own constant-time code; the expanded key is wiped when it is dropped. For a format of one's own, `Aes256Gcm` remains the one to choose (ADR 0305). | [Appendix C](./appendix-c-built-in-types) |
 | 0.95.49 | 2026-12-04 | Faster isolated units under a time slice (ADR 0304): the executor's loop runs on a pooled stack once a slice is in force, so a resume switches stacks only when its task is paused, not every time (an HTTP/2 server: 42 switches a request to none, +5 % requests a second); with polls, a counted loop's chunk check is folded into its test and small functions with such a loop stay inlined | ADR 0304 |

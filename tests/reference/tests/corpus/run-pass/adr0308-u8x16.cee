@@ -1,4 +1,4 @@
-// ADR 0304 §2: CU8x16's operations without C, natively and in the interpreter, which hold it as its 16 bytes:
+// ADR 0308 §2: CU8x16's operations without C, natively and in the interpreter, which hold it as its 16 bytes:
 // `CU8x16.of` and `bytes()` keep the bytes in order (element 0 is lane 0), `zero()` is sixteen zeros, `==` and `!=`
 // compare all 16 bytes, and it is copied, held in a struct (also @repr(C), at a 16-byte aligned offset), an array
 // and an optional, and compared through `@derive(Equal)`.

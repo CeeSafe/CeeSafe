@@ -593,7 +593,7 @@ changes atomically.
 be a field of a `@repr(C)` struct. It has no arithmetic: `CU8x16.of(bytes)` makes one from a `[u8; 16]`,
 `CU8x16.zero()` is sixteen zeros, `v.bytes()` gives the bytes back, lane 0 first, and `==` compares all of them. GCC
 and clang build it; MSVC does not yet
-([ADR 0304](../spec/decisions/0304-simd-vectors-across-the-c-boundary.md)):
+([ADR 0308](../spec/decisions/0308-simd-vectors-across-the-c-boundary.md)):
 
 <!-- ceesafe: check -->
 ```ceesafe

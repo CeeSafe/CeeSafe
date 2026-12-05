@@ -119,7 +119,7 @@ fn isFfiSafe(c: borrow Checker, typ: u32, isResult: bool, inStruct: bool) -> boo
     if (c.types.is(typ, TypeKind.Integer) || c.types.is(typ, TypeKind.Float) || c.types.is(typ, TypeKind.Bool) ||
         c.types.is(typ, TypeKind.Error) || c.types.is(typ, TypeKind.FunctionPointer) ||
         c.types.is(typ, TypeKind.CChar) || c.types.is(typ, TypeKind.CU8x16)) {
-        return true; // `CChar` by value: C's `char` (ADR 0080 §3.5); `CU8x16`, C's 16-byte vector (ADR 0304)
+        return true; // `CChar` by value: C's `char` (ADR 0080 §3.5); `CU8x16`, C's 16-byte vector (ADR 0308)
     }
     if (c.types.is(typ, TypeKind.RawPointer)) {
         return isCPointee(c, t.pointee);

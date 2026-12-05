@@ -1,7 +1,7 @@
-# ADR 0306 — A macOS virtual machine's screen and input from the program
+# ADR 0310 — A macOS virtual machine's screen and input from the program
 
 - Status: **Accepted** by the owner, 2026-12-05 ("Accept as proposed"), its two questions as proposed. Extends
-  ADR 0305 (§2.2's first item). No language change. Implemented: the runtime's `ceesafe_vz_screenshot` and
+  ADR 0309 (§2.2's first item). No language change. Implemented: the runtime's `ceesafe_vz_screenshot` and
   `ceesafe_vz_input`. `scroll` is `Unsupported`: wheel events made by the program (in lines, or continuous in pixels
   with their phases; located in the view; handed to its `scrollWheel:` or to its window) changed nothing in the guest
   (2026-12-05, macOS 27 host and guest), so it refuses rather than answer for nothing, as §3 says. `MacKey.code(u16)`
@@ -9,7 +9,7 @@
   2048×1280 in the setup assistant): `screenshot` and the pointer follow the size it has.
 - Raised by CeeVM (`~/dev/CeeSafeApps/CeeVM`): its engine for Linux, Windows and FreeBSD guests answers
   `screenshot`, `key`, `type`, `move`, `click` and `scroll` on its control socket, which its Control Center (the
-  thumbnails and preview of each VM) and its tests use. Its macOS guests (ADR 0305's `MacVirtualMachine`) answer none
+  thumbnails and preview of each VM) and its tests use. Its macOS guests (ADR 0309's `MacVirtualMachine`) answer none
   of them: the framework draws the guest's screen into its own view and takes input only from the person at it.
 - Scope: lib/std `macvm.cee`; the hosted runtime `ceesafe_rt_vz.c`; `rt.h`; type-system.md §26.28;
   `spec/api/std.md`; the corpus (a run-pass, `Unsupported` where there is no framework).
@@ -32,7 +32,7 @@
     `keyDown:`/`keyUp:`/`mouseDown:`/`mouseUp:` reach the guest: a click and the keys a, b, c took the setup
     assistant from its welcome to its language list, the "a" choosing the first language starting with it. No
     Accessibility permission (nothing is posted to the system's event stream).
-- **A headless machine has no view today** (ADR 0305's `runHeadless`): it would need the off-screen one.
+- **A headless machine has no view today** (ADR 0309's `runHeadless`): it would need the off-screen one.
 
 ## 2. Decision
 
@@ -69,7 +69,7 @@ vm.scroll(0, -3)?;                                    // lines: down three
 
 ### 2.2 Still later
 
-ADR 0305 §2.2's other items: the view inside a std `Window`; Linux guests; vmnet networks.
+ADR 0309 §2.2's other items: the view inside a std `Window`; Linux guests; vmnet networks.
 
 ## 3. Consequences
 

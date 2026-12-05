@@ -1738,7 +1738,7 @@ fn binary(
     }
     if (c.types.isSlice(t) || c.types.is(t, TypeKind.Array) || c.types.is(t, TypeKind.CU8x16)) {
         // Slices and arrays of integers, bools and fieldless enums: their bytes (ADR 0072 §2.4); a CU8x16's 16
-        // bytes (ADR 0304).
+        // bytes (ADR 0308).
         var equal = false;
         if (!c.types.isSlice(t)) {
             equal = left.size() == right.size();

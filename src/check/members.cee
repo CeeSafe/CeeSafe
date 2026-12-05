@@ -640,7 +640,7 @@ fn checkMethodCallVia(
     }
     if (general && c.types.is(regionCandidate, TypeKind.CU8x16)) {
         let simd = autoDeref(c, receiver)?;
-        return checkU8x16Method(c, member, arguments, simd, span); // ADR 0304
+        return checkU8x16Method(c, member, arguments, simd, span); // ADR 0308
     }
     // A receiver through more than one reference (`borrow borrow T`, as a pattern binds through a borrowed optional)
     // reaches T's methods as `borrow T` does: the outer references are read through, and the one left is mutable

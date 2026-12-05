@@ -1761,7 +1761,7 @@ cee_io_result ceesafe_fd_write(int32_t fd, const uint8_t *bytes, uint64_t length
 /* Positional I/O, syncs, length (ADR 0075 §2.1); `all` 1 syncs all metadata. */
 cee_io_result ceesafe_fd_read_at(int32_t fd, uint8_t *buffer, uint64_t length, uint64_t offset);
 cee_io_result ceesafe_fd_write_at(int32_t fd, const uint8_t *bytes, uint64_t length, uint64_t offset);
-/* ADR 0309: `f.punchHole(offset, length)`: the range reads as zeros afterwards, its blocks freed where the system can,
+/* ADR 0313: `f.punchHole(offset, length)`: the range reads as zeros afterwards, its blocks freed where the system can,
  * zeros written where it cannot; the length unchanged. */
 cee_io_result ceesafe_fd_punch_hole(int32_t fd, uint64_t offset, uint64_t length);
 cee_io_result ceesafe_fd_sync(int32_t fd, uint32_t all);
@@ -2193,7 +2193,7 @@ int64_t ceesafe_file_read_at(const void *file, uint8_t *buffer, uint64_t length,
 /* Wall-clock time (ADR 0055): the system's real time, seconds since 1970-01-01T00:00:00Z (POSIX time) and the
  * nanoseconds (0 to 999999999) after them; 1970 itself if the system has no real-time clock. */
 void ceesafe_clock_realtime(int64_t *seconds, uint32_t *nanoseconds);
-/* Sets the system's real time (ADR 0307), to the POSIX time `seconds` and `nanoseconds` (0 to 999999999): 0, or a
+/* Sets the system's real time (ADR 0311), to the POSIX time `seconds` and `nanoseconds` (0 to 999999999): 0, or a
  * negated errno (EPERM without the privilege, EINVAL for a time the system refuses, EOPNOTSUPP where it cannot). */
 int64_t ceesafe_clock_set(int64_t seconds, uint32_t nanoseconds);
 /* The local time zone's offset at `seconds` (ADR 0153): the seconds east of UTC, daylight saving included; 0 where the
@@ -2343,7 +2343,7 @@ int64_t ceesafe_vnet_write(int64_t handle, const uint8_t *frame, uint64_t length
 int64_t ceesafe_vnet_wait(int64_t handle, uint32_t timeout_ms);
 void ceesafe_vnet_stop(int64_t handle);
 int64_t ceesafe_vnet_bridgeable(uint8_t *into, uint64_t capacity);
-/* macOS virtual machines (ADR 0305, ceesafe_rt_vz.c; Virtualization.framework on Apple silicon, -EOPNOTSUPP
+/* macOS virtual machines (ADR 0309, ceesafe_rt_vz.c; Virtualization.framework on Apple silicon, -EOPNOTSUPP
  * elsewhere). Errors are negated errnos (EACCES: no com.apple.security.virtualization; EINVAL: refused by the
  * framework), the framework's text left as the calling thread's message (ceesafe_vz_message: its length, the bytes
  * when they fit). image_load (a file) and image_latest (the newest this Mac supports, fetched without the image) write
@@ -2369,14 +2369,14 @@ int64_t ceesafe_vz_run(int64_t handle, uint32_t window, const uint8_t *title, ui
                        uint32_t height);
 void ceesafe_vz_close(int64_t handle);
 int64_t ceesafe_vz_message(uint8_t *into, uint64_t capacity);
-/* ADR 0306: the machine's screen and input, while it is in run (a window, or one off screen). screenshot: the guest's
+/* ADR 0310: the machine's screen and input, while it is in run (a window, or one off screen). screenshot: the guest's
  * display as RGBA rows from the top into `pixels` when `capacity` holds width * height * 4 bytes (else nothing is
  * written); the result (width << 32) | height. input: 1 a key (a its macOS virtual key code, b MacModifiers' bits, c 1
  * down or 0 up), 2 the pointer to (a, b) in the display's pixels, 3 a button (a: 0 left, 1 right, 2 middle; b 1
  * down), 4 a scroll of (a, b) lines (b < 0 down; -EOPNOTSUPP: the view takes none); 0 or a negated errno. */
 int64_t ceesafe_vz_screenshot(int64_t handle, uint8_t *pixels, uint64_t capacity);
 int64_t ceesafe_vz_input(int64_t handle, uint32_t kind, int64_t a, int64_t b, int64_t c);
-/* ADR 0308: a machine's console ports, by name. port_read: what the guest wrote, at most `capacity` bytes, waiting up
+/* ADR 0312: a machine's console ports, by name. port_read: what the guest wrote, at most `capacity` bytes, waiting up
  * to timeout_ms (0 when none came); port_write: bytes for the guest, buffered (up to 1 MiB, -ENOSPC); port_open: 1
  * when a program in the guest holds the port, else 0. -ENOENT for a name that is not a port. */
 int64_t ceesafe_vz_port_read(int64_t handle, const uint8_t *name, uint64_t length, uint8_t *into, uint64_t capacity,

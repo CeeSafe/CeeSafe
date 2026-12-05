@@ -325,7 +325,7 @@ fn zeroablePart(
         TypeKind.Bool => { return Ok(true); }
         TypeKind.RawPointer => { return Ok(true); }
         TypeKind.CChar => { return Ok(true); }
-        TypeKind.CU8x16 => { return Ok(true); } // 16 bytes (ADR 0304)
+        TypeKind.CU8x16 => { return Ok(true); } // 16 bytes (ADR 0308)
         TypeKind.Error => { return Ok(true); }  // reported already
         TypeKind.Array => {
             if (info.arrayLength >= 0 && depth < 64) {

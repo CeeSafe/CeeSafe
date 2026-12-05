@@ -1,4 +1,4 @@
-// ADR 0304 §2: a CU8x16 crosses the C boundary and has no other operations: no arithmetic, comparison or bitwise
+// ADR 0308 §2: a CU8x16 crosses the C boundary and has no other operations: no arithmetic, comparison or bitwise
 // operator (N0207), no `as` to or from it (N0208), and a `[u8; 16]` is not one where one is wanted (N0205): its
 // bytes become one through `CU8x16.of`. Its only methods are `of`, `zero` and `bytes` (N0200).
 fn take(v: CU8x16) -> CU8x16 => v;

@@ -5,14 +5,14 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
-#include "adr0304-u8x16.types.h"
+#include "adr0308-u8x16.types.h"
 
 #ifndef CEESAFE_U8X16
 #if defined(__GNUC__) || defined(__clang__)
 #define CEESAFE_U8X16 1
 typedef uint8_t ceesafe_u8x16 __attribute__((vector_size(16)));
 #else
-#error "CU8x16 needs GCC or clang (ADR 0304)"
+#error "CU8x16 needs GCC or clang (ADR 0308)"
 #endif
 #endif
 

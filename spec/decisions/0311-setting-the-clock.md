@@ -1,4 +1,4 @@
-# ADR 0307 — Setting the system clock
+# ADR 0311 — Setting the system clock
 
 - Status: **Accepted** by the owner, 2026-12-05 ("Accept as proposed"), its question as proposed. Extends ADR 0055
   (the wall clock). No language change.

@@ -1,4 +1,4 @@
-# ADR 0304 — A 128-bit vector of bytes across the C boundary (`CU8x16`)
+# ADR 0308 — A 128-bit vector of bytes across the C boundary (`CU8x16`)
 
 - Status: **Accepted** by the owner, 2026-12-04 ("I accept as proposed"), its two questions as proposed (the name
   `CU8x16`; MSVC a later step); implemented for GCC and clang, with MSVC (`__n128`, `__m128i`) a later step. Raised by CeeVM (`~/dev/CeeSafeApps/CeeVM`), a virtual machine manager written
@@ -62,7 +62,7 @@ check(unsafe { hv_vcpu_set_simd_fp_reg(id, HV_SIMD_FP_REG_Q0, back) })?;
   typedef of one included) to `CU8x16`, wherever it maps types: parameters, results, pointers, struct fields. Other
   vector shapes (`float32x4_t`, `__m256`, 8-byte vectors) are still left out with their note.
 - **MSVC**: not in this ADR. A program that uses `CU8x16` and is built with MSVC stops at a `#error` in the generated C
-  ("CU8x16 needs GCC or clang", ADR 0304), since MSVC has no `vector_size` (its `__n128` and `__m128i` are a later
+  ("CU8x16 needs GCC or clang", ADR 0308), since MSVC has no `vector_size` (its `__n128` and `__m128i` are a later
   step, with a target of its own to test).
 - **The name** follows `CChar`, `CLong` and `CULong`: C's own type, as the boundary sees it. A future SIMD type in the
   language (ADR 0089's alternative A) converts to and from it.

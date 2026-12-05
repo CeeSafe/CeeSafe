@@ -1,4 +1,4 @@
-/* What vectors.h declares, for the program tools/cbind_check.py builds over its binding (ADR 0304). */
+/* What vectors.h declares, for the program tools/cbind_check.py builds over its binding (ADR 0308). */
 #include "vectors.h"
 
 static struct vx_regs regs;

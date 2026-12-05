@@ -1635,11 +1635,11 @@ fn builtin(
         return Ok(argument(it, c, n, frame, arguments, 0)?); // the same bytes, read as the other type (§35.5)
     }
     if (b == bfU8x16Of() || b == bfU8x16Bytes()) {
-        return Ok(argument(it, c, n, frame, arguments, 0)?); // the same 16 bytes, lane 0 first (ADR 0304)
+        return Ok(argument(it, c, n, frame, arguments, 0)?); // the same 16 bytes, lane 0 first (ADR 0308)
     }
     if (b == bfU8x16Zero()) {
         let zeros: [u8; 16] = [0; 16];
-        return Ok(initialisedValue(zeros[..])); // ADR 0304
+        return Ok(initialisedValue(zeros[..])); // ADR 0308
     }
     if (b >= bfFloatSqrt() && b <= bfFloatMax()) {
         let x = toDouble(c, argument(it, c, n, frame, arguments, 0)?, resultType)?;

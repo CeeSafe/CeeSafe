@@ -1,4 +1,4 @@
-/* C vector types for tools/cbind_check.py (ADR 0304): a vector of 16 bytes is CU8x16, however it is spelled (clang's
+/* C vector types for tools/cbind_check.py (ADR 0308): a vector of 16 bytes is CU8x16, however it is spelled (clang's
    ext_vector_type, GCC's vector_size, NEON's uint8x16_t, through typedefs); every other vector is left out. */
 #ifndef CBIND_VECTORS_H
 #define CBIND_VECTORS_H

@@ -1,8 +1,8 @@
-# ADR 0305 — macOS virtual machines (Apple's Virtualization framework)
+# ADR 0309 — macOS virtual machines (Apple's Virtualization framework)
 
 - Status: **Accepted** by the owner, 2026-12-04 ("Yes, I accept it as proposed"), its two questions as proposed;
   §2.1 implemented for macOS 12 and later on Apple silicon, `Unsupported` elsewhere and in the interpreter; §2.2
-  later (type-system.md §26.28), its first item (screenshots and input) by ADR 0306. As vmnet and AppKit are, Virtualization.framework is loaded with dlopen by the
+  later (type-system.md §26.28), its first item (screenshots and input) by ADR 0310. As vmnet and AppKit are, Virtualization.framework is loaded with dlopen by the
   runtime's `ceesafe_rt_vz.c`, which only a program that uses `macvm.cee` carries. Beside §2.1: `IoError` carries no
   text, so the framework's is `MacVirtualMachine.lastErrorText()`; `MacRestoreImage.latest()` (the newest image's
   requirements and version without downloading it, `url()` its URL, which `latestUrl()` returns) lets a program make

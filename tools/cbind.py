@@ -60,7 +60,7 @@ KEYWORDS = {
     "unsafe", "using", "var", "where", "while", "yield",
 }
 IDENTIFIER = re.compile(r"[A-Za-z_]\w*\Z")
-# A C vector type as clang spells it (ADR 0304): `__attribute__((ext_vector_type(N))) E` or `neon_vector_type`, GCC's
+# A C vector type as clang spells it (ADR 0308): `__attribute__((ext_vector_type(N))) E` or `neon_vector_type`, GCC's
 # `__attribute__((__vector_size__(N * sizeof(E)))) E` (or of N bytes), and `E __attribute__((ext_vector_type(N)))`.
 VECTOR = re.compile(r"__attribute__\(\((?:(?:ext|neon)_vector_type\((\d+)\)|__vector_size__\((\d+)(?: \* sizeof\((.+)\))?\))"
                     r"\)\) (.+)|(.+) __attribute__\(\(ext_vector_type\((\d+)\)\)\)")
@@ -383,7 +383,7 @@ class Reading:
         return None
 
     def vector_type(self, m: re.Match, depth: int) -> str | None:
-        """A C vector (ADR 0304): 16 lanes of `uint8_t` or `unsigned char` (a typedef of one included) is `CU8x16`;
+        """A C vector (ADR 0308): 16 lanes of `uint8_t` or `unsigned char` (a typedef of one included) is `CU8x16`;
         CeeSafe has no other vector type."""
         if m.group(5) is not None:
             element, lanes = m.group(5), m.group(6)

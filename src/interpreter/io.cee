@@ -1890,7 +1890,7 @@ fn cLibraryShape(name: Slice<u8>) -> StringView? {
         return "PP:-";
     }
     if (sameText(name, "ceesafe_clock_set")) {
-        return "lu:l"; // ADR 0307
+        return "lu:l"; // ADR 0311
     }
     if (sameText(name, "ceesafe_clock_monotonic")) {
         return ":s";
@@ -2007,7 +2007,7 @@ fn cLibraryShape(name: Slice<u8>) -> StringView? {
         return "Ps:l";
     }
     if (sameText(name, "ceesafe_vz_image_load")) {
-        return "PsPs:l"; // ADR 0305
+        return "PsPs:l"; // ADR 0309
     }
     if (sameText(name, "ceesafe_vz_image_latest") || sameText(name, "ceesafe_vz_create") ||
         sameText(name, "ceesafe_vz_message")) {
@@ -2035,13 +2035,13 @@ fn cLibraryShape(name: Slice<u8>) -> StringView? {
         return "l:-";
     }
     if (sameText(name, "ceesafe_vz_screenshot")) {
-        return "lPs:l"; // ADR 0306
+        return "lPs:l"; // ADR 0310
     }
     if (sameText(name, "ceesafe_vz_input")) {
         return "lulll:l";
     }
     if (sameText(name, "ceesafe_vz_port_read")) {
-        return "lPsPsu:l"; // ADR 0308
+        return "lPsPsu:l"; // ADR 0312
     }
     if (sameText(name, "ceesafe_vz_port_write")) {
         return "lPsPs:l";
@@ -2536,7 +2536,7 @@ fn callC(
         return Ok(valueOf(0, 4));
     }
     if (sameText(n0, "ceesafe_clock_set")) {
-        // Setting the clock (ADR 0307): the interpreter's clock is virtual and the host's is not its to move, so it is
+        // Setting the clock (ADR 0311): the interpreter's clock is virtual and the host's is not its to move, so it is
         // IoError.Unsupported.
         return Ok(hostFailure(errnoFor(hostErrnos(), 95, 102, 130))); // EOPNOTSUPP
     }
@@ -2601,7 +2601,7 @@ fn callC(
         sameText(n0, "ceesafe_vz_run") || sameText(n0, "ceesafe_vz_screenshot") || sameText(n0, "ceesafe_vz_input") ||
         sameText(n0, "ceesafe_vz_port_read") || sameText(n0, "ceesafe_vz_port_write") ||
         sameText(n0, "ceesafe_vz_port_open")) {
-        // macOS virtual machines (ADRs 0305, 0306, 0308): the interpreter has no Virtualization.framework, so every call is
+        // macOS virtual machines (ADRs 0309, 0310, 0312): the interpreter has no Virtualization.framework, so every call is
         // IoError.Unsupported; no machine is ever made, so `ceesafe_vz_close` is never reached with one, and there
         // is no message.
         return Ok(hostFailure(errnoFor(hostErrnos(), 95, 102, 130))); // EOPNOTSUPP
@@ -5548,7 +5548,7 @@ fn durableFileBuiltin(
         return Ok(interpIoResult(c, resultType, truncate<i64>(contents.length), 0)?);
     }
     if (b == bfFilePunchHole()) {
-        // ADR 0309: the range written as zeros (the interpreter frees no blocks), cut at the file's end.
+        // ADR 0313: the range written as zeros (the interpreter frees no blocks), cut at the file's end.
         let from = argumentInteger(it, c, n, frame, arguments, 1)?.magnitude;
         let count = argumentInteger(it, c, n, frame, arguments, 2)?.magnitude;
         var at = from;

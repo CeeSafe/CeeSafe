@@ -1009,13 +1009,13 @@ fn emitMainWrapper(e: borrow mut CEmitter, c: borrow Checker, n: borrow NirProgr
     return e.line("}");
 }
 
-/// `CU8x16`'s C type (ADR 0304): GCC's and clang's 16-byte vector of bytes, the type and calling convention of clang's
+/// `CU8x16`'s C type (ADR 0308): GCC's and clang's 16-byte vector of bytes, the type and calling convention of clang's
 /// `ext_vector_type(16) uint8_t` and NEON's `uint8x16_t`. MSVC has no `vector_size`: a program that uses the type stops
 /// here. The program and its exports header each define it, once.
 fn appendU8x16Typedef(out: borrow mut Vector<u8>) -> Result<void, AllocError> =>
     appendText(
         out,
-        "#ifndef CEESAFE_U8X16\n#if defined(__GNUC__) || defined(__clang__)\n#define CEESAFE_U8X16 1\ntypedef uint8_t ceesafe_u8x16 __attribute__((vector_size(16)));\n#else\n#error \"CU8x16 needs GCC or clang (ADR 0304)\"\n#endif\n#endif\n",
+        "#ifndef CEESAFE_U8X16\n#if defined(__GNUC__) || defined(__clang__)\n#define CEESAFE_U8X16 1\ntypedef uint8_t ceesafe_u8x16 __attribute__((vector_size(16)));\n#else\n#error \"CU8x16 needs GCC or clang (ADR 0308)\"\n#endif\n#endif\n",
     );
 
 /// `ceesafe_exports.h` (ExportsHeader, c-backend §2.3): the `@repr(C)` structs and `@repr` enums, and the exports'
@@ -1106,7 +1106,7 @@ fn exportsHeader(
     }
     if (inSet(mentioned, c.types.cu8x16)) {
         out.push('\n')?;
-        appendU8x16Typedef(out)?; // ADR 0304
+        appendU8x16Typedef(out)?; // ADR 0308
     }
     if (aligned) {
         // C++ spells C11's `_Alignas` `alignas`.

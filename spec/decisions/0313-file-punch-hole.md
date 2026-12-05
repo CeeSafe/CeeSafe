@@ -1,4 +1,4 @@
-# ADR 0309 — Giving a file's blocks back: `File.punchHole`
+# ADR 0313 — Giving a file's blocks back: `File.punchHole`
 
 - Status: **Accepted** by the owner, 2026-12-05 ("Accept as proposed"), its question as proposed. Extends ADR 0075
   (durable files: `readAt`, `writeAt`, `setLength`). No language

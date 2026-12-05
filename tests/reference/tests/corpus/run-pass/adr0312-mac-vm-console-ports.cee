@@ -1,4 +1,4 @@
-// A macOS virtual machine's console ports (ADR 0308). A corpus program makes no machine (ADR 0305's test says why):
+// A macOS virtual machine's console ports (ADR 0312). A corpus program makes no machine (ADR 0309's test says why):
 // a configuration with ports and 0 CPUs is refused before anything else, and where there is no framework every call
 // is Unsupported; the port calls are reached only through such a machine. Either way the program says so the same
 // way.

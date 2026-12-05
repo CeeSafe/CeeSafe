@@ -3481,7 +3481,7 @@ ADR 0221's; one that names the first twenty-three does not cover `SymbolicLink`:
     clean, so a later successful sync proves nothing about the earlier writes. A program that needs durability treats
     the file as failed.
   - `f.length()`: `u64`; `f.setLength(n: u64)` shrinks the file or extends it with zeros.
-  - `f.punchHole(offset: u64, length: u64)` (ADR 0309): afterwards the range reads as zeros and the length is
+  - `f.punchHole(offset: u64, length: u64)` (ADR 0313): afterwards the range reads as zeros and the length is
     unchanged (a range past the end is cut there); the whole blocks within it are given back to the file system
     where the system can (macOS `fcntl(F_PUNCHHOLE)` on APFS, Linux `fallocate(FALLOC_FL_PUNCH_HOLE)`, FreeBSD
     `fspacectl(SPACECTL_DEALLOC)`, Windows `FSCTL_SET_ZERO_DATA` on a sparse file), the edges written as zeros, and the
@@ -3796,14 +3796,14 @@ Diagnostics: none new.
     (`runtime/hosted/ceesafe_rt_io.c`).
   - The interpreter models them, and its sandbox (`ceesafec mcp`, `ceesafe_run`) refuses them all.
 
-### 26.11 The wall clock (ADRs 0055, 0153, 0307)
+### 26.11 The wall clock (ADRs 0055, 0153, 0311)
 - `Clock.now()` (lib/std) is a `UnixTime`: `seconds: i64` since 1970-01-01T00:00:00Z, leap seconds not counted (POSIX
   time), negative before it, and `nanoseconds: u32`, 0 to 999,999,999. `t.millis()` is `seconds * 1000 + nanoseconds /
   1,000,000`, rounded toward minus infinity; `Clock.unixMillis()` is `Clock.now().millis()`.
 - It is the system's real time (`clock_gettime(CLOCK_REALTIME)`; Windows `GetSystemTimePreciseAsFileTime`), which may
   jump backward or forward: waits and measurements use `Timer`'s monotonic clock (§40.4). Where the system has no
   real-time clock (CosmoOS userland without one) it is 1970.
-- `Clock.set(at: UnixTime) -> Result<void, IoError>` (ADR 0307) sets the system's real time in one step:
+- `Clock.set(at: UnixTime) -> Result<void, IoError>` (ADR 0311) sets the system's real time in one step:
   `clock_settime(CLOCK_REALTIME)` on Linux, Android and FreeBSD, `settimeofday` on macOS, `SetSystemTime` on Windows
   (the runtime enables `SeSystemtimePrivilege` for the call when the process holds it). The monotonic clock is not
   moved and the hardware clock is not written. `PermissionDenied` without the privilege, `InvalidInput` for a time
@@ -5088,7 +5088,7 @@ Diagnostics: none new.
   (the interpreter's `File.openFlags` models read, write, append, truncate, create and exclusive); Windows is a later
   step (ADR 0299 §2.6).
 
-### 26.28 macOS virtual machines (ADRs 0305, 0306, 0308)
+### 26.28 macOS virtual machines (ADRs 0309, 0310, 0312)
 
 lib/std `macvm.cee`: macOS guests on Apple silicon through Apple's Virtualization.framework.
 
@@ -5129,7 +5129,7 @@ lib/std `macvm.cee`: macOS guests on Apple silicon through Apple's Virtualizatio
 - **Errors**: `PermissionDenied`, `InvalidInput`, `NotFound`, `AlreadyExists`, `StorageFull`, `Unsupported`,
   `OutOfMemory`; `Other(errno)` for the framework's other errors. `IoError` carries no text: the framework's is
   `MacVirtualMachine.lastErrorText()`.
-- **Screen and input (ADR 0306)**: while the machine is in `runWindow` or `runHeadless` (whose view is in a window
+- **Screen and input (ADR 0310)**: while the machine is in `runWindow` or `runHeadless` (whose view is in a window
   off screen, never shown or activated), `screenshot() -> Result<MacScreen, IoError>` gives the guest's display as
   8-bit RGBA rows from the top at the size the display has (`InvalidInput` before a view or a first frame);
   `key(MacKey, MacModifiers, down)` sends a key by its macOS virtual key code (`MacKey.of(u16)`, `letter`, `digit`,
@@ -5138,7 +5138,7 @@ lib/std `macvm.cee`: macOS guests on Apple silicon through Apple's Virtualizatio
   releases `Left`, `Right` or `Middle` at the pointer. `scroll(dx, dy)` is `Unsupported`: the view takes no scroll
   a program makes. No Screen Recording or Accessibility permission is involved: nothing is read from or posted to
   the window server's event stream.
-- **Console ports (ADR 0308)**: `MacVmConfig.consolePort(name)` adds a named port (1 to 63 bytes of printable ASCII,
+- **Console ports (ADR 0312)**: `MacVmConfig.consolePort(name)` adds a named port (1 to 63 bytes of printable ASCII,
   up to four) of a virtio console, which a program in the guest opens as a file (`/dev/cu.NAME` in macOS);
   `readPort(name, into, timeoutMs) -> Result<usize, IoError>` gives what the guest wrote (0 after the timeout),
   `writePort(name, bytes)` queues bytes for it (1 MiB, then `StorageFull`), `portIsOpen(name) -> bool` says whether a
@@ -5390,7 +5390,7 @@ attribute twice is N0290.
 | `usize`, `isize` | `size_t`, `ptrdiff_t` |
 | `CLong`, `CULong` (ADR 0080) | `long`, `unsigned long` |
 | `CChar` (ADR 0080) | `char` |
-| `CU8x16` (ADR 0304) | `ceesafe_u8x16`: `uint8_t __attribute__((vector_size(16)))` |
+| `CU8x16` (ADR 0308) | `ceesafe_u8x16`: `uint8_t __attribute__((vector_size(16)))` |
 | `bool` | `bool` |
 | `f32`, `f64` (§35.1) | `float`, `double` |
 | `*T`, `*mut T` | `T const *`, `T *`, where `T` is an integer, `bool`, a float, `CU8x16`, a `@repr(C)` struct, or (recursively) such a pointer |
@@ -5411,7 +5411,7 @@ result, local or field of C's `char`, 8 bits with no arithmetic. `b as CChar` (f
 *u8` and `q as *CChar` convert pointers. It exists so that declarations of C library functions match the C library's own
 prototypes exactly.
 
-`CU8x16` (ADR 0304) is C's 128-bit vector of 16 bytes, as C APIs hand SIMD registers across (Hypervisor.framework's
+`CU8x16` (ADR 0308) is C's 128-bit vector of 16 bytes, as C APIs hand SIMD registers across (Hypervisor.framework's
 `hv_simd_fp_uchar16_t`, NEON's `uint8x16_t`). It is a value of 16 bytes aligned to 16, copyable, `Send` and `Share`:
 a parameter, a result, a pointer's target (`*CU8x16`, `*mut CU8x16`), a field of a `@repr(C)` struct (at a 16-byte
 aligned offset, which the layout computes and asserts as for any field, §28.5) and a member of an imported struct
@@ -5419,7 +5419,7 @@ aligned offset, which the layout computes and asserts as for any field, §28.5) 
 and by `ceesafe_exports.h` where they use it: with GCC and clang this is the same type and calling convention as
 clang's `ext_vector_type(16) uint8_t`, NEON's `uint8x16_t` and x86-64's 16-byte vectors, so a C prototype spelled
 with any of them takes it (AArch64 passes it in a SIMD register). MSVC has no `vector_size`: a program that uses
-`CU8x16` stops there at `#error "CU8x16 needs GCC or clang (ADR 0304)"`. Its operations are these and no others:
+`CU8x16` stops there at `#error "CU8x16 needs GCC or clang (ADR 0308)"`. Its operations are these and no others:
 - `CU8x16.of(bytes: [u8; 16]) -> CU8x16` and `CU8x16.zero() -> CU8x16`;
 - `v.bytes() -> [u8; 16]`, element 0 first: element `i` is lane `i`, the byte at the `i`-th lowest address;
 - `==` and `!=`, over all 16 bytes.
@@ -5511,7 +5511,7 @@ when the C is compiled for the host's own kind of system (hosted Windows, or any
 - `@repr(C)` on a struct fixes its layout to C's rules (fields in declaration order, each aligned,
   the size rounded up to the alignment; CeeSafe's layout already is this, and M9 may reorder only
   structs without it). Its fields must be integers, `bool`, raw pointers as in §28.3, `@repr(C)`
-  structs, imported C types by value (§31; ADR 0029), `CU8x16` (ADR 0304, at a 16-byte aligned offset), arrays
+  structs, imported C types by value (§31; ADR 0029), `CU8x16` (ADR 0308, at a 16-byte aligned offset), arrays
   `[E; N]` of any of these (ADR 0029), or `AtomicU32`,
   `AtomicU64` and `AtomicUSize` (ADR 0041; not `AtomicBool`, a `u32` where C's `bool` is a byte), and their
   names valid, unreserved C identifiers (N0291, N0292). In C it is `struct S`
@@ -5893,7 +5893,7 @@ fn copyOut(info: borrow cosmoboot_info, out: borrow mut bootinfo_framebuffer) {
   `bool`, imported types or (ADR 0080 §3.5) raw pointers and `extern "C" fn` types, for C array members `CE name[N]`
   (`struct dev *spare[4]` is `spare: [*mut dev; 4]`; its elements are read and assigned), or (ADR 0041) `AtomicU32`,
   `AtomicU64` or `AtomicUSize` for a `uint32_t`, `uint64_t` or `size_t` member, and (ADR 0080 §3.5) `AtomicU8` for a
-  `uint8_t` one, or (ADR 0304) `CU8x16`, or an array of them, for a vector of 16 bytes; otherwise N0291. An embedded member is checked
+  `uint8_t` one, or (ADR 0308) `CU8x16`, or an array of them, for a vector of 16 bytes; otherwise N0291. An embedded member is checked
   with `_Generic` only, since CeeSafe has no size for it. A field's declared type must be exactly the member's C type, under §28.3's mapping (`u32`
   is `uint32_t`, `usize` is `size_t`, `*CChar` is `const char *`, `*mut T` is `T *`, `[u8; 16]` is `uint8_t[16]`).
   This is checked when the C is compiled (§31.3), not by ceesafec. A C `char`, `signed char` or `unsigned char`

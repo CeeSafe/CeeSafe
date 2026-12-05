@@ -1,4 +1,4 @@
-// ADR 0305 §5's probe, on an Apple silicon Mac: an install image (the IPSW given as the argument, else the newest
+// ADR 0309 §5's probe, on an Apple silicon Mac: an install image (the IPSW given as the argument, else the newest
 // this Mac supports, as Apple's servers name it, whose requirements come without downloading it), its version and
 // requirements; a platform made from them (a new machine identifier and auxiliary storage file) and opened again from
 // its identity; a machine of that platform with a sparse disk, a NAT network, a display, a shared folder and sound,

@@ -1,4 +1,4 @@
-/* macOS virtual machines (ADR 0305): Apple's Virtualization.framework, behind lib/std's MacVirtualMachine (macvm.cee).
+/* macOS virtual machines (ADR 0309): Apple's Virtualization.framework, behind lib/std's MacVirtualMachine (macvm.cee).
  *
  * Virtualization.framework, Foundation, CoreFoundation, Security and the Objective-C runtime are loaded with dlopen at
  * the first call, as AppKit is (ceesafe_rt_window.c) and vmnet is (ceesafe_rt_vnet.c), so only a program that uses
@@ -20,7 +20,7 @@
  * Contract (rt.h): every function returns a negated errno on failure, and leaves the framework's text (or the
  * runtime's reason) as this thread's message (ceesafe_vz_message):
  *   EOPNOTSUPP: not macOS 12 or later on Apple silicon, or no Virtualization.framework, or the call needs macOS 14;
- *   EACCES: the program lacks com.apple.security.virtualization (ADR 0305 §1), or the framework refused access;
+ *   EACCES: the program lacks com.apple.security.virtualization (ADR 0309 §1), or the framework refused access;
  *   EINVAL: a configuration, an image, a hardware model or identity, or a state the framework refuses;
  *   ENOENT: a file that is not there; EEXIST: an auxiliary storage file that already is; ENOSPC: a full disk;
  *   EBADF: a stale handle; EBUSY: an install already running; ENOMEM; EIO for the framework's other errors.
@@ -118,9 +118,9 @@ static struct cee_vz_slot {
     cee_id view;                    /* the machine's view while it runs, in a window or off screen (main thread only) */
     uint32_t display_width;         /* its first display's size in pixels, as configured (0: none) */
     uint32_t display_height;
-    double pointer_x, pointer_y;    /* the pointer, in the view's points (ADR 0306; main thread only) */
+    double pointer_x, pointer_y;    /* the pointer, in the view's points (ADR 0310; main thread only) */
     unsigned buttons;               /* the buttons held: 1 left, 2 right, 4 middle (main thread only) */
-    uint32_t ports;                 /* console ports (ADR 0308), under cee_vz_lock */
+    uint32_t ports;                 /* console ports (ADR 0312), under cee_vz_lock */
     struct cee_vz_port {
         char name[64];
         int from_guest;             /* the pipe's read end: what the guest wrote */
@@ -920,7 +920,7 @@ int64_t ceesafe_vz_platform_create(const uint8_t *aux, uint64_t aux_length, cons
 #define CEE_VZ_DISKS 16
 #define CEE_VZ_DISPLAYS 4
 #define CEE_VZ_SHARES 64
-#define CEE_VZ_PORTS 4         /* console ports (ADR 0308) */
+#define CEE_VZ_PORTS 4         /* console ports (ADR 0312) */
 #define CEE_VZ_PORT_NAME 64
 
 /* A configuration as lib/std encodes it (macvm.cee, MacVmConfig.encode): little-endian, each text a u32 length and
@@ -1071,7 +1071,7 @@ static int64_t cee_vz_config_read(struct cee_vz_config *c, const uint8_t *bytes,
     if (r.bad) {
         return cee_vz_fail(-EINVAL, "a shared folder's tag (1 to 255 bytes) or path is not one");
     }
-    /* ADR 0308: the console ports' names (an encoding of before it ends here: none). */
+    /* ADR 0312: the console ports' names (an encoding of before it ends here: none). */
     c->ports = r.left > 0 ? cee_vz_read_u32(&r) : 0;
     if (r.bad || c->ports > CEE_VZ_PORTS) {
         return cee_vz_fail(-EINVAL, "more than 4 console ports");
@@ -1128,7 +1128,7 @@ static int cee_vz_add(cee_id *list, unsigned long *count, cee_id object) {
 }
 
 /* The main queue: the configuration's objects, validated, and the machine. */
-/* ---- Console ports (ADR 0308) ------------------------------------------------------------------------------------ */
+/* ---- Console ports (ADR 0312) ------------------------------------------------------------------------------------ */
 
 /* A slot's ports' pipes closed and their pending bytes freed. Called with cee_vz_lock held (or before the slot is
    shared). */
@@ -1436,7 +1436,7 @@ static void cee_vz_make_work(void *context) {
     }
     cee_vz_msg_v_id(config, "setDirectorySharingDevices:", cee_vz_array(list, count));
 
-    /* Console ports (ADR 0308). */
+    /* Console ports (ADR 0312). */
     if (m->result == 0) {
         int64_t made = cee_vz_add_ports(c, m->slot, config, m->text, sizeof m->text);
         if (made < 0) {
@@ -1901,7 +1901,7 @@ static int cee_vz_appkit(void) {
 }
 
 /* The main thread: the machine's window until it stops or the window is closed. With `shown` 0 (runHeadless, ADR
-   0306) the window is borderless and off screen, never shown or activated, the application an accessory (no Dock
+   0310) the window is borderless and off screen, never shown or activated, the application an accessory (no Dock
    icon, no menu bar): the machine's view draws in it all the same, for screenshots and input. */
 static int64_t cee_vz_run_window(int slot, const char *title, uint32_t width, uint32_t height, int shown) {
     static int launched;
@@ -2022,7 +2022,7 @@ int64_t ceesafe_vz_run(int64_t handle, uint32_t window, const uint8_t *title, ui
             return result;
         }
     } else {
-        /* Off screen, at the display's size in points (ADR 0306); with no AppKit, no view: a wait alone. */
+        /* Off screen, at the display's size in points (ADR 0310); with no AppKit, no view: a wait alone. */
         struct cee_vz_slot *s = &cee_vz_slots[slot];
         uint32_t w = s->display_width > 0 ? s->display_width : 1280u;
         uint32_t h = s->display_height > 0 ? s->display_height : 800u;
@@ -2033,7 +2033,7 @@ int64_t ceesafe_vz_run(int64_t handle, uint32_t window, const uint8_t *title, ui
     return cee_vz_stop_kind(slot);
 }
 
-/* ---- The screen and input (ADR 0306) ---------------------------------------------------------------------------- */
+/* ---- The screen and input (ADR 0310) ---------------------------------------------------------------------------- */
 
 /* NSPoint, two doubles (d0-d1 on arm64). */
 typedef struct {
@@ -2351,7 +2351,7 @@ static void cee_vz_input_work(void *context) {
     case 4:
         /* The view takes no scroll a program makes: wheel events in lines and continuous ones in pixels with their
            phases, located in the view and handed to its scrollWheel: or to its window, changed nothing in the guest
-           (probe, 2026-12-05, macOS 27). Refused rather than answered `ok` for nothing (ADR 0306 §3). */
+           (probe, 2026-12-05, macOS 27). Refused rather than answered `ok` for nothing (ADR 0310 §3). */
         a->result = -EOPNOTSUPP;
         cee_vz_copy(a->text, sizeof a->text, "the framework's view takes no scroll made by a program");
         break;

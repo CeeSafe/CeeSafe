@@ -19,7 +19,7 @@ first line), and succeed or fail as the script does.
 7. The two write the same for the book's header (book/projects/ch20/clock), with --no-fmt, and for other targets.
 8. The command's own behaviour: --help, usage errors (exit status 2), a header that is not found, a C compiler that
    is not clang or cannot be run, $CC, and the compiler it finds when none is named.
-9. C vectors (ADR 0304, tests/cbind/vectors.h): a vector of 16 bytes, as clang's ext_vector_type, GCC's vector_size,
+9. C vectors (ADR 0308, tests/cbind/vectors.h): a vector of 16 bytes, as clang's ext_vector_type, GCC's vector_size,
    a typedef of one and NEON's uint8x16_t, is CU8x16 in parameters, results, pointers and struct members; a vector of
    floats or of 8 bytes, and NEON's float32x4_t, is still left out with its note. A program over the binding builds
    and runs, the bytes coming back as sent.
@@ -277,7 +277,7 @@ def behaviour(ceesafec: str, work: Path):
             problem("--cc does not come before $CC")
 
 
-# ADR 0304 §2, for tests/cbind/vectors.h.
+# ADR 0308 §2, for tests/cbind/vectors.h.
 VECTOR_DECLARED = [
     "struct vx_regs {", "count: u32;", "q: [CU8x16; 2];", "last: CU8x16;",
     "fn vx_set(reg: i32, value: CU8x16) -> i32;",                         # ext_vector_type(16) uint8_t, by value
@@ -294,7 +294,7 @@ if NEON:
 
 
 def vectors(ceesafec: str, work: Path):
-    """9: C vectors of 16 bytes are CU8x16 (ADR 0304), other vectors are left out, and a program over them runs."""
+    """9: C vectors of 16 bytes are CU8x16 (ADR 0308), other vectors are left out, and a program over them runs."""
     out = work / "vectors.cee"
     run = cbind(["--header", "vectors.h", "-I", FIXTURE, "-o", out], ceesafec)
     if run.returncode != 0:
@@ -483,7 +483,7 @@ def main() -> int:
         # 8: the command's own behaviour.
         behaviour(ceesafec, work)
 
-        # 9: C vectors (ADR 0304).
+        # 9: C vectors (ADR 0308).
         vectors(ceesafec, work)
 
     # 6: the keywords.

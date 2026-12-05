@@ -1,9 +1,9 @@
-// Giving a file's blocks back (ADR 0309): a range punched across block edges reads back as zeros, the bytes around it
+// Giving a file's blocks back (ADR 0313): a range punched across block edges reads back as zeros, the bytes around it
 // as they were, the length the same; a range past the end is cut there. Compiled, the system frees the whole blocks
 // (APFS, ext4, ...) or writes zeros; interpreted, zeros are written: the reading is the same.
 
 fn check() -> Result<StringView, IoError> {
-    let path = "adr0309-punch-hole.tmp";
+    let path = "adr0313-punch-hole.tmp";
     var file = File.create(path)?;
     var data = Vector<u8>.create();
     for (i in 0..65536usize) {

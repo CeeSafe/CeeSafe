@@ -2387,10 +2387,10 @@ fn appendBuiltinRvalue(
         return appendBuiltinCall(e, c, n, sources, f, out, "_from_bits".bytes(), arguments);
     }
     if (b == bfU8x16Zero()) {
-        return appendText(out, "(ceesafe_u8x16){0}"); // ADR 0304
+        return appendText(out, "(ceesafe_u8x16){0}"); // ADR 0308
     }
     if (b == bfU8x16Of() || b == bfU8x16Bytes()) {
-        // ADR 0304: lane i is the array's element i, both ways; GCC and clang make one load or store of it. The
+        // ADR 0308: lane i is the array's element i, both ways; GCC and clang make one load or store of it. The
         // operand is a place or a constant, read once for each byte.
         let value = operandText(e, c, n, sources, f, n.at(arguments, 0))?;
         if (b == bfU8x16Of()) {
@@ -3113,7 +3113,7 @@ fn appendBinary(
     let operandType = n.operandTypes[left as usize];
     let index = binaryIndex(op);
     if (c.types.is(operandType, TypeKind.CU8x16)) {
-        // All 16 bytes (ADR 0304); C's `==` on vectors gives a vector.
+        // All 16 bytes (ADR 0308); C's `==` on vectors gives a vector.
         if (index == 3) {
             out.push('!')?;
         }

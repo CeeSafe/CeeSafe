@@ -1,4 +1,4 @@
-// A macOS virtual machine's screen and input (ADR 0306). A corpus program makes no machine (ADR 0305's test says
+// A macOS virtual machine's screen and input (ADR 0310). A corpus program makes no machine (ADR 0309's test says
 // why), so the calls are reached only through a machine that is refused; the keys and modifiers are plain values,
 // the same everywhere.
 

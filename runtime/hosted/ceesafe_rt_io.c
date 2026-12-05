@@ -1305,15 +1305,15 @@ cee_io_result ceesafe_fd_set_length(int32_t fd, uint64_t length) {
 }
 
 #if defined(_WIN32)
-#include <winioctl.h> /* FSCTL_SET_SPARSE, FSCTL_SET_ZERO_DATA (ADR 0309) */
+#include <winioctl.h> /* FSCTL_SET_SPARSE, FSCTL_SET_ZERO_DATA (ADR 0313) */
 #elif defined(__APPLE__)
-#include <sys/mount.h> /* fstatfs: the file system's block size, for F_PUNCHHOLE (ADR 0309) */
+#include <sys/mount.h> /* fstatfs: the file system's block size, for F_PUNCHHOLE (ADR 0313) */
 #elif defined(__linux__) && defined(__has_include)
 #if __has_include(<linux/falloc.h>)
-#include <linux/falloc.h> /* FALLOC_FL_PUNCH_HOLE (ADR 0309) */
+#include <linux/falloc.h> /* FALLOC_FL_PUNCH_HOLE (ADR 0313) */
 #endif
 #endif
-/* ---- Giving a file's blocks back (ADR 0309) ------------------------------------------------------------------------
+/* ---- Giving a file's blocks back (ADR 0313) ------------------------------------------------------------------------
  * `f.punchHole(offset, length)`: the range reads as zeros afterwards, the file's length unchanged (a range past the
  * end is cut there), its whole blocks freed where the system can (macOS F_PUNCHHOLE on whole blocks of the file
  * system, Linux fallocate PUNCH_HOLE, FreeBSD fspacectl, Windows FSCTL_SET_ZERO_DATA on a sparse file); the edges,
@@ -7161,7 +7161,7 @@ void ceesafe_clock_realtime(int64_t *seconds, uint32_t *nanoseconds) {
 #endif
 }
 
-/* Sets the system's real time (ADR 0307): 0, or a negated errno (EPERM without the privilege, EINVAL for a time the
+/* Sets the system's real time (ADR 0311): 0, or a negated errno (EPERM without the privilege, EINVAL for a time the
    system refuses, EOPNOTSUPP where there is no such call). The hardware clock is not written. */
 int64_t ceesafe_clock_set(int64_t seconds, uint32_t nanoseconds) {
     if (nanoseconds > 999999999u) return -(int64_t)EINVAL;

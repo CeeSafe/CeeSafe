@@ -1563,7 +1563,7 @@ fn synthCall(
                             return checkFromBits(c, floatType, member, arguments, span);
                         }
                         if (isNone && floatType != none() && c.types.is(floatType, TypeKind.CU8x16)) {
-                            return checkU8x16Function(c, member, arguments, span); // ADR 0304
+                            return checkU8x16Function(c, member, arguments, span); // ADR 0308
                         }
                         match (entity) {
                             Entity.Builtin(b) => {

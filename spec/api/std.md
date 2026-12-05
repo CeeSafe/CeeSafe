@@ -4860,7 +4860,7 @@ Now, in milliseconds since 1970.
 public fn set(at: UnixTime) -> Result<void, IoError>
 ```
 
-Sets the system's real time to `at` (ADR 0307): one step, which `now()` sees at once; the monotonic clock is
+Sets the system's real time to `at` (ADR 0311): one step, which `now()` sees at once; the monotonic clock is
 not moved, nor the hardware clock written. `PermissionDenied` without the privilege (root, `CAP_SYS_TIME`;
 Windows' `SeSystemtimePrivilege`, which the runtime enables for the call if the process holds it);
 `InvalidInput` for a time the system refuses or nanoseconds over 999 999 999; `Unsupported` on iOS, CosmoOS
@@ -5165,7 +5165,7 @@ Several may be given, each with a tag of its own.
 public fn consolePort(this, name: StringView) -> MacVmConfig
 ```
 
-A named port of a virtio console (ADR 0308), up to four: a program in the guest opens it as a file
+A named port of a virtio console (ADR 0312), up to four: a program in the guest opens it as a file
 (`/dev/cu.NAME` in macOS, `/dev/virtio-ports/NAME` in Linux), this program reads and writes it with
 `MacVirtualMachine.readPort` and `writePort`. The name is 1 to 63 bytes of printable ASCII (checked by
 `MacVirtualMachine.create`); macOS 13 and later.
@@ -5215,7 +5215,7 @@ public struct MacScreen {
 }
 ```
 
-The guest's display at one moment (`MacVirtualMachine.screenshot`, ADR 0306): 8-bit RGBA rows from the top, at the
+The guest's display at one moment (`MacVirtualMachine.screenshot`, ADR 0310): 8-bit RGBA rows from the top, at the
 display's own size in pixels.
 
 ## struct MacKey
@@ -5226,7 +5226,7 @@ public struct MacKey {
 }
 ```
 
-A key of the Mac's keyboard by its macOS virtual key code (Carbon's `kVK_*`; ADR 0306). The codes name places on
+A key of the Mac's keyboard by its macOS virtual key code (Carbon's `kVK_*`; ADR 0310). The codes name places on
 the keyboard, not characters: which character a key types is the guest's keyboard layout's, so a program maps its
 text to keys itself.
 
@@ -5396,7 +5396,7 @@ public struct MacModifiers {
 }
 ```
 
-The modifiers held with a key (ADR 0306): `MacModifiers.none().shift().command()`.
+The modifiers held with a key (ADR 0310): `MacModifiers.none().shift().command()`.
 
 ### MacModifiers.none
 
@@ -5450,7 +5450,7 @@ public enum MacButton {
 }
 ```
 
-A button of the guest's pointer (ADR 0306).
+A button of the guest's pointer (ADR 0310).
 
 ## enum MacVmStop
 
@@ -5473,7 +5473,7 @@ public struct MacVirtualMachine {
 }
 ```
 
-A macOS virtual machine (ADR 0305), made of a validated `MacVmConfig`. Its drop stops it at once and waits.
+A macOS virtual machine (ADR 0309), made of a validated `MacVmConfig`. Its drop stops it at once and waits.
 
 The machine lives on the main thread's queue: `runWindow` and `runHeadless` run on the main thread (the program's
 first) until the machine stops. Every other method is safe from any thread (the type is Send and Share): it runs
@@ -5606,7 +5606,7 @@ Safety: the runtime waits on its own state.
 public fn screenshot(borrow this) -> Result<MacScreen, IoError>
 ```
 
-The guest's display now (ADR 0306): RGBA at its own size. The machine must be in `runWindow` or `runHeadless`
+The guest's display now (ADR 0310): RGBA at its own size. The machine must be in `runWindow` or `runHeadless`
 (another thread asks): before that, or before its first frame, `InvalidInput`; a paused machine gives its last.
 Safety: the runtime writes at most `pixels`' length during the call only, and says the size it needs.
 
@@ -5642,7 +5642,7 @@ public fn scroll(borrow this, dx: i32, dy: i32) -> Result<void, IoError>
 ```
 
 A scroll of `dx` and `dy` lines (negative `dy` scrolls down). `Unsupported` for now: the framework's view
-takes no scroll a program makes (ADR 0306's status).
+takes no scroll a program makes (ADR 0310's status).
 
 ### MacVirtualMachine.readPort
 
@@ -5650,7 +5650,7 @@ takes no scroll a program makes (ADR 0306's status).
 public fn readPort(borrow this, name: StringView, into: SliceMut<u8>, timeoutMs: u32) -> Result<usize, IoError>
 ```
 
-What the guest wrote to the console port `name` (ADR 0308) that this program has not read: at most
+What the guest wrote to the console port `name` (ADR 0312) that this program has not read: at most
 `into.length` bytes, after waiting up to `timeoutMs` for some; `Ok(0)` when none came. `NotFound` for a name
 that is not one of the configuration's ports. Safe from any thread; it waits on the port alone.
 Safety: the runtime writes at most `into.length` bytes during the call only.

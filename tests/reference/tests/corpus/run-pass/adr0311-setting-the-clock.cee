@@ -1,4 +1,4 @@
-// Setting the system clock (ADR 0307). A corpus run is not root, so on Linux, FreeBSD and macOS the system refuses
+// Setting the system clock (ADR 0311). A corpus run is not root, so on Linux, FreeBSD and macOS the system refuses
 // (PermissionDenied); the interpreter, iOS and CosmoOS userland are Unsupported; a privileged run sets the clock to
 // the time it has just read, which moves it by microseconds. Either way the program says so the same way. A time
 // with more than 999 999 999 nanoseconds is refused before the system is asked.

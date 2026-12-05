@@ -1,4 +1,4 @@
-// macOS virtual machines (ADR 0305). A corpus program loads no install image and is not signed with
+// macOS virtual machines (ADR 0309). A corpus program loads no install image and is not signed with
 // com.apple.security.virtualization, so it makes no machine: on an Apple silicon Mac the framework answers (a missing
 // image is NotFound, bytes that are not a hardware model InvalidInput, a machine of 0 CPUs or of more memory than any
 // Mac has InvalidInput, checked before the entitlement); elsewhere, and in the interpreter, every call is Unsupported.

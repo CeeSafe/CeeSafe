@@ -1,4 +1,4 @@
-// ADR 0304 §2: a CU8x16 is FFI-safe, by value, through a pointer and in a @repr(C) struct; its bytes as an array are
+// ADR 0308 §2: a CU8x16 is FFI-safe, by value, through a pointer and in a @repr(C) struct; its bytes as an array are
 // not a parameter C can take (type-system.md §28.3).
 @repr(C)
 struct Saved {

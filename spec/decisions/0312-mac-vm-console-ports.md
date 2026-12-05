@@ -1,6 +1,6 @@
-# ADR 0308 — A macOS virtual machine's console ports
+# ADR 0312 — A macOS virtual machine's console ports
 
-- Status: **Accepted** by the owner, 2026-12-05 ("Accept as proposed"), its question as proposed. Extends ADR 0305
+- Status: **Accepted** by the owner, 2026-12-05 ("Accept as proposed"), its question as proposed. Extends ADR 0309
   (`MacVmConfig`, `MacVirtualMachine`). No language change.
 - Raised by CeeVM (`~/dev/CeeSafeApps/CeeVM`): its guest agent, a CeeSafe program in the guest, puts a resumed
   guest's clock right and reports the guest's addresses. In Linux and FreeBSD guests it talks to the engine over a
@@ -76,7 +76,7 @@ A machine without ports has no console device, as before.
 
 ## 5. Testing
 
-- The corpus: a run-pass where a configuration with ports is refused or unsupported as ADR 0305's test's are, and
+- The corpus: a run-pass where a configuration with ports is refused or unsupported as ADR 0309's test's are, and
   the calls are `Unsupported` in the interpreter.
 - On an Apple silicon Mac with an installed macOS guest (not in the corpus): CeeVM's macOS engine with the agent in
   the guest: its hello read through `readPort`, the time sent with `writePort` and set, after a suspend and a

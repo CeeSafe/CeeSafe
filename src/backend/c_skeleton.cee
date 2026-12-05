@@ -177,7 +177,7 @@ fn emitProgram(
     e.line("#endif")?;
     if (inSet(e.usedTypes, c.types.cu8x16)) {
         var block = Vector<u8>.create();
-        appendU8x16Typedef(mut block)?; // ADR 0304
+        appendU8x16Typedef(mut block)?; // ADR 0308
         e.b(block[..(block.length - 1)])?;
         e.emitNoCode()?;
     }

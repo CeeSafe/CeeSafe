@@ -1,4 +1,4 @@
-/* The C half of ffi/adr0304-u8x16.cee: keeps a file of 16-byte vectors, takes and gives them by value and through
+/* The C half of ffi/adr0308-u8x16.cee: keeps a file of 16-byte vectors, takes and gives them by value and through
    pointers, and calls CeeSafe's exports with vectors and a @repr(C) struct that holds one. */
 #include <stddef.h>
 #include <stdio.h>

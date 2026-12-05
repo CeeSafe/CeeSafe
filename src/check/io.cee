@@ -287,7 +287,7 @@ fn checkResourceMethod(
         ok = c.types.u64;
     } else if (isFile && sameText(text, "punchHole")) {
         function = bfFilePunchHole();
-        mutable = false; // positional, as writeAt: `borrow this` (ADR 0309)
+        mutable = false; // positional, as writeAt: `borrow this` (ADR 0313)
         arity = 2;
         ok = c.types.voidType;
     } else if (isFile && sameText(text, "setLength")) {
@@ -347,7 +347,7 @@ fn checkResourceMethod(
     var argument = none();
     var offset = none();
     if (arity == 2 && function == bfFilePunchHole()) {
-        // punchHole(offset, length) (ADR 0309): two u64s.
+        // punchHole(offset, length) (ADR 0313): two u64s.
         let u64Type = c.types.u64;
         let offsetSyntax = c.front.ast.at(arguments, 0);
         argument = checkExpr(c, offsetSyntax, u64Type)?;

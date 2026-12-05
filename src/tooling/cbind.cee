@@ -1103,7 +1103,7 @@ fn cbVectorOf(r: borrow mut CbReading, element: Slice<u8>, lanes: Slice<u8>, dep
     };
 }
 
-/// The script's VECTOR (ADR 0304): 0 when `c` is not a C vector type as clang spells it, else what cbVectorOf says.
+/// The script's VECTOR (ADR 0308): 0 when `c` is not a C vector type as clang spells it, else what cbVectorOf says.
 /// `__attribute__((ext_vector_type(N))) E` or `neon_vector_type`, GCC's `__attribute__((__vector_size__(N * sizeof(E))))
 /// E` (or of N bytes), and `E __attribute__((ext_vector_type(N)))`.
 fn cbVector(r: borrow mut CbReading, c: Slice<u8>, depth: u32) -> u32 {

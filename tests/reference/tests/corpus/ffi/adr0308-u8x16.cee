@@ -1,9 +1,9 @@
-// A 16-byte vector of bytes across the C boundary (ADR 0304): `CU8x16` by value to and from C, through a pointer C
+// A 16-byte vector of bytes across the C boundary (ADR 0308): `CU8x16` by value to and from C, through a pointer C
 // writes, as the member of an imported struct, and in a @repr(C) struct of CeeSafe's, which C lays out as the checker
 // does (the vector at a 16-byte aligned offset). The bytes come back as sent, lane 0 first. The C half,
-// adr0304-u8x16.c, keeps a file of vectors and calls the exports below.
+// adr0308-u8x16.c, keeps a file of vectors and calls the exports below.
 
-@header("adr0304-u8x16.types.h")
+@header("adr0308-u8x16.types.h")
 extern "C" {
     struct cv_file {
         count: u32;
@@ -12,7 +12,7 @@ extern "C" {
     }
 }
 
-@header("adr0304-u8x16.types.h")
+@header("adr0308-u8x16.types.h")
 extern "C" {
     fn cv_set(reg: i32, value: CU8x16) -> i32;
     fn cv_get(reg: i32, value: *mut CU8x16) -> i32;

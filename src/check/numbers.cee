@@ -321,7 +321,7 @@ fn checkFromBits(
     return c.expr(HirExpr.BuiltinCall(bfFloatFromBits(), list), floatType, span.start, span.end);
 }
 
-/// `CU8x16.of(bytes)` and `CU8x16.zero()` (ADR 0304 §2): C's 16-byte vector from a `[u8; 16]`, or of zeros.
+/// `CU8x16.of(bytes)` and `CU8x16.zero()` (ADR 0308 §2): C's 16-byte vector from a `[u8; 16]`, or of zeros.
 fn checkU8x16Function(c: borrow mut Checker, member: u32, arguments: Range, span: Span) -> Result<u32, AllocError> {
     let memberIdent = c.front.ast.idents[member as usize];
     let name = c.name(memberIdent.symbol);
@@ -331,7 +331,7 @@ fn checkU8x16Function(c: borrow mut Checker, member: u32, arguments: Range, span
         var message = Vector<u8>.create();
         appendText(mut message, "'CU8x16' has no static function ")?;
         appendQuotedName(mut message, c, memberIdent.symbol)?;
-        appendText(mut message, "; it has 'of' and 'zero' (ADR 0304)")?;
+        appendText(mut message, "; it has 'of' and 'zero' (ADR 0308)")?;
         c.error(undefinedName(), memberIdent.start, memberIdent.end, message)?;
         checkArgumentsLoosely(c, arguments)?;
         return c.errorResult(span.start, span.end);
@@ -358,7 +358,7 @@ fn checkU8x16Function(c: borrow mut Checker, member: u32, arguments: Range, span
     return c.expr(HirExpr.BuiltinCall(bfU8x16Of(), list), vectorType, span.start, span.end);
 }
 
-/// `v.bytes()` (ADR 0304 §2): the vector's 16 bytes as a `[u8; 16]`, lane 0 (the lowest address) first.
+/// `v.bytes()` (ADR 0308 §2): the vector's 16 bytes as a `[u8; 16]`, lane 0 (the lowest address) first.
 fn checkU8x16Method(
     c: borrow mut Checker,
     member: u32,
@@ -371,7 +371,7 @@ fn checkU8x16Method(
         var message = Vector<u8>.create();
         appendText(mut message, "'CU8x16' has no method ")?;
         appendQuotedName(mut message, c, memberIdent.symbol)?;
-        appendText(mut message, "; it has 'bytes' (ADR 0304)")?;
+        appendText(mut message, "; it has 'bytes' (ADR 0308)")?;
         c.error(undefinedName(), memberIdent.start, memberIdent.end, message)?;
         checkArgumentsLoosely(c, arguments)?;
         return c.errorResult(span.start, span.end);

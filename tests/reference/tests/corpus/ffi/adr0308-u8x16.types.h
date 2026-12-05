@@ -1,8 +1,8 @@
-/* The C types and functions ffi/adr0304-u8x16.cee uses (ADR 0304): 16-byte vectors of bytes, spelled as clang's
+/* The C types and functions ffi/adr0308-u8x16.cee uses (ADR 0308): 16-byte vectors of bytes, spelled as clang's
    `ext_vector_type` (Hypervisor.framework's hv_simd_fp_uchar16_t) and as GCC's `vector_size`, by value and through a
    pointer, and as a member of an imported struct. */
-#ifndef ADR0304_U8X16_TYPES_H
-#define ADR0304_U8X16_TYPES_H
+#ifndef ADR0308_U8X16_TYPES_H
+#define ADR0308_U8X16_TYPES_H
 
 #include <stdint.h>
 

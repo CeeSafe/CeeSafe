@@ -5547,6 +5547,20 @@ fn durableFileBuiltin(
     if (b == bfFileLength()) {
         return Ok(interpIoResult(c, resultType, truncate<i64>(contents.length), 0)?);
     }
+    if (b == bfFilePunchHole()) {
+        // ADR 0309: the range written as zeros (the interpreter frees no blocks), cut at the file's end.
+        let from = argumentInteger(it, c, n, frame, arguments, 1)?.magnitude;
+        let count = argumentInteger(it, c, n, frame, arguments, 2)?.magnitude;
+        var at = from;
+        while (at < (contents.length as u64) && at - from < count) {
+            contents[at as usize] = 0;
+            at += 1;
+        }
+        return match (replaceFile(path.view(), contents.view())) {
+            Ok() => Ok(interpIoResult(c, resultType, 0, 0)?),
+            Err(e) => Ok(interpIoResult(c, resultType, 0, errnoOf(e))?),
+        };
+    }
     let length = argumentInteger(it, c, n, frame, arguments, 1)?.magnitude;
     if ((contents.length as u64) > length) {
         contents.truncate(length as usize);

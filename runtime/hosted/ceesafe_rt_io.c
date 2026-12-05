@@ -1304,6 +1304,102 @@ cee_io_result ceesafe_fd_set_length(int32_t fd, uint64_t length) {
 #endif
 }
 
+#if defined(_WIN32)
+#include <winioctl.h> /* FSCTL_SET_SPARSE, FSCTL_SET_ZERO_DATA (ADR 0309) */
+#elif defined(__APPLE__)
+#include <sys/mount.h> /* fstatfs: the file system's block size, for F_PUNCHHOLE (ADR 0309) */
+#elif defined(__linux__) && defined(__has_include)
+#if __has_include(<linux/falloc.h>)
+#include <linux/falloc.h> /* FALLOC_FL_PUNCH_HOLE (ADR 0309) */
+#endif
+#endif
+/* ---- Giving a file's blocks back (ADR 0309) ------------------------------------------------------------------------
+ * `f.punchHole(offset, length)`: the range reads as zeros afterwards, the file's length unchanged (a range past the
+ * end is cut there), its whole blocks freed where the system can (macOS F_PUNCHHOLE on whole blocks of the file
+ * system, Linux fallocate PUNCH_HOLE, FreeBSD fspacectl, Windows FSCTL_SET_ZERO_DATA on a sparse file); the edges,
+ * and the whole range where no call frees it, written as zeros. */
+static cee_io_result cee_write_zeros(int32_t fd, uint64_t offset, uint64_t length) {
+    static const uint8_t zeros[65536];
+    while (length > 0) {
+        uint64_t n = length < sizeof zeros ? length : (uint64_t)sizeof zeros;
+        cee_io_result r = ceesafe_fd_write_at(fd, zeros, n, offset);
+        if (r.error != 0) return r;
+        offset += n;
+        length -= n;
+    }
+    return ceesafe_io_ok(0);
+}
+
+cee_io_result ceesafe_fd_punch_hole(int32_t fd, uint64_t offset, uint64_t length) {
+    if (length == 0) return ceesafe_io_ok(0);
+    if (offset > (uint64_t)INT64_MAX || length > (uint64_t)INT64_MAX - offset) return ceesafe_io_fail(EINVAL);
+    uint64_t size;
+#ifdef _WIN32
+    LARGE_INTEGER whole;
+    HANDLE handle = (HANDLE)_get_osfhandle(fd);
+    if (handle == INVALID_HANDLE_VALUE || !GetFileSizeEx(handle, &whole)) return ceesafe_io_fail(EBADF);
+    size = (uint64_t)whole.QuadPart;
+#else
+    struct stat st;
+    if (fstat(fd, &st) != 0) return ceesafe_io_errno();
+    size = (uint64_t)st.st_size;
+#endif
+    if (offset >= size) return ceesafe_io_ok(0);
+    if (length > size - offset) length = size - offset;
+#if defined(__APPLE__) && defined(F_PUNCHHOLE)
+    struct statfs fs;
+    uint64_t block = fstatfs(fd, &fs) == 0 && fs.f_bsize > 0 ? (uint64_t)fs.f_bsize : 4096u;
+    uint64_t start = (offset + block - 1) / block * block;
+    uint64_t end = (offset + length) / block * block;
+    if (end > start) {
+        fpunchhole_t hole;
+        memset(&hole, 0, sizeof hole);
+        hole.fp_offset = (off_t)start;
+        hole.fp_length = (off_t)(end - start);
+        int r;
+        do {
+            r = fcntl(fd, F_PUNCHHOLE, &hole);
+        } while (r < 0 && errno == EINTR);
+        if (r == 0) {
+            cee_io_result head = cee_write_zeros(fd, offset, start - offset);
+            if (head.error != 0) return head;
+            return cee_write_zeros(fd, end, offset + length - end);
+        }
+        if (errno != ENOTSUP && errno != EINVAL && errno != EOPNOTSUPP) return ceesafe_io_errno();
+    }
+    return cee_write_zeros(fd, offset, length);
+#elif defined(__linux__) && defined(FALLOC_FL_PUNCH_HOLE)
+    int r;
+    do {
+        r = fallocate(fd, FALLOC_FL_PUNCH_HOLE | FALLOC_FL_KEEP_SIZE, (off_t)offset, (off_t)length);
+    } while (r < 0 && errno == EINTR);
+    if (r == 0) return ceesafe_io_ok(0);
+    if (errno != EOPNOTSUPP && errno != ENOSYS) return ceesafe_io_errno();
+    return cee_write_zeros(fd, offset, length);
+#elif defined(__FreeBSD__) && defined(SPACECTL_DEALLOC)
+    struct spacectl_range range = { (off_t)offset, (off_t)length };
+    int r;
+    do {
+        r = fspacectl(fd, SPACECTL_DEALLOC, &range, 0, &range);
+    } while (r < 0 && errno == EINTR);
+    if (r == 0) return ceesafe_io_ok(0);
+    if (errno != EOPNOTSUPP && errno != ENOSYS && errno != EINVAL) return ceesafe_io_errno();
+    return cee_write_zeros(fd, offset, length);
+#elif defined(_WIN32)
+    DWORD bytes = 0;
+    (void)DeviceIoControl(handle, FSCTL_SET_SPARSE, NULL, 0, NULL, 0, &bytes, NULL);
+    FILE_ZERO_DATA_INFORMATION zero;
+    zero.FileOffset.QuadPart = (LONGLONG)offset;
+    zero.BeyondFinalZero.QuadPart = (LONGLONG)(offset + length);
+    if (DeviceIoControl(handle, FSCTL_SET_ZERO_DATA, &zero, sizeof zero, NULL, 0, &bytes, NULL)) {
+        return ceesafe_io_ok(0);
+    }
+    return cee_write_zeros(fd, offset, length);
+#else
+    return cee_write_zeros(fd, offset, length);
+#endif
+}
+
 /* ---- Listeners that can be shut down (ADR 0126; type-system.md §26.4) --------------------
  * `listener.shutdown()` makes the `accept` another thread waits in, and every later one, return ECONNABORTED. Closing
  * the socket under a waiting thread would not do: its number may name another file by the time that thread uses it.

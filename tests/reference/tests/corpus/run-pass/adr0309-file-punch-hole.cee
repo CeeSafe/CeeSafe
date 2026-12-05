@@ -1,0 +1,40 @@
+// Giving a file's blocks back (ADR 0309): a range punched across block edges reads back as zeros, the bytes around it
+// as they were, the length the same; a range past the end is cut there. Compiled, the system frees the whole blocks
+// (APFS, ext4, ...) or writes zeros; interpreted, zeros are written: the reading is the same.
+
+fn check() -> Result<StringView, IoError> {
+    let path = "adr0309-punch-hole.tmp";
+    var file = File.create(path)?;
+    var data = Vector<u8>.create();
+    for (i in 0..65536usize) {
+        data.push(truncate<u8>(i % 251 + 1))!;
+    }
+    file.write(data.view())?;
+    var f = File.openReadWrite(path)?;
+    f.punchHole(1000, 20000)?;          // from inside the first block to inside the fifth
+    f.punchHole(65000, 10000)?;         // past the end: cut at 65536
+    f.punchHole(70000, 10)?;            // wholly past the end: nothing
+    let length = f.length()?;
+    var back = [0u8; 65536];
+    let n = f.readAt(mut back[..], 0)?;
+    let _ = File.remove(path);
+    if (length != 65536 || n != 65536) {
+        return Ok("length changed");
+    }
+    for (i in 0..65536usize) {
+        let punched = (i >= 1000 && i < 21000) || i >= 65000;
+        let want = if (punched) 0u8 else truncate<u8>(i % 251 + 1);
+        if (back[i] != want) {
+            return Ok("wrong bytes");
+        }
+    }
+    return Ok("zeros where punched, the rest kept");
+}
+
+fn main() {
+    Console.writeLine(match (check()) {
+        Ok(text) => text,
+        Err(e) => e.message(),
+    });
+}
+// expect-stdout: zeros where punched, the rest kept

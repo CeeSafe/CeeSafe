@@ -143,6 +143,7 @@ name that is not UTF-8.
 | `f.readAt(mut buffer, offset)`, `f.writeAt(bytes, offset)` | positional: `usize` (0 past the end); every byte or an error |
 | `f.syncData()`, `f.syncAll()` | durable on disk (`F_FULLFSYNC` on Apple systems); after a failed sync the file's durable contents are unknown |
 | `f.length()`, `f.setLength(n)` | `u64`; truncate or zero-extend |
+| `f.punchHole(offset, length)` | the range reads as zeros, its blocks given back where the system can (ADR 0309) |
 | `File.rename(from, to)`, `Directory.sync(path)` | atomic replace; make a directory's entries durable |
 | `File.link(existing, new)` | a second name (a hard link) for a file; `AlreadyExists` if `new` exists (ADR 0255) |
 | `Directory.space(path)` | the volume's `total`, `free` and `available` bytes (ADR 0077) |

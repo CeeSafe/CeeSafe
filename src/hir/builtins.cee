@@ -270,10 +270,12 @@ fn bfU8x16Of() -> u32 => 180;
 fn bfU8x16Zero() -> u32 => 181;
 /// `v.bytes()` (ADR 0304 §2): the vector's bytes as a `[u8; 16]`, lane 0 first.
 fn bfU8x16Bytes() -> u32 => 182;
+/// `f.punchHole(offset, length)` (ADR 0309): the range reads as zeros, its blocks given back where the system can.
+fn bfFilePunchHole() -> u32 => 183;
 
 /// Whether `b` is one of ADR 0075 §2.1's file builtins, or a later open of a file for reading and writing.
 fn isDurableFileBuiltin(b: u32) -> bool =>
-    (b >= bfFileOpenReadWrite() && b <= bfFileOpenRegular()) || b == bfFileCreateReadWrite();
+    (b >= bfFileOpenReadWrite() && b <= bfFileOpenRegular()) || b == bfFileCreateReadWrite() || b == bfFilePunchHole();
 
 /// The member's name, by declaration index.
 fn builtinFunctionName(index: u32) -> StringView => match (index) {
@@ -460,6 +462,7 @@ fn builtinFunctionName(index: u32) -> StringView => match (index) {
     180 => "U8x16Of",
     181 => "U8x16Zero",
     182 => "U8x16Bytes",
+    183 => "FilePunchHole",
     1000 => "AsyncPark",
     1001 => "AsyncSpawn",
     1002 => "AsyncScopeWait",

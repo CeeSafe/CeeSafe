@@ -285,6 +285,11 @@ fn checkResourceMethod(
         function = bfFileLength();
         mutable = false; // positional and whole-file calls leave the position alone: `borrow this` (ADR 0075 §8)
         ok = c.types.u64;
+    } else if (isFile && sameText(text, "punchHole")) {
+        function = bfFilePunchHole();
+        mutable = false; // positional, as writeAt: `borrow this` (ADR 0309)
+        arity = 2;
+        ok = c.types.voidType;
     } else if (isFile && sameText(text, "setLength")) {
         function = bfFileSetLength();
         mutable = false; // positional and whole-file calls leave the position alone: `borrow this` (ADR 0075 §8)
@@ -341,7 +346,14 @@ fn checkResourceMethod(
     }
     var argument = none();
     var offset = none();
-    if (arity == 2) {
+    if (arity == 2 && function == bfFilePunchHole()) {
+        // punchHole(offset, length) (ADR 0309): two u64s.
+        let u64Type = c.types.u64;
+        let offsetSyntax = c.front.ast.at(arguments, 0);
+        argument = checkExpr(c, offsetSyntax, u64Type)?;
+        let lengthSyntax = c.front.ast.at(arguments, 1);
+        offset = checkExpr(c, lengthSyntax, u64Type)?;
+    } else if (arity == 2) {
         // readAt(mut buffer, offset) and writeAt(bytes, offset) (ADR 0075 §2.1).
         let u8Type = c.types.u8;
         let u64Type = c.types.u64;

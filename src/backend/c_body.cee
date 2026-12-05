@@ -2576,6 +2576,7 @@ fn appendBuiltinRvalue(
             if (b == bfFileReadAt()) "ceesafe_fd_read_at(*"
                 else if (b == bfFileWriteAt()) "ceesafe_fd_write_at(*"
                 else if (b == bfFileSetLength()) "ceesafe_fd_set_length(*"
+                else if (b == bfFilePunchHole()) "ceesafe_fd_punch_hole(*"
                 else if (b == bfFileLength()) "ceesafe_fd_length(*"
                 else "ceesafe_fd_sync(*",
         )?;
@@ -2591,6 +2592,13 @@ fn appendBuiltinRvalue(
             appendBytes(mut call, offset.view())?;
         } else if (b == bfFileSetLength()) {
             let length = operandText(e, c, n, sources, f, n.at(arguments, 1))?;
+            appendText(mut call, ", ")?;
+            appendBytes(mut call, length.view())?;
+        } else if (b == bfFilePunchHole()) {
+            let offset = operandText(e, c, n, sources, f, n.at(arguments, 1))?;
+            let length = operandText(e, c, n, sources, f, n.at(arguments, 2))?;
+            appendText(mut call, ", ")?;
+            appendBytes(mut call, offset.view())?;
             appendText(mut call, ", ")?;
             appendBytes(mut call, length.view())?;
         } else if (b == bfFileSyncData() || b == bfFileSyncAll()) {

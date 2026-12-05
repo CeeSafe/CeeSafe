@@ -3481,6 +3481,12 @@ ADR 0221's; one that names the first twenty-three does not cover `SymbolicLink`:
     clean, so a later successful sync proves nothing about the earlier writes. A program that needs durability treats
     the file as failed.
   - `f.length()`: `u64`; `f.setLength(n: u64)` shrinks the file or extends it with zeros.
+  - `f.punchHole(offset: u64, length: u64)` (ADR 0309): afterwards the range reads as zeros and the length is
+    unchanged (a range past the end is cut there); the whole blocks within it are given back to the file system
+    where the system can (macOS `fcntl(F_PUNCHHOLE)` on APFS, Linux `fallocate(FALLOC_FL_PUNCH_HOLE)`, FreeBSD
+    `fspacectl(SPACECTL_DEALLOC)`, Windows `FSCTL_SET_ZERO_DATA` on a sparse file), the edges written as zeros, and the
+    whole range written as zeros where nothing frees it; never `Unsupported` for a file it can write. The interpreter
+    writes the zeros.
   - Each takes `borrow this` (since ADR 0075 §8; 0.19.0 took `borrow mut this`): none moves the position `read` and
     `write` use, so a file shared by reference can be read and synced. Interrupted calls are retried. On Windows, an
     `OVERLAPPED` offset would move the handle's own position, so `readAt` and `writeAt` transfer through a second

@@ -1506,6 +1506,9 @@ static int32_t rt_init(const ceesafe_config *config, bool generated_main) {
         if (given.allocator != NULL) {
             ceesafe_platform_use_allocator(given.allocator);
         }
+        if (generated_main) {
+            ceesafe_platform_heap_tune(); /* ADR 0307: the process is the program's, not an embedding host's */
+        }
         error = copy_arguments(given.argc, given.argv, &arguments);
         rt_initializing = 0u;
         if (error != 0) {

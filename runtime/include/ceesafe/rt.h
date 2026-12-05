@@ -1153,6 +1153,8 @@ void *ceesafe_platform_realloc(void *p, size_t size);
 void ceesafe_platform_free(void *p);
 /* A configuration number from the environment; 0 if absent or not a number (hosted test builds). */
 uint64_t ceesafe_platform_config(const char *name);
+/* ADR 0307: glibc's heap thresholds for a program's own main (nothing elsewhere, or when the environment sets them). */
+void ceesafe_platform_heap_tune(void);
 /* Set (relaxed) by the platform's allocation functions at their first success: ceesafe_init's CEESAFE_INIT_LATE
    (ADR 0088 §2.2). */
 extern uint32_t ceesafe_rt_allocated;

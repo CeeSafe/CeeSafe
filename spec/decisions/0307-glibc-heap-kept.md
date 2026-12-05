@@ -1,6 +1,7 @@
 # ADR 0307 — On glibc, a program's heap keeps a few MiB it has freed, so a large block is not faulted in again
 
-- Status: **Proposed**, 2026-12-05. Found while working on httpserver's handoff tasks 4 and 5 (h2c `/64k` on few
+- Status: **Accepted** by the owner, 2026-12-05 ("I accept ADR 0307 and Web ADR 0029. Go ahead"): §7's three
+  questions as recommended. Proposed the same day. Found while working on httpserver's handoff tasks 4 and 5 (h2c `/64k` on few
   connections, and the memory of gathered writes): the run-to-run swings of those numbers are the C library's heap,
   not CeeSafe.Web's code.
 - Scope: the hosted runtime's start in a program's own `main` (`ceesafe_rt_init_main`, ADR 0088 §2.2), on Linux with
@@ -128,3 +129,24 @@ ROADMAP §10.
 2. 1 MiB for `mmap` and 4 MiB for trimming? Recommended: yes; 1 MiB trimming was enough at 16 connections and
    512 KiB was not, so 4 MiB leaves room for more connections at little cost.
 3. The opt-out `CEESAFE_MALLOC_DEFAULTS=1`, and the environment's glibc settings respected (§2.2)? Recommended: yes.
+
+## 8. Implementation notes (2026-12-05)
+
+- `ceesafe_platform_heap_tune()` in `runtime/hosted/ceesafe_rt_hosted.c` (declared in `rt.h`), called by `rt_init`
+  only for the generated `main`, before argv is copied. Under `__linux__ && __GLIBC__` (not Android); elsewhere it does
+  nothing. `CEESAFE_MALLOC_DEFAULTS` counts as set whatever its value. `GLIBC_TUNABLES` is searched for
+  `glibc.malloc.` without `<string.h>`.
+- `tools/heap_check.py`, in the contract suite as `heap` (it reports and passes where the C library is not glibc). On
+  `rq` (glibc 2.39): 122 faults as built; 47 952 with `CEESAFE_MALLOC_DEFAULTS=1`; 47 951 with
+  `MALLOC_TRIM_THRESHOLD_=131072`; 47 953 with `GLIBC_TUNABLES=glibc.malloc.trim_threshold=131072`.
+- Measured on `rq` as in §1.1: httpserver's bench built by 0.95.51 (A) and by this branch (B), interleaved, three
+  rounds, requests a second and faults:
+
+| | A (0.95.51) | B (this ADR) |
+|---|---|---|
+| HTTP/1.1 `/stream`, 16 connections | 2 134, 2 125, 2 140; 149 549 to 185 341 faults | **2 306, 2 296, 2 306**; 1 224 to 1 246 |
+| h2c `/64k`, 16 connections | 12 798, 20 632, 21 043; 23 041 to 1 119 267 | **21 621, 21 541, 21 466**; 829 to 843 |
+| h2c `/64k`, 128 connections | 18 311, 16 531, 17 690 | 18 338, 18 155, 16 678 (within noise) |
+| h2c `/small`, 16 connections | 47 493, 48 429, 48 547 | 48 287, 47 636, 47 870 (no change) |
+
+  Peak memory moved by less than 1.5 MiB in each row.

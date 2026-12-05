@@ -289,6 +289,36 @@ size_t ceesafe_platform_block_size(void *p) {
 #endif
 }
 
+/* ADR 0307: on glibc, blocks under 1 MiB come from the heap and its top goes back to the kernel only past 4 MiB free,
+   so a large block freed and allocated again is not faulted in each time (glibc's dynamic thresholds trim the top at
+   128 KiB). Not when the environment speaks to glibc's allocator itself, nor with CEESAFE_MALLOC_DEFAULTS=1. */
+void ceesafe_platform_heap_tune(void) {
+#if defined(__linux__) && defined(__GLIBC__) && !defined(__ANDROID__)
+    static const char *const own[] = {"MALLOC_MMAP_THRESHOLD_", "MALLOC_TRIM_THRESHOLD_", "MALLOC_TOP_PAD_",
+                                      "MALLOC_MMAP_MAX_", "CEESAFE_MALLOC_DEFAULTS"};
+    for (size_t i = 0u; i < sizeof own / sizeof own[0]; i++) {
+        if (getenv(own[i]) != NULL) {
+            return;
+        }
+    }
+    const char *tunables = getenv("GLIBC_TUNABLES");
+    if (tunables != NULL) {
+        static const char key[] = "glibc.malloc.";
+        for (const char *at = tunables; *at != '\0'; at++) {
+            size_t k = 0u;
+            while (key[k] != '\0' && at[k] == key[k]) {
+                k++;
+            }
+            if (key[k] == '\0') {
+                return;
+            }
+        }
+    }
+    (void)mallopt(M_MMAP_THRESHOLD, 1024 * 1024);
+    (void)mallopt(M_TRIM_THRESHOLD, 4 * 1024 * 1024);
+#endif
+}
+
 uint64_t ceesafe_platform_config(const char *name) {
     const char *text = getenv(name);
     if (text == NULL) {

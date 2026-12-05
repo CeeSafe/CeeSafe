@@ -1183,6 +1183,13 @@ Heap (M3b):
   `CEESAFE_FAIL_ALLOC_AT`, or `ceesafec test`'s `ceesafe_test_begin`. That is decided before the program's first
   allocation and never changes afterwards. Without any of them, an allocation, reallocation or free touches no
   counter, and so makes no atomic operation.
+- **glibc's heap thresholds** (ADR 0307; hosted, Linux with glibc): a program's own `main` (`ceesafe_rt_init_main`,
+  never an embedding host's `ceesafe_init`) calls `mallopt(M_MMAP_THRESHOLD, 1 MiB)` and `mallopt(M_TRIM_THRESHOLD,
+  4 MiB)` before it copies argv, so a block under 1 MiB comes from the heap and the heap's top goes back to the kernel
+  only past 4 MiB free: a large block freed and allocated again is not faulted in each time. Not when the environment
+  sets `MALLOC_MMAP_THRESHOLD_`, `MALLOC_TRIM_THRESHOLD_`, `MALLOC_TOP_PAD_`, `MALLOC_MMAP_MAX_` or a
+  `glibc.malloc.` tunable in `GLIBC_TUNABLES`, nor with `CEESAFE_MALLOC_DEFAULTS` set (glibc's own defaults).
+  `tools/heap_check.py` counts the page faults.
 
 
 - `ceesafe_panic(kind, src)`: `noreturn`. Provided by the profile: hosted (the host's panic hook if one was given to

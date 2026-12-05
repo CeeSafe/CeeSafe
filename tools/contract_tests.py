@@ -185,6 +185,7 @@ def main():
             ("sendfile", py + [f"{HERE}/sendfile_check.py", "--compiler", cee]),
             ("udp", py + [f"{HERE}/udp_check.py", "--compiler", cee]),
             ("clock", py + [f"{HERE}/clock_check.py", "--compiler", cee]),
+            ("heap", py + [f"{HERE}/heap_check.py", "--compiler", cee]),  # ADR 0307 (glibc; passes elsewhere)
             ("random", py + [f"{HERE}/random_check.py", "--compiler", cee]),
             # Aes256Gcm (ADR 0135) on the long list of cases, compiled only (the corpus has the short one).
             ("cipher", py + [f"{HERE}/aes_gcm_check.py", "--compiler", cee]),

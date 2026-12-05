@@ -6,9 +6,10 @@
  * C type (Apple silicon only: no _stret sends). AppKit is loaded by runWindow alone.
  *
  * The framework answers through completion blocks. Each call that waits for one makes an operation (`cee_vz_op`)
- * whose first member is the block: a constant without captures (BLOCK_IS_GLOBAL, as ceesafe_rt_notify.c makes them,
- * so _Block_copy gives it back unchanged), whose function finds its operation from the block's own address. The
- * operation is freed by its waiter once the block has run.
+ * whose first member is the block, without captures, whose function finds its operation from the block's own address.
+ * Unlike the constant blocks of ceesafe_rt_notify.c (BLOCK_IS_GLOBAL, never freed), an operation is a heap block of
+ * the Block ABI with a reference count (cee_vz_op_new): its waiter gives up its reference once the block has run, and
+ * the memory goes when the framework has given up its own.
  *
  * Threads. A machine lives on the main queue (a VZVirtualMachineView needs it): it is made, driven and dropped there.
  * A call on the main thread runs at once, and its waits run the main run loop, which serves the main queue (the
@@ -97,7 +98,8 @@ static struct {
     void *(*task_create)(const void *);
     const void *(*task_value)(void *, const void *, void *);
     const void *const *cf_true;
-    void *global_block;
+    void *malloc_block;            /* _NSConcreteMallocBlock: an operation's block is a heap block */
+    void (*block_release)(const void *);
     cee_id delegate; /* the machines' and the windows' delegate: one object of CeeSafeVZDelegate */
 } cee_vz;
 
@@ -359,14 +361,16 @@ static int cee_vz_load(void) {
             cee_vz.task_create = (void *(*)(const void *))cee_vz_symbol(security, "SecTaskCreateFromSelf");
             cee_vz.task_value =
                 (const void *(*)(void *, const void *, void *))cee_vz_symbol(security, "SecTaskCopyValueForEntitlement");
-            cee_vz.global_block = dlsym(RTLD_DEFAULT, "_NSConcreteGlobalBlock");
+            cee_vz.malloc_block = dlsym(RTLD_DEFAULT, "_NSConcreteMallocBlock");
+            cee_vz.block_release = (void (*)(const void *))cee_vz_symbol(RTLD_DEFAULT, "_Block_release");
             if (cee_vz.get_class != NULL && cee_vz.sel != NULL && cee_vz.send != NULL && cee_vz.allocate_class != NULL &&
                 cee_vz.add_method != NULL && cee_vz.register_class != NULL && cee_vz.get_protocol != NULL &&
                 cee_vz.add_protocol != NULL && cee_vz.pool_push != NULL && cee_vz.pool_pop != NULL &&
                 cee_vz.sync_f != NULL && cee_vz.main_queue != NULL && cee_vz.run_in_mode != NULL &&
                 cee_vz.default_mode != NULL && cee_vz.main_loop != NULL && cee_vz.wake != NULL &&
                 cee_vz.cf_release != NULL && cee_vz.cf_true != NULL && cee_vz.task_create != NULL &&
-                cee_vz.task_value != NULL && cee_vz.global_block != NULL &&
+                cee_vz.task_value != NULL && cee_vz.malloc_block != NULL &&
+                cee_vz.block_release != NULL &&
                 cee_vz.get_class("VZMacPlatformConfiguration") != NULL /* macOS 12 */) {
                 void *pool = cee_vz.pool_push();
                 if (cee_vz_msg_bool(cee_vz_cls("VZVirtualMachine"), "isSupported")) {
@@ -529,14 +533,20 @@ static void cee_vz_on_image(struct cee_vz_op *op, cee_id image, cee_id error) {
     pthread_mutex_unlock(&cee_vz_lock);
 }
 
-/* A new operation whose block calls `invoke` (cee_vz_on_done or cee_vz_on_image), or NULL. */
+/* A new operation whose block calls `invoke` (cee_vz_on_done or cee_vz_on_image), or NULL. The block is a heap block
+   of the Block ABI holding one reference, the runtime's (BLOCK_NEEDS_FREE, a count of 1): the framework's copies take
+   their own, and the runtime gives its up with cee_vz_op_drop once it has read what the block learnt; libBlocks frees
+   the memory (with free: it was calloc'd) when the last is given up. The framework keeps blocks that wrap this one
+   until after it has run, and releases them then: memory freed while they hold it, as a "global" block freed by the
+   runtime was, is read by that release (a crash in _Block_release, or heap corruption that surfaced later in
+   -[VZMacPlatformConfiguration validate]; seen twice in CeeVM's installs, 2026-12-04 and 05). */
 static struct cee_vz_op *cee_vz_op_new(int slot, int kind, int image) {
     struct cee_vz_op *op = (struct cee_vz_op *)calloc(1, sizeof *op);
     if (op == NULL) {
         return NULL;
     }
-    op->isa = cee_vz.global_block;
-    op->flags = 1 << 28; /* BLOCK_IS_GLOBAL */
+    op->isa = cee_vz.malloc_block;
+    op->flags = (1 << 24) | 2; /* BLOCK_NEEDS_FREE; a reference count of 1 (counted in twos) */
     op->descriptor = &cee_vz_op_descriptor;
     if (image) {
         void (*f)(struct cee_vz_op *, cee_id, cee_id) = cee_vz_on_image;
@@ -550,14 +560,19 @@ static struct cee_vz_op *cee_vz_op_new(int slot, int kind, int image) {
     return op;
 }
 
-/* Waits for an operation's block, then frees it: its result, its text left as this thread's message. */
+/* Gives up the runtime's reference to an operation's block (not used after). */
+static void cee_vz_op_drop(struct cee_vz_op *op) {
+    cee_vz.block_release(op);
+}
+
+/* Waits for an operation's block, then drops it: its result, its text left as this thread's message. */
 static int64_t cee_vz_op_finish(struct cee_vz_op *op) {
     cee_vz_wait_for(&op->done, UINT32_MAX);
     int64_t result = op->result;
     if (result < 0) {
         cee_vz_fail(0, op->text);
     }
-    free(op);
+    cee_vz_op_drop(op);
     return result;
 }
 
@@ -778,7 +793,7 @@ static int64_t cee_vz_image(const char *path, uint8_t *info, uint64_t capacity) 
     if (result < 0) {
         cee_vz_fail(0, op->text);
     }
-    free(op);
+    cee_vz_op_drop(op);
     if (result < 0) {
         return result;
     }
@@ -1569,7 +1584,9 @@ static void cee_vz_install_work(void *context) {
                                                          cee_vz_file_url(i->ipsw))
                                       : NULL;
         if (installer == NULL) {
-            free(op);
+            if (op != NULL) {
+                cee_vz_op_drop(op);
+            }
             i->result = -ENOMEM;
             cee_vz_copy(i->text, sizeof i->text, "no installer was made");
         } else {
@@ -2200,11 +2217,11 @@ void ceesafe_vz_close(int64_t handle) {
     cee_vz_slots[ask.slot].install = NULL;
     pthread_mutex_unlock(&cee_vz_lock);
     if (install != NULL) {
-        /* An install still running: cancelled, and waited for (its block must not outlive its operation). */
+        /* An install still running: cancelled, and waited for a while; the runtime's reference is given up either way
+           (the framework holds its own until the block has run). */
         cee_vz_on_main(cee_vz_cancel_work, &ask);
-        if (cee_vz_wait_for(&install->done, 20000u)) {
-            free(install);
-        } /* else the operation is kept, as the block may still run */
+        cee_vz_wait_for(&install->done, 20000u);
+        cee_vz_op_drop(install);
     }
     cee_vz_control(ask.slot, 8, NULL); /* stopped at once, if it can be */
     cee_vz_on_main(cee_vz_forget_work, &ask);

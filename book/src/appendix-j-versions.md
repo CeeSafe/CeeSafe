@@ -25,10 +25,11 @@ A package can state the oldest compiler it builds with, as `ceesafec = ">=0.42.0
 compiler then refuses it with a message that names the version it needs.
 [Dependencies and the lock file](./ch07-04-dependencies) covers that line.
 
-## Releases 0.25.0 to 0.95.61
+## Releases 0.25.0 to 0.95.62
 
 | Release | Date | Added | Sections |
 |---|---|---|---|
+| 0.95.62 | 2026-12-06 | The host's USB devices (ADR 0322): `UsbHost` lists the devices plugged in and opens one, taking it from its system driver when asked (root on macOS); its descriptors, configuration, and control, bulk and interrupt transfers; given back when dropped. macOS (IOKit); `Unsupported` elsewhere. | ADR 0322 |
 | 0.95.61 | 2026-12-06 | A window without the pointer (ADR 0321): `WindowCursor.Hidden` shows no pointer over the window's content, for a program that draws its own (a virtual machine's guest, a game); the system's is back over the frame and outside. | ADR 0321 |
 | 0.95.60 | 2026-12-06 | Call video from several people (ADR 0317): `CallVideo.showFrom(stream, accessUnit)`, `placeStream(stream, box)` and `endStream(stream)` give a call up to four remote streams, each with its own decoder and view (iOS and macOS an AVSampleBufferDisplayLayer and format each, Android a MediaCodec, thread and SurfaceView each), under the preview; `show` and `place` are stream 0. Marivil's port shows a group's video call with it, a tile a member. | ADR 0317 |
 | 0.95.59 | 2026-12-06 | One isolated child cancelled (ADR 0319): `set.cancel(number)` cancels the task set's isolated child that `spawnIsolated` or `trySpawnIsolated` numbered, and every task under it, where they wait, as the set's own cancellation would and no other; false once it has ended or trapped, for 0, and for another set's number. CeeSafe.Web's HTTP/2 streams use it to stop a handler on the client's reset without a race and a channel per stream (Web ADR 0031). | ADR 0319 |

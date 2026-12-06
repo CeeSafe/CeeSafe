@@ -87,5 +87,6 @@ match (Notifications.opened()) {        // never waits; each tap once
 - Marivil's port, built with this branch's compiler: its engine asks `opened()` four times a second and opens the
   tapped chat; its phone test opens a chat by its notification, and a call's notice opens none. Its 40 tests pass
   against the test server. CeeUI's packer gives its APK `CallChoice` (`--notifications`).
-- Not yet run: on the owner's devices, a message's notification tapped with the port in the background (the Moto, the
-  iPhone), and a group call's notice tapped on the iPhone.
+- On the owner's iPhone (2026-12-07): the port in the background, a message's notification tapped opens its chat:
+  "It's perfect".
+- Not yet run: the Moto (Android's CallChoice path), and a group call's notice tapped on the iPhone.

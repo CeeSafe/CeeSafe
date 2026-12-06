@@ -25,10 +25,11 @@ A package can state the oldest compiler it builds with, as `ceesafec = ">=0.42.0
 compiler then refuses it with a message that names the version it needs.
 [Dependencies and the lock file](./ch07-04-dependencies) covers that line.
 
-## Releases 0.25.0 to 0.95.59
+## Releases 0.25.0 to 0.95.60
 
 | Release | Date | Added | Sections |
 |---|---|---|---|
+| 0.95.60 | 2026-12-06 | Call video from several people (ADR 0317): `CallVideo.showFrom(stream, accessUnit)`, `placeStream(stream, box)` and `endStream(stream)` give a call up to four remote streams, each with its own decoder and view (iOS and macOS an AVSampleBufferDisplayLayer and format each, Android a MediaCodec, thread and SurfaceView each), under the preview; `show` and `place` are stream 0. Marivil's port shows a group's video call with it, a tile a member. |
 | 0.95.59 | 2026-12-06 | One isolated child cancelled (ADR 0319): `set.cancel(number)` cancels the task set's isolated child that `spawnIsolated` or `trySpawnIsolated` numbered, and every task under it, where they wait, as the set's own cancellation would and no other; false once it has ended or trapped, for 0, and for another set's number. CeeSafe.Web's HTTP/2 streams use it to stop a handler on the client's reset without a race and a channel per stream (Web ADR 0031). |
 | 0.95.58 | 2026-12-06 | Frameless windows (ADR 0320): `WindowStyle.Frameless` opens an ordinary window without a title bar, a frame or the system's buttons, the program drawing all of it: it takes the keyboard, is in the Dock's list, the taskbar and the window switcher, and is placed by the program (`setFrame`). | ADR 0320 |
 | 0.95.57 | 2026-12-06 | Files dropped on and dragged out of a macOS virtual machine's window (ADR 0318): `MacVirtualMachine.nextDrop` gives the paths dropped on it; `offerDrag` gives what its window drags out when the pointer leaves the machine's view with the left button held, the runtime starting the drag from that event; `nextPromise`, `keepPromise` and `nextDragEnd` are ADR 0315's on the machine, on any thread. | ADR 0318 |

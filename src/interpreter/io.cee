@@ -3439,6 +3439,7 @@ fn asyncSetSpawn(
                 dead: false,
                 missed: false,
                 ended: false,
+                cancelled: false,
                 critical: 0,
                 crashedAt: it.asyncIsolateAt,
                 crashedSize: it.asyncIsolateSize,
@@ -3599,10 +3600,11 @@ struct InterpUnit {
     root: u32;  // its root's task index
     scope: u32; // the set its root is a child of
     dead: bool;
-    missed: bool;   // its crash did not fit in the watcher's channel
-    ended: bool;    // its root returned
-    critical: u32;  // Critical guards its tasks hold
-    crashedAt: u64; // the Result<void, E> its set is given, in a block of its own
+    missed: bool;    // its crash did not fit in the watcher's channel
+    ended: bool;     // its root returned
+    cancelled: bool; // `set.cancel` before its root started (ADR 0319): the root starts cancelled
+    critical: u32;   // Critical guards its tasks hold
+    crashedAt: u64;  // the Result<void, E> its set is given, in a block of its own
     crashedSize: usize;
     bound: u64;             // `spawnIsolatedBound`'s bound in ms for its tasks (ADR 0186), or 0
     allocated: Vector<u64>; // the heap blocks its tasks and those of the units inside it allocated (ADR 0175 amendment 2)
@@ -3879,12 +3881,17 @@ fn isolationService(it: borrow mut Interp, name: Slice<u8>, arguments: borrow Ve
         if (task == 0 || task > it.asyncUnits.length as u64) {
             return Ok(valueOf(0, 1));
         }
-        let unit = borrow it.asyncUnits[(task - 1) as usize];
-        if (unit.scope != scope || unit.dead || unit.ended || unit.root == none()) {
+        let u = (task - 1) as usize;
+        if (it.asyncUnits[u].scope != scope || it.asyncUnits[u].dead || it.asyncUnits[u].ended) {
             return Ok(valueOf(0, 1));
         }
-        let root = unit.root as usize;
-        it.asyncTasks[root].cancelled = true;
+        // A child not started yet (its root is made when the run takes its spawn) starts cancelled, as the native
+        // runtime's, whose task exists from the spawn, sees its own flag at its first wait.
+        it.asyncUnits[u].cancelled = true;
+        let root = it.asyncUnits[u].root;
+        if (root != none()) {
+            it.asyncTasks[root as usize].cancelled = true;
+        }
         it.asyncSetCancelled = true;
         return Ok(valueOf(1, 1));
     }
@@ -4481,6 +4488,9 @@ fn runTasks(
             // Its unit (ADR 0175): its own if it is an isolated child, else the task's that spawned it.
             if (spawn.unit != none()) {
                 it.asyncUnits[spawn.unit as usize].root = truncate<u32>(it.asyncTasks.length - 1);
+                if (it.asyncUnits[spawn.unit as usize].cancelled) {
+                    it.asyncTasks[it.asyncTasks.length - 1].cancelled = true; // cancelled before it started
+                }
                 it.asyncUnitOf.push(spawn.unit)!;
             } else {
                 let makerUnit = unitOfTask(it, first + k);

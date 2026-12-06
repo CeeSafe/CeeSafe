@@ -16,7 +16,7 @@ fn mapped(r: Result<void, AsyncError>) -> Result<void, E> => match (r) {
 };
 
 /// Puts `code` in `log` for the body to read: 1 a finished, 2 b cancelled, 3 c finished, 4 d cancelled, 5 e's shield
-/// done, 6 e cancelled after it.
+/// done, 6 e cancelled after it, 7 f cancelled before it first ran.
 fn note(log: borrow Channel<u32>, code: u32) {
     let _ = log.trySend(code);
 }
@@ -74,9 +74,18 @@ async fn shielded(log: Channel<u32>) -> Result<void, E> {
     return Ok();
 }
 
+/// Sleeps long; cancelled, says 7.
+async fn early(log: Channel<u32>) -> Result<void, E> {
+    match (await Timer.sleep(100000)) {
+        Err(AsyncError.Cancelled) => { note(borrow log, 7); }
+        _ => {}
+    }
+    return Ok();
+}
+
 async fn pause(ms: u64) -> Result<void, E> => mapped(await Timer.sleep(ms));
 
-async fn run(log: borrow Channel<u32>, answers: borrow mut [bool; 8]) -> Result<void, E> {
+async fn run(log: borrow Channel<u32>, answers: borrow mut [bool; 9]) -> Result<void, E> {
     var other: u64 = 0;
     let first = await Async.tasks(1, E.NoMemory, async (set) => {
         other = await set.spawnIsolated(E.Other, async move () => Ok())?;
@@ -99,6 +108,10 @@ async fn run(log: borrow Channel<u32>, answers: borrow mut [bool; 8]) -> Result<
         let d = await set.spawnIsolated(E.Other, async move () => await deep(l4))?;
         let l5 = log.clone();
         let e = await set.spawnIsolated(E.Other, async move () => await shielded(l5))?;
+        // Cancelled in the turn it was started, before it first ran.
+        let l6 = log.clone();
+        let f = await set.spawnIsolated(E.Other, async move () => await early(l6))?;
+        answers[8] = set.cancel(f);
         await pause(5)?;
         answers[0] = set.cancel(b);
         answers[1] = set.cancel(d);
@@ -116,7 +129,7 @@ async fn run(log: borrow Channel<u32>, answers: borrow mut [bool; 8]) -> Result<
 
 fn main() {
     let log = Channel<u32>.create(16)!;
-    var answers = [false; 8];
+    var answers = [false; 9];
     let started = Timer.now();
     let r = Async.run(run(borrow log, mut answers));
     let took = Timer.now() - started;
@@ -127,17 +140,17 @@ fn main() {
         Err(E.Cancelled) => "cancelled",
         Err(_) => "failed",
     });
-    Console.write("cancel b, d, e, 0, another set's: ");
+    Console.write("cancel b, d, e, 0, another set's:");
     for (i in 0..5) {
-        Console.write(if (answers[i]) "true " else "false ");
+        Console.write(if (answers[i]) " true" else " false");
     }
     Console.writeLine("");
-    Console.write("again b, then the finished a and c: ");
+    Console.write("again b, then the finished a and c:");
     for (i in 5..8) {
-        Console.write(if (answers[i]) "true " else "false ");
+        Console.write(if (answers[i]) " true" else " false");
     }
     Console.writeLine("");
-    var seen = [false; 7];
+    var seen = [false; 8];
     loop {
         match (log.tryRecv()) {
             Some(code) => { seen[code as usize] = true; },
@@ -156,6 +169,10 @@ fn main() {
     Console.write(seen[5]);
     Console.write(" ");
     Console.writeLine(seen[6]);
+    Console.write("f cancelled before it ran: ");
+    Console.write(answers[8]);
+    Console.write(" ");
+    Console.writeLine(seen[7]);
     Console.write("well before the long sleeps: ");
     Console.writeLine(took < 5000);
 }
@@ -167,4 +184,5 @@ fn main() {
 // expect-stdout: c finished: true
 // expect-stdout: d's race cancelled: true
 // expect-stdout: e's shield finished, then e cancelled: true true
+// expect-stdout: f cancelled before it ran: true true
 // expect-stdout: well before the long sleeps: true

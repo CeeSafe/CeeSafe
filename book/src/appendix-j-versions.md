@@ -25,10 +25,11 @@ A package can state the oldest compiler it builds with, as `ceesafec = ">=0.42.0
 compiler then refuses it with a message that names the version it needs.
 [Dependencies and the lock file](./ch07-04-dependencies) covers that line.
 
-## Releases 0.25.0 to 0.95.57
+## Releases 0.25.0 to 0.95.58
 
 | Release | Date | Added | Sections |
 |---|---|---|---|
+| 0.95.58 | 2026-12-06 | Frameless windows (ADR 0320): `WindowStyle.Frameless` opens an ordinary window without a title bar, a frame or the system's buttons, the program drawing all of it: it takes the keyboard, is in the Dock's list, the taskbar and the window switcher, and is placed by the program (`setFrame`). | ADR 0320 |
 | 0.95.57 | 2026-12-06 | Files dropped on and dragged out of a macOS virtual machine's window (ADR 0318): `MacVirtualMachine.nextDrop` gives the paths dropped on it; `offerDrag` gives what its window drags out when the pointer leaves the machine's view with the left button held, the runtime starting the drag from that event; `nextPromise`, `keepPromise` and `nextDragEnd` are ADR 0315's on the machine, on any thread. | ADR 0318 |
 | 0.95.56 | 2026-12-05 | A call to join, not answered (a group's call), shows quietly (ADR 0316): `IncomingCalls.offer(callId, title, text)` is Android's heads-up notification on its own "Calls to join" channel, without sound and with one vibration, whose Join gives `Answered` as `ring`'s Answer does; on iOS a local notification; `end` takes it away. | ADR 0316 |
 | 0.95.55 | 2026-12-05 | A program drags files out of its window (ADR 0315): `Window.startDrag` starts the system's drag of files that exist or of promises, items written once the drop has landed (`nextPromise` gives the path the target chose, `keepPromise` answers it, failed by itself after 10 minutes), and `nextDragEnd` says whether it was dropped; macOS (`NSFilePromiseProvider`), elsewhere `Unsupported`. | ADR 0315 |

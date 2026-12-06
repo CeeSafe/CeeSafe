@@ -8128,6 +8128,7 @@ The pointer's shape over the content.
 public enum WindowStyle {
     System,
     ProgramTitleBar,
+    Frameless,
     Panel,
 }
 ```

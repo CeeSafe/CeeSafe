@@ -1,0 +1,28 @@
+(program
+  (fn openFrameless () -> Result<Window, WindowError>
+    (block
+      (var window#0: Window = (try (call Window.openStyled "Frameless" 640:u32 400:u32 (WindowSurface.Frames) (WindowStyle.Frameless)):Result<Window, WindowError>):Window)
+      (let work#1: WindowArea = (call Window.workArea (borrow window#0)):WindowArea)
+      (expr (call Window.setFrame (borrow-mut window#0) (new WindowArea (x (+ (. work#1 x):f32 40:f32):f32) (y (+ (. work#1 y):f32 40:f32):f32) (width 640:f32) (height 400:f32))):bool)
+      (return (Result<Window, WindowError>.Ok window#0))
+    )
+  )
+  (fn describe ((style#0: WindowStyle)) -> StringView
+    (block
+      (return (value (match style#0 (arm System (block (yield "the system's title bar"))) (arm ProgramTitleBar (block (yield "the program's title bar"))) (arm Frameless (block (yield "no frame, an ordinary window"))) (arm Panel (block (yield "a panel"))))):StringView)
+    )
+  )
+  (fn main () -> void
+    (block
+      (expr (Console.writeLine (call describe (WindowStyle.Frameless)):StringView))
+      (match (call openFrameless):Result<Window, WindowError>
+        (arm Ok
+          (block)
+        )
+        (arm Err
+          (block)
+        )
+      )
+    )
+  )
+)

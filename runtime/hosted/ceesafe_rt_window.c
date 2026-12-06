@@ -506,6 +506,8 @@ struct cee_window {
     /* ADR 0293: a panel (WindowStyle.Panel: no frame, above other programs' windows, not taking the keyboard when
        shown, not in the taskbar or Dock), and whether the program has hidden the window (setVisible). */
     int panel, hidden;
+    /* A frameless window (ADR 0320): no title bar, frame or system buttons, otherwise an ordinary window. */
+    int frameless;
     /* The area the system's own buttons take in the program's bar, in points from the content's top left (macOS's
        traffic lights, with their margins); 0 by 0 where the program draws them. */
     float sys_buttons[4];
@@ -5855,6 +5857,7 @@ static struct {
        NSAccessibilityPostNotification and …WithUserInfo. NULL without them: the window then has no elements. */
     cee_id access_class;
     cee_id access_text_class; /* CeeSafeAccessText: a text field's element, which also answers for its text */
+    cee_id frameless_class; /* CeeSafeFramelessWindow (ADR 0320): a borderless NSWindow that may become key and main */
     void (*access_post)(cee_id, cee_id);
     void (*access_post_info)(cee_id, cee_id, cee_id);
     /* Drags out (ADR 0315): the one CeeSafeFilePromiseDelegate every promise's provider shares, and _Block_copy and
@@ -6518,6 +6521,13 @@ static signed char cee_mac_perform_drag(cee_id self, cee_sel cmd, cee_id info) {
     cee_mac_wake_perform(NULL);
     cee_objc.pool_pop(pool);
     return taken;
+}
+
+/* A frameless window's canBecomeKeyWindow and canBecomeMainWindow (ADR 0320). */
+static signed char cee_mac_frameless_yes(cee_id self, cee_sel cmd) {
+    (void)self;
+    (void)cmd;
+    return 1;
 }
 
 /* draggingUpdated: only when the pointer moves. */
@@ -7432,6 +7442,16 @@ static int cee_mac_load(void) {
         cee_objc.register_class(view);
     }
     cee_objc.view_class = view;
+    /* A frameless window (ADR 0320): a borderless NSWindow takes no keys unless its class says it may become key. */
+    cee_id frameless = cee_objc.allocate_class(cee_mac_cls("NSWindow"), "CeeSafeFramelessWindow", 0);
+    if (frameless == NULL) {
+        frameless = cee_mac_cls("CeeSafeFramelessWindow");
+    } else {
+        cee_objc.add_method(frameless, cee_mac_sel("canBecomeKeyWindow"), (cee_fn)cee_mac_frameless_yes, "c@:");
+        cee_objc.add_method(frameless, cee_mac_sel("canBecomeMainWindow"), (cee_fn)cee_mac_frameless_yes, "c@:");
+        cee_objc.register_class(frameless);
+    }
+    cee_objc.frameless_class = frameless;
     /* The promises' delegate (ADR 0315): one instance, kept for the program's life. */
     cee_objc.block_copy = (void *(*)(const void *))dlsym(RTLD_DEFAULT, "_Block_copy");
     cee_objc.block_release = (void (*)(const void *))dlsym(RTLD_DEFAULT, "_Block_release");
@@ -7622,12 +7642,17 @@ static int cee_native_open(struct cee_window *w, const char *title) {
     }
     void *pool = cee_objc.pool_push();
     cee_rect frame = {{0.0, 0.0}, {(double)w->width, (double)w->height}};
-    cee_id window = cee_send(cee_mac_cls(w->panel ? "NSPanel" : "NSWindow"), "alloc");
+    cee_id window = cee_send(w->panel ? cee_mac_cls("NSPanel")
+                                       : w->frameless && cee_objc.frameless_class != NULL ? cee_objc.frameless_class
+                                                                                          : cee_mac_cls("NSWindow"),
+                             "alloc");
     /* Titled, closable, miniaturizable, resizable; for the program's title bar (ADR 0206) also a full-size content
-       view; a panel (ADR 0293) borderless and non-activating; buffered backing. */
+       view; a panel (ADR 0293) borderless and non-activating; a frameless window (ADR 0320) borderless, of the class
+       that may become the key window; buffered backing. */
     w->program_bar = w->wants_bar;
-    unsigned long style = w->panel ? 1ul << 7 /* NSWindowStyleMaskNonactivatingPanel, borderless */
-                                   : 15ul | (w->program_bar ? 1ul << 15 /* FullSizeContentView */ : 0ul);
+    unsigned long style = w->panel       ? 1ul << 7 /* NSWindowStyleMaskNonactivatingPanel, borderless */
+                          : w->frameless ? 0ul      /* NSWindowStyleMaskBorderless */
+                                         : 15ul | (w->program_bar ? 1ul << 15 /* FullSizeContentView */ : 0ul);
     window = ((cee_id(*)(cee_id, cee_sel, cee_rect, unsigned long, unsigned long, signed char))cee_objc.send)(
         window, cee_mac_sel("initWithContentRect:styleMask:backing:defer:"), frame, style, 2ul, 0);
     if (window == NULL) {
@@ -7672,6 +7697,9 @@ static int cee_native_open(struct cee_window *w, const char *title) {
     if (w->panel) {
         cee_mac_panel(w, window, layer);
     } else {
+        if (w->frameless) {
+            cee_send_v_bool(window, "setHasShadow:", 1);
+        }
         cee_send_v(window, "center");
         cee_send_v_id(window, "makeKeyAndOrderFront:", NULL);
         cee_send_v_bool(cee_objc.app, "activateIgnoringOtherApps:", 1);
@@ -11296,8 +11324,9 @@ static int cee_native_open(struct cee_window *w, const char *title) {
     }
     /* A panel (ADR 0293): a popup without a frame, above other windows, left out of the taskbar and Alt+Tab, and not
        activated when shown or clicked. */
-    DWORD style = w->panel ? WS_POPUP : WS_OVERLAPPEDWINDOW;
-    DWORD extended = w->panel ? WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE : 0;
+    /* A frameless window (ADR 0320): a popup in the taskbar, activated as any window. */
+    DWORD style = w->panel ? WS_POPUP : w->frameless ? WS_POPUP | WS_CLIPCHILDREN : WS_OVERLAPPEDWINDOW;
+    DWORD extended = w->panel ? WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE : w->frameless ? WS_EX_APPWINDOW : 0;
     HWND hwnd = CreateWindowExW(extended, cee_win32_class, wide, style, CW_USEDEFAULT, CW_USEDEFAULT, 640, 480, NULL,
                                 NULL, instance, NULL);
     ceesafe_platform_free(wide);
@@ -22889,7 +22918,7 @@ static int cee_wl_open(struct cee_window *w, const char *title) {
     /* A program's own title bar (ADR 0206): no libdecor frame; a compositor that draws decorations is asked for none. */
     w->program_bar = w->wants_bar;
     /* A panel (ADR 0293) has no title bar at all: no libdecor frame, and none asked of the compositor. */
-    int bare = w->wants_bar || w->panel;
+    int bare = w->wants_bar || w->panel || w->frameless; /* and a frameless window (ADR 0320) */
     if (cee_wls.decor == NULL && !bare && cee_wls.decoration_manager == NULL && cee_wl_load_decor()) {
         cee_wl_cairo_plugin();
         /* Should libdecor still take its GTK plugin, GTK's accessibility bridge would make this process a second
@@ -23253,7 +23282,7 @@ static void cee_x_program_bar(struct cee_window *w, struct cee_x11 *n) {
     n->wm_menu = cee_x.intern_atom(n->display, "_GTK_SHOW_WINDOW_MENU", 0);
     n->wm_change_state = cee_x.intern_atom(n->display, "WM_CHANGE_STATE", 0);
     w->program_bar = w->wants_bar && cee_x_supports(n, n->wm_moveresize);
-    if (w->program_bar) {
+    if (w->program_bar || w->frameless) { /* a frameless window (ADR 0320): no decorations either */
         unsigned long hints[5] = {2ul /* decorations */, 0ul, 0ul /* none */, 0ul, 0ul};
         unsigned long motif = cee_x.intern_atom(n->display, "_MOTIF_WM_HINTS", 0);
         cee_x.change_property(n->display, n->window, motif, motif, 32, 0 /* PropModeReplace */,
@@ -24820,9 +24849,9 @@ static char *cee_window_cstring(const uint8_t *text, uint64_t length) {
 void *ceesafe_window_open(const uint8_t *title, uint64_t length, uint32_t width, uint32_t height, uint32_t surface,
                           int32_t *error) {
     *error = 0;
-    uint32_t style = surface >> 8; /* WindowStyle (ADR 0206; Panel, ADR 0293), above the surface's number */
+    uint32_t style = surface >> 8; /* WindowStyle (ADR 0206; Panel, ADR 0293; Frameless, ADR 0320), above the surface's */
     surface &= 0xffu;
-    if (style > 2u) {
+    if (style > 3u) {
         *error = CEE_WINDOW_UNSUPPORTED;
         return NULL;
     }
@@ -24852,6 +24881,7 @@ void *ceesafe_window_open(const uint8_t *title, uint64_t length, uint32_t width,
     w->external = surface == CEE_SURFACE_EXTERNAL;
     w->wants_bar = style == 1u;
     w->panel = style == 2u;
+    w->frameless = style == 3u;
     w->scale = 1.0f;
     w->focused = 1;
     w->text_input = -1;

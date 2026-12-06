@@ -1,0 +1,23 @@
+// ADR 0320: a frameless window, opened with the style and placed by the program (it has no title bar to hold).
+
+fn openFrameless() -> Result<Window, WindowError> {
+    var window = Window.openStyled("Frameless", 640, 400, WindowSurface.Frames, WindowStyle.Frameless)?;
+    let work = window.workArea();
+    let _ = window.setFrame(WindowArea { x: work.x + 40.0, y: work.y + 40.0, width: 640.0, height: 400.0 });
+    return Ok(window);
+}
+
+fn describe(style: WindowStyle) -> StringView => match (style) {
+    WindowStyle.System => "the system's title bar",
+    WindowStyle.ProgramTitleBar => "the program's title bar",
+    WindowStyle.Frameless => "no frame, an ordinary window",
+    WindowStyle.Panel => "a panel",
+};
+
+fn main() {
+    Console.writeLine(describe(WindowStyle.Frameless));
+    match (openFrameless()) {
+        Ok(_) => {}
+        Err(_) => {}
+    }
+}

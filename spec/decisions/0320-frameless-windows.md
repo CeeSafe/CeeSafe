@@ -1,6 +1,7 @@
 # ADR 0320 — Frameless windows
 
-- Status: **Proposed**, 2026-12-06. Raised by CeeVM: Coherence shows each of a Windows guest's windows as a Mac window
+- Status: **Accepted** by the owner, 2026-12-06 ("Yes, I approve ADR 0320"), §5's defaults; implemented the same day
+  (§7). Raised by CeeVM: Coherence shows each of a Windows guest's windows as a Mac window
   of its own, and the guest's window brings its own title bar and buttons; the owner, seeing the Mac's buttons over
   the guest's, asked for one set only, the guest's (2026-12-06). `WindowStyle` has the system's title bar, the
   program's (ADR 0206: the system's buttons stay), and a panel (ADR 0293: no frame, but it never takes the keyboard,
@@ -65,3 +66,13 @@
   has no title bar (its frame equals its content), is in the window list; `setFrame` places it.
 - The corpus: `check-pass` of the style's use.
 - CeeVM on the owner's Mac: Coherence's Notepad without the Mac's buttons, typing into it.
+
+## 7. Implementation and evidence (2026-12-06)
+
+- `lib/std/window.cee`: `WindowStyle.Frameless` (style 3 above the surface's number).
+- `runtime/hosted/ceesafe_rt_window.c`: `frameless` in the window's record; macOS `CeeSafeFramelessWindow` and a
+  borderless style mask with a shadow; Windows `WS_POPUP | WS_CLIPCHILDREN` with `WS_EX_APPWINDOW`; X11 the Motif
+  hints; Wayland no libdecor frame. The runtime compiles warning-free for macOS, Linux and Windows.
+- `tests/reference/tests/corpus/check-pass/window-frameless.cee`.
+- On the owner's Mac, CeeVM's Coherence opened Windows 11's Notepad as a frameless window: Windows' own title bar and
+  buttons only, typing into it after a click, moved by its own title bar (the owner, 2026-12-06).

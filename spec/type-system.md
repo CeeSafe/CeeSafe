@@ -3918,6 +3918,14 @@ Diagnostics: none new.
     window with libdecor's frame takes neither) and it is false, as in script runs (which take the size); on iOS and
     Android, and for a side under 1 point or over the greatest, nothing is taken. A program animates a window by
     calling it once a frame.
+- **Frameless windows** (ADR 0320). `WindowStyle.Frameless` opens an ordinary window without a title bar, a frame or
+  the system's buttons, the program drawing all of it: it becomes the active window and takes the keyboard when
+  clicked or shown, is in the Dock's window list, the taskbar and the window switcher, and other windows go above it.
+  The person cannot move or resize it; the program places and sizes it with `setFrame`. It opens centred on the
+  screen. On macOS a borderless `NSWindow` of the runtime's class `CeeSafeFramelessWindow`, whose
+  `canBecomeKeyWindow` and `canBecomeMainWindow` answer YES, with a shadow; on Windows a `WS_POPUP` with
+  `WS_EX_APPWINDOW`; on X11 a window whose `_MOTIF_WM_HINTS` ask for no decorations; on Wayland no libdecor frame and,
+  where the compositor decorates, client-side decoration asked. Script runs take it as `System`.
 - **Native handles** (ADR 0137). `w.nativeHandle()` is a `WindowHandle`:
   - `AppKit(window, view)`: macOS's `NSWindow` and its content `NSView`, which is layer-backed;
   - `Win32(window, instance)`: the `HWND` and the `HINSTANCE` that registered its class;

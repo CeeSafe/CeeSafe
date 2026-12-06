@@ -389,6 +389,11 @@ public enum WindowStyle {
     /// The program, at the top of its content, giving the runtime its layout with `setTitleBar`. Where the system
     /// does not allow it the window is `System`'s, which `programTitleBar` says.
     ProgramTitleBar,
+    /// None, for an ordinary window (ADR 0320): no title bar, frame or system buttons, the program drawing all of it.
+    /// It takes the keyboard when clicked or shown, is in the Dock's window list, the taskbar and the window switcher,
+    /// and other windows go above it. The person cannot move or resize it: the program places and sizes it
+    /// (`setFrame`). It opens centred on the screen.
+    Frameless,
     /// None: a panel (ADR 0293), a small window without a frame that the person neither moves nor resizes, kept
     /// above other programs' windows, left out of the taskbar, the Dock and the window switcher, and not taking the
     /// keyboard when it is shown or clicked. It opens in the work area's bottom right. On Wayland the compositor
@@ -676,6 +681,7 @@ public struct Window {
             WindowStyle.System => 0u32,
             WindowStyle.ProgramTitleBar => 256u32, /* the style rides above the surface's number */
             WindowStyle.Panel => 512u32,
+            WindowStyle.Frameless => 768u32,
         };
         var error: i32 = 0;
         let raw = unsafe { ceesafe_window_open(

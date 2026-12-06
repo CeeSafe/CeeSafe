@@ -41,6 +41,7 @@ int32_t ceesafe_notify_permission(void);
 int32_t ceesafe_notify_show(const uint8_t *id, uint64_t id_length, const uint8_t *title, uint64_t title_length,
                             const uint8_t *body, uint64_t body_length);
 int32_t ceesafe_notify_clear(const uint8_t *id, uint64_t id_length);
+int32_t ceesafe_notify_opened(uint8_t *out, uint64_t capacity);
 
 /* The id as a C string, checked as lib/std's Notifications.checkId does; 0 when it is not one. */
 static int cee_note_id(const uint8_t *id, uint64_t length, char out[CEE_NOTE_ID_LIMIT + 1]) {
@@ -396,12 +397,29 @@ static int32_t cee_note_system_clear(const char *id) {
     return cee_note_apple(cee_note_apple_clear, id, NULL, NULL);
 }
 
+/* The tapped notification's id (ADR 0325): the window runtime's delegate keeps it on iOS (weak here: a program with no
+   window has none); macOS's apps set no delegate yet (ADR 0325 §4). */
+#if TARGET_OS_IPHONE
+int32_t ceesafe_ios_notes_opened(char *out, uint64_t capacity) __attribute__((weak));
+
+static int32_t cee_note_system_opened(char *out, uint64_t capacity) {
+    return ceesafe_ios_notes_opened != NULL ? ceesafe_ios_notes_opened(out, capacity) : 0;
+}
+#else
+static int32_t cee_note_system_opened(char *out, uint64_t capacity) {
+    (void)out;
+    (void)capacity;
+    return 0;
+}
+#endif
+
 #elif defined(__ANDROID__)
 /* Android: org.ceesafe.window.Notify (runtime/android), a class of the window runtime's embedded dex, called over JNI
    from the program's thread, attached to the VM for the call. The window runtime gives the VM, the activity and the
    class (ceesafe_android_vm, ceesafe_android_notify); they are weak here, so a program that opens no window links
    without them and has no notifications (Unsupported). */
 #include <jni.h>
+#include <time.h>
 
 JavaVM *ceesafe_android_vm(void) __attribute__((weak));
 jclass ceesafe_android_notify(JNIEnv *env, jobject *activity) __attribute__((weak));
@@ -478,6 +496,63 @@ static int32_t cee_note_system_clear(const char *id) {
     return cee_note_call("clear", "(Landroid/content/Context;Ljava/lang/String;)I", 1, id, NULL, NULL);
 }
 
+/* The tapped notification's id (ADR 0325): Notify.opened, which takes what CeeUI's CallChoice left, or the intent that
+   started the activity. Asked at most four times a second (a program asks once a frame). */
+static int32_t cee_note_system_opened(char *out, uint64_t capacity) {
+    static struct timespec last;
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    if ((now.tv_sec - last.tv_sec) * 1000 + (now.tv_nsec - last.tv_nsec) / 1000000 < 250) {
+        return 0;
+    }
+    last = now;
+    JavaVM *vm = ceesafe_android_vm != NULL ? ceesafe_android_vm() : NULL;
+    if (vm == NULL) {
+        return 0;
+    }
+    JNIEnv *env = NULL;
+    int attached = 0;
+    if ((*vm)->GetEnv(vm, (void **)&env, JNI_VERSION_1_6) == JNI_EDETACHED) {
+        if ((*vm)->AttachCurrentThread(vm, &env, NULL) != JNI_OK) {
+            return 0;
+        }
+        attached = 1;
+    }
+    int32_t n = 0;
+    if ((*env)->PushLocalFrame(env, 8) == 0) {
+        jobject activity = NULL;
+        jclass notify = ceesafe_android_notify != NULL ? ceesafe_android_notify(env, &activity) : NULL;
+        jmethodID m = notify != NULL ? (*env)->GetStaticMethodID(env, notify, "opened",
+                                                                 "(Landroid/content/Context;)Ljava/lang/String;")
+                                     : NULL;
+        if ((*env)->ExceptionCheck(env)) {
+            (*env)->ExceptionClear(env);
+            m = NULL;
+        }
+        jstring got = m != NULL && activity != NULL ? (jstring)(*env)->CallStaticObjectMethod(env, notify, m, activity)
+                                                    : NULL;
+        if ((*env)->ExceptionCheck(env)) {
+            (*env)->ExceptionClear(env);
+            got = NULL;
+        }
+        const char *utf = got != NULL ? (*env)->GetStringUTFChars(env, got, NULL) : NULL;
+        if (utf != NULL) {
+            char ident[CEE_NOTE_ID_LIMIT + 1];
+            size_t length = strlen(utf);
+            if (length <= capacity && cee_note_id((const uint8_t *)utf, length, ident)) {
+                memcpy(out, ident, length);
+                n = (int32_t)length;
+            }
+            (*env)->ReleaseStringUTFChars(env, got, utf);
+        }
+        (void)(*env)->PopLocalFrame(env, NULL);
+    }
+    if (attached) {
+        (void)(*vm)->DetachCurrentThread(vm);
+    }
+    return n;
+}
+
 #else
 /* Windows, Linux, FreeBSD and the rest: none yet (ADR 0243 §6.1). */
 static int32_t cee_note_system_permission(void) {
@@ -494,6 +569,12 @@ static int32_t cee_note_system_show(const char *id, const char *title, const cha
 static int32_t cee_note_system_clear(const char *id) {
     (void)id;
     return CEE_NOTE_UNSUPPORTED;
+}
+
+static int32_t cee_note_system_opened(char *out, uint64_t capacity) {
+    (void)out;
+    (void)capacity;
+    return 0;
 }
 #endif
 
@@ -521,6 +602,23 @@ int32_t ceesafe_notify_show(const uint8_t *id, uint64_t id_length, const uint8_t
     free(heading);
     free(text);
     return result;
+}
+
+/* The id of a notification the user tapped (ADR 0325) into `out`, its length; 0 when no tap waits. Never waits.
+   CEESAFE_NOTIFICATIONS_OPENED=<id> is the run's first answer, for tests. */
+int32_t ceesafe_notify_opened(uint8_t *out, uint64_t capacity) {
+    static int given;
+    if (!given) {
+        given = 1;
+        const char *test = getenv("CEESAFE_NOTIFICATIONS_OPENED");
+        char ident[CEE_NOTE_ID_LIMIT + 1];
+        size_t length = test != NULL ? strlen(test) : 0;
+        if (length > 0 && length <= capacity && cee_note_id((const uint8_t *)test, length, ident)) {
+            memcpy(out, ident, length);
+            return (int32_t)length;
+        }
+    }
+    return cee_note_system_opened((char *)out, capacity);
 }
 
 int32_t ceesafe_notify_clear(const uint8_t *id, uint64_t id_length) {

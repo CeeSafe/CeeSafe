@@ -1943,6 +1943,9 @@ fn cLibraryShape(name: Slice<u8>) -> StringView? {
     if (sameText(name, "ceesafe_notify_clear")) {
         return "Ps:i";
     }
+    if (sameText(name, "ceesafe_notify_opened")) {
+        return "Ps:i"; // ADR 0325
+    }
     if (sameText(name, "ceesafe_push_token")) {
         return "Ps:l"; // ADR 0244
     }
@@ -2707,6 +2710,11 @@ fn callC(
         // Local notifications (ADR 0243): the interpreter has no system to show them, so every call is
         // NotificationError.Unsupported (the runtime's -2), CEESAFE_NOTIFICATIONS_DUMP or not.
         return Ok(valueOf(0xFFFFFFFE, 4));
+    }
+    if (sameText(n0, "ceesafe_notify_opened")) {
+        // The tapped notification (ADR 0325): the interpreter has no system to report one, so none (0), whatever
+        // CEESAFE_NOTIFICATIONS_OPENED says.
+        return Ok(valueOf(0, 4));
     }
     if (sameText(n0, "ceesafe_secrets_write") || sameText(n0, "ceesafe_secrets_remove")) {
         return Ok(valueOf(0xFFFFFFFE, 4)); // -2 as an i32

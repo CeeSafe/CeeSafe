@@ -8,6 +8,8 @@ extern "C" {
     fn ceesafe_notify_show(id: *u8, idLength: u64, title: *u8, titleLength: u64, body: *u8, bodyLength: u64) -> i32;
     @effects(sleep)
     fn ceesafe_notify_clear(id: *u8, idLength: u64) -> i32;
+    @effects()
+    fn ceesafe_notify_opened(out: *mut u8, capacity: u64) -> i32;
 }
 
 /// Why a notification call failed.
@@ -37,8 +39,8 @@ public enum NotificationError {
 ///
 /// Android: one channel named after the app, high importance; the app declares `POST_NOTIFICATIONS`. iOS, and a
 /// bundled macOS app: `UNUserNotificationCenter`; nothing is shown while the app is in the foreground. A tap opens the
-/// app. `CEESAFE_NOTIFICATIONS_DUMP=<file>` appends the calls to the file instead, natively on every system, for
-/// tests. Under `ceesafec run --interp` every call is `Unsupported`.
+/// app, and `opened` gives its id (ADR 0325). `CEESAFE_NOTIFICATIONS_DUMP=<file>` appends the calls to the file
+/// instead, natively on every system, for tests. Under `ceesafec run --interp` every call is `Unsupported`.
 public struct Notifications {
     /// Asks the user, once, whether the app may notify: `Ok` when it may, `Denied` when not.
     /// Safety: the runtime call takes no memory of the program's.
@@ -71,6 +73,24 @@ public struct Notifications {
         Notifications.checkId(id)?;
         let code = unsafe { ceesafe_notify_clear(id.ptr, id.length as u64) };
         return Notifications.resultOf(code);
+    }
+
+    /// The id of a notification the user tapped (ADR 0325), as `show` was given it; null when no tap waits. Each tap
+    /// once, oldest first (eight wait at most). It never waits, and may be called from any thread, the window's too:
+    /// a program asks once a frame, or as it comes to the foreground. iOS: the runtime's delegate of
+    /// `UNUserNotificationCenter` (a tap on `IncomingCalls.offer`'s notice is also that call's `Answered`); Android:
+    /// CeeUI's `CallChoice`, or the intent that started the app; elsewhere null. `CEESAFE_NOTIFICATIONS_OPENED=<id>`
+    /// makes the run's first call give that id, for tests.
+    /// Safety: the runtime writes at most `capacity` bytes into the buffer.
+    public fn opened() -> String? {
+        var buffer = [0u8; 64];
+        let n = unsafe { ceesafe_notify_opened(borrow mut buffer[0] as *mut u8, 64) };
+        if (n <= 0 || n > 64) {
+            return null;
+        }
+        var id = String.create();
+        let _ = id.appendUtf8(buffer[0..truncate<usize>(n)]);
+        return Some(id);
     }
 
     fn checkId(id: StringView) -> Result<void, NotificationError> {

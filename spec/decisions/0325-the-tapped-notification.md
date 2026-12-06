@@ -1,6 +1,7 @@
 # ADR 0325 — The tapped notification: `Notifications.opened()`
 
-- Status: **Proposed**, 2026-12-06. Raised by Marivil's CeeUI port. ADR 0243 left its question §6.2 open: the
+- Status: **Accepted** 2026-12-07 (the owner: "I accept the ADR of CeeSafe 0325", typed in another session and
+  relayed from there), implemented the same day for iOS and Android. Proposed 2026-12-06. Raised by Marivil's CeeUI port. ADR 0243 left its question §6.2 open: the
   program is not told which notification was tapped. The port shows a message's notification while it is off the
   screen, and its tap should open that chat. ADR 0316 left its iOS question §4 open: tapping a call to join should
   join it. The owner: "Continue to the next" (2026-12-06).
@@ -8,7 +9,8 @@
   (`ceesafe_notify_opened`), `runtime/hosted/ceesafe_rt_window.c` (iOS: a `UNUserNotificationCenter` delegate set as
   the app launches), `runtime/android/org/ceesafe/window/Notify.java` (the tap's intent),
   `tools/gen_android_dex.py`'s output, type-system.md §26.22, `spec/api/std.md` (generated),
-  `tools/notify_check.py`. No language, emitter or interpreter change. Outside CeeSafe: CeeUI's packer gives an app
+  `tools/notify_check.py`, and the interpreter's table of runtime calls (`src/interpreter/io.cee`: `opened` is
+  always null there). No language or emitter change. Outside CeeSafe: CeeUI's packer gives an app
   that notifies its `CallChoice` activity (§2).
 
 ## 1. Context
@@ -54,7 +56,11 @@ match (Notifications.opened()) {        // never waits; each tap once
   - CeeUI's packer gives `CallChoice` to an app packed with `--notifications`, as it does with `--calls`.
 - **macOS, Windows, Linux, FreeBSD, CosmoOS**: always null (macOS's bundled apps: a later step, §4).
 - **Testing**: `CEESAFE_NOTIFICATIONS_OPENED=<id>` makes the first `opened()` of the run give that id, natively on
-  every system, as `CEESAFE_NOTIFICATIONS_DUMP` stands in for the system's notifications.
+  every system, as `CEESAFE_NOTIFICATIONS_DUMP` stands in for the system's notifications. An id `show` would refuse
+  is ignored. Under `ceesafec run --interp` `opened()` is always null.
+- A notification from a push (ADR 0244, ADR 0246) is tapped the same way on iOS: its request's identifier is given
+  when it is an id `show` would take (the push's `apns-collapse-id`, where the server sets one). Android's push
+  notifications are CeeUI's PushService's, which this ADR does not change.
 
 ## 3. Alternatives
 
@@ -74,7 +80,12 @@ match (Notifications.opened()) {        // never waits; each tap once
 
 ## 5. Testing
 
-- Proposed:
-  - `tools/notify_check.py`: `opened()` is null, and with `CEESAFE_NOTIFICATIONS_OPENED` it gives the id once.
-  - On the owner's devices: on the Moto and the iPhone, with Marivil's port in the background, a message's
-    notification opens its chat; on the iPhone, a group call's notice joins the call.
+- `tools/notify_check.py` (2026-12-07, `--compiler out/ceesafec`): the earlier three runs, and `opened()` six ways
+  (an id given once then null; 64 characters; 65, and a space, ignored; no variable; interpreted): 9 cases, 0
+  problems. The runtime compiles without warnings (`-Wall -Wextra`) for macOS and iOS; the Android classes build into
+  the dex.
+- Marivil's port, built with this branch's compiler: its engine asks `opened()` four times a second and opens the
+  tapped chat; its phone test opens a chat by its notification, and a call's notice opens none. Its 40 tests pass
+  against the test server. CeeUI's packer gives its APK `CallChoice` (`--notifications`).
+- Not yet run: on the owner's devices, a message's notification tapped with the port in the background (the Moto, the
+  iPhone), and a group call's notice tapped on the iPhone.

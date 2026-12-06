@@ -6573,8 +6573,8 @@ Notifications.clear("chat:42")?;                       // read now
 
 Android: one channel named after the app, high importance; the app declares `POST_NOTIFICATIONS`. iOS, and a
 bundled macOS app: `UNUserNotificationCenter`; nothing is shown while the app is in the foreground. A tap opens the
-app. `CEESAFE_NOTIFICATIONS_DUMP=<file>` appends the calls to the file instead, natively on every system, for
-tests. Under `ceesafec run --interp` every call is `Unsupported`.
+app, and `opened` gives its id (ADR 0325). `CEESAFE_NOTIFICATIONS_DUMP=<file>` appends the calls to the file
+instead, natively on every system, for tests. Under `ceesafec run --interp` every call is `Unsupported`.
 
 ### Notifications.requestPermission
 
@@ -6602,6 +6602,20 @@ public fn clear(id: StringView) -> Result<void, NotificationError>
 
 Removes the notification `id`; `Ok` when there is none.
 Safety: the runtime reads the view during the call only.
+
+### Notifications.opened
+
+```ceesafe
+public fn opened() -> String?
+```
+
+The id of a notification the user tapped (ADR 0325), as `show` was given it; null when no tap waits. Each tap
+once, oldest first (eight wait at most). It never waits, and may be called from any thread, the window's too:
+a program asks once a frame, or as it comes to the foreground. iOS: the runtime's delegate of
+`UNUserNotificationCenter` (a tap on `IncomingCalls.offer`'s notice is also that call's `Answered`); Android:
+CeeUI's `CallChoice`, or the intent that started the app; elsewhere null. `CEESAFE_NOTIFICATIONS_OPENED=<id>`
+makes the run's first call give that id, for tests.
+Safety: the runtime writes at most `capacity` bytes into the buffer.
 
 ## interface OrderKey
 

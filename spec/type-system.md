@@ -5008,6 +5008,14 @@ Diagnostics: none new.
 - **Testing.** `CEESAFE_NOTIFICATIONS_DUMP=<file>` appends `permission`, `show ID<TAB>TITLE<TAB>BODY` and `clear ID`
   lines to the file instead (a tab, newline and backslash in a text written `\t`, `\n`, `\\`), natively on every
   system, and every call is then `Ok`.
+- **The tapped notification** (ADR 0325). **`Notifications.opened()`**: `String?`, the id of a notification the
+  user tapped, as `show` was given it, or null when no tap waits. Each tap is given once, oldest first; at most eight
+  wait, and a ninth drops the oldest. It never waits, has no effect, and may be called from any thread, the window's
+  too. iOS: the runtime's delegate of `UNUserNotificationCenter`, set as the app launches; a tap on
+  `IncomingCalls.offer`'s notice (`call:<callId>`) is also that call's `Answered` event. Android: CeeUI's
+  `CallChoice` activity where the APK has it, else the intent that started the app. Elsewhere, and under
+  `ceesafec run --interp`, always null. `CEESAFE_NOTIFICATIONS_OPENED=<id>` makes a native run's first call give
+  that id (an id `show` would refuse is ignored).
 
 ### 26.23 Push tokens (ADR 0244)
 - **`Push.register()`** (lib/std): `Result<PushToken, PushError>`, registers with the system's push service and returns

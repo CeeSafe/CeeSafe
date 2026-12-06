@@ -10,6 +10,10 @@ One program is built and run three ways:
    (the id and text checks are InvalidInput everywhere);
 3. under `ceesafec run --interp`: Unsupported for every call the system is asked, the variable set or not.
 
+A second program asks Notifications.opened (ADR 0325) twice: natively with CEESAFE_NOTIFICATIONS_OPENED naming an id,
+the first gives it and the second is null; with an id the system does not take, or without the variable, both are
+null (no system here reports a tap: a command-line program has no app delegate or activity); interpreted, both null.
+
 usage: python3 tools/notify_check.py --compiler out/ceesafec
 """
 
@@ -67,6 +71,30 @@ fn main() -> i32 {
     return 0;
 }
 '''
+
+OPENED_PROGRAM = r'''fn say() {
+    match (Notifications.opened()) {
+        Some(id) => { Console.writeLine(id.view()); },
+        null => { Console.writeLine("none"); }
+    }
+}
+
+fn main() -> i32 {
+    say();
+    say();
+    return 0;
+}
+'''
+
+# (CEESAFE_NOTIFICATIONS_OPENED, interpreted, what the program prints)
+OPENED_CASES = [
+    ("chat:42", False, "chat:42\nnone\n"),
+    ("a" * 64, False, "a" * 64 + "\nnone\n"),
+    ("a" * 65, False, "none\nnone\n"),
+    ("a b", False, "none\nnone\n"),
+    (None, False, "none\nnone\n"),
+    ("chat:42", True, "none\nnone\n"),
+]
 
 # (label, what a working system prints, whether the system is asked)
 LINES = [
@@ -155,6 +183,29 @@ def main():
         run(dump, False, interp=True, label="interpreter")
         if os.path.exists(dump):
             problems.append("interpreter: wrote the dump file")
+
+        opened_source = os.path.join(work, "opened.cee")
+        opened_exe = os.path.join(work, "opened.exe" if os.name == "nt" else "opened")
+        with open(opened_source, "w", encoding="utf-8") as f:
+            f.write(OPENED_PROGRAM)
+        built = subprocess.run([compiler, "build", opened_source, "-o", opened_exe], capture_output=True, text=True)
+        if built.returncode != 0:
+            problems.append(f"build opened: {built.stderr.strip()[:800]}")
+        else:
+            for value, interp, want in OPENED_CASES:
+                cases += 1
+                env = dict(os.environ)
+                env.pop("CEESAFE_NOTIFICATIONS_OPENED", None)
+                if value is not None:
+                    env["CEESAFE_NOTIFICATIONS_OPENED"] = value
+                command = [compiler, "run", "--interp", opened_source] if interp else [opened_exe]
+                result = subprocess.run(command, capture_output=True, env=env)
+                out = result.stdout.decode("utf-8", "replace").replace("\r\n", "\n")
+                label = f"opened ({value!r}{', interpreted' if interp else ''})"
+                if result.returncode != 0:
+                    problems.append(f"{label}: exit {result.returncode}: {result.stderr.decode('utf-8', 'replace')[:400]}")
+                elif out != want:
+                    problems.append(f"{label}: printed {out!r}, not {want!r}")
     for p in problems:
         print(f"FAIL {p}")
     print(f"notify_check: {cases} cases: {len(problems)} problems")

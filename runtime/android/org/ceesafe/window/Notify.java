@@ -24,6 +24,8 @@ final class Notify {
     private static final int FAILED = -6;
     private static final String CHANNEL = "ceesafe";
     private static final String PERMISSION = "android.permission.POST_NOTIFICATIONS";
+    /** The tapped notification's id (ADR 0325): the extra of the tap's intent, and the property CallChoice sets. */
+    static final String OPENED = "ceesafe.notification.opened";
 
     private Notify() {}
 
@@ -89,15 +91,23 @@ final class Notify {
                 builder.setPriority(Notification.PRIORITY_HIGH);
                 builder.setDefaults(Notification.DEFAULT_ALL);
             }
-            Intent launch = activity.getPackageManager().getLaunchIntentForPackage(activity.getPackageName());
-            if (launch == null) {
-                if (!(activity instanceof Activity)) {
-                    return FAILED;
+            // CeeUI's CallChoice where the APK has it: it leaves the id for `opened` and brings the app forward, as a
+            // running app's activity (singleTask) is not given a new intent. Else the launcher's own intent: the app's
+            // task comes forward as it was, or the app starts with the id in its intent.
+            Intent launch = new Intent().setClassName(activity.getPackageName(), "org.ceeui.pack.CallChoice");
+            if (activity.getPackageManager().resolveActivity(launch, 0) == null) {
+                launch = activity.getPackageManager().getLaunchIntentForPackage(activity.getPackageName());
+                if (launch == null) {
+                    if (!(activity instanceof Activity)) {
+                        return FAILED;
+                    }
+                    launch = new Intent(activity, activity.getClass());
                 }
-                launch = new Intent(activity, activity.getClass());
+                launch.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
+            } else {
+                launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             }
-            // The launcher's own intent: the app's task comes forward as it was, or the app starts.
-            launch.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED);
+            launch.putExtra(OPENED, id);
             PendingIntent open = PendingIntent.getActivity(activity, id.hashCode(), launch,
                     PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
             int icon = activity.getApplicationInfo().icon;
@@ -115,6 +125,27 @@ final class Notify {
         } catch (Exception e) {
             return FAILED;
         }
+    }
+
+    /**
+     * The id of a notification the user tapped, once; null for none (ADR 0325). CallChoice left it in a system property
+     * (it loads from another class loader); an activity the tap started has it in its intent.
+     */
+    static String opened(Context context) {
+        String left = System.getProperty(OPENED);
+        if (left != null && left.length() > 0) {
+            System.clearProperty(OPENED);
+            return left;
+        }
+        if (!(context instanceof Activity)) {
+            return null;
+        }
+        Intent intent = ((Activity) context).getIntent();
+        String id = intent != null ? intent.getStringExtra(OPENED) : null;
+        if (id != null) {
+            intent.removeExtra(OPENED);
+        }
+        return id;
     }
 
     static int clear(Context activity, String id) {

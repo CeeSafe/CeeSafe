@@ -145,6 +145,8 @@ extern "C" {
     fn ceesafe_call_video_set(handle: i64, what: i32, value: i64);
     @effects()
     fn ceesafe_call_video_show(handle: i64, data: *u8, length: u64) -> i32;
+    @effects()
+    fn ceesafe_call_video_show_stream(handle: i64, stream: i32, data: *u8, length: u64) -> i32;
     fn ceesafe_call_video_place(handle: i64, which: i32, x: f64, y: f64, width: f64, height: f64, shown: i32);
     fn ceesafe_call_video_stop(handle: i64);
     // ADR 0278: the VoIP token and the calls' events are a lock's copy, which never waits.
@@ -2558,6 +2560,35 @@ public struct CallVideo {
     public fn place(borrow mut this, remote: WindowBox?, preview: WindowBox?) {
         placeOne(this.handle, 0, remote);
         placeOne(this.handle, 1, preview);
+    }
+
+    /// The remote stream `stream`'s access unit (ADR 0317): another person's video in a call of several, each stream
+    /// (0 to 3) with its own decoder and its own view, as `show`'s (which is stream 0). False while that decoder waits
+    /// for a keyframe (ask that person for one), and for a stream above 3.
+    /// Safety: the runtime reads `accessUnit.length` bytes.
+    public fn showFrom(borrow mut this, stream: u32, accessUnit: Slice<u8>) -> bool {
+        if (stream > 3) {
+            return false;
+        }
+        return unsafe { ceesafe_call_video_show_stream(this.handle, truncate<i32>(stream), accessUnit.ptr, accessUnit.length as u64) } == 1;
+    }
+
+    /// Where the remote stream `stream`'s video is, in points from the window's top left; null hides it (ADR 0317).
+    /// Stream 0 is `place`'s remote video. Every stream's view is under the preview and under the window's pixels.
+    /// Safety: the runtime moves its layer.
+    public fn placeStream(borrow mut this, stream: u32, box: WindowBox?) {
+        if (stream <= 3) {
+            placeOne(this.handle, if (stream == 0) 0 else truncate<i32>(stream) + 1, box);
+        }
+    }
+
+    /// The remote stream `stream` ended (its person left, ADR 0317): its decoder stops and its view goes. A later
+    /// `showFrom` or `placeStream` starts it again, from a keyframe.
+    /// Safety: the runtime stops the stream's decoder.
+    public fn endStream(borrow mut this, stream: u32) {
+        if (stream <= 3) {
+            unsafe { ceesafe_call_video_set(this.handle, 3, stream as i64); }
+        }
     }
 
     /// The next frame a keyframe (a PLI or a FIR came).

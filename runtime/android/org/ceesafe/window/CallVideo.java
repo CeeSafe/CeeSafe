@@ -5,6 +5,8 @@
 // its output, Annex B with the codec's SPS and PPS before each keyframe, waits for the program in a queue of eight.
 // The SurfaceViews sit behind the window (the preview over the remote video): the window is made translucent, and the
 // program leaves their rectangles transparent. CAMERA is asked first by Picker (dialog kind 15). One call at a time.
+// Up to four remote streams (ADR 0317), each with its own decoder, thread and SurfaceView (Remote); stream 0 is
+// ADR 0279's one remote video.
 package org.ceesafe.window;
 
 import android.app.Activity;
@@ -68,19 +70,14 @@ final class CallVideo {
     private static volatile boolean wantKey;
 
     // The other side's video and the preview.
-    private static SurfaceView remoteView, previewView;
-    private static volatile Surface remoteSurface, previewSurface;
-    private static Thread decodeThread;
-    private static final ArrayDeque<byte[]> decodeQueue = new ArrayDeque<>();
+    private static SurfaceView previewView;
+    private static volatile Surface previewSurface;
+    /** The remote streams (ADR 0317), each made at its first use; stream 0 is ADR 0279's remote video. */
+    static final int STREAMS = 4;
+    private static final Remote[] remotes = new Remote[STREAMS];
     private static boolean translucent;
-    /** The decoder (re)started and has had no keyframe yet: it cannot show the frames between. */
-    private static volatile boolean waitingKey = true;
     /** The views' parent: it keeps the system from cutting the window away over them (see `place`). */
     private static FrameLayout holder;
-    /** The remote rectangle as placed (pixels: left, top, width, height), and the video's size (0 until the decoder
-     *  tells it). */
-    private static final int[] remoteBox = new int[4];
-    private static volatile int videoWidth, videoHeight, cropLeft, cropTop;
     /** The fill's scale at most this over the fit's: 60% of the picture kept across. */
     private static final double MOST_CROP = 1.6667;
 
@@ -193,7 +190,6 @@ final class CallVideo {
                     camera = null;
                 }
             }, cameraHandler);
-            startDecoder();
             return true;
         } catch (Throwable t) {
             stop();
@@ -484,7 +480,7 @@ final class CallVideo {
         }
     }
 
-    /** 0 a keyframe next; 1 the bitrate; 2 the camera on (1) or off (0). */
+    /** 0 a keyframe next; 1 the bitrate; 2 the camera on (1) or off (0); 3 the remote stream `value` ended. */
     static void set(int what, long value) {
         if (what == 0) {
             wantKey = true;
@@ -504,27 +500,257 @@ final class CallVideo {
             if (cameraOn) {
                 wantKey = true;
             }
+        } else if (what == 3 && value >= 0 && value < STREAMS) {
+            endStream((int) value);
         }
     }
 
-    // ---- the other side's video -----------------------------------------------------------------------------------
+    // ---- the other side's video ---------------------------------------------------------------------------------
 
-    private static void startDecoder() {
-        decodeThread = new Thread(CallVideo::decodeLoop, "ceesafe-call-video-in");
-        decodeThread.start();
+    /** One remote stream (ADR 0317): its SurfaceView and surface, its decoder's thread and queue, the rectangle it is
+     *  placed at and the video's size. */
+    private static final class Remote {
+        final int stream;
+        SurfaceView view;
+        volatile Surface surface;
+        final ArrayDeque<byte[]> queue = new ArrayDeque<>();
+        volatile boolean ended;
+        /** The decoder (re)started and has had no keyframe yet: it cannot show the frames between. */
+        volatile boolean waitingKey = true;
+        /** The rectangle as placed (pixels: left, top, width, height), and the video's size (0 until the decoder
+         *  says). */
+        final int[] box = new int[4];
+        volatile int videoWidth, videoHeight, cropLeft, cropTop;
+
+        Remote(int stream) {
+            this.stream = stream;
+            Thread t = new Thread(this::decodeLoop, "ceesafe-call-video-in-" + stream);
+            t.start();
+        }
+
+        boolean live() {
+            return running && !ended;
+        }
+
+        /** The decoder: configured from the first SPS and PPS once the surface exists, again for new ones; each unit
+         *  decoded and its picture shown at once. */
+        private void decodeLoop() {
+            MediaCodec decoder = null;
+            Surface configuredOn = null;
+            byte[] sps = null, pps = null;
+            MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
+            while (live()) {
+                byte[] unit;
+                synchronized (queue) {
+                    while (live() && queue.isEmpty()) {
+                        try {
+                            queue.wait(50);
+                        } catch (InterruptedException e) {
+                            break;
+                        }
+                    }
+                    unit = queue.pollFirst();
+                }
+                if (unit == null) {
+                    continue;
+                }
+                byte[][] sets = parameterSetsOf(unit);
+                Surface on = surface;
+                boolean changed = sets[0] != null && sets[1] != null && (sps == null || !Arrays.equals(sps, sets[0])
+                        || !Arrays.equals(pps, sets[1]));
+                if (sets[0] != null && sets[1] != null) {
+                    sps = sets[0];
+                    pps = sets[1];
+                }
+                if ((decoder == null || changed || configuredOn != on) && sps != null && on != null && on.isValid()) {
+                    if (decoder != null) {
+                        try {
+                            decoder.stop();
+                            decoder.release();
+                        } catch (Throwable ignored) {
+                        }
+                        decoder = null;
+                    }
+                    try {
+                        MediaFormat format = MediaFormat.createVideoFormat("video/avc", 720, 1280);
+                        format.setByteBuffer("csd-0", ByteBuffer.wrap(withStart(sps)));
+                        format.setByteBuffer("csd-1", ByteBuffer.wrap(withStart(pps)));
+                        decoder = MediaCodec.createDecoderByType("video/avc");
+                        decoder.configure(format, on, null, 0);
+                        // Filling the view, cropped (as iOS's aspect fill): another shape is not stretched to it.
+                        decoder.setVideoScalingMode(MediaCodec.VIDEO_SCALING_MODE_SCALE_TO_FIT_WITH_CROPPING);
+                        decoder.start();
+                        configuredOn = on;
+                        waitingKey = true;
+                    } catch (Throwable t) {
+                        decoder = null;
+                    }
+                }
+                if (decoder == null) {
+                    waitingKey = true;
+                    continue;
+                }
+                if (waitingKey) {
+                    // A delta frame cannot be decoded before its keyframe: dropped until one comes.
+                    if (!hasIdr(unit)) {
+                        continue;
+                    }
+                    waitingKey = false;
+                }
+                try {
+                    int index = decoder.dequeueInputBuffer(10000);
+                    if (index >= 0) {
+                        ByteBuffer input = decoder.getInputBuffer(index);
+                        if (input != null && input.capacity() >= unit.length) {
+                            input.clear();
+                            input.put(unit);
+                            decoder.queueInputBuffer(index, 0, unit.length, System.nanoTime() / 1000, 0);
+                        } else {
+                            decoder.queueInputBuffer(index, 0, 0, 0, 0);
+                        }
+                    }
+                    int out;
+                    while ((out = decoder.dequeueOutputBuffer(info, 0)) >= 0
+                            || out == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED || out == MediaCodec.INFO_OUTPUT_BUFFERS_CHANGED) {
+                        if (out >= 0) {
+                            decoder.releaseOutputBuffer(out, true);
+                        } else if (out == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                            sized(decoder.getOutputFormat());
+                        }
+                    }
+                } catch (Throwable t) {
+                    try {
+                        decoder.release();
+                    } catch (Throwable ignored) {
+                    }
+                    decoder = null;
+                }
+            }
+            if (decoder != null) {
+                try {
+                    decoder.stop();
+                    decoder.release();
+                } catch (Throwable ignored) {
+                }
+            }
+        }
+
+        /** The decoder's picture size (its crop, where it has one): the view is fitted to it. */
+        private void sized(MediaFormat f) {
+            int w = f.getInteger(MediaFormat.KEY_WIDTH), h = f.getInteger(MediaFormat.KEY_HEIGHT);
+            if (f.containsKey("crop-right") && f.containsKey("crop-left") && f.containsKey("crop-bottom")
+                    && f.containsKey("crop-top")) {
+                w = f.getInteger("crop-right") - f.getInteger("crop-left") + 1;
+                h = f.getInteger("crop-bottom") - f.getInteger("crop-top") + 1;
+            }
+            int left = f.containsKey("crop-left") ? f.getInteger("crop-left") : 0;
+            int top = f.containsKey("crop-top") ? f.getInteger("crop-top") : 0;
+            if (w == videoWidth && h == videoHeight && left == cropLeft && top == cropTop) {
+                return;
+            }
+            videoWidth = w;
+            videoHeight = h;
+            cropLeft = left;
+            cropTop = top;
+            final Activity a = activity;
+            if (a != null) {
+                a.runOnUiThread(this::fit);
+            }
+        }
+
+        /** The view in its rectangle: the whole rectangle when the video's shape is the rectangle's (the decoder
+         *  crops to fill it), else the video's shape fitted in it, centred (a landscape camera in a portrait window
+         *  is shown whole, with bars). On the activity's thread. */
+        void fit() {
+            SurfaceView v = view;
+            if (v == null || box[2] <= 0 || box[3] <= 0) {
+                return;
+            }
+            // Filling the box (the decoder crops, VIDEO_SCALING_MODE_SCALE_TO_FIT_WITH_CROPPING), but never cutting
+            // more than 40% of the picture across: beyond that the view has the video's shape at that scale,
+            // centred, and the rest are bars (the owner's choice, as on iOS and macOS).
+            int x = box[0], y = box[1], w = box[2], h = box[3];
+            int vw = videoWidth, vh = videoHeight;
+            if (vw > 0 && vh > 0) {
+                double fit = Math.min((double) w / vw, (double) h / vh), fill = Math.max((double) w / vw, (double) h / vh);
+                if (fill / fit > MOST_CROP) {
+                    double scale = fit * MOST_CROP;
+                    int sw = (int) Math.round(vw * scale), sh = (int) Math.round(vh * scale);
+                    x += (w - sw) / 2;
+                    y += (h - sh) / 2;
+                    w = sw;
+                    h = sh;
+                }
+            }
+            FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(Math.max(1, w), Math.max(1, h),
+                    Gravity.TOP | Gravity.START);
+            params.leftMargin = x;
+            params.topMargin = y;
+            v.setLayoutParams(params);
+        }
+
+        /** Its decoder stops, and its view goes (on the activity's thread). */
+        void end() {
+            ended = true;
+            synchronized (queue) {
+                queue.clear();
+                queue.notifyAll();
+            }
+            final SurfaceView v = view;
+            view = null;
+            surface = null;
+            final Activity a = activity;
+            if (a != null && v != null) {
+                a.runOnUiThread(() -> {
+                    if (v.getParent() instanceof ViewGroup) {
+                        ((ViewGroup) v.getParent()).removeView(v);
+                    }
+                });
+            }
+        }
     }
 
-    /** One of the other side's access units (Annex B), to decode and show: false when the queue is full. */
-    static boolean show(byte[] unit) {
-        synchronized (decodeQueue) {
-            if (!running || decodeQueue.size() >= 8) {
+    /** The remote stream `stream`, made at its first use; null when the call video is not running. */
+    private static Remote remote(int stream) {
+        synchronized (remotes) {
+            if (!running || stream < 0 || stream >= STREAMS) {
+                return null;
+            }
+            if (remotes[stream] == null) {
+                remotes[stream] = new Remote(stream);
+            }
+            return remotes[stream];
+        }
+    }
+
+    /** The remote stream `stream` ended (ADR 0317): its decoder and its view go; a later use makes it again. */
+    static void endStream(int stream) {
+        Remote r;
+        synchronized (remotes) {
+            r = remotes[stream];
+            remotes[stream] = null;
+        }
+        if (r != null) {
+            r.end();
+        }
+    }
+
+    /** One of the other side's access units (Annex B) for the remote stream `stream`, to decode and show: false when
+     *  its queue is full. */
+    static boolean show(int stream, byte[] unit) {
+        Remote r = remote(stream);
+        if (r == null) {
+            return false;
+        }
+        synchronized (r.queue) {
+            if (!r.live() || r.queue.size() >= 8) {
                 return false;
             }
-            decodeQueue.addLast(unit);
-            decodeQueue.notifyAll();
+            r.queue.addLast(unit);
+            r.queue.notifyAll();
         }
         // Queued; but while the decoder waits for a keyframe, the program is told so (it asks the other side for one).
-        return !waitingKey || hasIdr(unit);
+        return !r.waitingKey || hasIdr(unit);
     }
 
     /** Whether an Annex B unit has an IDR slice. */
@@ -535,164 +761,6 @@ final class CallVideo {
             }
         }
         return false;
-    }
-
-    /** The decoder: configured from the first SPS and PPS once the remote surface exists, again for new ones; each
-     *  unit decoded and its picture shown at once. */
-    private static void decodeLoop() {
-        MediaCodec decoder = null;
-        Surface configuredOn = null;
-        byte[] sps = null, pps = null;
-        MediaCodec.BufferInfo info = new MediaCodec.BufferInfo();
-        while (running) {
-            byte[] unit;
-            synchronized (decodeQueue) {
-                while (running && decodeQueue.isEmpty()) {
-                    try {
-                        decodeQueue.wait(50);
-                    } catch (InterruptedException e) {
-                        break;
-                    }
-                }
-                unit = decodeQueue.pollFirst();
-            }
-            if (unit == null) {
-                continue;
-            }
-            byte[][] sets = parameterSetsOf(unit);
-            Surface surface = remoteSurface;
-            boolean changed = sets[0] != null && sets[1] != null && (sps == null || !Arrays.equals(sps, sets[0])
-                    || !Arrays.equals(pps, sets[1]));
-            if (sets[0] != null && sets[1] != null) {
-                sps = sets[0];
-                pps = sets[1];
-            }
-            if ((decoder == null || changed || configuredOn != surface) && sps != null && surface != null
-                    && surface.isValid()) {
-                if (decoder != null) {
-                    try {
-                        decoder.stop();
-                        decoder.release();
-                    } catch (Throwable ignored) {
-                    }
-                    decoder = null;
-                }
-                try {
-                    MediaFormat format = MediaFormat.createVideoFormat("video/avc", 720, 1280);
-                    format.setByteBuffer("csd-0", ByteBuffer.wrap(withStart(sps)));
-                    format.setByteBuffer("csd-1", ByteBuffer.wrap(withStart(pps)));
-                    decoder = MediaCodec.createDecoderByType("video/avc");
-                    decoder.configure(format, surface, null, 0);
-                    // Filling the view, cropped (as iOS's aspect fill): another shape is not stretched to it.
-                    decoder.setVideoScalingMode(MediaCodec.VIDEO_SCALING_MODE_SCALE_TO_FIT_WITH_CROPPING);
-                    decoder.start();
-                    configuredOn = surface;
-                    waitingKey = true;
-                } catch (Throwable t) {
-                    decoder = null;
-                }
-            }
-            if (decoder == null) {
-                waitingKey = true;
-                continue;
-            }
-            if (waitingKey) {
-                // A delta frame cannot be decoded before its keyframe: dropped until one comes.
-                if (!hasIdr(unit)) {
-                    continue;
-                }
-                waitingKey = false;
-            }
-            try {
-                int index = decoder.dequeueInputBuffer(10000);
-                if (index >= 0) {
-                    ByteBuffer input = decoder.getInputBuffer(index);
-                    if (input != null && input.capacity() >= unit.length) {
-                        input.clear();
-                        input.put(unit);
-                        decoder.queueInputBuffer(index, 0, unit.length, System.nanoTime() / 1000, 0);
-                    } else {
-                        decoder.queueInputBuffer(index, 0, 0, 0, 0);
-                    }
-                }
-                int out;
-                while ((out = decoder.dequeueOutputBuffer(info, 0)) >= 0 || out == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED
-                        || out == MediaCodec.INFO_OUTPUT_BUFFERS_CHANGED) {
-                    if (out >= 0) {
-                        decoder.releaseOutputBuffer(out, true);
-                    } else if (out == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
-                        sized(decoder.getOutputFormat());
-                    }
-                }
-            } catch (Throwable t) {
-                try {
-                    decoder.release();
-                } catch (Throwable ignored) {
-                }
-                decoder = null;
-            }
-        }
-        if (decoder != null) {
-            try {
-                decoder.stop();
-                decoder.release();
-            } catch (Throwable ignored) {
-            }
-        }
-    }
-
-    /** The decoder's picture size (its crop, where it has one): the remote view is fitted to it. */
-    private static void sized(MediaFormat f) {
-        int w = f.getInteger(MediaFormat.KEY_WIDTH), h = f.getInteger(MediaFormat.KEY_HEIGHT);
-        if (f.containsKey("crop-right") && f.containsKey("crop-left") && f.containsKey("crop-bottom")
-                && f.containsKey("crop-top")) {
-            w = f.getInteger("crop-right") - f.getInteger("crop-left") + 1;
-            h = f.getInteger("crop-bottom") - f.getInteger("crop-top") + 1;
-        }
-        int left = f.containsKey("crop-left") ? f.getInteger("crop-left") : 0;
-        int top = f.containsKey("crop-top") ? f.getInteger("crop-top") : 0;
-        if (w == videoWidth && h == videoHeight && left == cropLeft && top == cropTop) {
-            return;
-        }
-        videoWidth = w;
-        videoHeight = h;
-        cropLeft = left;
-        cropTop = top;
-        final Activity a = activity;
-        if (a != null) {
-            a.runOnUiThread(CallVideo::fitRemote);
-        }
-    }
-
-    /** The remote view in its rectangle: the whole rectangle when the video's shape is the rectangle's (the decoder
-     *  crops to fill it), else the video's shape fitted in it, centred (a landscape camera in a portrait window is
-     *  shown whole, with bars). On the activity's thread. */
-    private static void fitRemote() {
-        SurfaceView view = remoteView;
-        if (view == null || remoteBox[2] <= 0 || remoteBox[3] <= 0) {
-            return;
-        }
-        // Filling the box (the decoder crops, VIDEO_SCALING_MODE_SCALE_TO_FIT_WITH_CROPPING), but never cutting more
-        // than 40% of the picture across: beyond that the view has the video's shape at that scale, centred, and the
-        // rest are bars (the owner's choice, as on iOS and macOS).
-        int x = remoteBox[0], y = remoteBox[1], w = remoteBox[2], h = remoteBox[3];
-        int vw = videoWidth, vh = videoHeight;
-        if (vw > 0 && vh > 0) {
-            double fit = Math.min((double) w / vw, (double) h / vh), fill = Math.max((double) w / vw, (double) h / vh);
-            if (fill / fit > MOST_CROP) {
-                double scale = fit * MOST_CROP;
-                int sw = (int) Math.round(vw * scale), sh = (int) Math.round(vh * scale);
-                x += (w - sw) / 2;
-                y += (h - sh) / 2;
-                w = sw;
-                h = sh;
-            }
-        }
-        FrameLayout.LayoutParams params = new FrameLayout.LayoutParams(Math.max(1, w), Math.max(1, h),
-                Gravity.TOP | Gravity.START);
-        params.leftMargin = x;
-        params.topMargin = y;
-        view.setLayoutParams(params);
     }
 
     /** The SPS and PPS of an Annex B unit, without their start codes; null where it has none. */
@@ -741,7 +809,8 @@ final class CallVideo {
 
     // ---- where -------------------------------------------------------------------------------------------------------
 
-    /** Where the remote video (`which` 0) or the preview (1) goes, in the pixels of the frames the program presents
+    /** Where the remote video (`which` 0), the preview (1) or the remote stream `which` - 1 (2 to 4, ADR 0317) goes,
+     *  in the pixels of the frames the program presents
      *  (the runtime converts its points), from the window's top left; `shown` false hides it. The window is made translucent the first
      *  time. */
     static void place(int which, double x, double y, double w, double h, boolean shown) {
@@ -770,17 +839,20 @@ final class CallVideo {
             a.addContentView(holder, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.MATCH_PARENT));
         }
-        SurfaceView view = which == 0 ? remoteView : previewView;
+        final Remote remote = which == 1 ? null : remote(which == 0 ? 0 : which - 1);
+        if (which != 1 && remote == null) {
+            return;
+        }
+        SurfaceView view = remote != null ? remote.view : previewView;
         if (view == null) {
             view = new SurfaceView(a);
-            final boolean remote = which == 0;
-            if (!remote) {
+            if (remote == null) {
                 view.setZOrderMediaOverlay(true); // over the remote video, still under the window
             }
             view.getHolder().addCallback(new SurfaceHolder.Callback() {
                 @Override public void surfaceCreated(SurfaceHolder holder) {
-                    if (remote) {
-                        remoteSurface = holder.getSurface();
+                    if (remote != null) {
+                        remote.surface = holder.getSurface();
                     } else {
                         previewSurface = holder.getSurface();
                         Handler handler = cameraHandler;
@@ -791,8 +863,8 @@ final class CallVideo {
                 }
                 @Override public void surfaceChanged(SurfaceHolder holder, int format, int width, int height) {}
                 @Override public void surfaceDestroyed(SurfaceHolder holder) {
-                    if (remote) {
-                        remoteSurface = null;
+                    if (remote != null) {
+                        remote.surface = null;
                     } else {
                         previewSurface = null;
                         Handler handler = cameraHandler;
@@ -802,20 +874,23 @@ final class CallVideo {
                     }
                 }
             });
-            if (which == 0) {
-                remoteView = view;
+            if (remote != null) {
+                remote.view = view;
+                // The remote videos under the preview: added before it.
+                int at = previewView != null && previewView.getParent() == holder ? holder.indexOfChild(previewView) : -1;
+                holder.addView(view, at, new FrameLayout.LayoutParams(1, 1, Gravity.TOP | Gravity.START));
             } else {
                 previewView = view;
                 view.getHolder().setFixedSize(sourceWidth, sourceHeight);
+                holder.addView(view, new FrameLayout.LayoutParams(1, 1, Gravity.TOP | Gravity.START));
             }
-            holder.addView(view, new FrameLayout.LayoutParams(1, 1, Gravity.TOP | Gravity.START));
         }
-        if (which == 0) {
-            remoteBox[0] = (int) Math.round(x);
-            remoteBox[1] = (int) Math.round(y);
-            remoteBox[2] = (int) Math.round(w);
-            remoteBox[3] = (int) Math.round(h);
-            fitRemote();
+        if (remote != null) {
+            remote.box[0] = (int) Math.round(x);
+            remote.box[1] = (int) Math.round(y);
+            remote.box[2] = (int) Math.round(w);
+            remote.box[3] = (int) Math.round(h);
+            remote.fit();
         } else {
             FrameLayout.LayoutParams params = new FrameLayout.LayoutParams((int) Math.max(1, Math.round(w)),
                     (int) Math.max(1, Math.round(h)), Gravity.TOP | Gravity.START);
@@ -829,9 +904,8 @@ final class CallVideo {
     /** Stops the camera, the coders and takes the views away. */
     static void stop() {
         running = false;
-        synchronized (decodeQueue) {
-            decodeQueue.clear();
-            decodeQueue.notifyAll();
+        for (int k = 0; k < STREAMS; k++) {
+            endStream(k);
         }
         try {
             if (session != null) {
@@ -874,21 +948,16 @@ final class CallVideo {
         }
         parameterSets = null;
         final Activity a = activity;
-        final SurfaceView remote = remoteView, preview = previewView;
+        final SurfaceView preview = previewView;
         final FrameLayout parent = holder;
         final boolean wasTranslucent = translucent;
-        remoteView = null;
         previewView = null;
         holder = null;
-        videoWidth = 0;
-        videoHeight = 0;
-        waitingKey = true;
-        remoteSurface = null;
         previewSurface = null;
         translucent = false;
-        if (a != null && (remote != null || preview != null || parent != null || wasTranslucent)) {
+        if (a != null && (preview != null || parent != null || wasTranslucent)) {
             a.runOnUiThread(() -> {
-                for (android.view.View v : new android.view.View[] {remote, preview, parent}) {
+                for (android.view.View v : new android.view.View[] {preview, parent}) {
                     if (v != null && v.getParent() instanceof ViewGroup) {
                         ((ViewGroup) v.getParent()).removeView(v);
                     }

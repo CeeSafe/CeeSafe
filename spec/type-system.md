@@ -4223,7 +4223,11 @@ Diagnostics: none new.
     access unit decoded and shown by the system in a layer under the window's pixels, false while the decoder waits
     for a keyframe. `place(remote, preview)` puts the remote video and the camera's preview at `WindowBox`es (points;
     null hides one); from the first, the window's pixels are shown with their alpha over them, and the program leaves
-    those rectangles transparent. The remote video fills its rectangle but keeps 60% of the picture across.
+    those rectangles transparent. The remote video fills its rectangle but keeps 60% of the picture across. Up to four
+    remote streams (ADR 0317), each with its own decoder and view, for a call of several: `showFrom(stream,
+    accessUnit)` is `show` for stream 0 to 3 (`show` is stream 0; false above 3), `placeStream(stream, box)` places
+    one (stream 0 is `place`'s remote; every stream under the preview), and `endStream(stream)` stops its decoder and
+    takes its view away until it is used again.
     `requestKeyframe`, `setBitrate` and `setCamera` steer the encoder. `take`, `setBitrate`, `requestKeyframe`,
     `setCamera` and `show` have no effects. iOS and macOS: AVCaptureSession, VTCompressionSession,
     AVSampleBufferDisplayLayer, AVCaptureVideoPreviewLayer; Android: `CallVideo.java` (Camera2, MediaCodec,

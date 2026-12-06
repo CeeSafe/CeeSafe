@@ -9873,6 +9873,37 @@ Where the other side's video and the camera's preview are, in points from the wi
 one. The window's pixels are shown with their alpha over them from the first call.
 Safety: the runtime moves its layers.
 
+### CallVideo.showFrom
+
+```ceesafe
+public fn showFrom(borrow mut this, stream: u32, accessUnit: Slice<u8>) -> bool
+```
+
+The remote stream `stream`'s access unit (ADR 0317): another person's video in a call of several, each stream
+(0 to 3) with its own decoder and its own view, as `show`'s (which is stream 0). False while that decoder waits
+for a keyframe (ask that person for one), and for a stream above 3.
+Safety: the runtime reads `accessUnit.length` bytes.
+
+### CallVideo.placeStream
+
+```ceesafe
+public fn placeStream(borrow mut this, stream: u32, box: WindowBox?)
+```
+
+Where the remote stream `stream`'s video is, in points from the window's top left; null hides it (ADR 0317).
+Stream 0 is `place`'s remote video. Every stream's view is under the preview and under the window's pixels.
+Safety: the runtime moves its layer.
+
+### CallVideo.endStream
+
+```ceesafe
+public fn endStream(borrow mut this, stream: u32)
+```
+
+The remote stream `stream` ended (its person left, ADR 0317): its decoder stops and its view goes. A later
+`showFrom` or `placeStream` starts it again, from a keyframe.
+Safety: the runtime stops the stream's decoder.
+
 ### CallVideo.requestKeyframe
 
 ```ceesafe

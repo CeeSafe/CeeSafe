@@ -2116,6 +2116,10 @@ fn main() -> i32 {
             }
             Console.writeLine(video.show([0u8, 0, 0, 1, 0x65][..]));
             video.place(Some(WindowBox { x: 0, y: 0, width: 100, height: 100 }), null);
+            // ADR 0317: a second person's stream, placed, shown and ended.
+            video.placeStream(1, Some(WindowBox { x: 100, y: 0, width: 100, height: 100 }));
+            Console.writeLine(video.showFrom(1, [0u8, 0, 0, 1, 0x65][..]));
+            video.endStream(1);
             video.requestKeyframe();
             video.setBitrate(900000);
             video.setCamera(false);

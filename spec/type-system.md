@@ -3843,7 +3843,7 @@ Diagnostics: none new.
     two. It is written in CeeSafe; it allocates nothing.
   - In the interpreter it follows `fill`'s fixed sequence, one 64-bit word a draw: the same numbers every run.
 
-### 26.13 Native windows (ADR 0069, ADR 0137, ADR 0141, ADR 0142, ADR 0145, ADR 0146, ADR 0150, ADR 0154, ADR 0155, ADR 0156, ADR 0157, ADR 0158, ADR 0159, ADR 0178, ADR 0315)
+### 26.13 Native windows (ADR 0069, ADR 0137, ADR 0141, ADR 0142, ADR 0145, ADR 0146, ADR 0150, ADR 0154, ADR 0155, ADR 0156, ADR 0157, ADR 0158, ADR 0159, ADR 0178, ADR 0315, ADR 0320, ADR 0321)
 - **`Window.open(title, width, height)`** (lib/std; `width`, `height: u32` in points) is `Result<Window,
   WindowError>`. It is `Window.openWith(title, width, height, WindowSurface.Frames)`.
   - **The window.** It is titled, resizable and visible, and on top of the program's other windows. macOS keeps at
@@ -4400,8 +4400,11 @@ Diagnostics: none new.
     application delegate's `applicationDidReceiveMemoryWarning:`, `beginBackgroundTaskWithExpirationHandler:`.
     Android: the activity's `onStop`, `onStart` and `onLowMemory`. Desktop systems give no app events.
 - **Settings and waiting.**
-  - `w.setCursor(WindowCursor)` takes `Default`, `Pointer`, `Text`, `Crosshair`, `Grab`, `ResizeHorizontal` or
-    `ResizeVertical`, shown while the pointer is over the content.
+  - `w.setCursor(WindowCursor)` takes `Default`, `Pointer`, `Text`, `Crosshair`, `Grab`, `ResizeHorizontal`,
+    `ResizeVertical` or `Hidden`, shown while the pointer is over the content. `Hidden` (ADR 0321) shows no pointer
+    there, for a program that draws its own (a virtual machine's guest, a game); the system's is back over the frame
+    and outside: on macOS an `NSCursor` of a transparent image, on Windows `SetCursor(NULL)`, on X11 a cursor of a
+    1×1 pixmap that shows nothing, on Wayland `wl_pointer.set_cursor` with no surface.
   - `w.setTitle(title)` sets the title.
   - `w.waitFrame()` returns when about 1/60 s has passed since the previous `waitFrame`, or earlier when an event
     arrives or the window is woken, so an idle loop does not spin. A queued menu choice (ADR 0146), drop (ADR 0150)

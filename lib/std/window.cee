@@ -382,6 +382,9 @@ public enum WindowCursor {
     Grab,
     ResizeHorizontal,
     ResizeVertical,
+    /// No pointer over the window's content (ADR 0321), for a program that draws its own (a guest's, a game's); the
+    /// system's again over the frame and outside.
+    Hidden,
 }
 
 /// Who draws a window's title bar (§26.13, ADR 0206).
@@ -1031,6 +1034,7 @@ public struct Window {
             WindowCursor.Grab => 4,
             WindowCursor.ResizeHorizontal => 5,
             WindowCursor.ResizeVertical => 6,
+            WindowCursor.Hidden => 7,
         };
         unsafe { ceesafe_window_set_cursor(this.raw, code); }
     }

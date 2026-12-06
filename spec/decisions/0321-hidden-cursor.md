@@ -1,6 +1,7 @@
 # ADR 0321 — A window without the pointer
 
-- Status: **Proposed**, 2026-12-06. Raised by CeeVM: a guest (Windows, in CeeVM's own window or in Coherence's) draws
+- Status: **Accepted** by the owner, 2026-12-06 ("Yes, I approve ADR 0321"), §4's default; implemented the same day
+  (§6). Raised by CeeVM: a guest (Windows, in CeeVM's own window or in Coherence's) draws
   its own pointer into its screen, and the Mac's arrow was drawn over it, so the owner saw two pointers (2026-12-06).
   `WindowCursor` has the system's shapes but no "none".
 - Scope: `lib/std/window.cee`, `runtime/hosted/ceesafe_rt_window.c` (the cursor code of each backend), type-system.md
@@ -35,3 +36,12 @@
 
 - The corpus: a `check-pass` of its use; `tools/window_check.py` scripted: the shape recorded.
 - CeeVM on the owner's Mac: one pointer (the guest's) over Notepad in Coherence and over the VM's window.
+
+## 6. Implementation and evidence (2026-12-06)
+
+- `lib/std/window.cee`: `WindowCursor.Hidden` (7).
+- `runtime/hosted/ceesafe_rt_window.c`: macOS a transparent `NSCursor` made once; Windows `SetCursor(NULL)` at
+  `WM_SETCURSOR`; X11 a pixmap cursor made once (`XCreatePixmap`, `XCreatePixmapCursor`); Wayland `set_cursor` with
+  no surface. Warning-free for macOS, Linux and Windows.
+- `tests/reference/tests/corpus/check-pass/window-hidden-cursor.cee`.
+- CeeVM on the owner's Mac: one pointer, the guest's, over Notepad in Coherence (the owner confirmed, 2026-12-06).

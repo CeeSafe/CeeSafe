@@ -7817,6 +7817,24 @@ static void cee_mac_cursor_set(int32_t cursor) {
     static const char *const names[] = {"arrowCursor",       "pointingHandCursor",    "IBeamCursor",
                                         "crosshairCursor",   "openHandCursor",        "resizeLeftRightCursor",
                                         "resizeUpDownCursor"};
+    if (cursor == 7) { /* Hidden (ADR 0321): a cursor of a transparent image, made once */
+        static cee_id hidden;
+        if (hidden == NULL) {
+            cee_size one = {1.0, 1.0};
+            cee_id image = ((cee_id(*)(cee_id, cee_sel, cee_size))cee_objc.send)(
+                cee_send(cee_mac_cls("NSImage"), "alloc"), cee_mac_sel("initWithSize:"), one);
+            cee_point spot = {0.0, 0.0};
+            hidden = ((cee_id(*)(cee_id, cee_sel, cee_id, cee_point))cee_objc.send)(
+                cee_send(cee_mac_cls("NSCursor"), "alloc"), cee_mac_sel("initWithImage:hotSpot:"), image, spot);
+            if (image != NULL) {
+                cee_send_v(image, "release");
+            }
+        }
+        if (hidden != NULL) {
+            cee_send_v(hidden, "set");
+            return;
+        }
+    }
     int32_t k = cursor >= 0 && cursor < 7 ? cursor : 0;
     cee_send_v(cee_send(cee_mac_cls("NSCursor"), names[k]), "set");
 }
@@ -9319,6 +9337,9 @@ static int32_t cee_win32_key(WPARAM vk) {
 static HCURSOR cee_win32_cursor(int32_t cursor) {
     /* IDC_ARROW, IDC_HAND, IDC_IBEAM, IDC_CROSS, IDC_SIZEALL, IDC_SIZEWE, IDC_SIZENS, as wide resource names. */
     static const WORD shapes[] = {32512, 32649, 32513, 32515, 32646, 32644, 32645};
+    if (cursor == 7) {
+        return NULL; /* Hidden (ADR 0321): SetCursor(NULL) shows none over the client area */
+    }
     return LoadCursorW(NULL, MAKEINTRESOURCEW(shapes[cursor >= 0 && cursor < 7 ? cursor : 0]));
 }
 
@@ -19362,6 +19383,8 @@ static struct {
     int (*lookup_string)(cee_x_input *, char *, int, unsigned long *, void *);
     unsigned long (*lookup_keysym)(cee_x_input *, int);
     cee_xid (*create_font_cursor)(cee_x_display *, unsigned int);
+    cee_xid (*create_pixmap)(cee_x_display *, cee_xid, unsigned int, unsigned int, unsigned int);
+    cee_xid (*create_pixmap_cursor)(cee_x_display *, cee_xid, cee_xid, void *, void *, unsigned int, unsigned int);
     int (*define_cursor)(cee_x_display *, cee_xid, cee_xid);
     int (*detectable_repeat)(cee_x_display *, int, int *);
     int (*set_background_pixmap)(cee_x_display *, cee_xid, cee_xid); /* for external windows (ADR 0137) */
@@ -19520,6 +19543,9 @@ static int cee_x_load(void) {
     CEE_X(lookup_string, int (*)(cee_x_input *, char *, int, unsigned long *, void *), "XLookupString")
     CEE_X(lookup_keysym, unsigned long (*)(cee_x_input *, int), "XLookupKeysym")
     CEE_X(create_font_cursor, cee_xid(*)(cee_x_display *, unsigned int), "XCreateFontCursor")
+    CEE_X(create_pixmap, cee_xid(*)(cee_x_display *, cee_xid, unsigned int, unsigned int, unsigned int), "XCreatePixmap")
+    CEE_X(create_pixmap_cursor, cee_xid(*)(cee_x_display *, cee_xid, cee_xid, void *, void *, unsigned int, unsigned int),
+          "XCreatePixmapCursor")
     CEE_X(define_cursor, int (*)(cee_x_display *, cee_xid, cee_xid), "XDefineCursor")
     CEE_X(detectable_repeat, int (*)(cee_x_display *, int, int *), "XkbSetDetectableAutoRepeat")
     CEE_X(set_background_pixmap, int (*)(cee_x_display *, cee_xid, cee_xid), "XSetWindowBackgroundPixmap")
@@ -21771,6 +21797,13 @@ static uint32_t cee_wl_edge_shape(uint32_t edge) {
 }
 
 static void cee_wl_set_cursor(struct cee_window *w) {
+    if (w != NULL && w->cursor == 7 && cee_wls.pointer != NULL && cee_wls.pointer_window == w &&
+        cee_wl_edge(w, cee_wls.pointer_x, cee_wls.pointer_y) == 0) {
+        /* Hidden (ADR 0321): wl_pointer.set_cursor with no surface */
+        cee_wl.marshal_flags(cee_wls.pointer, 0 /* set_cursor */, NULL, cee_wl.get_version(cee_wls.pointer), 0,
+                             cee_wls.pointer_serial, NULL, 0, 0);
+        return;
+    }
     if (cee_wls.cursor_device != NULL && w != NULL && cee_wls.pointer_window == w) {
         uint32_t edge = cee_wl_edge(w, cee_wls.pointer_x, cee_wls.pointer_y);
         cee_wl.marshal_flags(cee_wls.cursor_device, 1 /* set_shape */, NULL, 1, 0, cee_wls.pointer_serial,
@@ -23563,6 +23596,21 @@ static void cee_x_show_cursor(struct cee_window *w) {
         return;
     }
     static const unsigned int shapes[] = {68, 60, 152, 34, 52, 108, 116}; /* XC_left_ptr, hand2, xterm, ... */
+    if (w->cursor == 7) { /* Hidden (ADR 0321): a cursor of a 1x1 pixmap whose mask shows nothing, made once */
+        static cee_xid blank;
+        if (blank == 0) {
+            struct {
+                unsigned long pixel;
+                unsigned short red, green, blue;
+                char flags, pad;
+            } black = {0, 0, 0, 0, 0, 0};
+            cee_xid pixmap = cee_x.create_pixmap(n->display, n->window, 1, 1, 1);
+            blank = cee_x.create_pixmap_cursor(n->display, pixmap, pixmap, &black, &black, 0, 0);
+        }
+        cee_x.define_cursor(n->display, n->window, blank);
+        cee_x.flush(n->display);
+        return;
+    }
     int32_t k = w->cursor >= 0 && w->cursor < 7 ? w->cursor : 0;
     if (n->cursors[k] == 0) {
         n->cursors[k] = cee_x.create_font_cursor(n->display, shapes[k]);

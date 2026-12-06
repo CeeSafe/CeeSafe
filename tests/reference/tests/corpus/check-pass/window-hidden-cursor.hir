@@ -1,0 +1,23 @@
+(program
+  (fn pointerFor ((nearEdge#0: bool)) -> WindowCursor
+    (block
+      (return (value (if nearEdge#0 (block (yield (WindowCursor.ResizeHorizontal))) (else (block (yield (WindowCursor.Hidden)))))):WindowCursor)
+    )
+  )
+  (fn main () -> void
+    (block
+      (match-consume (call Window.open "Own pointer" 320:u32 200:u32):Result<Window, WindowError>
+        (arm Ok (opened#0: Window = payload 0)
+          (block
+            (var window#1: Window = opened#0)
+            (expr (call Window.setCursor (borrow-mut window#1) (call pointerFor false):WindowCursor):void)
+            (expr (call Window.setCursor (borrow-mut window#1) (call pointerFor true):WindowCursor):void)
+          )
+        )
+        (arm Err
+          (block)
+        )
+      )
+    )
+  )
+)

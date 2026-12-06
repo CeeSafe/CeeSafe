@@ -1,0 +1,15 @@
+// ADR 0321: a window whose content draws its own pointer hides the system's over it, and shows a resize arrow near
+// an edge it handles itself.
+
+fn pointerFor(nearEdge: bool) -> WindowCursor => if (nearEdge) WindowCursor.ResizeHorizontal else WindowCursor.Hidden;
+
+fn main() {
+    match (Window.open("Own pointer", 320, 200)) {
+        Ok(opened) => {
+            var window = opened;
+            window.setCursor(pointerFor(false));
+            window.setCursor(pointerFor(true));
+        }
+        Err(_) => {}
+    }
+}

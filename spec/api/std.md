@@ -8117,6 +8117,7 @@ public enum WindowCursor {
     Grab,
     ResizeHorizontal,
     ResizeVertical,
+    Hidden,
 }
 ```
 

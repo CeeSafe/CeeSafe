@@ -25,6 +25,7 @@
 #include <IOKit/usb/IOUSBLib.h>
 #include <dlfcn.h>
 #include <pthread.h>
+#include <stdio.h>
 #include <stdlib.h>
 
 /* The headers' UUID macros and the default allocator call CoreFoundation by name: they call through dlsym instead. */
@@ -534,22 +535,33 @@ int64_t ceesafe_usb_claim(int64_t handle, uint32_t number, uint32_t alternate) {
     }
     IOUSBInterfaceInterface700 **intf = NULL;
     io_service_t service;
+    kern_return_t made = KERN_SUCCESS; /* the plug-in's creation, for an interface found but not reachable */
+    int seen = 0;
     while ((service = cee_usb.next(all)) != 0) {
-        if (intf == NULL && cee_usb_number(service, "bInterfaceNumber") == number) {
+        uint64_t its = cee_usb_number(service, "bInterfaceNumber");
+        seen++;
+        if (intf == NULL && its == number) {
             IOCFPlugInInterface **plug = NULL;
             SInt32 score = 0;
-            if (cee_usb.plugin(service, kIOUSBInterfaceUserClientTypeID, kIOCFPlugInInterfaceID, &plug, &score) ==
-                    KERN_SUCCESS &&
-                plug != NULL) {
-                (*plug)->QueryInterface(plug, cee_usb.uuid_get(kIOUSBInterfaceInterfaceID700), (LPVOID *)&intf);
+            made = cee_usb.plugin(service, kIOUSBInterfaceUserClientTypeID, kIOCFPlugInInterfaceID, &plug, &score);
+            if (made == KERN_SUCCESS && plug != NULL) {
+                HRESULT q = (*plug)->QueryInterface(plug, cee_usb.uuid_get(kIOUSBInterfaceInterfaceID700),
+                                                    (LPVOID *)&intf);
                 (*plug)->Release(plug);
+                if (q != S_OK || intf == NULL) {
+                    made = kIOReturnUnsupported;
+                    intf = NULL;
+                }
             }
         }
         cee_usb.release(service);
     }
     cee_usb.release(all);
+    if (getenv("CEESAFE_USB_TRACE") != NULL) {
+        fprintf(stderr, "ceesafe usb: claim %u: %d interfaces, plug-in 0x%x\n", number, seen, (unsigned)made);
+    }
     if (intf == NULL) {
-        return -ENOENT;
+        return made != KERN_SUCCESS ? cee_usb_error(made) : -ENOENT;
     }
     r = (*intf)->USBInterfaceOpen(intf);
     if (r != kIOReturnSuccess) {

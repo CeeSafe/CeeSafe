@@ -25,10 +25,11 @@ A package can state the oldest compiler it builds with, as `ceesafec = ">=0.42.0
 compiler then refuses it with a message that names the version it needs.
 [Dependencies and the lock file](./ch07-04-dependencies) covers that line.
 
-## Releases 0.25.0 to 0.95.62
+## Releases 0.25.0 to 0.95.63
 
 | Release | Date | Added | Sections |
 |---|---|---|---|
+| 0.95.63 | 2026-12-06 | The host's USB devices (ADR 0322): a claimed interface that cannot be opened says why (IOKit's answer, such as a process outside the console user's session, not `NotFound`); `CEESAFE_USB_TRACE` traces claims. | ADR 0322 |
 | 0.95.62 | 2026-12-06 | The host's USB devices (ADR 0322): `UsbHost` lists the devices plugged in and opens one, taking it from its system driver when asked (root on macOS); its descriptors, configuration, and control, bulk and interrupt transfers; given back when dropped. macOS (IOKit); `Unsupported` elsewhere. | ADR 0322 |
 | 0.95.61 | 2026-12-06 | A window without the pointer (ADR 0321): `WindowCursor.Hidden` shows no pointer over the window's content, for a program that draws its own (a virtual machine's guest, a game); the system's is back over the frame and outside. | ADR 0321 |
 | 0.95.60 | 2026-12-06 | Call video from several people (ADR 0317): `CallVideo.showFrom(stream, accessUnit)`, `placeStream(stream, box)` and `endStream(stream)` give a call up to four remote streams, each with its own decoder and view (iOS and macOS an AVSampleBufferDisplayLayer and format each, Android a MediaCodec, thread and SurfaceView each), under the preview; `show` and `place` are stream 0. Marivil's port shows a group's video call with it, a tile a member. | ADR 0317 |

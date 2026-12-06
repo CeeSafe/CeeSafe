@@ -5669,7 +5669,7 @@ fn durableFileBuiltin(
     if (path.view().length == 0) {
         return Ok(interpIoResult(c, resultType, 0, 9)?); // EBADF
     }
-    if (b == bfFileSyncData() || b == bfFileSyncAll()) {
+    if (b == bfFileSyncData() || b == bfFileSyncAll() || b == bfFileSyncDataOrdered()) {
         return Ok(interpIoResult(c, resultType, 0, 0)?);
     }
     if (b == bfFileReadAt()) {

@@ -1764,6 +1764,7 @@ cee_io_result ceesafe_fd_write_at(int32_t fd, const uint8_t *bytes, uint64_t len
 /* ADR 0313: `f.punchHole(offset, length)`: the range reads as zeros afterwards, its blocks freed where the system can,
  * zeros written where it cannot; the length unchanged. */
 cee_io_result ceesafe_fd_punch_hole(int32_t fd, uint64_t offset, uint64_t length);
+/* `all`: 0 syncData, 1 syncAll, 2 syncDataOrdered (ADR 0323: F_BARRIERFSYNC on Apple systems, 0 elsewhere). */
 cee_io_result ceesafe_fd_sync(int32_t fd, uint32_t all);
 cee_io_result ceesafe_fd_length(int32_t fd);
 cee_io_result ceesafe_fd_set_length(int32_t fd, uint64_t length);

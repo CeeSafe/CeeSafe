@@ -2568,7 +2568,8 @@ fn appendBuiltinRvalue(
         return appendIoCall(c, out, t, call.view());
     }
     if (isDurableFileBuiltin(b)) {
-        // f.readAt(buffer, offset), f.writeAt(bytes, offset), f.syncData(), f.syncAll(), f.length(), f.setLength(n).
+        // f.readAt(buffer, offset), f.writeAt(bytes, offset), f.syncData(), f.syncAll(), f.syncDataOrdered(),
+        // f.length(), f.setLength(n).
         let resource = operandText(e, c, n, sources, f, n.at(arguments, 0))?;
         var call = Vector<u8>.create();
         appendText(
@@ -2601,8 +2602,11 @@ fn appendBuiltinRvalue(
             appendBytes(mut call, offset.view())?;
             appendText(mut call, ", ")?;
             appendBytes(mut call, length.view())?;
-        } else if (b == bfFileSyncData() || b == bfFileSyncAll()) {
-            appendText(mut call, if (b == bfFileSyncAll()) ", 1u" else ", 0u")?;
+        } else if (b == bfFileSyncData() || b == bfFileSyncAll() || b == bfFileSyncDataOrdered()) {
+            appendText(
+                mut call,
+                if (b == bfFileSyncAll()) ", 1u" else if (b == bfFileSyncDataOrdered()) ", 2u" else ", 0u",
+            )?;
         }
         call.push(')')?;
         return appendIoCall(c, out, t, call.view());

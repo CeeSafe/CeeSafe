@@ -1768,6 +1768,15 @@ public struct AsyncFiles {
         }
     }
 
+    /// `File.syncDataOrdered` on a worker thread (ADR 0323): durable against a crash of the process or the system,
+    /// ordered against a power loss.
+    public async fn syncDataOrdered(file: borrow mut File) -> Result<void, AsyncError> {
+        match (await Async.blocking(() => file.syncDataOrdered())) {
+            Ok() => { return Ok(); }
+            Err(e) => { return Err(AsyncError.Io(e)); }
+        }
+    }
+
     /// `syncData` with all metadata (ADR 0075 §2.1).
     public async fn syncAll(file: borrow mut File) -> Result<void, AsyncError> {
         match (await Async.blocking(() => file.syncAll())) {

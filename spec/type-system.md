@@ -3477,6 +3477,11 @@ ADR 0221's; one that names the first twenty-three does not cover `SymbolicLink`:
   - `f.syncData()`: the data, and the metadata needed to read it back, reach stable storage (`fdatasync` on Linux;
     `fcntl(F_FULLFSYNC)` on Apple systems, whose `fsync` does not flush the drive's cache, falling back to `fsync`
     only where the file system refuses it; `FlushFileBuffers` on Windows). `f.syncAll()` includes all metadata.
+  - `f.syncDataOrdered()` (ADR 0323): the data written before it survives a crash of the process or of the system,
+    and after a power loss it may be lost only if everything written after it to the file system is lost too (no
+    later write reaches the medium first): `fcntl(F_BARRIERFSYNC)` on Apple systems (falling back to `F_FULLFSYNC`,
+    then `fsync`, where the file system refuses it), `syncData`'s call elsewhere. A log with a checksum per record
+    then loses at most its last records to a power loss, at a fraction of `syncData`'s cost on Apple systems.
     **After a failed sync the file's durable contents are unknown**: Linux may already have marked the dirty pages
     clean, so a later successful sync proves nothing about the earlier writes. A program that needs durability treats
     the file as failed.

@@ -1403,6 +1403,15 @@ public async fn syncData(file: borrow mut File) -> Result<void, AsyncError>
 
 Makes the data, and the metadata needed to read it, durable (ADR 0075 §2.1). After a failure the durable contents are unknown.
 
+### AsyncFiles.syncDataOrdered
+
+```ceesafe
+public async fn syncDataOrdered(file: borrow mut File) -> Result<void, AsyncError>
+```
+
+`File.syncDataOrdered` on a worker thread (ADR 0323): durable against a crash of the process or the system,
+ordered against a power loss.
+
 ### AsyncFiles.syncAll
 
 ```ceesafe

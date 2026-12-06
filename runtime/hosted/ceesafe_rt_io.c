@@ -1246,9 +1246,11 @@ cee_io_result ceesafe_fd_write_at(int32_t fd, const uint8_t *bytes, uint64_t len
     return ceesafe_io_ok(0);
 }
 
-/* `all` 0: the data and the metadata needed to read it back (fdatasync); 1: all metadata too (fsync). Apple systems
-   use F_FULLFSYNC, because their fsync does not flush the drive's cache, and fall back to fsync only where the file
-   system refuses it. After a failure the file's durable contents are unknown (type-system.md §26.3). */
+/* `all` 0: the data and the metadata needed to read it back (fdatasync); 1: all metadata too (fsync); 2: the data,
+   ordered against a power loss (ADR 0323: syncDataOrdered). Apple systems use F_FULLFSYNC for 0 and 1, because their
+   fsync does not flush the drive's cache, and F_BARRIERFSYNC for 2 (fsync and a barrier: no later write reaches the
+   medium before these), each falling back (F_FULLFSYNC, then fsync) only where the file system refuses it; elsewhere
+   2 is 0. After a failure the file's durable contents are unknown (type-system.md §26.3). */
 cee_io_result ceesafe_fd_sync(int32_t fd, uint32_t all) {
 #ifdef _WIN32
     (void)all;
@@ -1256,7 +1258,12 @@ cee_io_result ceesafe_fd_sync(int32_t fd, uint32_t all) {
     if (h == INVALID_HANDLE_VALUE) return ceesafe_io_fail(EBADF);
     return FlushFileBuffers(h) ? ceesafe_io_ok(0) : ceesafe_io_fail(EIO);
 #elif defined(__APPLE__)
-    (void)all;
+#ifdef F_BARRIERFSYNC
+    if (all == 2u) {
+        if (fcntl(fd, F_BARRIERFSYNC) == 0) return ceesafe_io_ok(0);
+        if (errno != ENOTSUP && errno != EINVAL) return ceesafe_io_errno();
+    }
+#endif
     if (fcntl(fd, F_FULLFSYNC) == 0) return ceesafe_io_ok(0);
     if (errno != ENOTSUP && errno != EINVAL) return ceesafe_io_errno();
     int r;
@@ -1268,7 +1275,7 @@ cee_io_result ceesafe_fd_sync(int32_t fd, uint32_t all) {
     int r;
     do {
 #if defined(__linux__)
-        r = all ? fsync(fd) : fdatasync(fd);
+        r = all == 1u ? fsync(fd) : fdatasync(fd);
 #else
         (void)all;
         r = fsync(fd);

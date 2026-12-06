@@ -277,6 +277,11 @@ fn checkResourceMethod(
         function = bfFileSyncData();
         mutable = false; // positional and whole-file calls leave the position alone: `borrow this` (ADR 0075 §8)
         ok = c.types.voidType;
+    } else if (isFile && sameText(text, "syncDataOrdered")) {
+        // ADR 0323: ordered against a power loss, durable against a crash
+        function = bfFileSyncDataOrdered();
+        mutable = false; // positional and whole-file calls leave the position alone: `borrow this` (ADR 0075 §8)
+        ok = c.types.voidType;
     } else if (isFile && sameText(text, "syncAll")) {
         function = bfFileSyncAll();
         mutable = false; // positional and whole-file calls leave the position alone: `borrow this` (ADR 0075 §8)

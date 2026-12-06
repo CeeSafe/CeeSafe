@@ -142,6 +142,7 @@ name that is not UTF-8.
 | `File.openReadWrite(path)`, `File.openOrCreate(path)`, `File.createNew(path)` | `Result<File, IoError>` for reading and writing, never truncated: an existing file; created if missing; a new one (`AlreadyExists` otherwise) |
 | `f.readAt(mut buffer, offset)`, `f.writeAt(bytes, offset)` | positional: `usize` (0 past the end); every byte or an error |
 | `f.syncData()`, `f.syncAll()` | durable on disk (`F_FULLFSYNC` on Apple systems); after a failed sync the file's durable contents are unknown |
+| `f.syncDataOrdered()` | durable against a crash of the process or the system, ordered against a power loss: no later write reaches the disk first (`F_BARRIERFSYNC` on Apple systems, a tenth of `syncData`'s time; `syncData` elsewhere; ADR 0323) |
 | `f.length()`, `f.setLength(n)` | `u64`; truncate or zero-extend |
 | `f.punchHole(offset, length)` | the range reads as zeros, its blocks given back where the system can (ADR 0313) |
 | `File.rename(from, to)`, `Directory.sync(path)` | atomic replace; make a directory's entries durable |

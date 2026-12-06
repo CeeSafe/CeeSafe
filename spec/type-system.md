@@ -5191,6 +5191,33 @@ lib/std `macvm.cee`: macOS guests on Apple silicon through Apple's Virtualizatio
   after the drag: the program releases it (`key`, then `button`). The window's content is a container view of the
   runtime's around the framework's view, a file-URL drop target and the drag's source.
 
+### 26.29 The host's USB devices (ADR 0322)
+
+- **`UsbHost.devices()`** (lib/std `usb.cee`) is `Result<Vector<UsbDeviceInfo>, IoError>`: the USB devices plugged in,
+  hubs included, possibly none. `UsbDeviceInfo`: `location: u64` (where it is plugged in, the same while it stays
+  there), `vendor`, `product`, `release` (`u16`), `deviceClass: u8`, `speed: UsbSpeed` (`Low`, `Full`, `High`, `Super`,
+  `SuperPlus`), `claimed: bool` (a system driver has it), and its `name`, `maker` and `serial` strings ("" when it has
+  none).
+- **`UsbHost.open(location, options: UsbOpen) -> Result<UsbDeviceHandle, IoError>`**: `UsbOpen.plain()` opens it as it
+  is (a claimed device opens, but its claimed interfaces are `PermissionDenied`); `UsbOpen.capture()` takes it from its
+  system drivers first and gives it back when the handle is dropped (macOS: root or Apple's
+  com.apple.vm.device-access entitlement, else `PermissionDenied`, the device left with its drivers). `NotFound`:
+  nothing plugged in there.
+- **`UsbDeviceHandle`** (`@noncopy`; its drop closes the device, giving a captured one back): `descriptor()` (the
+  device descriptor), `configurationDescriptor(index)` (whole, its interfaces' and endpoints' after it),
+  `setConfiguration(value)`, `control(setup: [u8; 8], data, timeoutMs) -> Result<usize, IoError>` on the default pipe
+  (the setup packet's direction bit says whether `data` is read into or written from), `reset()`,
+  `claimInterface(number, alternate) -> Result<UsbInterfaceHandle, IoError>`.
+- **`UsbInterfaceHandle`** (`@noncopy`; its drop releases it): `bulkIn`, `bulkOut`, `interruptIn`, `interruptOut` by
+  endpoint address with a timeout in milliseconds, the bytes moved; `clearStall(endpoint)`; `endpoints()` is a
+  `UsbEndpoints` (`transferIn`, `transferOut`, `clearStall`) for other threads, two endpoints at once from two
+  threads, `BadDescriptor` once the interface is released.
+- **Errors**: a stalled endpoint `BrokenPipe` (then `clearStall`), a device unplugged `NotConnected`, no answer within
+  the timeout `TimedOut`, an endpoint the interface lacks or of the wrong direction `NotFound` or `InvalidInput`.
+  Every call blocks its caller. No isochronous transfers.
+- **Systems**: macOS's IOKit (IOUSBLib), loaded with dlopen (`ceesafe_rt_usb.c`, linked into a program that calls
+  it). Elsewhere, and in the interpreter, every call is `Unsupported`.
+
 ## 27. Raw pointers and `unsafe` (M8a)
 
 The contract that unsafe code must keep, and what the compiler and the interpreter check, is in

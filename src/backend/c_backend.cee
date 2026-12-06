@@ -246,6 +246,9 @@ fn generateC(
         if (containsBytes(mainText.view(), "ceesafe_vz_")) {
             out.push(runtimeFile(18, "")?)?; // macOS virtual machines (type-system.md §26.28, ADR 0309)
         }
+        if (containsBytes(mainText.view(), "ceesafe_usb_")) {
+            out.push(runtimeFile(19, "")?)?; // the host's USB devices (type-system.md §26.29, ADR 0322)
+        }
     }
     if (hasHeader) {
         out.push(CFile { name: copyBytes(exportsHeaderName)?, text: header })?;

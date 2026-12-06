@@ -1,6 +1,7 @@
 # ADR 0322 — The host's USB devices
 
-- Status: **Proposed**, 2026-12-06. Raised by CeeVM: USB passthrough, a USB device plugged into the Mac given to a
+- Status: **Accepted** by the owner, 2026-12-06 ("Yes, I approve ADR 0322. Go ahead"), §5's defaults; implemented
+  the same day (§7). Raised by CeeVM: USB passthrough, a USB device plugged into the Mac given to a
   guest (the owner chose it, with a USB flash drive to test and a small root helper for the devices macOS drives).
   CeeSafe has no way to reach a USB device: a program sees one only as what a system driver makes of it (a disk, a
   serial port, a keyboard).
@@ -45,8 +46,8 @@ interface.interruptIn(0x83, mut report[..], 100)?;
   where it is), `speed: UsbSpeed` (`Low`, `Full`, `High`, `Super`, `SuperPlus`), `claimed: bool` (a system driver has
   it: opening it needs `capture`).
 - **`UsbHost.open(location: u64, options: UsbOpen) -> Result<UsbDeviceHandle, IoError>`**: `UsbOpen.plain()` or
-  `UsbOpen.capture()`. A claimed device without `capture`, or a capture refused (not root, no entitlement):
-  `PermissionDenied`; a device gone: `NotFound`.
+  `UsbOpen.capture()`. A capture refused (not root, no entitlement): `PermissionDenied`; nothing plugged in there:
+  `NotFound`. A claimed device opens plain (IOKit allows it), but its claimed interfaces are `PermissionDenied`.
 - **`UsbDeviceHandle`**: `descriptor() -> Vector<u8>` (its device descriptor, 18 bytes) and
   `configurationDescriptor(index) -> Result<Vector<u8>, IoError>` (whole, with its interfaces and endpoints);
   `setConfiguration(value)`; `control(setup: [u8; 8], data: SliceMut<u8>, timeoutMs) -> Result<usize, IoError>` (the
@@ -55,7 +56,8 @@ interface.interruptIn(0x83, mut report[..], 100)?;
   device and, if captured, gives it back.
 - **`UsbInterfaceHandle`**: `bulkIn`, `bulkOut`, `interruptIn`, `interruptOut` by endpoint address, each with a
   timeout in milliseconds (`TimedOut` when it passes), giving the bytes moved; `clearStall(endpoint)`; dropping it
-  releases the interface. A stalled endpoint is `IoError.Other` with the text "stall", which a program clears.
+  releases the interface. A stalled endpoint is `BrokenPipe`, which a program clears; a device unplugged
+  `NotConnected`. `endpoints()` gives a `UsbEndpoints` handle for other threads (`BadDescriptor` once released).
 - **Threads.** Every call blocks its caller (the transfers run on IOKit's synchronous calls); handles are `Send`, and
   one interface's endpoints may be used from several threads at once (a VM runs its bulk in and out side by side).
 - **Isochronous transfers** (webcams, audio) are not in this ADR.
@@ -95,3 +97,19 @@ interface.interruptIn(0x83, mut report[..], 100)?;
 - On the owner's Mac: the flash drive listed (vendor, product, claimed); opened with capture as root; its device and
   configuration descriptors read; a mass-storage INQUIRY and READ(10) of its first sector through bulk transfers
   (Bulk-Only Transport); released, macOS mounts it again.
+
+## 7. Implementation and evidence (2026-12-06)
+
+- `lib/std/usb.cee` (§2.1, with `UsbEndpoints` for other threads), `runtime/hosted/ceesafe_rt_usb.c` (IOKit and
+  CoreFoundation through dlsym: the object needs only libc), `rt.h`, `src/backend/c_backend.cee` (the file linked
+  when a program calls `ceesafe_usb_`), `src/interpreter/io.cee` (Unsupported), type-system.md §26.29,
+  `tests/reference/tests/corpus/run-pass/adr0322-usb-host-devices.cee` (natively and in the interpreter).
+- **Capture without root**: macOS re-enumerates the device and answers success, but its drivers take it again at
+  once. The runtime checks after a capture that no driver has the device, and answers `PermissionDenied` when one
+  does (the drive stayed mounted).
+- **The owner's flash drive** (SanDisk 3.2Gen1, 0781:55ab, 61.5 GB FAT32), 2026-12-06: listed, claimed. Without root
+  the interface of a plain open and the capture were `PermissionDenied`, the volume still mounted. As root (the
+  volume unmounted first): captured; device descriptor (18 bytes, USB 3.2); configuration 1 (44 bytes, interface 0,
+  bulk in 0x81, out 0x02); Bulk-Only Transport INQUIRY ("USB", "SanDisk 3.2Gen1"), READ CAPACITY (120176640 blocks
+  of 512 bytes), READ(10) of block 0 (the boot signature 55 AA, partition type 0x0B FAT32, as `diskutil` says); at
+  the drop the drive went back to macOS, which mounted it again.

@@ -158,6 +158,13 @@
 - [struct Check](#struct-check)
 - [struct CheckResult](#struct-checkresult)
 - [struct TestRun](#struct-testrun)
+- [enum UsbSpeed](#enum-usbspeed)
+- [struct UsbDeviceInfo](#struct-usbdeviceinfo)
+- [struct UsbOpen](#struct-usbopen)
+- [struct UsbHost](#struct-usbhost)
+- [struct UsbDeviceHandle](#struct-usbdevicehandle)
+- [struct UsbInterfaceHandle](#struct-usbinterfacehandle)
+- [struct UsbEndpoints](#struct-usbendpoints)
 - [struct VirtualNetworkOptions](#struct-virtualnetworkoptions)
 - [struct VirtualSubnet](#struct-virtualsubnet)
 - [struct VirtualNetwork](#struct-virtualnetwork)
@@ -7746,6 +7753,254 @@ public fn unknown() -> i32
 ```
 
 No test has the name the runner asked for.
+
+## enum UsbSpeed
+
+```ceesafe
+public enum UsbSpeed {
+    Low,
+    Full,
+    High,
+    Super,
+    SuperPlus,
+}
+```
+
+A USB device's speed.
+
+## struct UsbDeviceInfo
+
+```ceesafe
+public struct UsbDeviceInfo {
+    public location: u64;
+    public vendor: u16;
+    public product: u16;
+    public release: u16;
+    public deviceClass: u8;
+    public speed: UsbSpeed;
+    public claimed: bool;
+    public name: String;
+    public maker: String;
+    public serial: String;
+}
+```
+
+A USB device plugged in (`UsbHost.devices()`).
+
+## struct UsbOpen
+
+```ceesafe
+public struct UsbOpen
+```
+
+How `UsbHost.open` opens a device.
+
+### UsbOpen.plain
+
+```ceesafe
+public fn plain() -> UsbOpen
+```
+
+As it is: a device a system driver has is `PermissionDenied`.
+
+### UsbOpen.capture
+
+```ceesafe
+public fn capture() -> UsbOpen
+```
+
+Taken from its system drivers first (root on macOS), given back when the handle is dropped.
+
+## struct UsbHost
+
+```ceesafe
+public struct UsbHost
+```
+
+The host's USB devices.
+
+### UsbHost.devices
+
+```ceesafe
+public fn devices() -> Result<Vector<UsbDeviceInfo>, IoError>
+```
+
+The USB devices plugged in (hubs included).
+Safety: the runtime writes at most the vector's length and says the length it needs.
+
+### UsbHost.open
+
+```ceesafe
+public fn open(location: u64, options: UsbOpen) -> Result<UsbDeviceHandle, IoError>
+```
+
+Opens the device plugged in at `location`. `PermissionDenied`: a system driver has it and `options` does not
+capture it, or the capture was refused (not root); `NotFound`: nothing there.
+Safety: the runtime keeps the device in its table; the handle is given back once, at the drop.
+
+## struct UsbDeviceHandle
+
+```ceesafe
+@noncopy
+public struct UsbDeviceHandle {
+    drop { … }
+}
+```
+
+An open USB device (ADR 0322). Its drop closes it and, if it was captured, gives it back to its system drivers.
+Its methods are safe from any thread.
+
+### UsbDeviceHandle.descriptor
+
+```ceesafe
+public fn descriptor(borrow this) -> Result<Vector<u8>, IoError>
+```
+
+Its device descriptor (18 bytes).
+
+### UsbDeviceHandle.configurationDescriptor
+
+```ceesafe
+public fn configurationDescriptor(borrow this, index: u8) -> Result<Vector<u8>, IoError>
+```
+
+Configuration `index` (0 first) whole: its interfaces' and endpoints' descriptors after its own.
+
+### UsbDeviceHandle.setConfiguration
+
+```ceesafe
+public fn setConfiguration(borrow this, value: u8) -> Result<void, IoError>
+```
+
+Selects the configuration whose bConfigurationValue is `value` (0: unconfigured).
+Safety: the runtime refuses a stale handle.
+
+### UsbDeviceHandle.control
+
+```ceesafe
+public fn control(borrow this, setup: [u8; 8], data: SliceMut<u8>, timeoutMs: u32) -> Result<usize, IoError>
+```
+
+A control transfer on the default pipe: `setup` the setup packet as the USB specification lays it out (its
+direction bit says whether `data` is read into or written from; its wLength, at most `data.length`, how much).
+The bytes moved.
+Safety: the runtime reads the setup packet and reads or writes at most `data.length` bytes during the call only.
+
+### UsbDeviceHandle.reset
+
+```ceesafe
+public fn reset(borrow this) -> Result<void, IoError>
+```
+
+Resets the device (it keeps its address and configuration on macOS).
+Safety: the runtime refuses a stale handle.
+
+### UsbDeviceHandle.claimInterface
+
+```ceesafe
+public fn claimInterface(borrow this, number: u8, alternate: u8) -> Result<UsbInterfaceHandle, IoError>
+```
+
+Claims interface `number` of the current configuration, at alternate setting `alternate`. `NotFound`: no such
+interface (is the device configured?).
+Safety: the runtime keeps the interface in its table; the handle is given back once, at the drop.
+
+## struct UsbInterfaceHandle
+
+```ceesafe
+@noncopy
+public struct UsbInterfaceHandle {
+    drop { … }
+}
+```
+
+A claimed interface of an open device (ADR 0322); its drop releases it. Transfers name an endpoint by its address
+(bit 7 set: in). A stalled endpoint's transfer is `BrokenPipe` (then `clearStall`); a device unplugged,
+`NotConnected`; no answer within the timeout, `TimedOut`. `endpoints()` gives handles for other threads.
+
+### UsbInterfaceHandle.endpoints
+
+```ceesafe
+public fn endpoints(borrow this) -> UsbEndpoints
+```
+
+A handle for this interface's transfers from other threads; `BadDescriptor` once the interface is released.
+
+### UsbInterfaceHandle.bulkIn
+
+```ceesafe
+public fn bulkIn(borrow this, endpoint: u8, data: SliceMut<u8>, timeoutMs: u32) -> Result<usize, IoError>
+```
+
+A bulk transfer in: at most `data.length` bytes from `endpoint` (0x81..0x8f); the bytes read.
+
+### UsbInterfaceHandle.bulkOut
+
+```ceesafe
+public fn bulkOut(borrow this, endpoint: u8, data: Slice<u8>, timeoutMs: u32) -> Result<usize, IoError>
+```
+
+A bulk transfer out of `data` to `endpoint` (0x01..0x0f); the bytes written.
+
+### UsbInterfaceHandle.interruptIn
+
+```ceesafe
+public fn interruptIn(borrow this, endpoint: u8, data: SliceMut<u8>, timeoutMs: u32) -> Result<usize, IoError>
+```
+
+An interrupt transfer in from `endpoint`; the bytes read.
+
+### UsbInterfaceHandle.interruptOut
+
+```ceesafe
+public fn interruptOut(borrow this, endpoint: u8, data: Slice<u8>, timeoutMs: u32) -> Result<usize, IoError>
+```
+
+An interrupt transfer out to `endpoint`; the bytes written.
+
+### UsbInterfaceHandle.clearStall
+
+```ceesafe
+public fn clearStall(borrow this, endpoint: u8) -> Result<void, IoError>
+```
+
+Clears a stall of `endpoint`, on the device and here.
+
+## struct UsbEndpoints
+
+```ceesafe
+public struct UsbEndpoints
+```
+
+Transfers on a `UsbInterfaceHandle`'s endpoints from any thread (bulk or interrupt, by the endpoint's type), two
+endpoints at once from two threads; `BadDescriptor` once the interface is released.
+
+### UsbEndpoints.transferIn
+
+```ceesafe
+public fn transferIn(borrow this, endpoint: u8, data: SliceMut<u8>, timeoutMs: u32) -> Result<usize, IoError>
+```
+
+A transfer in from `endpoint` (bit 7 set), at most `data.length` bytes; the bytes read.
+Safety: the runtime writes at most `data.length` bytes during the call only, and refuses a released interface.
+
+### UsbEndpoints.transferOut
+
+```ceesafe
+public fn transferOut(borrow this, endpoint: u8, data: Slice<u8>, timeoutMs: u32) -> Result<usize, IoError>
+```
+
+A transfer out of `data` to `endpoint` (bit 7 clear); the bytes written.
+Safety: the runtime only reads the bytes (its pointer is not const for IOKit's sake), during the call only.
+
+### UsbEndpoints.clearStall
+
+```ceesafe
+public fn clearStall(borrow this, endpoint: u8) -> Result<void, IoError>
+```
+
+Clears a stall of `endpoint`, on the device and here.
+Safety: the runtime refuses a released interface.
 
 ## struct VirtualNetworkOptions
 

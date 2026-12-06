@@ -2404,6 +2404,23 @@ int64_t ceesafe_vz_port_read(int64_t handle, const uint8_t *name, uint64_t lengt
 int64_t ceesafe_vz_port_write(int64_t handle, const uint8_t *name, uint64_t length, const uint8_t *bytes,
                               uint64_t count);
 int64_t ceesafe_vz_port_open(int64_t handle, const uint8_t *name, uint64_t length);
+/* The host's USB devices (ADR 0322, ceesafe_rt_usb.c; IOKit on macOS, -EOPNOTSUPP elsewhere). list: per device its
+ * location (u64), vendor, product, release (u16 each), class, speed, claimed (u8 each), then its name, maker and serial
+ * each ended by a zero byte, little-endian; the length it needs, written when it fits. open (capture 1: taken from its
+ * system drivers, root) and claim give handles; descriptor: index -1 the device's, else a configuration's whole, its
+ * length; control: an 8-byte setup packet; transfer: by endpoint address (bit 7 in), bulk or interrupt. Errors are
+ * negated errnos: EACCES a driver has it, EPERM capture refused, ENOTCONN unplugged, EPIPE stalled, ETIMEDOUT. */
+int64_t ceesafe_usb_list(uint8_t *buffer, uint64_t capacity);
+int64_t ceesafe_usb_open(uint64_t location, int32_t capture);
+int64_t ceesafe_usb_descriptor(int64_t handle, int32_t index, uint8_t *buffer, uint64_t capacity);
+int64_t ceesafe_usb_set_configuration(int64_t handle, uint32_t value);
+int64_t ceesafe_usb_control(int64_t handle, const uint8_t *setup, uint8_t *data, uint64_t length, uint32_t timeout_ms);
+int64_t ceesafe_usb_reset(int64_t handle);
+int64_t ceesafe_usb_claim(int64_t handle, uint32_t number, uint32_t alternate);
+int64_t ceesafe_usb_transfer(int64_t handle, uint32_t endpoint, uint8_t *data, uint64_t length, uint32_t timeout_ms);
+int64_t ceesafe_usb_clear_stall(int64_t handle, uint32_t endpoint);
+void ceesafe_usb_release(int64_t handle);
+void ceesafe_usb_close(int64_t handle);
 /* A socket's own (peer 0) or its peer's (peer 1) address: its 16 bytes and scope written, the result
  * (family << 16) | port, or a negated errno. IPv4-mapped IPv6 addresses are reported as IPv4. */
 int64_t ceesafe_async_socket_name(int32_t fd, uint32_t peer, uint8_t *bytes, uint32_t *scope);

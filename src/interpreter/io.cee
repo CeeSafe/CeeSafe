@@ -2015,6 +2015,39 @@ fn cLibraryShape(name: Slice<u8>) -> StringView? {
     if (sameText(name, "ceesafe_vnet_bridgeable")) {
         return "Ps:l";
     }
+    if (sameText(name, "ceesafe_usb_list")) {
+        return "Ps:l"; // ADR 0322
+    }
+    if (sameText(name, "ceesafe_usb_open")) {
+        return "si:l";
+    }
+    if (sameText(name, "ceesafe_usb_descriptor")) {
+        return "liPs:l";
+    }
+    if (sameText(name, "ceesafe_usb_set_configuration")) {
+        return "lu:l";
+    }
+    if (sameText(name, "ceesafe_usb_control")) {
+        return "lPPsu:l";
+    }
+    if (sameText(name, "ceesafe_usb_reset")) {
+        return "l:l";
+    }
+    if (sameText(name, "ceesafe_usb_claim")) {
+        return "luu:l";
+    }
+    if (sameText(name, "ceesafe_usb_transfer")) {
+        return "luPsu:l";
+    }
+    if (sameText(name, "ceesafe_usb_clear_stall")) {
+        return "lu:l";
+    }
+    if (sameText(name, "ceesafe_usb_release")) {
+        return "l:-";
+    }
+    if (sameText(name, "ceesafe_usb_close")) {
+        return "l:-";
+    }
     if (sameText(name, "ceesafe_vz_image_load")) {
         return "PsPs:l"; // ADR 0309
     }
@@ -2618,6 +2651,22 @@ fn callC(
         return Ok(hostFailure(errnoFor(hostErrnos(), 95, 102, 130))); // EOPNOTSUPP
     }
     if (sameText(n0, "ceesafe_vnet_stop")) {
+        return Ok(null);
+    }
+    if (sameText(n0, "ceesafe_usb_list") ||
+        sameText(n0, "ceesafe_usb_open") ||
+        sameText(n0, "ceesafe_usb_descriptor") ||
+        sameText(n0, "ceesafe_usb_set_configuration") ||
+        sameText(n0, "ceesafe_usb_control") ||
+        sameText(n0, "ceesafe_usb_reset") ||
+        sameText(n0, "ceesafe_usb_claim") ||
+        sameText(n0, "ceesafe_usb_transfer") ||
+        sameText(n0, "ceesafe_usb_clear_stall")) {
+        // The host's USB devices (ADR 0322): the interpreter reaches no device, so every call is
+        // IoError.Unsupported; nothing is ever opened, so release and close are never reached with a handle.
+        return Ok(hostFailure(errnoFor(hostErrnos(), 95, 102, 130))); // EOPNOTSUPP
+    }
+    if (sameText(n0, "ceesafe_usb_release") || sameText(n0, "ceesafe_usb_close")) {
         return Ok(null);
     }
     if (sameText(n0, "ceesafe_vz_image_load") || sameText(n0, "ceesafe_vz_image_latest") ||

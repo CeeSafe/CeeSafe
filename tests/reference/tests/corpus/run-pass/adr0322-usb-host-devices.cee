@@ -1,0 +1,43 @@
+// The host's USB devices (ADR 0322). The list answers natively (on macOS the devices plugged in, possibly none;
+// elsewhere and in the interpreter Unsupported), and an open of a location where nothing is plugged in fails: NotFound
+// on macOS, Unsupported elsewhere. The options' builder and the info's fields are used.
+
+fn speedName(s: UsbSpeed) -> StringView => match (s) {
+    UsbSpeed.Low => "low",
+    UsbSpeed.Full => "full",
+    UsbSpeed.High => "high",
+    UsbSpeed.Super => "super",
+    UsbSpeed.SuperPlus => "super+",
+};
+
+fn main() {
+    match (UsbHost.devices()) {
+        Ok(list) => {
+            var named: usize = 0;
+            for (d in list.view()) {
+                if (speedName(d.speed).length > 0 && d.location != 0) {
+                    named += 1;
+                }
+            }
+            Console.writeLine(if (named == list.length) "devices: answered" else "devices: a device without a place");
+        }
+        Err(IoError.Unsupported) => { Console.writeLine("devices: answered"); }
+        Err(_) => { Console.writeLine("devices: failed"); }
+    }
+    let nowhere: u64 = 0xfedc_ba98;
+    Console.writeLine(match (UsbHost.open(nowhere, UsbOpen.plain())) {
+        Ok(_) => "opened nothing?",
+        Err(IoError.NotFound) => "nothing there",
+        Err(IoError.Unsupported) => "nothing there",
+        Err(_) => "another error",
+    });
+    Console.writeLine(match (UsbHost.open(nowhere, UsbOpen.capture())) {
+        Ok(_) => "captured nothing?",
+        Err(IoError.NotFound) => "nothing there",
+        Err(IoError.Unsupported) => "nothing there",
+        Err(_) => "another error",
+    });
+}
+// expect-stdout: devices: answered
+// expect-stdout: nothing there
+// expect-stdout: nothing there

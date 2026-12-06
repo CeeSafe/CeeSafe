@@ -1,6 +1,7 @@
 # ADR 0317 — Call video from several people: one decoder and one view for each
 
-- Status: **Proposed**, 2026-12-06. Raised by Marivil's CeeUI port: a group's call (the MAUI app's rooms, a mesh of up
+- Status: **Accepted** 2026-12-06 (the owner, after the device test: "It's working well"), implemented the same
+  day for iOS, macOS and Android, tested on the owner's iPhone and Moto (§5). Raised by Marivil's CeeUI port: a group's call (the MAUI app's rooms, a mesh of up
   to four) with video shows each other member's camera in a tile of its own. `CallVideo` (ADR 0279) decodes and shows
   one other side's video, so the port joins a video room with voice only. The owner: "Go ahead" (2026-12-06).
 - Scope: `lib/std/window.cee` (`CallVideo.showFrom`, `placeStream`, `endStream`), `runtime/hosted/ceesafe_rt_window.c`
@@ -72,6 +73,11 @@ video.endStream(k);                                                 // member k 
 
 ## 5. Testing
 
-- Proposed: `tools/window_check.py` compiles the new functions, and a scripted window's call video is `Unsupported`.
-  On the owner's devices: a group video call of three (the MAUI app on the iPhone, Marivil's port on the Moto and on
-  the Mac), each showing the other two in tiles; a member who leaves takes their tile away.
+- `tools/window_check.py` (2026-12-06, `--compiler out/ceesafec`): `showFrom`, `placeStream` and `endStream`
+  compiled, a scripted window's call video `Unsupported`; 71 checks, 0 problems. `tools/spec_check.py`: 0 problems.
+  The runtime compiles without warnings (`-Wall -Wextra`) for macOS and iOS; the Android classes build into the dex.
+- Marivil's port (its group calls' mesh carrying video, each member a stream, placed in tiles), built with this
+  branch's compiler: its 38 tests pass against the test server.
+- On the owner's devices (2026-12-06): a group video call between the port on the iPhone and the port on the Moto,
+  each showing the other's video in its tile (stream 0) with its own preview over it: "It's working well".
+- Not run: three or four members (streams 1 to 3 at once), a member leaving mid-call (`endStream`), macOS.

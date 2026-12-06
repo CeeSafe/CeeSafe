@@ -22,6 +22,7 @@ isolatedPasses	passed	passed	-
 isolatedSentAwayPasses	passed	passed	-
 isolatedThenLeaks	leaked	leaked	-
 isolatedThenPanics	panicked	panicked	index out of bounds at tests/isolated.cee:55:19
+isolatedTrappedIsNotCancelled	passed	passed	-
 isolatedWatchMadeInside	passed	passed	-
 leaks	leaked	skipped	-
 leaksSafely	leaked	leaked	-

@@ -334,6 +334,20 @@ public fn missedCrashes(borrow this) -> u64
 How many of those were not put in the watcher's channel, which was full or closed (`Isolation.watch`).
 Safety: as room.
 
+### TaskSet.cancel
+
+```ceesafe
+public fn cancel(borrow this, task: u64) -> bool
+```
+
+Cancels the set's isolated child `task` (what `spawnIsolated` or `trySpawnIsolated` returned) and the tasks it
+started, as the set's own cancellation would cancel them, but alone (ADR 0319): each sees `Cancelled` at its
+current or next wait, after any `Async.shield` it is in. True if the child was running; false if it had ended
+or trapped, if `task` is 0 (a child that could not be isolated), or if it is not this set's. The child's result
+is its own, given to the set as any child's is; it cancels no sibling. Called by the set's owner, whose thread
+the isolated children run on.
+Safety: as room; the runtime only marks and wakes tasks of this set.
+
 ## struct AsyncTasks
 
 ```ceesafe

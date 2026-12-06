@@ -7931,6 +7931,12 @@ scope's children); N0334 (`Async.blocking`'s captures and result, and `spawnSend
   many of the set's isolated children have trapped. `Isolation.watch(set, channel)` (lib/std) has each put in a
   `Channel<TaskCrash>` without waiting: `task`, `kind()` (a `PanicKind`) and `leakedBytes`; one that does not fit
   is counted (`set.missedCrashes()`). `Isolation.report()` gives the process's `crashes` and `leakedBytes`.
+- **One isolated child cancelled** (ADR 0319). `set.cancel(task)`, with the number `spawnIsolated` or
+  `trySpawnIsolated` returned, cancels that child and every task under it as the set's own cancellation would
+  (§40.5, §40.7: each sees `Cancelled` at its current or next wait, after any shield), and no other. It is true if
+  the child was running; false if it had ended or trapped, for 0 (a child that could not be isolated), and for a
+  number that is not this set's child. The child's result is its own, given to the set as any child's is. Plain
+  children (`spawn`, `trySpawn`) have no number and are not cancelled alone.
 - **What `leakedBytes` counts** is what the unit's budget holds at the trap: what its tasks allocated and did not
   free, its root's block (its task and frame, with the captures in it), and what its maker said it gave it with
   `Isolation.given(task, bytes)` (lib/std) after starting it: buffers the maker allocated and moved into its captures

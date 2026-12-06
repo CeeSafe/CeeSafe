@@ -3670,6 +3670,25 @@ void ceesafe_async_isolation_report(uint64_t *out) {
     out[1] = ceesafe_atomic_load_u64(&cee_leaked);
 }
 
+/* `set.cancel(task)` (ADR 0319): cancels the set's isolated child `task`, the root of the live unit with that id on
+   this thread, and every task under it, as the set's own cancellation would (cee_cancel_scope), but alone: its own
+   flag, which cee_cancelled reads before its scope's, then the visit of the scopes it owns. False if there is no such
+   live unit (it ended, trapped, was never isolated, or is another thread's), or if its root is not this set's child. */
+bool ceesafe_async_set_cancel_one(void *set, uint64_t task) {
+    ceesafe_task_set *s = (ceesafe_task_set *)set;
+    cee_unit *u = task == 0u ? NULL : cee_units_find(task);
+    if (u == NULL || u->dead || u->root == NULL || u->root->scope != &s->scope) {
+        return false;
+    }
+    cee_task *t = u->root;
+    ceesafe_atomic_store_u32(&t->cancelled, 1u);
+    cee_unpark_cancelled(t);
+    for (ceesafe_scope *owned = t->owned; owned != NULL; owned = (ceesafe_scope *)owned->outer) {
+        cee_cancel_visit(owned); /* its children and theirs; wakes every waiter if one is shared */
+    }
+    return true;
+}
+
 /* lib/std's Isolation.given (ADR 0290): the live unit `task` (what spawnIsolated returned) holds `bytes` more that its
    maker allocated and gave it. A unit that has ended or crashed, one of another thread, or one with no budget of its
    own is left as it is. */
@@ -3693,6 +3712,7 @@ void ceesafe_async_lock_held(uint32_t kind, void *lock, uint32_t *flag) { (void)
 void ceesafe_async_lock_released(void *lock) { (void)lock; }
 void ceesafe_async_isolation_report(uint64_t *out) { out[0] = 0u; out[1] = 0u; }
 void ceesafe_async_isolation_given(uint64_t task, uint64_t bytes) { (void)task; (void)bytes; }
+bool ceesafe_async_set_cancel_one(void *set, uint64_t task) { (void)set; (void)task; return false; }
 #endif
 
 uint32_t ceesafe_async_set_admit(void *set, bool wait) {

@@ -211,7 +211,8 @@ connection in a task of a set can have one connection's trap end that task alone
 - `await set.spawnIsolated(crashed, async move () => …)` starts a task whose trap ends it and every task under it,
   and nothing else. The set counts it as returned `Err(crashed)`, and `set.crashes()` says how many trapped. Its
   result is a number that names the task. `set.trySpawnIsolated(crashed, …)` does not wait for room: it is `null`
-  while `limit` tasks run, as `trySpawn` is `false`.
+  while `limit` tasks run, as `trySpawn` is `false`. `set.cancel(number)` cancels that one task, and the tasks
+  under it, where they wait, as a server does when a client gives up on one request (ADR 0319).
 - What the task held is left as it was, never freed: its memory, which `Isolation.report()` counts, and its
   sockets. Keep a socket's `stream.closer()` before you give the stream away, and call `shutdown()` on it when the
   task traps, so the peer is not left waiting. `Isolation.watch(set, channel)` tells you of each crash. If the

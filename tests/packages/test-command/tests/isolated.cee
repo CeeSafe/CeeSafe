@@ -182,3 +182,19 @@ async fn isolatedSentAwayPasses() -> Result<void, TestFailure> {
     }
     return Ok();
 }
+
+/// A child that trapped is not cancelled (ADR 0319): `cancel` is false for its number.
+@test
+async fn isolatedTrappedIsNotCancelled() -> Result<void, TestFailure> {
+    var cancelled = true;
+    let r = await Async.tasks(2, Iso.NoMemory, async (set) => {
+        let id = await set.spawnIsolated(Iso.Crashed, async move () => await trapsHolding())?;
+        match (await Timer.sleep(10)) {
+            Ok() => {}
+            Err(_) => { return Err(Iso.NoMemory); }
+        }
+        cancelled = set.cancel(id);
+        return Ok();
+    });
+    return Check.isTrue(!cancelled, "a trapped child is not cancelled");
+}

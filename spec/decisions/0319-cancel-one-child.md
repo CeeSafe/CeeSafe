@@ -1,6 +1,7 @@
 # ADR 0319 — A task set cancels one isolated child by its number: `TaskSet.cancel`
 
-- Status: **Proposed** 2026-12-06. Asked for by CeeSafe.Web's Web ADR 0031 §3.2 (accepted by the owner the same
+- Status: **Accepted** by the owner, 2026-12-06 ("I accept ADR 0319 as written and answers as you recommended"): §5's
+  three questions as recommended. Proposed the same day. Asked for by CeeSafe.Web's Web ADR 0031 §3.2 (accepted by the owner the same
   day: "I accept the Web ADR 0031 as written and go ahead with your recommendations"), which found where an HTTP/2
   stream's time goes in httpserver against Hyper. The number was checked with the sessions working on CeeSafe in
   parallel: 0317 is held and 0318 is released (0.95.57); 0319 was free.

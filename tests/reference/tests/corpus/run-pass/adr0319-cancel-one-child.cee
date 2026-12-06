@@ -1,0 +1,170 @@
+// A task set cancels one isolated child by its number (ADR 0319): the child ends with Cancelled where it waits (a
+// channel, a race, a nested set, a scope's children), its siblings run on, and a shielded section finishes first.
+// `cancel` is true once for a running child, then false once it has ended; false for 0 and for another set's number.
+// Children report through a channel each owns a clone of. Each expected line follows from the program.
+
+enum E {
+    NoMemory,
+    Cancelled,
+    Other,
+}
+
+fn mapped(r: Result<void, AsyncError>) -> Result<void, E> => match (r) {
+    Ok() => Ok(),
+    Err(AsyncError.Cancelled) => Err(E.Cancelled),
+    Err(_) => Err(E.Other),
+};
+
+/// Puts `code` in `log` for the body to read: 1 a finished, 2 b cancelled, 3 c finished, 4 d cancelled, 5 e's shield
+/// done, 6 e cancelled after it.
+fn note(log: borrow Channel<u32>, code: u32) {
+    let _ = log.trySend(code);
+}
+
+/// Sleeps, then says `code`; one that is cancelled says nothing.
+async fn sleeper(log: Channel<u32>, ms: u64, code: u32) -> Result<void, E> {
+    mapped(await Timer.sleep(ms))?;
+    note(borrow log, code);
+    return Ok();
+}
+
+/// Waits on a channel nobody sends to; cancelled, it says so and ends well (as a server's stream task does).
+async fn waiter(log: Channel<u32>, never: Channel<u32>) -> Result<void, E> {
+    match (await never.recvAsync()) {
+        Err(AsyncError.Cancelled) => { note(borrow log, 2); }
+        _ => {}
+    }
+    return Ok();
+}
+
+/// A race, a scope and a nested set, all waiting long: the cancellation reaches every task of them.
+async fn deep(log: Channel<u32>) -> Result<void, E> {
+    let inner = await Async.tasks(2, E.NoMemory, async (set) => {
+        await set.spawn(async move () => mapped(await Timer.sleep(100000)))?;
+        let raced: Result<Raced<u8>, E> = await Async.race(
+            async () => {
+                mapped(await Timer.sleep(100000))?;
+                return Ok(1u8);
+            },
+            async () => {
+                mapped(await Timer.sleep(100000))?;
+                return Ok(2u8);
+            },
+        );
+        match (raced) {
+            Err(E.Cancelled) => { note(borrow log, 4); }
+            _ => {}
+        }
+        return Ok();
+    });
+    return Ok();
+}
+
+/// A shielded section that finishes after the cancellation, then a wait that sees it.
+async fn shielded(log: Channel<u32>) -> Result<void, E> {
+    let inside: Result<void, AsyncError> = await Async.shield(1000, async () => await Timer.sleep(30));
+    match (inside) {
+        Ok() => { note(borrow log, 5); }
+        _ => {}
+    }
+    match (await Timer.sleep(100000)) {
+        Err(AsyncError.Cancelled) => { note(borrow log, 6); }
+        _ => {}
+    }
+    return Ok();
+}
+
+async fn pause(ms: u64) -> Result<void, E> => mapped(await Timer.sleep(ms));
+
+async fn run(log: borrow Channel<u32>, answers: borrow mut [bool; 8]) -> Result<void, E> {
+    var other: u64 = 0;
+    let first = await Async.tasks(1, E.NoMemory, async (set) => {
+        other = await set.spawnIsolated(E.Other, async move () => Ok())?;
+        return Ok();
+    });
+    first?;
+    let never = match (Channel<u32>.create(1)) {
+        Ok(c) => c,
+        Err(_) => { return Err(E.NoMemory); },
+    };
+    return await Async.tasks(8, E.NoMemory, async (set) => {
+        let l1 = log.clone();
+        let a = await set.spawnIsolated(E.Other, async move () => await sleeper(l1, 40, 1))?;
+        let l2 = log.clone();
+        let n = never.clone();
+        let b = await set.spawnIsolated(E.Other, async move () => await waiter(l2, n))?;
+        let l3 = log.clone();
+        let c = await set.spawnIsolated(E.Other, async move () => await sleeper(l3, 40, 3))?;
+        let l4 = log.clone();
+        let d = await set.spawnIsolated(E.Other, async move () => await deep(l4))?;
+        let l5 = log.clone();
+        let e = await set.spawnIsolated(E.Other, async move () => await shielded(l5))?;
+        await pause(5)?;
+        answers[0] = set.cancel(b);
+        answers[1] = set.cancel(d);
+        answers[2] = set.cancel(e);
+        answers[3] = set.cancel(0);
+        answers[4] = set.cancel(other);
+        await pause(10)?;
+        answers[5] = set.cancel(b); // ended: false
+        await pause(60)?;
+        answers[6] = set.cancel(a); // finished: false
+        answers[7] = set.cancel(c);
+        return Ok();
+    });
+}
+
+fn main() {
+    let log = Channel<u32>.create(16)!;
+    var answers = [false; 8];
+    let started = Timer.now();
+    let r = Async.run(run(borrow log, mut answers));
+    let took = Timer.now() - started;
+    log.close();
+    Console.write("set: ");
+    Console.writeLine(match (r) {
+        Ok() => "ok",
+        Err(E.Cancelled) => "cancelled",
+        Err(_) => "failed",
+    });
+    Console.write("cancel b, d, e, 0, another set's: ");
+    for (i in 0..5) {
+        Console.write(if (answers[i]) "true " else "false ");
+    }
+    Console.writeLine("");
+    Console.write("again b, then the finished a and c: ");
+    for (i in 5..8) {
+        Console.write(if (answers[i]) "true " else "false ");
+    }
+    Console.writeLine("");
+    var seen = [false; 7];
+    loop {
+        match (log.tryRecv()) {
+            Some(code) => { seen[code as usize] = true; },
+            null => { break; }
+        }
+    }
+    Console.write("a finished: ");
+    Console.writeLine(seen[1]);
+    Console.write("b cancelled: ");
+    Console.writeLine(seen[2]);
+    Console.write("c finished: ");
+    Console.writeLine(seen[3]);
+    Console.write("d's race cancelled: ");
+    Console.writeLine(seen[4]);
+    Console.write("e's shield finished, then e cancelled: ");
+    Console.write(seen[5]);
+    Console.write(" ");
+    Console.writeLine(seen[6]);
+    Console.write("well before the long sleeps: ");
+    Console.writeLine(took < 5000);
+}
+// expect-stdout: set: ok
+// expect-stdout: cancel b, d, e, 0, another set's: true true true false false
+// expect-stdout: again b, then the finished a and c: false false false
+// expect-stdout: a finished: true
+// expect-stdout: b cancelled: true
+// expect-stdout: c finished: true
+// expect-stdout: d's race cancelled: true
+// expect-stdout: e's shield finished, then e cancelled: true true
+// expect-stdout: well before the long sleeps: true

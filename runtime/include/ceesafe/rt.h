@@ -1984,6 +1984,9 @@ bool ceesafe_async_run_slice(uint64_t ms);
 uint64_t ceesafe_async_pauses(void);
 uint64_t ceesafe_async_set_crashes(void *set);
 uint64_t ceesafe_async_set_missed(void *set);
+/* `set.cancel(task)` (ADR 0319): cancels the set's isolated child numbered `task` and the tasks under it; false if it
+ * is not a live isolated child of this set on this thread. False in a freestanding build. */
+bool ceesafe_async_set_cancel_one(void *set, uint64_t task);
 bool ceesafe_async_set_watch(void *set, void *channel);
 void ceesafe_async_set_end(void *set);
 void *ceesafe_async_critical_enter(void);

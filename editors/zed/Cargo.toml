@@ -1,6 +1,6 @@
 [package]
 name = "zed_ceesafe"
-version = "0.95.56"
+version = "0.95.57"
 edition = "2024"
 publish = false
 license = "MIT"

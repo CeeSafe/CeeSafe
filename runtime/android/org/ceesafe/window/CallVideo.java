@@ -723,6 +723,13 @@ final class CallVideo {
         }
     }
 
+    /** The remote stream `stream` if it is made, else null. */
+    private static Remote existing(int stream) {
+        synchronized (remotes) {
+            return stream >= 0 && stream < STREAMS ? remotes[stream] : null;
+        }
+    }
+
     /** The remote stream `stream` ended (ADR 0317): its decoder and its view go; a later use makes it again. */
     static void endStream(int stream) {
         Remote r;
@@ -839,7 +846,8 @@ final class CallVideo {
             a.addContentView(holder, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                     ViewGroup.LayoutParams.MATCH_PARENT));
         }
-        final Remote remote = which == 1 ? null : remote(which == 0 ? 0 : which - 1);
+        // A stream hidden before its first use is not made (no decoder, no view for it).
+        final Remote remote = which == 1 ? null : shown ? remote(which == 0 ? 0 : which - 1) : existing(which == 0 ? 0 : which - 1);
         if (which != 1 && remote == null) {
             return;
         }

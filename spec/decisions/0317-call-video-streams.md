@@ -36,7 +36,10 @@ video.endStream(k);                                                 // member k 
 
 - A call video has up to four remote **streams**, numbered 0 to 3. Each has its own decoder and its own view, as
   ADR 0279's remote video has: frames are dropped until its first SPS and PPS, a new SPS starts a new format, and its
-  `showFrom` is false while it waits for a keyframe. A stream exists from its first `showFrom` or `placeStream`.
+  `showFrom` is false while it waits for a keyframe. A stream exists from its first `showFrom` or its first
+  `placeStream` that shows it (one that hides a stream not yet made does not make it). On iOS and macOS its layers
+  are made on the main thread: a `showFrom` from another thread before they are drops its unit (false), and the
+  program's keyframe request brings the next.
 - `showFrom(stream, accessUnit)` is ADR 0279's `show` for that stream; `show(accessUnit)` is `showFrom(0, ...)`.
 - `placeStream(stream, box)` puts that stream's view at a rectangle of the window, in points, or hides it (null);
   `place(remote, preview)` places stream 0 and the preview, as before. Each view fills its rectangle as ADR 0279's

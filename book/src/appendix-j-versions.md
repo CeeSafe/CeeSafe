@@ -25,10 +25,11 @@ A package can state the oldest compiler it builds with, as `ceesafec = ">=0.42.0
 compiler then refuses it with a message that names the version it needs.
 [Dependencies and the lock file](./ch07-04-dependencies) covers that line.
 
-## Releases 0.25.0 to 0.95.67
+## Releases 0.25.0 to 0.95.68
 
 | Release | Date | Added | Sections |
 |---|---|---|---|
+| 0.95.68 | 2026-12-07 | The AES block cipher in lib/std (ADR 0329): `Aes128` and `Aes256`, `create(key)` and `encryptBlock(block)` on one 16-byte block in place, on the CPU's AES instructions or in constant time without them, for protocols that specify a single AES block such as QUIC's header protection; not a way to encrypt data, for which `Aes256Gcm` is | ADR 0329 |
 | 0.95.67 | 2026-12-07 | A freestanding UEFI target (ADR 0327): `--target uefi` with `--profile freestanding` makes `CLong` and `CULong` 32 bits (LLP64) and builds with no `__chkstk`, for a UEFI application such as a boot loader. Imports of reserved C names (ADR 0328): an imported static or function may name a symbol C reserves, such as a linker script's `__ex_table_start`; definitions and `@export` still may not | ADR 0327, ADR 0328 |
 | 0.95.66 | 2026-12-07 | Two more process signals (ADR 0326): a program subscribed to `ProcessSignals` gets POSIX `SIGUSR1` and `SIGUSR2` as `ProcessSignal.User1` and `User2` instead of being ended by them, for a daemon's log reopening or lame-duck mode; never on Windows. An exhaustive `match` on `ProcessSignal` needs the two arms. | ADR 0326 |
 | 0.95.65 | 2026-12-07 | The tapped notification (ADR 0325): `Notifications.opened()` gives the id of a notification the user tapped, once each: iOS through a `UNUserNotificationCenter` delegate set at launch (a tap on a call to join is also its `Answered`), Android through CeeUI's `CallChoice` or the starting intent; `CEESAFE_NOTIFICATIONS_OPENED` for tests. | ADR 0325 |

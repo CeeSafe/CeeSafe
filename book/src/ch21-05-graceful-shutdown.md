@@ -155,7 +155,8 @@ In `main`, the request to stop comes from outside the program. Ctrl+C in the ter
 destroyed, and an answer in flight is cut. `ProcessSignals.subscribe()` changes that for as long as its value
 lives. The request is then kept for the program, and `await signals.waitAsync()` returns it, as
 `ProcessSignal.Interrupt` or `ProcessSignal.Terminate`. A third kind, `ProcessSignal.Hangup`, is the signal `SIGHUP`,
-which daemons take as a request to read their configuration again; our server stops on any of the three.
+which daemons take as a request to read their configuration again, and `User1` and `User2` are `SIGUSR1` and
+`SIGUSR2`, whose meaning each program gives them; our server stops on any of them.
 
 <span class="listing-caption"><strong>Listing 21-31</strong>, <code>src/main.cee</code>: A task waits for Ctrl+C and closes the channel, beside the server.</span>
 

@@ -4739,12 +4739,14 @@ Diagnostics: none new.
   `raiseOpenFiles` once at start.
 - Hosted only: in freestanding code these types are not defined (N0200). The interpreter answers `Unsupported`.
 
-### 26.15 Process signals (ADRs 0125 and 0140)
+### 26.15 Process signals (ADRs 0125, 0140 and 0326)
 - `ProcessSignal` (lib/std) is a request to the process from outside it: `Interrupt` (POSIX `SIGINT`, Ctrl+C in a
   terminal; Windows' Ctrl+C), `Terminate` (POSIX `SIGTERM`; Windows' Ctrl+Break, which is what
   `ChildProcess.terminate` sends (§26.16, ADR 0173 §9), console close, logoff and
   shutdown) or `Hangup` (POSIX `SIGHUP`, ADR 0140: the terminal went away, or, for a daemon, by convention a request to
-  read its configuration again; never on Windows, which has no such request). No other signal is touched.
+  read its configuration again; never on Windows, which has no such request), `User1` or `User2` (POSIX `SIGUSR1`
+  and `SIGUSR2`, ADR 0326: no meaning of their own, the program gives them one, such as reopening its log files or a
+  server's lame-duck mode; never on Windows). No other signal is touched.
 - **The default is unchanged.** The runtime installs no handler by itself: until a program subscribes, and after its
   subscription is destroyed, such a request ends the process at once, as the system's default does.
 - `ProcessSignals.subscribe()`: `Result<ProcessSignals, IoError>`, the process's subscription, a move type that
@@ -4770,7 +4772,7 @@ Diagnostics: none new.
   the close, logoff and shutdown events it then does not return, so the process lives until `main` returns or the
   system's limit (5 s for a close).
 - The interpreter subscribes its own process through the C library's `signal()` and looks at what arrived where the
-  program asks or waits; on Windows it sees Ctrl+C and Ctrl+Break only, and `SIGHUP` on POSIX hosts. It runs one thread at a time (§38): while a
+  program asks or waits; on Windows it sees Ctrl+C and Ctrl+Break only, and `SIGHUP`, `SIGUSR1` and `SIGUSR2` on POSIX hosts. It runs one thread at a time (§38): while a
   thread waits in `signals.wait()`, no other thread runs.
 - Hosted only: in freestanding code these types are not defined (N0200).
 

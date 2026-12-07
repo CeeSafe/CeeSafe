@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""A program is told to end by a signal, and ends in good order (ADRs 0125, 0126 and 0140): checks the corpus cannot
+"""A program is told to end by a signal, and ends in good order (ADRs 0125, 0126, 0140 and 0326): checks the corpus cannot
 make, since its runner sends a program no signal.
 
-Each case starts a program, built and with `ceesafec run --interp`, sends it SIGINT, SIGTERM or SIGHUP (ADR 0140,
-taken as `ProcessSignal.Hangup`) with os.kill, and
+Each case starts a program, built and with `ceesafec run --interp`, sends it SIGINT, SIGTERM, SIGHUP (ADR 0140,
+taken as `ProcessSignal.Hangup`), SIGUSR1 or SIGUSR2 (ADR 0326, `User1` and `User2`) with os.kill, and
 checks what it writes and how it ends, with a deadline for every wait:
 
 1. a server of tasks (`Async.race` of the accepting loop and `signals.waitAsync()`, a shield around each
@@ -20,7 +20,7 @@ checks what it writes and how it ends, with a deadline for every wait:
    its own and is told of a SIGTERM sent to it, while the parent's still tells the parent of its own; and a child
    that does not subscribe is ended by SIGTERM, though its parent had subscribed.
 
-POSIX only (os.kill with SIGINT, SIGTERM and SIGHUP): elsewhere it reports that it was skipped. On Windows the same
+POSIX only (os.kill with SIGINT, SIGTERM, SIGHUP, SIGUSR1 and SIGUSR2): elsewhere it reports that it was skipped. On Windows the same
 programs are tried by hand: Ctrl+C in a console (tools/signal_check.py --write DIR writes them).
 
 usage: python3 tools/signal_check.py --compiler out/ceesafec
@@ -88,7 +88,7 @@ async fn serverSide(listener: borrow AsyncTcpListener) -> Result<bool, ServeErro
 
 async fn stopAsked(signals: borrow ProcessSignals) -> Result<bool, ServeError> {
     let asked = await signals.waitAsync()?;
-    await AsyncConsole.writeLine(if (asked is ProcessSignal.Interrupt) "interrupt" else if (asked is ProcessSignal.Hangup) "hangup" else "terminate")?;
+    await AsyncConsole.writeLine(if (asked is ProcessSignal.Interrupt) "interrupt" else if (asked is ProcessSignal.Hangup) "hangup" else if (asked is ProcessSignal.User1) "user1" else if (asked is ProcessSignal.User2) "user2" else "terminate")?;
     return Ok(true);
 }
 
@@ -171,7 +171,7 @@ fn main() {
     })!;
     // The main thread waits for the request to stop, and then ends the other thread's `accept`.
     let asked = signals.wait();
-    Console.writeLine(if (asked is ProcessSignal.Interrupt) "interrupt" else if (asked is ProcessSignal.Hangup) "hangup" else "terminate");
+    Console.writeLine(if (asked is ProcessSignal.Interrupt) "interrupt" else if (asked is ProcessSignal.Hangup) "hangup" else if (asked is ProcessSignal.User1) "user1" else if (asked is ProcessSignal.User2) "user2" else "terminate");
     Console.flush();
     listener.get().shutdown()!;
     let answered = acceptor.join();
@@ -186,7 +186,7 @@ fn main() {
     Console.writeLine("ready");
     Console.flush();
     let asked = signals.wait();
-    Console.writeLine(if (asked is ProcessSignal.Interrupt) "interrupt" else if (asked is ProcessSignal.Hangup) "hangup" else "terminate");
+    Console.writeLine(if (asked is ProcessSignal.Interrupt) "interrupt" else if (asked is ProcessSignal.Hangup) "hangup" else if (asked is ProcessSignal.User1) "user1" else if (asked is ProcessSignal.User2) "user2" else "terminate");
     Console.writeLine(if (signals.poll() is null) "no other" else "another");
     {
         let ended = signals; // the subscription ends with this block
@@ -219,7 +219,7 @@ extern "C" {
 }
 
 fn word(asked: ProcessSignal) -> StringView =>
-    if (asked is ProcessSignal.Interrupt) "interrupt" else if (asked is ProcessSignal.Hangup) "hangup" else "terminate";
+    if (asked is ProcessSignal.Interrupt) "interrupt" else if (asked is ProcessSignal.Hangup) "hangup" else if (asked is ProcessSignal.User1) "user1" else if (asked is ProcessSignal.User2) "user2" else "terminate";
 
 /// Safety: fork and getpid take nothing, sleep a number, and waitpid the child's id and a local's address.
 fn main() {
@@ -462,7 +462,8 @@ def main():
         return 0
     problems = []
     cases = 0
-    signals = ((signal.SIGINT, b"interrupt"), (signal.SIGTERM, b"terminate"), (signal.SIGHUP, b"hangup"))
+    signals = ((signal.SIGINT, b"interrupt"), (signal.SIGTERM, b"terminate"), (signal.SIGHUP, b"hangup"),
+               (signal.SIGUSR1, b"user1"), (signal.SIGUSR2, b"user2"))
     reactors = [("", {}), (", poll", {"CEESAFE_REACTOR_POLL": "1"})]
     if sys.platform.startswith("linux"):
         reactors.append((", io_uring", {"CEESAFE_REACTOR_URING": "1"}))

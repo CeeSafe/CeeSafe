@@ -4000,10 +4000,12 @@ public enum ProcessSignal {
     Interrupt,
     Terminate,
     Hangup,
+    User1,
+    User2,
 }
 ```
 
-A request to the process from outside it (`ProcessSignals`, type-system.md §26.15, ADRs 0125 and 0140).
+A request to the process from outside it (`ProcessSignals`, type-system.md §26.15, ADRs 0125, 0140 and 0326).
 
 ## struct ProcessSignals
 
@@ -4020,7 +4022,8 @@ default does. While the subscription lives, each request is kept for the program
 waiting, `wait` blocks a thread, and `waitAsync` parks a task (so `Async.race(server, signals.waitAsync())` is a
 server's shutdown). There is one subscription for the process at a time; threads and tasks share it by
 reference. Requests that arrive faster than they are taken are merged: up to eight are kept. `SIGHUP` is kept
-as `Hangup` (ADR 0140), and no other signal is touched. Hosted only.
+as `Hangup` (ADR 0140), `SIGUSR1` and `SIGUSR2` as `User1` and `User2` (ADR 0326), and no other signal is touched.
+Hosted only.
 
 ### ProcessSignals.subscribe
 

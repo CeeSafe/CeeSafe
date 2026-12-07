@@ -1,4 +1,4 @@
-// Process signals for the interpreter (lib/std's ProcessSignals, ADRs 0125 and 0140; type-system.md §26.15): the interpreted
+// Process signals for the interpreter (lib/std's ProcessSignals, ADRs 0125, 0140 and 0326; type-system.md §26.15): the interpreted
 // program's subscription is the interpreter's own. The compiled runtime's ceesafe_signal_* are newer than the
 // compiler that builds these sources, so the interpreter asks the C library itself: signal(), which every host has.
 // The handler only sets a bit, and the interpreter looks at the bits where the program asks or waits (deliverSignals).
@@ -9,23 +9,36 @@ extern "C" {
 }
 
 /// The requests that arrived and the interpreter has not yet given to the program: bit 0 an interrupt, bit 1 a
-/// request to terminate, bit 2 a hangup (the runtime's CEE_SIGNAL_INTERRUPT, CEE_SIGNAL_TERMINATE and
-/// CEE_SIGNAL_HANGUP_BIT; the values sent are 1, 2 and 3).
+/// request to terminate, bit 2 a hangup, bits 3 and 4 SIGUSR1 and SIGUSR2 (the runtime's CEE_SIGNAL_INTERRUPT,
+/// CEE_SIGNAL_TERMINATE, CEE_SIGNAL_HANGUP_BIT, CEE_SIGNAL_USER1_BIT and CEE_SIGNAL_USER2_BIT; the values sent are 1 to
+/// 5).
 static INTERP_SIGNAL_BITS: AtomicU32 = AtomicU32.constant(0);
+
+/// SIGUSR1's and SIGUSR2's numbers on this host (ADR 0326), set by interpSignalsWatch before the handler is: they
+/// differ between Linux and the BSDs, and finding out which (isLinuxHost looks at /proc) is no work for a handler.
+static INTERP_SIGNAL_USER1: AtomicU32 = AtomicU32.constant(0);
+static INTERP_SIGNAL_USER2: AtomicU32 = AtomicU32.constant(0);
 
 fn signalInterrupt() -> i32 => 2;  // SIGINT, on every host
 fn signalTerminate() -> i32 => 15; // SIGTERM, on every host
 fn signalBreak() -> i32 => 21;     // SIGBREAK: Windows' Ctrl+Break
 fn signalHangup() -> i32 => 1;     // SIGHUP, on every POSIX host (ADR 0140); Windows has none
+/// SIGUSR1 (ADR 0326): 10 on Linux, 30 on macOS and FreeBSD; Windows has none.
+fn signalUser1() -> i32 => if (isLinuxHost()) 10 else 30;
+/// SIGUSR2: 12 on Linux, 31 on macOS and FreeBSD.
+fn signalUser2() -> i32 => if (isLinuxHost()) 12 else 31;
 
 /// The handler: an atomic or, and the handler set again (Windows resets it to the default at each signal; POSIX
 /// allows signal() in a handler).
 /// Safety: `number` is the signal the C library calls this for.
 @callback
 fn interpSignalArrived(number: i32) {
+    let windows = hostIsWindows();
+    let user1 = !windows && truncate<u32>(number) == INTERP_SIGNAL_USER1.load();
+    let user2 = !windows && truncate<u32>(number) == INTERP_SIGNAL_USER2.load();
     INTERP_SIGNAL_BITS.fetchOr(
-        if (number == signalTerminate()) 2 else if (number == signalHangup() && !hostIsWindows()) 4
-            else 1,
+        if (number == signalTerminate()) 2 else if (number == signalHangup() && !windows) 4 else if (user1) 8
+            else if (user2) 16 else 1,
     );
     unsafe { signal(number, interpSignalArrived); }
 }
@@ -41,7 +54,15 @@ fn interpSignalsWatch() {
     if (hostIsWindows()) {
         unsafe { signal(signalBreak(), interpSignalArrived); }
     } else {
-        unsafe { signal(signalHangup(), interpSignalArrived); }
+        let user1 = signalUser1();
+        let user2 = signalUser2();
+        INTERP_SIGNAL_USER1.store(truncate<u32>(user1));
+        INTERP_SIGNAL_USER2.store(truncate<u32>(user2));
+        unsafe {
+            signal(signalHangup(), interpSignalArrived);
+            signal(user1, interpSignalArrived);
+            signal(user2, interpSignalArrived);
+        }
     }
 }
 
@@ -56,7 +77,11 @@ fn interpSignalsRestore() {
     if (hostIsWindows()) {
         unsafe { signal(signalBreak(), byDefault); }
     } else {
-        unsafe { signal(signalHangup(), byDefault); }
+        unsafe {
+            signal(signalHangup(), byDefault);
+            signal(signalUser1(), byDefault);
+            signal(signalUser2(), byDefault);
+        }
     }
 }
 
@@ -91,9 +116,9 @@ fn deliverSignals(it: borrow mut Interp) -> Result<bool, Stop> {
     }
     let k = chanIndex(it.runtime.signalChannel);
     var sent = false;
-    var which: u32 = 1; // the value sent; its bit is 1, 2, then 4 for 3, a hangup
-    while (which <= 3) {
-        let bit: u32 = if (which == 3) 4 else which;
+    var which: u32 = 1; // the value sent; its bit is 1, 2, then 4, 8 and 16 for 3 to 5
+    while (which <= 5) {
+        let bit: u32 = if (which <= 2) which else 1u32 << (which - 1);
         let count = it.runtime.channels[k].count;
         let capacity = it.runtime.channels[k].capacity;
         if ((bits & bit) != 0 && count < capacity) {

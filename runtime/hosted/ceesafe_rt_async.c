@@ -5447,10 +5447,11 @@ void ceesafe_chan_unpark(void *channel, void *wait) {
     cee_chan_unlock(c);
 }
 
-/* ---- Process signals (ADRs 0125 and 0140; type-system.md §26.15; lib/std's ProcessSignals) ----------
+/* ---- Process signals (ADRs 0125, 0140 and 0326; type-system.md §26.15; lib/std's ProcessSignals) ----
  * One subscription for the process at a time. While it lasts, the requests to end the process (CEE_SIGNAL_INTERRUPT:
  * SIGINT, Ctrl+C, Ctrl+Break; CEE_SIGNAL_TERMINATE: SIGTERM, the console's close, logoff and shutdown) and POSIX's
- * SIGHUP (CEE_SIGNAL_HANGUP, ADR 0140) do not end it:
+ * SIGHUP (CEE_SIGNAL_HANGUP, ADR 0140), SIGUSR1 and SIGUSR2 (CEE_SIGNAL_USER1 and CEE_SIGNAL_USER2, ADR 0326) do not
+ * end it:
  * each is sent as a u32 into the subscription's channel (ADR 0032), which threads and tasks receive from as from any
  * channel. A full channel already holds requests nobody has taken, and the new one is dropped. No code of the
  * program, and nothing that locks or allocates, runs in a signal handler:
@@ -5471,6 +5472,10 @@ void ceesafe_chan_unpark(void *channel, void *wait) {
 #define CEE_SIGNAL_TERMINATE 2u
 #define CEE_SIGNAL_HANGUP 3u     /* the value sent; its bit in cee_signal_pending is CEE_SIGNAL_HANGUP_BIT */
 #define CEE_SIGNAL_HANGUP_BIT 4u
+#define CEE_SIGNAL_USER1 4u      /* SIGUSR1 (ADR 0326): the value sent; its bit is CEE_SIGNAL_USER1_BIT */
+#define CEE_SIGNAL_USER1_BIT 8u
+#define CEE_SIGNAL_USER2 5u      /* SIGUSR2 */
+#define CEE_SIGNAL_USER2_BIT 16u
 
 #if !defined(CEE_COSMOOS)
 static uint32_t cee_signal_lock; /* a spin lock (ceesafe_atomic_*): the subscription's start and end, and a send */
@@ -5552,7 +5557,9 @@ static int cee_signal_pipe[2] = {-1, -1}; /* made by the first subscription, nev
 static uint32_t cee_signal_pending;       /* the CEE_SIGNAL_* bits the handler set (ceesafe_atomic_*) */
 static uint32_t cee_signal_stop;          /* the watching thread ends (ceesafe_atomic_*) */
 static cee_thread *cee_signal_thread;
-static struct sigaction cee_signal_before[3]; /* what SIGINT, SIGTERM and SIGHUP did before the subscription */
+/* The signals a subscription takes, and what each did before it (cee_signal_before[i] for cee_signal_numbers[i]). */
+static const int cee_signal_numbers[5] = {SIGINT, SIGTERM, SIGHUP, SIGUSR1, SIGUSR2};
+static struct sigaction cee_signal_before[5];
 static bool cee_signal_fork_watched;          /* cee_signal_forked is registered (once, under the lock) */
 
 /* In the child of a fork (pthread_atfork), on its one thread. The subscription's thread did not come with it, and
@@ -5563,9 +5570,7 @@ static bool cee_signal_fork_watched;          /* cee_signal_forked is registered
    async-signal-safe calls: sigaction and close. */
 static void cee_signal_forked(void) {
     if (cee_signal_channel != NULL) {
-        (void)sigaction(SIGINT, &cee_signal_before[0], NULL);
-        (void)sigaction(SIGTERM, &cee_signal_before[1], NULL);
-        (void)sigaction(SIGHUP, &cee_signal_before[2], NULL);
+        for (int i = 0; i < 5; i++) (void)sigaction(cee_signal_numbers[i], &cee_signal_before[i], NULL);
         cee_signal_channel = NULL;
         cee_signal_thread = NULL;
     }
@@ -5583,7 +5588,11 @@ static void cee_signal_forked(void) {
 static void cee_signal_handler(int number) {
     int saved = errno;
     uint8_t byte = 0;
-    uint32_t bit = number == SIGINT ? CEE_SIGNAL_INTERRUPT : number == SIGHUP ? CEE_SIGNAL_HANGUP_BIT : CEE_SIGNAL_TERMINATE;
+    uint32_t bit = number == SIGINT    ? CEE_SIGNAL_INTERRUPT
+                   : number == SIGHUP  ? CEE_SIGNAL_HANGUP_BIT
+                   : number == SIGUSR1 ? CEE_SIGNAL_USER1_BIT
+                   : number == SIGUSR2 ? CEE_SIGNAL_USER2_BIT
+                                       : CEE_SIGNAL_TERMINATE;
     (void)ceesafe_atomic_or_u32(&cee_signal_pending, bit);
     if (write(cee_signal_pipe[1], &byte, 1) < 0) {
         /* a full pipe holds a wake already */
@@ -5610,6 +5619,8 @@ static void *cee_signal_watch(void *arg) {
         if ((bits & CEE_SIGNAL_INTERRUPT) != 0u) cee_signal_send(channel, CEE_SIGNAL_INTERRUPT);
         if ((bits & CEE_SIGNAL_TERMINATE) != 0u) cee_signal_send(channel, CEE_SIGNAL_TERMINATE);
         if ((bits & CEE_SIGNAL_HANGUP_BIT) != 0u) cee_signal_send(channel, CEE_SIGNAL_HANGUP);
+        if ((bits & CEE_SIGNAL_USER1_BIT) != 0u) cee_signal_send(channel, CEE_SIGNAL_USER1);
+        if ((bits & CEE_SIGNAL_USER2_BIT) != 0u) cee_signal_send(channel, CEE_SIGNAL_USER2);
         if (ceesafe_atomic_load_u32(&cee_signal_stop) != 0u) break;
     }
     return NULL;
@@ -5660,9 +5671,7 @@ int64_t ceesafe_signal_subscribe(void *channel) {
     action.sa_handler = cee_signal_handler;
     action.sa_flags = SA_RESTART;
     (void)sigemptyset(&action.sa_mask);
-    (void)sigaction(SIGINT, &action, &cee_signal_before[0]);
-    (void)sigaction(SIGTERM, &action, &cee_signal_before[1]);
-    (void)sigaction(SIGHUP, &action, &cee_signal_before[2]);
+    for (int i = 0; i < 5; i++) (void)sigaction(cee_signal_numbers[i], &action, &cee_signal_before[i]);
     cee_signal_leave();
     return 0;
 }
@@ -5673,9 +5682,7 @@ void ceesafe_signal_unsubscribe(void *channel) {
         cee_signal_leave();
         return; /* not the process's subscription: none, or a parent's value dropped in a forked child */
     }
-    (void)sigaction(SIGINT, &cee_signal_before[0], NULL);
-    (void)sigaction(SIGTERM, &cee_signal_before[1], NULL);
-    (void)sigaction(SIGHUP, &cee_signal_before[2], NULL);
+    for (int i = 0; i < 5; i++) (void)sigaction(cee_signal_numbers[i], &cee_signal_before[i], NULL);
     ceesafe_atomic_store_u32(&cee_signal_stop, 1u);
     uint8_t byte = 0;
     if (write(cee_signal_pipe[1], &byte, 1) < 0) {

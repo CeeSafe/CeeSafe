@@ -166,7 +166,7 @@ name that is not UTF-8.
 | `ProcessMemory.disableTransparentHugePages()` | opt the process out of Linux transparent huge pages (`true`), once at a server's start; `false` elsewhere (ADR 0284) |
 | `TcpListener.bind(address, port)` | `Result<TcpListener, IoError>`; then `port()`, `accept()` |
 | `listener.shutdown()` | every `accept` on the listener, one another thread waits in and every later one, returns `Err(IoError.ConnectionAborted)`; the socket closes when the listener is destroyed ([Threads](threads.md), ADR 0126) |
-| `ProcessSignals.subscribe()` | `Result<ProcessSignals, IoError>`; then `poll()`, `wait()` and `await waitAsync()` give Ctrl+C (`SIGINT`), `SIGTERM` and `SIGHUP` as `ProcessSignal.Interrupt`, `Terminate` and `Hangup` instead of ending the process, until the value is dropped (ADRs 0125 and 0140) |
+| `ProcessSignals.subscribe()` | `Result<ProcessSignals, IoError>`; then `poll()`, `wait()` and `await waitAsync()` give Ctrl+C (`SIGINT`), `SIGTERM`, `SIGHUP`, `SIGUSR1` and `SIGUSR2` as `ProcessSignal.Interrupt`, `Terminate`, `Hangup`, `User1` and `User2` instead of ending the process, until the value is dropped (ADRs 0125, 0140 and 0326) |
 | `TcpStream.connect(address, port)` | `Result<TcpStream, IoError>`; `read`, `write`, `shutdownWrite`, `shutdownRead` |
 | `e.message()` | the `IoError`'s text, a `StringView` |
 

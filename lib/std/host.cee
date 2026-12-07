@@ -705,7 +705,7 @@ public struct ProcessMemory {
     }
 }
 
-/// A request to the process from outside it (`ProcessSignals`, type-system.md §26.15, ADRs 0125 and 0140).
+/// A request to the process from outside it (`ProcessSignals`, type-system.md §26.15, ADRs 0125, 0140 and 0326).
 public enum ProcessSignal {
     /// The user's interrupt: POSIX `SIGINT` (Ctrl+C in a terminal); on Windows, Ctrl+C.
     Interrupt,
@@ -716,6 +716,12 @@ public enum ProcessSignal {
     /// to read its configuration again (`kill -HUP`, systemd's `ExecReload`). Windows has no such request, so it never
     /// comes there.
     Hangup,
+    /// POSIX `SIGUSR1` (ADR 0326): no meaning of its own; each daemon gives it one (`kill -USR1`), most often "reopen
+    /// your log files" after a rotation. Windows has no such request, so it never comes there.
+    User1,
+    /// POSIX `SIGUSR2` (ADR 0326): as `User1`, a request whose meaning the program gives it (`kill -USR2`), such as
+    /// a server's lame-duck mode or a graceful upgrade. Never on Windows.
+    User2,
 }
 
 /// The process's subscription to the requests to end it (type-system.md §26.15, ADR 0125). Before a program
@@ -724,7 +730,8 @@ public enum ProcessSignal {
 /// waiting, `wait` blocks a thread, and `waitAsync` parks a task (so `Async.race(server, signals.waitAsync())` is a
 /// server's shutdown). There is one subscription for the process at a time; threads and tasks share it by
 /// reference. Requests that arrive faster than they are taken are merged: up to eight are kept. `SIGHUP` is kept
-/// as `Hangup` (ADR 0140), and no other signal is touched. Hosted only.
+/// as `Hangup` (ADR 0140), `SIGUSR1` and `SIGUSR2` as `User1` and `User2` (ADR 0326), and no other signal is touched.
+/// Hosted only.
 @noncopy
 public struct ProcessSignals {
     private queue: Channel<u32>;
@@ -773,9 +780,9 @@ public struct ProcessSignals {
         }
     }
 
-    /// The runtime's value: 1 an interrupt, 2 a request to terminate, 3 a hangup.
+    /// The runtime's value: 1 an interrupt, 2 a request to terminate, 3 a hangup, 4 and 5 `SIGUSR1` and `SIGUSR2`.
     fn named(n: u32) -> ProcessSignal => if (n == 1) ProcessSignal.Interrupt else if (n == 3) ProcessSignal.Hangup
-        else ProcessSignal.Terminate;
+        else if (n == 4) ProcessSignal.User1 else if (n == 5) ProcessSignal.User2 else ProcessSignal.Terminate;
 
     /// Ends the subscription: the next request ends the process, as before it.
     /// Safety: the runtime ends the subscription only if it is this value's channel, which it holds a count of. In

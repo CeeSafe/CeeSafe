@@ -25,10 +25,11 @@ A package can state the oldest compiler it builds with, as `ceesafec = ">=0.42.0
 compiler then refuses it with a message that names the version it needs.
 [Dependencies and the lock file](./ch07-04-dependencies) covers that line.
 
-## Releases 0.25.0 to 0.95.65
+## Releases 0.25.0 to 0.95.66
 
 | Release | Date | Added | Sections |
 |---|---|---|---|
+| 0.95.66 | 2026-12-07 | Two more process signals (ADR 0326): a program subscribed to `ProcessSignals` gets POSIX `SIGUSR1` and `SIGUSR2` as `ProcessSignal.User1` and `User2` instead of being ended by them, for a daemon's log reopening or lame-duck mode; never on Windows. An exhaustive `match` on `ProcessSignal` needs the two arms. | ADR 0326 |
 | 0.95.65 | 2026-12-07 | The tapped notification (ADR 0325): `Notifications.opened()` gives the id of a notification the user tapped, once each: iOS through a `UNUserNotificationCenter` delegate set at launch (a tap on a call to join is also its `Answered`), Android through CeeUI's `CallChoice` or the starting intent; `CEESAFE_NOTIFICATIONS_OPENED` for tests. | ADR 0325 |
 | 0.95.64 | 2026-12-06 | An ordered sync (ADR 0323): `f.syncDataOrdered()` makes a file's data durable against a crash of the process or the system and orders it against a power loss (no later write reaches the medium first): `F_BARRIERFSYNC` on Apple systems, a tenth of `syncData`'s `F_FULLFSYNC`; `syncData` elsewhere. `AsyncFiles.syncDataOrdered`. | ADR 0323 |
 | 0.95.63 | 2026-12-06 | The host's USB devices (ADR 0322): a claimed interface that cannot be opened says why (IOKit's answer, such as a process outside the console user's session, not `NotFound`); `CEESAFE_USB_TRACE` traces claims. | ADR 0322 |

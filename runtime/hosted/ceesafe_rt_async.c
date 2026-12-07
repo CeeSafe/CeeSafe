@@ -22,7 +22,17 @@
 #include "ceesafe/rt.h"
 
 #include <errno.h>
+#if defined(CEE_COSMOOS)
+/* ADR 0330 §2.3: CosmoOS's libc has no setjmp. Isolation never jumps there: cee_isolate_panic returns at once, so a
+   trap in an isolated task ends the process as a trap anywhere else does. These stand-ins keep the executor one code:
+   a setjmp that is never jumped back to returns 0, as the real one does. */
+typedef struct cee_no_jump {
+    int unused;
+} jmp_buf[1];
+#define setjmp(env) ((void)(env), 0)
+#else
 #include <setjmp.h> /* an isolated task that traps leaves through the executor (ADR 0175) */
+#endif
 #include <limits.h>
 #include <stdio.h>
 #include <string.h>
@@ -2294,6 +2304,9 @@ static bool cee_unit_dead(const cee_unit *u) {
 }
 
 static void cee_isolate_panic(const ceesafe_panic_info *info) {
+#if defined(CEE_COSMOOS) /* no longjmp (ADR 0330 §2.3): the trap goes on to end the process */
+    (void)info;
+#else
     cee_task *t = cee_exec.current;
     if (cee_exec.jump == NULL || t == NULL || t->unit == NULL) {
         return; /* not a task of a unit, or not on the thread that runs it */
@@ -2306,6 +2319,7 @@ static void cee_isolate_panic(const ceesafe_panic_info *info) {
     cee_exec.crash_kind = info->kind;
     ceesafe_panic_notify(&told);
     longjmp(*cee_exec.jump, 1);
+#endif
 }
 
 /* Makes `t`, a set's new child, the root of a unit of its own, whose tasks may run `bound` ms between waits (ADR 0186;

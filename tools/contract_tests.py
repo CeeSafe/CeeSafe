@@ -40,6 +40,8 @@
 - Plain statics of scalar data emitted `const` (tools/const_statics_check.py; ADR 0098).
 - The Android window's embedded dex made from its Java source as it is now (tools/gen_android_dex.py --check;
   ADR 0157).
+- The hosted runtime compiling for CosmoOS, x86-64 and AArch64, against the checkout $COSMOOS names
+  (integrations/cosmoos/rt_check.py; ADR 0330 §2.4; skipped without one).
 - The release's chain (tools/bootstrap_release.sh; docs/release.md): HEAD's committed sources built from the
   release's stage 0, ceesafec 0.95.10, which builds the tree directly, so a construct newer than it in the compiler's own sources
   fails here and not at a release. Skipped without a stage 0 (--release-stage0, $CEESAFE_RELEASE_STAGE0 or
@@ -248,6 +250,9 @@ def main():
             ("signing", py + [f"{HERE}/signing_check.py", "--ceesafec", cee]),
             ("const statics", py + [f"{HERE}/const_statics_check.py", "--ceesafec", cee]),
             ("android dex", py + [f"{HERE}/gen_android_dex.py", "--check"]),
+            # ADR 0330 §2.4: the hosted runtime still compiles for CosmoOS, against the checkout $COSMOOS names.
+            ("cosmoos rt", py + [os.path.join(ROOT, "integrations", "cosmoos", "rt_check.py"),
+                                 "--cosmoos", os.environ.get("COSMOOS", "")]),
             # The release's seed job builds HEAD from the stage 0 (0.95.10): the compiler's own sources may use only
             # what it accepts (docs/release.md, step 2). Committed sources only.
             ("release chain", ["sh", f"{HERE}/bootstrap_release.sh", stage0, "HEAD",
@@ -262,6 +267,10 @@ def main():
                 why = ("the chain is a shell script" if platform.system() == "Windows" else
                        f"no stage 0 at {stage0}: give --release-stage0 <ceesafec 0.95.10> (bootstrap/reference.md)")
                 print(f"{name:14} skip {why}")
+                sys.stdout.flush()
+                continue
+            if name == "cosmoos rt" and not os.path.isdir(os.environ.get("COSMOOS", "")):
+                print(f"{name:14} skip no CosmoOS checkout: set COSMOOS (ADR 0330 §2.4)")
                 sys.stdout.flush()
                 continue
             if name == "unsigned enum" and platform.system() == "Windows":

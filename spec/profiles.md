@@ -75,6 +75,13 @@ allowed or not, and the list below is normative.
   takes. Opening an async socket (listen, accept, connect) fails with `ENOSYS`, which the library reports as
   `AsyncError.Io`. `integrations/cosmoos/c1.py --corpus` runs every run-pass and run-fail program in the guest but the
   three that use async sockets.
+- **Since C3** (ADR 0330): what the runtime gained later and CosmoOS's libc cannot serve is, on CosmoOS, the same
+  meaning by its own means (file types from `st_type`, times from `st_mtime_ns`, `O_CLOEXEC` omitted because no
+  descriptor is inherited implicitly), an exact emulation (positional reads and writes by `lseek`, exact because
+  `readAt` and `writeAt` borrow the `File` exclusively), or `IoError.Unsupported`: a file's length, file locks, free
+  space, the link-safe file-system operations of ADR 0299, setting the clock, peeking at a socket. A trap in an
+  isolated task (ADR 0175) ends the process, as one anywhere else does: there is no `setjmp`.
+  `integrations/cosmoos/rt_check.py` compiles the runtime against a CosmoOS checkout so that it stays so.
 - **L1 policy** (OD-15): the CeeSafe runtime calls **only public libc functions**, never
   raw syscalls, until the CosmoOS owner rules on whether CeeSafe's runtime counts as "library".
 

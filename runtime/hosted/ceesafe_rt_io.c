@@ -59,7 +59,9 @@
 #endif
 #else
 #include <dirent.h>
+#if !defined(CEE_COSMOOS) /* CosmoOS's libc has no statvfs: Unsupported there (ADR 0330 §2.2) */
 #include <sys/statvfs.h>
+#endif
 #if defined(__has_include)
 #if __has_include(<sys/resource.h>)
 #include <sys/resource.h> /* getrlimit, setrlimit (ADR 0104) */
@@ -197,9 +199,53 @@ static int cee_spawnp(pid_t *pid, const char *file, const cee_spawn_actions *s, 
 #define posix_spawnp cee_spawnp
 #endif
 #include <sys/stat.h>
+#if !defined(CEE_COSMOOS) /* CosmoOS's libc has no sys/uio.h; its datagrams are received without iovecs */
 #include <sys/uio.h> /* struct iovec, for a datagram's receive (ADR 0050) */
+#endif
 #include <sys/wait.h>
 #include <unistd.h>
+#if defined(CEE_COSMOOS)
+/* What CosmoOS's libc lacks, by ADR 0330 §2.2: the same meaning by CosmoOS's own means, emulated where CeeSafe's
+   guarantees make the emulation exact, or EOPNOTSUPP (IoError.Unsupported). Its S_IS* take the record's DT_* type. */
+#define CEE_ST_FMT(st) ((st).st_type)
+/* Every CosmoOS descriptor already is close-on-exec: spawn passes only the handles it is given (its spawn.h). */
+#define O_CLOEXEC 0
+#ifndef ENOTSUP
+#define ENOTSUP EOPNOTSUPP
+#endif
+/* No pread or pwrite: seek, transfer, seek back. Exact, because File.readAt and writeAt borrow the File exclusively
+   (ADR 0075 §2.1): nothing else in the program uses the descriptor meanwhile. */
+static ssize_t cee_cosmo_pread(int fd, void *buffer, size_t length, off_t at) {
+    off_t was = lseek(fd, 0, SEEK_CUR);
+    if (was < 0 || lseek(fd, at, SEEK_SET) < 0) return -1;
+    ssize_t n = read(fd, buffer, length);
+    int error = errno;
+    (void)lseek(fd, was, SEEK_SET);
+    errno = error;
+    return n;
+}
+static ssize_t cee_cosmo_pwrite(int fd, const void *bytes, size_t length, off_t at) {
+    off_t was = lseek(fd, 0, SEEK_CUR);
+    if (was < 0 || lseek(fd, at, SEEK_SET) < 0) return -1;
+    ssize_t n = write(fd, bytes, length);
+    int error = errno;
+    (void)lseek(fd, was, SEEK_SET);
+    errno = error;
+    return n;
+}
+#define pread cee_cosmo_pread
+#define pwrite cee_cosmo_pwrite
+/* No truncate at all (CosmoOS has no such system call): a file's length is set by writing it. */
+static int cee_cosmo_ftruncate(int fd, off_t length) {
+    (void)fd;
+    (void)length;
+    errno = EOPNOTSUPP;
+    return -1;
+}
+#define ftruncate cee_cosmo_ftruncate
+#else
+#define CEE_ST_FMT(st) ((st).st_mode)
+#endif
 #if defined(__has_include)
 #if __has_include(<netinet/tcp.h>)
 #include <netinet/tcp.h>
@@ -316,13 +362,20 @@ uint32_t ceesafe_io_kind(int32_t error) {
     case EADDRINUSE: return CEE_IO_ADDRESS_IN_USE;
     case ENOMEM: return CEE_IO_OUT_OF_MEMORY;
     case ECONNRESET: return CEE_IO_CONNECTION_RESET;
+#ifdef ECONNABORTED
     case ECONNABORTED: return CEE_IO_CONNECTION_ABORTED;
+#endif
     case ENOTCONN: return CEE_IO_NOT_CONNECTED;
     case ETIMEDOUT: return CEE_IO_TIMED_OUT;
     case EHOSTUNREACH: return CEE_IO_HOST_UNREACHABLE;
+#ifdef ENETUNREACH
     case ENETUNREACH: return CEE_IO_NETWORK_UNREACHABLE;
+#endif
     case EADDRNOTAVAIL: return CEE_IO_ADDRESS_NOT_AVAILABLE;
-    case EOPNOTSUPP: case ENOPROTOOPT: case EAFNOSUPPORT: case EPROTONOSUPPORT: return CEE_IO_UNSUPPORTED;
+    case EOPNOTSUPP: case EAFNOSUPPORT: case EPROTONOSUPPORT: return CEE_IO_UNSUPPORTED;
+#ifdef ENOPROTOOPT
+    case ENOPROTOOPT: return CEE_IO_UNSUPPORTED;
+#endif
 #if defined(ENOTSUP) && ENOTSUP != EOPNOTSUPP
     case ENOTSUP: return CEE_IO_UNSUPPORTED;
 #endif
@@ -331,7 +384,10 @@ uint32_t ceesafe_io_kind(int32_t error) {
 #ifdef EDQUOT
     case EDQUOT: return CEE_IO_STORAGE_FULL;
 #endif
-    case EMFILE: case ENFILE: return CEE_IO_TOO_MANY_OPEN_FILES; /* ADR 0104 */
+    case EMFILE: return CEE_IO_TOO_MANY_OPEN_FILES; /* ADR 0104 */
+#ifdef ENFILE
+    case ENFILE: return CEE_IO_TOO_MANY_OPEN_FILES;
+#endif
     case EBADF: return CEE_IO_BAD_DESCRIPTOR; /* ADR 0221 §2.2 */
 #ifdef ELOOP
     case ELOOP: return CEE_IO_SYMBOLIC_LINK; /* ADR 0299 §2.3 */
@@ -387,7 +443,7 @@ static CEE_UNUSED int cee_find_on_child_path(const char *name, const cee_str *pa
         candidate[at++] = '/';
         memcpy(candidate + at, name, name_length + 1u);
         struct stat st;
-        if (memchr(candidate, 0, at) == NULL && stat(candidate, &st) == 0 && S_ISREG(st.st_mode) &&
+        if (memchr(candidate, 0, at) == NULL && stat(candidate, &st) == 0 && S_ISREG(CEE_ST_FMT(st)) &&
             access(candidate, X_OK) == 0) {
             *found = candidate;
             return 0;
@@ -961,7 +1017,7 @@ cee_io_result ceesafe_file_open(cee_str path, uint32_t mode) {
 #endif
             return ceesafe_io_fail(error);
         }
-#ifndef _WIN32
+#if !defined(_WIN32) && !defined(CEE_COSMOOS) /* CosmoOS: a regular file's read never waits; no fcntl to clear it */
         int status = fcntl(fd, F_GETFL);
         if (status < 0 || fcntl(fd, F_SETFL, status & ~O_NONBLOCK) < 0) {
             int error = errno;
@@ -2643,6 +2699,12 @@ int64_t ceesafe_async_shutdown_read(int32_t fd) {
    whatever the descriptor's own blocking mode: the count copied (0: the peer has ended its writing),
    CEE_ASYNC_WOULD_BLOCK when nothing has arrived, or a negated errno. */
 int64_t ceesafe_async_peek(int32_t fd, uint8_t *buffer, uint64_t length) {
+#if defined(CEE_COSMOOS) /* no MSG_PEEK; async sockets are ENOSYS there anyway (profiles.md §2.2; ADR 0330) */
+    (void)fd;
+    (void)buffer;
+    (void)length;
+    return -(int64_t)EOPNOTSUPP;
+#else
     size_t chunk = length > (1u << 30) ? (size_t)1u << 30 : (size_t)length;
     if (chunk == 0) return -(int64_t)EINVAL; /* 0 would mean the end of the stream */
     for (;;) {
@@ -2650,6 +2712,7 @@ int64_t ceesafe_async_peek(int32_t fd, uint8_t *buffer, uint64_t length) {
         if (n >= 0) return (int64_t)n;
         if (errno != EINTR) return cee_async_errno();
     }
+#endif
 }
 
 int64_t ceesafe_async_socket_option(int32_t fd, uint32_t option, int64_t value) {
@@ -2704,7 +2767,9 @@ uint32_t ceesafe_interface_index(const uint8_t *name, uint64_t length) {
    Made once, by the first listener bound or inherited (so a stop under a full descriptor table needs none), and kept
    for the process.
    The descriptor, or a negated errno if it could not be made (none on CosmoOS, which has no dup2). */
+#if !defined(CEE_COSMOOS)
 static uint32_t cee_listener_placeholder; /* 1 + the descriptor; 0 until made (ceesafe_atomic_*) */
+#endif
 
 int32_t ceesafe_listener_placeholder(void) {
 #if defined(CEE_COSMOOS)
@@ -3411,7 +3476,7 @@ int64_t ceesafe_host_link(uint8_t const *existing, uint64_t existingLength, uint
     int error = errno;
     if (error == EPERM || error == EACCES) {
         struct stat st;
-        if (stat(source, &st) == 0 && S_ISDIR(st.st_mode)) return -(int64_t)EISDIR;
+        if (stat(source, &st) == 0 && S_ISDIR(CEE_ST_FMT(st))) return -(int64_t)EISDIR;
     }
     return -(int64_t)error;
 #endif
@@ -3435,15 +3500,17 @@ int64_t ceesafe_host_link(uint8_t const *existing, uint64_t existingLength, uint
 /* `from`'s status, refusing anything but a regular file (a symbolic link is not followed). */
 static int64_t cee_clone_source(char const *source, struct stat *st) {
     if (lstat(source, st) != 0) return -(int64_t)errno;
-    return S_ISREG(st->st_mode) ? 0 : -(int64_t)EINVAL;
+    return S_ISREG(CEE_ST_FMT(*st)) ? 0 : -(int64_t)EINVAL;
 }
 
+#if defined(__linux__) || defined(__APPLE__)
 static int64_t cee_clone_unsupported(int error) {
     return -(int64_t)(error == ENOTSUP || error == EOPNOTSUPP || error == EXDEV || error == ENOTTY ||
                               error == EINVAL || error == ENOSYS
                           ? EOPNOTSUPP
                           : error);
 }
+#endif
 
 #if defined(__linux__)
 /* `to`, open for writing, made a clone of `from`'s data: 0, or a negative errno. */
@@ -3598,6 +3665,12 @@ int64_t ceesafe_host_space(uint8_t const *path, uint64_t length, uint64_t *total
     *free = unused.QuadPart;
     *available = avail.QuadPart;
     return 0;
+#elif defined(CEE_COSMOOS) /* no statvfs (ADR 0330 §2.2) */
+    (void)name;
+    *total = 0;
+    *free = 0;
+    *available = 0;
+    return -(int64_t)EOPNOTSUPP;
 #else
     struct statvfs st;
     int r;
@@ -3713,6 +3786,9 @@ int64_t ceesafe_host_modified(uint8_t const *path, uint64_t length, int64_t *sec
 #if defined(__APPLE__)
     *seconds = (int64_t)st.st_mtimespec.tv_sec;
     *nanoseconds = (uint32_t)st.st_mtimespec.tv_nsec;
+#elif defined(CEE_COSMOOS)
+    *seconds = (int64_t)(st.st_mtime_ns / 1000000000u);
+    *nanoseconds = (uint32_t)(st.st_mtime_ns % 1000000000u);
 #else
     *seconds = (int64_t)st.st_mtim.tv_sec;
     *nanoseconds = (uint32_t)st.st_mtim.tv_nsec;
@@ -3737,6 +3813,9 @@ int64_t ceesafe_host_file_modified(void const *file, int64_t *seconds, uint32_t 
 #if defined(__APPLE__)
     *seconds = (int64_t)st.st_mtimespec.tv_sec;
     *nanoseconds = (uint32_t)st.st_mtimespec.tv_nsec;
+#elif defined(CEE_COSMOOS)
+    *seconds = (int64_t)(st.st_mtime_ns / 1000000000u);
+    *nanoseconds = (uint32_t)(st.st_mtime_ns % 1000000000u);
 #else
     *seconds = (int64_t)st.st_mtim.tv_sec;
     *nanoseconds = (uint32_t)st.st_mtim.tv_nsec;
@@ -3777,6 +3856,13 @@ static int64_t cee_host_lock(int fd, uint32_t kind, uint32_t wait, uint64_t star
     DWORD code = GetLastError();
     if (!wait && (code == ERROR_LOCK_VIOLATION || code == ERROR_IO_PENDING)) return 1;
     return -(int64_t)cee_win_errno(code);
+#elif defined(CEE_COSMOOS) /* no fcntl locks: a lock that does not exclude would be worse (ADR 0330 §2.2) */
+    (void)fd;
+    (void)kind;
+    (void)wait;
+    (void)start;
+    (void)length;
+    return -(int64_t)EOPNOTSUPP;
 #else
     struct flock lock;
     memset(&lock, 0, sizeof lock);
@@ -4063,6 +4149,12 @@ int64_t ceesafe_host_file_test_lock(void const *file, uint32_t kind, uint64_t st
         if (pass == 1 || kind != 2u) return 2; /* a shared try failed: an exclusive lock is held */
     }
     return 2;
+#elif defined(CEE_COSMOOS) /* no fcntl locks: a lock that does not exclude would be worse (ADR 0330 §2.2) */
+    (void)fd;
+    (void)kind;
+    (void)start;
+    (void)length;
+    return -(int64_t)EOPNOTSUPP;
 #else
     struct flock lock;
     memset(&lock, 0, sizeof lock);
@@ -4872,7 +4964,7 @@ int64_t ceesafe_host_map_file(void const *file, uint64_t offset, uint64_t length
     }
     struct stat st;
     if (fstat(fd, &st) != 0) return -(int64_t)errno;
-    if (!S_ISREG(st.st_mode)) return -(int64_t)EINVAL;
+    if (!S_ISREG(CEE_ST_FMT(st))) return -(int64_t)EINVAL;
     if ((uint64_t)st.st_size < end) {
         /* Grow the file to cover the range; one byte at the end only ever lengthens it (ADR 0232 §2.3). */
         static const uint8_t zero = 0u;
@@ -4907,7 +4999,7 @@ int64_t ceesafe_host_map_file_read_only(void const *file, uint64_t offset, uint6
     }
     struct stat st;
     if (fstat(fd, &st) != 0) return -(int64_t)errno;
-    if (!S_ISREG(st.st_mode)) return -(int64_t)EINVAL;
+    if (!S_ISREG(CEE_ST_FMT(st))) return -(int64_t)EINVAL;
     if ((uint64_t)st.st_size < end) return -(int64_t)EINVAL;
     void *view = mmap(NULL, (size_t)span, PROT_READ, MAP_SHARED, fd, (off_t)start);
     if (view == MAP_FAILED) return -(int64_t)(errno == EACCES ? EBADF : errno);
@@ -6127,6 +6219,7 @@ int64_t ceesafe_random_fill(uint8_t *out, uint64_t length) {
  *   [family 4 or 6][flags: 1 up, 2 loopback][prefix length][name length][interface index, u32 little-endian]
  *   [the address, 4 or 16 bytes][the name]
  * and returns the bytes all records need (call again with that capacity if it is more), or a negated errno. */
+#if defined(_WIN32) || (!defined(CEE_COSMOOS) && defined(CEE_HAVE_IFADDRS))
 static uint64_t cee_netif_record(uint8_t *out, uint64_t capacity, uint64_t at, int v6, unsigned flags,
                                  unsigned prefix, uint32_t index, const uint8_t *address, const char *name) {
     size_t name_length = name != NULL ? strlen(name) : 0u;
@@ -6157,6 +6250,7 @@ static unsigned cee_netif_prefix(const uint8_t *mask, size_t length) {
     }
     return bits;
 }
+#endif
 
 #if defined(_WIN32)
 /* GetAdaptersAddresses is iphlpapi's, loaded the first time so no program needs another library to link. */
@@ -7235,8 +7329,9 @@ int64_t ceesafe_clock_set(int64_t seconds, uint32_t nanoseconds) {
 #elif defined(__APPLE__) && TARGET_OS_IPHONE
     (void)seconds;
     return -(int64_t)EOPNOTSUPP; /* no app sets an iPhone's clock */
-#elif defined(CEE_COSMOOS) && !defined(CLOCK_REALTIME)
+#elif defined(CEE_COSMOOS) /* no clock_settime (ADR 0330 §2.2) */
     (void)seconds;
+    (void)nanoseconds;
     return -(int64_t)EOPNOTSUPP;
 #elif defined(__APPLE__)
     struct timeval at;
@@ -7838,9 +7933,10 @@ int64_t ceesafe_async_unix_unlink(const uint8_t *path, uint64_t length) {
  * symbolic link anywhere in the path be followed (ADR 0299 §2.4): the path's parent is opened refusing links on the way
  * (macOS O_NOFOLLOW_ANY; Linux openat2's RESOLVE_NO_SYMLINKS; FreeBSD and the other POSIX systems one name at a time
  * with openat(O_NOFOLLOW), cee_fs_walk_dir) and the last name is acted on relative to it without following it
- * (AT_SYMLINK_NOFOLLOW, O_NOFOLLOW); a link on the way is ELOOP (IoError.SymbolicLink), never a silent follow. Windows: every function here is EOPNOTSUPP for now (ADR 0299 §2.6). */
+ * (AT_SYMLINK_NOFOLLOW, O_NOFOLLOW); a link on the way is ELOOP (IoError.SymbolicLink), never a silent follow. Windows: every function here is EOPNOTSUPP for now (ADR 0299 §2.6). CosmoOS too (ADR 0330 §2.2):
+ * its libc has no openat, so it cannot promise a walk that follows no link, and does not pretend to. */
 
-#ifndef _WIN32
+#if !defined(_WIN32) && !defined(CEE_COSMOOS)
 
 #include <dirent.h>
 #include <sys/statvfs.h>
@@ -8303,7 +8399,7 @@ int64_t ceesafe_host_fs_volume(uint8_t const *path, uint64_t length, uint8_t *ou
     return 0;
 }
 
-#else /* _WIN32: a later step (ADR 0299 §2.6) */
+#else /* _WIN32: a later step (ADR 0299 §2.6); CosmoOS: no openat (ADR 0330 §2.2) */
 
 int64_t ceesafe_host_fs_status(uint8_t const *path, uint64_t length, uint32_t follow, uint32_t links, uint8_t *out) {
     (void)path; (void)length; (void)follow; (void)links; (void)out;
@@ -8406,6 +8502,8 @@ cee_io_result ceesafe_file_open_with(cee_str path, uint32_t flags, uint32_t perm
         do {
             fd = open(name, o, (mode_t)(permissions & 07777));
         } while (fd < 0 && errno == EINTR);
+#elif defined(CEE_COSMOOS) /* no openat: a path with no link anywhere cannot be promised (ADR 0330 §2.2) */
+        return ceesafe_io_fail(EOPNOTSUPP);
 #elif defined(__linux__) && defined(SYS_openat2) && defined(CEE_HAVE_OPENAT2)
         struct open_how how;
         memset(&how, 0, sizeof how);
@@ -8430,10 +8528,12 @@ cee_io_result ceesafe_file_open_with(cee_str path, uint32_t flags, uint32_t perm
         do {
             fd = open(name, o, (mode_t)(permissions & 07777));
         } while (fd < 0 && errno == EINTR);
+#if !defined(CEE_COSMOOS)
         struct stat st;
         if (fd < 0 && errno == EMLINK && (flags & 64u) && lstat(name, &st) == 0 && S_ISLNK(st.st_mode)) {
             return ceesafe_io_fail(ELOOP); /* FreeBSD's O_NOFOLLOW on a link: EMLINK; IoError.SymbolicLink everywhere */
         }
+#endif
     }
 #endif
     if (fd < 0) return ceesafe_io_errno();

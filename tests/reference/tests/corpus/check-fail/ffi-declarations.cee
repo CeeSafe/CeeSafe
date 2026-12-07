@@ -12,7 +12,7 @@ extern "C" {
     @export fn exportedExtern(); // error[N0290]
     fn ceesafe_alloc(); // error[N0292]
     fn ceeF_main(); // error[N0292]
-    fn __reserved(); // error[N0292]
+    fn __reserved(); // a symbol C reserves, imported: allowed since ADR 0328, no longer an error
     fn int(); // error[N0292]
     fn takesCChar(c: CChar); // C's `char` by value since ADR 0080 §3.5, no longer an error
 }

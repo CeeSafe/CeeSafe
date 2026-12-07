@@ -9,7 +9,14 @@ For each freestanding corpus program:
   ceesafec's own, since the linkers for that target have no relocatable link;
 - each CosmoOS triple (x86_64-unknown-none-elf, aarch64-unknown-none-elf), cross-compiled with CosmoOS's flags: the
   same allowlist; no constructors, TLS or unwind tables, no mutable global state, no COMMON symbols; and with ld.lld,
-  the one object `--emit obj --ld ld.lld` makes has the same allowlist.
+  the one object `--emit obj --ld ld.lld` makes has the same allowlist;
+- each UEFI triple (x86_64-unknown-windows, aarch64-unknown-windows; ADR 0327): the C `--target uefi` emits compiles
+  with the profile's flags and warnings and `-mno-stack-arg-probe`, with the same allowlist and no `__chkstk`.
+
+And `--target uefi` itself (ADR 0327): `CLong` is 32 bits (`i64 as CLong` is N0208, `CLong as i64` accepted, the
+reverse of LP64), the C compiles for the UEFI triples and stops at the `sizeof(long)` assertion for an ELF one; a
+16 KiB frame built by `--emit lib` references no `__chkstk`; and a hosted build, `run`, and `--arch x86` are usage
+errors.
 
 And the embedded build (ADR 0088 §5), for demo.cee: `--emit lib` writes the archive with ceesafe/embed.h's
 freestanding form beside it; the archive's undefined symbols are the allowlist's; a C embedder including that header
@@ -39,6 +46,11 @@ HOST_ONLY = {"bzero"} if sys.platform == "darwin" else set()
 FORBIDDEN = (".ctors", ".dtors", ".init_array", ".fini_array", ".preinit_array", ".tdata", ".tbss", ".eh_frame",
              ".eh_frame_hdr", ".gcc_except_table")
 TRIPLES = ("x86_64-unknown-none-elf", "aarch64-unknown-none-elf")
+# The UEFI triples and the --arch each is built with (ADR 0327).
+UEFI_TRIPLES = (("x86_64-unknown-windows", "x86_64"), ("aarch64-unknown-windows", "arm64"))
+WARNINGS = ["-std=c11", "-Wall", "-Wextra", "-Wpedantic", "-Wshadow", "-Wconversion", "-Wsign-conversion",
+            "-Wmissing-prototypes", "-Wstrict-prototypes", "-Wvla", "-Wcast-qual", "-Wundef", "-Wimplicit-fallthrough"]
+PROFILE = ["-ffreestanding", "-fno-stack-protector", "-fno-asynchronous-unwind-tables", "-fno-unwind-tables"]
 EXTERN_BLOCK = re.compile(r'extern\s+"C"\s*\{(.*?)\n\}', re.S)
 FN = re.compile(r"\bfn\s+([A-Za-z_][A-Za-z0-9_]*)")
 STATIC_ITEM = re.compile(r"^static\s", re.M)
@@ -197,12 +209,110 @@ def main():
                     or "'--ld ld.lld'" not in said[-1] or "aarch64-unknown-none-elf" not in said[-1]):
                 problems.append(f"freestanding/{files[0]} (an ELF target on macOS, no --ld): expected ceesafec's "
                                 f"advice last: {built.returncode} {built.stderr.strip()[-400:]}")
+    problems += uefi_programs(compiler, args, directory, files, resource)
+    problems += uefi_target(compiler, args)
     problems += embedded(compiler, args, cross)
     for p in problems:
         print("FAIL", p)
-    print(f"freestanding_check: {len(files)} programs, host and {len(TRIPLES)} triples"
-          f"{' (with ld.lld)' if args.lld else ''}, and the embedded build: {len(problems)} problems")
+    print(f"freestanding_check: {len(files)} programs, host, {len(TRIPLES)} ELF and {len(UEFI_TRIPLES)} UEFI triples"
+          f"{' (with ld.lld)' if args.lld else ''}, --target uefi, and the embedded build: {len(problems)} problems")
     return 1 if problems else 0
+
+
+def uefi_programs(compiler, args, directory, files, resource):
+    """Each freestanding program's C for --target uefi, compiled for each UEFI triple (ADR 0327)."""
+    problems = []
+    allow_base = ALLOWLIST | ENVIRONMENT
+    for name in files:
+        relative = "freestanding/" + name
+        allowed = allow_base | externs_of(read(os.path.join(directory, name)))
+        for triple, arch in UEFI_TRIPLES:
+            with tempfile.TemporaryDirectory() as work:
+                c_dir = os.path.join(work, "c")
+                emitted = run([compiler, "build", "--profile", "freestanding", "--target", "uefi", "--arch", arch,
+                               "--emit", "c", "-o", c_dir, relative], cwd=args.corpus)
+                if emitted.returncode != 0:
+                    problems.append(f"{relative} ({triple}): {emitted.stderr.strip()[:500]}")
+                    continue
+                objects = []
+                for source in sorted(f for f in os.listdir(c_dir) if f.endswith(".c")):
+                    o = os.path.join(c_dir, source + ".o")
+                    compiled = run(["clang"] + WARNINGS + PROFILE +
+                                   [f"--target={triple}", "-mno-stack-arg-probe", "-nostdinc", "-isystem",
+                                    os.path.join(resource, "include"), "-O2", "-Werror", "-mgeneral-regs-only",
+                                    "-I", c_dir, "-c", os.path.join(c_dir, source), "-o", o])
+                    if compiled.returncode != 0:
+                        problems.append(f"{relative} ({triple}) {source}: {compiled.stderr.strip()[:500]}")
+                        continue
+                    objects.append(o)
+                extra = undefined(args.nm, objects) - allowed
+                if extra:
+                    problems.append(f"{relative} ({triple}) leaves undefined: {', '.join(sorted(extra))}")
+    return problems
+
+
+UEFI_WIDEN = """@export("widen")
+fn widen(x: CLong) -> i64 => x as i64;
+"""
+UEFI_NARROW = """@export("narrow")
+fn narrow(x: i64) -> CLong => x as CLong;
+"""
+UEFI_FRAME = """@export("big")
+fn big(i: usize) -> u8 {
+    var a: [u8; 16384] = [0; 16384];
+    a[i % 16384] = 7;
+    return a[(i + 1) % 16384];
+}
+"""
+
+
+def uefi_target(compiler, args):
+    """--target uefi's rules (ADR 0327 §2.1), each against what the ADR says."""
+    problems = []
+    with tempfile.TemporaryDirectory() as work:
+        files = {}
+        for name, text in (("widen.cee", UEFI_WIDEN), ("narrow.cee", UEFI_NARROW), ("frame.cee", UEFI_FRAME)):
+            files[name] = os.path.join(work, name)
+            with open(files[name], "w", encoding="utf-8") as f:
+                f.write(text)
+        free = ["--profile", "freestanding"]
+        uefi = free + ["--target", "uefi"]
+        if run([compiler, "check"] + uefi + [files["widen.cee"]]).returncode != 0:
+            problems.append("--target uefi: `CLong as i64` refused, expected accepted")
+        narrowed = run([compiler, "check"] + uefi + [files["narrow.cee"]])
+        if narrowed.returncode == 0 or "N0208" not in narrowed.stdout + narrowed.stderr:
+            problems.append("--target uefi: `i64 as CLong` accepted, expected N0208 (CLong is 32 bits)")
+        if run([compiler, "check"] + free + [files["narrow.cee"]]).returncode != 0:
+            problems.append("freestanding LP64: `i64 as CLong` refused, expected accepted (CLong is 64 bits)")
+        c_dir = os.path.join(work, "c")
+        if run([compiler, "build"] + uefi + ["--emit", "c", "-o", c_dir, files["widen.cee"]]).returncode != 0:
+            problems.append("--target uefi --emit c failed")
+        else:
+            for triple, expect in (("x86_64-unknown-windows", True), ("aarch64-unknown-windows", True),
+                                   ("x86_64-unknown-none-elf", False)):
+                compiled = run(["clang", f"--target={triple}", "-std=c11", "-ffreestanding", "-I", c_dir, "-c",
+                                os.path.join(c_dir, "main.c"), "-o", os.path.join(work, "w.o")])
+                if expect and compiled.returncode != 0:
+                    problems.append(f"--target uefi C for {triple}: {compiled.stderr.strip()[:300]}")
+                if not expect and (compiled.returncode == 0 or "C's long is not the width" not in compiled.stderr):
+                    problems.append(f"--target uefi C for {triple}: expected the sizeof(long) assertion")
+        if args.ar:
+            for triple, arch in UEFI_TRIPLES:
+                archive = os.path.join(work, triple + ".a")
+                built = run([compiler, "build"] + uefi + ["--arch", arch, "--emit", "lib", "--cc", "clang", "--ar",
+                                                          args.ar, "--cflag", f"--target={triple}", "-o", archive,
+                                                          files["frame.cee"]])
+                if built.returncode != 0:
+                    problems.append(f"--target uefi --emit lib ({triple}): {built.stderr.strip()[:300]}")
+                elif "__chkstk" in undefined(args.nm, [archive]):
+                    problems.append(f"--target uefi ({triple}): a 16 KiB frame calls __chkstk")
+        for extra, said in ((["check", "--target", "uefi"], "--profile freestanding"),
+                            (["run"] + uefi, "cannot run a UEFI application"),
+                            (["check"] + uefi + ["--arch", "x86"], "--arch x86")):
+            refused = run([compiler] + extra + [files["widen.cee"]])
+            if refused.returncode == 0 or said not in refused.stderr:
+                problems.append(f"{' '.join(extra)}: expected a usage error naming {said!r}: {refused.stderr[:200]!r}")
+    return problems
 
 
 EMBEDDER = r"""

@@ -5409,9 +5409,12 @@ attribute twice is N0290.
   parameters or region parameters (N0290). `"C"` is the only ABI (N0290).
 - Calling an extern function is an unsafe operation (U1, N0280): CeeSafe cannot check what C does.
 - Its C name is its CeeSafe name. It must be a valid C identifier that is not a C keyword (or `bool`,
-  `true`, `false`, `NULL`, `main`), not reserved by C (starting with `__`, or `_` and an uppercase
-  letter), and not owned by the runtime and generated code (starting with `ceesafe_`, `cee_`, `CEE_`, or
-  `cee` and an uppercase letter; c-backend §2.1): N0292.
+  `true`, `false`, `NULL`, `main`), and not owned by the runtime and generated code (starting with `ceesafe_`,
+  `cee_`, `CEE_`, or `cee` and an uppercase letter; c-backend §2.1): N0292. A name C reserves (starting with `__`,
+  or `_` and an uppercase letter) is allowed for an extern function or an imported static (§39.6), by its name or
+  its `@cname`: an import defines no symbol, it names one the platform defines, such as a linker script's section
+  bounds (`__start_data`) or a C implementation's helpers (ADR 0328). Every name a program *defines* stays
+  unreserved: an `@export`'s symbol, a static's, a C type's or struct's name, a member, a `@cfg` macro (N0292).
   Two declarations, or a declaration and an `@export`, with one C name are N0201, even in different packages: a C
   name has one declaration, which other packages call through its package (`sys.strlen`) when it is `public` (ADR
   0081 §2.1). Of the declarations of one C name, one owns it and N0201 is reported at each of the others, after the
@@ -5533,8 +5536,10 @@ when the C is compiled for the host's own kind of system (hosted Windows, or any
   == …)` every C file that uses `CLong` or `CULong` carries ("C's long is not the width of CeeSafe's CLong on this
   target"): never a program that runs with the wrong width. Cross-compiling generated C between Windows and an LP64
   system is not supported for such programs.
-- **A freestanding LLP64 target (UEFI) is not supported**: freestanding builds are LP64 on every host, so C that uses
-  `CLong` stops at the same assertion there.
+- **A freestanding build is LP64 on every host, unless it is for UEFI** (ADR 0327): with `--target uefi`, which only
+  `--profile freestanding` takes, it is LLP64 (`CLong` and `CULong` are 32 bits; pointers, `isize` and `usize` 64),
+  as a UEFI application's C is (`x86_64-unknown-windows`, `aarch64-unknown-windows`). C generated for one model and
+  compiled for the other stops at the same assertion.
 
 ### 28.4 Exports
 - `@export` makes a top-level, non-generic, non-method function callable from C, with the C types of
@@ -7498,6 +7503,7 @@ Diagnostics: N0337 (a static whose type is not `Share`, or one that is generic o
   define (`extern T NAME;`), named `NAME` in C or its `@cname("symbol")`, of a type as above; arrays included
   (`static names: [*CChar; 8];` for `extern const char *const names[8];`). A `static mut` is used as one (unsafe); a
   plain `static` is read-only, for `const` C data and for data C changes only atomically (an atomic type).
+  Its symbol may be one C reserves (`__ex_table_start`, a linker script's bound), §28.2 and ADR 0328.
 - **Lowering.** The C object is named by its symbol instead of `ceeS_<name>`. No definition is emitted for an imported
   static. A use takes its address through `uintptr_t` to CeeSafe's pointer type, as for a C array member (§31.3), which
   also drops a `const`.

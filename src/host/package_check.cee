@@ -191,6 +191,9 @@ fn loadWorkspaceData(options: borrow mut Options, data: borrow mut WorkspaceData
     if (!options.profileGiven) {
         options.freestanding = workspace.root.freestanding;
     }
+    if (uefiNeedsFreestanding(options.freestanding)) {
+        return fail(uefiProfileUsage());
+    }
     if (!workspace.root.floatAllowed) {
         options.noFloat = true;
     }

@@ -47,6 +47,10 @@ fn pushCommonFlags(
         pushText(arguments, "-fno-stack-protector")?;
         pushText(arguments, "-fno-asynchronous-unwind-tables")?;
         pushText(arguments, "-fno-unwind-tables")?;
+        if (manifestTarget() == "uefi") {
+            // No UEFI environment has `__chkstk`, which a large frame calls on Windows targets (ADR 0327 §2.1).
+            pushText(arguments, "-mno-stack-arg-probe")?;
+        }
     }
     return Ok();
 }

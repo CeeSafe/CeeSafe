@@ -1,0 +1,25 @@
+// Importing C symbols whose names the C standard reserves (ADR 0328): a table named by itself, a variable named by
+// `@cname`, and a function, all defined by the C half as a linker script or a C implementation defines such symbols.
+
+@header("adr0328-reserved-imports.types.h")
+extern "C" {
+    static __rsv_table_start: [u32; 4];
+    @cname("__rsv_flag")
+    static RSV_FLAG: u32;
+    fn __rsv_sum(a: u32, b: u32) -> u32;
+}
+
+/// Safety: `__rsv_sum` is the C half's, a pure function of its arguments.
+fn main() {
+    var total: u32 = 0;
+    for (k in 0..4) {
+        total += __rsv_table_start[k];
+    }
+    Console.writeLine(total);
+    Console.writeLine(RSV_FLAG);
+    Console.writeLine(unsafe { __rsv_sum(20, 22) });
+}
+
+// expect-stdout: 26
+// expect-stdout: 42
+// expect-stdout: 42

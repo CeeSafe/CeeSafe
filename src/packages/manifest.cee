@@ -829,7 +829,7 @@ fn parseManifest(file: u32, directory: Vector<u8>, report: borrow mut PackageRep
 /// Whether `name` is a system a manifest may have a table for (ADR 0047 §3.1, ADR 0171 §3.1).
 fn isTargetName(name: Slice<u8>) -> bool =>
     sameText(name, "linux") || sameText(name, "macos") || sameText(name, "windows") || sameText(name, "freebsd") ||
-        sameText(name, "ios") || sameText(name, "android");
+        sameText(name, "ios") || sameText(name, "android") || sameText(name, "uefi");
 
 /// The manifest's name for the system the build is for: `--target NAME` of the command line (ADR 0171 §3.2), which
 /// the options' reader has checked, and otherwise the host's (ADR 0047 §3.1). It is read from the command line here
@@ -864,7 +864,8 @@ fn manifestTarget() -> StringView {
         else "macos";
 }
 
-/// `[target.linux]`, `[target.macos]`, `[target.windows]`, `[target.freebsd]`, `[target.ios]` or `[target.android]`.
+/// `[target.linux]`, `[target.macos]`, `[target.windows]`, `[target.freebsd]`, `[target.ios]`, `[target.android]` or
+/// `[target.uefi]` (ADR 0327).
 fn isTargetTable(name: Slice<u8>) -> bool =>
     name.length > 7 && sameText(name[0..7], "target.") && isTargetName(name[7..]);
 

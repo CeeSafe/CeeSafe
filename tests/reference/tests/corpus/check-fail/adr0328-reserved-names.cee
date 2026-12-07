@@ -1,0 +1,25 @@
+// Reserved C names (ADR 0328): an import may name a symbol the C standard reserves, since it defines none; a program
+// still defines no reserved name, and no import may take a name of CeeSafe's own runtime or generated code.
+
+@header("stdint.h")
+extern "C" {
+    static __start_data: u32; // a linker-defined bound: allowed
+    @cname("__stop_data")
+    static STOP_DATA: u32; // the same, by @cname: allowed
+    @cname("ceesafe_alloc_watched") // error[N0292]
+    static WATCHED: u32;
+    @cname("cee_thing") // error[N0292]
+    static THING: u32;
+    fn __helper() -> i32; // allowed
+    @cname("int") // error[N0292]
+    static KEYWORD: u32;
+}
+
+@export("__exported") // error[N0292]
+fn exported() -> i32 => 1;
+
+@export("__exported_static") // error[N0292]
+static EXPORTED: u32 = 7;
+
+@export("_Upper") // error[N0292]
+fn upper() -> i32 => 2;

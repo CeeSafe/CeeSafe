@@ -290,7 +290,8 @@ fn arch32(arch: StringView) -> bool => arch == "armv7" || arch == "x86";
 
 /// The target a program is checked for (ADR 0080 §3.5, ADR 0192). Its width is `--arch`'s (32 for `armv7` and `x86`,
 /// whose C `long` is 32 bits too), else 64. C's `long` is 32 bits on Windows (LLP64), the target of a hosted build when
-/// ceesafec runs there (ADR 0069), and 64 bits on every other 64-bit target (LP64), the freestanding ones included; a
+/// ceesafec runs there (ADR 0069), and of a freestanding build for `--target uefi` (ADR 0327), and 64 bits on every
+/// other 64-bit target (LP64), the other freestanding ones included; a
 /// generated C file that uses `CLong` asserts `sizeof(long)` against it, and every file asserts the pointer width.
 fn targetFor(freestanding: bool) -> TargetInfo {
     let arch = commandArch();
@@ -299,6 +300,9 @@ fn targetFor(freestanding: bool) -> TargetInfo {
     }
     if (!freestanding && hostIsWindows()) {
         return TargetInfo { pointerBits: 64, longBits: 32, wideAlign: 8 };
+    }
+    if (freestanding && manifestTarget() == "uefi") {
+        return TargetInfo { pointerBits: 64, longBits: 32, wideAlign: 8 }; // UEFI is LLP64 (ADR 0327)
     }
     return lp64();
 }

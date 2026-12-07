@@ -300,9 +300,13 @@ fn appendUsage(out: borrow mut Vector<u8>) -> Result<void, AllocError> {
     )?;
     appendText(
         out,
-        "  --target <system>  the system the build is for: linux, macos, windows, freebsd, ios or android. It chooses the\n",
+        "  --target <system>  the system the build is for: linux, macos, windows, freebsd, ios, android or uefi (with\n",
     )?;
-    appendText(out, "                    manifests' [target.<system>] tables; default: this machine's\n")?;
+    appendText(
+        out,
+        "                    --profile freestanding: C's long is 32 bits, ADR 0327). It chooses the manifests'\n",
+    )?;
+    appendText(out, "                    [target.<system>] tables; default: this machine's\n")?;
     appendText(
         out,
         "  --arch <name>      the processor the build is for: arm64, x86_64, or the 32-bit armv7 and x86 (with\n",
@@ -690,9 +694,11 @@ fn readOptions(options: borrow mut Options) -> i32 {
             };
             a += 1;
             if (name != "linux" && name != "macos" && name != "windows" && name != "freebsd" && name != "ios" &&
-                name != "android") {
+                name != "android" && name != "uefi") {
                 var message = String.create();
-                message.append("--target must be 'linux', 'macos', 'windows', 'freebsd', 'ios' or 'android', not '")!;
+                message.append(
+                    "--target must be 'linux', 'macos', 'windows', 'freebsd', 'ios', 'android' or 'uefi', not '",
+                )!;
                 message.append(name)!;
                 message.append("'")!;
                 return fail(message.view());
@@ -701,6 +707,9 @@ fn readOptions(options: borrow mut Options) -> i32 {
                 return fail(
                     "--target ios and --target android are for 'build' and 'check': this machine cannot run what it builds for a phone",
                 );
+            }
+            if ((options.running || options.testing) && name == "uefi") {
+                return fail(uefiRunUsage());
             }
         } else if (arg == "--arch") {
             // The processor the build is for (ADR 0192 §2.1): its pointer width lays out every type (targetFor reads
@@ -768,11 +777,25 @@ fn readOptions(options: borrow mut Options) -> i32 {
     if (options.pollsGiven == 1 && options.freestanding) {
         return fail(pollsUsage());
     }
+    // A file build's profile is final here; a package's is the manifest's unless --profile was given, and is checked
+    // again once the manifest is read (uefiNeedsFreestanding).
+    if ((options.profileGiven || options.files.length > 0) && uefiNeedsFreestanding(options.freestanding)) {
+        return fail(uefiProfileUsage());
+    }
     if (options.linker.length > 0 && sameText(options.emit.view(), "lib")) {
         return fail("--ld does not apply to --emit lib, which archives with --ar instead of linking (ADR 0088 §2.1)");
     }
     return 0;
 }
+
+/// Whether `--target uefi` is given for a hosted build (ADR 0327 §2.1): UEFI has no hosted runtime.
+fn uefiNeedsFreestanding(freestanding: bool) -> bool => !freestanding && manifestTarget() == "uefi";
+
+fn uefiProfileUsage() -> StringView =>
+    "--target uefi is for --profile freestanding: UEFI has no C library and no hosted runtime (ADR 0327)";
+
+fn uefiRunUsage() -> StringView =>
+    "--target uefi is for 'build' and 'check': this machine cannot run a UEFI application (ADR 0327)";
 
 fn windowedUsage() -> StringView =>
     "--windowed is for an executable of the hosted profile: an object or a library is linked by its host (ADR 0151)";
@@ -1230,6 +1253,9 @@ fn loadPackage(
     }
     if (!options.profileGiven) {
         options.freestanding = workspace.root.freestanding;
+    }
+    if (uefiNeedsFreestanding(options.freestanding)) {
+        return fail(uefiProfileUsage());
     }
     if (!workspace.root.floatAllowed) {
         options.noFloat = true;

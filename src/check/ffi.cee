@@ -60,7 +60,27 @@ fn startsWithText(name: Slice<u8>, prefix: StringView) -> bool =>
 
 /// A C name the reference may define or declare (CheckCName, §28.2): an identifier, no keyword, not reserved by C or by the reference's C
 /// (c-backend §2.1). N0292 otherwise.
-fn checkCName(c: borrow mut Checker, name: Slice<u8>, span: Span, what: StringView) -> Result<bool, AllocError> {
+fn checkCName(c: borrow mut Checker, name: Slice<u8>, span: Span, what: StringView) -> Result<bool, AllocError> =>
+    checkCNameOf(c, name, span, what, false);
+
+/// The symbol of an `extern "C"` static or function (§28.2, ADR 0328): it defines nothing, it names a symbol the
+/// platform defines, so a name the C standard reserves (`__start_data`, a linker script's `__ex_table_start`) is
+/// allowed; the other rules stand.
+fn checkImportedCName(
+    c: borrow mut Checker,
+    name: Slice<u8>,
+    span: Span,
+    what: StringView,
+) -> Result<bool, AllocError> =>
+    checkCNameOf(c, name, span, what, true);
+
+fn checkCNameOf(
+    c: borrow mut Checker,
+    name: Slice<u8>,
+    span: Span,
+    what: StringView,
+    imported: bool,
+) -> Result<bool, AllocError> {
     var valid = name.length > 0 && (isAsciiLetter(name[0]) || name[0] == '_');
     for (b in name) {
         if (!(isAsciiLetter(b) || isAsciiDigit(b) || b == '_')) {
@@ -72,7 +92,9 @@ fn checkCName(c: borrow mut Checker, name: Slice<u8>, span: Span, what: StringVi
         reason = 1;
     } else if (isCKeyword(name)) {
         reason = 2;
-    } else if (startsWithText(name, "__") || (name.length > 1 && name[0] == '_' && isAsciiUpper(name[1]))) {
+    } else if (!imported && (startsWithText(name, "__") || (name.length > 1 && name[0] == '_' && isAsciiUpper(
+        name[1],
+    )))) {
         reason = 3;
     } else if ((!isLibraryFile(c) && // the library calls the runtime by its names (lib/std, §38.3)
         (startsWithText(name, "ceesafe_") || startsWithText(name, "cee_") || startsWithText(name, "CEE_"))) ||
@@ -826,7 +848,7 @@ fn declareExternStatic(c: borrow mut Checker, item: u32, blockCfg: Slice<u8>) ->
         appendBytes(mut symbol, c.front.ast.textOf(text))?;
         span = Span { start: a.start, end: a.end };
     }
-    if (!checkCName(c, symbol.view(), span, "a C static's name")?) {
+    if (!checkImportedCName(c, symbol.view(), span, "a C static's name")?) {
         return Ok();
     }
     if (isReservedName(c, entry.name)? || reportDuplicate(c, id)?) {
@@ -1804,8 +1826,11 @@ fn checkForeignInterfaces(c: borrow mut Checker) -> Result<void, AllocError> {
         }
         appendText(mut what, "'")?;
         let span = if (decl.isExtern) identSpan(c, decl.name) else attributeSpanNamed(c, decl.attributes, "export");
-        // `_` and a lowercase letter is allowed: platforms' entry symbols (`_start`, §29.6) and C library names.
-        if (checkCName(c, name.view(), span, if (decl.isExtern) "the C function name" else "the exported symbol")?) {
+        // `_` and a lowercase letter is allowed: platforms' entry symbols (`_start`, §29.6) and C library names. An
+        // import may name any symbol C reserves too, since it defines none (ADR 0328); an export may not.
+        let nameOk = if (decl.isExtern) checkImportedCName(c, name.view(), span, "the C function name")?
+            else checkCName(c, name.view(), span, "the exported symbol")?;
+        if (nameOk) {
             claimCName(c, mut claims, name.view(), function, span, what.view())?;
         }
         checkSignatureIsFfiSafe(c, function, what.view())?;

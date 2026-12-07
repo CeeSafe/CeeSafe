@@ -1,9 +1,10 @@
 # ADR 0327 — A freestanding UEFI target: LLP64 for `--profile freestanding`
 
-- Status: **Proposed** 2026-12-07 on the branch `adr/0327-freestanding-llp64` (from 0.95.66), at the owner's request.
-  Raised by CosmoOS: its UEFI loader compiles the kernel's key-ring lookup (`kernel/security/keyring.c`) into its
-  verified-boot check, so that file cannot be ported to CeeSafe while type-system.md §28.3 says "A freestanding LLP64
-  target (UEFI) is not supported". Not implemented.
+- Status: **Accepted** by the owner, 2026-12-07 ("I accept the ADR as written."), §5's questions as recommended
+  (`--target uefi`; freestanding `--target windows` stays LP64 for now). Proposed the same day on the branch
+  `adr/0327-freestanding-llp64` (from 0.95.66). Raised by CosmoOS: its UEFI loader compiles the kernel's key-ring
+  lookup (`kernel/security/keyring.c`) into its verified-boot check, so that file could not be ported to CeeSafe while
+  type-system.md §28.3 said "A freestanding LLP64 target (UEFI) is not supported".
 - Scope: `targetFor` (`src/types/types.cee`) and the command line's `--target`; type-system.md §28.3; profiles.md §4.3
   and §4.4; tooling.md's `--target` list; `tools/freestanding_check.py`. No change to the language's types: `CLong` and
   `CULong` exist since ADR 0080 §3.5, and their width is already a property of the target (ADR 0192).
@@ -103,3 +104,14 @@ build is LP64 unless `--target uefi` makes it LLP64. profiles.md §4.4's checked
   LP64's second; `--target uefi --profile hosted` and `--target uefi --arch x86` usage errors.
 - The integration: CosmoOS's `keyring.cee`, built for its loader with `--target uefi`, and its verified-boot boot
   tests (`make test-security`, a tampered image refused) on both architectures.
+
+## 7. Implementation and evidence
+
+As built, §6's corpus programs are checks of `tools/freestanding_check.py` (`uefi_target`), since the corpus runner
+has no way to name a C target: `CLong as i64` accepted and `i64 as CLong` refused (N0208) under `--target uefi`, the
+reverse of LP64's; the C `sizeof(long)` assertion holding at `x86_64-unknown-windows` and refused at
+`x86_64-unknown-none-elf`; no `__chkstk` in an `--emit lib` object; and the usage errors of `--target uefi`
+without `--profile freestanding`, with `run`, and with `--arch x86`. `uefi_programs` builds the five
+freestanding programs' C for both Windows triples and checks §4.4's allowlist. The CosmoOS integration (its
+`keyring.cee` in the loader, and `make test-security`) follows in CosmoOS once it pins this release. See ROADMAP §10's
+row for the tests that were run.

@@ -68,7 +68,7 @@ Status: Milestone 0 proposal. Applies from M1. CosmoOS-specific flags are covere
   environment defines `ceesafe_panic`. Freestanding builds add `-ffreestanding -fno-stack-protector
   -fno-asynchronous-unwind-tables -fno-unwind-tables` (the stack protector's `__stack_chk_*` symbols
   come from the C library; unwind tables are useless with panic = abort and have no unwinder to read
-  them in a kernel).
+  them in a kernel), and for `--target uefi` `-mno-stack-arg-probe` (profiles.md §4.3, ADR 0327).
 - **What `--emit lib`'s archive holds** (ADR 0088 §2.1; tooling.md §8.3): one object per C file the build compiles,
   each with the flags above: the generated code (`<program>_main.o`, or with `--split` one per unit and
   `<program>_ceesafe_instances.o`), every runtime file the program needs, chosen as for an executable

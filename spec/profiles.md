@@ -244,13 +244,17 @@ a file already at a header's path that does not start so is left as it is, with 
 it, and the build succeeds.
 
 Freestanding builds always add `-ffreestanding -fno-stack-protector -fno-asynchronous-unwind-tables
--fno-unwind-tables` (c-backend §1).
+-fno-unwind-tables` (c-backend §1), and with `--target uefi` also `-mno-stack-arg-probe`: a frame larger than a page
+otherwise calls `__chkstk` on a Windows triple, which no UEFI environment has (ADR 0327). A UEFI build's C triple is
+`--cflag`'s (`--target=x86_64-unknown-windows`); as for any Windows target it has no relocatable link, so its outputs
+are `--emit c` and `--emit lib`.
 
 ### 4.4 The symbol allowlist (acceptance, M8 criterion 1)
 The undefined symbols of a freestanding object (`llvm-nm -u`) are only:
 `ceesafe_panic`, `memcpy`, `memmove`, `memset`, `memcmp`, the functions the package declares in
-`extern "C"` blocks, and, for a program that uses async, the four `ceesafe_env_*` hooks (§4.2). Checked by `tools/freestanding_check.py` for the host and for both CosmoOS triples
-(`x86_64-unknown-none-elf`, `aarch64-unknown-none-elf`).
+`extern "C"` blocks, and, for a program that uses async, the four `ceesafe_env_*` hooks (§4.2). Checked by `tools/freestanding_check.py` for the host, for both CosmoOS triples
+(`x86_64-unknown-none-elf`, `aarch64-unknown-none-elf`), and for both UEFI triples with `--target uefi`
+(`x86_64-unknown-windows`, `aarch64-unknown-windows`; ADR 0327), whose objects also reference no `__chkstk`.
 
 On the CosmoOS triples the objects also have (M8e): no constructor or destructor
 sections (`.init_array`, `.fini_array`, `.ctors`, `.dtors`), which CosmoOS never runs; no TLS

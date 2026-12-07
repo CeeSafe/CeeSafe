@@ -35,6 +35,8 @@
 - [struct HmacSha256](#struct-hmacsha256)
 - [struct Aes256Gcm](#struct-aes256gcm)
 - [struct Aes128Gcm](#struct-aes128gcm)
+- [struct Aes128](#struct-aes128)
+- [struct Aes256](#struct-aes256)
 - [struct ConstantTime](#struct-constanttime)
 - [interface HashKey](#interface-hashkey)
 - [struct Hasher](#struct-hasher)
@@ -2323,6 +2325,66 @@ Checks `tag` against `associated` and the ciphertext `data`, in time that does n
 differ. True, and `data` decrypted in place, when the tag is theirs; false, and `data` zeroed, when it is not:
 nothing of a text that was changed is given back. Panics as `seal` does for a longer `data`.
 Safety: as `seal`; the tag's 16 bytes are read.
+
+## struct Aes128
+
+```ceesafe
+public struct Aes128 {
+    drop { … }
+}
+```
+
+The AES-128 block cipher (ADR 0329): one 16-byte block encrypted under a 16-byte key, for protocols that specify a
+single AES block, such as QUIC's header protection (RFC 9001 §5.4.3), or a mode that a protocol builds on it.
+
+**It is not a way to encrypt data.** One block at a time with one key is ECB, which shows which blocks of a message
+are equal; for data, use `Aes256Gcm`. It runs on the CPU's AES instructions where there are any and in constant
+time without them, as the GCM types do. The value holds the expanded key, and wipes it when it is dropped.
+
+### Aes128.create
+
+```ceesafe
+public fn create(key: Slice<u8>) -> Aes128?
+```
+
+A cipher for `key`; null unless the key is 16 bytes.
+Safety: the runtime reads 16 bytes of the key and writes the 240 of its schedule, during the call only.
+
+### Aes128.encryptBlock
+
+```ceesafe
+public fn encryptBlock(borrow this, block: borrow mut [u8; 16])
+```
+
+Encrypts `block` in place.
+
+## struct Aes256
+
+```ceesafe
+public struct Aes256 {
+    drop { … }
+}
+```
+
+The AES-256 block cipher (ADR 0329): `Aes128` with a 32-byte key and fourteen rounds. As with `Aes128`, it is not a
+way to encrypt data: for that, use `Aes256Gcm`.
+
+### Aes256.create
+
+```ceesafe
+public fn create(key: Slice<u8>) -> Aes256?
+```
+
+A cipher for `key`; null unless the key is 32 bytes.
+Safety: the runtime reads 32 bytes of the key and writes the 304 of its schedule, during the call only.
+
+### Aes256.encryptBlock
+
+```ceesafe
+public fn encryptBlock(borrow this, block: borrow mut [u8; 16])
+```
+
+Encrypts `block` in place.
 
 ## struct ConstantTime
 

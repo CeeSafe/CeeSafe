@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Checks of lib/std's Aes256Gcm and Aes128Gcm (ADRs 0135 and 0305) that the corpus cannot make: the corpus runs each
-program in the interpreter too, where lib/std's bit-sliced AES takes seconds for a kilobyte, so its programs are short.
+"""Checks of lib/std's Aes256Gcm and Aes128Gcm (ADRs 0135 and 0305), and of Aes128 and Aes256 (ADR 0329), that the
+corpus cannot make: the corpus runs each program in the interpreter too, where lib/std's bit-sliced AES takes seconds
+for a kilobyte, so its programs are short.
 
 1. The long list. The same program (tools/oracles/gen_aes_gcm_cases.py's `program`) is built with the long list: the
    four test cases of the GCM specification for the key size (13 to 16 for AES-256, 1 to 4 for AES-128), and
@@ -11,6 +12,9 @@ program in the interpreter too, where lib/std's bit-sliced AES takes seconds for
    runs lib/std's own constant-time code: for random keys, nonces, associated data and texts of 0 to 1 MiB + 17
    bytes, both give the same ciphertext and tag, each opens the other's, and a changed tag is refused. For both key
    sizes.
+3. The block cipher alone (tools/oracles/gen_aes_block_cases.py's `program`): AESAVS's VarTxt and VarKey for every
+   number of leading one bits, FIPS 197's and RFC 9001's blocks and 300 random keys and blocks a key size, each
+   encrypted by lib/std's Aes128 or Aes256 and by the copy of item 2, against OpenSSL's AES-ECB.
 
 Each is built and run compiled only:
 - for this machine: the CPU's instructions where it has them, else lib/std's own code (then the parity compares
@@ -31,13 +35,15 @@ import tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.normpath(os.path.join(HERE, ".."))
 sys.path.insert(0, os.path.join(HERE, "oracles"))
+import gen_aes_block_cases  # noqa: E402
 import gen_aes_gcm_cases  # noqa: E402
 from aes_gcm_model import self_check  # noqa: E402
 
 # lib/std's top-level names in ciphers.cee, renamed in the copy so that it stands beside lib/std's own.
 COPIED_NAMES = ["aesGcmMostBytes", "Aes256Gcm", "Aes128Gcm", "ConstantTime", "AesGcmState", "stateSeal", "stateOpen",
                 "hardExpand", "hardSeal", "hardOpen", "softExpand", "softSubBytes", "softXtime", "softEncrypt4",
-                "SoftHash", "softHashBlock", "softHash", "softStream", "softCtr", "softTag"]
+                "SoftHash", "softHashBlock", "softHash", "softStream", "softCtr", "softTag", "Aes128", "Aes256",
+                "blockExpand", "blockEncrypt", "hardBlock"]
 
 PARITY = '''
 // The parity of lib/std's ciphers with their own constant-time code (tools/aes_gcm_check.py): `Fallback…` is a copy
@@ -201,12 +207,16 @@ fn hardOpen(
     panic("the copy has no instructions");
 }
 
+fn hardBlock(rounds: usize, schedule: Slice<u8>, block: SliceMut<u8>) {
+    panic("the copy has no instructions");
+}
+
 """
 
 
-def parity_program():
-    """lib/std/ciphers.cee with its names renamed `Fallback…` (`fallback…` for functions), its probe answering 0, its
-    calls of the runtime (whose names a program may not declare) left out, and the parity program."""
+def copy_of_ciphers():
+    """lib/std/ciphers.cee with its names renamed `Fallback…` (`fallback…` for functions), its probe answering 0, and
+    its calls of the runtime (whose names a program may not declare) left out."""
     with open(os.path.join(ROOT, "lib", "std", "ciphers.cee"), encoding="utf-8") as f:
         text = f.read()
     start = text.index('extern "C" {')
@@ -221,7 +231,12 @@ def parity_program():
         if probe not in text:
             raise SystemExit("aes_gcm_check: lib/std/ciphers.cee no longer asks the runtime's probe as expected")
         text = text.replace(probe, "false")
-    return text + PARITY.replace("CASE_COUNT", str(PARITY_CASES))
+    return text
+
+
+def parity_program():
+    """The copy of lib/std's ciphers and the parity program."""
+    return copy_of_ciphers() + PARITY.replace("CASE_COUNT", str(PARITY_CASES))
 
 
 def build(compiler, source, work, name, flags):
@@ -248,7 +263,7 @@ def main():
     parser.add_argument("--compiler", required=True)
     args = parser.parse_args()
     compiler = os.path.abspath(args.compiler)
-    model = self_check()
+    model = self_check() + "; " + gen_aes_block_cases.self_check()
     lists = [("AES-256", gen_aes_gcm_cases.LONG_CASES, 32), ("AES-128", gen_aes_gcm_cases.LONG_CASES_128, 16)]
     targets = [("native", [])]
     if sys.platform == "darwin" and platform.machine() == "arm64":
@@ -290,6 +305,25 @@ def main():
                 problems += 1
                 print(f"aes_gcm_check: parity {name}:\n" + "\n".join(printed))
             summary.append(f"parity with lib/std's own code, {name}: {last}")
+        cases = gen_aes_block_cases.long_cases()
+        source_text, lines = gen_aes_block_cases.program(cases, copy_of_ciphers())
+        source = os.path.join(work, "aes_block.cee")
+        with open(source, "w", encoding="utf-8", newline="\n") as f:
+            f.write(source_text)
+        for name, flags in targets:
+            exe = build(compiler, source, work, f"block-{name}", flags)
+            printed = run(exe, f"block {name}") if exe else None
+            if printed is None:
+                problems += 1
+            elif printed != lines:
+                problems += 1
+                wrong = [k for k in range(max(len(printed), len(lines)))
+                         if k >= len(printed) or k >= len(lines) or printed[k] != lines[k]]
+                k = wrong[0]
+                print(f"aes_gcm_check: block {name}: {len(wrong)} of {len(lines)} lines differ; the first, line "
+                      f"{k + 1}:\n  expected: {lines[k] if k < len(lines) else '(nothing)'}\n"
+                      f"  printed:  {printed[k] if k < len(printed) else '(nothing)'}")
+        summary.append(f"the block cipher: {len(cases)} blocks, lib/std's and the copy's against OpenSSL")
     print(f"aes_gcm_check: the model: {model}; " + "; ".join(summary) + "; compiled for "
           f"{' and '.join(n for n, _ in targets)}: {problems} problems")
     return 1 if problems else 0

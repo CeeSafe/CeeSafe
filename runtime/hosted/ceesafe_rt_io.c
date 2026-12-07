@@ -7024,6 +7024,14 @@ CEE_AESGCM_TARGET static uint32_t cee_aes128gcm_open(const uint8_t *schedule, co
     uint64_t aadLength, uint8_t *data, uint64_t length, const uint8_t *tag) {
     return cee_aesgcm_open(schedule, 10u, nonce, aad, aadLength, data, length, tag);
 }
+
+/* One block encrypted in place under the round keys at the start of a GCM schedule (ADR 0329). */
+CEE_AESGCM_TARGET static void cee_aes_encrypt_one(const uint8_t *schedule, uint32_t nr, uint8_t *block) {
+    cee_v128 rk[15];
+    uint32_t i;
+    for (i = 0u; i <= nr; i++) { rk[i] = cee_v_load(schedule + 16u * i); }
+    cee_v_store(block, cee_aes_block(rk, nr, cee_v_load(block)));
+}
 #endif
 
 /* Expands a 32-byte key into `schedule` (304 bytes: the 15 round keys, then the GHASH key and three powers of it). Called, as the two
@@ -7111,6 +7119,19 @@ uint32_t ceesafe_aes128gcm_open(const uint8_t *schedule, const uint8_t *nonce, c
     (void)length;
     (void)tag;
     return 0u;
+#endif
+}
+
+/* The AES block cipher (ADR 0329): encrypts the 16 bytes at `block` in place under the round keys that
+ * ceesafe_aes256gcm_expand (`rounds` 14) or ceesafe_aes128gcm_expand (`rounds` 10) wrote at the start of `schedule`.
+ * Called only after ceesafe_aes256gcm_available() said 1; elsewhere it does nothing. */
+void ceesafe_aes_encrypt_block(const uint8_t *schedule, uint32_t rounds, uint8_t *block) {
+#if defined(CEE_AESGCM_X86) || defined(CEE_AESGCM_ARM)
+    cee_aes_encrypt_one(schedule, rounds == 14u ? 14u : 10u, block);
+#else
+    (void)schedule;
+    (void)rounds;
+    (void)block;
 #endif
 }
 

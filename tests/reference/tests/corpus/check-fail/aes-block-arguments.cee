@@ -1,0 +1,15 @@
+// Aes128's and Aes256's types say what a call needs (ADR 0329 §2.1): a block of exactly 16 bytes that the call may
+// write, so a short block, a slice or a block it may not change is not a program.
+fn main() {
+    let key = [7u8; 16];
+    let cipher = match (Aes128.create(key[..])) {
+        Some(c) => c,
+        null => { return; }
+    };
+    var short = [0u8; 8];
+    let fixed = [0u8; 16];
+    var bytes = [0u8; 32];
+    cipher.encryptBlock(mut short);       // error[N0205]
+    cipher.encryptBlock(mut bytes[..16]); // error[N0205]
+    cipher.encryptBlock(mut fixed);       // error[N0248]
+}

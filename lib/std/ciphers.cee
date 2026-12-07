@@ -4,7 +4,8 @@
 // the interpreter, the code below runs: the same cipher with no table indexed by a secret, the S-box as a circuit over
 // the bits of 64 bytes at once and GHASH as a shift-and-add multiply with masks in place of branches. Both give the
 // same bytes. The two key sizes share everything but the key schedule and the number of rounds (14 and 10). And
-// ConstantTime.equal, a comparison whose time does not depend on where two slices differ.
+// ConstantTime.equal, a comparison whose time does not depend on where two slices differ. Aes128 and Aes256 (ADR 0329)
+// give the block cipher alone, over the same key schedules, for protocols that specify one AES block.
 
 extern "C" {
     @effects()
@@ -55,6 +56,8 @@ extern "C" {
         length: u64,
         tag: *u8,
     ) -> u32;
+    @effects()
+    fn ceesafe_aes_encrypt_block(schedule: *u8, rounds: u32, block: *mut u8);
 }
 
 /// The most bytes one call seals or opens: GCM's limit for one nonce, 2^36 - 32. (A function: a library's constant
@@ -182,6 +185,64 @@ public struct Aes128Gcm {
     }
 }
 
+/// The AES-128 block cipher (ADR 0329): one 16-byte block encrypted under a 16-byte key, for protocols that specify a
+/// single AES block, such as QUIC's header protection (RFC 9001 §5.4.3), or a mode that a protocol builds on it.
+///
+/// **It is not a way to encrypt data.** One block at a time with one key is ECB, which shows which blocks of a message
+/// are equal; for data, use `Aes256Gcm`. It runs on the CPU's AES instructions where there are any and in constant
+/// time without them, as the GCM types do. The value holds the expanded key, and wipes it when it is dropped.
+public struct Aes128 {
+    state: AesGcmState;
+
+    /// A cipher for `key`; null unless the key is 16 bytes.
+    /// Safety: the runtime reads 16 bytes of the key and writes the 240 of its schedule, during the call only.
+    public fn create(key: Slice<u8>) -> Aes128? {
+        if (key.length != 16) { return null; }
+        var c = Aes128 { state: AesGcmState { schedule: [0u8; 304], h0: 0, h1: 0, hardware: false, rounds: 10 } };
+        blockExpand(mut c.state, key);
+        return c;
+    }
+
+    /// Encrypts `block` in place.
+    public fn encryptBlock(borrow this, block: borrow mut [u8; 16]) {
+        blockEncrypt(this.state, block);
+    }
+
+    /// The schedule wiped, as the GCM types' are (ADR 0197).
+    drop {
+        Secret.wipe(mut this.state.schedule);
+        Secret.wipe(mut this.state.h0);
+        Secret.wipe(mut this.state.h1);
+    }
+}
+
+/// The AES-256 block cipher (ADR 0329): `Aes128` with a 32-byte key and fourteen rounds. As with `Aes128`, it is not a
+/// way to encrypt data: for that, use `Aes256Gcm`.
+public struct Aes256 {
+    state: AesGcmState;
+
+    /// A cipher for `key`; null unless the key is 32 bytes.
+    /// Safety: the runtime reads 32 bytes of the key and writes the 304 of its schedule, during the call only.
+    public fn create(key: Slice<u8>) -> Aes256? {
+        if (key.length != 32) { return null; }
+        var c = Aes256 { state: AesGcmState { schedule: [0u8; 304], h0: 0, h1: 0, hardware: false, rounds: 14 } };
+        blockExpand(mut c.state, key);
+        return c;
+    }
+
+    /// Encrypts `block` in place.
+    public fn encryptBlock(borrow this, block: borrow mut [u8; 16]) {
+        blockEncrypt(this.state, block);
+    }
+
+    /// The schedule wiped, as the GCM types' are (ADR 0197).
+    drop {
+        Secret.wipe(mut this.state.schedule);
+        Secret.wipe(mut this.state.h0);
+        Secret.wipe(mut this.state.h1);
+    }
+}
+
 /// Comparisons for secrets.
 public struct ConstantTime {
     /// Whether two slices hold the same bytes, in time that depends on their lengths only: every byte is compared,
@@ -233,6 +294,34 @@ fn stateOpen(
     }
     softCtr(k, borrow nonce, data);
     return true;
+}
+
+// ---- The block cipher alone (ADR 0329) ----
+
+/// The key schedule for `Aes128` and `Aes256`: the GCM types' own, whose round keys come first. Its GHASH key is not
+/// used.
+/// Safety: the probe reads nothing; `hardExpand` reads the key's 16 or 32 bytes and writes the schedule, during the
+/// call only.
+fn blockExpand(k: borrow mut AesGcmState, key: Slice<u8>) {
+    if (unsafe { ceesafe_aes256gcm_available() } != 0) {
+        k.hardware = true;
+        hardExpand(k.rounds, key, mut k.schedule[..]);
+        return;
+    }
+    softExpand(k, key, if (k.rounds == 14) 8 else 4);
+}
+
+/// One block in place: through the runtime with the instructions, else as the first of `softEncrypt4`'s four.
+fn blockEncrypt(k: borrow AesGcmState, block: borrow mut [u8; 16]) {
+    if (k.hardware) {
+        hardBlock(k.rounds, k.schedule[..], mut block[..]);
+        return;
+    }
+    var s = [0u8; 64];
+    for (i in 0..16) { s[i] = block[i]; }
+    softEncrypt4(k, mut s);
+    for (i in 0..16) { block[i] = s[i]; }
+    Secret.wipe(mut s);
 }
 
 // ---- With the CPU's instructions ----
@@ -313,6 +402,13 @@ fn hardOpen(
         data.length as u64,
         tag.ptr,
     ) } != 0;
+}
+
+/// Safety: the runtime reads the schedule's round keys (240 or 176 bytes) and reads and writes the block's 16, during
+/// the call only.
+fn hardBlock(rounds: usize, schedule: Slice<u8>, block: SliceMut<u8>) {
+    let nr: u32 = if (rounds == 14) 14 else 10;
+    unsafe { ceesafe_aes_encrypt_block(schedule.ptr, nr, block.ptr); }
 }
 
 // ---- Without the CPU's instructions ----

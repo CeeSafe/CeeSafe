@@ -1,6 +1,7 @@
 # ADR 0329 — `Aes128` and `Aes256`: the AES block cipher, beside the GCM types
 
-- Status: **Proposed**, 2026-12-07. Raised by ceetls (`~/dev/CeeSafeApps/ceetls`, its ADR 0004 §2.5 and §4
+- Status: **Accepted** by the owner, 2026-12-07 ("I accept ADR 0329 as written"): two types, encryption only,
+  released as 0.95.68 after 0.95.67. Raised by ceetls (`~/dev/CeeSafeApps/ceetls`, its ADR 0004 §2.5 and §4
   question 2, accepted by the owner as written). ceetls's stage 4b, QUIC, waits on it.
 - Scope:
   - `lib/std/ciphers.cee` (two new types, `Aes128` and `Aes256`);

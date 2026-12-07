@@ -50,6 +50,9 @@ public final class InputView extends View {
     private int action = EditorInfo.IME_ACTION_NONE;
     private boolean shown;
     private String composing = "";
+    /** Which input connection is the current one: an older one (the input method may still call it after a restart
+        or after text input went off) is ignored, so that what it was composing is not typed into the new field. */
+    private int generation;
 
     /** Text the input method committed (kind 0) or is composing (kind 1), as UTF-8. */
     private static native void nativeText(int kind, byte[] utf8);
@@ -70,8 +73,10 @@ public final class InputView extends View {
         }
     }
 
-    /** Text input on or off, and the kind of text: the keyboard shown, hidden, or shown again for a new kind. */
-    public void apply(boolean on, int kind) {
+    /** Text input on or off, and the kind of text: the keyboard shown, hidden, or shown again for a new kind. With
+        `restart`, the program ended text input since the last call (the focus moved from one field to another): the
+        input method starts again, its composition dropped (the program gave it to the field it was typed in). */
+    public void apply(boolean on, int kind, boolean restart) {
         InputMethodManager manager = (InputMethodManager) getContext().getSystemService(Context.INPUT_METHOD_SERVICE);
         // The kind of text in the low byte, and the Return key's face above it (ADR 0161).
         int text = kind & 0xFF;
@@ -86,6 +91,11 @@ public final class InputView extends View {
                 manager.restartInput(this);
             }
         }
+        if (on && shown && restart) {
+            composing = "";
+            generation++;
+            manager.restartInput(this);
+        }
         if (on) {
             if (!shown) {
                 shown = true;
@@ -97,6 +107,7 @@ public final class InputView extends View {
         } else if (shown) {
             shown = false;
             composing = "";
+            generation++;
             manager.hideSoftInputFromWindow(getWindowToken(), 0);
         }
     }
@@ -113,7 +124,9 @@ public final class InputView extends View {
         out.initialSelStart = 0;
         out.initialSelEnd = 0;
         composing = "";
-        return new Connection(this);
+        // The system may ask for a connection more than once and keep using an earlier one: a new one only takes
+        // the generation, which apply moves on when it resets the input method.
+        return new Connection(this, generation);
     }
 
     @Override
@@ -174,14 +187,24 @@ public final class InputView extends View {
 
     private static final class Connection extends BaseInputConnection {
         private final InputView view;
+        private final int generation;
 
-        Connection(InputView view) {
+        Connection(InputView view, int generation) {
             super(view, false);
             this.view = view;
+            this.generation = generation;
+        }
+
+        /** An older connection's: the input method has not yet let it go. What it says is not the program's. */
+        private boolean stale() {
+            return generation != view.generation;
         }
 
         @Override
         public boolean commitText(CharSequence text, int newCursorPosition) {
+            if (stale()) {
+                return false;
+            }
             view.composing = "";
             nativeText(COMMIT, text.toString().getBytes(StandardCharsets.UTF_8));
             return true;
@@ -189,6 +212,9 @@ public final class InputView extends View {
 
         @Override
         public boolean setComposingText(CharSequence text, int newCursorPosition) {
+            if (stale()) {
+                return false;
+            }
             view.composing = text.toString();
             nativeText(COMPOSE, view.composing.getBytes(StandardCharsets.UTF_8));
             return true;
@@ -196,12 +222,18 @@ public final class InputView extends View {
 
         @Override
         public boolean finishComposingText() {
+            if (stale()) {
+                return false;
+            }
             view.finish();
             return true;
         }
 
         @Override
         public boolean deleteSurroundingText(int beforeLength, int afterLength) {
+            if (stale()) {
+                return false;
+            }
             // Nothing surrounds the composition here: the program's text is deleted by its Backspace key.
             for (int k = 0; k < beforeLength; k++) {
                 nativeKey(BACKSPACE);
@@ -211,12 +243,18 @@ public final class InputView extends View {
 
         @Override
         public boolean sendKeyEvent(KeyEvent event) {
+            if (stale()) {
+                return false;
+            }
             view.key(event);
             return true;
         }
 
         @Override
         public boolean performEditorAction(int action) {
+            if (stale()) {
+                return false;
+            }
             view.finish();
             nativeKey(ENTER);
             return true;

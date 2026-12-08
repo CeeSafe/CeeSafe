@@ -197,5 +197,9 @@ else:
 
 Tested 2026-12-08 on macOS (arm64): `tools/window_check.py` (71 checks, 0 problems, with the permission states step),
 `tools/notify_check.py` (9 cases, 0 problems); the runtime compiles with `-Wall -Wextra -Werror` for macOS, iOS and
-Android (NDK 28, API 26). Not yet tried: the Moto, the iPhone, Windows.
+Android (NDK 28, API 26). On the Moto (Android 15), in Marivil's port: the five states read without a prompt, each as
+`dumpsys package` has it; Open Settings shows the app's App info, and Back comes back to the app (first opened as a
+new task, Back went to the Settings app's own last page: fixed by starting it in the app's task), where the states are
+read again. Not tried there: a request, which is the owner's to press on the production account. Not yet tried: the
+iPhone, Windows.
 

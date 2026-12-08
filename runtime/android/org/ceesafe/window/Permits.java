@@ -101,11 +101,10 @@ final class Permits {
         return new byte[] {(byte) ('0' + state), 0};
     }
 
-    /** This app's page in the system's settings. */
+    /** This app's page in the system's settings, in the app's own task: Back comes back to the app (a new task would be
+        the Settings app's, whose Back goes to whatever it showed before). */
     static void openSettings(Activity activity) {
-        Intent intent = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
-            Uri.fromParts("package", activity.getPackageName(), null));
-        intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-        activity.startActivity(intent);
+        activity.startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+            Uri.fromParts("package", activity.getPackageName(), null)));
     }
 }

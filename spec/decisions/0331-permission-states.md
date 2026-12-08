@@ -1,13 +1,17 @@
 # ADR 0331 — Permission states: what the user has allowed, asking, and the app's page in the system's settings
 
-- Status: **Proposed** 2026-12-08, drafted at the owner's word ("Go ahead draft a new ADR") for Marivil's CeeUI port,
-  whose MAUI app has a Permissions page (Settings → Permissions) that the port cannot build without this. ADR 0331
-  and window dialog kinds 16 and 17 are claimed with the other CeeSafe sessions (ceetls, cosmoos, nats-ceesafe hold
-  neither).
+- Status: **Accepted** by the owner 2026-12-08 ("I accept ADR 0331 as written. Go ahead"), with §6 answered as
+  recommended; implemented the same day on the branch `feat/permissions` (§8). Drafted at the owner's word ("Go ahead
+  draft a new ADR") for Marivil's CeeUI port, whose MAUI app has a Permissions page (Settings → Permissions) that the
+  port cannot build without this. ADR 0331 and window dialog kinds 16 and 17 are claimed with the other CeeSafe
+  sessions (ceetls, cosmoos, nats-ceesafe hold neither).
 - Scope:
-  - `lib/std/window.cee`: `Permission`, `PermissionState`, `Permissions`.
-  - `runtime/hosted/ceesafe_rt_window.c`: dialog kinds 16 (a state) and 17 (a request, or the settings page).
-  - `runtime/android/org/ceesafe/window/Permits.java` (new).
+  - `lib/std/window.cee`: `Permission`, `PermissionState`, `Permissions`; `lib/std/notifications.cee`: the
+    notifications' state and request.
+  - `runtime/hosted/ceesafe_rt_window.c`: dialog kinds 16 (a state) and 17 (a request, or the settings page);
+    `ceesafe_rt_notify.c`: `ceesafe_notify_state`.
+  - `runtime/android/org/ceesafe/window/Permits.java` (new), `Picker.java`, `Notify.java`; `tools/gen_android_dex.py`.
+  - The interpreter's table of runtime calls (`src/interpreter/io.cee`: `ceesafe_notify_state` is `Unsupported`).
   - Documentation: type-system.md §26.13, `spec/api/std.md`.
   - Tests: `tools/window_check.py`.
 
@@ -91,9 +95,10 @@ match (Permissions.state(mut window, Permission.Camera)?) {
    - **16**: a state. Its value is the permission's number, and its answer is one byte, the state's number.
    - **17**: a request (text `request` and the permission's number), or the settings page (text `settings`).
 
-   A scripted window answers kind 16 from the script's `permission NAME STATE` items, and `NotAsked` without one. It
-   answers kind 17's request from its next `dialog` item (as kinds 13 and 15 do): "granted" gives `Allowed`, anything
-   else `Blocked`. The settings page is recorded as `settings opened`. `tools/window_check.py` checks all three.
+   A scripted window answers kind 16 from the script's `permission:NAME:STATE` items, and `NotAsked` without one. It
+   answers kind 17's request from `NotAsked` from its next `dialog` item (as kinds 13 and 15 do): `granted` gives
+   `Allowed`, `limited` `Limited`, anything else (or none) `Blocked`, and the state is kept. The settings page takes
+   the next `dialog` item, as opening a link does (ADR 0268). `tools/window_check.py` checks all three.
 
 ## 3. Each system
 
@@ -170,3 +175,27 @@ match (Permissions.state(mut window, Permission.Camera)?) {
   Only on a test install: on the production account, the owner presses Allow.
 - The owner's iPhone, the same checks once it is available. The Mac and the Windows laptop read the microphone's and
   the camera's states.
+
+## 8. As implemented
+
+The implementation differs from the text above in these places, each because a system or the API allows nothing
+else:
+
+- **Notifications do not go through the window.** lib/std's `Permissions` asks `ceesafe_rt_notify.c`'s
+  `ceesafe_notify_state` (iOS and a bundled macOS app: `UNUserNotificationCenter`'s authorization status; Android:
+  `Permits.java`), and a request from `NotAsked` is `Notifications.requestPermission`. Where `Notifications` is
+  `Unsupported` (Windows, Linux, FreeBSD, a command-line program on macOS, the interpreter), so is their state.
+  `CEESAFE_NOTIFICATIONS_DUMP` writes `state` and answers `Allowed`.
+- **Android never says `Off`.** Android 12's microphone and camera switches have no public API that reads them (only
+  `SensorPrivacyManager.supportsSensorToggle`), so a switched-off sensor reads as allowed.
+- **Android's photos** (§6.2): `Allowed` from Android 10, where picking and saving need nothing; `Limited` on Android 14
+  and later when the app holds `READ_MEDIA_VISUAL_USER_SELECTED` without `READ_MEDIA_IMAGES`; before Android 10,
+  `WRITE_EXTERNAL_STORAGE`'s state.
+- **`openSettings` takes no permission** (§2.5), so macOS opens the Privacy & Security settings and Windows
+  `ms-settings:privacy`, not a permission's own pane (§3's table).
+- **Android's notifications before Android 13** have no prompt: `Allowed` when they are on, else `Blocked`.
+
+Tested 2026-12-08 on macOS (arm64): `tools/window_check.py` (71 checks, 0 problems, with the permission states step),
+`tools/notify_check.py` (9 cases, 0 problems); the runtime compiles with `-Wall -Wextra -Werror` for macOS, iOS and
+Android (NDK 28, API 26). Not yet tried: the Moto, the iPhone, Windows.
+

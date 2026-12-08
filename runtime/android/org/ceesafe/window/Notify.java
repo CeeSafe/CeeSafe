@@ -48,6 +48,7 @@ final class Notify {
                 if (Looper.myLooper() == Looper.getMainLooper()) {
                     return DENIED;
                 }
+                Permits.record(activity, new String[] {PERMISSION}); // a refusal then reads as Blocked (ADR 0331)
                 activity.runOnUiThread(() -> activity.requestPermissions(new String[] {PERMISSION}, 0x0243));
                 long until = System.currentTimeMillis() + 2000;
                 while (activity.hasWindowFocus() && System.currentTimeMillis() < until) {
@@ -60,6 +61,20 @@ final class Notify {
             }
             return manager(activity).areNotificationsEnabled() ? 0 : DENIED;
         } catch (Exception e) {
+            return FAILED;
+        }
+    }
+
+    /** Whether the app's notifications are on (ADR 0331). */
+    static boolean enabled(Context context) {
+        return manager(context).areNotificationsEnabled();
+    }
+
+    /** The notifications' permission state, lib/std's PermissionState by number (ADR 0331). */
+    static int state(Context context) {
+        try {
+            return Permits.state(context, Permits.NOTIFICATIONS);
+        } catch (RuntimeException e) {
             return FAILED;
         }
     }

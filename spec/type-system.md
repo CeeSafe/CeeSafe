@@ -4130,6 +4130,20 @@ Diagnostics: none new.
     `CNContactPickerViewController`); Android: `ContactsContract`'s phone numbers, and `ACTION_PICK` on them (one
     number). Windows, Linux, FreeBSD and the Mac's `pick`: `Unsupported`. A scripted window's `dialog` answer is
     `name:number:number|name:number`.
+  - **Permission states** (ADR 0331): `Permission` is `Microphone`, `Camera`, `Notifications`, `Photos` or `Contacts`;
+    `PermissionState` is `Allowed`, `Limited`, `NotAsked`, `Blocked`, `Restricted` or `Off`.
+    `Permissions.state(window, permission)` is `Result<PermissionState, WindowError>` and shows nothing;
+    `Permissions.request(window, permission)` is the same type and shows the system's prompt only from `NotAsked`
+    (`Resources` when an iOS app does not say why it asks); `Permissions.openSettings(window)` is
+    `Result<void, WindowError>`, the app's page in the system's settings (iOS `app-settings:`, Android
+    `ACTION_APPLICATION_DETAILS_SETTINGS`; macOS and Windows the privacy settings; `Unsupported` on Linux and FreeBSD).
+    iOS and macOS: `AVCaptureDevice`'s, `PHPhotoLibrary`'s (read-write) and `CNContactStore`'s statuses; Android: the
+    permissions, with the runtime's record of those it has requested (a requested one denied with no rationale is
+    `Blocked`); Windows: the consent store's microphone and camera switches (`Off`), the rest `Allowed`; Linux and
+    FreeBSD: `Allowed`. The notifications' state is `ceesafe_rt_notify.c`'s (`Unsupported` where `Notifications`
+    is). Dialog kinds 16 and 17. A scripted window answers `state` from its `permission:NAME:STATE` items
+    (`NotAsked` without one), a request from `NotAsked` from its next `dialog` item (`granted`, `limited`, else
+    `Blocked`), and `openSettings` takes its next `dialog` item.
   - **Voice notes** (ADR 0272): `AudioRecorder.start(window, path)` is `Result<AudioRecorder, WindowError>`: the
     microphone's permission (once; `Resources` when refused), then AAC at 44.1 kHz, mono, in an MPEG-4 file at `path`;
     `level()` is `f32` (0 to 1), `stop()` `Result<u64, WindowError>` (milliseconds), `cancel()` deletes the file, and a

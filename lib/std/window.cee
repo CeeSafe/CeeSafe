@@ -1319,7 +1319,9 @@ public struct Window {
                 kind = 1;
                 for (p in promised.view()) {
                     let name = p.name.view();
-                    if (name.length == 0 || name == "." || name == ".." || name.contains("/") || Window.hasZeroByte(name)) {
+                    if (name.length == 0 || name == "." || name == ".." || name.contains(
+                        "/",
+                    ) || Window.hasZeroByte(name)) {
                         return Err(WindowError.Unsupported);
                     }
                     if (bytes.push(if (p.folder) '1' else '0') is Err(_) || bytes.extend(name.bytes()) is Err(_) ||
@@ -1999,7 +2001,11 @@ public struct ShareSheet {
     /// is closed on iOS, at once where the system does not say. Whether the user shared is not answered. `Unsupported`
     /// with nothing to share or a path holding a line break; `Resources` when a file is not there or the system
     /// refused.
-    public fn share(window: borrow mut Window, paths: Slice<StringView>, text: StringView) -> Result<void, WindowError> {
+    public fn share(
+        window: borrow mut Window,
+        paths: Slice<StringView>,
+        text: StringView,
+    ) -> Result<void, WindowError> {
         if (paths.length == 0 && text.length == 0) {
             return Err(WindowError.Unsupported);
         }
@@ -2168,6 +2174,114 @@ public struct Contacts {
         }
         return Ok(contacts);
     }
+}
+
+/// A permission a CeeSafe feature asks the user for (ADR 0331). A later feature that needs another adds a variant: a
+/// `match` over them names the ones it shows and ends with `_`.
+public enum Permission {
+    /// `AudioRecorder`, `CallAudio`.
+    Microphone,
+    /// `CodeScanner`, `CallVideo`, `MediaPicker`'s capture.
+    Camera,
+    /// `Notifications` (ADR 0243), and pushes as they show.
+    Notifications,
+    /// The photo library, beyond what `MediaPicker` gives with no permission.
+    Photos,
+    /// `Contacts.read`.
+    Contacts,
+}
+
+/// What the user has allowed of a `Permission` (ADR 0331).
+public enum PermissionState {
+    /// Allowed; also where the system gates nothing (Linux, FreeBSD; Android's photos from Android 10).
+    Allowed,
+    /// Allowed in part: the photos (iOS 14, Android 14) or the contacts (iOS 18) the user chose.
+    Limited,
+    /// Not asked yet: the system will still show its prompt (`Permissions.request`).
+    NotAsked,
+    /// Refused, and the system will not ask again: only its settings change it (`Permissions.openSettings`).
+    Blocked,
+    /// Not the user's to give: parental controls, or the device's management.
+    Restricted,
+    /// Turned off for every app on this device (Windows' privacy switches, Android 12's microphone and camera toggles).
+    Off,
+}
+
+/// The user's permissions (ADR 0331): what each is, the system's prompt while it can still be shown, and the app's page
+/// in the system's settings, the only way back after a refusal (iOS shows a prompt once; Android twice).
+///
+/// ```
+/// match (Permissions.state(mut window, Permission.Camera)?) {
+///     PermissionState.NotAsked => { let now = Permissions.request(mut window, Permission.Camera)?; }
+///     PermissionState.Allowed => {}
+///     PermissionState.Limited => {}
+///     _ => { Permissions.openSettings(mut window)?; }
+/// }
+/// ```
+///
+/// The features ask their own permission as they start, as before; these say it without starting them. A scripted
+/// window answers `state` from the script's `permission:NAME:STATE` items (NotAsked without one), a request from
+/// `NotAsked` from its next `dialog` item (`dialog:granted` Allowed, `dialog:limited` Limited, anything else Blocked),
+/// and `openSettings` takes its next `dialog` item, as opening a link does.
+public struct Permissions {
+    /// The permission's state, without showing anything. `Unsupported` only where it cannot be told (a command-line
+    /// program's notifications on macOS, `ceesafec run --interp`).
+    public fn state(window: borrow mut Window, permission: Permission) -> Result<PermissionState, WindowError> {
+        return match (permission) {
+            Permission.Notifications => Permissions.notificationState(),
+            _ => Permissions.ask(window, 16, "", permission),
+        };
+    }
+
+    /// The system's prompt when the state is `NotAsked`, then the state; in any other state the state, and nothing is
+    /// shown (the system would show nothing either). The app declares the permission as the feature needs it (the
+    /// packer's `--microphone`, `--camera`, `--contacts`, `--photos`); without the usage description iOS would end
+    /// the app, so the request is `Resources` and asks nothing.
+    public fn request(window: borrow mut Window, permission: Permission) -> Result<PermissionState, WindowError> {
+        return match (permission) {
+            Permission.Notifications => Permissions.requestNotifications(),
+            _ => Permissions.ask(window, 17, "request", permission),
+        };
+    }
+
+    /// Opens this app's page in the system's settings (iOS, Android), or the system's privacy settings (macOS,
+    /// Windows); `Unsupported` on Linux and FreeBSD. It returns when the page is open: a program asks `state` again as
+    /// its window comes back to the front.
+    public fn openSettings(window: borrow mut Window) -> Result<void, WindowError> {
+        var none = Vector<String>.create();
+        return FileDialog.run(window, 17, "settings", "", "", mut none);
+    }
+
+    /// Kind 16 (a state) or 17 (a request): the answer is the state's number.
+    fn ask(
+        window: borrow mut Window, kind: i32, what: StringView, permission: Permission,
+    ) -> Result<PermissionState, WindowError> {
+        let name = match (permission) {
+            Permission.Microphone => "0",
+            Permission.Camera => "1",
+            Permission.Notifications => "2",
+            Permission.Photos => "3",
+            Permission.Contacts => "4",
+        };
+        var answer = Vector<String>.create();
+        FileDialog.run(window, kind, what, name, "", mut answer)?;
+        if (answer.length != 1 || answer[0].view().length != 1) {
+            return Err(WindowError.Resources);
+        }
+        let digit = answer[0].view().bytes()[0];
+        return Permissions.stateOf((digit as i32) - 48);
+    }
+
+    /// A state's number (the runtime's: 0 Allowed … 5 Off).
+    fn stateOf(code: i32) -> Result<PermissionState, WindowError> => match (code) {
+        0 => Ok(PermissionState.Allowed),
+        1 => Ok(PermissionState.Limited),
+        2 => Ok(PermissionState.NotAsked),
+        3 => Ok(PermissionState.Blocked),
+        4 => Ok(PermissionState.Restricted),
+        5 => Ok(PermissionState.Off),
+        _ => Err(WindowError.Resources),
+    };
 }
 
 /// A voice note being recorded (§26.13, ADR 0272): AAC in an MPEG-4 file (.m4a) from the microphone. iOS and macOS:
@@ -2533,13 +2647,23 @@ public struct CallVideo {
     /// Safety: the runtime writes at most the buffer's length, and two words.
     public fn take(borrow mut this) -> EncodedFrame? {
         var out = [0u32; 2];
-        var n = unsafe { ceesafe_call_video_take(this.handle, this.buffer.viewMut().ptr, this.buffer.length as u64, borrow mut out[0] as *mut u32) };
+        var n = unsafe { ceesafe_call_video_take(
+            this.handle,
+            this.buffer.viewMut().ptr,
+            this.buffer.length as u64,
+            borrow mut out[0] as *mut u32,
+        ) };
         if (n < 0) {
             // Larger than the buffer: the buffer is made its size, and the frame taken again.
             if (this.buffer.resize(truncate<usize>(0 - n), 0) is Err(_)) {
                 return null;
             }
-            n = unsafe { ceesafe_call_video_take(this.handle, this.buffer.viewMut().ptr, this.buffer.length as u64, borrow mut out[0] as *mut u32) };
+            n = unsafe { ceesafe_call_video_take(
+                this.handle,
+                this.buffer.viewMut().ptr,
+                this.buffer.length as u64,
+                borrow mut out[0] as *mut u32,
+            ) };
         }
         if (n <= 0) {
             return null;
@@ -2574,7 +2698,12 @@ public struct CallVideo {
         if (stream > 3) {
             return false;
         }
-        return unsafe { ceesafe_call_video_show_stream(this.handle, truncate<i32>(stream), accessUnit.ptr, accessUnit.length as u64) } == 1;
+        return unsafe { ceesafe_call_video_show_stream(
+            this.handle,
+            truncate<i32>(stream),
+            accessUnit.ptr,
+            accessUnit.length as u64,
+        ) } == 1;
     }
 
     /// Where the remote stream `stream`'s video is, in points from the window's top left; null hides it (ADR 0317).
@@ -2623,7 +2752,17 @@ public struct CallVideo {
 fn placeOne(handle: i64, which: i32, box: WindowBox?) {
     match (box) {
         Some(b) => {
-            unsafe { ceesafe_call_video_place(handle, which, round<f64>(b.x), round<f64>(b.y), round<f64>(b.width), round<f64>(b.height), 1); }
+            unsafe {
+                ceesafe_call_video_place(
+                    handle,
+                    which,
+                    round<f64>(b.x),
+                    round<f64>(b.y),
+                    round<f64>(b.width),
+                    round<f64>(b.height),
+                    1,
+                );
+            }
         },
         null => {
             unsafe { ceesafe_call_video_place(handle, which, 0.0, 0.0, 0.0, 0.0, 0); }
@@ -2718,7 +2857,8 @@ public struct IncomingCalls {
     /// `CallAudio` waits for; so answer from that event, with `CallAudio.startGranted`). False when the system does
     /// not have it (Android takes its notification away): the program answers as for any call.
     /// Safety: the runtime reads the id during the call.
-    public fn answer(callId: StringView) -> bool => unsafe { ceesafe_calls_answer(callId.ptr, callId.length as u64) } != 0;
+    public fn answer(callId: StringView) -> bool =>
+        unsafe { ceesafe_calls_answer(callId.ptr, callId.length as u64) } != 0;
 
     /// Shows the call `callId` as a call to join (ADR 0316), for a program that learnt of it itself while it was in the
     /// background: the system's notice with `title` and `text`, without ringing. Joining it (its Join, or a tap) gives

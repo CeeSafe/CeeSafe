@@ -11,7 +11,10 @@
  * through the Objective-C runtime; its completion handlers are blocks made here as constants (no captures), one call
  * at a time. Android: org.ceesafe.window.Notify (runtime/android), called over JNI. Elsewhere Unsupported.
  *
- * CEESAFE_NOTIFICATIONS_DUMP=<file> appends the calls to the file instead, on every system: `permission`,
+ * ceesafe_notify_state (ADR 0331) gives the permission's state, lib/std's PermissionState by number (0 Allowed,
+ * 2 NotAsked, 3 Blocked), or a negative code; it never asks.
+ *
+ * CEESAFE_NOTIFICATIONS_DUMP=<file> appends the calls to the file instead, on every system: `permission`, `state`,
  * `show ID<TAB>TITLE<TAB>BODY`, `clear ID`, one a line, a tab, a newline and a backslash in a text written `\t`, `\n`
  * and `\\`; every call is then 0.
  */
@@ -42,6 +45,7 @@ int32_t ceesafe_notify_show(const uint8_t *id, uint64_t id_length, const uint8_t
                             const uint8_t *body, uint64_t body_length);
 int32_t ceesafe_notify_clear(const uint8_t *id, uint64_t id_length);
 int32_t ceesafe_notify_opened(uint8_t *out, uint64_t capacity);
+int32_t ceesafe_notify_state(void);
 
 /* The id as a C string, checked as lib/std's Notifications.checkId does; 0 when it is not one. */
 static int cee_note_id(const uint8_t *id, uint64_t length, char out[CEE_NOTE_ID_LIMIT + 1]) {
@@ -385,8 +389,20 @@ static int32_t cee_note_apple_clear(cee_note_obj center, const char *id, const c
     return 0;
 }
 
+static int32_t cee_note_apple_state(cee_note_obj center, const char *id, const char *title, const char *body) {
+    (void)id;
+    (void)title;
+    (void)body;
+    long status = cee_note_status(center);
+    return status == 0 ? 2 /* NotAsked */ : status == 1 ? 3 /* Blocked */ : status >= 2 ? 0 /* Allowed */ : CEE_NOTE_FAILED;
+}
+
 static int32_t cee_note_system_permission(void) {
     return cee_note_apple(cee_note_apple_permission, NULL, NULL, NULL);
+}
+
+static int32_t cee_note_system_state(void) {
+    return cee_note_apple(cee_note_apple_state, NULL, NULL, NULL);
 }
 
 static int32_t cee_note_system_show(const char *id, const char *title, const char *body) {
@@ -487,6 +503,10 @@ static int32_t cee_note_system_permission(void) {
     return cee_note_call("permission", "(Landroid/content/Context;)I", 0, NULL, NULL, NULL);
 }
 
+static int32_t cee_note_system_state(void) {
+    return cee_note_call("state", "(Landroid/content/Context;)I", 0, NULL, NULL, NULL);
+}
+
 static int32_t cee_note_system_show(const char *id, const char *title, const char *body) {
     return cee_note_call("show", "(Landroid/content/Context;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)I", 3,
                          id, title, body);
@@ -576,6 +596,8 @@ static int32_t cee_note_system_opened(char *out, uint64_t capacity) {
     (void)capacity;
     return 0;
 }
+
+static int32_t cee_note_system_state(void) { return CEE_NOTE_UNSUPPORTED; }
 #endif
 
 /* ---- the entry points -------------------------------------------------------------------------------------------- */
@@ -583,6 +605,11 @@ static int32_t cee_note_system_opened(char *out, uint64_t capacity) {
 int32_t ceesafe_notify_permission(void) {
     const char *dump = cee_note_dump_file();
     return dump != NULL ? cee_note_dump(dump, "permission", NULL, NULL, NULL) : cee_note_system_permission();
+}
+
+int32_t ceesafe_notify_state(void) {
+    const char *dump = cee_note_dump_file();
+    return dump != NULL ? cee_note_dump(dump, "state", NULL, NULL, NULL) : cee_note_system_state();
 }
 
 int32_t ceesafe_notify_show(const uint8_t *id, uint64_t id_length, const uint8_t *title, uint64_t title_length,

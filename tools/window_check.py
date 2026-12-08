@@ -89,7 +89,9 @@ that opened a window would open one on the developer's screen:
    javascript:, an app's own), each Unsupported. Haptics (ADR 0270): a scripted window has none, and playing one does
    nothing. Contacts (ADR 0271): a scripted window's `dialog` answer is the address book (`name:number|...`) or the
    contact picked. Voice notes (ADR 0272): a refused microphone is Resources; a file that is not there cannot be
-   played (Resources on macOS, Unsupported where there is no player).
+   played (Resources on macOS, Unsupported where there is no player). Permission states (ADR 0331): the script's
+   `permission:NAME:STATE` items, a request that takes a `dialog` item only from NotAsked and keeps its answer, the
+   settings page taking the next item, and the notifications' state from lib/std's own runtime.
 
 usage: python3 tools/window_check.py --compiler out/ceesafec [--display]
 """
@@ -1964,6 +1966,45 @@ fn main() -> i32 {
 
 # Sharing and opening (ADR 0268): three answered calls, then refusals the library makes before the runtime (a call
 # that reached it would take no answer and be Ok).
+PERMITS = r"""
+fn state(what: StringView, r: Result<PermissionState, WindowError>) {
+    Console.write(what);
+    Console.writeLine(match (r) {
+        Ok(PermissionState.Allowed) => " Allowed",
+        Ok(PermissionState.Limited) => " Limited",
+        Ok(PermissionState.NotAsked) => " NotAsked",
+        Ok(PermissionState.Blocked) => " Blocked",
+        Ok(PermissionState.Restricted) => " Restricted",
+        Ok(PermissionState.Off) => " Off",
+        Err(WindowError.Unsupported) => " Unsupported",
+        Err(_) => " another error",
+    });
+}
+
+fn main() -> i32 {
+    var window = match (Window.open("window_check permissions", 40, 30)) {
+        Ok(w) => w,
+        Err(_) => { Console.writeLine("open failed"); return 1; }
+    };
+    state("camera", Permissions.state(mut window, Permission.Camera));
+    state("microphone", Permissions.state(mut window, Permission.Microphone));
+    state("asked microphone", Permissions.request(mut window, Permission.Microphone));
+    state("microphone now", Permissions.state(mut window, Permission.Microphone));
+    state("asked camera", Permissions.request(mut window, Permission.Camera));
+    state("asked contacts", Permissions.request(mut window, Permission.Contacts));
+    state("asked photos", Permissions.request(mut window, Permission.Photos));
+    Console.writeLine(match (Permissions.openSettings(mut window)) {
+        Ok() => "settings opened",
+        Err(_) => "settings error",
+    });
+    state("asked contacts again", Permissions.request(mut window, Permission.Contacts));
+    state("notifications", Permissions.state(mut window, Permission.Notifications));
+    state("asked notifications", Permissions.request(mut window, Permission.Notifications));
+    return 0;
+}
+"""
+
+
 SHARE = r"""
 fn show(what: StringView, r: Result<void, WindowError>) {
     Console.write(what);
@@ -4393,6 +4434,24 @@ def main():
             problems.append("sharing and opening: expected\n  " + "\n  ".join(want) +
                             f"\ngot (status {r.returncode})\n  " + "\n  ".join(r.stdout.splitlines()) + "\n" +
                             r.stderr)
+
+        # Permission states (ADR 0331): the script's states, a request that takes a dialog item only from NotAsked
+        # (granted, a cancel, limited) and keeps its answer, and the settings page taking the next item; the
+        # notifications' are lib/std's own (CEESAFE_NOTIFICATIONS_DUMP: allowed, nothing asked).
+        _, permits = build(compiler, PERMITS, work, "window_check_permits")
+        permits_script = os.path.join(work, "permits_script.txt")
+        with open(permits_script, "w", encoding="utf-8") as f:
+            f.write("0:permission:camera:blocked;0:dialog:granted;0:dialog;0:dialog:limited;0:dialog:settings")
+        permits_dump = os.path.join(work, "permits_notifications.txt")
+        r = run([permits], {"CEESAFE_WINDOW_SCRIPT": permits_script, "CEESAFE_NOTIFICATIONS_DUMP": permits_dump}, work)
+        want = ["camera Blocked", "microphone NotAsked", "asked microphone Allowed", "microphone now Allowed",
+                "asked camera Blocked", "asked contacts Blocked", "asked photos Limited", "settings opened",
+                "asked contacts again Blocked", "notifications Allowed", "asked notifications Allowed"]
+        dumped = open(permits_dump, encoding="utf-8").read().split() if os.path.exists(permits_dump) else []
+        if r.returncode != 0 or r.stdout.splitlines() != want or dumped != ["state", "state"]:
+            problems.append("permission states: expected\n  " + "\n  ".join(want) + "\nand the dump 'state state'" +
+                            f"\ngot (status {r.returncode})\n  " + "\n  ".join(r.stdout.splitlines()) +
+                            f"\nand the dump {dumped}\n" + r.stderr)
 
         _, changed = build(compiler, CHANGED, work, "changed")
         empty = os.path.join(work, "empty.txt")

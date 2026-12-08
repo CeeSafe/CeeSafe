@@ -64,9 +64,12 @@ public final class Picker extends Fragment {
     private static final int MICROPHONE = 13;
     private static final int VIDEO = 14;
     private static final int CAMERA = 15;
+    private static final int PERMISSION = 16;
+    private static final int PERMIT = 17;
     private static final int PERMISSIONS_CONTACTS = 101;
     private static final int PERMISSIONS_MICROPHONE = 102;
     private static final int PERMISSIONS_CAMERA = 103;
+    private static final int PERMISSIONS_PERMIT = 104;
     private static final int PERMISSIONS = 100;
     /** No camera's app: the runtime's Unsupported (FAILED, -1, is its Resources). */
     private static final int UNSUPPORTED = -2;
@@ -81,6 +84,8 @@ public final class Picker extends Fragment {
     /** A capture: the gallery's item the camera writes, whether it is a photo, and the permissions asked first. */
     private Uri capturing;
     private boolean capturingPhoto;
+    /** The permission a request of ADR 0331's asked for, between its start and its result. */
+    private int permitting;
 
     /** The picker's answer: 1 with the paths of the copies, each followed by a zero byte (none for an export), 0 a
         cancel, -1 a failure. */
@@ -108,6 +113,15 @@ public final class Picker extends Fragment {
                 Sharing.start(activity, kind, extensions, name, file); // ADR 0268
                 return;
             }
+            if (kind == PERMISSION) {
+                nativePicked(SAVED, Permits.answer(Permits.state(activity, parse(name)))); // ADR 0331
+                return;
+            }
+            if (kind == PERMIT && file.equals("settings")) {
+                Permits.openSettings(activity);
+                nativePicked(SAVED, null);
+                return;
+            }
             FragmentManager manager = activity.getFragmentManager();
             Picker picker = (Picker) manager.findFragmentByTag(TAG);
             if (picker == null) {
@@ -120,12 +134,28 @@ public final class Picker extends Fragment {
                 picker.startActivityForResult(mediaIntent(extensions, picker.limit), kind + 1);
                 return;
             }
+            if (kind == PERMIT) {
+                // The system's prompt only while it can still be shown: in any other state the state (ADR 0331).
+                int which = parse(name);
+                int state = Permits.state(activity, which);
+                String[] asked = Permits.of(which);
+                if (state != Permits.NOT_ASKED || asked.length == 0) {
+                    nativePicked(SAVED, Permits.answer(state));
+                } else {
+                    Permits.record(activity, asked);
+                    picker.permitting = which;
+                    picker.requestPermissions(asked, PERMISSIONS_PERMIT);
+                }
+                return;
+            }
             if (kind == CONTACTS) {
                 // The address book (ADR 0271): READ_CONTACTS first, when it is not granted yet.
                 if (activity.checkSelfPermission(Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED) {
                     AddressBook.answerAll(activity);
                 } else {
-                    picker.requestPermissions(new String[] {Manifest.permission.READ_CONTACTS}, PERMISSIONS_CONTACTS);
+                    String[] asked = {Manifest.permission.READ_CONTACTS};
+                    Permits.record(activity, asked);
+                    picker.requestPermissions(asked, PERMISSIONS_CONTACTS);
                 }
                 return;
             }
@@ -134,7 +164,9 @@ public final class Picker extends Fragment {
                 if (activity.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
                     nativePicked(SAVED, null);
                 } else {
-                    picker.requestPermissions(new String[] {Manifest.permission.RECORD_AUDIO}, PERMISSIONS_MICROPHONE);
+                    String[] asked = {Manifest.permission.RECORD_AUDIO};
+                    Permits.record(activity, asked);
+                    picker.requestPermissions(asked, PERMISSIONS_MICROPHONE);
                 }
                 return;
             }
@@ -143,7 +175,9 @@ public final class Picker extends Fragment {
                 if (activity.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) {
                     nativePicked(SAVED, null);
                 } else {
-                    picker.requestPermissions(new String[] {Manifest.permission.CAMERA}, PERMISSIONS_CAMERA);
+                    String[] asked = {Manifest.permission.CAMERA};
+                    Permits.record(activity, asked);
+                    picker.requestPermissions(asked, PERMISSIONS_CAMERA);
                 }
                 return;
             }
@@ -157,6 +191,7 @@ public final class Picker extends Fragment {
                 picker.capturingPhoto = !extensions.equals("video");
                 String[] needed = needed(activity);
                 if (needed.length > 0) {
+                    Permits.record(activity, needed);
                     picker.requestPermissions(needed, PERMISSIONS); // then onRequestPermissionsResult
                 } else {
                     picker.capture(activity);
@@ -188,6 +223,11 @@ public final class Picker extends Fragment {
     @Override
     public void onRequestPermissionsResult(int request, String[] permissions, int[] results) {
         Activity activity = getActivity();
+        if (request == PERMISSIONS_PERMIT) {
+            nativePicked(activity != null ? SAVED : FAILED,
+                activity != null ? Permits.answer(Permits.state(activity, permitting)) : null);
+            return;
+        }
         boolean granted = activity != null && results.length > 0;
         for (int result : results) {
             granted = granted && result == PackageManager.PERMISSION_GRANTED;

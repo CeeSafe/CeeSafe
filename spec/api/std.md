@@ -214,6 +214,9 @@
 - [struct Haptics](#struct-haptics)
 - [struct Contact](#struct-contact)
 - [struct Contacts](#struct-contacts)
+- [enum Permission](#enum-permission)
+- [enum PermissionState](#enum-permissionstate)
+- [struct Permissions](#struct-permissions)
 - [struct AudioRecorder](#struct-audiorecorder)
 - [struct AudioPlayer](#struct-audioplayer)
 - [struct CallAudio](#struct-callaudio)
@@ -9774,6 +9777,89 @@ public fn pick(window: borrow mut Window) -> Result<Contact?, WindowError>
 ```
 
 One contact chosen in the system's picker (Android: one of its numbers), or null when the user cancelled.
+
+## enum Permission
+
+```ceesafe
+public enum Permission {
+    Microphone,
+    Camera,
+    Notifications,
+    Photos,
+    Contacts,
+}
+```
+
+A permission a CeeSafe feature asks the user for (ADR 0331). A later feature that needs another adds a variant: a
+`match` over them names the ones it shows and ends with `_`.
+
+## enum PermissionState
+
+```ceesafe
+public enum PermissionState {
+    Allowed,
+    Limited,
+    NotAsked,
+    Blocked,
+    Restricted,
+    Off,
+}
+```
+
+What the user has allowed of a `Permission` (ADR 0331).
+
+## struct Permissions
+
+```ceesafe
+public struct Permissions
+```
+
+The user's permissions (ADR 0331): what each is, the system's prompt while it can still be shown, and the app's page
+in the system's settings, the only way back after a refusal (iOS shows a prompt once; Android twice).
+
+```
+match (Permissions.state(mut window, Permission.Camera)?) {
+    PermissionState.NotAsked => { let now = Permissions.request(mut window, Permission.Camera)?; }
+    PermissionState.Allowed => {}
+    PermissionState.Limited => {}
+    _ => { Permissions.openSettings(mut window)?; }
+}
+```
+
+The features ask their own permission as they start, as before; these say it without starting them. A scripted
+window answers `state` from the script's `permission:NAME:STATE` items (NotAsked without one), a request from
+`NotAsked` from its next `dialog` item (`dialog:granted` Allowed, `dialog:limited` Limited, anything else Blocked),
+and `openSettings` takes its next `dialog` item, as opening a link does.
+
+### Permissions.state
+
+```ceesafe
+public fn state(window: borrow mut Window, permission: Permission) -> Result<PermissionState, WindowError>
+```
+
+The permission's state, without showing anything. `Unsupported` only where it cannot be told (a command-line
+program's notifications on macOS, `ceesafec run --interp`).
+
+### Permissions.request
+
+```ceesafe
+public fn request(window: borrow mut Window, permission: Permission) -> Result<PermissionState, WindowError>
+```
+
+The system's prompt when the state is `NotAsked`, then the state; in any other state the state, and nothing is
+shown (the system would show nothing either). The app declares the permission as the feature needs it (the
+packer's `--microphone`, `--camera`, `--contacts`, `--photos`); without the usage description iOS would end
+the app, so the request is `Resources` and asks nothing.
+
+### Permissions.openSettings
+
+```ceesafe
+public fn openSettings(window: borrow mut Window) -> Result<void, WindowError>
+```
+
+Opens this app's page in the system's settings (iOS, Android), or the system's privacy settings (macOS,
+Windows); `Unsupported` on Linux and FreeBSD. It returns when the page is open: a program asks `state` again as
+its window comes back to the front.
 
 ## struct AudioRecorder
 

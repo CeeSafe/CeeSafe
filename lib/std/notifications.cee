@@ -10,6 +10,8 @@ extern "C" {
     fn ceesafe_notify_clear(id: *u8, idLength: u64) -> i32;
     @effects()
     fn ceesafe_notify_opened(out: *mut u8, capacity: u64) -> i32;
+    @effects(sleep)
+    fn ceesafe_notify_state() -> i32;
 }
 
 /// Why a notification call failed.
@@ -124,4 +126,29 @@ public struct Notifications {
         -5 => Err(NotificationError.Denied),
         _ => Err(NotificationError.Failed),
     };
+}
+
+impl Permissions {
+    /// The notifications' state (ADR 0331): the runtime's number of it, or minus NotificationError's code.
+    /// Safety: the runtime call takes no memory of the program's.
+    fn notificationState() -> Result<PermissionState, WindowError> {
+        let code = unsafe { ceesafe_notify_state() };
+        if (code == -2) {
+            return Err(WindowError.Unsupported);
+        }
+        return Permissions.stateOf(code);
+    }
+
+    /// The notifications' prompt while it can still be shown (`Notifications.requestPermission`), then their state: a
+    /// refusal is `Blocked`, not an error.
+    fn requestNotifications() -> Result<PermissionState, WindowError> {
+        let now = Permissions.notificationState()?;
+        match (now) {
+            PermissionState.NotAsked => {
+                let _ = Notifications.requestPermission();
+                return Permissions.notificationState();
+            }
+            _ => { return Ok(now); }
+        }
+    }
 }

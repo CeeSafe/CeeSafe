@@ -331,7 +331,8 @@ fn localZero(c: borrow Checker, t: u32) -> StringView {
     }
     if (isKind(kind, TypeKind.Struct) || isKind(kind, TypeKind.Enum) || isKind(kind, TypeKind.Array) ||
         isKind(kind, TypeKind.Region) || isKind(kind, TypeKind.Vector) || isKind(kind, TypeKind.StableVector) ||
-        isKind(kind, TypeKind.SlotMap) || isKind(kind, TypeKind.Handle) || isKind(kind, TypeKind.CU8x16)) {
+        isKind(kind, TypeKind.SlotMap) || isKind(kind, TypeKind.Handle) || isKind(kind, TypeKind.CU8x16) ||
+        isKind(kind, TypeKind.Lanes)) {
         return "{0}";
     }
     if (isKind(kind, TypeKind.Reference) && c.types.isSlice(t)) {
@@ -1028,6 +1029,34 @@ fn emitStatement(
                 }
                 _ => {}
             }
+            if (builtin == bfIntCarryingAdd() || builtin == bfIntBorrowingSub()) {
+                // `a.carryingAdd(b, carry)` (ADR 0332): the tuple's first item is rt.h's result, its second the carry
+                // or borrow the helper writes. The operands are read before the call, so the place may be one of them.
+                let pairType = n.rvalueTypes[r as usize];
+                let fields = c.types.structs[c.types.info(pairType).structDef as usize].fields.view();
+                let place = appendPlaceIn(e, c, n, sources, f, target)?;
+                let left = operandText(e, c, n, sources, f, builtinArgument(n, r, 0))?;
+                let right = operandText(e, c, n, sources, f, builtinArgument(n, r, 1))?;
+                let carry = operandText(e, c, n, sources, f, builtinArgument(n, r, 2))?;
+                e.t("    (")?;
+                e.b(place.view())?;
+                e.t(").")?;
+                appendFieldName(c, mut e.buf, fields[0])?;
+                e.t(if (builtin == bfIntCarryingAdd()) " = cee_carrying_add_" else " = cee_borrowing_sub_")?;
+                appendSuffix(c, mut e.buf, n.operandTypes[builtinArgument(n, r, 0) as usize])?;
+                e.t("(")?;
+                e.b(left.view())?;
+                e.t(", ")?;
+                e.b(right.view())?;
+                e.t(", ")?;
+                e.b(carry.view())?;
+                e.t(", &(")?;
+                e.b(place.view())?;
+                e.t(").")?;
+                appendFieldName(c, mut e.buf, fields[1])?;
+                e.t(");")?;
+                return e.emit();
+            }
             if (builtin == bfCheckedAdd() || builtin == bfCheckedSub() || builtin == bfCheckedMul()) {
                 // `a.checkedAdd(b)` (type-system.md §6): the exact result if it fits, else null.
                 let optionType = n.rvalueTypes[r as usize];
@@ -1317,7 +1346,7 @@ fn isRvalueBuiltin(b: u32) -> bool =>
         b == bfThreadSpawnBoxed() ||
         b == bfThreadService() || b == bfThreadBoth() || b == bfCallerAddress() || b == bfOffsetOf() ||
         b == bfAsyncWorkers() || b == bfIntAbs() || b == bfIntUnsignedAbs() ||
-        (b >= bfIntRotateLeft() && b <= bfIntByteSwap());
+        (b >= bfIntRotateLeft() && b <= bfIntByteSwap()) || b == bfSecretBarrier() || isLanesBuiltin(b);
 
 fn emitBuiltin(
     e: borrow mut CEmitter,
@@ -1393,6 +1422,9 @@ fn emitBuiltin(
             e.t("));")?;
         }
         return e.emit();
+    }
+    if (b == bfIntCarryingAdd() || b == bfIntBorrowingSub()) {
+        return Ok(); // ADR 0332: pure, and its value unused
     }
     if (isRvalueBuiltin(b)) {
         var value = Vector<u8>.create();
@@ -2788,6 +2820,18 @@ fn appendBuiltinRvalue(
         appendPlacedName(c, mut name, c.types.info(argumentType(n, arguments, 0)).pointee)?;
         return appendBuiltinCall(e, c, n, sources, f, out, name.view(), arguments);
     }
+    if (isLanesBuiltin(b)) {
+        return appendLanesCall(e, c, n, sources, f, out, b, arguments, t);
+    }
+    if (b == bfSecretBarrier()) {
+        // ADR 0324: rt.h's empty asm, per width; `usize` is its width's (appendSuffix).
+        appendText(out, "ceesafe_barrier_")?;
+        appendSuffix(c, out, argumentType(n, arguments, 0))?;
+        out.push('(')?;
+        let value = operandText(e, c, n, sources, f, n.at(arguments, 0))?;
+        appendBytes(out, value.view())?;
+        return out.push(')');
+    }
     if (b == bfWrappingAdd() || b == bfWrappingSub() || b == bfWrappingMul() || b == bfSaturatingAdd() ||
         b == bfSaturatingSub() || b == bfSaturatingMul() || b == bfIntMin() || b == bfIntMax() ||
         b == bfIntMulHigh()) {
@@ -3875,5 +3919,87 @@ fn appendIntSaturation(
     appendText(out, ")(")?;
     appendBytes(out, operand)?;
     out.push(')')?;
+    return out.push(')');
+}
+
+/// ADR 0333's vector builtins, as rt.h's `ceesafe_u32x4_*` and `ceesafe_u64x2_*` functions; `t` is the result type.
+/// `of` takes the array's elements, `lanes` builds the array from `_lane`, and the bit casts to and from `CU8x16` are
+/// C casts between vectors of 16 bytes (GCC and clang, the only compilers `CU8x16` has).
+fn appendLanesCall(
+    e: borrow mut CEmitter,
+    c: borrow Checker,
+    n: borrow NirProgram,
+    sources: borrow Vector<SourceText>,
+    f: u32,
+    out: borrow mut Vector<u8>,
+    b: u32,
+    arguments: Range,
+    t: u32,
+) -> Result<void, AllocError> {
+    let vectorType = if (b == bfLanesLanes() || b == bfLanesToBits()) argumentType(n, arguments, 0) else t;
+    let prefix = if (c.types.info(vectorType).bits == 32) "ceesafe_u32x4" else "ceesafe_u64x2";
+    if (b == bfLanesFromBits() || b == bfLanesToBits()) {
+        let value = operandText(e, c, n, sources, f, n.at(arguments, 0))?;
+        appendText(out, if (b == bfLanesFromBits()) "((" else "((ceesafe_u8x16)(")?;
+        if (b == bfLanesFromBits()) {
+            appendText(out, prefix)?;
+            appendText(out, ")(")?;
+        }
+        appendBytes(out, value.view())?;
+        return appendText(out, "))");
+    }
+    if (b == bfLanesLanes()) {
+        let value = operandText(e, c, n, sources, f, n.at(arguments, 0))?;
+        out.push('(')?;
+        appendCTypeName(c, out, t)?;
+        appendText(out, "){{")?;
+        let count: u64 = 128 / c.types.info(vectorType).bits as u64;
+        var i: u64 = 0;
+        while (i < count) {
+            if (i > 0) {
+                appendText(out, ", ")?;
+            }
+            appendText(out, prefix)?;
+            appendText(out, "_lane(")?;
+            appendBytes(out, value.view())?;
+            appendText(out, ", ")?;
+            appendDecimal(out, i)?;
+            out.push(')')?;
+            i += 1;
+        }
+        return appendText(out, "}}");
+    }
+    appendText(out, prefix)?;
+    appendText(
+        out,
+        if (b == bfLanesOf()) "_of("
+            else if (b == bfLanesSplat()) "_splat("
+            else if (b == bfLanesZero()) "_zero("
+            else if (b == bfLanesAdd()) "_add("
+            else if (b == bfLanesSub()) "_sub("
+            else if (b == bfLanesAnd()) "_and("
+            else if (b == bfLanesOr()) "_or("
+            else if (b == bfLanesXor()) "_xor("
+            else if (b == bfLanesNot()) "_not("
+            else if (b == bfLanesRotateLeft()) "_rotl("
+            else if (b == bfLanesRotateRight()) "_rotr("
+            else if (b == bfLanesShl()) "_shl("
+            else "_shr(",
+    )?;
+    var k: u32 = 0;
+    while (k < arguments.count) {
+        if (k > 0) {
+            appendText(out, ", ")?;
+        }
+        let value = operandText(e, c, n, sources, f, n.at(arguments, k))?;
+        if (b == bfLanesOf()) {
+            out.push('(')?;
+            appendBytes(out, value.view())?;
+            appendText(out, ").e")?;
+        } else {
+            appendBytes(out, value.view())?;
+        }
+        k += 1;
+    }
     return out.push(')');
 }

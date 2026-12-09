@@ -579,6 +579,7 @@ Medium
 | `& \| ^ << >>`, unary `~` | unsigned types only |
 | `x.wrappingAdd(y)`, `x.checkedAdd(y)`, `x.saturatingAdd(y)` | also `Sub`, `Mul`; `checked…` is a `T?` |
 | `x.mulHigh(y)` | every integer type: the upper half of the full product (`wrappingMul` is the lower); never overflows |
+| `x.carryingAdd(y, carry)`, `x.borrowingSub(y, borrow)` | unsigned types: `(result, carry out)`, a tuple, for multi-word arithmetic; only the carry's lowest bit counts; one add- or subtract-with-carry instruction |
 | `x.min(y)`, `x.max(y)` | every integer type |
 | `x.abs()`, `x.unsignedAbs()` | signed types: `abs` panics at the minimum, `unsignedAbs` is the unsigned type of the width |
 | `x.rotateLeft(n)`, `x.rotateRight(n)` | unsigned types; `n: u32`, taken modulo the width |
@@ -635,6 +636,44 @@ true
 2
 ```
 
+### Vectors: `U32x4` and `U64x2`
+
+`U32x4` holds four `u32` lanes and `U64x2` two `u64` lanes, in 16 bytes: one SSE2 or NEON register. Every operation
+works on all the lanes at once, each lane as the integer method of the same name would, so code that does the same
+thing to four 32-bit words (ChaCha20's rounds on four blocks, a hash's four lanes) runs up to twice as fast. They are
+Copy, and may be fields, array elements and constants.
+
+| Operation | What it gives |
+|---|---|
+| `U32x4.of([a, b, c, d])`, `U32x4.splat(x)`, `U32x4.zero()` | a vector from its lanes (lane 0 first), `x` in every lane, zeros |
+| `v.lanes()` | the lanes as an array, `[u32; 4]` (`[u64; 2]`) |
+| `a.wrappingAdd(b)`, `a.wrappingSub(b)` | lane by lane, wrapping |
+| `a & b`, `a \| b`, `a ^ b`, `~a`, and `&=`, `\|=`, `^=` | the bit operators, lane by lane |
+| `v.rotateLeft(n)`, `v.rotateRight(n)`, `v.wrappingShl(n)`, `v.wrappingShr(n)` | every lane by the same `n: u32`, modulo the lane's width |
+| `U32x4.fromBits(c)`, `v.toBits()` | from and to a `CU8x16` ([C vectors](unsafe-and-c.md)): the same 16 bytes, lanes little-endian |
+
+There is no `+` (it would have to wrap, where `+` on an integer panics), no `==` and no comparison: compare the
+`lanes()`. No operation branches on a lane's value, so vectors are fit for secrets.
+
+```ceesafe
+fn main() {
+    let a = U32x4.of([1, 2, 3, 0xFFFF_FFFF]);
+    let b = U32x4.splat(1);
+    let sum = a.wrappingAdd(b).lanes();
+    Console.writeLine(sum[3]);
+    let turned = (a ^ b).rotateLeft(31).lanes();
+    Console.writeLine(turned[1]);
+    let halves = U64x2.splat(0x8000_0000_0000_0000).wrappingShr(63).lanes();
+    Console.writeLine(halves[0]);
+}
+```
+
+```text
+0
+2147483649
+1
+```
+
 ## `Box` and memory
 
 | Type or function | Notes |
@@ -642,6 +681,7 @@ true
 | `Box.create(value)` | `Result<Box<T>, AllocError>`, heap-owned; `Box<dyn I>` for dynamic dispatch |
 | `SecretHeap` | the allocator for keys: its blocks are wiped before they are freed, its growth copies and wipes, its containers wipe the slots they give up (see [memory](memory.md#secrets)) |
 | `Secret.wipe(mut place)` | sets a zeroable place, or `mut bytes[a..b]`, to zero bytes in a way the C compiler keeps: for keys (see [memory](memory.md#secrets)) |
+| `Secret.barrier(x)` | `x`, an unsigned integer, unchanged, but hidden from the C compiler: masks for constant-time code stay masks (see [memory](memory.md#secrets)) |
 | `FixedBufferAllocator.over(mut bytes)` | an allocator over a caller's buffer, for freestanding code |
 | `Arena`, `Scratch`, `Pool<T>`, `SlotMap<T>`, `StableVector<T>` | see [memory](memory.md) and [collections](collections.md) |
 | `Thread.cpuCount()` | `u32`, at least 1: the CPUs the process may run on (on Linux its affinity mask) |

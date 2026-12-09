@@ -1,0 +1,167 @@
+// `x.carryingAdd(y, carry)` and `x.borrowingSub(y, borrow)` (ADR 0332, type-system.md §6): the result modulo 2^bits and
+// the carry or borrow out, as a tuple, on every unsigned width; only the carry's lowest bit counts. The corners'
+// expected values were computed in Python; random triples are checked against a wider type, or for 64 bits against
+// comparisons, and a four-limb sum against its carries by hand.
+
+fn next(state: borrow mut u64) -> u64 {
+    var x = *state;
+    x = x ^ (x << 13);
+    x = x ^ (x >> 7);
+    x = x ^ (x << 17);
+    *state = x;
+    return x;
+}
+
+fn show(value: u64, carry: u64) {
+    Console.writeLine(value);
+    Console.writeLine(carry);
+}
+
+fn main() {
+    let max: u64 = 0xFFFF_FFFF_FFFF_FFFF;
+    {
+        let (v, c) = max.carryingAdd(1, 0);
+        show(v, c);
+    }
+    {
+        let (v, c) = (max - 1).carryingAdd(1, 1);
+        show(v, c);
+    }
+    {
+        let (v, c) = max.carryingAdd(max, 1);
+        show(v, c);
+    }
+    {
+        let (v, c) = 5u64.carryingAdd(6, 3);
+        show(v, c);
+    }
+    {
+        let (v, c) = 0u64.carryingAdd(0, 2);
+        show(v, c);
+    }
+    {
+        let (v, c) = 0u64.borrowingSub(1, 0);
+        show(v, c);
+    }
+    {
+        let (v, c) = 5u64.borrowingSub(5, 1);
+        show(v, c);
+    }
+    {
+        let (v, c) = 0u64.borrowingSub(max, 1);
+        show(v, c);
+    }
+    {
+        let (v, c) = 9u64.borrowingSub(4, 6);
+        show(v, c);
+    }
+    let (a8, c8) = 250u8.carryingAdd(5, 1);
+    Console.writeLine(a8);
+    Console.writeLine(c8);
+    let (b8, d8) = 0u8.borrowingSub(255, 1);
+    Console.writeLine(b8);
+    Console.writeLine(d8);
+    let (a16, c16) = 3u16.borrowingSub(4, 0);
+    Console.writeLine(a16);
+    Console.writeLine(c16);
+    let (b16, d16) = 65535u16.carryingAdd(0, 1);
+    Console.writeLine(b16);
+    Console.writeLine(d16);
+    let (a32, c32) = 0xFFFF_FFFFu32.carryingAdd(0xFFFF_FFFF, 1);
+    Console.writeLine(a32);
+    Console.writeLine(c32);
+    let (b32, d32) = 0u32.borrowingSub(0, 1);
+    Console.writeLine(b32);
+    Console.writeLine(d32);
+    let (az, cz) = (7usize).borrowingSub(2, 1);
+    Console.writeLine(az);
+    Console.writeLine(cz);
+
+    // Random triples, against independent arithmetic.
+    var state: u64 = 0x9E37_79B9_7F4A_7C15;
+    var wrong: u64 = 0;
+    for (n in 0..10000) {
+        let x = next(mut state);
+        let y = next(mut state);
+        let k = next(mut state);
+        let bit = k & 1;
+        let (s, c) = x.carryingAdd(y, k);
+        let s1 = x.wrappingAdd(y);
+        let s2 = s1.wrappingAdd(bit);
+        let carry: u64 = if (s1 < x || s2 < s1) 1 else 0;
+        if (s != s2 || c != carry) { wrong += 1; }
+        let (d, b) = x.borrowingSub(y, k);
+        let d1 = x.wrappingSub(y);
+        let d2 = d1.wrappingSub(bit);
+        let borrowed: u64 = if (x < y || d1 < bit) 1 else 0;
+        if (d != d2 || b != borrowed) { wrong += 1; }
+        let x32 = truncate<u32>(x);
+        let y32 = truncate<u32>(y);
+        let (s32, c32b) = x32.carryingAdd(y32, truncate<u32>(k));
+        let wide = (x32 as u64) + (y32 as u64) + bit;
+        if (s32 as u64 != (wide & 0xFFFF_FFFF) || c32b as u64 != (wide >> 32)) { wrong += 1; }
+        let (d32b, b32b) = x32.borrowingSub(y32, truncate<u32>(k));
+        let under = (x32 as u64).wrappingSub(y32 as u64).wrappingSub(bit);
+        if (d32b as u64 != (under & 0xFFFF_FFFF) || b32b as u64 != ((under >> 32) & 1)) { wrong += 1; }
+        let x8 = truncate<u8>(x);
+        let y8 = truncate<u8>(y);
+        let (s8, c8b) = x8.carryingAdd(y8, truncate<u8>(k));
+        let wide8 = (x8 as u64) + (y8 as u64) + bit;
+        if (s8 as u64 != (wide8 & 0xFF) || c8b as u64 != (wide8 >> 8)) { wrong += 1; }
+    }
+    Console.writeLine(wrong);
+
+    // A four-limb sum: (2^128 - 1) + 1 + 2^192 · 3, with the carries running through the middle limbs.
+    let a = [max, max, 0, 1];
+    let b = [1u64, 0, 0, 2];
+    var r = [0u64; 4];
+    var carry: u64 = 0;
+    for (i in 0..4usize) {
+        let (sum, out) = a[i].carryingAdd(b[i], carry);
+        r[i] = sum;
+        carry = out;
+    }
+    Console.writeLine(r[0]);
+    Console.writeLine(r[1]);
+    Console.writeLine(r[2]);
+    Console.writeLine(r[3]);
+    Console.writeLine(carry);
+}
+// expect-stdout: 0
+// expect-stdout: 1
+// expect-stdout: 0
+// expect-stdout: 1
+// expect-stdout: 18446744073709551615
+// expect-stdout: 1
+// expect-stdout: 12
+// expect-stdout: 0
+// expect-stdout: 0
+// expect-stdout: 0
+// expect-stdout: 18446744073709551615
+// expect-stdout: 1
+// expect-stdout: 18446744073709551615
+// expect-stdout: 1
+// expect-stdout: 0
+// expect-stdout: 1
+// expect-stdout: 5
+// expect-stdout: 0
+// expect-stdout: 0
+// expect-stdout: 1
+// expect-stdout: 0
+// expect-stdout: 1
+// expect-stdout: 65535
+// expect-stdout: 1
+// expect-stdout: 0
+// expect-stdout: 1
+// expect-stdout: 4294967295
+// expect-stdout: 1
+// expect-stdout: 4294967295
+// expect-stdout: 1
+// expect-stdout: 4
+// expect-stdout: 0
+// expect-stdout: 0
+// expect-stdout: 0
+// expect-stdout: 0
+// expect-stdout: 1
+// expect-stdout: 3
+// expect-stdout: 0

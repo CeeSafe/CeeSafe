@@ -256,6 +256,25 @@ The place must be **zeroable**: an integer, float, `bool`, raw pointer, an array
 nothing is `unsafe`. Anything else, such as a vector, an optional or a struct with a `drop`, is N0365; a struct with a
 `drop` wipes its own fields.
 
+Code that computes on secrets keeps them out of its branches by choosing with masks: `m = 0 - bit` is all ones or
+zero, and `(a & m) | (b & ~m)` is `a` or `b`. The C compiler can see that such a mask has only two values, and may
+turn the choice back into a branch. `Secret.barrier(x)` gives `x` back unchanged but hides its value from the
+compiler, so the mask stays a mask; lib/std's `ConstantTime.select` and `ConstantTime.isZero` are written with it:
+
+```ceesafe
+fn main() {
+    let bit: u64 = 1;
+    let mask = Secret.barrier(0u64.wrappingSub(bit));
+    Console.writeLine((7 & mask) | (9 & ~mask));
+    Console.writeLine(ConstantTime.select(0, 7, 9));
+}
+```
+
+```text
+7
+9
+```
+
 A wipe clears the place it names, but a value that moves leaves its bytes in the place it left, and a vector that
 grows frees its old buffer as it was. So keep the secret itself in a `SecretHeap` block: the third built-in
 allocator, whose blocks are wiped before they are freed, whose buffers grow by copying and wiping instead of

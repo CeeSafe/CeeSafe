@@ -1,0 +1,24 @@
+// `x.carryingAdd(y, carry)` and `x.borrowingSub(y, borrow)` (ADR 0332, type-system.md §6): unsigned receivers, two
+// arguments of the receiver's type, a tuple result, and reserved names on integer types.
+
+interface Carry { fn carryingAdd(borrow this, other: u32, carry: u32) -> u32; }
+
+impl Carry for u32 {
+    fn carryingAdd(borrow this, other: u32, carry: u32) -> u32 => other; // error[N0228]
+}
+
+fn main() {
+    let a: u64 = 1;
+    let b: u32 = 2;
+    let s: i64 = 3;
+    a.carryingAdd(1);                 // error[N0209]
+    a.borrowingSub(1, 2, 3);          // error[N0209]
+    a.carryingAdd(b, 0);              // error[N0205]
+    a.carryingAdd(1, true);           // error[N0205]
+    s.carryingAdd(1, 0);              // error[N0234]
+    s.borrowingSub(1, 0);             // error[N0234]
+    let c: u64 = a.carryingAdd(1, 0); // error[N0205]
+    let (d, e) = a.borrowingSub(1, 0);
+    let f: f64 = 1.5;
+    f.carryingAdd(2.0, 0.0); // error[N0234]
+}

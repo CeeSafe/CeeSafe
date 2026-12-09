@@ -1,7 +1,7 @@
 # ADR 0324 — A value barrier for constant-time code: `Secret.barrier` and `ConstantTime.select`
 
 - Status: **Accepted** by the owner, 2026-12-06 ("I accept ADRs"), §4's questions as recommended. Proposed the same
-  day. Not yet implemented.
+  day. Implemented 2026-12-09 on branch `impl/0324-0332-0333` with ADRs 0332 and 0333 (§6); not yet released.
 - Raised by ceetls (`~/dev/CeeSafeApps/ceetls`, docs/decisions/0001-plan-and-stage-1.md §4 and §6): TLS 1.3's
   cryptography written in CeeSafe, with no C library. Its rule is that arithmetic on secrets uses masks and the
   wrapping operations, never a branch. `tools/asm_scan.py` reads the generated assembly to check that the C compiler
@@ -99,3 +99,22 @@ let r = (a & mask) | (b & ~mask);
   ladder and P-256's table read must show neither `csel` nor `cmov` on the masks.
 - ceetls's timing test and benchmarks before and after: the barrier must not slow X25519 or P-256 by more than 2%,
   or the ADR is revisited.
+
+## 6. Implementation (2026-12-09)
+
+- **Checker:** `Secret.barrier(x)` is built-in 185 (`src/check/builtin_functions.cee`, `checkSecretBarrier`); the
+  argument is checked against the expected type and must be an unsigned integer, `usize` included, else **N0366**,
+  "'Secret.barrier' takes an unsigned integer, not 'T': masks are unsigned (ADR 0324 §2.1)".
+- **C:** `ceesafe_barrier_u8`, `_u16`, `_u32` and `_u64` in `rt.h` (`CEE_BARRIER`): the empty `asm` with `"+r"` on GCC
+  and clang, a `volatile` local elsewhere; `usize` takes its width's. Allowed in the freestanding profile (built with
+  `--profile freestanding --emit obj`).
+- **Interpreter:** the identity.
+- **lib/std:** `ConstantTime.select`, `selectU32`, `selectU8`, `selectBytes` (which panics when the three lengths
+  differ) and `isZero`, as §2.2; `ConstantTime.equal` ends in `isZero`.
+- **Spec and docs:** type-system.md §42 (the introduction, §42.3's "constant time" bullet, and §42.5 on the barrier),
+  diagnostics.md N0366, the guide (`guide/builtins.md`, and `guide/memory.md`'s secrets section with an example),
+  spec/api/std.md, the book's Appendix F.
+- **Tests:** corpus `run-pass/secret-barrier.cee` (native and interpreted), `check-fail/secret-barrier.cee`,
+  `emit-c/adr0324-secret-barrier.cee` (all four widths and `usize`).
+- **Not yet done:** §5's ceetls steps (`tools/asm_scan.py` on the X25519 ladder and P-256's table read, the timing
+  test, the 2% benchmark bound) wait for the release, when ceetls adopts the barrier.

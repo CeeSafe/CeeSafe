@@ -467,7 +467,7 @@ fn checkIoErrorMessage(c: borrow mut Checker, receiver: u32, span: Span) -> Resu
 /// M11), then the bit methods (ADR 0071 §2.3). This list is the only one: integerMethod accepts exactly these names,
 /// and the "did you mean" of an unknown method (appendNumberDidYouMean) reads them here.
 fn integerMethodNames() -> StringView =>
-    "wrappingAdd wrappingSub wrappingMul checkedAdd checkedSub checkedMul saturatingAdd saturatingSub saturatingMul mulHigh min max abs unsignedAbs rotateLeft rotateRight wrappingShl wrappingShr leadingZeros trailingZeros countOnes byteSwap";
+    "wrappingAdd wrappingSub wrappingMul checkedAdd checkedSub checkedMul saturatingAdd saturatingSub saturatingMul mulHigh min max abs unsignedAbs rotateLeft rotateRight wrappingShl wrappingShr leadingZeros trailingZeros countOnes byteSwap carryingAdd borrowingSub";
 
 /// The names of the built-in methods of a float value (FloatMethod, §35.5, §35.8), as integerMethodNames: the
 /// first seven, then ADR 0218's in the order of their builtins (bfFloatExp …).
@@ -521,6 +521,8 @@ fn integerMethod(name: Slice<u8>) -> u32 {
         bfIntTrailingZeros(),
         bfIntCountOnes(),
         bfIntByteSwap(),
+        bfIntCarryingAdd(),
+        bfIntBorrowingSub(),
     ];
     return functions[index as usize];
 }
@@ -574,6 +576,9 @@ fn checkIntegerMethod(
     if (function >= bfIntRotateLeft() && function <= bfIntByteSwap()) {
         return checkIntegerBits(c, member, arguments, receiver, function, span);
     }
+    if (function == bfIntCarryingAdd() || function == bfIntBorrowingSub()) {
+        return checkIntegerCarry(c, member, arguments, receiver, function, span);
+    }
     if (arguments.count != 1) {
         var message = Vector<u8>.create();
         appendQuotedName(mut message, c, c.front.ast.idents[member as usize].symbol)?;
@@ -593,6 +598,72 @@ fn checkIntegerMethod(
     let values = [receiver, argument];
     let list = c.hir.list(values[..])?;
     return c.expr(HirExpr.BuiltinCall(function, list), result, span.start, span.end);
+}
+
+/// `x.carryingAdd(y, carry)` and `x.borrowingSub(y, borrow)` (ADR 0332 §2.1): an unsigned receiver, two arguments of its
+/// type (a literal adapts), and a tuple `(T, T)` of the result modulo 2^bits and the carry or borrow out, 0 or 1. Only
+/// the carry's lowest bit counts, so nothing panics.
+fn checkIntegerCarry(
+    c: borrow mut Checker,
+    member: u32,
+    arguments: Range,
+    receiver: u32,
+    function: u32,
+    span: Span,
+) -> Result<u32, AllocError> {
+    let typ = c.typeOf(receiver);
+    if (c.types.info(typ).signed) {
+        var message = Vector<u8>.create();
+        appendText(mut message, "type ")?;
+        appendQuotedType(mut message, c, typ)?;
+        appendText(mut message, " is signed, so it has no ")?;
+        appendQuotedName(mut message, c, c.front.ast.idents[member as usize].symbol)?;
+        appendText(mut message, ": multi-word arithmetic is on unsigned limbs (ADR 0332 §2.1)")?;
+        c.error(notAStruct(), span.start, span.end, message)?;
+        checkArgumentsLoosely(c, arguments)?;
+        return c.errorResult(span.start, span.end);
+    }
+    if (arguments.count != 2) {
+        var message = Vector<u8>.create();
+        appendQuotedName(mut message, c, c.front.ast.idents[member as usize].symbol)?;
+        appendText(
+            mut message,
+            if (function == bfIntCarryingAdd()) " takes two arguments, the other operand and the carry in"
+                else " takes two arguments, the other operand and the borrow in",
+        )?;
+        c.error(argumentCount(), span.start, span.end, message)?;
+        checkArgumentsLoosely(c, arguments)?;
+        return c.errorResult(span.start, span.end);
+    }
+    let other = checkExpr(c, c.front.ast.at(arguments, 0), typ)?;
+    let carry = checkExpr(c, c.front.ast.at(arguments, 1), typ)?;
+    if (c.isBottom(other) || c.isBottom(carry)) {
+        return c.errorResult(span.start, span.end);
+    }
+    let pair = pairOf(c, typ, span)?;
+    if (pair == none()) {
+        return c.errorResult(span.start, span.end);
+    }
+    let values = [receiver, other, carry];
+    let list = c.hir.list(values[..])?;
+    return c.expr(HirExpr.BuiltinCall(function, list), pair, span.start, span.end);
+}
+
+/// The tuple `(T, T)`: lib/core's `Tuple2<T, T>` (ADR 0285), or none if the libraries have no such struct.
+fn pairOf(c: borrow mut Checker, typ: u32, span: Span) -> Result<u32, AllocError> {
+    let symbol = c.intern("Tuple2")?;
+    let template = match (foundEntity(c.coreItems, Word { value: symbol as u64 })) {
+        Entity.Struct(index) => index,
+        _ => none(),
+    };
+    if (template == none() || c.structs[template as usize].item == none()) {
+        return Ok(none());
+    }
+    let arguments = [typ, typ];
+    let entry = instantiateStruct(c, template, arguments[..], span)?;
+    let pair = c.structs[entry as usize].typ;
+    completeMembers(c, pair, span)?;
+    return Ok(pair);
 }
 
 /// The unsigned integer type of `typ`'s width.

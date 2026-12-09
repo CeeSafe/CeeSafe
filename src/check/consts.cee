@@ -245,7 +245,10 @@ fn fold(c: borrow mut Checker, e: u32) -> Result<u32, AllocError> {
             c.error(notConstant(), span.start, span.end, message)?;
             return c.errorResult(span.start, span.end);
         }
-        HirExpr.BuiltinCall(_, _) => {
+        HirExpr.BuiltinCall(b, arguments) => {
+            if (isLanesBuiltin(b) && b != bfLanesFromBits() && b != bfLanesToBits()) {
+                return foldLanes(c, b, arguments, typ, span); // ADR 0333 §2.4
+            }
             var message = Vector<u8>.create();
             appendText(mut message, "constant expressions cannot contain calls")?;
             c.error(notConstant(), span.start, span.end, message)?;
@@ -596,4 +599,135 @@ fn constantConcatenation(c: borrow mut Checker, left: u32, right: u32, span: Spa
     let range = c.hir.addText(bytes.view())?;
     let view = c.types.stringView;
     return c.expr(HirExpr.StringConst(range), view, span.start, span.end);
+}
+
+/// A constant vector (ADR 0333 §2.4): its operations folded lane by lane, as the interpreter computes them, to the one
+/// form a constant vector has, `V.of([lanes])` with every lane an integer constant; `v.lanes()` folds to the array.
+fn foldLanes(c: borrow mut Checker, b: u32, arguments: Range, typ: u32, span: Span) -> Result<u32, AllocError> {
+    var folded = Vector<u32>.create();
+    for (k in 0..arguments.count) {
+        let value = fold(c, c.hir.at(arguments, k))?;
+        if (isErrorExpr(c, value)) {
+            return c.errorResult(span.start, span.end);
+        }
+        folded.push(value)?;
+    }
+    let vectorType = if (b == bfLanesLanes()) c.typeOf(folded[0]) else typ;
+    let width = c.types.info(vectorType).bits as u64;
+    let count = 128 / width;
+    let mask = if (width == 64) 0xFFFF_FFFF_FFFF_FFFFu64 else (1u64 << width) - 1;
+    var x = Vector<u64>.create();
+    var y = Vector<u64>.create();
+    var amount: u64 = 0;
+    var known = true;
+    if (b == bfLanesZero()) {
+        while (x.length < count as usize) {
+            x.push(0)?;
+        }
+    } else if (b == bfLanesSplat()) {
+        known = constLanes(c, folded[0], count, true, mut x)?;
+    } else if (b == bfLanesOf()) {
+        known = constLanes(c, folded[0], count, false, mut x)?;
+    } else {
+        known = vectorLanes(c, folded[0], count, mut x)?;
+        if (folded.length > 1) {
+            if (c.types.is(c.typeOf(folded[1]), TypeKind.Lanes)) {
+                known = known && vectorLanes(c, folded[1], count, mut y)?;
+            } else {
+                var n = Vector<u64>.create();
+                known = known && constLanes(c, folded[1], 1, true, mut n)?;
+                amount = if (n.length > 0) n[0] % width else 0;
+            }
+        }
+    }
+    if (!known) {
+        var message = Vector<u8>.create();
+        appendText(mut message, "this vector cannot be evaluated when the program is compiled")?;
+        c.error(notConstant(), span.start, span.end, message)?;
+        return c.errorResult(span.start, span.end);
+    }
+    let laneType = laneTypeOf(c, vectorType);
+    let back = (width - amount) % width;
+    let wrapped = if (amount == 0) 0 else mask;
+    var lanes = Vector<u32>.create();
+    for (i in 0..x.length) {
+        let a = x[i];
+        let o = if (y.length > i) y[i] else 0;
+        let value =
+            if (b == bfLanesAdd()) a.wrappingAdd(o)
+                else if (b == bfLanesSub()) a.wrappingSub(o)
+                else if (b == bfLanesAnd()) a & o
+                else if (b == bfLanesOr()) a | o
+                else if (b == bfLanesXor()) a ^ o
+                else if (b == bfLanesNot()) ~a
+                else if (b == bfLanesShl()) a << amount
+                else if (b == bfLanesShr()) a >> amount
+                else if (b == bfLanesRotateLeft()) (a << amount) | ((a >> back) & wrapped)
+                else if (b == bfLanesRotateRight()) (a >> amount) | ((a << back) & wrapped)
+                else a;
+        let lane = c.expr(
+            HirExpr.IntConst(IntValue { negative: false, magnitude: value & mask }),
+            laneType,
+            span.start,
+            span.end,
+        )?;
+        lanes.push(lane)?;
+    }
+    let arrayType = c.types.arrayOf(laneType, truncate<i64>(count))?;
+    let list = c.hir.list(lanes.view())?;
+    let array = c.expr(HirExpr.ArrayLiteral(list), arrayType, span.start, span.end)?;
+    if (b == bfLanesLanes()) {
+        return Ok(array);
+    }
+    let values = [array];
+    let ofList = c.hir.list(values[..])?;
+    return c.expr(HirExpr.BuiltinCall(bfLanesOf(), ofList), vectorType, span.start, span.end);
+}
+
+/// The lanes of a folded constant vector, `V.of([...])`; false if `e` is not one.
+fn vectorLanes(c: borrow Checker, e: u32, count: u64, into: borrow mut Vector<u64>) -> Result<bool, AllocError> {
+    match (c.hir.exprs[e as usize]) {
+        HirExpr.BuiltinCall(b, arguments) => {
+            if (b != bfLanesOf() || arguments.count != 1) {
+                return Ok(false);
+            }
+            return constLanes(c, c.hir.at(arguments, 0), count, false, into);
+        }
+        _ => { return Ok(false); }
+    }
+}
+
+/// The integer constants of a folded array, `[a, b, ...]` or `[v; N]`, or one integer constant `count` times
+/// (`single`); false if `e` is not such a constant.
+fn constLanes(
+    c: borrow Checker,
+    e: u32,
+    count: u64,
+    single: bool,
+    into: borrow mut Vector<u64>,
+) -> Result<bool, AllocError> {
+    match (c.hir.exprs[e as usize]) {
+        HirExpr.IntConst(i) => {
+            if (!single) {
+                return Ok(false);
+            }
+            var k: u64 = 0;
+            while (k < count) {
+                into.push(i.magnitude)?;
+                k += 1;
+            }
+            return Ok(true);
+        }
+        HirExpr.ArrayLiteral(elements) => {
+            for (k in 0..elements.count) {
+                match (c.hir.exprs[c.hir.at(elements, k) as usize]) {
+                    HirExpr.IntConst(i) => { into.push(i.magnitude)?; }
+                    _ => { return Ok(false); }
+                }
+            }
+            return Ok(true);
+        }
+        HirExpr.ArrayRepeat(value) => { return constLanes(c, value, count, true, into); }
+        _ => { return Ok(false); }
+    }
 }

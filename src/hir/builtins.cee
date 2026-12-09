@@ -275,6 +275,47 @@ fn bfFilePunchHole() -> u32 => 183;
 /// `f.syncDataOrdered()` (ADR 0323): durable against a crash of the process or the system, ordered against a power
 /// loss (`F_BARRIERFSYNC` on Apple systems; `syncData` elsewhere).
 fn bfFileSyncDataOrdered() -> u32 => 184;
+/// `Secret.barrier(x)` (ADR 0324): `x` unchanged, through an empty `asm` the C compiler cannot see through, so it
+/// cannot rebuild a select or a branch from a mask.
+fn bfSecretBarrier() -> u32 => 185;
+/// `x.carryingAdd(y, carry)` (ADR 0332): `x + y + (carry & 1)` modulo 2^bits and the carry out, 0 or 1, as a tuple.
+fn bfIntCarryingAdd() -> u32 => 186;
+/// `x.borrowingSub(y, borrow)` (ADR 0332): `x - y - (borrow & 1)` modulo 2^bits and the borrow out, 0 or 1.
+fn bfIntBorrowingSub() -> u32 => 187;
+/// `U32x4.of(lanes)`, `U64x2.of(lanes)` (ADR 0333): a vector from an array of its lanes, lane 0 first.
+fn bfLanesOf() -> u32 => 188;
+/// `V.splat(x)` (ADR 0333): `x` in every lane.
+fn bfLanesSplat() -> u32 => 189;
+/// `V.zero()` (ADR 0333): every lane 0.
+fn bfLanesZero() -> u32 => 190;
+/// `V.fromBits(c)` (ADR 0333): a `CU8x16`'s 16 bytes as lanes, little-endian.
+fn bfLanesFromBits() -> u32 => 191;
+/// `v.lanes()` (ADR 0333): the lanes as an array, lane 0 first.
+fn bfLanesLanes() -> u32 => 192;
+/// `v.toBits()` (ADR 0333): the 16 bytes as a `CU8x16`.
+fn bfLanesToBits() -> u32 => 193;
+/// `a.wrappingAdd(b)` (ADR 0333): lane by lane, modulo 2^bits.
+fn bfLanesAdd() -> u32 => 194;
+/// `a.wrappingSub(b)` (ADR 0333): lane by lane, modulo 2^bits.
+fn bfLanesSub() -> u32 => 195;
+/// `a & b` on vectors (ADR 0333).
+fn bfLanesAnd() -> u32 => 196;
+/// `a | b` on vectors (ADR 0333).
+fn bfLanesOr() -> u32 => 197;
+/// `a ^ b` on vectors (ADR 0333).
+fn bfLanesXor() -> u32 => 198;
+/// `~a` on vectors (ADR 0333).
+fn bfLanesNot() -> u32 => 199;
+/// `v.rotateLeft(n)` (ADR 0333): every lane by the same amount, modulo the lane's width.
+fn bfLanesRotateLeft() -> u32 => 200;
+/// `v.rotateRight(n)` (ADR 0333).
+fn bfLanesRotateRight() -> u32 => 201;
+/// `v.wrappingShl(n)` (ADR 0333): every lane, the amount modulo the lane's width.
+fn bfLanesShl() -> u32 => 202;
+/// `v.wrappingShr(n)` (ADR 0333): a logical shift of every lane.
+fn bfLanesShr() -> u32 => 203;
+/// Whether `b` is one of ADR 0333's vector builtins.
+fn isLanesBuiltin(b: u32) -> bool => b >= bfLanesOf() && b <= bfLanesShr();
 
 /// Whether `b` is one of ADR 0075 §2.1's file builtins, or a later open of a file for reading and writing.
 fn isDurableFileBuiltin(b: u32) -> bool =>
@@ -469,6 +510,25 @@ fn builtinFunctionName(index: u32) -> StringView => match (index) {
     182 => "U8x16Bytes",
     183 => "FilePunchHole",
     184 => "FileSyncDataOrdered",
+    185 => "SecretBarrier",
+    186 => "IntCarryingAdd",
+    187 => "IntBorrowingSub",
+    188 => "LanesOf",
+    189 => "LanesSplat",
+    190 => "LanesZero",
+    191 => "LanesFromBits",
+    192 => "LanesLanes",
+    193 => "LanesToBits",
+    194 => "LanesAdd",
+    195 => "LanesSub",
+    196 => "LanesAnd",
+    197 => "LanesOr",
+    198 => "LanesXor",
+    199 => "LanesNot",
+    200 => "LanesRotateLeft",
+    201 => "LanesRotateRight",
+    202 => "LanesShl",
+    203 => "LanesShr",
     1000 => "AsyncPark",
     1001 => "AsyncSpawn",
     1002 => "AsyncScopeWait",

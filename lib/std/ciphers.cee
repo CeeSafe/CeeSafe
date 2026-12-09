@@ -252,7 +252,40 @@ public struct ConstantTime {
         if (a.length != b.length) { return false; }
         var diff: u8 = 0;
         for (i in 0..a.length) { diff = diff | (a[i] ^ b[i]); }
-        return diff == 0;
+        return ConstantTime.isZero(diff as u64) == 1;
+    }
+
+    /// 1 when `x` is 0, else 0, computed without a comparison and passed through `Secret.barrier` (ADR 0324 §2.2), so
+    /// the C compiler cannot turn it into a branch.
+    public fn isZero(x: u64) -> u64 => Secret.barrier(((x | 0u64.wrappingSub(x)) >> 63) ^ 1);
+
+    /// `a` when `choice` is 1, `b` when it is 0 (only its lowest bit counts), through a mask the C compiler cannot see
+    /// (ADR 0324 §2.2): no branch and no select it could make one of.
+    public fn select(choice: u64, a: u64, b: u64) -> u64 {
+        let mask = Secret.barrier(0u64.wrappingSub(choice & 1));
+        return (a & mask) | (b & ~mask);
+    }
+
+    /// `select` for `u32` values.
+    public fn selectU32(choice: u32, a: u32, b: u32) -> u32 {
+        let mask = Secret.barrier(0u32.wrappingSub(choice & 1));
+        return (a & mask) | (b & ~mask);
+    }
+
+    /// `select` for bytes.
+    public fn selectU8(choice: u8, a: u8, b: u8) -> u8 {
+        let mask = Secret.barrier(0u8.wrappingSub(choice & 1));
+        return (a & mask) | (b & ~mask);
+    }
+
+    /// `into[i] = select(choice, a[i], b[i])` for every byte: `a` when `choice` is 1, `b` when it is 0. The three
+    /// slices have the same length, which is public; a difference panics.
+    public fn selectBytes(choice: u8, a: Slice<u8>, b: Slice<u8>, into: SliceMut<u8>) {
+        if (a.length != b.length || a.length != into.length) {
+            panic("ConstantTime.selectBytes: the slices differ in length");
+        }
+        let mask = Secret.barrier(0u8.wrappingSub(choice & 1));
+        for (i in 0..a.length) { into[i] = (a[i] & mask) | (b[i] & ~mask); }
     }
 }
 

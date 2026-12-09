@@ -432,6 +432,7 @@ Secrets (N0365; `type-system.md` §42, ADR 0197):
 | Code | Meaning | Example |
 |---|---|---|
 | N0365 | `Secret.wipe` of a place, or of a slice's elements, whose type is not zeroable: not an integer, float, `bool`, raw pointer, array of a zeroable type, or struct without a `drop` whose fields are all zeroable, so zero bytes need not be one of its values. The message names the first field that is not (`type-system.md` §42.1, ADR 0197 §2.2) | `Secret.wipe(mut names)` with `names: Vector<u8>`; `Secret.wipe(mut key)` of a struct with a `drop` |
+| N0366 | `Secret.barrier(x)` of a value that is not an unsigned integer (`u8`, `u16`, `u32`, `u64`, `usize`): a signed integer, a float or any other type; masks are unsigned (`type-system.md` §42.5, ADR 0324 §2.1) | `Secret.barrier(-1i32)` |
 
 ### Warnings (N0400–N0499)
 

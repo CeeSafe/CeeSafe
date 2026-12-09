@@ -32,6 +32,9 @@ enum TypeKind {
     Dyn,
     /// `CU8x16` (ADR 0308): C's 16-byte vector of bytes, 16 bytes aligned to 16, crossing the C boundary whole.
     CU8x16,
+    /// `U32x4` and `U64x2` (ADR 0333): 128-bit vectors of four `u32` or two `u64` lanes, 16 bytes aligned to 16;
+    /// `bits` is the lane's width.
+    Lanes,
     /// A const argument (ADR 0083 §2.4): a value of `element`, a bool, integer or fieldless enum type, held in
     /// `arrayLength` (0/1 for a bool, the variant's index for an enum, the integer's bits). Interned, so two
     /// arguments name the same instance iff they are equal. Only ever a generic argument, never a value's type.
@@ -66,6 +69,7 @@ fn typeKindIndex(kind: TypeKind) -> u32 => match (kind) {
     TypeKind.Dyn => 24,
     TypeKind.ConstValue => 25,
     TypeKind.CU8x16 => 26,
+    TypeKind.Lanes => 27,
 };
 
 fn isKind(a: TypeKind, b: TypeKind) -> bool => typeKindIndex(a) == typeKindIndex(b);
@@ -350,6 +354,8 @@ struct TypeTable {
     file: u32;
     cchar: u32;
     cu8x16: u32; // `CU8x16` (ADR 0308)
+    u32x4: u32;  // `U32x4` (ADR 0333)
+    u64x2: u32;  // `U64x2` (ADR 0333)
     clong: u32;  // C's `long` (ADR 0080 §3.5)
     culong: u32; // C's `unsigned long`
     tcpListener: u32;
@@ -660,6 +666,8 @@ struct TypeTable {
             file: 0,
             cchar: 0,
             cu8x16: 0,
+            u32x4: 0,
+            u64x2: 0,
             clong: 0,
             culong: 0,
             tcpListener: 0,
@@ -716,6 +724,8 @@ struct TypeTable {
         table.file = table.resourceType(ResourceKind.File, "File")?;
         table.cchar = table.simple(TypeKind.CChar, "CChar", 0)?;
         table.cu8x16 = table.simple(TypeKind.CU8x16, "CU8x16", 0)?; // ADR 0308
+        table.u32x4 = table.simple(TypeKind.Lanes, "U32x4", 32)?;   // ADR 0333
+        table.u64x2 = table.simple(TypeKind.Lanes, "U64x2", 64)?;
         // C's `long` and `unsigned long` (ADR 0080 §3.5): integers of the target's width, spelled as C spells them.
         let longBase = table.integer("<long>", target.longBits, true)?;
         var clongSpelling = Vector<u8>.create();
@@ -727,7 +737,7 @@ struct TypeTable {
         table.culong = table.importedEnum("CULong".bytes(), ulongBase, culongSpelling)?;
         table.tcpListener = table.resourceType(ResourceKind.TcpListener, "TcpListener")?;
         table.tcpStream = table.resourceType(ResourceKind.TcpStream, "TcpStream")?;
-        let named: [u32; 25] = [
+        let named: [u32; 27] = [
             table.i8,
             table.i16,
             table.i32,
@@ -745,6 +755,8 @@ struct TypeTable {
             table.never,
             table.cchar,
             table.cu8x16,
+            table.u32x4,
+            table.u64x2,
             table.clong,
             table.culong,
             table.arena,
@@ -1573,6 +1585,7 @@ struct TypeTable {
             TypeKind.RawPointer => sizeAlign(p, p),
             TypeKind.CChar => sizeAlign(1, 1),
             TypeKind.CU8x16 => sizeAlign(16, 16), // ADR 0308: C's 16-byte vector
+            TypeKind.Lanes => sizeAlign(16, 16),  // ADR 0333
             TypeKind.FunctionPointer => sizeAlign(p, p),
             TypeKind.Function => sizeAlign(p, p),
             TypeKind.Closure => sizeAlign(p, p),
@@ -1940,6 +1953,7 @@ struct TypeTable {
             TypeKind.Handle => { return Ok(true); }
             TypeKind.Resource => { return Ok(true); }
             TypeKind.CU8x16 => { return Ok(true); } // 16 bytes (ADR 0308)
+            TypeKind.Lanes => { return Ok(true); }  // ADR 0333
             TypeKind.Struct => {
                 let s = borrow this.structs[t.structDef as usize];
                 // A scoped type is never Send, a `@threadSafe` one included (§38.1): rule 5 of §25.7 relies on it.

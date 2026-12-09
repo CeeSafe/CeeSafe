@@ -388,3 +388,144 @@ fn checkU8x16Method(
     let list = c.hir.list(values[..])?;
     return c.expr(HirExpr.BuiltinCall(bfU8x16Bytes(), list), bytesType, span.start, span.end);
 }
+
+/// A vector type's lane type (ADR 0333): `u32` for `U32x4`, `u64` for `U64x2`.
+fn laneTypeOf(c: borrow Checker, vectorType: u32) -> u32 =>
+    if (c.types.info(vectorType).bits == 32) c.types.u32 else c.types.u64;
+
+/// A vector type's lane count (ADR 0333): 4 for `U32x4`, 2 for `U64x2`.
+fn laneCountOf(c: borrow Checker, vectorType: u32) -> i64 => 128 / c.types.info(vectorType).bits as i64;
+
+/// N0209 for a vector function or method given the wrong number of arguments.
+fn lanesArity(
+    c: borrow mut Checker,
+    member: u32,
+    arguments: Range,
+    count: u32,
+    span: Span,
+) -> Result<bool, AllocError> {
+    if (arguments.count == count) {
+        return Ok(true);
+    }
+    var message = Vector<u8>.create();
+    appendQuotedName(mut message, c, c.front.ast.idents[member as usize].symbol)?;
+    appendText(
+        mut message,
+        if (count == 0) " takes no arguments" else if (count == 1) " takes one argument" else " takes two arguments",
+    )?;
+    c.error(argumentCount(), span.start, span.end, message)?;
+    checkArgumentsLoosely(c, arguments)?;
+    return Ok(false);
+}
+
+/// `U32x4.of(lanes)`, `.splat(x)`, `.zero()` and `.fromBits(c)`, and the same for `U64x2` (ADR 0333 §2.2).
+fn checkLanesFunction(
+    c: borrow mut Checker,
+    vectorType: u32,
+    member: u32,
+    arguments: Range,
+    span: Span,
+) -> Result<u32, AllocError> {
+    let memberIdent = c.front.ast.idents[member as usize];
+    let name = c.name(memberIdent.symbol);
+    let function =
+        if (sameText(name, "of")) bfLanesOf()
+            else if (sameText(name, "splat")) bfLanesSplat()
+            else if (sameText(name, "zero")) bfLanesZero()
+            else if (sameText(name, "fromBits")) bfLanesFromBits()
+            else none();
+    if (function == none()) {
+        var message = Vector<u8>.create();
+        appendQuotedType(mut message, c, vectorType)?;
+        appendText(mut message, " has no static function ")?;
+        appendQuotedName(mut message, c, memberIdent.symbol)?;
+        appendText(mut message, "; it has 'of', 'splat', 'zero' and 'fromBits' (ADR 0333)")?;
+        c.error(undefinedName(), memberIdent.start, memberIdent.end, message)?;
+        checkArgumentsLoosely(c, arguments)?;
+        return c.errorResult(span.start, span.end);
+    }
+    if (!lanesArity(c, member, arguments, if (function == bfLanesZero()) 0 else 1, span)?) {
+        return c.errorResult(span.start, span.end);
+    }
+    if (function == bfLanesZero()) {
+        return c.expr(HirExpr.BuiltinCall(function, emptyRange()), vectorType, span.start, span.end);
+    }
+    let expected =
+        if (function == bfLanesOf()) c.types.arrayOf(laneTypeOf(c, vectorType), laneCountOf(c, vectorType))?
+            else if (function == bfLanesSplat()) laneTypeOf(c, vectorType)
+            else c.types.cu8x16;
+    let argument = checkExpr(c, c.front.ast.at(arguments, 0), expected)?;
+    if (c.isBottom(argument)) {
+        return c.errorResult(span.start, span.end);
+    }
+    let values = [argument];
+    let list = c.hir.list(values[..])?;
+    return c.expr(HirExpr.BuiltinCall(function, list), vectorType, span.start, span.end);
+}
+
+/// `v.lanes()`, `v.toBits()`, `a.wrappingAdd(b)`, `a.wrappingSub(b)`, `v.rotateLeft(n)`, `v.rotateRight(n)`,
+/// `v.wrappingShl(n)` and `v.wrappingShr(n)` on `U32x4` and `U64x2` (ADR 0333 §2.2): lane by lane; amounts are `u32`,
+/// taken modulo the lane's width.
+fn checkLanesMethod(
+    c: borrow mut Checker,
+    member: u32,
+    arguments: Range,
+    receiver: u32,
+    span: Span,
+) -> Result<u32, AllocError> {
+    let vectorType = c.typeOf(receiver);
+    let memberIdent = c.front.ast.idents[member as usize];
+    let name = c.name(memberIdent.symbol);
+    let function =
+        if (sameText(name, "lanes")) bfLanesLanes()
+            else if (sameText(name, "toBits")) bfLanesToBits()
+            else if (sameText(name, "wrappingAdd")) bfLanesAdd()
+            else if (sameText(name, "wrappingSub")) bfLanesSub()
+            else if (sameText(name, "rotateLeft")) bfLanesRotateLeft()
+            else if (sameText(name, "rotateRight")) bfLanesRotateRight()
+            else if (sameText(name, "wrappingShl")) bfLanesShl()
+            else if (sameText(name, "wrappingShr")) bfLanesShr()
+            else none();
+    if (function == none()) {
+        var message = Vector<u8>.create();
+        appendQuotedType(mut message, c, vectorType)?;
+        appendText(mut message, " has no method ")?;
+        appendQuotedName(mut message, c, memberIdent.symbol)?;
+        appendText(
+            mut message,
+            "; it has 'lanes', 'toBits', 'wrappingAdd', 'wrappingSub', 'rotateLeft', 'rotateRight', 'wrappingShl' and 'wrappingShr', and the operators '&', '|', '^' and '~' (ADR 0333)",
+        )?;
+        c.error(undefinedName(), memberIdent.start, memberIdent.end, message)?;
+        checkArgumentsLoosely(c, arguments)?;
+        return c.errorResult(span.start, span.end);
+    }
+    let noArgument = function == bfLanesLanes() || function == bfLanesToBits();
+    if (!lanesArity(c, member, arguments, if (noArgument) 0 else 1, span)?) {
+        return c.errorResult(span.start, span.end);
+    }
+    var values = Vector<u32>.create();
+    values.push(receiver)?;
+    if (!noArgument) {
+        let vectorOperand = function == bfLanesAdd() || function == bfLanesSub();
+        let expected = if (vectorOperand) vectorType else c.types.u32;
+        let argument = checkExpr(c, c.front.ast.at(arguments, 0), expected)?;
+        if (c.isBottom(argument)) {
+            return c.errorResult(span.start, span.end);
+        }
+        values.push(argument)?;
+    }
+    let result =
+        if (function == bfLanesLanes()) c.types.arrayOf(laneTypeOf(c, vectorType), laneCountOf(c, vectorType))?
+            else if (function == bfLanesToBits()) c.types.cu8x16
+            else vectorType;
+    let list = c.hir.list(values.view())?;
+    return c.expr(HirExpr.BuiltinCall(function, list), result, span.start, span.end);
+}
+
+/// The builtin for `&`, `|` or `^` on vectors (ADR 0333), or none for any other operator.
+fn lanesBitwise(op: BinaryOp) -> u32 => match (op) {
+    BinaryOp.BitAnd => bfLanesAnd(),
+    BinaryOp.BitOr => bfLanesOr(),
+    BinaryOp.BitXor => bfLanesXor(),
+    _ => none(),
+};

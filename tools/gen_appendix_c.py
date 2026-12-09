@@ -123,6 +123,9 @@ TABLES.append(table(
         ("`x.mulHigh(y: T) -> T`",
          "The upper half of the full product of two integers; `wrappingMul` gives the lower half.",
          NO),
+        ("`x.carryingAdd(y: T, carry: T) -> (T, T)`, `x.borrowingSub(y: T, borrow: T) -> (T, T)`",
+         "On unsigned types, `x + y + carry` or `x - y - borrow` kept to the type's bits, and the carry or borrow out, 0 or 1: one step of multi-word arithmetic. Only the carry's lowest bit counts.",
+         NO),
         ("`x.min(y: T) -> T`, `x.max(y: T) -> T`",
          "The smaller or the larger of two integers.",
          NO),
@@ -185,6 +188,31 @@ TABLES.append(table(
          "The IEEE 754 bit pattern of a float as an unsigned integer.", NO),
         ("`f32.fromBits(u: u32) -> f32`, `f64.fromBits(u: u64) -> f64`",
          "The float that has the bit pattern `u`. Every pattern is a value, and some are NaN.", NO),
+    ],
+))
+
+TABLES.append(table(
+    "Vectors: `U32x4` and `U64x2`",
+    "`U32x4` holds four `u32` lanes and `U64x2` two `u64` lanes, in 16 bytes. `V` is either type, `T` its lane type and "
+    "`N` its lane count. Every operation works lane by lane; the bit operators (`&`, `^`, `~` and or, with their "
+    "compound assignments) apply too, and `+`, `==` and the other operators do not.",
+    ["ch20-04"],
+    [
+        ("`V.of(lanes: [T; N]) -> V`, `V.splat(x: T) -> V`, `V.zero() -> V`",
+         "A vector from its lanes (lane 0 first), with `x` in every lane, or of zeros.",
+         NO),
+        ("`v.lanes() -> [T; N]`",
+         "The lanes as an array, lane 0 first.",
+         NO),
+        ("`a.wrappingAdd(b: V) -> V`, `a.wrappingSub(b: V) -> V`",
+         "The sum or difference of each pair of lanes, kept to the lane's bits.",
+         NO),
+        ("`v.rotateLeft(n: u32) -> V`, `v.rotateRight(n: u32) -> V`, `v.wrappingShl(n: u32) -> V`, `v.wrappingShr(n: u32) -> V`",
+         "Every lane rotated or shifted by the same `n`, taken modulo the lane's width; the shifts shift in zeros.",
+         NO),
+        ("`V.fromBits(c: CU8x16) -> V`, `v.toBits() -> CU8x16`",
+         "The same 16 bytes as a `CU8x16`, each lane little-endian.",
+         NO),
     ],
 ))
 

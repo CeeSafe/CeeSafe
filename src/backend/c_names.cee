@@ -475,7 +475,8 @@ fn appendCTypeName(c: borrow Checker, out: borrow mut Vector<u8>, t: u32) -> Res
             appendText(out, " *")?;
         }
         TypeKind.CChar => { appendText(out, "char")?; }
-        TypeKind.CU8x16 => { appendText(out, "ceesafe_u8x16")?; } // ADR 0308: the vector_size typedef
+        TypeKind.CU8x16 => { appendText(out, "ceesafe_u8x16")?; }                                          // ADR 0308: the vector_size typedef
+        TypeKind.Lanes => { appendText(out, if (info.bits == 32) "ceesafe_u32x4" else "ceesafe_u64x2")?; } // ADR 0333
         TypeKind.FunctionPointer => {
             appendText(out, "ceeP_")?;
             appendMangle(c, out, t)?;

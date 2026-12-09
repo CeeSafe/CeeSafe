@@ -1,0 +1,226 @@
+// `U32x4` and `U64x2` (ADR 0333, type-system.md §6): every operation against the integer methods lane by lane, on
+// corner lanes (0, 1, the maximum, the top bit alone) and random ones, with every rotation and shift amount from 0
+// to past twice the width; `fromBits` and `toBits` against `CU8x16.bytes()`; constant vectors; a struct and an array
+// of vectors; ChaCha20's quarter round on four blocks, whose expected lanes were computed in Python.
+
+fn next(state: borrow mut u64) -> u64 {
+    var x = *state;
+    x = x ^ (x << 13);
+    x = x ^ (x >> 7);
+    x = x ^ (x << 17);
+    *state = x;
+    return x;
+}
+
+fn check32(a: [u32; 4], b: [u32; 4], n: u32) -> u32 {
+    let x = U32x4.of(a);
+    let y = U32x4.of(b);
+    let results: [[u32; 4]; 10] = [
+        x.wrappingAdd(y).lanes(),
+        x.wrappingSub(y).lanes(),
+        (x & y).lanes(),
+        (x | y).lanes(),
+        (x ^ y).lanes(),
+        (~x).lanes(),
+        x.rotateLeft(n).lanes(),
+        x.rotateRight(n).lanes(),
+        x.wrappingShl(n).lanes(),
+        x.wrappingShr(n).lanes(),
+    ];
+    var wrong: u32 = 0;
+    for (i in 0..4) {
+        let k = n % 32;
+        let expected: [u32; 10] = [
+            a[i].wrappingAdd(b[i]),
+            a[i].wrappingSub(b[i]),
+            a[i] & b[i],
+            a[i] | b[i],
+            a[i] ^ b[i],
+            ~a[i],
+            a[i].rotateLeft(k),
+            a[i].rotateRight(k),
+            a[i] << k,
+            a[i] >> k,
+        ];
+        for (j in 0..10) {
+            if (results[j][i] != expected[j]) {
+                wrong += 1;
+            }
+        }
+    }
+    return wrong;
+}
+
+fn check64(a: [u64; 2], b: [u64; 2], n: u32) -> u32 {
+    let x = U64x2.of(a);
+    let y = U64x2.of(b);
+    let results: [[u64; 2]; 10] = [
+        x.wrappingAdd(y).lanes(),
+        x.wrappingSub(y).lanes(),
+        (x & y).lanes(),
+        (x | y).lanes(),
+        (x ^ y).lanes(),
+        (~x).lanes(),
+        x.rotateLeft(n).lanes(),
+        x.rotateRight(n).lanes(),
+        x.wrappingShl(n).lanes(),
+        x.wrappingShr(n).lanes(),
+    ];
+    var wrong: u32 = 0;
+    for (i in 0..2) {
+        let k = n % 64;
+        let expected: [u64; 10] = [
+            a[i].wrappingAdd(b[i]),
+            a[i].wrappingSub(b[i]),
+            a[i] & b[i],
+            a[i] | b[i],
+            a[i] ^ b[i],
+            ~a[i],
+            a[i].rotateLeft(k),
+            a[i].rotateRight(k),
+            a[i] << k,
+            a[i] >> k,
+        ];
+        for (j in 0..10) {
+            if (results[j][i] != expected[j]) {
+                wrong += 1;
+            }
+        }
+    }
+    return wrong;
+}
+
+/// ChaCha20's quarter round on four blocks at once (ADR 0333 §2.2).
+fn quarterRound(x: borrow mut [U32x4; 16], a: usize, b: usize, c: usize, d: usize) {
+    x[a] = x[a].wrappingAdd(x[b]);
+    x[d] = (x[d] ^ x[a]).rotateLeft(16);
+    x[c] = x[c].wrappingAdd(x[d]);
+    x[b] = (x[b] ^ x[c]).rotateLeft(12);
+    x[a] = x[a].wrappingAdd(x[b]);
+    x[d] = (x[d] ^ x[a]).rotateLeft(8);
+    x[c] = x[c].wrappingAdd(x[d]);
+    x[b] = (x[b] ^ x[c]).rotateLeft(7);
+}
+
+struct Pair {
+    tag: u8;
+    low: U32x4;
+    high: U64x2;
+}
+
+const ONES: U32x4 = U32x4.splat(1);
+const MIXED: U64x2 = (U64x2.of([3, 0x8000_0000_0000_0001]).rotateLeft(1) ^ U64x2.splat(0xFF)).wrappingSub(U64x2.zero());
+const TOPS: [u32; 4] = (~ONES.wrappingShl(31)).lanes();
+
+fn main() {
+    let corners32: [u32; 4] = [0, 1, 0xFFFF_FFFF, 0x8000_0000];
+    let corners64: [u64; 4] = [0, 1, 0xFFFF_FFFF_FFFF_FFFF, 0x8000_0000_0000_0000];
+    var wrong: u32 = 0;
+    for (n in 0..70u32) {
+        wrong += check32(corners32, [corners32[3], corners32[2], corners32[1], corners32[0]], n);
+        wrong += check64([corners64[0], corners64[2]], [corners64[3], corners64[1]], n);
+        wrong += check64([corners64[1], corners64[3]], [corners64[2], corners64[0]], n);
+    }
+    var state: u64 = 0x9E37_79B9_7F4A_7C15;
+    for (round in 0..2000u32) {
+        let a: [u32; 4] = [
+            truncate<u32>(next(mut state)),
+            truncate<u32>(next(mut state)),
+            truncate<u32>(next(mut state)),
+            truncate<u32>(next(mut state)),
+        ];
+        let b: [u32; 4] = [
+            truncate<u32>(next(mut state)),
+            truncate<u32>(next(mut state)),
+            truncate<u32>(next(mut state)),
+            truncate<u32>(next(mut state)),
+        ];
+        wrong += check32(a, b, round % 70);
+        wrong += check64([next(mut state), next(mut state)], [next(mut state), next(mut state)], round % 140);
+    }
+    Console.writeLine(wrong);
+
+    var bytes: [u8; 16] = [0; 16];
+    for (i in 0..16) {
+        bytes[i] = truncate<u8>(i * 17 + 3);
+    }
+    let bits = CU8x16.of(bytes);
+    let w = U32x4.fromBits(bits).lanes();
+    let q = U64x2.fromBits(bits).lanes();
+    Console.writeLine(w[0] == 0x3625_1403 && w[3] == 0x02F1_E0CF);
+    Console.writeLine(q[1] == 0x02F1_E0CF_BEAD_9C8B);
+    let back = U32x4.fromBits(bits).toBits().bytes();
+    let back64 = U64x2.fromBits(bits).toBits().bytes();
+    var same = true;
+    for (i in 0..16) {
+        same = same && back[i] == bytes[i] && back64[i] == bytes[i];
+    }
+    Console.writeLine(same);
+
+    Console.writeLine(ONES.wrappingAdd(ONES).lanes()[3]);
+    Console.writeLine(MIXED.lanes()[0]);
+    Console.writeLine(MIXED.lanes()[1]);
+    Console.writeLine(TOPS[2]);
+
+    var acc = U32x4.zero();
+    acc |= U32x4.of([1, 2, 3, 4]);
+    acc ^= U32x4.splat(6);
+    acc &= U32x4.splat(5);
+    let l = acc.lanes();
+    Console.writeLine(l[0] + l[1] * 10 + l[2] * 100 + l[3] * 1000);
+
+    var pairs: [Pair; 3] = [Pair { tag: 0, low: U32x4.zero(), high: U64x2.zero() }; 3];
+    for (i in 0..3) {
+        pairs[i].tag = truncate<u8>(i);
+        pairs[i].low = U32x4.splat(truncate<u32>(i + 1));
+        pairs[i].high = U64x2.of([truncate<u64>(i), 0xFFFF_FFFF_FFFF_FFFF]);
+    }
+    let sum = pairs[0].low.wrappingAdd(pairs[1].low).wrappingAdd(pairs[2].low);
+    Console.writeLine(sum.lanes()[1]);
+    Console.writeLine(pairs[2].high.wrappingAdd(U64x2.splat(1)).lanes()[1]);
+    Console.writeLine(pairs[1].tag);
+
+    var x: [U32x4; 16] = [U32x4.zero(); 16];
+    for (i in 0..16) {
+        x[i] = U32x4.of(
+            [truncate<u32>(i), truncate<u32>(i * 0x0101_0101), 0xFFFF_FFFF - truncate<u32>(i), 0x6170_7865],
+        );
+    }
+    for (pass in 0..10) {
+        let _ = pass;
+        quarterRound(mut x, 0, 4, 8, 12);
+        quarterRound(mut x, 1, 5, 9, 13);
+        quarterRound(mut x, 2, 6, 10, 14);
+        quarterRound(mut x, 3, 7, 11, 15);
+        quarterRound(mut x, 0, 5, 10, 15);
+        quarterRound(mut x, 1, 6, 11, 12);
+        quarterRound(mut x, 2, 7, 8, 13);
+        quarterRound(mut x, 3, 4, 9, 14);
+    }
+    for (i in [0usize, 5, 15]) {
+        let lanes = x[i].lanes();
+        Console.write(lanes[0]);
+        Console.write(" ");
+        Console.write(lanes[1]);
+        Console.write(" ");
+        Console.write(lanes[2]);
+        Console.write(" ");
+        Console.writeLine(lanes[3]);
+    }
+}
+
+// expect-stdout: 0
+// expect-stdout: true
+// expect-stdout: true
+// expect-stdout: true
+// expect-stdout: 2
+// expect-stdout: 249
+// expect-stdout: 252
+// expect-stdout: 2147483647
+// expect-stdout: 545
+// expect-stdout: 6
+// expect-stdout: 0
+// expect-stdout: 1
+// expect-stdout: 1223229569 4267390991 3675145004 373560152
+// expect-stdout: 277780212 2080548890 146642046 824240301
+// expect-stdout: 2485476896 2287928562 730246618 3235925776

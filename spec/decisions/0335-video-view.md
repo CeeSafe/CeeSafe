@@ -140,5 +140,6 @@ stopping at a pause; the end; the dump. Checked by hand on the iPhone, the Mac a
 - **Tests:** `tools/window_check.py`'s video views step (scripted).
 - **Checked by hand:** macOS 27 (arm64): a 6 s H.264 clip with sound in a 600 by 380 box of a 640 by 480 window
   whose frame is transparent but for a bar: fitted with black above and below, the bar drawn over it; played, sought
-  to 4 s, paused (the position held), played again, and ended at 6000 ms. The runtime compiles with `-Werror` for
+  to 4 s, paused (the position held), played again, and ended at 6000 ms. The iOS 26 Simulator (iPhone 17): the
+  same clip in a 350 by 300 box under a transparent frame, with the same seek, pause, play and end. The runtime compiles with `-Werror` for
   macOS (arm64 and x86_64), iOS and Android. Marivil's viewer: its app test, through its host's interface.

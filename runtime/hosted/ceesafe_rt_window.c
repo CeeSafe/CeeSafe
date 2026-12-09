@@ -5354,9 +5354,6 @@ static void cee_native_scanner_close(void) {
 /* The scanner's chrome over the camera's picture: a dark bar along the top (below the status bar) with its title and
    Cancel, and a square viewfinder in the middle. */
 static void cee_ios_scan_chrome(cee_id view, cee_rect bounds, cee_id window) {
-    typedef struct {
-        double top, left, bottom, right;
-    } cee_insets;
     cee_insets safe = ((cee_insets(*)(cee_id, cee_sel))cee_uikit.send)(window, cee_ios_sel("safeAreaInsets"));
     double width = bounds.size.width;
     double bar = safe.top + 56.0;

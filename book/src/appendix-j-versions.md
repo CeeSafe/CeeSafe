@@ -25,10 +25,11 @@ A package can state the oldest compiler it builds with, as `ceesafec = ">=0.42.0
 compiler then refuses it with a message that names the version it needs.
 [Dependencies and the lock file](./ch07-04-dependencies) covers that line.
 
-## Releases 0.25.0 to 0.95.71
+## Releases 0.25.0 to 0.95.72
 
 | Release | Date | Added | Sections |
 |---|---|---|---|
+| 0.95.72 | 2026-12-09 | Status items (ADR 0334): lib/std's `StatusItem` puts an icon in the macOS menu bar or the Windows tray, with a title (the tooltip on Windows) and a menu whose choices `nextChoice` gives; `Window.waitAny` serves status items with no window open, and a status item's `waker` ends it from another thread. On macOS a program with a status item and no window open has no Dock icon, and becomes a regular application while a window is open. Linux, FreeBSD, iOS, Android and the interpreter: `Unsupported`. | ADR 0334 |
 | 0.95.71 | 2026-12-09 | Constant-time, carries and vectors for cryptography (ADRs 0324, 0332, 0333): `Secret.barrier(x)` hides a mask's value from the C compiler, and lib/std's `ConstantTime.select`, `selectU32`, `selectU8`, `selectBytes` and `isZero` are built on it; `x.carryingAdd(y, carry)` and `x.borrowingSub(y, borrow)` on unsigned integers give `(result, carry out)`, one add- or subtract-with-carry instruction; `U32x4` and `U64x2` are 128-bit vectors with lane-wise `wrappingAdd`, `wrappingSub`, bit operators, rotations and shifts, SSE2 or NEON in the generated C. New diagnostic N0366. | ADR 0324, ADR 0332, ADR 0333 |
 | 0.95.70 | 2026-12-08 | Permission states (ADR 0331): `Permissions.state(window, permission)` reads, without a prompt, whether the microphone, camera, notifications, photos or contacts are `Allowed`, `Limited`, `NotAsked`, `Blocked`, `Restricted` or `Off`; `Permissions.request` shows the system's prompt while it can still be shown; `Permissions.openSettings` opens the app's page in the system's settings, for an app's own permissions screen. On iOS, macOS, Android and Windows; elsewhere everything is `Allowed` and the settings `Unsupported` | ADR 0331 |
 | 0.95.69 | 2026-12-08 | The hosted runtime on CosmoOS again (ADR 0330): it compiles against CosmoOS's libc once more, and what that libc lacks is the same meaning by CosmoOS's own means, an exact emulation (positional I/O), or `IoError.Unsupported` (a file's length, locks, free space, ADR 0299's link-safe operations, setting the clock, peeking at a socket); a trap in an isolated task ends the process there. `integrations/cosmoos/rt_check.py` keeps it compiling | ADR 0330 |

@@ -555,6 +555,27 @@ struct cee_window {
     void *native;
 };
 
+/* A status item (ADR 0334): an icon in the menu bar (macOS) or the tray (Windows), its menu, and the ids of the items
+   chosen in it. Kept in a list of their own beside the open windows; a status item has a wake id from the windows'
+   sequence, so a WindowWaker made from it ends Window.waitAny as a window's does. Only the main thread makes and drops
+   them, so it walks the list without the lock; `woken` is read and written under it. */
+#define CEE_STATUS_CHOICES 64u
+struct cee_status {
+    struct cee_status *link;
+    uint64_t wake_id;
+    int woken;
+    int scripted;
+    uint32_t choices[CEE_STATUS_CHOICES];
+    uint32_t choice_head, choice_count;
+    uint8_t *menu; /* lib/std's encoding of the Menu set, or NULL */
+    size_t menu_length;
+    const char *script; /* scripted: the ids still to choose, "3,5" (CEESAFE_STATUS_SCRIPT) */
+    const char *dump;   /* scripted: the file its changes are written to (CEESAFE_STATUS_DUMP), or NULL */
+    void *native;
+};
+static struct cee_status *cee_statuses;
+static void cee_status_choose(struct cee_status *s, uint32_t id);
+
 void *ceesafe_window_open(const uint8_t *title, uint64_t length, uint32_t width, uint32_t height, uint32_t surface,
                           int32_t *error);
 void ceesafe_window_close(void *window);
@@ -580,6 +601,13 @@ uint64_t ceesafe_window_waker(void *window);
 void ceesafe_window_wake(uint64_t id);
 int32_t ceesafe_window_set_menu(void *window, const uint8_t *entries, uint64_t length);
 int64_t ceesafe_window_menu_choice(void *window);
+void *ceesafe_status_open(int32_t *error);
+void ceesafe_status_close(void *status);
+int32_t ceesafe_status_set_icon(void *status, int32_t png, const uint8_t *bytes, uint64_t length, int32_t template_image);
+void ceesafe_status_set_title(void *status, const uint8_t *text, uint64_t length);
+int32_t ceesafe_status_set_menu(void *status, const uint8_t *entries, uint64_t length);
+int64_t ceesafe_status_choice(void *status);
+uint64_t ceesafe_status_waker(void *status);
 int64_t ceesafe_window_dialog(void *window, int32_t kind, const uint8_t *title, uint64_t title_length,
                               const uint8_t *name, uint64_t name_length, const uint8_t *extensions,
                               uint64_t extensions_length, const uint8_t **answer);
@@ -1658,6 +1686,9 @@ static int cee_wake_any_arm(void) {
     for (struct cee_window *w = cee_wake_windows; w != NULL && !woken; w = w->wake_link) {
         woken = w->woken;
     }
+    for (struct cee_status *s = cee_statuses; s != NULL && !woken; s = s->link) {
+        woken = s->woken;
+    }
     if (!woken) {
         cee_wake_any_clear();
     }
@@ -1671,6 +1702,9 @@ static void cee_wake_take_all(void) {
     for (struct cee_window *w = cee_wake_windows; w != NULL; w = w->wake_link) {
         cee_wake_clear(w);
         w->drag_changed = 0;
+    }
+    for (struct cee_status *s = cee_statuses; s != NULL; s = s->link) {
+        s->woken = 0;
     }
     cee_wake_any_clear();
     cee_wake_release();
@@ -7442,6 +7476,10 @@ static void cee_native_announce(struct cee_window *w, const char *text, size_t l
     cee_objc.pool_pop(pool);
 }
 
+/* The activation policy AppKit starts with: regular, or accessory when a status item loads it (ADR 0334 §2.4). */
+static long cee_mac_first_policy;
+static void cee_mac_status_policy(int activate);
+
 static int cee_mac_load(void) {
     if (cee_objc.state != 0) {
         return cee_objc.state == 1;
@@ -7529,7 +7567,8 @@ static int cee_mac_load(void) {
     }
     void *pool = cee_objc.pool_push();
     cee_objc.app = cee_send(cee_mac_cls("NSApplication"), "sharedApplication");
-    cee_send_v_long(cee_objc.app, "setActivationPolicy:", 0); /* NSApplicationActivationPolicyRegular */
+    /* Regular (0), or accessory (1) when a status item is what loads AppKit (ADR 0334 §2.4) */
+    cee_send_v_long(cee_objc.app, "setActivationPolicy:", cee_mac_first_policy);
     cee_send_v(cee_objc.app, "finishLaunching");
     cee_id delegate = cee_objc.allocate_class(cee_mac_cls("NSObject"), "CeeSafeWindowDelegate", 0);
     if (delegate == NULL) {
@@ -7867,6 +7906,9 @@ static int cee_native_open(struct cee_window *w, const char *title) {
     }
     w->scale = (float)cee_send_double(window, "backingScaleFactor");
     cee_mac_place_buttons(w);
+    if (cee_statuses != NULL) {
+        cee_mac_status_policy(!w->panel); /* a window of a status item's program: regular, in front (ADR 0334) */
+    }
     cee_objc.pool_pop(pool);
     return 0;
 }
@@ -7917,6 +7959,9 @@ static void cee_native_close(struct cee_window *w) {
     ceesafe_platform_free(m->frame);
     ceesafe_platform_free(m);
     w->native = NULL;
+    if (cee_statuses != NULL) {
+        cee_mac_status_policy(0); /* its last window closed: an accessory again (ADR 0334 §2.4) */
+    }
 }
 
 static int32_t cee_mac_modifiers(unsigned long flags) {
@@ -8721,6 +8766,242 @@ static int32_t cee_native_menu(struct cee_window *w) {
     cee_mac_menu_owner = w; /* the last window to set its menus has the menu bar */
     return 0;
 }
+
+/* ---- Status items (ADR 0334): NSStatusItem, its button's image and title, and an NSMenu --------------------------- */
+
+#define CEE_NATIVE_STATUS 1
+
+struct cee_mac_status {
+    cee_id item;   /* the NSStatusItem, retained */
+    cee_id target; /* this item's CeeSafeStatusTarget: its menu's items and its button send to it */
+};
+
+static cee_id cee_mac_status_class;
+
+static struct cee_status *cee_mac_status_of(cee_id target) {
+    for (struct cee_status *s = cee_statuses; s != NULL; s = s->link) {
+        if (!s->scripted && s->native != NULL && ((struct cee_mac_status *)s->native)->target == target) {
+            return s;
+        }
+    }
+    return NULL;
+}
+
+/* An item of a status item's menu chosen: its tag is the program's id. The wake event ends the wait that ran the
+   menu's tracking. */
+static void cee_mac_status_choose(cee_id self, cee_sel cmd, cee_id sender) {
+    (void)cmd;
+    struct cee_status *s = cee_mac_status_of(self);
+    if (s != NULL) {
+        cee_status_choose(s, (uint32_t)(unsigned long)cee_send_long(sender, "tag"));
+        cee_mac_wake_perform(NULL);
+    }
+}
+
+/* The button of a status item with no menu, clicked: a choice of id 0 (ADR 0334 §2.1). */
+static void cee_mac_status_click(cee_id self, cee_sel cmd, cee_id sender) {
+    (void)cmd;
+    (void)sender;
+    struct cee_status *s = cee_mac_status_of(self);
+    if (s != NULL) {
+        cee_status_choose(s, 0u);
+        cee_mac_wake_perform(NULL);
+    }
+}
+
+/* While the program has a status item: accessory with no window of its own open, regular with one; `activate` brings
+   it in front, as a window opened from an accessory would otherwise open behind the active application. With no status
+   item left, regular, as a program without one is (ADR 0334 §2.4). */
+static void cee_mac_status_policy(int activate) {
+    int windows = 0, statuses = 0;
+    for (int k = 0; k < CEE_MAC_WINDOWS; k++) {
+        windows |= cee_mac_windows[k].window != NULL && !cee_mac_windows[k].window->panel;
+    }
+    for (struct cee_status *s = cee_statuses; s != NULL; s = s->link) {
+        statuses |= !s->scripted;
+    }
+    long policy = statuses && !windows ? 1l : 0l;
+    if (cee_send_long(cee_objc.app, "activationPolicy") != policy) {
+        cee_send_v_long(cee_objc.app, "setActivationPolicy:", policy);
+    }
+    if (activate && windows) {
+        cee_send_v_bool(cee_objc.app, "activateIgnoringOtherApps:", 1);
+    }
+}
+
+static int32_t cee_native_status_open(struct cee_status *s) {
+    cee_mac_first_policy = 1; /* if this loads AppKit: no Dock icon, not even for a moment */
+    if (!cee_mac_load()) {
+        return -CEE_WINDOW_UNSUPPORTED;
+    }
+    if (cee_mac_status_class == NULL) {
+        cee_id target = cee_objc.allocate_class(cee_mac_cls("NSObject"), "CeeSafeStatusTarget", 0);
+        if (target == NULL) {
+            target = cee_mac_cls("CeeSafeStatusTarget"); /* a second runtime in the process registered it */
+        } else {
+            cee_objc.add_method(target, cee_mac_sel("choose:"), (cee_fn)cee_mac_status_choose, "v@:@");
+            cee_objc.add_method(target, cee_mac_sel("click:"), (cee_fn)cee_mac_status_click, "v@:@");
+            cee_objc.register_class(target);
+        }
+        cee_mac_status_class = target;
+    }
+    struct cee_mac_status *m = (struct cee_mac_status *)ceesafe_platform_alloc_zeroed(sizeof *m);
+    if (m == NULL || cee_mac_status_class == NULL) {
+        ceesafe_platform_free(m);
+        return -CEE_WINDOW_RESOURCES;
+    }
+    void *pool = cee_objc.pool_push();
+    cee_id bar = cee_send(cee_mac_cls("NSStatusBar"), "systemStatusBar");
+    cee_id item = bar != NULL ? ((cee_id(*)(cee_id, cee_sel, double))cee_objc.send)(
+                                    bar, cee_mac_sel("statusItemWithLength:"), -1.0 /* NSVariableStatusItemLength */)
+                              : NULL;
+    cee_id target = cee_send(cee_send(cee_mac_status_class, "alloc"), "init");
+    cee_id button = item != NULL ? cee_send(item, "button") : NULL;
+    if (button == NULL || target == NULL) {
+        if (item != NULL) {
+            cee_send_v_id(bar, "removeStatusItem:", item);
+        }
+        if (target != NULL) {
+            cee_send_v(target, "release");
+        }
+        cee_objc.pool_pop(pool);
+        ceesafe_platform_free(m);
+        return -CEE_WINDOW_RESOURCES;
+    }
+    m->item = cee_send(item, "retain");
+    m->target = target;
+    cee_send_v_id(button, "setTarget:", target);
+    ((void (*)(cee_id, cee_sel, cee_sel))cee_objc.send)(button, cee_mac_sel("setAction:"), cee_mac_sel("click:"));
+    s->native = m;
+    cee_mac_status_policy(0);
+    cee_objc.pool_pop(pool);
+    return 0;
+}
+
+static void cee_native_status_close(struct cee_status *s) {
+    struct cee_mac_status *m = (struct cee_mac_status *)s->native;
+    if (m == NULL) {
+        return;
+    }
+    void *pool = cee_objc.pool_push();
+    cee_send_v_id(cee_send(cee_mac_cls("NSStatusBar"), "systemStatusBar"), "removeStatusItem:", m->item);
+    cee_send_v(m->item, "release");
+    cee_send_v(m->target, "release");
+    s->native = NULL;
+    ceesafe_platform_free(m);
+    cee_mac_status_policy(0);
+    cee_objc.pool_pop(pool);
+}
+
+/* The button's image: an SF Symbol by name (`png` 0) or a PNG's bytes, 18 points high; drawn as a template (in the
+   bar's ink) if `template`. Unsupported for a symbol AppKit does not know (or before macOS 11), or bytes it cannot
+   read. */
+static int32_t cee_native_status_icon(struct cee_status *s, int png, const uint8_t *bytes, size_t length,
+                                      int template_image) {
+    struct cee_mac_status *m = (struct cee_mac_status *)s->native;
+    void *pool = cee_objc.pool_push();
+    cee_id images = cee_mac_cls("NSImage");
+    cee_id image = NULL;
+    if (!png) {
+        if (cee_send_bool_sel(images, "respondsToSelector:",
+                              cee_mac_sel("imageWithSystemSymbolName:accessibilityDescription:"))) {
+            image = cee_send_id_id_id(images, "imageWithSystemSymbolName:accessibilityDescription:",
+                                      cee_mac_string((const char *)bytes, length), NULL);
+        }
+    } else {
+        cee_id data = ((cee_id(*)(cee_id, cee_sel, const void *, unsigned long))cee_objc.send)(
+            cee_mac_cls("NSData"), cee_mac_sel("dataWithBytes:length:"), bytes, (unsigned long)length);
+        image = data != NULL ? cee_send_id_id(cee_send(images, "alloc"), "initWithData:", data) : NULL;
+        if (image != NULL) {
+            cee_send(image, "autorelease");
+            cee_point size = cee_send_point(image, "size");
+            if (!(size.x > 0.0) || !(size.y > 0.0)) {
+                image = NULL;
+            } else {
+                cee_point fitted = {18.0 * size.x / size.y, 18.0};
+                ((void (*)(cee_id, cee_sel, cee_point))cee_objc.send)(image, cee_mac_sel("setSize:"), fitted);
+            }
+        }
+    }
+    if (image == NULL) {
+        cee_objc.pool_pop(pool);
+        return -CEE_WINDOW_UNSUPPORTED;
+    }
+    cee_send_v_bool(image, "setTemplate:", (png && !template_image) ? 0 : 1);
+    cee_send_v_id(cee_send(m->item, "button"), "setImage:", image);
+    cee_objc.pool_pop(pool);
+    return 0;
+}
+
+/* The text beside the image; an empty one shows the image alone. */
+static void cee_native_status_title(struct cee_status *s, const uint8_t *text, size_t length) {
+    struct cee_mac_status *m = (struct cee_mac_status *)s->native;
+    void *pool = cee_objc.pool_push();
+    cee_id button = cee_send(m->item, "button");
+    cee_send_v_id(button, "setTitle:", cee_mac_string((const char *)text, length));
+    ((void (*)(cee_id, cee_sel, unsigned long))cee_objc.send)(button, cee_mac_sel("setImagePosition:"),
+                                                               length > 0 ? 2ul /* NSImageLeft */ : 1ul /* only */);
+    cee_objc.pool_pop(pool);
+}
+
+/* Its menu, from the entries of the Menu's one top-level menu; none with no menu set, when a click is a choice. */
+static int32_t cee_native_status_menu(struct cee_status *s) {
+    struct cee_mac_status *m = (struct cee_mac_status *)s->native;
+    void *pool = cee_objc.pool_push();
+    cee_id menu = NULL;
+    if (s->menu_length > 0) {
+        menu = cee_send_id_id(cee_send(cee_mac_cls("NSMenu"), "alloc"), "initWithTitle:", cee_nsstring(""));
+        if (menu == NULL) {
+            cee_objc.pool_pop(pool);
+            return -CEE_WINDOW_RESOURCES;
+        }
+        cee_send(menu, "autorelease");
+        cee_send_v_bool(menu, "setAutoenablesItems:", 0); /* the program's flags, not AppKit's validation */
+        size_t at = 0;
+        struct cee_menu_entry e;
+        while (cee_menu_next(s->menu, s->menu_length, &at, &e)) {
+            if (e.kind == CEE_MENU_ITEM) {
+                cee_id item = cee_mac_item(cee_mac_string(e.title, e.title_length), "choose:", m->target,
+                                           cee_nsstring(""), 0ul);
+                if (item != NULL) {
+                    cee_send_v_long(item, "setTag:", (long)e.id);
+                    cee_send_v_bool(item, "setEnabled:", (e.flags & CEE_MENU_ENABLED) ? 1 : 0);
+                    cee_send_v_long(item, "setState:", (e.flags & CEE_MENU_CHECKED) ? 1l : 0l);
+                }
+                cee_mac_add(menu, item);
+            } else if (e.kind == CEE_MENU_SEPARATOR) {
+                cee_send_v_id(menu, "addItem:", cee_send(cee_mac_cls("NSMenuItem"), "separatorItem"));
+            }
+        }
+    }
+    cee_send_v_id(m->item, "setMenu:", menu);
+    cee_objc.pool_pop(pool);
+    return 0;
+}
+
+/* The application's pending events with no window of the program's to give them to: a status item's click (and the
+   menu's tracking, inside sendEvent:), the system's; the runtime's own wake event is dropped. */
+static void cee_native_status_pump(void) {
+    void *pool = cee_objc.pool_push();
+    cee_id past = cee_send(cee_mac_cls("NSDate"), "distantPast");
+    for (int k = 0; k < 256; k++) {
+        cee_id event = ((cee_id(*)(cee_id, cee_sel, unsigned long long, cee_id, cee_id, signed char))cee_objc.send)(
+            cee_objc.app, cee_mac_sel("nextEventMatchingMask:untilDate:inMode:dequeue:"), ~0ull, past,
+            *cee_objc.default_mode, 1);
+        if (event == NULL) {
+            break;
+        }
+        if (cee_send_ulong(event, "type") == 15ul && cee_send_short(event, "subtype") == CEE_MAC_WAKE_SUBTYPE &&
+            cee_send_long(event, "data1") == CEE_MAC_WAKE_DATA) {
+            continue;
+        }
+        cee_send_v_id(cee_objc.app, "sendEvent:", event);
+    }
+    cee_objc.pool_pop(pool);
+}
+
+/* waitAny's wait with no window open: AppKit's queue, which a wake's event or a status item's click ends. */
+static void cee_native_status_wait(double seconds) { cee_native_wait(NULL, seconds); }
 
 /* File dialogs (ADR 0146): NSOpenPanel and NSSavePanel, run app-modally. The allowed types are UTTypes where AppKit
    takes them (macOS 11), UniformTypeIdentifiers loaded with dlopen like AppKit; else the extensions themselves. */
@@ -25650,6 +25931,290 @@ static int cee_window_any_event(int scripts) {
     return 0;
 }
 
+/* ---- Status items (ADR 0334) ---------------------------------------------------------------------------------- */
+
+/* Queues the choice of `id`; dropped when the queue is full, as a window's menu choices are. */
+static void cee_status_choose(struct cee_status *s, uint32_t id) {
+    if (s->choice_count < CEE_STATUS_CHOICES) {
+        s->choices[(s->choice_head + s->choice_count) % CEE_STATUS_CHOICES] = id;
+        s->choice_count++;
+    }
+}
+
+/* Whether `id` is a choice the user could make: an enabled item of its menu, or 0 for a click with no menu. */
+static int cee_status_can_choose(struct cee_status *s, uint32_t id) {
+    if (s->menu_length == 0) {
+        return id == 0u;
+    }
+    size_t at = 0;
+    struct cee_menu_entry e;
+    while (cee_menu_next(s->menu, s->menu_length, &at, &e)) {
+        if (e.kind == CEE_MENU_ITEM && e.id == id && (e.flags & CEE_MENU_ENABLED)) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* Whether a status item has a choice queued or was woken since a wait last returned. */
+static int cee_status_ready(void) {
+    int ready = 0;
+    for (struct cee_status *s = cee_statuses; s != NULL && !ready; s = s->link) {
+        ready = s->choice_count > 0;
+    }
+    if (!ready && cee_statuses != NULL) {
+        cee_wake_acquire();
+        for (struct cee_status *s = cee_statuses; s != NULL && !ready; s = s->link) {
+            ready = s->woken;
+        }
+        cee_wake_release();
+    }
+    return ready;
+}
+
+/* A scripted status item with nothing queued chooses the next id of its script (CEESAFE_STATUS_SCRIPT, "3,5"); one
+   the user could not choose (§2.6) is passed over. */
+static void cee_status_script_pump(void) {
+    for (struct cee_status *s = cee_statuses; s != NULL; s = s->link) {
+        while (s->scripted && s->choice_count == 0 && s->script != NULL && *s->script != '\0') {
+            uint64_t id = 0;
+            int digits = 0;
+            while (*s->script >= '0' && *s->script <= '9') {
+                id = id * 10u + (uint64_t)(*s->script - '0');
+                digits = id <= 0xffffffffu ? digits + 1 : -1000;
+                s->script++;
+            }
+            while (*s->script != '\0' && *s->script != ',') {
+                s->script++;
+                digits = -1000;
+            }
+            if (*s->script == ',') {
+                s->script++;
+            }
+            if (digits > 0 && cee_status_can_choose(s, (uint32_t)id)) {
+                cee_status_choose(s, (uint32_t)id);
+            }
+        }
+    }
+}
+
+/* A scripted status item's change, as a line of its dump: `what`, a space, and `text`. */
+static void cee_status_note(struct cee_status *s, const char *what, const uint8_t *text, size_t length) {
+    if (s->dump == NULL) {
+        return;
+    }
+    FILE *f = fopen(s->dump, "ab");
+    if (f != NULL) {
+        fputs(what, f);
+        if (length > 0) {
+            fputc(' ', f);
+            fwrite(text, 1, length, f);
+        }
+        fputc('\n', f);
+        fclose(f);
+    }
+}
+
+void *ceesafe_status_open(int32_t *error) {
+    *error = 0;
+    if (!cee_window_on_main_thread()) {
+        *error = CEE_WINDOW_UNSUPPORTED;
+        return NULL;
+    }
+    struct cee_status *s = (struct cee_status *)ceesafe_platform_alloc_zeroed(sizeof *s);
+    if (s == NULL || !cee_wake_any_open()) {
+        ceesafe_platform_free(s);
+        *error = CEE_WINDOW_RESOURCES;
+        return NULL;
+    }
+    const char *script = getenv("CEESAFE_WINDOW_SCRIPT");
+    s->scripted = script != NULL && script[0] != '\0';
+    if (s->scripted) {
+        s->script = getenv("CEESAFE_STATUS_SCRIPT");
+        s->dump = getenv("CEESAFE_STATUS_DUMP");
+        if (s->dump != NULL && s->dump[0] == '\0') {
+            s->dump = NULL;
+        }
+    }
+    cee_wake_acquire();
+    s->wake_id = cee_wake_next_id++;
+    s->link = cee_statuses;
+    cee_statuses = s;
+    cee_wake_release();
+    if (s->scripted) {
+        cee_status_note(s, "open", NULL, 0);
+        return s;
+    }
+#if defined(CEE_NATIVE_STATUS)
+    int32_t result = cee_native_status_open(s);
+#else
+    int32_t result = -CEE_WINDOW_UNSUPPORTED; /* iOS, Android, Linux and FreeBSD (ADR 0334 §5) */
+#endif
+    if (result < 0) {
+        ceesafe_status_close(s);
+        *error = -result;
+        return NULL;
+    }
+    return s;
+}
+
+void ceesafe_status_close(void *status) {
+    struct cee_status *s = (struct cee_status *)status;
+    cee_wake_acquire();
+    for (struct cee_status **at = &cee_statuses; *at != NULL; at = &(*at)->link) {
+        if (*at == s) {
+            *at = s->link;
+            break;
+        }
+    }
+    cee_wake_release();
+#if defined(CEE_NATIVE_STATUS)
+    if (!s->scripted) {
+        cee_native_status_close(s);
+    }
+#endif
+    cee_status_note(s, "close", NULL, 0);
+    ceesafe_platform_free(s->menu);
+    ceesafe_platform_free(s);
+}
+
+/* The icon: an SF Symbol's name (`png` 0), or a PNG's bytes, a template image if `template_image`. */
+int32_t ceesafe_status_set_icon(void *status, int32_t png, const uint8_t *bytes, uint64_t length,
+                                int32_t template_image) {
+    struct cee_status *s = (struct cee_status *)status;
+    static const uint8_t signature[8] = {0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'};
+    if (length == 0 || length > 0x7fffffffu || bytes == NULL ||
+        (png && (length < 8 || memcmp(bytes, signature, 8) != 0))) {
+        return -CEE_WINDOW_UNSUPPORTED;
+    }
+    if (s->scripted) {
+        if (png) {
+            char note[64];
+            int n = snprintf(note, sizeof note, "%llu bytes%s", (unsigned long long)length,
+                             template_image ? ", template" : "");
+            cee_status_note(s, "image", (const uint8_t *)note, n > 0 ? (size_t)n : 0u);
+        } else {
+            cee_status_note(s, "symbol", bytes, (size_t)length);
+        }
+        return 0;
+    }
+#if defined(CEE_NATIVE_STATUS)
+    return cee_native_status_icon(s, png != 0, bytes, (size_t)length, template_image != 0);
+#else
+    return -CEE_WINDOW_UNSUPPORTED;
+#endif
+}
+
+void ceesafe_status_set_title(void *status, const uint8_t *text, uint64_t length) {
+    struct cee_status *s = (struct cee_status *)status;
+    if (length > 0x7fffffffu || (length > 0 && text == NULL)) {
+        return;
+    }
+    if (s->scripted) {
+        cee_status_note(s, "title", text, (size_t)length);
+        return;
+    }
+#if defined(CEE_NATIVE_STATUS)
+    cee_native_status_title(s, text, (size_t)length);
+#endif
+}
+
+/* Its menu: the entries of the Menu's one top-level menu; Unsupported for a Menu with more than one, or with an entry
+   before it (§2.1). The status item keeps a copy. */
+int32_t ceesafe_status_set_menu(void *status, const uint8_t *entries, uint64_t length) {
+    struct cee_status *s = (struct cee_status *)status;
+    size_t items = 0;
+    if (length > 0x7fffffffu || (length > 0 && entries == NULL)) {
+        return -CEE_WINDOW_UNSUPPORTED;
+    }
+    int bad = cee_menu_check(entries, (size_t)length, &items);
+    if (bad != 0) {
+        return -bad;
+    }
+    size_t at = 0;
+    int menus = 0;
+    struct cee_menu_entry e;
+    while (cee_menu_next(entries, (size_t)length, &at, &e)) {
+        menus += e.kind == CEE_MENU_TITLE;
+    }
+    if (menus > 1) {
+        return -CEE_WINDOW_UNSUPPORTED;
+    }
+    uint8_t *copy = NULL;
+    if (length > 0) {
+        copy = (uint8_t *)ceesafe_platform_alloc((size_t)length);
+        if (copy == NULL) {
+            return -CEE_WINDOW_RESOURCES;
+        }
+        memcpy(copy, entries, (size_t)length);
+    }
+    uint8_t *old = s->menu;
+    size_t old_length = s->menu_length;
+    s->menu = copy;
+    s->menu_length = (size_t)length;
+    int32_t result = 0;
+    if (s->scripted) {
+        char note[32];
+        int n = snprintf(note, sizeof note, "%llu items", (unsigned long long)items);
+        cee_status_note(s, "menu", (const uint8_t *)note, n > 0 ? (size_t)n : 0u);
+        at = 0;
+        while (copy != NULL && cee_menu_next(copy, (size_t)length, &at, &e)) {
+            if (e.kind == CEE_MENU_ITEM) {
+                char head[48];
+                n = snprintf(head, sizeof head, "item %u%s%s", (unsigned)e.id,
+                             (e.flags & CEE_MENU_ENABLED) ? "" : " disabled", (e.flags & CEE_MENU_CHECKED) ? " checked" : "");
+                cee_status_note(s, head, (const uint8_t *)e.title, e.title_length);
+            } else if (e.kind == CEE_MENU_SEPARATOR) {
+                cee_status_note(s, "separator", NULL, 0);
+            }
+        }
+    }
+#if defined(CEE_NATIVE_STATUS)
+    else {
+        result = cee_native_status_menu(s);
+    }
+#endif
+    if (result != 0) {
+        s->menu = old;
+        s->menu_length = old_length;
+        old = copy;
+    }
+    ceesafe_platform_free(old);
+    return result;
+}
+
+/* The next chosen item's id, or -1; with none queued, the system's events (or the script) are taken first. */
+int64_t ceesafe_status_choice(void *status) {
+    struct cee_status *s = (struct cee_status *)status;
+    if (s->choice_count == 0) {
+        if (s->scripted) {
+            cee_status_script_pump();
+        }
+#if defined(CEE_NATIVE_STATUS)
+        else {
+            struct cee_window *native = NULL;
+            for (struct cee_window *w = cee_wake_windows; w != NULL && native == NULL; w = w->wake_link) {
+                native = w->scripted ? NULL : w;
+            }
+            if (native != NULL) {
+                cee_native_pump(native);
+            } else {
+                cee_native_status_pump();
+            }
+        }
+#endif
+    }
+    if (s->choice_count == 0) {
+        return -1;
+    }
+    uint32_t id = s->choices[s->choice_head];
+    s->choice_head = (s->choice_head + 1u) % CEE_STATUS_CHOICES;
+    s->choice_count--;
+    return (int64_t)id;
+}
+
+uint64_t ceesafe_status_waker(void *status) { return ((struct cee_status *)status)->wake_id; }
+
 /* Sleeps until any open window has an event queued or was woken, or `timeout_ms` pass, pumping every window meanwhile
    (ADR 0145), then takes every window's wake. Only the main thread opens and closes windows, so it walks their list
    without the lock; the flags are read under it. On another thread, which has no window, and with no window open, it
@@ -25660,12 +26225,13 @@ void ceesafe_window_wait_any(uint32_t timeout_ms) {
          each = each->wake_link) {
         cee_window_saved(each);
     }
-    if (!cee_window_on_main_thread() || cee_wake_windows == NULL) {
+    if (!cee_window_on_main_thread() || (cee_wake_windows == NULL && cee_statuses == NULL)) {
         cee_window_sleep_until(deadline);
         return;
     }
     for (;;) {
-        if (cee_window_any_event(0) || cee_wake_any_pending()) {
+        cee_status_script_pump();
+        if (cee_window_any_event(0) || cee_wake_any_pending() || cee_status_ready()) {
             break;
         }
         int native = 0;
@@ -25680,7 +26246,17 @@ void ceesafe_window_wait_any(uint32_t timeout_ms) {
             }
 #endif
         }
-        if (cee_window_any_event(1)) {
+#if defined(CEE_NATIVE_STATUS)
+        /* With no window of its own, a status item's program takes the system's events itself (ADR 0334 §2.2). */
+        int statuses = 0;
+        for (struct cee_status *s = cee_statuses; s != NULL; s = s->link) {
+            statuses |= !s->scripted;
+        }
+        if (statuses && !native) {
+            cee_native_status_pump();
+        }
+#endif
+        if (cee_window_any_event(1) || cee_status_ready()) {
             break;
         }
         double left = deadline - cee_window_now();
@@ -25690,6 +26266,12 @@ void ceesafe_window_wait_any(uint32_t timeout_ms) {
 #if !defined(CEE_WINDOW_NO_NATIVE)
         if (native) {
             cee_native_wait_any(left);
+            continue;
+        }
+#endif
+#if defined(CEE_NATIVE_STATUS)
+        if (statuses) {
+            cee_native_status_wait(left);
             continue;
         }
 #endif
@@ -25719,6 +26301,22 @@ void ceesafe_window_wake(uint64_t id) {
                 ssize_t written = write(w->wake_write, "", 1); /* the pipe is empty: there is room for the byte */
                 (void)written;
                 written = write(cee_wake_any_write, "", 1); /* if the pipe is full, it is readable already */
+                (void)written;
+#endif
+                woke = 1;
+            }
+            id = 0; /* found */
+            break;
+        }
+    }
+    for (struct cee_status *s = cee_statuses; s != NULL && id != 0; s = s->link) { /* a status item's (ADR 0334) */
+        if (s->wake_id == id) {
+            if (!s->woken) {
+                s->woken = 1;
+#if defined(_WIN32)
+                SetEvent(cee_wake_any_event);
+#else
+                ssize_t written = write(cee_wake_any_write, "", 1); /* if the pipe is full, it is readable already */
                 (void)written;
 #endif
                 woke = 1;

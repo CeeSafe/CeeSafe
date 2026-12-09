@@ -91,7 +91,9 @@ that opened a window would open one on the developer's screen:
    contact picked. Voice notes (ADR 0272): a refused microphone is Resources; a file that is not there cannot be
    played (Resources on macOS, Unsupported where there is no player). Permission states (ADR 0331): the script's
    `permission:NAME:STATE` items, a request that takes a `dialog` item only from NotAsked and keeps its answer, the
-   settings page taking the next item, and the notifications' state from lib/std's own runtime.
+   settings page taking the next item, and the notifications' state from lib/std's own runtime. Video views (ADR
+   0335): a scripted view refuses a missing file, plays, seeks, pauses and reaches its end; its calls are written to
+   CEESAFE_VIDEO_DUMP.
 
 usage: python3 tools/window_check.py --compiler out/ceesafec [--display]
 """
@@ -1960,6 +1962,50 @@ fn main() -> i32 {
         Err(_) => { Console.writeLine("capture error"); }
     }
     Console.writeLine(if (MediaPicker.canCapture(MediaKind.Photo)) "can capture" else "no camera");
+    return 0;
+}
+"""
+
+# Video views (ADR 0335): a missing file refused; a view placed, sought, played, paused (its position stays), its
+# length (CEESAFE_VIDEO_LENGTH) and its end, then played again from the start.
+VIDEO = r"""
+fn main() -> i32 {
+    var window = match (Window.open("window_check video", 40, 30)) {
+        Ok(w) => w,
+        Err(_) => {
+            Console.writeLine("no window");
+            return 1;
+        }
+    };
+    Console.writeLine(if (VideoView.open(mut window, "no-such-video.mp4") is Err(WindowError.Resources)) "missing Resources" else "missing taken");
+    var video = match (VideoView.open(mut window, "video.mp4")) {
+        Ok(v) => v,
+        Err(_) => {
+            Console.writeLine("not opened");
+            return 1;
+        }
+    };
+    Console.write("length ");
+    Console.writeLine(video.duration() ?? 0);
+    video.place(Some(WindowBox { x: 0, y: 5, width: 40, height: 20 }));
+    video.seek(300);
+    Console.write("at ");
+    Console.writeLine(video.position());
+    video.play();
+    Console.writeLine(if (video.playing()) "playing" else "not playing");
+    Thread.sleep(150);
+    video.pause();
+    let paused = video.position();
+    Console.writeLine(if (paused >= 400 && paused < 1300) "moved" else "did not move");
+    Thread.sleep(100);
+    Console.writeLine(if (video.position() == paused) "stays" else "drifts");
+    video.seek(1900);
+    video.play();
+    Thread.sleep(250);
+    Console.writeLine(if (video.ended() && !video.playing() && video.position() == 2000) "ended" else "not ended");
+    video.play();
+    Console.writeLine(if (!video.ended() && video.position() < 200) "again" else "not again");
+    video.place(null);
     return 0;
 }
 """
@@ -4452,6 +4498,28 @@ def main():
             problems.append("permission states: expected\n  " + "\n  ".join(want) + "\nand the dump 'state state'" +
                             f"\ngot (status {r.returncode})\n  " + "\n  ".join(r.stdout.splitlines()) +
                             f"\nand the dump {dumped}\n" + r.stderr)
+
+        # Video views (ADR 0335): scripted, as a program with CEESAFE_WINDOW_SCRIPT has them.
+        _, video = build(compiler, VIDEO, work, "window_check_video")
+        with open(os.path.join(work, "video.mp4"), "wb") as f:
+            f.write(b"\0" * 16)
+        video_dump = os.path.join(work, "video_dump.txt")
+        if os.path.exists(video_dump):
+            os.remove(video_dump)
+        video_script = os.path.join(work, "video_script.txt")
+        with open(video_script, "w", encoding="utf-8") as f:
+            f.write("")
+        r = run([video], {"CEESAFE_WINDOW_SCRIPT": video_script, "CEESAFE_VIDEO_LENGTH": "2000",
+                          "CEESAFE_VIDEO_DUMP": video_dump}, work)
+        want = ["missing Resources", "length 2000", "at 300", "playing", "moved", "stays", "ended", "again"]
+        dumped = open(video_dump, encoding="utf-8").read().splitlines() if os.path.exists(video_dump) else []
+        want_dump = ["open video.mp4", "place 0 5 40 20", "seek 300", "play", "pause", "seek 1900", "play", "play",
+                     "hide", "close"]
+        if r.returncode != 0 or r.stdout.splitlines() != want or dumped != want_dump:
+            problems.append("video views: expected\n  " + "\n  ".join(want) + "\nand the dump\n  " +
+                            "\n  ".join(want_dump) + f"\ngot (status {r.returncode})\n  " +
+                            "\n  ".join(r.stdout.splitlines()) + "\nand the dump\n  " + "\n  ".join(dumped) + "\n" +
+                            r.stderr)
 
         _, changed = build(compiler, CHANGED, work, "changed")
         empty = os.path.join(work, "empty.txt")

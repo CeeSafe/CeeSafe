@@ -12,7 +12,6 @@ package org.ceesafe.window;
 import android.app.Activity;
 import android.content.Context;
 import android.graphics.ImageFormat;
-import android.graphics.PixelFormat;
 import android.hardware.camera2.CameraCaptureSession;
 import android.hardware.camera2.CameraCharacteristics;
 import android.hardware.camera2.CameraDevice;
@@ -832,19 +831,9 @@ final class CallVideo {
         if (!running) {
             return;
         }
-        if (!translucent) {
-            translucent = true;
-            a.getWindow().setFormat(PixelFormat.TRANSLUCENT);
-        }
         if (holder == null) {
-            // A SurfaceView asks its window for a transparent region, which the system then leaves undrawn: the
-            // runtime's window (a NativeActivity's, drawn by the program) would be cut away over the video, the
-            // call's controls with it. Its parent here keeps the request; the window's own alpha shows the video.
-            holder = new FrameLayout(a) {
-                @Override public void requestTransparentRegion(android.view.View child) {}
-            };
-            a.addContentView(holder, new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.MATCH_PARENT));
+            holder = Under.take(a); // the window translucent, with the parent behind it (shared with video views)
+            translucent = true;
         }
         // A stream hidden before its first use is not made (no decoder, no view for it).
         final Remote remote = which == 1 ? null : shown ? remote(which == 0 ? 0 : which - 1) : existing(which == 0 ? 0 : which - 1);
@@ -965,13 +954,11 @@ final class CallVideo {
         translucent = false;
         if (a != null && (preview != null || parent != null || wasTranslucent)) {
             a.runOnUiThread(() -> {
-                for (android.view.View v : new android.view.View[] {preview, parent}) {
-                    if (v != null && v.getParent() instanceof ViewGroup) {
-                        ((ViewGroup) v.getParent()).removeView(v);
-                    }
+                if (preview != null && preview.getParent() instanceof ViewGroup) {
+                    ((ViewGroup) preview.getParent()).removeView(preview);
                 }
-                if (wasTranslucent) {
-                    a.getWindow().setFormat(PixelFormat.RGBX_8888);
+                if (parent != null || wasTranslucent) {
+                    Under.give(a); // opaque again unless a video view still uses it
                 }
             });
         }

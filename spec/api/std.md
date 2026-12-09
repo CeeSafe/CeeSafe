@@ -204,6 +204,7 @@
 - [struct Window](#struct-window)
 - [struct MenuShortcut](#struct-menushortcut)
 - [struct Menu](#struct-menu)
+- [struct StatusItem](#struct-statusitem)
 - [struct FileDialog](#struct-filedialog)
 - [enum MediaKind](#enum-mediakind)
 - [struct PickedMedia](#struct-pickedmedia)
@@ -9187,8 +9188,10 @@ public fn waitAny(timeoutMs: u32)
 Sleeps until any window the program has open has an event queued, any of them was woken since a wait on it
 last returned, or `timeoutMs` milliseconds pass; 0 returns at once. It takes every window's wake, and does not
 say which window is ready: drain each window's `nextEvent` after it returns. Like `waitEvent` it does not tick,
-and every window takes the system's events while it sleeps. With no window open, or on any thread but the
-program's first (which alone can have one), it sleeps for `timeoutMs` (ADR 0145).
+and every window takes the system's events while it sleeps. A `StatusItem` counts as a window here: a choice in
+its menu, or its waker, ends the wait, and with no window open the program takes the system's events while it
+sleeps (ADR 0334). With no window and no status item, or on any thread but the program's first (which alone can
+have one), it sleeps for `timeoutMs` (ADR 0145).
 Safety: the runtime waits on the windows of its own list of open windows, on the program's first thread only.
 
 ### Window.waker
@@ -9483,6 +9486,117 @@ public fn setChecked(borrow mut this, id: u32, checked: bool)
 ```
 
 Shows or hides a check mark beside every item with the id `id`.
+
+## struct StatusItem
+
+```ceesafe
+public struct StatusItem {
+    drop { … }
+}
+```
+
+An icon in the menu bar (macOS's NSStatusItem) or the notification area (Windows' tray), with a menu (§26.13,
+ADR 0334). A program in the menu bar runs with no window open: `Window.waitAny` takes the system's events while a
+status item exists, returns when one of its items is chosen or its `waker` wakes it, and on macOS the program has no
+Dock icon while it has no window open (it has one, and is in front, while it has). Dropping it removes it.
+iOS, Android, Linux, FreeBSD and the interpreter: `Unsupported`.
+
+```
+var menu = Menu.create();
+menu.addMenu("")?;
+menu.addItem(STATE, "Connected", null)?;
+menu.setEnabled(STATE, false); // a status line
+menu.addSeparator()?;
+menu.addItem(QUIT, "Quit", null)?;
+var item = StatusItem.create()?;
+item.setSymbol("lock.shield")?;
+item.setMenu(borrow menu)?;
+loop {
+    Window.waitAny(3000);
+    loop {
+        match (item.nextChoice()) {
+            Some(id) => { /* act on `id` */ }
+            null => { break; }
+        }
+    }
+}
+```
+
+### StatusItem.create
+
+```ceesafe
+public fn create() -> Result<StatusItem, WindowError>
+```
+
+Puts an item with no icon and no title in the menu bar or the tray. `Unsupported` where there is none (above);
+`NotMainThread` on any thread but the window thread (as `Window.open`: the program's first on macOS, the first
+that opens a window or a status item elsewhere); `Resources` if the system refused it.
+Safety: the handle the runtime returns is this item's until the drop removes it.
+
+### StatusItem.setSymbol
+
+```ceesafe
+public fn setSymbol(borrow mut this, name: StringView) -> Result<void, WindowError>
+```
+
+Its icon, an SF Symbol by `name` ("lock.shield"), drawn in the bar's ink, so it adapts to light and dark
+(macOS 11). `Unsupported` on Windows and for a name the system does not know; the icon is then unchanged.
+Safety: the runtime reads the name's bytes during the call only.
+
+### StatusItem.setImage
+
+```ceesafe
+public fn setImage(borrow mut this, png: Slice<u8>, template: bool) -> Result<void, WindowError>
+```
+
+Its icon from a PNG's bytes, scaled to the bar's height (18 points on macOS; 16 pixels at the display's scale on
+Windows). A `template` image's colour is ignored and its alpha drawn in the bar's ink, so it adapts to light and
+dark, as the system's own icons do; Windows draws the image as it is. `Unsupported` for bytes that are not a
+PNG the system reads.
+Safety: the runtime reads the bytes during the call only.
+
+### StatusItem.setTitle
+
+```ceesafe
+public fn setTitle(borrow mut this, text: StringView)
+```
+
+The text beside its icon on macOS ("229 ms"; empty for none); on Windows its tooltip, as the tray shows no
+text beside an icon. A title too long for the bar is cut.
+Safety: the runtime copies the text's bytes during the call.
+
+### StatusItem.setMenu
+
+```ceesafe
+public fn setMenu(borrow mut this, menu: borrow Menu) -> Result<void, WindowError>
+```
+
+Its menu, shown when it is clicked: the entries of `menu`'s one top-level menu, whose title is not shown; a
+disabled item is a status line, which cannot be chosen. Items' shortcuts are not shown. An empty `Menu`
+removes it, and a click is then a choice of id 0. The item keeps a copy: a change to `menu` shows when it is
+set again. `Unsupported` for a `Menu` with more than one top-level menu, or an entry before it.
+Safety: the runtime copies the entries' bytes, lib/std's encoding of the menu, during the call.
+
+### StatusItem.nextChoice
+
+```ceesafe
+public fn nextChoice(borrow mut this) -> u32?
+```
+
+The id of the next item chosen in its menu, oldest first, or null; it never blocks. Nothing is chosen while
+the menu is open: the system runs it until it closes (ADR 0334 §2.3).
+Safety: the runtime only returns a number: an id, or -1 for none.
+
+### StatusItem.waker
+
+```ceesafe
+public fn waker(borrow this) -> WindowWaker
+```
+
+A handle that ends `Window.waitAny` from any thread or task (ADR 0142's `WindowWaker`): a thread that polls
+the program's state wakes the main thread, which updates the item at once. A wake while the menu is open is
+kept: the wait returns when it closes. It does nothing once the item is dropped.
+Safety: the runtime only reads the item's waker id.
 
 ## struct FileDialog
 

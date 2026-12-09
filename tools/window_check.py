@@ -91,7 +91,9 @@ that opened a window would open one on the developer's screen:
    contact picked. Voice notes (ADR 0272): a refused microphone is Resources; a file that is not there cannot be
    played (Resources on macOS, Unsupported where there is no player). Permission states (ADR 0331): the script's
    `permission:NAME:STATE` items, a request that takes a `dialog` item only from NotAsked and keeps its answer, the
-   settings page taking the next item, and the notifications' state from lib/std's own runtime.
+   settings page taking the next item, and the notifications' state from lib/std's own runtime. Status items (ADR
+   0334): a scripted status item chooses CEESAFE_STATUS_SCRIPT's ids (a disabled item's passed over), its waker ends
+   Window.waitAny from another thread, and its changes are written to CEESAFE_STATUS_DUMP.
 
 usage: python3 tools/window_check.py --compiler out/ceesafec [--display]
 """
@@ -1960,6 +1962,68 @@ fn main() -> i32 {
         Err(_) => { Console.writeLine("capture error"); }
     }
     Console.writeLine(if (MediaPicker.canCapture(MediaKind.Photo)) "can capture" else "no camera");
+    return 0;
+}
+"""
+
+# Status items (ADR 0334): a symbol, a PNG (and bytes that are none), a title, a menu with a status line; the script's
+# choices (each taken when none is queued: 1 is disabled, 9 is no item, 0 is no click while there is a menu), a menu
+# of two top-level menus refused, and a waker from another thread ending a long waitAny.
+STATUS = r"""
+fn later(waker: WindowWaker) -> u32 {
+    Thread.sleep(200);
+    waker.wake();
+    return 0;
+}
+
+fn choices(item: borrow mut StatusItem) {
+    Window.waitAny(0);
+    loop {
+        match (item.nextChoice()) {
+            Some(id) => {
+                Console.write("chose ");
+                Console.writeLine(id);
+            }
+            null => { break; }
+        }
+    }
+}
+
+fn main() -> i32 {
+    var item = match (StatusItem.create()) {
+        Ok(i) => i,
+        Err(_) => {
+            Console.writeLine("no status item");
+            return 1;
+        }
+    };
+    let _ = item.setSymbol("lock.shield");
+    let png = [0x89u8, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0];
+    Console.writeLine(if (item.setImage(png[..], true) is Ok(_)) "png ok" else "png refused");
+    Console.writeLine(if (item.setImage(png[2..], true) is Err(WindowError.Unsupported)) "not png Unsupported" else "not png taken");
+    item.setTitle("229 ms");
+    var menu = Menu.create();
+    let _ = menu.addMenu("");
+    let _ = menu.addItem(1, "Connected", null);
+    menu.setEnabled(1, false);
+    let _ = menu.addSeparator();
+    let _ = menu.addItem(2, "Disconnect", null);
+    menu.setChecked(2, true);
+    let _ = menu.addItem(3, "Quit", null);
+    Console.writeLine(if (item.setMenu(borrow menu) is Ok(_)) "menu set" else "menu refused");
+    choices(mut item);
+    choices(mut item);
+    var two = Menu.create();
+    let _ = two.addMenu("A");
+    let _ = two.addMenu("B");
+    Console.writeLine(if (item.setMenu(borrow two) is Err(WindowError.Unsupported)) "two menus Unsupported" else "two menus taken");
+    let waker = item.waker();
+    let worker = Thread.spawn(move () => later(waker))!;
+    let start = Timer.now();
+    Window.waitAny(10000);
+    let took = Timer.now() - start;
+    let _ = worker.join();
+    Console.writeLine(if (took < 5000) "woken" else "not woken");
     return 0;
 }
 """
@@ -4452,6 +4516,26 @@ def main():
             problems.append("permission states: expected\n  " + "\n  ".join(want) + "\nand the dump 'state state'" +
                             f"\ngot (status {r.returncode})\n  " + "\n  ".join(r.stdout.splitlines()) +
                             f"\nand the dump {dumped}\n" + r.stderr)
+
+        # Status items (ADR 0334): scripted, as a program with CEESAFE_WINDOW_SCRIPT has them.
+        _, status = build(compiler, STATUS, work, "window_check_status")
+        status_dump = os.path.join(work, "status_dump.txt")
+        if os.path.exists(status_dump):
+            os.remove(status_dump)
+        status_script = os.path.join(work, "status_script.txt")
+        with open(status_script, "w", encoding="utf-8") as f:
+            f.write("")
+        r = run([status], {"CEESAFE_WINDOW_SCRIPT": status_script, "CEESAFE_STATUS_SCRIPT": "1,2,9,0,3",
+                           "CEESAFE_STATUS_DUMP": status_dump}, work)
+        want = ["png ok", "not png Unsupported", "menu set", "chose 2", "chose 3", "two menus Unsupported", "woken"]
+        dumped = open(status_dump, encoding="utf-8").read().splitlines() if os.path.exists(status_dump) else []
+        want_dump = ["open", "symbol lock.shield", "image 10 bytes, template", "title 229 ms", "menu 3 items",
+                     "item 1 disabled Connected", "separator", "item 2 checked Disconnect", "item 3 Quit", "close"]
+        if r.returncode != 0 or r.stdout.splitlines() != want or dumped != want_dump:
+            problems.append("status items: expected\n  " + "\n  ".join(want) + "\nand the dump\n  " +
+                            "\n  ".join(want_dump) + f"\ngot (status {r.returncode})\n  " +
+                            "\n  ".join(r.stdout.splitlines()) + "\nand the dump\n  " + "\n  ".join(dumped) + "\n" +
+                            r.stderr)
 
         _, changed = build(compiler, CHANGED, work, "changed")
         empty = os.path.join(work, "empty.txt")

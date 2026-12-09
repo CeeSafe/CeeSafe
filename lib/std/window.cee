@@ -1742,8 +1742,9 @@ public struct Menu {
 public struct StatusItem {
     raw: *mut void;
 
-    /// Puts an item with no icon and no title in the menu bar or the tray. `Unsupported` where there is none (above)
-    /// and on any thread but the program's first; `Resources` if the system refused it.
+    /// Puts an item with no icon and no title in the menu bar or the tray. `Unsupported` where there is none (above);
+    /// `NotMainThread` on any thread but the window thread (as `Window.open`: the program's first on macOS, the first
+    /// that opens a window or a status item elsewhere); `Resources` if the system refused it.
     /// Safety: the handle the runtime returns is this item's until the drop removes it.
     public fn create() -> Result<StatusItem, WindowError> {
         var error: i32 = 0;

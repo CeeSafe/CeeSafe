@@ -4063,6 +4063,34 @@ Diagnostics: none new.
     - A title's `&` is shown as itself. Alt alone, or F10, opens the menu bar.
     - The content keeps its size: the window grows by the menu bar, unless it is maximized.
   - **X11** has no menu bar: the program draws its menus.
+- **Status items** (ADR 0334). A `StatusItem` is an icon in the menu bar (macOS's `NSStatusItem`) or the notification
+  area (Windows' tray), with a menu; a move type, removed when dropped, used on the program's first thread only.
+  - **`StatusItem.create()`** is `Result<StatusItem, WindowError>`: an item with no icon and no title (Windows shows
+    the application's icon until one is set). `Unsupported` on iOS, Android, Linux, FreeBSD and in the interpreter;
+    `NotMainThread` off the window thread, which a status item claims as an open does (ADR 0201); `Resources` when
+    the system refuses.
+  - **`s.setSymbol(name)`** (an SF Symbol, drawn as a template; `Unsupported` on Windows and for a name macOS does not
+    know) and **`s.setImage(png: Slice<u8>, template: bool)`** (a PNG's bytes, 18 points high on macOS, the small
+    icon's size on Windows; a template image's alpha is drawn in the bar's ink, macOS only; `Unsupported` for bytes
+    that are no PNG the system reads) are `Result<void, WindowError>`; on an error the icon stays as it was.
+  - **`s.setTitle(text)`**: the text beside the icon on macOS, the tooltip on Windows (127 UTF-16 units at most).
+  - **`s.setMenu(menu: borrow Menu)`** is `Result<void, WindowError>`: the entries of the `Menu`'s one top-level menu,
+    whose title is not shown, shown when the item is clicked; shortcuts are not shown, and a disabled item is a line
+    that cannot be chosen. An empty `Menu` removes it, and a click is then a choice of id 0. `Unsupported` for a
+    `Menu` with more than one top-level menu, or an entry before it. The item keeps a copy.
+  - **`s.nextChoice()`** is `u32?`, as `nextMenuChoice`; at most 64 are kept. **`s.waker()`** is a `WindowWaker`.
+  - **Waiting.** `Window.waitAny` counts status items as windows: a queued choice or a status item's wake ends it,
+    and with no window open it takes the system's events while it sleeps. The system runs an open menu until it
+    closes, inside the wait: a choice, or a wake made meanwhile, ends the wait when it closes.
+  - **macOS:** while a program has a status item and no window open it is an accessory application (no Dock icon);
+    opening a window makes it regular and brings it in front, and closing its last window makes it an accessory again.
+    A panel (`WindowStyle.Panel`) does not count. Closing the last window never ends the program. No bundle is needed.
+  - **Windows:** `Shell_NotifyIconW` on a hidden window of the runtime's, which adds the icons again when Explorer
+    restarts (`TaskbarCreated`); a left or right click shows the menu with `TrackPopupMenuEx`.
+  - **Scripted:** with `CEESAFE_WINDOW_SCRIPT` set a status item is scripted: it chooses the ids of
+    `CEESAFE_STATUS_SCRIPT` ("3,5"; one the user could not choose is passed over), one whenever none is queued, and
+    writes each change to `CEESAFE_STATUS_DUMP` as a line (`open`, `symbol NAME`, `image N bytes`, `title TEXT`,
+    `menu N items` then `item ID [disabled] [checked] TITLE` and `separator`, `close`).
 - **File dialogs** (ADR 0146). `FileDialog`'s static functions run the system's dialog, modal, and return when the
   user answers:
   - `FileDialog.openFile(window: borrow mut Window, title: StringView, extensions: StringView)` is

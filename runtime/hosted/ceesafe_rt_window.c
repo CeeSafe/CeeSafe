@@ -9511,6 +9511,7 @@ static int32_t cee_native_print(struct cee_window *w, const char *title, const c
 #include <imm.h> /* the input method's types and constants; its functions come from imm32.dll, loaded at first use */
 #define COBJMACROS    /* the COM interfaces' C calls, IFileDialog_Show and the like (ADR 0146) */
 #include <shobjidl.h> /* the file dialogs' interfaces; their functions come from ole32.dll, loaded at first use */
+#include <shellapi.h> /* the tray's NOTIFYICONDATAW (ADR 0334); Shell_NotifyIconW comes from shell32.dll at first use */
 
 /* The window's IDropTarget (ADR 0150), which the window owns: OLE calls through its vtable, first. */
 struct cee_win32_drop_target {
@@ -12195,6 +12196,254 @@ static int32_t cee_native_menu(struct cee_window *w) {
     }
     return 0;
 }
+
+/* ---- Status items (ADR 0334): icons in the notification area ----
+   Shell_NotifyIconW, from shell32.dll, loaded at the first use. Every status item of the program is an icon of one
+   hidden top-level window of the runtime's (a message-only window would miss TaskbarCreated, which Explorer broadcasts
+   when it starts again, and the icons are added again then); its uID tells the icons apart, and its callback message
+   brings a click. A click shows the item's menu with TrackPopupMenuEx, which returns when the menu closes; the
+   command is the item's index plus 1. */
+
+#define CEE_NATIVE_STATUS 1
+#define CEE_WIN32_STATUS_CLICK (WM_APP + 0x334)
+
+struct cee_win32_status {
+    UINT uid;
+    HICON icon; /* the icon set, destroyed with the item; NULL for the application's */
+    wchar_t tip[128];
+    int added;
+};
+
+typedef BOOL(WINAPI *cee_win32_notify_fn)(DWORD, PNOTIFYICONDATAW);
+static cee_win32_notify_fn cee_win32_notify;
+static HWND cee_win32_status_hwnd;
+static UINT cee_win32_taskbar_created;
+static UINT cee_win32_status_next = 1;
+static const wchar_t cee_win32_status_class[] = L"CeeSafeStatusItems";
+
+static struct cee_status *cee_win32_status_of(UINT uid) {
+    for (struct cee_status *s = cee_statuses; s != NULL; s = s->link) {
+        if (!s->scripted && s->native != NULL && ((struct cee_win32_status *)s->native)->uid == uid) {
+            return s;
+        }
+    }
+    return NULL;
+}
+
+/* Adds the item's icon (NIM_ADD), or brings the shown one up to date (NIM_MODIFY). */
+static int cee_win32_status_show(struct cee_status *s, DWORD how) {
+    struct cee_win32_status *n = (struct cee_win32_status *)s->native;
+    NOTIFYICONDATAW data;
+    memset(&data, 0, sizeof data);
+    data.cbSize = sizeof data;
+    data.hWnd = cee_win32_status_hwnd;
+    data.uID = n->uid;
+    data.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
+    data.uCallbackMessage = CEE_WIN32_STATUS_CLICK;
+    data.hIcon = n->icon != NULL ? n->icon : LoadIconW(NULL, MAKEINTRESOURCEW(32512)); /* IDI_APPLICATION */
+    memcpy(data.szTip, n->tip, sizeof data.szTip);
+    BOOL done = cee_win32_notify(how, &data);
+    if (how == NIM_ADD) {
+        n->added = done != 0;
+    }
+    return done != 0;
+}
+
+/* A click on the item's icon: its menu at the cursor, or a choice of id 0 with no menu. */
+static void cee_win32_status_clicked(struct cee_status *s) {
+    if (s->menu_length == 0) {
+        cee_status_choose(s, 0u);
+        return;
+    }
+    HMENU menu = CreatePopupMenu();
+    if (menu == NULL) {
+        return;
+    }
+    size_t at = 0, command = 0;
+    struct cee_menu_entry e;
+    while (cee_menu_next(s->menu, s->menu_length, &at, &e)) {
+        if (e.kind == CEE_MENU_SEPARATOR) {
+            AppendMenuW(menu, MF_SEPARATOR, 0, NULL);
+        } else if (e.kind == CEE_MENU_ITEM) {
+            struct cee_menu_entry plain = e;
+            plain.key = 0; /* a status item's menu shows no shortcuts (§2.1) */
+            wchar_t *text = cee_win32_menu_text(&plain);
+            UINT flags = (UINT)(MF_STRING | ((e.flags & CEE_MENU_ENABLED) ? MF_ENABLED : MF_GRAYED) |
+                                ((e.flags & CEE_MENU_CHECKED) ? MF_CHECKED : MF_UNCHECKED));
+            command++;
+            if (text != NULL) {
+                AppendMenuW(menu, flags, (UINT_PTR)command, text);
+                ceesafe_platform_free(text);
+            }
+        }
+    }
+    POINT cursor;
+    GetCursorPos(&cursor);
+    SetForegroundWindow(cee_win32_status_hwnd); /* so that a click elsewhere closes the menu */
+    UINT chosen = (UINT)TrackPopupMenuEx(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON | TPM_BOTTOMALIGN,
+                                         cursor.x, cursor.y, cee_win32_status_hwnd, NULL);
+    PostMessageW(cee_win32_status_hwnd, WM_NULL, 0, 0);
+    DestroyMenu(menu);
+    if (chosen == 0) {
+        return;
+    }
+    at = 0;
+    command = 0;
+    while (cee_menu_next(s->menu, s->menu_length, &at, &e)) {
+        if (e.kind == CEE_MENU_ITEM && ++command == chosen) {
+            cee_status_choose(s, e.id);
+            return;
+        }
+    }
+}
+
+static LRESULT CALLBACK cee_win32_status_proc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam) {
+    if (message == CEE_WIN32_STATUS_CLICK) {
+        UINT what = (UINT)LOWORD(lparam);
+        if (what == WM_LBUTTONUP || what == WM_RBUTTONUP) {
+            struct cee_status *s = cee_win32_status_of((UINT)wparam);
+            if (s != NULL) {
+                cee_win32_status_clicked(s);
+            }
+        }
+        return 0;
+    }
+    if (message == cee_win32_taskbar_created && message != 0) { /* Explorer started again: the icons are gone */
+        for (struct cee_status *s = cee_statuses; s != NULL; s = s->link) {
+            if (!s->scripted && s->native != NULL) {
+                cee_win32_status_show(s, NIM_ADD);
+            }
+        }
+        return 0;
+    }
+    return DefWindowProcW(hwnd, message, wparam, lparam);
+}
+
+static int32_t cee_native_status_open(struct cee_status *s) {
+    if (cee_win32_notify == NULL) {
+        HMODULE shell = LoadLibraryW(L"shell32.dll");
+        FARPROC p = shell != NULL ? GetProcAddress(shell, "Shell_NotifyIconW") : NULL;
+        if (p == NULL) {
+            return -CEE_WINDOW_UNSUPPORTED;
+        }
+        memcpy(&cee_win32_notify, &p, sizeof p);
+    }
+    if (cee_win32_status_hwnd == NULL) {
+        HINSTANCE instance = GetModuleHandleW(NULL);
+        WNDCLASSEXW c;
+        memset(&c, 0, sizeof c);
+        c.cbSize = sizeof c;
+        c.lpfnWndProc = cee_win32_status_proc;
+        c.hInstance = instance;
+        c.lpszClassName = cee_win32_status_class;
+        RegisterClassExW(&c); /* a second runtime in the process may have registered it */
+        cee_win32_status_hwnd = CreateWindowExW(WS_EX_TOOLWINDOW, cee_win32_status_class, L"", WS_POPUP, 0, 0, 0, 0,
+                                                NULL, NULL, instance, NULL); /* never shown */
+        if (cee_win32_status_hwnd == NULL) {
+            return -CEE_WINDOW_RESOURCES;
+        }
+        cee_win32_taskbar_created = RegisterWindowMessageW(L"TaskbarCreated");
+    }
+    struct cee_win32_status *n = (struct cee_win32_status *)ceesafe_platform_alloc_zeroed(sizeof *n);
+    if (n == NULL) {
+        return -CEE_WINDOW_RESOURCES;
+    }
+    n->uid = cee_win32_status_next++;
+    s->native = n;
+    if (!cee_win32_status_show(s, NIM_ADD)) {
+        s->native = NULL;
+        ceesafe_platform_free(n);
+        return -CEE_WINDOW_RESOURCES;
+    }
+    return 0;
+}
+
+static void cee_native_status_close(struct cee_status *s) {
+    struct cee_win32_status *n = (struct cee_win32_status *)s->native;
+    if (n == NULL) {
+        return;
+    }
+    if (n->added) {
+        NOTIFYICONDATAW data;
+        memset(&data, 0, sizeof data);
+        data.cbSize = sizeof data;
+        data.hWnd = cee_win32_status_hwnd;
+        data.uID = n->uid;
+        cee_win32_notify(NIM_DELETE, &data);
+    }
+    if (n->icon != NULL) {
+        DestroyIcon(n->icon);
+    }
+    s->native = NULL;
+    ceesafe_platform_free(n);
+}
+
+/* The icon from a PNG's bytes at the small icon's size (16 pixels at the display's scale), drawn as it is: the tray
+   has no template images. An SF Symbol is macOS's: Unsupported. */
+static int32_t cee_native_status_icon(struct cee_status *s, int png, const uint8_t *bytes, size_t length,
+                                      int template_image) {
+    (void)template_image;
+    struct cee_win32_status *n = (struct cee_win32_status *)s->native;
+    if (!png || length > 0x7fffffffu) {
+        return -CEE_WINDOW_UNSUPPORTED;
+    }
+    int side = GetSystemMetrics(SM_CXSMICON);
+    HICON icon = CreateIconFromResourceEx((PBYTE)bytes, (DWORD)length, TRUE, 0x00030000, side, side,
+                                          LR_DEFAULTCOLOR);
+    if (icon == NULL) {
+        return -CEE_WINDOW_UNSUPPORTED;
+    }
+    HICON old = n->icon;
+    n->icon = icon;
+    cee_win32_status_show(s, NIM_MODIFY);
+    if (old != NULL) {
+        DestroyIcon(old);
+    }
+    return 0;
+}
+
+/* The tooltip: the tray shows no text beside an icon (§2.1); 127 UTF-16 units at most, cut on a whole character. */
+static void cee_native_status_title(struct cee_status *s, const uint8_t *text, size_t length) {
+    struct cee_win32_status *n = (struct cee_win32_status *)s->native;
+    char *copy = (char *)ceesafe_platform_alloc(length + 1u);
+    if (copy == NULL) {
+        return;
+    }
+    memcpy(copy, text, length);
+    copy[length] = '\0';
+    wchar_t *wide = cee_win32_wide(copy);
+    ceesafe_platform_free(copy);
+    memset(n->tip, 0, sizeof n->tip);
+    if (wide != NULL) {
+        size_t k = 0;
+        while (wide[k] != 0 && k < 127u) {
+            k++;
+        }
+        if (k == 127u && wide[k] != 0 && wide[k - 1] >= 0xD800 && wide[k - 1] <= 0xDBFF) {
+            k--; /* not half a surrogate pair */
+        }
+        memcpy(n->tip, wide, k * sizeof(wchar_t));
+        ceesafe_platform_free(wide);
+    }
+    cee_win32_status_show(s, NIM_MODIFY);
+}
+
+/* The menu is built at each click, from the copy the status item keeps. */
+static int32_t cee_native_status_menu(struct cee_status *s) {
+    (void)s;
+    return 0;
+}
+
+/* The thread's messages with no window of the program's open: the tray's clicks reach the hidden window. */
+static void cee_native_status_pump(void) {
+    MSG message;
+    for (int k = 0; k < 256 && PeekMessageW(&message, NULL, 0, 0, PM_REMOVE); k++) {
+        TranslateMessage(&message);
+        DispatchMessageW(&message);
+    }
+}
+
+static void cee_native_status_wait(double seconds) { cee_native_wait_any(seconds); }
 
 /* File dialogs (ADR 0146): the common item dialogs, through COM. ole32.dll is loaded with LoadLibraryW like imm32.dll,
    so no program needs a link flag; the class and interface ids are written here, so no uuid library is needed. */
@@ -26017,8 +26266,12 @@ static void cee_status_note(struct cee_status *s, const char *what, const uint8_
 
 void *ceesafe_status_open(int32_t *error) {
     *error = 0;
+#if defined(CEE_WINDOW_CLAIMS_THREAD)
+    if (!cee_window_claim_thread()) { /* ADR 0201: as a window's open, the first makes its thread the window thread */
+#else
     if (!cee_window_on_main_thread()) {
-        *error = CEE_WINDOW_UNSUPPORTED;
+#endif
+        *error = CEE_WINDOW_NOT_MAIN_THREAD;
         return NULL;
     }
     struct cee_status *s = (struct cee_status *)ceesafe_platform_alloc_zeroed(sizeof *s);

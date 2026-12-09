@@ -1,8 +1,10 @@
 # ADR 0334 — Status items: an icon in the menu bar or the tray, its menu, and a program with no window open
 
-- Status: **Proposed**, 2026-12-09. Asked for by the ceevpn session at the owner's request: a VPN client that lives in
-  the menu bar (its state, Connect and Disconnect) and opens a CeeUI window only for its settings. ADR 0334 is claimed
-  with the other CeeSafe sessions (ceetls-c2 holds 0332 and 0333).
+- Status: **Accepted** by the owner, 2026-12-09 ("ADR 0334 accepted, go ahead", said in the ceevpn session and
+  relayed from it), with §5 answered as recommended; implemented the same day on the branch `adr/0334-status-items`
+  (§6). Asked for by the ceevpn session at the owner's request: a VPN client that lives in the menu bar (its state,
+  Connect and Disconnect) and opens a CeeUI window only for its settings. ADR 0334 is claimed with the other CeeSafe
+  sessions (ceetls-c2 holds 0332 and 0333).
 - Scope:
   - `lib/std/window.cee`: `StatusItem`; `Window.waitAny`'s wait with no window open.
   - `runtime/hosted/ceesafe_rt_window.c`: the status item on macOS (NSStatusItem, NSMenu) and Windows
@@ -62,8 +64,9 @@ loop {
 ```
 
 - **`StatusItem.create() -> Result<StatusItem, WindowError>`** puts an item with no icon and no title in the menu bar
-  (at the left of the others, as macOS adds them) or the tray. `Unsupported` on iOS, Android, Linux (§5), in the
-  interpreter, and on any thread but the program's first; `Resources` if the system refused it. A program may have
+  (at the left of the others, as macOS adds them) or the tray. `Unsupported` on iOS, Android, Linux (§5) and in the
+  interpreter; `NotMainThread` off the window thread, which a status item claims as `Window.open` does (ADR 0201);
+  `Resources` if the system refused it. A program may have
   more than one. **Dropping it** removes it.
 - **`setSymbol(name: StringView) -> Result<void, WindowError>`**: an SF Symbol by name, drawn as a template (macOS
   11 and later). `Unsupported` on Windows and for a name the system does not know (the icon is then unchanged).
@@ -155,3 +158,39 @@ checks the native calls on macOS and Windows, as for menus.
 2. **Windows' title.** As the tooltip (recommended): the tray has no text beside an icon.
 3. **The activation policy.** Switched as windows open and close (recommended), or accessory for as long as a status
    item exists, the window brought to front without a Dock icon.
+
+## 6. Implementation (2026-12-09)
+
+- **lib/std** (`window.cee`): `StatusItem` as §2.1, over seven runtime calls (`ceesafe_status_open`, `_close`,
+  `_set_icon`, `_set_title`, `_set_menu`, `_choice`, `_waker`). `create` claims the window thread as `Window.open`
+  does (ADR 0201), and is `NotMainThread` off it: on Windows and Linux no thread is the window thread before the first
+  open, so a program whose first call is `StatusItem.create` would otherwise have none.
+- **The runtime** (`ceesafe_rt_window.c`): status items are a list beside the open windows, each with a wake id from
+  the windows' sequence; `ceesafe_window_wake` looks there too, and `waitAny` counts their choices and wakes as it does
+  windows'. With no window of its own open, `waitAny` takes the system's events itself (`cee_native_status_pump`) and
+  waits on them (`cee_native_status_wait`).
+  - **macOS:** an `NSStatusItem` of variable length; its button's image (`imageWithSystemSymbolName:` or
+    `initWithData:`, 18 points high, `setTemplate:`), title (`NSImageLeft` with a title) and target (a
+    `CeeSafeStatusTarget` per item, whose `click:` is a choice of 0); an `NSMenu` with `setAutoenablesItems:` off,
+    whose items send `choose:` with their id as the tag. `cee_mac_status_policy` sets the activation policy at each
+    status item's create and drop and each window's open and close (a panel does not count), and activates the program
+    when a window opens; AppKit is loaded as an accessory when a status item loads it, so no Dock icon shows even for
+    a moment.
+  - **Windows:** `Shell_NotifyIconW` from shell32.dll, loaded at first use, on a hidden top-level window
+    (`CeeSafeStatusItems`) that receives the icons' callback message and `TaskbarCreated`. Each item's uID tells them
+    apart. The icon is `CreateIconFromResourceEx` of the PNG at `SM_CXSMICON`; the application's icon until one is
+    set. A click builds the menu from the item's copy and runs `TrackPopupMenuEx` with `TPM_RETURNCMD`.
+  - **Scripted** (§2.6): `CEESAFE_STATUS_SCRIPT`'s ids, one whenever none is queued, a choice the user could not make
+    passed over; each change a line of `CEESAFE_STATUS_DUMP`. A script line was not added: a status item has no
+    window, and its script would have no frame to belong to.
+- **The interpreter** (`src/interpreter/io.cee`): `ceesafe_status_open` is `Unsupported`; no other call is reachable.
+- **Tests:** `tools/window_check.py`'s status items step (scripted: the choices, a refused PNG and a refused menu of
+  two top-level menus, a waker from another thread, the dump).
+- **Checked by hand:**
+  - macOS 27 (arm64): the item and its title in the menu bar; through System Events, Connect (the menu then shows
+    Connected, a checked Disconnect, the status line disabled), Settings… (a window: the program is `Foreground` and
+    in front; closed, `UIElement` again and still running) and Quit; a wake from another thread ends a 5 s `waitAny`
+    after 300 ms, natively and scripted.
+  - Windows 11 (arm64, MSVC; run in the signed-in session): the icon from a PNG, `setSymbol` `Unsupported`, the
+    wake, a click with no menu (id 0), and the menu's Disconnect and Quit chosen with the keyboard. The runtime
+    compiles with `cl /std:c11 /W3 /WX`.

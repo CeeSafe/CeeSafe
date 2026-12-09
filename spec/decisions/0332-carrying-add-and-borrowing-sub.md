@@ -1,6 +1,7 @@
 # ADR 0332 — Carry and borrow: `x.carryingAdd(y, carry)` and `x.borrowingSub(y, borrow)`
 
-- Status: **Proposed** 2026-12-09.
+- Status: **Accepted** by the owner, 2026-12-09 ("I accept ADRs 0332 and 0333 as written"), §6's questions as
+  proposed. Proposed the same day.
 - Raised by ceetls (`~/dev/CeeSafeApps/ceetls`, docs/decisions/0005-performance.md §4 question 6 and §6), whose
   owner accepted that ADR on 2026-12-09: compiler work found on the way goes to a CeeSafe ADR. ADR 0092 §4 left
   these two methods for later.

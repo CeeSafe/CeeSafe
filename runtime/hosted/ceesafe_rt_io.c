@@ -6957,28 +6957,44 @@ CEE_AESGCM_TARGET static inline cee_v128 cee_gh_update(cee_v128 y, const cee_v12
     return y;
 }
 
-/* The counter block: the 12-byte nonce, then the counter, big-endian. */
-static inline void cee_aesgcm_counter(uint8_t *block, const uint8_t *nonce, uint32_t counter) {
+/* The 12-byte nonce and a zero counter, as one vector: each counter block is made from it in a register. A block
+ * written a byte at a time and read back as one 16-byte load waits for its stores to reach the cache (the store
+ * cannot be forwarded): through 0.95.72 that was about half of the CTR pass's time on x86-64. */
+CEE_AESGCM_TARGET static inline cee_v128 cee_aesgcm_nonce(const uint8_t *nonce) {
+    uint8_t block[16];
     ceesafe_mem_copy(block, nonce, 12u);
+    ceesafe_mem_set(block + 12, 0, 4u);
+    return cee_v_load(block);
+}
+
+/* The counter block: `base` (cee_aesgcm_nonce's) with the counter in its last four bytes, big-endian. */
+CEE_AESGCM_TARGET static inline cee_v128 cee_aesgcm_counter(cee_v128 base, uint32_t counter) {
+    uint32_t big = (counter >> 24) | ((counter >> 8) & 0xFF00u) | ((counter << 8) & 0xFF0000u) | (counter << 24);
+#if defined(CEE_AESGCM_X86)
+    return _mm_or_si128(base, _mm_slli_si128(_mm_cvtsi32_si128((int)big), 12));
+#elif defined(__ARM_BIG_ENDIAN)
+    uint8_t block[16];
+    cee_v_store(block, base);
     block[12] = (uint8_t)(counter >> 24);
     block[13] = (uint8_t)(counter >> 16);
     block[14] = (uint8_t)(counter >> 8);
     block[15] = (uint8_t)counter;
+    return cee_v_load(block);
+#else
+    return vreinterpretq_u8_u32(vsetq_lane_u32(big, vreinterpretq_u32_u8(base), 3));
+#endif
 }
 
 /* CTR mode from counter 2 on, in place: eight blocks at a time, then one at a time. */
 CEE_AESGCM_TARGET static inline void cee_aesgcm_ctr(const cee_v128 *rk, uint32_t nr, const uint8_t *nonce,
     uint8_t *data, uint64_t length) {
-    uint8_t block[16];
     uint8_t stream[16];
+    cee_v128 base = cee_aesgcm_nonce(nonce);
     cee_v128 b[8];
     uint32_t counter = 2u;
     uint32_t i;
     while (length >= 128u) {
-        for (i = 0u; i < 8u; i++) {
-            cee_aesgcm_counter(block, nonce, counter + i);
-            b[i] = cee_v_load(block);
-        }
+        for (i = 0u; i < 8u; i++) { b[i] = cee_aesgcm_counter(base, counter + i); }
         cee_aes_block8(rk, nr, b);
         for (i = 0u; i < 8u; i++) { cee_v_store(data + 16u * i, cee_v_xor(cee_v_load(data + 16u * i), b[i])); }
         counter += 8u;
@@ -6986,15 +7002,13 @@ CEE_AESGCM_TARGET static inline void cee_aesgcm_ctr(const cee_v128 *rk, uint32_t
         length -= 128u;
     }
     while (length >= 16u) {
-        cee_aesgcm_counter(block, nonce, counter);
-        cee_v_store(data, cee_v_xor(cee_v_load(data), cee_aes_block(rk, nr, cee_v_load(block))));
+        cee_v_store(data, cee_v_xor(cee_v_load(data), cee_aes_block(rk, nr, cee_aesgcm_counter(base, counter))));
         counter += 1u;
         data += 16;
         length -= 16u;
     }
     if (length > 0u) {
-        cee_aesgcm_counter(block, nonce, counter);
-        cee_v_store(stream, cee_aes_block(rk, nr, cee_v_load(block)));
+        cee_v_store(stream, cee_aes_block(rk, nr, cee_aesgcm_counter(base, counter)));
         for (i = 0u; i < (uint32_t)length; i++) { data[i] ^= stream[i]; }
     }
 }
@@ -7017,8 +7031,8 @@ CEE_AESGCM_TARGET static inline void cee_aesgcm_tag(const cee_v128 *rk, uint32_t
     }
     y = cee_gh_mul(cee_v_xor(y, cee_gh_load(block)), h[0]);
     cee_gh_store(tag, y);
-    cee_aesgcm_counter(block, nonce, 1u);
-    cee_v_store(tag, cee_v_xor(cee_v_load(tag), cee_aes_block(rk, nr, cee_v_load(block))));
+    cee_v128 first = cee_aesgcm_counter(cee_aesgcm_nonce(nonce), 1u);
+    cee_v_store(tag, cee_v_xor(cee_v_load(tag), cee_aes_block(rk, nr, first)));
 }
 
 /* The key schedule of a key of `nk` words (8 for AES-256, 4 for AES-128), nk + 6 rounds: the nk + 7 round keys

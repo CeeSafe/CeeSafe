@@ -4121,6 +4121,29 @@ Diagnostics: none new.
     `CEESAFE_STATUS_SCRIPT` ("3,5"; one the user could not choose is passed over), one whenever none is queued, and
     writes each change to `CEESAFE_STATUS_DUMP` as a line (`open`, `symbol NAME`, `image N bytes`, `title TEXT`,
     `menu N items` then `item ID [disabled] [checked] TITLE` and `separator`, `close`).
+- **Video views** (ADR 0335). A `VideoView` is a video file played inside a window, in a layer under its pixels, as
+  call video's (ADR 0279): the program places it in a rectangle it leaves transparent and draws its own controls over
+  it. A move type; at most four at once; dropped, it stops and goes, and with nothing else under them the window's
+  pixels are opaque again.
+  - **`VideoView.open(window, path)`** is `Result<VideoView, WindowError>`: loaded and paused at the start, shown
+    nowhere yet. `Resources` when there is no file at `path`, or four are open; `NotMainThread` off the window
+    thread; `Unsupported` on Windows, Linux and FreeBSD (`VideoPlayer.show` and `Launcher.openFile` remain). A file
+    the system cannot play opens, and its `duration` stays null.
+  - **`v.place(box: WindowBox?)`**: the rectangle in points from the window's top left; the video fitted inside at
+    its own shape, centred (black around it on iOS and macOS); null hides it.
+  - **`v.play()`** (from the start again after the end), **`v.pause()`**, **`v.seek(milliseconds)`** (clamped to the
+    length; exact on iOS and macOS, the closest frame on Android), playing or paused as it was.
+  - **`v.position()`** is `u64` and **`v.duration()`** `u64?` (null until known), in milliseconds; **`v.playing()`**
+    and **`v.ended()`** (from the end until the next `play` or `seek`) are `bool`. None blocks; there are no events, so
+    a program that shows the time played redraws while it plays.
+  - **iOS and macOS:** `AVPlayer` and `AVPlayerLayer` (`AVLayerVideoGravityResizeAspect`) in the window's host layer,
+    under a call's layers. iOS's audio session is Playback while a view plays, outside a call, and its category before
+    comes back when nothing plays.
+  - **Android:** `MediaPlayer` on a `SurfaceView` in the parent behind the window that call video uses (`Under`),
+    fitted inside the box from the video's size; media audio.
+  - **Scripted:** a scripted window's views take any file that is there; the length is `CEESAFE_VIDEO_LENGTH` ms
+    (default 10000), the position moves with the clock while playing, and each call is a line of
+    `CEESAFE_VIDEO_DUMP` (`open PATH`, `place X Y W H`, `hide`, `play`, `pause`, `seek MS`, `close`).
 - **File dialogs** (ADR 0146). `FileDialog`'s static functions run the system's dialog, modal, and return when the
   user answers:
   - `FileDialog.openFile(window: borrow mut Window, title: StringView, extensions: StringView)` is

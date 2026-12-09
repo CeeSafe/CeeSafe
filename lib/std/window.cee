@@ -3123,7 +3123,7 @@ public struct VideoView {
     /// Goes to `milliseconds` from the start (at most the length), playing or paused as it was.
     /// Safety: the runtime hands the order to the player.
     public fn seek(borrow mut this, milliseconds: u64) {
-        let at: i64 = if (milliseconds > 0x7FFFFFFFFFFF) 0x7FFFFFFFFFFF else milliseconds as i64;
+        let at: i64 = if (milliseconds > 0x7FFFFFFFFFFF) 0x7FFFFFFFFFFF else truncate<i64>(milliseconds);
         unsafe { ceesafe_video_view_set(this.handle, 2, at); }
     }
 
@@ -3131,7 +3131,7 @@ public struct VideoView {
     /// Safety: the runtime reads the player's state.
     public fn position(borrow this) -> u64 {
         let at = unsafe { ceesafe_video_view_get(this.handle, 0) };
-        return if (at < 0) 0 else at as u64;
+        return if (at < 0) 0 else truncate<u64>(at);
     }
 
     /// The video's length in milliseconds; null until the system knows it.
@@ -3141,7 +3141,7 @@ public struct VideoView {
         if (length < 0) {
             return null;
         }
-        return Some(length as u64);
+        return Some(truncate<u64>(length));
     }
 
     /// Whether it plays: false while paused, and from its end.

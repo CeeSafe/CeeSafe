@@ -9,7 +9,7 @@
   - `lib/std/window.cee`: `VideoView`.
   - `runtime/hosted/ceesafe_rt_window.c`: the view on iOS and macOS (AVPlayer and AVPlayerLayer), and on Android
     (`runtime/android/org/ceesafe/window/Film.java`: MediaPlayer on a SurfaceView); the scripted view.
-  - The interpreter's table of runtime calls (`src/interpreter/io.cee`): `Unsupported`.
+  - The interpreter needs nothing: a `VideoView` needs a `Window`, which the interpreter cannot open.
   - Documentation: type-system.md §26.13, `spec/api/std.md` (generated).
   - Tests: `tools/window_check.py`.
 
@@ -50,10 +50,9 @@ let done = video.ended();                        // the end was reached (and not
 ```
 
 - **`VideoView.open(window, path)`** is `Result<VideoView, WindowError>`: the file at `path`, loaded, paused at its
-  start, not yet shown. `Resources` when there is no file there, or the system cannot play it (a file the system
-  rejects at once; one it rejects while loading shows nothing, and its `duration` stays null). `Unsupported` on
-  Windows, Linux, FreeBSD and in the interpreter (§5); `NotMainThread` off the window thread. A window has at most
-  four at once (`Resources` past that).
+  start, not yet shown. `Resources` when there is no file there, or four are open already (in the program);
+  a file the system cannot play opens, shows nothing, and its `duration` stays null. `Unsupported` on Windows, Linux
+  and FreeBSD (§5); `NotMainThread` off the window thread.
 - **`place(box: WindowBox?)`**: the rectangle of the window, in points from its top left, where the video shows,
   fitted inside it at its own shape (never cut) and centred, the rest of the rectangle black; null hides it. It is
   a layer under the window's pixels, as ADR 0279's: CeeUI leaves the rectangle transparent (alpha 0) and draws over
@@ -122,3 +121,24 @@ stopping at a pause; the end; the dump. Checked by hand on the iPhone, the Mac a
    `Unsupported` there too). A later ADR, with call video's.
 2. **Several at once:** up to four per window (a chat's inline videos, later), though Marivil shows one.
 3. **iOS's ring switch:** a video plays its sound on silent (Playback), as MAUI's and every video app's do.
+
+## 6. Implementation (2026-12-09)
+
+- **lib/std** (`window.cee`): `VideoView` over five runtime calls (`ceesafe_video_view_open`, `_place`, `_set`, `_get`,
+  `_close`); `set` and `get` are `@effects()` (they hand an order to the player or read its state, and never wait).
+- **The runtime** (`ceesafe_rt_window.c`): a table of four views. A scripted window's are the runtime's own (§2.4).
+  - **iOS and macOS:** AVFoundation through the voice notes' loader. The `AVPlayer` (`actionAtItemEnd` Pause) and its
+    `AVPlayerLayer` are made where `open` is called; the layer is inserted at index 0 of call video's host layer, its
+    frame set and the window's pixels given their alpha (`cee_video_content`) on the main thread. The state is read
+    from the item's `status` and `duration` and the player's `currentTime` and `rate` (`CMTime` through
+    `objc_msgSend_stret` on Intel Macs); the end is the time at the length with the rate 0. A seek has no tolerance.
+    Closing makes the pixels opaque again only when no other view is placed and no call video runs.
+  - **Android:** `Film.java`: four slots of a `MediaPlayer` (`USAGE_MEDIA`, `CONTENT_TYPE_MOVIE`, `prepareAsync`; a
+    play or seek before it is prepared is kept and done then) and a `SurfaceView` added first to `Under.java`'s parent
+    (under call video's), fitted from `onVideoSizeChanged`. `Under.java` is call video's parent behind the window,
+    taken out of `CallVideo.java` and counted, so the window stays translucent while either uses it.
+- **Tests:** `tools/window_check.py`'s video views step (scripted).
+- **Checked by hand:** macOS 27 (arm64): a 6 s H.264 clip with sound in a 600 by 380 box of a 640 by 480 window
+  whose frame is transparent but for a bar: fitted with black above and below, the bar drawn over it; played, sought
+  to 4 s, paused (the position held), played again, and ended at 6000 ms. The runtime compiles with `-Werror` for
+  macOS (arm64 and x86_64), iOS and Android. Marivil's viewer: its app test, through its host's interface.

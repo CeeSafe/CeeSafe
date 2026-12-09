@@ -230,6 +230,7 @@
 - [struct IncomingCallEvent](#struct-incomingcallevent)
 - [struct IncomingCalls](#struct-incomingcalls)
 - [struct VideoPlayer](#struct-videoplayer)
+- [struct VideoView](#struct-videoview)
 - [enum ScanState](#enum-scanstate)
 - [struct CodeScanner](#struct-codescanner)
 
@@ -10656,6 +10657,112 @@ public fn show(window: borrow mut Window, path: StringView) -> Result<void, Wind
 
 Plays the video at `path` until the user closes the player. `Resources` when there is no file there or it
 cannot be played.
+
+## struct VideoView
+
+```ceesafe
+@noncopy
+public struct VideoView {
+    drop { … }
+}
+```
+
+A video file played inside a window, under the program's own controls (§26.13, ADR 0335): a layer under the
+window's pixels, in a rectangle the program places and leaves transparent, as call video's (ADR 0279). It plays
+with its sound; the program draws the controls (play, pause, a scrubber) and reads the time played while it
+redraws. iOS and macOS: AVPlayer and AVPlayerLayer; Android: MediaPlayer on a SurfaceView. Windows, Linux,
+FreeBSD and the interpreter: `Unsupported` (`VideoPlayer.show` or `Launcher.openFile` play it there). A scripted
+window has a scripted view (ADR 0335 §2.4).
+
+```
+var video = VideoView.open(mut window, "clip.mp4")?;
+video.place(Some(WindowBox { x: 0, y: 62, width: 390, height: 600 }));
+video.play();
+// each frame: draw the transport over the box, from video.position() and video.duration()
+```
+
+### VideoView.open
+
+```ceesafe
+public fn open(window: borrow mut Window, path: StringView) -> Result<VideoView, WindowError>
+```
+
+The video at `path`, loaded, paused at its start, shown nowhere yet. `Resources` when there is no file there
+or the system will not play it, or the window has four already; `NotMainThread` off the window thread.
+Safety: the runtime reads `path`'s bytes; the view it gives is given back once (drop).
+
+### VideoView.place
+
+```ceesafe
+public fn place(borrow mut this, box: WindowBox?)
+```
+
+Where the video shows, in points from the window's top left: fitted inside the box at its own shape, centred,
+the rest black; null hides it. CeeUI leaves the box transparent and draws over it.
+Safety: the runtime moves its layer.
+
+### VideoView.play
+
+```ceesafe
+public fn play(borrow mut this)
+```
+
+Plays from where it is, with its sound; at its end, from the start.
+Safety: the runtime hands the order to the player.
+
+### VideoView.pause
+
+```ceesafe
+public fn pause(borrow mut this)
+```
+
+Stops where it is.
+Safety: the runtime hands the order to the player.
+
+### VideoView.seek
+
+```ceesafe
+public fn seek(borrow mut this, milliseconds: u64)
+```
+
+Goes to `milliseconds` from the start (at most the length), playing or paused as it was.
+Safety: the runtime hands the order to the player.
+
+### VideoView.position
+
+```ceesafe
+public fn position(borrow this) -> u64
+```
+
+The time played, in milliseconds.
+Safety: the runtime reads the player's state.
+
+### VideoView.duration
+
+```ceesafe
+public fn duration(borrow this) -> u64?
+```
+
+The video's length in milliseconds; null until the system knows it.
+Safety: the runtime reads the player's state.
+
+### VideoView.playing
+
+```ceesafe
+public fn playing(borrow this) -> bool
+```
+
+Whether it plays: false while paused, and from its end.
+Safety: the runtime reads the player's state.
+
+### VideoView.ended
+
+```ceesafe
+public fn ended(borrow this) -> bool
+```
+
+Whether it reached its end, with no `play` or `seek` since.
+Safety: the runtime reads the player's state.
 
 ## enum ScanState
 

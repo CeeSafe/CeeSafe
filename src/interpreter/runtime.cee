@@ -1734,7 +1734,9 @@ fn builtin(
         let x = argument(it, c, n, frame, arguments, 0)?.bits(0, size)?;
         let y = argument(it, c, n, frame, arguments, 1)?.bits(0, size)?;
         let k = argument(it, c, n, frame, arguments, 2)?.bits(0, size)? & 1;
-        let (value, out) = carryArithmetic(b == bfIntCarryingAdd(), x, y, k, (size * 8) as u64);
+        let carried = carryArithmetic(b == bfIntCarryingAdd(), x, y, k, (size * 8) as u64);
+        let value = carried.value;
+        let out = carried.out;
         var bytes = [0u8; 16];
         for (i in 0..size) {
             bytes[i] = truncate<u8>(value >> ((8 * i) as u64));
@@ -1829,22 +1831,29 @@ fn overflowMethod(
     return fromInteger(c, if (above) intMax(c, t) else intMin(c, t), t);
 }
 
+/// `carryArithmetic`'s result and carry out: a struct, not a tuple, since the release stage 0 (0.95.10) builds this
+/// file and has no tuples.
+struct Carried {
+    value: u64;
+    out: u64;
+}
+
 /// `x + y + k` (`add`) or `x - y - k` for unsigned operands of `width` bits and `k` 0 or 1 (ADR 0332): the result
 /// modulo 2^width and the carry or borrow out, 0 or 1.
-fn carryArithmetic(add: bool, x: u64, y: u64, k: u64, width: u64) -> (u64, u64) {
+fn carryArithmetic(add: bool, x: u64, y: u64, k: u64, width: u64) -> Carried {
     if (width < 64) {
         let mask = (1u64 << width) - 1;
         let wide = if (add) x + y + k else x.wrappingSub(y).wrappingSub(k);
-        return (wide & mask, (wide >> width) & 1);
+        return Carried { value: wide & mask, out: (wide >> width) & 1 };
     }
     if (add) {
         let s1 = x.wrappingAdd(y);
         let s2 = s1.wrappingAdd(k);
-        return (s2, if (s1 < x || s2 < s1) 1u64 else 0u64);
+        return Carried { value: s2, out: if (s1 < x || s2 < s1) 1u64 else 0u64 };
     }
     let d1 = x.wrappingSub(y);
     let d2 = d1.wrappingSub(k);
-    return (d2, if (x < y || d1 < k) 1u64 else 0u64);
+    return Carried { value: d2, out: if (x < y || d1 < k) 1u64 else 0u64 };
 }
 
 /// `x.mulHigh(y)` (ADR 0092) for a type of `bits` bits: floor(x * y / 2^bits). The magnitudes' product is built from

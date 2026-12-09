@@ -275,6 +275,13 @@ fn bfFilePunchHole() -> u32 => 183;
 /// `f.syncDataOrdered()` (ADR 0323): durable against a crash of the process or the system, ordered against a power
 /// loss (`F_BARRIERFSYNC` on Apple systems; `syncData` elsewhere).
 fn bfFileSyncDataOrdered() -> u32 => 184;
+/// `Secret.barrier(x)` (ADR 0324): `x` unchanged, through an empty `asm` the C compiler cannot see through, so it
+/// cannot rebuild a select or a branch from a mask.
+fn bfSecretBarrier() -> u32 => 185;
+/// `x.carryingAdd(y, carry)` (ADR 0332): `x + y + (carry & 1)` modulo 2^bits and the carry out, 0 or 1, as a tuple.
+fn bfIntCarryingAdd() -> u32 => 186;
+/// `x.borrowingSub(y, borrow)` (ADR 0332): `x - y - (borrow & 1)` modulo 2^bits and the borrow out, 0 or 1.
+fn bfIntBorrowingSub() -> u32 => 187;
 
 /// Whether `b` is one of ADR 0075 §2.1's file builtins, or a later open of a file for reading and writing.
 fn isDurableFileBuiltin(b: u32) -> bool =>
@@ -469,6 +476,9 @@ fn builtinFunctionName(index: u32) -> StringView => match (index) {
     182 => "U8x16Bytes",
     183 => "FilePunchHole",
     184 => "FileSyncDataOrdered",
+    185 => "SecretBarrier",
+    186 => "IntCarryingAdd",
+    187 => "IntBorrowingSub",
     1000 => "AsyncPark",
     1001 => "AsyncSpawn",
     1002 => "AsyncScopeWait",

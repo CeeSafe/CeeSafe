@@ -1577,7 +1577,7 @@ fn synthCall(
                                     return checkAsyncCall(c, member, arguments, expected, span);
                                 }
                                 if (b == builtinSecret()) {
-                                    return checkSecretWipe(c, member, arguments, span); // ADR 0197 §2.2
+                                    return checkSecretFunction(c, member, arguments, expected, span); // ADRs 0197 §2.2, 0324
                                 }
                                 if (b == builtinFile() || b == builtinTcpListener() || b == builtinTcpStream()) {
                                     return checkResourceFunction(c, b, member, arguments, span);

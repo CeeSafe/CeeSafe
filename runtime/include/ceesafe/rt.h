@@ -567,6 +567,106 @@ static inline int64_t cee_mul_high_i64(int64_t a, int64_t b) { return (int64_t)(
 CEE_MULHIGH_SIGNED(int64_t, i64, uint64_t, u64)
 #endif
 
+/* Secret.barrier (ADR 0324, type-system.md §42.5): x unchanged, but the C compiler can no longer see what it is, so it
+   cannot rebuild a select or a branch from a mask. GCC and clang: an empty asm with the value in a register, which
+   costs no instruction. Elsewhere (MSVC): a store to and a load from a volatile local, as ceesafe_wipe does for cl. */
+#if defined(__GNUC__) || defined(__clang__)
+#define CEE_BARRIER(T, S)                                                                              \
+    static inline T ceesafe_barrier_##S(T x) {                                                         \
+        __asm__("" : "+r"(x));                                                                         \
+        return x;                                                                                      \
+    }
+#else
+#define CEE_BARRIER(T, S)                                                                              \
+    static inline T ceesafe_barrier_##S(T x) {                                                         \
+        volatile T v = x;                                                                              \
+        return v;                                                                                      \
+    }
+#endif
+CEE_BARRIER(uint8_t, u8)
+CEE_BARRIER(uint16_t, u16)
+CEE_BARRIER(uint32_t, u32)
+CEE_BARRIER(uint64_t, u64)
+
+/* carryingAdd and borrowingSub (ADR 0332, type-system.md §6): a + b + (c & 1) and a - b - (c & 1) modulo 2^bits, the
+   carry or borrow out (0 or 1) written through the pointer. Below 64 bits, in a wider type. At 64 bits, what compiles
+   to one add-with-carry: x86-64's _addcarry_u64 and _subborrow_u64 (GCC, clang, MSVC); clang's and GCC 14's
+   __builtin_addcll and __builtin_subcll; a 128-bit sum; else the bits of the operands and the result. Every form is
+   free of branches. */
+#define CEE_CARRY_NARROW(T, S, W, BITS)                                                                \
+    static inline T cee_carrying_add_##S(T a, T b, T c, T *carry) {                                    \
+        W s = (W)a + (W)b + (W)(c & 1u);                                                               \
+        *carry = (T)(s >> (BITS));                                                                     \
+        return (T)s;                                                                                   \
+    }                                                                                                  \
+    static inline T cee_borrowing_sub_##S(T a, T b, T c, T *borrow) {                                  \
+        W d = (W)a - (W)b - (W)(c & 1u);                                                               \
+        *borrow = (T)((d >> (BITS)) & 1u);                                                             \
+        return (T)d;                                                                                   \
+    }
+CEE_CARRY_NARROW(uint8_t, u8, uint32_t, 8)
+CEE_CARRY_NARROW(uint16_t, u16, uint32_t, 16)
+CEE_CARRY_NARROW(uint32_t, u32, uint64_t, 32)
+#if (defined(__x86_64__) || defined(_M_X64)) && !defined(_M_ARM64EC)
+#if defined(_MSC_VER) && !defined(__clang__)
+#include <intrin.h>
+#else
+#include <immintrin.h>
+#endif
+static inline uint64_t cee_carrying_add_u64(uint64_t a, uint64_t b, uint64_t c, uint64_t *carry) {
+    unsigned long long r;
+    *carry = _addcarry_u64((unsigned char)(c & 1u), a, b, &r);
+    return (uint64_t)r;
+}
+static inline uint64_t cee_borrowing_sub_u64(uint64_t a, uint64_t b, uint64_t c, uint64_t *borrow) {
+    unsigned long long r;
+    *borrow = _subborrow_u64((unsigned char)(c & 1u), a, b, &r);
+    return (uint64_t)r;
+}
+#elif defined(__has_builtin) && !defined(CEE_NO_ADDC)
+#if __has_builtin(__builtin_addcll) && __has_builtin(__builtin_subcll)
+#define CEE_CARRY_ADDC 1
+#endif
+#endif
+#if !(defined(__x86_64__) || defined(_M_X64)) || defined(_M_ARM64EC)
+#if defined(CEE_CARRY_ADDC)
+static inline uint64_t cee_carrying_add_u64(uint64_t a, uint64_t b, uint64_t c, uint64_t *carry) {
+    unsigned long long out;
+    uint64_t r = (uint64_t)__builtin_addcll(a, b, c & 1u, &out);
+    *carry = (uint64_t)out;
+    return r;
+}
+static inline uint64_t cee_borrowing_sub_u64(uint64_t a, uint64_t b, uint64_t c, uint64_t *borrow) {
+    unsigned long long out;
+    uint64_t r = (uint64_t)__builtin_subcll(a, b, c & 1u, &out);
+    *borrow = (uint64_t)out;
+    return r;
+}
+#elif defined(__SIZEOF_INT128__)
+static inline uint64_t cee_carrying_add_u64(uint64_t a, uint64_t b, uint64_t c, uint64_t *carry) {
+    cee_u128 s = (cee_u128)a + b + (c & 1u);
+    *carry = (uint64_t)(s >> 64);
+    return (uint64_t)s;
+}
+static inline uint64_t cee_borrowing_sub_u64(uint64_t a, uint64_t b, uint64_t c, uint64_t *borrow) {
+    cee_u128 d = (cee_u128)a - b - (c & 1u);
+    *borrow = (uint64_t)(d >> 64) & 1u;
+    return (uint64_t)d;
+}
+#else
+static inline uint64_t cee_carrying_add_u64(uint64_t a, uint64_t b, uint64_t c, uint64_t *carry) {
+    uint64_t s1 = a + b, s2 = s1 + (c & 1u);
+    *carry = (((a & b) | ((a | b) & ~s1)) >> 63) | (((s1 & (c & 1u)) | ((s1 | (c & 1u)) & ~s2)) >> 63);
+    return s2;
+}
+static inline uint64_t cee_borrowing_sub_u64(uint64_t a, uint64_t b, uint64_t c, uint64_t *borrow) {
+    uint64_t d1 = a - b, d2 = d1 - (c & 1u);
+    *borrow = (((~a & b) | (~(a ^ b) & d1)) >> 63) | (((~d1 & (c & 1u)) | (~(d1 ^ (c & 1u)) & d2)) >> 63);
+    return d2;
+}
+#endif
+#endif
+
 /* unsignedAbs (ADR 0063 §2.5): the magnitude in the unsigned type of the same width, so the minimum fits. */
 #define CEE_UNSIGNED_ABS(T, S, U) \
     static inline U cee_unsigned_abs_##S(T a) { return a < 0 ? (U)((U)0 - (U)a) : (U)a; }

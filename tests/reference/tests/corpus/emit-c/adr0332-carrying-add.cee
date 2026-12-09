@@ -1,0 +1,16 @@
+// carryingAdd and borrowingSub write the tuple's first item from rt.h's helper and its second through the helper's
+// pointer, one statement per call (ADR 0332 §2.2).
+
+fn main() -> i32 {
+    let a = [0xFFFF_FFFF_FFFF_FFFFu64, 1];
+    let b = [1u64, 2];
+    var carry: u64 = 0;
+    var total: u64 = 0;
+    for (i in 0..2usize) {
+        let (sum, out) = a[i].carryingAdd(b[i], carry);
+        total = total.wrappingAdd(sum);
+        carry = out;
+    }
+    let (d, borrowed) = 3u32.borrowingSub(4, 0);
+    return truncate<i32>(total + carry + d as u64 + borrowed as u64);
+}

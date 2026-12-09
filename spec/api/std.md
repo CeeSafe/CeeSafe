@@ -2407,6 +2407,49 @@ Whether two slices hold the same bytes, in time that depends on their lengths on
 wherever the first difference is. For tags, digests and tokens, where `==` would tell an attacker how much of a
 guess was right. Slices of different lengths are different.
 
+### ConstantTime.isZero
+
+```ceesafe
+public fn isZero(x: u64) -> u64
+```
+
+1 when `x` is 0, else 0, computed without a comparison and passed through `Secret.barrier` (ADR 0324 §2.2), so
+the C compiler cannot turn it into a branch.
+
+### ConstantTime.select
+
+```ceesafe
+public fn select(choice: u64, a: u64, b: u64) -> u64
+```
+
+`a` when `choice` is 1, `b` when it is 0 (only its lowest bit counts), through a mask the C compiler cannot see
+(ADR 0324 §2.2): no branch and no select it could make one of.
+
+### ConstantTime.selectU32
+
+```ceesafe
+public fn selectU32(choice: u32, a: u32, b: u32) -> u32
+```
+
+`select` for `u32` values.
+
+### ConstantTime.selectU8
+
+```ceesafe
+public fn selectU8(choice: u8, a: u8, b: u8) -> u8
+```
+
+`select` for bytes.
+
+### ConstantTime.selectBytes
+
+```ceesafe
+public fn selectBytes(choice: u8, a: Slice<u8>, b: Slice<u8>, into: SliceMut<u8>)
+```
+
+`into[i] = select(choice, a[i], b[i])` for every byte: `a` when `choice` is 1, `b` when it is 0. The three
+slices have the same length, which is public; a difference panics.
+
 ## interface HashKey
 
 ```ceesafe

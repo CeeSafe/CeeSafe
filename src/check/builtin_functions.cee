@@ -247,6 +247,50 @@ fn builtinArity(c: borrow mut Checker, arguments: Range, span: Span, usage: Stri
 /// N0365: `Secret.wipe` of a place whose type all zero bytes are not a value of (ADR 0197 §2.2).
 fn notZeroable() -> u32 => 365;
 
+/// N0366: `Secret.barrier` of a value that is not an unsigned integer (ADR 0324 §2.1).
+fn barrierNotUnsigned() -> u32 => 366;
+
+/// `Secret.barrier(x)` (ADR 0324) or `Secret.wipe(…)` (ADR 0197), by the member's name.
+fn checkSecretFunction(
+    c: borrow mut Checker,
+    member: u32,
+    arguments: Range,
+    expected: u32,
+    span: Span,
+) -> Result<u32, AllocError> {
+    let memberIdent = c.front.ast.idents[member as usize];
+    if (sameText(c.name(memberIdent.symbol), "barrier")) {
+        return checkSecretBarrier(c, arguments, expected, span);
+    }
+    return checkSecretWipe(c, member, arguments, span);
+}
+
+/// `Secret.barrier(x)` (ADR 0324 §2.1): `x`, of its own unsigned integer type, through a barrier the C compiler cannot
+/// see through. The argument is checked against the expected type, so a literal adapts. Pure (`@effects()`).
+fn checkSecretBarrier(c: borrow mut Checker, arguments: Range, expected: u32, span: Span) -> Result<u32, AllocError> {
+    if (arguments.count != 1) {
+        return builtinArity(c, arguments, span, "write 'Secret.barrier(x)', for an unsigned integer 'x'");
+    }
+    let syntax = c.front.ast.at(arguments, 0);
+    let value = checkExpr(c, syntax, expected)?;
+    if (c.isBottom(value)) {
+        return c.errorResult(span.start, span.end);
+    }
+    let typ = c.typeOf(value);
+    if (!c.types.is(typ, TypeKind.Integer) || c.types.info(typ).signed) {
+        let argumentSpan = c.front.ast.exprSpans[syntax as usize];
+        var message = Vector<u8>.create();
+        appendText(mut message, "'Secret.barrier' takes an unsigned integer, not ")?;
+        appendQuotedType(mut message, c, typ)?;
+        appendText(mut message, ": masks are unsigned (ADR 0324 §2.1)")?;
+        c.error(barrierNotUnsigned(), argumentSpan.start, argumentSpan.end, message)?;
+        return c.errorResult(span.start, span.end);
+    }
+    let values = [value];
+    let list = c.hir.list(values[..])?;
+    return c.expr(HirExpr.BuiltinCall(bfSecretBarrier(), list), typ, span.start, span.end);
+}
+
 /// `Secret.wipe(mut place)` and `Secret.wipe(mut bytes[..])` (ADR 0197 §2.2): the place, or the slice's elements, set
 /// to zero bytes through the runtime's `ceesafe_wipe`, which the C compiler keeps. The type must be zeroable
 /// (zeroablePart), so the place stays a value of its type and nothing is unsafe. Void, and pure (`@effects()`).
@@ -256,7 +300,7 @@ fn checkSecretWipe(c: borrow mut Checker, member: u32, arguments: Range, span: S
         var message = Vector<u8>.create();
         appendText(mut message, "'Secret' has no function ")?;
         appendQuotedName(mut message, c, memberIdent.symbol)?;
-        appendText(mut message, "; use 'Secret.wipe(mut place)' (ADR 0197 §2.2)")?;
+        appendText(mut message, "; use 'Secret.wipe(mut place)' (ADR 0197 §2.2) or 'Secret.barrier(x)' (ADR 0324)")?;
         c.error(undefinedName(), memberIdent.start, memberIdent.end, message)?;
         checkArgumentsLoosely(c, arguments)?;
         return c.errorResult(span.start, span.end);

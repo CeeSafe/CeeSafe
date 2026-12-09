@@ -1,6 +1,7 @@
 # ADR 0333 — Vectors of four `u32` and two `u64`: `U32x4` and `U64x2`
 
-- Status: **Proposed** 2026-12-09.
+- Status: **Accepted** by the owner, 2026-12-09 ("I accept ADRs 0332 and 0333 as written"), §6's questions as
+  proposed. Proposed the same day.
 - Raised by ceetls (`~/dev/CeeSafeApps/ceetls`, docs/decisions/0005-performance.md §4 question 5 and §6), whose
   owner accepted that ADR on 2026-12-09: if the C compilers do not vectorize ChaCha20's portable four-block code,
   ceetls proposes vector types for CeeSafe. They did not.

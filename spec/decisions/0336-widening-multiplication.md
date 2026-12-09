@@ -1,6 +1,7 @@
 # ADR 0336 — The whole product: `x.wideningMul(y)` and `x.carryingMulAdd(y, a, c)`
 
-- Status: **Proposed** 2026-12-09.
+- Status: **Accepted** by the owner, 2026-12-09 ("I accept ADR 0336 as written"), §6's questions as proposed.
+  Proposed the same day.
 - Raised by ceetls (`~/dev/CeeSafeApps/ceetls`, docs/decisions/0006-x86-performance.md, ask C2). Its owner accepted
   that ADR on 2026-12-09, and with it the rule that compiler work found on the way goes to a CeeSafe ADR. ADR 0092
   gave `mulHigh`; ADR 0332 gave the carries. This is the step between them.

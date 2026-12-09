@@ -316,6 +316,10 @@ fn bfLanesShl() -> u32 => 202;
 fn bfLanesShr() -> u32 => 203;
 /// Whether `b` is one of ADR 0333's vector builtins.
 fn isLanesBuiltin(b: u32) -> bool => b >= bfLanesOf() && b <= bfLanesShr();
+/// `x.wideningMul(y)` (ADR 0336): the whole product `x·y` as a tuple (low half, high half).
+fn bfIntWideningMul() -> u32 => 204;
+/// `x.carryingMulAdd(y, a, c)` (ADR 0336): `x·y + a + c`, which always fits in two halves, as (low, high).
+fn bfIntCarryingMulAdd() -> u32 => 205;
 
 /// Whether `b` is one of ADR 0075 §2.1's file builtins, or a later open of a file for reading and writing.
 fn isDurableFileBuiltin(b: u32) -> bool =>
@@ -529,6 +533,8 @@ fn builtinFunctionName(index: u32) -> StringView => match (index) {
     201 => "LanesRotateRight",
     202 => "LanesShl",
     203 => "LanesShr",
+    204 => "IntWideningMul",
+    205 => "IntCarryingMulAdd",
     1000 => "AsyncPark",
     1001 => "AsyncSpawn",
     1002 => "AsyncScopeWait",

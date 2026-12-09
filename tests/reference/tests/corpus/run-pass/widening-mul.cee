@@ -1,0 +1,120 @@
+// `x.wideningMul(y)` and `x.carryingMulAdd(y, a, c)` (ADR 0336, type-system.md §6): the whole product, and the
+// product plus two words, as (low half, high half) on every unsigned width. The corners' expected values were computed
+// in Python; random values are checked against wrappingMul, mulHigh and carryingAdd at 64 bits, and against a wider
+// type below.
+
+fn next(state: borrow mut u64) -> u64 {
+    var x = *state;
+    x = x ^ (x << 13);
+    x = x ^ (x >> 7);
+    x = x ^ (x << 17);
+    *state = x;
+    return x;
+}
+
+fn show(low: u64, high: u64) {
+    Console.writeLine(low);
+    Console.writeLine(high);
+}
+
+fn main() {
+    let max: u64 = 0xFFFF_FFFF_FFFF_FFFF;
+    {
+        let (low, high) = max.wideningMul(max);
+        show(low, high);
+    }
+    {
+        let (low, high) = max.carryingMulAdd(max, max, max);
+        show(low, high);
+    }
+    {
+        let (low, high) = 0u64.carryingMulAdd(0, max, max);
+        show(low, high);
+    }
+    {
+        let (low, high) = 0x1234_5678_9ABC_DEF0u64.wideningMul(0x0FED_CBA9_8765_4321);
+        show(low, high);
+    }
+    {
+        let (low, high) = 3u64.carryingMulAdd(5, 7, 11);
+        show(low, high);
+    }
+    {
+        let (low, high) = (1u64 << 63).wideningMul(2);
+        show(low, high);
+    }
+    {
+        let (low, high) = 255u8.carryingMulAdd(255, 255, 255);
+        show(low as u64, high as u64);
+    }
+    {
+        let (low, high) = 65535u16.wideningMul(65535);
+        show(low as u64, high as u64);
+    }
+    {
+        let (low, high) = 0xFFFF_FFFFu32.carryingMulAdd(0xFFFF_FFFF, 0xFFFF_FFFF, 0xFFFF_FFFF);
+        show(low as u64, high as u64);
+    }
+    var state: u64 = 0x9E37_79B9_7F4A_7C15;
+    var wrong: u32 = 0;
+    for (i in 0..2000) {
+        let x = next(mut state);
+        let y = if (i % 7 == 0) max else next(mut state);
+        let a = next(mut state);
+        let c = if (i % 5 == 0) max else next(mut state);
+        let (low, high) = x.wideningMul(y);
+        if (low != x.wrappingMul(y) || high != x.mulHigh(y)) {
+            wrong += 1;
+        }
+        let (s1, c1) = x.wrappingMul(y).carryingAdd(a, 0);
+        let (s2, c2) = s1.carryingAdd(c, 0);
+        let (l2, h2) = x.carryingMulAdd(y, a, c);
+        if (l2 != s2 || h2 != x.mulHigh(y) + c1 + c2) {
+            wrong += 1;
+        }
+        let x32 = truncate<u32>(x);
+        let y32 = truncate<u32>(y);
+        let a32 = truncate<u32>(a);
+        let c32 = truncate<u32>(c);
+        let (l32, h32) = x32.carryingMulAdd(y32, a32, c32);
+        let whole = (x32 as u64) * (y32 as u64) + a32 as u64 + c32 as u64;
+        if (l32 as u64 != (whole & 0xFFFF_FFFF) || h32 as u64 != whole >> 32) {
+            wrong += 1;
+        }
+        let x16 = truncate<u16>(x);
+        let y16 = truncate<u16>(y);
+        let (l16, h16) = x16.wideningMul(y16);
+        let p16 = (x16 as u32) * (y16 as u32);
+        if (l16 as u32 != (p16 & 0xFFFF) || h16 as u32 != p16 >> 16) {
+            wrong += 1;
+        }
+        let x8 = truncate<u8>(x);
+        let y8 = truncate<u8>(y);
+        let a8 = truncate<u8>(a);
+        let (l8, h8) = x8.carryingMulAdd(y8, a8, 255);
+        let w8 = (x8 as u32) * (y8 as u32) + a8 as u32 + 255;
+        if (l8 as u32 != (w8 & 0xFF) || h8 as u32 != w8 >> 8) {
+            wrong += 1;
+        }
+    }
+    Console.writeLine(wrong);
+}
+// expect-stdout: 1
+// expect-stdout: 18446744073709551614
+// expect-stdout: 18446744073709551615
+// expect-stdout: 18446744073709551615
+// expect-stdout: 18446744073709551614
+// expect-stdout: 1
+// expect-stdout: 2465395958572223728
+// expect-stdout: 81621149086635842
+// expect-stdout: 33
+// expect-stdout: 0
+// expect-stdout: 0
+// expect-stdout: 1
+// expect-stdout: 255
+// expect-stdout: 255
+// expect-stdout: 1
+// expect-stdout: 65534
+// expect-stdout: 4294967295
+// expect-stdout: 4294967295
+// expect-stdout: 0

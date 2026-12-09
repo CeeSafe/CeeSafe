@@ -667,6 +667,52 @@ static inline uint64_t cee_borrowing_sub_u64(uint64_t a, uint64_t b, uint64_t c,
 #endif
 #endif
 
+/* wideningMul and carryingMulAdd (ADR 0336, type-system.md §6): x·y + a + c, which is at most 2^(2·bits) - 1 and so
+   always fits, its low half returned and its high half written through the pointer (wideningMul is a and c at 0). The
+   emitter passes the address of a scalar of the call's own, never a field of the tuple (ADR 0336 §2.3), so that the
+   compiler keeps it in a register. Below 64 bits, in a wider type; at 64 bits, one 128-bit expression where the
+   compiler has the type (one multiplication, then add-with-carry), else mulHigh's product and the carries' bits.
+   Every form is free of branches. */
+#define CEE_WIDE_MUL_NARROW(T, S, W, BITS)                                                             \
+    static inline T cee_widening_mul_##S(T x, T y, T *high) {                                          \
+        W p = (W)x * (W)y;                                                                             \
+        *high = (T)(p >> (BITS));                                                                      \
+        return (T)p;                                                                                   \
+    }                                                                                                  \
+    static inline T cee_carrying_mul_add_##S(T x, T y, T a, T c, T *high) {                            \
+        W p = (W)x * (W)y + (W)a + (W)c;                                                               \
+        *high = (T)(p >> (BITS));                                                                      \
+        return (T)p;                                                                                   \
+    }
+CEE_WIDE_MUL_NARROW(uint8_t, u8, uint32_t, 8)
+CEE_WIDE_MUL_NARROW(uint16_t, u16, uint32_t, 16)
+CEE_WIDE_MUL_NARROW(uint32_t, u32, uint64_t, 32)
+#if defined(__SIZEOF_INT128__)
+static inline uint64_t cee_widening_mul_u64(uint64_t x, uint64_t y, uint64_t *high) {
+    cee_u128 p = (cee_u128)x * y;
+    *high = (uint64_t)(p >> 64);
+    return (uint64_t)p;
+}
+static inline uint64_t cee_carrying_mul_add_u64(uint64_t x, uint64_t y, uint64_t a, uint64_t c, uint64_t *high) {
+    cee_u128 p = (cee_u128)x * y + a + c;
+    *high = (uint64_t)(p >> 64);
+    return (uint64_t)p;
+}
+#else
+static inline uint64_t cee_widening_mul_u64(uint64_t x, uint64_t y, uint64_t *high) {
+    *high = cee_mul_high_u64(x, y);
+    return x * y;
+}
+static inline uint64_t cee_carrying_mul_add_u64(uint64_t x, uint64_t y, uint64_t a, uint64_t c, uint64_t *high) {
+    uint64_t low = x * y, h = cee_mul_high_u64(x, y);
+    uint64_t s1 = low + a, s2 = s1 + c;
+    h += ((low & a) | ((low | a) & ~s1)) >> 63;
+    h += ((s1 & c) | ((s1 | c) & ~s2)) >> 63;
+    *high = h;
+    return s2;
+}
+#endif
+
 /* U32x4 and U64x2 (ADR 0333): 128-bit vectors of four u32 or two u64 lanes. GCC and clang have vector_size, whose
    operators work lane by lane and compile to SSE2 or NEON; elsewhere a struct of lanes, with loops the compiler may
    vectorise. Rotations and shifts take the amount modulo the lane's width. */

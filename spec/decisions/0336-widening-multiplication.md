@@ -1,7 +1,7 @@
 # ADR 0336 — The whole product: `x.wideningMul(y)` and `x.carryingMulAdd(y, a, c)`
 
 - Status: **Accepted** by the owner, 2026-12-09 ("I accept ADR 0336 as written"), §6's questions as proposed.
-  Proposed the same day.
+  Proposed the same day. Implemented 2026-12-09 on branch `adr/0336-widening-mul` (§7); not yet released.
 - Raised by ceetls (`~/dev/CeeSafeApps/ceetls`, docs/decisions/0006-x86-performance.md, ask C2). Its owner accepted
   that ADR on 2026-12-09, and with it the rule that compiler work found on the way goes to a CeeSafe ADR. ADR 0092
   gave `mulHigh`; ADR 0332 gave the carries. This is the step between them.
@@ -147,3 +147,34 @@ The interpreter computes both methods exactly from 32-bit halves, as it does `mu
    (`widening_mul`, `carrying_mul_add`) and ADR 0332's.
 2. **§2.3, changing how every carry call is emitted.** ***Proposed: yes.*** It is not visible in the language, and
    ceetls measured the cost it removes.
+
+## 7. Implementation (2026-12-09)
+
+- **The methods.** `bfIntWideningMul` (204) and `bfIntCarryingMulAdd` (205). The checker's integer methods take
+  them through `checkIntegerCarry`, which now knows each method's number of arguments (1, 2 or 3). `rt.h` has
+  `cee_widening_mul_*` and `cee_carrying_mul_add_*` for u8 to u64. The interpreter computes them from a u64 below 64
+  bits, and from `wrappingMul`, `mulHigh` and comparisons at 64 bits; it uses no method newer than the release
+  chain's stage 0.
+- **§2.3, as built.** Each call of the four methods is one C block:
+  `{ T cee_second; T cee_first = helper(…, &cee_second); place.f_item0 = cee_first; place.f_item1 = cee_second; }`.
+  The two new helpers also write through a pointer, not return a struct as §2.3 proposed, but always to the block's
+  own scalar. That is the property §2.3 is about, and it keeps one calling form for all four methods.
+- **Tests.**
+  - run-pass `widening-mul`: nine corners computed in Python, then 2,000 random values on every width, against
+    `wrappingMul`, `mulHigh` and `carryingAdd` at 64 bits and against a wider type below. Compiled and interpreted.
+  - check-fail `widening-mul`: argument counts, operand types, signed and float receivers.
+  - emit-c `adr0336-widening-mul`; `adr0332-carrying-add`'s snapshot regenerated for §2.3's form.
+  - The whole corpus (1,301 files) passes. `tools/spec_check.py` reports 0 problems.
+- **Measured in ceetls** on hanan (AMD Zen 2, gcc 12 `-O2`), A/B with this compiler. `mac` became
+  `b.carryingMulAdd(c, a, d)`, and RSA's squaring diagonal became one `wideningMul`:
+
+  | Scenario (client / server) | Gain |
+  |---|---|
+  | RSA-2048 handshakes | ×1.25 / ×1.82 (343 → 623 server) |
+  | P-256 handshakes | ×1.08 / ×1.05 (1,400 → 1,510 client) |
+  | Resumption, ChaCha20-Poly1305 | ×1.00 |
+
+  - **Where not to use it.** In X25519's `feMul`/`feSquare` and in Poly1305, all of whose products are independent,
+    `wideningMul` was ×0.95 on resumption and ×0.97 on ChaCha20-Poly1305. The `mul` instruction writes a fixed
+    register pair, and there `imul` plus `mul` scheduled better. ceetls keeps `wrappingMul` and `mulHigh` there. The
+    gain is in chains of multiply-accumulates, where §1's second cost (the carry in memory) was.

@@ -1,5 +1,5 @@
 // carryingAdd and borrowingSub write the tuple's first item from rt.h's helper and its second through the helper's
-// pointer, one statement per call (ADR 0332 §2.2).
+// pointer, to a scalar of the call's own block, never to the tuple's field (ADR 0332 §2.2, ADR 0336 §2.3).
 
 fn main() -> i32 {
     let a = [0xFFFF_FFFF_FFFF_FFFFu64, 1];

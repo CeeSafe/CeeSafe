@@ -235,6 +235,14 @@ carry);`, and the generated C is one add- or subtract-with-carry where the targe
 sum, then the bits of the operands. The compiler knows the carry is 0 or 1, so a mask made from it goes through
 `Secret.barrier` (§42.5).
 
+`x.wideningMul(y)` and `x.carryingMulAdd(y, a, c)` (ADR 0336), on unsigned types only, give the whole product as a
+tuple `(T, T)`, low half first: `x·y`, and `x·y + a + c`. The arguments are of the receiver's type (a literal adapts).
+The sum is at most 2^(2·bits) - 1, so it always fits, and neither panics; on a signed type they are N0234.
+`carryingMulAdd` is multi-word multiplication's step, `let (low, high) = a[j].carryingMulAdd(b[i], t[i + j], carry);`.
+The generated C is one multiplication where the target has a 128-bit type (GCC, clang), else `mulHigh`'s product and
+the carries' bits. The high half of these four methods is written to a scalar of the call's own, not to the tuple's
+field, so that it stays in a register in a loop (ADR 0336 §2.3).
+
 **Vectors of lanes** (ADR 0333). `U32x4` is four `u32` lanes and `U64x2` two `u64` lanes: built-in value types of
 16 bytes, aligned to 16, Copy, with the same meaning on every target. For `V` either type, `T` its lane type and `N`
 its lane count, every operation works lane by lane, as the integer method or operator of the same name on `T`:

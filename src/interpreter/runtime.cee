@@ -1744,6 +1744,41 @@ fn builtin(
         }
         return Ok(initialisedValue(bytes[..2 * size]));
     }
+    if (b == bfIntWideningMul() || b == bfIntCarryingMulAdd()) {
+        // ADR 0336: `(low, high)` of x·y + a + c, a Tuple2 of two values of the receiver's type, side by side. Below
+        // 64 bits the whole sum fits in a u64; at 64, the halves from wrappingMul and mulHigh and the carries out of
+        // the low half's additions.
+        let t = builtinArgumentType(n, arguments, 0);
+        let size = typeSize(c, t)?;
+        let bits = (size * 8) as u64;
+        let x = argument(it, c, n, frame, arguments, 0)?.bits(0, size)?;
+        let y = argument(it, c, n, frame, arguments, 1)?.bits(0, size)?;
+        var a: u64 = 0;
+        var k: u64 = 0;
+        if (b == bfIntCarryingMulAdd()) {
+            a = argument(it, c, n, frame, arguments, 2)?.bits(0, size)?;
+            k = argument(it, c, n, frame, arguments, 3)?.bits(0, size)?;
+        }
+        var low: u64 = 0;
+        var high: u64 = 0;
+        if (bits < 64) {
+            let whole = x * y + a + k; // at most 2^(2·bits) - 1, below 2^64
+            low = whole & ((1u64 << bits) - 1);
+            high = whole >> bits;
+        } else {
+            let product = x.wrappingMul(y);
+            let s1 = product.wrappingAdd(a);
+            let s2 = s1.wrappingAdd(k);
+            low = s2;
+            high = x.mulHigh(y).wrappingAdd(if (s1 < product) 1 else 0).wrappingAdd(if (s2 < s1) 1 else 0);
+        }
+        var bytes = [0u8; 16];
+        for (i in 0..size) {
+            bytes[i] = truncate<u8>(low >> ((8 * i) as u64));
+            bytes[size + i] = truncate<u8>(high >> ((8 * i) as u64));
+        }
+        return Ok(initialisedValue(bytes[..2 * size]));
+    }
     if (b == bfIntMulHigh()) {
         let t = builtinArgumentType(n, arguments, 0);
         let left = argument(it, c, n, frame, arguments, 0)?;

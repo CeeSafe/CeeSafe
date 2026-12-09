@@ -580,6 +580,7 @@ Medium
 | `x.wrappingAdd(y)`, `x.checkedAdd(y)`, `x.saturatingAdd(y)` | also `Sub`, `Mul`; `checked…` is a `T?` |
 | `x.mulHigh(y)` | every integer type: the upper half of the full product (`wrappingMul` is the lower); never overflows |
 | `x.carryingAdd(y, carry)`, `x.borrowingSub(y, borrow)` | unsigned types: `(result, carry out)`, a tuple, for multi-word arithmetic; only the carry's lowest bit counts; one add- or subtract-with-carry instruction |
+| `x.wideningMul(y)`, `x.carryingMulAdd(y, a, c)` | unsigned types: `(low, high)`, the whole product `x·y` or `x·y + a + c`, a tuple, for multi-word multiplication; it always fits; one multiply instruction |
 | `x.min(y)`, `x.max(y)` | every integer type |
 | `x.abs()`, `x.unsignedAbs()` | signed types: `abs` panics at the minimum, `unsignedAbs` is the unsigned type of the width |
 | `x.rotateLeft(n)`, `x.rotateRight(n)` | unsigned types; `n: u32`, taken modulo the width |

@@ -85,6 +85,7 @@ The integer types are `i8`, `i16`, `i32`, `i64`, `isize`, `u8`, `u16`, `u32`, `u
 | `x.saturatingAdd(y: T) -> T`, `x.saturatingSub(y: T) -> T`, `x.saturatingMul(y: T) -> T` | The sum, difference or product of two integers, or the type's least or greatest value when the result is beyond it. | No | [3.2](./ch03-02-data-types) |
 | `x.mulHigh(y: T) -> T` | The upper half of the full product of two integers; `wrappingMul` gives the lower half. | No | [20.4](./ch20-04-arithmetic) |
 | `x.carryingAdd(y: T, carry: T) -> (T, T)`, `x.borrowingSub(y: T, borrow: T) -> (T, T)` | On unsigned types, `x + y + carry` or `x - y - borrow` kept to the type's bits, and the carry or borrow out, 0 or 1: one step of multi-word arithmetic. Only the carry's lowest bit counts. | No | – |
+| `x.wideningMul(y: T) -> (T, T)`, `x.carryingMulAdd(y: T, a: T, c: T) -> (T, T)` | On unsigned types, the whole product `x·y`, or `x·y + a + c`, as (low half, high half): it always fits. One step of multi-word multiplication. | No | – |
 | `x.min(y: T) -> T`, `x.max(y: T) -> T` | The smaller or the larger of two integers. | No | [20.4](./ch20-04-arithmetic) |
 | `x.abs() -> T` | The magnitude of a signed integer, in the same type. Unsigned types do not have it. | Panics `integer overflow` for the type's least value | [20.4](./ch20-04-arithmetic) |
 | `x.unsignedAbs() -> U` | The magnitude of a signed integer, in the unsigned type `U` of the same width (`u32` for an `i32`). | No | [20.4](./ch20-04-arithmetic) |

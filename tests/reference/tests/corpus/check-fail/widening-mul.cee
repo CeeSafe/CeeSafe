@@ -1,0 +1,19 @@
+// `x.wideningMul(y)` and `x.carryingMulAdd(y, a, c)` (ADR 0336, type-system.md §6): unsigned receivers, one and three
+// arguments of the receiver's type, and a tuple result.
+
+fn main() {
+    let a: u64 = 1;
+    let b: u32 = 2;
+    let s: i64 = 3;
+    a.wideningMul();                   // error[N0209]
+    a.wideningMul(1, 2);               // error[N0209]
+    a.carryingMulAdd(1, 2);            // error[N0209]
+    a.wideningMul(b);                  // error[N0205]
+    a.carryingMulAdd(1, 2, true);      // error[N0205]
+    s.wideningMul(2);                  // error[N0234]
+    s.carryingMulAdd(1, 2, 3);         // error[N0234]
+    let c: u64 = a.wideningMul(2);     // error[N0205]
+    let (d, e) = a.carryingMulAdd(1, 2, 3);
+    let f: f64 = 1.5;
+    f.wideningMul(2.0);                // error[N0234]
+}

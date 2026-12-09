@@ -1,0 +1,15 @@
+// wideningMul and carryingMulAdd call rt.h's helpers, the high half through a pointer to a scalar of the call's own
+// block, then store both halves in the tuple (ADR 0336 §2.2, §2.3).
+
+fn main() -> i32 {
+    let a = [0xFFFF_FFFF_FFFF_FFFFu64, 3];
+    var t = [0u64; 3];
+    var carry: u64 = 0;
+    for (i in 0..2usize) {
+        let (low, high) = a[i].carryingMulAdd(a[1], t[i], carry);
+        t[i] = low;
+        carry = high;
+    }
+    let (l, h) = 7u32.wideningMul(9);
+    return truncate<i32>(t[0] ^ t[1] ^ carry ^ l as u64 ^ h as u64);
+}

@@ -1029,32 +1029,48 @@ fn emitStatement(
                 }
                 _ => {}
             }
-            if (builtin == bfIntCarryingAdd() || builtin == bfIntBorrowingSub()) {
-                // `a.carryingAdd(b, carry)` (ADR 0332): the tuple's first item is rt.h's result, its second the carry
-                // or borrow the helper writes. The operands are read before the call, so the place may be one of them.
+            if (builtin == bfIntCarryingAdd() || builtin == bfIntBorrowingSub() || builtin == bfIntWideningMul() ||
+                builtin == bfIntCarryingMulAdd()) {
+                // `a.carryingAdd(b, carry)` (ADR 0332), `x.wideningMul(y)` and `x.carryingMulAdd(y, a, c)` (ADR 0336):
+                // rt.h's helper returns the tuple's first item and writes its second through a pointer. The pointer is
+                // to a scalar of the call's own block, never to the tuple's field: a field whose address escapes stays
+                // in memory in a loop that also stores through another pointer, and the carry with it (ADR 0336
+                // §2.3). The operands are read in the block's first statement, so the place may be one of them.
                 let pairType = n.rvalueTypes[r as usize];
                 let fields = c.types.structs[c.types.info(pairType).structDef as usize].fields.view();
+                let operandType = n.operandTypes[builtinArgument(n, r, 0) as usize];
                 let place = appendPlaceIn(e, c, n, sources, f, target)?;
-                let left = operandText(e, c, n, sources, f, builtinArgument(n, r, 0))?;
-                let right = operandText(e, c, n, sources, f, builtinArgument(n, r, 1))?;
-                let carry = operandText(e, c, n, sources, f, builtinArgument(n, r, 2))?;
-                e.t("    (")?;
+                let count: u32 =
+                    if (builtin == bfIntWideningMul()) 2 else if (builtin == bfIntCarryingMulAdd()) 4 else 3;
+                var operands = Vector<Vector<u8>>.create();
+                for (k in 0..count) {
+                    operands.push(operandText(e, c, n, sources, f, builtinArgument(n, r, k))?)?;
+                }
+                e.t("    { ")?;
+                appendCTypeName(c, mut e.buf, operandType)?;
+                e.t(" cee_second; ")?;
+                appendCTypeName(c, mut e.buf, operandType)?;
+                e.t(
+                    if (builtin == bfIntCarryingAdd()) " cee_first = cee_carrying_add_"
+                        else if (builtin == bfIntBorrowingSub()) " cee_first = cee_borrowing_sub_"
+                        else if (builtin == bfIntWideningMul()) " cee_first = cee_widening_mul_"
+                        else " cee_first = cee_carrying_mul_add_",
+                )?;
+                appendSuffix(c, mut e.buf, operandType)?;
+                e.t("(")?;
+                for (k in 0..operands.length) {
+                    e.b(operands[k].view())?;
+                    e.t(", ")?;
+                }
+                e.t("&cee_second); (")?;
                 e.b(place.view())?;
                 e.t(").")?;
                 appendFieldName(c, mut e.buf, fields[0])?;
-                e.t(if (builtin == bfIntCarryingAdd()) " = cee_carrying_add_" else " = cee_borrowing_sub_")?;
-                appendSuffix(c, mut e.buf, n.operandTypes[builtinArgument(n, r, 0) as usize])?;
-                e.t("(")?;
-                e.b(left.view())?;
-                e.t(", ")?;
-                e.b(right.view())?;
-                e.t(", ")?;
-                e.b(carry.view())?;
-                e.t(", &(")?;
+                e.t(" = cee_first; (")?;
                 e.b(place.view())?;
                 e.t(").")?;
                 appendFieldName(c, mut e.buf, fields[1])?;
-                e.t(");")?;
+                e.t(" = cee_second; }")?;
                 return e.emit();
             }
             if (builtin == bfCheckedAdd() || builtin == bfCheckedSub() || builtin == bfCheckedMul()) {
@@ -1423,8 +1439,8 @@ fn emitBuiltin(
         }
         return e.emit();
     }
-    if (b == bfIntCarryingAdd() || b == bfIntBorrowingSub()) {
-        return Ok(); // ADR 0332: pure, and its value unused
+    if (b == bfIntCarryingAdd() || b == bfIntBorrowingSub() || b == bfIntWideningMul() || b == bfIntCarryingMulAdd()) {
+        return Ok(); // ADRs 0332 and 0336: pure, and its value unused
     }
     if (isRvalueBuiltin(b)) {
         var value = Vector<u8>.create();

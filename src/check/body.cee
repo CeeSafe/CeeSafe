@@ -436,6 +436,19 @@ fn checkAssign(
     } else {
         value = checkExpr(c, valueSyntax, targetType)?;
     }
+    if (operator != 0 && c.types.is(targetType, TypeKind.Lanes) && lanesBitwise(binaryOpOf(operator)) != none()) {
+        // `v ^= w` on vectors (ADR 0333): `v = v ^ w`, the builtin of the operator.
+        let read = c.expr(HirExpr.Move(place), targetType, span.start, span.end)?;
+        let operands = [read, value];
+        let list = c.hir.list(operands[..])?;
+        let combined = c.expr(
+            HirExpr.BuiltinCall(lanesBitwise(binaryOpOf(operator)), list),
+            targetType,
+            span.start,
+            span.end,
+        )?;
+        return c.hir.addStmt(HirStmt.Assign(place, 0, combined), span.start, span.end);
+    }
     if (operator != 0 && !c.types.isBottom(targetType)) {
         checkOperatorApplies(c, binaryOpOf(operator), targetType, span)?;
     }

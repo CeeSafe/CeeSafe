@@ -1,7 +1,8 @@
 # ADR 0332 — Carry and borrow: `x.carryingAdd(y, carry)` and `x.borrowingSub(y, borrow)`
 
 - Status: **Accepted** by the owner, 2026-12-09 ("I accept ADRs 0332 and 0333 as written"), §6's questions as
-  proposed. Proposed the same day.
+  proposed. Proposed the same day. Implemented 2026-12-09 on branch `impl/0324-0332-0333` with ADRs 0324 and 0333
+  (§7); not yet released.
 - Raised by ceetls (`~/dev/CeeSafeApps/ceetls`, docs/decisions/0005-performance.md §4 question 6 and §6), whose
   owner accepted that ADR on 2026-12-09: compiler work found on the way goes to a CeeSafe ADR. ADR 0092 §4 left
   these two methods for later.
@@ -136,3 +137,21 @@ results agree by construction.
 3. **A tuple result, `(T, T)`.** No built-in method returns a tuple yet; programs already take tuples apart with
    `let (a, b) = …`. **Proposed: yes.**
 4. **ADR 0324 in the same release** (§2.3). **Proposed: yes.**
+
+## 7. Implementation (2026-12-09)
+
+- **Checker:** built-ins 186 and 187, among the integer methods (`src/check/io.cee`, `checkIntegerCarry`): a signed or
+  float receiver is N0234, a count other than two N0209, and the arguments are checked against the receiver's type;
+  the result is lib/core's `Tuple2<T, T>`.
+- **C:** an assignment of the result writes the first item from rt.h's `cee_carrying_add_<T>` or
+  `cee_borrowing_sub_<T>` and the second through the helper's pointer, one statement per call. For `u64`:
+  `_addcarry_u64`/`_subborrow_u64` on x86-64, `__builtin_addcll`/`__builtin_subcll` where `__has_builtin` reports
+  them, a 128-bit sum, else the formula; `u8`, `u16` and `u32` compute in a wider type.
+- **Interpreter:** `carryArithmetic`, a wider sum below 64 bits and comparisons at 64.
+- **The C measured:** a four-limb sum compiles to `add` and three `adc` with clang 14 on x86-64, and to `adds`,
+  `adcs`, `adcs`, `adc` with Apple clang on arm64; gcc 12 on x86-64 keeps the loop, with `adc` in it.
+- **Spec and docs:** type-system.md §6, guide/builtins.md's integer table.
+- **Tests:** corpus `run-pass/carrying-add.cee` (corners from Python, 10,000 random triples, a four-limb sum; native
+  and interpreted), `check-fail/carrying-add.cee` (§5's cases, and a method of the same name declared by a program,
+  N0228), `emit-c/adr0332-carrying-add.cee`.
+- **Not yet done:** MSVC (the Windows VM) is not built; §5's evidence rerun in ceetls waits for the release.

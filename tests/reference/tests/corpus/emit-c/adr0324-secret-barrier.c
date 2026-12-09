@@ -8,7 +8,7 @@ _Static_assert(sizeof(void *) * 8 == 64, "ceesafec: generated for a 64-bit targe
 
 static CEE_UNUSED const char cee_file_0[] = "emit-c/adr0324-secret-barrier.cee";
 
-static CEE_UNUSED const cee_loc ceeL_0 = { cee_file_0, 12u, 26u };
+static CEE_UNUSED const cee_loc ceeL_0 = { cee_file_0, 14u, 26u };
 
 static CEE_UNUSED uint64_t ceeF_choose(uint64_t, uint64_t, uint64_t);
 static CEE_UNUSED int32_t ceeF_main(void);
@@ -35,24 +35,36 @@ static uint64_t ceeF_choose(CEE_UNUSED uint64_t v_bit_0, CEE_UNUSED uint64_t v_a
 
 static int32_t ceeF_main(void) {
     CEE_UNUSED uint8_t v_small_0 = 0;
-    CEE_UNUSED uint64_t v_index_1 = 0;
-    CEE_TEMP uint64_t t_2 = 0;
-    CEE_TEMP uint64_t t_3 = 0;
+    CEE_UNUSED uint16_t v_half_1 = 0;
+    CEE_UNUSED uint32_t v_word_2 = 0;
+    CEE_UNUSED uint64_t v_index_3 = 0;
     CEE_TEMP uint64_t t_4 = 0;
     CEE_TEMP uint64_t t_5 = 0;
     CEE_TEMP uint64_t t_6 = 0;
-    CEE_TEMP int32_t t_7 = 0;
-    CEE_TEMP int32_t t_8 = 0;
+    CEE_TEMP uint64_t t_7 = 0;
+    CEE_TEMP uint64_t t_8 = 0;
+    CEE_TEMP uint64_t t_9 = 0;
+    CEE_TEMP uint64_t t_10 = 0;
+    CEE_TEMP uint64_t t_11 = 0;
+    CEE_TEMP uint64_t t_12 = 0;
+    CEE_TEMP int32_t t_13 = 0;
+    CEE_TEMP int32_t t_14 = 0;
     v_small_0 = ceesafe_barrier_u8(((uint8_t)3));
-    v_index_1 = ceesafe_barrier_u64(((uint64_t)2));
-    t_2 = ceeF_choose(((uint64_t)1), ((uint64_t)4), ((uint64_t)5));
-    t_3 = (uint64_t)v_small_0;
-    t_4 = cee_add_u64(t_2, t_3, &ceeL_0);
-    t_5 = v_index_1;
+    v_half_1 = ceesafe_barrier_u16(((uint16_t)6));
+    v_word_2 = ceesafe_barrier_u32(((uint32_t)7));
+    v_index_3 = ceesafe_barrier_u64(((uint64_t)2));
+    t_4 = ceeF_choose(((uint64_t)1), ((uint64_t)4), ((uint64_t)5));
+    t_5 = (uint64_t)v_small_0;
     t_6 = cee_add_u64(t_4, t_5, &ceeL_0);
-    t_7 = cee_as_i32((uint32_t)t_6);
-    t_8 = t_7;
-    return t_8;
+    t_7 = (uint64_t)v_half_1;
+    t_8 = cee_add_u64(t_6, t_7, &ceeL_0);
+    t_9 = (uint64_t)v_word_2;
+    t_10 = cee_add_u64(t_8, t_9, &ceeL_0);
+    t_11 = v_index_3;
+    t_12 = cee_add_u64(t_10, t_11, &ceeL_0);
+    t_13 = cee_as_i32((uint32_t)t_12);
+    t_14 = t_13;
+    return t_14;
 }
 
 int main(int argc, char **argv) {

@@ -1,0 +1,21 @@
+// `U32x4` and `U64x2` (ADR 0333): no arithmetic operators, no comparisons, no `as`, lanes of their own type, `u32`
+// amounts.
+
+fn main() {
+    let a = U32x4.splat(1);
+    let b = U64x2.zero();
+    let _ = a + a;               // error[N0207]
+    let _ = a == a;              // error[N0207]
+    let _ = a < a;               // error[N0207]
+    let _ = a << 1;              // error[N0207]
+    let _ = a & b;               // error[N0207]
+    let _ = a as U64x2;          // error[N0208]
+    let _ = 1u32 as U32x4;       // error[N0208]
+    let _ = U32x4.splat(1u64);   // error[N0205]
+    let _ = U32x4.of([1, 2, 3]); // error[N0205]
+    let _ = a.rotateLeft(-1);    // error[N0207]
+    let _ = a.wrappingShl(1i32); // error[N0205]
+    let _ = a.wrappingMul(a);    // error[N0200]
+    let _ = U32x4.ones();        // error[N0200]
+    let _ = a.lanes(1);          // error[N0209]
+}

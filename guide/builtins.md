@@ -636,6 +636,44 @@ true
 2
 ```
 
+### Vectors: `U32x4` and `U64x2`
+
+`U32x4` holds four `u32` lanes and `U64x2` two `u64` lanes, in 16 bytes: one SSE2 or NEON register. Every operation
+works on all the lanes at once, each lane as the integer method of the same name would, so code that does the same
+thing to four 32-bit words (ChaCha20's rounds on four blocks, a hash's four lanes) runs up to twice as fast. They are
+Copy, and may be fields, array elements and constants.
+
+| Operation | What it gives |
+|---|---|
+| `U32x4.of([a, b, c, d])`, `U32x4.splat(x)`, `U32x4.zero()` | a vector from its lanes (lane 0 first), `x` in every lane, zeros |
+| `v.lanes()` | the lanes as an array, `[u32; 4]` (`[u64; 2]`) |
+| `a.wrappingAdd(b)`, `a.wrappingSub(b)` | lane by lane, wrapping |
+| `a & b`, `a \| b`, `a ^ b`, `~a`, and `&=`, `\|=`, `^=` | the bit operators, lane by lane |
+| `v.rotateLeft(n)`, `v.rotateRight(n)`, `v.wrappingShl(n)`, `v.wrappingShr(n)` | every lane by the same `n: u32`, modulo the lane's width |
+| `U32x4.fromBits(c)`, `v.toBits()` | from and to a `CU8x16` ([C vectors](unsafe-and-c.md)): the same 16 bytes, lanes little-endian |
+
+There is no `+` (it would have to wrap, where `+` on an integer panics), no `==` and no comparison: compare the
+`lanes()`. No operation branches on a lane's value, so vectors are fit for secrets.
+
+```ceesafe
+fn main() {
+    let a = U32x4.of([1, 2, 3, 0xFFFF_FFFF]);
+    let b = U32x4.splat(1);
+    let sum = a.wrappingAdd(b).lanes();
+    Console.writeLine(sum[3]);
+    let turned = (a ^ b).rotateLeft(31).lanes();
+    Console.writeLine(turned[1]);
+    let halves = U64x2.splat(0x8000_0000_0000_0000).wrappingShr(63).lanes();
+    Console.writeLine(halves[0]);
+}
+```
+
+```text
+0
+2147483649
+1
+```
+
 ## `Box` and memory
 
 | Type or function | Notes |

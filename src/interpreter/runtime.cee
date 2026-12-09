@@ -1020,7 +1020,7 @@ fn builtin(
     }
     if (b == bfSwap()) {
         // Two referents exchange their bytes (ADR 0075 §2.11).
-        let first = argument(it, c, n, frame, arguments, 0)?;
+        let first = argument(it, c, n, mut frame, arguments, 0)?;
         let second = argument(it, c, n, frame, arguments, 1)?;
         let size = typeSize(c, pointeeOf(c, builtinArgumentType(n, arguments, 0)))?;
         let a = first.bits(0, 8)?;
@@ -1721,6 +1721,9 @@ fn builtin(
         let keepLeft = if (b == bfIntMin()) order <= 0 else order >= 0;
         return Ok(fromInteger(c, if (keepLeft) x else y, t)?);
     }
+    if (isLanesBuiltin(b)) {
+        return Ok(lanesBuiltin(it, c, n, mut frame, b, arguments, resultType)?); // ADR 0333
+    }
     if (b == bfSecretBarrier()) {
         return Ok(argument(it, c, n, frame, arguments, 0)?); // ADR 0324: the value unchanged
     }
@@ -1928,4 +1931,57 @@ fn integerBits(b: u32, x: u64, width: u64, amount: u64) -> u64 {
         k += 1;
     }
     return swapped;
+}
+
+/// ADR 0333's vector builtins, lane by lane: a vector is its 16 bytes, lane 0 first, each lane little-endian, so `of`,
+/// `lanes`, `fromBits` and `toBits` keep the bytes they are given.
+fn lanesBuiltin(
+    it: borrow mut Interp,
+    c: borrow Checker,
+    n: borrow NirProgram,
+    frame: borrow mut Frame,
+    b: u32,
+    arguments: Range,
+    resultType: u32,
+) -> Result<Value, Stop> {
+    if (b == bfLanesOf() || b == bfLanesLanes() || b == bfLanesFromBits() || b == bfLanesToBits()) {
+        return Ok(argument(it, c, n, mut frame, arguments, 0)?);
+    }
+    let width = c.types.info(resultType).bits as u64;
+    let size = (width / 8) as usize;
+    let mask = if (width == 64) 0xFFFF_FFFF_FFFF_FFFFu64 else (1u64 << width) - 1;
+    var bytes = [0u8; 16];
+    if (b == bfLanesZero()) {
+        return Ok(initialisedValue(bytes[..]));
+    }
+    let first = argument(it, c, n, mut frame, arguments, 0)?;
+    let vectorOperand = b == bfLanesAdd() || b == bfLanesSub() || b == bfLanesAnd() || b == bfLanesOr() ||
+        b == bfLanesXor();
+    let second = if (arguments.count > 1) argument(it, c, n, mut frame, arguments, 1)? else valueOf(0, 4);
+    let amount = if (arguments.count > 1 && !vectorOperand) second.bits(0, 4)? % width else 0;
+    var lane: usize = 0;
+    while (lane < 16 / size) {
+        let x = if (b == bfLanesSplat()) first.bits(0, size)? else first.bits(lane * size, size)?;
+        let y = if (vectorOperand) second.bits(lane * size, size)? else 0;
+        let back = (width - amount) % width;
+        let wrapped = if (amount == 0) 0 else mask; // a rotation by 0 is x, and x >> 0 must not be or'ed in again
+        let value =
+            if (b == bfLanesSplat()) x
+                else if (b == bfLanesAdd()) x.wrappingAdd(y)
+                else if (b == bfLanesSub()) x.wrappingSub(y)
+                else if (b == bfLanesAnd()) x & y
+                else if (b == bfLanesOr()) x | y
+                else if (b == bfLanesXor()) x ^ y
+                else if (b == bfLanesNot()) ~x
+                else if (b == bfLanesShl()) x << amount
+                else if (b == bfLanesShr()) x >> amount
+                else if (b == bfLanesRotateLeft()) (x << amount) | ((x >> back) & wrapped)
+                else (x >> amount) | ((x << back) & wrapped);
+        let kept = value & mask;
+        for (i in 0..size) {
+            bytes[lane * size + i] = truncate<u8>(kept >> ((8 * i) as u64));
+        }
+        lane += 1;
+    }
+    return Ok(initialisedValue(bytes[..]));
 }

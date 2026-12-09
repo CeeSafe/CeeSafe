@@ -1,7 +1,8 @@
 # ADR 0333 — Vectors of four `u32` and two `u64`: `U32x4` and `U64x2`
 
 - Status: **Accepted** by the owner, 2026-12-09 ("I accept ADRs 0332 and 0333 as written"), §6's questions as
-  proposed. Proposed the same day.
+  proposed. Proposed the same day. Implemented 2026-12-09 on branch `impl/0324-0332-0333` with ADRs 0324 and 0332
+  (§7); not yet released.
 - Raised by ceetls (`~/dev/CeeSafeApps/ceetls`, docs/decisions/0005-performance.md §4 question 5 and §6), whose
   owner accepted that ADR on 2026-12-09: if the C compilers do not vectorize ChaCha20's portable four-block code,
   ceetls proposes vector types for CeeSafe. They did not.
@@ -150,3 +151,32 @@ depends on a lane's value to choose what to do, on any target. They are fit for 
 2. **Methods for the arithmetic, operators for the bits** (§2.2). **Proposed: yes.**
 3. **These two types only**, with 256-bit types, other lanes and comparisons later (§4). **Proposed: yes.**
 4. **MSVC: a portable struct** rather than a `#error` as ADR 0308 has (§2.3). **Proposed: the struct.**
+
+## 7. Implementation (2026-12-09)
+
+- **Types:** a new kind, `TypeKind.Lanes`, whose `bits` is the lane's width: `U32x4` (32) and `U64x2` (64), named
+  types beside `CU8x16`, 16 bytes aligned to 16, Copy, zeroable, Send; no `==` (`hasPlainEquality` leaves them out).
+- **Checker:** built-ins 188 to 203 (`src/hir/builtins.cee`, `isLanesBuiltin`). `checkLanesFunction` and
+  `checkLanesMethod` (`src/check/numbers.cee`) take §2.2's functions and methods; `&`, `|`, `^`, `~` and `&=`, `|=`,
+  `^=` become built-in calls (`lanesBitwise`). Every other operator is N0207, with a hint that names the method to use;
+  `as` is N0208.
+- **C:** `rt.h`'s `CEE_LANES`: on GCC and clang, `vector_size(16)` types and `static inline` helpers on C's operators
+  (`ceesafe_u32x4_add`, `_rotl`, ...); elsewhere a struct of lanes with loops. `of` copies the array's elements,
+  `lanes` builds the array from `_lane`, and `fromBits`/`toBits` are C casts between 16-byte vectors (GCC and clang,
+  the only compilers `CU8x16` has).
+- **Interpreter and constants:** `lanesBuiltin` (`src/interpreter/runtime.cee`) and `foldLanes`
+  (`src/check/consts.cee`) compute lane by lane. A constant vector folds to `V.of([constant lanes])`, which is placed
+  at each use, as a constant struct is; `lanes()` of one is a constant array. `fromBits` and `toBits` are not
+  constant, since a `CU8x16` has no constants (type-system.md §10).
+- **The C measured:** §2.2's `quarterRound`, at `-O2`: gcc 12 and clang 14 on x86-64 give `paddd`, `pxor`, `pslld`,
+  `psrld` and `por` (SSE2, so no `pshufb`); Apple clang on arm64 gives `add.4s`, `eor.16b`, `rev32.8h` for the 16-bit
+  rotation, and `shl.4s` with `usra.4s` for the others. No scalar lane code and no branch.
+- **Spec and docs:** type-system.md §6 and §10, guide/builtins.md ("Vectors: `U32x4` and `U64x2`").
+- **Tests:** corpus `run-pass/vector-lanes.cee`: every operation against the integer methods on corner lanes with
+  every amount from 0 to 69, and 2,000 random pairs; `fromBits`/`toBits`; constants; a struct and an array of vectors;
+  the quarter round on four blocks against Python. It runs native and interpreted, and with gcc 12 and clang 14 on
+  x86-64, all with the same output. Also `check-fail/vector-lanes.cee` and `emit-c/adr0333-vector-lanes.cee`. rt.h's
+  two branches, each forced in turn, agree with scalar code on 20,000 random cases under ASan and UBSan, with
+  Apple clang, gcc 12 and clang 14.
+- **Deviations:** none from §2. The MSVC branch is compiled only with GCC and clang forced onto it; MSVC itself (the
+  Windows VM) is not built. §5's evidence rerun in ceetls waits for the release.

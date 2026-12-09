@@ -1,0 +1,16 @@
+// U32x4 and U64x2 are rt.h's vector_size types, and each operation is a call of one of rt.h's static inline helpers;
+// `of` reads the array's elements, `lanes` builds the array from `_lane`, and the bit casts are C casts (ADR 0333 §2.3).
+
+fn quarter(x: borrow mut [U32x4; 4]) {
+    x[0] = x[0].wrappingAdd(x[1]);
+    x[3] = (x[3] ^ x[0]).rotateLeft(16);
+    x[2] = x[2].wrappingAdd(x[3]);
+    x[1] = (x[1] ^ ~x[2]).rotateRight(20) | x[0].wrappingShr(3) & x[3].wrappingShl(1);
+}
+
+fn main() -> i32 {
+    var x: [U32x4; 4] = [U32x4.of([1, 2, 3, 4]), U32x4.splat(5), U32x4.zero(), U32x4.splat(7)];
+    quarter(mut x);
+    let wide = U64x2.fromBits(x[1].toBits()).wrappingSub(U64x2.splat(1));
+    return truncate<i32>(x[1].lanes()[0] ^ truncate<u32>(wide.lanes()[1]));
+}

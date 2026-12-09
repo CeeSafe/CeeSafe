@@ -235,6 +235,24 @@ carry);`, and the generated C is one add- or subtract-with-carry where the targe
 sum, then the bits of the operands. The compiler knows the carry is 0 or 1, so a mask made from it goes through
 `Secret.barrier` (§42.5).
 
+**Vectors of lanes** (ADR 0333). `U32x4` is four `u32` lanes and `U64x2` two `u64` lanes: built-in value types of
+16 bytes, aligned to 16, Copy, with the same meaning on every target. For `V` either type, `T` its lane type and `N`
+its lane count, every operation works lane by lane, as the integer method or operator of the same name on `T`:
+
+- `V.of(lanes: [T; N])` (lane 0 first), `V.splat(x: T)` (`x` in every lane), `V.zero()`; `v.lanes() -> [T; N]`.
+- `a.wrappingAdd(b)` and `a.wrappingSub(b)`, modulo 2^bits in each lane; `a & b`, `a | b`, `a ^ b` and `~a`, and the
+  compound assignments `&=`, `|=` and `^=`.
+- `v.rotateLeft(n)`, `v.rotateRight(n)`, `v.wrappingShl(n)` and `v.wrappingShr(n)`: every lane by the same `n: u32`,
+  taken modulo the lane's width; the shifts shift in zeros.
+- `V.fromBits(c: CU8x16)` and `v.toBits() -> CU8x16` (§31, ADR 0308): the same 16 bytes, each lane little-endian, lane
+  0 in the lowest bytes.
+
+Nothing else applies: `+`, `-`, `*`, the shift operators, `==` and the comparisons are N0207, `as` to or from a vector
+N0208. No operation depends on a lane's value to choose what it does, so the types are fit for secrets (§42). The
+generated C is GCC's and clang's `vector_size(16)` types, whose operators compile to SSE2 or NEON, through
+`static inline` functions in rt.h (`ceesafe_u32x4_add` and so on); other C compilers get a struct of lanes and loops,
+and the interpreter computes lane by lane.
+
 On signed types (ADR 0063 §2.5), `x.abs()` is the magnitude as a `T`. It panics at `T`'s minimum, whose magnitude
 `T` cannot hold, exactly as `-x` does, reported at the call. `x.unsignedAbs()` is the magnitude in the unsigned type
 of the same width and never panics. Neither exists on unsigned types (N0234).
@@ -365,7 +383,7 @@ flexible literal is typed as `u32`. Other mismatches are N0207.
 
 - `const N: T = e;` where `e` is a constant expression: literals, other constants, and unary,
   binary, `as` and `truncate` applied to constant expressions. Calls are not constant (N0217), except `embed` and
-  `embedText` (§10.1) and a constant view's `.bytes()` (below). `==` and `!=` on constant views compare their bytes
+  `embedText` (§10.1), a constant view's `.bytes()` (below) and the vector operations (below). `==` and `!=` on constant views compare their bytes
   (`"a" + "b" == "ab"` is `true`).
 - Constants are evaluated at compile time with the runtime semantics of §6. An operation in a constant's value that
   would panic at runtime (overflow, division by zero, bad shift) is a compile error (N0217). In a function's body
@@ -373,6 +391,9 @@ flexible literal is typed as `u32`. Other mismatches are N0207.
   with `const K: u8 = 200;` is checked when it runs.
 - A constant that depends on itself is N0218.
 - Uses of a constant are replaced by its value, typed as the constant's declared type.
+- A constant's type may be a vector, `U32x4` or `U64x2` (§6, ADR 0333), whose value is made with their functions and
+  operations except `fromBits` and `toBits` (a `CU8x16` has no constant); it is evaluated lane by lane, and its
+  `lanes()` is a constant array.
 - A constant's type may be a `StringView` (ADR 0064 §2) or a lib/core `CStr` (§22.3, ADR 0087 §2.4), whose value is
   a string literal or a `c"…"`, or a `Slice<u8>` of static bytes (below), or a plain struct (below); other struct
   types are N0216.

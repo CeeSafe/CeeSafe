@@ -667,6 +667,58 @@ static inline uint64_t cee_borrowing_sub_u64(uint64_t a, uint64_t b, uint64_t c,
 #endif
 #endif
 
+/* U32x4 and U64x2 (ADR 0333): 128-bit vectors of four u32 or two u64 lanes. GCC and clang have vector_size, whose
+   operators work lane by lane and compile to SSE2 or NEON; elsewhere a struct of lanes, with loops the compiler may
+   vectorise. Rotations and shifts take the amount modulo the lane's width. */
+#if defined(__GNUC__) || defined(__clang__)
+typedef uint32_t ceesafe_u32x4 __attribute__((vector_size(16)));
+typedef uint64_t ceesafe_u64x2 __attribute__((vector_size(16)));
+#define CEE_LANES(V, T, N, W)                                                                                         \
+    static inline V V##_of(const T *e) { V v; __builtin_memcpy(&v, e, 16); return v; }                               \
+    static inline V V##_splat(T x) { V v = {0}; v += x; return v; }                                                    \
+    static inline V V##_zero(void) { V v = {0}; return v; }                                                            \
+    static inline T V##_lane(V v, unsigned i) { return v[i]; }                                                          \
+    static inline V V##_add(V a, V b) { return a + b; }                                                                \
+    static inline V V##_sub(V a, V b) { return a - b; }                                                                \
+    static inline V V##_and(V a, V b) { return a & b; }                                                                \
+    static inline V V##_or(V a, V b) { return a | b; }                                                                 \
+    static inline V V##_xor(V a, V b) { return a ^ b; }                                                                \
+    static inline V V##_not(V a) { return ~a; }                                                                        \
+    static inline V V##_shl(V a, uint32_t n) { return a << (T)(n & (W - 1)); }                                        \
+    static inline V V##_shr(V a, uint32_t n) { return a >> (T)(n & (W - 1)); }                                        \
+    static inline V V##_rotl(V a, uint32_t n) {                                                                        \
+        T k = (T)(n & (W - 1));                                                                                         \
+        return (a << k) | (a >> ((T)(0 - k) & (W - 1)));                                                                \
+    }                                                                                                                   \
+    static inline V V##_rotr(V a, uint32_t n) {                                                                        \
+        T k = (T)(n & (W - 1));                                                                                         \
+        return (a >> k) | (a << ((T)(0 - k) & (W - 1)));                                                                \
+    }
+#else
+typedef struct { uint32_t l[4]; } ceesafe_u32x4;
+typedef struct { uint64_t l[2]; } ceesafe_u64x2;
+#define CEE_LANES_MAP(V, N, EXPR) { V r; unsigned i; for (i = 0; i < N; i++) { r.l[i] = (EXPR); } return r; }
+#define CEE_LANES(V, T, N, W)                                                                                         \
+    static inline V V##_of(const T *e) CEE_LANES_MAP(V, N, e[i])                                                       \
+    static inline V V##_splat(T x) CEE_LANES_MAP(V, N, x)                                                              \
+    static inline V V##_zero(void) CEE_LANES_MAP(V, N, 0)                                                              \
+    static inline T V##_lane(V v, unsigned i) { return v.l[i]; }                                                        \
+    static inline V V##_add(V a, V b) CEE_LANES_MAP(V, N, (T)(a.l[i] + b.l[i]))                                        \
+    static inline V V##_sub(V a, V b) CEE_LANES_MAP(V, N, (T)(a.l[i] - b.l[i]))                                        \
+    static inline V V##_and(V a, V b) CEE_LANES_MAP(V, N, a.l[i] & b.l[i])                                             \
+    static inline V V##_or(V a, V b) CEE_LANES_MAP(V, N, a.l[i] | b.l[i])                                              \
+    static inline V V##_xor(V a, V b) CEE_LANES_MAP(V, N, a.l[i] ^ b.l[i])                                             \
+    static inline V V##_not(V a) CEE_LANES_MAP(V, N, (T)~a.l[i])                                                       \
+    static inline V V##_shl(V a, uint32_t n) CEE_LANES_MAP(V, N, (T)(a.l[i] << (n & (W - 1))))                         \
+    static inline V V##_shr(V a, uint32_t n) CEE_LANES_MAP(V, N, a.l[i] >> (n & (W - 1)))                              \
+    static inline V V##_rotl(V a, uint32_t n)                                                                           \
+        CEE_LANES_MAP(V, N, (T)((a.l[i] << (n & (W - 1))) | (a.l[i] >> ((0u - n) & (W - 1)))))                          \
+    static inline V V##_rotr(V a, uint32_t n)                                                                           \
+        CEE_LANES_MAP(V, N, (T)((a.l[i] >> (n & (W - 1))) | (a.l[i] << ((0u - n) & (W - 1)))))
+#endif
+CEE_LANES(ceesafe_u32x4, uint32_t, 4, 32)
+CEE_LANES(ceesafe_u64x2, uint64_t, 2, 64)
+
 /* unsignedAbs (ADR 0063 §2.5): the magnitude in the unsigned type of the same width, so the minimum fits. */
 #define CEE_UNSIGNED_ABS(T, S, U) \
     static inline U cee_unsigned_abs_##S(T a) { return a < 0 ? (U)((U)0 - (U)a) : (U)a; }

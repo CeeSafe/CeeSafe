@@ -1,6 +1,7 @@
 # ADR 0340 — Montgomery multiplication in lib/std, on MULX and ADX where the CPU has them
 
-- Status: **Proposed**, 2026-12-10.
+- Status: **Accepted** by the owner, 2026-12-10 ("I accept the ADR as recommended"): option A, and §6's questions 2
+  and 3 as recommended. Proposed the same day.
 - Raised by ceetls (`~/dev/CeeSafeApps/ceetls`, docs/decisions/0006-x86-performance.md §2.5). After ceesafec 0.95.76,
   one of its rows is still more than 2× behind OpenSSL: RSA-2048 handshakes on the server, 2.4× on x86-64 and 2.1×
   on the M1. ADR 0006 named the lever: "MULX and ADX (two carry chains), a CeeSafe proposal". This is that

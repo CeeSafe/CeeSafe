@@ -1,6 +1,7 @@
 # ADR 0337 — Sha256 on the CPU's SHA-256 instructions
 
-- Status: **Proposed** 2026-12-10.
+- Status: **Accepted** by the owner, 2026-12-10 ("Yes, I accept ADR 0337 as recommended"), §6's questions as
+  recommended. Proposed the same day.
 - Raised by ceetls (`~/dev/CeeSafeApps/ceetls`, docs/decisions/0006-x86-performance.md, ask C3). Its owner accepted
   that ADR on 2026-12-09, and with it the rule that compiler and library work found on the way goes to a CeeSafe ADR.
   ADR 0089 §4 set "SHA-256 … by instruction (SHA-NI, ARMv8 SHA2)" aside for a later ADR; this is that ADR, and it

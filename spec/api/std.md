@@ -2251,7 +2251,7 @@ public fn create(key: Slice<u8>) -> Aes256Gcm?
 ```
 
 A cipher for `key`; null unless the key is 32 bytes.
-Safety: the runtime reads 32 bytes of the key and writes the 304 of the schedule, during the call only.
+Safety: the runtime reads 32 bytes of the key and writes the 368 of the schedule, during the call only.
 
 ### Aes256Gcm.seal
 
@@ -2305,7 +2305,7 @@ public fn create(key: Slice<u8>) -> Aes128Gcm?
 ```
 
 A cipher for `key`; null unless the key is 16 bytes.
-Safety: the runtime reads 16 bytes of the key and writes the 240 of its schedule, during the call only.
+Safety: the runtime reads 16 bytes of the key and writes the 304 of its schedule, during the call only.
 
 ### Aes128Gcm.seal
 
@@ -2357,7 +2357,7 @@ public fn create(key: Slice<u8>) -> Aes128?
 ```
 
 A cipher for `key`; null unless the key is 16 bytes.
-Safety: the runtime reads 16 bytes of the key and writes the 240 of its schedule, during the call only.
+Safety: the runtime reads 16 bytes of the key and writes the 304 of its schedule, during the call only.
 
 ### Aes128.encryptBlock
 
@@ -2385,7 +2385,7 @@ public fn create(key: Slice<u8>) -> Aes256?
 ```
 
 A cipher for `key`; null unless the key is 32 bytes.
-Safety: the runtime reads 32 bytes of the key and writes the 304 of its schedule, during the call only.
+Safety: the runtime reads 32 bytes of the key and writes the 368 of its schedule, during the call only.
 
 ### Aes256.encryptBlock
 

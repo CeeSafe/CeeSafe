@@ -1,0 +1,167 @@
+// Montgomery (ADR 0340): multiply and square against values from Python's integers, for moduli of 1 to 128 limbs,
+// random and edge operands; Montgomery.factor; the same limbs interpreted (lib/std's code) and compiled (the
+// runtime's kernels where the CPU has them).
+
+struct Xorshift {
+    s: u64;
+
+    fn next(borrow mut this) -> u64 {
+        this.s = this.s ^ (this.s << 13);
+        this.s = this.s ^ (this.s >> 7);
+        this.s = this.s ^ (this.s << 17);
+        return this.s;
+    }
+}
+
+/// A digest of n limbs: the sum of limb j times j + 1, wrapping.
+fn digest(x: Slice<u64>) -> u64 {
+    var d: u64 = 0;
+    for (j in 0..x.length) {
+        d = d.wrappingAdd(x[j].wrappingMul(j as u64 + 1));
+    }
+    return d;
+}
+
+fn hex(x: u64) {
+    let digits = "0123456789abcdef".bytes();
+    var k: u64 = 64;
+    while (k > 0) {
+        k -= 4;
+        Console.writeBytes(digits[((x >> k) & 15) as usize..((x >> k) & 15) as usize + 1]);
+    }
+}
+
+fn line(label: StringView, n: usize, value: u64) {
+    Console.write(label);
+    Console.write(" ");
+    Console.write(n);
+    Console.write(" ");
+    hex(value);
+    Console.writeLine("");
+}
+
+fn main() {
+    var r = Xorshift { s: 88172645463325252 };
+    let sizes = [1usize, 2, 4, 16, 17, 24, 32, 48, 64, 128];
+    for (k in 0..sizes.length) {
+        let n = sizes[k];
+        var m = Vector<u64>.create();
+        var a = Vector<u64>.create();
+        var b = Vector<u64>.create();
+        var out = Vector<u64>.create();
+        for (j in 0..n) {
+            m.push(r.next())!;
+            a.push(r.next())!;
+            b.push(r.next())!;
+            out.push(0)!;
+        }
+        // m odd with its top bit set; b below m (its top bit clear); a any number below R.
+        m[n - 1] = m[n - 1] | 0x8000000000000000;
+        m[0] = m[0] | 1;
+        b[n - 1] = b[n - 1] >> 1;
+        let m0 = Montgomery.factor(m[0]);
+        Montgomery.multiply(mut out[..], a[..], b[..], m[..], m0);
+        line("multiply", n, digest(out[..]));
+        Montgomery.square(mut out[..], b[..], m[..], m0);
+        line("square", n, digest(out[..]));
+        // b = m - 1, the largest below m; then 0 and 1.
+        for (j in 0..n) {
+            b[j] = m[j];
+        }
+        b[0] = b[0] - 1;
+        Montgomery.multiply(mut out[..], a[..], b[..], m[..], m0);
+        line("by m-1", n, digest(out[..]));
+        Montgomery.square(mut out[..], b[..], m[..], m0);
+        line("square m-1", n, digest(out[..]));
+        for (j in 0..n) {
+            b[j] = 0;
+        }
+        Montgomery.multiply(mut out[..], a[..], b[..], m[..], m0);
+        line("by 0", n, digest(out[..]));
+        b[0] = 1;
+        Montgomery.multiply(mut out[..], a[..], b[..], m[..], m0);
+        line("by 1", n, digest(out[..]));
+        // a modulus of all-ones limbs
+        for (j in 0..n) {
+            m[j] = 0xFFFFFFFFFFFFFFFF;
+            b[j] = r.next();
+        }
+        b[n - 1] = b[n - 1] >> 1;
+        let f = Montgomery.factor(m[0]);
+        Montgomery.multiply(mut out[..], a[..], b[..], m[..], f);
+        line("all ones", n, digest(out[..]));
+    }
+    line("factor", 1, Montgomery.factor(0x123456789abcdef1));
+}
+
+// expect-stdout: multiply 1 6a331ec521dd04e3
+// expect-stdout: square 1 412d3185297ad898
+// expect-stdout: by m-1 1 028aeb909d4e6451
+// expect-stdout: square m-1 1 2f0668bf26e7d639
+// expect-stdout: by 0 1 0000000000000000
+// expect-stdout: by 1 1 f6de1de55e8fb160
+// expect-stdout: all ones 1 7775ab50e01a215f
+// expect-stdout: multiply 2 6b5c12e87bb21bfc
+// expect-stdout: square 2 0a37a99e27d7561c
+// expect-stdout: by m-1 2 71e279857a0cdf47
+// expect-stdout: square m-1 2 a75f101f57f3537c
+// expect-stdout: by 0 2 0000000000000000
+// expect-stdout: by 1 2 d084b04b5e98a1da
+// expect-stdout: all ones 2 11184e1d3ca94e13
+// expect-stdout: multiply 4 605f562dfdcf3e96
+// expect-stdout: square 4 4ee0cc86483c2700
+// expect-stdout: by m-1 4 f43558309a424670
+// expect-stdout: square m-1 4 7af2a91bd0fc67cd
+// expect-stdout: by 0 4 0000000000000000
+// expect-stdout: by 1 4 5de33f23ff9283f2
+// expect-stdout: all ones 4 ce5ab14bcfdbe875
+// expect-stdout: multiply 16 9c18a86ed8033af5
+// expect-stdout: square 16 390c715e907956c1
+// expect-stdout: by m-1 16 db4951a6b5827ee9
+// expect-stdout: square m-1 16 a764fae654e02be7
+// expect-stdout: by 0 16 0000000000000000
+// expect-stdout: by 1 16 5677cc12801fe7ee
+// expect-stdout: all ones 16 a356458d1104920e
+// expect-stdout: multiply 17 32d2df6bebc5fe5b
+// expect-stdout: square 17 b7bae9d04e7fb751
+// expect-stdout: by m-1 17 58041aab7c68193b
+// expect-stdout: square m-1 17 69046f8933e2d5e8
+// expect-stdout: by 0 17 0000000000000000
+// expect-stdout: by 1 17 0fa40fe7995c8f0a
+// expect-stdout: all ones 17 b976471fbfdb89d3
+// expect-stdout: multiply 24 278e1a05541c78c4
+// expect-stdout: square 24 6406808cfe527255
+// expect-stdout: by m-1 24 3a83a719d5fda7bf
+// expect-stdout: square m-1 24 38df268c4843fb84
+// expect-stdout: by 0 24 0000000000000000
+// expect-stdout: by 1 24 a4e422f62ce87ff2
+// expect-stdout: all ones 24 086f4e2408320c0a
+// expect-stdout: multiply 32 c3d4bea5089f12e5
+// expect-stdout: square 32 e41c4bbdd119acaf
+// expect-stdout: by m-1 32 3345aff97e8ba997
+// expect-stdout: square m-1 32 8418fc8c950c2696
+// expect-stdout: by 0 32 0000000000000000
+// expect-stdout: by 1 32 caa5e492410bc8cf
+// expect-stdout: all ones 32 9c124e9ed774e0cc
+// expect-stdout: multiply 48 34f85a5a2b09bd22
+// expect-stdout: square 48 ed2fe02b8c1bbb9d
+// expect-stdout: by m-1 48 1fd3529ed1e0de51
+// expect-stdout: square m-1 48 c1f0b08bdfb473a1
+// expect-stdout: by 0 48 0000000000000000
+// expect-stdout: by 1 48 d691c3f94f67b317
+// expect-stdout: all ones 48 075121f09b52a42c
+// expect-stdout: multiply 64 4947a6fe15bda459
+// expect-stdout: square 64 e3f4d2476c9b3a44
+// expect-stdout: by m-1 64 776c8d4bde49dad1
+// expect-stdout: square m-1 64 629db98be611c015
+// expect-stdout: by 0 64 0000000000000000
+// expect-stdout: by 1 64 d0e67099f04fe930
+// expect-stdout: all ones 64 ad46d8dea8e20a14
+// expect-stdout: multiply 128 a1577de0d6b62956
+// expect-stdout: square 128 7c26e6973d46b16c
+// expect-stdout: by m-1 128 8b82a90442095b1c
+// expect-stdout: square m-1 128 85380dab79202293
+// expect-stdout: by 0 128 0000000000000000
+// expect-stdout: by 1 128 9592f042eaeffea5
+// expect-stdout: all ones 128 d07a719c6aa229cd
+// expect-stdout: factor 1 8848c2974d33adef

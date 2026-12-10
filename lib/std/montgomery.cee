@@ -1,0 +1,117 @@
+// SPDX-License-Identifier: GPL-2.0-only WITH Classpath-exception-2.0
+// Montgomery multiplication (ADR 0340): the step of modular exponentiation for RSA and the like, on numbers of 1 to
+// 128 64-bit limbs held by the caller, least significant limb first. The runtime runs it where it can: on x86-64 CPUs
+// with BMI2 and ADX in rows of MULX products with two carry chains (ADCX and ADOX), on AArch64 a column of products at
+// a time in registers. Elsewhere, and in the interpreter, the code below runs. Both give the same limbs. Only
+// multiplications, additions and masks: no branch and no memory index on the values. Nothing allocates.
+
+extern "C" {
+    @effects()
+    fn ceesafe_montgomery_available() -> u32;
+    @effects()
+    fn ceesafe_montgomery_multiply(out: *mut u64, a: *u64, b: *u64, m: *u64, m0: u64, n: u64);
+    @effects()
+    fn ceesafe_montgomery_square(out: *mut u64, a: *u64, m: *u64, m0: u64, n: u64);
+}
+
+/// The most limbs a modulus may have: 8,192 bits. (A function: a library's constant would be listed in every
+/// program's HIR.)
+fn montgomeryMostLimbs() -> usize => 128;
+
+/// Montgomery multiplication modulo an odd m of n 64-bit limbs, least significant first, with R = 2^(64·n):
+/// `multiply` gives a·b·R⁻¹ mod m and `square` a²·R⁻¹ mod m, fully reduced. Numbers in Montgomery form, x·R mod m,
+/// multiply to the form of their product, so an exponentiation squares and multiplies in it: into it by multiplying
+/// by R² mod m, out of it by multiplying by 1.
+///
+/// `m0` is −m⁻¹ mod 2^64, from the lowest limb alone: `Montgomery.factor(m[0])`. The time taken depends on n only,
+/// never on the values. The struct has no fields and is never made.
+public struct Montgomery {
+    /// −x⁻¹ mod 2^64 for an odd x, the `m0` of `multiply` and `square` for a modulus whose lowest limb is x (Newton's
+    /// iteration, five steps from x itself, which is its own inverse modulo 8). Panics if x is even.
+    public fn factor(x: u64) -> u64 {
+        if (x & 1 == 0) { panic("Montgomery.factor: the modulus must be odd"); }
+        var inverse = x;
+        for (k in 0..5) {
+            inverse = inverse.wrappingMul(2u64.wrappingSub(x.wrappingMul(inverse)));
+        }
+        return 0u64.wrappingSub(inverse);
+    }
+
+    /// Writes a·b·R⁻¹ mod m into `out`, for `a` below R and `b` below m: below m. `out`, `a`, `b` and `m` have the same
+    /// length n, from 1 to 128, and `m0` is `Montgomery.factor(m[0])`; panics otherwise, writing nothing.
+    /// Safety: the lengths are checked equal and at most 128 first; the runtime reads n limbs of `a`, `b` and `m`
+    /// and writes n of `out`, which the borrow rules keep apart from the others.
+    public fn multiply(out: SliceMut<u64>, a: Slice<u64>, b: Slice<u64>, m: Slice<u64>, m0: u64) {
+        let n = m.length;
+        montgomeryCheck(n, out.length, a.length, b.length, m0, m);
+        if (unsafe { ceesafe_montgomery_available() } != 0) {
+            unsafe { ceesafe_montgomery_multiply(out.ptr, a.ptr, b.ptr, m.ptr, m0, n as u64); }
+            return;
+        }
+        montgomeryMultiply(out, a, b, m, m0);
+    }
+
+    /// Writes a²·R⁻¹ mod m into `out`, for `a` below m: below m. As `multiply`, with `a` for both factors.
+    /// Safety: as `multiply`'s.
+    public fn square(out: SliceMut<u64>, a: Slice<u64>, m: Slice<u64>, m0: u64) {
+        let n = m.length;
+        montgomeryCheck(n, out.length, a.length, n, m0, m);
+        if (unsafe { ceesafe_montgomery_available() } != 0) {
+            unsafe { ceesafe_montgomery_square(out.ptr, a.ptr, m.ptr, m0, n as u64); }
+            return;
+        }
+        montgomeryMultiply(out, a, a, m, m0);
+    }
+}
+
+/// Panics unless the lengths agree, n is from 1 to 128 and m0·m[0] ≡ −1 (so m is odd and m0 its factor): public
+/// facts, checked before anything is read or written.
+fn montgomeryCheck(n: usize, out: usize, a: usize, b: usize, m0: u64, m: Slice<u64>) {
+    if (n == 0 || n > montgomeryMostLimbs()) { panic("Montgomery: the modulus must have 1 to 128 limbs"); }
+    if (out != n || a != n || b != n) { panic("Montgomery: the numbers must have as many limbs as the modulus"); }
+    if (m0.wrappingMul(m[0]) != 0xFFFFFFFFFFFFFFFF) { panic("Montgomery: m0 must be Montgomery.factor(m[0])"); }
+}
+
+/// a·b·R⁻¹ mod m into `out` (CIOS): row i adds a·b[i], then q·m with q chosen to empty the lowest limb, and moves the
+/// rest down one limb; `out` holds the running sum's n low limbs and `high`, `top` the two above them.
+fn montgomeryMultiply(out: SliceMut<u64>, a: Slice<u64>, b: Slice<u64>, m: Slice<u64>, m0: u64) {
+    let n = m.length;
+    for (j in 0..n) {
+        out[j] = 0;
+    }
+    var high: u64 = 0;
+    for (i in 0..n) {
+        var c: u64 = 0;
+        for (j in 0..n) {
+            let (lo, hi) = a[j].carryingMulAdd(b[i], out[j], c);
+            out[j] = lo;
+            c = hi;
+        }
+        let (s, top) = high.carryingAdd(c, 0);
+        let q = out[0].wrappingMul(m0);
+        let (_, h0) = q.carryingMulAdd(m[0], out[0], 0);
+        c = h0;
+        for (j in 1..n) {
+            let (lo, hi) = q.carryingMulAdd(m[j], out[j], c);
+            out[j - 1] = lo;
+            c = hi;
+        }
+        let (s2, c2) = s.carryingAdd(c, 0);
+        out[n - 1] = s2;
+        high = top.wrappingAdd(c2);
+    }
+    // The sum is below 2m: m is taken away when it is at least m, by a mask, in constant time.
+    var owed: u64 = 0;
+    for (j in 0..n) {
+        let (_, b2) = out[j].borrowingSub(m[j], owed);
+        owed = b2;
+    }
+    let below = owed & (high ^ 1);                   // 1 when the sum is below m
+    let mask = Secret.barrier(below.wrappingSub(1)); // all ones when m is taken away
+    owed = 0;
+    for (j in 0..n) {
+        let (d, b2) = out[j].borrowingSub(m[j] & mask, owed);
+        out[j] = d;
+        owed = b2;
+    }
+}

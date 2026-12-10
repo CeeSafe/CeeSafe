@@ -2359,6 +2359,13 @@ void ceesafe_chacha20poly1305_seal(const uint8_t *key, const uint8_t *nonce, con
     uint8_t *data, uint64_t length, uint8_t *tag);
 uint32_t ceesafe_chacha20poly1305_open(const uint8_t *key, const uint8_t *nonce, const uint8_t *aad,
     uint64_t aadLength, uint8_t *data, uint64_t length, const uint8_t *tag);
+/* Montgomery multiplication (ADR 0340): whether the runtime has its kernels here (MULX and ADX on x86-64, columns on
+ * AArch64), and out = a·b·R⁻¹ mod m and out = a²·R⁻¹ mod m on n limbs (1 to 128), least significant first. lib/std's
+ * Montgomery calls the second and third only where the first said 1, with lengths it has checked. */
+uint32_t ceesafe_montgomery_available(void);
+void ceesafe_montgomery_multiply(
+    uint64_t *out, const uint64_t *a, const uint64_t *b, const uint64_t *m, uint64_t m0, uint64_t n);
+void ceesafe_montgomery_square(uint64_t *out, const uint64_t *a, const uint64_t *m, uint64_t m0, uint64_t n);
 
 /* A wipe the C compiler keeps (ADR 0197 §2.1): `n` bytes at `p` set to zero, then a barrier that takes `p`, so the
  * stores are not removed as dead, with or without LTO. On every target, with no C library needed. */

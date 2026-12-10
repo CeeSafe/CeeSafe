@@ -115,6 +115,7 @@
 - [interface MappedRead](#interface-mappedread)
 - [struct SharedMapping](#struct-sharedmapping)
 - [struct ReadOnlyMapping](#struct-readonlymapping)
+- [struct Montgomery](#struct-montgomery)
 - [enum SocketAddress](#enum-socketaddress)
 - [interface SocketEndpoint](#interface-socketendpoint)
 - [struct SocketAddresses](#struct-socketaddresses)
@@ -6313,6 +6314,49 @@ The u32 at byte `at`, loaded atomically with `order`. Panics if its four bytes a
 Safety: as load16.
 
 Implements `MappedRead`.
+
+## struct Montgomery
+
+```ceesafe
+public struct Montgomery
+```
+
+Montgomery multiplication modulo an odd m of n 64-bit limbs, least significant first, with R = 2^(64·n):
+`multiply` gives a·b·R⁻¹ mod m and `square` a²·R⁻¹ mod m, fully reduced. Numbers in Montgomery form, x·R mod m,
+multiply to the form of their product, so an exponentiation squares and multiplies in it: into it by multiplying
+by R² mod m, out of it by multiplying by 1.
+
+`m0` is −m⁻¹ mod 2^64, from the lowest limb alone: `Montgomery.factor(m[0])`. The time taken depends on n only,
+never on the values. The struct has no fields and is never made.
+
+### Montgomery.factor
+
+```ceesafe
+public fn factor(x: u64) -> u64
+```
+
+−x⁻¹ mod 2^64 for an odd x, the `m0` of `multiply` and `square` for a modulus whose lowest limb is x (Newton's
+iteration, five steps from x itself, which is its own inverse modulo 8). Panics if x is even.
+
+### Montgomery.multiply
+
+```ceesafe
+public fn multiply(out: SliceMut<u64>, a: Slice<u64>, b: Slice<u64>, m: Slice<u64>, m0: u64)
+```
+
+Writes a·b·R⁻¹ mod m into `out`, for `a` below R and `b` below m: below m. `out`, `a`, `b` and `m` have the same
+length n, from 1 to 128, and `m0` is `Montgomery.factor(m[0])`; panics otherwise, writing nothing.
+Safety: the lengths are checked equal and at most 128 first; the runtime reads n limbs of `a`, `b` and `m`
+and writes n of `out`, which the borrow rules keep apart from the others.
+
+### Montgomery.square
+
+```ceesafe
+public fn square(out: SliceMut<u64>, a: Slice<u64>, m: Slice<u64>, m0: u64)
+```
+
+Writes a²·R⁻¹ mod m into `out`, for `a` below m: below m. As `multiply`, with `a` for both factors.
+Safety: as `multiply`'s.
 
 ## enum SocketAddress
 

@@ -1883,6 +1883,15 @@ fn cLibraryShape(name: Slice<u8>) -> StringView? {
     if (sameText(name, "ceesafe_chacha20poly1305_open")) {
         return "PPPsPsP:u"; // ADR 0339
     }
+    if (sameText(name, "ceesafe_montgomery_available")) {
+        return ":u"; // ADR 0340
+    }
+    if (sameText(name, "ceesafe_montgomery_multiply")) {
+        return "PPPPss:-"; // ADR 0340
+    }
+    if (sameText(name, "ceesafe_montgomery_square")) {
+        return "PPPss:-"; // ADR 0340
+    }
     if (sameText(name, "ceesafe_crc32_update")) {
         return "uPs:u";
     }
@@ -2600,6 +2609,14 @@ fn callC(
     if (sameText(n0, "ceesafe_chacha20poly1305_open")) {
         // Not reached either; a tag that was not checked is not a tag that checked.
         return Ok(valueOf(0, 4));
+    }
+    if (sameText(n0, "ceesafe_montgomery_available")) {
+        // Montgomery (ADR 0340): the interpreter has no MULX or ADX, so lib/std runs its own code, as on such a CPU.
+        return Ok(valueOf(0, 4));
+    }
+    if (sameText(n0, "ceesafe_montgomery_multiply") || sameText(n0, "ceesafe_montgomery_square")) {
+        // Not reached while ceesafe_montgomery_available answers 0: nothing is read or written.
+        return Ok(null);
     }
     if (sameText(n0, "ceesafe_aes256gcm_available")) {
         // Aes256Gcm (ADR 0135): the interpreter has no AES instructions, so lib/std runs its own constant-time code,

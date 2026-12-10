@@ -7944,6 +7944,334 @@ uint32_t ceesafe_chacha20poly1305_open(const uint8_t *key, const uint8_t *nonce,
 #endif
 }
 
+/* ---- Montgomery multiplication (ADR 0340): out = a·b·R⁻¹ mod m and out = a²·R⁻¹ mod m, R = 2^(64·n), for n from 1
+ * to 128 limbs, least significant first. On x86-64 with BMI2 and ADX, by GCC or clang: rows of products in assembly,
+ * MULX for each product and two carry chains through the row, ADCX on the carry flag for the low halves and ADOX
+ * on the overflow flag for the high ones, which C cannot express (ADR 0340 §7). On little-endian AArch64 with GCC
+ * or clang: products summed a column at a time in three registers (product scanning), which keeps the running sum
+ * out of memory. lib/std's Montgomery asks ceesafe_montgomery_available on each call and runs its own code where
+ * it says 0 (MSVC, which has no inline assembly on x64, other CPUs, the interpreter). The loops run over n only:
+ * nothing branches on, or indexes memory by, the operands or the modulus. ---- */
+#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__)) && !defined(CEE_COSMOOS)
+#define CEE_MONT_X86 1
+#elif defined(__aarch64__) && !defined(__ARM_BIG_ENDIAN) && (defined(__GNUC__) || defined(__clang__))
+#define CEE_MONT_COLUMNS 1
+#endif
+
+#define CEE_MONT_MOST 128u
+
+static uint32_t cee_mont_state; /* 0 not asked yet, 1 no, 2 yes */
+
+static bool cee_mont_probe(void) {
+#if defined(CEE_MONT_X86)
+    uint32_t a = 0u, b, c = 0u, d;
+    __asm__ __volatile__("cpuid" : "+a"(a), "=b"(b), "+c"(c), "=d"(d));
+    if (a < 7u) { return false; }
+    a = 7u;
+    c = 0u;
+    __asm__ __volatile__("cpuid" : "+a"(a), "=b"(b), "+c"(c), "=d"(d));
+    (void)d;
+    return (b & ((1u << 8) | (1u << 19))) == ((1u << 8) | (1u << 19)); /* CPUID.(7,0):EBX: BMI2 (8), ADX (19) */
+#elif defined(CEE_MONT_COLUMNS)
+    return true;
+#else
+    return false;
+#endif
+}
+
+uint32_t ceesafe_montgomery_available(void) {
+    uint32_t state = ceesafe_atomic_load_u32(&cee_mont_state);
+    if (state == 0u) {
+        state = cee_mont_probe() ? 2u : 1u;
+        ceesafe_atomic_store_u32(&cee_mont_state, state); /* racing threads store the same answer */
+    }
+    return state == 2u ? 1u : 0u;
+}
+
+#if defined(CEE_MONT_X86) || defined(CEE_MONT_COLUMNS)
+/* out = t − m if t ≥ m, else t, where t is n limbs and `top` (0 or 1) the limb above them; t < 2m. In constant time:
+ * the subtraction is always made and the result chosen by a mask. */
+static void cee_mont_final(uint64_t *out, const uint64_t *t, uint64_t top, const uint64_t *m, uint32_t n) {
+    uint64_t borrow = 0u, keep;
+    uint32_t j;
+    for (j = 0u; j < n; j++) {
+        uint64_t x = t[j], y = m[j];
+        uint64_t d = x - y;
+        uint64_t b1 = (uint64_t)(x < y);
+        uint64_t d2 = d - borrow;
+        uint64_t b2 = (uint64_t)(d < borrow);
+        out[j] = d2;
+        borrow = b1 | b2;
+    }
+    /* t < m exactly when the subtraction borrowed past the top limb: top − borrow < 0. */
+    keep = (uint64_t)0u - (borrow & (top ^ 1u));
+    for (j = 0u; j < n; j++) { out[j] = (t[j] & keep) | (out[j] & ~keep); }
+}
+#endif
+
+#if defined(CEE_MONT_X86)
+/* One product into the row: t[k] += lo(x[k]·y) on the carry chain and += the previous product's high half on the
+ * overflow chain; r8 holds that high half from one product to the next. */
+#define CEE_MONT_STEP(o) \
+    "mulx " #o "(%[x]), %%r9, %%r10\n\t" \
+    "mov " #o "(%[t]), %%r11\n\t" \
+    "adcx %%r9, %%r11\n\t" \
+    "adox %%r8, %%r11\n\t" \
+    "mov %%r11, " #o "(%[t])\n\t" \
+    "mov %%r10, %%r8\n\t"
+
+/* t[0..len] += x[0..len)·y + carryIn, where t[len] is a whole limb: returns what carries out of t[len] (0 to 2). The
+ * products go 4, 2 and 1 at a time as len's low bits say, then eight at a time. Only MOV, LEA, JRCXZ and JMP come
+ * between the products, and they leave both flags as they are, so the two chains run through the whole row. JRCXZ
+ * reaches 127 bytes, so it jumps to a JMP on to the end of a block longer than that. len ≥ 1. */
+__attribute__((target("bmi2,adx"))) static inline uint64_t cee_mont_row(
+    uint64_t *t, const uint64_t *x, uint64_t y, uint64_t len, uint64_t carryIn) {
+    uint64_t four = len & 4u, two = len & 2u, one = len & 1u, groups = len >> 3, out;
+    __asm__ __volatile__(
+        "xor %%r8d, %%r8d\n\t" /* clears CF and OF; no high half yet */
+        "mov %[one], %%rcx\n\t"
+        "jrcxz 1f\n\t"
+        CEE_MONT_STEP(0)
+        "lea 8(%[x]), %[x]\n\t"
+        "lea 8(%[t]), %[t]\n\t"
+        "1:\n\t"
+        "mov %[two], %%rcx\n\t"
+        "jrcxz 2f\n\t"
+        CEE_MONT_STEP(0) CEE_MONT_STEP(8)
+        "lea 16(%[x]), %[x]\n\t"
+        "lea 16(%[t]), %[t]\n\t"
+        "2:\n\t"
+        "mov %[four], %%rcx\n\t"
+        "jrcxz 7f\n\t"
+        "jmp 8f\n\t"
+        "7:\n\t"
+        "jmp 3f\n\t"
+        "8:\n\t"
+        CEE_MONT_STEP(0) CEE_MONT_STEP(8) CEE_MONT_STEP(16) CEE_MONT_STEP(24)
+        "lea 32(%[x]), %[x]\n\t"
+        "lea 32(%[t]), %[t]\n\t"
+        "3:\n\t"
+        "mov %[groups], %%rcx\n\t"
+        "4:\n\t"
+        "jrcxz 5f\n\t"
+        "jmp 6f\n\t"
+        "5:\n\t"
+        "jmp 9f\n\t"
+        "6:\n\t"
+        CEE_MONT_STEP(0) CEE_MONT_STEP(8) CEE_MONT_STEP(16) CEE_MONT_STEP(24)
+        CEE_MONT_STEP(32) CEE_MONT_STEP(40) CEE_MONT_STEP(48) CEE_MONT_STEP(56)
+        "lea 64(%[x]), %[x]\n\t"
+        "lea 64(%[t]), %[t]\n\t"
+        "lea -1(%%rcx), %%rcx\n\t"
+        "jmp 4b\n\t"
+        "9:\n\t"
+        "mov (%[t]), %%r11\n\t"
+        "adcx %[cin], %%r11\n\t" /* the carry chain's carry and the caller's */
+        "adox %%r8, %%r11\n\t"   /* the last high half and the overflow chain's carry */
+        "mov %%r11, (%[t])\n\t"
+        "mov $0, %%r9\n\t"
+        "mov $0, %[out]\n\t"
+        "adcx %%r9, %[out]\n\t"
+        "adox %%r9, %[out]\n\t"
+        : [t] "+r"(t), [x] "+r"(x), [out] "=&r"(out)
+        : "d"(y), [one] "r"(one), [two] "r"(two), [four] "r"(four), [groups] "r"(groups), [cin] "r"(carryIn)
+        : "rcx", "r8", "r9", "r10", "r11", "cc", "memory");
+    return out;
+}
+
+/* The same row unrolled for one length, the products at fixed offsets from t and x and no branch: for the five sizes
+ * of RSA-2048 to RSA-4096 (CRT halves of 16, 24 and 32 limbs; moduli of 32, 48 and 64), where the general row's
+ * branches cost a fifth of its time (ADR 0340 §8). */
+#define CEE_MONT_STEP8(o) \
+    CEE_MONT_STEP(o) CEE_MONT_STEP(o + 8) CEE_MONT_STEP(o + 16) CEE_MONT_STEP(o + 24) \
+    CEE_MONT_STEP(o + 32) CEE_MONT_STEP(o + 40) CEE_MONT_STEP(o + 48) CEE_MONT_STEP(o + 56)
+#define CEE_MONT_FIXED_ROW(name, steps, top) \
+    __attribute__((target("bmi2,adx"))) static inline uint64_t name( \
+        uint64_t *t, const uint64_t *x, uint64_t y, uint64_t carryIn) { \
+        uint64_t out; \
+        __asm__ __volatile__( \
+            "xor %%r8d, %%r8d\n\t" steps \
+            "mov " #top "(%[t]), %%r11\n\t" \
+            "adcx %[cin], %%r11\n\t" \
+            "adox %%r8, %%r11\n\t" \
+            "mov %%r11, " #top "(%[t])\n\t" \
+            "mov $0, %%r9\n\t" \
+            "mov $0, %[out]\n\t" \
+            "adcx %%r9, %[out]\n\t" \
+            "adox %%r9, %[out]\n\t" \
+            : [out] "=&r"(out) \
+            : [t] "r"(t), [x] "r"(x), "d"(y), [cin] "r"(carryIn) \
+            : "r8", "r9", "r10", "r11", "cc", "memory"); \
+        return out; \
+    }
+CEE_MONT_FIXED_ROW(cee_mont_row16, CEE_MONT_STEP8(0) CEE_MONT_STEP8(64), 128)
+CEE_MONT_FIXED_ROW(cee_mont_row24, CEE_MONT_STEP8(0) CEE_MONT_STEP8(64) CEE_MONT_STEP8(128), 192)
+CEE_MONT_FIXED_ROW(cee_mont_row32, CEE_MONT_STEP8(0) CEE_MONT_STEP8(64) CEE_MONT_STEP8(128) CEE_MONT_STEP8(192), 256)
+CEE_MONT_FIXED_ROW(cee_mont_row48,
+    CEE_MONT_STEP8(0) CEE_MONT_STEP8(64) CEE_MONT_STEP8(128) CEE_MONT_STEP8(192) CEE_MONT_STEP8(256)
+        CEE_MONT_STEP8(320), 384)
+CEE_MONT_FIXED_ROW(cee_mont_row64,
+    CEE_MONT_STEP8(0) CEE_MONT_STEP8(64) CEE_MONT_STEP8(128) CEE_MONT_STEP8(192) CEE_MONT_STEP8(256)
+        CEE_MONT_STEP8(320) CEE_MONT_STEP8(384) CEE_MONT_STEP8(448), 512)
+#undef CEE_MONT_FIXED_ROW
+#undef CEE_MONT_STEP8
+#undef CEE_MONT_STEP
+
+/* a·b·R⁻¹ mod m (CIOS): row i adds a·b[i] and q·m at t + i, so the low limbs that reduction empties are left behind
+ * rather than moved. t[i + n + 1] is 0 before row i, and takes the row's carries. */
+#define CEE_MONT_CIOS(ROW) \
+    for (i = 0u; i < n; i++) { \
+        uint64_t q; \
+        t[i + n + 1u] = ROW(t + i, a, b[i]); \
+        q = t[i] * m0; \
+        t[i + n + 1u] += ROW(t + i, m, q); \
+    }
+#define CEE_MONT_ANY(t_, x_, y_) cee_mont_row(t_, x_, y_, n, 0u)
+#define CEE_MONT_16(t_, x_, y_) cee_mont_row16(t_, x_, y_, 0u)
+#define CEE_MONT_24(t_, x_, y_) cee_mont_row24(t_, x_, y_, 0u)
+#define CEE_MONT_32(t_, x_, y_) cee_mont_row32(t_, x_, y_, 0u)
+#define CEE_MONT_48(t_, x_, y_) cee_mont_row48(t_, x_, y_, 0u)
+#define CEE_MONT_64(t_, x_, y_) cee_mont_row64(t_, x_, y_, 0u)
+__attribute__((target("bmi2,adx"))) static void cee_mont_mul_x86(
+    uint64_t *out, const uint64_t *a, const uint64_t *b, const uint64_t *m, uint64_t m0, uint32_t n) {
+    uint64_t t[2u * CEE_MONT_MOST + 2u];
+    uint32_t i;
+    for (i = 0u; i < 2u * n + 2u; i++) { t[i] = 0u; }
+    switch (n) { /* n is public */
+    case 16u: CEE_MONT_CIOS(CEE_MONT_16) break;
+    case 24u: CEE_MONT_CIOS(CEE_MONT_24) break;
+    case 32u: CEE_MONT_CIOS(CEE_MONT_32) break;
+    case 48u: CEE_MONT_CIOS(CEE_MONT_48) break;
+    case 64u: CEE_MONT_CIOS(CEE_MONT_64) break;
+    default: CEE_MONT_CIOS(CEE_MONT_ANY) break;
+    }
+    cee_mont_final(out, t + n, t[2u * n], m, n);
+    ceesafe_wipe((uint8_t *)t, (uint64_t)(2u * n + 2u) * 8u);
+}
+#undef CEE_MONT_CIOS
+#undef CEE_MONT_ANY
+#undef CEE_MONT_16
+#undef CEE_MONT_24
+#undef CEE_MONT_32
+#undef CEE_MONT_48
+#undef CEE_MONT_64
+#endif
+
+#if defined(CEE_MONT_COLUMNS)
+/* c2:c1:c0 += x·y */
+#define CEE_MONT_MAC3(x, y) \
+    do { \
+        unsigned __int128 p_ = (unsigned __int128)(x) * (y); \
+        unsigned __int128 s_ = (unsigned __int128)c0 + (uint64_t)p_; \
+        c0 = (uint64_t)s_; \
+        s_ = (unsigned __int128)c1 + (uint64_t)(p_ >> 64) + (uint64_t)(s_ >> 64); \
+        c1 = (uint64_t)s_; \
+        c2 += (uint64_t)(s_ >> 64); \
+    } while (0)
+
+/* a·b·R⁻¹ mod m by columns (FIPS): column k sums a[j]·b[k−j] and q[j]·m[k−j], where q[k] is chosen to empty column k
+ * for k < n; the columns from n up are the result. */
+static void cee_mont_mul_columns(
+    uint64_t *out, const uint64_t *a, const uint64_t *b, const uint64_t *m, uint64_t m0, uint32_t n) {
+    uint64_t q[CEE_MONT_MOST], t[CEE_MONT_MOST];
+    uint64_t c0 = 0u, c1 = 0u, c2 = 0u;
+    uint32_t i, j;
+    for (i = 0u; i < n; i++) {
+        for (j = 0u; j < i; j++) {
+            CEE_MONT_MAC3(a[j], b[i - j]);
+            CEE_MONT_MAC3(q[j], m[i - j]);
+        }
+        CEE_MONT_MAC3(a[i], b[0]);
+        q[i] = c0 * m0;
+        CEE_MONT_MAC3(q[i], m[0]);
+        c0 = c1;
+        c1 = c2;
+        c2 = 0u;
+    }
+    for (i = n; i < 2u * n - 1u; i++) {
+        for (j = i - n + 1u; j < n; j++) {
+            CEE_MONT_MAC3(a[j], b[i - j]);
+            CEE_MONT_MAC3(q[j], m[i - j]);
+        }
+        t[i - n] = c0;
+        c0 = c1;
+        c1 = c2;
+        c2 = 0u;
+    }
+    t[n - 1u] = c0;
+    cee_mont_final(out, t, c1, m, n);
+    ceesafe_wipe((uint8_t *)q, (uint64_t)n * 8u);
+    ceesafe_wipe((uint8_t *)t, (uint64_t)n * 8u);
+}
+
+/* a²·R⁻¹ mod m by columns: as multiplication, with a column's cross products a[j]·a[k−j], j < k − j, summed once
+ * apart and doubled into it. */
+static void cee_mont_sqr_columns(uint64_t *out, const uint64_t *a, const uint64_t *m, uint64_t m0, uint32_t n) {
+    uint64_t q[CEE_MONT_MOST], t[CEE_MONT_MOST];
+    uint64_t c0 = 0u, c1 = 0u, c2 = 0u;
+    uint32_t k, j;
+    for (k = 0u; k < 2u * n - 1u; k++) {
+        uint32_t low = k < n ? 0u : k - n + 1u;
+        uint64_t d0 = c0, d1 = c1, d2 = c2;
+        /* the cross products, then doubled: c = 2·cross + carried-in */
+        c0 = 0u;
+        c1 = 0u;
+        c2 = 0u;
+        for (j = low; 2u * j < k; j++) { CEE_MONT_MAC3(a[j], a[k - j]); }
+        c2 = (c2 << 1) | (c1 >> 63);
+        c1 = (c1 << 1) | (c0 >> 63);
+        c0 <<= 1;
+        {
+            unsigned __int128 s = (unsigned __int128)c0 + d0;
+            c0 = (uint64_t)s;
+            s = (unsigned __int128)c1 + d1 + (uint64_t)(s >> 64);
+            c1 = (uint64_t)s;
+            c2 += d2 + (uint64_t)(s >> 64);
+        }
+        if ((k & 1u) == 0u) { CEE_MONT_MAC3(a[k / 2u], a[k / 2u]); } /* k is public */
+        for (j = low; j < (k < n ? k : n); j++) { CEE_MONT_MAC3(q[j], m[k - j]); }
+        if (k < n) {
+            q[k] = c0 * m0;
+            CEE_MONT_MAC3(q[k], m[0]);
+        } else {
+            t[k - n] = c0;
+        }
+        c0 = c1;
+        c1 = c2;
+        c2 = 0u;
+    }
+    t[n - 1u] = c0;
+    cee_mont_final(out, t, c1, m, n);
+    ceesafe_wipe((uint8_t *)q, (uint64_t)n * 8u);
+    ceesafe_wipe((uint8_t *)t, (uint64_t)n * 8u);
+}
+#undef CEE_MONT_MAC3
+#endif
+
+void ceesafe_montgomery_multiply(
+    uint64_t *out, const uint64_t *a, const uint64_t *b, const uint64_t *m, uint64_t m0, uint64_t n) {
+#if defined(CEE_MONT_X86)
+    if (n >= 1u && n <= CEE_MONT_MOST) { cee_mont_mul_x86(out, a, b, m, m0, (uint32_t)n); }
+#elif defined(CEE_MONT_COLUMNS)
+    if (n >= 1u && n <= CEE_MONT_MOST) { cee_mont_mul_columns(out, a, b, m, m0, (uint32_t)n); }
+#else
+    (void)out; (void)a; (void)b; (void)m; (void)m0; (void)n;
+#endif
+}
+
+void ceesafe_montgomery_square(uint64_t *out, const uint64_t *a, const uint64_t *m, uint64_t m0, uint64_t n) {
+#if defined(CEE_MONT_X86)
+    /* On x86-64 a square is the product a·a: with MULX and ADX, squaring's saved products cost more in its doubling
+     * and its shorter rows than they save (ADR 0340 §8). */
+    if (n >= 1u && n <= CEE_MONT_MOST) { cee_mont_mul_x86(out, a, a, m, m0, (uint32_t)n); }
+#elif defined(CEE_MONT_COLUMNS)
+    if (n >= 1u && n <= CEE_MONT_MOST) { cee_mont_sqr_columns(out, a, m, m0, (uint32_t)n); }
+#else
+    (void)out; (void)a; (void)m; (void)m0; (void)n;
+#endif
+}
+#undef CEE_MONT_MOST
+
 /* ---- Wall-clock time (ADR 0055). The monotonic clock, for waits, is ceesafe_async_now. ---- */
 #if !defined(_WIN32)
 #include <time.h>

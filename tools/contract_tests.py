@@ -196,6 +196,7 @@ def main():
             ("sha256", py + [f"{HERE}/sha256_check.py", "--compiler", cee]),
             # lib/std's ChaCha20Poly1305 on AVX2 against its own code and OpenSSL (ADR 0339)
             ("chacha", py + [f"{HERE}/chacha_check.py", "--compiler", cee]),
+            ("montgomery", py + [f"{HERE}/montgomery_check.py", "--compiler", cee]),
             # Deflate, zlib and gzip (ADR 0196) on the long lists against Python's zlib, snappy against libsnappy
             # (where installed) and tools/oracles/snappy_model.py, zstd against libzstd (where installed) and
             # tools/oracles/zstd_model.py, the leak check, the allocation sweep and a minute of each fuzzer under

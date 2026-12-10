@@ -161,5 +161,67 @@ Best of five, ms per exponentiation:
   - M1: ×1.4 on the exponentiation, about ×1.3 on the server, within 2×.
 
   The client's verification (`RsaPublicKey.montMul`) gains as well.
-- **Sources.** The experiment (`mx.c`, `mx2.c`, `intr.c`) is in the proposing session's scratchpad. It goes into
-  `tools/` with the implementation, as `montgomery_bench.c`.
+- **Sources.** `tools/montgomery_bench/montgomery_bench.c` (the four kernels against OpenSSL) and
+  `tools/montgomery_bench/intrinsics_row.c` (the intrinsics row).
+
+## 8. Implementation (2026-12-10)
+
+- **`lib/std/montgomery.cee`.**
+  - `Montgomery.multiply(out, a, b, m, m0)`, `Montgomery.square(out, a, m, m0)`, and `Montgomery.factor(x)`, which
+    gives m0 (−x⁻¹ mod 2^64, Newton's iteration).
+  - Both functions panic, before reading or writing, unless the lengths agree, n is from 1 to 128, and m0·m[0] ≡ −1.
+  - Its own code is CIOS on `carryingMulAdd` and `carryingAdd` in `out` itself, with no scratch array. It ends in a
+    masked subtraction behind `Secret.barrier`. `square` is `multiply(a, a)`.
+- **`runtime/hosted/ceesafe_rt_io.c`:**
+  - **The probe:** `ceesafe_montgomery_available` answers 1 on x86-64 where CPUID leaf 7 has BMI2 and ADX (GCC and
+    clang; not CosmoOS), and on little-endian AArch64.
+  - **x86-64: CIOS rows in assembly.** Each product is a MULX; the low halves go into an ADCX chain and the high
+    halves into an ADOX chain.
+    - **Rows unrolled for 16, 24, 32, 48 and 64 limbs** (RSA-2048 to RSA-4096: CRT halves and moduli).
+    - **Other lengths take a general row:** products 1, 2 and 4 at a time as the length's low bits say, then eight at
+      a time. Only MOV, LEA, JRCXZ and JMP come between products, so both flags live through the row.
+    - **§6.3, measured on hanan** (the same harness, n = 16). The general row's branches made it 12–22% slower than
+      the unrolled one, past §6.3's 10%. So the five sizes are unrolled, as §6.3's other answer says, and the general
+      row stays for every other length. That is still 1.7 to 2.9 times lib/std's own code.
+    - **A square is the product a·a.** With the rows unrolled, squaring's saved products cost more than they save:
+      the doubling, and the shorter cross-product rows, which take the general row. Unrolled, 0.342 ms for an
+      exponentiation's work against 0.371 as squares, with gcc.
+  - **AArch64: columns** (product scanning) in three registers, in C, with a squaring of its own (×1.10 over a·a on
+    the M1).
+  - **Every kernel** ends in a masked subtraction and wipes its stack scratch.
+  - MSVC, other CPUs and the interpreter answer 0, so lib/std's code runs there.
+- **§6.2, measured on the M1** (a compiled CeeSafe program, an exponentiation's work at n = 16: 1,024 squares and
+  205 products): the column kernel took 0.374–0.382 ms, lib/std's own code 0.565–0.579 ms. That is ×1.52, so the
+  runtime path is used on AArch64.
+- **Speed of the kernels,** an exponentiation's work at n = 16, ms:
+
+  | | runtime | lib/std's own code |
+  |---|--:|--:|
+  | hanan, gcc 12 | 0.330 | 0.971 |
+  | hanan, clang 14 | 0.318 | 0.541 |
+  | M1, Apple clang | 0.377 | 0.572 |
+
+- **Tests.**
+  - **`tests/reference/tests/corpus/run-pass/montgomery.cee`:** n = 1, 2, 4, 16, 17, 24, 32, 48, 64, 128, with
+    random operands, b = m − 1, 0 and 1, and an all-ones modulus, plus `factor`. Expected values come from Python's
+    integers. It passes interpreted, compiled on the M1 (columns), compiled for x86-64 under Rosetta (no ADX:
+    lib/std's code), and compiled on hanan (ADX, gcc and clang).
+  - **`tools/montgomery_check.py`, the contract suite's `montgomery` step:** every n from 1 to 128, three moduli each
+    (random, all-ones limbs, sparse); 768 results against Python's integers and against a copy of lib/std's code.
+    0 problems on the M1, under Rosetta, and on hanan with gcc and with clang. A run told to expect one wrong digest
+    failed, as it must.
+  - **The runtime section alone,** from C with OpenSSL's `BN_mod_mul` as the reference: 12,800 cases (every n from 1
+    to 128; moduli random, all-ones, top-only and sparse; operands random, 0, 1 and m − 1). 0 wrong on the M1, and on
+    hanan with gcc 12 and clang 14.
+  - **Strict compile** (`-Wall -Wextra -Werror`): clean with Apple clang and gcc 16 (AArch64), and clang for x86-64.
+- **ceetls with lib/std's `Montgomery`.** `CtModulus.mulInto` and `squareInto`, and `RsaPublicKey.montMul`, call it.
+  ceetls's harness, RSA-2048 handshakes a second, the same compiler for both builds, seven alternating rounds,
+  medians:
+
+  | | client | server | OpenSSL 3.6.4 server |
+  |---|--:|--:|--:|
+  | hanan (Zen 2, ADX) | 3,517 → 4,473 (×1.27) | 577 → 967 (×1.68) | 1,455 |
+  | M1 (columns) | 4,081 → 4,948 (×1.21) | 685 → 946 (×1.38) | 1,416 |
+
+  The server row is now 1.50× behind OpenSSL on both machines, within ceetls ADR 0006 §2.5's 2×.
+

@@ -74,10 +74,10 @@ public struct Aes256Gcm {
     state: AesGcmState;
 
     /// A cipher for `key`; null unless the key is 32 bytes.
-    /// Safety: the runtime reads 32 bytes of the key and writes the 304 of the schedule, during the call only.
+    /// Safety: the runtime reads 32 bytes of the key and writes the 368 of the schedule, during the call only.
     public fn create(key: Slice<u8>) -> Aes256Gcm? {
         if (key.length != 32) { return null; }
-        var c = Aes256Gcm { state: AesGcmState { schedule: [0u8; 304], h0: 0, h1: 0, hardware: false, rounds: 14 } };
+        var c = Aes256Gcm { state: AesGcmState { schedule: [0u8; 368], h0: 0, h1: 0, hardware: false, rounds: 14 } };
         if (unsafe { ceesafe_aes256gcm_available() } != 0) {
             c.state.hardware = true;
             hardExpand(14, key, mut c.state.schedule[..]);
@@ -136,10 +136,10 @@ public struct Aes128Gcm {
     state: AesGcmState;
 
     /// A cipher for `key`; null unless the key is 16 bytes.
-    /// Safety: the runtime reads 16 bytes of the key and writes the 240 of its schedule, during the call only.
+    /// Safety: the runtime reads 16 bytes of the key and writes the 304 of its schedule, during the call only.
     public fn create(key: Slice<u8>) -> Aes128Gcm? {
         if (key.length != 16) { return null; }
-        var c = Aes128Gcm { state: AesGcmState { schedule: [0u8; 304], h0: 0, h1: 0, hardware: false, rounds: 10 } };
+        var c = Aes128Gcm { state: AesGcmState { schedule: [0u8; 368], h0: 0, h1: 0, hardware: false, rounds: 10 } };
         if (unsafe { ceesafe_aes128gcm_available() } != 0) {
             c.state.hardware = true;
             hardExpand(10, key, mut c.state.schedule[..]);
@@ -195,10 +195,10 @@ public struct Aes128 {
     state: AesGcmState;
 
     /// A cipher for `key`; null unless the key is 16 bytes.
-    /// Safety: the runtime reads 16 bytes of the key and writes the 240 of its schedule, during the call only.
+    /// Safety: the runtime reads 16 bytes of the key and writes the 304 of its schedule, during the call only.
     public fn create(key: Slice<u8>) -> Aes128? {
         if (key.length != 16) { return null; }
-        var c = Aes128 { state: AesGcmState { schedule: [0u8; 304], h0: 0, h1: 0, hardware: false, rounds: 10 } };
+        var c = Aes128 { state: AesGcmState { schedule: [0u8; 368], h0: 0, h1: 0, hardware: false, rounds: 10 } };
         blockExpand(mut c.state, key);
         return c;
     }
@@ -222,10 +222,10 @@ public struct Aes256 {
     state: AesGcmState;
 
     /// A cipher for `key`; null unless the key is 32 bytes.
-    /// Safety: the runtime reads 32 bytes of the key and writes the 304 of its schedule, during the call only.
+    /// Safety: the runtime reads 32 bytes of the key and writes the 368 of its schedule, during the call only.
     public fn create(key: Slice<u8>) -> Aes256? {
         if (key.length != 32) { return null; }
-        var c = Aes256 { state: AesGcmState { schedule: [0u8; 304], h0: 0, h1: 0, hardware: false, rounds: 14 } };
+        var c = Aes256 { state: AesGcmState { schedule: [0u8; 368], h0: 0, h1: 0, hardware: false, rounds: 14 } };
         blockExpand(mut c.state, key);
         return c;
     }
@@ -289,11 +289,11 @@ public struct ConstantTime {
     }
 }
 
-/// What both ciphers hold. With the CPU's instructions: the round keys (15 for AES-256, 11 for AES-128) and four
-/// powers of the GHASH key after them, as the runtime wrote them. Without: the round keys, and the GHASH key in `h0`
+/// What both ciphers hold. With the CPU's instructions: the round keys (15 for AES-256, 11 for AES-128) and eight
+/// powers of the GHASH key after them (ADR 0338), as the runtime wrote them. Without: the round keys, and the GHASH key in `h0`
 /// and `h1`. `rounds` is 14 or 10.
 struct AesGcmState {
-    schedule: [u8; 304];
+    schedule: [u8; 368];
     h0: u64;
     h1: u64;
     hardware: bool;
@@ -359,7 +359,7 @@ fn blockEncrypt(k: borrow AesGcmState, block: borrow mut [u8; 16]) {
 
 // ---- With the CPU's instructions ----
 
-/// Safety: the runtime reads the key (32 bytes for 14 rounds, 16 for 10) and writes the schedule (304 or 240 bytes),
+/// Safety: the runtime reads the key (32 bytes for 14 rounds, 16 for 10) and writes the schedule (368 or 304 bytes),
 /// during the call only.
 fn hardExpand(rounds: usize, key: Slice<u8>, schedule: SliceMut<u8>) {
     if (rounds == 14) {
@@ -369,7 +369,7 @@ fn hardExpand(rounds: usize, key: Slice<u8>, schedule: SliceMut<u8>) {
     }
 }
 
-/// Safety: the runtime reads the schedule's round keys and GHASH powers (304 or 240 bytes), the nonce's 12 and the
+/// Safety: the runtime reads the schedule's round keys and GHASH powers (368 or 304 bytes), the nonce's 12 and the
 /// associated data, reads and writes `data`'s length, and writes the tag's 16 bytes, during the call only.
 fn hardSeal(
     rounds: usize,

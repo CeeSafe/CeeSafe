@@ -93,3 +93,26 @@ with Karatsuba 7,528 / 7,788; four with Karatsuba 5,909 / 6,311. The CTR pass al
 
 For comparison, OpenSSL 3.6.4 on hanan in ceetls's harness: 3,372 MB/s sending and 3,463 receiving; ceetls on 0.95.74
 2,723 and 2,329.
+
+## 8. Implementation (2026-12-10)
+
+- `runtime/hosted/ceesafe_rt_io.c`: `cee_gh_kara`, `cee_gh_keys` (H¹…H⁸ and their Karatsuba halves, made when seal
+  or open loads the schedule) and `cee_gh_fold8`; `cee_gh_update` takes eight blocks a reduction, then four, then
+  one. `cee_aesgcm_expand` stores eight powers. `cee_aesgcm_seal` and `cee_aesgcm_open` run in one pass under
+  `CEE_AESGCM_ARM` and in two elsewhere; `cee_aesgcm_ctr_from` and `cee_aesgcm_finish` are the pieces both share.
+- `lib/std/ciphers.cee`: `AesGcmState.schedule` is `[u8; 368]`; the Safety comments say 368 (AES-256) and 304
+  (AES-128).
+- `tools/aes_gcm_check.py`, unchanged, covers it: the GCM specification's cases, texts around one, four and eight
+  blocks and of 4 KiB and 64 KiB, associated data of 0 to 257 bytes, and parity with lib/std's own code for 80 random
+  cases to 1 MiB + 17 bytes. 0 problems on the M1 (one pass), under Rosetta (x86-64, two passes) and on hanan (Zen 2,
+  gcc 12, two passes).
+- ceetls's harness (16 KiB TLS 1.3 records), five alternating runs of each build, medians, MB/s:
+
+  | | 0.95.74 send | ADR 0338 send | 0.95.74 receive | ADR 0338 receive |
+  |---|--:|--:|--:|--:|
+  | M1, AES-128-GCM | 3,618 | 5,899 (×1.63) | 3,134 | 4,803 (×1.53) |
+  | M1, AES-256-GCM | 3,332 | 5,213 (×1.56) | 2,938 | 4,346 (×1.48) |
+  | Zen 2, AES-128-GCM | 2,708 | 3,028 (×1.12) | 2,316 | 2,556 (×1.10) |
+  | Zen 2, AES-256-GCM | 2,513 | 2,771 (×1.10) | 2,167 | 2,354 (×1.09) |
+
+  ChaCha20-Poly1305, which this does not touch, moved by 1% or less on both.

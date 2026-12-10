@@ -138,3 +138,24 @@ the same in both.
   --emit c`, built twice, unchanged and with `ceeM_6Sha256_compress`'s body replaced by a call to the instruction
   version. Five alternating 2-second runs of `resume`, `handshake-ecdsa` and `handshake-rsa` each; the medians are
   §1's table. On hanan, `taskset -c 2`; on the M1, load average 3 to 5.
+
+## 8. Implementation (2026-12-10)
+
+- `runtime/hosted/ceesafe_rt_io.c`: `ceesafe_sha256_available` (CPUID leaf 7's SHA bit with SSSE3 and SSE4.1;
+  `__ARM_FEATURE_SHA2`, `hw.optional.arm.FEAT_SHA256`, `HWCAP_SHA2` or `PF_ARM_V8_CRYPTO_INSTRUCTIONS_AVAILABLE`, asked
+  once) and `ceesafe_sha256_compress`, by intrinsics under a target attribute; `rt.h` declares both.
+- `lib/std/checksums.cee`: `Sha256.update` passes a completed partial block, then all whole blocks in one call, to
+  the runtime where it answers 1; elsewhere, and in the interpreter (whose model answers 0 and computes FIPS 180-4's
+  compression should it be called), lib/std's own code runs as before.
+- `tools/sha256_check.py`, the contract suite's `sha256` step: lib/std's `Sha256` and `HmacSha256` against a copy
+  whose probe answers 0 and against Python's `hashlib`/`hmac`, 40 messages to 1 MiB + 17 bytes, whole and in random
+  pieces, native and x86-64 under Rosetta (which has no SHA extensions: lib/std's own code). Passed on the M1
+  (SHA2) and on hanan (Zen 2, SHA-NI); a run told to expect wrong digests failed, as it must.
+- The runtime's compression alone against portable C: 200,000 random block counts with no mismatch on arm64 (with and
+  without `__ARM_FEATURE_SHA2`) and x86-64 (gcc 12, clang 14). Strict compile clean with Apple clang, gcc 16 and
+  clang 14.
+- ceetls's harness, five alternating runs of each build, against 0.95.74: resumption ×1.29 / ×1.29 on the M1 and
+  ×1.17 / ×1.17 on Zen 2; P-256 handshakes ×1.10 / ×1.24 and ×1.04 / ×1.12; RSA-2048 ×1.17 / ×1.03 and
+  ×1.10 / ×1.02 (client / server).
+- The contract suite with the release chain from stage 0 0.95.10: every step passed (fortify, io_uring and the
+  CosmoOS runtime skipped, as on a Mac). CI on 8d715127: checks, windows, freebsd and linux32 green.

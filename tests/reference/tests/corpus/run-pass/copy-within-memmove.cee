@@ -1,0 +1,20 @@
+// copyWithin as one memmove: overlapping ranges both ways, elements wider than a byte, an empty copy at the end.
+struct Pair { a: u32; b: u16; }
+
+fn main() {
+    var bytes = [0u8; 64];
+    for (i in 0..64usize) { bytes[i] = truncate<u8>(i); }
+    bytes[..].copyWithin(10, 0, 40); // to < from: tail to the front
+    bytes[..].copyWithin(0, 5, 40);  // to > from, overlapping
+    var ok = true;
+    for (i in 0..5usize) { if (bytes[i] != truncate<u8>(10 + i)) { ok = false; } }
+    for (i in 0..40usize) { if (bytes[5 + i] != truncate<u8>(10 + i)) { ok = false; } }
+    var pairs = [Pair { a: 0, b: 0 }; 6];
+    for (i in 0..6usize) { pairs[i] = Pair { a: truncate<u32>(i), b: truncate<u16>(i * 3) }; }
+    pairs[..].copyWithin(1, 3, 3);
+    if (pairs[3].a != 1 || pairs[5].b != 9 || pairs[0].a != 0) { ok = false; }
+    bytes[..].copyWithin(64, 0, 0); // empty at the end: allowed
+    Console.writeLine(if (ok) "ok" else "WRONG");
+}
+
+// expect-stdout: ok

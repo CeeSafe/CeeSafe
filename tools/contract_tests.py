@@ -191,6 +191,9 @@ def main():
             ("random", py + [f"{HERE}/random_check.py", "--compiler", cee]),
             # Aes256Gcm (ADR 0135) on the long list of cases, compiled only (the corpus has the short one).
             ("cipher", py + [f"{HERE}/aes_gcm_check.py", "--compiler", cee]),
+            # Sha256 and HmacSha256 on the CPU's instructions (ADR 0337) against a copy on lib/std's own code and
+            # Python's hashlib, on messages up to 1 MiB, compiled only.
+            ("sha256", py + [f"{HERE}/sha256_check.py", "--compiler", cee]),
             # Deflate, zlib and gzip (ADR 0196) on the long lists against Python's zlib, snappy against libsnappy
             # (where installed) and tools/oracles/snappy_model.py, zstd against libzstd (where installed) and
             # tools/oracles/zstd_model.py, the leak check, the allocation sweep and a minute of each fuzzer under

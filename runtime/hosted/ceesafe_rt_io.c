@@ -7243,6 +7243,174 @@ void ceesafe_aes_encrypt_block(const uint8_t *schedule, uint32_t rounds, uint8_t
 #endif
 }
 
+/* ---- SHA-256 on the CPU's instructions (ADR 0337): the SHA extensions (SHA256RNDS2, SHA256MSG1, SHA256MSG2) on
+ * x86-64, the SHA2 extension (SHA256H, SHA256H2, SHA256SU0, SHA256SU1) on AArch64. lib/std's Sha256 asks
+ * ceesafe_sha256_available at each update and keeps its own code where it says 0. As for AES-GCM, the instructions
+ * are reached by the compiler's intrinsics under a target attribute on the one function that uses them, so no file
+ * needs a target flag; whether the CPU has them is asked of the CPU or the system, once. Nothing here branches on,
+ * or indexes memory by, the data. ---- */
+#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
+#define CEE_SHA256_X86 1
+#define CEE_SHA256_TARGET __attribute__((target("sha,ssse3,sse4.1")))
+#elif defined(_MSC_VER) && defined(_M_X64) && !defined(__clang__)
+#define CEE_SHA256_X86 1
+#define CEE_SHA256_TARGET
+#elif defined(CEE_AESGCM_ARM)
+/* arm_neon.h is the AES section's, under the same compilers: clang 16 and later, GCC, MSVC. */
+#define CEE_SHA256_ARM 1
+#if defined(__ARM_FEATURE_SHA2) || (defined(_MSC_VER) && !defined(__clang__))
+#define CEE_SHA256_TARGET
+#elif defined(__clang__)
+#define CEE_SHA256_TARGET __attribute__((target("sha2")))
+#else
+/* GCC to 12 declares the SHA-256 intrinsics under "+crypto" (later ones under "+sha2", which "+crypto" includes). */
+#define CEE_SHA256_TARGET __attribute__((target("+crypto")))
+#endif
+#endif
+
+static uint32_t cee_sha256_state; /* 0 not asked, 1 no instructions, 2 the instructions (ceesafe_atomic_*) */
+
+static bool cee_sha256_probe(void) {
+#if defined(CEE_SHA256_X86) && defined(_MSC_VER) && !defined(__clang__)
+    int regs[4];
+    __cpuid(regs, 0);
+    if (regs[0] < 7) { return false; }
+    __cpuid(regs, 1);
+    if (((unsigned)regs[2] & 0x00080200u) != 0x00080200u) { return false; } /* CPUID.1:ECX: SSSE3 (9), SSE4.1 (19) */
+    __cpuidex(regs, 7, 0);
+    return ((unsigned)regs[1] & (1u << 29)) != 0u; /* CPUID.(7,0):EBX.SHA */
+#elif defined(CEE_SHA256_X86)
+    uint32_t a = 0u, b, c = 0u, d;
+    __asm__ __volatile__("cpuid" : "+a"(a), "=b"(b), "+c"(c), "=d"(d));
+    if (a < 7u) { return false; }
+    a = 1u;
+    c = 0u;
+    __asm__ __volatile__("cpuid" : "+a"(a), "=b"(b), "+c"(c), "=d"(d));
+    if ((c & 0x00080200u) != 0x00080200u) { return false; } /* CPUID.1:ECX: SSSE3 (9), SSE4.1 (19) */
+    a = 7u;
+    c = 0u;
+    __asm__ __volatile__("cpuid" : "+a"(a), "=b"(b), "+c"(c), "=d"(d));
+    (void)d;
+    return (b & (1u << 29)) != 0u; /* CPUID.(7,0):EBX.SHA */
+#elif defined(CEE_SHA256_ARM) && defined(__ARM_FEATURE_SHA2)
+    return true; /* the compiler's target has them (every Apple arm64 Mac) */
+#elif defined(CEE_SHA256_ARM) && defined(__APPLE__)
+    int has = 0;
+    size_t size = sizeof has;
+    return sysctlbyname("hw.optional.arm.FEAT_SHA256", &has, &size, NULL, 0) == 0 && has != 0;
+#elif defined(CEE_SHA256_ARM) && defined(CEE_HAVE_GETAUXVAL)
+    return (getauxval(AT_HWCAP) & (1ul << 6)) != 0u; /* HWCAP_SHA2 */
+#elif defined(CEE_SHA256_ARM) && defined(_MSC_VER) && !defined(__clang__)
+    return IsProcessorFeaturePresent(PF_ARM_V8_CRYPTO_INSTRUCTIONS_AVAILABLE) != 0;
+#else
+    return false;
+#endif
+}
+
+uint32_t ceesafe_sha256_available(void) {
+    uint32_t state = ceesafe_atomic_load_u32(&cee_sha256_state);
+    if (state == 0u) {
+        state = cee_sha256_probe() ? 2u : 1u;
+        ceesafe_atomic_store_u32(&cee_sha256_state, state); /* racing threads store the same answer */
+    }
+    return state == 2u ? 1u : 0u;
+}
+
+#if defined(CEE_SHA256_X86) || defined(CEE_SHA256_ARM)
+/* FIPS 180-4 §4.2.2's round constants. */
+static const uint32_t cee_sha256_k[64] = {
+    0x428a2f98u, 0x71374491u, 0xb5c0fbcfu, 0xe9b5dba5u, 0x3956c25bu, 0x59f111f1u, 0x923f82a4u, 0xab1c5ed5u,
+    0xd807aa98u, 0x12835b01u, 0x243185beu, 0x550c7dc3u, 0x72be5d74u, 0x80deb1feu, 0x9bdc06a7u, 0xc19bf174u,
+    0xe49b69c1u, 0xefbe4786u, 0x0fc19dc6u, 0x240ca1ccu, 0x2de92c6fu, 0x4a7484aau, 0x5cb0a9dcu, 0x76f988dau,
+    0x983e5152u, 0xa831c66du, 0xb00327c8u, 0xbf597fc7u, 0xc6e00bf3u, 0xd5a79147u, 0x06ca6351u, 0x14292967u,
+    0x27b70a85u, 0x2e1b2138u, 0x4d2c6dfcu, 0x53380d13u, 0x650a7354u, 0x766a0abbu, 0x81c2c92eu, 0x92722c85u,
+    0xa2bfe8a1u, 0xa81a664bu, 0xc24b8b70u, 0xc76c51a3u, 0xd192e819u, 0xd6990624u, 0xf40e3585u, 0x106aa070u,
+    0x19a4c116u, 0x1e376c08u, 0x2748774cu, 0x34b0bcb5u, 0x391c0cb3u, 0x4ed8aa4au, 0x5b9cca4fu, 0x682e6ff3u,
+    0x748f82eeu, 0x78a5636fu, 0x84c87814u, 0x8cc70208u, 0x90befffau, 0xa4506cebu, 0xbef9a3f7u, 0xc67178f2u};
+#endif
+
+#if defined(CEE_SHA256_X86)
+/* The state is kept as two vectors, ABEF and CDGH, the order SHA256RNDS2 takes; each step of four rounds adds four
+ * schedule words to four constants and runs two SHA256RNDS2. The schedule's next four words are made from the last
+ * sixteen with SHA256MSG1, an ALIGNR and SHA256MSG2, in four registers used in turn. */
+CEE_SHA256_TARGET static void cee_sha256_blocks(uint32_t *state, const uint8_t *blocks, uint64_t count) {
+    const __m128i order = _mm_set_epi64x(0x0c0d0e0f08090a0bLL, 0x0405060700010203LL); /* big-endian words */
+    __m128i t = _mm_loadu_si128((const __m128i *)(const void *)&state[0]);           /* DCBA */
+    __m128i s1 = _mm_loadu_si128((const __m128i *)(const void *)&state[4]);          /* HGFE */
+    t = _mm_shuffle_epi32(t, 0xB1);                                                    /* CDAB */
+    s1 = _mm_shuffle_epi32(s1, 0x1B);                                                  /* EFGH */
+    __m128i s0 = _mm_alignr_epi8(t, s1, 8);                                            /* ABEF */
+    s1 = _mm_blend_epi16(s1, t, 0xF0);                                                 /* CDGH */
+    for (uint64_t n = 0; n < count; n++) {
+        const uint8_t *p = blocks + 64u * n;
+        __m128i abef = s0, cdgh = s1;
+        __m128i m[4];
+        for (unsigned i = 0; i < 4u; i++) {
+            m[i] = _mm_shuffle_epi8(_mm_loadu_si128((const __m128i *)(const void *)(p + 16u * i)), order);
+        }
+        for (unsigned r = 0; r < 16u; r++) {
+            __m128i wk = _mm_add_epi32(m[r & 3u], _mm_loadu_si128((const __m128i *)(const void *)&cee_sha256_k[4u * r]));
+            s1 = _mm_sha256rnds2_epu32(s1, s0, wk);
+            if (r < 12u) {
+                __m128i next = _mm_sha256msg1_epu32(m[r & 3u], m[(r + 1u) & 3u]);
+                next = _mm_add_epi32(next, _mm_alignr_epi8(m[(r + 3u) & 3u], m[(r + 2u) & 3u], 4));
+                m[r & 3u] = _mm_sha256msg2_epu32(next, m[(r + 3u) & 3u]);
+            }
+            s0 = _mm_sha256rnds2_epu32(s0, s1, _mm_shuffle_epi32(wk, 0x0E));
+        }
+        s0 = _mm_add_epi32(s0, abef);
+        s1 = _mm_add_epi32(s1, cdgh);
+    }
+    t = _mm_shuffle_epi32(s0, 0x1B);        /* FEBA */
+    s1 = _mm_shuffle_epi32(s1, 0xB1);       /* DCHG */
+    s0 = _mm_blend_epi16(t, s1, 0xF0);      /* DCBA */
+    s1 = _mm_alignr_epi8(s1, t, 8);         /* HGFE */
+    _mm_storeu_si128((__m128i *)(void *)&state[0], s0);
+    _mm_storeu_si128((__m128i *)(void *)&state[4], s1);
+}
+#elif defined(CEE_SHA256_ARM)
+/* The state is kept as ABCD and EFGH; each step of four rounds adds four schedule words to four constants and runs
+ * SHA256H and SHA256H2. The schedule's next four words are made with SHA256SU0 and SHA256SU1. */
+CEE_SHA256_TARGET static void cee_sha256_blocks(uint32_t *state, const uint8_t *blocks, uint64_t count) {
+    uint32x4_t s0 = vld1q_u32(&state[0]);
+    uint32x4_t s1 = vld1q_u32(&state[4]);
+    for (uint64_t n = 0; n < count; n++) {
+        const uint8_t *p = blocks + 64u * n;
+        uint32x4_t abcd = s0, efgh = s1;
+        uint32x4_t m[4];
+        for (unsigned i = 0; i < 4u; i++) {
+            m[i] = vreinterpretq_u32_u8(vrev32q_u8(vld1q_u8(p + 16u * i)));
+        }
+        for (unsigned r = 0; r < 16u; r++) {
+            uint32x4_t wk = vaddq_u32(m[r & 3u], vld1q_u32(&cee_sha256_k[4u * r]));
+            if (r < 12u) {
+                m[r & 3u] = vsha256su1q_u32(vsha256su0q_u32(m[r & 3u], m[(r + 1u) & 3u]), m[(r + 2u) & 3u],
+                    m[(r + 3u) & 3u]);
+            }
+            uint32x4_t before = s0;
+            s0 = vsha256hq_u32(s0, s1, wk);
+            s1 = vsha256h2q_u32(s1, before, wk);
+        }
+        s0 = vaddq_u32(s0, abcd);
+        s1 = vaddq_u32(s1, efgh);
+    }
+    vst1q_u32(&state[0], s0);
+    vst1q_u32(&state[4], s1);
+}
+#endif
+
+/* Sha256 (ADR 0337): compresses the `count` 64-byte blocks at `blocks` into the eight words of `state`, in order.
+ * Called only after ceesafe_sha256_available() said 1; elsewhere it does nothing. */
+void ceesafe_sha256_compress(uint32_t *state, const uint8_t *blocks, uint64_t count) {
+#if defined(CEE_SHA256_X86) || defined(CEE_SHA256_ARM)
+    cee_sha256_blocks(state, blocks, count);
+#else
+    (void)state;
+    (void)blocks;
+    (void)count;
+#endif
+}
+
 /* ---- Wall-clock time (ADR 0055). The monotonic clock, for waits, is ceesafe_async_now. ---- */
 #if !defined(_WIN32)
 #include <time.h>

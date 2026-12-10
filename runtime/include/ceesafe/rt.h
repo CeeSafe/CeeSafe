@@ -2346,6 +2346,11 @@ uint32_t ceesafe_crc32c_update(uint32_t crc, const uint8_t *bytes, uint64_t leng
  * second is fast for a multiple of that answer, and called only after a nonzero one. */
 uint32_t ceesafe_crc32_available(void);
 uint32_t ceesafe_crc32_update(uint32_t crc, const uint8_t *bytes, uint64_t length);
+/* Sha256 (ADR 0337): 1 when the CPU has the SHA-256 instructions (x86-64's SHA extensions, AArch64's SHA2), else 0,
+ * asked once; and the eight words of `state` after compressing the `count` 64-byte blocks at `blocks`, by those
+ * instructions. Call the second only after a 1. */
+uint32_t ceesafe_sha256_available(void);
+void ceesafe_sha256_compress(uint32_t *state, const uint8_t *blocks, uint64_t count);
 
 /* A wipe the C compiler keeps (ADR 0197 §2.1): `n` bytes at `p` set to zero, then a barrier that takes `p`, so the
  * stores are not removed as dead, with or without LTO. On every target, with no C library needed. */

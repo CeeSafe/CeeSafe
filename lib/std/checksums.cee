@@ -1,8 +1,8 @@
 // Checksums and hashes (ADR 0075 §2.5): CRC-32, CRC-32C, CRC-64/NVME, Adler-32 (ADR 0196), MD5, SHA-1, SHA-256 and
 // HMAC-SHA-256, in pure CeeSafe. Each is incremental (`create`, `update`, `finish`) and has a one-call `of`. The CRC tables and the round
 // constants are in checksum_tables.cee, which tools/gen_checksums.py writes. The CRCs are table-driven, slicing-by-8.
-// Crc32c and Crc32 use the CPU's instructions where the runtime finds them (ADRs 0089 and 0194), with the same results
-// and the same API.
+// Crc32c and Crc32 use the CPU's instructions where the runtime finds them (ADRs 0089 and 0194), and so does Sha256
+// (ADR 0337), with the same results and the same API.
 
 extern "C" {
     @effects()
@@ -13,6 +13,10 @@ extern "C" {
     fn ceesafe_crc32_available() -> u32;
     @effects()
     fn ceesafe_crc32_update(crc: u32, bytes: *u8, length: u64) -> u32;
+    @effects()
+    fn ceesafe_sha256_available() -> u32;
+    @effects()
+    fn ceesafe_sha256_compress(state: *mut u32, blocks: *u8, count: u64);
 }
 
 /// CRC-32 (IEEE 802.3, ISO-HDLC: polynomial 0x04C11DB7, reflected, initial value and final XOR all ones), the checksum
@@ -680,10 +684,23 @@ public struct Sha256 {
         state[7] = state[7].wrappingAdd(h);
     }
 
-    /// Feeds `bytes`. Whole blocks are compressed straight from `bytes`; only a partial block is copied.
+    /// Compresses the first `count` 64-byte blocks of `blocks` into `state` by the CPU's SHA-256 instructions (ADR
+    /// 0337). Called only after `ceesafe_sha256_available()` said 1, with `blocks` at least 64·`count` bytes long.
+    /// Safety: the runtime reads 64·`count` bytes of `blocks` and reads and writes the eight words of `state`, during
+    /// the call only, and keeps no pointer.
+    fn compressByInstructions(state: SliceMut<u32>, blocks: Slice<u8>, count: usize) {
+        unsafe { ceesafe_sha256_compress(state.ptr, blocks.ptr, count as u64); }
+    }
+
+    /// Feeds `bytes`. Whole blocks are compressed straight from `bytes`, all of them in one call where the CPU has
+    /// SHA-256 instructions (the SHA extensions on x86-64, the SHA2 extension on AArch64; ADR 0337); only a partial
+    /// block is copied.
+    /// Safety: `ceesafe_sha256_available` reads nothing of the program's and only answers whether the CPU has the
+    /// instructions.
     public fn update(borrow mut this, bytes: Slice<u8>) {
         let n = bytes.length;
         var k: usize = 0;
+        let instructions = unsafe { ceesafe_sha256_available() } != 0;
         this.length = this.length.wrappingAdd(n as u64);
         if (this.used > 0) {
             while (this.used < 64 && k < n) {
@@ -694,8 +711,17 @@ public struct Sha256 {
             if (this.used < 64) {
                 return;
             }
-            Sha256.compress(mut this.state, this.block[..], 0);
+            if (instructions) {
+                Sha256.compressByInstructions(mut this.state[..], this.block[..], 1);
+            } else {
+                Sha256.compress(mut this.state, this.block[..], 0);
+            }
             this.used = 0;
+        }
+        let whole = (n - k) / 64;
+        if (instructions && whole > 0) {
+            Sha256.compressByInstructions(mut this.state[..], bytes[k..], whole);
+            k += 64 * whole;
         }
         while (n - k >= 64) {
             Sha256.compress(mut this.state, bytes, k);

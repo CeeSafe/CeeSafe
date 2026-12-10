@@ -2154,7 +2154,11 @@ A digest of no bytes yet.
 public fn update(borrow mut this, bytes: Slice<u8>)
 ```
 
-Feeds `bytes`. Whole blocks are compressed straight from `bytes`; only a partial block is copied.
+Feeds `bytes`. Whole blocks are compressed straight from `bytes`, all of them in one call where the CPU has
+SHA-256 instructions (the SHA extensions on x86-64, the SHA2 extension on AArch64; ADR 0337); only a partial
+block is copied.
+Safety: `ceesafe_sha256_available` reads nothing of the program's and only answers whether the CPU has the
+instructions.
 
 ### Sha256.finish
 

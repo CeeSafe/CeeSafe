@@ -7531,6 +7531,419 @@ void ceesafe_sha256_compress(uint32_t *state, const uint8_t *blocks, uint64_t co
 #endif
 }
 
+/* ---- ChaCha20-Poly1305 (ADR 0339): ChaCha20 eight blocks at a time, block l of a batch in lane l, and Poly1305 on
+ * 64-bit limbs. On x86-64 in AVX2's 256-bit registers, where the CPU has AVX2 and the system saves its registers, by
+ * intrinsics under a target attribute, so no file needs a target flag. On little-endian AArch64 with GCC or clang in
+ * the compiler's 256-bit vector type, which it splits into pairs of NEON registers: NEON is in every AArch64 CPU,
+ * and this is 1.7 times lib/std's U32x4 code on an M1 (ADR 0339 §6.3). lib/std's ChaCha20Poly1305 asks
+ * ceesafe_chacha20poly1305_available when a cipher is made and keeps its own code where it says 0. Nothing here
+ * branches on, or indexes memory by, the key, the nonce or the data. ---- */
+#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
+#define CEE_CHACHA_X86 1
+#define CEE_CHACHA_TARGET __attribute__((target("avx2")))
+#elif defined(_MSC_VER) && defined(_M_X64) && !defined(__clang__)
+#define CEE_CHACHA_X86 1
+#define CEE_CHACHA_TARGET
+#elif defined(__aarch64__) && !defined(__ARM_BIG_ENDIAN) && !defined(CEE_COSMOOS) && \
+    (defined(__GNUC__) || defined(__clang__))
+#define CEE_CHACHA_VEC 1
+#define CEE_CHACHA_TARGET
+#endif
+
+static uint32_t cee_chacha_state; /* 0 not asked, 1 no AVX2, 2 AVX2 (ceesafe_atomic_*) */
+
+static bool cee_chacha_probe(void) {
+#if defined(CEE_CHACHA_X86) && defined(_MSC_VER) && !defined(__clang__)
+    int regs[4];
+    __cpuid(regs, 0);
+    if (regs[0] < 7) { return false; }
+    __cpuid(regs, 1);
+    if (((unsigned)regs[2] & 0x18000000u) != 0x18000000u) { return false; } /* CPUID.1:ECX: OSXSAVE (27), AVX (28) */
+    if ((_xgetbv(0) & 6u) != 6u) { return false; } /* XCR0: the system saves XMM and YMM state */
+    __cpuidex(regs, 7, 0);
+    return ((unsigned)regs[1] & (1u << 5)) != 0u; /* CPUID.(7,0):EBX.AVX2 */
+#elif defined(CEE_CHACHA_X86)
+    uint32_t a = 0u, b, c = 0u, d, lo, hi;
+    __asm__ __volatile__("cpuid" : "+a"(a), "=b"(b), "+c"(c), "=d"(d));
+    if (a < 7u) { return false; }
+    a = 1u;
+    c = 0u;
+    __asm__ __volatile__("cpuid" : "+a"(a), "=b"(b), "+c"(c), "=d"(d));
+    if ((c & 0x18000000u) != 0x18000000u) { return false; } /* CPUID.1:ECX: OSXSAVE (27), AVX (28) */
+    __asm__ __volatile__("xgetbv" : "=a"(lo), "=d"(hi) : "c"(0u));
+    (void)hi;
+    if ((lo & 6u) != 6u) { return false; } /* XCR0: the system saves XMM and YMM state */
+    a = 7u;
+    c = 0u;
+    __asm__ __volatile__("cpuid" : "+a"(a), "=b"(b), "+c"(c), "=d"(d));
+    (void)d;
+    return (b & (1u << 5)) != 0u; /* CPUID.(7,0):EBX.AVX2 */
+#elif defined(CEE_CHACHA_VEC)
+    return true; /* NEON is part of every AArch64 CPU */
+#else
+    return false;
+#endif
+}
+
+uint32_t ceesafe_chacha20poly1305_available(void) {
+    uint32_t state = ceesafe_atomic_load_u32(&cee_chacha_state);
+    if (state == 0u) {
+        state = cee_chacha_probe() ? 2u : 1u;
+        ceesafe_atomic_store_u32(&cee_chacha_state, state); /* racing threads store the same answer */
+    }
+    return state == 2u ? 1u : 0u;
+}
+
+#if defined(CEE_CHACHA_X86) || defined(CEE_CHACHA_VEC)
+static inline uint32_t cee_chacha_le32(const uint8_t *p) {
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+static inline uint64_t cee_chacha_le64(const uint8_t *p) {
+    return (uint64_t)cee_chacha_le32(p) | ((uint64_t)cee_chacha_le32(p + 4) << 32);
+}
+
+static inline void cee_chacha_put64(uint8_t *p, uint64_t v) {
+    uint32_t i;
+    for (i = 0u; i < 8u; i++) { p[i] = (uint8_t)(v >> (8u * i)); }
+}
+
+/* The sixteen words of RFC 8439 §2.3's state for block 0: the constants, the key, a zero counter, the nonce. */
+static void cee_chacha_initial(const uint8_t *key, const uint8_t *nonce, uint32_t *s) {
+    uint32_t i;
+    s[0] = 0x61707865u;
+    s[1] = 0x3320646eu;
+    s[2] = 0x79622d32u;
+    s[3] = 0x6b206574u;
+    for (i = 0u; i < 8u; i++) { s[4u + i] = cee_chacha_le32(key + 4u * i); }
+    s[12] = 0u;
+    for (i = 0u; i < 3u; i++) { s[13u + i] = cee_chacha_le32(nonce + 4u * i); }
+}
+
+#define CEE_ROTL32(x, n) (((x) << (n)) | ((x) >> (32 - (n))))
+#define CEE_QR(a, b, c, d) \
+    a += b; d ^= a; d = CEE_ROTL32(d, 16); c += d; b ^= c; b = CEE_ROTL32(b, 12); \
+    a += b; d ^= a; d = CEE_ROTL32(d, 8); c += d; b ^= c; b = CEE_ROTL32(b, 7);
+
+/* One 64-byte block of key stream for `counter`, a word at a time: block 0, whose first 32 bytes are the one-time
+ * Poly1305 key (RFC 8439 §2.6). */
+static void cee_chacha_block(const uint32_t *initial, uint32_t counter, uint8_t *out) {
+    uint32_t x[16];
+    uint32_t i, r;
+    for (i = 0u; i < 16u; i++) { x[i] = initial[i]; }
+    x[12] = counter;
+    for (r = 0u; r < 10u; r++) {
+        CEE_QR(x[0], x[4], x[8], x[12]) CEE_QR(x[1], x[5], x[9], x[13])
+        CEE_QR(x[2], x[6], x[10], x[14]) CEE_QR(x[3], x[7], x[11], x[15])
+        CEE_QR(x[0], x[5], x[10], x[15]) CEE_QR(x[1], x[6], x[11], x[12])
+        CEE_QR(x[2], x[7], x[8], x[13]) CEE_QR(x[3], x[4], x[9], x[14])
+    }
+    for (i = 0u; i < 16u; i++) {
+        uint32_t w = x[i] + (i == 12u ? counter : initial[i]);
+        out[4u * i] = (uint8_t)w;
+        out[4u * i + 1u] = (uint8_t)(w >> 8);
+        out[4u * i + 2u] = (uint8_t)(w >> 16);
+        out[4u * i + 3u] = (uint8_t)(w >> 24);
+    }
+    ceesafe_mem_set(x, 0, sizeof x);
+}
+#undef CEE_QR
+
+#if defined(CEE_CHACHA_X86)
+/* Rotations of each 32-bit lane: by 16 and 8 as byte shuffles, by 12 and 7 as two shifts. */
+#define CEE_ROT16(v) _mm256_shuffle_epi8(v, rot16)
+#define CEE_ROT8(v) _mm256_shuffle_epi8(v, rot8)
+#define CEE_ROTN(v, n) _mm256_or_si256(_mm256_slli_epi32(v, n), _mm256_srli_epi32(v, 32 - (n)))
+#define CEE_QR8(a, b, c, d) \
+    a = _mm256_add_epi32(a, b); d = CEE_ROT16(_mm256_xor_si256(d, a)); \
+    c = _mm256_add_epi32(c, d); b = CEE_ROTN(_mm256_xor_si256(b, c), 12); \
+    a = _mm256_add_epi32(a, b); d = CEE_ROT8(_mm256_xor_si256(d, a)); \
+    c = _mm256_add_epi32(c, d); b = CEE_ROTN(_mm256_xor_si256(b, c), 7);
+
+/* Eight vectors, word k of blocks 0..7 in vector k, turned into each block's eight words: `out` gets block l's
+ * words at 64·l, as 32 bytes, XORed with `in` at the same place. */
+CEE_CHACHA_TARGET static inline void cee_chacha_out8(__m256i x0, __m256i x1, __m256i x2, __m256i x3, __m256i x4,
+    __m256i x5, __m256i x6, __m256i x7, const uint8_t *in, uint8_t *out) {
+    __m256i t0 = _mm256_unpacklo_epi32(x0, x1), t1 = _mm256_unpackhi_epi32(x0, x1);
+    __m256i t2 = _mm256_unpacklo_epi32(x2, x3), t3 = _mm256_unpackhi_epi32(x2, x3);
+    __m256i t4 = _mm256_unpacklo_epi32(x4, x5), t5 = _mm256_unpackhi_epi32(x4, x5);
+    __m256i t6 = _mm256_unpacklo_epi32(x6, x7), t7 = _mm256_unpackhi_epi32(x6, x7);
+    __m256i u0 = _mm256_unpacklo_epi64(t0, t2), u1 = _mm256_unpackhi_epi64(t0, t2);
+    __m256i u2 = _mm256_unpacklo_epi64(t1, t3), u3 = _mm256_unpackhi_epi64(t1, t3);
+    __m256i u4 = _mm256_unpacklo_epi64(t4, t6), u5 = _mm256_unpackhi_epi64(t4, t6);
+    __m256i u6 = _mm256_unpacklo_epi64(t5, t7), u7 = _mm256_unpackhi_epi64(t5, t7);
+    __m256i b[8];
+    uint32_t l;
+    b[0] = _mm256_permute2x128_si256(u0, u4, 0x20);
+    b[4] = _mm256_permute2x128_si256(u0, u4, 0x31);
+    b[1] = _mm256_permute2x128_si256(u1, u5, 0x20);
+    b[5] = _mm256_permute2x128_si256(u1, u5, 0x31);
+    b[2] = _mm256_permute2x128_si256(u2, u6, 0x20);
+    b[6] = _mm256_permute2x128_si256(u2, u6, 0x31);
+    b[3] = _mm256_permute2x128_si256(u3, u7, 0x20);
+    b[7] = _mm256_permute2x128_si256(u3, u7, 0x31);
+    for (l = 0u; l < 8u; l++) {
+        __m256i d = _mm256_loadu_si256((const __m256i *)(const void *)(in + 64u * l));
+        _mm256_storeu_si256((__m256i *)(void *)(out + 64u * l), _mm256_xor_si256(d, b[l]));
+    }
+}
+
+/* Eight blocks of key stream from `counter`, XORed from `in` into `out` (512 bytes; they may be the same). */
+CEE_CHACHA_TARGET static void cee_chacha_xor8(const uint32_t *initial, uint32_t counter, const uint8_t *in,
+    uint8_t *out) {
+    const __m256i rot16 = _mm256_set_epi8(13, 12, 15, 14, 9, 8, 11, 10, 5, 4, 7, 6, 1, 0, 3, 2,
+        13, 12, 15, 14, 9, 8, 11, 10, 5, 4, 7, 6, 1, 0, 3, 2);
+    const __m256i rot8 = _mm256_set_epi8(14, 13, 12, 15, 10, 9, 8, 11, 6, 5, 4, 7, 2, 1, 0, 3,
+        14, 13, 12, 15, 10, 9, 8, 11, 6, 5, 4, 7, 2, 1, 0, 3);
+    __m256i s[16];
+    __m256i x0, x1, x2, x3, x4, x5, x6, x7, x8, x9, x10, x11, x12, x13, x14, x15;
+    uint32_t i, r;
+    for (i = 0u; i < 16u; i++) { s[i] = _mm256_set1_epi32((int)initial[i]); }
+    s[12] = _mm256_add_epi32(_mm256_set1_epi32((int)counter), _mm256_set_epi32(7, 6, 5, 4, 3, 2, 1, 0));
+    x0 = s[0]; x1 = s[1]; x2 = s[2]; x3 = s[3]; x4 = s[4]; x5 = s[5]; x6 = s[6]; x7 = s[7];
+    x8 = s[8]; x9 = s[9]; x10 = s[10]; x11 = s[11]; x12 = s[12]; x13 = s[13]; x14 = s[14]; x15 = s[15];
+    for (r = 0u; r < 10u; r++) {
+        CEE_QR8(x0, x4, x8, x12) CEE_QR8(x1, x5, x9, x13) CEE_QR8(x2, x6, x10, x14) CEE_QR8(x3, x7, x11, x15)
+        CEE_QR8(x0, x5, x10, x15) CEE_QR8(x1, x6, x11, x12) CEE_QR8(x2, x7, x8, x13) CEE_QR8(x3, x4, x9, x14)
+    }
+    x0 = _mm256_add_epi32(x0, s[0]); x1 = _mm256_add_epi32(x1, s[1]); x2 = _mm256_add_epi32(x2, s[2]);
+    x3 = _mm256_add_epi32(x3, s[3]); x4 = _mm256_add_epi32(x4, s[4]); x5 = _mm256_add_epi32(x5, s[5]);
+    x6 = _mm256_add_epi32(x6, s[6]); x7 = _mm256_add_epi32(x7, s[7]); x8 = _mm256_add_epi32(x8, s[8]);
+    x9 = _mm256_add_epi32(x9, s[9]); x10 = _mm256_add_epi32(x10, s[10]); x11 = _mm256_add_epi32(x11, s[11]);
+    x12 = _mm256_add_epi32(x12, s[12]); x13 = _mm256_add_epi32(x13, s[13]); x14 = _mm256_add_epi32(x14, s[14]);
+    x15 = _mm256_add_epi32(x15, s[15]);
+    cee_chacha_out8(x0, x1, x2, x3, x4, x5, x6, x7, in, out);
+    cee_chacha_out8(x8, x9, x10, x11, x12, x13, x14, x15, in + 32, out + 32);
+}
+#undef CEE_ROT16
+#undef CEE_ROT8
+#undef CEE_ROTN
+#undef CEE_QR8
+#else
+/* Eight 32-bit lanes in the compiler's vector type: on AArch64, two NEON registers for each. */
+typedef uint32_t cee_chacha_v8 __attribute__((vector_size(32)));
+#define CEE_QRV(a, b, c, d) \
+    a += b; d ^= a; d = CEE_ROTL32(d, 16); c += d; b ^= c; b = CEE_ROTL32(b, 12); \
+    a += b; d ^= a; d = CEE_ROTL32(d, 8); c += d; b ^= c; b = CEE_ROTL32(b, 7);
+
+/* Eight blocks of key stream from `counter`, XORed from `in` into `out` (512 bytes; they may be the same). */
+static void cee_chacha_xor8(const uint32_t *initial, uint32_t counter, const uint8_t *in, uint8_t *out) {
+    cee_chacha_v8 s[16];
+    cee_chacha_v8 x[16];
+    uint32_t w[16][8];
+    uint32_t i, l, r, d;
+    for (i = 0u; i < 16u; i++) {
+        for (l = 0u; l < 8u; l++) { s[i][l] = initial[i]; }
+    }
+    for (l = 0u; l < 8u; l++) { s[12][l] = counter + l; }
+    for (i = 0u; i < 16u; i++) { x[i] = s[i]; }
+    for (r = 0u; r < 10u; r++) {
+        CEE_QRV(x[0], x[4], x[8], x[12]) CEE_QRV(x[1], x[5], x[9], x[13])
+        CEE_QRV(x[2], x[6], x[10], x[14]) CEE_QRV(x[3], x[7], x[11], x[15])
+        CEE_QRV(x[0], x[5], x[10], x[15]) CEE_QRV(x[1], x[6], x[11], x[12])
+        CEE_QRV(x[2], x[7], x[8], x[13]) CEE_QRV(x[3], x[4], x[9], x[14])
+    }
+    for (i = 0u; i < 16u; i++) {
+        cee_chacha_v8 t = x[i] + s[i];
+        ceesafe_mem_copy(w[i], &t, sizeof w[i]);
+    }
+    /* little-endian: a word's bytes in memory are its own */
+    for (l = 0u; l < 8u; l++) {
+        for (i = 0u; i < 16u; i++) {
+            ceesafe_mem_copy(&d, in + 64u * l + 4u * i, 4u);
+            d ^= w[i][l];
+            ceesafe_mem_copy(out + 64u * l + 4u * i, &d, 4u);
+        }
+    }
+    ceesafe_mem_set(w, 0, sizeof w);
+}
+#undef CEE_QRV
+#endif
+
+/* ChaCha20 from block 1 on over `data`, in place: 512 bytes at a time, then the rest through a stack buffer. */
+CEE_CHACHA_TARGET static void cee_chacha_xor(const uint32_t *initial, uint8_t *data, uint64_t length) {
+    uint8_t stream[512];
+    uint32_t counter = 1u;
+    while (length >= 512u) {
+        cee_chacha_xor8(initial, counter, data, data);
+        counter += 8u;
+        data += 512;
+        length -= 512u;
+    }
+    if (length > 0u) {
+        ceesafe_mem_set(stream, 0, sizeof stream);
+        ceesafe_mem_copy(stream, data, (size_t)length);
+        cee_chacha_xor8(initial, counter, stream, stream);
+        ceesafe_mem_copy(data, stream, (size_t)length);
+        ceesafe_mem_set(stream, 0, sizeof stream);
+    }
+}
+
+/* The 128-bit product of two 64-bit words. */
+static inline void cee_mul64(uint64_t a, uint64_t b, uint64_t *lo, uint64_t *hi) {
+#if defined(_MSC_VER) && !defined(__clang__)
+    *lo = _umul128(a, b, hi);
+#else
+    unsigned __int128 p = (unsigned __int128)a * b;
+    *lo = (uint64_t)p;
+    *hi = (uint64_t)(p >> 64);
+#endif
+}
+
+/* (lo, hi) += (a, b), the carry out of the low word into the high one. */
+static inline void cee_add128(uint64_t *lo, uint64_t *hi, uint64_t a, uint64_t b) {
+    uint64_t s = *lo + a;
+    *hi += b + (uint64_t)(s < a);
+    *lo = s;
+}
+
+/* Poly1305's accumulator h (three words, below 2^130 + a little) and its key r (two words, clamped); s1 is
+ * r1 + r1 / 4, since r1's low two bits are 0 and 2^130 ≡ 5. */
+typedef struct {
+    uint64_t h0, h1, h2, r0, r1, s1;
+} cee_poly;
+
+/* h = (h + m + padbit·2^128) · r, partly reduced modulo 2^130 - 5 (lib/std's polyBlock, word for word). */
+static inline void cee_poly_block(cee_poly *p, uint64_t m0, uint64_t m1, uint64_t padbit) {
+    uint64_t a0 = p->h0 + m0;
+    uint64_t c0 = (uint64_t)(a0 < m0);
+    uint64_t a1 = p->h1 + m1;
+    uint64_t c1 = (uint64_t)(a1 < m1);
+    uint64_t a2, lo, hi, d0, d0h, d1, d1h, d2, c, h0, h1;
+    a1 += c0;
+    c1 += (uint64_t)(a1 < c0);
+    a2 = p->h2 + c1 + padbit;
+    /* d0 = a0·r0 + a1·s1 */
+    cee_mul64(a0, p->r0, &d0, &d0h);
+    cee_mul64(a1, p->s1, &lo, &hi);
+    cee_add128(&d0, &d0h, lo, hi);
+    /* d1 = a0·r1 + a1·r0 + a2·s1 + d0's high word */
+    cee_mul64(a0, p->r1, &d1, &d1h);
+    cee_mul64(a1, p->r0, &lo, &hi);
+    cee_add128(&d1, &d1h, lo, hi);
+    cee_add128(&d1, &d1h, a2 * p->s1, 0u);
+    cee_add128(&d1, &d1h, d0h, 0u);
+    /* d2 = a2·r0 + d1's high word */
+    d2 = a2 * p->r0 + d1h;
+    /* the bits from 2^130 on, times 5, folded back */
+    c = (d2 >> 2) + (d2 & ~(uint64_t)3u);
+    h0 = d0 + c;
+    c = (uint64_t)(h0 < c);
+    h1 = d1 + c;
+    c = (uint64_t)(h1 < c);
+    p->h0 = h0;
+    p->h1 = h1;
+    p->h2 = (d2 & 3u) + c;
+}
+
+/* `bytes` as RFC 8439 §2.8 pads them: whole blocks, then the rest with zeros to 16 bytes. */
+static void cee_poly_padded(cee_poly *p, const uint8_t *bytes, uint64_t length) {
+    uint8_t last[16];
+    while (length >= 16u) {
+        cee_poly_block(p, cee_chacha_le64(bytes), cee_chacha_le64(bytes + 8), 1u);
+        bytes += 16;
+        length -= 16u;
+    }
+    if (length > 0u) {
+        ceesafe_mem_set(last, 0, sizeof last);
+        ceesafe_mem_copy(last, bytes, (size_t)length);
+        cee_poly_block(p, cee_chacha_le64(last), cee_chacha_le64(last + 8), 1u);
+        ceesafe_mem_set(last, 0, sizeof last);
+    }
+}
+
+/* The tag of `aad` and the ciphertext under the one-time key `otk` (32 bytes), into `tag`. */
+static void cee_chacha_tag(const uint8_t *otk, const uint8_t *aad, uint64_t aadLength, const uint8_t *data,
+    uint64_t length, uint8_t *tag) {
+    cee_poly p;
+    uint64_t g0, g1, g2, k, mask, t0, t1, s0;
+    p.h0 = 0u;
+    p.h1 = 0u;
+    p.h2 = 0u;
+    p.r0 = cee_chacha_le64(otk) & 0x0FFFFFFC0FFFFFFFull;
+    p.r1 = cee_chacha_le64(otk + 8) & 0x0FFFFFFC0FFFFFFCull;
+    p.s1 = p.r1 + (p.r1 >> 2);
+    cee_poly_padded(&p, aad, aadLength);
+    cee_poly_padded(&p, data, length);
+    cee_poly_block(&p, aadLength, length, 1u);
+    /* h mod 2^130 - 5: g = h + 5; where g reaches 2^130, h ≥ p and g - 2^130 is the remainder, chosen by a mask */
+    g0 = p.h0 + 5u;
+    k = (uint64_t)(g0 < 5u);
+    g1 = p.h1 + k;
+    k = (uint64_t)(g1 < k);
+    g2 = p.h2 + k;
+    mask = (uint64_t)0u - (g2 >> 2);
+    g0 = (p.h0 & ~mask) | (g0 & mask);
+    g1 = (p.h1 & ~mask) | (g1 & mask);
+    /* + s, modulo 2^128 */
+    s0 = cee_chacha_le64(otk + 16);
+    t0 = g0 + s0;
+    t1 = g1 + cee_chacha_le64(otk + 24) + (uint64_t)(t0 < s0);
+    cee_chacha_put64(tag, t0);
+    cee_chacha_put64(tag + 8, t1);
+    ceesafe_mem_set(&p, 0, sizeof p);
+}
+#endif
+
+/* Encrypts `data[0..length)` in place under the 32-byte `key` and the 12-byte `nonce`, and writes the 16-byte tag of
+ * `aad[0..aadLength)` and the ciphertext to `tag`. Called only after ceesafe_chacha20poly1305_available() said 1;
+ * elsewhere it does nothing. */
+void ceesafe_chacha20poly1305_seal(const uint8_t *key, const uint8_t *nonce, const uint8_t *aad, uint64_t aadLength,
+    uint8_t *data, uint64_t length, uint8_t *tag) {
+#if defined(CEE_CHACHA_X86) || defined(CEE_CHACHA_VEC)
+    uint32_t initial[16];
+    uint8_t otk[64];
+    cee_chacha_initial(key, nonce, initial);
+    cee_chacha_block(initial, 0u, otk);
+    cee_chacha_xor(initial, data, length);
+    cee_chacha_tag(otk, aad, aadLength, data, length, tag);
+    ceesafe_mem_set(otk, 0, sizeof otk);
+    ceesafe_mem_set(initial, 0, sizeof initial);
+#else
+    (void)key;
+    (void)nonce;
+    (void)aad;
+    (void)aadLength;
+    (void)data;
+    (void)length;
+    (void)tag;
+#endif
+}
+
+/* Checks `tag` against `aad` and the ciphertext `data[0..length)`, in constant time; 1 and the plaintext in place
+ * when it is theirs, 0 and `data` zeroed when it is not. */
+uint32_t ceesafe_chacha20poly1305_open(const uint8_t *key, const uint8_t *nonce, const uint8_t *aad,
+    uint64_t aadLength, uint8_t *data, uint64_t length, const uint8_t *tag) {
+#if defined(CEE_CHACHA_X86) || defined(CEE_CHACHA_VEC)
+    uint32_t initial[16];
+    uint8_t otk[64];
+    uint8_t expected[16];
+    uint32_t i, diff = 0u;
+    cee_chacha_initial(key, nonce, initial);
+    cee_chacha_block(initial, 0u, otk);
+    cee_chacha_tag(otk, aad, aadLength, data, length, expected);
+    ceesafe_mem_set(otk, 0, sizeof otk);
+    for (i = 0u; i < 16u; i++) { diff |= (uint32_t)(expected[i] ^ tag[i]); }
+    if (diff != 0u) {
+        ceesafe_mem_set(data, 0, (size_t)length); /* nothing of an unauthenticated text is given back */
+        ceesafe_mem_set(initial, 0, sizeof initial);
+        return 0u;
+    }
+    cee_chacha_xor(initial, data, length);
+    ceesafe_mem_set(initial, 0, sizeof initial);
+    return 1u;
+#else
+    (void)key;
+    (void)nonce;
+    (void)aad;
+    (void)aadLength;
+    (void)data;
+    (void)length;
+    (void)tag;
+    return 0u;
+#endif
+}
+
 /* ---- Wall-clock time (ADR 0055). The monotonic clock, for waits, is ceesafe_async_now. ---- */
 #if !defined(_WIN32)
 #include <time.h>

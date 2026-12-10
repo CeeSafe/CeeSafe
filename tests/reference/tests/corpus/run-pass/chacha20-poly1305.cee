@@ -1,0 +1,167 @@
+// lib/std's ChaCha20Poly1305 (ADR 0339). Every expected line comes from outside the code under test: RFC 8439's
+// vectors (§2.8.2 and Appendix A.5) and Python's `cryptography` (OpenSSL) for the rest. Compiled, this runs AVX2 where
+// the machine has it; interpreted, lib/std's own code. tools/chacha_check.py runs texts to 1 MiB, compiled only.
+
+fn message(n: usize, seed: usize) -> Vector<u8> {
+    var v = Vector<u8>.create();
+    for (k in 0..n) {
+        v.push(truncate<u8>(k * 167 + seed * 13 + (k >> 7)))!;
+    }
+    return v;
+}
+
+fn hexOf(d: Slice<u8>) -> Vector<u8> {
+    let digits = "0123456789abcdef".bytes();
+    var out = Vector<u8>.create();
+    for (i in 0..d.length) {
+        out.push(digits[(d[i] >> 4) as usize])!;
+        out.push(digits[(d[i] & 15) as usize])!;
+    }
+    return out;
+}
+
+fn writeHex(d: Slice<u8>) {
+    let h = hexOf(d);
+    Console.write(StringView.fromUtf8(h.view()) ?? "?");
+}
+
+fn fromHex(text: StringView) -> Vector<u8> {
+    let t = text.bytes();
+    var out = Vector<u8>.create();
+    var k: usize = 0;
+    while (k + 1 < t.length) {
+        out.push(nibble(t[k]) * 16 + nibble(t[k + 1]))!;
+        k += 2;
+    }
+    return out;
+}
+
+fn nibble(c: u8) -> u8 => if (c >= 97) c - 87 else c - 48;
+
+fn array12(v: Slice<u8>) -> [u8; 12] {
+    var a = [0u8; 12];
+    a[..].copyFrom(v[..12]);
+    return a;
+}
+
+fn array16(v: Slice<u8>) -> [u8; 16] {
+    var a = [0u8; 16];
+    a[..].copyFrom(v[..16]);
+    return a;
+}
+
+fn main() {
+    // RFC 8439 §2.8.2
+    var key = [0u8; 32];
+    for (i in 0..32usize) {
+        key[i] = truncate<u8>(0x80 + i);
+    }
+    let c = ChaCha20Poly1305.create(key[..]) ?? { return; };
+    var data = Vector<u8>.create();
+    data.extend(
+        "Ladies and Gentlemen of the class of '99: If I could offer you only one tip for the future, sunscreen would be it.".bytes(),
+    )!;
+    let aad = fromHex("50515253c0c1c2c3c4c5c6c7");
+    let nonceBytes = fromHex("070000004041424344454647");
+    let tag = c.seal(array12(nonceBytes[..]), aad[..], mut data[..]);
+    Console.write("rfc8439 2.8.2 ");
+    writeHex(tag[..]);
+    Console.write(" ");
+    writeHex(data[..]);
+    Console.writeLine("");
+    // RFC 8439 Appendix A.5: decryption
+    let k5 = fromHex("1c9240a5eb55d38af333888604f6b5f0473917c1402b80099dca5cbc207075c0");
+    let c5 = ChaCha20Poly1305.create(k5[..]) ?? { return; };
+    var body = fromHex(
+        "64a0861575861af460f062c79be643bd5e805cfd345cf389f108670ac76c8cb24c6cfc18755d43eea09ee94e382d26b0bdb7b73c321b0100d4f03b7f355894cf332f830e710b97ce98c8a84abd0b948114ad176e008d33bd60f982b1ff37c8559797a06ef4f0ef61c186324e2b3506383606907b6a7c02b0f9f6157b53c867e4b9166c767b804d46a59b5216cde7a4e99040c5a40433225ee282a1b0a06c523eaf4534d7f83fa1155b0047718cbc546a0d072b04b3564eea1b422273f548271a0bb2316053fa76991955ebd63159434ecebb4e466dae5a1073a6727627097a1049e617d91d361094fa68f0ff77987130305beaba2eda04df997b714d6c6f2c29a6ad5cb4022b02709b",
+    );
+    let a5 = fromHex("f33388860000000000004e91");
+    let n5 = fromHex("000000000102030405060708");
+    let t5 = fromHex("eead9d67890cbb22392336fea1851f38");
+    if (c5.open(array12(n5[..]), a5[..], mut body[..], array16(t5[..]))) {
+        Console.write("rfc8439 a.5 ");
+        writeHex(Sha256.of(body[..])[..]);
+        Console.write(" ");
+        Console.writeLine(StringView.fromUtf8(body[..40]) ?? "?");
+    } else {
+        Console.writeLine("rfc8439 a.5 refused WRONG");
+    }
+    // Lengths across ChaCha20's 64-byte blocks and the runtime's 512-byte batches.
+    let lengths: [usize; 9] = [0, 1, 63, 64, 65, 511, 512, 513, 1025];
+    let aads: [usize; 9] = [0, 13, 0, 12, 1, 7, 0, 300, 40];
+    for (k in 0..9) {
+        let n = lengths[k];
+        let keyBytes = message(32, k + 2000);
+        let cipher = ChaCha20Poly1305.create(keyBytes[..]) ?? { return; };
+        let nonceOfCase = message(12, k + 3000);
+        let nonce = array12(nonceOfCase[..]);
+        let ad = message(aads[k], k + 4000);
+        var text = message(n, k + 1);
+        let t = cipher.seal(nonce, ad[..], mut text[..]);
+        Console.write("seal ");
+        Console.write(n);
+        Console.write(" ");
+        Console.write(aads[k]);
+        Console.write(" ");
+        writeHex(t[..]);
+        Console.write(" ");
+        writeHex(Sha256.of(text[..])[..]);
+        Console.writeLine("");
+        var sealed = text.clone()!;
+        let plain = message(n, k + 1);
+        if (cipher.open(nonce, ad[..], mut text[..], t) && text[..] == plain[..]) {
+            Console.writeLine("open ok");
+        } else {
+            Console.writeLine("open WRONG");
+        }
+        var bad = t;
+        bad[k % 16] = bad[k % 16] ^ 1;
+        var zeroed = true;
+        let refused = !cipher.open(nonce, ad[..], mut sealed[..], bad);
+        for (x in sealed.values()) {
+            if (x != 0) { zeroed = false; }
+        }
+        Console.writeLine(if (refused && zeroed) "tamper refused" else "tamper WRONG");
+    }
+    let lengthsOfKeys: [usize; 4] = [0, 16, 31, 33];
+    for (n in lengthsOfKeys.values()) {
+        let k = message(n, 9);
+        Console.write("key ");
+        Console.write(n);
+        Console.writeLine(if (ChaCha20Poly1305.create(k[..]).isNull()) " refused" else " ACCEPTED WRONG");
+    }
+}
+
+// expect-stdout: rfc8439 2.8.2 1ae10b594f09e26a7e902ecbd0600691 d31a8d34648e60db7b86afbc53ef7ec2a4aded51296e08fea9e2b5a736ee62d63dbea45e8ca9671282fafb69da92728b1a71de0a9e060b2905d6a5b67ecd3b3692ddbd7f2d778b8c9803aee328091b58fab324e4fad675945585808b4831d7bc3ff4def08e4b7a9de576d26586cec64b6116
+// expect-stdout: rfc8439 a.5 686ff73f1610b08cd80f98a321bba01dca634c41bad02ebd166661fc4ca1757c Internet-Drafts are draft documents vali
+// expect-stdout: seal 0 0 a9678526fba685fa48ee56733f3824ff e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855
+// expect-stdout: open ok
+// expect-stdout: tamper refused
+// expect-stdout: seal 1 13 4fea05e988bfa61a3e67c9374a5d8847 454349e422f05297191ead13e21d3db520e5abef52055e4964b82fb213f593a1
+// expect-stdout: open ok
+// expect-stdout: tamper refused
+// expect-stdout: seal 63 0 61da71d9254ac8b0ca8e0fa1703acce6 e42285d58f26eef6a8381b5adadd3a469c79680f5b4f13d2eaf402012723dd38
+// expect-stdout: open ok
+// expect-stdout: tamper refused
+// expect-stdout: seal 64 12 d68456532df9a614fd57b3c43f335975 7f2e923570b34ee606b6afa1fa64fdda22dc94b8b4d03ecb6ee1c5e211c1fe9a
+// expect-stdout: open ok
+// expect-stdout: tamper refused
+// expect-stdout: seal 65 1 994e3868910320deb2ae93539469480e 7174f96934c9c49218a7575cf4cf7905f6789ac6f15cf78594fe37bb156f91fe
+// expect-stdout: open ok
+// expect-stdout: tamper refused
+// expect-stdout: seal 511 7 d2a9c49b9f20217f55bee9481aca7cc5 d25a740aba9ab3847048492692d058c13a7d33af965153723933a355ca019631
+// expect-stdout: open ok
+// expect-stdout: tamper refused
+// expect-stdout: seal 512 0 c42f5b99a74aca84ea3fa4f39b204c8b 46b20c69bdc33a32e392bdfa9e674d2c64a6bed38761ca55621ab3e93e75edf4
+// expect-stdout: open ok
+// expect-stdout: tamper refused
+// expect-stdout: seal 513 300 a984bf9a4f4441612698ef099a2476fa 05abe412c194fa4f5d290f4d32848ebc2b38361605f28118d21451ec922c8035
+// expect-stdout: open ok
+// expect-stdout: tamper refused
+// expect-stdout: seal 1025 40 725d6570bfea73b13037990e9243e3c6 18ddcc9c620cfa0279320e98c96245a7ea8de8d26e36c52df34d82ec04ed1c9e
+// expect-stdout: open ok
+// expect-stdout: tamper refused
+// expect-stdout: key 0 refused
+// expect-stdout: key 16 refused
+// expect-stdout: key 31 refused
+// expect-stdout: key 33 refused

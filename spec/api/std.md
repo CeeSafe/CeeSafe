@@ -20,6 +20,7 @@
 - [struct Bluetooth](#struct-bluetooth)
 - [struct BluetoothLink](#struct-bluetoothlink)
 - [struct Budget](#struct-budget)
+- [struct ChaCha20Poly1305](#struct-chacha20poly1305)
 - [enum SendError](#enum-senderror)
 - [struct Channel](#struct-channel)
 - [struct AsyncMutex](#struct-asyncmutex)
@@ -1611,6 +1612,60 @@ public fn limit() -> usize?
 
 The current budget's limit; null outside any.
 Safety: as `held`.
+
+## struct ChaCha20Poly1305
+
+```ceesafe
+public struct ChaCha20Poly1305 {
+    drop { … }
+}
+```
+
+ChaCha20-Poly1305 (RFC 8439 §2.8): a 32-byte key, a 12-byte nonce and a 16-byte tag. `seal` encrypts a buffer in
+place and returns the tag over it and over associated data that is authenticated and not encrypted; `open` checks
+the tag and decrypts, or refuses. Its API is `Aes256Gcm`'s.
+
+**A nonce must never be used twice with one key.** Two messages sealed under the same key and nonce give away the
+XOR of their texts and the Poly1305 key, with which tags can be forged. Use a counter that never repeats under the
+key, or a key made for one message; `Random.fill` gives keys. The key is wiped when the value is dropped.
+
+### ChaCha20Poly1305.create
+
+```ceesafe
+public fn create(key: Slice<u8>) -> ChaCha20Poly1305?
+```
+
+A cipher for `key`; null unless the key is 32 bytes.
+Safety: `ceesafe_chacha20poly1305_available` reads nothing of the program's and only answers whether the
+runtime has its eight-block code on this machine.
+
+### ChaCha20Poly1305.seal
+
+```ceesafe
+public fn seal(borrow this, nonce: [u8; 12], associated: Slice<u8>, data: SliceMut<u8>) -> [u8; 16]
+```
+
+Encrypts `data` in place under `nonce` and returns the tag of `associated` and the ciphertext. Panics if
+`data` is longer than 2^38 - 64 bytes, the most one nonce's key stream covers.
+Safety: the runtime reads the key's 32 bytes, the nonce's 12 and the associated data, reads and writes
+`data`'s length, and writes the tag's 16 bytes, during the call only.
+
+### ChaCha20Poly1305.open
+
+```ceesafe
+public fn open(
+    borrow this,
+    nonce: [u8; 12],
+    associated: Slice<u8>,
+    data: SliceMut<u8>,
+    tag: [u8; 16],
+) -> bool
+```
+
+Checks `tag` against `associated` and the ciphertext `data`, in time that does not depend on where they
+differ. True, and `data` decrypted in place, when the tag is theirs; false, and `data` zeroed, when it is not:
+nothing of a text that was changed is given back. Panics as `seal` does for a longer `data`.
+Safety: as `seal`; the tag's 16 bytes are read.
 
 ## enum SendError
 

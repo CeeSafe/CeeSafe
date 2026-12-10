@@ -2351,6 +2351,14 @@ uint32_t ceesafe_crc32_update(uint32_t crc, const uint8_t *bytes, uint64_t lengt
  * instructions. Call the second only after a 1. */
 uint32_t ceesafe_sha256_available(void);
 void ceesafe_sha256_compress(uint32_t *state, const uint8_t *blocks, uint64_t count);
+/* ChaCha20-Poly1305 (ADR 0339): whether the runtime has its eight-block code here (AVX2 on x86-64, NEON on
+ * AArch64), and RFC 8439's AEAD with it, in place, the key 32 bytes, the nonce 12 and the tag 16. lib/std's
+ * ChaCha20Poly1305 calls the second and third only where the first said 1. */
+uint32_t ceesafe_chacha20poly1305_available(void);
+void ceesafe_chacha20poly1305_seal(const uint8_t *key, const uint8_t *nonce, const uint8_t *aad, uint64_t aadLength,
+    uint8_t *data, uint64_t length, uint8_t *tag);
+uint32_t ceesafe_chacha20poly1305_open(const uint8_t *key, const uint8_t *nonce, const uint8_t *aad,
+    uint64_t aadLength, uint8_t *data, uint64_t length, const uint8_t *tag);
 
 /* A wipe the C compiler keeps (ADR 0197 §2.1): `n` bytes at `p` set to zero, then a barrier that takes `p`, so the
  * stores are not removed as dead, with or without LTO. On every target, with no C library needed. */

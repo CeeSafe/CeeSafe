@@ -6927,11 +6927,71 @@ CEE_AESGCM_TARGET static inline cee_v128 cee_gh_mul(cee_v128 a, cee_v128 b) {
     return cee_gh_reduce(lo, mid, hi);
 }
 
-/* GHASH over `length` bytes, the last block padded with zeros: `y` before, `y` after. `h` holds the key and its
- * second, third and fourth powers: four blocks are hashed with one reduction. */
-CEE_AESGCM_TARGET static inline cee_v128 cee_gh_update(cee_v128 y, const cee_v128 *h, const uint8_t *bytes,
-    uint64_t length) {
+/* `v` with its two 64-bit halves the other way round. */
+CEE_AESGCM_TARGET static inline cee_v128 cee_v_swap(cee_v128 v) {
+#if defined(CEE_AESGCM_X86)
+    return _mm_shuffle_epi32(v, 0x4e);
+#else
+    return vextq_u8(v, v, 8);
+#endif
+}
+
+/* As cee_gh_wide, by Karatsuba (ADR 0338): three products, not four. `bk` is b's halves XORed (cee_gh_keys makes
+ * it), in its low half; the middle sum is finished, by XORing in low and high, once before the reduction. */
+CEE_AESGCM_TARGET static inline void cee_gh_kara(cee_v128 a, cee_v128 b, cee_v128 bk, cee_v128 *lo, cee_v128 *mid,
+    cee_v128 *hi) {
+    cee_v128 ak = cee_v_xor(a, cee_v_swap(a));
+#if defined(CEE_AESGCM_X86)
+    *lo = _mm_xor_si128(*lo, _mm_clmulepi64_si128(a, b, 0x00));
+    *hi = _mm_xor_si128(*hi, _mm_clmulepi64_si128(a, b, 0x11));
+    *mid = _mm_xor_si128(*mid, _mm_clmulepi64_si128(ak, bk, 0x00));
+#else
+    poly64x2_t pa = vreinterpretq_p64_u8(a);
+    poly64x2_t pb = vreinterpretq_p64_u8(b);
+    *lo = veorq_u8(*lo, vreinterpretq_u8_p128(CEE_PMULL_LOW(pa, pb)));
+    *hi = veorq_u8(*hi, vreinterpretq_u8_p128(vmull_high_p64(pa, pb)));
+    *mid = veorq_u8(*mid, vreinterpretq_u8_p128(CEE_PMULL_LOW(vreinterpretq_p64_u8(ak), vreinterpretq_p64_u8(bk))));
+#endif
+}
+
+/* The GHASH key's powers H^1..H^8 from the schedule (after its `nr + 1` round keys) into `h`, and each one's halves
+ * XORed, for Karatsuba, into `hk`. */
+CEE_AESGCM_TARGET static inline void cee_gh_keys(const uint8_t *schedule, uint32_t nr, cee_v128 *h, cee_v128 *hk) {
+    uint32_t i;
+    for (i = 0u; i < 8u; i++) {
+        h[i] = cee_v_load(schedule + 16u * (nr + 1u) + 16u * i);
+        hk[i] = cee_v_xor(h[i], cee_v_swap(h[i]));
+    }
+}
+
+/* Eight blocks at `p` into `y`, with one reduction: the first by H^8, the last by H^1 (ADR 0338). */
+CEE_AESGCM_TARGET static inline cee_v128 cee_gh_fold8(cee_v128 y, const cee_v128 *h, const cee_v128 *hk,
+    const uint8_t *p) {
+    cee_v128 lo = cee_v_xor(y, y);
+    cee_v128 mid = lo;
+    cee_v128 hi = lo;
+    cee_gh_kara(cee_v_xor(y, cee_gh_load(p)), h[7], hk[7], &lo, &mid, &hi);
+    cee_gh_kara(cee_gh_load(p + 16), h[6], hk[6], &lo, &mid, &hi);
+    cee_gh_kara(cee_gh_load(p + 32), h[5], hk[5], &lo, &mid, &hi);
+    cee_gh_kara(cee_gh_load(p + 48), h[4], hk[4], &lo, &mid, &hi);
+    cee_gh_kara(cee_gh_load(p + 64), h[3], hk[3], &lo, &mid, &hi);
+    cee_gh_kara(cee_gh_load(p + 80), h[2], hk[2], &lo, &mid, &hi);
+    cee_gh_kara(cee_gh_load(p + 96), h[1], hk[1], &lo, &mid, &hi);
+    cee_gh_kara(cee_gh_load(p + 112), h[0], hk[0], &lo, &mid, &hi);
+    mid = cee_v_xor(mid, cee_v_xor(lo, hi));
+    return cee_gh_reduce(lo, mid, hi);
+}
+
+/* GHASH over `length` bytes, the last block padded with zeros: `y` before, `y` after. `h` holds the key's powers
+ * H^1..H^8 and `hk` their Karatsuba halves: eight blocks are hashed with one reduction, then four, then one. */
+CEE_AESGCM_TARGET static inline cee_v128 cee_gh_update(cee_v128 y, const cee_v128 *h, const cee_v128 *hk,
+    const uint8_t *bytes, uint64_t length) {
     uint8_t last[16];
+    while (length >= 128u) {
+        y = cee_gh_fold8(y, h, hk, bytes);
+        bytes += 128;
+        length -= 128u;
+    }
     while (length >= 64u) {
         cee_v128 lo = cee_v_xor(y, y);
         cee_v128 mid = lo;
@@ -6985,13 +7045,12 @@ CEE_AESGCM_TARGET static inline cee_v128 cee_aesgcm_counter(cee_v128 base, uint3
 #endif
 }
 
-/* CTR mode from counter 2 on, in place: eight blocks at a time, then one at a time. */
-CEE_AESGCM_TARGET static inline void cee_aesgcm_ctr(const cee_v128 *rk, uint32_t nr, const uint8_t *nonce,
-    uint8_t *data, uint64_t length) {
+/* CTR mode from `counter` on, in place, `base` being cee_aesgcm_nonce's: eight blocks at a time, then one at a
+ * time. */
+CEE_AESGCM_TARGET static inline void cee_aesgcm_ctr_from(const cee_v128 *rk, uint32_t nr, cee_v128 base,
+    uint32_t counter, uint8_t *data, uint64_t length) {
     uint8_t stream[16];
-    cee_v128 base = cee_aesgcm_nonce(nonce);
     cee_v128 b[8];
-    uint32_t counter = 2u;
     uint32_t i;
     while (length >= 128u) {
         for (i = 0u; i < 8u; i++) { b[i] = cee_aesgcm_counter(base, counter + i); }
@@ -7013,18 +7072,14 @@ CEE_AESGCM_TARGET static inline void cee_aesgcm_ctr(const cee_v128 *rk, uint32_t
     }
 }
 
-/* The tag of `aad` and the ciphertext `data`, into `tag`. */
-CEE_AESGCM_TARGET static inline void cee_aesgcm_tag(const cee_v128 *rk, uint32_t nr, const cee_v128 *h,
-    const uint8_t *nonce, const uint8_t *aad, uint64_t aadLength, const uint8_t *data, uint64_t length, uint8_t *tag) {
+/* The tag from `y`, the GHASH of the additional data and the ciphertext: the lengths' block hashed in, then the
+ * encrypted first counter block added, into `tag`. */
+CEE_AESGCM_TARGET static inline void cee_aesgcm_finish(const cee_v128 *rk, uint32_t nr, const cee_v128 *h,
+    const uint8_t *nonce, cee_v128 y, uint64_t aadLength, uint64_t length, uint8_t *tag) {
     uint8_t block[16];
     uint64_t aadBits = aadLength * 8u;
     uint64_t dataBits = length * 8u;
-    cee_v128 y;
     uint32_t i;
-    ceesafe_mem_set(block, 0, sizeof block);
-    y = cee_gh_load(block); /* zero */
-    y = cee_gh_update(y, h, aad, aadLength);
-    y = cee_gh_update(y, h, data, length);
     for (i = 0u; i < 8u; i++) {
         block[i] = (uint8_t)(aadBits >> (56u - 8u * i));
         block[8u + i] = (uint8_t)(dataBits >> (56u - 8u * i));
@@ -7033,6 +7088,14 @@ CEE_AESGCM_TARGET static inline void cee_aesgcm_tag(const cee_v128 *rk, uint32_t
     cee_gh_store(tag, y);
     cee_v128 first = cee_aesgcm_counter(cee_aesgcm_nonce(nonce), 1u);
     cee_v_store(tag, cee_v_xor(cee_v_load(tag), cee_aes_block(rk, nr, first)));
+}
+
+/* GHASH's start: zero, then the additional data. */
+CEE_AESGCM_TARGET static inline cee_v128 cee_aesgcm_aad(const cee_v128 *h, const cee_v128 *hk, const uint8_t *aad,
+    uint64_t aadLength) {
+    uint8_t zero[16];
+    ceesafe_mem_set(zero, 0, sizeof zero);
+    return cee_gh_update(cee_gh_load(zero), h, hk, aad, aadLength);
 }
 
 /* The key schedule of a key of `nk` words (8 for AES-256, 4 for AES-128), nk + 6 rounds: the nk + 7 round keys
@@ -7062,45 +7125,102 @@ CEE_AESGCM_TARGET static inline void cee_aesgcm_expand(const uint8_t *key, uint3
     for (i = 0u; i <= nr; i++) { rk[i] = cee_v_load(schedule + 16u * i); }
     ceesafe_mem_set(zero, 0, sizeof zero);
     h = cee_aes_block(rk, nr, cee_v_load(zero));
-    /* The GHASH key, the zero block encrypted, and its second, third and fourth powers, as cee_gh_load reads a
-     * block: 64 bytes after the round keys. */
+    /* The GHASH key, the zero block encrypted, and its powers to the eighth, as cee_gh_load reads a block: 128 bytes
+     * after the round keys (ADR 0338). */
     cee_v_store(schedule + keys, h);
     h = cee_gh_load(schedule + keys);
     power = h;
     cee_v_store(schedule + keys, power);
-    for (i = 1u; i < 4u; i++) {
+    for (i = 1u; i < 8u; i++) {
         power = cee_gh_mul(power, h);
         cee_v_store(schedule + keys + 16u * i, power);
     }
     ceesafe_mem_set(w, 0, sizeof w);
 }
 
+/* Seal and open. On AArch64 in one pass (ADR 0338): each eight blocks' AES runs beside the GHASH of eight blocks
+ * of ciphertext, the previous ones when sealing, the same ones, before they are overwritten, when opening; open
+ * checks the tag after the pass and clears the buffer when it is wrong. On x86-64 in two passes, CTR and then GHASH
+ * (or GHASH and then CTR, which then runs only on a good tag): in C one pass there was no faster (ADR 0338 §7). */
 CEE_AESGCM_TARGET static inline void cee_aesgcm_seal(const uint8_t *schedule, uint32_t nr, const uint8_t *nonce,
     const uint8_t *aad, uint64_t aadLength, uint8_t *data, uint64_t length, uint8_t *tag) {
     cee_v128 rk[15];
-    cee_v128 h[4];
+    cee_v128 h[8];
+    cee_v128 hk[8];
+    cee_v128 base = cee_aesgcm_nonce(nonce);
+    cee_v128 y;
     uint32_t i;
     for (i = 0u; i <= nr; i++) { rk[i] = cee_v_load(schedule + 16u * i); }
-    for (i = 0u; i < 4u; i++) { h[i] = cee_v_load(schedule + 16u * (nr + 1u) + 16u * i); }
-    cee_aesgcm_ctr(rk, nr, nonce, data, length);
-    cee_aesgcm_tag(rk, nr, h, nonce, aad, aadLength, data, length, tag);
+    cee_gh_keys(schedule, nr, h, hk);
+    y = cee_aesgcm_aad(h, hk, aad, aadLength);
+#if defined(CEE_AESGCM_ARM)
+    {
+        cee_v128 b[8];
+        uint32_t counter = 2u;
+        uint8_t *p = data;
+        uint64_t n = length;
+        while (n >= 128u) {
+            for (i = 0u; i < 8u; i++) { b[i] = cee_aesgcm_counter(base, counter + i); }
+            cee_aes_block8(rk, nr, b);
+            if (p != data) { y = cee_gh_fold8(y, h, hk, p - 128); }
+            for (i = 0u; i < 8u; i++) { cee_v_store(p + 16u * i, cee_v_xor(cee_v_load(p + 16u * i), b[i])); }
+            counter += 8u;
+            p += 128;
+            n -= 128u;
+        }
+        if (p != data) { y = cee_gh_fold8(y, h, hk, p - 128); }
+        cee_aesgcm_ctr_from(rk, nr, base, counter, p, n);
+        y = cee_gh_update(y, h, hk, p, n);
+    }
+#else
+    cee_aesgcm_ctr_from(rk, nr, base, 2u, data, length);
+    y = cee_gh_update(y, h, hk, data, length);
+#endif
+    cee_aesgcm_finish(rk, nr, h, nonce, y, aadLength, length, tag);
 }
 
 CEE_AESGCM_TARGET static inline uint32_t cee_aesgcm_open(const uint8_t *schedule, uint32_t nr, const uint8_t *nonce,
     const uint8_t *aad, uint64_t aadLength, uint8_t *data, uint64_t length, const uint8_t *tag) {
     cee_v128 rk[15];
-    cee_v128 h[4];
+    cee_v128 h[8];
+    cee_v128 hk[8];
+    cee_v128 base = cee_aesgcm_nonce(nonce);
+    cee_v128 y;
     uint8_t expected[16];
     uint32_t i, diff = 0u;
     for (i = 0u; i <= nr; i++) { rk[i] = cee_v_load(schedule + 16u * i); }
-    for (i = 0u; i < 4u; i++) { h[i] = cee_v_load(schedule + 16u * (nr + 1u) + 16u * i); }
-    cee_aesgcm_tag(rk, nr, h, nonce, aad, aadLength, data, length, expected);
+    cee_gh_keys(schedule, nr, h, hk);
+    y = cee_aesgcm_aad(h, hk, aad, aadLength);
+#if defined(CEE_AESGCM_ARM)
+    {
+        cee_v128 b[8];
+        uint32_t counter = 2u;
+        uint8_t *p = data;
+        uint64_t n = length;
+        while (n >= 128u) {
+            for (i = 0u; i < 8u; i++) { b[i] = cee_aesgcm_counter(base, counter + i); }
+            y = cee_gh_fold8(y, h, hk, p);
+            cee_aes_block8(rk, nr, b);
+            for (i = 0u; i < 8u; i++) { cee_v_store(p + 16u * i, cee_v_xor(cee_v_load(p + 16u * i), b[i])); }
+            counter += 8u;
+            p += 128;
+            n -= 128u;
+        }
+        y = cee_gh_update(y, h, hk, p, n);
+        cee_aesgcm_ctr_from(rk, nr, base, counter, p, n);
+    }
+#else
+    y = cee_gh_update(y, h, hk, data, length);
+#endif
+    cee_aesgcm_finish(rk, nr, h, nonce, y, aadLength, length, expected);
     for (i = 0u; i < 16u; i++) { diff |= (uint32_t)(expected[i] ^ tag[i]); }
     if (diff != 0u) {
         ceesafe_mem_set(data, 0, (size_t)length); /* nothing of an unauthenticated text is given back */
         return 0u;
     }
-    cee_aesgcm_ctr(rk, nr, nonce, data, length);
+#if !defined(CEE_AESGCM_ARM)
+    cee_aesgcm_ctr_from(rk, nr, base, 2u, data, length);
+#endif
     return 1u;
 }
 
@@ -7142,7 +7262,7 @@ CEE_AESGCM_TARGET static void cee_aes_encrypt_one(const uint8_t *schedule, uint3
 }
 #endif
 
-/* Expands a 32-byte key into `schedule` (304 bytes: the 15 round keys, then the GHASH key and three powers of it). Called, as the two
+/* Expands a 32-byte key into `schedule` (368 bytes: the 15 round keys, then the GHASH key and its powers to the eighth). Called, as the two
  * below, only after ceesafe_aes256gcm_available() said 1; elsewhere they do nothing, and open answers 0. */
 void ceesafe_aes256gcm_expand(const uint8_t *key, uint8_t *schedule) {
 #if defined(CEE_AESGCM_X86) || defined(CEE_AESGCM_ARM)
@@ -7188,8 +7308,8 @@ uint32_t ceesafe_aes256gcm_open(const uint8_t *schedule, const uint8_t *nonce, c
 #endif
 }
 
-/* AES-128-GCM (ADR 0305): as the three above, from a 16-byte key, with a schedule of 240 bytes (the 11 round keys,
- * then the GHASH key and three powers of it). Called only after ceesafe_aes128gcm_available() said 1. */
+/* AES-128-GCM (ADR 0305): as the three above, from a 16-byte key, with a schedule of 304 bytes (the 11 round keys,
+ * then the GHASH key and its powers to the eighth). Called only after ceesafe_aes128gcm_available() said 1. */
 void ceesafe_aes128gcm_expand(const uint8_t *key, uint8_t *schedule) {
 #if defined(CEE_AESGCM_X86) || defined(CEE_AESGCM_ARM)
     cee_aes128gcm_expand(key, schedule);

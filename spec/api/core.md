@@ -4219,6 +4219,11 @@ public fn copyWithin(s: SliceMut<T>, from: usize, to: usize, count: usize)
 
 Copies the `count` elements from index `from` to index `to`, as C's `memmove`: the two ranges may overlap, and
 the elements end as the source was before the copy. Panics, copying nothing, if either range passes the end.
+One `memmove`, through `copyFrom`'s (an element at a time it was a byte loop with two index checks per byte,
+which GCC does not turn into one: a fifth of a TLS tunnel's time, in ceevpn's profile).
+Safety: slicing `s[from..from + count]` and `s[to..to + count]` checks both ranges against the length (each
+panics past the end), so both are inside `s`; `copyFrom` is C's `memmove`, which copies overlapping ranges as
+if through a temporary, and the two slices made here live only for the copy.
 
 ## struct VectorDrain
 

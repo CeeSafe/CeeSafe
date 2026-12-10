@@ -1,6 +1,7 @@
 # ADR 0338 — AES-GCM: eight blocks per GHASH reduction, Karatsuba, and one pass on AArch64
 
-- Status: **Proposed**, 2026-12-10.
+- Status: **Accepted** by the owner, 2026-12-10 ("Yes, I accept ADR 0338 as recommended. Go ahead."), §6's
+  questions as recommended. Proposed the same day.
 - Raised by ceetls (`~/dev/CeeSafeApps/ceetls`, docs/decisions/0006-x86-performance.md, ask C1's second half: "the
   one-pass AES-GCM"), and by ceevpn, whose TLS 1.3 tunnel on ceetls trails the same tunnel on OpenSSL 3.0 by 18–21% in
   throughput on a CPU-bound Xeon D-2123IT. ADR 0135 §3 left "one pass on long buffers" for "when a profile asks for

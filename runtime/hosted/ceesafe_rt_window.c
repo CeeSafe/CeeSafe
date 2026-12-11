@@ -19102,6 +19102,22 @@ static void *cee_android_logger(void *argument) {
 
 int main(int argc, char **argv);
 
+/* Starts the program's thread, detached, with the 8 MiB stack the main thread has on Linux and macOS (and Windows,
+   linked so: c-backend.md §1.1). A thread's default on Android is 1 MiB, which CeeUI's screens overflowed (a view
+   function's Style temporaries take hundreds of KiB): IPos on a Sunmi V2, 2026-12-11. 0 on success. */
+static int cee_android_start_program(void *(*entry)(void *)) {
+    pthread_t program;
+    pthread_attr_t attributes;
+    if (pthread_attr_init(&attributes) != 0) {
+        return -1;
+    }
+    int failed = pthread_attr_setstacksize(&attributes, 8u * 1024u * 1024u) != 0 ||
+                 pthread_attr_setdetachstate(&attributes, PTHREAD_CREATE_DETACHED) != 0 ||
+                 pthread_create(&program, &attributes, entry, NULL) != 0;
+    pthread_attr_destroy(&attributes);
+    return failed ? -1 : 0;
+}
+
 /* The program's thread: its looper, then main; when main returns, the activity is finished and the process exits. */
 static void *cee_android_program(void *argument) {
     (void)argument;
@@ -19236,10 +19252,7 @@ static void JNICALL cee_droid_start(JNIEnv *env, jclass cls, jobject context) {
         dup2(cee_android_output[1], 2);
         cee_android_logging = pthread_create(&cee_android_logger_thread, NULL, cee_android_logger, NULL) == 0;
     }
-    pthread_t program;
-    if (pthread_create(&program, NULL, cee_droid_program, NULL) == 0) {
-        pthread_detach(program);
-    } else {
+    if (cee_android_start_program(cee_droid_program) != 0) {
         pthread_mutex_lock(&cee_droid_ext.lock);
         cee_droid_ext.ended = 1;
         pthread_mutex_unlock(&cee_droid_ext.lock);
@@ -19519,10 +19532,7 @@ __attribute__((visibility("default"))) void ANativeActivity_onCreate(ANativeActi
         dup2(cee_android_output[1], 2);
         cee_android_logging = pthread_create(&cee_android_logger_thread, NULL, cee_android_logger, NULL) == 0;
     }
-    pthread_t program;
-    if (pthread_create(&program, NULL, cee_android_program, NULL) == 0) {
-        pthread_detach(program);
-    }
+    (void)cee_android_start_program(cee_android_program);
 }
 
 /* ---- The window, on the program's thread ---- */

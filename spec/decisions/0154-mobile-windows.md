@@ -82,6 +82,10 @@
   run after `ceesafe_shutdown`, and not `exit()`, whose static destructors Android's own threads still use: bionic
   aborts on both (a destroyed mutex). Standard output and error go to logcat (tag `ceesafe`), and the pipe is
   drained first, so the program's last lines are kept.
+- **The program's stack (amended 2026-12-11)**: the program's thread, the activity's and the push extension's, is
+  started with an 8 MiB stack, as the main thread has on Linux and macOS and as Windows programs are linked
+  (`c-backend.md` §1.1). Bionic's default for a thread is 1 MiB, which IPos's invoice screen overflowed on a Sunmi V2
+  (a CeeUI view function's `Style` temporaries came to 460 KiB).
 - **Not yet**: a title, a cursor, menus, file dialogs. (Text input came with ADR 0157. The clipboard came on
   2026-11-25, amended below, §2.3a.)
 - **The clipboard (§2.3a, amended 2026-11-25)**, asked for by Marivil's CeeUI port, whose text fields' Copy and Paste

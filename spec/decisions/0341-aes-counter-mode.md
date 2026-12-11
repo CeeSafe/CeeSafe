@@ -1,6 +1,7 @@
 # ADR 0341 — AES counter mode: `counterMode` on `Aes128` and `Aes256`
 
-- Status: **Proposed**, 2026-12-11. Awaiting the owner (§6).
+- Status: **Accepted** by the owner, 2026-12-11 ("I accept ADR 0341 as recommended."), §6's questions as
+  recommended: both key sizes, each call from its counter, released on its own. Proposed the same day.
 - Raised by ceeui-e8, which studied moving Marivil off OpenSSL. Marivil's API traffic already runs on ceetls. For
   calls, DTLS runs on ceetls_dtls. AES counter mode is the last thing Marivil needs from OpenSSL: CeeSafeLibs' `srtp`
   calls `EVP_aes_128_ctr` for SRTP's AES-CM, and that is its only use of libcrypto (its HMAC-SHA1 is already lib/std's

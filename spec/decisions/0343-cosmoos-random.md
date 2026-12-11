@@ -107,8 +107,9 @@ To run:
   all zeros, and different), expected on the Linux host and in the CosmoOS guest alike. Before this change the guest
   prints `random: Unsupported`, so the check fails without the fix.
 - CeeVM's `tools/test-cosmoos.py`: `COSMOENGINE: PASS`.
-- CeeVM's Windows 11 guest under `cosmoengine` on CosmoOS (VM5): past its first RSA key, with the change applied to
-  the runtime C that `ceesafec 0.95.69 build --emit c` wrote (CeeVM run 96, 2026-12-11).
+- CeeVM's Windows 11 guest under `cosmoengine` on CosmoOS (VM5), with §2.1 applied to the runtime C that
+  `ceesafec 0.95.69 build --emit c` wrote: run 2026-12-11 (CeeVM run 96), the guest went past the point where it had
+  stopped in five runs before it, its TPM's keys made, and went on to restart itself as its setup does.
 - The contract suite, unchanged for every other target.
 
 ## 5. Questions for the owner

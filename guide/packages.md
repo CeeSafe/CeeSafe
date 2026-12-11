@@ -161,6 +161,27 @@ ceeui = { path = "../CeeUI/ceeui" }    # every package of the build takes this o
 - `ceesafec fetch` records the patched source in `ceesafe.lock`. A patch that names no package of the build is an
   error (N0321): usually a misspelt name.
 
+## Dependencies for the tests only
+
+A package whose tests need another package, an independent implementation to compare with or a test fixture, lists
+it under `[test-dependencies]`. The tests use it, and the program never contains it:
+
+```toml
+[dependencies]
+ceetls_pkey = { git = "https://github.com/CeeSafe/ceetls.git", rev = "f57159e", dir = "pkey" }
+
+[test-dependencies]
+pkey = { git = "https://github.com/CeeSafe/CeeSafeLibs.git", rev = "34b0a54", dir = "pkey" }   # OpenSSL, to compare
+```
+
+- `check`, `fix` and `test` include the test dependencies; `build` and `run` leave them out. Their C files and
+  `links` never reach the program.
+- Only files in the test directories (`tests/` by default) may import one. An import from `src/` is error N0409:
+  move that test into `tests/`, where it still sees the package's private items.
+- `ceesafec fetch` records them in `ceesafe.lock` with the other dependencies.
+- Only the package being built reads its `[test-dependencies]`. A library's test dependencies never reach the
+  packages that use it.
+
 ## The lock file
 
 ```sh

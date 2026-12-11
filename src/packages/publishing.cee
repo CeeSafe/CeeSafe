@@ -128,7 +128,7 @@ fn publishCheck(
     }
     // It must check, with the dependencies its lock names.
     let noUpdate = Vector<Vector<u8>>.create();
-    let workspace = match (resolveWorkspace(manifest.directory.view(), report, false, false, false, noUpdate)?) {
+    let workspace = match (resolveWorkspace(manifest.directory.view(), report, false, false, false, noUpdate, false)?) {
         Some(w) => w,
         null => { return Ok(null); }
     };

@@ -273,6 +273,9 @@ widgets = { git = "https://example.org/ui.git", tag = "v0.3.0", dir = "widgets" 
 shapes = "2.1"               # from the registry (§4.6): a version requirement
 json = { version = "0.9", index = "https://example.org/my-index.git" }   # from another index
 
+[test-dependencies]          # the root's only: for its tests, never in `build` or `run` (ADR 0342)
+reference = { path = "../reference-impl" }
+
 [patch]                      # the root's only: a package's source wherever the build reaches it (ADR 0174)
 geometry = { path = "../geometry-fork" }
 ```
@@ -413,6 +416,17 @@ named like a patch, wherever it is reached, is resolved as the patch says instea
 patch's `path` is relative to the root's directory, its errors are at the patch, its package is code the user works
 on). A dependency's own `[patch]` is not applied. A patch with a version requirement instead of a source, a package
 patched twice, and a patch that names no package of the build are N0321.
+
+**Test dependencies** (ADR 0342). The root manifest's `[test-dependencies]` are written as dependencies are, and are
+part of a build only when the root's test directories are: `check`, `fix` and `test` resolve them as the root's own
+dependencies, and `build` and `run` neither resolve, compile nor link them, so the program cannot differ because one
+exists. `fetch` resolves and locks them, so one `ceesafe.lock` serves every command. Only files in the root's test
+directories (`tests`) may name one; an import of one from another file of the package is N0409, with `check` and
+with `build`. A name in both `[dependencies]` and `[test-dependencies]` is N0321. A dependency's own
+`[test-dependencies]` are never read: its tests are not built (`check --all` leaves out the tests of a package that
+has test dependencies, other than the root's), and `publish` leaves the table out of the index entry. Without the
+root's tests, a `[patch]` that names no package of the build is not reported, since it may be for a package that
+only the test dependencies reach; `fetch`, `check` and `test` report it.
 
 A package name reached by two different sources (two paths, two commits, two directories of a repository, a path and
 a commit) is N0326, naming both dependents, and each source's directory; a `[patch]` in the root manifest chooses
@@ -580,7 +594,7 @@ lock's hash (§4.3), which covers a package's manifest and sources, nor `fetch` 
 | Code | Meaning |
 |---|---|
 | N0320 | `ceesafe.toml` or `ceesafe.lock` is not valid in the TOML subset of §4.1 |
-| N0321 | A manifest field is missing, unknown, or has an invalid value; a `[patch]` without a source, given twice, or naming no package of the build |
+| N0321 | A manifest field is missing, unknown, or has an invalid value; a `[patch]` without a source, given twice, or naming no package of the build; a name in both `[dependencies]` and `[test-dependencies]` |
 | N0322 | A dependency's directory or manifest is missing, a git package's `dir` or path dependency leads out of its checkout (ADR 0152), or a dependency is named differently from its key |
 | N0323 | A git dependency cannot be fetched or resolved, or is needed with `--offline` and absent |
 | N0324 | The lock file is missing or does not match the manifest: run `ceesafec fetch` |
@@ -590,6 +604,7 @@ lock's hash (§4.3), which covers a package's manifest and sources, nor `fetch` 
 | N0328 | An invalid version, version requirement, or index entry |
 | N0329 | No versions satisfy the requirements: the chain of requirements that conflict |
 | N0335 | `ceesafec publish`: the package cannot be published as it is |
+| N0409 | A file outside the root's test directories imports one of its `[test-dependencies]` (ADR 0342) |
 
 ### 4.6 The registry (M13 G6, ADR 0017)
 

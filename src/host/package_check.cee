@@ -148,6 +148,9 @@ fn copyPackageInfo(p: borrow PackageInfo) -> Result<PackageInfo, AllocError> {
             directory: copyBytes(p.directory.view())?,
             embedRoots: roots,
             embedBoundary: copyBytes(p.embedBoundary.view())?,
+            testDependencies: copyNames(p.testDependencies)?,
+            testDirectories: copyNames(p.testDirectories)?,
+            testsIncluded: p.testsIncluded,
         },
     );
 }
@@ -165,7 +168,7 @@ fn loadWorkspaceData(options: borrow mut Options, data: borrow mut WorkspaceData
         null => { return fail("no CeeSafe input files, and no ceesafe.toml here or above"); }
     };
     let noUpdate = Vector<Vector<u8>>.create();
-    let resolved = resolveWorkspace(directory.view(), mut data.report, false, options.offline, false, noUpdate)!;
+    let resolved = resolveWorkspace(directory.view(), mut data.report, false, options.offline, false, noUpdate, true)!;
     if (data.report.count() > 0) {
         reportPackage(options.json, data.report);
     }
@@ -235,6 +238,19 @@ fn loadWorkspaceData(options: borrow mut Options, data: borrow mut WorkspaceData
                     data.packages[p].dependencies.push(truncate<u32>(q))!;
                     data.packages[p].dependencyStarts.push(d.start)!;
                     data.packages[p].dependencyEnds.push(d.end)!;
+                    break;
+                }
+            }
+        }
+    }
+    // The root's test dependencies (ADR 0342) are its dependencies too when they are resolved: `check` has its tests.
+    if (workspace.tests) {
+        for (d in workspace.root.testDependencies.view()) {
+            for (q in 1..count) {
+                if (sameBytes(data.packages[q].info.name.view(), d.name.view())) {
+                    data.packages[0].dependencies.push(truncate<u32>(q))!;
+                    data.packages[0].dependencyStarts.push(d.start)!;
+                    data.packages[0].dependencyEnds.push(d.end)!;
                     break;
                 }
             }
@@ -663,7 +679,11 @@ fn checkPackageRun(
                 null => {}
             }
         }
-        let withTests = !dependencyMode && !skipTests[member] && (position == 0 || (allTests && !fromRecord));
+        // A package's tests that need test dependencies (ADR 0342) are checked only where those are resolved: the
+        // root's, never another package's under `--all`.
+        let testable = p.info.testDependencies.length == 0 || p.info.testsIncluded;
+        let withTests = !dependencyMode && !skipTests[member] && testable &&
+            (position == 0 || (allTests && !fromRecord));
         if (withTests) {
             run.testsChecked[member] = true;
         }
@@ -728,7 +748,7 @@ fn checkPackageRun(
         front = parseFile(file, lexed, front)!;
         if (!fileIsLibrary[i] && !front.diagnostics.hasErrors()) {
             let unit = truncate<u32>(front.ast.units.length - 1);
-            rewritePackageNames(mut front, unit, packages[filePackage[i] as usize].dependencies, marks)!;
+            rewritePackageNames(mut front, unit, packages[filePackage[i] as usize], source.diskPath.view(), marks)!;
         }
     }
     if (front.diagnostics.hasErrors()) {

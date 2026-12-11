@@ -3,6 +3,9 @@
 // model: a file names no dependency, so every qualified name is N0310.
 
 fn unknownPackage() -> u32 => 310;
+
+/// N0409: a test dependency imported from a file outside the test directories (ADR 0342 §2.3).
+fn testDependencyImported() -> u32 => 409;
 fn privateTypeInPublicSignature() -> u32 => 314;
 
 fn reportedQualified(c: borrow Checker, start: u32) -> bool {
@@ -115,8 +118,8 @@ fn checkQualified(
     span: Span,
 ) -> Result<void, AllocError> {
     let package = currentPackage(c);
-    let dependency = dependencyNamed(c, package, packageName);
     let file = c.file;
+    let dependency = dependencyNamedIn(c, package, file, packageName);
     if (dependency == none()) {
         var message = Vector<u8>.create();
         appendText(mut message, "'")?;
@@ -460,6 +463,58 @@ struct PackageInfo {
     directory: Vector<u8>;
     embedRoots: Vector<Vector<u8>>;
     embedBoundary: Vector<u8>;
+    // The root's [test-dependencies] (ADR 0342): their names, its test directories (absolute, each ending in `/`), and
+    // whether they are part of this build (`check`, `fix`, `test`). Empty for every other package.
+    testDependencies: Vector<Vector<u8>>;
+    testDirectories: Vector<Vector<u8>>;
+    testsIncluded: bool;
+}
+
+/// A copy of a list of names or paths.
+fn copyNames(names: borrow Vector<Vector<u8>>) -> Result<Vector<Vector<u8>>, AllocError> {
+    var out = Vector<Vector<u8>>.create();
+    for (n in names.view()) {
+        out.push(copyBytes(n.view())?)?;
+    }
+    return Ok(out);
+}
+
+/// Whether the file at `diskPath` (absolute) is in one of the package's test directories (ADR 0342 §2.3).
+fn isTestFile(info: borrow PackageInfo, diskPath: Slice<u8>) -> bool {
+    for (d in info.testDirectories.view()) {
+        if (diskPath.length > d.length && sameBytes(diskPath[..d.length], d.view())) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/// Whether a file of the package at `diskPath` may use test dependency `name`: one of the package's test dependencies,
+/// in a build that has them, from a file in a test directory.
+fn seesTestDependency(info: borrow PackageInfo, diskPath: Slice<u8>, name: Slice<u8>) -> bool {
+    if (!info.testsIncluded || !isTestFile(info, diskPath)) {
+        return false;
+    }
+    for (d in info.testDependencies.view()) {
+        if (sameBytes(d.view(), name)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/// The dependencies a file of the package may name: the package's, and its test dependencies in a test file.
+fn fileDependencies(info: borrow PackageInfo, diskPath: Slice<u8>) -> Result<Vector<Vector<u8>>, AllocError> {
+    var out = Vector<Vector<u8>>.create();
+    for (d in info.dependencies.view()) {
+        out.push(copyBytes(d.view())?)?;
+    }
+    for (d in info.testDependencies.view()) {
+        if (seesTestDependency(info, diskPath, d.view())) {
+            out.push(copyBytes(d.view())?)?;
+        }
+    }
+    return Ok(out);
 }
 
 /// The one package of files given alone, unnamed.
@@ -472,6 +527,9 @@ fn loosePackage() -> PackageInfo => PackageInfo {
     directory: Vector<u8>.create(),
     embedRoots: Vector<Vector<u8>>.create(),
     embedBoundary: Vector<u8>.create(),
+    testDependencies: Vector<Vector<u8>>.create(),
+    testDirectories: Vector<Vector<u8>>.create(),
+    testsIncluded: false,
 };
 
 /// Where each AST arena stood before a file was parsed: the file's nodes are the ones after (PackageNames.Rewrite
@@ -584,9 +642,13 @@ struct DeclaredName {
 fn rewritePackageNames(
     front: borrow mut Frontend,
     unit: u32,
-    dependencies: borrow Vector<Vector<u8>>,
+    info: borrow PackageInfo,
+    diskPath: Slice<u8>,
     marks: AstMarks,
 ) -> Result<void, AllocError> {
+    // The file's dependencies: the package's, and in a test directory its test dependencies too (ADR 0342).
+    let visible = fileDependencies(info, diskPath)?;
+    let dependencies = borrow visible;
     let file = front.ast.units[unit as usize].file;
     let count = front.ast.units[unit as usize].imports.length;
     for (k in 0..count) {
@@ -601,6 +663,17 @@ fn rewritePackageNames(
         var message = Vector<u8>.create();
         appendText(mut message, "'")?;
         appendBytes(mut message, front.symbols.name(Symbol { id: package.symbol }))?;
+        if (isDependencyName(front, info.testDependencies, package.symbol)) {
+            // A test dependency, imported from the package's sources (ADR 0342 §2.3).
+            appendText(
+                mut message,
+                "' is a test dependency: only the tests (`tests = [...]`) may import it; move the test to a test directory, or move '",
+            )?;
+            appendBytes(mut message, front.symbols.name(Symbol { id: package.symbol }))?;
+            appendText(mut message, "' to [dependencies]")?;
+            front.diagnostics.error(testDependencyImported(), file, package.start, package.end, message)?;
+            continue;
+        }
         appendText(mut message, "' is not a dependency of this package")?;
         front.diagnostics.error(unknownPackage(), file, package.start, package.end, message)?;
     }
@@ -746,6 +819,20 @@ fn dependencyNamed(c: borrow Checker, package: u32, name: Slice<u8>) -> u32 {
     return none();
 }
 
+/// dependencyNamed, as file `file` sees it: a test directory's files also see the package's test dependencies
+/// (ADR 0342).
+fn dependencyNamedIn(c: borrow Checker, package: u32, file: u32, name: Slice<u8>) -> u32 {
+    let found = dependencyNamed(c, package, name);
+    if (found != none() || package == none() || file == none() || file as usize >= c.fileDiskPaths.length) {
+        return found;
+    }
+    if (!seesTestDependency(c.packages[package as usize], c.fileDiskPaths[file as usize].view(), name)) {
+        return none();
+    }
+    let index = packageNamed(c, name);
+    return if (index == 0) none() else index;
+}
+
 /// The package model's start (the constructor): each file's declared names, and its imports of dependencies.
 fn declarePackageNames(c: borrow mut Checker) -> Result<void, AllocError> {
     for (u in 0..c.front.ast.units.length) {
@@ -781,7 +868,7 @@ fn declarePackageNames(c: borrow mut Checker) -> Result<void, AllocError> {
             var name = Vector<u8>.create();
             appendBytes(mut name, c.name(first))?;
             // An import of a package that is not a dependency was reported by PackageNames (N0310).
-            let dependency = dependencyNamed(c, package, name.view());
+            let dependency = dependencyNamedIn(c, package, file, name.view());
             if (dependency != none()) {
                 let item = if (imported.parts.count > 1) c.front.ast.idents[c.front.ast.at(
                     imported.parts,
@@ -935,7 +1022,7 @@ fn visiblePackageItem(c: borrow Checker, package: u32, symbol: u32) -> Entity {
         }
     }
     if (dot != none() && dot > 0) {
-        let dependency = dependencyNamed(c, package, text[..(dot as usize)]);
+        let dependency = dependencyNamedIn(c, package, c.file, text[..(dot as usize)]);
         if (dependency == none()) {
             return Entity.None;
         }

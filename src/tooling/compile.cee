@@ -69,7 +69,7 @@ fn compileInMemoryFrom(
         front = parseFile(file, lexed, front)?;
         if (!fileIsLibrary[i] && !front.diagnostics.hasErrors()) {
             let unit = truncate<u32>(front.ast.units.length - 1);
-            rewritePackageNames(mut front, unit, packages[filePackage[i] as usize].dependencies, marks)?;
+            rewritePackageNames(mut front, unit, packages[filePackage[i] as usize], source.diskPath.view(), marks)?;
         }
     }
     if (front.diagnostics.hasErrors()) {
@@ -165,7 +165,7 @@ fn packageProgramWith(
     tests: bool,
 ) -> Result<PackageProgram?, AllocError> {
     let noUpdate = Vector<Vector<u8>>.create();
-    let workspace = match (resolveWorkspace(directory, report, false, true, false, noUpdate)?) {
+    let workspace = match (resolveWorkspace(directory, report, false, true, false, noUpdate, tests)?) {
         Some(w) => w,
         null => { return Ok(null); }
     };

@@ -1139,26 +1139,7 @@ fn packageSourcesOf(
 fn copyPackages(packages: borrow Vector<PackageInfo>) -> Vector<PackageInfo> {
     var out = Vector<PackageInfo>.create();
     for (p in packages.view()) {
-        var dependencies = Vector<Vector<u8>>.create();
-        for (d in p.dependencies.view()) {
-            dependencies.push(copyBytes(d.view())!)!;
-        }
-        var embedRoots = Vector<Vector<u8>>.create();
-        for (r in p.embedRoots.view()) {
-            embedRoots.push(copyBytes(r.view())!)!;
-        }
-        out.push(
-            PackageInfo {
-                name: copyBytes(p.name.view())!,
-                dependencies: dependencies,
-                trusted: p.trusted,
-                outOfMemoryPanic: p.outOfMemoryPanic,
-                library: p.library,
-                directory: copyBytes(p.directory.view())!,
-                embedRoots: embedRoots,
-                embedBoundary: copyBytes(p.embedBoundary.view())!,
-            },
-        )!;
+        out.push(copyPackageInfo(p)!)!;
     }
     return out;
 }

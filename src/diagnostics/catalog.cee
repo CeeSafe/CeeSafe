@@ -151,7 +151,7 @@ fn summaryOf(number: u32) -> StringView => match (number) {
     291 =>
         "A type that cannot cross the C boundary in an extern declaration, an export, or a `@repr(C)` struct's field; a `drop` on a `@repr(C)` struct that holds C state (ADR 0029)",
     292 =>
-        "A C name that is not a valid C identifier, is a C keyword (or `bool`, `true`, `false`, `NULL`, `main`), is reserved by C, or starts with `ceesafe_`, `cee_`, `CEE_` or `cee` and an uppercase letter",
+        "A C name that is not a valid C identifier, is a C keyword (or `bool`, `true`, `false`, `NULL`, `main`), is reserved by C where the program defines it (an import may name a reserved symbol, ADR 0328), or starts with `ceesafe_`, `cee_`, `CEE_` or `cee` and an uppercase letter",
     293 =>
         "A hosted-only name (`Console`, `Process`, `File`, the heap allocators and every collection or box that needs them, …) a call of a library function whose signature names one, a float method that is a C library function (`x.exp()`, type-system.md §35.8, ADR 0218), or a `main` function in a package built with `--profile freestanding` (`profiles.md` §4.1)",
     294 =>
@@ -255,7 +255,7 @@ fn summaryOf(number: u32) -> StringView => match (number) {
     365 =>
         "`Secret.wipe` of a place, or of a slice's elements, whose type is not zeroable: not an integer, float, `bool`, raw pointer, array of a zeroable type, or struct without a `drop` whose fields are all zeroable, so zero bytes need not be one of its values. The message names the first field that is not (`type-system.md` §42.1, ADR 0197 §2.2)",
     366 =>
-        "`Secret.barrier(x)` of a value that is not an unsigned integer (`u8`, `u16`, `u32`, `u64`, `usize`): a signed integer, a float or any other type. Masks are unsigned, as the bit operators are (`type-system.md` §42.5, ADR 0324 §2.1)",
+        "`Secret.barrier(x)` of a value that is not an unsigned integer (`u8`, `u16`, `u32`, `u64`, `usize`): a signed integer, a float or any other type; masks are unsigned (`type-system.md` §42.5, ADR 0324 §2.1)",
     400 =>
         "A string literal's text has `{name}`, `name` bound where the literal stands (a local, a parameter, `this`, a constant or a static): CeeSafe has no string interpolation, so it is printed as written. `\\{` means the brace and does not warn (`grammar.md` §1.6); build such text with `s.add().text(\"x = \").number(x).done()?` (ADR 0217)",
     401 =>
@@ -274,5 +274,7 @@ fn summaryOf(number: u32) -> StringView => match (number) {
         "`for (x in e)` over an iterator (`type-system.md` §16.4) where `e` is written as a place (a name, or fields of a name or of `this`), its type is Copy, so the loop walks a copy and the place does not advance, and the place is read later in the function, after the loop's end, other than as the `e` of another `for` and before any assignment to the whole place (ADR 0167). The loop is reported; `for (x in borrow mut e)` walks the place itself",
     408 =>
         "A statement made of a chain of method calls that starts with `x.add()` (a `String`'s or a `Vector<u8>`'s appender) and does not end in `done()`: the appender is dropped at the statement's end, so a failed allocation in the chain is lost (ADR 0217 §7.2). End the chain with `.done()?`; an appender kept in a variable is not reported",
+    409 =>
+        "A file outside the package's test directories imports one of its test dependencies (`[test-dependencies]`, ADR 0342 §2.3): only the tests may use them, and `build` and `run` do not have them. Move the test to a test directory (`tests = [...]`), or move the package to `[dependencies]`",
     _ => "",
 };

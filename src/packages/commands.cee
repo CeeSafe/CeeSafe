@@ -45,7 +45,7 @@ fn fetchCommand(arguments: borrow Vector<Vector<u8>>, json: bool) -> i32 {
         null => { return fail("no ceesafe.toml here or above"); }
     };
     var packageReport = PackageReport.create();
-    let resolved = resolveWorkspace(directory.view(), mut packageReport, true, offline, hasUpdate, update)!;
+    let resolved = resolveWorkspace(directory.view(), mut packageReport, true, offline, hasUpdate, update, true)!;
     reportPackageText(json, packageReport);
     let workspace = match (resolved) {
         Some(w) => w,

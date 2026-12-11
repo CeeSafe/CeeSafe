@@ -1,0 +1,7 @@
+extern "C" {
+    fn checker_tripled(x: i32) -> i32;
+}
+
+/// Three times `x`, computed by the C beside it.
+/// Safety: checker_tripled only multiplies its integer.
+public fn tripled(x: i32) -> i32 => unsafe { checker_tripled(x) };

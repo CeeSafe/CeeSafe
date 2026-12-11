@@ -192,14 +192,15 @@ struct Manifest {
     sources: Vector<Vector<u8>>;
     cFiles: Vector<Vector<u8>>;
     dependencies: Vector<DependencySpec>;
-    links: Vector<Vector<u8>>;       // ADR 0047: libraries to link, [package]'s then the host's [target.OS]'s
-    libDirs: Vector<Vector<u8>>;     // their directories, absolute
-    frameworks: Vector<Vector<u8>>;  // ADR 0184: Apple frameworks to link, from the build's [target.macos]/[target.ios]
-    entitlements: Vector<u8>;        // ADR 0295: [target.macos]'s property list, absolute; empty for none
-    includeDirs: Vector<Vector<u8>>; // for this package's own C files, absolute
-    tests: Vector<Vector<u8>>;       // test directories (ADR 0049): sources for `check` and `test` only
-    embedRoots: Vector<Vector<u8>>;  // [embed] roots (ADR 0087 §2.8): the directory, `/`, the root as written
-    patches: Vector<DependencySpec>; // [patch] (ADR 0174): a package's source for the whole build, the root's only
+    links: Vector<Vector<u8>>;                // ADR 0047: libraries to link, [package]'s then the host's [target.OS]'s
+    libDirs: Vector<Vector<u8>>;              // their directories, absolute
+    frameworks: Vector<Vector<u8>>;           // ADR 0184: Apple frameworks to link, from the build's [target.macos]/[target.ios]
+    entitlements: Vector<u8>;                 // ADR 0295: [target.macos]'s property list, absolute; empty for none
+    includeDirs: Vector<Vector<u8>>;          // for this package's own C files, absolute
+    tests: Vector<Vector<u8>>;                // test directories (ADR 0049): sources for `check` and `test` only
+    embedRoots: Vector<Vector<u8>>;           // [embed] roots (ADR 0087 §2.8): the directory, `/`, the root as written
+    patches: Vector<DependencySpec>;          // [patch] (ADR 0174): a package's source for the whole build, the root's only
+    testDependencies: Vector<DependencySpec>; // [test-dependencies] (ADR 0342): for the tests only, the root's only
 }
 
 /// The manifest's file name.
@@ -300,7 +301,8 @@ fn parseManifest(file: u32, directory: Vector<u8>, report: borrow mut PackageRep
     for (k in 1..tables.length) {
         let t = borrow tables[k];
         if (!sameText(t.name.view(), "package") && !sameText(t.name.view(), "dependencies") &&
-            !sameText(t.name.view(), "embed") && !sameText(t.name.view(), "patch") && !isTargetTable(t.name.view())) {
+            !sameText(t.name.view(), "test-dependencies") && !sameText(t.name.view(), "embed") &&
+            !sameText(t.name.view(), "patch") && !isTargetTable(t.name.view())) {
             // TrimStart('[', ']'): an array table's "[]" goes.
             var start: usize = 0;
             while (start < t.name.length && (t.name[start] == '[' || t.name[start] == ']')) {
@@ -314,7 +316,7 @@ fn parseManifest(file: u32, directory: Vector<u8>, report: borrow mut PackageRep
                 message2(
                     "unknown table '[",
                     t.name[start..],
-                    "]': a manifest has [package], [dependencies], [patch], [embed] and [target.linux], [target.macos], [target.windows], [target.freebsd], [target.ios], [target.android]",
+                    "]': a manifest has [package], [dependencies], [test-dependencies], [patch], [embed] and [target.linux], [target.macos], [target.windows], [target.freebsd], [target.ios], [target.android]",
                 )?,
             )?;
         }
@@ -399,6 +401,7 @@ fn parseManifest(file: u32, directory: Vector<u8>, report: borrow mut PackageRep
         tests: Vector<Vector<u8>>.create(),
         embedRoots: Vector<Vector<u8>>.create(),
         patches: Vector<DependencySpec>.create(),
+        testDependencies: Vector<DependencySpec>.create(),
     };
     manifest.tests.push(copyBytes("tests".bytes())?)?;
     for (e in package.entries.view()) {
@@ -695,10 +698,12 @@ fn parseManifest(file: u32, directory: Vector<u8>, report: borrow mut PackageRep
                 appendBytes(mut message, t.name.view())?;
                 appendText(
                     mut message,
-                    if (sameText(t.name[7..], "macos"))
-                        "]: [target.macos] has links, lib-dirs, include-dirs, frameworks and entitlements"
-                    else if (apple) "]: a target table has links, lib-dirs, include-dirs and frameworks"
-                    else "]: a target table has links, lib-dirs and include-dirs",
+                    if (sameText(
+                        t.name[7..],
+                        "macos",
+                    )) "]: [target.macos] has links, lib-dirs, include-dirs, frameworks and entitlements"
+                        else if (apple) "]: a target table has links, lib-dirs, include-dirs and frameworks"
+                        else "]: a target table has links, lib-dirs and include-dirs",
                 )?;
                 manifestError(report, file, e.keyStart, e.keyEnd, message)?;
             } else if (!readNativeField(mut manifest, file, key, borrow e.value, apply, report)?) {
@@ -771,6 +776,54 @@ fn parseManifest(file: u32, directory: Vector<u8>, report: borrow mut PackageRep
     if (dependencyTable > 0) {
         for (e in tables[dependencyTable].entries.view()) {
             readDependency(mut manifest, file, e, report)?;
+        }
+    }
+    // [test-dependencies] (ADR 0342): entries written as dependencies are, built only with the root's tests.
+    var testTable: usize = 0;
+    for (k in 1..tables.length) {
+        if (testTable == 0 && sameText(tables[k].name.view(), "test-dependencies")) {
+            testTable = k;
+        }
+    }
+    if (testTable > 0) {
+        for (e in tables[testTable].entries.view()) {
+            let before = manifest.dependencies.length;
+            readDependency(mut manifest, file, e, report)?;
+            if (manifest.dependencies.length == before) {
+                continue; // said already
+            }
+            // The entry just read is the last.
+            let test = match (manifest.dependencies.pop()) {
+                Some(d) => d,
+                null => { continue; }
+            };
+            for (other in manifest.dependencies.view()) {
+                if (sameBytes(other.name.view(), test.name.view())) {
+                    manifestError(
+                        report,
+                        file,
+                        e.keyStart,
+                        e.keyEnd,
+                        message2(
+                            "'",
+                            test.name.view(),
+                            "' is in both [dependencies] and [test-dependencies]: one name has one meaning",
+                        )?,
+                    )?;
+                }
+            }
+            for (other in manifest.testDependencies.view()) {
+                if (sameBytes(other.name.view(), test.name.view())) {
+                    manifestError(
+                        report,
+                        file,
+                        e.keyStart,
+                        e.keyEnd,
+                        message2("'", test.name.view(), "' is in [test-dependencies] twice")?,
+                    )?;
+                }
+            }
+            manifest.testDependencies.push(test)?;
         }
     }
     // [patch] (ADR 0174): entries written as dependencies are, each a path or git source.

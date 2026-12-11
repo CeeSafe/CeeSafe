@@ -365,7 +365,7 @@ fn warnShadowedMembers(c: borrow mut Checker) -> Result<void, AllocError> {
         }
         var packageName = Vector<u8>.create();
         appendBytes(mut packageName, c.name(c.front.ast.idents[name as usize].symbol))?;
-        let dependency = dependencyNamed(c, packageOfFile(c, s.file), packageName.view());
+        let dependency = dependencyNamedIn(c, packageOfFile(c, s.file), s.file, packageName.view());
         let memberSymbol = c.front.ast.idents[member as usize].symbol;
         if (dependency == none() || declaredIn(c, dependency, memberSymbol) != 2) {
             continue;

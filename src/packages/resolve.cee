@@ -15,6 +15,7 @@ struct Words {
 struct Workspace {
     root: Manifest;
     fetch: bool;
+    tests: bool; // the root's [test-dependencies] are part of the build (ADR 0342): `check`, `fix`, `test`, `fetch`
     offline: bool;
     hasLock: bool;
     locked: Vector<LockEntry>;
@@ -50,6 +51,17 @@ struct Workspace {
         for (d in manifest.dependencies.view()) {
             dependencies.push(copyBytes(d.name.view())?)?;
         }
+        // Its test dependencies and test directories (ADR 0342). Only the root's are resolved, and only with the tests.
+        var testNames = Vector<Vector<u8>>.create();
+        var testDirectories = Vector<Vector<u8>>.create();
+        for (d in manifest.testDependencies.view()) {
+            testNames.push(copyBytes(d.name.view())?)?;
+        }
+        for (t in manifest.tests.view()) {
+            var directory = joinPath(manifest.directory.view(), t.view())?;
+            directory.push('/')?;
+            testDirectories.push(directory)?;
+        }
         var roots = Vector<Vector<u8>>.create();
         for (r in manifest.embedRoots.view()) {
             roots.push(copyBytes(r.view())?)?;
@@ -74,6 +86,9 @@ struct Workspace {
                 directory: copyBytes(manifest.directory.view())?,
                 embedRoots: roots,
                 embedBoundary: boundary,
+                testDependencies: testNames,
+                testDirectories: testDirectories,
+                testsIncluded: p == 0 && this.tests,
             },
         );
     }
@@ -206,7 +221,10 @@ fn resolveWorkspace(
     offline: bool,
     hasUpdate: bool,
     update: borrow Vector<Vector<u8>>,
+    withTests: bool,
 ) -> Result<Workspace?, AllocError> {
+    // `fetch` resolves and locks the test dependencies too, so that one lock serves every command (ADR 0342 §2.4).
+    let tests = withTests || fetch;
     let root = match (loadManifest(directory, report, "".bytes())?) {
         Some(m) => m,
         null => { return Ok(null); }
@@ -229,7 +247,7 @@ fn resolveWorkspace(
             }
             null => {}
         }
-    } else if (!fetch && root.dependencies.length > 0) {
+    } else if (!fetch && (root.dependencies.length > 0 || (tests && root.testDependencies.length > 0))) {
         if (!fileExists(lockPath.view())) {
             report.error(324, root.file, 0, 0, copyBytes("there is no ceesafe.lock: run 'ceesafec fetch'".bytes())?)?;
             return Ok(null);
@@ -254,6 +272,7 @@ fn resolveWorkspace(
     var workspace = Workspace {
         root: root,
         fetch: fetch,
+        tests: tests,
         offline: offline,
         hasLock: hasLock,
         locked: locked,
@@ -289,6 +308,12 @@ fn resolveAll(w: borrow mut Workspace, report: borrow mut PackageReport) -> Resu
     for (d in w.root.dependencies.view()) {
         queue.push(PendingDependency { dependent: none(), spec: copyDependency(d)? })?;
     }
+    if (w.tests) {
+        // The root's test dependencies (ADR 0342), resolved as its own dependencies are.
+        for (d in w.root.testDependencies.view()) {
+            queue.push(PendingDependency { dependent: none(), spec: copyDependency(d)? })?;
+        }
+    }
     drain(w, mut queue, report)?;
     if (w.fetch && w.registry.length > 0 && !report.hasErrors()) {
         // Every path and git package is known, so every requirement on the registry is: solve, then load (§4.7).
@@ -316,8 +341,13 @@ fn resolveAll(w: borrow mut Workspace, report: borrow mut PackageReport) -> Resu
     if (report.hasErrors()) {
         return Ok();
     }
-    // A patch that names no package of the build is a mistake (a name misspelt, a dependency since removed).
+    // A patch that names no package of the build is a mistake (a name misspelt, a dependency since removed). Without
+    // the tests, a patch may be for a package only the test dependencies reach: `fetch`, `check` and `test` say it.
+    let allReached = w.tests || w.root.testDependencies.length == 0;
     for (k in 0..w.root.patches.length) {
+        if (!allReached) {
+            break;
+        }
         if (w.findResolved(w.root.patches[k].name.view()) == null) {
             var m = Words.create();
             m.t("the patch of '")?;

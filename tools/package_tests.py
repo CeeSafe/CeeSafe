@@ -196,6 +196,12 @@ r"""Package tests for system libraries in the manifest (ADR 0047), on a copy of 
     compiled, with each private item's C name marked by its file. A fifth file naming `appendInteger` gets N0296
     with the file it is private to, and its unknown type `Rwo` no "did you mean 'Row'"; the language server's
     definition of `appendInteger` in datetime.cee is datetime.cee's.
+47. test-dependencies (ADR 0342, cee-proxy's libcrypto in its release binary): app's tests import `checker`, a
+    library with a C file, from [test-dependencies]. `fetch` locks it; `test` passes and `check` is clean (one
+    program, and per package); `build --emit c` has neither checker's C nor a link file, and the program runs.
+    misuse imports `checker` from src/: N0409 with `check` and with `build`. both names `checker` in both tables:
+    N0321. user depends on lib, whose test dependency does not exist: `fetch`, `build` and `check --all` succeed,
+    and user's lock has no entry for it.
 
 usage: python3 tools/package_tests.py --compiler out/ceesafec
 """
@@ -1799,6 +1805,75 @@ def file_private_names(compiler, work, problems):
                         f"line 2: {answered[:300]!r}")
 
 
+def test_dependencies(compiler, work, problems):
+    """47. [test-dependencies] (ADR 0342): built for the tests only, importable from the test directories only."""
+    base = os.path.join(work, "test-dependencies")
+    shutil.copytree(os.path.join(ROOT, "tests", "packages", "test-dependencies"), base)
+
+    def at(name):
+        return os.path.join(base, name)
+
+    def fail(label, p):
+        problems.append(f"test-dependencies: {label}: {p.returncode} {p.stdout[-400:]!r}{p.stderr[-400:]!r}")
+
+    app = at("app")
+    p = run([compiler, "fetch"], app)
+    if p.returncode != 0:
+        return fail("fetch in app failed", p)
+    with open(os.path.join(app, "ceesafe.lock"), encoding="utf-8") as f:
+        if 'name = "checker"' not in f.read():
+            problems.append("test-dependencies: app's lock should record checker")
+    p = run([compiler, "test"], app)
+    if p.returncode != 0 or "1 passed, 0 failed" not in p.stdout:
+        fail("test in app should pass its one test, through checker", p)
+    for extra in ([], ["--whole-program"], ["--deny-warnings"]):
+        p = run([compiler, "check", *extra], app)
+        if p.returncode != 0:
+            fail(f"check {' '.join(extra)} in app should be clean", p)
+    cdir = os.path.join(work, "test-dependencies-c")
+    p = run([compiler, "build", "--emit", "c", "-o", cdir], app)
+    if p.returncode != 0:
+        fail("build --emit c in app failed", p)
+    else:
+        emitted = ""
+        for name in sorted(os.listdir(cdir)):
+            if name.endswith(".c") or name.endswith(".txt"):
+                with open(os.path.join(cdir, name), encoding="utf-8", errors="replace") as f:
+                    emitted += f.read()
+        # checker's C function, and its CeeSafe wrapper's C name (the runtime's comments say "the borrow checker").
+        if "checker_tripled" in emitted or "checker_" in emitted.replace("checker_tripled", "") or \
+                os.path.exists(os.path.join(cdir, "ceesafe_link.txt")):
+            problems.append("test-dependencies: build's C has checker's code or a link file: the test dependency "
+                            "reached the program")
+    p = run([compiler, "build"], app)
+    exe = os.path.join(app, "out", "app.exe" if WINDOWS else "app")
+    if p.returncode != 0:
+        fail("build in app failed", p)
+    elif run([exe], app).stdout.strip() != "app":
+        problems.append("test-dependencies: app should print app")
+
+    misuse = at("misuse")
+    run([compiler, "fetch"], misuse)
+    for command in ("check", "build"):
+        p = run([compiler, command], misuse)
+        if p.returncode == 0 or "src/main.cee:1:8: error[N0409]" not in p.stdout + p.stderr:
+            fail(f"{command} in misuse should be N0409 at src/main.cee:1:8", p)
+
+    p = run([compiler, "fetch"], at("both"))
+    if p.returncode == 0 or "error[N0321]" not in p.stdout + p.stderr or "in both [dependencies] and" not in \
+            p.stdout + p.stderr:
+        fail("fetch in both should be N0321, the name in both tables", p)
+
+    user = at("user")
+    for argv in (["fetch"], ["build"], ["check", "--all"]):
+        p = run([compiler, *argv], user)
+        if p.returncode != 0:
+            fail(f"{' '.join(argv)} in user should succeed without lib's test dependency", p)
+    with open(os.path.join(user, "ceesafe.lock"), encoding="utf-8") as f:
+        if "missing" in f.read():
+            problems.append("test-dependencies: user's lock should not record lib's test dependency")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--compiler", required=True)
@@ -2843,10 +2918,11 @@ def main():
         library_build_default(compiler, work, problems)
         polls_from_manifest(compiler, work, problems)
         file_private_names(compiler, work, problems)
+        test_dependencies(compiler, work, problems)
         out_of_memory_setting(compiler, work, problems)
 
     skipped = " (interface records skipped: FreeBSD keeps none)" if freebsd else ""
-    print(f"package_tests: 42 checks; {len(problems)} problems{skipped}")
+    print(f"package_tests: 43 checks; {len(problems)} problems{skipped}")
     for problem in problems:
         print("  FAIL " + problem)
     sys.exit(1 if problems else 0)

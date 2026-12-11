@@ -1,0 +1,6 @@
+import missing;
+
+@test
+fn usesMissing() {
+    missing.nothing();
+}

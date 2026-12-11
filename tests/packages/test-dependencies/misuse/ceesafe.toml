@@ -1,0 +1,6 @@
+[package]
+name = "misuse"
+version = "0.1.0"
+
+[test-dependencies]
+checker = { path = "../checker" }

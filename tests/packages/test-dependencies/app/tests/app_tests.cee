@@ -1,0 +1,8 @@
+import checker;
+
+/// The package's own function, a private one, against the test dependency's.
+@test
+fn agreesWithChecker() -> Result<void, TestFailure> {
+    Check.equalI64(checker.tripled(14) as i64, tripled(14) as i64)?;
+    return Ok();
+}

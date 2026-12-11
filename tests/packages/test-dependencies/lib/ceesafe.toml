@@ -1,0 +1,8 @@
+[package]
+name = "lib"
+version = "0.1.0"
+kind = "library"
+
+# A test dependency that is nowhere: lib's dependents never read it (ADR 0342 §2.1).
+[test-dependencies]
+missing = { path = "../does-not-exist" }

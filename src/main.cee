@@ -1228,7 +1228,15 @@ fn loadPackage(
     };
     var report = PackageReport.create();
     let noUpdate = Vector<Vector<u8>>.create();
-    let resolved = resolveWorkspace(directory.view(), mut report, false, options.offline, false, noUpdate)!;
+    let resolved = resolveWorkspace(
+        directory.view(),
+        mut report,
+        false,
+        options.offline,
+        false,
+        noUpdate,
+        options.includeTests,
+    )!;
     if (report.count() > 0) {
         reportPackage(options.json, report);
     }
@@ -1719,7 +1727,7 @@ fn compileFiles(
         // PackageNames.Rewrite: a package file, rewritten while nothing has failed yet.
         if (!fileIsLibrary[i] && !front.diagnostics.hasErrors()) {
             let unit = truncate<u32>(front.ast.units.length - 1);
-            rewritePackageNames(mut front, unit, packages[filePackage[i] as usize].dependencies, marks)!;
+            rewritePackageNames(mut front, unit, packages[filePackage[i] as usize], source.diskPath.view(), marks)!;
         }
     }
     if (front.diagnostics.hasErrors()) {

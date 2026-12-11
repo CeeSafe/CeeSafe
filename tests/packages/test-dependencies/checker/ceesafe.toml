@@ -1,0 +1,5 @@
+[package]
+name = "checker"
+version = "0.1.0"
+kind = "library"
+c = ["c/checker.c"]

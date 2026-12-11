@@ -1,0 +1,5 @@
+import checker;
+
+fn main() {
+    Console.writeLine("misuse");
+}

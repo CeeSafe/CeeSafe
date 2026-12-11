@@ -5,7 +5,8 @@
 // the bits of 64 bytes at once and GHASH as a shift-and-add multiply with masks in place of branches. Both give the
 // same bytes. The two key sizes share everything but the key schedule and the number of rounds (14 and 10). And
 // ConstantTime.equal, a comparison whose time does not depend on where two slices differ. Aes128 and Aes256 (ADR 0329)
-// give the block cipher alone, over the same key schedules, for protocols that specify one AES block.
+// give the block cipher alone, over the same key schedules, for protocols that specify one AES block, and counter
+// mode (ADR 0341) for protocols that authenticate its ciphertext themselves.
 
 extern "C" {
     @effects()
@@ -58,6 +59,8 @@ extern "C" {
     ) -> u32;
     @effects()
     fn ceesafe_aes_encrypt_block(schedule: *u8, rounds: u32, block: *mut u8);
+    @effects()
+    fn ceesafe_aes_ctr(schedule: *u8, rounds: u32, counter: *u8, data: *mut u8, length: u64);
 }
 
 /// The most bytes one call seals or opens: GCM's limit for one nonce, 2^36 - 32. (A function: a library's constant
@@ -208,6 +211,19 @@ public struct Aes128 {
         blockEncrypt(this.state, block);
     }
 
+    /// Counter mode (ADR 0341): XORs `data` in place with the key stream E(counter), E(counter + 1), …, the counter
+    /// being the 16 bytes read as one big-endian number and wrapping mod 2^128 (NIST SP 800-38A's counter mode, and
+    /// OpenSSL's AES-CTR). Encrypting and decrypting are the same call. Each call starts at `counter`; a last part
+    /// of a block uses as much of its key stream as it needs.
+    ///
+    /// **It does not authenticate.** A changed ciphertext bit changes the same plaintext bit and nothing notices: use
+    /// it only where the protocol checks the ciphertext itself (SRTP's HMAC, an encrypt-then-MAC). **Two calls whose
+    /// counter ranges overlap under one key give away the XOR of their texts.** For data of one's own, use
+    /// `Aes256Gcm`.
+    public fn counterMode(borrow this, counter: [u8; 16], data: SliceMut<u8>) {
+        blockCounter(this.state, counter, data);
+    }
+
     /// The schedule wiped, as the GCM types' are (ADR 0197).
     drop {
         Secret.wipe(mut this.state.schedule);
@@ -233,6 +249,19 @@ public struct Aes256 {
     /// Encrypts `block` in place.
     public fn encryptBlock(borrow this, block: borrow mut [u8; 16]) {
         blockEncrypt(this.state, block);
+    }
+
+    /// Counter mode (ADR 0341): XORs `data` in place with the key stream E(counter), E(counter + 1), …, the counter
+    /// being the 16 bytes read as one big-endian number and wrapping mod 2^128 (NIST SP 800-38A's counter mode, and
+    /// OpenSSL's AES-CTR). Encrypting and decrypting are the same call. Each call starts at `counter`; a last part
+    /// of a block uses as much of its key stream as it needs.
+    ///
+    /// **It does not authenticate.** A changed ciphertext bit changes the same plaintext bit and nothing notices: use
+    /// it only where the protocol checks the ciphertext itself (SRTP's HMAC, an encrypt-then-MAC). **Two calls whose
+    /// counter ranges overlap under one key give away the XOR of their texts.** For data of one's own, use
+    /// `Aes256Gcm`.
+    public fn counterMode(borrow this, counter: [u8; 16], data: SliceMut<u8>) {
+        blockCounter(this.state, counter, data);
     }
 
     /// The schedule wiped, as the GCM types' are (ADR 0197).
@@ -357,6 +386,38 @@ fn blockEncrypt(k: borrow AesGcmState, block: borrow mut [u8; 16]) {
     Secret.wipe(mut s);
 }
 
+/// Counter mode from `counter` (ADR 0341): through the runtime with the instructions, else four blocks at a time
+/// through `softEncrypt4`. The counter is public, so its carry need not be constant time.
+fn blockCounter(k: borrow AesGcmState, counter: [u8; 16], data: SliceMut<u8>) {
+    if (k.hardware) {
+        hardCounter(k.rounds, k.schedule[..], counter[..], data);
+        return;
+    }
+    var hi: u64 = 0;
+    var lo: u64 = 0;
+    for (i in 0..8) {
+        hi = (hi << 8) | (counter[i] as u64);
+        lo = (lo << 8) | (counter[8 + i] as u64);
+    }
+    var stream = [0u8; 64];
+    var at: usize = 0;
+    while (at < data.length) {
+        for (j in 0..4) {
+            for (i in 0..8) {
+                stream[j * 16 + i] = truncate<u8>(hi >> ((56 - i * 8) as u64));
+                stream[j * 16 + 8 + i] = truncate<u8>(lo >> ((56 - i * 8) as u64));
+            }
+            lo = lo.wrappingAdd(1);
+            if (lo == 0) { hi = hi.wrappingAdd(1); }
+        }
+        softEncrypt4(k, mut stream);
+        let n = if (data.length - at < 64) data.length - at else 64;
+        for (i in 0..n) { data[at + i] = data[at + i] ^ stream[i]; }
+        at += 64;
+    }
+    Secret.wipe(mut stream);
+}
+
 // ---- With the CPU's instructions ----
 
 /// Safety: the runtime reads the key (32 bytes for 14 rounds, 16 for 10) and writes the schedule (368 or 304 bytes),
@@ -442,6 +503,13 @@ fn hardOpen(
 fn hardBlock(rounds: usize, schedule: Slice<u8>, block: SliceMut<u8>) {
     let nr: u32 = if (rounds == 14) 14 else 10;
     unsafe { ceesafe_aes_encrypt_block(schedule.ptr, nr, block.ptr); }
+}
+
+/// Safety: the runtime reads the schedule's round keys (240 or 176 bytes) and the counter's 16 bytes, and reads and
+/// writes `data`'s bytes, during the call only.
+fn hardCounter(rounds: usize, schedule: Slice<u8>, counter: Slice<u8>, data: SliceMut<u8>) {
+    let nr: u32 = if (rounds == 14) 14 else 10;
+    unsafe { ceesafe_aes_ctr(schedule.ptr, nr, counter.ptr, data.ptr, data.length as u64); }
 }
 
 // ---- Without the CPU's instructions ----

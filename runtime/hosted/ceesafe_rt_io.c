@@ -7260,6 +7260,68 @@ CEE_AESGCM_TARGET static void cee_aes_encrypt_one(const uint8_t *schedule, uint3
     for (i = 0u; i <= nr; i++) { rk[i] = cee_v_load(schedule + 16u * i); }
     cee_v_store(block, cee_aes_block(rk, nr, cee_v_load(block)));
 }
+
+/* A 64-bit word's bytes reversed; compilers make this one instruction. */
+static inline uint64_t cee_aes_ctr_swap(uint64_t x) {
+    x = ((x & 0x00FF00FF00FF00FFull) << 8) | ((x >> 8) & 0x00FF00FF00FF00FFull);
+    x = ((x & 0x0000FFFF0000FFFFull) << 16) | ((x >> 16) & 0x0000FFFF0000FFFFull);
+    return (x << 32) | (x >> 32);
+}
+
+/* The counter block `hi`:`lo`, big-endian (ADR 0341), made in a register. */
+CEE_AESGCM_TARGET static inline cee_v128 cee_aes_ctr_block(uint64_t hi, uint64_t lo) {
+#if defined(CEE_AESGCM_X86)
+    return _mm_set_epi64x((long long)cee_aes_ctr_swap(lo), (long long)cee_aes_ctr_swap(hi));
+#elif defined(__ARM_BIG_ENDIAN)
+    uint8_t block[16];
+    uint32_t i;
+    for (i = 0u; i < 8u; i++) {
+        block[i] = (uint8_t)(hi >> (56u - 8u * i));
+        block[8u + i] = (uint8_t)(lo >> (56u - 8u * i));
+    }
+    return cee_v_load(block);
+#else
+    return vreinterpretq_u8_u64(vcombine_u64(vcreate_u64(cee_aes_ctr_swap(hi)), vcreate_u64(cee_aes_ctr_swap(lo))));
+#endif
+}
+
+/* AES counter mode (ADR 0341): `data` XORed in place with E(counter), E(counter + 1), ..., the counter being the 16
+ * bytes as one big-endian number, wrapping mod 2^128. Eight blocks at a time, then one, then a part of one. The
+ * counter is public: its carry is not secret. */
+CEE_AESGCM_TARGET static void cee_aes_ctr(const uint8_t *schedule, uint32_t nr, const uint8_t *counter, uint8_t *data,
+    uint64_t length) {
+    cee_v128 rk[15];
+    cee_v128 b[8];
+    uint8_t block[16];
+    uint64_t hi = 0u;
+    uint64_t lo = 0u;
+    uint32_t i;
+    for (i = 0u; i <= nr; i++) { rk[i] = cee_v_load(schedule + 16u * i); }
+    for (i = 0u; i < 8u; i++) {
+        hi = (hi << 8) | counter[i];
+        lo = (lo << 8) | counter[8u + i];
+    }
+    while (length >= 128u) {
+        for (i = 0u; i < 8u; i++) {
+            b[i] = cee_aes_ctr_block(hi, lo);
+            lo += 1u;
+            if (lo == 0u) { hi += 1u; }
+        }
+        cee_aes_block8(rk, nr, b);
+        for (i = 0u; i < 8u; i++) { cee_v_store(data + 16u * i, cee_v_xor(cee_v_load(data + 16u * i), b[i])); }
+        data += 128;
+        length -= 128u;
+    }
+    while (length > 0u) {
+        uint64_t n = length < 16u ? length : 16u;
+        cee_v_store(block, cee_aes_block(rk, nr, cee_aes_ctr_block(hi, lo)));
+        for (i = 0u; i < (uint32_t)n; i++) { data[i] ^= block[i]; }
+        lo += 1u;
+        if (lo == 0u) { hi += 1u; }
+        data += n;
+        length -= n;
+    }
+}
 #endif
 
 /* Expands a 32-byte key into `schedule` (368 bytes: the 15 round keys, then the GHASH key and its powers to the eighth). Called, as the two
@@ -7360,6 +7422,22 @@ void ceesafe_aes_encrypt_block(const uint8_t *schedule, uint32_t rounds, uint8_t
     (void)schedule;
     (void)rounds;
     (void)block;
+#endif
+}
+
+/* AES counter mode (ADR 0341): XORs `length` bytes at `data` in place with the key stream from the 16-byte `counter`,
+ * under the round keys that ceesafe_aes256gcm_expand (`rounds` 14) or ceesafe_aes128gcm_expand (`rounds` 10) wrote.
+ * Called only after ceesafe_aes256gcm_available() said 1; elsewhere it does nothing. */
+void ceesafe_aes_ctr(const uint8_t *schedule, uint32_t rounds, const uint8_t *counter, uint8_t *data,
+    uint64_t length) {
+#if defined(CEE_AESGCM_X86) || defined(CEE_AESGCM_ARM)
+    cee_aes_ctr(schedule, rounds == 14u ? 14u : 10u, counter, data, length);
+#else
+    (void)schedule;
+    (void)rounds;
+    (void)counter;
+    (void)data;
+    (void)length;
 #endif
 }
 

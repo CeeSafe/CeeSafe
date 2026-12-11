@@ -2423,6 +2423,22 @@ public fn encryptBlock(borrow this, block: borrow mut [u8; 16])
 
 Encrypts `block` in place.
 
+### Aes128.counterMode
+
+```ceesafe
+public fn counterMode(borrow this, counter: [u8; 16], data: SliceMut<u8>)
+```
+
+Counter mode (ADR 0341): XORs `data` in place with the key stream E(counter), E(counter + 1), …, the counter
+being the 16 bytes read as one big-endian number and wrapping mod 2^128 (NIST SP 800-38A's counter mode, and
+OpenSSL's AES-CTR). Encrypting and decrypting are the same call. Each call starts at `counter`; a last part
+of a block uses as much of its key stream as it needs.
+
+**It does not authenticate.** A changed ciphertext bit changes the same plaintext bit and nothing notices: use
+it only where the protocol checks the ciphertext itself (SRTP's HMAC, an encrypt-then-MAC). **Two calls whose
+counter ranges overlap under one key give away the XOR of their texts.** For data of one's own, use
+`Aes256Gcm`.
+
 ## struct Aes256
 
 ```ceesafe
@@ -2450,6 +2466,22 @@ public fn encryptBlock(borrow this, block: borrow mut [u8; 16])
 ```
 
 Encrypts `block` in place.
+
+### Aes256.counterMode
+
+```ceesafe
+public fn counterMode(borrow this, counter: [u8; 16], data: SliceMut<u8>)
+```
+
+Counter mode (ADR 0341): XORs `data` in place with the key stream E(counter), E(counter + 1), …, the counter
+being the 16 bytes read as one big-endian number and wrapping mod 2^128 (NIST SP 800-38A's counter mode, and
+OpenSSL's AES-CTR). Encrypting and decrypting are the same call. Each call starts at `counter`; a last part
+of a block uses as much of its key stream as it needs.
+
+**It does not authenticate.** A changed ciphertext bit changes the same plaintext bit and nothing notices: use
+it only where the protocol checks the ciphertext itself (SRTP's HMAC, an encrypt-then-MAC). **Two calls whose
+counter ranges overlap under one key give away the XOR of their texts.** For data of one's own, use
+`Aes256Gcm`.
 
 ## struct ConstantTime
 

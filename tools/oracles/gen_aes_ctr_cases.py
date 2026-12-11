@@ -1,0 +1,308 @@
+#!/usr/bin/env python3
+"""Writes tests/reference/tests/corpus/run-pass/aes-ctr.cee: lib/std's Aes128.counterMode and Aes256.counterMode
+(ADR 0341) against an oracle outside the code under test: AES-CTR of `cryptography` (OpenSSL), itself checked here
+against NIST SP 800-38A's known answers (F.5.1 and F.5.5) and RFC 3711 Appendix B.2's AES-CM key stream.
+
+Compiled, the program runs the CPU's instructions where the machine has them; interpreted, lib/std's own
+constant-time code: both must print these lines. The cases:
+1. SP 800-38A F.5.1 (CTR-AES128) and F.5.5 (CTR-AES256), and RFC 3711 B.2's first three key-stream blocks;
+2. lengths around a block and around the runtime's eight blocks, with random keys, counters and texts;
+3. the carry: counters 1, 7, 8 and 9 blocks before the low 64 bits wrap, and before the whole 128 bits wrap;
+4. one cipher, a text encrypted and then decrypted by a second call: the same text back.
+
+The corpus program is short, for the interpreter runs lib/std's bit-sliced AES some thousand times slower than
+compiled code. The long list (every length to 300, then lengths to 3000, 64 KiB and 1 MiB + 17 bytes) is
+tools/aes_gcm_check.py's, which builds `program(long_cases(), copy)` with a copy of lib/std's ciphers whose probe
+answers 0, compiled only: the instructions and lib/std's own code then give each text in one run.
+
+usage: python3 tools/oracles/gen_aes_ctr_cases.py   (formats with $CEESAFEC, default out/ceesafec)
+"""
+
+import os
+import random
+import subprocess
+import sys
+
+from cryptography.hazmat.primitives.ciphers import Cipher, algorithms, modes
+
+ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
+OUT = os.path.join(ROOT, "tests", "reference", "tests", "corpus", "run-pass", "aes-ctr.cee")
+
+SP800_PLAIN = ("6bc1bee22e409f96e93d7e117393172aae2d8a571e03ac9c9eb76fac45af8e51"
+               "30c81c46a35ce411e5fbc1191a0a52eff69f2445df4f9b17ad2b417be66c3710")
+SP800_COUNTER = "f0f1f2f3f4f5f6f7f8f9fafbfcfdfeff"
+# F.5.1, CTR-AES128.Encrypt.
+F51 = ("2b7e151628aed2a6abf7158809cf4f3c",
+       "874d6191b620e3261bef6864990db6ce9806f66b7970fdff8617187bb9fffdff"
+       "5ae4df3edbd5d35e5b4f09020db03eab1e031dda2fbe03d1792170a0f3009cee")
+# F.5.5, CTR-AES256.Encrypt.
+F55 = ("603deb1015ca71be2b73aef0857d77811f352c073b6108d72d9810a30914dff4",
+       "601ec313775789a5b7a7f504bbf3d228f443e3ca4d62b59aca84e990cacaf5c5"
+       "2b0930daa23de94ce87017ba2d84988ddfc9c58db67aada613c2dd08457941a6")
+# RFC 3711 B.2: the AES-CM key stream's first three blocks under its session key and IV.
+RFC3711 = ("2b7e151628aed2a6abf7158809cf4f3c", "f0f1f2f3f4f5f6f7f8f9fafbfcfd0000",
+           "e03ead0935c95e80e166b16dd92b4eb4d23513162b02d0f72a43a2fe4a5f97ab41e95b3bb0a2e8dd477901e4fca894c0")
+
+
+def ctr(key, counter, text):
+    """AES-CTR by OpenSSL, through `cryptography`: its counter is the whole block, wrapping mod 2^128."""
+    e = Cipher(algorithms.AES(bytes.fromhex(key)), modes.CTR(bytes.fromhex(counter))).encryptor()
+    return (e.update(bytes.fromhex(text)) + e.finalize()).hex()
+
+
+def self_check():
+    if ctr(F51[0], SP800_COUNTER, SP800_PLAIN) != F51[1] or ctr(F55[0], SP800_COUNTER, SP800_PLAIN) != F55[1]:
+        raise SystemExit("gen_aes_ctr_cases: the oracle disagrees with NIST SP 800-38A")
+    if ctr(RFC3711[0], RFC3711[1], "00" * 48) != RFC3711[2]:
+        raise SystemExit("gen_aes_ctr_cases: the oracle disagrees with RFC 3711")
+    return "SP 800-38A F.5.1 and F.5.5, RFC 3711 B.2"
+
+
+def fixed_cases():
+    return [("sp800 f51", F51[0], SP800_COUNTER, SP800_PLAIN), ("sp800 f55", F55[0], SP800_COUNTER, SP800_PLAIN),
+            ("rfc3711 b2", RFC3711[0], RFC3711[1], "00" * 48)]
+
+
+def length_cases(lengths, seed):
+    r = random.Random(seed)
+    cases = []
+    for n in lengths:
+        for key_bytes in (16, 32):
+            cases.append((f"length{key_bytes * 8} {n}", r.randbytes(key_bytes).hex(), r.randbytes(16).hex(),
+                          r.randbytes(n).hex()))
+    return cases
+
+
+def carry_cases(blocks):
+    """Counters k blocks before the low half wraps (into the high half) and before the whole counter wraps, over
+    `blocks` blocks and three bytes."""
+    r = random.Random(3411)
+    cases = []
+    for k in (1, 7, 8, 9):
+        low = ((1 << 64) - k).to_bytes(8, "big").hex()
+        high = r.randbytes(8).hex()
+        text = r.randbytes(16 * blocks + 3).hex()
+        key = r.randbytes(16).hex()
+        cases.append((f"carry64 {k}", key, high + low, text))
+        cases.append((f"carry128 {k}", key, ((1 << 128) - k).to_bytes(16, "big").hex(), text))
+    return cases
+
+
+def corpus_cases():
+    return fixed_cases() + length_cases([0, 1, 15, 16, 17, 127, 128, 129], 3412) + carry_cases(9)
+
+
+def long_cases():
+    lengths = list(range(0, 301)) + list(range(301, 3001, 37)) + [65536, 1048576 + 17]
+    return fixed_cases() + length_cases(lengths, 3413) + carry_cases(17)
+
+
+HEADER = """// GENERATED by tools/oracles/gen_aes_ctr_cases.py: edit that, not this file.
+// lib/std's Aes128.counterMode and Aes256.counterMode (ADR 0341). Every expected line comes from an oracle outside the
+// code under test: OpenSSL's AES-CTR, checked against NIST SP 800-38A and RFC 3711. Compiled, this runs the CPU's
+// instructions where the machine has them; interpreted, lib/std's constant-time code. tools/aes_gcm_check.py runs the
+// same program with the long list of cases, compiled only.
+
+fn nibble(c: u8) -> u8 {
+    if (c >= 97) { return c - 87; }
+    return c - 48;
+}
+
+fn fromHex(text: StringView) -> Vector<u8> {
+    let b = text.bytes();
+    var v = Vector<u8>.create();
+    var i: usize = 0;
+    while (i + 1 < b.length) {
+        v.push((nibble(b[i]) << 4) | nibble(b[i + 1]))!;
+        i += 2;
+    }
+    return v;
+}
+
+/// An empty text as "-"; a short one as hex; a long one as its length and the hex of its first and last 16 bytes and of the XOR of all
+/// its 16-byte columns, so that the long list's lines stay short.
+fn writeText(d: Slice<u8>) {
+    let digits = "0123456789abcdef".bytes();
+    var out = Vector<u8>.create();
+    if (d.length == 0) {
+        out.push(45)!;
+    } else if (d.length <= 64) {
+        for (i in 0..d.length) {
+            out.push(digits[(d[i] >> 4) as usize])!;
+            out.push(digits[(d[i] & 15) as usize])!;
+        }
+    } else {
+        var fold = [0u8; 16];
+        for (i in 0..d.length) { fold[i % 16] = fold[i % 16] ^ d[i]; }
+        var parts = Vector<u8>.create();
+        for (i in 0..16) { parts.push(d[i])!; }
+        for (i in 0..16) { parts.push(d[d.length - 16 + i])!; }
+        for (i in 0..16) { parts.push(fold[i])!; }
+        for (i in 0..parts.length) {
+            out.push(digits[(parts[i] >> 4) as usize])!;
+            out.push(digits[(parts[i] & 15) as usize])!;
+        }
+    }
+    Console.write(StringView.fromUtf8(out.view()) ?? "?");
+}
+
+fn counterOf(input: Slice<u8>) -> [u8; 16] {
+    var counter = [0u8; 16];
+    for (i in 0..16) {
+        counter[i] = input[i];
+    }
+    return counter;
+}
+
+fn run(key: Slice<u8>, counter: [u8; 16], data: SliceMut<u8>) {
+    if (key.length == 16) {
+        let c = Aes128.create(key) ?? { panic("a 16-byte key refused"); };
+        c.counterMode(counter, data);
+    } else {
+        let c = Aes256.create(key) ?? { panic("a 32-byte key refused"); };
+        c.counterMode(counter, data);
+    }
+}
+"""
+
+COPY_RUN = """
+fn runCopy(key: Slice<u8>, counter: [u8; 16], data: SliceMut<u8>) {
+    if (key.length == 16) {
+        let c = FallbackAes128.create(key) ?? { panic("a 16-byte key refused"); };
+        c.counterMode(counter, data);
+    } else {
+        let c = FallbackAes256.create(key) ?? { panic("a 32-byte key refused"); };
+        c.counterMode(counter, data);
+    }
+}
+"""
+
+CASE = """
+/// Prints the case's text encrypted, and checks that a second call decrypts it; COPY_NOTE
+fn case(label: StringView, key: StringView, counter: StringView, text: StringView) -> bool {
+    let k = fromHex(key);
+    let c = counterOf(fromHex(counter).view());
+    let plain = fromHex(text);
+    var data = fromHex(text);
+    run(k.view(), c, data.viewMut());
+    Console.write(label);
+    Console.write(" ");
+    writeText(data.view());
+    Console.writeLine("");
+    COPY_CHECK
+    run(k.view(), c, data.viewMut());
+    for (i in 0..data.length) {
+        if (data[i] != plain[i]) {
+            Console.write("not decrypted: ");
+            Console.writeLine(label);
+            return false;
+        }
+    }
+    return true;
+}
+"""
+
+COPY_NOTE = "false if the copy of lib/std's own code gave another text."
+COPY_CHECK = """var again = fromHex(text);
+    runCopy(k.view(), c, again.viewMut());
+    for (i in 0..data.length) {
+        if (again[i] != data[i]) {
+            Console.write("the copy differs: ");
+            Console.writeLine(label);
+            return false;
+        }
+    }"""
+
+
+def expected(text_hex):
+    d = bytes.fromhex(text_hex)
+    if not d:
+        return "-"
+    if len(d) <= 64:
+        return d.hex()
+    fold = bytearray(16)
+    for i, b in enumerate(d):
+        fold[i % 16] ^= b
+    return (d[:16] + d[-16:] + bytes(fold)).hex()
+
+
+def program(cases, copy=None):
+    """The program's text and the lines it must print. With `copy` (lib/std's ciphers renamed `Fallback…`, from
+    tools/aes_gcm_check.py), each text is also encrypted by the copy, and a last line counts the differences."""
+    text = HEADER
+    case = CASE
+    if copy is None:
+        case = case.replace("COPY_NOTE", "true.").replace("COPY_CHECK\n", "")
+    else:
+        text += COPY_RUN
+        case = case.replace("COPY_NOTE", COPY_NOTE).replace("COPY_CHECK", COPY_CHECK)
+    text += case
+    text += "\nfn main() {\n    var problems: usize = 0;\n"
+    lines = []
+    for label, key, counter, plain in cases:
+        if len(plain) > 200000:
+            # A long text is made in the program, not written out: byte i is i * 7 + 1, mod 256.
+            text += (f'    if (!longCase("{label}", "{key}", "{counter}", {len(plain) // 2})) {{ problems += 1; }}\n')
+            made = bytes((i * 7 + 1) & 255 for i in range(len(plain) // 2)).hex()
+            lines.append(f"{label} {expected(ctr(key, counter, made))}")
+        else:
+            text += f'    if (!case("{label}", "{key}", "{counter}", "{plain}")) {{ problems += 1; }}\n'
+            lines.append(f"{label} {expected(ctr(key, counter, plain))}")
+    if copy is None:
+        text += "    if (problems != 0) { panic(\"a case failed\"); }\n}\n"
+    else:
+        text += ("    Console.write(\"the copy: \");\n    Console.write(problems);\n"
+                 "    Console.writeLine(\" problems\");\n}\n" + LONG_CASE + copy)
+        lines.append("the copy: 0 problems")
+    return text, lines
+
+
+LONG_CASE = """
+/// As `case`, for a text of `length` bytes made here, byte i being i * 7 + 1 mod 256.
+fn longCase(label: StringView, key: StringView, counter: StringView, length: usize) -> bool {
+    let k = fromHex(key);
+    let c = counterOf(fromHex(counter).view());
+    var data = Vector<u8>.create();
+    for (i in 0..length) { data.push(truncate<u8>(i * 7 + 1))!; }
+    var again = Vector<u8>.create();
+    for (i in 0..length) { again.push(data[i])!; }
+    run(k.view(), c, data.viewMut());
+    Console.write(label);
+    Console.write(" ");
+    writeText(data.view());
+    Console.writeLine("");
+    runCopy(k.view(), c, again.viewMut());
+    for (i in 0..length) {
+        if (again[i] != data[i]) {
+            Console.write("the copy differs: ");
+            Console.writeLine(label);
+            return false;
+        }
+    }
+    run(k.view(), c, data.viewMut());
+    for (i in 0..length) {
+        if (data[i] != truncate<u8>(i * 7 + 1)) {
+            Console.write("not decrypted: ");
+            Console.writeLine(label);
+            return false;
+        }
+    }
+    return true;
+}
+"""
+
+
+def main():
+    self_check()
+    text, lines = program(corpus_cases())
+    text += "\n" + "".join(f"// expect-stdout: {line}\n" for line in lines)
+    with open(OUT, "w", encoding="utf-8", newline="\n") as f:
+        f.write(text)
+    compiler = os.environ.get("CEESAFEC", os.path.join(ROOT, "out", "ceesafec"))
+    subprocess.run([compiler, "fmt", OUT], check=True)
+    print(f"gen_aes_ctr_cases: wrote {os.path.relpath(OUT, ROOT)} ({len(lines)} lines)")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

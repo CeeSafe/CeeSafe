@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Checks of lib/std's Aes256Gcm and Aes128Gcm (ADRs 0135 and 0305), and of Aes128 and Aes256 (ADR 0329), that the
+"""Checks of lib/std's Aes256Gcm and Aes128Gcm (ADRs 0135 and 0305), and of Aes128 and Aes256 (ADRs 0329 and 0341), that the
 corpus cannot make: the corpus runs each program in the interpreter too, where lib/std's bit-sliced AES takes seconds
 for a kilobyte, so its programs are short.
 
@@ -15,6 +15,10 @@ for a kilobyte, so its programs are short.
 3. The block cipher alone (tools/oracles/gen_aes_block_cases.py's `program`): AESAVS's VarTxt and VarKey for every
    number of leading one bits, FIPS 197's and RFC 9001's blocks and 300 random keys and blocks a key size, each
    encrypted by lib/std's Aes128 or Aes256 and by the copy of item 2, against OpenSSL's AES-ECB.
+4. Counter mode (tools/oracles/gen_aes_ctr_cases.py's `program`, ADR 0341): SP 800-38A's and RFC 3711's known
+   answers, every length to 300 bytes, then lengths to 3000, 64 KiB and 1 MiB + 17 bytes, and counters about to carry
+   into the high 64 bits and to wrap, each by lib/std's counterMode and by the copy of item 2, against OpenSSL's
+   AES-CTR, and decrypted again.
 
 Each is built and run compiled only:
 - for this machine: the CPU's instructions where it has them, else lib/std's own code (then the parity compares
@@ -36,6 +40,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.normpath(os.path.join(HERE, ".."))
 sys.path.insert(0, os.path.join(HERE, "oracles"))
 import gen_aes_block_cases  # noqa: E402
+import gen_aes_ctr_cases  # noqa: E402
 import gen_aes_gcm_cases  # noqa: E402
 from aes_gcm_model import self_check  # noqa: E402
 
@@ -43,7 +48,7 @@ from aes_gcm_model import self_check  # noqa: E402
 COPIED_NAMES = ["aesGcmMostBytes", "Aes256Gcm", "Aes128Gcm", "ConstantTime", "AesGcmState", "stateSeal", "stateOpen",
                 "hardExpand", "hardSeal", "hardOpen", "softExpand", "softSubBytes", "softXtime", "softEncrypt4",
                 "SoftHash", "softHashBlock", "softHash", "softStream", "softCtr", "softTag", "Aes128", "Aes256",
-                "blockExpand", "blockEncrypt", "hardBlock"]
+                "blockExpand", "blockEncrypt", "hardBlock", "blockCounter", "hardCounter"]
 
 PARITY = '''
 // The parity of lib/std's ciphers with their own constant-time code (tools/aes_gcm_check.py): `Fallback…` is a copy
@@ -211,6 +216,10 @@ fn hardBlock(rounds: usize, schedule: Slice<u8>, block: SliceMut<u8>) {
     panic("the copy has no instructions");
 }
 
+fn hardCounter(rounds: usize, schedule: Slice<u8>, counter: Slice<u8>, data: SliceMut<u8>) {
+    panic("the copy has no instructions");
+}
+
 """
 
 
@@ -263,7 +272,8 @@ def main():
     parser.add_argument("--compiler", required=True)
     args = parser.parse_args()
     compiler = os.path.abspath(args.compiler)
-    model = self_check() + "; " + gen_aes_block_cases.self_check()
+    model = (self_check() + "; " + gen_aes_block_cases.self_check() + "; "
+             + gen_aes_ctr_cases.self_check())
     lists = [("AES-256", gen_aes_gcm_cases.LONG_CASES, 32), ("AES-128", gen_aes_gcm_cases.LONG_CASES_128, 16)]
     targets = [("native", [])]
     if sys.platform == "darwin" and platform.machine() == "arm64":
@@ -324,6 +334,25 @@ def main():
                       f"{k + 1}:\n  expected: {lines[k] if k < len(lines) else '(nothing)'}\n"
                       f"  printed:  {printed[k] if k < len(printed) else '(nothing)'}")
         summary.append(f"the block cipher: {len(cases)} blocks, lib/std's and the copy's against OpenSSL")
+        cases = gen_aes_ctr_cases.long_cases()
+        source_text, lines = gen_aes_ctr_cases.program(cases, copy_of_ciphers())
+        source = os.path.join(work, "aes_ctr.cee")
+        with open(source, "w", encoding="utf-8", newline="\n") as f:
+            f.write(source_text)
+        for name, flags in targets:
+            exe = build(compiler, source, work, f"ctr-{name}", flags)
+            printed = run(exe, f"counter mode {name}") if exe else None
+            if printed is None:
+                problems += 1
+            elif printed != lines:
+                problems += 1
+                wrong = [k for k in range(max(len(printed), len(lines)))
+                         if k >= len(printed) or k >= len(lines) or printed[k] != lines[k]]
+                k = wrong[0]
+                print(f"aes_gcm_check: counter mode {name}: {len(wrong)} of {len(lines)} lines differ; the first, "
+                      f"line {k + 1}:\n  expected: {lines[k] if k < len(lines) else '(nothing)'}\n"
+                      f"  printed:  {printed[k] if k < len(printed) else '(nothing)'}")
+        summary.append(f"counter mode: {len(cases)} texts, lib/std's and the copy's against OpenSSL")
     print(f"aes_gcm_check: the model: {model}; " + "; ".join(summary) + "; compiled for "
           f"{' and '.join(n for n, _ in targets)}: {problems} problems")
     return 1 if problems else 0

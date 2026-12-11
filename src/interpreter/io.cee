@@ -1922,6 +1922,9 @@ fn cLibraryShape(name: Slice<u8>) -> StringView? {
     if (sameText(name, "ceesafe_aes_encrypt_block")) {
         return "PuP:-"; // ADR 0329
     }
+    if (sameText(name, "ceesafe_aes_ctr")) {
+        return "PuPPs:-"; // ADR 0341
+    }
     if (sameText(name, "ceesafe_clock_realtime")) {
         return "PP:-";
     }
@@ -2643,6 +2646,11 @@ fn callC(
     }
     if (sameText(n0, "ceesafe_aes_encrypt_block")) {
         // Aes128 and Aes256 (ADR 0329): not reached while the AES-GCM probes answer 0; the block is left as it is.
+        return Ok(null);
+    }
+    if (sameText(n0, "ceesafe_aes_ctr")) {
+        // Aes128.counterMode and Aes256.counterMode (ADR 0341): not reached while the AES-GCM probes answer 0; the
+        // data is left as it is.
         return Ok(null);
     }
     if (sameText(n0, "ceesafe_random_fill")) {

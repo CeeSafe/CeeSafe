@@ -8,6 +8,7 @@
 // expect-stdout: missing program: NotFound
 // expect-stdout: cleaned: null
 // expect-stdout: working directory: present
+// expect-stdout: random: filled, two fills differ: true
 
 fn join(directory: borrow String, name: StringView) -> String {
     var path = String.create();
@@ -92,5 +93,25 @@ fn main() -> i32 {
     Console.writeLine(kindName(File.kind(root.view())));
     Console.write("working directory: ");
     Console.writeLine(if (Directory.current()!.length > 0) "present" else "empty");
+    // Random bytes from the system's source (ADR 0343: CosmoOS's getrandom): two fills of 64, not all zeros, differing.
+    var first = [0u8; 64];
+    var second = [0u8; 64];
+    Console.write("random: ");
+    match (Random.fill(mut first[..])) {
+        Ok(_) => {
+            Random.fill(mut second[..])!;
+            var zeros = true;
+            var same = true;
+            for (i in 0..64usize) {
+                zeros = zeros && first[i] == 0;
+                same = same && first[i] == second[i];
+            }
+            Console.write(if (zeros) "zeros" else "filled");
+            Console.write(", two fills differ: ");
+            Console.writeLine(!same);
+        },
+        Err(IoError.Unsupported) => { Console.writeLine("Unsupported"); },
+        Err(_) => { Console.writeLine("another error"); },
+    }
     return 0;
 }

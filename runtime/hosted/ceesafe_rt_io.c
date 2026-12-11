@@ -61,6 +61,8 @@
 #include <dirent.h>
 #if !defined(CEE_COSMOOS) /* CosmoOS's libc has no statvfs: Unsupported there (ADR 0330 §2.2) */
 #include <sys/statvfs.h>
+#else
+#include <cosmo/syscall.h> /* cosmo_getrandom, for Random.fill (ADR 0343) */
 #endif
 #if defined(__has_include)
 #if __has_include(<sys/resource.h>)
@@ -6166,8 +6168,17 @@ int64_t ceesafe_random_fill(uint8_t *out, uint64_t length) {
     }
     return 0;
 #elif defined(CEE_COSMOOS)
-    (void)out; (void)length;
-    return -(int64_t)EOPNOTSUPP; /* no random source in CosmoOS userland yet */
+    /* CosmoOS's getrandom (ADR 0343): at most 256 bytes a call; it waits until the kernel's pool is seeded. */
+    while (length > 0u) {
+        size_t want = length > 256u ? 256u : (size_t)length;
+        long n = cosmo_getrandom(out, want);
+        if (n <= 0) {
+            return n < 0 ? (int64_t)n : -(int64_t)EIO;
+        }
+        out += n;
+        length -= (uint64_t)n;
+    }
+    return 0;
 #elif defined(__APPLE__) || defined(__FreeBSD__) || defined(__NetBSD__) || defined(__OpenBSD__)
     arc4random_buf(out, (size_t)length);
     return 0;

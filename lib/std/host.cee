@@ -2250,12 +2250,13 @@ public struct Clock {
 }
 
 /// Random bytes from the system's cryptographic source (ADR 0060): `getrandom` (or `/dev/urandom`) on Linux,
-/// `arc4random_buf` on macOS and the BSDs, `BCryptGenRandom` on Windows; for keys, nonces, masks and tokens. Each call
+/// `arc4random_buf` on macOS and the BSDs, `BCryptGenRandom` on Windows, CosmoOS's `getrandom` (ADR 0343); for keys,
+/// nonces, masks and tokens. Each call
 /// reads the source, which is cheap enough to call per message. The interpreter answers a fixed sequence instead, so
 /// its runs stay reproducible: its bytes are not secret.
 public struct Random {
-    /// Fills `into` with random bytes. `Err(Unsupported)` where the system has no source (CosmoOS userland); another
-    /// error if the source fails, with `into` partly written. It has no effect, so async code and a `drop` block may
+    /// Fills `into` with random bytes. `Err(Unsupported)` where the system has no source; another error if the source
+    /// fails, with `into` partly written. It has no effect, so async code and a `drop` block may
     /// call it.
     /// Safety: the runtime writes at most the slice's length, during the call only.
     public fn fill(into: SliceMut<u8>) -> Result<void, IoError> {

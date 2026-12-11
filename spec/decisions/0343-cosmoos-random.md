@@ -1,6 +1,6 @@
 # ADR 0343 — `Random.fill` on CosmoOS: from CosmoOS's `getrandom`, no longer `Unsupported`
 
-- Status: **Proposed**, 2026-12-11.
+- Status: **Accepted** by the owner, 2026-12-11 ("Yes, I accept ADR 0343 as written").
 - Raised by CeeVM (`~/dev/CeeSafeApps/CeeVM`), CosmoOS roadmap 2.0 VM5: a Windows 11 guest of `cosmoengine` (CeeVM's
   x86 VMM, a hosted CeeSafe program on CosmoOS) froze for good at the screen before its first-start pages. The cause
   was `Random.fill` answering `Unsupported` on CosmoOS: CeeVM's TPM ignored the error, so every candidate of an RSA
@@ -66,8 +66,14 @@ is (it is already `-errno`), so `Random.fill`'s error is CosmoOS's (`IoError` th
 Linux); `into` is then partly written, as the documentation already says for a failing source. A zero answer, which
 CosmoOS does not give for a non-zero length, is `EIO` rather than a loop.
 
-`cosmo_getrandom` is a public libc function in the sense of ADR 0330's policy L1: it is declared by CosmoOS's libc in
-`libc/include`, and the runtime calls it as it calls `cosmo_thread_*` and `cosmo_mutex_*`.
+`cosmo_getrandom` is not compiled into `libc.a`, as the `cosmo_thread_*`, `cosmo_mutex_*` and `cosmo_cond_*` functions
+the runtime already calls are: it is a `static inline` in CosmoOS libc's public header `cosmo/syscall.h` that expands
+to `cosmo_syscall2(SYS_getrandom, buf, len)`, so the system call instruction is compiled into the runtime. Policy L1
+(`spec/profiles.md` §2.2: "only public libc functions, never raw syscalls, until the CosmoOS owner rules on whether
+CeeSafe's runtime counts as 'library'") is answered by the owner's ruling (2026-12-11, "Go ahead with option 1"):
+**the inline wrappers that CosmoOS's libc declares in its public headers count as libc functions.** They are the
+interface CosmoOS publishes for its own programs, under the names and numbers its libc keeps; the runtime still never
+names a system call number or calls `cosmo_syscall*` itself.
 
 ### 2.2 What changes for programs
 
@@ -115,4 +121,4 @@ To run:
 ## 5. Questions for the owner
 
 1. Accept §2: `Random.fill` on CosmoOS from `cosmo_getrandom`, waiting for the pool's seeding as Linux's `getrandom`
-   does?
+   does? **Answered by the acceptance: yes, as written.**

@@ -83,7 +83,11 @@ allowed or not, and the list below is normative.
   isolated task (ADR 0175) ends the process, as one anywhere else does: there is no `setjmp`.
   `integrations/cosmoos/rt_check.py` compiles the runtime against a CosmoOS checkout so that it stays so.
 - **L1 policy** (OD-15): the CeeSafe runtime calls **only public libc functions**, never
-  raw syscalls, until the CosmoOS owner rules on whether CeeSafe's runtime counts as "library".
+  raw syscalls. The `static inline` wrappers CosmoOS's libc declares in its public headers (`cosmo/syscall.h`'s
+  `cosmo_getrandom`) count as libc functions (the CosmoOS owner's ruling, ADR 0343); the runtime never names a system
+  call number or calls `cosmo_syscall*` itself.
+- **Random bytes** (ADR 0343): `Random.fill` and HashMap's per-process key from `cosmo_getrandom`, at most 256 bytes
+  a call; it waits until the kernel's pool is seeded, as Linux's `getrandom` with no flags does.
 
 ### 2.3 Alternative A-musl (not recommended for C1)
 CosmoOS already builds musl 1.2.5 + compiler-rt and ships musl programs under

@@ -2330,11 +2330,11 @@ bool ceesafe_async_op_cancel(void *op);
  * ceesafe_dns_end ends it: a done or queued one is freed; a running one is abandoned, and its thread frees it when the
  * resolver returns, without waking anyone. CosmoOS userland has no resolver: every lookup is EOPNOTSUPP. */
 #define CEE_DNS_THREADS 4u
-/* HashMap's per-process key (ADR 0052): 128 bits from the system's random source (getrandom, arc4random_buf, rand_s),
- * read once and the same for every map; a fixed key where there is none. */
+/* HashMap's per-process key (ADR 0052): 128 bits from the system's random source (getrandom, arc4random_buf, rand_s,
+ * CosmoOS's getrandom), read once and the same for every map; a fixed key where the source fails. */
 void ceesafe_random_key(uint64_t *key);
 /* Random.fill (ADR 0060): `length` bytes from the system's cryptographic source (getrandom or /dev/urandom,
- * arc4random_buf, BCryptGenRandom); 0, or a negated errno (EOPNOTSUPP where there is no source: CosmoOS userland). */
+ * arc4random_buf, BCryptGenRandom, CosmoOS's getrandom: ADR 0343); 0, or a negated errno. */
 int64_t ceesafe_random_fill(uint8_t *out, uint64_t length);
 int64_t ceesafe_net_addresses(uint8_t *out, uint64_t capacity); /* ADR 0276 */
 /* Crc32c (ADR 0089): 1 when the CPU has a CRC-32C instruction (SSE4.2, AArch64's CRC extension), else 0, asked once;

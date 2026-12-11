@@ -25,10 +25,11 @@ A package can state the oldest compiler it builds with, as `ceesafec = ">=0.42.0
 compiler then refuses it with a message that names the version it needs.
 [Dependencies and the lock file](./ch07-04-dependencies) covers that line.
 
-## Releases 0.25.0 to 0.95.78
+## Releases 0.25.0 to 0.95.79
 
 | Release | Date | Added | Sections |
 |---|---|---|---|
+| 0.95.79 | 2026-12-11 | On Android the program's thread, the activity's and the push extension's, has an 8 MiB stack, as the main thread has on Linux, macOS and Windows; it had the system's 1 MiB default, which a CeeUI app's screen overflowed on a 32-bit Sunmi till. | ADR 0154 §2.3 |
 | 0.95.78 | 2026-12-11 | AES counter mode in lib/std. `Aes128.counterMode` and `Aes256.counterMode` XOR a buffer in place with the key stream from a 16-byte counter, read as one big-endian number and wrapping mod 2^128, as OpenSSL's AES-CTR, for protocols that authenticate the ciphertext themselves, such as SRTP; the runtime runs them eight blocks at a time on AES-NI and the AArch64 AES extension, and lib/std's own constant-time code runs elsewhere and in the interpreter (ADR 0341): about 10 GB/s on an M1. | ADR 0341 |
 | 0.95.77 | 2026-12-10 | Montgomery multiplication in lib/std. `Montgomery.multiply`, `square` and `factor` work on numbers of 1 to 128 64-bit limbs held by the caller, in constant time; the runtime runs them as rows of MULX products on two carry chains (ADCX, ADOX) on x86-64 CPUs that have BMI2 and ADX, and a column of products at a time on AArch64, and lib/std's own code runs elsewhere and in the interpreter (ADR 0340): in ceetls, RSA-2048 handshakes 1.7 times as fast on Zen 2 and 1.4 times on an M1. | ADR 0340 |
 | 0.95.76 | 2026-12-10 | ChaCha20-Poly1305 in lib/std, and `copyWithin` one `memmove`. lib/std has `ChaCha20Poly1305` (RFC 8439, `Aes256Gcm`'s API); the runtime runs ChaCha20 eight blocks at a time, in AVX2 on x86-64 CPUs that have it and in pairs of NEON registers on AArch64, with Poly1305 on 64-bit limbs, and lib/std's own code runs elsewhere and in the interpreter (ADR 0339): in ceetls, 2.2 times as fast on Zen 2 and 1.8 times on an M1. lib/core's `copyWithin` checks both ranges as before and then copies with one `memmove`, where it copied an element at a time with an index check on each side: in ceevpn's TLS tunnel on a Xeon it had been a fifth of each side's time. Every result is unchanged. | ADR 0339 |

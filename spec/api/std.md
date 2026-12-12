@@ -34,6 +34,7 @@
 - [struct Sha1](#struct-sha1)
 - [struct Sha256](#struct-sha256)
 - [struct HmacSha256](#struct-hmacsha256)
+- [struct Pbkdf2HmacSha256](#struct-pbkdf2hmacsha256)
 - [struct Aes256Gcm](#struct-aes256gcm)
 - [struct Aes128Gcm](#struct-aes128gcm)
 - [struct Aes128](#struct-aes128)
@@ -2225,10 +2226,8 @@ public fn update(borrow mut this, bytes: Slice<u8>)
 ```
 
 Feeds `bytes`. Whole blocks are compressed straight from `bytes`, all of them in one call where the CPU has
-SHA-256 instructions (the SHA extensions on x86-64, the SHA2 extension on AArch64; ADR 0337); only a partial
-block is copied.
-Safety: `ceesafe_sha256_available` reads nothing of the program's and only answers whether the CPU has the
-instructions.
+SHA-256 instructions (the SHA extensions on x86-64, the SHA2 extension on AArch64; ADR 0337); a partial block is
+copied whole, not byte by byte (ADR 0346).
 
 ### Sha256.finish
 
@@ -2298,6 +2297,26 @@ public fn of(key: Slice<u8>, bytes: Slice<u8>) -> [u8; 32]
 ```
 
 The code of `bytes` under `key`, in one call.
+
+## struct Pbkdf2HmacSha256
+
+```ceesafe
+public struct Pbkdf2HmacSha256
+```
+
+PBKDF2 with HMAC-SHA-256 (RFC 8018 §5.2): a key derived from a password and a salt by many rounds of HMAC-SHA-256,
+to store a password's hash or to key a cipher from a password. The same bytes as `HmacSha256` taken round by round,
+at the cost of two SHA-256 blocks a round (ADR 0346).
+
+### Pbkdf2HmacSha256.derive
+
+```ceesafe
+public fn derive(password: Slice<u8>, salt: Slice<u8>, iterations: u32, into: SliceMut<u8>)
+```
+
+Fills `into` with the key derived from `password` and `salt` by `iterations` rounds: its first 32 bytes are the
+first block, `T_1`, and so on, the last one cut. Panics where `iterations` is 0, or `into` is longer than
+(2^32 - 1)·32 bytes (RFC 8018 §5.2).
 
 ## struct Aes256Gcm
 

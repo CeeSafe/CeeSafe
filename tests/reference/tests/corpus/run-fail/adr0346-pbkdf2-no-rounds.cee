@@ -1,0 +1,9 @@
+// PBKDF2 has at least one round (RFC 8018 §5.2): Pbkdf2HmacSha256.derive panics on 0 (ADR 0346).
+fn main() {
+    var key = [0u8; 32];
+    Console.writeLine("before");
+    Pbkdf2HmacSha256.derive("password".bytes(), "salt".bytes(), 0, mut key[..]);
+    Console.writeLine("after");
+}
+// expect-stdout: before
+// expect-library-panic: PBKDF2 needs at least one iteration

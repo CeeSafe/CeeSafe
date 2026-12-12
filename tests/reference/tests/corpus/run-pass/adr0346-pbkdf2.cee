@@ -1,0 +1,47 @@
+// lib/std's Pbkdf2HmacSha256 (ADR 0346, RFC 8018 §5.2), and HmacSha256 with its outer state kept from `create`: keys of
+// one block and more, a block cut, a password longer than SHA-256's block (hashed first), an empty password and salt,
+// and a code that goes on after `finish`. Every expected line is Python's hashlib.pbkdf2_hmac or hmac.new.
+
+fn hex(b: Slice<u8>) {
+    let digits = "0123456789abcdef";
+    for (x in b) {
+        Console.write(digits[(x >> 4) as usize..(x >> 4) as usize + 1]);
+        Console.write(digits[(x & 15) as usize..(x & 15) as usize + 1]);
+    }
+    Console.writeLine("");
+}
+
+fn main() {
+    var two = [0u8; 64]; // RFC 7914 §11's first PBKDF2 vector: two blocks
+    Pbkdf2HmacSha256.derive("passwd".bytes(), "salt".bytes(), 1, mut two[..]);
+    hex(two[..]);
+    var cut = [0u8; 40]; // two rounds, the second block cut to 8 bytes
+    Pbkdf2HmacSha256.derive("password".bytes(), "salt".bytes(), 2, mut cut[..]);
+    hex(cut[..]);
+    let long = [0x41u8; 100];
+    var one = [0u8; 1];
+    Pbkdf2HmacSha256.derive(long[..], "pepper".bytes(), 3, mut one[..]);
+    hex(one[..]);
+    let byte = [0u8; 1];
+    let none = byte[..0];
+    var odd = [0u8; 33];
+    Pbkdf2HmacSha256.derive(none, none, 1, mut odd[..]);
+    hex(odd[..]);
+    var spare = [7u8; 1]; // no key asked for: nothing derived, nothing written
+    Pbkdf2HmacSha256.derive("p".bytes(), "s".bytes(), 1, mut spare[..0]);
+    Console.writeLine(spare[0]);
+    var mac = HmacSha256.create("key".bytes());
+    mac.update("The quick brown fox ".bytes());
+    let first = mac.finish();
+    hex(first[..]);
+    mac.update("jumps over the lazy dog".bytes());
+    let second = mac.finish();
+    hex(second[..]);
+}
+// expect-stdout: 55ac046e56e3089fec1691c22544b605f94185216dde0465e68b9d57c20dacbc49ca9cccf179b645991664b39d77ef317c71b845b1e30bd509112041d3a19783
+// expect-stdout: ae4d0c95af6b46d32d0adff928f06dd02a303f8ef3c251dfd6e2d85a95474c43830651afcb5c862f
+// expect-stdout: 22
+// expect-stdout: f7ce0b653d2d72a4108cf5abe912ffdd777616dbbb27a70e8204f3ae2d0f6fad89
+// expect-stdout: 7
+// expect-stdout: f20c67b56ce1a2503c6ab37f2932307fcee1c9e9b786cce7f76d55bdac12a73f
+// expect-stdout: f7bc83f430538424b13298e6aa6fb143ef4d59a14946175997479dbc2d1a3cd8

@@ -7,7 +7,8 @@ name: windows
 # (ADR 0177) and printing a PDF (ADR 0178 §6) are checked here too: their runtime's Windows parts are built by no other
 # machine of the project's. So is the monitor of ADR 0186's bound (its Win32 thread and SRW lock, and cl's poll macro).
 # So are values of types nested past MSVC's limit on initializers (ADR 0247), which only cl refuses: gcc is on the
-# runner's PATH too, so the corpus program is built with --cc cl.
+# runner's PATH too, so the corpus program is built with --cc cl. So is a TCP stream's waiting peek (ADR 0344), whose
+# completion-port path (a zero-byte WSARecv) no other machine of the project's runs.
 #
 # Like checks.yml it runs when a release is tagged and when started by hand ("Run workflow"), not on pushes: it reports
 # on the release's commit and does not hold the release back.
@@ -103,6 +104,14 @@ jobs:
         run: |
           python tools/run_corpus.py --compiler seed/ceesafec.exe --corpus tests/reference/tests/corpus \
             --family run-pass --filter adr0247 --cc cl --check-leaks
+      - name: Peeks on an async TCP stream (ADR 0287, ADR 0344), built with cl, on the completion port and by WSAPoll
+        if: always()
+        shell: bash
+        run: |
+          python tools/run_corpus.py --compiler seed/ceesafec.exe --corpus tests/reference/tests/corpus \
+            --family run-pass --filter async-tcp-peek --cc cl --check-leaks
+          CEESAFE_REACTOR_POLL=1 python tools/run_corpus.py --compiler seed/ceesafec.exe \
+            --corpus tests/reference/tests/corpus --family run-pass --filter async-tcp-peek --cc cl --check-leaks
       - name: Hard links and portable lock rules (ADR 0255, ADR 0256), built with cl, natively and interpreted
         if: always()
         shell: bash

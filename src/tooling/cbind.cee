@@ -318,6 +318,44 @@ fn cbHasVolatile(c: Slice<u8>) -> bool {
     return false;
 }
 
+/// A struct member's type with its `volatile`s left out (ADR 0345), when CeeSafe can declare it: a volatile member
+/// (`volatile uint32_t`, `void *volatile`), or a pointer to volatile one level down (`volatile void *`,
+/// `const volatile uint8_t *`). Null for an array or a function type, or a volatile deeper (`volatile int **`).
+fn cbMemberWithoutVolatile(c: Slice<u8>) -> Vector<u8>? {
+    if (cbFirst(c, '[') < c.length || cbFirst(c, '(') < c.length) {
+        return null;
+    }
+    var stars: usize = 0;
+    var last: usize = 0;
+    var before: usize = 0; // the `*` before the last
+    for (i in 0..c.length) {
+        if (c[i] == '*') {
+            stars += 1;
+            before = last;
+            last = i;
+        }
+    }
+    // What may lose its `volatile`: everything when there is no `*` or one; after the last `*` (the member itself)
+    // and between the last two (the pointee, a pointer) when there are more.
+    let from = if (stars <= 1) 0usize else before + 1;
+    var out = Vector<u8>.create();
+    var i: usize = 0;
+    while (i < c.length) {
+        let word = (i == 0 || !cbIsWord(c[i - 1])) && startsWithAt(c, i, "volatile") &&
+            (i + 8 == c.length || !cbIsWord(c[i + 8]));
+        if (word) {
+            if (i < from) {
+                return null;
+            }
+            i += 8;
+            continue;
+        }
+        out.push(c[i])!;
+        i += 1;
+    }
+    return Some(cbCollapse(out.view()));
+}
+
 /// Where a match put its groups.
 struct CbShape {
     found: bool;
@@ -1177,8 +1215,21 @@ fn cbArrayOf(element: Slice<u8>, count: Slice<u8>) -> Vector<u8> {
 fn cbTypeOf(r: borrow mut CbReading, spelled: Slice<u8>, depth: u32, member: bool) -> Vector<u8>? {
     let collapsed = cbCollapse(spelled);
     let c = collapsed.view();
-    if (depth > 16 || c.length == 0 || cbHasVolatile(c)) { // CeeSafe has no volatile type
+    if (depth > 16 || c.length == 0) {
         return null;
+    }
+    if (cbHasVolatile(c)) {
+        // CeeSafe has no volatile type. A struct member may still be declared (ADR 0345): a volatile member itself
+        // (`volatile uint32_t`, `void *volatile`), as every access is C's member access, volatile as the header says;
+        // and a pointer to volatile, one level (`volatile void *`), as the pointer it is. Not arrays of them, nor
+        // deeper.
+        if (!member || depth > 0) {
+            return null;
+        }
+        return match (cbMemberWithoutVolatile(c)) {
+            Some(plain) => cbTypeOf(r, plain.view(), depth + 1, member),
+            null => null,
+        };
     }
     let pointerToFunction = cbFunctionPointer(c, false);
     if (pointerToFunction.found) {

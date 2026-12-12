@@ -72,15 +72,15 @@ _Static_assert(sizeof(ceeT_10MutexGuard1S5Table) == 8, "ceesafec layout: sizeof(
 _Static_assert(_Alignof(ceeT_10MutexGuard1S5Table) == 8, "ceesafec layout: alignof(MutexGuard<Table>)");
 _Static_assert(offsetof(ceeT_10MutexGuard1S5Table, f_lock) == 0, "ceesafec layout: MutexGuard<Table>.lock");
 
-_Static_assert(_Generic((((struct kobject_type *)0)->name), char const *: 1, default: 0), "ceesafec import: struct kobject_type.name is not char const * (lib/kernel/kobject.cee:18)");
+_Static_assert(_Generic((((struct kobject_type *)0)->name), char const *: 1, char const volatile *: 1, default: 0), "ceesafec import: struct kobject_type.name is not char const * (lib/kernel/kobject.cee:18)");
 _Static_assert(sizeof (((struct kobject_type *)0)->name) == 8, "ceesafec import: struct kobject_type.name is not 8 bytes (lib/kernel/kobject.cee:18)");
 _Static_assert(_Generic((((struct kobject_type *)0)->release), ceeP_F1MS7kobjectv: 1, default: 0), "ceesafec import: struct kobject_type.release is not ceeP_F1MS7kobjectv (lib/kernel/kobject.cee:19)");
 _Static_assert(sizeof (((struct kobject_type *)0)->release) == 8, "ceesafec import: struct kobject_type.release is not 8 bytes (lib/kernel/kobject.cee:19)");
 _Static_assert(_Generic((((struct kobject_type *)0)->flags), uint32_t: 1, default: 0), "ceesafec import: struct kobject_type.flags is not uint32_t (lib/kernel/kobject.cee:20)");
 _Static_assert(sizeof (((struct kobject_type *)0)->flags) == 4, "ceesafec import: struct kobject_type.flags is not 4 bytes (lib/kernel/kobject.cee:20)");
-_Static_assert(_Generic((((struct list_node *)0)->next), struct list_node *: 1, default: 0), "ceesafec import: struct list_node.next is not struct list_node * (lib/kernel/list.cee:19)");
+_Static_assert(_Generic((((struct list_node *)0)->next), struct list_node *: 1, struct list_node volatile *: 1, default: 0), "ceesafec import: struct list_node.next is not struct list_node * (lib/kernel/list.cee:19)");
 _Static_assert(sizeof (((struct list_node *)0)->next) == 8, "ceesafec import: struct list_node.next is not 8 bytes (lib/kernel/list.cee:19)");
-_Static_assert(_Generic((((struct list_node *)0)->prev), struct list_node *: 1, default: 0), "ceesafec import: struct list_node.prev is not struct list_node * (lib/kernel/list.cee:20)");
+_Static_assert(_Generic((((struct list_node *)0)->prev), struct list_node *: 1, struct list_node volatile *: 1, default: 0), "ceesafec import: struct list_node.prev is not struct list_node * (lib/kernel/list.cee:20)");
 _Static_assert(sizeof (((struct list_node *)0)->prev) == 8, "ceesafec import: struct list_node.prev is not 8 bytes (lib/kernel/list.cee:20)");
 
 #if defined(__GNUC__) && !defined(__clang__) && __GNUC__ >= 11

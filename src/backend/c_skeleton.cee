@@ -1740,6 +1740,16 @@ fn emitImportedFieldChecks(e: borrow mut CEmitter, c: borrow Checker) -> Result<
                 e.t(": 1, default: _Generic(")?; // a `u8` field is also C's `char` (ADR 0034)
                 e.b(member.view())?;
                 e.t(", char: 1, signed char: 1, unsigned char: 1, default: 0)), ")?;
+            } else if (c.types.is(field.typ, TypeKind.RawPointer) && !byAddress) {
+                // A pointer field also matches a pointer to volatile, one level at the pointee (ADR 0345): `T *` and
+                // `T volatile *`, `T const *` and `T const volatile *`. The field is read and written through
+                // `uintptr_t` (§31.3) and is never borrowed (§31.2), so the qualifier needs no conversion.
+                let constant = cTypeText.length >= 8 && sameText(cTypeText[cTypeText.length - 8..], " const *");
+                let cut = cTypeText.length - (if (constant) 8usize else 2usize);
+                e.t(": 1, ")?;
+                e.b(cTypeText[..cut])?;
+                e.t(if (constant) " const volatile *" else " volatile *")?;
+                e.t(": 1, default: 0), ")?;
             } else {
                 e.t(": 1, default: 0), ")?;
             }

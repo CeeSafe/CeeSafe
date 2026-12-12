@@ -104,6 +104,12 @@ jobs:
         run: |
           python tools/run_corpus.py --compiler seed/ceesafec.exe --corpus tests/reference/tests/corpus \
             --family run-pass --filter adr0247 --cc cl --check-leaks
+      - name: Pointers to volatile in an imported struct (ADR 0345), built with cl
+        if: always()
+        shell: bash
+        run: |
+          python tools/run_corpus.py --compiler seed/ceesafec.exe --corpus tests/reference/tests/corpus \
+            --family ffi --filter c-volatile --cc cl --check-leaks
       - name: Peeks on an async TCP stream (ADR 0287, ADR 0344), built with cl, on the completion port and by WSAPoll
         if: always()
         shell: bash

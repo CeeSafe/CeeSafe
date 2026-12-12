@@ -1324,8 +1324,12 @@ such as NEON's `uint8x16_t`) as `CU8x16` (ADR 0308); every other vector type is 
 qualifiers (`_Nonnull`, `_Nullable`, `_Nullable_result`, `_Null_unspecified`) are left out of a type: `uint32_t *
 _Nonnull` is `*mut u32` (ADR 0294). An enumerator's documentation comment is not an initialiser (ADR 0294).
 
+A struct member that is volatile (`volatile uint32_t`, `T *volatile`) or points to volatile one level down
+(`volatile void *`, `const volatile uint8_t *`) is declared without the `volatile` (ADR 0345; type-system.md §31.1);
+one volatile deeper (`volatile int **`) or an array of volatile makes the struct opaque.
+
 A declaration that CeeSafe cannot spell is left out, never guessed: a function that takes or returns a struct by
-value or a type with no spelling, `union name`, anything `volatile`, a macro that is not an integer constant or a
+value or a type with no spelling, `union name`, anything `volatile` but a struct member's (below), a macro that is not an integer constant or a
 string literal, a function-like macro (silently). Each one but the last is listed after the block, in a comment
 `// Not declared:` with the reason. A type whose name the C standard reserves (`__…`, or `_` and an uppercase
 letter; type-system.md §28.2, N0292) has no spelling: it is not declared, opaque or otherwise, and what needs it is

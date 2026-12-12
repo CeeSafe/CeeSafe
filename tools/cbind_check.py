@@ -53,7 +53,10 @@ DECLARED = [
     "table: *fx_callback;",                                                # a table of them
     "refs: AtomicU32;", "value: fx_value_t;", "next: *mut fx_node;", "other: *mut other_thing;", "name: *CChar;",
     "label: [u8; 16];", '@cname("type")', "type_: u8;", "live: bool;",     # a keyword member
-    "struct fx_bits;", "struct fx_anon;", "struct fx_flex;", "struct fx_vol;",   # opaque, each with its reason
+    "struct fx_bits;", "struct fx_anon;", "struct fx_flex;",              # opaque, each with its reason
+    "struct fx_vol {", "status: u32;", "base: *mut void;", "flags: *u8;", "cursor: *mut u32;",   # ADR 0345
+    "struct fx_vol_deep;", "// opaque for the member `deep`, a `volatile int **`",
+    "struct fx_vol_array;", "// opaque for the member `regs`, a `volatile uint8_t[4]`",
     "// opaque for the bit-field `a`", "// opaque for an anonymous struct or union member",
     "struct fx_holds;", "// opaque for the member `held`, a `struct __fx_reserved *`",   # a type C reserves the name of
     '@ctype("fx_either_t")', "struct fx_either_t;",                        # a union's typedef: opaque

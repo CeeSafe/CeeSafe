@@ -81,8 +81,17 @@ struct fx_flex {
     size_t n;
     char data[];
 };
-struct fx_vol {
-    volatile uint32_t status;
+struct fx_vol { /* ADR 0345: declared, `volatile` left out of each member's type */
+    volatile uint32_t status;        /* a volatile member: u32 */
+    volatile void *base;             /* a pointer to volatile: *mut void */
+    const volatile uint8_t *flags;   /* *u8 */
+    uint32_t *volatile cursor;       /* a volatile pointer: *mut u32 */
+};
+struct fx_vol_deep { /* opaque: a volatile two levels down */
+    volatile int **deep;
+};
+struct fx_vol_array { /* opaque: an array of volatile */
+    volatile uint8_t regs[4];
 };
 
 /* Types whose names C reserves (`__…`, `_X…`): CeeSafe has no spelling for them (type-system.md §28.2, N0292), so

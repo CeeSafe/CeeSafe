@@ -83,6 +83,18 @@ def reserved(name: str) -> bool:
 
 RESERVED = "a type whose name C reserves: CeeSafe has no name for it (N0292)"
 
+def member_without_volatile(c: str) -> str | None:
+    """A struct member's type with its `volatile`s left out (ADR 0345), when CeeSafe can declare it: a volatile member
+    (`volatile uint32_t`, `void *volatile`), or a pointer to volatile one level down (`volatile void *`,
+    `const volatile uint8_t *`). None for an array or a function type, or a volatile deeper (`volatile int **`)."""
+    if "[" in c or "(" in c:
+        return None
+    stars = [i for i, ch in enumerate(c) if ch == "*"]
+    start = 0 if len(stars) <= 1 else stars[-2] + 1
+    if any(m.start() < start for m in re.finditer(r"\bvolatile\b", c)):
+        return None
+    return collapse(re.sub(r"\bvolatile\b", "", c))
+
 def collapse(c: str) -> str:
     """A C type's spelling in one line, without clang's nullability qualifiers (`_Nonnull`, `_Nullable`,
     `_Nullable_result`, `_Null_unspecified`; ADR 0294): CeeSafe's pointer types say nothing of them, so a pointer is
@@ -325,8 +337,17 @@ class Reading:
         """A C type's CeeSafe spelling, or None when CeeSafe has none; the names it mentions go to `self.used`. A struct's
         member (`member`) that is a `char` or an array of them is `u8`: §31.1 has no `CChar` member."""
         c = collapse(c)
-        if depth > 16 or not c or re.search(r"\bvolatile\b", c):       # CeeSafe has no volatile type
+        if depth > 16 or not c:
             return None
+        if re.search(r"\bvolatile\b", c):
+            # CeeSafe has no volatile type. A struct member may still be declared (ADR 0345): a volatile member itself
+            # (`volatile uint32_t`, `void *volatile`), as every access is C's member access, volatile as the header
+            # says; and a pointer to volatile, one level (`volatile void *`), as the pointer it is. Not arrays of
+            # them, nor deeper.
+            if not member or depth > 0:
+                return None
+            plain = member_without_volatile(c)
+            return self.type_of(plain, depth + 1, member) if plain is not None else None
         if m := re.fullmatch(r"(.*?) ?\(\*(?: ?const)?\)\((.*)\)", c):
             return self.function_type(m.group(1), m.group(2), depth)
         if m := re.fullmatch(r"(.*?) ?\(\*(?: ?const)?\[(\d+)\]\)\((.*)\)", c):

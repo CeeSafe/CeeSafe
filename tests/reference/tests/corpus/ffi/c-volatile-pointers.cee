@@ -1,0 +1,46 @@
+// Members of an imported struct that point to volatile memory (ADR 0345): `volatile void *` is `*mut void`,
+// `volatile uint32_t *` is `*mut u32` and `const volatile uint8_t *` is `*u8`, read and assigned as pointers, with
+// the memory behind them read and written by `readVolatile` and `writeVolatile`. A volatile member (`volatile
+// uint32_t`) and a volatile pointer (`uint32_t *volatile`) are their plain types: C makes every access volatile.
+// The C half, c-volatile-pointers.c, owns the device and its registers.
+
+@header("c-volatile-pointers.types.h")
+extern "C" {
+    struct cv_device {
+        base: *mut void;
+        regs: *mut u32;
+        status: *u8;
+        counter: u32;
+        cursor: *mut u32;
+        pitch: u32;
+    }
+    fn cv_the_device() -> *mut cv_device;
+    fn cv_reg(index: u32) -> u32;
+}
+
+/// Safety: cv_the_device's struct and the registers its members point to live for the program, and only this thread
+/// uses them; every register access is in bounds of the four.
+fn main() {
+    let device = unsafe { Ptr.toBorrowMut(cv_the_device()) };
+    let base = device.base as *mut u32;
+    Console.writeLine(unsafe { base.readVolatile() });
+    Console.writeLine(unsafe { device.regs.readVolatile() });
+    Console.writeLine(unsafe { device.status.readVolatile() });
+    unsafe { device.regs.writeVolatile(21); }
+    Console.writeLine(unsafe { cv_reg(1) });
+    device.regs = unsafe { device.regs.add(1) }; // the member assigned: now the third register
+    unsafe { device.regs.writeVolatile(31); }
+    Console.writeLine(unsafe { cv_reg(2) });
+    device.counter = device.counter + 1;
+    Console.writeLine(device.counter);
+    Console.writeLine(unsafe { device.cursor.readVolatile() });
+    Console.writeLine(device.pitch);
+}
+// expect-stdout: 10
+// expect-stdout: 20
+// expect-stdout: 10
+// expect-stdout: 21
+// expect-stdout: 31
+// expect-stdout: 6
+// expect-stdout: 40
+// expect-stdout: 640

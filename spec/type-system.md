@@ -6096,6 +6096,11 @@ fn copyOut(info: borrow cosmoboot_info, out: borrow mut bootinfo_framebuffer) {
   member is declared `u8`, and an array of them `[u8; N]` (ADR 0034): C lets any object be read and written as
   bytes, and a byte's value does not depend on `char`'s signedness. (A `char` parameter or result is `CChar`, §28.3.) The
   address of a `u8` member, when it is borrowed, converts to `uint8_t *` in the C.
+- **Volatile** (ADR 0345). A pointer field also matches a pointer to volatile, one level, at the pointee: `*mut T`
+  is `T *` or `volatile T *`, and `*T` is `const T *` or `const volatile T *` (CosmoOS's `volatile void *base` is
+  `base: *mut void`). Device memory behind it is read and written with `readVolatile` and `writeVolatile` (§29.1); a
+  plain `read` through it is not volatile. A volatile member itself (`volatile uint32_t`, `T *volatile`) is declared
+  with its plain type: every access is C's member access (§31.3), which is volatile as the header declares it.
 - **Unions** (ADR 0041 §3.2). Inside an imported struct, `union { a: T; b: U; }` declares the members of a C11
   anonymous union member, reached as `r.a` and `r.b` (C's `p->a`). In the block, `union name { … }` declares an
   **imported union**, spelled `union name` in C (or its `@ctype`), used as an imported struct is (behind a pointer or
@@ -6156,7 +6161,8 @@ fn copyOut(info: borrow cosmoboot_info, out: borrow mut bootinfo_framebuffer) {
   `uintptr_t` when read and written, as at exports (c-backend.md §2.3), so that `const` in the
   header's member type causes no warning.
 - For every declared field `f` of type `F` (C type `CF`), the generated C asserts both
-  `_Generic(((S *)0)->f, CF: 1, default: 0)` and `sizeof(((S *)0)->f) == size(F)`, with a message
+  `_Generic(((S *)0)->f, CF: 1, default: 0)` (for a pointer field, also `CF`'s pointer to volatile, ADR 0345:
+  `T *: 1, T volatile *: 1`) and `sizeof(((S *)0)->f) == size(F)`, with a message
   naming the struct, the field and the declaration's file and line. Neither expression is
   evaluated. A header that lacks a field, or has it with another type in some configuration, fails
   to compile; it cannot miscompile.

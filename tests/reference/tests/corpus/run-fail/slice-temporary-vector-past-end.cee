@@ -1,0 +1,15 @@
+// A temporary Vector's slice is bounds checked against its length (issue #4), not an array's.
+fn make() -> Vector<u8> {
+    var out = Vector<u8>.create();
+    out.push(7)!;
+    out.push(8)!;
+    return out;
+}
+
+fn count(v: Slice<u8>) -> usize => v.length;
+
+fn main() {
+    Console.writeLine(count(make()[0..2]));
+    Console.writeLine(count(make()[1..3])); // expect-panic: slice range out of bounds
+}
+// expect-stdout: 2

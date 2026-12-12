@@ -3127,8 +3127,18 @@ fn lowerRvalueCore(
             let storagePlace = localPlace(n, storage)?;
             assign(n, b, storagePlace, rvalue)?;
             var array = localPlace(n, storage)?;
-            if (c.types.is(valueType, TypeKind.Reference)) {
-                array = projectPlace(n, array, derefProjectionN())?; // a view's elements
+            // Read through what the checker's autoDeref read through: a view's elements, and a Vector's or a Box's
+            // (`first(make()[..])`, issue #4), each layer a dereference of the place.
+            var held = valueType;
+            loop {
+                let readThrough = (c.types.is(held, TypeKind.Reference) && !c.types.isClosure(held)) ||
+                    c.types.is(held, TypeKind.Box) || c.types.is(held, TypeKind.Vector) ||
+                    c.types.is(held, TypeKind.StableVector);
+                if (!readThrough) {
+                    break;
+                }
+                array = projectPlace(n, array, derefProjectionN())?;
+                held = c.types.info(held).pointee;
             }
             return lowerSliceAt(c, n, b, e, mutable, array, low, high);
         }

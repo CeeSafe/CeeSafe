@@ -1,0 +1,51 @@
+// A temporary Vector or Box sliced straight into an argument (ADR 0073 §2.1; issue #4): the slice reads
+// the value's elements, as autoDeref does, and the temporary lives to the end of the statement. Before the fix the
+// lowering took the value for an array: the interpreter panicked and the C named an array's member.
+
+fn make() -> Vector<u8> {
+    var out = Vector<u8>.create();
+    for (k in 0u8..5) {
+        out.push(k + 7)!;
+    }
+    return out;
+}
+
+fn boxed() -> Box<[u8; 4]> => Box.create([1u8, 2, 3, 4])!;
+
+fn first(v: Slice<u8>) -> u8 => v[0];
+
+fn sum(v: Slice<u8>) -> u32 {
+    var total: u32 = 0;
+    for (x in v) {
+        total += x as u32;
+    }
+    return total;
+}
+
+fn twelve(v: Slice<u8>) -> Vector<u8> {
+    var out = Vector<u8>.create();
+    out.extend(v[0..3])!;
+    return out;
+}
+
+fn fill(v: SliceMut<u8>) -> usize {
+    for (i in 0..v.length) {
+        v[i] = 0;
+    }
+    return v.length;
+}
+
+fn main() {
+    Console.writeLine(first(make()[..]));
+    Console.writeLine(sum(make()[1..3]));
+    Console.writeLine(make()[2..].length);
+    Console.writeLine(sum(boxed()[..]));
+    Console.writeLine(sum(twelve(make()[..])[..]));
+    Console.writeLine(fill(borrow mut make()[1..]));
+}
+// expect-stdout: 7
+// expect-stdout: 17
+// expect-stdout: 3
+// expect-stdout: 10
+// expect-stdout: 24
+// expect-stdout: 4

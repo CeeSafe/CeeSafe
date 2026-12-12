@@ -6557,6 +6557,54 @@ int64_t ceesafe_async_op_read(void *op, int32_t fd, uint8_t *buffer, uint64_t le
     return cee_ready_read(fd, buffer, length);
 }
 
+/* `AsyncTcpStream.peek` (ADR 0344): a step of a wait for something to peek. Each step peeks (ceesafe_async_peek:
+   MSG_PEEK, nothing taken); while nothing has arrived the task parks until the socket is readable, and steps again.
+   The count copied (0: the peer has ended its writing), or a negated errno (CosmoOS: peekNow's EOPNOTSUPP).
+   - A readiness backend (kqueue, epoll, poll; and io_uring's Linux, whose reactor waits for descriptors too): the
+     task waits for POLLIN after a peek that would have blocked, so an edge-triggered reactor sees the next arrival.
+   - Windows' IOCP: a zero-byte overlapped WSARecv, which completes when data or the peer's end arrives and takes
+     nothing; then the peek. Its record is in flight as a read's is, so a cancelled task waits for the completion. A
+     socket on another thread's port waits by readiness (cee_wait_windows's WSAPoll). */
+int64_t ceesafe_async_op_peek(void *op, int32_t fd, uint8_t *buffer, uint64_t length) {
+    cee_op *o = (cee_op *)op;
+#if defined(_WIN32)
+    bool abandoned = false;
+    if (o->backend == 2u) {
+        abandoned = o->cancelling != 0u;
+        int64_t done = cee_op_poll(o);
+        if (done == CEE_ASYNC_PENDING || done < 0) {
+            return done;
+        }
+    }
+    int64_t r = ceesafe_async_peek(fd, buffer, length);
+    if (r != CEE_ASYNC_WOULD_BLOCK) {
+        return r;
+    }
+    if (abandoned) {
+        return -(int64_t)ECANCELED; /* the task is leaving: lib/std's AsyncOp gives its own reason */
+    }
+    SOCKET s = cee_iocp_socket(fd);
+    if (s != INVALID_SOCKET) {
+        static char none[1];
+        cee_iocp_begin(o, 1u, s);
+        o->u.io.buffer.buf = none;
+        o->u.io.buffer.len = 0;
+        int status = WSARecv(s, &o->u.io.buffer, 1, NULL, &o->u.io.flags, &o->overlapped, NULL);
+        return cee_iocp_submitted(o, status, status != 0);
+    }
+    ceesafe_async_wait_readable(fd);
+    return CEE_ASYNC_PENDING;
+#else
+    (void)o;
+    int64_t r = ceesafe_async_peek(fd, buffer, length);
+    if (r == CEE_ASYNC_WOULD_BLOCK) {
+        ceesafe_async_wait_readable(fd);
+        return CEE_ASYNC_PENDING;
+    }
+    return r;
+#endif
+}
+
 int64_t ceesafe_async_op_send(void *op, int32_t fd, const uint8_t *bytes, uint64_t length) {
     cee_op *o = (cee_op *)op;
 #if defined(_WIN32)

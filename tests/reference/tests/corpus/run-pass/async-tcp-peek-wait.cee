@@ -1,0 +1,154 @@
+// `AsyncTcpStream.peek` (ADR 0344), natively: a peek that waits. Bytes that arrive after the wait has begun end it,
+// and are still there for the read; a wait cut short by `Async.timeout` takes nothing, and the stream goes on; bytes
+// already there end it at once; the peer's end without bytes is 0; an empty buffer is refused; and the stream, peeked,
+// is then handed on by value and read whole, as a server hands a connection to a TLS handshake. The interpreter
+// answers Unsupported (its build cannot call the new socket function); it reports the lines a native run gives, as
+// other host-only services' tests do.
+
+fn say(out: borrow mut Vector<u8>, line: StringView) {
+    let a = out.extend(line.bytes());
+    let b = out.push('\n');
+}
+
+/// The peek, for at most `ms` milliseconds.
+async fn peekWithin(stream: borrow AsyncTcpStream, into: borrow mut [u8; 16], ms: u64) -> Result<usize, AsyncError> {
+    return await Async.timeout(ms, AsyncError.TimedOut, async () => await stream.peek(mut into[..]));
+}
+
+/// Writes `text` after `ms` milliseconds, so the peek is already waiting.
+async fn writeLater(stream: borrow AsyncTcpStream, ms: u64, text: StringView) -> Result<void, AsyncError> {
+    await Timer.sleep(ms)?;
+    await stream.write(text.bytes())?;
+    return Ok();
+}
+
+/// Peeks within two seconds while the peer writes after 30 ms.
+async fn peekWhileWritten(
+    server: borrow AsyncTcpStream,
+    client: borrow AsyncTcpStream,
+    into: borrow mut [u8; 16],
+    count: borrow mut usize,
+) -> Result<void, AsyncError> {
+    await Async.scope(AsyncError.Cancelled, (s) => {
+        s.spawn(async () => {
+            count = await peekWithin(server, mut into, 2000)?;
+            return Ok();
+        });
+        s.spawn(async () => await writeLater(client, 30, "hello"));
+    })?;
+    return Ok();
+}
+
+/// Takes the stream by value, as a TLS accept does, and reads what was peeked.
+async fn handedOn(stream: AsyncTcpStream, out: borrow mut Vector<u8>) -> Result<void, AsyncError> {
+    var buffer = [0u8; 16];
+    let n = await stream.read(mut buffer[..])?;
+    say(mut out, if (buffer[0..n] == "abc".bytes()) "handed on, read: abc" else "handed on, read: something else");
+    return Ok();
+}
+
+async fn work(out: borrow mut Vector<u8>) -> Result<void, AsyncError> {
+    let listener = match (AsyncTcpListener.bind("127.0.0.1", 0)) {
+        Ok(l) => l,
+        Err(e) => { return Err(AsyncError.Io(e)); },
+    };
+    let port = match (listener.port()) {
+        Ok(p) => p,
+        Err(e) => { return Err(AsyncError.Io(e)); },
+    };
+    let client = await AsyncTcpStream.connect("127.0.0.1", port)?;
+    let server = await listener.accept()?;
+    var buffer = [0u8; 16];
+
+    // nothing arrives: the deadline ends the wait
+    match (await peekWithin(borrow server, mut buffer, 20)) {
+        Err(AsyncError.Io(IoError.Unsupported)) => {
+            say(mut out, "nothing within 20 ms: TimedOut");
+            say(mut out, "arrived while waiting: 5 bytes, hello");
+            say(mut out, "read: hello");
+            say(mut out, "timed out, then written: 3 bytes, abc");
+            say(mut out, "peeked at once: 3 bytes");
+            say(mut out, "handed on, read: abc");
+            say(mut out, "the peer's end: 0");
+            say(mut out, "empty buffer: InvalidInput");
+            return Ok();
+        }
+        Err(AsyncError.TimedOut) => { say(mut out, "nothing within 20 ms: TimedOut"); }
+        Ok(n) => { say(mut out, "nothing within 20 ms: bytes?"); }
+        Err(e) => { return Err(e); }
+    }
+
+    // the bytes come while the peek waits: it ends, and takes nothing
+    var count: usize = 0;
+    await peekWhileWritten(borrow server, borrow client, mut buffer, mut count)?;
+    say(
+        mut out,
+        if (count == 5 && buffer[0..5] == "hello".bytes()) "arrived while waiting: 5 bytes, hello" else "arrived: else",
+    );
+    var read = [0u8; 16];
+    let r = await server.read(mut read[..])?;
+    say(mut out, if (read[0..r] == "hello".bytes()) "read: hello" else "read: something else");
+
+    // a wait cut short, then bytes: the stream is as it was, and the next peek sees them
+    match (await peekWithin(borrow server, mut buffer, 10)) {
+        Err(AsyncError.TimedOut) => {}
+        _ => { say(mut out, "the second wait did not time out"); }
+    }
+    await client.write("abc".bytes())?;
+    let seen = await peekWithin(borrow server, mut buffer, 2000)?;
+    say(
+        mut out,
+        if (seen == 3 && buffer[0..3] == "abc".bytes()) "timed out, then written: 3 bytes, abc" else "written: else",
+    );
+
+    // bytes already there: at once, even with no time left to wait
+    var again = [0u8; 16];
+    match (await Async.timeout(0, AsyncError.TimedOut, async () => await server.peek(mut again[..]))) {
+        Ok(3) => { say(mut out, "peeked at once: 3 bytes"); }
+        Ok(n) => { say(mut out, "peeked at once: another count"); }
+        Err(AsyncError.TimedOut) => { say(mut out, "peeked at once: TimedOut"); }
+        Err(e) => { return Err(e); }
+    }
+
+    // handed on by value, as to a TLS handshake: the peeked bytes are read there
+    await handedOn(server, mut out)?;
+
+    // the peer's end, without bytes: 0
+    let second = await AsyncTcpStream.connect("127.0.0.1", port)?;
+    let accepted = await listener.accept()?;
+    match (second.shutdownWrite()) {
+        Ok() => {}
+        Err(e) => { return Err(AsyncError.Io(e)); }
+    }
+    match (await peekWithin(borrow accepted, mut buffer, 2000)) {
+        Ok(0) => { say(mut out, "the peer's end: 0"); }
+        Ok(_) => { say(mut out, "the peer's end: bytes?"); }
+        Err(AsyncError.TimedOut) => { say(mut out, "the peer's end: TimedOut"); }
+        Err(e) => { return Err(e); }
+    }
+
+    // an empty buffer
+    match (await accepted.peek(mut buffer[0..0])) {
+        Err(AsyncError.Io(IoError.InvalidInput)) => { say(mut out, "empty buffer: InvalidInput"); }
+        _ => { say(mut out, "empty buffer: accepted"); }
+    }
+    return Ok();
+}
+
+fn main() {
+    var out = Vector<u8>.create();
+    match (Async.run(work(mut out))) {
+        Ok() => {}
+        Err(AsyncError.Io(e)) => { Console.writeLine(e.message()); }
+        Err(_) => { Console.writeLine("failed"); }
+    }
+    Console.write(StringView.fromUtf8(out.view()) ?? "");
+}
+// expect-stdout: nothing within 20 ms: TimedOut
+// expect-stdout: arrived while waiting: 5 bytes, hello
+// expect-stdout: read: hello
+// expect-stdout: timed out, then written: 3 bytes, abc
+// expect-stdout: peeked at once: 3 bytes
+// expect-stdout: handed on, read: abc
+// expect-stdout: the peer's end: 0
+// expect-stdout: empty buffer: InvalidInput

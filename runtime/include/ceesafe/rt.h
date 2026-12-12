@@ -2317,6 +2317,8 @@ typedef struct ceesafe_async_op {
     uint64_t words[24];
 } ceesafe_async_op;
 int64_t ceesafe_async_op_read(void *op, int32_t fd, uint8_t *buffer, uint64_t length);
+/* ADR 0344: a peek that waits: the count copied (0 at the peer's end), nothing taken; pending while nothing is there. */
+int64_t ceesafe_async_op_peek(void *op, int32_t fd, uint8_t *buffer, uint64_t length);
 int64_t ceesafe_async_op_send(void *op, int32_t fd, const uint8_t *bytes, uint64_t length);
 int64_t ceesafe_async_op_accept(void *op, int32_t fd);
 int64_t ceesafe_async_op_connect(void *op, const uint8_t *address, uint64_t length, uint16_t port);

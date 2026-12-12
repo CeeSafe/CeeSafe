@@ -551,6 +551,19 @@ nothing has arrived yet. One system call, no timer and no wait: a pool checks an
 reusing it (0 or a stray byte: the peer closed it, or broke the protocol), and a server can sniff a protocol
 before deciding how to read. `into` must not be empty (`InvalidInput`).
 
+### AsyncTcpStream.peek
+
+```ceesafe
+public async fn peek(borrow this, into: SliceMut<u8>) -> Result<usize, AsyncError>
+```
+
+What has arrived, copied into `into` without taking it (ADR 0344): the count, the bytes still there for the next
+`read`; 0 when the peer has ended its writing. The task parks until something is there to peek: `peekNow` that
+waits. Within `Async.timeout` (or any cancellation) it takes nothing either way, so a protocol can be sniffed
+for a while before the stream is handed on whole, to a TLS handshake for one. `into` must not be empty
+(`Io(InvalidInput)`); where `peekNow` is Unsupported, so is this.
+Safety: the runtime writes at most the buffer's length, during each step only.
+
 ### AsyncTcpStream.read
 
 ```ceesafe

@@ -7779,6 +7779,12 @@ A channel's `create(0)` panics ("a channel needs a capacity of at least 1", ADR 
   taking it and without waiting (`recv` with `MSG_PEEK | MSG_DONTWAIT`; on Windows a `MSG_PEEK` on the non-blocking
   socket). The count, the bytes still there for the next `read`; 0 when the peer has ended its writing (a close or a
   half-close); null when nothing has arrived. An empty `into` is `InvalidInput`. The interpreter answers `Unsupported`.
+- `await stream.peek(into)` (ADR 0344), `borrow this`: `Result<usize, AsyncError>`, `peekNow` that waits. The task
+  parks until something has arrived, then copies it into `into` without taking it: the count, the bytes still there
+  for the next `read`; 0 when the peer has ended its writing. Cancelled (within `Async.timeout`, for one), it takes
+  nothing, and the stream is as it was. A readiness wait then `MSG_PEEK` on POSIX; on Windows' completion port a
+  zero-byte overlapped `WSARecv`, then the peek. An empty `into` is `Io(InvalidInput)`; `Io(Unsupported)` where
+  `peekNow` is (CosmoOS, the interpreter).
 - `listener.stopAccepting()` (ADR 0297), not async, `borrow this`: `Result<void, IoError>`. The listening socket is
   closed now, so the kernel refuses new connections; a task waiting in `accept`, and every later `accept`, gets
   `Err(AsyncError.Closed)`; a second stop is `Ok`. Only this process's hold closes (a `Handover`'s copy keeps

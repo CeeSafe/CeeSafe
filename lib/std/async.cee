@@ -41,6 +41,8 @@ extern "C" {
     @effects()
     fn ceesafe_async_op_read(op: *mut void, fd: i32, buffer: *mut u8, length: u64) -> i64;
     @effects()
+    fn ceesafe_async_op_peek(op: *mut void, fd: i32, buffer: *mut u8, length: u64) -> i64;
+    @effects()
     fn ceesafe_async_op_send(op: *mut void, fd: i32, bytes: *u8, length: u64) -> i64;
     @effects()
     fn ceesafe_async_op_accept(op: *mut void, fd: i32) -> i64;
@@ -661,6 +663,27 @@ public struct AsyncTcpStream {
             return Err(AsyncIo.ioError(r));
         }
         return Ok(Some(truncate<usize>(r)));
+    }
+
+    /// What has arrived, copied into `into` without taking it (ADR 0344): the count, the bytes still there for the next
+    /// `read`; 0 when the peer has ended its writing. The task parks until something is there to peek: `peekNow` that
+    /// waits. Within `Async.timeout` (or any cancellation) it takes nothing either way, so a protocol can be sniffed
+    /// for a while before the stream is handed on whole, to a TLS handshake for one. `into` must not be empty
+    /// (`Io(InvalidInput)`); where `peekNow` is Unsupported, so is this.
+    /// Safety: the runtime writes at most the buffer's length, during each step only.
+    public async fn peek(borrow this, into: SliceMut<u8>) -> Result<usize, AsyncError> {
+        if (into.length == 0) {
+            return Err(AsyncError.Io(IoError.InvalidInput));
+        }
+        var op = AsyncOp.create();
+        loop {
+            op.check()?;
+            let r = unsafe { ceesafe_async_op_peek(op.raw(), this.fd, into.ptr, into.length as u64) };
+            if (r != AsyncOp.pending()) {
+                return Ok(truncate<usize>(op.result(r)?));
+            }
+            await Async.park();
+        }
     }
 
     /// Reads into `buffer`: the count, 0 at the end of the stream; the task parks until there is something to read.

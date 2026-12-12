@@ -2295,6 +2295,8 @@ uint32_t ceesafe_async_status(void);
 void ceesafe_async_shield_enter(uint64_t ms);
 void ceesafe_async_shield_leave(void);
 uint64_t ceesafe_async_now(void);
+/* `ms` milliseconds from now, never early (one past now + ms, as now truncates); 0 is now. */
+uint64_t ceesafe_async_deadline(uint64_t ms);
 void ceesafe_async_wait_until(uint64_t deadline);
 void ceesafe_async_wait_writable(int32_t fd);
 void ceesafe_async_wait_readable(int32_t fd);

@@ -1039,6 +1039,18 @@ uint64_t ceesafe_async_now(void) {
 #endif
 }
 
+/* The deadline `ms` milliseconds from now, for Timer.sleep, Async.timeout and Channel.recvTimeout: never early.
+   ceesafe_async_now truncates to whole milliseconds, so the true now may be up to 1 ms past it, and the deadline is
+   one further than now + ms (a wait that ends at a millisecond's boundary would otherwise end up to 1 ms early when
+   another wake came just before it). 0 is now; saturated. The interpreter's virtual clock is exact: it adds nothing. */
+uint64_t ceesafe_async_deadline(uint64_t ms) {
+    uint64_t now = ceesafe_async_now();
+    if (ms == 0u) {
+        return now;
+    }
+    return ms >= UINT64_MAX - now ? UINT64_MAX : now + ms + 1u;
+}
+
 void ceesafe_async_wait_until(uint64_t deadline) {
     cee_task *t = cee_exec.current;
     if (t != NULL && deadline < t->deadline) {

@@ -1800,8 +1800,9 @@ public fn recvTimeout(borrow this, ms: u64) -> Result<T?, AsyncError>
 
 The next value, waiting at most `ms` milliseconds on the monotonic clock (ADR 0222 §2.2): `Ok(Some(v))`, or
 `Ok(null)` once the channel is closed and empty, as `recv`; `Err(AsyncError.TimedOut)` if neither came in
-time. A buffered value is taken even when `ms` is 0. The thread blocks meanwhile; it does not spin.
-Safety: as `recv`.
+time, which is never early (as `Timer.sleep`'s). A buffered value is taken even when `ms` is 0. The thread blocks
+meanwhile; it does not spin.
+Safety: as `recv`; ceesafe_async_deadline only reads the clock.
 
 ### Channel.sendAsync
 

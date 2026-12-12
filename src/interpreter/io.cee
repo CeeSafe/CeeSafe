@@ -1523,6 +1523,9 @@ fn cLibraryShape(name: Slice<u8>) -> StringView? {
     if (sameText(name, "ceesafe_async_now")) {
         return ":s";
     }
+    if (sameText(name, "ceesafe_async_deadline")) {
+        return "s:s";
+    }
     if (sameText(name, "ceesafe_chan_create")) {
         return "sss:P";
     }
@@ -3684,6 +3687,13 @@ fn asyncSignal(it: borrow mut Interp, name: Slice<u8>, record: u64) -> Result<Va
 fn asyncService(it: borrow mut Interp, name: Slice<u8>, arguments: borrow Vector<Value>) -> Result<Value?, Stop> {
     if (sameText(name, "ceesafe_async_now")) {
         return Ok(valueOf(it.asyncClock, 8));
+    }
+    if (sameText(name, "ceesafe_async_deadline")) {
+        // The virtual clock is exact, so `ms` from now is now + ms (the native runtime adds a millisecond, as its
+        // clock truncates); saturated.
+        let ms = arguments[0].bits(0, 8)?;
+        let deadline = if (ms >= 0xFFFFFFFFFFFFFFFF - it.asyncClock) 0xFFFFFFFFFFFFFFFF else it.asyncClock + ms;
+        return Ok(valueOf(deadline, 8));
     }
     if (sameText(name, "ceesafe_async_wait_until")) {
         let deadline = arguments[0].bits(0, 8)?;

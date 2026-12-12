@@ -226,7 +226,7 @@ public async fn sleep(ms: u64) -> Result<void, AsyncError>
 
 Waits at least `ms` milliseconds without blocking the thread: other tasks run meanwhile. It is never early on
 the monotonic clock (`Clock.monotonicNanos`), and may be up to a millisecond late besides the wake's own delay.
-Safety: ceesafe_async_wait_until only records the deadline for the executor.
+Safety: ceesafe_async_deadline only reads the clock; ceesafe_async_wait_until only records the deadline.
 A cancelled task's sleep returns `Err(AsyncError.Cancelled)` at once (type-system.md §40.7).
 
 ## struct AsyncControl

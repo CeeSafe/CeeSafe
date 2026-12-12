@@ -33,6 +33,8 @@ extern "C" {
     fn ceesafe_chan_park(channel: *mut void, node: *mut void, epoch: u64) -> bool;
     @effects()
     fn ceesafe_chan_unpark(channel: *mut void, node: *mut void);
+    @effects()
+    fn ceesafe_async_deadline(ms: u64) -> u64;
 }
 
 /// A task's place in a channel's queue of waiters: in its frame, which never moves (type-system.md §40.6).
@@ -191,13 +193,11 @@ public struct Channel<T: Send> {
 
     /// The next value, waiting at most `ms` milliseconds on the monotonic clock (ADR 0222 §2.2): `Ok(Some(v))`, or
     /// `Ok(null)` once the channel is closed and empty, as `recv`; `Err(AsyncError.TimedOut)` if neither came in
-    /// time. A buffered value is taken even when `ms` is 0. The thread blocks meanwhile; it does not spin.
-    /// Safety: as `recv`.
+    /// time, which is never early (as `Timer.sleep`'s). A buffered value is taken even when `ms` is 0. The thread blocks
+    /// meanwhile; it does not spin.
+    /// Safety: as `recv`; ceesafe_async_deadline only reads the clock.
     public fn recvTimeout(borrow this, ms: u64) -> Result<T?, AsyncError> {
-        let start = Timer.now();
-        // One past `start + ms`: `Timer.now()` truncates, so the true start may be up to 1 ms later (Timer.sleep).
-        let deadline =
-            if (ms == 0) start else if (ms >= 0xFFFFFFFFFFFFFFFF - start) 0xFFFFFFFFFFFFFFFF else start + ms + 1;
+        let deadline = unsafe { ceesafe_async_deadline(ms) }; // never early, as Timer.sleep's
         loop {
             var status: u32 = 0;
             var epoch: u64 = 0;

@@ -195,7 +195,9 @@ public struct Channel<T: Send> {
     /// Safety: as `recv`.
     public fn recvTimeout(borrow this, ms: u64) -> Result<T?, AsyncError> {
         let start = Timer.now();
-        let deadline = if (ms > 0xFFFFFFFFFFFFFFFF - start) 0xFFFFFFFFFFFFFFFF else start + ms;
+        // One past `start + ms`: `Timer.now()` truncates, so the true start may be up to 1 ms later (Timer.sleep).
+        let deadline =
+            if (ms == 0) start else if (ms >= 0xFFFFFFFFFFFFFFFF - start) 0xFFFFFFFFFFFFFFFF else start + ms + 1;
         loop {
             var status: u32 = 0;
             var epoch: u64 = 0;

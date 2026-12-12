@@ -1,0 +1,52 @@
+// `Timer.sleep(ms)` and `Async.timeout(ms, …)` end no earlier than `ms` milliseconds on the monotonic clock, even while
+// another task wakes the executor every millisecond. `Timer.now()` is whole milliseconds, truncated, and a deadline of
+// `now() + ms` ended up to 1 ms early whenever such a wake came just before it (nats-ceesafe measured 49.1 ms for a
+// 50 ms timeout on Linux; 25 to 50 per cent of such sleeps were early on macOS and Linux).
+
+/// Wakes the executor every millisecond, `rounds` times.
+async fn ticker(rounds: u32) -> Result<void, AsyncError> {
+    for (k in 0u32..rounds) {
+        let _ = k;
+        await Timer.sleep(1)?;
+    }
+    return Ok();
+}
+
+/// How many of 60 sleeps and 60 timeouts of 3 ms ended before 3 ms had passed.
+async fn measure(early: borrow mut u32) -> Result<void, AsyncError> {
+    for (k in 0u32..60) {
+        let _ = k;
+        let start = Clock.monotonicNanos();
+        await Timer.sleep(3)?;
+        if (Clock.monotonicNanos() - start < 3000000) {
+            early += 1;
+        }
+        let begun = Clock.monotonicNanos();
+        match (await Async.timeout(3, AsyncError.TimedOut, async () => await Timer.sleep(1000))) {
+            Err(AsyncError.TimedOut) => {}
+            _ => { early += 1000; }
+        }
+        if (Clock.monotonicNanos() - begun < 3000000) {
+            early += 1;
+        }
+    }
+    return Ok();
+}
+
+async fn work(early: borrow mut u32) -> Result<void, AsyncError> {
+    await Async.scope(AsyncError.Cancelled, (s) => {
+        s.spawn(async () => await measure(mut early));
+        s.spawn(async () => await ticker(500));
+    })?;
+    return Ok();
+}
+
+fn main() {
+    var early: u32 = 0;
+    match (Async.run(work(mut early))) {
+        Ok() => {}
+        Err(_) => { Console.writeLine("failed"); }
+    }
+    Console.writeLine(early);
+}
+// expect-stdout: 0

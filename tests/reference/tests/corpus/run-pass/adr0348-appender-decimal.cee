@@ -1,0 +1,31 @@
+// ADR 0348: `decimal(n)` on `s.add()`'s appenders, the name lib/core's `TextWriter` gives the step, appends as
+// `number(n)` does, on a `String` and on a `Vector<u8>`, chained and on an appender kept in a variable. The expected
+// lines are Python's `str` of the same values (0, 200, and `2**64 - 1`).
+fn main() {
+    var line = String.create();
+    line.add().text("status ").decimal(200).text(" zero ").decimal(0).text(" max ").decimal(18446744073709551615)
+        .done()!;
+    Console.writeLine(line.view());
+
+    var bytes = Vector<u8>.create();
+    bytes.add().text("n=").decimal(42).text(" max=").decimal(18446744073709551615).done()!;
+    Console.writeLine(StringView.fromUtf8(bytes.view())!);
+
+    var kept = String.create();
+    var a = kept.add();
+    a.decimal(7);
+    a.text(" = ");
+    a.number(7);
+    a.done()!;
+    Console.writeLine(kept.view());
+
+    // The TextWriter's step of the same name, for comparison.
+    var buffer = [0u8; 32];
+    var writer = TextWriter.create(mut buffer[..]);
+    writer.decimal(200);
+    Console.writeLine(StringView.fromUtf8(writer.written())!);
+}
+// expect-stdout: status 200 zero 0 max 18446744073709551615
+// expect-stdout: n=42 max=18446744073709551615
+// expect-stdout: 7 = 7
+// expect-stdout: 200

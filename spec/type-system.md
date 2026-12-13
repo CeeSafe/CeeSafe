@@ -2910,7 +2910,8 @@ fn main() -> i32 {
     `Result<void, AllocError>`: `n` in decimal, as a `ByteString`'s. They are lib/core's `AppendDecimal` interface;
   - `s.add()` (ADR 0217), on a `String` and on a `Vector<u8>` of the system heap: an appender that holds `s` borrowed
     mutably, lib/std's `TextAppender<r>` or `ByteAppender<r>` (the call `TextAppend.add(mut s)` or
-    `ByteAppend.add(mut s)`). Its steps `text(view)`, `char(c)`, `number(n: u64)`, `signed(n: i64)`,
+    `ByteAppend.add(mut s)`). Its steps `text(view)`, `char(c)`, `number(n: u64)` (also named `decimal(n)`, as lib/core's
+    `TextWriter` names it; ADR 0348), `signed(n: i64)`,
     `hex(n, minWidth, upper)`, `padded(text, width, align, fill)` and `fixed(f, digits)` append as the methods above,
     each returning the appender (`borrow mut`) so the next follows; after a step whose allocation failed the later ones
     append nothing, and `done()` is `Err(AllocError.OutOfMemory)`, else `Ok()`:

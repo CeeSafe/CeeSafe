@@ -128,6 +128,9 @@ impl<region r> TextAppender<r> {
         return this;
     }
 
+    /// `n` in decimal: `number(n)` under the name lib/core's `TextWriter` gives it (ADR 0348).
+    public fn decimal(borrow mut this, n: u64) -> borrow mut TextAppender => this.number(n);
+
     /// `n` in decimal with its sign, as `appendNumber(n)`.
     public fn signed(borrow mut this, n: i64) -> borrow mut TextAppender {
         if (!this.failed) {
@@ -228,6 +231,9 @@ impl<region r> ByteAppender<r> {
         }
         return this;
     }
+
+    /// `n` in decimal: `number(n)` under the name lib/core's `TextWriter` gives it (ADR 0348).
+    public fn decimal(borrow mut this, n: u64) -> borrow mut ByteAppender => this.number(n);
 
     /// `n` in decimal with its sign.
     public fn signed(borrow mut this, n: i64) -> borrow mut ByteAppender {

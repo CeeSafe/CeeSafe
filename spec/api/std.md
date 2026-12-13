@@ -3519,6 +3519,14 @@ public fn number(borrow mut this, n: u64) -> borrow mut TextAppender
 
 `n` in decimal, as `appendNumber(n)`.
 
+### TextAppender.decimal
+
+```ceesafe
+public fn decimal(borrow mut this, n: u64) -> borrow mut TextAppender
+```
+
+`n` in decimal: `number(n)` under the name lib/core's `TextWriter` gives it (ADR 0348).
+
 ### TextAppender.signed
 
 ```ceesafe
@@ -3612,6 +3620,14 @@ public fn number(borrow mut this, n: u64) -> borrow mut ByteAppender
 ```
 
 `n` in decimal.
+
+### ByteAppender.decimal
+
+```ceesafe
+public fn decimal(borrow mut this, n: u64) -> borrow mut ByteAppender
+```
+
+`n` in decimal: `number(n)` under the name lib/core's `TextWriter` gives it (ADR 0348).
 
 ### ByteAppender.signed
 

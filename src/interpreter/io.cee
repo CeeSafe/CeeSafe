@@ -1319,7 +1319,8 @@ fn hostService(it: borrow mut Interp, name: Slice<u8>, arguments: borrow Vector<
     if (sameText(name, "ceesafe_host_child_start") || sameText(name, "ceesafe_host_child_poll") ||
         sameText(name, "ceesafe_host_child_wait") || sameText(name, "ceesafe_host_child_start_with") ||
         sameText(name, "ceesafe_host_child_signal") || sameText(name, "ceesafe_host_executable") ||
-        sameText(name, "ceesafe_host_pipe_read") || sameText(name, "ceesafe_host_pipe_write")) {
+        sameText(name, "ceesafe_host_pipe_read") || sameText(name, "ceesafe_host_pipe_write") ||
+        sameText(name, "ceesafe_host_name")) {
         return Ok(hostFailure(errnoFor(hostErrnos(), 95, 102, 130)));
     }
     if (sameText(name, "ceesafe_host_child_forget") || sameText(name, "ceesafe_host_pid") ||
@@ -1661,8 +1662,17 @@ fn cLibraryShape(name: Slice<u8>) -> StringView? {
     if (sameText(name, "ceesafe_async_unix_peer_user")) {
         return "iP:l";
     }
-    if (sameText(name, "ceesafe_async_unix_unlink")) {
+    if (sameText(name, "ceesafe_async_unix_unlink") || sameText(name, "ceesafe_async_unix_datagram")) {
         return "Ps:l";
+    }
+    if (sameText(name, "ceesafe_async_unix_datagram_connect")) {
+        return "iPs:l";
+    }
+    if (sameText(name, "ceesafe_async_op_unix_send_to")) {
+        return "PiPsPs:l";
+    }
+    if (sameText(name, "ceesafe_async_op_unix_recv")) {
+        return "PiPsP:l";
     }
     if (sameText(name, "ceesafe_async_tcp_connect_at")) {
         return "uPhu:l";
@@ -1836,7 +1846,7 @@ fn cLibraryShape(name: Slice<u8>) -> StringView? {
     if (sameText(name, "ceesafe_host_pid")) {
         return ":l";
     }
-    if (sameText(name, "ceesafe_host_executable")) {
+    if (sameText(name, "ceesafe_host_executable") || sameText(name, "ceesafe_host_name")) {
         return "Ps:l";
     }
     if (sameText(name, "ceesafe_io_kind")) {
@@ -5123,6 +5133,11 @@ fn channelService(
     return Ok(null);
 }
 
+/// ADR 0347's Unix datagram sockets.
+fn n0IsUnixDatagramCall(name: Slice<u8>) -> bool =>
+    sameText(name, "ceesafe_async_unix_datagram") || sameText(name, "ceesafe_async_unix_datagram_connect") ||
+        sameText(name, "ceesafe_async_op_unix_send_to") || sameText(name, "ceesafe_async_op_unix_recv");
+
 fn n0IsAsyncSocketCall(name: Slice<u8>) -> bool =>
     sameText(name, "ceesafe_async_wait_readable") || sameText(name, "ceesafe_async_tcp_listen") ||
         sameText(name, "ceesafe_async_tcp_port") || sameText(name, "ceesafe_async_tcp_accept") ||
@@ -5139,7 +5154,7 @@ fn n0IsAsyncSocketCall(name: Slice<u8>) -> bool =>
         sameText(name, "ceesafe_async_vsock_name") || sameText(name, "ceesafe_async_listener_stop") ||
         sameText(name, "ceesafe_async_unix_listen") ||
         sameText(name, "ceesafe_async_op_unix_connect") || sameText(name, "ceesafe_async_unix_peer_user") ||
-        sameText(name, "ceesafe_async_unix_unlink") ||
+        sameText(name, "ceesafe_async_unix_unlink") || n0IsUnixDatagramCall(name) ||
         sameText(name, "ceesafe_async_socket_option") || sameText(name, "ceesafe_async_shutdown_read") ||
         sameText(name, "ceesafe_interface_index") || sameText(name, "ceesafe_async_msg_part") ||
         sameText(name, "ceesafe_async_msg_list") || sameText(name, "ceesafe_async_msg_buffer_size") ||
@@ -5363,12 +5378,12 @@ fn storeBytes(it: borrow mut Interp, address: u64, bytes: Slice<u8>, count: u64)
 /// lib/std's async sockets on real descriptors, through lib/std's AsyncSockets (the interpreter cannot name the
 /// runtime's functions itself): non-blocking, so a task waits for readiness as in C (§40.8).
 fn asyncSocketService(it: borrow mut Interp, name: Slice<u8>, arguments: borrow Vector<Value>) -> Result<Value?, Stop> {
-    // ADRs 0292 and 0298: the interpreter models no virtio or Unix domain sockets (§40.8); every call answers
+    // ADRs 0292, 0298 and 0347: the interpreter models no virtio or Unix domain sockets (§40.8); every call answers
     // IoError.Unsupported.
     if (sameText(name, "ceesafe_async_vsock_listen") || sameText(name, "ceesafe_async_op_vsock_connect") ||
         sameText(name, "ceesafe_async_vsock_name") || sameText(name, "ceesafe_async_unix_listen") ||
         sameText(name, "ceesafe_async_op_unix_connect") || sameText(name, "ceesafe_async_unix_peer_user") ||
-        sameText(name, "ceesafe_async_unix_unlink")) {
+        sameText(name, "ceesafe_async_unix_unlink") || n0IsUnixDatagramCall(name)) {
         return Ok(hostFailure(errnoFor(hostErrnos(), 95, 102, 130))); // EOPNOTSUPP: IoError.Unsupported
     }
     // ADR 0297: the compiler's stage-0 build has no listener stop to call, so a stop answers Unsupported and the

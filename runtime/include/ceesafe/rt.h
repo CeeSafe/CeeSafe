@@ -1896,6 +1896,8 @@ int64_t ceesafe_host_child_signal(uint64_t handle, uint32_t kill_it);
 void ceesafe_host_child_forget(uint64_t handle, uint32_t ended);
 int64_t ceesafe_host_pid(void);
 int64_t ceesafe_host_executable(uint8_t *buffer, uint64_t capacity);
+/* The machine's host name (ADR 0347): its UTF-8 bytes written, the count, or a negated errno. */
+int64_t ceesafe_host_name(uint8_t *buffer, uint64_t capacity);
 /* Named shared memory (ADR 0172; lib/std's SharedMemory; runtime/hosted/ceesafe_rt_io.c says what each does). */
 /* What a child is handed (ADR 0173; runtime/hosted/ceesafe_rt_io.c says what each does). */
 int64_t ceesafe_host_child_start_with(void const *arguments, uint64_t count, uint32_t streams, const uint64_t *handles,
@@ -2563,6 +2565,15 @@ int64_t ceesafe_async_vsock_name(int32_t fd, uint32_t peer, uint32_t *cid, uint3
  * effective user id, and the removal of a listener's file. A path is `length` bytes without a terminator. */
 int64_t ceesafe_async_unix_listen(const uint8_t *path, uint64_t length, uint32_t backlog);
 int64_t ceesafe_async_unix_connect(const uint8_t *path, uint64_t length);
+/* Unix datagram sockets (ADR 0347): make (bound to a path when its length > 0), connect, send to a path, receive. */
+int64_t ceesafe_async_unix_datagram(const uint8_t *path, uint64_t length);
+int64_t ceesafe_async_unix_datagram_connect(int32_t fd, const uint8_t *path, uint64_t length);
+int64_t ceesafe_async_unix_send_to(int32_t fd, const uint8_t *bytes, uint64_t length, const uint8_t *path,
+                                   uint64_t path_length);
+int64_t ceesafe_async_unix_recv(int32_t fd, uint8_t *buffer, uint64_t length, uint32_t *truncated);
+int64_t ceesafe_async_op_unix_send_to(void *op, int32_t fd, const uint8_t *bytes, uint64_t length,
+                                      const uint8_t *path, uint64_t path_length);
+int64_t ceesafe_async_op_unix_recv(void *op, int32_t fd, uint8_t *buffer, uint64_t length, uint32_t *truncated);
 int64_t ceesafe_async_op_unix_connect(void *op, const uint8_t *path, uint64_t length);
 int64_t ceesafe_async_unix_peer_user(int32_t fd, uint32_t *user);
 int64_t ceesafe_async_unix_unlink(const uint8_t *path, uint64_t length);

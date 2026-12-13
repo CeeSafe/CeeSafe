@@ -67,6 +67,14 @@ extern "C" {
     @effects()
     fn ceesafe_async_unix_unlink(path: *u8, length: u64) -> i64;
     @effects()
+    fn ceesafe_async_unix_datagram(path: *u8, length: u64) -> i64;
+    @effects()
+    fn ceesafe_async_unix_datagram_connect(fd: i32, path: *u8, length: u64) -> i64;
+    @effects()
+    fn ceesafe_async_op_unix_send_to(op: *mut void, fd: i32, bytes: *u8, length: u64, path: *u8, pathLength: u64) -> i64;
+    @effects()
+    fn ceesafe_async_op_unix_recv(op: *mut void, fd: i32, buffer: *mut u8, length: u64, truncated: *mut u32) -> i64;
+    @effects()
     fn ceesafe_async_tcp_connect_at(family: u32, bytes: *u8, port: u16, scope: u32) -> i64;
     @effects()
     fn ceesafe_async_socket_name(fd: i32, peer: u32, bytes: *mut u8, scope: *mut u32) -> i64;
@@ -1145,6 +1153,144 @@ public struct AsyncUnixStream {
     drop {
         unsafe { ceesafe_async_close(this.fd); }
     }
+}
+
+/// A Unix domain datagram socket for tasks (ADR 0347): `AF_UNIX` `SOCK_DGRAM`, named by a path in the file system, as
+/// the system logger's `/dev/log` (Linux) and `/var/run/syslog` (macOS) are. Each datagram is sent whole or not at
+/// all, and received one at a time, a longer one than the buffer reported as truncated. `send` and `recv` park the task
+/// until the socket is ready. The drop closes it, and removes the file of a socket made by `bind`. macOS, Linux and
+/// the BSDs; on Windows, CosmoOS and in the interpreter every call is `IoError.Unsupported`.
+@noncopy
+public struct AsyncUnixDatagram {
+    private fd: i32;
+    private bound: String; // the path of a socket made by `bind`; empty for one of `unbound` or `connect`
+
+    /// A socket bound to no path: it sends with `sendTo`, and can receive nothing that names it.
+    public fn unbound() -> Result<AsyncUnixDatagram, IoError> => AsyncUnixDatagram.make("", false);
+
+    /// A socket bound to `path`, to receive what is sent there. A path that exists (a socket file a program left when
+    /// it crashed, among others) is `AddressInUse`; an empty path, one with a zero byte, or one longer than the system
+    /// allows (103 bytes on macOS and the BSDs, 107 on Linux) is `InvalidInput`.
+    public fn bind(path: StringView) -> Result<AsyncUnixDatagram, IoError> {
+        if (path.length == 0) {
+            return Err(IoError.InvalidInput);
+        }
+        return AsyncUnixDatagram.make(path, true);
+    }
+
+    /// An unbound socket connected to the socket at `path`, to `send` to it; at once, as a datagram connect does not
+    /// wait. No file is `NotFound`, a file with nothing bound to it `ConnectionRefused`, a path the system cannot take
+    /// `InvalidInput`, and a stream socket's file the platform's wrong-type error, `Other(EPROTOTYPE)` (a caller can
+    /// then try `AsyncUnixStream.connect`).
+    /// Safety: the runtime reads the path's bytes during the call only.
+    public fn connect(path: StringView) -> Result<AsyncUnixDatagram, IoError> {
+        let socket = AsyncUnixDatagram.unbound()?;
+        let bytes = path.bytes();
+        let r = unsafe { ceesafe_async_unix_datagram_connect(socket.fd, bytes.ptr, bytes.length as u64) };
+        if (r < 0) {
+            return Err(AsyncIo.ioError(r));
+        }
+        return Ok(socket);
+    }
+
+    /// Safety: the runtime reads the path's bytes during the call only; the descriptor becomes the socket's at once.
+    fn make(path: StringView, named: bool) -> Result<AsyncUnixDatagram, IoError> {
+        let bound = match (String.from(if (named) path else "")) {
+            Ok(p) => p,
+            Err(_) => { return Err(IoError.OutOfMemory); }
+        };
+        let bytes = path.bytes();
+        let r = unsafe { ceesafe_async_unix_datagram(bytes.ptr, if (named) bytes.length as u64 else 0) };
+        if (r < 0) {
+            return Err(AsyncIo.ioError(r));
+        }
+        return Ok(AsyncUnixDatagram { fd: truncate<i32>(r), bound: bound });
+    }
+
+    /// The path it is bound to, or null for a socket of `unbound` or `connect`.
+    public fn path(borrow this) -> StringView? => if (this.bound.length == 0) null else Some(this.bound.view());
+
+    /// Sends `bytes` as one datagram to the socket it is connected to: whole, or not at all (one too long for the
+    /// system is `Io(InvalidInput)`); the task parks while the receiver's queue is full. A socket that is not
+    /// connected is `Io(NotConnected)` (Linux) or the platform's error; a receiver that went away
+    /// `Io(ConnectionRefused)`. An empty slice sends an empty datagram.
+    /// Safety: the runtime reads at most the slice's length, during the call only.
+    public async fn send(borrow this, bytes: Slice<u8>) -> Result<void, AsyncError> {
+        var op = AsyncOp.create();
+        loop {
+            op.check()?;
+            let r = unsafe { ceesafe_async_op_send(op.raw(), this.fd, bytes.ptr, bytes.length as u64) };
+            if (r != AsyncOp.pending()) {
+                op.result(r)?;
+                return Ok();
+            }
+            await Async.park();
+        }
+    }
+
+    /// Sends `bytes` as one datagram to the socket at `path`: whole, or not at all; errors as `connect`'s and
+    /// `send`'s.
+    /// Safety: the runtime reads the slice and the path's bytes during each call only.
+    public async fn sendTo(borrow this, bytes: Slice<u8>, path: StringView) -> Result<void, AsyncError> {
+        let name = path.bytes();
+        var op = AsyncOp.create();
+        loop {
+            op.check()?;
+            let r = unsafe { ceesafe_async_op_unix_send_to(
+                op.raw(),
+                this.fd,
+                bytes.ptr,
+                bytes.length as u64,
+                name.ptr,
+                name.length as u64,
+            ) };
+            if (r != AsyncOp.pending()) {
+                op.result(r)?;
+                return Ok();
+            }
+            await Async.park();
+        }
+    }
+
+    /// Waits for one datagram, into `buffer`: its length, and whether it was longer than the buffer (the rest is
+    /// gone).
+    /// Safety: the runtime writes at most the buffer's length and the flag, during the call only.
+    public async fn recv(borrow this, buffer: SliceMut<u8>) -> Result<UnixReceived, AsyncError> {
+        var op = AsyncOp.create();
+        var truncated: u32 = 0;
+        loop {
+            op.check()?;
+            let r = unsafe { ceesafe_async_op_unix_recv(
+                op.raw(),
+                this.fd,
+                buffer.ptr,
+                buffer.length as u64,
+                borrow mut truncated as *mut u32,
+            ) };
+            if (r != AsyncOp.pending()) {
+                let length = truncate<usize>(op.result(r)?);
+                return Ok(UnixReceived { length: length, truncated: truncated != 0 });
+            }
+            await Async.park();
+        }
+    }
+
+    /// Safety: the descriptor is closed once, here; the runtime reads the path's bytes during the call only.
+    drop {
+        unsafe { ceesafe_async_close(this.fd); }
+        if (this.bound.length > 0) {
+            let bytes = this.bound.view().bytes();
+            let _ = unsafe { ceesafe_async_unix_unlink(bytes.ptr, bytes.length as u64) };
+        }
+    }
+}
+
+/// One datagram `AsyncUnixDatagram.recv` took (ADR 0347).
+public struct UnixReceived {
+    /// The bytes in the buffer.
+    public length: usize;
+    /// The datagram was longer than the buffer; the rest is gone.
+    public truncated: bool;
 }
 
 /// A UDP socket for tasks (ADR 0050): datagrams sent whole or not at all, and received one at a time, a longer one than

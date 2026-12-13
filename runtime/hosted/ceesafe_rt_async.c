@@ -6617,6 +6617,30 @@ int64_t ceesafe_async_op_peek(void *op, int32_t fd, uint8_t *buffer, uint64_t le
 #endif
 }
 
+/* AsyncUnixDatagram.sendTo (ADR 0347): one datagram to a path. Readiness on every backend (no completion form): the
+   send is tried, and if the receiver's queue is full the task waits for the socket to be writable. */
+int64_t ceesafe_async_op_unix_send_to(void *op, int32_t fd, const uint8_t *bytes, uint64_t length,
+                                      const uint8_t *path, uint64_t path_length) {
+    (void)op;
+    int64_t r = ceesafe_async_unix_send_to(fd, bytes, length, path, path_length);
+    if (r == CEE_ASYNC_WOULD_BLOCK) {
+        ceesafe_async_wait_writable(fd);
+        return CEE_ASYNC_PENDING;
+    }
+    return r;
+}
+
+/* AsyncUnixDatagram.recv (ADR 0347): one datagram, `*truncated` 1 when it was cut. Readiness on every backend. */
+int64_t ceesafe_async_op_unix_recv(void *op, int32_t fd, uint8_t *buffer, uint64_t length, uint32_t *truncated) {
+    (void)op;
+    int64_t r = ceesafe_async_unix_recv(fd, buffer, length, truncated);
+    if (r == CEE_ASYNC_WOULD_BLOCK) {
+        ceesafe_async_wait_readable(fd);
+        return CEE_ASYNC_PENDING;
+    }
+    return r;
+}
+
 int64_t ceesafe_async_op_send(void *op, int32_t fd, const uint8_t *bytes, uint64_t length) {
     cee_op *o = (cee_op *)op;
 #if defined(_WIN32)

@@ -3793,6 +3793,10 @@ Diagnostics: none new.
   are compared without case, as Windows compares them. Before ADR 0257 it was the C runtime's copy in the ANSI code
   page, which lost non-ASCII values.
 - A child's environment is set by `ChildOptions` (§26.16, ADR 0258).
+- `Environment.hostName()` (ADR 0347): `Result<String, IoError>`, the machine's host name as the system has it at
+  the call: uname(2)'s `nodename` on macOS, Linux and the BSDs, the DNS host name (`GetComputerNameExW`,
+  `ComputerNameDnsHostname`) on Windows, as Go's `os.Hostname`. A name that is not UTF-8 is `InvalidInput`; on CosmoOS
+  and in the interpreter it is `Unsupported`.
 
 ### 26.10 Directories
 - `Directory.create(path)` makes one directory: `AlreadyExists` if something is there, `NotFound` if its parent is
@@ -7887,6 +7891,16 @@ empty.
   to its user goes in a folder only that user can enter.
 - macOS, Linux and the BSDs. Every call is `IoError.Unsupported` on Windows and CosmoOS (ADR 0298 §6) and in the
   interpreter.
+- **Datagram sockets** (ADR 0347): `AsyncUnixDatagram`, `AF_UNIX` `SOCK_DGRAM`, as the system logger's `/dev/log`
+  (Linux) and `/var/run/syslog` (macOS) are. `AsyncUnixDatagram.unbound()`, `bind(path)` and `connect(path)` are
+  `Result<AsyncUnixDatagram, IoError>`, not async (a datagram connect does not wait); `path()` is the bound path, or
+  `null`. `await s.send(bytes)` (to the connected socket) and `await s.sendTo(bytes, path)` send one datagram, whole or
+  not at all (one too long is `InvalidInput`), the task parking while the receiver's queue is full; `await
+  s.recv(buffer)` is a `UnixReceived { length, truncated }`, one datagram, the rest of a longer one gone. `connect` and
+  `sendTo` give `NotFound` with no file, `ConnectionRefused` with nothing bound to a socket file (and, on Linux, for a
+  file that is no socket; macOS gives `Other(ENOTSOCK)`), and `Other(EPROTOTYPE)` for a stream socket's file, so a
+  caller can try `AsyncUnixStream.connect` instead, as Go's log/syslog does. Destroying a socket of `bind` removes its
+  file; paths and platforms as above.
 
 **UDP** (lib/std, ADR 0050):
 

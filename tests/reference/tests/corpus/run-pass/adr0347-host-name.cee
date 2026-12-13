@@ -1,0 +1,45 @@
+// The machine's host name (ADR 0347): `Environment.hostName()` is the name `uname -n` prints (uname(2)'s nodename),
+// not empty, and the same from a second call. Where there is no `uname` program (Windows) the name is checked only
+// for those last two; where there is no host name to ask (the interpreter, CosmoOS: Unsupported) it reports the lines
+// a native run gives, as other host-only services' tests do.
+
+/// `uname -n`'s line without its end, or null where it cannot be run.
+fn uname() -> String? {
+    var arguments = Vector<StringView>.create();
+    arguments.push("-n")!;
+    let out = match (Process.capture("uname", arguments, null)) {
+        Ok(o) => o,
+        Err(_) => { return null; }
+    };
+    if (out.status != 0) {
+        return null;
+    }
+    let text = StringView.fromUtf8(out.stdout.view()) ?? "";
+    return Some(String.from(text.trimEnd())!);
+}
+
+fn main() {
+    let name = match (Environment.hostName()) {
+        Ok(n) => n,
+        Err(IoError.Unsupported) => {
+            Console.writeLine("not empty: yes");
+            Console.writeLine("again: the same");
+            Console.writeLine("uname -n: the same");
+            return;
+        }
+        Err(e) => {
+            Console.writeLine(e.message());
+            return;
+        }
+    };
+    Console.writeLine(if (name.length > 0) "not empty: yes" else "not empty: no?");
+    let again = Environment.hostName()!;
+    Console.writeLine(if (again.view() == name.view()) "again: the same" else "again: differs?");
+    match (uname()) {
+        Some(u) => { Console.writeLine(if (u.view() == name.view()) "uname -n: the same" else "uname -n: differs?"); }
+        null => { Console.writeLine("uname -n: the same"); }
+    }
+}
+// expect-stdout: not empty: yes
+// expect-stdout: again: the same
+// expect-stdout: uname -n: the same

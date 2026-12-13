@@ -5241,6 +5241,7 @@ int64_t ceesafe_host_child_signal(uint64_t handle, uint32_t kill_it) { (void)han
 void ceesafe_host_child_forget(uint64_t handle, uint32_t ended) { (void)handle; (void)ended; }
 int64_t ceesafe_host_pid(void) { return 0; }
 int64_t ceesafe_host_executable(uint8_t *buffer, uint64_t capacity) { (void)buffer; (void)capacity; return -(int64_t)EOPNOTSUPP; }
+int64_t ceesafe_host_name(uint8_t *buffer, uint64_t capacity) { (void)buffer; (void)capacity; return -(int64_t)EOPNOTSUPP; }
 #elif defined(_WIN32)
 /* ---- What a child is handed, Windows (ADR 0173; the POSIX half below says what each function does) ----
  * The child is created suspended. What is handed is then given to it by the system's own duplication: a mapping's
@@ -5677,8 +5678,22 @@ int64_t ceesafe_host_executable(uint8_t *buffer, uint64_t capacity) {
     memcpy(buffer, text, (size_t)n);
     return (int64_t)n;
 }
+
+/* The DNS host name (GetComputerNameExW, ComputerNameDnsHostname), as Go's os.Hostname gives it. */
+int64_t ceesafe_host_name(uint8_t *buffer, uint64_t capacity) {
+    wchar_t wide[256];
+    char text[1024];
+    DWORD length = 256u;
+    if (!GetComputerNameExW(ComputerNameDnsHostname, wide, &length)) return -(int64_t)cee_win_errno(GetLastError());
+    if (!cee_win_narrow(wide, text, (int)sizeof text)) return -(int64_t)EINVAL;
+    uint64_t n = (uint64_t)strlen(text);
+    if (n > capacity) return -(int64_t)ENAMETOOLONG;
+    memcpy(buffer, text, (size_t)n);
+    return (int64_t)n;
+}
 #else
 #include <signal.h>
+#include <sys/utsname.h> /* uname, for the host name (ADR 0347) */
 #if defined(__APPLE__)
 #include <mach-o/dyld.h>
 #elif defined(__FreeBSD__)
@@ -6132,6 +6147,17 @@ int64_t ceesafe_host_executable(uint8_t *buffer, uint64_t capacity) {
     uint64_t n = (uint64_t)strlen(real);
     if (n > capacity) return -(int64_t)ENAMETOOLONG;
     memcpy(buffer, real, (size_t)n);
+    return (int64_t)n;
+}
+
+/* The host name, uname(2)'s nodename, as Go's os.Hostname gives it: always terminated there (unlike gethostname's
+   buffer when the name is cut). */
+int64_t ceesafe_host_name(uint8_t *buffer, uint64_t capacity) {
+    struct utsname u;
+    if (uname(&u) < 0) return -(int64_t)errno;
+    uint64_t n = (uint64_t)strnlen(u.nodename, sizeof u.nodename);
+    if (n > capacity) return -(int64_t)ENAMETOOLONG;
+    memcpy(buffer, u.nodename, (size_t)n);
     return (int64_t)n;
 }
 #endif
@@ -9032,6 +9058,80 @@ int64_t ceesafe_async_unix_unlink(const uint8_t *path, uint64_t length) {
     if (unlink(a.sun_path) < 0 && errno != ENOENT) return -(int64_t)errno;
     return 0;
 }
+
+/* ---- Unix datagram sockets (ADR 0347): AF_UNIX SOCK_DGRAM, a datagram sent whole or not at all. Sending on a
+   connected one is ceesafe_async_send's call; these make, connect, send to a path and receive. ---- */
+
+/* A new AF_UNIX datagram socket, non-blocking and close-on-exec, bound to `path` when `length` > 0: the descriptor, or
+   a negated errno (EADDRINUSE when the path exists). */
+int64_t ceesafe_async_unix_datagram(const uint8_t *path, uint64_t length) {
+    struct sockaddr_un a;
+    socklen_t size = 0;
+    if (length > 0u) {
+        int bad = cee_unix_address(&a, path, length, &size);
+        if (bad != 0) return -(int64_t)bad;
+    }
+    int fd = socket(AF_UNIX, SOCK_DGRAM, 0);
+    if (fd < 0) return -(int64_t)errno;
+    int flags = fcntl(fd, F_GETFL, 0);
+    if (flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) != 0 || fcntl(fd, F_SETFD, FD_CLOEXEC) != 0 ||
+        (length > 0u && bind(fd, (struct sockaddr *)&a, size) < 0)) {
+        int failed = errno;
+        (void)ceesafe_fd_close(fd);
+        return -(int64_t)failed;
+    }
+    return fd;
+}
+
+/* Connects the datagram socket `fd` to `path`, at once (a datagram connect does not wait): 0, or a negated errno
+   (ENOENT with no file, ECONNREFUSED with nothing bound to it, EPROTOTYPE when it is a stream socket's). */
+int64_t ceesafe_async_unix_datagram_connect(int32_t fd, const uint8_t *path, uint64_t length) {
+    struct sockaddr_un a;
+    socklen_t size = 0;
+    int bad = cee_unix_address(&a, path, length, &size);
+    if (bad != 0) return -(int64_t)bad;
+    int r;
+    do {
+        r = connect(fd, (struct sockaddr *)&a, size);
+    } while (r < 0 && errno == EINTR);
+    return r < 0 ? -(int64_t)errno : 0;
+}
+
+/* One datagram of `bytes` to the socket at `path`: the bytes sent (all of them), CEE_ASYNC_WOULD_BLOCK when the
+   receiver's queue is full, or a negated errno (EMSGSIZE for one too long). */
+int64_t ceesafe_async_unix_send_to(int32_t fd, const uint8_t *bytes, uint64_t length, const uint8_t *path,
+                                   uint64_t path_length) {
+    struct sockaddr_un a;
+    socklen_t size = 0;
+    int bad = cee_unix_address(&a, path, path_length, &size);
+    if (bad != 0) return -(int64_t)bad;
+    ssize_t n;
+    do {
+#ifdef MSG_NOSIGNAL
+        n = sendto(fd, bytes, (size_t)length, MSG_NOSIGNAL, (struct sockaddr *)&a, size);
+#else
+        n = sendto(fd, bytes, (size_t)length, 0, (struct sockaddr *)&a, size);
+#endif
+    } while (n < 0 && errno == EINTR);
+    return n < 0 ? cee_async_errno() : (int64_t)n;
+}
+
+/* One datagram into `buffer`: its bytes copied, with `*truncated` 1 when it was longer than the buffer (the rest is
+   gone); CEE_ASYNC_WOULD_BLOCK when none has arrived; or a negated errno. */
+int64_t ceesafe_async_unix_recv(int32_t fd, uint8_t *buffer, uint64_t length, uint32_t *truncated) {
+    struct iovec part = { .iov_base = buffer, .iov_len = (size_t)length };
+    struct msghdr m;
+    memset(&m, 0, sizeof m);
+    m.msg_iov = &part;
+    m.msg_iovlen = 1;
+    ssize_t n;
+    do {
+        n = recvmsg(fd, &m, 0);
+    } while (n < 0 && errno == EINTR);
+    if (n < 0) return cee_async_errno();
+    *truncated = (m.msg_flags & MSG_TRUNC) != 0 ? 1u : 0u;
+    return (int64_t)n;
+}
 #else
 int64_t ceesafe_async_unix_listen(const uint8_t *path, uint64_t length, uint32_t backlog) {
     (void)path;
@@ -9055,6 +9155,37 @@ int64_t ceesafe_async_unix_peer_user(int32_t fd, uint32_t *user) {
 int64_t ceesafe_async_unix_unlink(const uint8_t *path, uint64_t length) {
     (void)path;
     (void)length;
+    return -(int64_t)EAFNOSUPPORT;
+}
+
+int64_t ceesafe_async_unix_datagram(const uint8_t *path, uint64_t length) {
+    (void)path;
+    (void)length;
+    return -(int64_t)EAFNOSUPPORT;
+}
+
+int64_t ceesafe_async_unix_datagram_connect(int32_t fd, const uint8_t *path, uint64_t length) {
+    (void)fd;
+    (void)path;
+    (void)length;
+    return -(int64_t)EAFNOSUPPORT;
+}
+
+int64_t ceesafe_async_unix_send_to(int32_t fd, const uint8_t *bytes, uint64_t length, const uint8_t *path,
+                                   uint64_t path_length) {
+    (void)fd;
+    (void)bytes;
+    (void)length;
+    (void)path;
+    (void)path_length;
+    return -(int64_t)EAFNOSUPPORT;
+}
+
+int64_t ceesafe_async_unix_recv(int32_t fd, uint8_t *buffer, uint64_t length, uint32_t *truncated) {
+    (void)fd;
+    (void)buffer;
+    (void)length;
+    *truncated = 0u;
     return -(int64_t)EAFNOSUPPORT;
 }
 #endif

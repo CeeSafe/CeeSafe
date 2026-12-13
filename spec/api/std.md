@@ -10,6 +10,8 @@
 - [struct AsyncVsockStream](#struct-asyncvsockstream)
 - [struct AsyncUnixListener](#struct-asyncunixlistener)
 - [struct AsyncUnixStream](#struct-asyncunixstream)
+- [struct AsyncUnixDatagram](#struct-asyncunixdatagram)
+- [struct UnixReceived](#struct-unixreceived)
 - [struct AsyncUdpSocket](#struct-asyncudpsocket)
 - [struct AsyncPingSocket](#struct-asyncpingsocket)
 - [struct AsyncSockets](#struct-asyncsockets)
@@ -940,6 +942,102 @@ public fn shutdownWrite(borrow this) -> Result<void, IoError>
 
 Ends this side's writing, so the peer reads the end of the stream.
 Safety: the descriptor is this stream's.
+
+## struct AsyncUnixDatagram
+
+```ceesafe
+@noncopy
+public struct AsyncUnixDatagram {
+    drop { … }
+}
+```
+
+A Unix domain datagram socket for tasks (ADR 0347): `AF_UNIX` `SOCK_DGRAM`, named by a path in the file system, as
+the system logger's `/dev/log` (Linux) and `/var/run/syslog` (macOS) are. Each datagram is sent whole or not at
+all, and received one at a time, a longer one than the buffer reported as truncated. `send` and `recv` park the task
+until the socket is ready. The drop closes it, and removes the file of a socket made by `bind`. macOS, Linux and
+the BSDs; on Windows, CosmoOS and in the interpreter every call is `IoError.Unsupported`.
+
+### AsyncUnixDatagram.unbound
+
+```ceesafe
+public fn unbound() -> Result<AsyncUnixDatagram, IoError>
+```
+
+A socket bound to no path: it sends with `sendTo`, and can receive nothing that names it.
+
+### AsyncUnixDatagram.bind
+
+```ceesafe
+public fn bind(path: StringView) -> Result<AsyncUnixDatagram, IoError>
+```
+
+A socket bound to `path`, to receive what is sent there. A path that exists (a socket file a program left when
+it crashed, among others) is `AddressInUse`; an empty path, one with a zero byte, or one longer than the system
+allows (103 bytes on macOS and the BSDs, 107 on Linux) is `InvalidInput`.
+
+### AsyncUnixDatagram.connect
+
+```ceesafe
+public fn connect(path: StringView) -> Result<AsyncUnixDatagram, IoError>
+```
+
+An unbound socket connected to the socket at `path`, to `send` to it; at once, as a datagram connect does not
+wait. No file is `NotFound`, a file with nothing bound to it `ConnectionRefused`, a path the system cannot take
+`InvalidInput`, and a stream socket's file the platform's wrong-type error, `Other(EPROTOTYPE)` (a caller can
+then try `AsyncUnixStream.connect`).
+Safety: the runtime reads the path's bytes during the call only.
+
+### AsyncUnixDatagram.path
+
+```ceesafe
+public fn path(borrow this) -> StringView?
+```
+
+The path it is bound to, or null for a socket of `unbound` or `connect`.
+
+### AsyncUnixDatagram.send
+
+```ceesafe
+public async fn send(borrow this, bytes: Slice<u8>) -> Result<void, AsyncError>
+```
+
+Sends `bytes` as one datagram to the socket it is connected to: whole, or not at all (one too long for the
+system is `Io(InvalidInput)`); the task parks while the receiver's queue is full. A socket that is not
+connected is `Io(NotConnected)` (Linux) or the platform's error; a receiver that went away
+`Io(ConnectionRefused)`. An empty slice sends an empty datagram.
+Safety: the runtime reads at most the slice's length, during the call only.
+
+### AsyncUnixDatagram.sendTo
+
+```ceesafe
+public async fn sendTo(borrow this, bytes: Slice<u8>, path: StringView) -> Result<void, AsyncError>
+```
+
+Sends `bytes` as one datagram to the socket at `path`: whole, or not at all; errors as `connect`'s and
+`send`'s.
+Safety: the runtime reads the slice and the path's bytes during each call only.
+
+### AsyncUnixDatagram.recv
+
+```ceesafe
+public async fn recv(borrow this, buffer: SliceMut<u8>) -> Result<UnixReceived, AsyncError>
+```
+
+Waits for one datagram, into `buffer`: its length, and whether it was longer than the buffer (the rest is
+gone).
+Safety: the runtime writes at most the buffer's length and the flag, during the call only.
+
+## struct UnixReceived
+
+```ceesafe
+public struct UnixReceived {
+    public length: usize;
+    public truncated: bool;
+}
+```
+
+One datagram `AsyncUnixDatagram.recv` took (ADR 0347).
 
 ## struct AsyncUdpSocket
 
@@ -4143,6 +4241,17 @@ public struct Environment
 ```
 
 The environment the program started with (type-system.md §26.9).
+
+### Environment.hostName
+
+```ceesafe
+public fn hostName() -> Result<String, IoError>
+```
+
+The machine's host name (ADR 0347), as the system has it when called: uname(2)'s nodename on macOS, Linux and
+the BSDs, the DNS host name (`GetComputerNameExW`) on Windows; Go's `os.Hostname`. A name that is not UTF-8 is
+`InvalidInput`; on CosmoOS and in the interpreter it is `Unsupported`.
+Safety: the runtime writes at most the buffer's 4096 bytes, during the call only.
 
 ### Environment.variable
 

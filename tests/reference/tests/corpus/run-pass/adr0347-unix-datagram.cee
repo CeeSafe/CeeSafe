@@ -1,0 +1,184 @@
+// Unix domain datagram sockets (ADR 0347): a socket bound to a path in a fresh temporary folder, the socket file it
+// makes, a second bind of the path refused (AddressInUse); a connected socket's datagrams and an unbound one's sent to
+// the path, each received whole and alone; an empty datagram; one longer than the buffer cut and reported truncated,
+// the next one whole; connecting to no file (NotFound), to a socket file with nothing bound to it any more, as a
+// crashed program leaves one (ConnectionRefused), and to a stream socket's file (the platform's wrong-type error,
+// Other); and the file removed by the bound socket's drop.
+// Where there are no Unix domain sockets (the interpreter, Windows: Unsupported) it checks that a connection fails too
+// and reports the lines a native run gives, as other host-only services' tests do.
+
+fn say(out: borrow mut Vector<u8>, line: StringView) {
+    let a = out.extend(line.bytes());
+    let b = out.push('\n');
+}
+
+fn sayAll(out: borrow mut Vector<u8>) {
+    say(mut out, "bound: its file is there");
+    say(mut out, "second bind: AddressInUse");
+    say(mut out, "connected send: one");
+    say(mut out, "sendTo: two");
+    say(mut out, "empty: 0 bytes");
+    say(mut out, "long: 4 bytes, truncated");
+    say(mut out, "next: after, whole");
+    say(mut out, "no file: NotFound");
+    say(mut out, "stale socket file: ConnectionRefused");
+    say(mut out, "stream socket: Other");
+    say(mut out, "drop: the file is gone");
+}
+
+fn exists(path: StringView) -> bool => match (File.kind(path)) {
+    Ok(Some(_)) => true,
+    _ => false,
+};
+
+fn joined(folder: StringView, name: StringView) -> String {
+    var path = String.from(folder)!;
+    path.append(name)!;
+    return path;
+}
+
+/// One datagram into `buffer`, said as `label: <text>` when it is whole.
+async fn expect(
+    receiver: borrow AsyncUnixDatagram,
+    label: StringView,
+    out: borrow mut Vector<u8>,
+) -> Result<void, AsyncError> {
+    var buffer = [0u8; 32];
+    let got = await receiver.recv(mut buffer[..])?;
+    let text = StringView.fromUtf8(buffer[..got.length]) ?? "?";
+    let a = out.extend(label.bytes());
+    say(mut out, text);
+    if (got.truncated) {
+        say(mut out, "  (truncated?)");
+    }
+    return Ok();
+}
+
+/// The bound socket's part: false where there are no Unix domain sockets. The socket is dropped on return.
+async fn withReceiver(folder: StringView, out: borrow mut Vector<u8>) -> Result<bool, AsyncError> {
+    let path = joined(folder, "/log.sock");
+    let receiver = match (AsyncUnixDatagram.bind(path.view())) {
+        Ok(r) => r,
+        Err(IoError.Unsupported) => {
+            match (AsyncUnixDatagram.connect(path.view())) {
+                Ok(_) => { say(mut out, "connect without Unix sockets: made?"); }
+                Err(_) => { sayAll(mut out); }
+            }
+            return Ok(false);
+        }
+        Err(e) => { return Err(AsyncError.Io(e)); }
+    };
+    let view = path.view();
+    let made = await Async.blocking(() => exists(view));
+    let named = match (receiver.path()) {
+        Some(p) => p == view,
+        null => false,
+    };
+    say(mut out, if (made && named) "bound: its file is there" else "bound: no file?");
+    match (AsyncUnixDatagram.bind(view)) {
+        Ok(_) => { say(mut out, "second bind: made?"); }
+        Err(IoError.AddressInUse) => { say(mut out, "second bind: AddressInUse"); }
+        Err(e) => { say(mut out, e.message()); }
+    }
+
+    let client = AsyncUnixDatagram.connect(view)?;
+    await client.send("one".bytes())?;
+    await expect(borrow receiver, "connected send: ", mut out)?;
+    let sender = AsyncUnixDatagram.unbound()?;
+    await sender.sendTo("two".bytes(), view)?;
+    await expect(borrow receiver, "sendTo: ", mut out)?;
+
+    await client.send("".bytes())?;
+    var buffer = [0u8; 4];
+    let empty = await receiver.recv(mut buffer[..])?;
+    say(mut out, if (empty.length == 0 && !empty.truncated) "empty: 0 bytes" else "empty: bytes?");
+    await client.send("0123456789".bytes())?;
+    await client.send("after".bytes())?;
+    let long = await receiver.recv(mut buffer[..])?;
+    say(
+        mut out,
+        if (long.length == 4 && long.truncated && buffer[..] == "0123".bytes()) "long: 4 bytes, truncated"
+            else "long: not cut?",
+    );
+    var whole = [0u8; 16];
+    let next = await receiver.recv(mut whole[..])?;
+    say(
+        mut out,
+        if (next.length == 5 && !next.truncated && whole[..5] == "after".bytes()) "next: after, whole"
+            else "next: wrong?",
+    );
+    return Ok(true);
+}
+
+async fn work(folder: StringView, out: borrow mut Vector<u8>) -> Result<void, AsyncError> {
+    if (!await withReceiver(folder, mut out)?) {
+        return Ok();
+    }
+    let missing = joined(folder, "/nothing.sock");
+    match (AsyncUnixDatagram.connect(missing.view())) {
+        Ok(_) => { say(mut out, "no file: connected?"); }
+        Err(IoError.NotFound) => { say(mut out, "no file: NotFound"); }
+        Err(e) => { say(mut out, e.message()); }
+    }
+    // A socket file whose socket is closed: renamed while bound, so the socket's drop finds no file of its own to
+    // remove and the renamed one stays, as a crashed program's would.
+    let live = joined(folder, "/live.sock");
+    let stale = joined(folder, "/stale.sock");
+    {
+        let closing = AsyncUnixDatagram.bind(live.view())?;
+        let from = live.view();
+        let to = stale.view();
+        match (await Async.blocking(() => File.rename(from, to))) {
+            Ok() => {}
+            Err(e) => { return Err(AsyncError.Io(e)); }
+        }
+    }
+    match (AsyncUnixDatagram.connect(stale.view())) {
+        Ok(_) => { say(mut out, "stale socket file: connected?"); }
+        Err(IoError.ConnectionRefused) => { say(mut out, "stale socket file: ConnectionRefused"); }
+        Err(e) => { say(mut out, e.message()); }
+    }
+    let stream = joined(folder, "/stream.sock");
+    let listener = AsyncUnixListener.bind(stream.view())?;
+    match (AsyncUnixDatagram.connect(stream.view())) {
+        Ok(_) => { say(mut out, "stream socket: connected?"); }
+        Err(IoError.Other(_)) => { say(mut out, "stream socket: Other"); }
+        Err(e) => { say(mut out, e.message()); }
+    }
+    let gone = joined(folder, "/log.sock");
+    let view = gone.view();
+    let stays = await Async.blocking(() => exists(view));
+    say(mut out, if (!stays) "drop: the file is gone" else "drop: the file stays?");
+    return Ok();
+}
+
+fn main() {
+    let folder = match (Directory.temporary()) {
+        Ok(f) => f,
+        Err(e) => {
+            Console.writeLine(e.message());
+            return;
+        }
+    };
+    var out = Vector<u8>.create();
+    match (Async.run(work(folder.view(), mut out))) {
+        Ok() => {}
+        Err(AsyncError.Io(e)) => { Console.writeLine(e.message()); }
+        Err(_) => { Console.writeLine("failed"); }
+    }
+    let stale = joined(folder.view(), "/stale.sock");
+    let _ = File.remove(stale.view());
+    let _ = Directory.remove(folder.view());
+    Console.write(StringView.fromUtf8(out.view()) ?? "");
+}
+// expect-stdout: bound: its file is there
+// expect-stdout: second bind: AddressInUse
+// expect-stdout: connected send: one
+// expect-stdout: sendTo: two
+// expect-stdout: empty: 0 bytes
+// expect-stdout: long: 4 bytes, truncated
+// expect-stdout: next: after, whole
+// expect-stdout: no file: NotFound
+// expect-stdout: stale socket file: ConnectionRefused
+// expect-stdout: stream socket: Other
+// expect-stdout: drop: the file is gone

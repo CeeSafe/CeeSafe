@@ -141,6 +141,8 @@ extern "C" {
     @effects(sleep)
     fn ceesafe_host_executable(buffer: *mut u8, capacity: u64) -> i64;
     @effects()
+    fn ceesafe_host_name(buffer: *mut u8, capacity: u64) -> i64;
+    @effects()
     fn ceesafe_io_kind(error: i32) -> u32;
     fn ceesafe_host_fs_status(path: *u8, length: u64, follow: u32, links: u32, out: *mut u8) -> i64;
     fn ceesafe_host_file_status(file: *void, out: *mut u8) -> i64;
@@ -608,6 +610,16 @@ public struct ChildOutput {
 
 /// The environment the program started with (type-system.md §26.9).
 public struct Environment {
+    /// The machine's host name (ADR 0347), as the system has it when called: uname(2)'s nodename on macOS, Linux and
+    /// the BSDs, the DNS host name (`GetComputerNameExW`) on Windows; Go's `os.Hostname`. A name that is not UTF-8 is
+    /// `InvalidInput`; on CosmoOS and in the interpreter it is `Unsupported`.
+    /// Safety: the runtime writes at most the buffer's 4096 bytes, during the call only.
+    public fn hostName() -> Result<String, IoError> {
+        var buffer = [0u8; 4096];
+        let length = unsafe { ceesafe_host_name(borrow mut buffer[0] as *mut u8, 4096) };
+        return HostServices.textOf(buffer, length);
+    }
+
     /// The value of the variable `name` as static text, or null if it is not set or not valid UTF-8.
     /// Safety: the runtime returns getenv's text, which stays valid and unchanged: CeeSafe has no way to change the
     /// environment (C code that calls setenv breaks this, as it does in C).

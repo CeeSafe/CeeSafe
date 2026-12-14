@@ -3170,7 +3170,9 @@ methods. Such an impl's methods do not declare regions of their own (N0216, §25
 - **Generic instances:** a user generic type or function may be instantiated with scoped type
   arguments. If the generic needs an unscoped type there (it boxes `T`, makes an array of `T`, takes a
   `borrow T`, which for a view would be a reference to a reference, N0246, …), the instantiation is rejected where
-  it is written: N0274. A generic that takes its `T: Copy` by value accepts a view.
+  it is written: N0274. Its message names the instance's first error, since that may be another fault of the body (a
+  lossy `as`), and a library's generic reports none of its own. A generic that takes its `T: Copy` by value accepts
+  a view.
 - **Collections:** `Vector`, `StableVector` and `SlotMap` elements may be scoped; so may the value
   passed to a region's `alloc`, except a bare reference (N0264: region memory holds values).
 - **Assignment:** assigning to a reference *local* still writes through it (§13.3). Assigning to a

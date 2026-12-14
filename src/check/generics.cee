@@ -357,6 +357,10 @@ fn endInstance(
             mut message,
             ": it needs an unscoped type there (for example, it puts the value in a 'Box', or borrows it: a 'borrow T' of a view would be a reference to a reference; type-system.md §25.4)",
         )?;
+        // The instance's own first error, which may have nothing to do with scope: a library's generic reports no
+        // error of its own, and without it the cause would be hidden.
+        appendText(mut message, "; for this argument its body's first error is: ")?;
+        appendBytes(mut message, firstMessage.view())?;
         return c.front.diagnostics.error(scopedTypeArgument(), file, span.start, span.end, message);
     }
     let owner = if (instance != none()) c.hir.functions[instance as usize].owner else none();

@@ -1,0 +1,25 @@
+// A generic instance with a scoped type argument whose body fails: N0274 at the use names the body's first error,
+// which may have nothing to do with scope (§25.4). Here it is the lossy `as` the generic version reports (N0208): the
+// use's N0274 says "for this argument its body's first error is: cannot convert 'i64' to 'u64'". Before, N0274 named
+// no cause, and in a library's generic, whose own errors are not reported, the cause was nowhere.
+struct Holder<region r> {
+    text: StringView<r>;
+}
+
+interface Size {
+    fn size(borrow this) -> u64;
+}
+
+impl<region r> Size for Holder<r> {
+    fn size(borrow this) -> u64 => this.text.length as u64;
+}
+
+fn measure<T: Size>(value: borrow T) -> u64 {
+    let n: i64 = 3;
+    return value.size() + (n as u64); // error[N0208]
+}
+
+fn main() {
+    let h = Holder { text: "abc" };
+    Console.writeLine(measure(borrow h)); // error[N0274]
+}

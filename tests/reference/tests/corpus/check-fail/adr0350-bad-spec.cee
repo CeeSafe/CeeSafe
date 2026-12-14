@@ -1,0 +1,9 @@
+// ADR 0350 §2.6: a hole that does not parse (N0367): a spec with an unknown kind, a '.' without digits, a '{' that
+// opens no hole, a '}' that closes none, a hole that is neither '{}', '{name}' nor either with a spec.
+fn main() {
+    Console.formatLine("{:q}", 1);   // error[N0367]
+    Console.formatLine("{:.}", 1.5); // error[N0367]
+    Console.formatLine("{ {}", 1);   // error[N0367]
+    Console.formatLine("a } b");     // error[N0367]
+    Console.formatLine("{1}", 1);    // error[N0367]
+}

@@ -1,0 +1,6 @@
+// ADR 0350 §2.6: a template that is not a string literal (N0367): its holes could not be checked.
+fn main() {
+    let template = "{}";
+    let s = String.format(template, 1); // error[N0367]
+    Console.formatLine(template, 2);    // error[N0367]
+}

@@ -256,6 +256,12 @@ fn summaryOf(number: u32) -> StringView => match (number) {
         "`Secret.wipe` of a place, or of a slice's elements, whose type is not zeroable: not an integer, float, `bool`, raw pointer, array of a zeroable type, or struct without a `drop` whose fields are all zeroable, so zero bytes need not be one of its values. The message names the first field that is not (`type-system.md` §42.1, ADR 0197 §2.2)",
     366 =>
         "`Secret.barrier(x)` of a value that is not an unsigned integer (`u8`, `u16`, `u32`, `u64`, `usize`): a signed integer, a float or any other type; masks are unsigned (`type-system.md` §42.5, ADR 0324 §2.1)",
+    367 =>
+        "A `format` template that cannot be checked (`type-system.md` §26.31, ADR 0350 §2.6): it is not a string literal written in the call; a hole does not parse (a spec other than fill and alignment, `0`, width, `.` and precision, then `x`, `X`, `o`, `b` or `c`; a `{` that opens no hole or a `}` that closes none); the template has more `{}` holes than the call has values (reported at the hole), or the call has more values than holes (reported at the first one no hole takes)",
+    368 =>
+        "A `format` value that cannot be shown (`type-system.md` §26.31, ADR 0350 §2.3): its type does not implement `Display`, or the hole's spec does not fit a built-in type: a radix or `c` on anything but an integer, a precision on anything but a float, zeros on a text or a `bool`",
+    369 =>
+        "`format` on a receiver that is not a destination (`type-system.md` §26.31, ADR 0350 §2.4): its type implements none of `FormatTarget` (as `String` and `Vector<u8>` do), `TextSink` (as `TextWriter` does) and `Writer`",
     400 =>
         "A string literal's text has `{name}`, `name` bound where the literal stands (a local, a parameter, `this`, a constant or a static): CeeSafe has no string interpolation, so it is printed as written. `\\{` means the brace and does not warn (`grammar.md` §1.6); build such text with `s.add().text(\"x = \").number(x).done()?` (ADR 0217)",
     401 =>

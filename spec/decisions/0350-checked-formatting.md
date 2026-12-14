@@ -9,6 +9,20 @@
   `Writer`s of ADR 0349, `Console`), the checker (a rewrite where the HIR is made, as ADR 0285's tuples are),
   diagnostics.md (new errors; N0400's message), the guide and the corpus.
 
+**Implemented in 0.95.91, 2026-12-14** (type-system.md §26.31; src/check/format.cee, lib/core/display.cee). Where the
+implementation settles what the text left open: (1) a value with a call in it is computed into a local before any of
+the template's text is written, as a call's arguments are before the call, so what it prints comes first (found by the
+destinations test: "file has " was printed before the call that computed the value); names, fields and literals are
+shown where they are. (2) `x.format(…)` is this form when its first argument is a string literal, so a program's own
+method named `format` keeps any other first argument (none of the repositories has one). (3) A `TextSink` is a
+destination too, through a `SinkRun`, so `TextWriter` (and a program's own sink) needs no `FormatTarget` and its
+`format` is `void`. (4) The diagnostics are N0367 (the template), N0368 (a value that cannot be shown, or a spec that
+does not fit) and N0369 (a receiver that is not a destination); `{name}` naming nothing is the ordinary N0200 at the
+hole. (5) `bool` is the text `true`/`false`; `Infinity` and `NaN` keep their §35.7 text with a precision; `{:c}` of a
+value that is no Unicode scalar value is U+FFFD. (6) A float's text comes from a hosted runtime function,
+`ceesafe_float_text` (§35.7's digits, from the IEEE bits), modelled by the interpreter; `{:.N}` digits are computed in
+lib/core from the exact value. Python's `format` is the oracle (tools/oracles/gen_display_cases.py, 1,020 cases).
+
 ## 1. Context
 
 ### 1.1 What there is

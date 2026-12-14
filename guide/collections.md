@@ -258,7 +258,8 @@ true
 - `s.add()` starts a chain of appends: `text`, `char`, `number`, `signed`, `hex`, `padded` and `fixed`, then `done()`,
   whose one `?` reports an allocation that failed anywhere in the chain. A chain that never reaches `done()` is
   warning N0408. The same appends exist one at a time, `s.append(…)?` and `s.appendNumber(…)?`, each with its own
-  `?`, and a `Vector<u8>` has `add()` too. There is no string interpolation: `"x = {x}"` is printed as written.
+  `?`, and a `Vector<u8>` has `add()` too. There is no string interpolation: `"x = {x}"` is printed as written, and `format` (below) shows values
+  in a checked template.
 - `length` is in bytes; `s[i]` is a byte (`u8`); `s.bytes()` is a `Slice<u8>`.
 - Slicing (`s[lo..hi]`) checks that both ends fall on character boundaries.
 - A `String` can only receive valid UTF-8 (`append` takes a view, which always is), so its contents are always valid
@@ -312,6 +313,61 @@ fn main() {
 ```
 
 `2.675` is `2.67499999…` in binary, so it rounds down, as it does in Rust and C.
+
+### Formatting: `format`
+
+`format` writes a line whose shape is known in one call, checked at compile time. Its first argument is a template,
+a string literal: `{}` takes the next value, `{name}` the name `name` in scope, and after a colon a spec asks for a
+fill and alignment (`<`, `>`, `^`), `0` (zeros after the sign), a width in characters, `.` and the digits after a
+float's point, and `x`, `X`, `o`, `b` or `c`. `\{` and `\}` are braces as text (`{{` and `}}` in a raw `"""`
+literal). A hole without a value, a value without a hole, a spec that does not parse or does not fit the value's
+type are compile errors (N0367, N0368).
+
+```ceesafe
+struct Point {
+    x: i32;
+    y: i32;
+}
+
+impl Display for Point {
+    fn display<S: TextSink>(borrow this, out: borrow mut S, spec: FormatSpec) {
+        out.put("(");
+        this.x.display(out, FormatSpec.plain());
+        out.put(", ");
+        this.y.display(out, FormatSpec.plain());
+        out.put(")");
+    }
+}
+
+fn main() {
+    let name = "Ada";
+    let p = Point { x: 3, y: -4 };
+    var s = String.create();
+    s.format("{name} is at {} and owes {:.2}", p, 12.5)!;
+    Console.writeLine(s.view());
+    let line = String.format("[{:>6}|{:<6}|{:^6}] {:08x}", 1, 2, 3, 48879)!;
+    Console.writeLine(line.view());
+    Console.formatLine("{} of {} done", 3, 7);
+}
+```
+
+```text
+Ada is at (3, -4) and owes 12.50
+[     1|2     |  3   ] 0000beef
+3 of 7 done
+```
+
+- The destination is the receiver: a `String` or `Vector<u8>` (the call returns `Result<void, AllocError>`), any
+  `Writer` such as a `File` (`Result<void, IoError>`, written 256 bytes at a time), a `TextWriter` (nothing to check:
+  it cuts, and `truncated()` says so). `String.format(…)` makes a new string; `Console.format`, `formatLine`,
+  `formatError` and `formatErrorLine` write to standard output or error.
+- A value is shown by lib/core's `Display`: the integers, the floats (the shortest text that reads back, or `{:.N}`
+  digits rounded half to even), `bool`, `String`, `ByteString`, the text views and optionals (`null`). A program's own
+  type implements `Display`; `spec` says what the hole asked for, and lib/core's `Show` pads (`Show.text(out, text,
+  spec)` shows a `StringView` field at the hole's width).
+- What runs is ordinary code: the compiler rewrites the call into a `FormatRun` (or `SinkRun`, `WriterTarget`) over the
+  destination, then `put` of each piece of text and `display` of each value, borrowed, then `end()`. A value with a
+  call in it is computed first, as a call's arguments are.
 
 ## Stable references: `SlotMap` and `StableVector`
 

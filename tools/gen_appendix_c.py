@@ -452,6 +452,15 @@ TABLES.append(table(
         ("`.done() -> Result<void, AllocError>`",
          "Ends an appender's chain: whether every step could add.",
          OOM + " in any step; what the steps before it added stays"),
+        ("`t.format(template, values…) -> Result<void, AllocError>`, `String.format(template, values…) -> Result<String, AllocError>`",
+         "Adds text with values in it, or makes a new string of it (ADR 0350): `{}` takes the next value, `{name}` a "
+         "name in scope, and a spec after a colon pads, aligns and picks the digits (`{:>8}`, `{:08x}`, `{:.2}`). The "
+         "template is a string literal, checked against the values when the program is checked (N0367, N0368).",
+         OOM + "; what was added before the failure stays, and nothing after it"),
+        ("`t.put(text: StringView) -> Result<void, AllocError>`, `t.display(out, spec)`",
+         "A string as a `format` destination (lib/core's `FormatTarget`: `put` adds `text`) and as a value a hole "
+         "shows (`Display`: its text, padded to the hole's width). A program calls neither; `format` does.",
+         OOM + " (`put`)"),
         ("`t.view() -> StringView`", "The text of a string as a view that borrows the string.", NO),
         ("`t.clear()`", "Empties a string. The capacity stays.", NO),
         ("`t.sameAs(other: borrow String) -> bool`, `t.hash(h: borrow mut Hasher)`, "

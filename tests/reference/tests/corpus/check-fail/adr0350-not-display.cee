@@ -1,0 +1,14 @@
+// ADR 0350 §2.6: a value whose type does not implement `Display` (N0368), and a spec that does not fit a built-in
+// value's type (N0368): a radix on a text, a precision on an integer, 'c' on a float, zeros on a bool.
+struct Point {
+    x: i32;
+}
+
+fn main() {
+    let p = Point { x: 1 };
+    Console.formatLine("{}", p);        // error[N0368]
+    Console.formatLine("{:x}", "text"); // error[N0368]
+    Console.formatLine("{:.2}", 7);     // error[N0368]
+    Console.formatLine("{:c}", 1.5);    // error[N0368]
+    Console.formatLine("{:05}", true);  // error[N0368]
+}

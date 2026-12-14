@@ -1292,6 +1292,9 @@ fn synthCall(
     span: Span,
 ) -> Result<u32, AllocError> {
     let calleeSpan = c.front.ast.exprSpans[callee as usize];
+    if (isFormatCall(c, callee, arguments)?) {
+        return checkFormat(c, callee, arguments, span); // ADR 0350
+    }
     match (c.front.ast.exprs[callee as usize]) {
         ExprNode.Name(name, typeArguments) => {
             let id = c.front.ast.idents[name as usize];

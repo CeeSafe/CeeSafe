@@ -135,7 +135,7 @@ fn main() {
 ```
 
 ```text
-main.cee:3:31: warning[N0400]: this string prints '{name}' as written (there is no string interpolation): write the value in a call of its own, or '\{' to mean the brace
+main.cee:3:31: warning[N0400]: this string prints '{name}' as written (there is no string interpolation): show the value with 'format' (ADR 0350), as Console.formatLine("x = {x}") does, or write it in a call of its own, or '\{' to mean the brace
   |
 3 |     Console.writeLine("Hello, {name}!");
   |                               ^^^^^^

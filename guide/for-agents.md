@@ -341,25 +341,32 @@ fn main() {
 ```
 
 ```text
-main.cee:3:28: warning[N0400]: this string prints '{x}' as written (there is no string interpolation): write the value in a call of its own, or '\{' to mean the brace
+main.cee:3:28: warning[N0400]: this string prints '{x}' as written (there is no string interpolation): show the value with 'format' (ADR 0350), as Console.formatLine("x = {x}") does, or write it in a call of its own, or '\{' to mean the brace
   |
 3 |     Console.writeLine("x = {x}");
   |                            ^^^
 ```
 
-Write the value in a call of its own:
+Show it with `format`, which checks its holes at compile time: `{}` takes the next value, `{x}` the name `x` in
+scope, and a spec after a colon pads, aligns or picks the digits (`{:>8}`, `{:08x}`, `{:.2}`):
 
 ```ceesafe
 fn main() {
     let x = 3;
-    Console.write("x = ");
-    Console.writeLine(x);
+    Console.formatLine("x = {x}, half = {:.2}, hex = {:#>6x}", 1.5, 255);
+    let s = String.format("[{:^7}]", "mid")!;
+    Console.writeLine(s.view());
 }
 ```
 
 ```text
-x = 3
+x = 3, half = 1.50, hex = ####ff
+[  mid  ]
 ```
+
+A value of a program's own type is shown when the type implements lib/core's `Display`. `String.format` and a
+`format` into a `String` return a `Result`, as other calls that allocate do; `Console.format` and a `format` into a
+`TextWriter` do not.
 
 ### A multi-line string is a raw `"""` literal
 

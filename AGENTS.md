@@ -65,7 +65,8 @@ run code in a sandbox. The specification is embedded in `ceesafec`, so its answe
 - A function that always exits returns `never`: `fn die(m: StringView) -> never { …; Process.exit(1); }`.
 - An `async move` child (`s.spawn`, `set.spawn`, `Async.timeout`/`race`/`all`) owns its captures and may move them.
 - A view of a temporary, `make().view()`, lasts until the end of its statement: to keep it, bind the value to a local.
-- There is no string interpolation: `"x = {x}"` prints `{x}` (warning N0400); write the value in a call of its own.
+- There is no string interpolation: `"x = {x}"` prints `{x}` (warning N0400); `Console.formatLine("x = {x}")`
+  shows it, checked (`{}` the next value, `{:08x}`, `{:.2}`), and `String.format(…)` and `s.format(…)` build text.
 - A function or closure in a field is called as `c.step(n)`; a struct that borrows a closure has a region parameter.
 - A `StringView` inside an enum or struct needs a region parameter; for fixed messages, use an enum of reasons.
 - A method cannot have the name of a field.

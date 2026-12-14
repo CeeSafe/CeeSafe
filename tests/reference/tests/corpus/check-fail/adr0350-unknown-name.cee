@@ -1,0 +1,5 @@
+// ADR 0350 §2.6: `{name}` naming nothing in scope: the ordinary N0200, at the hole.
+fn main() {
+    let total = 3;
+    Console.formatLine("{total} of {count}"); // error[N0200]
+}

@@ -1,0 +1,833 @@
+// Checked formatting (ADR 0350): `dest.format("a {} b {:x}", x, y)`, `String.format(…)` and `Console.format`,
+// `formatLine`, `formatError`, `formatErrorLine`. The template is parsed here, from the literal's source so that `\{`
+// is told from `{`, and the call is rewritten into the calls a reader could have written (§2.5), checked as a value
+// block of its own:
+//
+//     { var run = FormatRun.start(mut dest); run.put("a "); x.display(mut run, FormatSpec.plain()); …; run.end() }
+//
+// Nothing after the checker knows the word `format`. A value's type says how it is shown: a view (`StringView`,
+// `ByteStringView`, `StringView?`) through lib/core's `Show.text`, `Show.bytes` or `Show.optionalText`, since a view
+// cannot implement `Display`; any other optional through `Show.optional`; the rest through its `display`.
+
+fn badTemplate() -> u32 => 367;
+fn cannotShow() -> u32 => 368;
+fn notFormatTarget() -> u32 => 369;
+
+/// One hole of a template: where it is in the source, the name it takes or none, and what its spec asked for.
+struct FormatHole {
+    start: u32;
+    end: u32;
+    nameStart: usize; // in the decoded text; nameEnd == nameStart for `{}`
+    nameEnd: usize;
+    plain: bool;
+    width: u32;
+    fill: u32;
+    align: u8;
+    precision: i32;
+    radix: u8;
+    upper: bool;
+    zeros: bool;
+    character: bool;
+}
+
+/// A piece of a template: its text (decoded), or a hole.
+struct FormatPiece {
+    hole: u32; // an index into the holes, or none for text
+    text: Vector<u8>;
+}
+
+/// Whether `callee(arguments)` is one of the forms of ADR 0350 §2.1, rewritten by checkFormat.
+fn isFormatCall(c: borrow mut Checker, callee: u32, arguments: Range) -> Result<bool, AllocError> {
+    var target = none();
+    var member = none();
+    match (c.front.ast.exprs[callee as usize]) {
+        ExprNode.Member(t, m) => {
+            target = t;
+            member = m;
+        }
+        _ => { return Ok(false); }
+    }
+    if (arguments.count == 0) {
+        return Ok(false);
+    }
+    let name = c.name(c.front.ast.idents[member as usize].symbol);
+    let console = sameText(name, "formatLine") || sameText(name, "formatError") || sameText(name, "formatErrorLine");
+    if (!console && !sameText(name, "format")) {
+        return Ok(false);
+    }
+    let first = c.front.ast.at(arguments, 0);
+    let literal = match (c.front.ast.exprs[first as usize]) {
+        ExprNode.StringLiteral(_) => true,
+        _ => false,
+    };
+    let owner = formatOwner(c, target)?;
+    if (console) {
+        return Ok(owner == 1); // a `formatLine` of another type is its own method
+    }
+    // `Console.format` and `String.format` are always the forms; another receiver's `format` is one when its first
+    // argument is a string literal: a method of a program's own named `format` keeps a template that is not one.
+    return Ok(owner != 0 || literal);
+}
+
+/// 1 when `target` is the name `Console`, 2 when it is the type `String`, else 0.
+fn formatOwner(c: borrow mut Checker, target: u32) -> Result<u32, AllocError> {
+    let ident = match (c.front.ast.exprs[target as usize]) {
+        ExprNode.Name(i, types) => if (types.count == 0) i else none(),
+        _ => none(),
+    };
+    if (ident == none()) {
+        return Ok(0);
+    }
+    let symbol = c.front.ast.idents[ident as usize].symbol;
+    let local = match (c.lookup(symbol)?) {
+        Entity.Local(_) => true,
+        _ => false,
+    };
+    if (local) {
+        return Ok(0);
+    }
+    if (sameText(c.name(symbol), "Console")) {
+        return Ok(1);
+    }
+    if (sameText(c.name(symbol), "String")) {
+        return Ok(2);
+    }
+    return Ok(0);
+}
+
+/// N0367 at `start..end`.
+fn templateError(c: borrow mut Checker, start: u32, end: u32, text: StringView) -> Result<void, AllocError> {
+    var message = Vector<u8>.create();
+    appendText(mut message, text)?;
+    return c.error(badTemplate(), start, end, message);
+}
+
+/// A rewritten `format` call (ADR 0350 §2.5), checked: the value of its block.
+fn checkFormat(c: borrow mut Checker, callee: u32, arguments: Range, span: Span) -> Result<u32, AllocError> {
+    var target = none();
+    var member = none();
+    match (c.front.ast.exprs[callee as usize]) {
+        ExprNode.Member(t, m) => {
+            target = t;
+            member = m;
+        }
+        _ => { return c.errorResult(span.start, span.end); }
+    }
+    let owner = formatOwner(c, target)?;
+    let memberName = c.name(c.front.ast.idents[member as usize].symbol);
+    let line = sameText(memberName, "formatLine") || sameText(memberName, "formatErrorLine");
+    let toError = sameText(memberName, "formatError") || sameText(memberName, "formatErrorLine");
+    let template = c.front.ast.at(arguments, 0);
+    let templateSpan = c.front.ast.exprSpans[template as usize];
+    let literal = match (c.front.ast.exprs[template as usize]) {
+        ExprNode.StringLiteral(r) => r,
+        _ => Range { start: 0, count: none() },
+    };
+    if (literal.count == none()) {
+        templateError(
+            c,
+            templateSpan.start,
+            templateSpan.end,
+            "a 'format' template is a string literal, written in the call: its holes are checked against the values (ADR 0350 §2.1)",
+        )?;
+        checkArgumentsLoosely(c, arguments)?;
+        return c.errorResult(span.start, span.end);
+    }
+    var pieces = Vector<FormatPiece>.create();
+    var holes = Vector<FormatHole>.create();
+    if (!parseTemplate(c, literal, templateSpan, mut pieces, mut holes)?) {
+        checkArgumentsLoosely(c, arguments)?;
+        return c.errorResult(span.start, span.end);
+    }
+    // Each hole's value: `{name}` a name in scope, `{}` the next value.
+    var values = Vector<u32>.create();
+    var next: u32 = 1;
+    var failed = false;
+    for (h in 0..holes.length) {
+        let hole = holes[h];
+        if (hole.nameEnd > hole.nameStart) {
+            var nameBytes = Vector<u8>.create();
+            appendBytes(mut nameBytes, c.front.ast.textOf(literal)[hole.nameStart..hole.nameEnd])?;
+            let symbol = c.intern(StringView.fromUtf8(nameBytes.view()) ?? "")?;
+            let ident = c.front.ast.addIdent(
+                Ident { symbol: symbol, start: hole.start, end: hole.end, missing: false },
+            )?;
+            values.push(c.front.ast.addExpr(ExprNode.Name(ident, emptyRange()), hole.start, hole.end)?)?;
+        } else if (next < arguments.count) {
+            values.push(c.front.ast.at(arguments, next))?;
+            next += 1;
+        } else {
+            templateError(
+                c,
+                hole.start,
+                hole.end,
+                "this hole has no value: the call gives fewer values than the template has '{}' holes",
+            )?;
+            failed = true;
+        }
+    }
+    if (next < arguments.count) {
+        let extra = c.front.ast.at(arguments, next);
+        let extraSpan = c.front.ast.exprSpans[extra as usize];
+        var message = Vector<u8>.create();
+        appendText(mut message, "no hole takes this value: the template has ")?;
+        appendDecimal(mut message, (next - 1) as u64)?;
+        appendText(mut message, " '{}' hole")?;
+        if (next != 2) {
+            message.push('s')?;
+        }
+        appendText(mut message, " and the call gives more values")?;
+        c.error(badTemplate(), extraSpan.start, extraSpan.end, message)?;
+        failed = true;
+    }
+    if (failed) {
+        checkArgumentsLoosely(c, arguments)?;
+        return c.errorResult(span.start, span.end);
+    }
+    // The statements of the block.
+    let at = span;
+    var statements = Vector<u32>.create();
+    let runName = c.intern("format_run__")?;
+    var textName = none();
+    var start = none();
+    var sinkRun = false; // a `TextSink`'s run, which ends with nothing
+    if (owner == 1) {
+        start = callOf(c, "ConsoleText", if (toError) "errors" else "output", Vector<u32>.create(), at)?;
+    } else {
+        var destination = none();
+        if (owner == 2) {
+            textName = c.intern("format_text__")?;
+            let created = callOf(c, "String", "create", Vector<u32>.create(), at)?;
+            statements.push(localOf(c, LocalKind.Var, textName, created, at)?)?;
+            destination = c.front.ast.addExpr(ExprNode.MutArg(nameOf(c, textName, at)?), at.start, at.end)?;
+            start = callOf(c, "FormatRun", "start", one(destination)?, at)?;
+        } else {
+            // The destination's type says how it is written: a `FormatTarget` through a `FormatRun`, a `Writer`
+            // through a `WriterTarget` (ADR 0350 §2.4). Found by a trial check, as inference finds an argument's type.
+            let mark = diagnosticsMark(c);
+            let trial = synth(c, target, none())?;
+            let erroneous = diagnosticsMark(c) > mark || c.isBottom(trial);
+            dropDiagnosticsSince(c, mark);
+            if (erroneous) {
+                let _ = synth(c, target, none())?; // its errors, once
+                checkArgumentsLoosely(c, arguments)?;
+                return c.errorResult(span.start, span.end);
+            }
+            let t = c.typeOf(trial);
+            let reference = c.types.is(t, TypeKind.Reference) && !c.types.isStringView(t) && !c.types.isSlice(t);
+            let shown = if (reference) c.types.info(t).pointee else t;
+            let targetSpan = c.front.ast.exprSpans[target as usize];
+            let putName = c.intern("put")?;
+            let writeName = c.intern("write")?;
+            let put = findMethod(c, shown, putName, targetSpan)?;
+            // 1 a `FormatTarget` (its `put` returns a Result), 3 a `TextSink` (its `put` returns nothing), 2 a
+            // `Writer`, 0 none of them.
+            var kind: u32 = 0;
+            if (put != none()) {
+                kind = if (c.types.is(c.hir.functions[put as usize].returnType, TypeKind.Void)) 3 else 1;
+            } else if (findMethod(c, shown, writeName, targetSpan)? != none()) {
+                kind = 2;
+            }
+            sinkRun = kind == 3;
+            if (kind == 0) {
+                var message = Vector<u8>.create();
+                appendText(mut message, "'format' cannot write to a ")?;
+                appendQuotedType(mut message, c, shown)?;
+                appendText(
+                    mut message,
+                    ": a destination implements 'FormatTarget' (as 'String' and 'Vector<u8>' do), 'TextSink' (as 'TextWriter' does) or 'Writer' (ADR 0350 §2.4)",
+                )?;
+                c.error(notFormatTarget(), targetSpan.start, targetSpan.end, message)?;
+                checkArgumentsLoosely(c, arguments)?;
+                return c.errorResult(span.start, span.end);
+            }
+            destination = if (reference) target else c.front.ast.addExpr(
+                ExprNode.MutArg(target),
+                targetSpan.start,
+                targetSpan.end,
+            )?;
+            let runType = if (kind == 1) "FormatRun" else if (kind == 3) "SinkRun" else "WriterTarget";
+            let begin = if (kind == 2) "over" else "start";
+            start = callOf(c, runType, begin, one(destination)?, at)?;
+        }
+    }
+    statements.push(localOf(c, LocalKind.Var, runName, start, at)?)?;
+    // A value with a call in it is computed first, into a local, as a call's arguments are before the call: what
+    // it prints or changes comes before any of the template's text. A name, a field or a literal is shown where it is.
+    var used = Vector<u32>.create();
+    for (h in 0..values.length) {
+        let v = values[h];
+        if (!hasCall(c, v)) {
+            used.push(v)?;
+            continue;
+        }
+        var nameText = Vector<u8>.create();
+        appendText(mut nameText, "format_value_")?;
+        appendDecimal(mut nameText, h as u64)?;
+        let symbol = c.intern(StringView.fromUtf8(nameText.view()) ?? "format_value")?;
+        let valueSpan = c.front.ast.exprSpans[v as usize];
+        statements.push(localOf(c, LocalKind.Let, symbol, v, valueSpan)?)?;
+        used.push(nameOf(c, symbol, valueSpan)?)?;
+    }
+    for (p in 0..pieces.length) {
+        if (pieces[p].hole == none()) {
+            statements.push(putOf(c, runName, pieces[p].text.view(), at)?)?;
+            continue;
+        }
+        let h = pieces[p].hole;
+        let shown = showOf(c, runName, values[h as usize], used[h as usize], holes[h as usize], literal)?;
+        if (shown == none()) {
+            failed = true;
+            continue;
+        }
+        statements.push(c.front.ast.addStmt(StmtNode.Expression(shown), at.start, at.end)?)?;
+    }
+    if (line) {
+        statements.push(putOf(c, runName, "\n".bytes(), at)?)?;
+    }
+    if (failed) {
+        return c.errorResult(span.start, span.end);
+    }
+    let runRef = nameOf(c, runName, at)?;
+    let ended = c.front.ast.addExpr(ExprNode.Call(
+        memberOf(c, runRef, "end", at)?,
+        emptyRange(),
+    ), at.start, at.end)?;
+    var final = ended;
+    if (owner == 2) {
+        // `String.format`: the new string, or the run's error (lib/core's Show.finished).
+        var parts = Vector<u32>.create();
+        parts.push(ended)?;
+        parts.push(nameOf(c, textName, at)?)?;
+        final = callOf(c, "Show", "finished", parts, at)?;
+    }
+    // `Console`'s run ends with nothing (`void`): a statement, since a `void` block yields no value.
+    let last = if (owner == 1 || sinkRun) StmtNode.Expression(final) else StmtNode.Value(final);
+    statements.push(c.front.ast.addStmt(last, at.start, at.end)?)?;
+    let list = c.front.ast.list(statements)?;
+    let block = c.front.ast.addStmt(StmtNode.Block(list), at.start, at.end)?;
+    var branches = BranchType {
+        typ: none(),
+        deferred: Vector<DeferredBranch>.create(),
+        scopes: Vector<Vector<ScopeEntry>>.create(),
+    };
+    let body = checkValueBlock(c, block, mut branches)?;
+    let typ = if (branches.typ == none()) c.types.voidType else branches.typ;
+    return c.expr(HirExpr.StmtValue(body), typ, span.start, span.end);
+}
+
+/// How the value `value` is shown at `hole`: the call, or none after an error.
+fn showOf(
+    c: borrow mut Checker,
+    run: u32,
+    value: u32,
+    used: u32,
+    hole: FormatHole,
+    literal: Range,
+) -> Result<u32, AllocError> {
+    let valueSpan = c.front.ast.exprSpans[value as usize];
+    let at = Span { start: hole.start, end: hole.end };
+    let mark = diagnosticsMark(c);
+    let trial = synth(c, value, none())?;
+    let erroneous = diagnosticsMark(c) > mark || c.isBottom(trial);
+    dropDiagnosticsSince(c, mark);
+    if (erroneous) {
+        let _ = synth(c, value, none())?; // its errors, once
+        return Ok(none());
+    }
+    let t = c.typeOf(trial);
+    let spec = specOf(c, hole, at)?;
+    var arguments = Vector<u32>.create();
+    arguments.push(c.front.ast.addExpr(ExprNode.MutArg(nameOf(c, run, at)?), at.start, at.end)?)?;
+    let payload = c.types.optionType(t);
+    let pointee = if (c.types.is(
+        t,
+        TypeKind.Reference,
+    ) && !c.types.isStringView(t) && !c.types.isSlice(t)) c.types.info(t).pointee else t;
+    // What kind of value it is, for the spec's check: 1 text, 2 integer, 3 float, 4 bool, 0 a program's own.
+    var kind: u32 = 0;
+    var helper = "";
+    if (c.types.isStringView(t)) {
+        kind = 1;
+        helper = "text";
+    } else if (isByteStringViewType(c, t)) {
+        kind = 1;
+        helper = "bytes";
+    } else if (payload != none() && c.types.isStringView(payload)) {
+        kind = 1;
+        helper = "optionalText";
+    } else if (payload != none()) {
+        helper = "optional";
+        kind = shownKind(c, payload);
+    } else {
+        kind = shownKind(c, pointee);
+    }
+    if (!specFits(c, hole, kind, t)?) {
+        return Ok(none());
+    }
+    if (helper.length > 0) {
+        let given = if (sameText(helper.bytes(), "optional")) c.front.ast.addExpr(
+            ExprNode.Borrow(false, used),
+            valueSpan.start,
+            valueSpan.end,
+        )? else used;
+        if (sameText(helper.bytes(), "optional")) {
+            let displayName = c.intern("display")?;
+            if (findMethod(c, payload, displayName, valueSpan)? == none()) {
+                notShown(c, payload, valueSpan)?;
+                return Ok(none());
+            }
+        }
+        arguments.push(given)?;
+        arguments.push(spec)?;
+        return callOf(c, "Show", helper, arguments, at);
+    }
+    let displayName = c.intern("display")?;
+    if (findMethod(c, pointee, displayName, valueSpan)? == none()) {
+        notShown(c, pointee, valueSpan)?;
+        return Ok(none());
+    }
+    arguments.push(spec)?;
+    let callee = memberOf(c, used, "display", at)?;
+    let list = c.front.ast.list(arguments)?;
+    return c.front.ast.addExpr(ExprNode.Call(callee, list), at.start, at.end);
+}
+
+/// Whether evaluating `e` may call something (or await, or run a block): such a value is computed before the
+/// template's text is written.
+fn hasCall(c: borrow Checker, e: u32) -> bool => match (c.front.ast.exprs[e as usize]) {
+    ExprNode.IntLiteral(_, _) => false,
+    ExprNode.FloatLiteral(_, _) => false,
+    ExprNode.StringLiteral(_) => false,
+    ExprNode.CharLiteral(_) => false,
+    ExprNode.BoolLiteral(_) => false,
+    ExprNode.NullLiteral => false,
+    ExprNode.Name(_, _) => false,
+    ExprNode.This => false,
+    ExprNode.Paren(inner) => hasCall(c, inner),
+    ExprNode.Unary(_, operand) => hasCall(c, operand),
+    ExprNode.Binary(left, _, right) => hasCall(c, left) || hasCall(c, right),
+    ExprNode.Cast(operand, _) => hasCall(c, operand),
+    ExprNode.Member(target, _) => hasCall(c, target),
+    ExprNode.Index(target, index) => hasCall(c, target) || hasCall(c, index),
+    ExprNode.Borrow(_, operand) => hasCall(c, operand),
+    ExprNode.Deref(operand) => hasCall(c, operand),
+    _ => true,
+};
+
+/// N0368: a value whose type has no `Display`.
+fn notShown(c: borrow mut Checker, typ: u32, span: Span) -> Result<void, AllocError> {
+    var message = Vector<u8>.create();
+    appendQuotedType(mut message, c, typ)?;
+    appendText(
+        mut message,
+        " cannot be shown: implement 'Display' for it (lib/core; ADR 0350 §2.3), or write the part you want shown",
+    )?;
+    return c.error(cannotShow(), span.start, span.end, message);
+}
+
+/// 2 integer, 3 float, 4 bool, 1 a text value (`String`, `ByteString`), 0 a program's own.
+fn shownKind(c: borrow Checker, t: u32) -> u32 {
+    if (c.types.is(t, TypeKind.Integer)) {
+        return 2;
+    }
+    if (c.types.is(t, TypeKind.Float)) {
+        return 3;
+    }
+    if (c.types.is(t, TypeKind.Bool)) {
+        return 4;
+    }
+    if (c.types.isString(t) || c.types.isStringView(t) || isByteStringType(c, t)) {
+        return 1;
+    }
+    return 0;
+}
+
+/// Whether the hole's spec fits a built-in value (N0368 if not): a radix or `c` for integers, a precision for
+/// floats, neither for text or `bool`. A program's own type takes any spec.
+fn specFits(c: borrow mut Checker, hole: FormatHole, kind: u32, t: u32) -> Result<bool, AllocError> {
+    var asked = "";
+    if (hole.radix != 10 && kind != 2 && kind != 0) {
+        asked = "a radix ('x', 'X', 'o', 'b')";
+    } else if (hole.character && kind != 2 && kind != 0) {
+        asked = "'c'";
+    } else if (hole.precision >= 0 && kind != 3 && kind != 0) {
+        asked = "a precision";
+    } else if (hole.zeros && kind != 2 && kind != 3 && kind != 0) {
+        asked = "zeros";
+    } else if (hole.character && hole.radix != 10) {
+        asked = "'c' with a radix";
+    }
+    if (asked.length == 0) {
+        return Ok(true);
+    }
+    var message = Vector<u8>.create();
+    appendText(mut message, "this hole asks for ")?;
+    appendText(mut message, asked)?;
+    appendText(mut message, ", which does not apply to the type ")?;
+    appendQuotedType(mut message, c, t)?;
+    appendText(mut message, " (ADR 0350 §2.3)")?;
+    c.error(cannotShow(), hole.start, hole.end, message)?;
+    return Ok(false);
+}
+
+/// The hole's `FormatSpec`: `FormatSpec.plain()` for `{}`, else `FormatSpec.of(…)` with every part.
+fn specOf(c: borrow mut Checker, hole: FormatHole, at: Span) -> Result<u32, AllocError> {
+    if (hole.plain) {
+        return callOf(c, "FormatSpec", "plain", Vector<u32>.create(), at);
+    }
+    var parts = Vector<u32>.create();
+    parts.push(intOf(c, hole.width as u64, at)?)?;
+    parts.push(intOf(c, hole.fill as u64, at)?)?;
+    parts.push(intOf(c, hole.align as u64, at)?)?;
+    if (hole.precision < 0) {
+        let one = intOf(c, 1, at)?;
+        parts.push(c.front.ast.addExpr(ExprNode.Unary(UnaryOp.Negate, one), at.start, at.end)?)?;
+    } else {
+        parts.push(intOf(c, truncate<u64>(hole.precision), at)?)?;
+    }
+    parts.push(intOf(c, hole.radix as u64, at)?)?;
+    parts.push(c.front.ast.addExpr(ExprNode.BoolLiteral(hole.upper), at.start, at.end)?)?;
+    parts.push(c.front.ast.addExpr(ExprNode.BoolLiteral(hole.zeros), at.start, at.end)?)?;
+    parts.push(c.front.ast.addExpr(ExprNode.BoolLiteral(hole.character), at.start, at.end)?)?;
+    return callOf(c, "FormatSpec", "of", parts, at);
+}
+
+// ---- the syntax the rewrite makes ----
+
+fn identOf(c: borrow mut Checker, symbol: u32, at: Span) -> Result<u32, AllocError> =>
+    c.front.ast.addIdent(Ident { symbol: symbol, start: at.start, end: at.end, missing: false });
+
+fn nameOf(c: borrow mut Checker, symbol: u32, at: Span) -> Result<u32, AllocError> {
+    let ident = identOf(c, symbol, at)?;
+    return c.front.ast.addExpr(ExprNode.Name(ident, emptyRange()), at.start, at.end);
+}
+
+fn memberOf(c: borrow mut Checker, target: u32, name: StringView, at: Span) -> Result<u32, AllocError> {
+    let symbol = c.intern(name)?;
+    let ident = identOf(c, symbol, at)?;
+    return c.front.ast.addExpr(ExprNode.Member(target, ident), at.start, at.end);
+}
+
+/// `Owner.name(arguments)`.
+fn callOf(
+    c: borrow mut Checker,
+    owner: StringView,
+    name: StringView,
+    arguments: Vector<u32>,
+    at: Span,
+) -> Result<u32, AllocError> {
+    let ownerSymbol = c.intern(owner)?;
+    let ownerName = nameOf(c, ownerSymbol, at)?;
+    let callee = memberOf(c, ownerName, name, at)?;
+    let list = c.front.ast.list(arguments)?;
+    return c.front.ast.addExpr(ExprNode.Call(callee, list), at.start, at.end);
+}
+
+fn one(e: u32) -> Result<Vector<u32>, AllocError> {
+    var v = Vector<u32>.create();
+    v.push(e)?;
+    return Ok(v);
+}
+
+fn intOf(c: borrow mut Checker, value: u64, at: Span) -> Result<u32, AllocError> =>
+    c.front.ast.addExpr(ExprNode.IntLiteral(value, IntSuffix.None), at.start, at.end);
+
+fn localOf(c: borrow mut Checker, kind: LocalKind, symbol: u32, value: u32, at: Span) -> Result<u32, AllocError> {
+    let ident = identOf(c, symbol, at)?;
+    return c.front.ast.addStmt(StmtNode.Local(kind, ident, none(), value), at.start, at.end);
+}
+
+/// `run.put("text");`
+fn putOf(c: borrow mut Checker, run: u32, text: Slice<u8>, at: Span) -> Result<u32, AllocError> {
+    let range = c.front.ast.addText(text)?;
+    let literal = c.front.ast.addExpr(ExprNode.StringLiteral(range), at.start, at.end)?;
+    let runRef = nameOf(c, run, at)?;
+    let callee = memberOf(c, runRef, "put", at)?;
+    let list = c.front.ast.list(one(literal)?)?;
+    let call = c.front.ast.addExpr(ExprNode.Call(callee, list), at.start, at.end)?;
+    return c.front.ast.addStmt(StmtNode.Expression(call), at.start, at.end);
+}
+
+// ---- the template ----
+
+/// Parses the template `literal` (its decoded text) into pieces and holes, with the source between the quotes saying
+/// which braces were written `\{` or `\}` (text) and where each is. False after an error (N0367).
+fn parseTemplate(
+    c: borrow mut Checker,
+    literal: Range,
+    span: Span,
+    pieces: borrow mut Vector<FormatPiece>,
+    holes: borrow mut Vector<FormatHole>,
+) -> Result<bool, AllocError> {
+    // Each brace of the decoded text, in order: whether it was escaped, and its source offset.
+    var escaped = Vector<bool>.create();
+    var offsets = Vector<u32>.create();
+    var raw = false;
+    if (c.file != none() && (c.file as usize) < c.fileTexts.length) {
+        let text = c.fileTexts[c.file as usize].view();
+        let end = if ((span.end as usize) <= text.length) span.end as usize else text.length;
+        raw = isRawLiteralAt(text, span.start as usize);
+        var i = span.start as usize + 1;
+        while (i < end) {
+            let b = text[i];
+            if (b == '\\' && !raw && i + 1 < end) {
+                let n = text[i + 1];
+                if (n == '{' || n == '}') {
+                    escaped.push(true)?;
+                    offsets.push(truncate<u32>(i))?;
+                    i += 2;
+                    continue;
+                }
+                if (n == 'u') {
+                    // `\u{7B}` is a brace written as an escape: text.
+                    var j = i + 2;
+                    var value: u32 = 0;
+                    if (j < end && text[j] == '{') {
+                        j += 1;
+                        while (j < end && text[j] != '}') {
+                            value = value * 16 + formatHexValue(text[j]);
+                            j += 1;
+                        }
+                    }
+                    if (value == 0x7B || value == 0x7D) {
+                        escaped.push(true)?;
+                        offsets.push(truncate<u32>(i))?;
+                    }
+                    i = j + 1;
+                    continue;
+                }
+                i += 2;
+                continue;
+            }
+            if (b == '{' || b == '}') {
+                escaped.push(false)?;
+                offsets.push(truncate<u32>(i))?;
+            }
+            i += 1;
+        }
+    }
+    var decoded = Vector<u8>.create();
+    appendBytes(mut decoded, c.front.ast.textOf(literal))?;
+    let d = decoded.view();
+    var current = Vector<u8>.create();
+    var brace: usize = 0; // the next brace's index in escaped and offsets
+    var i: usize = 0;
+    while (i < d.length) {
+        let ch = d[i];
+        if (ch != '{' && ch != '}') {
+            current.push(ch)?;
+            i += 1;
+            continue;
+        }
+        let isEscaped = brace < escaped.length && escaped[brace];
+        let offset = if (brace < offsets.length) offsets[brace] else span.start;
+        brace += 1;
+        if (isEscaped) {
+            current.push(ch)?;
+            i += 1;
+            continue;
+        }
+        if (raw && i + 1 < d.length && d[i + 1] == ch) {
+            current.push(ch)?; // `{{` and `}}` in a raw literal
+            brace += 1;
+            i += 2;
+            continue;
+        }
+        if (ch == '}') {
+            let message = if (raw) "a '}' that closes no hole: write '}}' for the brace itself"
+                else "a '}' that closes no hole: write '\\}' for the brace itself";
+            templateError(c, offset, offset + 1, message)?;
+            return Ok(false);
+        }
+        // A hole: up to the next brace, which closes it.
+        var j = i + 1;
+        while (j < d.length && d[j] != '{' && d[j] != '}') {
+            j += 1;
+        }
+        let closeOffset = if (brace < offsets.length) offsets[brace] + 1 else span.end;
+        if (j >= d.length || d[j] != '}') {
+            let message =
+                if (raw) "a '{' that opens no hole: a hole is '{}' or '{name:spec}', and the brace itself is '{{'"
+                    else "a '{' that opens no hole: a hole is '{}' or '{name:spec}', and the brace itself is '\\{'";
+            templateError(c, offset, offset + 1, message)?;
+            return Ok(false);
+        }
+        brace += 1;
+        var hole = FormatHole {
+            start: offset,
+            end: if (closeOffset > offset) closeOffset else offset + 1,
+            nameStart: i + 1,
+            nameEnd: i + 1,
+            plain: true,
+            width: 0,
+            fill: 32,
+            align: 0,
+            precision: -1,
+            radix: 10,
+            upper: false,
+            zeros: false,
+            character: false,
+        };
+        if (!parseHole(c, d[(i + 1)..j], i + 1, mut hole)?) {
+            return Ok(false);
+        }
+        if (current.length > 0) {
+            pieces.push(FormatPiece { hole: none(), text: current })?;
+            current = Vector<u8>.create();
+        }
+        pieces.push(FormatPiece { hole: truncate<u32>(holes.length), text: Vector<u8>.create() })?;
+        holes.push(hole)?;
+        i = j + 1;
+    }
+    if (current.length > 0) {
+        pieces.push(FormatPiece { hole: none(), text: current })?;
+    }
+    return Ok(true);
+}
+
+fn formatHexValue(b: u8) -> u32 {
+    if (b >= '0' && b <= '9') {
+        return (b - '0') as u32;
+    }
+    if (b >= 'a' && b <= 'f') {
+        return (b - 'a') as u32 + 10;
+    }
+    if (b >= 'A' && b <= 'F') {
+        return (b - 'A') as u32 + 10;
+    }
+    return 0;
+}
+
+/// A hole's inside, `name:spec` (each part may be missing), at `base` in the decoded text.
+fn parseHole(
+    c: borrow mut Checker,
+    inside: Slice<u8>,
+    base: usize,
+    hole: borrow mut FormatHole,
+) -> Result<bool, AllocError> {
+    var i: usize = 0;
+    if (i < inside.length && isNameStart(inside[i])) {
+        while (i < inside.length && isNamePart(inside[i])) {
+            i += 1;
+        }
+        hole.nameStart = base;
+        hole.nameEnd = base + i;
+    }
+    if (i == inside.length) {
+        return Ok(true);
+    }
+    if (inside[i] != ':') {
+        templateError(
+            c,
+            hole.start,
+            hole.end,
+            "a hole is '{}', '{name}' or either with a spec after ':', as '{:x}' or '{total:>8.2}' (ADR 0350 §2.2)",
+        )?;
+        return Ok(false);
+    }
+    i += 1;
+    hole.plain = false;
+    // Fill and alignment: a character before '<', '>' or '^', or the alignment alone.
+    let fillLength = utf8Length(inside, i);
+    if (i + fillLength < inside.length && isAlign(inside[i + fillLength])) {
+        hole.fill = decodeScalar(inside, i, fillLength);
+        hole.align = alignOf(inside[i + fillLength]);
+        i += fillLength + 1;
+    } else if (i < inside.length && isAlign(inside[i])) {
+        hole.align = alignOf(inside[i]);
+        i += 1;
+    }
+    if (i < inside.length && inside[i] == '0') {
+        hole.zeros = true;
+        i += 1;
+    }
+    var width: u64 = 0;
+    while (i < inside.length && inside[i] >= '0' && inside[i] <= '9') {
+        width = width * 10 + (inside[i] - '0') as u64;
+        if (width > 65535) {
+            templateError(c, hole.start, hole.end, "a hole's width is at most 65535")?;
+            return Ok(false);
+        }
+        i += 1;
+    }
+    hole.width = truncate<u32>(width);
+    if (i < inside.length && inside[i] == '.') {
+        i += 1;
+        var precision: u64 = 0;
+        var digits = 0;
+        while (i < inside.length && inside[i] >= '0' && inside[i] <= '9') {
+            precision = precision * 10 + (inside[i] - '0') as u64;
+            if (precision > 1000) {
+                templateError(c, hole.start, hole.end, "a hole's precision is at most 1000")?;
+                return Ok(false);
+            }
+            digits += 1;
+            i += 1;
+        }
+        if (digits == 0) {
+            templateError(
+                c,
+                hole.start,
+                hole.end,
+                "a '.' in a hole's spec is followed by the digits after the point, as '{:.2}'",
+            )?;
+            return Ok(false);
+        }
+        hole.precision = truncate<i32>(precision);
+    }
+    if (i < inside.length) {
+        let kind = inside[i];
+        if (kind == 'x') {
+            hole.radix = 16;
+        } else if (kind == 'X') {
+            hole.radix = 16;
+            hole.upper = true;
+        } else if (kind == 'o') {
+            hole.radix = 8;
+        } else if (kind == 'b') {
+            hole.radix = 2;
+        } else if (kind == 'c') {
+            hole.character = true;
+        } else {
+            i = inside.length + 1; // reported below
+        }
+        i += 1;
+    }
+    if (i != inside.length) {
+        templateError(
+            c,
+            hole.start,
+            hole.end,
+            "this hole's spec does not parse: it is fill and alignment ('*>'), '0', the width, '.' and the precision, then 'x', 'X', 'o', 'b' or 'c', each if wanted (ADR 0350 §2.2)",
+        )?;
+        return Ok(false);
+    }
+    return Ok(true);
+}
+
+fn isAlign(b: u8) -> bool => b == '<' || b == '>' || b == '^';
+
+fn alignOf(b: u8) -> u8 => if (b == '<') 1 else if (b == '>') 2 else 3;
+
+/// The length of the UTF-8 character at `i` (1 at the end or for a stray byte).
+fn utf8Length(bytes: Slice<u8>, i: usize) -> usize {
+    if (i >= bytes.length) {
+        return 1;
+    }
+    let b = bytes[i];
+    let n: usize = if (b < 0x80) 1 else if (b >= 0xF0) 4 else if (b >= 0xE0) 3 else if (b >= 0xC0) 2 else 1;
+    return if (i + n <= bytes.length) n else 1;
+}
+
+/// The Unicode scalar value of the `length` UTF-8 bytes at `i`.
+fn decodeScalar(bytes: Slice<u8>, i: usize, length: usize) -> u32 {
+    if (length == 1) {
+        return bytes[i] as u32;
+    }
+    var value: u32 = (bytes[i] as u32) & (if (length == 2) 0x1Fu32 else if (length == 3) 0x0Fu32 else 0x07u32);
+    for (k in 1..length) {
+        value = (value << 6) | ((bytes[i + k] as u32) & 0x3F);
+    }
+    return value;
+}

@@ -1,0 +1,9 @@
+// ADR 0350 §2.6: `format` on a receiver that is neither a `FormatTarget`, a `TextSink` nor a `Writer` (N0369).
+struct Ledger {
+    total: u64;
+}
+
+fn main() {
+    var ledger = Ledger { total: 0 };
+    ledger.format("{}", 1); // error[N0369]
+}

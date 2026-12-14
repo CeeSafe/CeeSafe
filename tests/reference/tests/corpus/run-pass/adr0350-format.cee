@@ -1,0 +1,131 @@
+// ADR 0350: `format` into each destination, and the template's forms. A `String` given as a `borrow mut String`, a
+// new one from `String.format`, a `Vector<u8>`, a `File` through `WriterTarget` (300 bytes: more than its 256-byte
+// buffer, so one write when it fills and one at the end), a `TextWriter` of 8 bytes that cuts (7 bytes and the zero;
+// `truncated()`), a program's own `TextSink` (it counts 11 characters of "Zoë at 3.25"), and `Console`. A program's own
+// `Display` (Point) honours the width by padding its text, and shows its `StringView` field through `Show.text`.
+// `{name}` takes a name in scope; `\{`, `\}` and `\u{7B}` are braces in an ordinary literal, `{{` and `}}` in a raw
+// one. A value is borrowed, not moved: `owner` is used after it is shown. `{:c}` of a value that is no character
+// shows U+FFFD.
+
+struct Point<region r> {
+    label: StringView;
+    x: i32;
+    y: i32;
+}
+
+impl<region r> Display for Point<r> {
+    fn display<S: TextSink>(borrow this, out: borrow mut S, spec: FormatSpec) {
+        var text = String.create();
+        text.format("{}({}, {})", this.label, this.x, this.y)!;
+        Show.text(out, text.view(), spec);
+    }
+}
+
+struct Counter {
+    characters: u32;
+}
+
+impl TextSink for Counter {
+    fn put(borrow mut this, text: StringView) {
+        this.characters += Show.characters(text.bytes());
+    }
+}
+
+fn describe(out: borrow mut String, name: StringView, age: u32) -> Result<void, AllocError> {
+    out.format("user {} is {} years old", name, age)?;
+    return Ok();
+}
+
+fn throughFile() -> Result<usize, IoError> {
+    let dir = Directory.temporary()?;
+    var name = String.create();
+    name.append(dir.view())!;
+    name.append("/formatted")!;
+    {
+        var f = File.create(name.view())?;
+        let line = "0123456789012345678901234567890123456789012345678";
+        for (k in 0..6) {
+            f.format("{}:{}\n", k, line)?; // 52 bytes a line, gathered in the buffer
+        }
+        f.format("{:>300}", "end")?; // 300 bytes at once: past the buffer
+    }
+    var all = Vector<u8>.create();
+    var f = File.open(name.view())?;
+    let n = f.readToEnd(mut all)?;
+    File.remove(name.view())?;
+    Directory.remove(dir.view())?;
+    Console.formatLine(
+        "file starts {} and ends {}",
+        StringView.fromUtf8(all[..2]) ?? "?",
+        StringView.fromUtf8(all[(n - 3)..]) ?? "?",
+    );
+    return Ok(n);
+}
+
+fn main() {
+    var s = String.create();
+    describe(mut s, "Zoë", 42)!;
+    Console.writeLine(s.view());
+
+    let crc: u32 = 0xbeef;
+    let hex = String.format("{:08x}|{:X}|{:#<6}", crc, crc, 7)!;
+    Console.writeLine(hex.view());
+
+    var bytes = Vector<u8>.create();
+    bytes.format("{}+{}={}", 2, 3, 2 + 3)!;
+    Console.writeLine(StringView.fromUtf8(bytes.view()) ?? "?");
+
+    Console.formatLine("file has {} bytes", throughFile()!);
+
+    var buffer = [0u8; 8];
+    var w = TextWriter.create(mut buffer[..]);
+    w.format("{}-{}", 12345, 67890);
+    Console.formatLine(
+        "writer kept '{}' of {}, cut: {}",
+        StringView.fromUtf8(w.written()) ?? "?",
+        w.wanted(),
+        w.truncated(),
+    );
+
+    var counter = Counter { characters: 0 };
+    let who = "Zoë";
+    counter.format("{who} at {:.2}", 3.25);
+    Console.formatLine("counted {}", counter.characters);
+
+    let p = Point { label: "p", x: 3, y: -4 };
+    Console.formatLine("[{}] [{:>10}] [{p:*<10}]", p, p);
+
+    var owner = String.create();
+    owner.append("kept")!;
+    Console.formatLine("{owner} {}", owner);
+    Console.writeLine(owner.view());
+
+    Console.formatLine("\{literal\} \u{7B}too\u{7D} {}", 1);
+    Console.formatLine(
+        """
+        raw {{braces}} and {}
+        """,
+        2.5,
+    );
+    Console.formatLine("[{:c}] [{:c}] [{:3c}]", -1, 0x110000, 0x1F600);
+    Console.format("no newline {}", "here");
+    Console.formatLine("");
+    Console.formatError("to standard error {}", 1);
+    Console.formatErrorLine(" and its line {}", 2);
+    Console.formatLine("{}", 0.1 + 0.2);
+}
+// expect-stdout: user Zoë is 42 years old
+// expect-stdout: 0000beef|BEEF|7#####
+// expect-stdout: 2+3=5
+// expect-stdout: file starts 0: and ends end
+// expect-stdout: file has 612 bytes
+// expect-stdout: writer kept '12345-6' of 11, cut: true
+// expect-stdout: counted 11
+// expect-stdout: [p(3, -4)] [  p(3, -4)] [p(3, -4)**]
+// expect-stdout: kept kept
+// expect-stdout: kept
+// expect-stdout: {literal} {too} 1
+// expect-stdout: raw {braces} and 2.5
+// expect-stdout: [�] [�] [  😀]
+// expect-stdout: no newline here
+// expect-stdout: 0.30000000000000004

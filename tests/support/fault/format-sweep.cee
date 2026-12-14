@@ -1,0 +1,96 @@
+// Allocation failure in ADR 0350's `format` (§3, its proposed fault sweep). tools/fault_sweep.py runs this once to
+// count allocation attempts, then once per attempt with that attempt failing. A `format` into a `String` or a
+// `Vector<u8>` answers a failed allocation with AllocError, never a panic, and leaves what it appended a prefix of the
+// whole text, appending nothing after the failure; `String.format` gives the error and no string. The program prints
+// "consistent" and the step it stopped at, or "consistent complete".
+
+/// The whole text both steps write: long enough that the destination grows several times.
+fn expected(into: borrow mut Vector<u8>) {
+    for (k in 0..40) {
+        let digits = [48u8 + truncate<u8>(k / 10), 48u8 + truncate<u8>(k % 10)];
+        match (into.extend(digits[..])) {
+            Ok() => {}
+            Err(_) => { return; }
+        }
+        match (into.extend(": a line of text, then a number;".bytes())) {
+            Ok() => {}
+            Err(_) => { return; }
+        }
+    }
+}
+
+fn prefixOf(bytes: Slice<u8>, whole: Slice<u8>) -> bool {
+    if (bytes.length > whole.length) {
+        return false;
+    }
+    for (k in 0..bytes.length) {
+        if (bytes[k] != whole[k]) {
+            return false;
+        }
+    }
+    return true;
+}
+
+fn intoString(whole: Slice<u8>) -> Result<bool, StringView> {
+    var s = String.create();
+    for (k in 0..40) {
+        match (s.format("{:02}: a line of text, then a number;", k)) {
+            Ok() => {}
+            Err(_) => { return if (prefixOf(s.bytes(), whole)) Ok(false) else Err("string: not a prefix"); }
+        }
+    }
+    return if (s.bytes().length == whole.length && prefixOf(s.bytes(), whole)) Ok(true) else Err("string: wrong");
+}
+
+fn intoVector(whole: Slice<u8>) -> Result<bool, StringView> {
+    var v = Vector<u8>.create();
+    for (k in 0..40) {
+        match (v.format("{:02}: a line of text, then a number;", k)) {
+            Ok() => {}
+            Err(_) => { return if (prefixOf(v.view(), whole)) Ok(false) else Err("vector: not a prefix"); }
+        }
+    }
+    return if (v.length == whole.length && prefixOf(v.view(), whole)) Ok(true) else Err("vector: wrong");
+}
+
+fn newString() -> Result<bool, StringView> {
+    return match (String.format("{} and {:>40}", "a text", 12345)) {
+        Ok(s) => if (s.bytes().length == 51) Ok(true) else Err("new: wrong length"),
+        Err(_) => Ok(false),
+    };
+}
+
+fn report(step: StringView, outcome: Result<bool, StringView>) -> bool {
+    match (outcome) {
+        Ok(true) => { return true; }
+        Ok(false) => {
+            Console.write("consistent ");
+            Console.writeLine(step);
+            return false;
+        }
+        Err(why) => {
+            Console.write("inconsistent ");
+            Console.writeLine(why);
+            return false;
+        }
+    }
+}
+
+fn main() {
+    var whole = Vector<u8>.create();
+    expected(mut whole);
+    if (whole.length != 40 * 34) {
+        Console.writeLine("consistent expected"); // the oracle text itself could not be made
+        return;
+    }
+    if (!report("string", intoString(whole.view()))) {
+        return;
+    }
+    if (!report("vector", intoVector(whole.view()))) {
+        return;
+    }
+    if (!report("new", newString())) {
+        return;
+    }
+    Console.writeLine("consistent complete");
+}

@@ -5416,6 +5416,48 @@ pipe, a standard stream, a slice or a vector. They are in lib/core, so freestand
   the asynchronous interfaces, whose `borrow this` would let two tasks share the buffer. A drop cannot await: an
   `AsyncBufferedWriter` dropped holding bytes panics in a debug build and loses them in a release one.
 
+### 26.31 Checked formatting: `format` and `Display` (ADR 0350)
+
+`dest.format("user {} is {} years old", name, age)` appends text with values in it, checked at compile time.
+
+- The forms: `dest.format(template, values…)` appends to `dest`; `String.format(template, values…) ->
+  Result<String, AllocError>` makes a new string; `Console.format`, `Console.formatLine` write to standard output and
+  `Console.formatError`, `Console.formatErrorLine` to standard error (`void`, as `write` and `writeLine`). The
+  template is a string literal written in the call (N0367). A call `x.format(…)` whose first argument is a string
+  literal is always this form; another type's own method named `format` is called with any other first argument.
+- Holes: `{}` takes the next value, in order; `{name}` takes the name `name` in scope where the call stands (a local,
+  a parameter, a constant or a static). After a colon, a spec: a fill character and an alignment (`<` left, `>` right,
+  `^` centred), `0` (zeros after the sign, up to the width), a width, `.` and a precision (the digits after a float's
+  point, rounding its exact value half to even), and `x`, `X` (hexadecimal, lower or upper case), `o`, `b` or `c` (an
+  integer as the character it is; U+FFFD for one that is no Unicode scalar value), each if wanted: `{total:*>10.2}`.
+  The width counts characters (Unicode scalar values). A brace meant as text is `\{` and `\}` (or `\u{7B}`, `\u{7D}`)
+  in an ordinary literal and `{{` and `}}` in a raw one. N0400 does not look at a template.
+- Each hole's value is shown by its type: lib/core's `interface Display { fn display<S: TextSink>(borrow this, out:
+  borrow mut S, spec: FormatSpec); }`, implemented for every integer type (to the right by default), `f32` and `f64`
+  (§35.7's shortest text without a precision; `Infinity` and `NaN` as that text), `bool` (`true`, `false`),
+  `String` and `ByteString` (its UTF-8, each ill-formed part as U+FFFD), all text to the left by default. A view
+  cannot implement `Display` (a `borrow` of a view would be a reference to a reference, §25.4): a `StringView`, a
+  `ByteStringView` and a `StringView?` are shown through `Show.text`, `Show.bytes` and `Show.optionalText`, and an
+  optional of another type through `Show.optional`, `null` for none. A program implements `Display` for its own types;
+  `FormatSpec` says what the hole asked for, and `Show` has the padding and the numbers (`Show.padded`,
+  `Show.integer`, `Show.float`, `Show.text`, `Show.characters`). A value of a type without `Display`, and a spec that
+  does not fit a built-in type (a radix on a text, a precision on an integer, `c` on a float, zeros on a `bool`), are
+  N0368. A program's own type takes any spec.
+- Destinations: a type that implements `FormatTarget<E>` (`fn put(borrow mut this, text: StringView) ->
+  Result<void, E>`: `String` and `Vector<u8>`, `E = AllocError`) is written through a `FormatRun`, which keeps the
+  first error and appends nothing after it; the call is `Result<void, E>`. A `TextSink` (`TextWriter`, which cuts
+  and never fails, or a program's own) is written through a `SinkRun`, and the call is `void`. A `Writer` (§26.30)
+  is written through a `WriterTarget`, which gathers the text in 256 bytes on the stack and writes when they are
+  full and at the end; the call is `Result<void, IoError>`. Any other receiver is N0369.
+- What runs: the checker rewrites the call into a block a reader could have written, and nothing after it knows the
+  word `format`: the destination's run is made, then each value with a call in it is computed into a local, in
+  order (as a call's arguments are before the call), then `put` of each piece of text and `display` (or a `Show`
+  function) of each value, borrowed, with the hole's `FormatSpec`, then the run's `end()`, the call's value:
+
+  ```ceesafe
+  { var run = FormatRun.start(mut dest); run.put("a "); x.display(mut run, FormatSpec.plain()); run.end() }
+  ```
+
 ## 27. Raw pointers and `unsafe` (M8a)
 
 The contract that unsafe code must keep, and what the compiler and the interpreter check, is in

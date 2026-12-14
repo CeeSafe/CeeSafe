@@ -305,7 +305,14 @@ fn braceExpr(c: borrow mut Checker, scope: borrow mut BraceScope, file: u32, e: 
         ExprNode.Cast(operand, _) => { braceExpr(c, scope, file, operand)?; }
         ExprNode.Call(callee, arguments) => {
             braceExpr(c, scope, file, callee)?;
-            braceExprs(c, scope, file, arguments)?;
+            if (isFormatShape(c, callee, arguments)) {
+                // A `format` template's braces are holes (ADR 0350): the values after it are looked at.
+                for (k in 1..arguments.count) {
+                    braceExpr(c, scope, file, c.front.ast.at(arguments, k))?;
+                }
+            } else {
+                braceExprs(c, scope, file, arguments)?;
+            }
         }
         ExprNode.Member(target, _) => { braceExpr(c, scope, file, target)?; }
         ExprNode.Unsafe(inner) => { braceExpr(c, scope, file, inner)?; }
@@ -378,6 +385,27 @@ fn isNameStart(b: u8) -> bool => (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z'
 
 fn isNamePart(b: u8) -> bool => isNameStart(b) || (b >= '0' && b <= '9');
 
+/// Whether a call is written as a `format` with a template (ADR 0350 §2.1): `….format("…", …)`, or `formatLine`,
+/// `formatError` or `formatErrorLine`, with a string literal first. Syntax only: the checker decides the rest.
+fn isFormatShape(c: borrow Checker, callee: u32, arguments: Range) -> bool {
+    if (arguments.count == 0) {
+        return false;
+    }
+    let member = match (c.front.ast.exprs[callee as usize]) {
+        ExprNode.Member(_, m) => m,
+        _ => { return false; }
+    };
+    let name = c.name(c.front.ast.idents[member as usize].symbol);
+    if (!(sameText(name, "format") || sameText(name, "formatLine") || sameText(name, "formatError") ||
+        sameText(name, "formatErrorLine"))) {
+        return false;
+    }
+    return match (c.front.ast.exprs[c.front.ast.at(arguments, 0) as usize]) {
+        ExprNode.StringLiteral(_) => true,
+        _ => false,
+    };
+}
+
 /// Looks at the literal's source text, between its quotes, for an unescaped `{name(.name)*}` naming a bound name, and
 /// reports the first one.
 fn braceLiteral(c: borrow mut Checker, scope: borrow BraceScope, file: u32, span: Span) -> Result<void, AllocError> {
@@ -443,7 +471,11 @@ fn braceLiteral(c: borrow mut Checker, scope: borrow BraceScope, file: u32, span
     var message = Vector<u8>.create();
     appendText(mut message, "this string prints '")?;
     appendBytes(mut message, c.fileTexts[file as usize][open..close])?;
-    appendText(mut message, "' as written (there is no string interpolation): write the value in a call of its own, ")?;
+    appendText(
+        mut message,
+        "' as written (there is no string interpolation): show the value with 'format' (ADR 0350), ",
+    )?;
+    appendText(mut message, "as Console.formatLine(\"x = {x}\") does, or write it in a call of its own, ")?;
     appendText(mut message, "or '\\{' to mean the brace")?;
     c.front.diagnostics.warning(n0400(), file, truncate<u32>(open), truncate<u32>(close), message)?;
     return Ok();

@@ -1,0 +1,8 @@
+// ADR 0350 §2.6: more holes than values (N0367 at the hole without one), and more values than holes (N0367 at the
+// first value no hole takes).
+fn main() {
+    Console.formatLine("{} and {}", 1); // error[N0367]
+    Console.formatLine("{}", 1, 2);     // error[N0367]
+    var s = String.create();
+    s.format("only text", 3)!; // error[N0367]
+}

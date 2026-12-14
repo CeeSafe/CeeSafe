@@ -1,0 +1,10 @@
+// ADR 0350 §2.5: a `format` into a `TextWriter` is the calls a reader could have written: a `SinkRun` over the writer,
+// `put` of each piece of text, `display` of each value, and nothing allocated (no ceesafe_alloc call in main.c).
+
+fn main() -> i32 {
+    var buffer = [0u8; 32];
+    var w = TextWriter.create(mut buffer[..]);
+    let irq: u32 = 11;
+    w.format("irq {} on cpu {:02x}", irq, 3u8);
+    return truncate<i32>(w.length());
+}

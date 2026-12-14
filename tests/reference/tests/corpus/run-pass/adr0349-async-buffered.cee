@@ -1,0 +1,37 @@
+// ADR 0349 §2.5 (amended 2026-12-14): AsyncBufferedReader and AsyncBufferedWriter, whose methods take `borrow mut
+// this`. Over a loopback AsyncTcpStream pair, a writer of capacity 8 holds "alpha\r\n" (7 bytes), hands it on when
+// "beta\n\nlast" does not fit, sends that straight through (10 bytes, more than its capacity), and `finish` ends the
+// stream. A reader with a 4-byte buffer gives the lines alpha, beta, an empty one and last, then the end.
+
+async fn lines(seen: borrow mut Vector<u8>) -> Result<void, AsyncError> {
+    let listener = AsyncTcpListener.bind("127.0.0.1", 0u16)?;
+    let client = await AsyncTcpStream.connect("127.0.0.1", listener.port()?)?;
+    let server = await listener.accept()?;
+    var w = AsyncBufferedWriter.over(client, 8)!;
+    await w.write("alpha\r\n".bytes())?;
+    let held = w.buffered().length;
+    await w.write("beta\n\nlast".bytes())?;
+    await w.finish()?;
+    var r = AsyncBufferedReader.over(server, 4)!;
+    var line = String.create();
+    seen.extend(if (held == 7) "held 7\n".bytes() else "held ?\n".bytes())!;
+    while (await r.readLine(mut line)?) {
+        seen.push('[')!;
+        seen.extend(line.bytes())!;
+        seen.extend("]\n".bytes())!;
+    }
+    return Ok();
+}
+
+fn main() {
+    var seen = Vector<u8>.create();
+    match (Async.run(lines(mut seen))) {
+        Ok() => { Console.writeBytes(seen.view()); }
+        Err(_) => { Console.writeLine("failed"); }
+    }
+}
+// expect-stdout: held 7
+// expect-stdout: [alpha]
+// expect-stdout: [beta]
+// expect-stdout: []
+// expect-stdout: [last]

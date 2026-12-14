@@ -1,0 +1,19 @@
+// option: debug-assertions
+// ADR 0349 §2.5: an AsyncBufferedWriter dropped holding bytes panics in a debug build (a drop cannot await, so it
+// cannot write them). One flushed first is dropped quietly.
+async fn write(held: bool) -> Result<void, AsyncError> {
+    var w = AsyncBufferedWriter.over(AsyncConsole.output(), 64)!;
+    await w.write("written\n".bytes())?;
+    if (!held) {
+        await w.flush()?;
+    }
+    return Ok();
+}
+
+fn main() {
+    let a = Async.run(write(false));
+    Console.writeLine("flushed: dropped quietly");
+    let b = Async.run(write(true)); // expect-library-panic: AsyncBufferedWriter dropped holding bytes: flush it first
+}
+// expect-stdout: written
+// expect-stdout: flushed: dropped quietly

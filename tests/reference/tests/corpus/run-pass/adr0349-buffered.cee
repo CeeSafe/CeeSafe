@@ -1,0 +1,123 @@
+// ADR 0349 §2.5: BufferedReader and BufferedWriter. A reader of the program's own (Chunks, which hands out what it
+// holds as asked) read through a 3-byte buffer: the lines of "one\r\ntwo\n\nlast" are one, two, an empty one and last,
+// then the end (false). A line that is not UTF-8 is InvalidInput and is consumed, so the next readLine gives "b".
+// readUntil through a 2-byte buffer takes "a," (2) and "bb," (3); reads then give "c" (1) and "cc" (2); `part` holds
+// "a,bb,". A BufferedWriter of capacity 4 over a vector: "ab" is held (the vector 0), "cde" makes it hand on "ab" (2),
+// the 10 bytes "0123456789" hand on "cde" and go straight through (15), "xy" is held (2). Over a file, the drop writes
+// what is held: the file then has 6 bytes. Over standard output, flush and drop both write.
+
+struct Chunks {
+    text: Vector<u8>;
+    at: usize;
+}
+
+impl Reader for Chunks {
+    fn read(borrow mut this, into: SliceMut<u8>) -> Result<usize, IoError> {
+        let rest = this.text.view()[this.at..];
+        let n = if (rest.length < into.length) rest.length else into.length;
+        into[..n].copyFrom(rest[..n]);
+        this.at += n;
+        return Ok(n);
+    }
+}
+
+fn chunks(bytes: Slice<u8>) -> Chunks {
+    var text = Vector<u8>.create();
+    text.extend(bytes)!;
+    return Chunks { text: text, at: 0 };
+}
+
+fn show(line: StringView) {
+    Console.write("[");
+    Console.write(line);
+    Console.writeLine("]");
+}
+
+fn throughFile() -> Result<usize, IoError> {
+    let dir = Directory.temporary()?;
+    var name = String.create();
+    name.append(dir.view())!;
+    name.append("/buffered")!;
+    {
+        var w = BufferedWriter.over(File.create(name.view())?, 64)!;
+        w.write("held".bytes())?;
+        w.write("\n\n".bytes())?;
+    }
+    var all = Vector<u8>.create();
+    var f = File.open(name.view())?;
+    let n = f.readToEnd(mut all)?;
+    File.remove(name.view())?;
+    Directory.remove(dir.view())?;
+    return Ok(n);
+}
+
+fn main() {
+    let text = "one\r\ntwo\n\nlast";
+    var r = BufferedReader.over(chunks(text.bytes()), 3)!;
+    var line = String.create();
+    while (r.readLine(mut line)!) {
+        show(line.view());
+    }
+    Console.writeLine(r.readLine(mut line)!);
+
+    var bad = [0x61u8, 0xff, 0x0a, 0x62];
+    var b = BufferedReader.over(chunks(bad[..]), 16)!;
+    match (b.readLine(mut line)) {
+        Ok(_) => { Console.writeLine("unexpected"); }
+        Err(e) => { Console.writeLine(e.message()); }
+    }
+    Console.writeLine(b.readLine(mut line)!);
+    show(line.view());
+
+    var u = BufferedReader.over(chunks("a,bb,ccc".bytes()), 2)!;
+    var part = Vector<u8>.create();
+    Console.writeLine(u.readUntil(',', mut part)!);
+    Console.writeLine(u.readUntil(',', mut part)!);
+    var big = [0u8; 8];
+    Console.writeLine(u.read(mut big[..])!);
+    Console.writeLine(u.read(mut big[..])!);
+    Console.writeBytes(part.view());
+    Console.writeLine("");
+
+    var sink = Vector<u8>.create();
+    {
+        var w = BufferedWriter.over(sink, 4)!;
+        w.write("ab".bytes())!;
+        Console.writeLine(w.inner().length);
+        w.write("cde".bytes())!;
+        Console.writeLine(w.inner().length);
+        w.write("0123456789".bytes())!;
+        Console.writeLine(w.inner().length);
+        w.write("xy".bytes())!;
+        Console.writeLine(w.buffered().length);
+    }
+    Console.writeLine(throughFile()!);
+    var out = BufferedWriter.over(Console.output(), 64)!;
+    out.write("buffered to stdout\n".bytes())!;
+    out.flush()!;
+    {
+        var last = BufferedWriter.over(Console.output(), 64)!;
+        last.write("written by drop\n".bytes())!;
+    }
+}
+
+// expect-stdout: [one]
+// expect-stdout: [two]
+// expect-stdout: []
+// expect-stdout: [last]
+// expect-stdout: false
+// expect-stdout: Invalid argument
+// expect-stdout: true
+// expect-stdout: [b]
+// expect-stdout: 2
+// expect-stdout: 3
+// expect-stdout: 1
+// expect-stdout: 2
+// expect-stdout: a,bb,
+// expect-stdout: 0
+// expect-stdout: 2
+// expect-stdout: 15
+// expect-stdout: 2
+// expect-stdout: 6
+// expect-stdout: buffered to stdout
+// expect-stdout: written by drop

@@ -26,6 +26,10 @@
 - [struct Bluetooth](#struct-bluetooth)
 - [struct BluetoothLink](#struct-bluetoothlink)
 - [struct Budget](#struct-budget)
+- [struct BufferedReader](#struct-bufferedreader)
+- [struct BufferedWriter](#struct-bufferedwriter)
+- [struct AsyncBufferedReader](#struct-asyncbufferedreader)
+- [struct AsyncBufferedWriter](#struct-asyncbufferedwriter)
 - [struct ChaCha20Poly1305](#struct-chacha20poly1305)
 - [enum SendError](#enum-senderror)
 - [struct Channel](#struct-channel)
@@ -1864,6 +1868,236 @@ public fn limit() -> usize?
 
 The current budget's limit; null outside any.
 Safety: as `held`.
+
+## struct BufferedReader
+
+```ceesafe
+public struct BufferedReader<R: Reader>
+```
+
+A `Reader` that reads `R` in blocks of its capacity and hands the bytes out as asked: `readLine` and `readUntil`
+read a line or up to a byte without a call per byte. `R` is held by value, so it is an unscoped type (a file, a
+socket, a pipe, standard input); a slice is in memory already, and `SliceReader` reads it.
+
+### BufferedReader.over
+
+```ceesafe
+public fn over(reader: R, capacity: usize) -> Result<BufferedReader<R>, AllocError>
+```
+
+A reader over `reader` holding at most `capacity` bytes (at least 1); the buffer is allocated now.
+
+### BufferedReader.inner
+
+```ceesafe
+public fn inner(borrow mut this) -> borrow mut R
+```
+
+The reader underneath. Bytes already buffered are not in it any more.
+
+### BufferedReader.buffered
+
+```ceesafe
+public fn buffered(borrow this) -> Slice<u8>
+```
+
+The bytes buffered and not yet handed out.
+
+### BufferedReader.readUntil
+
+```ceesafe
+public fn readUntil(borrow mut this, byte: u8, out: borrow mut Vector<u8>) -> Result<usize, IoError>
+```
+
+Appends the bytes up to and including the next `byte` to `out`, or up to the end of the stream: how many, 0
+only at the end. A failed allocation is `IoError.OutOfMemory`; what was appended before stays.
+
+### BufferedReader.readLine
+
+```ceesafe
+public fn readLine(borrow mut this, line: borrow mut String) -> Result<bool, IoError>
+```
+
+Reads the next line into `line`, replacing what it held, without its ending (`\n` or `\r\n`), as
+`Console.readLine` does: true with a line, which may be empty; false at the end of the stream. A line that is
+not UTF-8 is `IoError.InvalidInput`, and is consumed.
+
+### BufferedReader.read
+
+```ceesafe
+fn read(borrow mut this, into: SliceMut<u8>) -> Result<usize, IoError>
+```
+
+Implements `Reader`.
+
+## struct BufferedWriter
+
+```ceesafe
+public struct BufferedWriter<W: Writer> {
+    drop { … }
+}
+```
+
+A `Writer` that gathers small writes and hands them to `W` in blocks of its capacity. `flush` writes what it holds
+and flushes `W`. Its drop writes what is left and ignores an error, as `File`'s drop ignores one from closing: a
+program that must know calls `flush` first.
+
+### BufferedWriter.over
+
+```ceesafe
+public fn over(writer: W, capacity: usize) -> Result<BufferedWriter<W>, AllocError>
+```
+
+A writer over `writer` holding at most `capacity` bytes (at least 1); the buffer is allocated now.
+
+### BufferedWriter.inner
+
+```ceesafe
+public fn inner(borrow mut this) -> borrow mut W
+```
+
+The writer underneath. Bytes still buffered have not reached it: `flush` first.
+
+### BufferedWriter.buffered
+
+```ceesafe
+public fn buffered(borrow this) -> Slice<u8>
+```
+
+The bytes held and not yet written.
+
+### BufferedWriter.write
+
+```ceesafe
+fn write(borrow mut this, bytes: Slice<u8>) -> Result<void, IoError>
+```
+
+### BufferedWriter.flush
+
+```ceesafe
+fn flush(borrow mut this) -> Result<void, IoError>
+```
+
+Implements `Writer`.
+
+## struct AsyncBufferedReader
+
+```ceesafe
+public struct AsyncBufferedReader<R: AsyncReader>
+```
+
+`BufferedReader` for tasks, over an `AsyncReader`. Its methods take `borrow mut this`: one task reads it at a time,
+which the compiler checks, so it does not implement `AsyncReader`, whose `borrow this` would let two tasks share
+the buffer (ADR 0349 §2.5, amendment). `R` is held by value: an unscoped type, as a socket.
+
+### AsyncBufferedReader.over
+
+```ceesafe
+public fn over(reader: R, capacity: usize) -> Result<AsyncBufferedReader<R>, AllocError>
+```
+
+A reader over `reader` holding at most `capacity` bytes (at least 1); the buffer is allocated now.
+
+### AsyncBufferedReader.inner
+
+```ceesafe
+public fn inner(borrow mut this) -> borrow mut R
+```
+
+The reader underneath. Bytes already buffered are not in it any more.
+
+### AsyncBufferedReader.buffered
+
+```ceesafe
+public fn buffered(borrow this) -> Slice<u8>
+```
+
+The bytes buffered and not yet handed out.
+
+### AsyncBufferedReader.read
+
+```ceesafe
+public async fn read(borrow mut this, into: SliceMut<u8>) -> Result<usize, AsyncError>
+```
+
+As `AsyncReader.read`: at most `into.length` bytes, 0 only at the end of the stream.
+
+### AsyncBufferedReader.readUntil
+
+```ceesafe
+public async fn readUntil(borrow mut this, byte: u8, out: borrow mut Vector<u8>) -> Result<usize, AsyncError>
+```
+
+As `BufferedReader.readUntil`: the bytes up to and including `byte`, or to the end, appended to `out`.
+
+### AsyncBufferedReader.readLine
+
+```ceesafe
+public async fn readLine(borrow mut this, line: borrow mut String) -> Result<bool, AsyncError>
+```
+
+As `BufferedReader.readLine`: the next line into `line` without its ending; false at the end; a line that is
+not UTF-8 is `AsyncError.Io(IoError.InvalidInput)`, and is consumed.
+
+## struct AsyncBufferedWriter
+
+```ceesafe
+public struct AsyncBufferedWriter<W: AsyncWriter> {
+    drop { … }
+}
+```
+
+`BufferedWriter` for tasks, over an `AsyncWriter`, with `borrow mut this` methods (as `AsyncBufferedReader`).
+A drop cannot await, so it cannot write what is held: `flush` or `finish` first. Dropped holding bytes, it panics
+in a debug build and loses them in a release one.
+
+### AsyncBufferedWriter.over
+
+```ceesafe
+public fn over(writer: W, capacity: usize) -> Result<AsyncBufferedWriter<W>, AllocError>
+```
+
+A writer over `writer` holding at most `capacity` bytes (at least 1); the buffer is allocated now.
+
+### AsyncBufferedWriter.inner
+
+```ceesafe
+public fn inner(borrow mut this) -> borrow mut W
+```
+
+The writer underneath. Bytes still buffered have not reached it: `flush` first.
+
+### AsyncBufferedWriter.buffered
+
+```ceesafe
+public fn buffered(borrow this) -> Slice<u8>
+```
+
+The bytes held and not yet written.
+
+### AsyncBufferedWriter.write
+
+```ceesafe
+public async fn write(borrow mut this, bytes: Slice<u8>) -> Result<void, AsyncError>
+```
+
+As `AsyncWriter.write`: every byte, or an error; small writes are held until the buffer is full.
+
+### AsyncBufferedWriter.flush
+
+```ceesafe
+public async fn flush(borrow mut this) -> Result<void, AsyncError>
+```
+
+Writes what is held to `W`.
+
+### AsyncBufferedWriter.finish
+
+```ceesafe
+public async fn finish(borrow mut this) -> Result<void, AsyncError>
+```
+
+`flush`, then `W`'s `finish`: the reader at the other end reads the end of the stream.
 
 ## struct ChaCha20Poly1305
 

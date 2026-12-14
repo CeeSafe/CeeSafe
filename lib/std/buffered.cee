@@ -1,0 +1,318 @@
+// SPDX-License-Identifier: GPL-2.0-only WITH Classpath-exception-2.0
+// lib/std: buffered adapters over lib/core's `Reader` and `Writer` (ADR 0349 §2.5): fewer, larger reads and writes,
+// and reading by line or up to a byte.
+
+/// A `Reader` that reads `R` in blocks of its capacity and hands the bytes out as asked: `readLine` and `readUntil`
+/// read a line or up to a byte without a call per byte. `R` is held by value, so it is an unscoped type (a file, a
+/// socket, a pipe, standard input); a slice is in memory already, and `SliceReader` reads it.
+public struct BufferedReader<R: Reader> {
+    private source: R;
+    private buffer: Vector<u8>;
+    private start: usize;
+    private end: usize;
+
+    /// A reader over `reader` holding at most `capacity` bytes (at least 1); the buffer is allocated now.
+    public fn over(reader: R, capacity: usize) -> Result<BufferedReader<R>, AllocError> {
+        var buffer = Vector<u8>.create();
+        buffer.resize(if (capacity == 0) 1 else capacity, 0)?;
+        return Ok(BufferedReader { source: reader, buffer: buffer, start: 0, end: 0 });
+    }
+
+    /// The reader underneath. Bytes already buffered are not in it any more.
+    public fn inner(borrow mut this) -> borrow mut R => borrow mut this.source;
+
+    /// The bytes buffered and not yet handed out.
+    public fn buffered(borrow this) -> Slice<u8> => this.buffer[this.start..this.end];
+
+    /// Reads a block into the buffer when it is empty: false at the end of the stream.
+    fn fill(borrow mut this) -> Result<bool, IoError> {
+        if (this.start < this.end) {
+            return Ok(true);
+        }
+        this.start = 0;
+        this.end = 0;
+        let n = this.source.read(mut this.buffer[..])?;
+        this.end = n;
+        return Ok(n > 0);
+    }
+
+    /// Appends the bytes up to and including the next `byte` to `out`, or up to the end of the stream: how many, 0
+    /// only at the end. A failed allocation is `IoError.OutOfMemory`; what was appended before stays.
+    public fn readUntil(borrow mut this, byte: u8, out: borrow mut Vector<u8>) -> Result<usize, IoError> {
+        var total: usize = 0;
+        loop {
+            if (!this.fill()?) {
+                return Ok(total);
+            }
+            let held = this.buffer[this.start..this.end];
+            var k: usize = 0;
+            while (k < held.length && held[k] != byte) {
+                k += 1;
+            }
+            let found = k < held.length;
+            let take = if (found) k + 1 else held.length;
+            if (out.extend(held[..take]).isErr()) {
+                return Err(IoError.OutOfMemory);
+            }
+            this.start += take;
+            total += take;
+            if (found) {
+                return Ok(total);
+            }
+        }
+    }
+
+    /// Reads the next line into `line`, replacing what it held, without its ending (`\n` or `\r\n`), as
+    /// `Console.readLine` does: true with a line, which may be empty; false at the end of the stream. A line that is
+    /// not UTF-8 is `IoError.InvalidInput`, and is consumed.
+    public fn readLine(borrow mut this, line: borrow mut String) -> Result<bool, IoError> {
+        line.clear();
+        var bytes = Vector<u8>.create();
+        if (this.readUntil('\n', mut bytes)? == 0) {
+            return Ok(false);
+        }
+        var end = bytes.length;
+        if (end > 0 && bytes[end - 1] == '\n') {
+            end -= 1;
+            if (end > 0 && bytes[end - 1] == '\r') {
+                end -= 1;
+            }
+        }
+        let text = match (StringView.fromUtf8(bytes[..end])) {
+            Some(t) => t,
+            null => { return Err(IoError.InvalidInput); }
+        };
+        if (line.append(text).isErr()) {
+            return Err(IoError.OutOfMemory);
+        }
+        return Ok(true);
+    }
+}
+
+impl<R: Reader> Reader for BufferedReader<R> {
+    fn read(borrow mut this, into: SliceMut<u8>) -> Result<usize, IoError> {
+        if (this.start == this.end && into.length >= this.buffer.length) {
+            return this.source.read(mut into); // a read as large as the buffer goes straight through
+        }
+        if (!this.fill()?) {
+            return Ok(0);
+        }
+        let held = this.buffer[this.start..this.end];
+        let n = if (held.length < into.length) held.length else into.length;
+        into[..n].copyFrom(held[..n]);
+        this.start += n;
+        return Ok(n);
+    }
+}
+
+/// A `Writer` that gathers small writes and hands them to `W` in blocks of its capacity. `flush` writes what it holds
+/// and flushes `W`. Its drop writes what is left and ignores an error, as `File`'s drop ignores one from closing: a
+/// program that must know calls `flush` first.
+public struct BufferedWriter<W: Writer> {
+    private sink: W;
+    private buffer: Vector<u8>;
+    private capacity: usize;
+
+    /// A writer over `writer` holding at most `capacity` bytes (at least 1); the buffer is allocated now.
+    public fn over(writer: W, capacity: usize) -> Result<BufferedWriter<W>, AllocError> {
+        let room = if (capacity == 0) 1 else capacity;
+        let buffer = Vector<u8>.withCapacity(room)?;
+        return Ok(BufferedWriter { sink: writer, buffer: buffer, capacity: room });
+    }
+
+    /// The writer underneath. Bytes still buffered have not reached it: `flush` first.
+    public fn inner(borrow mut this) -> borrow mut W => borrow mut this.sink;
+
+    /// The bytes held and not yet written.
+    public fn buffered(borrow this) -> Slice<u8> => this.buffer.view();
+
+    /// Writes what is held to `W`, without flushing it.
+    fn drain(borrow mut this) -> Result<void, IoError> {
+        if (this.buffer.length > 0) {
+            let result = this.sink.write(this.buffer.view());
+            this.buffer.clear();
+            return result;
+        }
+        return Ok();
+    }
+
+    drop {
+        let _ = this.drain();
+    }
+}
+
+impl<W: Writer> Writer for BufferedWriter<W> {
+    fn write(borrow mut this, bytes: Slice<u8>) -> Result<void, IoError> {
+        if (this.buffer.length + bytes.length > this.capacity) {
+            this.drain()?;
+        }
+        if (bytes.length >= this.capacity) {
+            return this.sink.write(bytes); // a write as large as the buffer goes straight through
+        }
+        if (this.buffer.extend(bytes).isErr()) {
+            return Err(IoError.OutOfMemory); // not reached: the capacity was reserved
+        }
+        return Ok();
+    }
+
+    fn flush(borrow mut this) -> Result<void, IoError> {
+        this.drain()?;
+        return this.sink.flush();
+    }
+}
+
+/// `BufferedReader` for tasks, over an `AsyncReader`. Its methods take `borrow mut this`: one task reads it at a time,
+/// which the compiler checks, so it does not implement `AsyncReader`, whose `borrow this` would let two tasks share
+/// the buffer (ADR 0349 §2.5, amendment). `R` is held by value: an unscoped type, as a socket.
+public struct AsyncBufferedReader<R: AsyncReader> {
+    private source: R;
+    private buffer: Vector<u8>;
+    private start: usize;
+    private end: usize;
+
+    /// A reader over `reader` holding at most `capacity` bytes (at least 1); the buffer is allocated now.
+    public fn over(reader: R, capacity: usize) -> Result<AsyncBufferedReader<R>, AllocError> {
+        var buffer = Vector<u8>.create();
+        buffer.resize(if (capacity == 0) 1 else capacity, 0)?;
+        return Ok(AsyncBufferedReader { source: reader, buffer: buffer, start: 0, end: 0 });
+    }
+
+    /// The reader underneath. Bytes already buffered are not in it any more.
+    public fn inner(borrow mut this) -> borrow mut R => borrow mut this.source;
+
+    /// The bytes buffered and not yet handed out.
+    public fn buffered(borrow this) -> Slice<u8> => this.buffer[this.start..this.end];
+
+    /// Reads a block into the buffer when it is empty: false at the end of the stream.
+    async fn fill(borrow mut this) -> Result<bool, AsyncError> {
+        if (this.start < this.end) {
+            return Ok(true);
+        }
+        this.start = 0;
+        this.end = 0;
+        let n = await this.source.read(mut this.buffer[..])?;
+        this.end = n;
+        return Ok(n > 0);
+    }
+
+    /// As `AsyncReader.read`: at most `into.length` bytes, 0 only at the end of the stream.
+    public async fn read(borrow mut this, into: SliceMut<u8>) -> Result<usize, AsyncError> {
+        if (this.start == this.end && into.length >= this.buffer.length) {
+            return await this.source.read(mut into);
+        }
+        if (!await this.fill()?) {
+            return Ok(0);
+        }
+        let held = this.buffer[this.start..this.end];
+        let n = if (held.length < into.length) held.length else into.length;
+        into[..n].copyFrom(held[..n]);
+        this.start += n;
+        return Ok(n);
+    }
+
+    /// As `BufferedReader.readUntil`: the bytes up to and including `byte`, or to the end, appended to `out`.
+    public async fn readUntil(borrow mut this, byte: u8, out: borrow mut Vector<u8>) -> Result<usize, AsyncError> {
+        var total: usize = 0;
+        loop {
+            if (!await this.fill()?) {
+                return Ok(total);
+            }
+            let held = this.buffer[this.start..this.end];
+            var k: usize = 0;
+            while (k < held.length && held[k] != byte) {
+                k += 1;
+            }
+            let found = k < held.length;
+            let take = if (found) k + 1 else held.length;
+            if (out.extend(held[..take]).isErr()) {
+                return Err(AsyncError.Io(IoError.OutOfMemory));
+            }
+            this.start += take;
+            total += take;
+            if (found) {
+                return Ok(total);
+            }
+        }
+    }
+
+    /// As `BufferedReader.readLine`: the next line into `line` without its ending; false at the end; a line that is
+    /// not UTF-8 is `AsyncError.Io(IoError.InvalidInput)`, and is consumed.
+    public async fn readLine(borrow mut this, line: borrow mut String) -> Result<bool, AsyncError> {
+        line.clear();
+        var bytes = Vector<u8>.create();
+        if (await this.readUntil('\n', mut bytes)? == 0) {
+            return Ok(false);
+        }
+        var end = bytes.length;
+        if (end > 0 && bytes[end - 1] == '\n') {
+            end -= 1;
+            if (end > 0 && bytes[end - 1] == '\r') {
+                end -= 1;
+            }
+        }
+        let text = match (StringView.fromUtf8(bytes[..end])) {
+            Some(t) => t,
+            null => { return Err(AsyncError.Io(IoError.InvalidInput)); }
+        };
+        if (line.append(text).isErr()) {
+            return Err(AsyncError.Io(IoError.OutOfMemory));
+        }
+        return Ok(true);
+    }
+}
+
+/// `BufferedWriter` for tasks, over an `AsyncWriter`, with `borrow mut this` methods (as `AsyncBufferedReader`).
+/// A drop cannot await, so it cannot write what is held: `flush` or `finish` first. Dropped holding bytes, it panics
+/// in a debug build and loses them in a release one.
+public struct AsyncBufferedWriter<W: AsyncWriter> {
+    private sink: W;
+    private buffer: Vector<u8>;
+    private capacity: usize;
+
+    /// A writer over `writer` holding at most `capacity` bytes (at least 1); the buffer is allocated now.
+    public fn over(writer: W, capacity: usize) -> Result<AsyncBufferedWriter<W>, AllocError> {
+        let room = if (capacity == 0) 1 else capacity;
+        let buffer = Vector<u8>.withCapacity(room)?;
+        return Ok(AsyncBufferedWriter { sink: writer, buffer: buffer, capacity: room });
+    }
+
+    /// The writer underneath. Bytes still buffered have not reached it: `flush` first.
+    public fn inner(borrow mut this) -> borrow mut W => borrow mut this.sink;
+
+    /// The bytes held and not yet written.
+    public fn buffered(borrow this) -> Slice<u8> => this.buffer.view();
+
+    /// As `AsyncWriter.write`: every byte, or an error; small writes are held until the buffer is full.
+    public async fn write(borrow mut this, bytes: Slice<u8>) -> Result<void, AsyncError> {
+        if (this.buffer.length + bytes.length > this.capacity) {
+            await this.flush()?;
+        }
+        if (bytes.length >= this.capacity) {
+            return await this.sink.write(bytes);
+        }
+        if (this.buffer.extend(bytes).isErr()) {
+            return Err(AsyncError.Io(IoError.OutOfMemory)); // not reached: the capacity was reserved
+        }
+        return Ok();
+    }
+
+    /// Writes what is held to `W`.
+    public async fn flush(borrow mut this) -> Result<void, AsyncError> {
+        if (this.buffer.length > 0) {
+            let result = await this.sink.write(this.buffer.view());
+            this.buffer.clear();
+            return result;
+        }
+        return Ok();
+    }
+
+    /// `flush`, then `W`'s `finish`: the reader at the other end reads the end of the stream.
+    public async fn finish(borrow mut this) -> Result<void, AsyncError> {
+        await this.flush()?;
+        return await this.sink.finish();
+    }
+
+    drop {
+        debugAssert(this.buffer.length == 0, "AsyncBufferedWriter dropped holding bytes: flush it first");
+    }
+}

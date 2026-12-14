@@ -5401,6 +5401,18 @@ pipe, a standard stream, a slice or a vector. They are in lib/core, so freestand
   counterpart, and `AsyncStreams.pump(a, b) -> Result<void, AsyncError>` copies both ways at once, each direction until
   its reader ends and then finishing the other side's writing, and returns when both have ended; the first error cancels
   the other direction and is the result.
+- Buffered adapters (lib/std): `BufferedReader.over(reader, capacity)` is a `Reader` that reads `R` in blocks and adds
+  `readLine(line: borrow mut String) -> Result<bool, IoError>` (as `Console.readLine`: false at the end, `\n` or
+  `\r\n` taken off, a line that is not UTF-8 `InvalidInput` and consumed) and `readUntil(byte, out: borrow mut
+  Vector<u8>) -> Result<usize, IoError>` (through `byte`, or to the end; 0 only at the end).
+  `BufferedWriter.over(writer, capacity)` is a `Writer` that holds small writes; a write as large as its capacity goes
+  straight through; `flush` writes what it holds and flushes `W`, and its drop writes what is left and ignores an
+  error, as `File`'s drop does, so a program that must know calls `flush`. Each holds its stream by value, so `R` and
+  `W` are unscoped types (N0274 otherwise), and `inner()` lends it. `AsyncBufferedReader` (`read`, `readUntil`,
+  `readLine`) and `AsyncBufferedWriter` (`write`, `flush`, `finish`) are their counterparts over an `AsyncReader` and
+  an `AsyncWriter`; their methods take `borrow mut this`, so one task uses one at a time, and they do not implement
+  the asynchronous interfaces, whose `borrow this` would let two tasks share the buffer. A drop cannot await: an
+  `AsyncBufferedWriter` dropped holding bytes panics in a debug build and loses them in a release one.
 
 ## 27. Raw pointers and `unsafe` (M8a)
 

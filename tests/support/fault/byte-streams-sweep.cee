@@ -1,0 +1,141 @@
+// Allocation failure in ADR 0349's streams (§3, the fault sweep it proposes). tools/fault_sweep.py runs this once to
+// count allocation attempts, then once per attempt with that attempt failing. Each step must answer a failed
+// allocation with an error (IoError.OutOfMemory, or AllocError from a constructor), never a panic, and leave what it
+// appended a prefix of the source. The program prints "consistent" and the step it stopped at, or "consistent
+// complete".
+
+/// A reader of the program's own over a fixed array, so that reading allocates nothing: byte k is k mod 251.
+struct Counting {
+    at: usize;
+    length: usize;
+}
+
+impl Reader for Counting {
+    fn read(borrow mut this, into: SliceMut<u8>) -> Result<usize, IoError> {
+        var n = this.length - this.at;
+        if (into.length < n) {
+            n = into.length;
+        }
+        if (n > 5) {
+            n = 5; // short reads, so the adapters loop
+        }
+        for (k in 0..n) {
+            into[k] = truncate<u8>((this.at + k) % 251);
+        }
+        this.at += n;
+        return Ok(n);
+    }
+}
+
+/// Whether `bytes` are the source's first bytes.
+fn prefix(bytes: Slice<u8>) -> bool {
+    for (k in 0..bytes.length) {
+        if (bytes[k] != truncate<u8>(k % 251)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/// readToEnd into a vector: the whole source, or OutOfMemory with a prefix appended.
+fn toEnd() -> Result<bool, StringView> {
+    var source = Counting { at: 0, length: 9000 };
+    var out = Vector<u8>.create();
+    return match (source.readToEnd(mut out)) {
+        Ok(n) => if (n == 9000 && out.length == 9000 && prefix(out.view())) Ok(true) else Err("toEnd: wrong"),
+        Err(IoError.OutOfMemory) => if (prefix(out.view())) Ok(false) else Err("toEnd: not a prefix"),
+        Err(_) => Err("toEnd: another error"),
+    };
+}
+
+/// Streams.copy into a vector (Vector<u8> as a Writer).
+fn copied() -> Result<bool, StringView> {
+    var source = Counting { at: 0, length: 3000 };
+    var out = Vector<u8>.create();
+    return match (Streams.copy(mut source, mut out)) {
+        Ok(n) => if (n == 3000 && out.length == 3000 && prefix(out.view())) Ok(true) else Err("copy: wrong"),
+        Err(IoError.OutOfMemory) => if (prefix(out.view())) Ok(false) else Err("copy: not a prefix"),
+        Err(_) => Err("copy: another error"),
+    };
+}
+
+/// BufferedReader: its buffer, then readUntil and readLine, each of which appends.
+fn buffered() -> Result<bool, StringView> {
+    var r = match (BufferedReader.over(Counting { at: 0, length: 600 }, 16)) {
+        Ok(r) => r,
+        Err(_) => { return Ok(false); }
+    };
+    var part = Vector<u8>.create();
+    match (r.readUntil(200, mut part)) {
+        Ok(n) => {
+            if (n != 201 || !prefix(part.view())) {
+                return Err("readUntil: wrong");
+            }
+        }
+        Err(IoError.OutOfMemory) => { return if (prefix(part.view())) Ok(false) else Err("readUntil: not a prefix"); }
+        Err(_) => { return Err("readUntil: another error"); }
+    }
+    var line = String.create();
+    return match (r.readLine(mut line)) {
+        Ok(_) => Ok(true),
+        Err(IoError.OutOfMemory) => Ok(false),
+        Err(IoError.InvalidInput) => Ok(true), // the bytes are not all UTF-8: a line that is not text
+        Err(_) => Err("readLine: another error"),
+    };
+}
+
+/// BufferedWriter over a vector: its buffer, writes held and handed on, and its drop handing on the rest.
+fn writer() -> Result<bool, StringView> {
+    var w = match (BufferedWriter.over(Vector<u8>.create(), 32)) {
+        Ok(w) => w,
+        Err(_) => { return Ok(false); }
+    };
+    var chunk = [0u8; 20];
+    for (k in 0..20) {
+        chunk[k] = truncate<u8>(k);
+    }
+    for (round in 0..10) {
+        match (w.write(chunk[..])) {
+            Ok() => {}
+            Err(IoError.OutOfMemory) => { return Ok(false); }
+            Err(_) => { return Err("write: another error"); }
+        }
+    }
+    return match (w.flush()) {
+        Ok() => if (w.inner().length == 200) Ok(true) else Err("flush: wrong length"),
+        Err(IoError.OutOfMemory) => Ok(false),
+        Err(_) => Err("flush: another error"),
+    };
+}
+
+fn report(step: StringView, outcome: Result<bool, StringView>) -> bool {
+    match (outcome) {
+        Ok(true) => { return true; }
+        Ok(false) => {
+            Console.write("consistent ");
+            Console.writeLine(step);
+            return false;
+        }
+        Err(why) => {
+            Console.write("inconsistent ");
+            Console.writeLine(why);
+            return false;
+        }
+    }
+}
+
+fn main() {
+    if (!report("toEnd", toEnd())) {
+        return;
+    }
+    if (!report("copy", copied())) {
+        return;
+    }
+    if (!report("buffered", buffered())) {
+        return;
+    }
+    if (!report("writer", writer())) {
+        return;
+    }
+    Console.writeLine("consistent complete");
+}

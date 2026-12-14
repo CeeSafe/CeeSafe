@@ -209,6 +209,16 @@ cancels the other direction and is the result.
   same way; the latter's drop cannot await, so it **panics in debug builds when dropped holding bytes**, and loses
   them otherwise. (Question 3.)
 
+**Amendment, 2026-12-14, while implementing (the owner chose it: "borrow mut, no impls").** `AsyncReader` and
+`AsyncWriter` take `borrow this`, so an adapter implementing them would keep its buffer in a cell and hold it across
+an `await`, and two tasks using one adapter at once would panic. `AsyncBufferedReader` (`read`, `readUntil`,
+`readLine`) and `AsyncBufferedWriter` (`write`, `flush`, and `finish`, which flushes and then finishes `W`) take
+`borrow mut this` instead, which the compiler checks, and implement neither interface. Both adapters, synchronous and
+asynchronous, hold their stream by value, so it is an unscoped type: a socket, a file, a pipe, not a `SliceReader`
+(N0274), whose bytes are in memory already. `into` is `inner()`, which lends the stream; the field cannot be taken out
+of a value with a drop. The debug-build panic of §2.5 is a `debugAssert` in the drop. The adapters are in
+`lib/std/buffered.cee`.
+
 ### 2.6 Names that stay
 
 Every existing method keeps its name and meaning: a type's own `read` and `write` are what the impl adopts (§2.1),

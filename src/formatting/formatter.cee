@@ -1521,44 +1521,112 @@ fn plan(l: borrow mut FmtLayout) -> Result<void, AllocError> {
     return Ok();
 }
 
-fn indentOf(l: borrow FmtLayout, token: u32, comment: bool) -> u32 {
-    var depth: u32 = 0;
+/// What one render needs to know of the broken containers and continuations at each token, computed once from the
+/// whole layout. A walk over every container and continuation for each line made a render grow with the lines times
+/// the containers (F3).
+struct FmtIndents {
+    inside: Vector<u32>;  // the levels of indentation at token i: containers around it, continuations that hold
+    closing: Vector<u32>; // the containers that indent and whose `close` is token i, which indent a comment there
+    openBroken: Vector<bool>;
+    closeBroken: Vector<bool>;
+
+    /// The depth of token i: a comment before a container's close counts that container.
+    fn of(borrow this, token: u32, comment: bool) -> u32 {
+        let i = token as usize;
+        return this.inside[i] + (if (comment) this.closing[i] else 0);
+    }
+}
+
+/// The indentation and the broken containers' brackets for every token at once: each container and continuation adds
+/// 1 to the tokens it covers, through counts of where coverings start and end; an `if` chain adds 1 where any of its
+/// broken `else`s holds, since a chain indents its values one level, however many of its `else`s are broken.
+fn indentsOf(l: borrow FmtLayout) -> Result<FmtIndents, AllocError> {
+    let n = l.tokens.length + 2;
+    var starts = Vector<u32>.create();
+    var ends = Vector<u32>.create();
+    var x = FmtIndents {
+        inside: Vector<u32>.create(),
+        closing: Vector<u32>.create(),
+        openBroken: Vector<bool>.create(),
+        closeBroken: Vector<bool>.create(),
+    };
+    for (k in 0..n) {
+        starts.push(0)?;
+        ends.push(0)?;
+        x.closing.push(0)?;
+        x.openBroken.push(false)?;
+        x.closeBroken.push(false)?;
+    }
     for (c in l.containers.view()) {
-        if (c.broken && c.open < token && (token < c.close || (comment && token == c.close)) &&
-            (c.firsts.length > 0 || c.authorBroken)) {
-            depth += 1;
+        if (!c.broken) {
+            continue;
+        }
+        x.openBroken[c.open as usize] = true;
+        x.closeBroken[c.close as usize] = true;
+        if (c.firsts.length > 0 || c.authorBroken) {
+            // open < token < close; a comment also at close.
+            starts[(c.open + 1) as usize] += 1;
+            ends[c.close as usize] += 1;
+            x.closing[c.close as usize] += 1;
         }
     }
-    for (k in 0..l.continuations.length) {
-        if (continuationHolds(l, k, token) && outermostOfChain(l, k, token)) {
-            depth += 1;
+    for (c in l.continuations.view()) {
+        if (c.broken && c.elseChain == none()) {
+            coverHeld(mut starts, mut ends, c);
         }
     }
-    return depth;
+    var held = Vector<u32>.create(); // the chain's broken members' first and last tokens, in pairs, by first
+    for (chain in l.elseChains.view()) {
+        held.clear();
+        for (member in chain.view()) {
+            let c = borrow l.continuations[member as usize];
+            if (!c.broken || c.last < (if (c.before) c.token else c.token + 1)) {
+                continue;
+            }
+            held.push(if (c.before) c.token else c.token + 1)?;
+            held.push(c.last)?;
+            var j = held.length - 2;
+            while (j >= 2 && held[j - 2] > held[j]) {
+                let first = held[j - 2];
+                let last = held[j - 1];
+                held[j - 2] = held[j];
+                held[j - 1] = held[j + 1];
+                held[j] = first;
+                held[j + 1] = last;
+                j -= 2;
+            }
+        }
+        var k: usize = 0;
+        while (k < held.length) {
+            let first = held[k];
+            var last = held[k + 1];
+            k += 2;
+            while (k < held.length && held[k] <= last + 1) {
+                if (held[k + 1] > last) {
+                    last = held[k + 1];
+                }
+                k += 2;
+            }
+            starts[first as usize] += 1;
+            ends[(last + 1) as usize] += 1;
+        }
+    }
+    var depth: u32 = 0;
+    for (i in 0..n) {
+        depth = depth + starts[i] - ends[i];
+        x.inside.push(depth)?;
+    }
+    return Ok(x);
 }
 
-/// Whether continuation k is broken and indents the token.
-fn continuationHolds(l: borrow FmtLayout, k: usize, token: u32) -> bool {
-    let c = borrow l.continuations[k];
-    return c.broken && (if (c.before) c.token <= token else c.token < token) && token <= c.last;
-}
-
-/// Whether continuation k is the outermost of its `if` chain's broken ones that indent the token: a chain indents
-/// its values one level, however many of its `else`s are broken.
-fn outermostOfChain(l: borrow FmtLayout, k: usize, token: u32) -> bool {
-    let chain = l.continuations[k].elseChain;
-    if (chain == none()) {
-        return true;
+/// Counts continuation c over the tokens it indents: from its token (before it) or the next, to its last.
+fn coverHeld(starts: borrow mut Vector<u32>, ends: borrow mut Vector<u32>, c: borrow FmtContinuation) {
+    let first = if (c.before) c.token else c.token + 1;
+    if (c.last < first) {
+        return;
     }
-    for (member in l.elseChains[chain as usize].view()) {
-        if (member as usize == k) {
-            return true;
-        }
-        if (continuationHolds(l, member as usize, token)) {
-            return false;
-        }
-    }
-    return true;
+    starts[first as usize] += 1;
+    ends[(c.last + 1) as usize] += 1;
 }
 
 fn containsToken(tokens: Slice<u32>, token: u32) -> bool {
@@ -1610,24 +1678,6 @@ fn blankLinesBetween(l: borrow FmtLayout, from: u32, to: u32) -> bool {
         }
     }
     return newlines >= 2;
-}
-
-fn isOpenOfBrokenContainer(l: borrow FmtLayout, token: u32) -> bool {
-    for (c in l.containers.view()) {
-        if (c.open == token && c.broken) {
-            return true;
-        }
-    }
-    return false;
-}
-
-fn isCloseOfBrokenContainer(l: borrow FmtLayout, token: u32) -> bool {
-    for (c in l.containers.view()) {
-        if (c.close == token && c.broken) {
-            return true;
-        }
-    }
-    return false;
 }
 
 fn appendLineCode(line: borrow mut FmtLine, bytes: Slice<u8>) -> Result<void, AllocError> {
@@ -1744,6 +1794,7 @@ fn appendRawLiteral(l: borrow FmtLayout, lines: borrow mut Vector<FmtLine>, toke
 
 fn renderLines(l: borrow mut FmtLayout) -> Result<Vector<FmtLine>, AllocError> {
     plan(l)?;
+    let indents = indentsOf(l)?;
     let n = truncate<u32>(l.tokens.length);
     l.tokenLine.clear();
     for (k in 0..n) {
@@ -1787,13 +1838,13 @@ fn renderLines(l: borrow mut FmtLayout) -> Result<Vector<FmtLine>, AllocError> {
                 }
             } else {
                 let blank = hasCurrent && !lastWasDoc && l.blankAllowed[(if (i < n) i else n) as usize] &&
-                    (previous < 0 || !isOpenOfBrokenContainer(l, truncate<u32>(previous))) &&
+                    (previous < 0 || !indents.openBroken[truncate<usize>(previous)]) &&
                     blankLinesBetween(l, previousEnd, comment.start);
                 if (hasCurrent &&
                     lines[lines.length - 1].code.length == 0 && lines[lines.length - 1].trailing == none()) {
                     appendLineCode(mut lines[lines.length - 1], text)?;
                 } else {
-                    startLine(mut lines, if (i < n) indentOf(l, i, true) else 0, blank)?;
+                    startLine(mut lines, if (i < n) indents.of(i, true) else 0, blank)?;
                     appendLineCode(mut lines[lines.length - 1], text)?;
                 }
                 pendingNewline = comment.isLine ||
@@ -1808,12 +1859,12 @@ fn renderLines(l: borrow mut FmtLayout) -> Result<Vector<FmtLine>, AllocError> {
         if (lines.length == 0) {
             startLine(mut lines, 0, false)?;
         } else if (l.newlineBefore[i as usize] || pendingNewline) {
-            let blank = !lastWasDoc && l.blankAllowed[i as usize] && !isCloseOfBrokenContainer(l, i) &&
+            let blank = !lastWasDoc && l.blankAllowed[i as usize] && !indents.closeBroken[i as usize] &&
                 blankLinesBetween(l, previousEnd, l.tokens[i as usize].start);
             if (lines[lines.length - 1].code.length == 0 && lines[lines.length - 1].trailing == none()) {
                 // A line that holds only the indentation so far.
             } else {
-                startLine(mut lines, indentOf(l, i, false), blank)?;
+                startLine(mut lines, indents.of(i, false), blank)?;
             }
         } else if (previous >= 0 && spaceBetween(l, truncate<u32>(previous), i)) {
             appendLineCode(mut lines[lines.length - 1], " ".bytes())?;
@@ -1835,51 +1886,161 @@ fn renderLines(l: borrow mut FmtLayout) -> Result<Vector<FmtLine>, AllocError> {
     return Ok(lines);
 }
 
-/// Breaks one more construct on the first line that is too long; false when none is left (formatting.md §3.4). The
-/// candidate with the lowest priority breaks, then the largest, then the first found.
-fn breakLongLine(l: borrow mut FmtLayout, lines: borrow Vector<FmtLine>) -> bool {
+/// Breaks one more construct on each line that is too long, in one pass over a render (formatting.md §3.4); false
+/// when none is left. On a line the candidate with the lowest priority breaks, then the largest, then the first found
+/// (containers before continuations, each in its own order).
+///
+/// A pass gives what breaking one construct on the first long line, then rendering again, would give, line after line:
+/// a break changes only the tokens of what it breaks, and a line's choice depends only on its own tokens. So a line is
+/// taken only when its tokens, and the spans of everything that may yet break on it (with the groups and `else`
+/// chains that break together), lie outside those of the lines taken before it in the pass; the pass stops at the
+/// first long line that cannot be taken. One render a line made it grow with the lines times the long lines (F3).
+fn breakLongLines(l: borrow mut FmtLayout, lines: borrow Vector<FmtLine>) -> Result<bool, AllocError> {
     let n = truncate<u32>(l.tokens.length);
-    for (li in 0..lines.length) {
+    let lineCount = lines.length;
+    // Each line's first and last token.
+    var lineFirst = Vector<u32>.create();
+    var lineLast = Vector<u32>.create();
+    for (li in 0..lineCount) {
+        lineFirst.push(none())?;
+        lineLast.push(none())?;
+    }
+    for (t in 0..n) {
+        if (l.dropped[t as usize]) {
+            continue;
+        }
+        let li = l.tokenLine[t as usize] as usize;
+        if (lineFirst[li] == none()) {
+            lineFirst[li] = t;
+        }
+        lineLast[li] = t;
+    }
+    // The candidates of each line, in their own order: containers by the line of their open, continuations by the
+    // line of their token.
+    var containerAt = Vector<u32>.create();
+    var containerOf = Vector<u32>.create();
+    var continuationAt = Vector<u32>.create();
+    var continuationOf = Vector<u32>.create();
+    for (li in 0..lineCount + 1) {
+        containerAt.push(0)?;
+        continuationAt.push(0)?;
+    }
+    for (k in 0..l.containers.length) {
+        let c = borrow l.containers[k];
+        if (!c.broken && c.firsts.length > 0) {
+            containerAt[(l.tokenLine[c.open as usize] + 1) as usize] += 1;
+        }
+    }
+    for (k in 0..l.continuations.length) {
+        if (isContinuationCandidate(l, k, n)) {
+            continuationAt[(l.tokenLine[l.continuations[k].token as usize] + 1) as usize] += 1;
+        }
+    }
+    for (li in 0..lineCount) {
+        containerAt[li + 1] += containerAt[li];
+        continuationAt[li + 1] += continuationAt[li];
+    }
+    var filled = Vector<u32>.create();
+    for (li in 0..lineCount) {
+        filled.push(containerAt[li])?;
+    }
+    for (k in 0..containerAt[lineCount]) {
+        containerOf.push(0)?;
+    }
+    for (k in 0..l.containers.length) {
+        let c = borrow l.containers[k];
+        if (!c.broken && c.firsts.length > 0) {
+            let li = l.tokenLine[c.open as usize] as usize;
+            containerOf[filled[li] as usize] = truncate<u32>(k);
+            filled[li] += 1;
+        }
+    }
+    for (li in 0..lineCount) {
+        filled[li] = continuationAt[li];
+    }
+    for (k in 0..continuationAt[lineCount]) {
+        continuationOf.push(0)?;
+    }
+    for (k in 0..l.continuations.length) {
+        if (isContinuationCandidate(l, k, n)) {
+            let li = l.tokenLine[l.continuations[k].token as usize] as usize;
+            continuationOf[filled[li] as usize] = truncate<u32>(k);
+            filled[li] += 1;
+        }
+    }
+    var claimed = Vector<bool>.create(); // the tokens that the lines taken in this pass may still change
+    for (t in 0..n + 1) {
+        claimed.push(false)?;
+    }
+    var spans = Vector<u32>.create(); // a line's reach: first and last token, in pairs
+    var changed = false;
+    for (li in 0..lineCount) {
         if (lines[li].verbatim || lines[li].indent * 4 + lines[li].units <= lineWidth()) {
             continue;
         }
-        let line = truncate<u32>(li);
         var found = false;
         var isContainer = false;
         var best: usize = 0;
         var bestPriority: u32 = 0;
         var bestSize: u32 = 0;
-        for (k in 0..l.containers.length) {
+        for (j in containerAt[li]..containerAt[li + 1]) {
+            let k = containerOf[j as usize] as usize;
             let c = borrow l.containers[k];
-            if (!c.broken && c.firsts.length > 0 && l.tokenLine[c.open as usize] == line) {
-                let size = c.close - c.open;
-                if (!found || c.priority < bestPriority || (c.priority == bestPriority && size > bestSize)) {
-                    found = true;
-                    isContainer = true;
-                    best = k;
-                    bestPriority = c.priority;
-                    bestSize = size;
-                }
+            let size = c.close - c.open;
+            if (!found || c.priority < bestPriority || (c.priority == bestPriority && size > bestSize)) {
+                found = true;
+                isContainer = true;
+                best = k;
+                bestPriority = c.priority;
+                bestSize = size;
             }
         }
-        for (k in 0..l.continuations.length) {
+        for (j in continuationAt[li]..continuationAt[li + 1]) {
+            let k = continuationOf[j as usize] as usize;
             let c = borrow l.continuations[k];
-            if (!c.broken && l.tokenLine[c.token as usize] == line && c.token + 1 < n) {
-                if (c.before && l.tokenLine[(c.token - 1) as usize] != line) {
-                    continue;
-                }
-                let size = c.last - c.token;
-                if (!found || c.priority < bestPriority || (c.priority == bestPriority && size > bestSize)) {
-                    found = true;
-                    isContainer = false;
-                    best = k;
-                    bestPriority = c.priority;
-                    bestSize = size;
-                }
+            let size = c.last - c.token;
+            if (!found || c.priority < bestPriority || (c.priority == bestPriority && size > bestSize)) {
+                found = true;
+                isContainer = false;
+                best = k;
+                bestPriority = c.priority;
+                bestSize = size;
             }
         }
         if (!found) {
             continue;
+        }
+        spans.clear();
+        if (lineFirst[li] != none()) {
+            spans.push(lineFirst[li])?;
+            spans.push(lineLast[li])?;
+        }
+        for (j in containerAt[li]..containerAt[li + 1]) {
+            reachOfContainer(l, containerOf[j as usize] as usize, mut spans)?;
+        }
+        for (j in continuationAt[li]..continuationAt[li + 1]) {
+            reachOfContinuation(l, continuationOf[j as usize] as usize, mut spans)?;
+        }
+        var free = true;
+        var k: usize = 0;
+        while (free && k < spans.length) {
+            for (t in spans[k]..spans[k + 1] + 1) {
+                if (claimed[t as usize]) {
+                    free = false;
+                    break;
+                }
+            }
+            k += 2;
+        }
+        if (!free) {
+            return Ok(changed);
+        }
+        k = 0;
+        while (k < spans.length) {
+            for (t in spans[k]..spans[k + 1] + 1) {
+                claimed[t as usize] = true;
+            }
+            k += 2;
         }
         if (isContainer) {
             let group = l.containers[best].group;
@@ -1904,9 +2065,52 @@ fn breakLongLine(l: borrow mut FmtLayout, lines: borrow Vector<FmtLine>) -> bool
                 }
             }
         }
-        return true;
+        changed = true;
     }
-    return false;
+    return Ok(changed);
+}
+
+/// Whether continuation k may break on the line of its token: not broken, not the last token, and a `.` that breaks
+/// before itself only with the token before it on the same line.
+fn isContinuationCandidate(l: borrow FmtLayout, k: usize, n: u32) -> bool {
+    let c = borrow l.continuations[k];
+    if (c.broken || c.token + 1 >= n) {
+        return false;
+    }
+    return !c.before || l.tokenLine[(c.token - 1) as usize] == l.tokenLine[c.token as usize];
+}
+
+/// The tokens that breaking container k changes, with the other containers of its group, appended to `spans`.
+fn reachOfContainer(l: borrow FmtLayout, k: usize, spans: borrow mut Vector<u32>) -> Result<void, AllocError> {
+    let group = l.containers[k].group;
+    if (group == none()) {
+        spans.push(l.containers[k].open)?;
+        spans.push(l.containers[k].close)?;
+        return Ok();
+    }
+    for (member in l.groups[group as usize].view()) {
+        spans.push(l.containers[member as usize].open)?;
+        spans.push(l.containers[member as usize].close)?;
+    }
+    return Ok();
+}
+
+/// The tokens that breaking continuation k changes, from the one before its break to its last, with the rest of its
+/// `else` chain, appended to `spans`.
+fn reachOfContinuation(l: borrow FmtLayout, k: usize, spans: borrow mut Vector<u32>) -> Result<void, AllocError> {
+    let chain = l.continuations[k].elseChain;
+    if (chain == none()) {
+        let c = borrow l.continuations[k];
+        spans.push(if (c.token > 0) c.token - 1 else 0)?;
+        spans.push(c.last)?;
+        return Ok();
+    }
+    for (member in l.elseChains[chain as usize].view()) {
+        let c = borrow l.continuations[member as usize];
+        spans.push(if (c.token > 0) c.token - 1 else 0)?;
+        spans.push(c.last)?;
+    }
+    return Ok();
 }
 
 /// The text: indentation, aligned trailing comments (formatting.md §5), one final newline.
@@ -2003,7 +2207,7 @@ fn layOut(
     }
     loop {
         let lines = renderLines(mut l)?;
-        if (!breakLongLine(mut l, lines)) {
+        if (!breakLongLines(mut l, lines)?) {
             return Ok(finishLines(l, lines)?);
         }
     }

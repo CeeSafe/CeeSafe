@@ -104,7 +104,10 @@ let bodies = [
 ### 3.4 Breaking a line that is too long
 
 When a line does not fit, the formatter breaks one construct that starts on it and lays the file out again, until
-the line fits or nothing on it is left to break. It takes the first kind in this order, and of that kind the
+the line fits or nothing on it is left to break. Lines that are too long and cannot change one another, because
+nothing that may break on one reaches the tokens of another, are broken in the same layout: the result is the one
+that a line at a time gives, and a file's formatting takes time in proportion to its size, not to its size times its
+long lines. It takes the first kind in this order, and of that kind the
 outermost:
 1. a function's expression body (`=> e`): the expression moves to the next line, indented one level;
 2. a list or a one-line block or body (§3.3);

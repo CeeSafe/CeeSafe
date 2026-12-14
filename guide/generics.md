@@ -163,8 +163,8 @@ log
   not use fields. An error in it is reported there, even if no impl inherits it.
 - An impl that inherits a default gets its own copy, compiled for the target type: a call on the type, through a
   bound or through `dyn` calls it directly or through the table, as for a method the impl writes.
-- An inherited default whose name the type already has as its own method is an error at the impl. Another
-  interface may give the type a method of the same name (below).
+- Where the type already has its own method of a default's name, the impl adopts that method instead of inheriting
+  the default, as described below. Another interface may give the type a method of the same name.
 - In an `impl` block and in a struct's or enum's body, `Self` is the type itself, with its parameters:
   `Self { … }`, `Self.make()` and `Self.MAX` work as with the type's name.
 - A method without a receiver is a static function: `fn create(options: borrow Options) -> Self;` is called as
@@ -230,7 +230,10 @@ fn main() {
   writes it.
 - A static function the type has from two interfaces is called through a bound: `fn make<T: Labelled>() -> T =>
   T.make();`.
-- A type's own method and an interface's method still cannot share a name.
+- An impl that leaves a method out adopts the type's own method of that name, when its signature is the interface's
+  exactly (receiver, parameters, result, effects, `async` and the number of its own type parameters). The own method is
+  then the impl's: a direct call, a call through a bound or `dyn` and a qualified call `I.m(x)` all reach it. An own
+  method with another signature is N0267, which names the difference; writing the method in the impl as well is N0228.
 
 ## Constants and associated types
 

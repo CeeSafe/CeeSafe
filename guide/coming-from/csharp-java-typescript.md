@@ -79,10 +79,11 @@ throwing.
 **No null.** `StringView` can never be null; `StringView?` can, and the compiler requires a check before use.
 
 **Generics are compiled per type,** like C++ templates and unlike Java's erasure, and checked once, like C#'s.
-Interfaces constrain type parameters (`<T: Shape>`), but there is no `List<Shape>` holding different shapes: use an
-enum.
+Interfaces constrain type parameters (`<T: Shape>`). A list of different shapes is an enum, or a
+`Vector<Box<dyn Shape>>`, whose calls go through the interface's table.
 
 ## Things you will miss
 
-Classes and inheritance, interfaces as types, reflection, attributes on everything, properties, events, LINQ's query
-syntax, string interpolation, exceptions, a task you can store and await later, and a large standard library.
+Classes and inheritance, interfaces as plain types (an interface value is written `Box<dyn I>` or `borrow dyn I`),
+reflection, attributes on everything, properties, events, LINQ's query syntax, exceptions, a task you can store and
+await later, and a large standard library.

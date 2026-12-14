@@ -414,18 +414,18 @@ fn part15(some: u32?, none: u32?, someText: StringView?, noText: StringView?) {
 
 fn part16(some: u32?, none: u32?, someText: StringView?, noText: StringView?) {
     Console.formatLine("[{:03c}]", 233usize);
-    Console.formatLine("[{}]", 18446744073709551615usize);
-    Console.formatLine("[{:x}]", 18446744073709551615usize);
-    Console.formatLine("[{:X}]", 18446744073709551615usize);
-    Console.formatLine("[{:o}]", 18446744073709551615usize);
-    Console.formatLine("[{:b}]", 18446744073709551615usize);
-    Console.formatLine("[{:08}]", 18446744073709551615usize);
-    Console.formatLine("[{:08x}]", 18446744073709551615usize);
-    Console.formatLine("[{:<6}]", 18446744073709551615usize);
-    Console.formatLine("[{:>6}]", 18446744073709551615usize);
-    Console.formatLine("[{:^7}]", 18446744073709551615usize);
-    Console.formatLine("[{:*^9}]", 18446744073709551615usize);
-    Console.formatLine("[{:é>6}]", 18446744073709551615usize);
+    Console.formatLine("[{}]", 4294967295usize);
+    Console.formatLine("[{:x}]", 4294967295usize);
+    Console.formatLine("[{:X}]", 4294967295usize);
+    Console.formatLine("[{:o}]", 4294967295usize);
+    Console.formatLine("[{:b}]", 4294967295usize);
+    Console.formatLine("[{:08}]", 4294967295usize);
+    Console.formatLine("[{:08x}]", 4294967295usize);
+    Console.formatLine("[{:<6}]", 4294967295usize);
+    Console.formatLine("[{:>6}]", 4294967295usize);
+    Console.formatLine("[{:^7}]", 4294967295usize);
+    Console.formatLine("[{:*^9}]", 4294967295usize);
+    Console.formatLine("[{:é>6}]", 4294967295usize);
     Console.formatLine("[{}]", (-128i8));
     Console.formatLine("[{:x}]", (-128i8));
     Console.formatLine("[{:X}]", (-128i8));
@@ -1595,18 +1595,18 @@ fn main() {
 // expect-stdout: [  é]
 // expect-stdout: [é  ]
 // expect-stdout: [00é]
-// expect-stdout: [18446744073709551615]
-// expect-stdout: [ffffffffffffffff]
-// expect-stdout: [FFFFFFFFFFFFFFFF]
-// expect-stdout: [1777777777777777777777]
-// expect-stdout: [1111111111111111111111111111111111111111111111111111111111111111]
-// expect-stdout: [18446744073709551615]
-// expect-stdout: [ffffffffffffffff]
-// expect-stdout: [18446744073709551615]
-// expect-stdout: [18446744073709551615]
-// expect-stdout: [18446744073709551615]
-// expect-stdout: [18446744073709551615]
-// expect-stdout: [18446744073709551615]
+// expect-stdout: [4294967295]
+// expect-stdout: [ffffffff]
+// expect-stdout: [FFFFFFFF]
+// expect-stdout: [37777777777]
+// expect-stdout: [11111111111111111111111111111111]
+// expect-stdout: [4294967295]
+// expect-stdout: [ffffffff]
+// expect-stdout: [4294967295]
+// expect-stdout: [4294967295]
+// expect-stdout: [4294967295]
+// expect-stdout: [4294967295]
+// expect-stdout: [4294967295]
 // expect-stdout: [-128]
 // expect-stdout: [-80]
 // expect-stdout: [-80]

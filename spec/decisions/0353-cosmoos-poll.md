@@ -147,3 +147,21 @@ Three things are added:
 
 `tests/reference/tests/corpus/run-pass/adr0353-quiet-socket.cee` is §4's program. It passes on macOS, both compiled
 and interpreted.
+
+The first link failed: programs without async call the probe from `ceesafe_rt_io.c`, and the probe lived in the async
+runtime, which they do not link. It is now `static inline` in `rt.h`.
+
+**In a CosmoOS guest** (the Mac mini, QEMU, CosmoOS with `SYS_poll`), `c1.py --corpus --sockets`, limited to the async-socket
+programs, gave 15 of 29 passing, among them `adr0353-quiet-socket` and `async-tcp`. The other 14 fail on CosmoOS
+gaps outside this ADR, each of which made them fail before too, when every async socket was `ENOSYS`:
+
+- **64 handles per process** (CosmoOS's `HANDLE_TABLE_SIZE`): `async-drained-wake`, `async-wake-waiters`,
+  `async-early-send-ready` and `async-tcp-backlog` hold more sockets than that.
+- **`EOPNOTSUPP`:** no `sendmsg` or iovecs in CosmoOS's libc (ADR 0330), no `sendfile` and no IPv6. This affects
+  `async-tcp-vectored`, `async-cancel-sendv`, `async-cancel-sendlist`, `async-tcp-list`, `async-send-file` and
+  `async-tcp-ipv6`.
+- **No `ECONNRESET` from a peer's `SO_LINGER` 0:** `async-tcp-reset`, `async-tcp-vectored-reset` and
+  `async-send-file-reset`.
+
+So `--sockets` stays opt-in. The whole `--corpus` also stops earlier, at `float-libm-f32`: CosmoOS's libc has no
+`math.h`, which already breaks the corpus on main.

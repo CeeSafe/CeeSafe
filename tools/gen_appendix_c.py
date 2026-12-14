@@ -1173,9 +1173,9 @@ REST_ROWS = [
     ("`Layout`, `Allocator`, `Volatile<T>`, `MmioPtr`, `Cpu`", "Programs without an operating system: allocators of your own, device registers, the processor.",
      ["ch22-01", "ch22-02"], link("kernel code", "guide/kernel")),
     ("`Crc32`, `Crc32c`, `Adler32`, `Xxh64`, `Sha1`, `Sha256`, `HmacSha256`, `Pbkdf2HmacSha256`, `Md5`, `Aes256Gcm`, `Aes128Gcm`, "
-     "`Aes128`, `Aes256`, `ConstantTime`, `Deflate`, `Zlib`, `Gzip`, `Inflater`, `Deflater`, `Snappy`, `Zstd`, `ZstdDecoder`, `ZstdEncoder`, "
+     "`Aes128`, `Aes256`, `Pkcs7`, `ConstantTime`, `Deflate`, `Zlib`, `Gzip`, `Inflater`, `Deflater`, `Snappy`, `Zstd`, `ZstdDecoder`, `ZstdEncoder`, "
      "`AsyncUdpSocket`, `AsyncDns`, `Window`, `Bluetooth`, `BluetoothLink`",
-     "Checksums and hashes, password key derivation, authenticated encryption, the AES block cipher and comparing secrets, deflate, zlib, gzip, snappy and zstd "
+     "Checksums and hashes, password key derivation, authenticated encryption, the AES block cipher, CBC and PKCS#7 padding, and comparing secrets, deflate, zlib, gzip, snappy and zstd "
      "compression, UDP and name lookup, native windows, Bluetooth printers.", [],
      link("lib/std", "reference/api/std")),
 ]

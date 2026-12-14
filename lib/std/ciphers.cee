@@ -61,6 +61,10 @@ extern "C" {
     fn ceesafe_aes_encrypt_block(schedule: *u8, rounds: u32, block: *mut u8);
     @effects()
     fn ceesafe_aes_ctr(schedule: *u8, rounds: u32, counter: *u8, data: *mut u8, length: u64);
+    @effects()
+    fn ceesafe_aes_cbc_encrypt(schedule: *u8, rounds: u32, iv: *mut u8, data: *mut u8, length: u64);
+    @effects()
+    fn ceesafe_aes_cbc_decrypt(schedule: *u8, rounds: u32, iv: *mut u8, data: *mut u8, length: u64);
 }
 
 /// The most bytes one call seals or opens: GCM's limit for one nonce, 2^36 - 32. (A function: a library's constant
@@ -224,6 +228,31 @@ public struct Aes128 {
         blockCounter(this.state, counter, data);
     }
 
+    /// Decrypts `block` in place: the inverse of `encryptBlock` (ADR 0354).
+    public fn decryptBlock(borrow this, block: borrow mut [u8; 16]) {
+        blockDecrypt(this.state, block);
+    }
+
+    /// CBC (ADR 0354; NIST SP 800-38A §6.2) in place, from `iv`: each block XORed with the previous ciphertext block,
+    /// the first with `iv`, and encrypted. Returns the block to give as `iv` to a call over the data that follows; null,
+    /// and `data` unchanged, unless `data.length` is a multiple of 16. Padding is the caller's: `Pkcs7.pad`.
+    ///
+    /// **It does not authenticate.** A changed ciphertext block garbles its own block of plaintext and flips chosen
+    /// bits of the next. Use it to read and write formats that specify CBC and check a MAC over the ciphertext first
+    /// (Signal's messages, encrypt-then-MAC). **The `iv` must be unpredictable for each message under a key**:
+    /// `Random.fill` gives one. For data of one's own, use `Aes256Gcm`.
+    public fn cbcEncrypt(borrow this, iv: [u8; 16], data: SliceMut<u8>) -> [u8; 16]? {
+        return blockCbcEncrypt(this.state, iv, data);
+    }
+
+    /// The inverse of `cbcEncrypt`, in place (ADR 0354). Returns the block to give as `iv` to a call over the data
+    /// that follows (the last block of ciphertext, which this call overwrites); null, and `data` unchanged, unless
+    /// `data.length` is a multiple of 16. `Pkcs7.unpaddedLength` then finds the end of padded text. As `cbcEncrypt`,
+    /// it does not authenticate: check the MAC before decrypting.
+    public fn cbcDecrypt(borrow this, iv: [u8; 16], data: SliceMut<u8>) -> [u8; 16]? {
+        return blockCbcDecrypt(this.state, iv, data);
+    }
+
     /// The schedule wiped, as the GCM types' are (ADR 0197).
     drop {
         Secret.wipe(mut this.state.schedule);
@@ -264,11 +293,63 @@ public struct Aes256 {
         blockCounter(this.state, counter, data);
     }
 
+    /// Decrypts `block` in place: the inverse of `encryptBlock` (ADR 0354).
+    public fn decryptBlock(borrow this, block: borrow mut [u8; 16]) {
+        blockDecrypt(this.state, block);
+    }
+
+    /// CBC (ADR 0354; NIST SP 800-38A §6.2) in place, from `iv`: each block XORed with the previous ciphertext block,
+    /// the first with `iv`, and encrypted. Returns the block to give as `iv` to a call over the data that follows; null,
+    /// and `data` unchanged, unless `data.length` is a multiple of 16. Padding is the caller's: `Pkcs7.pad`.
+    ///
+    /// **It does not authenticate.** A changed ciphertext block garbles its own block of plaintext and flips chosen
+    /// bits of the next. Use it to read and write formats that specify CBC and check a MAC over the ciphertext first
+    /// (Signal's messages, encrypt-then-MAC). **The `iv` must be unpredictable for each message under a key**:
+    /// `Random.fill` gives one. For data of one's own, use `Aes256Gcm`.
+    public fn cbcEncrypt(borrow this, iv: [u8; 16], data: SliceMut<u8>) -> [u8; 16]? {
+        return blockCbcEncrypt(this.state, iv, data);
+    }
+
+    /// The inverse of `cbcEncrypt`, in place (ADR 0354). Returns the block to give as `iv` to a call over the data
+    /// that follows (the last block of ciphertext, which this call overwrites); null, and `data` unchanged, unless
+    /// `data.length` is a multiple of 16. `Pkcs7.unpaddedLength` then finds the end of padded text. As `cbcEncrypt`,
+    /// it does not authenticate: check the MAC before decrypting.
+    public fn cbcDecrypt(borrow this, iv: [u8; 16], data: SliceMut<u8>) -> [u8; 16]? {
+        return blockCbcDecrypt(this.state, iv, data);
+    }
+
     /// The schedule wiped, as the GCM types' are (ADR 0197).
     drop {
         Secret.wipe(mut this.state.schedule);
         Secret.wipe(mut this.state.h0);
         Secret.wipe(mut this.state.h1);
+    }
+}
+
+/// PKCS#7 padding for 16-byte blocks (ADR 0354; RFC 5652 §6.3), as CBC uses it.
+public struct Pkcs7 {
+    /// Appends 1 to 16 bytes, each the count, so that `data`'s length becomes a multiple of 16.
+    public fn pad(data: borrow mut Vector<u8>) -> Result<void, AllocError> {
+        let n = 16 - data.length % 16;
+        for (i in 0..n) { data.push(truncate<u8>(n))?; }
+        return Ok();
+    }
+
+    /// The length of `data` without its padding; null unless `data` is a non-empty multiple of 16 bytes whose last
+    /// byte `n` is 1 to 16 and whose last `n` bytes are each `n`. All 16 bytes of the last block are read and the
+    /// checks combined with masks, so the time taken does not say which byte was wrong.
+    public fn unpaddedLength(data: Slice<u8>) -> usize? {
+        if (data.length == 0 || data.length % 16 != 0) { return null; }
+        let n = data[data.length - 1] as u32;
+        // 1 when n is 0, or more than 16.
+        var bad: u32 = (1 - ((n + 255) >> 8)) | ((n + 239) >> 8);
+        for (i in 0..16) {
+            // 1 when the byte i from the end is padding (i < n): i + 256 - n is then below 256.
+            let inside = 1 - ((truncate<u32>(i) + 256 - n) >> 8);
+            bad = bad | ((((data[data.length - 1 - i] as u32) ^ n) * inside));
+        }
+        if (bad != 0) { return null; }
+        return data.length - (n as usize);
     }
 }
 
@@ -418,6 +499,76 @@ fn blockCounter(k: borrow AesGcmState, counter: [u8; 16], data: SliceMut<u8>) {
     Secret.wipe(mut stream);
 }
 
+/// One block decrypted in place (ADR 0354): CBC of one block from a zero `iv` through the runtime with the
+/// instructions, since D(C) XOR 0 is D(C); else as the first of `softDecrypt4`'s four.
+fn blockDecrypt(k: borrow AesGcmState, block: borrow mut [u8; 16]) {
+    if (k.hardware) {
+        var zero = [0u8; 16];
+        hardCbcDecrypt(k.rounds, k.schedule[..], mut zero[..], mut block[..]);
+        return;
+    }
+    var s = [0u8; 64];
+    for (i in 0..16) { s[i] = block[i]; }
+    softDecrypt4(k, mut s);
+    for (i in 0..16) { block[i] = s[i]; }
+    Secret.wipe(mut s);
+}
+
+/// CBC encryption from `iv` (ADR 0354), one block after another: each depends on the one before. Null for a
+/// partial block.
+fn blockCbcEncrypt(k: borrow AesGcmState, iv: [u8; 16], data: SliceMut<u8>) -> [u8; 16]? {
+    if (data.length % 16 != 0) { return null; }
+    var chain = iv;
+    if (k.hardware) {
+        hardCbcEncrypt(k.rounds, k.schedule[..], mut chain[..], data);
+        return chain;
+    }
+    var s = [0u8; 64];
+    var at: usize = 0;
+    while (at < data.length) {
+        for (i in 0..16) { s[i] = data[at + i] ^ chain[i]; }
+        softEncrypt4(k, mut s);
+        for (i in 0..16) {
+            data[at + i] = s[i];
+            chain[i] = s[i];
+        }
+        at += 16;
+    }
+    Secret.wipe(mut s);
+    return chain;
+}
+
+/// CBC decryption from `iv` (ADR 0354): the blocks are independent until the XOR, so four at a time through
+/// `softDecrypt4`. Null for a partial block.
+fn blockCbcDecrypt(k: borrow AesGcmState, iv: [u8; 16], data: SliceMut<u8>) -> [u8; 16]? {
+    if (data.length % 16 != 0) { return null; }
+    var chain = iv;
+    if (k.hardware) {
+        hardCbcDecrypt(k.rounds, k.schedule[..], mut chain[..], data);
+        return chain;
+    }
+    var s = [0u8; 64];
+    var c = [0u8; 64];
+    var at: usize = 0;
+    while (at < data.length) {
+        let n = if (data.length - at < 64) data.length - at else 64;
+        for (i in 0..64) {
+            let b = if (i < n) data[at + i] else 0;
+            s[i] = b;
+            c[i] = b;
+        }
+        softDecrypt4(k, mut s);
+        for (i in 0..n) {
+            let before = if (i < 16) chain[i] else c[i - 16];
+            data[at + i] = s[i] ^ before;
+        }
+        for (i in 0..16) { chain[i] = c[n - 16 + i]; }
+        at += n;
+    }
+    Secret.wipe(mut s);
+    return chain;
+}
+
 // ---- With the CPU's instructions ----
 
 /// Safety: the runtime reads the key (32 bytes for 14 rounds, 16 for 10) and writes the schedule (368 or 304 bytes),
@@ -510,6 +661,19 @@ fn hardBlock(rounds: usize, schedule: Slice<u8>, block: SliceMut<u8>) {
 fn hardCounter(rounds: usize, schedule: Slice<u8>, counter: Slice<u8>, data: SliceMut<u8>) {
     let nr: u32 = if (rounds == 14) 14 else 10;
     unsafe { ceesafe_aes_ctr(schedule.ptr, nr, counter.ptr, data.ptr, data.length as u64); }
+}
+
+/// Safety: the runtime reads the schedule's round keys (240 or 176 bytes), reads and writes the chaining value's 16
+/// bytes and `data`'s bytes, a multiple of 16, during the call only.
+fn hardCbcEncrypt(rounds: usize, schedule: Slice<u8>, iv: SliceMut<u8>, data: SliceMut<u8>) {
+    let nr: u32 = if (rounds == 14) 14 else 10;
+    unsafe { ceesafe_aes_cbc_encrypt(schedule.ptr, nr, iv.ptr, data.ptr, data.length as u64); }
+}
+
+/// Safety: as `hardCbcEncrypt`.
+fn hardCbcDecrypt(rounds: usize, schedule: Slice<u8>, iv: SliceMut<u8>, data: SliceMut<u8>) {
+    let nr: u32 = if (rounds == 14) 14 else 10;
+    unsafe { ceesafe_aes_cbc_decrypt(schedule.ptr, nr, iv.ptr, data.ptr, data.length as u64); }
 }
 
 // ---- Without the CPU's instructions ----
@@ -720,6 +884,56 @@ fn softEncrypt4(k: borrow AesGcmState, s: borrow mut [u8; 64]) {
         }
         for (i in 0..64) { s[i] = s[i] ^ k.schedule[round * 16 + i % 16]; }
     }
+}
+
+/// The inverse affine map of the S-box, with its constant: L(y) = A⁻¹(y XOR 0x63). S⁻¹(y) is L(S(L(y))), since the
+/// field inverse z⁻¹ is L(S(z)) (ADR 0354 §2.4): the inverse S-box through the same circuit, with no table.
+fn softInverseAffine(bytes: borrow mut [u8; 64]) {
+    for (i in 0..64) {
+        let y = (bytes[i] as u32) * 0x101;
+        bytes[i] = truncate<u8>((y >> 7) ^ (y >> 5) ^ (y >> 2) ^ 0x05);
+    }
+}
+
+/// The inverse rounds of AES (14 or 10) on four blocks at once, in place (ADR 0354; FIPS 197 §5.3), with the round keys
+/// `softExpand` wrote.
+fn softDecrypt4(k: borrow AesGcmState, s: borrow mut [u8; 64]) {
+    for (i in 0..64) { s[i] = s[i] ^ k.schedule[k.rounds * 16 + i % 16]; }
+    var t = [0u8; 64];
+    for (step in 0..k.rounds) {
+        let round = k.rounds - 1 - step;
+        // InvShiftRows: row r of each block moves r columns to the right.
+        for (i in 0..64) {
+            let block = i / 16;
+            let column = (i % 16) / 4;
+            let row = i % 4;
+            t[i] = s[block * 16 + ((column + 4 - row) % 4) * 4 + row];
+        }
+        softInverseAffine(mut t);
+        softSubBytes(mut t);
+        softInverseAffine(mut t);
+        for (i in 0..64) { t[i] = t[i] ^ k.schedule[round * 16 + i % 16]; }
+        if (round > 0) {
+            // InvMixColumns as MixColumns after a step that multiplies by x^2 (FIPS 197's inverse polynomial is the
+            // forward one times 04x^2 + 05).
+            for (c in 0..16) {
+                let u = softXtime(softXtime(t[c * 4] ^ t[c * 4 + 2]));
+                let v = softXtime(softXtime(t[c * 4 + 1] ^ t[c * 4 + 3]));
+                let a0 = t[c * 4] ^ u;
+                let a1 = t[c * 4 + 1] ^ v;
+                let a2 = t[c * 4 + 2] ^ u;
+                let a3 = t[c * 4 + 3] ^ v;
+                let all = a0 ^ a1 ^ a2 ^ a3;
+                s[c * 4] = a0 ^ all ^ softXtime(a0 ^ a1);
+                s[c * 4 + 1] = a1 ^ all ^ softXtime(a1 ^ a2);
+                s[c * 4 + 2] = a2 ^ all ^ softXtime(a2 ^ a3);
+                s[c * 4 + 3] = a3 ^ all ^ softXtime(a3 ^ a0);
+            }
+        } else {
+            for (i in 0..64) { s[i] = t[i]; }
+        }
+    }
+    Secret.wipe(mut t);
 }
 
 /// GHASH's state: a field element as two words, the block's first eight bytes in `a`.

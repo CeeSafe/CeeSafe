@@ -2411,6 +2411,8 @@ uint32_t ceesafe_aes128gcm_open(const uint8_t *schedule, const uint8_t *nonce, c
 void ceesafe_aes_encrypt_block(const uint8_t *schedule, uint32_t rounds, uint8_t *block);
 void ceesafe_aes_ctr(const uint8_t *schedule, uint32_t rounds, const uint8_t *counter, uint8_t *data,
     uint64_t length);
+void ceesafe_aes_cbc_encrypt(const uint8_t *schedule, uint32_t rounds, uint8_t *iv, uint8_t *data, uint64_t length);
+void ceesafe_aes_cbc_decrypt(const uint8_t *schedule, uint32_t rounds, uint8_t *iv, uint8_t *data, uint64_t length);
 void *ceesafe_dns_start(const uint8_t *host, uint64_t length, uint16_t port);
 int32_t ceesafe_dns_poll(void *lookup);
 uint32_t ceesafe_dns_count(void *lookup);

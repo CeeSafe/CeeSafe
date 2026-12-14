@@ -49,6 +49,7 @@
 - [struct Aes128Gcm](#struct-aes128gcm)
 - [struct Aes128](#struct-aes128)
 - [struct Aes256](#struct-aes256)
+- [struct Pkcs7](#struct-pkcs7)
 - [struct ConstantTime](#struct-constanttime)
 - [interface HashKey](#interface-hashkey)
 - [struct Hasher](#struct-hasher)
@@ -2944,6 +2945,40 @@ it only where the protocol checks the ciphertext itself (SRTP's HMAC, an encrypt
 counter ranges overlap under one key give away the XOR of their texts.** For data of one's own, use
 `Aes256Gcm`.
 
+### Aes128.decryptBlock
+
+```ceesafe
+public fn decryptBlock(borrow this, block: borrow mut [u8; 16])
+```
+
+Decrypts `block` in place: the inverse of `encryptBlock` (ADR 0354).
+
+### Aes128.cbcEncrypt
+
+```ceesafe
+public fn cbcEncrypt(borrow this, iv: [u8; 16], data: SliceMut<u8>) -> [u8; 16]?
+```
+
+CBC (ADR 0354; NIST SP 800-38A §6.2) in place, from `iv`: each block XORed with the previous ciphertext block,
+the first with `iv`, and encrypted. Returns the block to give as `iv` to a call over the data that follows; null,
+and `data` unchanged, unless `data.length` is a multiple of 16. Padding is the caller's: `Pkcs7.pad`.
+
+**It does not authenticate.** A changed ciphertext block garbles its own block of plaintext and flips chosen
+bits of the next. Use it to read and write formats that specify CBC and check a MAC over the ciphertext first
+(Signal's messages, encrypt-then-MAC). **The `iv` must be unpredictable for each message under a key**:
+`Random.fill` gives one. For data of one's own, use `Aes256Gcm`.
+
+### Aes128.cbcDecrypt
+
+```ceesafe
+public fn cbcDecrypt(borrow this, iv: [u8; 16], data: SliceMut<u8>) -> [u8; 16]?
+```
+
+The inverse of `cbcEncrypt`, in place (ADR 0354). Returns the block to give as `iv` to a call over the data
+that follows (the last block of ciphertext, which this call overwrites); null, and `data` unchanged, unless
+`data.length` is a multiple of 16. `Pkcs7.unpaddedLength` then finds the end of padded text. As `cbcEncrypt`,
+it does not authenticate: check the MAC before decrypting.
+
 ## struct Aes256
 
 ```ceesafe
@@ -2987,6 +3022,66 @@ of a block uses as much of its key stream as it needs.
 it only where the protocol checks the ciphertext itself (SRTP's HMAC, an encrypt-then-MAC). **Two calls whose
 counter ranges overlap under one key give away the XOR of their texts.** For data of one's own, use
 `Aes256Gcm`.
+
+### Aes256.decryptBlock
+
+```ceesafe
+public fn decryptBlock(borrow this, block: borrow mut [u8; 16])
+```
+
+Decrypts `block` in place: the inverse of `encryptBlock` (ADR 0354).
+
+### Aes256.cbcEncrypt
+
+```ceesafe
+public fn cbcEncrypt(borrow this, iv: [u8; 16], data: SliceMut<u8>) -> [u8; 16]?
+```
+
+CBC (ADR 0354; NIST SP 800-38A §6.2) in place, from `iv`: each block XORed with the previous ciphertext block,
+the first with `iv`, and encrypted. Returns the block to give as `iv` to a call over the data that follows; null,
+and `data` unchanged, unless `data.length` is a multiple of 16. Padding is the caller's: `Pkcs7.pad`.
+
+**It does not authenticate.** A changed ciphertext block garbles its own block of plaintext and flips chosen
+bits of the next. Use it to read and write formats that specify CBC and check a MAC over the ciphertext first
+(Signal's messages, encrypt-then-MAC). **The `iv` must be unpredictable for each message under a key**:
+`Random.fill` gives one. For data of one's own, use `Aes256Gcm`.
+
+### Aes256.cbcDecrypt
+
+```ceesafe
+public fn cbcDecrypt(borrow this, iv: [u8; 16], data: SliceMut<u8>) -> [u8; 16]?
+```
+
+The inverse of `cbcEncrypt`, in place (ADR 0354). Returns the block to give as `iv` to a call over the data
+that follows (the last block of ciphertext, which this call overwrites); null, and `data` unchanged, unless
+`data.length` is a multiple of 16. `Pkcs7.unpaddedLength` then finds the end of padded text. As `cbcEncrypt`,
+it does not authenticate: check the MAC before decrypting.
+
+## struct Pkcs7
+
+```ceesafe
+public struct Pkcs7
+```
+
+PKCS#7 padding for 16-byte blocks (ADR 0354; RFC 5652 §6.3), as CBC uses it.
+
+### Pkcs7.pad
+
+```ceesafe
+public fn pad(data: borrow mut Vector<u8>) -> Result<void, AllocError>
+```
+
+Appends 1 to 16 bytes, each the count, so that `data`'s length becomes a multiple of 16.
+
+### Pkcs7.unpaddedLength
+
+```ceesafe
+public fn unpaddedLength(data: Slice<u8>) -> usize?
+```
+
+The length of `data` without its padding; null unless `data` is a non-empty multiple of 16 bytes whose last
+byte `n` is 1 to 16 and whose last `n` bytes are each `n`. All 16 bytes of the last block are read and the
+checks combined with masks, so the time taken does not say which byte was wrong.
 
 ## struct ConstantTime
 

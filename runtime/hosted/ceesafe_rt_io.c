@@ -7298,6 +7298,111 @@ CEE_AESGCM_TARGET static void cee_aes_encrypt_one(const uint8_t *schedule, uint3
     cee_v_store(block, cee_aes_block(rk, nr, cee_v_load(block)));
 }
 
+/* AES decryption and CBC (ADR 0354). The decryption round keys are the equivalent inverse cipher's (FIPS 197 §5.3.5):
+ * round keys 1 to nr - 1 through InvMixColumns, used from the last round key back. */
+CEE_AESGCM_TARGET static inline cee_v128 cee_aes_imc(cee_v128 k) {
+#if defined(CEE_AESGCM_X86)
+    return _mm_aesimc_si128(k);
+#else
+    return vaesimcq_u8(k);
+#endif
+}
+
+/* One block back through `nr` rounds, with `rk` the round keys and `dk[r]` round key r through InvMixColumns. On
+ * AArch64 AESD is AddRoundKey, InvShiftRows and InvSubBytes, and InvMixColumns of the state before the next AESD
+ * is InvMixColumns of the round key's XOR, so the keys between are `dk`'s there too. */
+CEE_AESGCM_TARGET static inline cee_v128 cee_aes_unblock(const cee_v128 *rk, const cee_v128 *dk, uint32_t nr,
+    cee_v128 b) {
+    uint32_t r;
+#if defined(CEE_AESGCM_X86)
+    b = _mm_xor_si128(b, rk[nr]);
+    for (r = nr - 1u; r >= 1u; r--) { b = _mm_aesdec_si128(b, dk[r]); }
+    return _mm_aesdeclast_si128(b, rk[0]);
+#else
+    b = vaesdq_u8(b, rk[nr]);
+    for (r = nr - 1u; r >= 1u; r--) { b = vaesdq_u8(vaesimcq_u8(b), dk[r]); }
+    return veorq_u8(b, rk[0]);
+#endif
+}
+
+/* Eight blocks back at once, in place: named, as cee_aes_block8's are, so that their rounds run side by side. */
+#define CEE_AES8D(STEP, KEY) \
+    b0 = STEP(b0, KEY); b1 = STEP(b1, KEY); b2 = STEP(b2, KEY); b3 = STEP(b3, KEY); \
+    b4 = STEP(b4, KEY); b5 = STEP(b5, KEY); b6 = STEP(b6, KEY); b7 = STEP(b7, KEY);
+#define CEE_AES_ARM_UNROUND(BLOCK, KEY) vaesdq_u8(vaesimcq_u8(BLOCK), KEY)
+CEE_AESGCM_TARGET static inline void cee_aes_unblock8(const cee_v128 *rk, const cee_v128 *dk, uint32_t nr,
+    cee_v128 *b) {
+    cee_v128 b0 = b[0], b1 = b[1], b2 = b[2], b3 = b[3], b4 = b[4], b5 = b[5], b6 = b[6], b7 = b[7];
+    uint32_t r;
+#if defined(CEE_AESGCM_X86)
+    CEE_AES8D(_mm_xor_si128, rk[nr])
+    for (r = nr - 1u; r >= 1u; r--) { CEE_AES8D(_mm_aesdec_si128, dk[r]) }
+    CEE_AES8D(_mm_aesdeclast_si128, rk[0])
+#else
+    CEE_AES8D(vaesdq_u8, rk[nr])
+    for (r = nr - 1u; r >= 1u; r--) { CEE_AES8D(CEE_AES_ARM_UNROUND, dk[r]) }
+    CEE_AES8D(veorq_u8, rk[0])
+#endif
+    b[0] = b0; b[1] = b1; b[2] = b2; b[3] = b3; b[4] = b4; b[5] = b5; b[6] = b6; b[7] = b7;
+}
+#undef CEE_AES8D
+#undef CEE_AES_ARM_UNROUND
+
+/* CBC encryption in place from the chaining value at `iv`, which is left as the last ciphertext block: one block
+ * after another, since each is XORed with the one before. `length` is a multiple of 16 (lib/std checks it). */
+CEE_AESGCM_TARGET static void cee_aes_cbc_encrypt(const uint8_t *schedule, uint32_t nr, uint8_t *iv, uint8_t *data,
+    uint64_t length) {
+    cee_v128 rk[15];
+    cee_v128 chain = cee_v_load(iv);
+    uint32_t i;
+    for (i = 0u; i <= nr; i++) { rk[i] = cee_v_load(schedule + 16u * i); }
+    while (length >= 16u) {
+        chain = cee_aes_block(rk, nr, cee_v_xor(cee_v_load(data), chain));
+        cee_v_store(data, chain);
+        data += 16;
+        length -= 16u;
+    }
+    cee_v_store(iv, chain);
+}
+
+/* CBC decryption in place from the chaining value at `iv`, which is left as the last ciphertext block: eight blocks
+ * at a time, then one. The decryption round keys are made here and wiped before returning. */
+CEE_AESGCM_TARGET static void cee_aes_cbc_decrypt(const uint8_t *schedule, uint32_t nr, uint8_t *iv, uint8_t *data,
+    uint64_t length) {
+    cee_v128 rk[15];
+    cee_v128 dk[15];
+    cee_v128 b[8];
+    cee_v128 c[8];
+    cee_v128 chain = cee_v_load(iv);
+    uint32_t i;
+    for (i = 0u; i <= nr; i++) { rk[i] = cee_v_load(schedule + 16u * i); }
+    dk[0] = rk[0];
+    dk[nr] = rk[nr];
+    for (i = 1u; i < nr; i++) { dk[i] = cee_aes_imc(rk[i]); }
+    while (length >= 128u) {
+        for (i = 0u; i < 8u; i++) {
+            c[i] = cee_v_load(data + 16u * i);
+            b[i] = c[i];
+        }
+        cee_aes_unblock8(rk, dk, nr, b);
+        cee_v_store(data, cee_v_xor(b[0], chain));
+        for (i = 1u; i < 8u; i++) { cee_v_store(data + 16u * i, cee_v_xor(b[i], c[i - 1u])); }
+        chain = c[7];
+        data += 128;
+        length -= 128u;
+    }
+    while (length >= 16u) {
+        cee_v128 cipher = cee_v_load(data);
+        cee_v_store(data, cee_v_xor(cee_aes_unblock(rk, dk, nr, cipher), chain));
+        chain = cipher;
+        data += 16;
+        length -= 16u;
+    }
+    cee_v_store(iv, chain);
+    ceesafe_wipe((uint8_t *)(void *)dk, (uint64_t)sizeof dk);
+    ceesafe_wipe((uint8_t *)(void *)b, (uint64_t)sizeof b);
+}
+
 /* A 64-bit word's bytes reversed; compilers make this one instruction. */
 static inline uint64_t cee_aes_ctr_swap(uint64_t x) {
     x = ((x & 0x00FF00FF00FF00FFull) << 8) | ((x >> 8) & 0x00FF00FF00FF00FFull);
@@ -7473,6 +7578,34 @@ void ceesafe_aes_ctr(const uint8_t *schedule, uint32_t rounds, const uint8_t *co
     (void)schedule;
     (void)rounds;
     (void)counter;
+    (void)data;
+    (void)length;
+#endif
+}
+
+/* AES-CBC (ADR 0354): `length` bytes at `data`, a multiple of 16, encrypted or decrypted in place from the 16-byte
+ * chaining value at `iv`, which each leaves as the last ciphertext block, under the round keys that
+ * ceesafe_aes256gcm_expand (`rounds` 14) or ceesafe_aes128gcm_expand (`rounds` 10) wrote. Called only after
+ * ceesafe_aes256gcm_available() said 1; elsewhere they do nothing. */
+void ceesafe_aes_cbc_encrypt(const uint8_t *schedule, uint32_t rounds, uint8_t *iv, uint8_t *data, uint64_t length) {
+#if defined(CEE_AESGCM_X86) || defined(CEE_AESGCM_ARM)
+    cee_aes_cbc_encrypt(schedule, rounds == 14u ? 14u : 10u, iv, data, length);
+#else
+    (void)schedule;
+    (void)rounds;
+    (void)iv;
+    (void)data;
+    (void)length;
+#endif
+}
+
+void ceesafe_aes_cbc_decrypt(const uint8_t *schedule, uint32_t rounds, uint8_t *iv, uint8_t *data, uint64_t length) {
+#if defined(CEE_AESGCM_X86) || defined(CEE_AESGCM_ARM)
+    cee_aes_cbc_decrypt(schedule, rounds == 14u ? 14u : 10u, iv, data, length);
+#else
+    (void)schedule;
+    (void)rounds;
+    (void)iv;
     (void)data;
     (void)length;
 #endif

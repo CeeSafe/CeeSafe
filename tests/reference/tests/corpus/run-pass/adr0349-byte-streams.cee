@@ -1,0 +1,96 @@
+// ADR 0349 §2.2: lib/core's Reader and Writer. A SliceReader over "hello, byte streams" (19 bytes): readExact of 4
+// fills "hell" and leaves 15; readToEnd appends those 15; readExact of 64 over the whole text ends first (false). A
+// Vector<u8> is a Writer, and Streams.copy moves the 19 bytes into one. A reader of the program's own, Countdown,
+// writes only `read` and takes the defaults: 300 bytes in reads of at most 7, each byte its position mod 256, so the
+// sum is 0 + 1 + … + 255 + 0 + 1 + … + 43 = 32640 + 946 = 33586. Through `dyn Reader` and a generic bound as well.
+
+struct Countdown {
+    left: usize;
+    next: u8;
+}
+
+impl Reader for Countdown {
+    fn read(borrow mut this, into: SliceMut<u8>) -> Result<usize, IoError> {
+        var n = if (into.length < 7) into.length else 7;
+        if (this.left < n) {
+            n = this.left;
+        }
+        for (k in 0..n) {
+            into[k] = this.next;
+            this.next = truncate<u8>((this.next as u32) + 1);
+        }
+        this.left = this.left - n;
+        return Ok(n);
+    }
+}
+
+fn sum(bytes: Slice<u8>) -> u64 {
+    var total: u64 = 0;
+    for (k in 0..bytes.length) {
+        total = total + (bytes[k] as u64);
+    }
+    return total;
+}
+
+fn drain<R: Reader>(r: borrow mut R) -> Result<usize, IoError> {
+    var all = Vector<u8>.create();
+    return r.readToEnd(mut all);
+}
+
+fn firstByte(r: borrow mut dyn Reader) -> u8 {
+    var one = [0u8; 1];
+    return match (r.readExact(mut one[..])) {
+        Ok(true) => one[0],
+        Ok(false) => 254,
+        Err(_) => 255,
+    };
+}
+
+fn main() {
+    let text = "hello, byte streams";
+    var r = SliceReader.of(text.bytes());
+    var four = [0u8; 4];
+    Console.writeLine(r.readExact(mut four[..])!);
+    Console.writeBytes(four[..]);
+    Console.writeLine("");
+    Console.writeLine(r.remaining().length);
+    Console.writeLine(drain(mut r)!);
+    Console.writeLine(r.remaining().length);
+    Console.writeLine(r.read(mut four[..0])!);
+
+    var whole = SliceReader.of(text.bytes());
+    var big = [0u8; 64];
+    Console.writeLine(whole.readExact(mut big[..])!);
+
+    var again = SliceReader.of(text.bytes());
+    var out = Vector<u8>.create();
+    Console.writeLine(Streams.copy(mut again, mut out)!);
+    out.write("!".bytes())!;
+    out.flush()!;
+    Console.writeBytes(out.view());
+    Console.writeLine("");
+
+    var c = Countdown { left: 300, next: 0 };
+    var got = Vector<u8>.create();
+    Console.writeLine(c.readToEnd(mut got)!);
+    Console.writeLine(sum(got.view()));
+
+    var d = Countdown { left: 2, next: 41 };
+    Console.writeLine(firstByte(mut d));
+    Console.writeLine(firstByte(mut d));
+    Console.writeLine(firstByte(mut d));
+}
+// expect-stdout: true
+// expect-stdout: hell
+// expect-stdout: 15
+// expect-stdout: 15
+// expect-stdout: 0
+// expect-stdout: 0
+// expect-stdout: false
+// expect-stdout: 19
+// expect-stdout: hello, byte streams!
+// expect-stdout: 300
+// expect-stdout: 33586
+// expect-stdout: 41
+// expect-stdout: 42
+// expect-stdout: 254

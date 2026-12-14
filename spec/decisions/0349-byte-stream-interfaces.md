@@ -154,6 +154,12 @@ lib/core also gets:
 They hold nothing, so any number may exist; output through them keeps its order with `Console.write`, as
 `writeBytes` does today.
 
+**Implementation note, 2026-12-14.** `Console.writeError` takes a `StringView`, and the bytes `StandardError.write`
+is given need not be UTF-8, so it does not forward to it: it calls lib/std's `HostServices.writeErrorBytes`, a host
+call (`ceesafe_host_write_error_bytes`) that writes the bytes as they are where `Console.writeError` writes them,
+standard output flushed first. `Console.input()`, `output()` and `error()` are `HostServices` functions, as
+`Console.flush()` is (hosted only). The impls are in `lib/std/streams.cee`, the interfaces in `lib/core/io.cee`.
+
 ### 2.4 The asynchronous interfaces, in lib/std
 
 ```ceesafe

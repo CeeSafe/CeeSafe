@@ -1,0 +1,43 @@
+// ADR 0349 §2.3: TcpStream is a Reader and a Writer, through impls that forward to its built-in read and write.
+// Over loopback, on one thread (as tcp-loopback.cee): the client sends 1,000 bytes with Streams.copy from a slice
+// and shuts down its side; the server reads them to the end through a bound (1000, the sum of k mod 256 for k below
+// 1,000 being 124,716, as Python sums it), then answers "pong" through `dyn Writer`, which the client reads with
+// readExact.
+
+fn drain<R: Reader>(r: borrow mut R, into: borrow mut Vector<u8>) -> Result<usize, IoError> => r.readToEnd(mut into);
+
+fn answer(w: borrow mut dyn Writer, text: StringView) -> Result<void, IoError> {
+    w.write(text.bytes())?;
+    return w.flush();
+}
+
+fn main() {
+    var sent = Vector<u8>.create();
+    for (k in 0..1000) {
+        sent.push(truncate<u8>(k))!;
+    }
+    let listener = TcpListener.bind("127.0.0.1", 0u16)!;
+    let port = listener.port()!;
+    var client = TcpStream.connect("127.0.0.1", port)!;
+    var server = listener.accept()!;
+    var source = SliceReader.of(sent.view());
+    Console.writeLine(Streams.copy(mut source, mut client)!);
+    client.shutdownWrite()!;
+    var got = Vector<u8>.create();
+    Console.writeLine(drain(mut server, mut got)!);
+    var total: u64 = 0;
+    for (k in 0..got.length) {
+        total = total + (got[k] as u64);
+    }
+    Console.writeLine(total);
+    answer(mut server, "pong")!;
+    var four = [0u8; 4];
+    Console.writeLine(client.readExact(mut four[..])!);
+    Console.writeBytes(four[..]);
+    Console.writeLine("");
+}
+// expect-stdout: 1000
+// expect-stdout: 1000
+// expect-stdout: 124716
+// expect-stdout: true
+// expect-stdout: pong

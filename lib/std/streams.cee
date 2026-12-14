@@ -1,0 +1,63 @@
+// SPDX-License-Identifier: GPL-2.0-only WITH Classpath-exception-2.0
+// lib/std: the byte-stream interfaces of lib/core (`Reader`, `Writer`; ADR 0349 §2.2) for the hosted streams (ADR
+// 0349 §2.3): files, TCP streams, a child's pipes and the standard streams.
+
+/// Standard input as a `Reader`: `Console.input()`. It holds nothing, so any number may exist; each reads standard
+/// input as `Console.read` does.
+public struct StandardInput {}
+
+impl Reader for StandardInput {
+    fn read(borrow mut this, into: SliceMut<u8>) -> Result<usize, IoError> => Console.read(mut into);
+}
+
+/// Standard output as a `Writer`: `Console.output()`. It holds nothing, so any number may exist; what it writes keeps
+/// its order with `Console.write`, and `flush` is `Console.flush()`.
+public struct StandardOutput {}
+
+impl Writer for StandardOutput {
+    fn write(borrow mut this, bytes: Slice<u8>) -> Result<void, IoError> {
+        Console.writeBytes(bytes);
+        return Ok();
+    }
+
+    fn flush(borrow mut this) -> Result<void, IoError> {
+        Console.flush();
+        return Ok();
+    }
+}
+
+/// Standard error as a `Writer`: `Console.error()`. It holds nothing, so any number may exist; as
+/// `Console.writeError`, it flushes standard output before each write, and standard error is not buffered.
+public struct StandardError {}
+
+impl Writer for StandardError {
+    fn write(borrow mut this, bytes: Slice<u8>) -> Result<void, IoError> {
+        HostServices.writeErrorBytes(bytes);
+        return Ok();
+    }
+}
+
+// The built-in types' methods are not adopted (ADR 0349 §2.1, amendment): each impl forwards to the built-in method
+// of the same name, which a direct call on the type still names.
+
+impl Reader for File {
+    fn read(borrow mut this, into: SliceMut<u8>) -> Result<usize, IoError> => this.read(mut into);
+}
+
+impl Writer for File {
+    fn write(borrow mut this, bytes: Slice<u8>) -> Result<void, IoError> => this.write(bytes);
+}
+
+impl Reader for TcpStream {
+    fn read(borrow mut this, into: SliceMut<u8>) -> Result<usize, IoError> => this.read(mut into);
+}
+
+impl Writer for TcpStream {
+    fn write(borrow mut this, bytes: Slice<u8>) -> Result<void, IoError> => this.write(bytes);
+}
+
+// A child's pipes adopt their own `read` and `write` (ADR 0349 §2.1).
+
+impl Reader for ChildOutput {}
+
+impl Writer for ChildInput {}

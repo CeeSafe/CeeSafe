@@ -126,6 +126,11 @@ int64_t ceesafe_host_console_flush(void) {
     return fflush(stdout) == 0 ? 0 : -(int64_t)EIO;
 }
 
+/* `Console.error()`'s write (ADR 0349 §2.3): the bytes as they are, standard output flushed first. */
+void ceesafe_host_write_error_bytes(uint8_t const *bytes, uint64_t length) {
+    ceesafe_platform_write_stderr(bytes, (size_t)length);
+}
+
 void ceesafe_platform_write_stderr(const uint8_t *bytes, size_t length) {
     ceesafe_binary_streams();
     /* Flush stdout first so output printed before a panic appears before the message. */

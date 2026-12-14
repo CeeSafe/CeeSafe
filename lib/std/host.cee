@@ -43,6 +43,8 @@ extern "C" {
     @effects(sleep)
     fn ceesafe_host_console_read_line(out: *mut u8, capacity: u64) -> i64;
     @effects(sleep)
+    fn ceesafe_host_write_error_bytes(bytes: *u8, length: u64);
+    @effects(sleep)
     fn ceesafe_host_modified(path: *u8, length: u64, seconds: *mut i64, nanoseconds: *mut u32) -> i64;
     @effects(sleep)
     fn ceesafe_host_set_permissions(path: *u8, length: u64, mode: u32) -> i64;
@@ -1431,6 +1433,21 @@ public struct HostServices {
     /// Safety: the runtime only flushes the C library's standard output.
     public fn flush() {
         let _ = unsafe { ceesafe_host_console_flush() };
+    }
+
+    /// `Console.input()` (ADR 0349 §2.3): standard input as a `Reader`.
+    public fn input() -> StandardInput => StandardInput {};
+
+    /// `Console.output()` (ADR 0349 §2.3): standard output as a `Writer`, in order with `Console.write`.
+    public fn output() -> StandardOutput => StandardOutput {};
+
+    /// `Console.error()` (ADR 0349 §2.3): standard error as a `Writer`, in order with `Console.writeError`.
+    public fn error() -> StandardError => StandardError {};
+
+    /// Writes `bytes` to standard error as they are, after flushing standard output, as `Console.writeError` does.
+    /// Safety: the runtime reads at most the slice's length, during the call only.
+    public fn writeErrorBytes(bytes: Slice<u8>) {
+        unsafe { ceesafe_host_write_error_bytes(bytes.ptr, bytes.length as u64); }
     }
 
     /// `Console.isTerminal(stream)` (ADR 0221 §2.3): whether the standard stream is a terminal a person types at or

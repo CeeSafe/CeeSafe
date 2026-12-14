@@ -3638,6 +3638,8 @@ ADR 0221's; one that names the first twenty-three does not cover `SymbolicLink`:
   standard error; standard output is flushed first, so the two keep their relative order.
 - `Console.flush()` (ADR 0077) writes what standard output holds buffered, so it survives the process being killed.
   It is hosted only (lib/std's `HostServices.flush`). Standard error is not buffered.
+- `Console.input()`, `Console.output()` and `Console.error()` (ADR 0349 §2.3; lib/std's `HostServices`, hosted):
+  the standard streams as a `Reader` and as `Writer`s (§26.30).
 - `Console.isTerminal(stream: ConsoleStream) -> bool` (ADR 0221 §2.3; lib/std's `HostServices.isTerminal`, hosted),
   `ConsoleStream` being `Input`, `Output` or `Error`: whether the standard stream is a terminal (`isatty`; on Windows a
   console, by `GetConsoleMode`, so `NUL` is not one). A pipe, a file or a closed stream is `false`; it has no effect.
@@ -5363,6 +5365,31 @@ lib/std `macvm.cee`: macOS guests on Apple silicon through Apple's Virtualizatio
   Every call blocks its caller. No isochronous transfers.
 - **Systems**: macOS's IOKit (IOUSBLib), loaded with dlopen (`ceesafe_rt_usb.c`, linked into a program that calls
   it). Elsewhere, and in the interpreter, every call is `Unsupported`.
+
+### 26.30 Byte streams: `Reader` and `Writer` (ADR 0349)
+
+lib/core's `Reader` and `Writer` join the types that read and write bytes, so one function takes a file, a socket, a
+pipe, a standard stream, a slice or a vector. They are in lib/core, so freestanding code implements and uses them too.
+
+- `interface Reader`: `read(borrow mut this, into: SliceMut<u8>) -> Result<usize, IoError>`, at most `into.length`
+  bytes into the front of `into`, 0 only at the end of the stream (or for an empty `into`); and two default methods.
+  `readExact(into) -> Result<bool, IoError>` fills `into` whole and answers `true`, or `false` when the stream ended
+  first (what was read is then in `into` but not counted). `readToEnd(out: borrow mut Vector<u8>) ->
+  Result<usize, IoError>` appends the rest of the stream to `out` and answers how many bytes; a failed allocation is
+  `IoError.OutOfMemory`, and what was appended before stays.
+- `interface Writer`: `write(borrow mut this, bytes: Slice<u8>) -> Result<void, IoError>` writes every byte or fails,
+  as `File.write` does, so no caller loops over a short write; `flush(borrow mut this) -> Result<void, IoError>`
+  hands on what the writer holds buffered, and by default does nothing.
+- `SliceReader<region r>` (lib/core): `SliceReader.of(bytes)` reads a borrowed `Slice<u8>`; `remaining()` is what
+  is left. `Vector<u8>` is a `Writer` whose `write` appends (`IoError.OutOfMemory` if it cannot grow, the vector
+  unchanged). `Streams.copy(mut from, mut to) -> Result<u64, IoError>` copies a `Reader` to a `Writer` until the
+  end, through an 8 KiB buffer on the stack, and answers the bytes copied; it does not flush.
+- lib/std: `File` and `TcpStream` are both, through impls whose methods forward to the built-in ones (built-in
+  methods are not adopted, §21.1). `ChildOutput` is a `Reader` and `ChildInput` a `Writer`, adopting their own
+  `read` and `write`. `Console.input()`, `Console.output()` and `Console.error()` (hosted) give `StandardInput` (a
+  `Reader`, as `Console.read`), `StandardOutput` (a `Writer`, in order with `Console.write`; `flush` is
+  `Console.flush()`) and `StandardError` (a `Writer` that writes its bytes as they are, standard output flushed
+  first, as `Console.writeError`). They hold nothing, so any number may exist.
 
 ## 27. Raw pointers and `unsafe` (M8a)
 

@@ -155,6 +155,9 @@
 - [struct DeviceKeyInfo](#struct-devicekeyinfo)
 - [struct DeviceKey](#struct-devicekey)
 - [struct SharedMemory](#struct-sharedmemory)
+- [struct StandardInput](#struct-standardinput)
+- [struct StandardOutput](#struct-standardoutput)
+- [struct StandardError](#struct-standarderror)
 - [struct ThreadServices](#struct-threadservices)
 - [struct Mutex](#struct-mutex)
 - [struct MutexGuard](#struct-mutexguard)
@@ -4229,6 +4232,8 @@ Writes all of `bytes`, waiting while the pipe is full. `BrokenPipe` once the chi
 its input, or ended); no signal is raised.
 Safety: the runtime reads at most the slice's length.
 
+Implements `Writer`.
+
 ## struct ChildOutput
 
 ```ceesafe
@@ -4250,6 +4255,8 @@ public fn read(borrow mut this, into: SliceMut<u8>) -> Result<usize, IoError>
 What the child has written, as much as fits in `into`, waiting until there is some: how many bytes, 0 once the
 child has closed the stream (or ended) and everything was read.
 Safety: the runtime writes at most the slice's length.
+
+Implements `Reader`.
 
 ## struct Environment
 
@@ -4803,6 +4810,39 @@ public fn flush()
 `Console.flush()` (ADR 0077): writes what standard output holds buffered, so it survives the process being
 killed. Standard error is never buffered.
 Safety: the runtime only flushes the C library's standard output.
+
+### HostServices.input
+
+```ceesafe
+public fn input() -> StandardInput
+```
+
+`Console.input()` (ADR 0349 §2.3): standard input as a `Reader`.
+
+### HostServices.output
+
+```ceesafe
+public fn output() -> StandardOutput
+```
+
+`Console.output()` (ADR 0349 §2.3): standard output as a `Writer`, in order with `Console.write`.
+
+### HostServices.error
+
+```ceesafe
+public fn error() -> StandardError
+```
+
+`Console.error()` (ADR 0349 §2.3): standard error as a `Writer`, in order with `Console.writeError`.
+
+### HostServices.writeErrorBytes
+
+```ceesafe
+public fn writeErrorBytes(bytes: Slice<u8>)
+```
+
+Writes `bytes` to standard error as they are, after flushing standard output, as `Console.writeError` does.
+Safety: the runtime reads at most the slice's length, during the call only.
 
 ### HostServices.isTerminal
 
@@ -7738,6 +7778,63 @@ public fn address(borrow this) -> *mut u8
 
 The mapping's address, for code with a layout and a protocol of its own. Reading or writing through it is
 `unsafe`: another process may write the same bytes at any moment.
+
+## struct StandardInput
+
+```ceesafe
+public struct StandardInput
+```
+
+Standard input as a `Reader`: `Console.input()`. It holds nothing, so any number may exist; each reads standard
+input as `Console.read` does.
+
+### StandardInput.read
+
+```ceesafe
+fn read(borrow mut this, into: SliceMut<u8>) -> Result<usize, IoError>
+```
+
+Implements `Reader`.
+
+## struct StandardOutput
+
+```ceesafe
+public struct StandardOutput
+```
+
+Standard output as a `Writer`: `Console.output()`. It holds nothing, so any number may exist; what it writes keeps
+its order with `Console.write`, and `flush` is `Console.flush()`.
+
+### StandardOutput.write
+
+```ceesafe
+fn write(borrow mut this, bytes: Slice<u8>) -> Result<void, IoError>
+```
+
+### StandardOutput.flush
+
+```ceesafe
+fn flush(borrow mut this) -> Result<void, IoError>
+```
+
+Implements `Writer`.
+
+## struct StandardError
+
+```ceesafe
+public struct StandardError
+```
+
+Standard error as a `Writer`: `Console.error()`. It holds nothing, so any number may exist; as
+`Console.writeError`, it flushes standard output before each write, and standard error is not buffered.
+
+### StandardError.write
+
+```ceesafe
+fn write(borrow mut this, bytes: Slice<u8>) -> Result<void, IoError>
+```
+
+Implements `Writer`.
 
 ## struct ThreadServices
 

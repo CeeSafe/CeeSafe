@@ -1,0 +1,58 @@
+// ADR 0349 §2.3: lib/std's streams as Readers and Writers. Console.output() writes in order with Console.write, and
+// Console.error() to standard error (which the corpus does not compare). A File is a Writer and then a Reader: 10 bytes
+// written through a bound, 7 copied in by Streams.copy, 17 read back. Console.input() reads the standard input below
+// ("one\ntwo\n", 8 bytes) to its end.
+
+fn send<W: Writer>(w: borrow mut W, text: StringView) -> Result<void, IoError> {
+    w.write(text.bytes())?;
+    return w.flush();
+}
+
+fn run(dir: StringView) -> Result<void, IoError> {
+    var name = String.create();
+    name.append(dir)!;
+    name.append("/streams")!;
+    {
+        var f = File.create(name.view())?;
+        send(mut f, "file line\n")?;
+        var source = SliceReader.of("copied\n".bytes());
+        Console.writeLine(Streams.copy(mut source, mut f)?);
+    }
+    var f = File.open(name.view())?;
+    var all = Vector<u8>.create();
+    Console.writeLine(f.readToEnd(mut all)?);
+    var out = Console.output();
+    var back = SliceReader.of(all.view());
+    Console.writeLine(Streams.copy(mut back, mut out)?);
+    File.remove(name.view())?;
+    return Ok();
+}
+
+fn main() {
+    var out = Console.output();
+    send(mut out, "first, through a Writer\n")!;
+    Console.write("then Console.write\n");
+    var err = Console.error();
+    send(mut err, "to standard error\n")!;
+    let dir = Directory.temporary()!;
+    match (run(dir.view())) {
+        Ok() => {}
+        Err(e) => { Console.writeLine(e.message()); }
+    }
+    Directory.remove(dir.view())!;
+    var input = Console.input();
+    var got = Vector<u8>.create();
+    Console.writeLine(input.readToEnd(mut got)!);
+    Console.writeBytes(got.view());
+}
+// stdin: one\ntwo\n
+// expect-stdout: first, through a Writer
+// expect-stdout: then Console.write
+// expect-stdout: 7
+// expect-stdout: 17
+// expect-stdout: file line
+// expect-stdout: copied
+// expect-stdout: 17
+// expect-stdout: 8
+// expect-stdout: one
+// expect-stdout: two

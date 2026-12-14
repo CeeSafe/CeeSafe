@@ -1503,6 +1503,9 @@ fn cLibraryShape(name: Slice<u8>) -> StringView? {
     if (sameText(name, "ceesafe_host_console_flush")) {
         return ":l";
     }
+    if (sameText(name, "ceesafe_host_write_error_bytes")) {
+        return "Ps:-";
+    }
     if (sameText(name, "ceesafe_host_console_read_line")) {
         return "Ps:l";
     }
@@ -2997,6 +3000,12 @@ fn callC(
     }
     if (n0.length > 12 && sameText(n0[0..12], "ceesafe_dns_")) {
         return asyncService(it, n0, arguments); // ADR 0048's model, with the sockets'
+    }
+    if (sameText(n0, "ceesafe_host_write_error_bytes")) {
+        // `Console.error()`'s write (ADR 0349 §2.3): the bytes as they are, where `Console.writeError` writes.
+        let bytes = interpBytes(it, arguments[0].bits(0, 8)?, arguments[1].bits(0, 8)?)?;
+        writeError(it, bytes.view());
+        return Ok(null);
     }
     if (sameText(n0, "ceesafe_host_console_flush")) {
         // Console.flush (ADR 0077): written now, not only handed to the interpreter's own buffer (ADR 0106). It is

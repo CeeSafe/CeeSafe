@@ -2071,6 +2071,9 @@ int32_t ceesafe_win_syscall(int32_t number, ...);
 #endif
 int64_t ceesafe_host_set_permissions(uint8_t const *path, uint64_t length, uint32_t mode);
 int64_t ceesafe_host_console_flush(void);
+/* `Console.error()`'s write (ADR 0349 §2.3): `length` bytes to standard error as they are, after flushing standard
+   output, as Console.writeError does. It reads the bytes during the call only. */
+void ceesafe_host_write_error_bytes(uint8_t const *bytes, uint64_t length);
 /* `Console.readLine`'s step (ADR 0106): bytes of standard input, up to and including a line feed or `capacity`
    bytes; the count, 0 at the end of the input, or a negated errno. */
 int64_t ceesafe_host_console_read_line(uint8_t *out, uint64_t capacity);

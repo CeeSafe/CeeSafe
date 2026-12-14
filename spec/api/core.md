@@ -59,6 +59,10 @@
 - [interface AppendFormatted](#interface-appendformatted)
 - [interface AppendDecimal](#interface-appenddecimal)
 - [interface AppendText](#interface-appendtext)
+- [interface Reader](#interface-reader)
+- [interface Writer](#interface-writer)
+- [struct SliceReader](#struct-slicereader)
+- [struct Streams](#struct-streams)
 - [enum PanicKind](#enum-panickind)
 - [struct TaskCrash](#struct-taskcrash)
 - [struct Critical](#struct-critical)
@@ -3249,6 +3253,103 @@ public interface AppendText {
 `s.appendChar(c)` and `s.appendUtf8(bytes)` (ADR 0138 §6): text added a character, or a run of bytes, at a time.
 Implemented here for a `Vector<u8>`, and in lib/std for a `String`, which stays UTF-8: a character is encoded
 straight in, and bytes are checked once, with no copy before they are appended.
+
+## interface Reader
+
+```ceesafe
+public interface Reader {
+    fn read(borrow mut this, into: SliceMut<u8>) -> Result<usize, IoError>;
+    fn readExact(borrow mut this, into: SliceMut<u8>) -> Result<bool, IoError> {
+        var done: usize = 0;
+        while (done < into.length) {
+            let n = this.read(mut into[done..])?;
+            if (n == 0) {
+                return Ok(false);
+            }
+            done = done + n;
+        }
+        return Ok(true);
+    }
+    fn readToEnd(borrow mut this, out: borrow mut Vector<u8>) -> Result<usize, IoError> {
+        var buffer: [u8; 4096] = [0; 4096];
+        var total: usize = 0;
+        loop {
+            let n = this.read(mut buffer[..])?;
+            if (n == 0) {
+                return Ok(total);
+            }
+            let chunk = buffer[..n];
+            if (out.extend(chunk).isErr()) {
+                return Err(IoError.OutOfMemory);
+            }
+            total = total + n;
+        }
+    }
+}
+```
+
+A source of bytes: a file, standard input, a pipe, a socket, a slice.
+
+## interface Writer
+
+```ceesafe
+public interface Writer {
+    fn write(borrow mut this, bytes: Slice<u8>) -> Result<void, IoError>;
+    fn flush(borrow mut this) -> Result<void, IoError> => Ok();
+}
+```
+
+A sink of bytes: a file, standard output or error, a pipe, a socket, a vector.
+
+## struct SliceReader
+
+```ceesafe
+public struct SliceReader<region r>
+```
+
+A `Reader` over a borrowed slice: each `read` takes the next bytes, and the end of the slice is the end of the
+stream.
+
+### SliceReader.of
+
+```ceesafe
+public fn of(bytes: Slice<r, u8>) -> SliceReader<r>
+```
+
+A reader of `bytes`, from the first.
+
+### SliceReader.remaining
+
+```ceesafe
+public fn remaining(borrow this) -> Slice<r, u8>
+```
+
+The bytes not yet read.
+
+### SliceReader.read
+
+```ceesafe
+fn read(borrow mut this, into: SliceMut<u8>) -> Result<usize, IoError>
+```
+
+Implements `Reader`.
+
+## struct Streams
+
+```ceesafe
+public struct Streams
+```
+
+Moving bytes between streams: static functions; the struct has no fields and is never made.
+
+### Streams.copy
+
+```ceesafe
+public fn copy<R: Reader, W: Writer>(from: borrow mut R, to: borrow mut W) -> Result<u64, IoError>
+```
+
+Copies `from` to `to` until `from` ends, through an 8 KiB buffer on the stack: the bytes copied. Nothing is
+flushed. On an error, what was copied before stays written.
 
 ## enum PanicKind
 

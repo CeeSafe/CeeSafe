@@ -2068,6 +2068,10 @@ fn checkBuiltinMemberCall(
     if (owner == builtinConsole() && sameText(m, "isTerminal") && !c.freestanding) {
         return checkHostService(c, member, arguments, span); // lib/std's HostServices.isTerminal (ADR 0221 §2.3)
     }
+    if (owner == builtinConsole() && !c.freestanding &&
+        (sameText(m, "input") || sameText(m, "output") || sameText(m, "error"))) {
+        return checkHostService(c, member, arguments, span); // lib/std's HostServices (ADR 0349 §2.3)
+    }
     if (owner == builtinProcess() && !c.freestanding &&
         (sameText(m, "capture") || sameText(m, "captureWith") || sameText(m, "runWith") || sameText(m, "spawn") ||
             sameText(m, "spawnWith"))) {

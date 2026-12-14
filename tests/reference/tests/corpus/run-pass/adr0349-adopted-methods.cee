@@ -1,0 +1,135 @@
+// ADR 0349 §2.1: an impl that leaves out a method adopts the type's own method of the interface's signature, on a
+// struct, an enum and a generic struct; a direct call, a call through a bound, a default method, `dyn` and a
+// qualified call reach it. A type with methods of one name from two interfaces adopts one method for both. The
+// expected values are the program's own arithmetic: 10 bytes read 4 then 6, a line of 5 counted twice, two items.
+interface Source {
+    fn read(borrow mut this, into: SliceMut<u8>) -> usize;
+    fn readExact(borrow mut this, into: SliceMut<u8>) -> bool {
+        var at: usize = 0;
+        while (at < into.length) {
+            let n = this.read(mut into[at..]);
+            if (n == 0) {
+                return false;
+            }
+            at += n;
+        }
+        return true;
+    }
+}
+
+struct Counter {
+    left: usize;
+}
+
+impl Counter {
+    fn read(borrow mut this, into: SliceMut<u8>) -> usize {
+        let n = if (into.length < this.left) into.length else this.left;
+        into[..n].fill(7);
+        this.left -= n;
+        return n;
+    }
+}
+
+impl Source for Counter {}
+
+interface Measured {
+    fn size(borrow this) -> usize;
+    fn twice(borrow this) -> usize => this.size() * 2;
+}
+
+enum Shape {
+    Dot,
+    Line(usize),
+}
+
+impl Shape {
+    fn size(borrow this) -> usize => match (this) {
+        Shape.Dot => 1,
+        Shape.Line(n) => *n,
+    };
+}
+
+impl Measured for Shape {}
+
+struct Bag<T> {
+    items: Vector<T>;
+}
+
+impl<T> Bag<T> {
+    fn size(borrow this) -> usize => this.items.length;
+}
+
+impl<T> Measured for Bag<T> {}
+
+interface Named {
+    fn name(borrow this) -> StringView;
+}
+
+interface Labeled {
+    fn name(borrow this) -> StringView;
+}
+
+struct Tag {
+    n: usize;
+}
+
+impl Tag {
+    fn name(borrow this) -> StringView => "tag";
+}
+
+impl Named for Tag {}
+
+impl Labeled for Tag {}
+
+fn exact<S: Source>(s: borrow mut S, n: usize) -> bool {
+    var buffer = [0u8; 16];
+    return s.readExact(mut buffer[..n]);
+}
+
+fn once(s: borrow mut dyn Source) -> usize {
+    var buffer = [0u8; 16];
+    return s.read(mut buffer[..]);
+}
+
+fn doubled<M: Measured>(m: borrow M) -> usize => m.twice();
+
+fn named<N: Named>(n: borrow N) -> StringView => n.name();
+
+fn labeled(l: borrow dyn Labeled) -> StringView => l.name();
+
+fn main() {
+    var counter = Counter { left: 10 };
+    var buffer = [0u8; 4];
+    Console.writeLine(counter.read(mut buffer[..]));
+    Console.writeLine(exact(mut counter, 6));
+    Console.writeLine(exact(mut counter, 1));
+    var other = Counter { left: 3 };
+    Console.writeLine(once(mut other));
+    Console.writeLine(Source.read(mut other, mut buffer[..]));
+    let line = Shape.Line(5);
+    Console.writeLine(line.size());
+    Console.writeLine(doubled(borrow line));
+    Console.writeLine(Shape.Dot.twice());
+    var bag = Bag<u8> { items: Vector<u8>.create() };
+    bag.items.push(1)!;
+    bag.items.push(2)!;
+    Console.writeLine(doubled(borrow bag));
+    let tag = Tag { n: 0 };
+    Console.writeLine(tag.name());
+    Console.writeLine(named(borrow tag));
+    Console.writeLine(labeled(borrow tag));
+    Console.writeLine(Named.name(borrow tag));
+}
+// expect-stdout: 4
+// expect-stdout: true
+// expect-stdout: false
+// expect-stdout: 3
+// expect-stdout: 0
+// expect-stdout: 5
+// expect-stdout: 10
+// expect-stdout: 2
+// expect-stdout: 4
+// expect-stdout: tag
+// expect-stdout: tag
+// expect-stdout: tag
+// expect-stdout: tag

@@ -205,6 +205,19 @@ fn resourceUsage(function: u32) -> StringView {
     return "TcpStream.connect(address, port)";
 }
 
+/// The names of the built-in methods of a File, TcpStream or TcpListener, including those lib/std answers for a File
+/// (FileMetadata, FileLocks, SharedMapping): an impl's method of another name is found by the general lookup
+/// (ADR 0349 §2.1).
+fn isResourceMethodName(text: Slice<u8>) -> bool =>
+    sameText(text, "read") || sameText(text, "write") || sameText(text, "readAt") || sameText(text, "writeAt") ||
+        sameText(text, "length") || sameText(text, "setLength") || sameText(text, "punchHole") ||
+        sameText(text, "syncAll") || sameText(text, "syncData") || sameText(text, "syncDataOrdered") ||
+        sameText(text, "mapShared") || sameText(text, "mapSharedReadOnly") || sameText(text, "modified") ||
+        sameText(text, "kind") || sameText(text, "status") || sameText(text, "setTimes") || sameText(text, "lock") ||
+        sameText(text, "tryLock") || sameText(text, "unlock") || sameText(text, "testLock") ||
+        sameText(text, "accept") || sameText(text, "port") || sameText(text, "shutdown") ||
+        sameText(text, "shutdownRead") || sameText(text, "shutdownWrite") || tcpOption(text) != none();
+
 /// Methods of a file or socket place (CheckResourceMethod, §26.3, §26.4).
 fn checkResourceMethod(
     c: borrow mut Checker,

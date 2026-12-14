@@ -1,0 +1,75 @@
+// ADR 0349 §2.1: a method from an impl for `File` is a method of `File`, called directly, through a bound, through a
+// default method and through `dyn`; an impl's `read` forwards to the built-in one, which a direct call still names.
+// The file holds the 12 bytes "hello world\n": reads of 4 then 16 give 4 and 8, a new read of 32 gives 12.
+interface Put {
+    fn put(borrow mut this, text: StringView) -> bool;
+    fn putLine(borrow mut this, text: StringView) -> bool => this.put(text) && this.put("\n");
+}
+
+impl Put for File {
+    fn put(borrow mut this, text: StringView) -> bool => match (this.write(text.bytes())) {
+        Ok() => true,
+        Err(_) => false,
+    };
+}
+
+interface Source {
+    fn read(borrow mut this, into: SliceMut<u8>) -> Result<usize, IoError>;
+}
+
+impl Source for File {
+    fn read(borrow mut this, into: SliceMut<u8>) -> Result<usize, IoError> => this.read(mut into);
+}
+
+fn through<P: Put>(p: borrow mut P, text: StringView) -> bool => p.put(text);
+
+fn count<S: Source>(s: borrow mut S) -> usize {
+    var buffer = [0u8; 16];
+    return match (s.read(mut buffer[..])) {
+        Ok(n) => n,
+        Err(_) => 99,
+    };
+}
+
+fn viaDyn(s: borrow mut dyn Source) -> usize {
+    var buffer = [0u8; 4];
+    return match (s.read(mut buffer[..])) {
+        Ok(n) => n,
+        Err(_) => 99,
+    };
+}
+
+fn run(dir: StringView) -> Result<void, IoError> {
+    var name = String.create();
+    name.append(dir)!;
+    name.append("/text")!;
+    {
+        var f = File.create(name.view())?;
+        Console.writeLine(f.put("hello"));
+        Console.writeLine(through(mut f, " "));
+        Console.writeLine(f.putLine("world"));
+    }
+    var f = File.open(name.view())?;
+    Console.writeLine(viaDyn(mut f));
+    Console.writeLine(count(mut f));
+    var g = File.open(name.view())?;
+    var buffer = [0u8; 32];
+    Console.writeLine(g.read(mut buffer[..])?);
+    File.remove(name.view())?;
+    return Ok();
+}
+
+fn main() {
+    let dir = Directory.temporary()!;
+    match (run(dir.view())) {
+        Ok() => {}
+        Err(e) => { Console.writeLine(e.message()); }
+    }
+    Directory.remove(dir.view())!;
+}
+// expect-stdout: true
+// expect-stdout: true
+// expect-stdout: true
+// expect-stdout: 4
+// expect-stdout: 8
+// expect-stdout: 12

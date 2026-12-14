@@ -595,7 +595,13 @@ fn checkMethodCallVia(
         (c.types.is(c.typeOf(vector), TypeKind.SlotMap) || c.types.is(c.typeOf(vector), TypeKind.StableVector))) {
         return checkContainerMethod(c, member, arguments, vector, targetSpan, span);
     }
-    if (general && c.types.is(c.typeOf(vector), TypeKind.Resource)) {
+    // A File's, TcpStream's or TcpListener's built-in methods, unless the name is an impl's that is no built-in one, or
+    // the call went through a bound (ADR 0349 §2.1): as for a Vector above.
+    let implOnResource = c.types.is(c.typeOf(vector), TypeKind.Resource) &&
+        (!isResourceMethodName(c.name(memberIdent.symbol)) ||
+            recordedInterface(c, c.file, memberIdent.start) != none()) &&
+        implMethodFor(c, c.typeOf(vector), memberIdent.symbol) != none();
+    if (general && c.types.is(c.typeOf(vector), TypeKind.Resource) && !implOnResource) {
         return checkResourceMethod(c, member, arguments, vector, targetSpan, span);
     }
     if (general && c.typeOf(vector) == c.ioErrorType && sameText(c.name(memberIdent.symbol), "message") &&

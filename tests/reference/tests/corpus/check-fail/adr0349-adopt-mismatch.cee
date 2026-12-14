@@ -1,0 +1,49 @@
+// ADR 0349 §2.1: an own method of the left-out name whose signature is not the interface's, or a static function of
+// that name, is not adopted (N0267, naming the difference); writing the method in the impl as well is N0228.
+interface Source {
+    fn read(borrow mut this, into: SliceMut<u8>) -> usize;
+}
+
+struct Shared {
+    n: usize;
+}
+
+impl Shared {
+    fn read(borrow this, into: SliceMut<u8>) -> usize => 0;
+}
+
+impl Source for Shared {} // error[N0267]
+
+struct Wider {
+    n: usize;
+}
+
+impl Wider {
+    fn read(borrow mut this, into: SliceMut<u8>) -> u64 => 0;
+}
+
+impl Source for Wider {} // error[N0267]
+
+struct Maker {
+    n: usize;
+}
+
+impl Maker {
+    fn read() -> usize => 0;
+}
+
+impl Source for Maker {} // error[N0267]
+
+struct Twice {
+    n: usize;
+}
+
+impl Twice {
+    fn read(borrow mut this, into: SliceMut<u8>) -> usize => 0; // error[N0228]
+}
+
+impl Source for Twice {
+    fn read(borrow mut this, into: SliceMut<u8>) -> usize => 1;
+}
+
+fn main() {}

@@ -191,6 +191,7 @@ fn checkProgramWith(
         interfaces: Vector<InterfaceEntry>.create(),
         impls: Vector<ImplRef>.create(),
         implsReady: false,
+        adoptions: Vector<Adoption>.create(),
         registerNext: true,
         genericMethod: false,
         dynAllowed: false,
@@ -422,6 +423,7 @@ fn checkProgramWith(
     processImpls(mut c)?;
     resolveImplBounds(mut c)?; // ADR 0130
     resolveAllMembers(mut c)?;
+    checkAdoptions(mut c)?; // ADR 0349 §2.1
     checkPendingDynInstances(mut c)?;
     checkLayoutUses(mut c)?;
     checkStructRecursion(mut c)?;

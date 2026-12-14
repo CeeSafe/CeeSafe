@@ -1189,7 +1189,10 @@ fn implementFor(
         let name = c.front.ast.idents[m.name as usize].symbol;
         let reserved = (c.types.is(forType, TypeKind.Integer) && integerMethod(c.name(name)) != none()) ||
             (c.types.is(forType, TypeKind.Float) && isReservedFloatName(c.name(name)));
-        if (!containsU32(implemented, name) && !reserved && hasDefault(c, method)) {
+        if (!containsU32(implemented, name) && !reserved &&
+            adoptOwnMethod(c, method, name, forType, bound, interfaceEntry, environment, first, interfaceSpan)?) {
+            implemented.push(name)?;
+        } else if (!containsU32(implemented, name) && !reserved && hasDefault(c, method)) {
             inheritDefault(c, method, forType, bound, environment, interfaceSpan)?;
         } else if (!containsU32(implemented, name) && !reserved) {
             var message = Vector<u8>.create();
@@ -1203,6 +1206,143 @@ fn implementFor(
         }
     }
     return Ok();
+}
+
+/// An interface method an impl leaves out and the struct's own method of the name answers (ADR 0349 §2.1).
+struct Adoption {
+    typ: u32;
+    name: u32;   // a symbol
+    method: u32; // the interface's method (an Ast.functions index)
+    bound: u32;
+    interfaceEntry: u32;
+    environment: Range;
+    first: bool;
+    span: Span; // the impl's interface, where a mismatch is reported
+    file: u32;  // the impl's
+}
+
+/// Does the struct `forType` have a method of its own named `name` that an impl leaving it out adopts (ADR 0349
+/// §2.1)? Then the adoption is recorded and true; its signature is compared with the interface's once the struct's
+/// members are declared: by checkAdoptions for the program's impls, at once for an instance's.
+fn adoptOwnMethod(
+    c: borrow mut Checker,
+    method: u32,
+    name: u32,
+    forType: u32,
+    bound: u32,
+    interfaceEntry: u32,
+    environment: Range,
+    first: bool,
+    interfaceSpan: Span,
+) -> Result<bool, AllocError> {
+    if (!ownsFunctionNamed(c, forType, name) && !enumOwnsFunctionNamed(c, forType, name)) {
+        return Ok(false);
+    }
+    let adoption = Adoption {
+        typ: forType,
+        name: name,
+        method: method,
+        bound: bound,
+        interfaceEntry: interfaceEntry,
+        environment: environment,
+        first: first,
+        span: interfaceSpan,
+        file: c.file,
+    };
+    if (c.implsReady) {
+        completeMembers(c, forType, interfaceSpan)?;
+        checkAdoption(c, adoption)?;
+    } else {
+        c.adoptions.push(adoption)?;
+    }
+    return Ok(true);
+}
+
+/// Does the enum `typ` have a function named `name` in one of its `impl E { … }` blocks (ADR 0107)?
+fn enumOwnsFunctionNamed(c: borrow Checker, typ: u32, name: u32) -> bool {
+    let item = declarationOf(c, typ);
+    if (item == none() || !c.types.is(typ, TypeKind.Enum)) {
+        return false;
+    }
+    for (m in c.enumMethods.view()) {
+        if (m.item == item &&
+            c.front.ast.idents[c.front.ast.functions[m.function as usize].name as usize].symbol == name) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/// The adoptions recorded while the impls were processed, now that the structs' members are declared.
+fn checkAdoptions(c: borrow mut Checker) -> Result<void, AllocError> {
+    let saved = c.file;
+    for (k in 0..c.adoptions.length) {
+        let adoption = c.adoptions[k];
+        c.setFile(adoption.file);
+        checkAdoption(c, adoption)?;
+    }
+    c.setFile(saved);
+    return Ok();
+}
+
+/// The struct's own method is the impl's when its signature is the interface's: recorded for bounds, `dyn` tables and
+/// qualified calls, with the interface's flows (ADR 0131) as an impl's method has them; otherwise N0267.
+fn checkAdoption(c: borrow mut Checker, a: Adoption) -> Result<void, AllocError> {
+    let definition = c.types.info(a.typ).structDef;
+    var adopted = if (definition == none()) none() else findStructFunction(c, definition, a.name);
+    if (adopted == none() && c.types.is(a.typ, TypeKind.Enum)) {
+        // An enum's functions are impl methods of no interface (ADR 0107).
+        for (m in c.implMethods.view()) {
+            if (m.typ == a.typ && m.name == a.name && m.interfaceEntry == none()) {
+                adopted = m.function;
+            }
+        }
+    }
+    if (adopted == none()) {
+        return Ok(); // an instance whose members are reported elsewhere
+    }
+    var problem = Vector<u8>.create();
+    let adoptedSyntax = c.hir.functions[adopted as usize].syntax;
+    let adoptedCount =
+        if (adoptedSyntax == none()) 0 else c.front.ast.functions[adoptedSyntax as usize].typeParameters.count;
+    let wanted = c.front.ast.functions[a.method as usize].typeParameters.count;
+    if (!isMethod(c, adopted)) {
+        appendText(mut problem, "it is a static function")?;
+    } else if (adoptedCount != wanted) {
+        appendText(mut problem, "it must have ")?;
+        appendDecimal(mut problem, wanted as u64)?;
+        appendText(mut problem, " type parameter(s) of its own")?;
+    } else {
+        let savedFile = c.file;
+        {
+            let fileToSet = c.interfaces[a.interfaceEntry as usize].file;
+            c.setFile(fileToSet);
+        }
+        let expected = expectedSignature(c, a.method, a.typ, a.environment, adopted)?;
+        c.setFile(savedFile);
+        signatureMismatch(c, expected, adopted, mut problem)?;
+    }
+    if (problem.length > 0) {
+        var message = Vector<u8>.create();
+        appendText(mut message, "'impl ")?;
+        boundText(mut message, c, a.bound)?;
+        appendText(mut message, " for ")?;
+        appendBytes(mut message, c.typeName(a.typ))?;
+        appendText(mut message, "' leaves out ")?;
+        appendQuotedName(mut message, c, a.name)?;
+        appendText(mut message, ", and the type's own method of that name cannot be the interface's: ")?;
+        appendBytes(mut message, problem.view())?;
+        appendText(mut message, " (ADR 0349 §2.1)")?;
+        c.error(implMismatch(), a.span.start, a.span.end, message)?;
+        return Ok();
+    }
+    if (a.first) {
+        let declared = interfaceView(c, a.interfaceEntry, a.method, adopted)?;
+        keepInterfaceFlows(c, declared, adopted)?;
+    }
+    return c.implMethods.push(
+        ImplMethod { typ: a.typ, name: a.name, function: adopted, interfaceEntry: a.interfaceEntry },
+    );
 }
 
 /// Does the interface method (an Ast.functions index) have a body, a default (ADR 0086 §2.1)?

@@ -197,6 +197,16 @@ fn environmentInterfaces(c: borrow mut Checker, typ: u32, out: borrow mut Vector
     return Ok();
 }
 
+/// Is `function` the function of one of the impl methods `candidates` (indexes in implMethods)?
+fn sameFunctionIn(c: borrow Checker, candidates: Slice<u32>, function: u32) -> bool {
+    for (k in candidates) {
+        if (c.implMethods[k as usize].function == function) {
+            return true;
+        }
+    }
+    return false;
+}
+
 /// Which of `typ`'s impl methods named `name` a call at `span` (the method name) names (ADR 0229 §2.2): the only one;
 /// the only one the call can see; the one of the interface a bound gave this call in its generic version; the one of
 /// an interface that bounds a type parameter the instance maps to `typ`. Else two candidates, for N0267.
@@ -207,8 +217,9 @@ fn chooseImplMethod(c: borrow mut Checker, typ: u32, name: u32, span: Span) -> R
     }
     var candidates = Vector<u32>.create(); // indexes in implMethods
     for (k in 0..c.implMethods.length) {
-        if (c.implMethods[k].typ == typ && c.implMethods[k].name == name) {
-            candidates.push(truncate<u32>(k))?;
+        if (c.implMethods[k].typ == typ && c.implMethods[k].name == name &&
+            !sameFunctionIn(c, candidates.view(), c.implMethods[k].function)) {
+            candidates.push(truncate<u32>(k))?; // an adopted method is one candidate (ADR 0349 §2.1)
         }
     }
     if (candidates.length == 0) {

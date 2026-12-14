@@ -2210,8 +2210,9 @@ InherentImpl  = 'impl' TypeParams? Type '{' (FunctionDecl | ConstDecl)* '}'
   - `impl<T: B> E<T> { … }` for `enum E<T: B>` and `impl<region r> E<r> { … }` for `enum E<region r>`, whose functions
     every instance has. A static function of a generic enum is called with the type arguments, `E<i32>.f()`, or as
     `Self.f()` inside the block (`E.f()` is N0265): unlike a variant's, they are not inferred;
-  - a function named as a variant, a constant, another function of the enum, or a method an `impl I for E` gives it
-    (a default it inherits included), is N0228: an enum has one member of each name;
+  - a function named as a variant, a constant, another function of the enum, or a method an `impl I for E` writes, is
+    N0228: an enum has one member of each name. A method the impl leaves out is the enum's function of that name, if
+    it has one, adopted (ADR 0349 §2.1) and not inherited;
   - the block is written in the enum's package, so the built-in enums (`Result`, optionals, `AllocError`,
     `IoError`) and a dependency's enums take none (N0267), as the libraries' structs take none.
 - An **interface** lists method signatures. An interface may be generic (`interface Comparable<T>`).
@@ -2246,6 +2247,20 @@ InherentImpl  = 'impl' TypeParams? Type '{' (FunctionDecl | ConstDecl)* '}'
 - **Default methods** (ADR 0086 §2.1). A signature ends with `;`, or has a body (a block or `=> e;`): the method's
   **default**. An impl may define the method (an **override**, with the same signature: N0267 otherwise) or leave it
   out and **inherit** the default; a method without a default that an impl leaves out is N0267.
+- **Adopted methods** (ADR 0349 §2.1). A method the impl leaves out is the implementing struct's or enum's own method
+  of that name, if it has one (in its body or an `impl S { … }` block), **when its signature is the interface's
+  exactly**: receiver, parameters, result, effects, `async` and the number of its own type parameters. The own
+  method is then the impl's: a direct call, a call through a bound, through `dyn` and a qualified call `I.m(x)` reach
+  the same function, and it keeps the interface's flows as an impl's method does (§25.6). An own method of the name
+  with another signature, or a static function of the name, is N0267, which names the difference; the own method is
+  adopted before the interface's default is inherited. Writing the method in the impl as well is still N0228. A
+  built-in type's built-in methods (`File.read`, `TcpStream.write`) are no functions to adopt: an impl for a built-in
+  type writes the method, `fn read(borrow mut this, into: SliceMut<u8>) -> Result<usize, IoError> =>
+  this.read(mut into);`, and in it, as in every call that does not go through the interface, `this.read` is the
+  built-in one.
+- **Impls on the built-in types** (ADR 0349 §2.1). A method from an impl for `File`, `TcpStream` or `TcpListener` is a
+  method of that type: `f.m(…)` finds it, directly and through a bound or `dyn`, unless `m` is one of the type's
+  built-in methods, which a direct call names.
   - A default is checked **once, at the interface**, as generic code (§20.3) whose one type parameter is `Self`, the
     implementing type, bounded by the interface. `this` is `Self`, `borrow Self` or `borrow mut Self`, as the receiver
     says. The body may call the interface's methods, required or default, but not use fields or other methods of
@@ -2253,8 +2268,9 @@ InherentImpl  = 'impl' TypeParams? Type '{' (FunctionDecl | ConstDecl)* '}'
   - An impl that inherits a default gets an **instance** of it with `Self` = the target (once per instance for a
     generic impl). The instance is an ordinary method of the target: it is called on the concrete type, through a
     bound and through a `dyn` table (whose slot holds the instance), and dispatch stays static. An instance that does
-    not check for its target is N0222 at the impl. If the target already has a method of the inherited name of its
-    own (its body's, an inherent block's), that is N0228 at the impl. Another interface's impl may give it a method of
+    not check for its target is N0222 at the impl. If the target already has a method of the name of its own (its
+    body's, an inherent block's), the default is not inherited: the own method is adopted when its signature is the
+    interface's, and is N0267 at the impl otherwise (ADR 0349 §2.1; ADR 0086 made both N0228). Another interface's impl may give it a method of
     the same name (ADR 0229; §21.4).
   - The interface's `@effects` list bounds a default as it bounds every impl (§37.3). There is no call from an
     override to the default it replaces.

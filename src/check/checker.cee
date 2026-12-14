@@ -145,9 +145,10 @@ struct Checker {
     interfaces: Vector<InterfaceEntry>;
     impls: Vector<ImplRef>; // every impl, processed once every item is declared (§21.1)
     implsReady: bool;
-    registerNext: bool;  // false while declaring a signature only
-    genericMethod: bool; // true while declaring a struct method that has type parameters of its own (ADR 0064 §1)
-    dynAllowed: bool;    // set by resolvePointee for the next type resolved (the reference's _dynAllowed)
+    adoptions: Vector<Adoption>; // impls' methods a struct's own answer, checked once its members are (ADR 0349 §2.1)
+    registerNext: bool;          // false while declaring a signature only
+    genericMethod: bool;         // true while declaring a struct method that has type parameters of its own (ADR 0064 §1)
+    dynAllowed: bool;            // set by resolvePointee for the next type resolved (the reference's _dynAllowed)
     /// How many type resolutions are under way: above 1, the type being resolved is part of another (an element, a
     /// referent, a type argument), where a type parameter that is `void` in an instance has no value (ADR 0213).
     typeDepth: u32;

@@ -1,0 +1,25 @@
+// ADR 0351: the local zone's abbreviation in January and July 2026 under TZ=America/New_York, with the offset it goes with.
+// Natively the names are tzdata's, as Go prints them (`TZ=America/New_York`, `time.Unix(t, 0).Zone()`: EST -18000 in January,
+// EDT -14400 in July; go1, 2026-12-14). The interpreter has no zone, so its name is UTC at offset 0 (§2.2); each line
+// says which of the two held, and the test fails if neither did.
+// env: TZ=America/New_York
+fn check(seconds: i64, name: StringView, offset: i32) -> StringView {
+    let at = UnixTime { seconds: seconds, nanoseconds: 0 };
+    let zone = Clock.localZoneName(at);
+    let got = Clock.localOffset(at);
+    if (zone.view() == name && got == offset) {
+        return "ok";
+    }
+    if (zone.view() == "UTC" && got == 0) {
+        return "ok"; // the interpreter
+    }
+    Console.writeLine(zone.view());
+    return "wrong";
+}
+
+fn main() {
+    Console.writeLine(check(1768435200, "EST", -18000));
+    Console.writeLine(check(1784073600, "EDT", -14400));
+}
+// expect-stdout: ok
+// expect-stdout: ok

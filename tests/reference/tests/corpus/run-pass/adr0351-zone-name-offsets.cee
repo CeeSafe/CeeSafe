@@ -1,0 +1,19 @@
+// ADR 0351 §2.2: the name of a zone without an abbreviation, as Go's `time` gives it: the sign, two digits of hours and
+// two of minutes, seconds dropped. Expected values are Go's `time.Unix(0, 0).In(time.FixedZone("", s)).Format("MST")`
+// (go1, 2026-12-14).
+fn main() {
+    let offsets: [i32; 10] = [0, 10800, -18000, 19800, -12600, 20700, 50400, -43200, 59, -59];
+    for (s in offsets) {
+        Console.writeLine(ZoneName.ofOffset(s).view());
+    }
+}
+// expect-stdout: +0000
+// expect-stdout: +0300
+// expect-stdout: -0500
+// expect-stdout: +0530
+// expect-stdout: -0330
+// expect-stdout: +0545
+// expect-stdout: +1400
+// expect-stdout: -1200
+// expect-stdout: +0000
+// expect-stdout: +0000

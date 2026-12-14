@@ -3874,14 +3874,21 @@ Diagnostics: none new.
   the system refuses or nanoseconds over 999,999,999, `Unsupported` on iOS, CosmoOS userland and in the interpreter.
 - Hosted only: in freestanding code `Clock` and `UnixTime`, being lib/std's, are not defined (N0200).
 - The interpreter answers 2000-01-01T00:00:00Z (946,684,800 seconds) plus its virtual clock (§40.8), so a run stays
-  reproducible. Calendar dates and formatting are not part of the library, and of time zones only the local offset is
-  (below).
+  reproducible. Calendar dates and formatting are not part of the library, and of time zones only the local offset and
+  abbreviation are (below).
 - `Clock.localOffset(at: UnixTime)` (ADR 0153) is an `i32`: the seconds to add to UTC to get the local time at `at`, as
   the system's time zone gives it, daylight saving included (10800 for UTC+3; -18000 for New York in winter, -14400 in
   summer). It is the offset at `at`, so a stored time is shown with the offset it had. POSIX systems: `localtime_r`'s
   `tm_gmtoff` (`TZ`, else `/etc/localtime`); Windows: the current zone with its dynamic daylight-saving rules
   (`SystemTimeToTzSpecificLocalTimeEx`). It is 0 in the interpreter, so a run stays reproducible, where the system
   has no time zone (CosmoOS userland), and when the system cannot convert `at`. It has no effect.
+- `Clock.localZoneName(at: UnixTime)` (ADR 0351) is a `ZoneName`: the abbreviation of the local zone in effect at
+  `at`, as Go's `time` prints it (`EST`, `EDT`, `CET`, `+03`, `UTC`), read with `view()` as a `StringView`. A
+  `ZoneName` holds at most 15 bytes of printable ASCII in itself, so the call cannot fail. POSIX systems: `localtime_r`'s
+  `tm_zone` (`+03` is tzdata's own name for Riyadh). In the interpreter and CosmoOS userland, whose offset is 0, it is
+  `UTC`. Where the system gives none, and on Windows, it is `ZoneName.ofOffset(Clock.localOffset(at))`, the form Go
+  prints for a zone without a name: the sign, two digits of hours and two of minutes (`+0300`, `-0500`, `+0530`,
+  `+0000`), seconds dropped. It has no effect.
 - `Clock.monotonicNanos()` (ADR 0075 §2.6): `u64` nanoseconds on the monotonic clock from an arbitrary start, for
   durations and latencies. It never decreases within a process (`CLOCK_MONOTONIC`; `CLOCK_UPTIME_RAW` on Apple
   systems; `QueryPerformanceCounter` on Windows). The interpreter answers its virtual clock in nanoseconds.

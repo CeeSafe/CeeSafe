@@ -8552,6 +8552,43 @@ int32_t ceesafe_clock_local_offset(int64_t seconds) {
 #endif
 }
 
+uint32_t ceesafe_clock_local_zone_name(int64_t seconds, uint8_t *out, uint32_t room) {
+#if defined(_WIN32)
+    (void)seconds;
+    (void)out;
+    (void)room;
+    return 0; /* Windows has long names only: lib/std writes the numeric form (ADR 0351) */
+#elif defined(CEE_COSMOOS)
+    (void)seconds;
+    if (room < 3u) {
+        return 0;
+    }
+    out[0] = 'U'; /* no time zone in this userland: UTC, as localOffset's 0 (ADR 0351) */
+    out[1] = 'T';
+    out[2] = 'C';
+    return 3;
+#else
+    time_t t = (time_t)seconds;
+    if ((int64_t)t != seconds) {
+        return 0;
+    }
+    struct tm parts;
+    if (localtime_r(&t, &parts) == NULL || parts.tm_zone == NULL) {
+        return 0;
+    }
+    uint32_t n = 0;
+    while (parts.tm_zone[n] != '\0') {
+        unsigned char c = (unsigned char)parts.tm_zone[n];
+        if (n == room || c < 0x21u || c > 0x7eu) {
+            return 0; /* too long, or not printable ASCII: not a name lib/std shows */
+        }
+        out[n] = c;
+        n++;
+    }
+    return n;
+#endif
+}
+
 /* ---- UDP (ADR 0050): binding with the options, and one nonblocking send or receive for code that runs its own wait
  * loop (the interpreter). The operations of tasks are ceesafe_rt_async.c's. ---- */
 

@@ -98,6 +98,7 @@
 - [enum FileLock](#enum-filelock)
 - [struct FileLocks](#struct-filelocks)
 - [enum ConsoleStream](#enum-consolestream)
+- [struct ZoneName](#struct-zonename)
 - [struct UnixTime](#struct-unixtime)
 - [struct Clock](#struct-clock)
 - [struct Random](#struct-random)
@@ -5220,6 +5221,32 @@ public enum ConsoleStream {
 
 A standard stream, for `Console.isTerminal` (ADR 0221 §2.3).
 
+## struct ZoneName
+
+```ceesafe
+public struct ZoneName
+```
+
+A time zone's abbreviation (ADR 0351): at most 15 bytes of printable ASCII, a value that needs no allocation.
+
+### ZoneName.view
+
+```ceesafe
+public fn view(borrow this) -> StringView
+```
+
+The abbreviation, `EST` or `+03`.
+
+### ZoneName.ofOffset
+
+```ceesafe
+public fn ofOffset(seconds: i32) -> ZoneName
+```
+
+The name Go gives a zone without an abbreviation, at `seconds` east of UTC: the sign, two digits of hours and
+two of minutes, `+0300`, `-0500`, `+0530`, `+0000` for 0; seconds are dropped. Go's `Format("MST")` of a
+`time.FixedZone` with no name.
+
 ## struct UnixTime
 
 ```ceesafe
@@ -5290,6 +5317,19 @@ The seconds to add to UTC to get the local time at `at`, as the system's time zo
 included (ADR 0153): 10800 for UTC+3, -18000 for New York in winter and -14400 in summer. 0 in the interpreter,
 so its runs stay reproducible, and where the system has no time zone.
 Safety: the runtime only reads the system's time zone.
+
+### Clock.localZoneName
+
+```ceesafe
+public fn localZoneName(at: UnixTime) -> ZoneName
+```
+
+The abbreviation of the local time zone in effect at `at` (ADR 0351), daylight saving included, as Go's `time`
+prints it: `EST` or `EDT` for New York, `CET`, `+03` for Riyadh (tzdata's own name), `UTC`. On POSIX systems the
+system's own (`localtime_r`'s `tm_zone`, from `TZ` or `/etc/localtime`); `UTC` in CosmoOS userland and in the
+interpreter, whose offset is 0; where the system gives none, and on Windows, `ZoneName.ofOffset(localOffset(at))`,
+`+0300`.
+Safety: the runtime writes at most `room` bytes to the name's own array and only reads the time zone.
 
 ### Clock.monotonicNanos
 

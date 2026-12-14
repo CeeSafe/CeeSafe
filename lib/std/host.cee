@@ -13,6 +13,8 @@ extern "C" {
     @effects()
     fn ceesafe_clock_local_offset(seconds: i64) -> i32;
     @effects()
+    fn ceesafe_clock_local_zone_name(seconds: i64, out: *mut u8, room: u32) -> u32;
+    @effects()
     fn ceesafe_random_fill(out: *mut u8, length: u64) -> i64;
     @effects()
     fn ceesafe_host_env(name: *u8, length: u64, value: *mut (*u8), valueLength: *mut u64) -> i64;
@@ -1571,7 +1573,13 @@ public struct HostServices {
     /// Safety: the runtime reads both paths' bytes and writes the count during the call only.
     public fn copy(from: StringView, to: StringView) -> Result<u64, IoError> {
         var copied: u64 = 0;
-        let result = unsafe { ceesafe_host_fs_copy(from.ptr, from.length as u64, to.ptr, to.length as u64, borrow mut copied as *mut u64) };
+        let result = unsafe { ceesafe_host_fs_copy(
+            from.ptr,
+            from.length as u64,
+            to.ptr,
+            to.length as u64,
+            borrow mut copied as *mut u64,
+        ) };
         return if (result < 0) Err(HostServices.hostError(result)) else Ok(copied);
     }
 
@@ -2210,6 +2218,31 @@ public enum ConsoleStream {
     Error,
 }
 
+/// A time zone's abbreviation (ADR 0351): at most 15 bytes of printable ASCII, a value that needs no allocation.
+public struct ZoneName {
+    private bytes: [u8; 15];
+    private length: u8;
+
+    /// The abbreviation, `EST` or `+03`.
+    public fn view(borrow this) -> StringView => StringView.fromUtf8(this.bytes[..this.length as usize]) ?? "";
+
+    /// The name Go gives a zone without an abbreviation, at `seconds` east of UTC: the sign, two digits of hours and
+    /// two of minutes, `+0300`, `-0500`, `+0530`, `+0000` for 0; seconds are dropped. Go's `Format("MST")` of a
+    /// `time.FixedZone` with no name.
+    public fn ofOffset(seconds: i32) -> ZoneName {
+        var name = ZoneName { bytes: [0u8; 15], length: 5 };
+        let magnitude = truncate<u32>(if (seconds < 0) -(seconds as i64) else seconds as i64);
+        let hours = magnitude / 3600;
+        let minutes = magnitude / 60 % 60;
+        name.bytes[0] = if (seconds < 0 && magnitude >= 60) '-' else '+';
+        name.bytes[1] = truncate<u8>(hours / 10 % 10) + '0';
+        name.bytes[2] = truncate<u8>(hours % 10) + '0';
+        name.bytes[3] = truncate<u8>(minutes / 10) + '0';
+        name.bytes[4] = truncate<u8>(minutes % 10) + '0';
+        return name;
+    }
+}
+
 /// A point in real time (ADR 0055): seconds since 1970-01-01T00:00:00Z, leap seconds not counted (POSIX time), negative
 /// before it, and the nanoseconds after them.
 public struct UnixTime {
@@ -2253,6 +2286,24 @@ public struct Clock {
     /// so its runs stay reproducible, and where the system has no time zone.
     /// Safety: the runtime only reads the system's time zone.
     public fn localOffset(at: UnixTime) -> i32 => unsafe { ceesafe_clock_local_offset(at.seconds) };
+
+    /// The abbreviation of the local time zone in effect at `at` (ADR 0351), daylight saving included, as Go's `time`
+    /// prints it: `EST` or `EDT` for New York, `CET`, `+03` for Riyadh (tzdata's own name), `UTC`. On POSIX systems the
+    /// system's own (`localtime_r`'s `tm_zone`, from `TZ` or `/etc/localtime`); `UTC` in CosmoOS userland and in the
+    /// interpreter, whose offset is 0; where the system gives none, and on Windows, `ZoneName.ofOffset(localOffset(at))`,
+    /// `+0300`.
+    /// Safety: the runtime writes at most `room` bytes to the name's own array and only reads the time zone.
+    public fn localZoneName(at: UnixTime) -> ZoneName {
+        var name = ZoneName { bytes: [0u8; 15], length: 0 };
+        let room: u32 = 15;
+        let into = borrow mut name.bytes[..];
+        let n = unsafe { ceesafe_clock_local_zone_name(at.seconds, into.ptr, room) };
+        if (n == 0 || n > room) {
+            return ZoneName.ofOffset(Clock.localOffset(at));
+        }
+        name.length = truncate<u8>(n);
+        return name;
+    }
 
     /// Nanoseconds on the monotonic clock, from an arbitrary start (ADR 0075 §2.6): for measuring durations and
     /// latencies, never for the date. It never decreases within a process (`CLOCK_MONOTONIC`; `CLOCK_UPTIME_RAW` on

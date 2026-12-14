@@ -2430,6 +2430,10 @@ int64_t ceesafe_clock_set(int64_t seconds, uint32_t nanoseconds);
 /* The local time zone's offset at `seconds` (ADR 0153): the seconds east of UTC, daylight saving included; 0 where the
  * system has no zone or cannot convert the time. */
 int32_t ceesafe_clock_local_offset(int64_t seconds);
+/* The local time zone's abbreviation at `seconds` (ADR 0351): `localtime_r`'s tm_zone written to `out`, its byte count
+ * returned, when it is 1 to `room` bytes of printable ASCII; else 0, and lib/std writes the offset's numeric form.
+ * Always 0 on Windows (no abbreviations); `UTC` in CosmoOS userland (no time zone, offset 0). */
+uint32_t ceesafe_clock_local_zone_name(int64_t seconds, uint8_t *out, uint32_t room);
 /* Message operations (ADR 0045): vectored sends now, datagram messages later (U6). Their record is larger than an
  * operation's and starts with the same header, so ceesafe_async_op_cancel takes either; it is lib/std's AsyncMsgOp's
  * first field. Before the first step, ceesafe_async_msg_part puts part `index` (< CEE_MSG_PARTS) in the record; the

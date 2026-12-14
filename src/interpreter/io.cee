@@ -1951,6 +1951,9 @@ fn cLibraryShape(name: Slice<u8>) -> StringView? {
     if (sameText(name, "ceesafe_clock_local_offset")) {
         return "l:i";
     }
+    if (sameText(name, "ceesafe_clock_local_zone_name")) {
+        return "lPu:u"; // ADR 0351
+    }
     if (sameText(name, "ceesafe_window_open")) {
         return "PsuuuP:P";
     }
@@ -2728,6 +2731,18 @@ fn callC(
     if (sameText(n0, "ceesafe_clock_local_offset")) {
         // The local time zone's offset (ADR 0153): UTC, so a run stays reproducible, as its clock does.
         return Ok(valueOf(0, 4));
+    }
+    if (sameText(n0, "ceesafe_clock_local_zone_name")) {
+        // The local zone's abbreviation (ADR 0351): `UTC`, the zone of a run whose offset is 0, as Go names it.
+        let at = arguments[1].bits(0, 8)?;
+        let room = arguments[2].bits(0, 4)?;
+        if (room < 3) {
+            return Ok(valueOf(0, 4));
+        }
+        it.memory.storeBits(at, 'U' as u64, 1)?;
+        it.memory.storeBits(at + 1, 'T' as u64, 1)?;
+        it.memory.storeBits(at + 2, 'C' as u64, 1)?;
+        return Ok(valueOf(3, 4));
     }
     if (sameText(n0, "ceesafe_clock_set")) {
         // Setting the clock (ADR 0311): the interpreter's clock is virtual and the host's is not its to move, so it is

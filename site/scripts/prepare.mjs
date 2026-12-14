@@ -64,6 +64,22 @@ function rewriteLink(from, target) {
   return `${github}/${kind}/main/${resolved}${anchor}`;
 }
 
+/**
+ * An inline code span, as it is unless it holds `{{`: Vue reads that as an interpolation even inside `<code>`, so the
+ * span becomes `<code v-pre>` with its text escaped for HTML (CommonMark's rule: one space inside each end is dropped).
+ */
+function inlineCode(span) {
+  if (!span.includes("{{")) {
+    return span;
+  }
+  const ticks = span.match(/^`+/)[0].length;
+  let text = span.slice(ticks, span.length - ticks);
+  if (text.length > 1 && text.startsWith(" ") && text.endsWith(" ") && text.trim() !== "") {
+    text = text.slice(1, -1);
+  }
+  return `<code v-pre>${text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")}</code>`;
+}
+
 /** Escapes text outside code for Vue, and rewrites links. */
 function transform(from, text) {
   let fence = null;
@@ -86,7 +102,7 @@ function transform(from, text) {
         .split(/(`+[^`]*`+)/)
         .map((part, index) =>
           index % 2 === 1
-            ? part
+            ? inlineCode(part)
             : part
                 .replace(/\]\(([^)\s]+)\)/g, (_, target) => `](${rewriteLink(from, target)})`)
                 .replace(/<(?!!)(\/?)([A-Za-z][\w-]*)?/g, (match, slash, tag) =>

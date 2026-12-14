@@ -1,0 +1,124 @@
+// SPDX-License-Identifier: GPL-2.0-only WITH Classpath-exception-2.0
+// lib/std: the asynchronous byte-stream interfaces (ADR 0349 §2.4), `AsyncReader` and `AsyncWriter`, for the
+// asynchronous sockets and standard output, with `AsyncStreams.copy`.
+
+/// A source of bytes for tasks: a socket. The receiver is `borrow this`, as the sockets' own `read` is, so one task
+/// can read while another writes the same stream.
+public interface AsyncReader {
+    /// Reads at most `into.length` bytes into the front of `into`: how many, 0 only at the end of the stream (or for
+    /// an empty `into`). The task parks until at least one byte is there.
+    async fn read(borrow this, into: SliceMut<u8>) -> Result<usize, AsyncError>;
+
+    /// Fills `into` whole: true; false when the stream ended first (what was read is then in `into` but not counted).
+    async fn readExact(borrow this, into: SliceMut<u8>) -> Result<bool, AsyncError> {
+        var done: usize = 0;
+        while (done < into.length) {
+            let n = await this.read(mut into[done..])?;
+            if (n == 0) {
+                return Ok(false);
+            }
+            done = done + n;
+        }
+        return Ok(true);
+    }
+
+    /// Appends everything up to the end of the stream to `out`: how many bytes. A failed allocation is
+    /// `AsyncError.Io(IoError.OutOfMemory)`; what was appended before stays.
+    async fn readToEnd(borrow this, out: borrow mut Vector<u8>) -> Result<usize, AsyncError> {
+        var buffer: [u8; 4096] = [0; 4096];
+        var total: usize = 0;
+        loop {
+            let n = await this.read(mut buffer[..])?;
+            if (n == 0) {
+                return Ok(total);
+            }
+            if (out.extend(buffer[..n]).isErr()) {
+                return Err(AsyncError.Io(IoError.OutOfMemory));
+            }
+            total = total + n;
+        }
+    }
+}
+
+/// A sink of bytes for tasks: a socket, standard output. `write` writes every byte or fails.
+public interface AsyncWriter {
+    /// Writes every byte of `bytes`, or fails; the task parks while the stream cannot take more.
+    async fn write(borrow this, bytes: Slice<u8>) -> Result<void, AsyncError>;
+
+    /// Ends the writing half: the reader at the other end then reads the end of the stream (a socket's
+    /// `shutdownWrite`). By default nothing, for a writer with no such end, as standard output.
+    async fn finish(borrow this) -> Result<void, AsyncError> => Ok();
+}
+
+// The sockets adopt their own `read` and `write` (ADR 0349 §2.1); `finish` is their `shutdownWrite`.
+
+impl AsyncReader for AsyncTcpStream {}
+
+impl AsyncWriter for AsyncTcpStream {
+    async fn finish(borrow this) -> Result<void, AsyncError> => match (this.shutdownWrite()) {
+        Ok() => Ok(),
+        Err(e) => Err(AsyncError.Io(e)),
+    };
+}
+
+impl AsyncReader for AsyncUnixStream {}
+
+impl AsyncWriter for AsyncUnixStream {
+    async fn finish(borrow this) -> Result<void, AsyncError> => match (this.shutdownWrite()) {
+        Ok() => Ok(),
+        Err(e) => Err(AsyncError.Io(e)),
+    };
+}
+
+impl AsyncReader for AsyncVsockStream {}
+
+impl AsyncWriter for AsyncVsockStream {
+    async fn finish(borrow this) -> Result<void, AsyncError> => match (this.shutdownWrite()) {
+        Ok() => Ok(),
+        Err(e) => Err(AsyncError.Io(e)),
+    };
+}
+
+/// Standard output as an `AsyncWriter`: `AsyncConsole.output()`. It holds nothing; what it writes keeps its order
+/// with `AsyncConsole.write`.
+public struct AsyncStandardOutput {}
+
+impl AsyncWriter for AsyncStandardOutput {
+    async fn write(borrow this, bytes: Slice<u8>) -> Result<void, AsyncError> => await AsyncIo.writeAll(1, bytes);
+}
+
+/// Moving bytes between asynchronous streams: static functions; the struct has no fields and is never made.
+public struct AsyncStreams {
+    /// Copies `from` to `to` until `from` ends, through an 8 KiB buffer in the task's frame: the bytes copied.
+    public async fn copy<R: AsyncReader, W: AsyncWriter>(from: borrow R, to: borrow W) -> Result<u64, AsyncError> {
+        var buffer: [u8; 8192] = [0; 8192];
+        var total: u64 = 0;
+        loop {
+            let n = await from.read(mut buffer[..])?;
+            if (n == 0) {
+                return Ok(total);
+            }
+            await to.write(buffer[..n])?;
+            total = total + (n as u64);
+        }
+    }
+
+    /// Copies `a` to `b` and `b` to `a` at once, each direction until its reader ends, when the other side's writing
+    /// is finished (`finish`, the half-close passed on); returns when both have ended. The first error cancels the
+    /// other direction and is the result.
+    public async fn pump<A: AsyncReader + AsyncWriter, B: AsyncReader + AsyncWriter>(
+        a: borrow A,
+        b: borrow B,
+    ) -> Result<void, AsyncError> {
+        return await Async.all(
+            async () => await AsyncStreams.oneWay(a, b),
+            async () => await AsyncStreams.oneWay(b, a),
+        );
+    }
+
+    /// `copy`, then `finish` on `to`.
+    async fn oneWay<R: AsyncReader, W: AsyncWriter>(from: borrow R, to: borrow W) -> Result<void, AsyncError> {
+        let _ = await AsyncStreams.copy(from, to)?;
+        return await to.finish();
+    }
+}

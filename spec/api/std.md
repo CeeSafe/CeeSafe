@@ -16,6 +16,10 @@
 - [struct AsyncPingSocket](#struct-asyncpingsocket)
 - [struct AsyncSockets](#struct-asyncsockets)
 - [struct AsyncFiles](#struct-asyncfiles)
+- [interface AsyncReader](#interface-asyncreader)
+- [interface AsyncWriter](#interface-asyncwriter)
+- [struct AsyncStandardOutput](#struct-asyncstandardoutput)
+- [struct AsyncStreams](#struct-asyncstreams)
 - [enum BluetoothTransport](#enum-bluetoothtransport)
 - [enum BluetoothError](#enum-bluetootherror)
 - [struct BluetoothDevice](#struct-bluetoothdevice)
@@ -274,6 +278,14 @@ public async fn writeError(text: StringView) -> Result<void, AsyncError>
 ```
 
 Writes `text` to standard error.
+
+### AsyncConsole.output
+
+```ceesafe
+public fn output() -> AsyncStandardOutput
+```
+
+Standard output as an `AsyncWriter` (ADR 0349 §2.4), in order with `write`.
 
 ## struct AsyncFd
 
@@ -655,6 +667,16 @@ public fn shutdownWrite(borrow this) -> Result<void, IoError>
 Ends this side's writing, so the peer reads the end of the stream.
 Safety: the descriptor is this stream's.
 
+### AsyncTcpStream.finish
+
+```ceesafe
+async fn finish(borrow this) -> Result<void, AsyncError>
+```
+
+Implements `AsyncReader`.
+
+Implements `AsyncWriter`.
+
 ## struct VsockAddress
 
 ```ceesafe
@@ -828,6 +850,16 @@ public fn shutdownWrite(borrow this) -> Result<void, IoError>
 Ends this side's writing, so the peer reads the end of the stream.
 Safety: the descriptor is this stream's.
 
+### AsyncVsockStream.finish
+
+```ceesafe
+async fn finish(borrow this) -> Result<void, AsyncError>
+```
+
+Implements `AsyncReader`.
+
+Implements `AsyncWriter`.
+
 ## struct AsyncUnixListener
 
 ```ceesafe
@@ -946,6 +978,16 @@ public fn shutdownWrite(borrow this) -> Result<void, IoError>
 
 Ends this side's writing, so the peer reads the end of the stream.
 Safety: the descriptor is this stream's.
+
+### AsyncUnixStream.finish
+
+```ceesafe
+async fn finish(borrow this) -> Result<void, AsyncError>
+```
+
+Implements `AsyncReader`.
+
+Implements `AsyncWriter`.
 
 ## struct AsyncUnixDatagram
 
@@ -1568,6 +1610,99 @@ public async fn syncDirectory(path: StringView) -> Result<void, AsyncError>
 ```
 
 Makes a directory's entries durable (ADR 0075 §2.1).
+
+## interface AsyncReader
+
+```ceesafe
+public interface AsyncReader {
+    async fn read(borrow this, into: SliceMut<u8>) -> Result<usize, AsyncError>;
+    async fn readExact(borrow this, into: SliceMut<u8>) -> Result<bool, AsyncError> {
+        var done: usize = 0;
+        while (done < into.length) {
+            let n = await this.read(mut into[done..])?;
+            if (n == 0) {
+                return Ok(false);
+            }
+            done = done + n;
+        }
+        return Ok(true);
+    }
+    async fn readToEnd(borrow this, out: borrow mut Vector<u8>) -> Result<usize, AsyncError> {
+        var buffer: [u8; 4096] = [0; 4096];
+        var total: usize = 0;
+        loop {
+            let n = await this.read(mut buffer[..])?;
+            if (n == 0) {
+                return Ok(total);
+            }
+            if (out.extend(buffer[..n]).isErr()) {
+                return Err(AsyncError.Io(IoError.OutOfMemory));
+            }
+            total = total + n;
+        }
+    }
+}
+```
+
+A source of bytes for tasks: a socket. The receiver is `borrow this`, as the sockets' own `read` is, so one task
+can read while another writes the same stream.
+
+## interface AsyncWriter
+
+```ceesafe
+public interface AsyncWriter {
+    async fn write(borrow this, bytes: Slice<u8>) -> Result<void, AsyncError>;
+    async fn finish(borrow this) -> Result<void, AsyncError> => Ok();
+}
+```
+
+A sink of bytes for tasks: a socket, standard output. `write` writes every byte or fails.
+
+## struct AsyncStandardOutput
+
+```ceesafe
+public struct AsyncStandardOutput
+```
+
+Standard output as an `AsyncWriter`: `AsyncConsole.output()`. It holds nothing; what it writes keeps its order
+with `AsyncConsole.write`.
+
+### AsyncStandardOutput.write
+
+```ceesafe
+async fn write(borrow this, bytes: Slice<u8>) -> Result<void, AsyncError>
+```
+
+Implements `AsyncWriter`.
+
+## struct AsyncStreams
+
+```ceesafe
+public struct AsyncStreams
+```
+
+Moving bytes between asynchronous streams: static functions; the struct has no fields and is never made.
+
+### AsyncStreams.copy
+
+```ceesafe
+public async fn copy<R: AsyncReader, W: AsyncWriter>(from: borrow R, to: borrow W) -> Result<u64, AsyncError>
+```
+
+Copies `from` to `to` until `from` ends, through an 8 KiB buffer in the task's frame: the bytes copied.
+
+### AsyncStreams.pump
+
+```ceesafe
+public async fn pump<A: AsyncReader + AsyncWriter, B: AsyncReader + AsyncWriter>(
+    a: borrow A,
+    b: borrow B,
+) -> Result<void, AsyncError>
+```
+
+Copies `a` to `b` and `b` to `a` at once, each direction until its reader ends, when the other side's writing
+is finished (`finish`, the half-close passed on); returns when both have ended. The first error cancels the
+other direction and is the result.
 
 ## enum BluetoothTransport
 

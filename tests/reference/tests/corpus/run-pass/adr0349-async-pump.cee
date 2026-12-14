@@ -1,0 +1,42 @@
+// ADR 0349 §2.4 (amended 2026-12-14): AsyncStreams.pump and AsyncWriter.finish. A relay over loopback: user <-> front
+// and back <-> origin are two AsyncTcpStream pairs, and pump joins front and back. The user writes "hello" and
+// finishes (its half-close); pump passes the bytes and then the end on to back, so origin reads "hello" to its end,
+// then answers " world" and finishes, which pump passes the other way. pump returns once both directions have ended.
+
+async fn ends(
+    user: borrow AsyncTcpStream,
+    origin: borrow AsyncTcpStream,
+    seen: borrow mut Vector<u8>,
+) -> Result<void, AsyncError> {
+    await user.write("hello".bytes())?;
+    await user.finish()?;
+    var got = Vector<u8>.create();
+    let n = await origin.readToEnd(mut got)?;
+    seen.extend(got.view())!;
+    await origin.write(" world".bytes())?;
+    await origin.finish()?;
+    let m = await user.readToEnd(mut seen)?;
+    return Ok();
+}
+
+async fn relay(seen: borrow mut Vector<u8>) -> Result<void, AsyncError> {
+    let l1 = AsyncTcpListener.bind("127.0.0.1", 0u16)?;
+    let user = await AsyncTcpStream.connect("127.0.0.1", l1.port()?)?;
+    let front = await l1.accept()?;
+    let l2 = AsyncTcpListener.bind("127.0.0.1", 0u16)?;
+    let back = await AsyncTcpStream.connect("127.0.0.1", l2.port()?)?;
+    let origin = await l2.accept()?;
+    return await Async.all(
+        async () => await AsyncStreams.pump(borrow front, borrow back),
+        async () => await ends(borrow user, borrow origin, mut seen),
+    );
+}
+
+fn main() {
+    var seen = Vector<u8>.create();
+    match (Async.run(relay(mut seen))) {
+        Ok() => { Console.writeBytes(seen.view()); Console.writeLine(""); }
+        Err(_) => { Console.writeLine("failed"); }
+    }
+}
+// expect-stdout: hello world

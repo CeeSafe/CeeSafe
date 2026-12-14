@@ -171,6 +171,7 @@ public interface AsyncReader {
 
 public interface AsyncWriter {
     async fn write(borrow this, bytes: Slice<u8>) -> Result<void, AsyncError>;
+    async fn finish(borrow this) -> Result<void, AsyncError> => Ok(); // the amendment below
 }
 ```
 
@@ -183,6 +184,18 @@ public interface AsyncWriter {
   `AsyncFiles` functions today, which take a `borrow mut File`; an `AsyncFile` value is left to a later ADR (§4).
 - `AsyncStreams.copy(from, to) -> Result<u64, AsyncError>`, as `Streams.copy`, and `AsyncStreams.pump(a, b)`, both
   directions at once until both ends close, the four application `pump`s' job.
+
+**Implementation note, 2026-12-14.** The interfaces, the impls and `AsyncStreams.copy` are in
+`lib/std/async_streams.cee`, and `AsyncConsole.output()` gives `AsyncStandardOutput`.
+
+**Amendment, 2026-12-14, while implementing (the owner chose it: "Add finish()").** The applications' pumps pass a
+half-close on (`to.shutdownWrite()` when `from` ends), which the `AsyncWriter` above had no method for, and a pump
+that does not pass it on leaves a peer that waits for the end waiting for ever. `AsyncWriter` gains
+`async fn finish(borrow this) -> Result<void, AsyncError>`, by default `Ok()` (standard output has no such end); the
+three socket types implement it as their `shutdownWrite`. `AsyncStreams.pump<A, B>(a: borrow A, b: borrow B) ->
+Result<void, AsyncError>`, each of `A` and `B` both an `AsyncReader` and an `AsyncWriter`, copies each direction until
+its reader ends and then finishes the other side's writing; it returns when both have ended, and the first error
+cancels the other direction and is the result.
 
 ### 2.5 Buffered adapters, in lib/std
 

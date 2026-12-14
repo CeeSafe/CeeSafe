@@ -5390,6 +5390,17 @@ pipe, a standard stream, a slice or a vector. They are in lib/core, so freestand
   `Reader`, as `Console.read`), `StandardOutput` (a `Writer`, in order with `Console.write`; `flush` is
   `Console.flush()`) and `StandardError` (a `Writer` that writes its bytes as they are, standard output flushed
   first, as `Console.writeError`). They hold nothing, so any number may exist.
+- lib/std's asynchronous ones (§40): `AsyncReader` (`async fn read(borrow this, into: SliceMut<u8>) ->
+  Result<usize, AsyncError>`, with `readExact` and `readToEnd` by default, a failed allocation
+  `AsyncError.Io(IoError.OutOfMemory)`) and `AsyncWriter` (`async fn write(borrow this, bytes: Slice<u8>) ->
+  Result<void, AsyncError>`, every byte or an error; `finish` ends the writing half, by default nothing). Their
+  receivers are `borrow this`, as the sockets' own methods are, so one task can read while another writes.
+  `AsyncTcpStream`, `AsyncUnixStream` and `AsyncVsockStream` are both, adopting their own `read` and `write`;
+  `AsyncConsole.output()` gives `AsyncStandardOutput`, an `AsyncWriter` in order with `AsyncConsole.write`; the sockets'
+  `finish` is their `shutdownWrite`. `AsyncStreams.copy(from, to) -> Result<u64, AsyncError>` is `Streams.copy`'s
+  counterpart, and `AsyncStreams.pump(a, b) -> Result<void, AsyncError>` copies both ways at once, each direction until
+  its reader ends and then finishing the other side's writing, and returns when both have ended; the first error cancels
+  the other direction and is the result.
 
 ## 27. Raw pointers and `unsafe` (M8a)
 

@@ -1,0 +1,52 @@
+// ADR 0349 §2.4: AsyncReader and AsyncWriter. Over a loopback AsyncTcpStream pair the client writes "ping", then
+// " more" through `dyn AsyncWriter`, and half-closes; the server reads it to the end (9 bytes) and writes it to
+// AsyncConsole.output(), then answers "pong!" and half-closes; the client takes 4 bytes with readExact (true) and
+// copies the rest (1 byte, "!") to standard output with AsyncStreams.copy; a readExact past the end is false. The
+// Unix and vsock streams take both interfaces too (named, not run: the interpreter has neither).
+
+fn both<S: AsyncReader + AsyncWriter>() -> bool => true;
+
+async fn exchange(seen: borrow mut Vector<u64>) -> Result<void, AsyncError> {
+    let listener = AsyncTcpListener.bind("127.0.0.1", 0u16)?;
+    let port = listener.port()?;
+    let client = await AsyncTcpStream.connect("127.0.0.1", port)?;
+    let server = await listener.accept()?;
+    await client.write("ping".bytes())?;
+    let w: borrow dyn AsyncWriter = borrow client;
+    await w.write(" more".bytes())?;
+    client.shutdownWrite()?;
+    var got = Vector<u8>.create();
+    seen.push(await server.readToEnd(mut got)? as u64)!;
+    let out = AsyncConsole.output();
+    await out.write(got.view())?;
+    await AsyncConsole.writeLine("")?;
+    await server.write("pong!".bytes())?;
+    server.shutdownWrite()?;
+    var four = [0u8; 4];
+    seen.push(if (await client.readExact(mut four[..])?) 1 else 0)!;
+    await out.write(four[..])?;
+    seen.push(await AsyncStreams.copy(borrow client, borrow out)?)!;
+    await AsyncConsole.writeLine("")?;
+    seen.push(if (await client.readExact(mut four[..])?) 1 else 0)!;
+    return Ok();
+}
+
+fn main() {
+    Console.writeLine(both<AsyncTcpStream>() && both<AsyncUnixStream>() && both<AsyncVsockStream>());
+    var seen = Vector<u64>.create();
+    match (Async.run(exchange(mut seen))) {
+        Ok() => {
+            for (x in seen.view()) {
+                Console.writeLine(x);
+            }
+        }
+        Err(_) => { Console.writeLine("failed"); }
+    }
+}
+// expect-stdout: true
+// expect-stdout: ping more
+// expect-stdout: pong!
+// expect-stdout: 9
+// expect-stdout: 1
+// expect-stdout: 1
+// expect-stdout: 0

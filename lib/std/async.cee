@@ -165,6 +165,9 @@ public struct AsyncConsole {
     /// Writes `text` to standard error.
     public async fn writeError(text: StringView) -> Result<void, AsyncError> =>
         await AsyncIo.writeAll(2, text.bytes());
+
+    /// Standard output as an `AsyncWriter` (ADR 0349 §2.4), in order with `write`.
+    public fn output() -> AsyncStandardOutput => AsyncStandardOutput {};
 }
 
 /// Readiness of a descriptor the program owns, for tasks (ADR 0183; type-system.md §40.4): a device's or a pipe's, set

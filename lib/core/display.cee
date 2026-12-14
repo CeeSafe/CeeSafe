@@ -1,0 +1,624 @@
+// SPDX-License-Identifier: GPL-2.0-only WITH Classpath-exception-2.0
+// lib/core: checked formatting (ADR 0350). `dest.format("a {} b {:x}", x, y)` is rewritten by the checker into calls
+// of these: a `FormatRun` over the destination (a `FormatTarget`), then for each piece of the template either `put`
+// of the literal text or `display` of the value with the hole's `FormatSpec`, then `end()`, the first error if any.
+
+extern "C" {
+    @effects()
+    fn ceesafe_float_text(bits: u64, width: u32, out: *mut u8) -> u32;
+}
+
+/// Where formatted text goes. A sink keeps the first failure and takes no more text after it.
+public interface TextSink {
+    fn put(borrow mut this, text: StringView);
+}
+
+/// A value that can be shown as text: `{}` in a `format` template. `spec` is what the hole asked for (width, fill,
+/// alignment, precision, radix); a type may honour it or ignore it.
+public interface Display {
+    fn display<S: TextSink>(borrow this, out: borrow mut S, spec: FormatSpec);
+}
+
+/// What a hole of a `format` template asked for: `{:*>8.2}` is fill `*`, alignment right, width 8, precision 2. The
+/// checker makes one for each hole; `FormatSpec.plain()` is `{}`.
+public struct FormatSpec {
+    /// The least number of characters (Unicode scalar values) shown; padded with `fill` to it. 0: no width.
+    public width: u32;
+    /// The padding character, a Unicode scalar value: a space unless the hole names one.
+    public fill: u32;
+    /// 0 the value's own (numbers to the right, text to the left), 1 left `<`, 2 right `>`, 3 centred `^`.
+    public align: u8;
+    /// Digits after the point of a float (`{:.3}`), or -1 for the shortest that reads back.
+    public precision: i32;
+    /// 10, or 16 (`{:x}`, `{:X}`), 8 (`{:o}`), 2 (`{:b}`).
+    public radix: u8;
+    /// Upper-case hexadecimal digits (`{:X}`).
+    public upper: bool;
+    /// Zeros after the sign, up to the width (`{:08}`).
+    public zeros: bool;
+    /// An integer shown as the character it is (`{:c}`).
+    public character: bool;
+
+    /// `{}`: nothing asked.
+    public fn plain() -> FormatSpec => FormatSpec {
+        width: 0,
+        fill: 32,
+        align: 0,
+        precision: -1,
+        radix: 10,
+        upper: false,
+        zeros: false,
+        character: false,
+    };
+
+    /// Every part given: the spec the checker makes for a hole that asks for something (ADR 0350 §2.5).
+    public fn of(
+        width: u32,
+        fill: u32,
+        align: u8,
+        precision: i32,
+        radix: u8,
+        upper: bool,
+        zeros: bool,
+        character: bool,
+    ) -> FormatSpec => FormatSpec {
+        width: width,
+        fill: fill,
+        align: align,
+        precision: precision,
+        radix: radix,
+        upper: upper,
+        zeros: zeros,
+        character: character,
+    };
+}
+
+/// Padding and the numbers' digits, for `Display`'s implementations: static functions; the struct is never made.
+public struct Show {
+    /// The number of Unicode scalar values in UTF-8 `bytes`: the bytes that do not continue a character.
+    public fn characters(bytes: Slice<u8>) -> u32 {
+        var n: u32 = 0;
+        for (b in bytes) {
+            if ((b & 0xC0) != 0x80) {
+                n += 1;
+            }
+        }
+        return n;
+    }
+
+    /// `count` copies of the character `fill`.
+    fn repeat<S: TextSink>(out: borrow mut S, fill: u32, count: u32) {
+        var bytes = [0u8; 4];
+        let n = Show.encode(fill, mut bytes[..]);
+        let one = StringView.fromUtf8(bytes[..n]) ?? " ";
+        for (k in 0..count) {
+            out.put(one);
+        }
+    }
+
+    /// The UTF-8 of `c` (U+FFFD for a value that is no Unicode scalar value) into `into`: how many bytes.
+    public fn encode(c: u32, into: SliceMut<u8>) -> usize {
+        var point = c;
+        if (point > 0x10FFFF || (point >= 0xD800 && point <= 0xDFFF)) {
+            point = 0xFFFD;
+        }
+        if (point < 0x80) {
+            into[0] = truncate<u8>(point);
+            return 1;
+        }
+        if (point < 0x800) {
+            into[0] = truncate<u8>(0xC0 | (point >> 6));
+            into[1] = truncate<u8>(0x80 | (point & 0x3F));
+            return 2;
+        }
+        if (point < 0x10000) {
+            into[0] = truncate<u8>(0xE0 | (point >> 12));
+            into[1] = truncate<u8>(0x80 | ((point >> 6) & 0x3F));
+            into[2] = truncate<u8>(0x80 | (point & 0x3F));
+            return 3;
+        }
+        into[0] = truncate<u8>(0xF0 | (point >> 18));
+        into[1] = truncate<u8>(0x80 | ((point >> 12) & 0x3F));
+        into[2] = truncate<u8>(0x80 | ((point >> 6) & 0x3F));
+        into[3] = truncate<u8>(0x80 | (point & 0x3F));
+        return 4;
+    }
+
+    /// `text`, padded to `spec.width` with `spec.fill`; `numeric` says which side it goes to by default (numbers to
+    /// the right, text to the left). `sign` is a "-" or "" written before zeros (`{:08}`).
+    public fn padded<S: TextSink>(
+        out: borrow mut S,
+        sign: StringView,
+        text: StringView,
+        spec: FormatSpec,
+        numeric: bool,
+    ) {
+        Show.paddedZeros(out, sign, text, 0, spec, numeric);
+    }
+
+    /// `padded`, with `zeros` more `0`s after `text` (a float's digits past its exact value's last).
+    fn paddedZeros<S: TextSink>(
+        out: borrow mut S,
+        sign: StringView,
+        text: StringView,
+        zeros: u32,
+        spec: FormatSpec,
+        numeric: bool,
+    ) {
+        let shown = Show.characters(sign.bytes()) + Show.characters(text.bytes()) + zeros;
+        if (spec.width <= shown) {
+            out.put(sign);
+            out.put(text);
+            Show.repeat(out, 48, zeros);
+            return;
+        }
+        let room = spec.width - shown;
+        if (spec.zeros && numeric && spec.align == 0) {
+            out.put(sign);
+            Show.repeat(out, 48, room);
+            out.put(text);
+            Show.repeat(out, 48, zeros);
+            return;
+        }
+        let fill = if (spec.zeros && spec.align == 0) 48u32 else spec.fill;
+        var align = spec.align;
+        if (align == 0) {
+            align = if (numeric) 2 else 1;
+        }
+        let before = match (align) {
+            1 => 0u32,
+            3 => room / 2,
+            _ => room,
+        };
+        Show.repeat(out, fill, before);
+        out.put(sign);
+        out.put(text);
+        Show.repeat(out, 48, zeros);
+        Show.repeat(out, fill, room - before);
+    }
+
+    /// A text, padded to the hole's width: how a `format` shows a `StringView` or `ByteStringView`, which cannot
+    /// implement `Display` (a `borrow` of a view would be a reference to a reference; ADR 0350, amendment). A
+    /// program's own `Display` shows a view field this way.
+    public fn text<S: TextSink>(out: borrow mut S, text: StringView, spec: FormatSpec) {
+        Show.padded(out, "", text, spec, false);
+    }
+
+    /// A byte string's text: its UTF-8, each ill-formed part as U+FFFD (as `toUtf8Lossy`), padded to the hole's width,
+    /// without allocating.
+    public fn bytes<S: TextSink>(out: borrow mut S, shown: ByteStringView, spec: FormatSpec) {
+        var length: u32 = 0;
+        for (chunk in shown.chunks()) {
+            length += Show.characters(chunk.valid.bytes()) + (if (chunk.invalid.length > 0) 1u32 else 0u32);
+        }
+        let room = if (spec.width > length) spec.width - length else 0;
+        let align = if (spec.align == 0) 1u8 else spec.align;
+        let before = match (align) {
+            1 => 0u32,
+            3 => room / 2,
+            _ => room,
+        };
+        Show.repeat(out, spec.fill, before);
+        for (chunk in shown.chunks()) {
+            out.put(chunk.valid);
+            if (chunk.invalid.length > 0) {
+                out.put("�");
+            }
+        }
+        Show.repeat(out, spec.fill, room - before);
+    }
+
+    /// `String.format`'s value (ADR 0350 §2.5): `value` once the run ended well, else the run's error.
+    public fn finished<V, F>(status: Result<void, F>, value: V) -> Result<V, F> => match (status) {
+        Ok() => Ok(value),
+        Err(e) => Err(e),
+    };
+
+    /// An optional text: `null` when there is none.
+    public fn optionalText<S: TextSink>(out: borrow mut S, text: StringView?, spec: FormatSpec) {
+        Show.padded(out, "", text ?? "null", spec, false);
+    }
+
+    /// An optional value: its `display`, or `null` padded as a text when there is none.
+    public fn optional<T: Display, S: TextSink>(out: borrow mut S, value: borrow (T?), spec: FormatSpec) {
+        match (value) {
+            Some(v) => { v.display(out, spec); }
+            null => { Show.padded(out, "", "null", spec, false); }
+        }
+    }
+
+    /// A float with IEEE bits `bits` (`width` 32 or 64): its shortest digits (type-system.md §35.7), or with
+    /// `spec.precision` that many digits after the point, rounded half to even on the exact value.
+    /// Safety: the runtime writes at most 32 bytes (CEE_FLOAT_CHARS), the array's length, during the call only.
+    public fn float<S: TextSink>(out: borrow mut S, bits: u64, width: u32, spec: FormatSpec) {
+        let negative = (bits >> (width - 1)) & 1 == 1;
+        let magnitude = bits & ~(1u64 << (width - 1));
+        let special = if (width == 32) (magnitude >> 23) == 0xFF else (magnitude >> 52) == 0x7FF;
+        if (spec.precision < 0 || special) {
+            var text = [0u8; 32];
+            let n = unsafe { ceesafe_float_text(magnitude, width, borrow mut text[0] as *mut u8) } as usize;
+            let digits = StringView.fromUtf8(text[..n]) ?? "";
+            let isNan = digits.length > 0 && text[0] == 'N';
+            Show.padded(out, if (negative && !isNan && magnitude != 0) "-" else "", digits, spec, true);
+            return;
+        }
+        // The exact value m · 2^e, as decimal digits, least significant first (as Formatted.fixed).
+        let wide = if (width == 32) Show.widen(magnitude) else magnitude;
+        let exponent = truncate<u32>((wide >> 52) & 0x7FF);
+        let fraction = wide & 0xFFFFFFFFFFFFF;
+        var m = fraction;
+        var e: i64 = -1074;
+        if (exponent != 0) {
+            m = fraction | 0x10000000000000;
+            e = (exponent as i64) - 1075;
+        }
+        if (m == 0) {
+            e = 0;
+        }
+        var d = [0u8; 1100];
+        var length: usize = 0;
+        var rest = m;
+        loop {
+            d[length] = truncate<u8>(rest % 10);
+            length += 1;
+            rest = rest / 10;
+            if (rest == 0) {
+                break;
+            }
+        }
+        var point: usize = 0;
+        if (e > 0) {
+            var left = e;
+            while (left > 0) {
+                let step: i64 = if (left > 30) 30 else left;
+                length = Show.multiply(mut d[..], length, 1u64 << truncate<u64>(step));
+                left -= step;
+            }
+        } else if (e < 0) {
+            let k = truncate<usize>(0 - e);
+            var left = k;
+            while (left > 0) {
+                let step: usize = if (left > 13) 13 else left;
+                var factor: u64 = 1;
+                for (j in 0..step) {
+                    factor *= 5;
+                }
+                length = Show.multiply(mut d[..], length, factor);
+                left -= step;
+            }
+            point = k;
+        }
+        while (length <= point) {
+            d[length] = 0;
+            length += 1;
+        }
+        let wanted = truncate<usize>(spec.precision);
+        if (point > wanted) {
+            let dropped = point - wanted;
+            let first = d[dropped - 1];
+            var below = false;
+            var b: usize = 0;
+            while (b + 1 < dropped) {
+                if (d[b] != 0) {
+                    below = true;
+                }
+                b += 1;
+            }
+            let up = first > 5 || (first == 5 && (below || d[dropped] % 2 == 1));
+            for (k in dropped..length) {
+                d[k - dropped] = d[k];
+            }
+            length -= dropped;
+            if (up) {
+                var k: usize = 0;
+                loop {
+                    if (k == length) {
+                        d[length] = 1;
+                        length += 1;
+                        break;
+                    }
+                    if (d[k] == 9) {
+                        d[k] = 0;
+                        k += 1;
+                    } else {
+                        d[k] += 1;
+                        break;
+                    }
+                }
+            }
+            point = wanted;
+        }
+        var top = length;
+        while (top > point + 1 && d[top - 1] == 0) {
+            top -= 1;
+        }
+        // The text: the digits before the point, then the point and those after it; zeros past the exact value's last
+        // digit are counted, not stored.
+        var text = [0u8; 1200];
+        var n: usize = 0;
+        var k = top;
+        while (k > point) {
+            k -= 1;
+            text[n] = d[k] + 48;
+            n += 1;
+        }
+        if (wanted > 0) {
+            text[n] = 46;
+            n += 1;
+            while (k > 0) {
+                k -= 1;
+                text[n] = d[k] + 48;
+                n += 1;
+            }
+        }
+        let extra = if (wanted > point) truncate<u32>(wanted - point) else 0;
+        // A negative value keeps its sign when it rounds to zero, as Python's format does (`-0.00`).
+        let sign = if (negative) "-" else "";
+        Show.paddedZeros(out, sign, StringView.fromUtf8(text[..n]) ?? "", extra, spec, true);
+    }
+
+    /// An f32's bits as the f64 of the same value.
+    fn widen(bits: u64) -> u64 => (f32.fromBits(truncate<u32>(bits)) as f64).bits();
+
+    /// Multiplies the `length` decimal digits of `d` (least significant first) by `factor` (below 2^31).
+    fn multiply(d: SliceMut<u8>, length: usize, factor: u64) -> usize {
+        var carry: u64 = 0;
+        for (k in 0..length) {
+            let x = (d[k] as u64) * factor + carry;
+            d[k] = truncate<u8>(x % 10);
+            carry = x / 10;
+        }
+        var n = length;
+        while (carry > 0) {
+            d[n] = truncate<u8>(carry % 10);
+            carry = carry / 10;
+            n += 1;
+        }
+        return n;
+    }
+
+    /// An unsigned magnitude in `spec.radix` (a `-` first when `negative`), padded: an integer's `display`.
+    public fn integer<S: TextSink>(out: borrow mut S, magnitude: u64, negative: bool, spec: FormatSpec) {
+        if (spec.character) {
+            var bytes = [0u8; 4];
+            let point = if (negative || magnitude > 0xFFFFFFFF) 0xFFFDu32 else truncate<u32>(magnitude);
+            let n = Show.encode(point, mut bytes[..]);
+            // A number shown as a character: to the right, and zeros fill, as Python's `c` (`{:3c}` is `  A`).
+            Show.padded(out, "", StringView.fromUtf8(bytes[..n]) ?? "", spec, true);
+            return;
+        }
+        var digits = [0u8; 64];
+        var at: usize = 64;
+        var rest = magnitude;
+        let radix = spec.radix as u64;
+        loop {
+            let d = truncate<u8>(rest % radix);
+            at -= 1;
+            digits[at] = if (d < 10) 48 + d else (if (spec.upper) 55 + d else 87 + d);
+            rest = rest / radix;
+            if (rest == 0) {
+                break;
+            }
+        }
+        let text = StringView.fromUtf8(digits[at..]) ?? "";
+        Show.padded(out, if (negative) "-" else "", text, spec, true);
+    }
+}
+
+impl Display for u8 {
+    fn display<S: TextSink>(borrow this, out: borrow mut S, spec: FormatSpec) {
+        Show.integer(out, *this as u64, false, spec);
+    }
+}
+
+impl Display for u16 {
+    fn display<S: TextSink>(borrow this, out: borrow mut S, spec: FormatSpec) {
+        Show.integer(out, *this as u64, false, spec);
+    }
+}
+
+impl Display for u32 {
+    fn display<S: TextSink>(borrow this, out: borrow mut S, spec: FormatSpec) {
+        Show.integer(out, *this as u64, false, spec);
+    }
+}
+
+impl Display for u64 {
+    fn display<S: TextSink>(borrow this, out: borrow mut S, spec: FormatSpec) {
+        Show.integer(out, *this, false, spec);
+    }
+}
+
+impl Display for usize {
+    fn display<S: TextSink>(borrow this, out: borrow mut S, spec: FormatSpec) {
+        Show.integer(out, *this as u64, false, spec);
+    }
+}
+
+impl Display for i8 {
+    fn display<S: TextSink>(borrow this, out: borrow mut S, spec: FormatSpec) {
+        let v = *this as i64;
+        Show.integer(out, truncate<u64>(if (v < 0) 0 - v else v), v < 0, spec);
+    }
+}
+
+impl Display for i16 {
+    fn display<S: TextSink>(borrow this, out: borrow mut S, spec: FormatSpec) {
+        let v = *this as i64;
+        Show.integer(out, truncate<u64>(if (v < 0) 0 - v else v), v < 0, spec);
+    }
+}
+
+impl Display for i32 {
+    fn display<S: TextSink>(borrow this, out: borrow mut S, spec: FormatSpec) {
+        let v = *this as i64;
+        Show.integer(out, truncate<u64>(if (v < 0) 0 - v else v), v < 0, spec);
+    }
+}
+
+impl Display for i64 {
+    fn display<S: TextSink>(borrow this, out: borrow mut S, spec: FormatSpec) {
+        let v = *this;
+        // |i64.MIN| does not fit an i64: its magnitude is taken as the two's complement, in u64.
+        let magnitude = if (v < 0) (~truncate<u64>(v)) + 1 else truncate<u64>(v);
+        Show.integer(out, magnitude, v < 0, spec);
+    }
+}
+
+impl Display for bool {
+    fn display<S: TextSink>(borrow this, out: borrow mut S, spec: FormatSpec) {
+        Show.padded(out, "", if (*this) "true" else "false", spec, false);
+    }
+}
+
+impl Display for String {
+    fn display<S: TextSink>(borrow this, out: borrow mut S, spec: FormatSpec) {
+        Show.padded(out, "", this.view(), spec, false);
+    }
+}
+
+impl Display for f64 {
+    fn display<S: TextSink>(borrow this, out: borrow mut S, spec: FormatSpec) {
+        Show.float(out, this.bits(), 64, spec);
+    }
+}
+
+impl Display for f32 {
+    fn display<S: TextSink>(borrow this, out: borrow mut S, spec: FormatSpec) {
+        Show.float(out, this.bits() as u64, 32, spec);
+    }
+}
+
+impl Display for ByteString {
+    fn display<S: TextSink>(borrow this, out: borrow mut S, spec: FormatSpec) {
+        Show.bytes(out, this.view(), spec);
+    }
+}
+
+/// A destination of formatted text: each piece appended, or the destination's own error.
+public interface FormatTarget<E> {
+    fn put(borrow mut this, text: StringView) -> Result<void, E>;
+}
+
+/// One `format` in progress over a destination: a `TextSink` that keeps the first error and appends nothing after
+/// it, as ADR 0217's appenders keep `failed`.
+public struct FormatRun<region r, T: FormatTarget<E>, E: Copy> {
+    private dest: borrow mut(r) T;
+    private failed: E?;
+
+    /// A run over `dest`.
+    public fn start(dest: borrow mut(r) T) -> FormatRun<r, T, E> => FormatRun { dest: dest, failed: null };
+
+    /// The first error, or `Ok()`.
+    public fn end(this) -> Result<void, E> => match (this.failed) {
+        Some(e) => Err(e),
+        null => Ok(),
+    };
+}
+
+impl<region r, T: FormatTarget<E>, E: Copy> TextSink for FormatRun<r, T, E> {
+    fn put(borrow mut this, text: StringView) {
+        if (this.failed.isSome()) {
+            return;
+        }
+        match (this.dest.put(text)) {
+            Ok() => {}
+            Err(e) => { this.failed = Some(e); }
+        }
+    }
+}
+
+/// One `format` into a `Writer` (ADR 0349): the text gathered in 256 bytes on the stack, written when they are full
+/// and at the end, so a `format` makes one `write` for each 256 bytes, not one for each piece (ADR 0350 §2.4). The
+/// first error is kept and nothing is written after it.
+public struct WriterTarget<region r, W: Writer> {
+    private writer: borrow mut(r) W;
+    private buffer: [u8; 256];
+    private used: usize;
+    private failed: IoError?;
+
+    /// A run over `writer`.
+    public fn over(writer: borrow mut(r) W) -> WriterTarget<r, W> => WriterTarget {
+        writer: writer,
+        buffer: [0u8; 256],
+        used: 0,
+        failed: null,
+    };
+
+    /// Writes what is gathered: the first error, or `Ok()`.
+    public fn end(borrow mut this) -> Result<void, IoError> {
+        this.drain();
+        return match (this.failed) {
+            Some(e) => Err(e),
+            null => Ok(),
+        };
+    }
+
+    fn drain(borrow mut this) {
+        if (this.used == 0 || this.failed.isSome()) {
+            return;
+        }
+        match (this.writer.write(this.buffer[..this.used])) {
+            Ok() => {}
+            Err(e) => { this.failed = Some(e); }
+        }
+        this.used = 0;
+    }
+}
+
+impl<region r, W: Writer> TextSink for WriterTarget<r, W> {
+    fn put(borrow mut this, text: StringView) {
+        let bytes = text.bytes();
+        if (this.used + bytes.length > 256) {
+            this.drain();
+        }
+        if (this.failed.isSome()) {
+            return;
+        }
+        if (bytes.length > 256) {
+            // Longer than the buffer: written as it is, after what was gathered.
+            match (this.writer.write(bytes)) {
+                Ok() => {}
+                Err(e) => { this.failed = Some(e); }
+            }
+            return;
+        }
+        this.buffer[this.used..(this.used + bytes.length)].copyFrom(bytes);
+        this.used += bytes.length;
+    }
+}
+
+/// One `format` into a `TextSink` (ADR 0350 §2.4): a `TextWriter`, which never fails (it cuts, and `truncated()`
+/// says so), or a program's own sink. The `format` is then a `void` statement.
+public struct SinkRun<region r, S: TextSink> {
+    private sink: borrow mut(r) S;
+
+    /// A run over `sink`.
+    public fn start(sink: borrow mut(r) S) -> SinkRun<r, S> => SinkRun { sink: sink };
+
+    /// The end of the run: nothing is held.
+    public fn end(this) {}
+}
+
+impl<region r, S: TextSink> TextSink for SinkRun<r, S> {
+    fn put(borrow mut this, text: StringView) {
+        this.sink.put(text);
+    }
+}
+
+impl<region r> TextSink for TextWriter<r> {
+    fn put(borrow mut this, text: StringView) {
+        this.text(text);
+    }
+}
+
+impl FormatTarget<AllocError> for String {
+    fn put(borrow mut this, text: StringView) -> Result<void, AllocError> {
+        let _ = this.append(text)?;
+        return Ok();
+    }
+}
+
+impl FormatTarget<AllocError> for Vector<u8> {
+    fn put(borrow mut this, text: StringView) -> Result<void, AllocError> => this.extend(text.bytes());
+}

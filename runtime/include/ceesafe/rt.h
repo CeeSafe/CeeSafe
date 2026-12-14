@@ -1279,6 +1279,9 @@ static inline cee_str cee_format_i64(int64_t value, uint8_t *buf) {
 cee_str ceesafe_format_f64(double value, uint8_t *buf);
 cee_str ceesafe_format_f32(float value, uint8_t *buf);
 #endif
+/* `Display` of a float (ADR 0350): the §35.7 text of the float with IEEE bits `bits` (`width` 32 or 64) into `out`
+   (CEE_FLOAT_CHARS bytes); the count. runtime/hosted/ceesafe_rt_float.c. */
+uint32_t ceesafe_float_text(uint64_t bits, uint32_t width, uint8_t *out);
 
 /* The range check of `s[lo..hi]`, then both bounds on character boundaries. */
 static inline void cee_check_str_range(cee_str text, uint64_t low, uint64_t high, const cee_loc *loc) {

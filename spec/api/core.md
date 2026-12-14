@@ -51,6 +51,14 @@
 - [struct SliceIteration](#struct-sliceiteration)
 - [struct SliceValueIteration](#struct-slicevalueiteration)
 - [struct CStr](#struct-cstr)
+- [interface TextSink](#interface-textsink)
+- [interface Display](#interface-display)
+- [struct FormatSpec](#struct-formatspec)
+- [struct Show](#struct-show)
+- [interface FormatTarget](#interface-formattarget)
+- [struct FormatRun](#struct-formatrun)
+- [struct WriterTarget](#struct-writertarget)
+- [struct SinkRun](#struct-sinkrun)
 - [interface DerivedEqual](#interface-derivedequal)
 - [struct DerivedEqualElements](#struct-derivedequalelements)
 - [struct TextWriter](#struct-textwriter)
@@ -2181,11 +2189,19 @@ fn appendChar(borrow mut this, c: u32) -> Result<bool, AllocError>
 fn appendUtf8(borrow mut this, bytes: Slice<u8>) -> Result<bool, AllocError>
 ```
 
+### ByteString.display
+
+```ceesafe
+fn display<S: TextSink>(borrow this, out: borrow mut S, spec: FormatSpec)
+```
+
 Implements `TextBuffer`.
 
 Implements `AppendFormatted`.
 
 Implements `AppendText`.
+
+Implements `Display`.
 
 ## struct Utf8Chunk
 
@@ -3008,6 +3024,280 @@ public fn bytesWithNul(borrow this) -> Slice<r, u8>
 
 The text and its NUL: `length + 1` bytes.
 
+## interface TextSink
+
+```ceesafe
+public interface TextSink {
+    fn put(borrow mut this, text: StringView);
+}
+```
+
+Where formatted text goes. A sink keeps the first failure and takes no more text after it.
+
+## interface Display
+
+```ceesafe
+public interface Display {
+    fn display<S: TextSink>(borrow this, out: borrow mut S, spec: FormatSpec);
+}
+```
+
+A value that can be shown as text: `{}` in a `format` template. `spec` is what the hole asked for (width, fill,
+alignment, precision, radix); a type may honour it or ignore it.
+
+## struct FormatSpec
+
+```ceesafe
+public struct FormatSpec {
+    public width: u32;
+    public fill: u32;
+    public align: u8;
+    public precision: i32;
+    public radix: u8;
+    public upper: bool;
+    public zeros: bool;
+    public character: bool;
+}
+```
+
+What a hole of a `format` template asked for: `{:*>8.2}` is fill `*`, alignment right, width 8, precision 2. The
+checker makes one for each hole; `FormatSpec.plain()` is `{}`.
+
+### FormatSpec.plain
+
+```ceesafe
+public fn plain() -> FormatSpec
+```
+
+`{}`: nothing asked.
+
+### FormatSpec.of
+
+```ceesafe
+public fn of(
+    width: u32,
+    fill: u32,
+    align: u8,
+    precision: i32,
+    radix: u8,
+    upper: bool,
+    zeros: bool,
+    character: bool,
+) -> FormatSpec
+```
+
+Every part given: the spec the checker makes for a hole that asks for something (ADR 0350 §2.5).
+
+## struct Show
+
+```ceesafe
+public struct Show
+```
+
+Padding and the numbers' digits, for `Display`'s implementations: static functions; the struct is never made.
+
+### Show.characters
+
+```ceesafe
+public fn characters(bytes: Slice<u8>) -> u32
+```
+
+The number of Unicode scalar values in UTF-8 `bytes`: the bytes that do not continue a character.
+
+### Show.encode
+
+```ceesafe
+public fn encode(c: u32, into: SliceMut<u8>) -> usize
+```
+
+The UTF-8 of `c` (U+FFFD for a value that is no Unicode scalar value) into `into`: how many bytes.
+
+### Show.padded
+
+```ceesafe
+public fn padded<S: TextSink>(
+    out: borrow mut S,
+    sign: StringView,
+    text: StringView,
+    spec: FormatSpec,
+    numeric: bool,
+)
+```
+
+`text`, padded to `spec.width` with `spec.fill`; `numeric` says which side it goes to by default (numbers to
+the right, text to the left). `sign` is a "-" or "" written before zeros (`{:08}`).
+
+### Show.text
+
+```ceesafe
+public fn text<S: TextSink>(out: borrow mut S, text: StringView, spec: FormatSpec)
+```
+
+A text, padded to the hole's width: how a `format` shows a `StringView` or `ByteStringView`, which cannot
+implement `Display` (a `borrow` of a view would be a reference to a reference; ADR 0350, amendment). A
+program's own `Display` shows a view field this way.
+
+### Show.bytes
+
+```ceesafe
+public fn bytes<S: TextSink>(out: borrow mut S, shown: ByteStringView, spec: FormatSpec)
+```
+
+A byte string's text: its UTF-8, each ill-formed part as U+FFFD (as `toUtf8Lossy`), padded to the hole's width,
+without allocating.
+
+### Show.finished
+
+```ceesafe
+public fn finished<V, F>(status: Result<void, F>, value: V) -> Result<V, F>
+```
+
+`String.format`'s value (ADR 0350 §2.5): `value` once the run ended well, else the run's error.
+
+### Show.optionalText
+
+```ceesafe
+public fn optionalText<S: TextSink>(out: borrow mut S, text: StringView?, spec: FormatSpec)
+```
+
+An optional text: `null` when there is none.
+
+### Show.optional
+
+```ceesafe
+public fn optional<T: Display, S: TextSink>(out: borrow mut S, value: borrow (T?), spec: FormatSpec)
+```
+
+An optional value: its `display`, or `null` padded as a text when there is none.
+
+### Show.float
+
+```ceesafe
+public fn float<S: TextSink>(out: borrow mut S, bits: u64, width: u32, spec: FormatSpec)
+```
+
+A float with IEEE bits `bits` (`width` 32 or 64): its shortest digits (type-system.md §35.7), or with
+`spec.precision` that many digits after the point, rounded half to even on the exact value.
+Safety: the runtime writes at most 32 bytes (CEE_FLOAT_CHARS), the array's length, during the call only.
+
+### Show.integer
+
+```ceesafe
+public fn integer<S: TextSink>(out: borrow mut S, magnitude: u64, negative: bool, spec: FormatSpec)
+```
+
+An unsigned magnitude in `spec.radix` (a `-` first when `negative`), padded: an integer's `display`.
+
+## interface FormatTarget
+
+```ceesafe
+public interface FormatTarget<E> {
+    fn put(borrow mut this, text: StringView) -> Result<void, E>;
+}
+```
+
+A destination of formatted text: each piece appended, or the destination's own error.
+
+## struct FormatRun
+
+```ceesafe
+public struct FormatRun<region r, T: FormatTarget<E>, E: Copy>
+```
+
+One `format` in progress over a destination: a `TextSink` that keeps the first error and appends nothing after
+it, as ADR 0217's appenders keep `failed`.
+
+### FormatRun.start
+
+```ceesafe
+public fn start(dest: borrow mut(r) T) -> FormatRun<r, T, E>
+```
+
+A run over `dest`.
+
+### FormatRun.end
+
+```ceesafe
+public fn end(this) -> Result<void, E>
+```
+
+The first error, or `Ok()`.
+
+### FormatRun.put
+
+```ceesafe
+fn put(borrow mut this, text: StringView)
+```
+
+Implements `TextSink`.
+
+## struct WriterTarget
+
+```ceesafe
+public struct WriterTarget<region r, W: Writer>
+```
+
+One `format` into a `Writer` (ADR 0349): the text gathered in 256 bytes on the stack, written when they are full
+and at the end, so a `format` makes one `write` for each 256 bytes, not one for each piece (ADR 0350 §2.4). The
+first error is kept and nothing is written after it.
+
+### WriterTarget.over
+
+```ceesafe
+public fn over(writer: borrow mut(r) W) -> WriterTarget<r, W>
+```
+
+A run over `writer`.
+
+### WriterTarget.end
+
+```ceesafe
+public fn end(borrow mut this) -> Result<void, IoError>
+```
+
+Writes what is gathered: the first error, or `Ok()`.
+
+### WriterTarget.put
+
+```ceesafe
+fn put(borrow mut this, text: StringView)
+```
+
+Implements `TextSink`.
+
+## struct SinkRun
+
+```ceesafe
+public struct SinkRun<region r, S: TextSink>
+```
+
+One `format` into a `TextSink` (ADR 0350 §2.4): a `TextWriter`, which never fails (it cuts, and `truncated()`
+says so), or a program's own sink. The `format` is then a `void` statement.
+
+### SinkRun.start
+
+```ceesafe
+public fn start(sink: borrow mut(r) S) -> SinkRun<r, S>
+```
+
+A run over `sink`.
+
+### SinkRun.end
+
+```ceesafe
+public fn end(this)
+```
+
+The end of the run: nothing is held.
+
+### SinkRun.put
+
+```ceesafe
+fn put(borrow mut this, text: StringView)
+```
+
+Implements `TextSink`.
+
 ## interface DerivedEqual
 
 ```ceesafe
@@ -3144,6 +3434,14 @@ public fn cText(borrow this) -> *CChar
 
 The text as a zero-terminated C string, valid while the writer's buffer is. An empty buffer, which can hold no
 terminator, gives an empty string that is not in it.
+
+### TextWriter.put
+
+```ceesafe
+fn put(borrow mut this, text: StringView)
+```
+
+Implements `TextSink`.
 
 ## enum TextAlign
 

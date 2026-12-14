@@ -1506,6 +1506,9 @@ fn cLibraryShape(name: Slice<u8>) -> StringView? {
     if (sameText(name, "ceesafe_host_write_error_bytes")) {
         return "Ps:-";
     }
+    if (sameText(name, "ceesafe_float_text")) {
+        return "suP:u";
+    }
     if (sameText(name, "ceesafe_host_console_read_line")) {
         return "Ps:l";
     }
@@ -3000,6 +3003,19 @@ fn callC(
     }
     if (n0.length > 12 && sameText(n0[0..12], "ceesafe_dns_")) {
         return asyncService(it, n0, arguments); // ADR 0048's model, with the sockets'
+    }
+    if (sameText(n0, "ceesafe_float_text")) {
+        // `Display` of a float (ADR 0350): the text Console.write gives, by the interpreter's own exact search.
+        let bits = arguments[0].bits(0, 8)?;
+        let width = truncate<u32>(arguments[1].bits(0, 4)?);
+        let value = if (width == 32) f32.fromBits(truncate<u32>(bits)) as f64 else f64.fromBits(bits);
+        var text = Vector<u8>.create();
+        appendFloatText(mut text, value, width)!;
+        let at = arguments[2].bits(0, 8)?;
+        for (k in 0..text.length) {
+            it.memory.storeBits(at + (k as u64), text[k] as u64, 1)?;
+        }
+        return Ok(valueOf(text.length as u64, 4));
     }
     if (sameText(n0, "ceesafe_host_write_error_bytes")) {
         // `Console.error()`'s write (ADR 0349 §2.3): the bytes as they are, where `Console.writeError` writes.

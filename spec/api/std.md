@@ -166,6 +166,7 @@
 - [struct StandardInput](#struct-standardinput)
 - [struct StandardOutput](#struct-standardoutput)
 - [struct StandardError](#struct-standarderror)
+- [struct ConsoleText](#struct-consoletext)
 - [struct ThreadServices](#struct-threadservices)
 - [struct Mutex](#struct-mutex)
 - [struct MutexGuard](#struct-mutexguard)
@@ -8204,6 +8205,47 @@ fn write(borrow mut this, bytes: Slice<u8>) -> Result<void, IoError>
 ```
 
 Implements `Writer`.
+
+## struct ConsoleText
+
+```ceesafe
+public struct ConsoleText
+```
+
+`Console.format` and `Console.formatLine` (ADR 0350 §2.1): a `TextSink` over standard output, and over standard
+error for `formatError` and `formatErrorLine`, written as `Console.write` and `Console.writeError` write.
+
+### ConsoleText.output
+
+```ceesafe
+public fn output() -> ConsoleText
+```
+
+Standard output.
+
+### ConsoleText.errors
+
+```ceesafe
+public fn errors() -> ConsoleText
+```
+
+Standard error.
+
+### ConsoleText.end
+
+```ceesafe
+public fn end(this)
+```
+
+The end of one `format`: nothing is held.
+
+### ConsoleText.put
+
+```ceesafe
+fn put(borrow mut this, text: StringView)
+```
+
+Implements `TextSink`.
 
 ## struct ThreadServices
 

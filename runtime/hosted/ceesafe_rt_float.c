@@ -834,3 +834,24 @@ cee_str ceesafe_format_f32(float value, uint8_t *buf) {
     }
     return cee_special("0", buf);
 }
+
+/* `Display` of a float (ADR 0350): the text `ceesafe_format_f64` or `_f32` gives the value whose IEEE bits are `bits`
+   (`width` 64 or 32), copied into `out`, which holds CEE_FLOAT_CHARS bytes; the count. Bits, not a double, so that
+   lib/core's declaration has no float parameter and the interpreter models it as any other call. */
+uint32_t ceesafe_float_text(uint64_t bits, uint32_t width, uint8_t *out) {
+    uint8_t buf[CEE_FLOAT_CHARS];
+    cee_str text;
+    if (width == 32u) {
+        union { uint32_t u; float f; } narrow;
+        narrow.u = (uint32_t)bits;
+        text = ceesafe_format_f32(narrow.f, buf);
+    } else {
+        union { uint64_t u; double d; } wide;
+        wide.u = bits;
+        text = ceesafe_format_f64(wide.d, buf);
+    }
+    for (uint64_t k = 0; k < text.len; k++) {
+        out[k] = text.ptr[k];
+    }
+    return (uint32_t)text.len;
+}

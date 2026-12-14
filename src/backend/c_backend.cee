@@ -197,8 +197,12 @@ fn generateC(
         out.push(runtimeFile(1, "")?)?;
         out.push(runtimeFile(2, "")?)?;
         out.push(runtimeFile(3, "")?)?;
-        // The formatter's only callers are the generated calls of ceesafe_format_f32/f64 (printing is hosted-only).
-        if (containsBytes(mainText.view(), "ceesafe_format_f")) {
+        // The formatter's callers are the generated calls of ceesafe_format_f32/f64 and lib/core's `Display` of a
+        // float, ceesafe_float_text (ADR 0350; printing is hosted-only).
+        if (containsBytes(
+            mainText.view(),
+            "ceesafe_format_f",
+        ) || containsBytes(mainText.view(), "ceesafe_float_text")) {
             out.push(runtimeFile(4, "")?)?;
         }
         // The float methods that are libm's functions (§35.8, ADR 0218); the link then adds -lm (toolchain.cee).
@@ -219,10 +223,13 @@ fn generateC(
         // Voice notes (`ceesafe_audio_*`, ADR 0272) are in the window runtime's file too: a program that only plays a
         // sound, with no window, did not link without them. So are the desktop's (`ceesafe_desktop_*`: its sound,
         // ADR 0282, and its control, ADR 0283), and a program's own sound output (`ceesafe_sound_output_*`, ADR 0302).
-        if (containsBytes(mainText.view(), "ceesafe_window_") || containsBytes(mainText.view(), "ceesafe_audio_")
-            || containsBytes(mainText.view(), "ceesafe_call_audio_") || containsBytes(mainText.view(), "ceesafe_calls_")
-            || containsBytes(mainText.view(), "ceesafe_call_video_") || containsBytes(mainText.view(), "ceesafe_desktop_")
-            || containsBytes(mainText.view(), "ceesafe_sound_output_")) {
+        if (containsBytes(mainText.view(), "ceesafe_window_") || containsBytes(mainText.view(), "ceesafe_audio_") ||
+            containsBytes(mainText.view(), "ceesafe_call_audio_") || containsBytes(mainText.view(), "ceesafe_calls_") ||
+            containsBytes(
+                mainText.view(),
+                "ceesafe_call_video_",
+            ) || containsBytes(mainText.view(), "ceesafe_desktop_") ||
+            containsBytes(mainText.view(), "ceesafe_sound_output_")) {
             out.push(runtimeFile(8, "")?)?; // native windows (type-system.md §26.13, ADR 0069)
         }
         if (containsBytes(mainText.view(), "ceesafe_bluetooth_")) {

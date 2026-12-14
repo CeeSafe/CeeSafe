@@ -61,3 +61,28 @@ impl Writer for TcpStream {
 impl Reader for ChildOutput {}
 
 impl Writer for ChildInput {}
+
+/// `Console.format` and `Console.formatLine` (ADR 0350 §2.1): a `TextSink` over standard output, and over standard
+/// error for `formatError` and `formatErrorLine`, written as `Console.write` and `Console.writeError` write.
+public struct ConsoleText {
+    private error: bool;
+
+    /// Standard output.
+    public fn output() -> ConsoleText => ConsoleText { error: false };
+
+    /// Standard error.
+    public fn errors() -> ConsoleText => ConsoleText { error: true };
+
+    /// The end of one `format`: nothing is held.
+    public fn end(this) {}
+}
+
+impl TextSink for ConsoleText {
+    fn put(borrow mut this, text: StringView) {
+        if (this.error) {
+            Console.writeError(text);
+        } else {
+            Console.write(text);
+        }
+    }
+}

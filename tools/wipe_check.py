@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 """The wipe is kept (ADR 0197 §4.4): `Secret.wipe` survives the C compiler's optimiser, where plain stores do not.
 
-Five programs, built as ADR 0197 §1.3 measured them, each with the secret on the stack:
+Six programs, built as ADR 0197 §1.3 measured them, each with the secret on the stack:
 - `key`: a `Key { bytes: [u8; 32] }` whose `drop` calls `Secret.wipe(mut this.bytes)`, filled by `Random.fill`,
   summed and dropped;
 - `aes`: `Aes256Gcm.create(key)` in a function, one `seal`, the tag returned; lib/std's drop wipes the schedule;
 - `aes128`: the same with `Aes128Gcm` and a 16-byte key (ADR 0305);
 - `aes128block` and `aes256block`: `Aes128.create(key)` and `Aes256.create(key)`, one `encryptBlock`, a byte of the
-  block returned (ADR 0329).
+  block returned (ADR 0329);
+- `aes256cbc`: `Aes256.create(key)`, one `cbcDecrypt` of three blocks, a byte returned (ADR 0354). The runtime's own
+  decryption round keys are wiped inside `ceesafe_aes_cbc_decrypt` by a call of the out-of-line `ceesafe_wipe`.
 
 Each is built at -O0, -O2, -O3 and -O2 -flto, with every C compiler found (clang; a real gcc, not Apple's alias of
 clang; cl is not looked for). In the disassembly (objdump), some function must call, after its last use of the
@@ -100,6 +102,22 @@ fn main() {
     var key = [0u8; 32];
     let _ = Random.fill(mut key[..]);
     Console.writeLine(encryptOnce(key[..]) as u32 + 1);
+}
+"""
+
+CBC = EXTERN + """/// Safety: the sink only reads its number.
+fn decryptOnce(key: Slice<u8>) -> u8 {
+    let cipher = Aes256.create(key)!;
+    var data = [1u8; 48];
+    let chain = cipher.cbcDecrypt([2u8; 16], mut data[..]) ?? [0u8; 16];
+    unsafe { wipe_check_sink((data[0] ^ chain[0]) as u64); } // after the schedule's last use, before the drop
+    return data[0];
+}
+
+fn main() {
+    var key = [0u8; 32];
+    let _ = Random.fill(mut key[..]);
+    Console.writeLine(decryptOnce(key[..]) as u32 + 1);
 }
 """
 
@@ -220,6 +238,7 @@ def main():
                 ("aes128", AES.replace("Aes256Gcm", "Aes128Gcm").replace("[0u8; 32]", "[0u8; 16]"), anchor, True),
                 ("aes128block", BLOCK.replace("Aes256", "Aes128").replace("[0u8; 32]", "[0u8; 16]"), anchor, True),
                 ("aes256block", BLOCK, anchor, True),
+                ("aes256cbc", CBC, anchor, True),
                 ("key without Secret.wipe", KEY.replace("WIPE", LOOP), anchor, False)]
     ccs = compilers()
     problems, rows = 0, 0

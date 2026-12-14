@@ -1,0 +1,48 @@
+// Allocation failure in ADR 0354's Pkcs7.pad. tools/fault_sweep.py runs this once to count allocation attempts, then
+// once per attempt with that attempt failing. `pad` answers a failed allocation with AllocError, never a panic, and
+// what it appended before the failure is a prefix of the padding: bytes that each hold the count. The program prints
+// "consistent" and the step it stopped at, or "consistent complete".
+
+fn padded(n: usize) -> Result<bool, StringView> {
+    var v = Vector<u8>.create();
+    for (i in 0..n) {
+        match (v.push(170)) {
+            Ok() => {}
+            Err(_) => { return Ok(false); }
+        }
+    }
+    let count = 16 - n % 16;
+    let failed = Pkcs7.pad(mut v).isErr();
+    if (v.length < n || v.length > n + count) { return Err("pad: a wrong length"); }
+    for (i in n..v.length) {
+        if (v[i] != truncate<u8>(count)) { return Err("pad: a wrong byte"); }
+    }
+    if (failed) { return Ok(false); }
+    if (v.length != n + count || Pkcs7.unpaddedLength(v.view()) != Some(n)) { return Err("pad: not taken off again"); }
+    return Ok(true);
+}
+
+fn report(step: StringView, outcome: Result<bool, StringView>) -> bool {
+    match (outcome) {
+        Ok(true) => { return true; }
+        Ok(false) => {
+            Console.write("consistent ");
+            Console.writeLine(step);
+            return false;
+        }
+        Err(why) => {
+            Console.write("inconsistent ");
+            Console.writeLine(why);
+            return false;
+        }
+    }
+}
+
+fn main() {
+    for (n in [0usize, 1, 15, 16, 17, 40]) {
+        if (!report("padded", padded(n))) {
+            return;
+        }
+    }
+    Console.writeLine("consistent complete");
+}

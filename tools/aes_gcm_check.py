@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Checks of lib/std's Aes256Gcm and Aes128Gcm (ADRs 0135 and 0305), and of Aes128 and Aes256 (ADRs 0329 and 0341), that the
+"""Checks of lib/std's Aes256Gcm and Aes128Gcm (ADRs 0135 and 0305), and of Aes128 and Aes256 (ADRs 0329, 0341 and 0354), that the
 corpus cannot make: the corpus runs each program in the interpreter too, where lib/std's bit-sliced AES takes seconds
 for a kilobyte, so its programs are short.
 
@@ -19,6 +19,9 @@ for a kilobyte, so its programs are short.
    answers, every length to 300 bytes, then lengths to 3000, 64 KiB and 1 MiB + 17 bytes, and counters about to carry
    into the high 64 bits and to wrap, each by lib/std's counterMode and by the copy of item 2, against OpenSSL's
    AES-CTR, and decrypted again.
+5. Decryption and CBC (tools/oracles/gen_aes_cbc_cases.py's `program`, ADR 0354): every block of item 3 decrypted
+   from OpenSSL's ciphertext, SP 800-38A's CBC examples and texts of 0 to 40 blocks and of 64 KiB encrypted and
+   decrypted, a text done in parts, and Pkcs7, each by lib/std and by the copy of item 2, against OpenSSL's AES-CBC.
 
 Each is built and run compiled only:
 - for this machine: the CPU's instructions where it has them, else lib/std's own code (then the parity compares
@@ -40,6 +43,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.normpath(os.path.join(HERE, ".."))
 sys.path.insert(0, os.path.join(HERE, "oracles"))
 import gen_aes_block_cases  # noqa: E402
+import gen_aes_cbc_cases  # noqa: E402
 import gen_aes_ctr_cases  # noqa: E402
 import gen_aes_gcm_cases  # noqa: E402
 from aes_gcm_model import self_check  # noqa: E402
@@ -48,7 +52,9 @@ from aes_gcm_model import self_check  # noqa: E402
 COPIED_NAMES = ["aesGcmMostBytes", "Aes256Gcm", "Aes128Gcm", "ConstantTime", "AesGcmState", "stateSeal", "stateOpen",
                 "hardExpand", "hardSeal", "hardOpen", "softExpand", "softSubBytes", "softXtime", "softEncrypt4",
                 "SoftHash", "softHashBlock", "softHash", "softStream", "softCtr", "softTag", "Aes128", "Aes256",
-                "blockExpand", "blockEncrypt", "hardBlock", "blockCounter", "hardCounter"]
+                "blockExpand", "blockEncrypt", "hardBlock", "blockCounter", "hardCounter", "Pkcs7", "blockDecrypt",
+                "blockCbcEncrypt", "blockCbcDecrypt", "hardCbcEncrypt", "hardCbcDecrypt", "softInverseAffine",
+                "softDecrypt4"]
 
 PARITY = '''
 // The parity of lib/std's ciphers with their own constant-time code (tools/aes_gcm_check.py): `Fallback…` is a copy
@@ -220,6 +226,14 @@ fn hardCounter(rounds: usize, schedule: Slice<u8>, counter: Slice<u8>, data: Sli
     panic("the copy has no instructions");
 }
 
+fn hardCbcEncrypt(rounds: usize, schedule: Slice<u8>, iv: SliceMut<u8>, data: SliceMut<u8>) {
+    panic("the copy has no instructions");
+}
+
+fn hardCbcDecrypt(rounds: usize, schedule: Slice<u8>, iv: SliceMut<u8>, data: SliceMut<u8>) {
+    panic("the copy has no instructions");
+}
+
 """
 
 
@@ -273,7 +287,7 @@ def main():
     args = parser.parse_args()
     compiler = os.path.abspath(args.compiler)
     model = (self_check() + "; " + gen_aes_block_cases.self_check() + "; "
-             + gen_aes_ctr_cases.self_check())
+             + gen_aes_ctr_cases.self_check() + "; " + gen_aes_cbc_cases.self_check())
     lists = [("AES-256", gen_aes_gcm_cases.LONG_CASES, 32), ("AES-128", gen_aes_gcm_cases.LONG_CASES_128, 16)]
     targets = [("native", [])]
     if sys.platform == "darwin" and platform.machine() == "arm64":
@@ -353,6 +367,26 @@ def main():
                       f"line {k + 1}:\n  expected: {lines[k] if k < len(lines) else '(nothing)'}\n"
                       f"  printed:  {printed[k] if k < len(printed) else '(nothing)'}")
         summary.append(f"counter mode: {len(cases)} texts, lib/std's and the copy's against OpenSSL")
+        cases = gen_aes_cbc_cases.long_cases()
+        source_text, lines = gen_aes_cbc_cases.program(cases, copy_of_ciphers())
+        source = os.path.join(work, "aes_cbc.cee")
+        with open(source, "w", encoding="utf-8", newline="\n") as f:
+            f.write(source_text)
+        for name, flags in targets:
+            exe = build(compiler, source, work, f"cbc-{name}", flags)
+            printed = run(exe, f"cbc {name}") if exe else None
+            if printed is None:
+                problems += 1
+            elif printed != lines:
+                problems += 1
+                wrong = [k for k in range(max(len(printed), len(lines)))
+                         if k >= len(printed) or k >= len(lines) or printed[k] != lines[k]]
+                k = wrong[0]
+                print(f"aes_gcm_check: cbc {name}: {len(wrong)} of {len(lines)} lines differ; the first, line "
+                      f"{k + 1}:\n  expected: {lines[k] if k < len(lines) else '(nothing)'}\n"
+                      f"  printed:  {printed[k] if k < len(printed) else '(nothing)'}")
+        summary.append(f"decryption and CBC: {len(cases['blocks'])} blocks and {len(cases['texts'])} texts, "
+                       "lib/std's and the copy's against OpenSSL")
     print(f"aes_gcm_check: the model: {model}; " + "; ".join(summary) + "; compiled for "
           f"{' and '.join(n for n, _ in targets)}: {problems} problems")
     return 1 if problems else 0

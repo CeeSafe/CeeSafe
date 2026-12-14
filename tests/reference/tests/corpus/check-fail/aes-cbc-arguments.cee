@@ -1,0 +1,19 @@
+// Aes256's decryption and CBC say in their types what a call needs (ADR 0354 §2.1): decryptBlock a block of exactly
+// 16 bytes that it may write, the CBC calls an IV of 16 bytes and data they may write, and their result, null for a
+// partial block, handled before it is used as the next IV.
+fn main() {
+    let key = [7u8; 32];
+    let cipher = match (Aes256.create(key[..])) {
+        Some(c) => c,
+        null => { return; }
+    };
+    var short = [0u8; 8];
+    let fixed = [0u8; 16];
+    var data = [0u8; 32];
+    cipher.decryptBlock(mut short);                     // error[N0205]
+    cipher.decryptBlock(mut fixed);                     // error[N0248]
+    let _ = cipher.cbcEncrypt([0u8; 12], mut data[..]); // error[N0205]
+    let next = cipher.cbcEncrypt([0u8; 16], mut data[..]);
+    let _ = cipher.cbcDecrypt(next, mut data[..]); // error[N0205]
+    let _ = Pkcs7.unpaddedLength(data[..]) + 1;    // error[N0207]
+}

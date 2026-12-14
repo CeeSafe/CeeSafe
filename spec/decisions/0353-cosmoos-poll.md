@@ -20,7 +20,7 @@
   - `integrations/cosmoos/`: the async-socket programs that `c1.py --corpus` skips today run in the guest.
   - `src/library/documents.cee`, which embeds this ADR. Regenerate it with `tools/gen_docs.py`.
   - No change to the language, checker, emitter or library API. Programs on other hosts are unchanged.
-- Release: 0.95.92.
+- Release: 0.95.95.
 
 ## 1. Context
 

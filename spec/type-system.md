@@ -554,7 +554,8 @@ struct Point {
   struct's: `v.m()`, `S.f()` and `S.NAME` elsewhere in the package are N0296 (§2). Before ADR 0109 only fields were
   checked, and the modifier on anything else had no effect within a package.
 - **Operators.** No operator applies to struct values (N0207), except `==` and `!=` on a struct with
-  `@derive(Equal)` (§28.7). `Console.write` cannot print structs (N0207).
+  `@derive(Equal)` (§28.7). `Console.write` prints a struct only through lib/core's
+  `Display` (§26.31), N0207 otherwise.
 - **Layout.** Fields are laid out in declaration order with C's rules (`@repr(C)` by default,
   `memory-model.md` §2). The compiler computes size, alignment and field offsets from `TargetInfo`.
   The generated C checks them with `_Static_assert` (`c-backend.md` §2), so a disagreement with the

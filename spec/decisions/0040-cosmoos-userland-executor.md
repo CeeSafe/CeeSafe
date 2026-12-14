@@ -2,6 +2,8 @@
 
 - Status: **Accepted** by the owner, 2026-11-01 ("tackle the open works", of which this was one); after review, the
   three choices of §5 accepted as proposed ("I accept ADR 0040's choices as proposed").
+- Superseded in part by ADR 0353 (2026-12-14): on a CosmoOS with `SYS_poll` the executor waits on readiness and async
+  sockets open; this ADR's executor remains the one on an older CosmoOS.
 - Scope: running async programs (type-system.md §40) as CosmoOS user programs, the target `integrations/cosmoos/c1.py`
   builds for (`CEE_COSMOOS`; profiles.md §2).
 

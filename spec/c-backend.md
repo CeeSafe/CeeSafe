@@ -994,7 +994,7 @@ Heap (M3b):
     program subscribes.
   - Readiness (A2d): a task waits for a descriptor to be readable or writable (`ceesafe_async_wait_readable`,
     `_wait_writable`; for a program's own descriptor through lib/std's `AsyncFd`, ADR 0183, with
-    `ceesafe_async_fd_waits`, 0 on Windows and CosmoOS, and `ceesafe_async_fd_closing`, the close epoch moved); `poll()` is the reactor on every POSIX host, with any number of descriptors. Sockets are
+    `ceesafe_async_fd_waits`, 0 on Windows and on a CosmoOS without `SYS_poll` (ADR 0353), and `ceesafe_async_fd_closing`, the close epoch moved); `poll()` is the reactor on every POSIX host, with any number of descriptors. Sockets are
     `ceesafe_async_tcp_*`, `ceesafe_async_read`, `_send`, `_shutdown_write` and `_close` in `ceesafe_rt_io.c`: a value,
     `CEE_ASYNC_WOULD_BLOCK`, or a negated errno. ADR 0044's addresses cross as rt.h's `ceesafe_endpoint` (family 4
     or 6, port, scope, 16 bytes; lib/std passes its fields): `ceesafe_async_tcp_listen_at` (with a backlog and the

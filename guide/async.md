@@ -602,7 +602,7 @@ children over `n` threads ([Threads](threads.md#async-tasks-on-several-threads))
 fixed order with a virtual clock, so the examples above print the same every time, and quickly; there `Clock.now()`
 is 2000-01-01T00:00:00Z plus that clock, and `Random.fill` gives the same bytes every run, which are not secret.
 
-Async code also runs in CosmoOS user programs (without async sockets) and in kernel code, over an executor the kernel
+Async code also runs in CosmoOS user programs (with async sockets where the kernel has `SYS_poll`, ADR 0353) and in kernel code, over an executor the kernel
 provides ([Kernel code](kernel.md#async-tasks-in-kernel-code)). The debugger lists a program's tasks and where each
 waits ([Debugging](debugging.md)). The rules in full are the specification's §40
 ([type-system.md](../spec/type-system.md)) and ADRs 0031 to 0040.

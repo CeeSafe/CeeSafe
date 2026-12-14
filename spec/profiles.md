@@ -67,14 +67,17 @@ allowed or not, and the list below is normative.
   (monotonic + realtime). Sockets: CosmoOS-shaped socket API. Absent in libc:
   math, poll/select, DNS, `setjmp`, sigaltstack [PA impl 2]. CeeSafe's std
   omits them in v0.
-- **Async** (type-system.md §40; ADR 0040): the hosted executor, with no reactor. With no task ready it waits on its
-  own `cosmo_cond_t`, timed to the earliest deadline, and another thread's wake signals it; channels use
-  `cosmo_mutex_t` and `cosmo_cond_t`. CosmoOS has no `poll` and no `fcntl` to make a descriptor non-blocking (it
-  waits or not per call, `MSG_DONTWAIT`, or through its own asynchronous I/O), so a descriptor counts as ready, as
-  consoles and files do on Windows: a console write or an `AsyncConsole` read may block its worker for as long as it
-  takes. Opening an async socket (listen, accept, connect) fails with `ENOSYS`, which the library reports as
-  `AsyncError.Io`. `integrations/cosmoos/c1.py --corpus` runs every run-pass and run-fail program in the guest but the
-  three that use async sockets.
+- **Async** (type-system.md §40; ADRs 0040 and 0353): the hosted executor. Where the kernel has `SYS_poll` (CosmoOS
+  PR #583), it waits on its parked tasks' descriptors and a wake pipe through it, at most 1024 at once, and async
+  sockets are made non-blocking with `SYS_setnonblock`, so they work as on Linux; an async connect is done once its
+  socket is writable with no pending `SO_ERROR` (CosmoOS has no `getpeername`). `AsyncPingSocket` stays
+  `EOPNOTSUPP` (no ICMP sockets; ADR 0301). On an older CosmoOS (`SYS_poll` is `ENOSYS`, asked once), ADR 0040's
+  executor: a descriptor counts as ready, as consoles and files do on Windows; with no task ready the executor waits
+  on its own `cosmo_cond_t`, timed to the earliest deadline, and another thread's wake signals it; and opening an
+  async socket (listen, accept, connect) fails with `ENOSYS`, which the library reports as `AsyncError.Io`. Channels
+  use `cosmo_mutex_t` and `cosmo_cond_t` on both. A console write or an `AsyncConsole` read may block its worker for
+  as long as it takes. `integrations/cosmoos/c1.py --corpus` runs every run-pass and run-fail program in the guest but
+  those that use async sockets, which `--sockets` adds.
 - **Since C3** (ADR 0330): what the runtime gained later and CosmoOS's libc cannot serve is, on CosmoOS, the same
   meaning by its own means (file types from `st_type`, times from `st_mtime_ns`, `O_CLOEXEC` omitted because no
   descriptor is inherited implicitly), an exact emulation (positional reads and writes by `lseek`, exact because

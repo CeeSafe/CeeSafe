@@ -20,7 +20,7 @@
   - `integrations/cosmoos/`: the async-socket programs that `c1.py --corpus` skips today run in the guest.
   - `src/library/documents.cee`, which embeds this ADR. Regenerate it with `tools/gen_docs.py`.
   - No change to the language, checker, emitter or library API. Programs on other hosts are unchanged.
-- Release: the next free version once this ADR is accepted and implemented.
+- Release: 0.95.92.
 
 ## 1. Context
 
@@ -122,3 +122,28 @@ therefore runs on either CosmoOS. It gains async sockets only on the new one.
    alternative is to require the new one.
 2. **The limit of 1024 waited descriptors.** It is CosmoOS's. The runtime could split a larger set over several
    calls, but a poll over more than 1024 has no use in sight.
+
+## 6. Implementation (2026-12-14)
+
+Two details differ from §2.1 as written. Both are open to the owner's review:
+
+- **`CEE_NO_REACTOR` stays defined for CosmoOS.** Removing it would turn on the whole POSIX reactor section, which needs
+  `poll.h` and `fcntl`. Instead, `cee_wait_cosmoos` builds its `SYS_poll` entries from the parked tasks themselves,
+  one per task with a descriptor, plus the wake pipe. `ceesafe_async_fd_waits` answers 1 where `SYS_poll` exists, so
+  `AsyncFd` works there too.
+- **Past 1024 entries, a task counts as ready** and calls again (ADR 0040's rule), rather than failing with `EMFILE`.
+  The executor's park has no error path to report through, and the cost is spinning only beyond the limit.
+
+Three things are added:
+
+- `ceesafe_async_tcp_connected` on CosmoOS, which has no `getpeername`. A pending `SO_ERROR` ends the connect;
+  otherwise it is done once a zero-timeout `SYS_poll` says the socket is writable. A connecting TCP socket is not
+  writable until it is established, and its first send or recv settles it as connected (`settleConnecting` in
+  CosmoOS's `socket.cee`).
+- The wake (`cee_poke`) still sets `wake_pending` and signals the condition variable under `wake_lock`. It also
+  writes a byte to the wake pipe, if one is open; the pipe is opened under the same lock by the first wait that has
+  descriptors.
+- `integrations/cosmoos/c1.py --sockets` adds the async-socket programs to `--corpus`.
+
+`tests/reference/tests/corpus/run-pass/adr0353-quiet-socket.cee` is §4's program. It passes on macOS, both compiled
+and interpreted.

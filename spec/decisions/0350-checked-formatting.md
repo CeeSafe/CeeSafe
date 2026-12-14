@@ -95,6 +95,16 @@ public interface Display {
   integer, `{:c}` on a float). For a program's own types, the compiler cannot know: every spec is allowed and passed
   on.
 
+**Amendment, 2026-12-14, while implementing (the owner: "Go ahead and amend ADR 0350").** A view cannot implement
+`Display`: `display` takes `borrow this`, and a `borrow` of a `StringView`, itself a reference, would be a reference
+to a reference (N0246, §25.4). So the rewrite of §2.5 shows a value of a view type, `StringView` or `ByteStringView`,
+through lib/core's `Show.text(out, view, spec)` instead of `value.display(…)`; `String` and `ByteString`, which are
+values, implement `Display` as above, and an optional of a view is shown by `Show.optionalText`. A program's own
+`Display` shows a `StringView` field the same way, `Show.text(out, this.name, spec)`. The same holds for every spec:
+what §2.3 says a text accepts, `Show.text` accepts. (While this was probed, an N0274 named no cause where an instance
+failed for another reason, a lossy `as` in a draft; its message now names the instance's first error, type-system.md
+§25.4.)
+
 ### 2.4 Destinations: `FormatTarget`
 
 What `format` can be called on is any type that implements lib/core's

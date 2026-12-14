@@ -312,9 +312,10 @@ If the program needed the matches twice, or sorted, or their count before the fi
 of step 1 would be the right design. Choose the iterator when the caller reads the values once.
 
 ::: details Coming from Rust
-The Rust book's version of this step is `contents.lines().filter(|line| line.contains(query))`. CeeSafe has
-no `filter`, so `Matches` is that adapter written out, and its closure field has a named type,
-`borrow(r) fn(StringView) -> bool`, where Rust would have a type parameter.
+The Rust book's version of this step is `contents.lines().filter(|line| line.contains(query))`. In CeeSafe,
+`Chain.of(contents.split("\n")).filter((line) => line.contains(query))` does the same. `Matches` is that adapter
+written out to show how one works, and its closure field has a named type, `borrow(r) fn(StringView) -> bool`,
+where Rust would have a type parameter.
 :::
 
 ## Summary

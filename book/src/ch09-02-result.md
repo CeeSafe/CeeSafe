@@ -305,8 +305,8 @@ the byte.
 *Specification: `type-system.md` §17.4.*
 :::
 
-This is the only conversion between error types that the language has. There is no method that maps the error
-inside a `Result` to another type; where `@from` does not fit, `match` and build the new error by hand.
+This is the only conversion between error types that `?` makes. Where `@from` does not fit, `r.mapErr(f)`, in the
+next section, turns the error into another type, or `match` builds the new error by hand.
 
 ## Asking without matching
 
@@ -522,7 +522,8 @@ more, because the return type gives it.
 - `?` converts through an `@from` variant of the error enum, not through a `From` implementation. It is one step.
   An error type may instead have one method marked `@into` that makes the function's error of it, as a channel's
   `SendError<T>` does ([Async I/O](./ch17-04-async-io)).
-- There are no `map`, `map_err`, `and_then` or `unwrap_or` on a `Result`. Use `match`, or `r.ok() ?? fallback`.
+- `r.map(f)` and `r.mapErr(f)` are `map` and `map_err`. There are no `and_then` or `unwrap_or`: use `match`, or
+  `r.ok() ?? fallback`.
 - There is no `#[must_use]` attribute to write. A call statement that leaves a `Result` unread gets a warning
   (`N0402`), as Rust's `unused_must_use` lint gives, and `let _ = f();` is the written discard in both languages.
 :::

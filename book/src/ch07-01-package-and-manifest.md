@@ -138,8 +138,8 @@ Other CeeSafe packages use a library through `[dependencies]`. `ceesafec build` 
 `out/tally.a`, with its C headers beside it, for a program written in C or another language to link.
 
 ::: tip Rule
-An executable package has a `fn main()` and can be run and built. A library package has none, and can only be
-checked by itself. Only a library can be a dependency.
+An executable package has a `fn main()` and can be run and built. A library package has none: it can be checked
+and built to a static library, but not run. Only a library can be a dependency.
 :::
 
 ## What you can do with each
@@ -149,10 +149,10 @@ checked by itself. Only a library can be a dependency.
 | `ceesafec check` | checks the package and its dependencies | the same |
 | `ceesafec fmt` | formats the package's own files | the same |
 | `ceesafec run --interp` | runs `main` | an error: there is no `main` |
-| `ceesafec build` | writes `out/<name>` | an error: there is no `main` |
+| `ceesafec build` | writes `out/<name>` | writes the static library `out/<name>.a` |
 
-A library is not built to a file of its own. When you build a program, the compiler takes the program's package
-and every package it depends on and compiles them together into one executable.
+A program does not link a library's `.a`. When you build a program, the compiler takes the program's package and
+every package it depends on and compiles them together into one executable.
 
 ## Where a build goes
 
@@ -196,7 +196,7 @@ information in a `#` comment. `N0321` is the code for every wrong field or value
 three says `'kind' is "executable", "library" or "object"`.
 
 ::: warning Mistake: running a library
-`ceesafec run --interp` and `ceesafec build` in a library package fail, because there is no `main` to start at:
+`ceesafec run --interp` in a library package fails, because there is no `main` to start at:
 
 ```text
 src/internal/quotient.cee:1:1: error[N0300]: an executable needs a 'main' function: fn main() -> i32 { ... }
@@ -206,8 +206,8 @@ src/internal/quotient.cee:1:1: error[N0300]: an executable needs a 'main' functi
 ```
 
 The message points at the first line of the package's first file, which is not where anything is wrong. Check a
-library with `ceesafec check`. To run its code, write an executable package that depends on it, or tests, which
-chapter 11 covers.
+library with `ceesafec check`, or build it with `ceesafec build`. To run its code, write an executable package that
+depends on it, or tests, which chapter 11 covers.
 :::
 
 ::: details Coming from Rust
@@ -232,8 +232,8 @@ directory of it, and nothing in the manifest runs: there are no scripts.
 - `[package]` needs only `name`. `kind` is `"executable"` unless you say `"library"`; `sources` is `["src"]`.
 - A name is an identifier that is not a keyword or `core`.
 - `ceesafec new <name>` makes an executable package and `ceesafec new --lib <name>` a library.
-- An executable has a `main` and builds to `out/<name>`. A library has none: it is checked alone and built only as
-  part of a program.
+- An executable has a `main` and builds to `out/<name>`. A library has none: it builds to `out/<name>.a`, cannot
+  be run, and is compiled into each program that depends on it.
 - An unknown field or a wrong value in the manifest is `N0321`.
 
 Next: [Files and `public`](./ch07-02-files-and-public), on what goes in `src/`.

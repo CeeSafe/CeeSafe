@@ -49,7 +49,8 @@ true
 - `enum Direction { … }` declares the type. The variants are separated by commas.
 - A value is written with the enum's name, a dot and the variant: `Direction.East`.
 - `Direction` is a type like any other: `d: Direction` is a parameter, and a field or a return type can be one too.
-- `==` and `!=` compare two values of an enum whose variants carry no data.
+- `==` and `!=` compare two values of an enum whose variants carry no data, or of any enum declared with
+  `@derive(Equal)`.
 
 ::: tip Rule
 A variant is always written with its enum's name: `Direction.North`, never `North`.
@@ -305,8 +306,8 @@ main.cee:7:19: error[N0200]: cannot find 'North' in this scope
 Write `Direction.North`.
 
 ::: warning Mistake: `==` on an enum that carries data
-`==` compares only enums whose variants all have no payload. If any variant carries data, `==` is not defined for
-the type, even between two variants that carry nothing.
+Without `@derive(Equal)`, `==` compares only enums whose variants all have no payload. If any variant carries data,
+`==` is not defined for the type, even between two variants that carry nothing.
 :::
 
 <span class="listing-caption"><strong>Listing 6-7</strong>, <code>main.cee</code>: <code>Shape</code> has a variant with a payload, so <code>==</code> is refused. This does not compile.</span>
@@ -393,7 +394,8 @@ The variant is the `kind`, and `match` is the `switch (shape.kind)` that the com
 - `enum Name { A, B(T), C(T, U) }` declares a type whose value is one variant.
 - A variant is written `Name.A` or `Name.B(value)`, always with the enum's name (`N0200` without it).
 - A payload is read with `match`, not with a field name.
-- `==` and `!=` work on enums whose variants carry no data (`N0207` otherwise).
+- `==` and `!=` work on enums whose variants carry no data, and on any enum with `@derive(Equal)` (`N0207`
+  otherwise).
 - An enum's methods and static functions are written in `impl Name { … }`, not in its body (`N0100`).
 - In a `borrow mut this` method, `this = value;` replaces the value.
 - A struct is all of its fields at once; an enum is one of its variants.

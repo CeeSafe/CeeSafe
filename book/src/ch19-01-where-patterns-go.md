@@ -1,6 +1,6 @@
 ---
 title: Where patterns go
-summary: The three places a pattern is written - the arms of a match, after the operator is, and a let with an else block - where the names an is pattern binds can be used, and what to write in a plain let, for and parameters, which take a name, or for a plain let a struct pattern that cannot fail.
+summary: The three places a pattern is written - the arms of a match, after the operator is, and a let with an else block - where the names an is pattern binds can be used, and what to write in a plain let, for and parameters, which take a name, or for a plain let a struct pattern that cannot fail or a tuple pattern.
 assumes: [ch06-02-match, ch06-03-optionals]
 keywords: [pattern, match, is, binding, "if let", "while let", "let else", N0359]
 diagnostics: [N0100, N0200, N0359]
@@ -20,7 +20,8 @@ and when it fits, the names in the pattern **bind** parts of it. CeeSafe has thr
 - a `let` with an `else` block, `let PATTERN = e else { … };`.
 
 Everything else that introduces a name (a plain `let`, `var`, `for`, a function's or a closure's parameters) takes
-a name and no pattern. There is one exception: a plain `let` takes a struct pattern that cannot fail.
+a name and no pattern. There is one exception: a plain `let` also takes a struct pattern that cannot fail, or a
+tuple pattern, `let (a, b) = f();`.
 
 ## In the arms of a `match`
 
@@ -183,8 +184,9 @@ one name. A parameter is a name and a type. None of them takes a pattern that ca
 done by a `match` or an `is` next to them. A `let` takes such a pattern when an `else` block follows the value, to
 say what happens when the value does not fit.
 
-A plain `let` takes one kind of pattern without an `else`: a struct pattern that every value of the struct fits,
-such as `let Point { x, y } = p;`, which binds the two fields. No `else` block could ever run there.
+A plain `let` takes two kinds of pattern without an `else`. One is a struct pattern that every value of the struct
+fits, such as `let Point { x, y } = p;`, which binds the two fields. The other is a tuple pattern, such as
+`let (q, r) = divide(7, 2);`, which takes apart a function's `-> (A, B)`. No `else` block could ever run there.
 [The syntax, whole](./ch19-03-the-syntax-whole) teaches struct patterns.
 
 <span class="listing-caption"><strong>Listing 19-4</strong>, <code>main.cee</code>: A loop over optionals with <code>is</code> in its body, and a <code>let … else</code> that takes a value out or leaves the function.</span>
@@ -324,7 +326,8 @@ do.
 `is` is one construct where Rust has four. `if let P = e` is `if (e is P)`. `while let P = e` is
 `while (e is P)`. `matches!(e, P)` is `e is P`. A let chain is `e is P && …`. `let P = e else { … };` is Rust's
 `let … else`. `let (a, b) = f()?;` takes apart a tuple, `(x, y)` or a function's `-> (A, B)`. `for` and parameters
-take a name only. A plain `let` takes a name, or a struct pattern that cannot fail: `let Point { x, y } = p;`.
+take a name only. A plain `let` takes a name, a struct pattern that cannot fail, `let Point { x, y } = p;`, or a
+tuple pattern.
 :::
 
 ::: details Coming from C#
@@ -345,7 +348,8 @@ and `case P when cond` is the arm `P if (cond) =>`.
 - A guard, `if (cond)`, follows a pattern in a `match` arm only.
 - A plain `let`, `var`, `for` and parameters take a name. To take a value out or leave, write
   `let P = e else { … };`, whose block must leave.
-- A plain `let` also takes a struct pattern that cannot fail: `let Point { x, y } = p;`.
+- A plain `let` also takes a struct pattern that cannot fail, `let Point { x, y } = p;`, or a tuple pattern,
+  `let (a, b) = f();`.
 
 Next: [Patterns that can fail](./ch19-02-patterns-that-can-fail), and how the compiler checks that a `match`
 misses nothing.

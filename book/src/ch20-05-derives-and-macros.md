@@ -141,7 +141,8 @@ There is no derive for copying, printing or default values:
 - a struct whose fields are all Copy is Copy by itself, with nothing to write;
 - a deep copy is a method: `s.clone()` on a `String` or `Vector`, and a `clone` method of your own for a struct
   that holds them;
-- printing is a method that writes the fields, and a default value is a static function such as `create()`.
+- printing is an implementation of lib/core's `Display`, written by hand, and a default value is a static function
+  such as `create()`.
 
 ## The other attributes
 
@@ -205,7 +206,7 @@ What a macro does elsewhere is done here by a feature that is checked like any o
 | the same code with a piece that varies | a closure parameter (chapter 13) |
 | code chosen by a compile-time flag | a const parameter; `if (cfg("NAME"))` for a C macro (chapter 14) |
 | `==`, hashing and ordering for a type | `@derive` |
-| printing with a format string | `Console.write` once for each value; `append…` methods on a `String` |
+| printing with a format string | an interpolated string, `$"x = {x}"`, or `format` (`Console.formatLine`, `s.format(…)`), checked by the compiler |
 | joining constant text | `+` between constant `StringView`s in a constant |
 | a file's contents as a constant | `embed("path")` and `embedText("path")` (chapter 14) |
 | a C string literal | `c"…"` |
@@ -296,9 +297,9 @@ main.cee:1:16: error[N0290]: '@derive' takes Equal, HashKey and OrderKey; Clone,
   |                ^^^^^
 ```
 
-This `Version` is Copy already, so it needs no `Clone`. To print it, write the two fields. The same code,
-`N0290`, is reported for `@derive(HashKey)` without `Equal`, for a derive named twice, and for an attribute the
-language does not have, such as `@inline`.
+This `Version` is Copy already, so it needs no `Clone`. To print it, write the two fields, or implement `Display`.
+The same code, `N0290`, is reported for `@derive(HashKey)` without `Equal`, for a derive named twice, and for an
+attribute the language does not have, such as `@inline`.
 
 ::: warning Mistake: deriving `Equal` over a field that has no `==`
 The derive compares every field, so every field's type needs `==`.
@@ -355,17 +356,17 @@ main.cee:2:5: error[N0210]: this expression cannot be called: CeeSafe has no mac
   |     ^^^^^^^^
 ```
 
-Write `Console.writeLine("total");`. For text with values in it, there is
-no format string either: call `Console.write` once for each piece, and `Console.writeLine` for the last.
+Write `Console.writeLine("total");`. For text with values in it, write an interpolated string,
+`Console.writeLine($"total = {total}");`, or `Console.formatLine("total = {}", total);` (ADR 0350, ADR 0352).
 
 ::: details Coming from Rust
 - `@derive(Equal)` is `#[derive(PartialEq, Eq)]`, `@derive(Equal, HashKey)` is `Hash`, and `@derive(OrderKey)`
   is `Ord`, without the operators `<` and `>`. There is no `Clone`, `Copy`, `Debug` or `Default` derive, and no
   way to define a derive.
-- There is no `macro_rules!` and there are no procedural macros. `println!` and `format!` are `Console.write`
-  calls and `String` appends; `vec![…]` is an array literal or pushes; `assert!` is `assert`; `debug_assert!`
-  is `debugAssert`; `include_bytes!` and `include_str!` are `embed` and `embedText`; `concat!` is `+` in a
-  constant; `cfg!` is `cfg("NAME")`.
+- There is no `macro_rules!` and there are no procedural macros. `println!` and `format!` are
+  `Console.writeLine($"…")` and `String.format($"…")`; `vec![…]` is an array literal or pushes; `assert!` is
+  `assert`; `debug_assert!` is `debugAssert`; `include_bytes!` and `include_str!` are `embed` and `embedText`;
+  `concat!` is `+` in a constant; `cfg!` is `cfg("NAME")`.
 - `#[inline]`, `#[must_use]` and `#[allow(…)]` have no counterpart. A `Result` that nothing reads is a warning
   without any attribute.
 :::
@@ -389,7 +390,7 @@ nearest thing to the generators described above.
   `@derive(OrderKey)` gives `compareKey` and makes it an `OrderedMap` key. They work on structs and enums.
 - Each derive goes through the fields in declaration order. A field whose type lacks what the derive needs is
   an error at the derive (`N0207` for `Equal`).
-- No other derive exists (`N0290`). Copy is automatic; cloning, printing and defaults are methods.
+- No other derive exists (`N0290`). Copy is automatic; cloning and defaults are methods, printing is `Display`.
 - Attributes are fixed by the language: `@test`, `@from`, `@export`, `@repr`, `@callback`, `@noncopy`, `@align`
   and those for C declarations and kernel code.
 - CeeSafe has no macros. Generics, closures, const parameters, constants joined with `+`, `embed`, `c"…"`,

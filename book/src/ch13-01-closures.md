@@ -366,8 +366,10 @@ In a closure's body, `return` returns from the closure, not from the function ar
   `Box<dyn fn>` is `Box<dyn Fn>`. There are no `Fn` traits and no `impl Fn` parameter: a closure parameter has
   one of these types, and the compiler specialises the call
   ([What they cost](./ch13-04-what-they-cost)).
-- A literal without `move` always borrows. With `move` it must go straight into `Box.create`.
-- There is no `FnOnce`: a closure cannot move a captured value out.
+- A literal without `move` always borrows. With `move` it must go straight into `Box.create` or
+  `Thread.spawn`; an `async move` child (`s.spawn`, `set.spawn`) owns its captures the same way.
+- There is no `FnOnce` trait. A closure that runs once, a thread's body or an `async move` child, may move a
+  capture out (`Thread.spawn(move () => s)` returns `s`); a boxed closure cannot.
 :::
 
 ::: details Coming from C#, Java, TypeScript or Go

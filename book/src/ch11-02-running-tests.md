@@ -184,7 +184,7 @@ pass:
 - **failed** with a `TestFailure`: the check's message.
 - **failed** with the test's own error type: the variant that came back, `returned Err(LapError.TooSlow)`.
 - **its output:** what the test printed. The command captures each test's output and shows it only for a test that
-  did not pass, so a passing run stays short.
+  did not pass, so a passing run stays short. `--show-output` shows a passing test's output too.
 
 The last line counts every test that did not pass as failed.
 
@@ -284,7 +284,7 @@ ended and reported as `timed out`.
 **`--format json`** prints the whole report as one JSON document, for a program to read: each test's name, outcome,
 time in milliseconds, message, standard output and standard error, then the counts.
 
-`ceesafec test --help` lists the options. Section 11.3 covers the last one, `--sweep`.
+`ceesafec test --help` lists the options. Section 11.3 covers `--sweep`.
 
 ## The exit status
 
@@ -329,14 +329,14 @@ ceesafec: 'test' runs a package's tests: run it in the package's directory, with
 To run the tests of one file, give them names that share a word and use `--filter`.
 
 ::: warning Mistake: expecting a test's output
-A passing test's `Console.writeLine` output is not shown. To see a value while you work on a test, make the test
-fail, with `return Check.fail("look");`, and read the output under its name.
+A passing test's `Console.writeLine` output is not shown. To see a value while you work on a test, run
+`ceesafec test --show-output`, which prints what each passing test wrote, under its name.
 :::
 
 ::: details Coming from Rust
 `ceesafec test` is `cargo test` with three differences. Each test is a process, not a thread, so tests cannot
-disturb each other and `--jobs` is 1 unless you raise it. Output is captured in the same way, and there is no
-`--nocapture`. A leak fails a test.
+disturb each other and `--jobs` is 1 unless you raise it. Output is captured in the same way;
+`--show-output` prints a passing test's output after it ends, and there is no `--nocapture`. A leak fails a test.
 :::
 
 ::: details Coming from Go, C# or Python

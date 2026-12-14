@@ -139,15 +139,15 @@ fn main() {
 - `Arc<Mutex<Tally>>.create(…)` moves the mutex to the heap with a count of owners. It allocates, so it returns a
   `Result`: the line has one `!` for the mutex and one for the `Arc`.
 - `tally.clone()` does not copy the tally. It adds an owner. Each thread's closure takes its own `mine`.
-- `mine.get()` lends the value inside as a shared borrow, `borrow Mutex<Tally>`. An `Arc` never lends `borrow mut`:
-  it cannot know that the other owners are not looking.
+- `mine.get()` lends the value inside as a shared borrow, `borrow Mutex<Tally>`. While the other owners may be
+  looking, an `Arc` never lends `borrow mut`: `getMut()` does only for the last owner, and is `null` here.
 - The two changes to the tally happen under one guard, so no other thread sees `count` raised and `largest` not yet
   updated. A lock protects whatever you do while you hold it, not only one operation.
 
 ::: tip Rule
 `Arc<T>.create(v)` returns `Result<Arc<T>, AllocError>`. `a.clone()` is another owner of the same value, and
-`a.get()` lends it as `borrow T`, never `borrow mut T`. To change a value in an `Arc`, put a `Mutex` or an atomic
-inside it.
+`a.get()` lends it as `borrow T`, never `borrow mut T`; `a.getMut()` lends `borrow mut T` only while `a` is the
+only owner, and is `null` otherwise. To change a value that threads share, put a `Mutex` or an atomic inside it.
 
 *Specification: `type-system.md` §38.3; `ownership.md` T2.*
 :::

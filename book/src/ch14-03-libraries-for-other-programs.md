@@ -82,10 +82,17 @@ Only types that C has can cross:
 |---|---|
 | `i8` to `i64`, `u8` to `u64` | `int8_t` to `int64_t`, `uint8_t` to `uint64_t` |
 | `usize`, `isize` | `size_t`, `ptrdiff_t` |
+| `CLong`, `CULong` | `long`, `unsigned long` |
+| `CChar` | `char` |
+| `CU8x16` | `ceesafe_u8x16`, a vector of 16 bytes |
 | `bool` | `bool` |
+| `f32`, `f64` | `float`, `double` |
 | a raw pointer, `*u8` or `*mut u8` | `const uint8_t *`, `uint8_t *` |
+| `*void`, `*mut void` | `const void *`, `void *` |
+| `*CChar`, `*mut CChar` | `const char *`, `char *` |
 | a struct marked `@repr(C)` | `struct` of the same name and fields |
 | an enum without payloads marked `@repr(u8)` (or another integer type) | that integer type |
+| `void`, as a result | `void` |
 
 Borrows, slices, `StringView`, `String`, `Vector`, optionals and `Result` do not cross. So `words` takes text the
 way C passes it, as a raw pointer `*u8` and a length. `Slice.fromRaw` makes a slice of them. The compiler cannot
@@ -93,8 +100,9 @@ check that the pointer leads to that many bytes, so the call must be inside `uns
 say in a `/// Safety:` comment what it relies on.
 
 ::: tip Rule
-`@export` goes on a top-level function that is not generic. Its parameters and result are integers, `bool`, raw
-pointers, `@repr(C)` structs and `@repr` enums, and nothing else.
+`@export` goes on a top-level function that is not generic. Its parameters and result are integers (`CLong`,
+`CULong` and `CChar` among them), `bool`, `f32`, `f64`, `CU8x16`, raw pointers, `@repr(C)` structs and `@repr`
+enums, and nothing else.
 
 *Specification: `type-system.md` §28.3, §28.4.*
 :::
@@ -293,8 +301,8 @@ CeeSafe: if an export hands out a pointer, another export takes it back.
 
 - `ceesafec build --emit lib` writes `out/<name>.a` with `ceesafe_exports.h` and `ceesafe/embed.h`; `--emit obj`
   writes one object; `--emit c` writes the C source. None needs a `main`.
-- `@export("symbol")` on a top-level function makes it callable from C. Only integers, `bool`, raw pointers,
-  `@repr(C)` structs and `@repr` enums cross (`N0291` for anything else).
+- `@export("symbol")` on a top-level function makes it callable from C. Only integers, `bool`, floats,
+  `CU8x16`, raw pointers, `@repr(C)` structs and `@repr` enums cross (`N0291` for anything else).
 - The host includes the two headers, calls `ceesafe_init` once, and then calls the exports.
 - A panic ends the process. A panic hook lets the host report it first.
 - One program links one CeeSafe library, which holds every package it needs and the runtime.

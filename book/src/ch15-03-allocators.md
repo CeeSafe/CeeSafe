@@ -21,7 +21,8 @@ the memory comes from, and it returns a `Result`. This section is about the plac
 
 `Box<T>` is short for `Box<T, SystemHeap>`, `Vector<T>` for `Vector<T, SystemHeap>`, and `String` for
 `String<SystemHeap>`. The last parameter is the **allocator**. `SystemHeap` is the heap of the platform, the C
-library's `malloc` and `free`. `FailingAllocator` is the same heap with a countdown, for tests.
+library's `malloc` and `free`. `FailingAllocator` is the same heap with a countdown, for tests. `SecretHeap` is the
+same heap again, and wipes each block before it gives it back, for keys.
 
 `Box.create(v)` uses `SystemHeap`. `Box.createIn(a, v)` takes a value of the allocator's type first. The built-in
 allocators have no fields, so their values are written `SystemHeap {}` and `FailingAllocator {}`.
@@ -66,7 +67,7 @@ The allocator is in the type so that the box knows where to return its memory wi
 
 ::: tip Rule
 `Box<T, A>`, `Vector<T, A>` and `String<A>` take their memory from the allocator type `A`, and return it there.
-Without `A` it is `SystemHeap`. `Vector` and `String` accept `SystemHeap` and `FailingAllocator`.
+Without `A` it is `SystemHeap`. `Vector` and `String` accept `SystemHeap`, `FailingAllocator` and `SecretHeap`.
 
 *Specification: `type-system.md` §18.1, §23.1.*
 :::

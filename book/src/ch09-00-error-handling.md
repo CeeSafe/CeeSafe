@@ -14,7 +14,9 @@ CeeSafe has no exceptions. There is no `throw`, no `try` and no `catch`, and a f
 its signature does not show. Instead the language has two kinds of failure, and it keeps them apart.
 
 - **A panic** is for a bug: an index past the end of an array, an integer that overflows, taking the value out of
-  an optional that has none. The program prints what happened and where, and stops. Nothing can catch a panic.
+  an optional that has none. The program prints what happened and where, and stops. Nothing can catch a panic;
+  the one exception is an async task started with `set.spawnIsolated(…)`, which ends alone
+  ([chapter 17](./ch17-00-async)).
 - **A `Result`** is for a failure that a correct program must expect: text that is not a number, a file that is
   not there, memory that has run out. The function returns a value that is either `Ok` with the answer or `Err`
   with the reason, and the caller decides what to do with it.

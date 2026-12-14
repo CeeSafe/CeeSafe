@@ -97,9 +97,10 @@ failing test.
 
 ## The search that ignores case
 
-The library can compare two texts without regard to case: `a.equalsIgnoreAsciiCase(b)`. It has no "contains"
-of that kind, and no function that makes a lower-case copy of a text. So `containsIgnoreCase` tries the
-comparison at each position of the line where the query could start.
+The library can compare two texts without regard to case: `a.equalsIgnoreAsciiCase(b)`. It has a "contains" of
+that kind too, `line.indexOfIgnoreAsciiCase(query) != null`, with `startsWithIgnoreAsciiCase` and
+`endsWithIgnoreAsciiCase` beside it. To show how such a search works, `containsIgnoreCase` is written here by hand:
+it tries the comparison at each position of the line where the query could start.
 
 <span class="listing-caption"><strong>Listing 12-21</strong>, <code>src/look.cee</code>: A <code>contains</code> that ignores case, and the search that uses it.</span>
 

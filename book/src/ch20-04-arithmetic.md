@@ -284,9 +284,9 @@ NaN
 ```
 
 A float prints as the shortest decimal that reads back as the same value, in the layout JavaScript uses: no
-trailing `.0`, and an exponent from 1e21 up and below 1e-6. There are no format strings. For a fixed number of
-decimals use `appendFixed(value, digits)` on a `String`; `appendHex(value, minWidth, upper)` writes hexadecimal
-and `appendPadded(text, width, align, fill)` pads text.
+trailing `.0`, and an exponent from 1e21 up and below 1e-6. A hole with a spec gives a fixed number of decimals,
+`$"{x:.2}"`, or hexadecimal, `$"{n:04x}"`. On a `String`, `appendFixed(value, digits)` does the same,
+`appendHex(value, minWidth, upper)` writes hexadecimal and `appendPadded(text, width, align, fill)` pads text.
 
 ## The checks the compiler removes
 

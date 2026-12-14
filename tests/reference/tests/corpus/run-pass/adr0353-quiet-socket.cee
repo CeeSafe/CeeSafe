@@ -1,0 +1,121 @@
+// ADR 0353: one executor, a socket nobody uses and others that are busy. A task waits to accept on a listener no one
+// connects to, until its timeout; meanwhile a server and a client on a second listener echo bytes, and a task takes
+// what another thread sends, slowly, through a channel (the executor's wake). The quiet socket stops none of them:
+// on CosmoOS the executor waits on readiness (SYS_poll), not on one descriptor at a time.
+async fn serve(listener: borrow AsyncTcpListener) -> Result<void, AsyncError> {
+    let peer = await listener.accept()?;
+    var buffer = [0u8; 64];
+    loop {
+        let n = await peer.read(mut buffer[..])?;
+        if (n == 0) {
+            break;
+        }
+        await peer.write(buffer[0..n])?;
+    }
+    match (peer.shutdownWrite()) {
+        Ok() => {}
+        Err(e) => { return Err(AsyncError.Io(e)); }
+    }
+    return Ok();
+}
+
+async fn ask(port: u16, echoed: borrow mut u32) -> Result<void, AsyncError> {
+    let stream = await AsyncTcpStream.connect("127.0.0.1", port)?;
+    await stream.write("hello, quiet".bytes())?;
+    match (stream.shutdownWrite()) {
+        Ok() => {}
+        Err(e) => { return Err(AsyncError.Io(e)); }
+    }
+    var buffer = [0u8; 64];
+    loop {
+        let n = await stream.read(mut buffer[..])?;
+        if (n == 0) {
+            return Ok();
+        }
+        echoed += truncate<u32>(n);
+    }
+}
+
+async fn receiveAll(ch: borrow Channel<u64>, total: borrow mut u64) -> Result<void, AsyncError> {
+    loop {
+        match (await ch.recvAsync()?) {
+            Some(v) => { total += v; }
+            null => { return Ok(); }
+        }
+    }
+}
+
+/// Waits 400 ms for a connection that never comes.
+async fn waitQuiet(quiet: borrow AsyncTcpListener, timedOut: borrow mut bool) -> Result<void, AsyncError> {
+    let waited: Result<void, AsyncError> = await Async.timeout(400, AsyncError.TimedOut, async move () => {
+        let _ = await quiet.accept()?;
+        return Ok();
+    });
+    match (waited) {
+        Ok() => {}
+        Err(AsyncError.TimedOut) => { timedOut = true; }
+        Err(other) => { return Err(other); }
+    }
+    return Ok();
+}
+
+fn listen() -> Result<AsyncTcpListener, AsyncError> {
+    return match (AsyncTcpListener.bind("127.0.0.1", 0)) {
+        Ok(l) => Ok(l),
+        Err(e) => Err(AsyncError.Io(e)),
+    };
+}
+
+struct Outcome {
+    echoed: u32;
+    total: u64;
+    timedOut: bool;
+}
+
+async fn work(ch: borrow Channel<u64>) -> Result<Outcome, AsyncError> {
+    let quiet = listen()?;
+    let busy = listen()?;
+    let port = match (busy.port()) {
+        Ok(p) => p,
+        Err(e) => { return Err(AsyncError.Io(e)); },
+    };
+    var echoed: u32 = 0;
+    var total: u64 = 0;
+    var timedOut = false;
+    await Async.scope(AsyncError.Cancelled, (s) => {
+        s.spawn(async () => await waitQuiet(borrow quiet, mut timedOut));
+        s.spawn(async () => await serve(borrow busy));
+        s.spawn(async () => await ask(port, mut echoed));
+        s.spawn(async () => await receiveAll(ch, mut total));
+    })?;
+    return Ok(Outcome { echoed: echoed, total: total, timedOut: timedOut });
+}
+
+fn main() {
+    let ch = Channel<u64>.create(16)!; // room for all ten: the interpreter runs one thread at a time (ADR 0032 §3.7)
+    let sender = ch.clone();
+    let thread = Thread.spawn(move () => {
+        for (i in 0..10u64) {
+            Thread.sleep(10);
+            match (sender.send(i)) {
+                Ok() => {}
+                Err(_) => {}
+            }
+        }
+        sender.close();
+        return 0u64;
+    })!;
+    match (Async.run(work(borrow ch))) {
+        Ok(o) => {
+            Console.writeLine(o.echoed);
+            Console.writeLine(o.total);
+            Console.writeLine(if (o.timedOut) "timed out" else "accepted");
+        }
+        Err(AsyncError.Io(e)) => { Console.writeLine(e.message()); }
+        Err(_) => { Console.writeLine("failed"); }
+    }
+    thread.join();
+}
+// expect-stdout: 12
+// expect-stdout: 45
+// expect-stdout: timed out

@@ -66,11 +66,26 @@ typedef struct cee_no_jump {
 #pragma comment(lib, "ws2_32.lib")
 #endif
 #elif defined(CEE_COSMOOS)
-/* CosmoOS userland (ADR 0040): no poll, pthreads, sched_yield or fcntl. The executor waits on its own condition
-   variable (cee_wait_cosmoos) and descriptors count as ready, so there is no reactor. */
+/* CosmoOS userland (ADR 0040): no poll.h, pthreads, sched_yield or fcntl, so none of the POSIX reactor. Where the
+   kernel has SYS_poll (ADR 0353) the executor waits on its parked tasks' descriptors and a wake pipe through it
+   (cee_wait_cosmoos); on an older CosmoOS descriptors count as ready and it waits on its own condition variable. */
+#include <cosmo/syscall.h>
 #include <cosmo/thread.h>
 #include <unistd.h>
 #define CEE_NO_REACTOR 1
+#if !defined(SYS_poll)
+#define SYS_poll 120 /* CosmoOS PR #583; ENOSYS from an older kernel */
+#endif
+/* SYS_poll's entry, struct cosmo_pollfd, named here too so that older CosmoOS headers build the runtime. */
+typedef struct {
+    int32_t handle;
+    uint16_t events;
+    uint16_t revents;
+} cee_cosmo_pollfd;
+#define CEE_COSMO_READABLE 1u
+#define CEE_COSMO_WRITABLE 2u
+#define CEE_COSMO_ERROR 8u
+#define CEE_COSMO_POLL_MAX 1024u /* SYS_poll's limit, the wake pipe's entry among them */
 #define POLLIN 0x001 /* fd_events' two directions, numbered as poll.h numbers them */
 #define POLLOUT 0x004
 #else
@@ -933,6 +948,10 @@ static void cee_poke(cee_executor *exec) {
     cosmo_mutex_lock(&exec->wake_lock);
     exec->wake_pending = 1u;
     cosmo_cond_signal(&exec->wake_cond);
+    if (exec->wake_pipe[1] >= 0) { /* ADR 0353: the executor may be in SYS_poll; a full pipe is a wake already */
+        unsigned char byte = 1u;
+        (void)cosmo_write(exec->wake_pipe[1], &byte, 1u);
+    }
     cosmo_mutex_unlock(&exec->wake_lock);
 #elif defined(_WIN32)
     if (exec->port != NULL) {
@@ -1078,6 +1097,8 @@ void ceesafe_async_wait_readable(int32_t fd) {
 int32_t ceesafe_async_fd_waits(void) {
 #if !defined(_WIN32) && !defined(CEE_NO_REACTOR)
     return 1;
+#elif defined(CEE_COSMOOS)
+    return ceesafe_cosmoos_polls() ? 1 : 0; /* ADR 0353 */
 #else
     return 0;
 #endif
@@ -4051,12 +4072,111 @@ static bool cee_wait_windows(int timeout) {
     return any;
 }
 #elif defined(CEE_COSMOOS)
-/* CosmoOS userland (ADR 0040): descriptors have no readiness, so a task parked on one is ready now, as consoles and
-   files are on Windows; with none, the executor waits on its condition variable until the earliest deadline
-   (`timeout` ms, -1 for none) or a wake. The woken tasks and the due deadlines are cee_wait's to ready. */
+/* ADR 0353: whether this CosmoOS has SYS_poll, asked once (an empty poll that does not wait). Threads that race to ask
+   get the same answer, so the plain int is enough. Used by ceesafe_rt_io.c's cee_nonblocking too. */
+bool ceesafe_cosmoos_polls(void) {
+    static int known = -1;
+    if (known < 0) {
+        known = cosmo_syscall3(SYS_poll, 0, 0, 0) >= 0 ? 1 : 0;
+    }
+    return known == 1;
+}
+
+/* SYS_poll on the parked tasks' descriptors and the wake pipe, until one is ready, the earliest deadline (`timeout`
+   ms, -1 for none) or a wake (ADR 0353 §2.1). A task readied by its descriptor calls again: data, EAGAIN, or the error.
+   Beyond SYS_poll's limit a task counts as ready, as on an older CosmoOS. */
+static bool cee_wait_cosmoos_poll(int timeout) {
+    cosmo_mutex_lock(&cee_exec.wake_lock);
+    if (cee_exec.wake_pipe[0] < 0) {
+        int fds[2];
+        if (pipe(fds) == 0) {
+            (void)cosmo_setnonblock(fds[0], 1); /* a full pipe already says "wake up" */
+            (void)cosmo_setnonblock(fds[1], 1);
+            cee_exec.wake_pipe[0] = fds[0];
+            cee_exec.wake_pipe[1] = fds[1]; /* under wake_lock, which cee_poke reads it under */
+        }
+    }
+    if (cee_exec.wake_pending != 0u) {
+        timeout = 0; /* a wake came before this wait: look at the descriptors, but do not sleep */
+    }
+    cee_exec.wake_pending = 0u;
+    cosmo_mutex_unlock(&cee_exec.wake_lock);
+    cee_cosmo_pollfd small[65];
+    cee_cosmo_pollfd *fds = small;
+    size_t needed = (size_t)cee_exec.fd_count + 1u;
+    if (needed > CEE_COSMO_POLL_MAX) {
+        needed = CEE_COSMO_POLL_MAX;
+    }
+    if (needed > sizeof small / sizeof small[0]) {
+        fds = (cee_cosmo_pollfd *)ceesafe_platform_alloc(needed * sizeof *fds);
+        if (fds == NULL) {
+            cee_out_of_memory();
+        }
+    }
+    bool any = false;
+    size_t count = 0;
+    if (cee_exec.wake_pipe[0] >= 0) {
+        fds[0].handle = cee_exec.wake_pipe[0];
+        fds[0].events = (uint16_t)CEE_COSMO_READABLE;
+        fds[0].revents = 0;
+        count = 1u;
+    }
+    size_t first = count;
+    for (cee_task *t = cee_exec.parked, *next = NULL; t != NULL; t = next) {
+        next = t->next;
+        if (t->fd < 0) {
+            continue;
+        }
+        if (count == needed) {
+            cee_unpark(t); /* past the limit: ready now, to call again */
+            any = true;
+            timeout = 0;
+            continue;
+        }
+        fds[count].handle = t->fd;
+        fds[count].events = (uint16_t)(t->fd_events == POLLOUT ? CEE_COSMO_WRITABLE : CEE_COSMO_READABLE);
+        fds[count].revents = 0;
+        count += 1u;
+    }
+    unsigned long long ns = timeout < 0 ? ~0ull : (unsigned long long)timeout * 1000000ull;
+    long ready = cosmo_syscall3(SYS_poll, count > 0u ? fds : NULL, count, ns);
+    if (ready > 0) {
+        if (first == 1u && fds[0].revents != 0) {
+            unsigned char drained[64];
+            while (cosmo_read(cee_exec.wake_pipe[0], drained, sizeof drained) > 0) {
+            }
+        }
+        /* The parked list in the order the entries were made: a task is readied by its own entry. */
+        size_t k = first;
+        for (cee_task *t = cee_exec.parked, *next = NULL; t != NULL && k < count; t = next) {
+            next = t->next;
+            if (t->fd < 0) {
+                continue;
+            }
+            uint16_t r = fds[k].revents;
+            k += 1u;
+            if ((r & (fds[k - 1u].events | CEE_COSMO_ERROR)) != 0) {
+                cee_unpark(t);
+                any = true;
+            }
+        }
+    }
+    if (fds != small) {
+        ceesafe_platform_free(fds);
+    }
+    return any;
+}
+
+/* CosmoOS userland (ADR 0040): without SYS_poll descriptors have no readiness, so a task parked on one is ready now,
+   as consoles and files are on Windows; with none, the executor waits on its condition variable until the earliest
+   deadline (`timeout` ms, -1 for none) or a wake. With SYS_poll it waits on readiness (ADR 0353). The woken tasks
+   and the due deadlines are cee_wait's to ready. */
 static bool cee_wait_cosmoos(int timeout) {
     bool any = false;
     if (cee_exec.fd_count > 0u) {
+        if (ceesafe_cosmoos_polls()) {
+            return cee_wait_cosmoos_poll(timeout);
+        }
         for (cee_task *t = cee_exec.parked, *next = NULL; t != NULL; t = next) {
             next = t->next;
             if (t->fd >= 0) {

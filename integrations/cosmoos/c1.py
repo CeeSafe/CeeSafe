@@ -19,8 +19,8 @@ Steps, for one architecture:
      then `exit 0`.
 
 With --corpus, every program in CeeSafe's corpus (tests/reference/tests/corpus) run-pass and run-fail is also built (as
-cee-<name>) and run in the guest, but those that use async sockets (SOCKETS): CosmoOS cannot make a descriptor
-non-blocking, so opening one is ENOSYS there (spec/profiles.md §2.2; ADR 0040), and they are listed as skipped. Its stdout, exit status (from the kernel's "exited with status" log line)
+cee-<name>) and run in the guest, but those that use async sockets (SOCKETS), listed as skipped: they need a CosmoOS
+with SYS_poll (ADR 0353; on an older one opening an async socket is ENOSYS, ADR 0040), and --sockets runs them too. Its stdout, exit status (from the kernel's "exited with status" log line)
 and panic location are checked against the same `// expect-*` directives as the host tests.
 
 Usage:
@@ -306,6 +306,8 @@ def main():
     parser.add_argument("--timeout", type=int, default=1800, help="seconds for the QEMU boot")
     parser.add_argument("--corpus", action="store_true",
                         help="also build and run the corpus's run-pass and run-fail in the guest")
+    parser.add_argument("--sockets", action="store_true",
+                        help="with --corpus, the programs with async sockets too: a CosmoOS with SYS_poll (ADR 0353)")
     args = parser.parse_args()
 
     root = args.cosmoos.resolve()
@@ -333,7 +335,7 @@ def main():
     if args.corpus:
         for kind in ("run-pass", "run-fail"):
             for source in sorted((CORPUS_DIR / kind).glob("*.cee")):
-                if SOCKETS.search(source.read_text(encoding="utf-8")):
+                if not args.sockets and SOCKETS.search(source.read_text(encoding="utf-8")):
                     skipped.append(f"{kind}/{source.name}")
                     continue
                 programs.append(Program(f"cee-{source.stem}", CORPUS_DIR, f"{kind}/{source.name}"))

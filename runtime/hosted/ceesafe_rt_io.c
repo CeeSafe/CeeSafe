@@ -2531,10 +2531,10 @@ cee_io_result ceesafe_tcp_option(int32_t fd, uint32_t option, int64_t value) {
 /* ---- Async sockets (type-system.md §40.4; lib/std/async.cee): non-blocking descriptors. Each call is a value >= 0,
  * CEE_ASYNC_WOULD_BLOCK (the task waits for readiness, then calls again), or a negated errno.
  *
- * CosmoOS userland (CEE_COSMOOS) has no fcntl: its descriptors wait or not per call (MSG_DONTWAIT) or through its
- * own asynchronous I/O, never by a flag set on the descriptor. A socket cannot be made non-blocking there, so opening
- * one for async use (listen, accept, connect) is ENOSYS, which the library reports as AsyncError.Io; everything else
- * a program does, and Async.run itself, works as elsewhere. ---- */
+ * CosmoOS userland (CEE_COSMOOS) has no fcntl: a socket is made non-blocking by SYS_setnonblock, where the kernel has
+ * SYS_poll for the executor to wait on (ADR 0353). On an older CosmoOS opening one for async use (listen, accept,
+ * connect) is ENOSYS, which the library reports as AsyncError.Io (ADR 0040); everything else a program does, and
+ * Async.run itself, works as elsewhere. ---- */
 
 static int64_t cee_async_errno(void) {
 #if defined(EWOULDBLOCK) && EWOULDBLOCK != EAGAIN
@@ -2545,9 +2545,17 @@ static int64_t cee_async_errno(void) {
 
 static bool cee_nonblocking(int fd) {
 #if defined(CEE_COSMOOS)
-    (void)fd;
-    errno = ENOSYS;
-    return false;
+    /* ADR 0353: SYS_setnonblock, where the kernel also has SYS_poll for the executor to wait on its readiness. */
+    if (!ceesafe_cosmoos_polls()) {
+        errno = ENOSYS;
+        return false;
+    }
+    long rc = cosmo_setnonblock(fd, 1);
+    if (rc < 0) {
+        errno = (int)-rc;
+        return false;
+    }
+    return true;
 #else
     int flags = fcntl(fd, F_GETFL, 0);
     return flags >= 0 && fcntl(fd, F_SETFL, flags | O_NONBLOCK) == 0;
@@ -2628,8 +2636,26 @@ int64_t ceesafe_async_tcp_connect_at(uint32_t family, const uint8_t *bytes, uint
 
 int64_t ceesafe_async_tcp_connected(int32_t fd) {
 #if defined(CEE_COSMOOS)
-    (void)fd;
-    return -(int64_t)ENOSYS;   /* no async connection can be started (cee_nonblocking), and CosmoOS has no getpeername */
+    /* ADR 0353: CosmoOS has no getpeername. A pending error ends the connect; otherwise it is done once the socket is
+       writable, which a connecting one is not (its send and recv settle it as connected). */
+    int error = 0;
+    socklen_t size = sizeof error;
+    if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &error, &size) < 0) {
+        return -(int64_t)errno;
+    }
+    if (error != 0) {
+        return error == EINPROGRESS || error == EALREADY ? CEE_ASYNC_WOULD_BLOCK : -(int64_t)error;
+    }
+    struct {
+        int32_t handle;
+        uint16_t events;
+        uint16_t revents;
+    } entry = {fd, 2u, 0u}; /* struct cosmo_pollfd, COSMO_IO_WRITABLE */
+    long ready = cosmo_syscall3(120, &entry, 1, 0); /* SYS_poll, not waiting */
+    if (ready < 0) {
+        return (int64_t)ready;
+    }
+    return (entry.revents & 2u) != 0 ? 0 : CEE_ASYNC_WOULD_BLOCK;
 #else
     int error = 0;
     socklen_t size = sizeof error;

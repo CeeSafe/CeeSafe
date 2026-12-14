@@ -1,6 +1,6 @@
 # ADR 0353 — Async sockets on CosmoOS: the executor waits on readiness through `SYS_poll`
 
-- Status: **Proposed**, 2026-12-14.
+- Status: **Accepted** by the owner, 2026-12-14 ("Yes, I accept ADR 0353"), both questions of §5 as proposed.
 - Raised by CeeVM (`~/dev/CeeSafeApps/CeeVM`), CosmoOS roadmap 2.0 VM5. A Windows 11 guest of `cosmoengine` (CeeVM's
   x86 VMM, a hosted CeeSafe program on CosmoOS) has no network. CeeVM gives its macOS guests one through a user-mode
   NAT: one `Async.run` executor that holds an `AsyncTcpStream` or `AsyncUdpSocket` for each of the guest's

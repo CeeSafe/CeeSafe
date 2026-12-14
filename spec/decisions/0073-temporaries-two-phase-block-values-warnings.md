@@ -10,6 +10,8 @@
   (evaluation order); grammar.md §1.6 (escapes) and the `Branch` rule; diagnostics.md (a new warnings range);
   tooling.md (warnings in the human, JSON, LSP and MCP output); the checker, NIR lowering, the interpreter, `fmt`;
   guide/for-agents.md, templates/AGENTS.md; the corpus.
+- Amended by ADR 0355 (2026-12-14): the temporaries of a branch's value, a value block's final expression's included,
+  live until the end of the statement around the `if` or `match`; a reference to a block's local is still N0243.
 
 ## 1. Context
 
@@ -153,7 +155,7 @@ ValueBlock = '{' Statement* Expr '}'       (* the final Expr has no ';' *)
 - **Ownership.**
   - The value is moved (or copied) out of the block before the block's locals and temporaries are destroyed.
   - A reference to a block local or temporary cannot be the value: N0243, as for an expression branch's temporary
-    (§15.3).
+    (§15.3). (A temporary of the final expression can be, since ADR 0355; a local still cannot.)
   - A `return`, `break` or `continue` before the final expression is allowed, as in any block.
 - **Formatting.** `ceesafec fmt` writes a value block's statements and its value one per line, the value last, and
   no comma after the block (§15.3: a block arm needs none).

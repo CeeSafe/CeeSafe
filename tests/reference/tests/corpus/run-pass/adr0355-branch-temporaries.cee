@@ -1,0 +1,172 @@
+// ADR 0355: the temporaries made while evaluating a branch's value live until the end of the statement around the
+// `if` or `match`, as the statement's own do; only the branch that ran made any, and only those are destroyed, in the
+// reverse of the order they were made. The expected lines are derived by hand from ADR 0355 §2.1.
+
+struct Noisy {
+    tag: u8;
+    data: Vector<u8>;
+
+    fn view(borrow this) -> Slice<u8> => this.data.view();
+
+    drop {
+        Console.write("drop ");
+        Console.writeLine(this.tag);
+    }
+}
+
+fn make(tag: u8) -> Noisy {
+    var v = Vector<u8>.create();
+    v.push(tag)!;
+    v.push(tag)!;
+    return Noisy { tag: tag, data: v };
+}
+
+fn bytes(n: u8) -> [u8; 4] => [n, n, n, n];
+
+fn total(b: Slice<u8>) -> u32 {
+    var t: u32 = 0;
+    for (x in b) {
+        t += x as u32;
+    }
+    return t;
+}
+
+fn report(label: StringView, t: u32) {
+    Console.write(label);
+    Console.write(" ");
+    Console.writeLine(t);
+}
+
+fn failing(fail: bool) -> Result<Noisy, StringView> {
+    if (fail) {
+        return Err("failed");
+    }
+    return Ok(make(30));
+}
+
+/// cee-whatsapp's F4: views of arrays made in either branch.
+fn arrays(flag: bool) {
+    report("array", total(if (flag) bytes(2)[..] else bytes(3)[..]));
+}
+
+fn ifBranches(flag: bool) {
+    report("if", total(if (flag) make(2).view() else make(3).view()));
+    Console.writeLine("if done");
+}
+
+fn matched(k: u32) {
+    report("match", total(match (k) {
+        0 => make(4).view(),
+        1 => make(5).view(),
+        _ => [9u8][..],
+    }));
+    Console.writeLine("match done");
+}
+
+/// A block branch: its local ends with the block, its final expression's temporary with the statement.
+fn block(flag: bool) {
+    report("block", total(if (flag) {
+        let extra = make(6);
+        Console.writeLine(extra.tag);
+        make(7).view()
+    } else {
+        make(8).view()
+    }));
+    Console.writeLine("block done");
+}
+
+/// The statement's own temporary was made first, so it is destroyed last.
+fn order(flag: bool) {
+    let t = total(make(1).view()) + total(if (flag) make(2).view() else make(3).view());
+    report("order", t);
+}
+
+/// A `?` in a branch leaves the statement: its temporaries made so far are destroyed, and no other.
+fn early(fail: bool) -> Result<u32, StringView> {
+    let t = total(make(13).view()) + total(if (fail) failing(fail)?.view() else make(12).view());
+    return Ok(t);
+}
+
+/// A temporary made in the branch before its `?` leaves: destroyed on the way out.
+fn earlyInside(fail: bool) -> Result<u32, StringView> {
+    let t = if (fail) total(make(14).view()) + total(failing(fail)?.view()) else 0;
+    return Ok(t);
+}
+
+/// A `return` in a branch, likewise.
+fn leave(flag: bool) -> u32 {
+    let t = total(make(20).view()) + total(if (flag) { return 0; } else make(21).view());
+    return t;
+}
+
+fn main() {
+    arrays(true);
+    arrays(false);
+    ifBranches(true);
+    ifBranches(false);
+    matched(0);
+    matched(1);
+    matched(2);
+    block(true);
+    block(false);
+    order(true);
+    match (early(true)) {
+        Ok(t) => { report("early ok", t); }
+        Err(why) => { Console.writeLine(why); }
+    }
+    match (early(false)) {
+        Ok(t) => { report("early ok", t); }
+        Err(why) => { Console.writeLine(why); }
+    }
+    match (earlyInside(true)) {
+        Ok(t) => { report("inside ok", t); }
+        Err(why) => { Console.writeLine(why); }
+    }
+    match (earlyInside(false)) {
+        Ok(t) => { report("inside ok", t); }
+        Err(why) => { Console.writeLine(why); }
+    }
+    report("leave", leave(true));
+    report("leave", leave(false));
+}
+
+// expect-stdout: array 8
+// expect-stdout: array 12
+// expect-stdout: if 4
+// expect-stdout: drop 2
+// expect-stdout: if done
+// expect-stdout: if 6
+// expect-stdout: drop 3
+// expect-stdout: if done
+// expect-stdout: match 8
+// expect-stdout: drop 4
+// expect-stdout: match done
+// expect-stdout: match 10
+// expect-stdout: drop 5
+// expect-stdout: match done
+// expect-stdout: match 9
+// expect-stdout: match done
+// expect-stdout: 6
+// expect-stdout: drop 6
+// expect-stdout: block 14
+// expect-stdout: drop 7
+// expect-stdout: block done
+// expect-stdout: block 16
+// expect-stdout: drop 8
+// expect-stdout: block done
+// expect-stdout: drop 2
+// expect-stdout: drop 1
+// expect-stdout: order 6
+// expect-stdout: drop 13
+// expect-stdout: failed
+// expect-stdout: drop 12
+// expect-stdout: drop 13
+// expect-stdout: early ok 50
+// expect-stdout: drop 14
+// expect-stdout: failed
+// expect-stdout: inside ok 0
+// expect-stdout: drop 20
+// expect-stdout: leave 0
+// expect-stdout: drop 21
+// expect-stdout: drop 20
+// expect-stdout: leave 82

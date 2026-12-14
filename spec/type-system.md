@@ -1091,8 +1091,11 @@ ValueBlock = '{' Statement* Expr '}'        (* the last Expr without ';', ADR 00
 - **Ownership.** A branch's value is moved (or copied) into the result. A move in one branch leaves the place
   maybe-moved after the whole, as after an `if` statement (§14.4). A reference produced by a branch carries that
   branch's loans, so the result carries the loans of every branch that can produce it (`lifetimes.md`).
-- **Temporaries** made while evaluating a branch end when the branch ends, as at the end of a statement
-  (`lifetimes.md` §6). A reference to one cannot be the branch's value (N0243).
+- **Temporaries** made while evaluating a branch's value, an expression branch's or a block branch's final
+  expression's, live until the end of the statement that holds the `if` or `match` expression, as that statement's
+  own do (`lifetimes.md` §6; ADR 0355): `total(if (c) make(2)[..] else make(3)[..])` is valid. Only the branch that
+  ran made any, and only those are destroyed then, in the reverse of the order they were made. A block branch's
+  locals end with the block, so a reference to one cannot be the branch's value (N0243).
 
 ### 15.4 `e is P`: patterns as conditions (ADR 0085 §2.8)
 ```text

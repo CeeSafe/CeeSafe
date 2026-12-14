@@ -53,7 +53,10 @@ struct Lowering {
     captures: Vector<CapturePlace>;
     splits: Vector<SplitValue>;
     results: Vector<u32>; // the result locals of the `if` and `match` expressions being lowered
-    current: u32;         // a block, or none
+    /// For each of `results`, the statement's temporaries open where its expression began (tempLists, or none): a
+    /// branch's temporaries join them (ADR 0355), not a `match`'s own.
+    resultTemps: Vector<u32>;
+    current: u32; // a block, or none
     span: Span;
     cfg: Vector<u8>; // the `cfg` conditions holding where lowering is (ADR 0080 §3.3), as one C expression
 }
@@ -98,6 +101,7 @@ fn buildNirFunction(c: borrow mut Checker, n: borrow mut NirProgram, f: u32) -> 
         captures: Vector<CapturePlace>.create(),
         splits: Vector<SplitValue>.create(),
         results: Vector<u32>.create(),
+        resultTemps: Vector<u32>.create(),
         current: none(),
         span: Span { start: 0, end: 0 },
         cfg: Vector<u8>.create(),
@@ -678,12 +682,24 @@ fn lowerStmt(
             endStatementTemps(n, b, saved)?;
         }
         HirStmt.Yield(value) => {
-            // A branch's value moves into the result; the branch's temporaries end with it, as a statement's do.
-            let saved = beginStatementTemps(b)?;
-            let result = b.results[b.results.length - 1];
+            // A branch's value moves into the result. Its temporaries belong to the statement around the `if` or
+            // `match` expression and end with it (ADR 0355), not with the branch or a `match`'s scrutinee: only the
+            // branch that ran made them, so each is maybe-initialised there, and drop elaboration's flags destroy
+            // exactly those. Outside any statement they end with the branch, as before.
+            let top = b.results.length - 1;
+            let result = b.results[top];
             let target = localPlace(n, result)?;
-            assignRvalue(c, n, b, target, value)?;
-            endStatementTemps(n, b, saved)?;
+            let outer = b.resultTemps[top];
+            if (outer == none()) {
+                let saved = beginStatementTemps(b)?;
+                assignRvalue(c, n, b, target, value)?;
+                endStatementTemps(n, b, saved)?;
+            } else {
+                let saved = b.statementTemps;
+                b.statementTemps = outer;
+                assignRvalue(c, n, b, target, value)?;
+                b.statementTemps = saved;
+            }
         }
         HirStmt.Expression(e) => { lowerExpressionStmt(c, n, b, s, e)?; }
     }
@@ -3006,8 +3022,10 @@ fn lowerOperandCore(
             // a temporary of the enclosing statement.
             let result = newTemp(b, typ)?;
             b.results.push(result)?;
+            b.resultTemps.push(b.statementTemps)?;
             lowerStmt(c, n, b, statement)?;
             b.results.truncate(b.results.length - 1);
+            b.resultTemps.truncate(b.resultTemps.length - 1);
             if (b.current == none()) {
                 return Ok(none());
             }

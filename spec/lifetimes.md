@@ -39,7 +39,9 @@ Lowering facts the checker relies on:
 - A temporary lives until the end of the source statement that created it. At that point the
   builder emits `StorageDead(t)`. The condition of an `if` or `while` counts as its own statement
   (M15 S2): its temporaries end once it is evaluated, before the branch, and each evaluation of a
-  `while` condition ends its own. A borrow taken in a condition therefore does not reach the body.
+  `while` condition ends its own. A borrow taken in a condition therefore does not reach the body. A branch's value
+  is part of the statement around the `if` or `match` expression (ADR 0355): its temporaries join that statement's
+  and end with it, maybe-initialised there, since only the branch that ran made them.
 - User locals get `StorageDead` at the end of their block, and on `break`/`continue` for the
   blocks being left. (`return` ends every local; references escaping through `return` are §7's job.)
 - A use of a `borrow mut T` operand at a call argument, an initialiser or a return is lowered as
@@ -173,7 +175,9 @@ statement (`StorageDead`). If the result of `f` is derived from that argument an
 reference local used after the statement, the `Dead` access conflicts with the live loan: N0243
 ("temporary dropped while still borrowed"). The fix is to bind the value to a local first. The same holds for a
 temporary made for a receiver or a slice (ADR 0073 §2.1): `make().view()` is valid within its statement, and N0243
-once the view is used after it.
+once the view is used after it. A temporary made in an `if` or `match` branch's value is the statement's too (ADR
+0355): `total(if (c) make(2)[..] else make(3)[..])` is valid, while a view of a block branch's local is N0243 at the
+end of the block.
 
 ## 7. Returning references (E1, E2)
 

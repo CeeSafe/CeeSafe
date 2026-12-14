@@ -1,0 +1,31 @@
+// ADR 0355 keeps a branch's temporaries to the end of the statement, not a block branch's locals: a view of a local
+// of the block, or a temporary that borrows one and reads it when it is destroyed, still cannot outlive the block.
+struct Holder<region r> {
+    bytes: Slice<r, u8>;
+
+    fn view(borrow this) -> Slice<u8> => this.bytes;
+
+    drop {
+        Console.writeLine(this.bytes.length);
+    }
+}
+
+fn total(bytes: Slice<u8>) -> usize => bytes.length;
+
+fn main() {
+    let flag = Process.argumentCount() > 0;
+    let a = total(if (flag) {
+        let local = [1u8, 2, 3];
+        local[..]
+    } else { // error[N0243]
+        [4u8][..]
+    });
+    let b = total(if (flag) {
+        var v = Vector<u8>.create();
+        v.push(1)!;
+        Holder { bytes: v.view() }.view()
+    } else { // error[N0243]
+        [5u8][..]
+    });
+    Console.writeLine(a + b);
+}

@@ -1,0 +1,427 @@
+// Builder blocks (ADR 0357) and trailing blocks (ADR 0356): the targets that `@builder(m)` marks, the bodies whose
+// statements are drawn into one, and the rewrite of such a statement, `e;`, into `e.m(mut target);`.
+
+/// A struct marked `@builder(m)`: its AST item, and the symbol of the method that draws a value into it.
+struct BuilderTarget {
+    item: u32;
+    method: u32;
+}
+
+/// N0370: a trailing block given to a parameter that does not take a closure without parameters (ADR 0356 §2.1).
+fn trailingBlockShape() -> u32 => 370;
+/// N0371: a builder declared wrongly: no target or several, a result, `@builder` where it means nothing (ADR 0357 §2.1).
+fn builderShape() -> u32 => 371;
+/// N0372: a builder body's statement whose value cannot be drawn into the target (ADR 0357 §2.2).
+fn notDrawable() -> u32 => 372;
+/// N0410 (warning): a value that could be drawn, made and dropped outside a builder body (ADR 0357 §2.5).
+fn viewNotDrawn() -> u32 => 410;
+
+/// The symbol of the method that draws into `typ`, a builder target's struct type, or none.
+fn builderMethodOf(c: borrow Checker, typ: u32) -> u32 {
+    if (typ == none() || !c.types.is(typ, TypeKind.Struct)) {
+        return none();
+    }
+    let definition = c.types.info(typ).structDef;
+    if (definition == none()) {
+        return none();
+    }
+    let item = c.types.structs[definition as usize].item;
+    if (item == none()) {
+        return none();
+    }
+    for (target in c.builderTargets.view()) {
+        if (target.item == item) {
+            return target.method;
+        }
+    }
+    return none();
+}
+
+/// For `borrow mut T` with `T` a builder target: the symbol of `T`'s drawing method; otherwise none.
+fn builderMethodThrough(c: borrow Checker, typ: u32) -> u32 {
+    if (typ == none() || !c.types.is(typ, TypeKind.Reference) || !c.types.info(typ).mutableReference) {
+        return none();
+    }
+    return builderMethodOf(c, c.types.info(typ).pointee);
+}
+
+/// Whether a type written `@builder fn(…)`, behind any references (`borrow mut(r) @builder fn(…)`).
+fn isBuilderTypeNode(c: borrow Checker, typ: u32) -> bool {
+    if (typ == none()) {
+        return false;
+    }
+    return match (c.front.ast.types[typ as usize]) {
+        TypeNode.Reference(_, _, _, pointee) => isBuilderTypeNode(c, pointee),
+        TypeNode.Function(attributes, _, _) => hasAttributeNamed(c, attributes, "builder"),
+        _ => false,
+    };
+}
+
+/// Whether `function`'s parameter `index` (among its HIR parameters, the receiver first) is declared with a
+/// `@builder` function type, so that a closure literal given for it is a builder body (ADR 0357 §2.1).
+fn isBuilderParameter(c: borrow Checker, function: u32, index: usize) -> bool {
+    let syntax = c.hir.functions[function as usize].syntax;
+    if (syntax == none()) {
+        return false;
+    }
+    let decl = c.front.ast.functions[syntax as usize];
+    let offset: usize = if (c.hir.functions[function as usize].owner != none() &&
+        receiverIndex(decl.receiver) != 0) 1 else 0;
+    if (index < offset || index - offset >= decl.parameters.count as usize) {
+        return false;
+    }
+    let p = c.front.ast.parameters[c.front.ast.at(decl.parameters, truncate<u32>(index - offset)) as usize];
+    return isBuilderTypeNode(c, p.typ);
+}
+
+/// Marks the closure literal `argument`, if it is one, as given for a `@builder` parameter.
+fn markBuilderArgument(c: borrow mut Checker, argument: u32) -> Result<void, AllocError> {
+    match (c.front.ast.exprs[argument as usize]) {
+        ExprNode.Closure(closure) => {
+            if (!containsU32(c.builderClosures, closure)) {
+                c.builderClosures.push(closure)?;
+            }
+        }
+        _ => {}
+    }
+    return Ok();
+}
+
+/// `@builder(m)` on a struct (ADR 0357 §2.1): records the struct as a target whose values are drawn with `m`.
+fn readBuilderTarget(c: borrow mut Checker, item: u32, attribute: u32) -> Result<void, AllocError> {
+    let a = c.front.ast.attributes[attribute as usize];
+    var method = none();
+    if (a.arguments.count == 1) {
+        match (c.front.ast.exprs[c.front.ast.at(a.arguments, 0) as usize]) {
+            ExprNode.Name(n, _) => { method = c.front.ast.idents[n as usize].symbol; }
+            _ => {}
+        }
+    }
+    if (method == none()) {
+        attributeError(
+            c,
+            attribute,
+            "a struct takes '@builder(method)': the method that draws a value into it, as '@builder(draw)' (ADR 0357 §2.1)",
+        )?;
+        return Ok();
+    }
+    for (target in c.builderTargets.view()) {
+        if (target.item == item) {
+            return Ok();
+        }
+    }
+    c.builderTargets.push(BuilderTarget { item: item, method: method })?;
+    return Ok();
+}
+
+/// The builder state of a body: its target's name and the drawing method's symbol, or none for both.
+struct BuilderState {
+    target: u32;
+    method: u32;
+}
+
+fn builderState(c: borrow Checker) -> BuilderState =>
+    BuilderState { target: c.builderTarget, method: c.builderMethod };
+
+fn setBuilderState(c: borrow mut Checker, state: BuilderState) {
+    c.builderTarget = state.target;
+    c.builderMethod = state.method;
+}
+
+fn noBuilder() -> BuilderState => BuilderState { target: none(), method: none() };
+
+/// Enters `function`'s body: a builder body if it is declared `@builder` (ADR 0357 §2.1), with its one target.
+fn enterBuilderFunction(c: borrow mut Checker, function: u32) -> Result<void, AllocError> {
+    setBuilderState(c, noBuilder());
+    let syntax = c.hir.functions[function as usize].syntax;
+    if (syntax == none()) {
+        return Ok();
+    }
+    let decl = c.front.ast.functions[syntax as usize];
+    if (!hasAttributeNamed(c, decl.attributes, "builder")) {
+        return Ok();
+    }
+    var target = none();
+    var method = none();
+    var count = 0;
+    for (local in c.hir.functions[function as usize].parameters.view()) {
+        let m = builderMethodThrough(c, c.hir.locals[local as usize].typ);
+        if (m != none()) {
+            count += 1;
+            target = c.hir.locals[local as usize].name;
+            method = m;
+        }
+    }
+    let returnType = c.hir.functions[function as usize].returnType;
+    let id = c.front.ast.idents[decl.name as usize];
+    if (count != 1 || !c.types.is(returnType, TypeKind.Void)) {
+        var message = Vector<u8>.create();
+        if (count != 1) {
+            appendText(mut message, "a '@builder' function draws into one target: it takes exactly one parameter ")?;
+            appendText(mut message, "'borrow mut T' of a struct marked '@builder(method)'; ")?;
+            appendQuotedName(mut message, c, id.symbol)?;
+            appendText(mut message, if (count == 0) " takes none" else " takes several")?;
+        } else {
+            appendText(mut message, "a '@builder' function returns nothing: its statements' values are drawn")?;
+        }
+        appendText(mut message, " (ADR 0357 §2.1)")?;
+        c.error(builderShape(), id.start, id.end, message)?;
+        return Ok();
+    }
+    setBuilderState(c, BuilderState { target: target, method: method });
+    return Ok();
+}
+
+/// A builder closure (ADR 0357 §2.1): its one parameter is the target, and it returns nothing. Sets the state for its
+/// body, or reports N0371 and leaves none.
+fn enterBuilderClosure(
+    c: borrow mut Checker,
+    names: Slice<u32>,
+    parameterTypes: Slice<u32>,
+    result: u32,
+    span: Span,
+) -> Result<void, AllocError> {
+    let method = if (parameterTypes.length == 1) builderMethodThrough(c, parameterTypes[0]) else none();
+    let returnsNothing = result == none() || c.types.is(result, TypeKind.Void) || c.types.isBottom(result);
+    if (method == none() || !returnsNothing) {
+        setBuilderState(c, noBuilder());
+        var message = Vector<u8>.create();
+        appendText(mut message, "a '@builder' function type takes one parameter, 'borrow mut T' of a struct marked ")?;
+        appendText(mut message, "'@builder(method)', and returns nothing (ADR 0357 §2.1)")?;
+        c.error(builderShape(), span.start, span.end, message)?;
+        return Ok();
+    }
+    setBuilderState(c, BuilderState { target: names[0], method: method });
+    return Ok();
+}
+
+/// The name a trailing builder block's parameter takes (ADR 0357 §2.3): the target of the builder body it is written
+/// in, or, outside one, a name no source can write.
+fn trailingTargetName(c: borrow mut Checker) -> Result<u32, AllocError> =>
+    if (c.builderTarget != none()) Ok(c.builderTarget) else c.intern("builder target");
+
+/// Gives a trailing block for a builder parameter its one parameter (ADR 0357 §2.3), once.
+fn nameTrailingTarget(c: borrow mut Checker, closure: u32, span: Span) -> Result<void, AllocError> {
+    if (c.front.ast.closures[closure as usize].parameters.count != 0) {
+        return Ok();
+    }
+    let symbol = trailingTargetName(c)?;
+    let ident = identOf(c, symbol, Span { start: span.start, end: span.start })?;
+    c.front.ast.closureParameters.push(
+        ClosureParameter { name: ident, typ: none(), start: span.start, end: span.start },
+    )?;
+    var parameters = Vector<u32>.create();
+    parameters.push(truncate<u32>(c.front.ast.closureParameters.length - 1))?;
+    c.front.ast.closures[closure as usize].parameters = c.front.ast.list(parameters)?;
+    return Ok();
+}
+
+/// N0370 for a trailing block whose parameter takes parameters, or is no function type (ADR 0356 §2.1).
+fn reportTrailingBlock(c: borrow mut Checker, span: Span) -> Result<u32, AllocError> {
+    var message = Vector<u8>.create();
+    appendText(
+        mut message,
+        "a trailing block is a closure with no parameters, and this parameter does not take one; ",
+    )?;
+    appendText(mut message, "write the closure in the parentheses, '(x) => { … }' (ADR 0356 §2.1)")?;
+    c.error(trailingBlockShape(), span.start, span.end, message)?;
+    return c.errorResult(span.start, span.end);
+}
+
+/// The struct type a value of type `t` draws through: `t`, or what a reference refers to.
+fn drawnType(c: borrow Checker, t: u32) -> u32 =>
+    if (c.types.is(t, TypeKind.Reference)) c.types.info(t).pointee else t;
+
+/// `e;` in a builder body, whose value `value` is not void (ADR 0357 §2.2): `e.m(mut target);`.
+fn drawStatement(c: borrow mut Checker, e: u32, value: u32, span: Span) -> Result<u32, AllocError> {
+    let t = c.typeOf(value);
+    let holder = drawnType(c, t);
+    let method = c.builderMethod;
+    var function = none();
+    if (c.types.is(holder, TypeKind.Struct)) {
+        completeMembers(c, holder, span)?;
+        let definition = c.types.info(holder).structDef;
+        if (definition != none()) {
+            function = findStructFunction(c, definition, method);
+        }
+    }
+    if (function == none() || !isMethod(c, function)) {
+        var message = Vector<u8>.create();
+        appendText(mut message, "this statement's value is drawn into its builder's target, and ")?;
+        appendQuotedType(mut message, c, t)?;
+        appendText(mut message, " has no method '")?;
+        appendBytes(mut message, c.name(method))?;
+        appendText(mut message, "(this, …: borrow mut …)' to draw it; keep it with 'let _ = …;' (ADR 0357 §2.2)")?;
+        c.error(notDrawable(), span.start, span.end, message)?;
+        return c.errorResult(span.start, span.end);
+    }
+    let memberIdent = identOf(c, method, span)?;
+    let targetName = nameOf(c, c.builderTarget, span)?;
+    let mutTarget = c.front.ast.addExpr(ExprNode.MutArg(targetName), span.start, span.end)?;
+    let arguments = c.front.ast.list(one(mutTarget)?)?;
+    c.precheckedSyntax = e;
+    c.precheckedValue = value;
+    let call = checkMethodCall(c, e, memberIdent, arguments, span)?;
+    c.precheckedSyntax = none();
+    if (!c.isBottom(call) && !c.types.is(c.typeOf(call), TypeKind.Void)) {
+        var message = Vector<u8>.create();
+        appendText(mut message, "'")?;
+        appendBytes(mut message, c.name(method))?;
+        appendText(mut message, "' draws a value and returns nothing, but that of ")?;
+        appendQuotedType(mut message, c, holder)?;
+        appendText(mut message, " returns a value (ADR 0357 §2.2)")?;
+        c.error(notDrawable(), span.start, span.end, message)?;
+    }
+    return Ok(call);
+}
+
+/// N0410 (ADR 0357 §2.5): outside a builder body, a statement's value that a builder target could draw.
+fn warnViewNotDrawn(c: borrow mut Checker, value: u32, span: Span) -> Result<void, AllocError> {
+    if (c.builderTargets.length == 0 || c.isBottom(value)) {
+        return Ok();
+    }
+    let holder = drawnType(c, c.typeOf(value));
+    if (!c.types.is(holder, TypeKind.Struct)) {
+        return Ok();
+    }
+    let definition = c.types.info(holder).structDef;
+    if (definition == none()) {
+        return Ok();
+    }
+    for (k in 0..c.builderTargets.length) {
+        let method = c.builderTargets[k].method;
+        let function = findStructFunction(c, definition, method);
+        if (function == none() || !isMethod(c, function)) {
+            continue;
+        }
+        let parameters = borrow c.hir.functions[function as usize].parameters;
+        if (parameters.length < 2 || builderMethodThrough(c, c.hir.locals[parameters[1] as usize].typ) != method) {
+            continue;
+        }
+        var message = Vector<u8>.create();
+        appendText(mut message, "this ")?;
+        appendQuotedType(mut message, c, holder)?;
+        appendText(mut message, " is made and not drawn: this is not a builder body; mark the function '@builder', ")?;
+        appendText(mut message, "or keep the value with 'let _ = …;' (ADR 0357 §2.5)")?;
+        c.front.diagnostics.warning(viewNotDrawn(), c.file, span.start, span.end, message)?;
+        return Ok();
+    }
+    return Ok();
+}
+
+// ---- lent regions (ADR 0357 §2.6) ----
+
+/// Whether the AST struct `k` lends its region parameter number `index`: every field's type names it only in the
+/// parameter types of function or closure types, or as a region that another struct lends. A value of the struct then
+/// holds no loan under that region, so it is no flow name of a parameter of the struct's type (type-system.md §25.6).
+fn lendsRegion(c: borrow Checker, k: u32, index: u32, depth: u32) -> bool {
+    let s = c.front.ast.structs[k as usize];
+    if (index >= s.regionParameters.count || depth > 8 || s.isImported) {
+        return false;
+    }
+    let p = c.front.ast.typeParameters[c.front.ast.at(s.regionParameters, index) as usize];
+    let symbol = c.front.ast.idents[p.name as usize].symbol;
+    for (f in 0..s.fields.count) {
+        let field = c.front.ast.fields[c.front.ast.at(s.fields, f) as usize];
+        if (namesRegionOutsideParameters(c, field.typ, symbol, depth)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/// The AST struct a type name names, or none.
+fn astStructNamed(c: borrow Checker, name: QualifiedName) -> u32 {
+    if (name.parts.count != 1) {
+        return none();
+    }
+    let symbol = c.front.ast.idents[c.front.ast.at(name.parts, 0) as usize].symbol;
+    let item = match (c.item(symbol)) {
+        Entity.Struct(index) => c.structs[index as usize].item,
+        _ => none(),
+    };
+    if (item == none()) {
+        return none();
+    }
+    return match (c.front.ast.items[item as usize].kind) {
+        ItemKind.Struct(k) => k,
+        _ => none(),
+    };
+}
+
+/// Whether the type syntax `typ` names the region `symbol` anywhere but in a function type's parameters, or as a
+/// region argument that its struct lends.
+fn namesRegionOutsideParameters(c: borrow Checker, typ: u32, symbol: u32, depth: u32) -> bool {
+    if (typ == none()) {
+        return false;
+    }
+    match (c.front.ast.types[typ as usize]) {
+        TypeNode.Named(q) => {
+            return q.parts.count >= 1 && c.front.ast.idents[c.front.ast.at(q.parts, 0) as usize].symbol == symbol;
+        }
+        TypeNode.Missing => { return false; }
+        TypeNode.Constant(_) => { return false; }
+        TypeNode.Optional(inner) => { return namesRegionOutsideParameters(c, inner, symbol, depth); }
+        TypeNode.Array(element, _) => { return namesRegionOutsideParameters(c, element, symbol, depth); }
+        TypeNode.Pointer(_, pointee) => { return namesRegionOutsideParameters(c, pointee, symbol, depth); }
+        TypeNode.Dyn(inner, _, _) => { return namesRegionOutsideParameters(c, inner, symbol, depth); }
+        TypeNode.Reference(_, _, sources, pointee) => {
+            for (s in 0..sources.count) {
+                if (c.front.ast.idents[c.front.ast.at(sources, s) as usize].symbol == symbol) {
+                    return true;
+                }
+            }
+            return namesRegionOutsideParameters(c, pointee, symbol, depth);
+        }
+        // What a function or closure takes is given to it at a call; only what it gives back can hold the region.
+        TypeNode.Function(_, _, result) => { return namesRegionOutsideParameters(c, result, symbol, depth); }
+        TypeNode.FunctionPointer(_, _, result, _) => { return namesRegionOutsideParameters(c, result, symbol, depth); }
+        TypeNode.Generic(name, arguments) => {
+            let inner = astStructNamed(c, name);
+            let regions = if (inner == none()) 0 else c.front.ast.structs[inner as usize].regionParameters.count;
+            for (a in 0..arguments.count) {
+                let argument = c.front.ast.at(arguments, a);
+                if (a < regions && singleName(c, argument) == symbol && lendsRegion(c, inner, a, depth + 1)) {
+                    continue;
+                }
+                if (namesRegionOutsideParameters(c, argument, symbol, depth)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+    }
+}
+
+/// Whether `symbol` names a function, not a type: `f {}` is then a call (ADR 0356 §2.2).
+fn namesFunction(c: borrow mut Checker, symbol: u32) -> Result<bool, AllocError> {
+    match (c.item(symbol)) {
+        Entity.Struct(_) => { return Ok(false); }
+        _ => {}
+    }
+    return match (c.lookup(symbol)?) {
+        Entity.Function(_) => Ok(true),
+        _ => Ok(false),
+    };
+}
+
+/// The syntax of `f<…>() {}`: a call of the name `name` whose only argument is an empty trailing block.
+fn emptyBlockCall(c: borrow mut Checker, name: u32, typeArguments: Range, span: Span) -> Result<u32, AllocError> {
+    let block = c.front.ast.addStmt(StmtNode.Block(emptyRange()), span.end, span.end)?;
+    c.front.ast.closures.push(Closure {
+        parameters: emptyRange(),
+        block: block,
+        body: none(),
+        isMove: false,
+        isAsync: false,
+        isTrailing: true,
+    })?;
+    let closure = c.front.ast.addExpr(
+        ExprNode.Closure(truncate<u32>(c.front.ast.closures.length - 1)),
+        span.end,
+        span.end,
+    )?;
+    let callee = c.front.ast.addExpr(ExprNode.Name(name, typeArguments), span.start, span.end)?;
+    let arguments = c.front.ast.list(one(closure)?)?;
+    return c.front.ast.addExpr(ExprNode.Call(callee, arguments), span.start, span.end);
+}

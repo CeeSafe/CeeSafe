@@ -1,12 +1,21 @@
 # ADR 0356 — Trailing closures: `f(x) { … }`, a call's last closure written after it
 
-- Status: **Proposed**, 2026-12-15. Raised by the owner for CeeUI ("SwiftUI is concise and clear. Most users are well
+- Status: **Accepted** by the owner, 2026-12-15 ("Yes, I accept ADRs 0356 and 0357 with these recommendations"), §5's
+  questions as recommended: the paren-less form, and no `;` after a statement that ends with a block. Proposed the
+  same day. Raised by the owner for CeeUI ("SwiftUI is concise and clear. Most users are well
   versed in it. So I would prefer to adopt it."; "Go ahead with the ADRs"). One of two: ADR 0357 (builder blocks)
   needs this one, and this one stands without 0357.
 - Scope: grammar.md §2 and §2.1 (`Postfix`, `Primary`, the struct-literal note), type-system.md §36.2 (a literal's
   forms), formatting.md (where the block goes), the parser, the checker's call rules (src/check), `ceesafec fmt`,
   diagnostics.md (one new code), the guide, the book and the corpus.
 - No change to closures' types, captures, loans or C: a trailing block *is* a closure literal, written elsewhere.
+
+**Implemented in 0.95.96, 2026-12-15** (grammar.md §2, §2.1; type-system.md §36.2; formatting.md §4, §6;
+src/syntax/parser.cee, src/check/builder.cee, src/formatting). Where the implementation settles what the text left
+open: (1) the diagnostic is **N0370**, not N0410: N0400–N0499 are warnings (diagnostics.md). (2) A statement that
+ends with `Name {}` (a struct literal to the parser, a call when `Name` is a function) needs no `;` either. (3) The
+formatter's token check (formatting.md §6) does not compare a `;` that follows a `}`, which is the one it removes;
+the tree check still holds every statement in place.
 
 ## 1. Context
 
@@ -44,7 +53,7 @@ N0214 for `break` and `continue`. It works for functions, methods (`ui.nest(styl
 
 The parameter must be of a closure or function type taking **no parameters**, or one ADR 0357 names (a builder
 closure, whose one parameter is not written). Any other, a call with no parameter left for the block, or a
-parameter that is not a function type is **N0410**: "a trailing block is a closure with no parameters; write this
+parameter that is not a function type is **N0370**: "a trailing block is a closure with no parameters; write this
 one in the parentheses, `(x) => { … }`". A `move` closure (§36.5) and an `async` one (§40.3) are written in the
 parentheses too.
 
@@ -91,7 +100,7 @@ both forms stay, and the formatter keeps the one written.
   function, N0200.
 - A trailing block takes no parameters. A closure with parameters is still written in the parentheses; ADR 0357's
   builder blocks are the one exception, and their parameter has no name to write.
-- **N0410** (new): a trailing block given to a parameter that does not take a closure without parameters (§2.1).
+- **N0370** (new): a trailing block given to a parameter that does not take a closure without parameters (§2.1).
 
 ### Tests (proposed)
 
@@ -99,7 +108,7 @@ both forms stay, and the formatter keeps the one written.
   returned from one; `?` inside one; `.m()`, `?` and `!` after one, and `.m()` on the next line; the paren-less form;
   `Name {}` as a struct literal and as a call; the same output in C.
 - parse-fail: `f { … }(x)`, `f { … }[0]`, `await f(x) { … }` (N0100).
-- check-fail: a block for a parameter that takes a parameter, for none, for a non-function (N0410); `break` in one
+- check-fail: a block for a parameter that takes a parameter, for none, for a non-function (N0370); `break` in one
   (N0214).
 - fmt: the block's placement; a written `;` after it removed; `() => { … }` left as written.
 
@@ -112,7 +121,5 @@ both forms stay, and the formatter keeps the one written.
 
 ## 5. Questions for the owner
 
-1. The paren-less form (§2.2): `VStack { … }` as SwiftUI writes it (recommended), or only `VStack() { … }`, which
-   needs no lookahead and no check of what the name is.
-2. The `;` after a statement that ends with a block (§2.3): not needed (recommended, as after `if`), or always
-   written.
+1. The paren-less form (§2.2): answered, `VStack { … }` as SwiftUI writes it.
+2. The `;` after a statement that ends with a block (§2.3): answered, not needed.

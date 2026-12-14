@@ -1,0 +1,202 @@
+// ADR 0357: a builder body draws each expression statement's value into its target when the statement ends:
+// `e;` is `e.draw(mut ui);`, for the method that `@builder(draw)` names on the target's struct. Through `if`,
+// `match`, `for` and `while`; not a `void` call, a `let`, `let _ =` or a `defer`. A container keeps its content
+// closure, a `@builder fn(…)` parameter given as a trailing block whose parameter takes the target's name (§2.3), and
+// draws it later: the struct lends the frame's region (§2.6). A component is a struct with a `@builder fn draw`.
+// A button keeps its action and runs it from `draw`. A second builder, an HTML writer, shows nothing is UI's.
+
+@builder(draw)
+struct Frame<region r> {
+    out: borrow mut(r) Vector<u8>;
+    depth: u32;
+    clicked: u32;
+
+    fn put(borrow mut this, s: StringView) {
+        for (i in 0..this.depth) {
+            this.out.push(' ')!;
+        }
+        for (b in s.bytes()) {
+            this.out.push(b)!;
+        }
+        this.out.push('\n')!;
+    }
+}
+
+struct Label<region r> {
+    text: StringView<r>;
+    isBold: bool;
+
+    fn bold(this) -> Label<r> {
+        var s = this;
+        s.isBold = true;
+        return s;
+    }
+
+    fn draw<region f>(this, ui: borrow mut Frame<f>) {
+        if (this.isBold) {
+            ui.put("*bold*");
+        }
+        ui.put(this.text);
+    }
+}
+
+fn Text<region r>(text: StringView<r>) -> Label<r> => Label { text: text, isBold: false };
+
+struct Press<region r> {
+    title: StringView<r>;
+    id: u32;
+    action: borrow mut(r) fn();
+
+    fn draw<region f>(this, ui: borrow mut Frame<f>) {
+        ui.put(this.title);
+        if (ui.clicked == this.id) {
+            (this.action)();
+        }
+    }
+}
+
+fn Button<region r>(title: StringView<r>, id: u32, action: borrow mut(r) fn()) -> Press<r> =>
+    Press { title: title, id: id, action: action };
+
+struct Stack<region r, region f> {
+    content: borrow mut(r) fn(borrow mut Frame<f>);
+    gap: u32;
+
+    fn spacing(this, gap: u32) -> Stack<r, f> {
+        var s = this;
+        s.gap = gap;
+        return s;
+    }
+
+    fn draw(this, ui: borrow mut Frame<f>) {
+        ui.put("{");
+        ui.depth += this.gap;
+        (this.content)(mut ui);
+        ui.depth -= this.gap;
+        ui.put("}");
+    }
+}
+
+fn VStack<region r, region f>(content: borrow mut(r) @builder fn(borrow mut Frame<f>)) -> Stack<r, f> =>
+    Stack { content: content, gap: 1 };
+
+struct Row<region r> {
+    name: StringView<r>;
+    count: u32;
+
+    @builder fn draw<region f>(this, ui: borrow mut Frame<f>) {
+        Text(this.name).bold();
+        match (this.count) {
+            0 => { Text("none"); }
+            _ => { Text("some"); }
+        }
+    }
+}
+
+struct App {
+    saves: u32;
+    showBadge: bool;
+
+    fn save(borrow mut this) {
+        this.saves += 1;
+    }
+}
+
+@builder fn screen<region f>(app: borrow mut App, ui: borrow mut Frame<f>) {
+    VStack {
+        Text("Contacts").bold();
+        if (app.showBadge) {
+            Text("badge");
+        } else {
+            Text("no badge");
+        }
+        VStack {
+            ui.put("drawn directly");
+            Row { name: "Ann", count: 0 };
+            Row { name: "Bo", count: 2 };
+        }
+            .spacing(2);
+        var k = 0;
+        while (k < 2) {
+            Text("line");
+            k += 1;
+        }
+        let _ = Text("kept, not drawn");
+        app.save();
+        Button("Save", 1) { app.save(); }
+        Button("Cancel", 2) { app.save(); }
+    }
+        .spacing(1);
+    defer ui.put("deferred, not drawn");
+}
+
+@builder(write)
+struct Html {
+    text: String;
+}
+
+struct Tag<region r> {
+    name: StringView<r>;
+    content: borrow mut(r) fn(borrow mut Html);
+
+    fn write(this, html: borrow mut Html) {
+        html.text.format($"<{this.name}>")!;
+        (this.content)(mut html);
+        html.text.format($"</{this.name}>")!;
+    }
+}
+
+struct Words<region r> {
+    text: StringView<r>;
+
+    fn write(this, html: borrow mut Html) {
+        html.text.append(this.text)!;
+    }
+}
+
+fn tag<region r>(name: StringView<r>, content: borrow mut(r) @builder fn(borrow mut Html)) -> Tag<r> =>
+    Tag { name: name, content: content };
+
+fn words<region r>(text: StringView<r>) -> Words<r> => Words { text: text };
+
+@builder fn page(html: borrow mut Html) {
+    tag("ul") {
+        for (item in ["one", "two"]) {
+            tag("li") { words(item); }
+        }
+    }
+}
+
+fn main() {
+    var bytes = Vector<u8>.create();
+    var ui = Frame { out: borrow mut bytes, depth: 0, clicked: 1 };
+    var app = App { saves: 0, showBadge: true };
+    screen(mut app, mut ui);
+    Console.write(StringView.fromUtf8(bytes.view()) ?? "?");
+    Console.writeLine(app.saves); // 2: the call, and the clicked button's action
+    var html = Html { text: String.create() };
+    page(mut html);
+    Console.writeLine(html.text.view());
+}
+
+// expect-stdout: {
+// expect-stdout:  *bold*
+// expect-stdout:  Contacts
+// expect-stdout:  badge
+// expect-stdout:  {
+// expect-stdout:    drawn directly
+// expect-stdout:    *bold*
+// expect-stdout:    Ann
+// expect-stdout:    none
+// expect-stdout:    *bold*
+// expect-stdout:    Bo
+// expect-stdout:    some
+// expect-stdout:  }
+// expect-stdout:  line
+// expect-stdout:  line
+// expect-stdout:  Save
+// expect-stdout:  Cancel
+// expect-stdout: }
+// expect-stdout: deferred, not drawn
+// expect-stdout: 2
+// expect-stdout: <ul><li>one</li><li>two</li></ul>

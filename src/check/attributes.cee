@@ -57,9 +57,14 @@ fn processStructAttributes(c: borrow mut Checker, item: u32, s: u32) -> Result<v
         c,
         attributes,
         "a struct",
-        "repr align noncopy context threadSafe interiorMutable derive",
+        "repr align noncopy context threadSafe interiorMutable derive builder",
         mut known,
     )?;
+    for (attribute in known.view()) {
+        if (sameText(attributeName(c, attribute), "builder")) {
+            readBuilderTarget(c, item, attribute)?; // ADR 0357 §2.1
+        }
+    }
     for (attribute in known.view()) {
         if (!sameText(attributeName(c, attribute), "interiorMutable")) {
             continue;

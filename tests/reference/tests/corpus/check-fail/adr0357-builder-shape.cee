@@ -1,0 +1,51 @@
+// ADR 0357 §2.1, §2.2: a `@builder` function takes exactly one `borrow mut` parameter of a builder target and returns
+// nothing (N0371); `@builder` on a function type is for a parameter's type only (N0371). A statement's value that
+// has no drawing method, or whose method returns a value, is N0372, a `Result` included.
+@builder(draw)
+struct Frame {
+    lines: u32;
+}
+
+struct Mark {
+    n: u32;
+
+    fn draw(this, f: borrow mut Frame) {
+        f.lines += this.n;
+    }
+}
+
+struct Counted {
+    fn draw(this, f: borrow mut Frame) -> u32 => f.lines;
+}
+
+struct Plain {
+    n: u32;
+}
+
+struct Holder {
+    run: @builder fn(borrow mut Frame); // error[N0371]
+}
+
+fn mark(n: u32) -> Mark => Mark { n: n };
+
+fn fallible() -> Result<u32, u32> => Ok(1);
+
+@builder fn none(n: u32) {} // error[N0371]
+
+@builder fn two(a: borrow mut Frame, b: borrow mut Frame) {} // error[N0371]
+
+@builder fn gives(f: borrow mut Frame) -> u32 { // error[N0371]
+    return 1;
+}
+
+@builder fn body(f: borrow mut Frame) {
+    mark(1);
+    Plain { n: 1 }; // error[N0372]
+    Counted {}; // error[N0372]
+    fallible(); // error[N0372]
+}
+
+fn main() {
+    var f = Frame { lines: 0 };
+    body(mut f);
+}

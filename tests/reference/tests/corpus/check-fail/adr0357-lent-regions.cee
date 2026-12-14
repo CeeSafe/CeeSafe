@@ -1,0 +1,52 @@
+// ADR 0357 §2.6: a struct's region that its fields name only in a closure's parameter types is lent: a value of the
+// struct holds no loan under it, so `keep.run(mut out)` stores nothing from `keep` into `out`, and a closure made for
+// the call may be kept in it. A region that a field also names elsewhere, a view or a closure's result, is not lent:
+// `this` may then store its loans into `out`, and the closure made for the call does not live long enough (N0272).
+struct Out<region f> {
+    text: StringView<f>;
+}
+
+struct Keep<region r, region f> {
+    body: borrow mut(r) fn(borrow mut Out<f>);
+
+    fn run(this, out: borrow mut Out<f>) {
+        (this.body)(mut out);
+    }
+}
+
+struct KeepAndView<region r, region f> {
+    body: borrow mut(r) fn(borrow mut Out<f>);
+    seen: StringView<f>;
+
+    fn run(this, out: borrow mut Out<f>) {
+        (this.body)(mut out);
+    }
+}
+
+struct Give<region r, region f> {
+    make: borrow mut(r) fn(borrow Out<f>) -> StringView<f>;
+
+    fn run(this, out: borrow mut Out<f>) {}
+}
+
+fn keeps<region f>(out: borrow mut Out<f>) {
+    var calls = 0;
+    Keep { body: (o) => { calls += 1; } }.run(mut out);
+    Console.writeLine(calls);
+}
+
+fn viewed<region f>(out: borrow mut Out<f>) {
+    var calls = 0;
+    KeepAndView { body: (o) => { calls += 1; }, seen: out.text }.run(mut out); // error[N0272]
+}
+
+fn given<region f>(out: borrow mut Out<f>) {
+    var calls = 0;
+    let made: borrow mut fn(borrow Out<f>) -> StringView<f> = (o) => {
+        calls += 1;
+        return "made";
+    };
+    Give { make: made }.run(mut out); // error[N0272]
+}
+
+fn main() {}

@@ -62,7 +62,8 @@ fn isAttributeWord(name: Slice<u8>) -> bool =>
             name,
             "align",
         ) || sameText(name, "noncopy") || sameText(name, "placed") || sameText(name, "callback") ||
-        sameText(name, "cfg") || sameText(name, "test") || sameText(name, "derive") || sameText(name, "into");
+        sameText(name, "cfg") || sameText(name, "test") || sameText(name, "derive") || sameText(name, "into") ||
+        sameText(name, "builder");
 
 /// Reports repeated attributes and unknown ones (N0290), and returns those named in `known` (KnownAttributes).
 fn knownAttributes(
@@ -162,10 +163,24 @@ fn boundOf(c: borrow Checker, callable: u32) -> u32 {
 /// The effect list of a function type's attributes (ResolveFunctionType's loop), or allEffects without one.
 fn functionTypeEffects(c: borrow mut Checker, attributes: Range) -> Result<u32, AllocError> {
     var known = Vector<u32>.create();
-    let words = "effects";
+    let words = "effects builder";
     knownAttributes(c, attributes, "a function type", words, mut known)?;
+    let builderAllowed = c.builderTypeAllowed;
+    c.builderTypeAllowed = false; // not a function type inside this one
     var effects = allEffects();
     for (attribute in known.view()) {
+        if (sameText(attributeName(c, attribute), "builder")) {
+            // ADR 0357 §2.1: only a parameter's function type, where a closure literal is written for it.
+            let a = c.front.ast.attributes[attribute as usize];
+            if (!builderAllowed || a.hasParentheses) {
+                var message = Vector<u8>.create();
+                appendText(mut message, if (a.hasParentheses) "'@builder' on a function type takes no arguments"
+                    else "'@builder' is written on a function's or method's parameter type, where a closure is given")?;
+                appendText(mut message, " (ADR 0357 §2.1)")?;
+                c.error(builderShape(), a.start, a.end, message)?;
+            }
+            continue;
+        }
         effects = effectList(c, attribute)?;
     }
     return Ok(effects);
@@ -377,7 +392,7 @@ fn checkNoPollAttribute(c: borrow mut Checker, known: Slice<u32>) -> Result<void
 }
 
 fn processFunctionAttributesOf(c: borrow mut Checker, f: u32) -> Result<void, AllocError> {
-    let words = "export effects effectsOf context callback constant cfg test noPoll outOfLine";
+    let words = "export effects effectsOf context callback constant cfg test noPoll outOfLine builder";
     var known = Vector<u32>.create();
     let attributes = c.front.ast.functions[f as usize].attributes;
     knownAttributes(c, attributes, "a function", words, mut known)?;
@@ -598,7 +613,7 @@ fn processMethodAttributes(c: borrow mut Checker, s: u32) -> Result<void, AllocE
             let fileToSet = methodFileOf(c, member, savedFile);
             c.setFile(fileToSet);
         }
-        let words = "effects effectsOf context placed constant test into noPoll outOfLine";
+        let words = "effects effectsOf context placed constant test into noPoll outOfLine builder";
         var known = Vector<u32>.create();
         let attributes = c.front.ast.functions[member as usize].attributes;
         knownAttributes(c, attributes, "a method", words, mut known)?;

@@ -306,6 +306,13 @@ fn checkProgramWith(
         recordedPackages: records.recordedPackages,
         qualifyRoot: records.qualifyRoot,
         lintAll: records.lintAll,
+        builderTargets: Vector<BuilderTarget>.create(),
+        builderClosures: Vector<u32>.create(),
+        builderTarget: none(),
+        builderMethod: none(),
+        builderTypeAllowed: false,
+        precheckedSyntax: none(),
+        precheckedValue: none(),
         unusedResults: Vector<u32>.create(),
         unfinishedAppenders: Vector<u32>.create(),
         copiedChanges: Vector<u32>.create(),
@@ -916,7 +923,9 @@ fn declareFunctionCore(c: borrow mut Checker, f: u32, owner: u32, environment: R
     var seen = Vector<u32>.create();
     for (k in 0..decl.parameters.count) {
         let p = c.front.ast.parameters[c.front.ast.at(decl.parameters, k) as usize];
+        c.builderTypeAllowed = true; // `@builder fn(…)` (ADR 0357 §2.1): a parameter's function type only
         let t = c.resolveType(p.typ, false)?;
+        c.builderTypeAllowed = false;
         let id = c.front.ast.idents[p.name as usize];
         var duplicate = false;
         for (s in seen.view()) {

@@ -1,0 +1,20 @@
+// ADR 0356 §2.1: a trailing block is a closure with no parameters. Given to a parameter whose closure takes one, or
+// to one that is not a function type, it is N0370; `break` cannot leave it (N0214), as any closure.
+fn each(f: borrow fn(i32)) {
+    f(1);
+}
+
+fn take(n: i32) {}
+
+fn spin(f: borrow mut fn()) {
+    f();
+}
+
+fn main() {
+    each { Console.writeLine(1); } // error[N0370]
+    take { Console.writeLine(2); } // error[N0370]
+    loop {
+        spin { break; } // error[N0214]
+        break;
+    }
+}

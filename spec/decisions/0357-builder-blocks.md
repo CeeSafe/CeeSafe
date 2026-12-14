@@ -1,11 +1,23 @@
 # ADR 0357 — Builder blocks: a block whose values are drawn, as SwiftUI's view builders
 
-- Status: **Proposed**, 2026-12-15. Raised by the owner for CeeUI ("SwiftUI is concise and clear. Most users are well
+- Status: **Accepted** by the owner, 2026-12-15 ("Yes, I accept ADRs 0356 and 0357 with these recommendations"), §5's
+  questions as recommended: the target names the method (`@builder(draw)`), a view not drawn is a warning, and lent
+  regions are part of this ADR. Proposed the same day. Raised by the owner for CeeUI ("SwiftUI is concise and clear. Most users are well
   versed in it. So I would prefer to adopt it."; "Go ahead with the ADRs"). Needs ADR 0356 (trailing closures).
 - Scope: grammar.md §2 (an attribute before a parameter's `fn`), type-system.md §28.1 (`@builder`), §36 (a new
   §36.6), §25.6 (flows: a struct's lent regions, §2.6 here), diagnostics.md (N0203's exception; new codes), the
   checker (a rewrite beside ADR 0350's, src/check/builder.cee) and the borrow checker's flow names, the guide, the
   book and the corpus. No NIR, interpreter or C change: a builder block is rewritten into calls the language has.
+
+**Implemented in 0.95.96, 2026-12-15** (type-system.md §25.6, §28.1, §36.6; src/check/builder.cee, body.cee,
+closures.cee, references.cee). Where the implementation settles what the text left open: (1) the codes are
+**N0371** and **N0372** for the errors and **N0410** for the warning: N0400–N0499 are warnings, so the errors take
+the next free codes below them. (2) `@builder` on a function type that is not a parameter's is N0371, not N0290. (3)
+The drawing method is looked up among the value's own methods, not an interface's: an interface method cannot take
+a region parameter (N0216), so a target with a region could not be named there anyway. (4) A lent region is also
+left out of `Self`'s names in the struct's own functions, which a method's receiver reaches through (§25.6); without
+that the receiver kept the region. (5) In a builder body a struct literal is a statement (a component); N0225
+still refuses one elsewhere.
 
 ## 1. Context
 
@@ -73,7 +85,7 @@ A **builder body** is a function body or a closure body whose statements are dra
   values convert both ways.
 
 A builder function or closure returns `void`, and has exactly one target. Otherwise, and for `@builder` elsewhere
-(a field's, a local's or a result's type), **N0411**.
+(a field's, a local's or a result's type), **N0371**.
 
 ### 2.2 The rewrite
 
@@ -89,7 +101,7 @@ statement, as any statement's, so a view may borrow what it shows.
   `app.save();` and `let n = items.len();` are statements as anywhere.
 - `let _ = e;` keeps a value without drawing it.
 - `m` is found and checked as any method call `e.m(mut t)`: a value whose type has no `m` taking `borrow mut T<…>`,
-  or an `m` that returns a value, is **N0412**: "`Label` cannot be drawn into `Ui`: it has no method `draw(this, ui:
+  or an `m` that returns a value, is **N0372**: "`Label` cannot be drawn into `Ui`: it has no method `draw(this, ui:
   borrow mut Ui<…>)`; keep it with `let _ =`".
 
 ### 2.3 The target's name in a trailing block
@@ -147,7 +159,7 @@ struct ContactRow<region r> {
 
 Outside a builder body, `Text("x");` would make a value and drop it, which compiles today without a word (probe,
 2026-12-15). An expression statement whose value has the drawing method of a builder target the program can see
-(a method `m(this, _: borrow mut T<…>)` of a type with `T` marked `@builder(m)`) is the warning **N0413**: "this
+(a method `m(this, _: borrow mut T<…>)` of a type with `T` marked `@builder(m)`) is the warning **N0410**: "this
 `Label` is made and not drawn: this is not a builder body; mark the function `@builder`, or keep it with
 `let _ =`".
 
@@ -173,9 +185,9 @@ is not in this ADR.
 - The rewrite is the checker's: a builder body is lowered to the method calls that a person would write, so the NIR,
   the interpreter, the C and the debugger see ordinary calls (the probe's C).
 - `@builder` is a new attribute (§28.1): `@builder(m)` on a struct, `@builder` on a function or method, and before a
-  parameter's `fn`. Grammar: `Attribute* 'fn'` in a parameter's type takes `@builder` beside `@effects` (N0290
+  parameter's `fn`. Grammar: `Attribute* 'fn'` in a parameter's type takes `@builder` beside `@effects` (N0371
   elsewhere).
-- New codes: **N0411** (a builder declared wrongly, §2.1), **N0412** (a value that cannot be drawn, §2.2), **N0413**
+- New codes: **N0371** (a builder declared wrongly, §2.1), **N0372** (a value that cannot be drawn, §2.2), **N0410**
   (warning: a view made and not drawn, §2.5). N0203 gains §2.3's exception.
 - §25.6 gains lent regions (§2.6). It only removes flows, so it accepts more programs and rejects none; it is a
   change of the borrow checker and is tested as one (below).
@@ -188,10 +200,10 @@ is not in this ADR.
   `void` call, a `let` and `let _ =` in a body, not drawn; a trailing builder block naming its target; a component
   with a `@builder fn draw`; a button's action run from `draw`; the probe's container that keeps its closure (§2.6);
   an HTML builder; the same output in C.
-- check-fail: N0411 (no target, two targets, a result, `@builder` on a field type), N0412 (no method, a method with
+- check-fail: N0371 (no target, two targets, a result, `@builder` on a field type), N0372 (no method, a method with
   a result, a `Result` statement), N0240 for the outer target in a trailing block, a builder closure literal's
   statement in a nested non-builder closure not drawn (a `void` check).
-- warn: N0413 outside a builder body; none inside one or with `let _ =`.
+- warn: N0410 outside a builder body; none inside one or with `let _ =`.
 - borrow: §2.6's lent region with a stored closure (accepted); a region in a closure's result (still a flow, N0272);
   a lent region of a nested struct.
 
@@ -205,7 +217,6 @@ is not in this ADR.
 
 ## 5. Questions for the owner
 
-1. The method name: chosen by the target, `@builder(draw)` (recommended: an HTML builder may say `write`), or one
-   fixed by the language, as Swift's `buildExpression`.
-2. N0413 (§2.5) as a warning (recommended) or an error.
-3. §2.6 lent regions in this ADR (recommended: containers need them), or a separate ADR first.
+1. The method name: answered, chosen by the target, `@builder(draw)`.
+2. N0410 (§2.5): answered, a warning.
+3. §2.6 lent regions: answered, in this ADR.

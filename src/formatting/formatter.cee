@@ -84,6 +84,7 @@ struct FmtLayout {
     newlineBefore: Vector<bool>;
     blankAllowed: Vector<bool>;
     dropped: Vector<bool>;
+    droppedSemicolons: Vector<u32>; // a `;` after a statement's trailing block (ADR 0356 §2.3), removed by plan
     commaAfter: Vector<bool>;
     tokenLine: Vector<u32>;
     failed: bool; // the tree and the tokens disagree: an internal error
@@ -305,6 +306,7 @@ fn newFmtLayout(source: SourceText, lexed: borrow Lexed) -> Result<FmtLayout, Al
             newlineBefore: Vector<bool>.create(),
             blankAllowed: Vector<bool>.create(),
             dropped: Vector<bool>.create(),
+            droppedSemicolons: Vector<u32>.create(),
             commaAfter: Vector<bool>.create(),
             tokenLine: Vector<u32>.create(),
             failed: false,
@@ -369,6 +371,18 @@ fn utf16Units(bytes: Slice<u8>) -> u32 {
 fn exprFirst(l: borrow mut FmtLayout, ast: borrow Ast, e: u32) -> u32 => l.first(ast.exprSpans[e as usize].start);
 
 fn exprLast(l: borrow mut FmtLayout, ast: borrow Ast, e: u32) -> u32 => l.last(ast.exprSpans[e as usize].end);
+
+/// A call's trailing block (ADR 0356), its last argument, or none.
+fn fmtTrailingBlock(ast: borrow Ast, arguments: Range) -> u32 {
+    if (arguments.count == 0) {
+        return none();
+    }
+    let last = ast.at(arguments, arguments.count - 1);
+    return match (ast.exprs[last as usize]) {
+        ExprNode.Closure(c) => if (ast.closures[c as usize].isTrailing) last else none(),
+        _ => none(),
+    };
+}
 
 fn stmtFirst(l: borrow mut FmtLayout, ast: borrow Ast, s: u32) -> u32 => l.first(ast.stmtSpans[s as usize].start);
 
@@ -1016,7 +1030,18 @@ fn fmtWalkStmt(l: borrow mut FmtLayout, ast: borrow Ast, s: u32) -> Result<void,
             l.addContinuation(first - 1, false, last, priorityInitializer())?;
             fmtWalkExpr(l, ast, value)?;
         }
-        StmtNode.Expression(e) => { fmtWalkExpr(l, ast, e)?; }
+        StmtNode.Expression(e) => {
+            fmtWalkExpr(l, ast, e)?;
+            // A statement that ends with a trailing block needs no `;` (ADR 0356 §2.3): one written is removed.
+            let after = exprLast(l, ast, e) + 1;
+            let endsInBlock = match (ast.exprs[e as usize]) {
+                ExprNode.Call(_, arguments) => fmtTrailingBlock(ast, arguments) != none(),
+                _ => false,
+            };
+            if (endsInBlock && l.isKind(after, TokenKind.Semicolon)) {
+                l.droppedSemicolons.push(after)?;
+            }
+        }
         StmtNode.Value(e) => { fmtWalkExpr(l, ast, e)?; }
         StmtNode.Unsafe(body) => { fmtWalkBlock(l, ast, body)?; }
         _ => {}
@@ -1138,8 +1163,14 @@ fn fmtWalkExpr(l: borrow mut FmtLayout, ast: borrow Ast, e: u32) -> Result<void,
         }
         ExprNode.Call(callee, arguments) => {
             fmtWalkExpr(l, ast, callee)?;
+            // A trailing block (ADR 0356) follows the call's parentheses, or the callee when there are none.
+            let trailing = fmtTrailingBlock(ast, arguments);
+            let listed = if (trailing != none()) arguments.count - 1 else arguments.count;
             let open = exprLast(l, ast, callee) + 1;
-            l.glueBeforeAt(open);
+            let parenthesized = l.isKind(open, TokenKind.OpenParen);
+            if (parenthesized) {
+                l.glueBeforeAt(open);
+            }
             match (ast.exprs[callee as usize]) {
                 ExprNode.Member(_, member) => {
                     // The chain continuation before this member reaches to the call's end.
@@ -1156,15 +1187,18 @@ fn fmtWalkExpr(l: borrow mut FmtLayout, ast: borrow Ast, e: u32) -> Result<void,
                 }
                 _ => {}
             }
-            if (arguments.count > 0) {
+            if (listed > 0) {
                 let container = l.addContainer(open, false, true, priorityList())?;
-                for (k in 0..arguments.count) {
+                for (k in 0..listed) {
                     let argument = ast.at(arguments, k);
                     let first = exprFirst(l, ast, argument);
                     let last = exprLast(l, ast, argument);
                     l.addElement(container, first, last)?;
                     fmtWalkExpr(l, ast, argument)?;
                 }
+            }
+            if (trailing != none()) {
+                fmtWalkExpr(l, ast, trailing)?;
             }
         }
         ExprNode.Member(target, member) => {
@@ -1462,6 +1496,9 @@ fn plan(l: borrow mut FmtLayout) -> Result<void, AllocError> {
     fillBools(mut l.newlineBefore, n + 1)?;
     fillBools(mut l.blankAllowed, n + 1)?;
     fillBools(mut l.dropped, n + 1)?;
+    for (t in l.droppedSemicolons.view()) {
+        l.dropped[t as usize] = true;
+    }
     fillBools(mut l.commaAfter, n + 1)?;
     l.blankAllowed[n] = true; // before the comments that end the file
     for (k in 0..l.unitElements.length) {

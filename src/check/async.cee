@@ -399,6 +399,7 @@ fn checkAsyncScope(c: borrow mut Checker, all: Range, withAllocator: bool, span:
         body: none(),
         isMove: false,
         isAsync: false,
+        isTrailing: false,
     };
     if (body == none() || literal.parameters.count != 1 || literal.block == none() || literal.isMove ||
         literal.isAsync) {

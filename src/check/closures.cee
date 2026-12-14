@@ -292,6 +292,11 @@ fn checkClosureWith(
         // ADR 0209 §6): asking for parameter types here (N0236) would name the wrong thing.
         return c.errorResult(span.start, span.end);
     }
+    let isBuilder = containsU32(c.builderClosures, closure); // given for a `@builder` parameter (ADR 0357 §2.1)
+    let trailing = c.front.ast.closures[closure as usize].isTrailing;
+    if (trailing && isBuilder) {
+        nameTrailingTarget(c, closure, span)?; // its one parameter, named as the target around it (§2.3)
+    }
     let literal = c.front.ast.closures[closure as usize];
     let moveLiteral = isMoveLiteral || moveInto != none();
     // Only the literal its caller names is run-once; literals nested in its body are checked without the mark.
@@ -303,6 +308,10 @@ fn checkClosureWith(
         expected,
     ).pointee else if (expectsFunction) expected else none();
     let parameterCount = literal.parameters.count;
+    if (trailing && !isBuilder && ((callable == none() && given == none() && moveInto == none()) ||
+        (callable != none() && c.types.info(callable).parameters.count != 0))) {
+        return reportTrailingBlock(c, span); // N0370 (ADR 0356 §2.1)
+    }
     if (callable != none() && c.types.info(callable).parameters.count != parameterCount) {
         var message = Vector<u8>.create();
         appendText(mut message, "this closure takes ")?;
@@ -384,6 +393,13 @@ fn checkClosureWith(
     // The body, as the closure's own function: its locals are its own, `return` is its, loops do not reach out.
     let savedFunction = c.function;
     let savedLoop = c.loopDepth;
+    let savedBuilder = builderState(c);
+    if (isBuilder) {
+        let result = if (callable != none()) c.types.info(callable).result else none();
+        enterBuilderClosure(c, names.view(), parameterTypes.view(), result, span)?;
+    } else {
+        setBuilderState(c, noBuilder()); // a closure's statements are its own (ADR 0357 §2.2)
+    }
     c.closureContexts.push(
         ClosureContext { baseDepth: truncate<u32>(c.scopeStarts.length), captures: Vector<HirCapture>.create() },
     )?;
@@ -395,7 +411,8 @@ fn checkClosureWith(
     for (k in firstParameter..parameterLocals) {
         let local = c.hir.functions[function as usize].parameters[k];
         let name = c.hir.locals[local as usize].name;
-        if (c.findLocal(name) != none()) {
+        if (c.findLocal(name) != none() && !(trailing && isBuilder)) {
+            // A trailing builder block's parameter takes its target's name, which it hides (ADR 0357 §2.3).
             let l = c.hir.locals[local as usize];
             var message = Vector<u8>.create();
             appendQuotedName(mut message, c, name)?;
@@ -467,6 +484,7 @@ fn checkClosureWith(
     c.closureContexts.truncate(last);
     c.function = savedFunction;
     c.loopDepth = savedLoop;
+    setBuilderState(c, savedBuilder);
     if (callable == none() && literal.block != none() && (moveLiteral || given != none()) && returnsValue(c, body)) {
         // A spawned body's result is its first `return`'s type; every other `return` must have it (§38.2).
         var returned = Vector<u32>.create();

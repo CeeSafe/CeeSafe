@@ -7,7 +7,14 @@ struct Formatted {
 
 /// The token texts other than commas, and the comment texts, of a file: what formatting must keep.
 fn tokenTexts(text: Slice<u8>, lexed: borrow Lexed, out: borrow mut Vector<Vector<u8>>) -> Result<void, AllocError> {
-    for (t in lexed.tokens.view()) {
+    for (k in 0..lexed.tokens.length) {
+        let t = lexed.tokens[k];
+        if (sameKind(t.kind, TokenKind.Semicolon) && k > 0 && sameKind(
+            lexed.tokens[k - 1].kind,
+            TokenKind.CloseBrace,
+        )) {
+            continue; // a `;` after a trailing block is removed (ADR 0356 §2.3); the tree says nothing else changed
+        }
         if (sameKind(t.kind, TokenKind.StringLiteral) && isRawLiteralAt(text, t.start as usize)) {
             // A raw literal moves with its line (ADR 0074 §2.6): its value is what must not change.
             var value = copyBytes("\"\"\"".bytes())?;

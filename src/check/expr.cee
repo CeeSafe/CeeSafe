@@ -265,6 +265,11 @@ fn genericInstanceNamed(
 }
 
 fn synth(c: borrow mut Checker, e: u32, expected: u32) -> Result<u32, AllocError> {
+    if (e == c.precheckedSyntax && e != none()) {
+        // A builder statement's value, checked before it is drawn (drawStatement, ADR 0357 §2.2).
+        c.precheckedSyntax = none();
+        return Ok(c.precheckedValue);
+    }
     let span = c.front.ast.exprSpans[e as usize];
     if (c.freestanding && hostedOnlyCall(c, e)?) {
         return c.errorResult(span.start, span.end);
@@ -2017,6 +2022,9 @@ fn checkUserCallPrepared(
             values.push(checkClosure(c, closure, parameterType, argumentSpan)?)?;
             suspending = true;
             continue;
+        }
+        if (isBuilderParameter(c, function, k as usize + skip)) {
+            markBuilderArgument(c, argument)?; // ADR 0357 §2.1
         }
         let effectsOf = parameterType != none() && c.types.isClosure(parameterType) &&
             namesEffectsOf(c, function, k as usize + skip);

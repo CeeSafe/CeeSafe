@@ -1,0 +1,78 @@
+// ADR 0356: a trailing block, `f(x) { … }`, is the closure literal `() => { … }` given as the call's last argument.
+// Without other arguments the parentheses may go, `f { … }`; `f {}` is a call when `f` is a function and a struct
+// literal when it is a type. `.m()`, `?` and `!` continue after the block, and a statement that ends with one needs
+// no `;`. Functions, methods, generic functions and results returned from the block.
+
+struct Point {
+    x: i32;
+    y: i32;
+}
+
+struct Empty {}
+
+struct Counter {
+    n: i32;
+
+    fn each(borrow mut this, f: borrow mut fn()) {
+        f();
+        this.n += 1;
+    }
+}
+
+fn twice(f: borrow mut fn()) {
+    f();
+    f();
+}
+
+fn after(n: i32, f: borrow fn() -> i32) -> i32 => n + f();
+
+fn pick<T>(value: T, f: borrow fn() -> bool) -> T? => if (f()) Some(value) else null;
+
+fn parse(f: borrow fn() -> Result<i32, i32>) -> Result<i32, i32> => f();
+
+fn noted(f: borrow mut fn()) -> Counter {
+    f();
+    return Counter { n: 7 };
+}
+
+fn total() -> Result<i32, i32> {
+    let a = parse { return Ok(40); }?;
+    let b = parse() { return Ok(2); }?;
+    return Ok(a + b);
+}
+
+fn main() {
+    var count = 0;
+    twice { count += 1; }
+    twice() { count += 10; };
+    var c = Counter { n: 0 };
+    c.each { count += 100; }
+    c.each() { count += 1000; }
+    Console.writeLine(count); // 1122
+    Console.writeLine(c.n); // 2
+    let k = after(5) { return 2; } + 1;
+    Console.writeLine(k); // 8
+    let limit = 3;
+    let picked = pick<i32>(9) { return limit > 2; } ?? 0;
+    Console.writeLine(picked); // 9
+    Console.writeLine(total()!); // 42
+    let n = noted { count += 1; }
+        .n;
+    Console.writeLine(n); // 7
+    if (after(0) { return 1; } == 1) {
+        Console.writeLine("in a condition");
+    }
+    let p = Point { x: 1, y: 2 };
+    let e = Empty {};
+    let _ = e;
+    Console.writeLine(p.x + p.y); // 3
+}
+
+// expect-stdout: 1122
+// expect-stdout: 2
+// expect-stdout: 8
+// expect-stdout: 9
+// expect-stdout: 42
+// expect-stdout: 7
+// expect-stdout: in a condition
+// expect-stdout: 3

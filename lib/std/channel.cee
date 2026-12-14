@@ -33,8 +33,7 @@ extern "C" {
     fn ceesafe_chan_park(channel: *mut void, node: *mut void, epoch: u64) -> bool;
     @effects()
     fn ceesafe_chan_unpark(channel: *mut void, node: *mut void);
-    @effects()
-    fn ceesafe_async_deadline(ms: u64) -> u64;
+    // ceesafe_async_deadline is lib/core's (async.cee), declared once for every library.
 }
 
 /// A task's place in a channel's queue of waiters: in its frame, which never moves (type-system.md §40.6).

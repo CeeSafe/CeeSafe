@@ -1,0 +1,54 @@
+// Allocation failure in ADR 0352's interpolated strings. tools/fault_sweep.py runs this once to count allocation
+// attempts, then once per attempt with that attempt failing. A `$"…"` allocates nothing until it is formatted into a
+// `String`: `String.format` answers a failed allocation with AllocError, never a panic, and `s.format("{}", line)`
+// appends nothing after a failure. The program prints "consistent" and the step it stopped at, or "consistent complete".
+
+fn kept() -> Result<bool, StringView> {
+    let label = "a text";
+    let n = 12345;
+    let line = $"{label} and {n:>40}"; // 6 + 5 + 40 characters
+    return match (String.format("{}", line)) {
+        Ok(s) => if (s.bytes().length == 51) Ok(true) else Err("kept: wrong length"),
+        Err(_) => Ok(false),
+    };
+}
+
+fn appended() -> Result<bool, StringView> {
+    var s = String.create();
+    for (k in 0usize..40) {
+        let shown = $"{k:02}: a line of text, then a number;"; // 34 bytes
+        match (s.format("{}", shown)) {
+            Ok() => {}
+            Err(_) => {
+                return if (s.bytes().length <= k * 34 + 34) Ok(false) else Err("format: too long after a failure");
+            }
+        }
+    }
+    return if (s.bytes().length == 40 * 34) Ok(true) else Err("format: wrong length");
+}
+
+fn report(step: StringView, outcome: Result<bool, StringView>) -> bool {
+    match (outcome) {
+        Ok(true) => { return true; }
+        Ok(false) => {
+            Console.write("consistent ");
+            Console.writeLine(step);
+            return false;
+        }
+        Err(why) => {
+            Console.write("inconsistent ");
+            Console.writeLine(why);
+            return false;
+        }
+    }
+}
+
+fn main() {
+    if (!report("kept", kept())) {
+        return;
+    }
+    if (!report("appended", appended())) {
+        return;
+    }
+    Console.writeLine("consistent complete");
+}

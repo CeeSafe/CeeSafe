@@ -144,7 +144,7 @@ fn main() {
 ```
 
 ```text
-main.cee:3:32: warning[N0400]: this string prints '{count}' as written (there is no string interpolation): show the value with 'format' (ADR 0350), as Console.formatLine("x = {x}") does, or write it in a call of its own, or '\{' to mean the brace
+main.cee:3:32: warning[N0400]: this string prints '{count}' as written: an interpolated string, with '$' before it, shows the value, as Console.writeLine($"x = {x}") does (ADR 0352); '\{' means the brace
   |
 3 |     Console.writeLine("count = {count}");
   |                                ^^^^^^^

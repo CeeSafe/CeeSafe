@@ -262,7 +262,7 @@ fn main() {
 ```
 
 ```text
-main.cee:5:23: error[N0207]: 'Console.writeLine' can print integers, floats, bools and string views, not '[u8]'
+main.cee:5:23: error[N0207]: 'Console.writeLine' can print integers, floats, bools, string views and values that implement 'Display', not '[u8]'
   |
 5 |     Console.writeLine(bytes.view());
   |                       ^^^^^^^^^^^^

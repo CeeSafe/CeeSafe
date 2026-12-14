@@ -197,13 +197,15 @@ fn main() {
 ```
 
 ```text
-main.cee:8:23: error[N0207]: 'Console.writeLine' can print integers, floats, bools and string views, not 'Order'
+main.cee:8:23: error[N0207]: 'Console.writeLine' can print integers, floats, bools, string views and values that implement 'Display', not 'Order'
   |
 8 |     Console.writeLine(order);
   |                       ^^^^^
 ```
 
-Print the fields, each with its own call, as `show` does in Listing 5-13.
+Print the fields, each with its own call, as `show` does in Listing 5-13, or in one interpolated string:
+`Console.writeLine($"{order.quantity} at {order.unitPrice}");`. To print the struct itself, implement lib/core's
+`Display` for it.
 
 ::: warning Mistake: taking a struct by value to read it
 This is Listing 5-12. It compiles while the struct is Copy, and stops compiling at every caller on the day the

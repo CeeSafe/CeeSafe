@@ -1,0 +1,15 @@
+// ADR 0352 §2.3: an interpolated string borrows what its holes name. It is not returned from the function that
+// writes it (N0244), and a value it names cannot change while it is alive (N0240).
+
+fn escape() -> Interpolation<static> {
+    let n = 5;
+    return $"n={n}"; // error[N0244]
+}
+
+fn main() {
+    var count = 1;
+    let line = $"count={count}";
+    count += 1; // error[N0240]
+    Console.writeLine(line);
+    Console.writeLine(escape());
+}

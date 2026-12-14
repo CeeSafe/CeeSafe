@@ -28,7 +28,7 @@
     },
     "strings": {
       "name": "string.quoted.double.ceesafe",
-      "begin": "\"",
+      "begin": "(?:\\$|\\bc)?\"",
       "end": "\"",
       "patterns": [
         {

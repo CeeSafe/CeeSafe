@@ -244,7 +244,7 @@ and run. The first table is the list that `ceesafec new` writes into `AGENTS.md`
 | `let n = 1;` and later `n = 2;` | `N0211` | `var n = 1;`. A `let` cannot be assigned. | [3.1](./ch03-01-variables) |
 | `bump(n)` for a `borrow mut` parameter | `N0249` | `bump(mut n)`. The parameter's type says `borrow mut`, and the argument says `mut`. | [4.2](./ch04-02-borrowing) |
 | `n as u8` where `n` is an `i32` | `N0208` | `truncate<u8>(n)` to wrap, `saturatingTruncate<u8>(n)` to clamp, `checkedTruncate<u8>(n)` for an optional. `as` converts only when nothing can be lost. | [3.2](./ch03-02-data-types), [20.4](./ch20-04-arithmetic) |
-| `"x = {x}"`, to print a value | the warning `N0400`, and the program prints `{x}` | `Console.write("x = ");` then `Console.writeLine(x);`. There is no string interpolation. | [1.2](./ch01-02-hello-world), [8.2](./ch08-02-strings) |
+| `"x = {x}"`, to print a value | the warning `N0400`, and the program prints `{x}` | `Console.writeLine($"x = {x}");`: the `$` makes it an interpolated string. | [1.2](./ch01-02-hello-world), [8.2](./ch08-02-strings) |
 | `let v = make().view();` and `v` used later | `N0243` | `let s = make();` then `let v = s.view();`. A temporary lasts until the end of its statement. | [4.3](./ch04-03-slices-and-views) |
 | `enum Token { Word(StringView) }`, or a struct with such a field | `N0270` | `enum Token<region r> { Word(StringView<r>) }`. For fixed messages, an enum of reasons and a function that gives each its text. To own the text, a `String`. | [10.3](./ch10-03-regions) |
 | A method with the name of a field | `N0228` | Another name for the method. Fields, methods and static functions of a struct share one set of names. | [5.3](./ch05-03-methods) |

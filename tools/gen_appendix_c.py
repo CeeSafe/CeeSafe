@@ -1166,6 +1166,10 @@ REST_ROWS = [
     ("`TextWriter`, `ByteOrder`, `VectorBytes`, `NumberParsing`, `Formatted`",
      "Text formatted into a fixed buffer without allocating, and the static functions behind the byte and text methods of this appendix.",
      [], link("lib/core", "reference/api/core#struct-textwriter")),
+    ("`Display`, `TextSink`, `FormatSpec`, `Show`, `Interpolation`",
+     "How a value is shown as text: by `format`'s holes, by `Console.writeLine`, and by `$\"…\"`, an interpolated string, "
+     "which is an `Interpolation` that borrows what its holes name.",
+     ["ch08-02"], link("lib/core", "reference/api/core#struct-interpolation")),
     ("`Layout`, `Allocator`, `Volatile<T>`, `MmioPtr`, `Cpu`", "Programs without an operating system: allocators of your own, device registers, the processor.",
      ["ch22-01", "ch22-02"], link("kernel code", "guide/kernel")),
     ("`Crc32`, `Crc32c`, `Adler32`, `Xxh64`, `Sha1`, `Sha256`, `HmacSha256`, `Pbkdf2HmacSha256`, `Md5`, `Aes256Gcm`, `Aes128Gcm`, "

@@ -281,6 +281,7 @@ fn synth(c: borrow mut Checker, e: u32, expected: u32) -> Result<u32, AllocError
             return c.expr(HirExpr.StringConst(value), view, span.start, span.end); // static bytes: no loans (§22.2)
         }
         ExprNode.CStringLiteral(text) => { return checkCStringLiteral(c, text, span); }
+        ExprNode.Interpolation(text) => { return checkInterpolation(c, text, span, expected); } // ADR 0352
         ExprNode.Paren(inner) => {
             let value = synth(c, inner, expected)?;
             c.hir.exprSpans[value as usize] = span;
@@ -1295,6 +1296,10 @@ fn synthCall(
     if (isFormatCall(c, callee, arguments)?) {
         return checkFormat(c, callee, arguments, span); // ADR 0350
     }
+    if (isConsoleDisplay(c, callee, arguments)?) {
+        let kind = consoleWrite(c, callee)?;
+        return checkConsoleDisplay(c, kind, arguments, span); // ADR 0352
+    }
     match (c.front.ast.exprs[callee as usize]) {
         ExprNode.Name(name, typeArguments) => {
             let id = c.front.ast.idents[name as usize];
@@ -2246,7 +2251,22 @@ fn checkBuiltinMemberCall(
         let view = c.types.stringView;
         for (k in 0..count) {
             let argument = c.front.ast.at(arguments, k);
-            texts.push(checkArgument(c, argument, view)?)?;
+            let mark = diagnosticsMark(c);
+            let text = checkArgument(c, argument, view)?;
+            if (diagnosticsMark(c) > mark && count == 1) {
+                // A value that is no text but implements `Display` is shown through it (ADR 0352 §2.4).
+                let argumentSpan = c.front.ast.exprSpans[argument as usize];
+                let again = diagnosticsMark(c);
+                let trial = synth(c, argument, none())?;
+                let shown = diagnosticsMark(c) == again && consoleDisplays(c, c.typeOf(trial), argumentSpan)?;
+                dropDiagnosticsSince(c, again); // the first check's errors stand, once
+                if (shown) {
+                    dropDiagnosticsSince(c, mark);
+                    let kind = if (function == bfConsoleWriteError()) 3u32 else 4u32;
+                    return checkConsoleDisplay(c, kind, arguments, span);
+                }
+            }
+            texts.push(text)?;
         }
         let list = c.hir.list(texts.view())?;
         let voidType = c.types.voidType;
@@ -2262,10 +2282,18 @@ fn checkBuiltinMemberCall(
         if (!c.types.isBottom(t) && !c.types.is(t, TypeKind.Integer) && !c.types.is(t, TypeKind.Float) &&
             !c.types.is(t, TypeKind.Bool) && !c.types.isStringView(t)) {
             let argumentSpan = c.front.ast.exprSpans[argument as usize];
+            if (count == 1 && consoleDisplays(c, t, argumentSpan)?) {
+                // Shown through its `Display` (ADR 0352 §2.4): checked again, as a `format` of it.
+                let kind = if (function == bfConsoleWriteLine()) 2u32 else 1u32;
+                return checkConsoleDisplay(c, kind, arguments, span);
+            }
             var message = Vector<u8>.create();
             appendText(mut message, "'Console.")?;
             appendBytes(mut message, m)?;
-            appendText(mut message, "' can print integers, floats, bools and string views, not ")?;
+            appendText(
+                mut message,
+                "' can print integers, floats, bools, string views and values that implement 'Display', not ",
+            )?;
             appendQuotedType(mut message, c, t)?;
             let typeName = c.typeName(t);
             if (sameText(typeName, "ByteString") || sameText(typeName, "ByteStringView")) {

@@ -58,6 +58,7 @@ fn isFormatCall(c: borrow mut Checker, callee: u32, arguments: Range) -> Result<
     let first = c.front.ast.at(arguments, 0);
     let literal = match (c.front.ast.exprs[first as usize]) {
         ExprNode.StringLiteral(_) => true,
+        ExprNode.Interpolation(_) => true, // ADR 0352 §2.4
         _ => false,
     };
     let owner = formatOwner(c, target)?;
@@ -118,11 +119,17 @@ fn checkFormat(c: borrow mut Checker, callee: u32, arguments: Range, span: Span)
     let line = sameText(memberName, "formatLine") || sameText(memberName, "formatErrorLine");
     let toError = sameText(memberName, "formatError") || sameText(memberName, "formatErrorLine");
     let template = c.front.ast.at(arguments, 0);
-    let templateSpan = c.front.ast.exprSpans[template as usize];
-    let literal = match (c.front.ast.exprs[template as usize]) {
-        ExprNode.StringLiteral(r) => r,
-        _ => Range { start: 0, count: none() },
-    };
+    var templateSpan = c.front.ast.exprSpans[template as usize];
+    var literal = Range { start: 0, count: none() };
+    match (c.front.ast.exprs[template as usize]) {
+        ExprNode.StringLiteral(r) => { literal = r; }
+        ExprNode.Interpolation(r) => {
+            // `$"…"` as the template is the same template (ADR 0352 §2.4): its text starts after the `$`.
+            literal = r;
+            templateSpan = Span { start: templateSpan.start + 1, end: templateSpan.end };
+        }
+        _ => {}
+    }
     if (literal.count == none()) {
         templateError(
             c,
@@ -146,13 +153,7 @@ fn checkFormat(c: borrow mut Checker, callee: u32, arguments: Range, span: Span)
     for (h in 0..holes.length) {
         let hole = holes[h];
         if (hole.nameEnd > hole.nameStart) {
-            var nameBytes = Vector<u8>.create();
-            appendBytes(mut nameBytes, c.front.ast.textOf(literal)[hole.nameStart..hole.nameEnd])?;
-            let symbol = c.intern(StringView.fromUtf8(nameBytes.view()) ?? "")?;
-            let ident = c.front.ast.addIdent(
-                Ident { symbol: symbol, start: hole.start, end: hole.end, missing: false },
-            )?;
-            values.push(c.front.ast.addExpr(ExprNode.Name(ident, emptyRange()), hole.start, hole.end)?)?;
+            values.push(holeValue(c, literal, hole)?)?;
         } else if (next < arguments.count) {
             values.push(c.front.ast.at(arguments, next))?;
             next += 1;
@@ -184,6 +185,25 @@ fn checkFormat(c: borrow mut Checker, callee: u32, arguments: Range, span: Span)
         checkArgumentsLoosely(c, arguments)?;
         return c.errorResult(span.start, span.end);
     }
+    return emitFormat(c, owner, line, toError, target, arguments, pieces, holes, values, span);
+}
+
+/// The block a `format` is rewritten into (ADR 0350 §2.5), checked: `owner` 1 `Console` (`line` adds a line end,
+/// `toError` writes to the standard error), 2 `String`, else the destination `target`; each hole `h` shows
+/// `values[h]`. `arguments` are checked loosely after an error with the destination.
+fn emitFormat(
+    c: borrow mut Checker,
+    owner: u32,
+    line: bool,
+    toError: bool,
+    target: u32,
+    arguments: Range,
+    pieces: borrow Vector<FormatPiece>,
+    holes: borrow Vector<FormatHole>,
+    values: borrow Vector<u32>,
+    span: Span,
+) -> Result<u32, AllocError> {
+    var failed = false;
     // The statements of the block.
     let at = span;
     var statements = Vector<u32>.create();
@@ -275,7 +295,7 @@ fn checkFormat(c: borrow mut Checker, callee: u32, arguments: Range, span: Span)
             continue;
         }
         let h = pieces[p].hole;
-        let shown = showOf(c, runName, values[h as usize], used[h as usize], holes[h as usize], literal)?;
+        let shown = showOf(c, runName, values[h as usize], used[h as usize], holes[h as usize])?;
         if (shown == none()) {
             failed = true;
             continue;
@@ -316,6 +336,36 @@ fn checkFormat(c: borrow mut Checker, callee: u32, arguments: Range, span: Span)
     return c.expr(HirExpr.StmtValue(body), typ, span.start, span.end);
 }
 
+/// The value a hole names, `{name}` or `{a.b.c}`: a name (or `this`) and its fields, spanning the hole.
+fn holeValue(c: borrow mut Checker, literal: Range, hole: FormatHole) -> Result<u32, AllocError> {
+    var path = Vector<u8>.create();
+    appendBytes(mut path, c.front.ast.textOf(literal)[hole.nameStart..hole.nameEnd])?;
+    var value = none();
+    var i: usize = 0;
+    while (i <= path.length) {
+        var j = i;
+        while (j < path.length && path[j] != '.') {
+            j += 1;
+        }
+        let part = StringView.fromUtf8(path[i..j]) ?? "";
+        if (value == none()) {
+            if (sameText(part.bytes(), "this")) {
+                value = c.front.ast.addExpr(ExprNode.This, hole.start, hole.end)?;
+            } else {
+                let symbol = c.intern(part)?;
+                let ident = c.front.ast.addIdent(
+                    Ident { symbol: symbol, start: hole.start, end: hole.end, missing: false },
+                )?;
+                value = c.front.ast.addExpr(ExprNode.Name(ident, emptyRange()), hole.start, hole.end)?;
+            }
+        } else {
+            value = memberOf(c, value, part, Span { start: hole.start, end: hole.end })?;
+        }
+        i = j + 1;
+    }
+    return Ok(value);
+}
+
 /// How the value `value` is shown at `hole`: the call, or none after an error.
 fn showOf(
     c: borrow mut Checker,
@@ -323,7 +373,6 @@ fn showOf(
     value: u32,
     used: u32,
     hole: FormatHole,
-    literal: Range,
 ) -> Result<u32, AllocError> {
     let valueSpan = c.front.ast.exprSpans[value as usize];
     let at = Span { start: hole.start, end: hole.end };
@@ -708,8 +757,16 @@ fn parseHole(
 ) -> Result<bool, AllocError> {
     var i: usize = 0;
     if (i < inside.length && isNameStart(inside[i])) {
-        while (i < inside.length && isNamePart(inside[i])) {
-            i += 1;
+        // A name, or a path of fields (`{user.name}`, `{this.count}`; ADR 0352 §2.2).
+        loop {
+            while (i < inside.length && isNamePart(inside[i])) {
+                i += 1;
+            }
+            if (i + 1 < inside.length && inside[i] == '.' && isNameStart(inside[i + 1])) {
+                i += 1;
+                continue;
+            }
+            break;
         }
         hole.nameStart = base;
         hole.nameEnd = base + i;
@@ -722,7 +779,7 @@ fn parseHole(
             c,
             hole.start,
             hole.end,
-            "a hole is '{}', '{name}' or either with a spec after ':', as '{:x}' or '{total:>8.2}' (ADR 0350 §2.2)",
+            "a hole is '{}', '{name}', '{name.field}' or one of them with a spec after ':', as '{:x}' or '{total:>8.2}' (ADR 0350 §2.2); compute any other value into a local first, or give it to a 'format' call's '{}'",
         )?;
         return Ok(false);
     }

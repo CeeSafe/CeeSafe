@@ -322,8 +322,10 @@ flexible literal is typed as `u32`. Other mismatches are N0207.
   checked against its parameter type.
 - Built-ins:
   - `Console.write(x)` and `Console.writeLine(x)`: `x` is an integer, a float (§35.7), a `bool`, a `StringView`
-    (§22.2) or a `String` place (§23.2), or a reference to one of them; anything else is N0207. `writeLine()` with
-    no argument writes a newline; `write()` is N0209. Both return `void`.
+    (§22.2) or a `String` place (§23.2), or a reference to one of them; a `$"…"` or any other value that implements
+    `Display`, but a `ByteString` (ADR 0231 §2.6), is shown as `Console.format("{}", x)` would (§26.31, ADR 0352), as
+    it is for `Console.writeError(x)` and `writeErrorLine(x)`; anything else is N0207. `writeLine()` with no argument
+    writes a newline; `write()` is N0209. Both return `void`.
   - `Process.exit(code: i32)`: has type *never*.
   - `truncate<T>(e)`: see §7. Exactly one type argument (N0216 for other generic arguments).
   - `panic(message: StringView)` (ADR 0075 §2.8): has type *never*. It panics with the program's message:
@@ -3636,8 +3638,9 @@ ADR 0221's; one that names the first twenty-three does not cover `SymbolicLink`:
     stays two bytes and `0x1A` does not end the input (ADR 0245 §2.5; before 0.95.8 the C runtime's text mode
     dropped each `\r` before `\n` and stopped at `0x1A`). A console keeps the text mode, in which Ctrl+Z ends the
     input; `Console.readLine` takes `\r\n` as a line's end either way.
-- `Console.writeError(text)` and `Console.writeErrorLine(text)` (`text: StringView`) write to
-  standard error; standard output is flushed first, so the two keep their relative order.
+- `Console.writeError(text)` and `Console.writeErrorLine(text)` (`text: StringView`, or since ADR 0352 a value that
+  implements `Display`, §26.31) write to standard error; standard output is flushed first, so the two keep their
+  relative order.
 - `Console.flush()` (ADR 0077) writes what standard output holds buffered, so it survives the process being killed.
   It is hosted only (lib/std's `HostServices.flush`). Standard error is not buffered.
 - `Console.input()`, `Console.output()` and `Console.error()` (ADR 0349 §2.3; lib/std's `HostServices`, hosted):
@@ -5426,7 +5429,7 @@ pipe, a standard stream, a slice or a vector. They are in lib/core, so freestand
   template is a string literal written in the call (N0367). A call `x.format(…)` whose first argument is a string
   literal is always this form; another type's own method named `format` is called with any other first argument.
 - Holes: `{}` takes the next value, in order; `{name}` takes the name `name` in scope where the call stands (a local,
-  a parameter, a constant or a static). After a colon, a spec: a fill character and an alignment (`<` left, `>` right,
+  a parameter, `this`, a constant or a static), and `{name.a.b}` a path of its fields (ADR 0352 §2.2). After a colon, a spec: a fill character and an alignment (`<` left, `>` right,
   `^` centred), `0` (zeros after the sign, up to the width), a width, `.` and a precision (the digits after a float's
   point, rounding its exact value half to even), and `x`, `X` (hexadecimal, lower or upper case), `o`, `b` or `c` (an
   integer as the character it is; U+FFFD for one that is no Unicode scalar value), each if wanted: `{total:*>10.2}`.
@@ -5457,6 +5460,17 @@ pipe, a standard stream, a slice or a vector. They are in lib/core, so freestand
   ```ceesafe
   { var run = FormatRun.start(mut dest); run.put("a "); x.display(mut run, FormatSpec.plain()); run.end() }
   ```
+
+- Interpolated strings (ADR 0352): `$"User: {name}, age: {age}"` (grammar.md §1.6) is a template whose holes name
+  their values: `{name}` or `{name.a.b}`, with a spec as above; a `{}` hole, and one that computes its value
+  (`{a + b}`), are N0367. Its value is lib/core's `Interpolation<r>`, made by `Interpolation.of` over a closure that
+  writes the text and shows each hole as above into a `borrow mut TextOut` (a `TextSink` that passes each piece on to
+  the sink showing the string). It borrows what the holes name
+  (region `r`), allocates nothing, and implements `Display`: a width pads its text as a text (the rest of a spec does
+  not apply); `String.format($"…")` and `String.format("{}", s)` make a `String` of it. Given to `Console.write`,
+  `writeLine`, `writeError` or `writeErrorLine`, it is that `format` itself (`Console.writeLine($"x = {x}")` is
+  `Console.formatLine("x = {x}")`, with no closure); as the template of a `format` it is the same template. It is
+  not returned from the function that writes it, and a value it names cannot change while it lives (§36).
 
 ## 27. Raw pointers and `unsafe` (M8a)
 

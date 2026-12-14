@@ -10,9 +10,9 @@ names and signatures are the compiler's. With the MCP server, `ceesafe_api` look
 
 | Function | Type |
 |---|---|
-| `Console.write(x)`, `Console.writeLine(x)` | `x` an integer, float, `bool`, `StringView` or `String` |
+| `Console.write(x)`, `Console.writeLine(x)` | `x` an integer, float, `bool`, `StringView` or `String`, an interpolated string `$"…"`, or any value whose type implements `Display` |
 | `Console.writeBytes(bytes)` | `bytes: Slice<u8>`, raw bytes to standard output, UTF-8 or not |
-| `Console.writeError(text)`, `Console.writeErrorLine(text)` | `text: StringView`, to standard error |
+| `Console.writeError(text)`, `Console.writeErrorLine(text)` | `text: StringView`, `$"…"` or a `Display` value, to standard error |
 | `Console.read(mut buffer)` | `Result<usize, IoError>`; `0` at the end of input |
 | `Console.readLine(mut line)` | `Result<bool, IoError>`: the next line of input in `line`, a `String`, without its `\n` or `\r\n`; `false` at the end of input |
 | `Console.isTerminal(ConsoleStream.Input)` | `bool`: whether a person types at the stream (`Input`, `Output` or `Error`); `false` for a pipe or a file |

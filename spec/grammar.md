@@ -112,11 +112,15 @@ FloatSuffix = 'f32' | 'f64'
 - **Literal prefixes.** A single letter immediately before `"`, not part of a longer identifier, is a reserved literal
   prefix: N0100 for any but `c`, and for `c` before a raw literal (`c"""`). `b"…"` is not defined: string patterns
   are typed by the scrutinee (ADR 0085 §2.7).
+- `$"..."` is an interpolated string (ADR 0352; `type-system.md` §26.31): a `"..."` literal with the same escapes,
+  whose unescaped braces are holes, `{name}`, `{a.b}` or either with a spec after `:`. `$` must touch the `"`, and is
+  no other token. A raw literal cannot take it (`$"""` is N0100), and a `$"..."` where only a plain literal stands
+  (an `extern` ABI, an attribute's argument, a pattern) is N0100.
 - `'c'`: exactly one Unicode scalar value or one escape. Otherwise N0007. Its value is the scalar value, as an
   integer literal (`type-system.md` §4, M11); it may also be a pattern.
 
-In §2, `StringLiteral` is the token of `"..."`, of a raw `"""` literal and of `c"..."`, and `CharLiteral` that of
-`'c'`.
+In §2, `StringLiteral` is the token of `"..."`, of a raw `"""` literal, of `c"..."` and of `$"..."`, and
+`CharLiteral` that of `'c'`.
 
 ### 1.7 Punctuation and operators
 ```

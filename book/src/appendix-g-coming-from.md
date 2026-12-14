@@ -413,7 +413,7 @@ inheritance, no exception and no null reference. A row names its language where 
 | `switch (x) { case 1: …; break; default: …; }` | `match (x) { 1 => { … } _ => { … } }` | [6.2](./ch06-02-match) |
 | C# `(byte)x`, narrowing | `truncate<u8>(x)`, or `checkedTruncate<u8>(x)` | [20.4](./ch20-04-arithmetic) |
 | C# `Console.WriteLine(x);`, Java `System.out.println(x);`, TypeScript `console.log(x);` | `Console.writeLine(x);` | [1.2](./ch01-02-hello-world) |
-| C# `$"total {x}"`, TypeScript `` `total ${x}` `` | `Console.write("total ");` and then `Console.writeLine(x);` | [1.2](./ch01-02-hello-world) |
+| C# `$"total {x}"`, TypeScript `` `total ${x}` `` | `$"total {x}"`: a hole names a value or field, so `{a + b}` goes into a local first | [1.2](./ch01-02-hello-world) |
 | `a + b` on strings | `s.append(b)!;` on a `String` | [8.2](./ch08-02-strings) |
 | `args[i]` in `main` | `Process.argument(i)`, an optional | [12.1](./ch12-01-arguments) |
 
@@ -500,7 +500,7 @@ In C#, Java or TypeScript and not in CeeSafe:
 - exceptions, `try`, `catch` and `finally`;
 - overloads, default values for parameters and named arguments;
 - properties, events, reflection, and attributes that a program declares;
-- string interpolation, `+` on strings and `ToString()`;
+- `+` on strings, `ToString()`, and interpolation holes that compute (`{a + b}`);
 - generators and `yield`, LINQ's query syntax, and iterator chains;
 - a `Task` or a `Promise` that is stored and awaited later;
 - type tests on a value (`is int`, `instanceof`) and structural typing.

@@ -328,9 +328,27 @@ fn main() {
 hello
 ```
 
-### There is no string interpolation
+### Interpolated strings: `$"…"`
 
-`{x}` in a string is printed as written. When `x` is a name in scope, the compiler warns (N0400):
+A string with `$` before it shows the values its holes name, checked at compile time:
+
+```ceesafe
+fn main() {
+    let name = "Ada";
+    let age = 36;
+    let half = 1.5;
+    Console.writeLine($"User: {name}, age: {age}");
+    Console.writeLine($"hex {age:x}, padded [{age:>5}], half {half:.2}");
+}
+```
+
+```text
+User: Ada, age: 36
+hex 24, padded [   36], half 1.50
+```
+
+Without the `$`, `{x}` in a string is printed as written, and when `x` is a name in scope the compiler warns
+(N0400):
 
 <!-- ceesafe: warns N0400 -->
 ```ceesafe
@@ -341,14 +359,18 @@ fn main() {
 ```
 
 ```text
-main.cee:3:28: warning[N0400]: this string prints '{x}' as written (there is no string interpolation): show the value with 'format' (ADR 0350), as Console.formatLine("x = {x}") does, or write it in a call of its own, or '\{' to mean the brace
+main.cee:3:28: warning[N0400]: this string prints '{x}' as written: an interpolated string, with '$' before it, shows the value, as Console.writeLine($"x = {x}") does (ADR 0352); '\{' means the brace
   |
 3 |     Console.writeLine("x = {x}");
   |                            ^^^
 ```
 
-Show it with `format`, which checks its holes at compile time: `{}` takes the next value, `{x}` the name `x` in
-scope, and a spec after a colon pads, aligns or picks the digits (`{:>8}`, `{:08x}`, `{:.2}`):
+A hole names a value, `{name}` or a field `{user.name}`, and a spec after a colon pads, aligns or picks the digits
+(`{age:>8}`, `{flags:08x}`, `{price:.2}`). A value that is computed, `{a + b}` or `{f()}`, goes into a local first
+(N0367). A `$"…"` allocates nothing: it borrows what it names, and `Console.writeLine` writes it straight out. To
+keep the text, `String.format` makes a `String` (`let s = String.format($"…")?;`).
+
+`format` takes values after the template, `{}` for the next one, and writes to any destination:
 
 ```ceesafe
 fn main() {
@@ -364,9 +386,9 @@ x = 3, half = 1.50, hex = ####ff
 [  mid  ]
 ```
 
-A value of a program's own type is shown when the type implements lib/core's `Display`. `String.format` and a
-`format` into a `String` return a `Result`, as other calls that allocate do; `Console.format` and a `format` into a
-`TextWriter` do not.
+A value of a program's own type is shown when the type implements lib/core's `Display`, and `Console.writeLine` then
+prints it too. `String.format` and a `format` into a `String` return a `Result`, as other calls that allocate do;
+`Console.format` and a `format` into a `TextWriter` do not.
 
 ### A multi-line string is a raw `"""` literal
 

@@ -731,7 +731,7 @@ module.exports = grammar({
 
     string_literal: ($) =>
       seq(
-        alias(token(seq(optional("c"), '"')), '"'),
+        alias(token(seq(optional(choice("c", "$")), '"')), '"'), // `c"…"` (ADR 0087), `$"…"` (ADR 0352)
         repeat(choice($.string_content, $.escape_sequence)),
         token.immediate('"'),
       ),

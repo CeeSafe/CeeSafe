@@ -572,6 +572,10 @@ struct AstPrinter {
                 this.out.push('c')?;
                 quote(mut this.out, ast.textOf(value), '"')?;
             }
+            ExprNode.Interpolation(value) => {
+                this.out.push('$')?;
+                quote(mut this.out, ast.textOf(value), '"')?;
+            }
             ExprNode.CharLiteral(value) => {
                 var encoded = Vector<u8>.create();
                 appendUtf8(mut encoded, value)?;

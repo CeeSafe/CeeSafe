@@ -1,0 +1,180 @@
+// Interpolated strings (ADR 0352): `$"User: {name}, age: {age}"` is the template of a `format` (ADR 0350) whose holes
+// name their values. As a value it is lib/core's `Interpolation`, made over a closure that writes the text into a sink:
+//
+//     Interpolation.of((interpolation_out__) => { interpolation_out__.put("User: "); Show.text(mut …, name, …); … })
+//
+// which implements `Display`, so it is shown by `format`, by `Console.writeLine` and by any `T: Display`, and borrows
+// what its holes name without allocating. Given straight to `Console.write`, `writeLine`, `writeError` or
+// `writeErrorLine`, it is that `format` itself (`Console.formatLine("User: {name}, age: {age}")`), with no closure.
+
+/// `$"…"` as a value: the `Interpolation` of its text, checked.
+fn checkInterpolation(c: borrow mut Checker, literal: Range, span: Span, expected: u32) -> Result<u32, AllocError> {
+    var pieces = Vector<FormatPiece>.create();
+    var holes = Vector<FormatHole>.create();
+    var values = Vector<u32>.create();
+    if (!interpolationParts(c, literal, span, mut pieces, mut holes, mut values)?) {
+        return c.errorResult(span.start, span.end);
+    }
+    let at = span;
+    let outName = c.intern("interpolation_out__")?;
+    var statements = Vector<u32>.create();
+    var failed = false;
+    for (p in 0..pieces.length) {
+        if (pieces[p].hole == none()) {
+            statements.push(putOf(c, outName, pieces[p].text.view(), at)?)?;
+            continue;
+        }
+        let h = pieces[p].hole as usize;
+        let shown = showOf(c, outName, values[h], values[h], holes[h])?;
+        if (shown == none()) {
+            failed = true;
+            continue;
+        }
+        statements.push(c.front.ast.addStmt(StmtNode.Expression(shown), at.start, at.end)?)?;
+    }
+    if (failed) {
+        return c.errorResult(span.start, span.end);
+    }
+    let list = c.front.ast.list(statements)?;
+    let block = c.front.ast.addStmt(StmtNode.Block(list), at.start, at.end)?;
+    c.front.ast.closureParameters.push(
+        ClosureParameter { name: identOf(c, outName, at)?, typ: none(), start: at.start, end: at.end },
+    )?;
+    var parameters = Vector<u32>.create();
+    parameters.push(truncate<u32>(c.front.ast.closureParameters.length - 1))?;
+    let range = c.front.ast.list(parameters)?;
+    c.front.ast.closures.push(
+        Closure { parameters: range, block: block, body: none(), isMove: false, isAsync: false },
+    )?;
+    let closure = c.front.ast.addExpr(
+        ExprNode.Closure(truncate<u32>(c.front.ast.closures.length - 1)),
+        at.start,
+        at.end,
+    )?;
+    let made = callOf(c, "Interpolation", "of", one(closure)?, at)?;
+    return synth(c, made, expected);
+}
+
+/// The template of `$"…"` (its text from after the `$`) and the value each hole names. False after an error: N0367
+/// for a bad template, or for a `{}` hole, which has no value to take.
+fn interpolationParts(
+    c: borrow mut Checker,
+    literal: Range,
+    span: Span,
+    pieces: borrow mut Vector<FormatPiece>,
+    holes: borrow mut Vector<FormatHole>,
+    values: borrow mut Vector<u32>,
+) -> Result<bool, AllocError> {
+    let templateSpan = Span { start: span.start + 1, end: span.end };
+    if (!parseTemplate(c, literal, templateSpan, pieces, holes)?) {
+        return Ok(false);
+    }
+    var ok = true;
+    for (h in 0..holes.length) {
+        let hole = holes[h];
+        if (hole.nameEnd > hole.nameStart) {
+            values.push(holeValue(c, literal, hole)?)?;
+            continue;
+        }
+        templateError(
+            c,
+            hole.start,
+            hole.end,
+            "a hole of an interpolated string names its value, '{name}' or '{name:spec}': '{}' takes the next value of a 'format' call (ADR 0352 §2.2)",
+        )?;
+        values.push(none())?;
+        ok = false;
+    }
+    return Ok(ok);
+}
+
+/// Whether `callee(arguments)` is `Console.write`, `writeLine`, `writeError` or `writeErrorLine` of one `$"…"`
+/// (ADR 0352 §2.4). Another value that implements `Display` is found where the call's own check would refuse it
+/// (`consoleDisplays`), so that only such a value is checked twice.
+fn isConsoleDisplay(c: borrow mut Checker, callee: u32, arguments: Range) -> Result<bool, AllocError> {
+    if (arguments.count != 1 || consoleWrite(c, callee)? == 0) {
+        return Ok(false);
+    }
+    return Ok(match (c.front.ast.exprs[c.front.ast.at(arguments, 0) as usize]) {
+        ExprNode.Interpolation(_) => true,
+        _ => false,
+    });
+}
+
+/// Whether a `Console` print of a value of type `t` is shown through its `Display`: a value the built-in cannot print
+/// whose type, or the type it refers to, implements it; not a `ByteString`, whose bytes `writeBytes` writes.
+fn consoleDisplays(c: borrow mut Checker, t: u32, span: Span) -> Result<bool, AllocError> {
+    if (c.types.isBottom(t)) {
+        return Ok(false);
+    }
+    let pointee = if (c.types.is(
+        t,
+        TypeKind.Reference,
+    ) && !c.types.isStringView(t) && !c.types.isSlice(t)) c.types.info(t).pointee else t;
+    if (isByteStringType(c, pointee)) {
+        return Ok(false); // its bytes are written as they are, with `writeBytes` (ADR 0231 §2.6: N0207 says so)
+    }
+    let displayName = c.intern("display")?;
+    return Ok(findMethod(c, pointee, displayName, span)? != none());
+}
+
+/// 1 `Console.write`, 2 `writeLine`, 3 `writeError`, 4 `writeErrorLine`, else 0.
+fn consoleWrite(c: borrow mut Checker, callee: u32) -> Result<u32, AllocError> {
+    var target = none();
+    var member = none();
+    match (c.front.ast.exprs[callee as usize]) {
+        ExprNode.Member(t, m) => {
+            target = t;
+            member = m;
+        }
+        _ => { return Ok(0); }
+    }
+    let name = c.name(c.front.ast.idents[member as usize].symbol);
+    let kind = if (sameText(name, "write")) 1u32 else if (sameText(name, "writeLine")) 2u32
+        else if (sameText(name, "writeError")) 3u32 else if (sameText(name, "writeErrorLine")) 4u32 else 0u32;
+    if (kind == 0 || formatOwner(c, target)? != 1) {
+        return Ok(0);
+    }
+    return Ok(kind);
+}
+
+/// `Console.writeLine($"…")` as `Console.formatLine("…")`, and `Console.writeLine(value)` of a `Display` value as
+/// `Console.formatLine("{}", value)`: the same block, checked. `kind` is consoleWrite's.
+fn checkConsoleDisplay(c: borrow mut Checker, kind: u32, arguments: Range, span: Span) -> Result<u32, AllocError> {
+    let line = kind == 2 || kind == 4;
+    let toError = kind == 3 || kind == 4;
+    let argument = c.front.ast.at(arguments, 0);
+    let argumentSpan = c.front.ast.exprSpans[argument as usize];
+    var pieces = Vector<FormatPiece>.create();
+    var holes = Vector<FormatHole>.create();
+    var values = Vector<u32>.create();
+    let literal = match (c.front.ast.exprs[argument as usize]) {
+        ExprNode.Interpolation(r) => r,
+        _ => Range { start: 0, count: none() },
+    };
+    if (literal.count != none()) {
+        if (!interpolationParts(c, literal, argumentSpan, mut pieces, mut holes, mut values)?) {
+            return c.errorResult(span.start, span.end);
+        }
+    } else {
+        // One `{}` hole, the whole value.
+        pieces.push(FormatPiece { hole: 0, text: Vector<u8>.create() })?;
+        holes.push(FormatHole {
+            start: argumentSpan.start,
+            end: argumentSpan.end,
+            nameStart: 0,
+            nameEnd: 0,
+            plain: true,
+            width: 0,
+            fill: 32,
+            align: 0,
+            precision: -1,
+            radix: 10,
+            upper: false,
+            zeros: false,
+            character: false,
+        })?;
+        values.push(argument)?;
+    }
+    return emitFormat(c, 1, line, toError, none(), emptyRange(), pieces, holes, values, span);
+}

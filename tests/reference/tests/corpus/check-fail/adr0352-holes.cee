@@ -1,0 +1,22 @@
+// ADR 0352 §2.2: a hole of `$"…"` names its value. `{}` has no value to take, and a computed value is N0367 (it goes
+// into a local first); a name not in scope is N0200, a field not there N0230; a spec that does not fit the type, and a
+// type without `Display`, are N0368.
+
+struct Point {
+    x: i32;
+}
+
+fn main() {
+    let name = "Zoë";
+    let a = 1;
+    let b = 2;
+    let p = Point { x: 1 };
+    Console.writeLine($"next {}");     // error[N0367]
+    Console.writeLine($"sum {a + b}"); // error[N0367]
+    Console.writeLine($"{missing}");   // error[N0200]
+    Console.writeLine($"{p.y}");       // error[N0230]
+    Console.writeLine($"{name:x}");    // error[N0368]
+    Console.writeLine($"{p}");         // error[N0368]
+    let kept = $"{a:.2}";              // error[N0368]
+    Console.writeLine(p);              // error[N0207]
+}

@@ -173,7 +173,8 @@ These are not tokens of their own: the compiler reads them as part of a literal 
 | `c"…"` | A C string literal: the compiler adds the zero byte that ends it. | [20.2](./ch20-02-calling-c) |
 | `'c'` | A character literal: one character, whose value is its number as an integer. | [3.2](./ch03-02-data-types) |
 | `\` | Begins an escape in a string or character literal: `\n`, `\r`, `\t`, `\\`, `\"`, `\'`, `\0`, `\{`, `\}`, and `\u{…}` with one to six hexadecimal digits. Any other is `N0006`. Outside a literal `\` is `N0001`. | not in the chapters; [the grammar](https://ceesafe.github.io/CeeSafe/reference/grammar), §1.6 |
-| `{` `}` in a string | The braces themselves. There is no string interpolation: `"x = {x}"` prints `{x}` and warns with `N0400`. `\{` says that the brace is meant. | [1.2](./ch01-02-hello-world), [8.2](./ch08-02-strings) |
+| `$"…"` | An interpolated string: `$"x = {x}"` shows the value of `x`. A hole names a value or a field, with a format after `:` (`{n:08x}`). | [1.2](./ch01-02-hello-world), [8.2](./ch08-02-strings) |
+| `{` `}` in a string | In a plain string, the braces themselves: `"x = {x}"` prints `{x}` and warns with `N0400`. `\{` says that the brace is meant. In `$"…"` they are a hole. | [1.2](./ch01-02-hello-world), [8.2](./ch08-02-strings) |
 | `//` | A comment to the end of the line. | [3.4](./ch03-04-comments) |
 | `///` | A documentation comment for the declaration that follows it. | [3.4](./ch03-04-comments) |
 | `/*` `*/` | A comment that may span lines. It does not nest. | [3.4](./ch03-04-comments) |
@@ -203,9 +204,8 @@ Each row is something that another language has and CeeSafe %ceesafec-version% r
 | `not`, `and`, `or` as words | `!`, `&&`, `\|\|` | [3.2](./ch03-02-data-types) |
 | `0..=n` in an expression | `0..n + 1`: ranges in `for` and in slices are half-open. `..=` is for patterns. | [3.5](./ch03-05-control-flow) |
 | `a + b` on text when the program runs | A `String` and its `append` method. `+` joins text only in the value of a `const` or a `static`. | [8.2](./ch08-02-strings) |
-| `"x = {x}"`, `$"…"`, string interpolation | One call for each piece of text. | [8.2](./ch08-02-strings) |
 | `==` on a struct of yours | `@derive(Equal)` on the struct, or compare the fields. | [20.5](./ch20-05-derives-and-macros) |
-| `#`, `$`, a backtick, as tokens | Nothing: outside a literal or a comment each is `N0001`, an unexpected character. | [the grammar](https://ceesafe.github.io/CeeSafe/reference/grammar), §1.7 |
+| `#`, `$`, a backtick, as tokens | Nothing: outside a literal or a comment each is `N0001`, an unexpected character (`$` right before `"` begins an interpolated string). | [the grammar](https://ceesafe.github.io/CeeSafe/reference/grammar), §1.7 |
 
 The compiler reads `++` as two `+` and finds no expression after them, so the message is that an expression
 was expected:

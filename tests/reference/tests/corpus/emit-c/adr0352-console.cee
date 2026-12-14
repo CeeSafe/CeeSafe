@@ -1,0 +1,7 @@
+// ADR 0352 §2.4: `Console.writeLine($"…")` is `Console.formatLine("…")`, the calls ADR 0350 §2.5 makes: a run over
+// the console, `put` of each piece, `display` of each value with its spec, and no closure and no allocation.
+fn main() {
+    let name = "Ada";
+    let age = 36;
+    Console.writeLine($"User: {name}, age: {age:>4}");
+}

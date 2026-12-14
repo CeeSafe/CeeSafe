@@ -200,38 +200,44 @@ nothing.
 
 ## Mistakes
 
-::: warning Mistake: a number to standard error
-`Console.writeLine` prints numbers and booleans as well as text. `Console.writeError` and
-`Console.writeErrorLine` take text only.
+::: warning Mistake: a struct to standard error
+`Console.writeErrorLine` writes what `Console.writeLine` writes: text, numbers, booleans, and values whose type
+implements `Display`. A struct of your own does not, until you implement it.
 :::
 
-<span class="listing-caption"><strong>Listing 12-29</strong>, <code>main.cee</code>: A number given to <code>Console.writeErrorLine</code>. This does not compile.</span>
+<span class="listing-caption"><strong>Listing 12-29</strong>, <code>main.cee</code>: A struct given to <code>Console.writeErrorLine</code>. This does not compile.</span>
 
 <!-- ceesafe: fail N0205 -->
 ```ceesafe
+struct Found {
+    lines: u32;
+}
+
 fn main() {
-    let count = 3;
-    Console.writeErrorLine(count);
+    let found = Found { lines: 3 };
+    Console.writeErrorLine(found);
 }
 ```
 
 ```text
-main.cee:3:28: error[N0205]: expected 'StringView', found 'i32'
+main.cee:7:28: error[N0205]: expected 'StringView', found 'Found'
   |
-3 |     Console.writeErrorLine(count);
+7 |     Console.writeErrorLine(found);
   |                            ^^^^^
 ```
 
-Build the message in a `String`, which can append a number, and write its view:
+Write the field in an interpolated string:
 
-<span class="listing-caption"><strong>Listing 12-30</strong>, <code>main.cee</code>: The message is built in a <code>String</code> and written to standard error as a view.</span>
+<span class="listing-caption"><strong>Listing 12-30</strong>, <code>main.cee</code>: The message is an interpolated string, written to standard error.</span>
 
 ```ceesafe
+struct Found {
+    lines: u32;
+}
+
 fn main() {
-    let count = 3;
-    var message = String.from("lines found: ")!;
-    message.appendNumber(count)!;
-    Console.writeErrorLine(message.view());
+    let found = Found { lines: 3 };
+    Console.writeErrorLine($"lines found: {found.lines}");
 }
 ```
 
@@ -249,7 +255,7 @@ result or a remark about the run.
 
 ::: details Coming from Rust, C, Go or Python
 `Console.writeErrorLine(text)` is `eprintln!`, `fputs(text, stderr)`, `fmt.Fprintln(os.Stderr, text)` and
-`print(text, file=sys.stderr)`, except that it takes one text and does no formatting. `Process.exit` is
+`print(text, file=sys.stderr)`; `Console.writeErrorLine($"…")` and `Console.formatErrorLine` format. `Process.exit` is
 `std::process::exit`, `exit`, `os.Exit` and `sys.exit`. Returning an `i32` from `main` is C's `return` from
 `main`; unlike Rust, `main` cannot return a `Result`.
 :::
@@ -258,7 +264,7 @@ result or a remark about the run.
 
 - A program has two output streams. `>` in a shell redirects standard output only.
 - `Console.write` and `Console.writeLine` write results to standard output; `Console.writeError` and
-  `Console.writeErrorLine` write text to standard error (`N0205` for anything that is not text).
+  `Console.writeErrorLine` write to standard error (`N0205` for a value that is neither text nor `Display`).
 - Keeping every message in one function made this a change of a few lines.
 - The exit status tells the caller how the run went: `Process.exit(status)`, or an `i32` returned from `main`.
   `lookfor` gives 0 for lines found, 1 for none, 2 for an error.

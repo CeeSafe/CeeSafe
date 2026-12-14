@@ -258,7 +258,7 @@ true
 - `s.add()` starts a chain of appends: `text`, `char`, `number`, `signed`, `hex`, `padded` and `fixed`, then `done()`,
   whose one `?` reports an allocation that failed anywhere in the chain. A chain that never reaches `done()` is
   warning N0408. The same appends exist one at a time, `s.append(…)?` and `s.appendNumber(…)?`, each with its own
-  `?`, and a `Vector<u8>` has `add()` too. There is no string interpolation: `"x = {x}"` is printed as written, and `format` (below) shows values
+  `?`, and a `Vector<u8>` has `add()` too. `"x = {x}"` is printed as written; `$"x = {x}"` and `format` (below) show values
   in a checked template.
 - `length` is in bytes; `s[i]` is a byte (`u8`); `s.bytes()` is a `Slice<u8>`.
 - Slicing (`s[lo..hi]`) checks that both ends fall on character boundaries.
@@ -368,6 +368,30 @@ Ada is at (3, -4) and owes 12.50
 - What runs is ordinary code: the compiler rewrites the call into a `FormatRun` (or `SinkRun`, `WriterTarget`) over the
   destination, then `put` of each piece of text and `display` of each value, borrowed, then `end()`. A value with a
   call in it is computed first, as a call's arguments are.
+
+An interpolated string, `$"…"`, is a template whose holes name their values: `{name}`, `{p.x}`, with a spec after a
+colon. It is a value that borrows them and allocates nothing: `Console.writeLine` writes it, `format` and anything
+that takes a `Display` show it, and `String.format` makes a `String` of it.
+
+```ceesafe
+fn main() {
+    let name = "Ada";
+    let total = 12.5;
+    Console.writeLine($"{name} owes {total:.2}");
+    let line = $"[{name:^9}]";
+    var s = String.create();
+    s.format("{} {}", line, line)!;
+    Console.writeLine(s.view());
+    let kept = String.format("{}", line)!;
+    Console.writeLine(kept.view());
+}
+```
+
+```text
+Ada owes 12.50
+[   Ada   ] [   Ada   ]
+[   Ada   ]
+```
 
 ## Stable references: `SlotMap` and `StableVector`
 

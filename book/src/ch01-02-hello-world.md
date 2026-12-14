@@ -120,8 +120,8 @@ The message names the file, the line and the column, then the code `N0100` and w
 `;` it asks for. `ceesafec explain N0100` says more about any code.
 
 ::: warning Mistake: braces in a string
-A string is printed as it is written. CeeSafe has no string interpolation: `{name}` inside a string is those six
-characters, not the value of `name`.
+A string is printed as it is written: `{name}` inside a plain string is those six characters, not the value of
+`name`. A `$` before the string makes it an interpolated string, which shows the value.
 :::
 
 <span class="listing-caption"><strong>Listing 1-4</strong>, <code>main.cee</code>: The braces are printed. The compiler warns, and the program still runs.</span>
@@ -135,22 +135,20 @@ fn main() {
 ```
 
 ```text
-main.cee:3:31: warning[N0400]: this string prints '{name}' as written (there is no string interpolation): show the value with 'format' (ADR 0350), as Console.formatLine("x = {x}") does, or write it in a call of its own, or '\{' to mean the brace
+main.cee:3:31: warning[N0400]: this string prints '{name}' as written: an interpolated string, with '$' before it, shows the value, as Console.writeLine($"x = {x}") does (ADR 0352); '\{' means the brace
   |
 3 |     Console.writeLine("Hello, {name}!");
   |                               ^^^^^^
 ```
 
-Write the value in a call of its own:
+Put `$` before the string:
 
-<span class="listing-caption"><strong>Listing 1-5</strong>, <code>main.cee</code>: The value printed by its own call.</span>
+<span class="listing-caption"><strong>Listing 1-5</strong>, <code>main.cee</code>: An interpolated string shows the value.</span>
 
 ```ceesafe
 fn main() {
     let name = "Ada";
-    Console.write("Hello, ");
-    Console.write(name);
-    Console.writeLine("!");
+    Console.writeLine($"Hello, {name}!");
 }
 ```
 
@@ -162,8 +160,8 @@ Hello, Ada!
 variables.
 
 ::: details Coming from Rust, C#, TypeScript or Python
-There is no `println!("{}", x)`, `$"{x}"`, `` `${x}` `` or `f"{x}"`. Print each value with its own
-`Console.write` call, or build the text with a `String`, which chapter 8 covers.
+`$"Hello, {name}!"` is CeeSafe as it is C#. For `println!("{}", x)`, `` `${x}` `` or `f"{x}"`, write `$"{x}"`;
+`Console.formatLine` takes values after the template, and chapter 8 covers building text in a `String`.
 :::
 
 ## Summary
@@ -172,6 +170,7 @@ There is no `println!("{}", x)`, `$"{x}"`, `` `${x}` `` or `f"{x}"`. Print each 
 - `Console.writeLine(x)` prints `x` and ends the line; `Console.write(x)` does not end it.
 - `ceesafec run --interp main.cee` runs a program at once; `ceesafec build main.cee` makes an executable.
 - Statements end with `;` (`N0100` if one is missing).
-- Braces in a string are printed as written (`N0400` warns).
+- `$"Hello, {name}!"` shows the values its holes name; in a plain string, braces are printed as written (`N0400`
+  warns).
 
 Next: [a package](./ch01-03-hello-package), which is how programs of more than one file are kept.

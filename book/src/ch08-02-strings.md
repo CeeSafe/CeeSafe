@@ -103,7 +103,8 @@ item -17 costs 3.14, code 00ff [    id]
 Each returns a `Result`. `s.clear()` empties the string and keeps its capacity.
 
 ::: tip Rule
-There is no string interpolation and no format string. Text is built with one call for each piece.
+Text with values in it is one interpolated string, `$"count = {count}"`, or one `format` call,
+`line.format("count = {count}")!`, both checked by the compiler. The calls above build text a piece at a time.
 :::
 
 ## Copies of text
@@ -383,25 +384,27 @@ fn main() {
 ```
 
 ```text
-main.cee:4:26: warning[N0400]: this string prints '{count}' as written (there is no string interpolation): show the value with 'format' (ADR 0350), as Console.formatLine("x = {x}") does, or write it in a call of its own, or '\{' to mean the brace
+main.cee:4:26: warning[N0400]: this string prints '{count}' as written: an interpolated string, with '$' before it, shows the value, as Console.writeLine($"x = {x}") does (ADR 0352); '\{' means the brace
   |
 4 |     line.append("count = {count}")!;
   |                          ^^^^^^^
 ```
 
-Write `line.append("count = ")!;` and then `line.appendNumber(count)!;`.
+Write `line.format("count = {count}")!;`, whose template shows the value, or `line.append("count = ")!;` and then
+`line.appendNumber(count)!;`.
 
 ::: details Coming from Rust
 `String` is `String` and `StringView` is `&str`. A `String` argument is lent to a `StringView` parameter without
 `&` or `.as_str()`. `String.from("…")` is `String::from` and `s.clone()` is `clone`, but each returns a `Result`,
-as `append` does. There is no `format!`, no `to_string()` and no `chars()`. `s[lo..hi]` panics off a character
+as `append` does. `String.format("{x}")` and `String.format($"{x}")` stand for `format!`; there is no `chars()`. `s[lo..hi]` panics off a character
 boundary, as in Rust.
 :::
 
 ::: details Coming from C#, Java, TypeScript, Go or Python
 A string here is not an immutable object that is shared freely. A `String` has one owner and can change; a
 `StringView` is a short borrow of it. `length` counts UTF-8 bytes, not UTF-16 units or characters. There is no
-`+`, no `$"{x}"`, no template literal and no f-string.
+`+` on text. `$"{x}"` is an interpolated string, as in C#, whose holes name values; it stands for a template literal
+and an f-string.
 :::
 
 ::: details Coming from C
@@ -415,8 +418,9 @@ buffer that knows its length and capacity, and `append` cannot write past it.
 - Take a `StringView` as a parameter; a `String` argument is lent to it.
 - Text is UTF-8. `length` is in bytes, `s[i]` is a byte, and `s.bytes()` is a `Slice<u8>`.
 - `String.from(text)!` makes a `String` from a view, and `s.clone()!` makes a second `String` from a first.
-- Build text with `append`, `appendNumber`, `appendFixed`, `appendHex` and `appendPadded`. There is no `+` on
-  text (`N0207`) and no interpolation (`N0400`).
+- Build text with `append`, `appendNumber`, `appendFixed`, `appendHex` and `appendPadded`, or in one checked call
+  with `format`. There is no `+` on text (`N0207`). `$"x = {x}"` shows values; without the `$`, braces are text
+  (`N0400`).
 - `s[lo..hi]` is a view; it panics if an end is inside a character.
 - `==` compares bytes. `contains`, `startsWith`, `endsWith` and `indexOf` search.
 - `trim`, `splitOnce` and `split` give views of parts of the text.

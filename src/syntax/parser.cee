@@ -274,6 +274,37 @@ struct Parser {
         return this.front.diagnostics.error(code, this.file, start, end, message);
     }
 
+    /// Whether `token` is a `$"…"` literal (ADR 0352).
+    fn isInterpolation(borrow this, token: Token) -> bool {
+        if (!sameKind(token.kind, TokenKind.StringLiteral)) {
+            return false;
+        }
+        for (k in this.lexed.interpolations.view()) {
+            if (k == token.data) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /// N0100 when the current token is a `$"…"` where a plain string is written: an ABI, an attribute's argument, a
+    /// pattern.
+    fn plainString(borrow mut this) -> Result<void, AllocError> {
+        let token = this.current();
+        if (!this.isInterpolation(token)) {
+            return Ok();
+        }
+        return this.front.diagnostics.error(
+            expectedToken(),
+            this.file,
+            token.start,
+            token.end,
+            textMessage(
+                "an interpolated string is a value: here the text is a plain string literal, without the '$' (ADR 0352)",
+            )?,
+        );
+    }
+
     /// An error at the current token: "<before><what the current token is><after>".
     fn errorFound(borrow mut this, code: u32, before: StringView, after: StringView) -> Result<void, AllocError> {
         var message = Vector<u8>.create();
@@ -485,6 +516,7 @@ struct Parser {
                     if (this.at(
                         TokenKind.Identifier,
                     ) || this.at(TokenKind.StringLiteral) || this.at(TokenKind.IntLiteral)) {
+                        this.plainString()?;
                         arguments.push(this.parsePrimary()?)?;
                     } else {
                         this.errorFound(
@@ -537,6 +569,7 @@ struct Parser {
         let abiToken = this.current();
         var abi = emptyRange();
         if (this.at(TokenKind.StringLiteral)) {
+            this.plainString()?;
             let token = this.advance();
             abi = this.front.ast.addText(this.lexed.strings[token.data as usize].view())?;
         } else {
@@ -1604,6 +1637,7 @@ struct Parser {
             let start = this.advance().start;
             var abi = emptyRange();
             if (this.at(TokenKind.StringLiteral)) {
+                this.plainString()?;
                 let token = this.advance();
                 abi = this.front.ast.addText(this.lexed.strings[token.data as usize].view())?;
             }
@@ -2299,6 +2333,7 @@ struct Parser {
             }
             TokenKind.StringLiteral => {
                 // `"get"` (ADR 0085 §2.7): typed by the value, a `StringView` or a `Slice<u8>`.
+                this.plainString()?;
                 let literal = this.parsePrimary()?;
                 return this.front.ast.addPattern(PatternNode.Literal(literal), start, this.endFrom(start));
             }
@@ -3501,6 +3536,9 @@ struct Parser {
                     if (k == token.data) {
                         return this.front.ast.addExpr(ExprNode.CStringLiteral(value), token.start, token.end); // ADR 0087 §2.4
                     }
+                }
+                if (this.isInterpolation(token)) {
+                    return this.front.ast.addExpr(ExprNode.Interpolation(value), token.start, token.end); // ADR 0352
                 }
                 return this.front.ast.addExpr(ExprNode.StringLiteral(value), token.start, token.end);
             }

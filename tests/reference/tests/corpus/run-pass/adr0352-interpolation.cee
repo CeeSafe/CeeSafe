@@ -1,0 +1,107 @@
+// ADR 0352: `$"…"`, an interpolated string. Given to `Console.write` and `writeLine` it is that `format`; kept in a
+// `let` it is an `Interpolation` that borrows what its holes name and is shown where a `Display` is taken: `format`'s
+// `{}` (padded as a text to the hole's width), a generic `T: Display`, `Console.writeLine`, `String.format`, and as
+// a `format` template. Holes name a value, `this`, or a path of fields, with ADR 0350's specs; `\{` and `\}` are braces.
+// `Console.writeLine` also prints a program's own `Display` value, computed once (`price()` runs before its text).
+
+struct User {
+    name: String;
+    age: i32;
+    home: Place;
+}
+
+struct Place {
+    city: String;
+}
+
+impl User {
+    fn describe(borrow this) {
+        Console.writeLine($"{this.name} ({this.age}) lives in {this.home.city}");
+    }
+}
+
+struct Money {
+    cents: i64;
+}
+
+impl Display for Money {
+    fn display<S: TextSink>(borrow this, out: borrow mut S, spec: FormatSpec) {
+        let whole = this.cents / 100;
+        let part = this.cents % 100;
+        var text = String.create();
+        text.format("${whole}.{part:02}")!;
+        Show.text(out, text.view(), spec);
+    }
+}
+
+fn price() -> Money {
+    Console.writeLine("price()");
+    return Money { cents: 1205 };
+}
+
+fn framed<T: Display>(value: borrow T) {
+    Console.formatLine("<{}>", value);
+}
+
+fn main() {
+    let name = "Zoë";
+    let age = 42;
+    let ratio = 2.0 / 3.0;
+    let flags: u8 = 0x2D;
+    Console.writeLine($"User: {name}, age: {age}");
+    Console.write($"[{age:>5}|{age:<5}|{age:^5}]");
+    Console.writeLine($" {age:x} {age:X} {age:o} {flags:08b} {age:c}");
+    Console.writeLine($"{ratio} {ratio:.3} {ratio:*>9.2} {name:-^9}");
+    Console.writeLine($"\{not a hole\} {name}");
+    Console.writeLine($"no holes at all");
+    Console.writeLine($"");
+
+    let user = User { name: String.from("Ada")!, age: 36, home: Place { city: String.from("London")! } };
+    user.describe();
+    Console.writeLine($"{user.name}/{user.home.city:>8}/{user.age:03}");
+
+    let line = $"name={name} age={age}";
+    Console.writeLine(line);
+    Console.formatLine("[{}] [{:>20}] [{:.<20}] [{:^20}]", line, line, line, line);
+    framed(line);
+    let kept = String.format("{}", line)!;
+    Console.writeLine(kept.view().length);
+    Console.writeLine(kept);
+
+    var text = String.create();
+    text.format($"age {age}")!;
+    text.format($", name {name}")!;
+    Console.writeLine(text);
+    let made = String.format($"{age:#>6}")!;
+    Console.writeLine(made);
+    var bytes = Vector<u8>.create();
+    bytes.format($"{name}!")!;
+    Console.writeLine(bytes.length);
+
+    let cost = Money { cents: 499 };
+    Console.writeLine(cost);
+    Console.writeLine($"total {cost}, padded [{cost:>8}]");
+    Console.write(price());
+    Console.writeLine("");
+}
+
+// expect-stdout: User: Zoë, age: 42
+// expect-stdout: [   42|42   | 42  ] 2a 2A 52 00101101 *
+// expect-stdout: 0.6666666666666666 0.667 *****0.67 ---Zoë---
+// expect-stdout: {not a hole} Zoë
+// expect-stdout: no holes at all
+// expect-stdout:
+// expect-stdout: Ada (36) lives in London
+// expect-stdout: Ada/  London/036
+// expect-stdout: name=Zoë age=42
+// expect-stdout: [name=Zoë age=42] [     name=Zoë age=42] [name=Zoë age=42.....] [  name=Zoë age=42   ]
+// expect-stdout: <name=Zoë age=42>
+// expect-stdout: 16
+// expect-stdout: name=Zoë age=42
+// expect-stdout: age 42, name Zoë
+// expect-stdout: ####42
+// expect-stdout: 5
+// expect-stdout: $4.99
+// expect-stdout: total $4.99, padded [   $4.99]
+// expect-stdout: price()
+// expect-stdout: $12.05

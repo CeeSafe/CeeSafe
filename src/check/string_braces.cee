@@ -471,12 +471,8 @@ fn braceLiteral(c: borrow mut Checker, scope: borrow BraceScope, file: u32, span
     var message = Vector<u8>.create();
     appendText(mut message, "this string prints '")?;
     appendBytes(mut message, c.fileTexts[file as usize][open..close])?;
-    appendText(
-        mut message,
-        "' as written (there is no string interpolation): show the value with 'format' (ADR 0350), ",
-    )?;
-    appendText(mut message, "as Console.formatLine(\"x = {x}\") does, or write it in a call of its own, ")?;
-    appendText(mut message, "or '\\{' to mean the brace")?;
+    appendText(mut message, "' as written: an interpolated string, with '$' before it, shows the value, as ")?;
+    appendText(mut message, "Console.writeLine($\"x = {x}\") does (ADR 0352); '\\{' means the brace")?;
     c.front.diagnostics.warning(n0400(), file, truncate<u32>(open), truncate<u32>(close), message)?;
     return Ok();
 }

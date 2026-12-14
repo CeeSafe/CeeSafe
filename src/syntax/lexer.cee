@@ -26,6 +26,7 @@ struct Lexed {
     docs: Vector<DocComment>;    // in token order
     comments: Vector<Span>;      // every comment, in source order (for the formatter)
     cStrings: Vector<u32>;       // the `strings` that are `c"…"` literals (ADR 0087 §2.4), in order
+    interpolations: Vector<u32>; // the `strings` that are `$"…"` literals (ADR 0352), in order
 }
 
 fn isIdentStart(c: i32) -> bool => (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';
@@ -125,6 +126,8 @@ struct Lexer {
                 this.lexRawString(text, start, diagnostics)?;
             } else if (c == '"') {
                 this.lexString(text, start, diagnostics)?;
+            } else if (c == '$' && this.ch(text, 1) == '"') {
+                this.lexInterpolation(text, start, diagnostics)?;
             } else if (c == '\'') {
                 this.lexChar(text, start, diagnostics)?;
             } else if (c == ':' && this.ch(text, 1) == ':') {
@@ -492,6 +495,29 @@ struct Lexer {
         return Ok();
     }
 
+    /// `$"…"`, an interpolated string (ADR 0352): a string token from the `$`, whose text the checker reads for its
+    /// holes. It is a one-line literal: `$"""` is N0100, and its raw literal is lexed as a plain one.
+    fn lexInterpolation(
+        borrow mut this,
+        text: Slice<u8>,
+        start: usize,
+        diagnostics: borrow mut Diagnostics,
+    ) -> Result<void, AllocError> {
+        this.pos = start + 1; // the quote
+        if (this.ch(text, 1) == '"' && this.ch(text, 2) == '"') {
+            var message = Vector<u8>.create();
+            appendText(
+                mut message,
+                "an interpolated string is a one-line literal: for several lines, give a raw literal to 'format', as 'Console.format(\"\"\"' does (ADR 0352)",
+            )?;
+            this.error(diagnostics, expectedToken(), start, start + 1, message)?;
+            return this.lexRawString(text, start + 1, diagnostics);
+        }
+        this.lexString(text, start, diagnostics)?;
+        let index = truncate<u32>(this.out.strings.length - 1);
+        return this.out.interpolations.push(index);
+    }
+
     /// A raw literal (grammar.md §1.6, ADR 0074 §2.6): `"""` ends its line; the content is the lines up to one holding
     /// only whitespace and `"""`, whose indentation is removed from each; blank lines are empty, lines are joined by
     /// "\n" (also in a CRLF file), there is no final newline and no escape.
@@ -846,6 +872,7 @@ fn lex(
             docs: Vector<DocComment>.create(),
             comments: Vector<Span>.create(),
             cStrings: Vector<u32>.create(),
+            interpolations: Vector<u32>.create(),
         },
         pendingDoc: Vector<Vector<u8>>.create(),
     };

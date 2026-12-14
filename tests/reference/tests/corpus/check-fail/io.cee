@@ -1,4 +1,6 @@
-// Misuse of files, sockets, the console and program arguments (type-system.md §26).
+// Misuse of files, sockets, the console and program arguments (type-system.md §26). (Since ADR 0352,
+// `Console.writeError` shows a value that implements `Display`, as `Console.write` does: its N0205 line names a
+// `TcpListener`, which is neither, where it named the `i32` 5.)
 fn main() {
     let a = File.open(5); // error[N0205]
     let b = File.open(); // error[N0209]
@@ -13,6 +15,6 @@ fn main() {
     let k = Console.read(buffer[..]); // error[N0205]
     let i = Process.argument("one"); // error[N0205]
     let j: StringView = Process.argument(0); // error[N0205]
-    Console.writeError(5); // error[N0205]
+    Console.writeError(listener); // error[N0205]
     let file: File = 3; // error[N0205]
 }

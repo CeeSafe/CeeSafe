@@ -121,6 +121,7 @@ enum ExprNode {
     FloatLiteral(Range, FloatSuffix), // the digits without separators
     StringLiteral(Range),             // UTF-8
     CStringLiteral(Range),            // `c"…"` (ADR 0087 §2.4): UTF-8 without its NUL
+    Interpolation(Range),             // `$"…"` (ADR 0352): its decoded text; the checker reads its holes from the source
     CharLiteral(u32),
     BoolLiteral(bool),
     NullLiteral,

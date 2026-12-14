@@ -4072,16 +4072,6 @@ static bool cee_wait_windows(int timeout) {
     return any;
 }
 #elif defined(CEE_COSMOOS)
-/* ADR 0353: whether this CosmoOS has SYS_poll, asked once (an empty poll that does not wait). Threads that race to ask
-   get the same answer, so the plain int is enough. Used by ceesafe_rt_io.c's cee_nonblocking too. */
-bool ceesafe_cosmoos_polls(void) {
-    static int known = -1;
-    if (known < 0) {
-        known = cosmo_syscall3(SYS_poll, 0, 0, 0) >= 0 ? 1 : 0;
-    }
-    return known == 1;
-}
-
 /* SYS_poll on the parked tasks' descriptors and the wake pipe, until one is ready, the earliest deadline (`timeout`
    ms, -1 for none) or a wake (ADR 0353 §2.1). A task readied by its descriptor calls again: data, EAGAIN, or the error.
    Beyond SYS_poll's limit a task counts as ready, as on an older CosmoOS. */

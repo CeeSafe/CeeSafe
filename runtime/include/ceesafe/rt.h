@@ -2311,9 +2311,18 @@ void ceesafe_async_wait_readable(int32_t fd);
 /* lib/std's AsyncFd (ADR 0183): whether descriptors are waited for, and a program's own close of one. */
 int32_t ceesafe_async_fd_waits(void);
 #if defined(CEE_COSMOOS)
-/* ADR 0353: whether the CosmoOS kernel has SYS_poll, so that sockets may be non-blocking and the executor waits on
-   readiness (ceesafe_rt_async.c); false on an older CosmoOS, which keeps ADR 0040's executor. */
-bool ceesafe_cosmoos_polls(void);
+#include <cosmo/syscall.h>
+/* ADR 0353: whether the CosmoOS kernel has SYS_poll (120; ENOSYS from an older one), so that sockets may be
+   non-blocking and the executor waits on readiness (ceesafe_rt_async.c); false on an older CosmoOS, which keeps ADR
+   0040's executor. Asked once per file that uses it, with an empty poll that does not wait: here, inline, since a
+   program without async links ceesafe_rt_io.c alone. Threads that race to ask get the same answer. */
+static inline bool ceesafe_cosmoos_polls(void) {
+    static int known = -1;
+    if (known < 0) {
+        known = cosmo_syscall3(120, 0, 0, 0) >= 0 ? 1 : 0;
+    }
+    return known == 1;
+}
 #endif
 void ceesafe_async_fd_closing(int32_t fd);
 /* Async sockets (runtime/hosted/ceesafe_rt_io.c): non-blocking descriptors; a value >= 0, CEE_ASYNC_WOULD_BLOCK, or a

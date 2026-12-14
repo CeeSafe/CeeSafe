@@ -59,6 +59,8 @@
 - [struct FormatRun](#struct-formatrun)
 - [struct WriterTarget](#struct-writertarget)
 - [struct SinkRun](#struct-sinkrun)
+- [struct Interpolation](#struct-interpolation)
+- [struct TextOut](#struct-textout)
 - [interface DerivedEqual](#interface-derivedequal)
 - [struct DerivedEqualElements](#struct-derivedequalelements)
 - [struct TextWriter](#struct-textwriter)
@@ -3291,6 +3293,61 @@ public fn end(this)
 The end of the run: nothing is held.
 
 ### SinkRun.put
+
+```ceesafe
+fn put(borrow mut this, text: StringView)
+```
+
+Implements `TextSink`.
+
+## struct Interpolation
+
+```ceesafe
+public struct Interpolation<region r>
+```
+
+An interpolated string, `$"User: {name}, age: {age}"` (ADR 0352): its text and the values its holes name, shown
+when it is displayed and never kept. The checker makes one from the literal with `of`, over a closure that writes the
+text into a `TextOut`; the closure borrows the values, so nothing is allocated and the value lives no longer than
+they do.
+
+### Interpolation.of
+
+```ceesafe
+public fn of(show: borrow(r) fn(borrow mut TextOut)) -> Interpolation<r>
+```
+
+The interpolation `show` writes (made by the checker for a `$"…"`).
+
+### Interpolation.display
+
+```ceesafe
+fn display<S: TextSink>(borrow this, out: borrow mut S, spec: FormatSpec)
+```
+
+The text; a width pads it as a text (to the left unless the hole says otherwise), and the rest of a spec does
+not apply to it.
+
+Implements `Display`.
+
+## struct TextOut
+
+```ceesafe
+public struct TextOut<region r>
+```
+
+The sink an interpolated string's text is written into: each piece goes to `write`, which passes it on to the sink
+that shows the string. Generic code writes into it as into any `TextSink`.
+
+### TextOut.over
+
+```ceesafe
+public fn over(write: borrow mut(r) fn(StringView)) -> TextOut<r>
+```
+
+A sink that gives each piece of text to `write`.
+
+### TextOut.put
 
 ```ceesafe
 fn put(borrow mut this, text: StringView)

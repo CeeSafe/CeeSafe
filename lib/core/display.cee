@@ -622,3 +622,58 @@ impl FormatTarget<AllocError> for String {
 impl FormatTarget<AllocError> for Vector<u8> {
     fn put(borrow mut this, text: StringView) -> Result<void, AllocError> => this.extend(text.bytes());
 }
+
+/// An interpolated string, `$"User: {name}, age: {age}"` (ADR 0352): its text and the values its holes name, shown
+/// when it is displayed and never kept. The checker makes one from the literal with `of`, over a closure that writes the
+/// text into a `TextOut`; the closure borrows the values, so nothing is allocated and the value lives no longer than
+/// they do.
+public struct Interpolation<region r> {
+    show: borrow(r) fn(borrow mut TextOut);
+
+    /// The interpolation `show` writes (made by the checker for a `$"…"`).
+    public fn of(show: borrow(r) fn(borrow mut TextOut)) -> Interpolation<r> => Interpolation { show: show };
+
+    /// The text, into `out`.
+    fn into<S: TextSink>(borrow this, out: borrow mut S) {
+        var sink = TextOut.over((text) => { out.put(text); });
+        this.show(mut sink);
+    }
+}
+
+impl<region r> Display for Interpolation<r> {
+    /// The text; a width pads it as a text (to the left unless the hole says otherwise), and the rest of a spec does
+    /// not apply to it.
+    fn display<S: TextSink>(borrow this, out: borrow mut S, spec: FormatSpec) {
+        if (spec.width == 0) {
+            this.into(out);
+            return;
+        }
+        var counted: u32 = 0;
+        var counter = TextOut.over((text) => { counted += Show.characters(text.bytes()); });
+        this.show(mut counter);
+        let room = if (spec.width > counted) spec.width - counted else 0;
+        let before = match (spec.align) {
+            2 => room,
+            3 => room / 2,
+            _ => 0u32,
+        };
+        Show.repeat(out, spec.fill, before);
+        this.into(out);
+        Show.repeat(out, spec.fill, room - before);
+    }
+}
+
+/// The sink an interpolated string's text is written into: each piece goes to `write`, which passes it on to the sink
+/// that shows the string. Generic code writes into it as into any `TextSink`.
+public struct TextOut<region r> {
+    write: borrow mut(r) fn(StringView);
+
+    /// A sink that gives each piece of text to `write`.
+    public fn over(write: borrow mut(r) fn(StringView)) -> TextOut<r> => TextOut { write: write };
+}
+
+impl<region r> TextSink for TextOut<r> {
+    fn put(borrow mut this, text: StringView) {
+        this.write(text);
+    }
+}

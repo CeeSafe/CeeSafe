@@ -1,0 +1,26 @@
+(program
+  (fn mark ((n#0: u32)) -> Mark
+    (block
+      (return (new Mark (n n#0)))
+    )
+  )
+  (fn drawn ((f#0: borrow mut Frame)) -> void
+    (block
+      (expr (call Mark.draw (call mark 1:u32):Mark (reborrow-mut f#0)):void)
+    )
+  )
+  (fn main () -> void
+    (block
+      (var f#0: Frame = (new Frame (lines 0:u32)))
+      (expr (call drawn (borrow-mut f#0)):void)
+      (expr (call mark 2:u32):Mark)
+      (expr (call mark 3:u32):Mark)
+      (expr (Console.writeLine (. f#0 lines):u32))
+    )
+  )
+  (fn Mark.draw ((this#0: Mark) (f#1: borrow mut Frame)) -> void
+    (block
+      (+= (*f#1).lines (. this#0 n):u32)
+    )
+  )
+)

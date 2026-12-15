@@ -15,7 +15,10 @@ src/syntax/parser.cee, src/check/builder.cee, src/formatting). Where the impleme
 open: (1) the diagnostic is **N0370**, not N0410: N0400–N0499 are warnings (diagnostics.md). (2) A statement that
 ends with `Name {}` (a struct literal to the parser, a call when `Name` is a function) needs no `;` either. (3) The
 formatter's token check (formatting.md §6) does not compare a `;` that follows a `}`, which is the one it removes;
-the tree check still holds every statement in place.
+the tree check still holds every statement in place. (4) `Name { x, …` and `Name { x }` are struct literals too, as
+Rust's shorthand, which the literal refuses with its own N0100 (`expected ':'`); no block starts with a name and `,`
+or is a name alone. (5) A block given to a call that takes no argument there (`literals { }` for `fn literals()`)
+is one error, N0370, not also N0209.
 
 ## 1. Context
 

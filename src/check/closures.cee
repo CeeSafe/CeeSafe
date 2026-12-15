@@ -310,7 +310,7 @@ fn checkClosureWith(
     let parameterCount = literal.parameters.count;
     if (trailing && !isBuilder && ((callable == none() && given == none() && moveInto == none()) ||
         (callable != none() && c.types.info(callable).parameters.count != 0))) {
-        return reportTrailingBlock(c, span); // N0370 (ADR 0356 §2.1)
+        return reportTrailingBlock(c, expected != none(), span); // N0370 (ADR 0356 §2.1)
     }
     if (callable != none() && c.types.info(callable).parameters.count != parameterCount) {
         var message = Vector<u8>.create();

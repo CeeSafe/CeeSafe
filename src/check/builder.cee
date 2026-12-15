@@ -217,13 +217,25 @@ fn nameTrailingTarget(c: borrow mut Checker, closure: u32, span: Span) -> Result
 }
 
 /// N0370 for a trailing block whose parameter takes parameters, or is no function type (ADR 0356 §2.1).
-fn reportTrailingBlock(c: borrow mut Checker, span: Span) -> Result<u32, AllocError> {
+/// Whether the argument `e` is a trailing block (ADR 0356). A call with one argument more than its function takes,
+/// that one a trailing block, is reported once, as N0370 where the block is checked, and not also as N0209.
+fn isTrailingBlock(c: borrow Checker, e: u32) -> bool => match (c.front.ast.exprs[e as usize]) {
+    ExprNode.Closure(closure) => c.front.ast.closures[closure as usize].isTrailing,
+    _ => false,
+};
+
+fn reportTrailingBlock(c: borrow mut Checker, hasParameter: bool, span: Span) -> Result<u32, AllocError> {
     var message = Vector<u8>.create();
-    appendText(
-        mut message,
-        "a trailing block is a closure with no parameters, and this parameter does not take one; ",
-    )?;
-    appendText(mut message, "write the closure in the parentheses, '(x) => { … }' (ADR 0356 §2.1)")?;
+    if (hasParameter) {
+        appendText(
+            mut message,
+            "a trailing block is a closure with no parameters, and this parameter does not take one; ",
+        )?;
+        appendText(mut message, "write the closure in the parentheses, '(x) => { … }' (ADR 0356 §2.1)")?;
+    } else {
+        appendText(mut message, "a trailing block is the call's last argument, and this call takes no argument ")?;
+        appendText(mut message, "there; remove the block, or end the statement before it with ';' (ADR 0356 §2.1)")?;
+    }
     c.error(trailingBlockShape(), span.start, span.end, message)?;
     return c.errorResult(span.start, span.end);
 }

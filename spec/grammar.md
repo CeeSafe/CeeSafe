@@ -376,9 +376,11 @@ the call `i<k, true, j>(k)`, an error where `i` is not generic: write `(i < k)`;
 compares, since `(` cannot be a generic argument in an expression.
 
 **Struct literals** (M2a): in expression position, an identifier *immediately followed by `{`* is
-a struct literal when the braces are empty or start with a name and `:` (`Point { x: 1 }`, `Empty {}`). This is
-unambiguous in CeeSafe because every `{` that opens a block follows a keyword (`else`, `loop`), a `)` (conditions
-are parenthesised) or a type (`-> T {`), and no statement starts with a name and `:`.
+a struct literal when the braces are empty or start with a name and `:` (`Point { x: 1 }`, `Empty {}`), or with a
+name and `,` or `}` (Rust's shorthand, `Point { x, y }`, which the literal then refuses: N0100, write `x: x`). This
+is unambiguous in CeeSafe because every `{` that opens a block follows a keyword (`else`, `loop`), a `)` (conditions
+are parenthesised) or a type (`-> T {`), no statement starts with a name and `:` or `,`, and no block is a name
+alone (a block ends in a value only as a branch).
 
 **Trailing blocks** (ADR 0356): a `{` right after a call's `)` opens a trailing block, the closure `() => { … }`
 given as the call's last argument: `f(x) { … }` is `f(x, () => { … })`. After a name or a member (`a.b`), a `{` that

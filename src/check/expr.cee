@@ -1967,7 +1967,9 @@ fn checkUserCallPrepared(
     let variadic = syntax.isExtern && syntax.variadicStart != none();
     let arityWrong =
         if (variadic) (arguments.count as usize) < parameterCount else arguments.count as usize != parameterCount;
-    if (arityWrong) {
+    let onlyTheBlock = !variadic && arguments.count as usize == parameterCount + 1 &&
+        isTrailingBlock(c, c.front.ast.at(arguments, arguments.count - 1));
+    if (arityWrong && !onlyTheBlock) {
         var message = Vector<u8>.create();
         appendText(mut message, "'")?;
         if (owner != none()) {

@@ -3564,11 +3564,14 @@ struct Parser {
         _ => false,
     };
 
-    /// At the `{` `offset` tokens ahead: whether braces there are a struct literal's, `{}` or `{ name: …`, and not a
-    /// block (ADR 0356 §2.2). No statement starts with a name and `:`.
+    /// At the `{` `offset` tokens ahead: whether braces there are a struct literal's, `{}`, `{ name: …`, `{ name, …` or
+    /// `{ name }`, and not a block (ADR 0356 §2.2). No statement starts with a name and `:` or `,`, and no block is a
+    /// name alone; the last two are Rust's shorthand, which the struct literal's parser refuses with its own message.
     fn structLiteralAt(borrow this, offset: usize) -> bool =>
         this.peekIs(offset + 1, TokenKind.CloseBrace) ||
-            (this.peekIs(offset + 1, TokenKind.Identifier) && this.peekIs(offset + 2, TokenKind.Colon));
+            (this.peekIs(offset + 1, TokenKind.Identifier) &&
+                (this.peekIs(offset + 2, TokenKind.Colon) || this.peekIs(offset + 2, TokenKind.Comma) ||
+                    this.peekIs(offset + 2, TokenKind.CloseBrace)));
 
     /// `expr` as `await`'s operand, if the chain ended before a `?` or `!` applied the `await`.
     fn endAwait(borrow mut this, expr: u32, awaiting: bool, awaitStart: u32) -> Result<u32, AllocError> {

@@ -12,7 +12,7 @@ fn literals() {
     let b = Point { x: 1, y: 2, z: 3 }; // error[N0230]
     let c = Point { x: 1, x: 2, y: 3 }; // error[N0231]
     let d = Nothing { x: 1 }; // error[N0204]
-    let e = literals { }; // error[N0234]
+    let e = literals { }; // error[N0370] (ADR 0356 §2.2: a function's name before braces is a call with a trailing block; was N0234)
 }
 fn fields(p: Point, n: i32) {
     let a = p.z; // error[N0230]

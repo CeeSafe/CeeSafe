@@ -1,0 +1,30 @@
+// option: out-of-memory panic
+// A format statement under `out-of-memory = "panic"` (ADR 0261) is a `void` block value whose last statement yields
+// the run's `end()!`: lowered as a statement, its yield has no result to go to, and it is a statement too. Inside an
+// `if` or `match` branch it must not be taken for that branch's value. (The C lowering read an empty result stack.)
+fn describe(out: borrow mut String, x: f32, k: i32) -> f32 {
+    out.format("{} ", x);
+    let picked = match (k) {
+        0 => {
+            out.format("zero {} ", k);
+            x
+        }
+        _ => {
+            if (k > 1) {
+                out.format("many");
+            }
+            x * 2.0
+        }
+    };
+    return picked;
+}
+
+fn main() {
+    var s = String.create();
+    let a = describe(mut s, 1.5, 0);
+    let b = describe(mut s, 2.5, 2);
+    Console.writeLine(s.view());
+    Console.writeLine(a + b);
+}
+// expect-stdout: 1.5 zero 0 2.5 many
+// expect-stdout: 6.5

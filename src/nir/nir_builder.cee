@@ -688,6 +688,11 @@ fn lowerStmt(
             // exactly those. Outside any statement they end with the branch, as before.
             let top = b.results.length - 1;
             let result = b.results[top];
+            if (result == none()) {
+                // A `void` block value's, lowered as a statement (lowerExpressionStmt): the value is one too.
+                lowerExpressionStmt(c, n, b, s, value)?;
+                return Ok();
+            }
             let target = localPlace(n, result)?;
             let outer = b.resultTemps[top];
             if (outer == none()) {
@@ -727,8 +732,15 @@ fn lowerExpressionStmt(
     match (c.hir.exprs[e as usize]) {
         HirExpr.StmtValue(statement) => {
             if (c.types.is(typ, TypeKind.Void)) {
-                // A `void` block value, a unit read's included (type-system.md §20.4): only its statement.
-                return lowerStmt(c, n, b, statement);
+                // A `void` block value, a unit read's included (type-system.md §20.4): only its statement. Its branches
+                // yield into no result: an empty slot, so that a `yield` there is not taken for an enclosing `if`'s or
+                // `match`'s (a format statement's `end()!` under `out-of-memory = "panic"`, ADR 0261, is one).
+                b.results.push(none())?;
+                b.resultTemps.push(none())?;
+                lowerStmt(c, n, b, statement)?;
+                b.results.truncate(b.results.length - 1);
+                b.resultTemps.truncate(b.resultTemps.length - 1);
+                return Ok();
             }
         }
         _ => {}

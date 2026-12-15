@@ -115,3 +115,13 @@ Nothing changes on an older CosmoOS, or on any other platform.
    default options fail on CosmoOS, where they work today.
 2. **`setLinger(Some(n))` with `n` above 0.** The proposal is `Unsupported` (§2.1). The alternative is to take it as
    0, which would reset connections that asked to wait, or as off, which would not wait either.
+
+## 6. Implementation (2026-12-15)
+
+- `runtime/hosted/ceesafe_rt_io.c`: `cee_cosmo_setopt` and `cee_cosmo_setint` call `SYS_setsockopt` and turn
+  `ENOSYS` into `EOPNOTSUPP`; `cee_option_set` and `cee_listen_endpoint` use them on CosmoOS (`CEE_COSMO_SETOPT`).
+- CosmoOS PR #587, merged as `316eab9d`, added the call.
+- `c1.py --corpus --sockets` in the guest, against that CosmoOS: 26 of the 29 socket programs pass, where 21 did.
+  `async-tcp-reset` passes, and so does `async-tcp-vectored-reset`, whose vectored send reports the reset, rather
+  than stopping at its vectored write as §4 expected. The three that still fail need
+  `sendfile` (`async-send-file`, `async-send-file-reset`) or a dual-stack IPv6 listener (`async-tcp-ipv6`).

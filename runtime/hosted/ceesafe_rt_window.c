@@ -34335,6 +34335,7 @@ static struct cee_vview *cee_vview_of(int64_t handle) {
     return &cee_vviews[handle - 1];
 }
 
+#if !defined(CEE_WINDOW_NO_NATIVE) && (defined(__APPLE__) || defined(__ANDROID__))
 /* The views placed under `w` (other than `except`): while any is, the window's pixels keep their alpha. */
 static int cee_vview_under(struct cee_window *w, const struct cee_vview *except) {
     int n = 0;
@@ -34345,6 +34346,7 @@ static int cee_vview_under(struct cee_window *w, const struct cee_vview *except)
     }
     return n;
 }
+#endif
 
 static void cee_vview_note(const char *format, ...) {
     const char *path = getenv("CEESAFE_VIDEO_DUMP");

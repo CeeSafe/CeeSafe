@@ -237,6 +237,10 @@ fn appendUsage(out: borrow mut Vector<u8>) -> Result<void, AllocError> {
     appendText(out, "  --interp          (run) interpret the checked NIR (intermediate-representation.md §5)\n")?;
     appendText(
         out,
+        "  --keep-unused     (build, run, test) link the executable with the code nothing uses too (ADR 0360)\n",
+    )?;
+    appendText(
+        out,
         "  --no-placement    (build, run) keep every box on the heap (placement is on by default, optimisations.md §4)\n",
     )?;
     appendText(out, "  --explain-allocations  (build) print where every allocation site's memory comes from\n")?;
@@ -371,6 +375,7 @@ struct Options {
     debugAssertions: u8;        // --debug-assertions 1, --no-debug-assertions 2, else 0 (build, run; ADR 0087 §2.5)
     split: bool;                // --split (build)
     lto: bool;                  // --lto (build --split; ADR 0082 §2.4)
+    keepUnused: bool;           // --keep-unused (build, run, test; ADR 0360)
     libMain: bool;              // --lib-main (build --emit lib)
     windowed: bool;             // --windowed (build), or the manifest's windowed (ADR 0151)
     polls: bool;                // --polls (build, test), or the root manifest's polls (ADR 0190): CEE_POLLS in the C
@@ -511,6 +516,8 @@ fn readOptions(options: borrow mut Options) -> i32 {
             options.split = true;
         } else if (options.building && !options.testing && arg == "--lto") {
             options.lto = true;
+        } else if ((options.building || options.running) && arg == "--keep-unused") {
+            options.keepUnused = true;
         } else if (options.building && arg == "--lib-main") {
             options.libMain = true;
         } else if (options.building && arg == "--windowed") {
@@ -1085,6 +1092,7 @@ fn parseCommand() -> i32 {
         debugAssertions: 0,
         split: false,
         lto: false,
+        keepUnused: false,
         libMain: false,
         windowed: false,
         polls: false,
@@ -1490,6 +1498,7 @@ fn defaultOptions(building: bool) -> Options => Options {
     debugAssertions: 0,
     split: false,
     lto: false,
+    keepUnused: false,
     libMain: false,
     windowed: false,
     polls: false,

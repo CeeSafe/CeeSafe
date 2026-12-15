@@ -1031,6 +1031,16 @@ whatever finishes first, so neither the C nor the output depends on `N`; an outp
 (a bad `--cflag`'s error, printed by every compile) is printed once, then `ceesafec: the C compiler printed the same
 for <n> of the C files`. `--jobs` without `--split` is a usage error (status 2), since the C is then one command.
 
+**Unused code** (ADR 0360). The link of an executable (`--emit exe`, whole or `--split`, and `test`'s) leaves out the
+functions and data that nothing in it uses, the runtime's among them. `<cc>` with the build's `--cflag`s and
+`-dumpmachine` says what it makes: for Apple's systems the link gets `-Wl,-dead_strip`; for Linux, FreeBSD and Android
+each compile gets `-ffunction-sections -fdata-sections` and the link `-Wl,--gc-sections`; for another target, or a
+compiler that does not say, nothing is added. `cl`'s `/O2` and its linker do it already. The flags come before the
+`--cflag`s, so `--cflag -Wl,--no-gc-sections` wins. Nothing is added with `-g`, in the freestanding profile, or for
+`--emit c`, `obj` and `lib`. Constructors of linked C stay, and so does what a shared library exports (`--cflag
+-shared`). A function found only by name at run time (`dlsym`) goes unless it is marked `__attribute__((used))` (on ELF
+`retain` too): `--keep-unused` keeps everything.
+
 `--lto` (`build --split`, ADR 0082 §2.4) compiles and links with link-time optimisation, so the C compiler can inline a
 call from one C file into another as it did in one `main.c`: `-flto=thin` (ThinLTO) for clang and `-flto=auto` for gcc,
 from what `<cc> --version` says, given to each compile and to the link; `/GL` to each compile and `/LTCG` after `/link`
@@ -1428,6 +1438,7 @@ for it.
 | `--flat-c` | build, test | build, test | |
 | `--interp` | run, test | run, test | |
 | `--jobs` | build, test | build, with `--split` (without it a usage error); test: the tests run at once, and with `--split` the C files compiled at once | check answers `unknown option`: it is one process |
+| `--keep-unused` | build, run, test | build, with `--emit exe`, and test: the link keeps the code nothing uses (ADR 0360) | run: nothing with `--interp`. With `--emit c`, `obj` or `lib`: nothing, the host's link decides |
 | `--lto` | build | build, with `--split` and `--emit exe` (otherwise a usage error) | test answers `unknown option` |
 | `--kernel`, `--profile`, `--no-float` | parse, check, build, run, fix, test | check, build, fix, test | parse: nothing. run: nothing, the interpreter runs hosted code with floats |
 | `--ld` | build, test | build, with `--emit obj` | test: nothing. With `--emit lib` it is a usage error in both |

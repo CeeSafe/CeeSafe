@@ -236,6 +236,7 @@ def main():
             ("wakes", py + [f"{HERE}/wake_check.py", "--compiler", cee]),
             ("tests", py + [f"{HERE}/test_command_check.py", "--compiler", cee]),
             ("cli", py + [f"{HERE}/cli_check.py", "--compiler", cee]),
+            ("unused code", py + [f"{HERE}/unused_code_check.py", "--ceesafec", cee]),
             ("fix paths", py + [f"{HERE}/fix_paths_check.py", "--compiler", cee]),
             ("collections", py + [f"{HERE}/collection_properties.py", "--compiler", cee, "--sweep"]),
             ("freestanding", py + [f"{HERE}/freestanding_check.py", "--compiler", cee, "--corpus", corpus]),
@@ -301,7 +302,7 @@ def main():
                                                          "run tsan share", "run tsan scratch") else (
                 lines[-1] if lines else "(no output)")
             ok = p.returncode == 0
-            if name in ("freestanding", "cbind zlib", "signing") and p.returncode == 2:
+            if name in ("freestanding", "cbind zlib", "signing", "unused code") and p.returncode == 2:
                 print(f"{name:14} skip {summary}")  # no clang (or no zlib.h) on this host: not a pass
                 sys.stdout.flush()
                 continue

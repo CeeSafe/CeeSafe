@@ -327,23 +327,83 @@ fn pushMsvcLinkFlags(arguments: borrow mut Vector<Vector<u8>>, native: borrow Na
     return Ok();
 }
 
+/// How an executable's link leaves out what nothing uses (ADR 0360), by the format the C compiler makes.
+enum UnusedCode {
+    /// Kept: `--keep-unused`, `-g`, the freestanding profile, `cl` (whose `/O2` and linker drop it already), and a
+    /// target not listed here.
+    Keep,
+    /// macOS and iOS: the linker's `-dead_strip`; the objects are divided already.
+    MachO,
+    /// Linux, FreeBSD and Android: a section for each function and datum, and the linker's `--gc-sections`.
+    Elf,
+}
+
+/// What `compiler` makes with the user's flags, from its `-dumpmachine`: the target decides, not the host, since
+/// `--cc` may name a cross compiler (an Android NDK's clang on a Mac).
+fn unusedCodeOf(
+    compiler: borrow CCompiler,
+    directory: Slice<u8>,
+    userFlags: borrow Vector<Vector<u8>>,
+) -> Result<UnusedCode, AllocError> {
+    if (compiler.msvc) {
+        return Ok(UnusedCode.Keep);
+    }
+    var arguments = Vector<Vector<u8>>.create();
+    for (flag in userFlags.view()) {
+        pushBytes(mut arguments, flag.view())?;
+    }
+    pushText(mut arguments, "-dumpmachine")?;
+    let outcome = runCompiler(compiler, directory, arguments)?;
+    if (!outcome.started || outcome.status != 0) {
+        return Ok(UnusedCode.Keep);
+    }
+    let said = outcome.stdout.view();
+    return Ok(
+        if (containsText(said, "-apple-")) UnusedCode.MachO
+            else if (containsText(said, "linux") || containsText(said, "freebsd")) UnusedCode.Elf
+            else UnusedCode.Keep,
+    );
+}
+
+/// The link's flag for `unused`, before the user's flags, so that `--cflag -Wl,--no-gc-sections` wins.
+fn pushUnusedCodeLink(arguments: borrow mut Vector<Vector<u8>>, unused: UnusedCode) -> Result<void, AllocError> {
+    match (unused) {
+        UnusedCode.Keep => {}
+        UnusedCode.MachO => { pushText(arguments, "-Wl,-dead_strip")?; }
+        UnusedCode.Elf => { pushText(arguments, "-Wl,--gc-sections")?; }
+    }
+    return Ok();
+}
+
 /// `build`'s compile of an executable (CompileExecutable, §8.3): `compiler`'s flag dialect and environment; `debug` is
 /// debug information and no optimisation; on Windows the 8 MiB stack that Linux and macOS give the main thread
-/// (c-backend.md §1.1); `windowed`, a windowed executable's subsystem (ADR 0151).
+/// (c-backend.md §1.1); `windowed`, a windowed executable's subsystem (ADR 0151); `keepUnused`, `--keep-unused`
+/// (ADR 0360).
 fn compileExecutable(
     compiler: borrow CCompiler,
     directory: Slice<u8>,
     files: borrow Vector<CFile>,
     output: Slice<u8>,
     debug: bool,
-    userFlags: borrow Vector<Vector<u8>>,
+    givenFlags: borrow Vector<Vector<u8>>,
     freestanding: bool,
     native: borrow NativeBuild,
     split: bool,
     jobs: u32,
     windowed: bool,
     lto: bool,
+    keepUnused: bool,
 ) -> Result<ToolOutcome, AllocError> {
+    let unused = if (keepUnused || debug || freestanding) UnusedCode.Keep
+        else unusedCodeOf(compiler, directory, givenFlags)?;
+    var userFlags = Vector<Vector<u8>>.create();
+    if (unused is UnusedCode.Elf) {
+        pushText(mut userFlags, "-ffunction-sections")?;
+        pushText(mut userFlags, "-fdata-sections")?;
+    }
+    for (flag in givenFlags.view()) {
+        pushBytes(mut userFlags, flag.view())?;
+    }
     var objects = Vector<Vector<u8>>.create();
     match (compileSeparate(compiler, directory, debug, userFlags, freestanding, native, mut objects)?) {
         Some(failed) => { return Ok(failed); }
@@ -379,6 +439,7 @@ fn compileExecutable(
                 jobs,
                 windowed,
                 lto,
+                unused,
             );
         }
         var arguments = msvcArguments(directory, files, output, debug, withIncludes)?;
@@ -414,9 +475,11 @@ fn compileExecutable(
             jobs,
             windowed,
             lto,
+            unused,
         );
     }
     var arguments = Vector<Vector<u8>>.create();
+    pushUnusedCodeLink(mut arguments, unused)?;
     pushCompileFlags(mut arguments, directory, debug, withIncludes, freestanding)?;
     for (file in files.view()) {
         if (isCSourceName(file.name.view())) {
@@ -535,6 +598,7 @@ fn compileUnitsAndLink(
     jobs: u32,
     windowed: bool,
     lto: bool,
+    unused: UnusedCode,
 ) -> Result<ToolOutcome, AllocError> {
     // With --lto (ADR 0082 §2.4), each compile and the link get the compiler's flag for it: the objects then hold the
     // compiler's intermediate form, and the link optimises the program across them.
@@ -715,6 +779,7 @@ fn compileUnitsAndLink(
         pushWindowedLink(mut link, compiler, windowed && !freestanding)?;
         return linkUnits(compiler, directory, link, stdout, stderr, "".bytes());
     }
+    pushUnusedCodeLink(mut link, unused)?;
     if (debug) {
         pushText(mut link, "-g")?;
     }

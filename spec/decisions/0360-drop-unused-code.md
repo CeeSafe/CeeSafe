@@ -1,10 +1,19 @@
 # ADR 0360 — An executable without the code it does not use
 
-- Status: **Proposed**, 2026-12-15. Asked for by the owner, after CeeUI's size budget failed on 0.95.97. §5 has three
-  questions.
+- Status: **Accepted** by the owner, 2026-12-15 ("Yes, I accept ADR 0360 with these recommendations"), §5's
+  questions as recommended: on by default, not with `-g`, and `--keep-unused`. Proposed the same day, after CeeUI's
+  size budget failed on 0.95.97.
 - Scope: the link of an executable (`--emit exe`): src/host/toolchain.cee, tooling.md §8.3, c-backend.md §1.1, one
   command-line option, the book and the corpus run's flags. No change to the language, the generated C, `--emit c`,
   `--emit obj` or `--emit lib`.
+
+**Implemented, 2026-12-15** (src/host/toolchain.cee, tooling.md §8.3, tools/unused_code_check.py). Where the
+implementation settles what the text left open: (1) §2.2's target is what `<cc> <the --cflags> -dumpmachine` says.
+`--target` and the host would be wrong for `ceeui-pack`'s Android build, which names the NDK's clang with `--cc` alone.
+(2) A target that is neither Apple's nor Linux, FreeBSD or Android gets no flag. (3) `test` links so too, and takes
+`--keep-unused`. (4) Android gains nothing yet: its app is a shared library, the generated C and the runtime export
+every function of theirs, and an export stays (a one-line program's library is 130 880 bytes stripped, and 131 016 with
+`--keep-unused`). Hiding what is not meant as an export is a change of its own.
 
 ## 1. Context
 

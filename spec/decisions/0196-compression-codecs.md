@@ -256,7 +256,8 @@ adds, in CosmoStore's repository, the change that drops its copies; CeeSafe.Web'
    re-encoding compaction (recommended), or all four committed in order?
    **Recommended:** the former; until then, CosmoStore writes snappy or gzip pages, which every Parquet reader takes.
 5. **Out of scope:** LZ4 (Parquet's `LZ4_RAW`), Brotli, xz, bzip2, snappy's framing format and zstd dictionaries,
-   each a later ADR when a program asks (recommended), or LZ4_RAW in phase 2 (about 400 lines more)?
+   each a later ADR when a program asks (recommended), or LZ4_RAW in phase 2 (about 400 lines more)? (zstd
+   dictionaries: ADR 0359.)
    **Recommended:** out; no CeeSafe program has asked for one.
 6. **Speed:** correctness gates each release and §4.4's targets are reported (recommended), or a target missed by
    more than a quarter holds the release?

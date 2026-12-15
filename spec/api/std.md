@@ -66,6 +66,8 @@
 - [struct Snappy](#struct-snappy)
 - [struct Zstd](#struct-zstd)
 - [struct ZstdDecoder](#struct-zstddecoder)
+- [struct ZstdDictionary](#struct-zstddictionary)
+- [struct ZstdWorkspace](#struct-zstdworkspace)
 - [struct ZstdEncoder](#struct-zstdencoder)
 - [struct DesktopAccess](#struct-desktopaccess)
 - [struct DesktopSize](#struct-desktopsize)
@@ -3661,6 +3663,110 @@ public fn step(borrow mut this, input: Slice<u8>, out: SliceMut<u8>) -> Result<P
 Decodes from `input` into `out` until the input is used up, `out` is full, or a frame ends (`done`). Input it
 reads but cannot use yet (part of a header or of a compressed block) it keeps, so the next step continues with
 the bytes after `read`.
+
+## struct ZstdDictionary
+
+```ceesafe
+public struct ZstdDictionary
+```
+
+Content that comes before a frame: what it has in common with the input is written as references to it. An encoder
+and a decoder must have the same bytes: nothing in a frame names its dictionary, so keep `bytes` (or a hash of
+them) with the frames. It never changes once made, so threads may share one.
+
+### ZstdDictionary.create
+
+```ceesafe
+public fn create(content: Slice<u8>, level: u32) -> Result<ZstdDictionary, DecodeError>
+```
+
+A dictionary of the bytes `content`, to encode at `level` (as `Zstd.compress`'s; its tables are 384 KiB for
+112 KiB at level 3). Content that begins with zstd's dictionary magic (a file `zstd --train` wrote) is
+`Unsupported`, and content above 1 GiB is `TooLarge`.
+
+### ZstdDictionary.forDecoding
+
+```ceesafe
+public fn forDecoding(content: Slice<u8>) -> Result<ZstdDictionary, DecodeError>
+```
+
+A dictionary that only decodes: its bytes without the encoder's tables.
+
+### ZstdDictionary.train
+
+```ceesafe
+@effects(alloc)
+public fn train(samples: Slice<u8>, sizes: Slice<usize>, capacity: usize) -> Result<Vector<u8>, AllocError>
+```
+
+The content of a dictionary for inputs like the samples, at most `capacity` bytes: `samples` holds them one
+after the other and `sizes` the length of each (what `sizes` does not cover is not read). Some 100 times
+`capacity` of samples serve best, and 100 KiB is a usual capacity. Empty if the samples have nothing in common
+(or are under 8 bytes). The same samples always give the same bytes. It takes 6 MiB of memory and a copy of the samples while it
+runs, and some 0.1 s for each MiB
+of samples.
+
+The content is pieces of the samples as they are: it is as secret as they are.
+
+### ZstdDictionary.bytes
+
+```ceesafe
+public fn bytes(borrow this) -> Slice<u8>
+```
+
+Its content, as given to `create` or `forDecoding`: what to keep with the frames made with it.
+
+## struct ZstdWorkspace
+
+```ceesafe
+public struct ZstdWorkspace
+```
+
+The memory that coding with a dictionary needs, kept from call to call so that small inputs cost little: one for
+each thread that codes. It holds a copy of the last dictionary and input, and grows to the largest it was given.
+
+### ZstdWorkspace.create
+
+```ceesafe
+@effects()
+public fn create() -> ZstdWorkspace
+```
+
+It allocates nothing until it is used.
+
+### ZstdWorkspace.compress
+
+```ceesafe
+public fn compress(
+    borrow mut this,
+    input: Slice<u8>,
+    dictionary: borrow ZstdDictionary,
+    out: borrow mut Vector<u8>,
+) -> Result<void, AllocError>
+```
+
+Compresses all of `input` as one frame onto the end of `out`, at the dictionary's level (3 for one made by
+`forDecoding`, whose tables are then filled at each call). The frame states the content size and has neither
+checksum nor dictionary ID; a zstd decoder given the same bytes as a raw dictionary reads it. An input above
+1 GiB is compressed without the dictionary. On an error, `out` is as it was.
+
+Compression leaks the content, the dictionary's too, through the length (CRIME, BREACH).
+
+### ZstdWorkspace.decompress
+
+```ceesafe
+public fn decompress(
+    borrow mut this,
+    input: Slice<u8>,
+    dictionary: borrow ZstdDictionary,
+    limit: usize,
+    out: borrow mut Vector<u8>,
+) -> Result<void, DecodeError>
+```
+
+Decodes `input`, one frame made with `dictionary`, onto the end of `out`, at most `limit` bytes. The refusals
+are `Zstd.decompress`'s; a frame made with other bytes is `Malformed`, or decodes to other output unless it
+has a checksum. On an error, `out` is as it was.
 
 ## struct ZstdEncoder
 

@@ -1,0 +1,394 @@
+// Compression (ADR 0359): Zstandard frames made with a dictionary, for many small inputs that are alike. A dictionary
+// here is plain content (RFC 8878 §5's raw content dictionary): bytes a frame's matches may reach as if they came
+// before it. `ZstdDictionary.train` chooses such bytes from samples, as zstd's fastCover: the samples' 8-byte strings
+// are counted, and the dictionary is filled from its end with the segments that hold the most counted strings, those a
+// segment holds counting no more. The segments' length is the one of four whose dictionary packs samples kept aside the
+// best: near copies of one document want long pieces of it, short records many short ones. The encoder is compress_zstd_encoder.cee's and the decoder compress_zstd.cee's, each
+// run with the dictionary's bytes before the input's or the output's. What would cost most at each small frame is
+// done once: the dictionary keeps its match finder's tables filled, and a `ZstdWorkspace` keeps every buffer.
+
+/// The magic number of a dictionary in zstd's own format (RFC 8878 §5), with entropy tables: not handled.
+fn zstdDictionaryMagic() -> u32 => 0xEC30A437;
+/// The largest dictionary taken: positions in it and the input after it are held in 32 bits.
+fn zstdDictionaryMax() -> usize => 1 << 30;
+/// The bytes of a string counted by training, and the log of the count table's size.
+fn zdictString() -> usize => 8;
+fn zdictLog() -> u32 => 20;
+
+/// Content that comes before a frame: what it has in common with the input is written as references to it. An encoder
+/// and a decoder must have the same bytes: nothing in a frame names its dictionary, so keep `bytes` (or a hash of
+/// them) with the frames. It never changes once made, so threads may share one.
+public struct ZstdDictionary {
+    content: Vector<u8>;
+    level: u32; // 0: no tables, for decoding
+    p: ZencParams;
+    hash: Vector<u32>; // the match finder's tables with the content's positions in them
+    chain: Vector<u32>;
+    next: usize;
+
+    /// A dictionary of the bytes `content`, to encode at `level` (as `Zstd.compress`'s; its tables are 384 KiB for
+    /// 112 KiB at level 3). Content that begins with zstd's dictionary magic (a file `zstd --train` wrote) is
+    /// `Unsupported`, and content above 1 GiB is `TooLarge`.
+    public fn create(content: Slice<u8>, level: u32) -> Result<ZstdDictionary, DecodeError> {
+        var d = ZstdDictionary.forDecoding(content)?;
+        let lv = zencLevel(level);
+        d.p = zencParams(lv, (content.length + 16384) as u64, true);
+        var m = ZencMatcher.create(d.p)?;
+        m.prime(d.content.view());
+        d.level = lv;
+        d.next = m.next;
+        d.hash = m.hash;
+        d.chain = m.chain;
+        return Ok(d);
+    }
+
+    /// A dictionary that only decodes: its bytes without the encoder's tables.
+    public fn forDecoding(content: Slice<u8>) -> Result<ZstdDictionary, DecodeError> {
+        if (content.length > zstdDictionaryMax()) { return Err(DecodeError.TooLarge); }
+        if (content.length >= 4 && content.readLE<u32>(0) == zstdDictionaryMagic()) {
+            return Err(DecodeError.Unsupported);
+        }
+        var bytes = Vector<u8>.create();
+        bytes.extend(content)?;
+        return Ok(ZstdDictionary {
+            content: bytes,
+            level: 0,
+            p: zencParams(3, 0, false),
+            hash: Vector<u32>.create(),
+            chain: Vector<u32>.create(),
+            next: 0,
+        });
+    }
+
+    /// The content of a dictionary for inputs like the samples, at most `capacity` bytes: `samples` holds them one
+    /// after the other and `sizes` the length of each (what `sizes` does not cover is not read). Some 100 times
+    /// `capacity` of samples serve best, and 100 KiB is a usual capacity. Empty if the samples have nothing in common
+    /// (or are under 8 bytes). The same samples always give the same bytes. It takes 6 MiB of memory and a copy of the samples while it
+    /// runs, and some 0.1 s for each MiB
+    /// of samples.
+    ///
+    /// The content is pieces of the samples as they are: it is as secret as they are.
+    @effects(alloc)
+    public fn train(samples: Slice<u8>, sizes: Slice<usize>, capacity: usize) -> Result<Vector<u8>, AllocError> =>
+        zdictChoose(samples, sizes, capacity);
+
+    /// Its content, as given to `create` or `forDecoding`: what to keep with the frames made with it.
+    public fn bytes(borrow this) -> Slice<u8> => this.content.view();
+}
+
+/// The memory that coding with a dictionary needs, kept from call to call so that small inputs cost little: one for
+/// each thread that codes. It holds a copy of the last dictionary and input, and grows to the largest it was given.
+public struct ZstdWorkspace {
+    state: ZstdState?;
+    m: ZencMatcher;
+    c: ZencCoder?;
+    seqs: ZencSequences?;
+    buf: Vector<u8>; // the dictionary, then the input or the output
+
+    /// It allocates nothing until it is used.
+    @effects()
+    public fn create() -> ZstdWorkspace =>
+        ZstdWorkspace { state: null, m: ZencMatcher.empty(), c: null, seqs: null, buf: Vector<u8>.create() };
+
+    /// Compresses all of `input` as one frame onto the end of `out`, at the dictionary's level (3 for one made by
+    /// `forDecoding`, whose tables are then filled at each call). The frame states the content size and has neither
+    /// checksum nor dictionary ID; a zstd decoder given the same bytes as a raw dictionary reads it. An input above
+    /// 1 GiB is compressed without the dictionary. On an error, `out` is as it was.
+    ///
+    /// Compression leaks the content, the dictionary's too, through the length (CRIME, BREACH).
+    public fn compress(
+        borrow mut this,
+        input: Slice<u8>,
+        dictionary: borrow ZstdDictionary,
+        out: borrow mut Vector<u8>,
+    ) -> Result<void, AllocError> {
+        if (input.length > zstdDictionaryMax()) { return Zstd.compress(input, dictionary.level, out); }
+        let mark = out.length;
+        match (this.compressOnto(input, dictionary, out)) {
+            Ok() => { return Ok(); }
+            Err(e) => {
+                out.truncate(mark);
+                return Err(e);
+            }
+        }
+    }
+
+    fn compressOnto(
+        borrow mut this,
+        input: Slice<u8>,
+        dictionary: borrow ZstdDictionary,
+        out: borrow mut Vector<u8>,
+    ) -> Result<void, AllocError> {
+        zencFrameHeader(10, true, true, input.length as u64, false, out)?;
+        if (input.length == 0) { return zencBlockHeader(true, 0, 0, out); }
+        let from = dictionary.content.length;
+        let end = from + input.length;
+        if (this.buf.length < end) { this.buf.resize(end, 0)?; }
+        this.buf[0..from].copyFrom(dictionary.content.view());
+        this.buf[from..end].copyFrom(input);
+        this.m.start(dictionary)?;
+        if (this.c.isNull()) { this.c = Some(ZencCoder.create(zencBlockMax())?); }
+        if (this.seqs.isNull()) { this.seqs = Some(ZencSequences.create(zencBlockMax())?); }
+        let m = borrow mut this.m;
+        let c = this.c.asBorrowMut()!;
+        let seqs = this.seqs.asBorrowMut()!;
+        c.reps = [1u32, 4, 8];
+        let d = this.buf[0..end];
+        var at = from;
+        while (at < end) {
+            let stop = zencMin(at + zencBlockMax(), end);
+            m.rep1 = c.reps[0] as usize;
+            m.rep2 = c.reps[1] as usize;
+            m.parse(d, at, stop, seqs);
+            zencBlock(c, seqs, d, at, stop, stop == end, out)?;
+            at = stop;
+        }
+        return Ok();
+    }
+
+    /// Decodes `input`, one frame made with `dictionary`, onto the end of `out`, at most `limit` bytes. The refusals
+    /// are `Zstd.decompress`'s; a frame made with other bytes is `Malformed`, or decodes to other output unless it
+    /// has a checksum. On an error, `out` is as it was.
+    public fn decompress(
+        borrow mut this,
+        input: Slice<u8>,
+        dictionary: borrow ZstdDictionary,
+        limit: usize,
+        out: borrow mut Vector<u8>,
+    ) -> Result<void, DecodeError> {
+        let from = dictionary.content.length;
+        if (this.buf.length < from + zstdSlack()) { this.buf.resize(from + zstdSlack(), 0)?; }
+        this.buf[0..from].copyFrom(dictionary.content.view());
+        if (this.state.isNull()) { this.state = Some(ZstdState.create()?); }
+        let end = zstdOnto(this.state.asBorrowMut()!, input, limit, mut this.buf, from, from)?;
+        out.extend(this.buf[from..end])?;
+        return Ok();
+    }
+}
+
+impl ZencMatcher {
+    /// One with no tables yet: `start` gives it a dictionary's.
+    @effects()
+    fn empty() -> ZencMatcher => ZencMatcher {
+        p: zencParams(3, 0, false),
+        window: 0,
+        hash: Vector<u32>.create(),
+        chain: Vector<u32>.create(),
+        next: 0,
+        rep1: 1,
+        rep2: 4,
+        found: 0,
+        low: 0,
+    };
+
+    /// Puts every position of `content` in the tables, as if it had been coded.
+    @effects()
+    fn prime(borrow mut this, content: Slice<u8>) {
+        if (content.length < 8) { return; }
+        let last = content.length - 8;
+        let hlog = this.p.hashLog;
+        if (this.p.strategy >= 3) {
+            let mls = if (this.p.minMatch < 4) 4u32 else if (this.p.minMatch > 6) 6u32 else this.p.minMatch;
+            this.insert(content, last + 1, mls);
+            return;
+        }
+        let mls = if (this.p.minMatch < 4) 4u32 else if (this.p.minMatch > 7) 7u32 else this.p.minMatch;
+        for (k in 0..last + 1) {
+            let v = content.readLE<u64>(k);
+            if (this.p.strategy == 1) {
+                this.hash[zencHash(v, mls, hlog)] = truncate<u32>(k);
+            } else {
+                this.hash[zencHash(v, 8, hlog)] = truncate<u32>(k);
+                this.chain[zencHash(v, mls, this.p.chainLog)] = truncate<u32>(k);
+            }
+        }
+    }
+
+    /// Ready for a frame after `d`'s content: a copy of its tables, or its positions put in afresh without them.
+    /// Nothing is out of reach: the frame is a single segment, so its window is all of it.
+    fn start(borrow mut this, d: borrow ZstdDictionary) -> Result<void, AllocError> {
+        if (d.level == 0) {
+            let made = ZencMatcher.create(zencParams(3, (d.content.length + 16384) as u64, true))?;
+            this = made;
+            this.prime(d.content.view());
+        } else {
+            this.p = d.p;
+            this.hash.resize(d.hash.length, 0)?;
+            this.hash.viewMut().copyFrom(d.hash.view());
+            this.chain.resize(d.chain.length, 0)?;
+            this.chain.viewMut().copyFrom(d.chain.view());
+            this.next = d.next;
+        }
+        this.window = 1 << 31;
+        return Ok();
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Training.
+
+/// The count table's place for the 8 bytes `v`.
+@effects()
+fn zdictPlace(v: u64) -> usize => truncate<usize>(v.wrappingMul(0xCF1BBCDCB7A56463) >> (64 - zdictLog()));
+
+/// Trains with each length of segment on seven samples of eight, packs up to 64 of the others with what came of it,
+/// and trains on them all with the length that packed best; with few samples, with the middle one.
+@effects(alloc)
+fn zdictChoose(samples: Slice<u8>, sizes: Slice<usize>, capacity: usize) -> Result<Vector<u8>, AllocError> {
+    let lengths = [4096usize, 256, 1024, 16384];
+    var best = lengths[0];
+    if (sizes.length >= 16) {
+        var kept = Vector<u8>.create();
+        var keptSizes = Vector<usize>.create();
+        var aside = Vector<u8>.create();
+        var asideSizes = Vector<usize>.create();
+        var at: usize = 0;
+        for (k in 0..sizes.length) {
+            if (sizes[k] > samples.length - at) { break; }
+            let sample = samples[at..at + sizes[k]];
+            at += sizes[k];
+            if (k % 8 != 7) {
+                kept.extend(sample)?;
+                keptSizes.push(sample.length)?;
+            } else if (asideSizes.length < 64) {
+                aside.extend(sample)?;
+                asideSizes.push(sample.length)?;
+            }
+        }
+        var least: u64 = 0;
+        var w = ZstdWorkspace.create();
+        var out = Vector<u8>.create();
+        for (length in lengths) {
+            let content = zdictTrain(kept.view(), keptSizes.view(), capacity, length)?;
+            let d = match (ZstdDictionary.create(content.view(), 1)) {
+                Ok(made) => made,
+                Err(e) => match (e) {
+                    DecodeError.OutOfMemory(a) => { return Err(a); },
+                    _ => { continue; },
+                },
+            };
+            out.truncate(0);
+            var from: usize = 0;
+            for (size in asideSizes.view()) {
+                w.compress(aside[from..from + size], d, mut out)?;
+                from += size;
+            }
+            if (least == 0 || (out.length as u64) < least) {
+                least = out.length as u64;
+                best = length;
+            }
+        }
+    }
+    return zdictTrain(samples, sizes, capacity, best);
+}
+
+/// A dictionary of segments of at most `longest` bytes.
+@effects(alloc)
+fn zdictTrain(
+    samples: Slice<u8>,
+    sizes: Slice<usize>,
+    capacity: usize,
+    longest: usize,
+) -> Result<Vector<u8>, AllocError> {
+    var out = Vector<u8>.create();
+    // how often each string comes, strings that cross two samples aside
+    var counts = Vector<u32>.create();
+    counts.resize(1usize << zdictLog(), 0)?;
+    var total: usize = 0;
+    for (size in sizes) {
+        if (size > samples.length - total) { break; }
+        if (size >= zdictString()) {
+            for (k in total..total + size - zdictString() + 1) {
+                let at = zdictPlace(samples.readLE<u64>(k));
+                counts[at] = counts[at].saturatingAdd(1);
+            }
+        }
+        total += size;
+    }
+    if (total < zdictString() || capacity < zdictString()) { return Ok(out); }
+    // a string seen once helps no other input
+    for (k in 0..counts.length) { if (counts[k] < 2) { counts[k] = 0; } }
+    let strings = total - zdictString() + 1;
+    let segment = zencMin(longest, capacity);
+    // the samples in parts, each giving a segment in turn, so the dictionary has something of them all
+    var parts = capacity / segment / 2;
+    if (parts == 0) { parts = 1; }
+    if (strings / parts < segment * 10) { parts = strings / (segment * 10); }
+    if (parts == 0) { parts = 1; }
+    let size = strings / parts;
+    let idle = if (parts > 80) parts / 8 else 10usize;
+    var held = Vector<u16>.create(); // how often each string is in the window of the part being searched
+    held.resize(1usize << zdictLog(), 0)?;
+    out.resize(capacity, 0)?;
+    var tail = capacity;
+    var part: usize = 0;
+    var nothing: usize = 0;
+    while (tail >= zdictString() && nothing < idle) {
+        let begin = part * size;
+        let stop = if (part + 1 == parts) strings else begin + size;
+        part = if (part + 1 == parts) 0 else part + 1;
+        let best = zdictBest(samples, begin, stop, segment, mut counts[..], mut held[..]);
+        if (best.end <= best.start) {
+            nothing += 1;
+            continue;
+        }
+        nothing = 0;
+        let length = zencMin(best.end - best.start, tail);
+        tail -= length;
+        out[tail..tail + length].copyFrom(samples[best.end - length..best.end]);
+    }
+    // what was not filled goes, and a first byte that would begin zstd's own format
+    if (capacity - tail >= 4 && out[..].readLE<u32>(tail) == zstdDictionaryMagic()) { tail += 1; }
+    out.copyWithin(tail, 0, capacity - tail);
+    out.truncate(capacity - tail);
+    return Ok(out);
+}
+
+struct ZdictRange {
+    start: usize;
+    end: usize;
+}
+
+/// The segment of at most `segment` bytes whose strings begin in `begin..stop` and count the most, each once, without
+/// the strings at either end that count nothing; empty if none counts. Its strings count nothing from then on.
+@effects()
+fn zdictBest(
+    samples: Slice<u8>,
+    begin: usize,
+    stop: usize,
+    segment: usize,
+    counts: SliceMut<u32>,
+    held: SliceMut<u16>,
+) -> ZdictRange {
+    let width = segment - zdictString() + 1; // the strings of a segment
+    var score: u64 = 0;
+    var best: u64 = 0;
+    var from = begin;
+    var to = begin;
+    var first = begin;
+    for (k in begin..stop) {
+        let at = zdictPlace(samples.readLE<u64>(k));
+        if (held[at] == 0) { score += counts[at] as u64; }
+        held[at] += 1;
+        if (k + 1 - first > width) {
+            let gone = zdictPlace(samples.readLE<u64>(first));
+            held[gone] -= 1;
+            if (held[gone] == 0) { score -= counts[gone] as u64; }
+            first += 1;
+        }
+        if (score > best) {
+            best = score;
+            from = first;
+            to = k + 1;
+        }
+    }
+    while (first < stop) {
+        held[zdictPlace(samples.readLE<u64>(first))] = 0;
+        first += 1;
+    }
+    if (best == 0) { return ZdictRange { start: begin, end: begin }; }
+    while (from < to && counts[zdictPlace(samples.readLE<u64>(from))] == 0) { from += 1; }
+    while (to > from && counts[zdictPlace(samples.readLE<u64>(to - 1))] == 0) { to -= 1; }
+    for (k in from..to) { counts[zdictPlace(samples.readLE<u64>(k))] = 0; }
+    return ZdictRange { start: from, end: to - 1 + zdictString() };
+}

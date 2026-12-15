@@ -7,8 +7,8 @@
 // time. Decoding is table-driven, as libzstd's: an FSE table entry holds its symbol's base value and extra bits, and a
 // Huffman table of up to 2^12 entries is indexed by the next bits. `Zstd.decompress` decodes into the caller's vector;
 // a `ZstdDecoder` decodes into a ring of the window and one block, allocated at `create`, and copies out to the
-// caller's slices. Skippable frames are skipped; dictionaries are not handled. The encoder is
-// compress_zstd_encoder.cee (phase 4).
+// caller's slices. Skippable frames are skipped. The encoder is compress_zstd_encoder.cee (phase 4); frames made with a
+// dictionary are compress_zstd_dictionary.cee's (ADR 0359), which decodes them here with the dictionary before the frame.
 
 fn zstdMagic() -> u32 => 0xFD2FB528;
 /// The largest a block's content may be (RFC 8878 §3.1.1.2.4), or the window if that is smaller.
@@ -613,7 +613,7 @@ fn zstdCopy(out: SliceMut<u8>, to: usize, offset: usize, length: usize) {
 /// in a decoder's ring that has wrapped, the end of the segment before, which ended at `oldEnd`. The block may write
 /// up to `blockEnd` (its maximum: further is Malformed) and `end` (the frame's content size, Malformed, or the
 /// limit, TooLarge: `endCode`); `out` has room for `zstdSlack()` bytes past both. `before` is how many bytes the
-/// frame wrote before the block.
+/// frame wrote before the block, and `dictionary` how many bytes of a dictionary `out` holds right before the frame.
 struct ZstdPlace {
     start: usize;
     segment: usize;
@@ -622,7 +622,14 @@ struct ZstdPlace {
     end: usize;
     endCode: u32;
     before: u64;
+    dictionary: usize;
 }
+
+/// Whether an offset that reaches before the window or the frame is one into the dictionary (RFC 8878 §5): the frame
+/// has written no more than its window yet (`made`), and the offset stays within the dictionary's bytes.
+@effects()
+fn zstdInDictionary(w: borrow ZstdPlace, offset: u64, made: u64, window: u64) -> bool =>
+    offset > made && made <= window && offset - made <= w.dictionary as u64;
 
 /// Refuses writing `n` bytes at `pos`: past the block's maximum, then past the end.
 @effects()
@@ -972,7 +979,8 @@ struct ZstdState {
                 }
                 pos += ll;
                 lp += ll;
-                if (offset == 0 || offset > window || offset > w.before + (pos - w.start) as u64) {
+                let made = w.before + (pos - w.start) as u64;
+                if ((offset == 0 || offset > window || offset > made) && !zstdInDictionary(w, offset, made, window)) {
                     return Err(DecodeError.Malformed);
                 }
                 let o = truncate<usize>(offset);
@@ -1130,7 +1138,11 @@ fn zstdGrow(out: borrow mut Vector<u8>, need: usize, cap: usize) -> Result<void,
 
 fn zstdAll(input: Slice<u8>, limit: usize, out: borrow mut Vector<u8>) -> Result<void, DecodeError> {
     let start = out.length;
-    match (zstdOnto(input, limit, out, start)) {
+    var state = match (ZstdState.create()) {
+        Ok(s) => s,
+        Err(e) => { return Err(DecodeError.OutOfMemory(e)); },
+    };
+    match (zstdOnto(mut state, input, limit, out, start, 0)) {
         Ok(end) => {
             out.truncate(end);
             return Ok();
@@ -1142,12 +1154,20 @@ fn zstdAll(input: Slice<u8>, limit: usize, out: borrow mut Vector<u8>) -> Result
     }
 }
 
-/// Decodes every frame of `input` onto `out` from `start`; where the output ends (`out` may be longer).
-fn zstdOnto(input: Slice<u8>, limit: usize, out: borrow mut Vector<u8>, start: usize) -> Result<usize, DecodeError> {
+/// Decodes every frame of `input` onto `out` from `start`; where the output ends (`out` may be longer). With a
+/// dictionary, whose `dictionary` bytes end at `start`, `input` is one frame.
+fn zstdOnto(
+    state: borrow mut ZstdState,
+    input: Slice<u8>,
+    limit: usize,
+    out: borrow mut Vector<u8>,
+    start: usize,
+    dictionary: usize,
+) -> Result<usize, DecodeError> {
     if (input.length == 0) { return Err(DecodeError.Malformed); }
     let slack = zstdSlack();
     let cap = start + limit + slack;
-    var state = ZstdState.create()?;
+    var framed = false;
     var at: usize = 0;
     var pos = start;
     while (at < input.length) {
@@ -1167,6 +1187,8 @@ fn zstdOnto(input: Slice<u8>, limit: usize, out: borrow mut Vector<u8>, start: u
         if (input.length - at < hsize) { return Err(DecodeError.Malformed); }
         let h = zstdHeader(input[at..at + hsize])?;
         at += hsize;
+        if (framed && dictionary > 0) { return Err(DecodeError.Malformed); }
+        framed = true;
         let admit = zstdAdmit(h, zstdWindowMax(), (start + limit - pos) as u64);
         if (admit != 0) { return Err(zstdError(admit)); }
         let frameStart = pos;
@@ -1190,12 +1212,13 @@ fn zstdOnto(input: Slice<u8>, limit: usize, out: borrow mut Vector<u8>, start: u
             if (kind == 3 || size > blockMax) { return Err(DecodeError.Malformed); }
             let w = ZstdPlace {
                 start: pos,
-                segment: frameStart,
+                segment: frameStart - dictionary,
                 oldEnd: 0,
                 blockEnd: pos + blockMax,
                 end: end,
                 endCode: endCode,
                 before: (pos - frameStart) as u64,
+                dictionary: dictionary,
             };
             if (kind < 2) {
                 let room = zstdRoom(w, pos, size);
@@ -1558,6 +1581,7 @@ public struct ZstdDecoder {
             end: end,
             endCode: endCode,
             before: this.frameTotal,
+            dictionary: 0,
         };
     }
 

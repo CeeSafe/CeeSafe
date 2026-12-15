@@ -1,0 +1,176 @@
+// lib/std's ZstdDictionary and ZstdWorkspace (ADR 0359). A round trip's oracle is its input; the two frames written out
+// by hand are from RFC 8878: a block of no literals whose one sequence copies from before the frame, so that its offset
+// is the dictionary's first byte, and one past it.
+// interp-timeout: 180
+
+/// A record like the others, its few fields from `seed`.
+fn record(seed: u32) -> Vector<u8> {
+    var v = Vector<u8>.create();
+    let names = ["alpha", "beta", "gamma", "delta", "epsilon", "zeta", "eta", "theta"];
+    var x = seed;
+    for (field in [
+        "{\"customer\":{\"name\":\"",
+        "\",\"city\":\"",
+        "\"},\"status\":\"REPORTED\",\"lines\":[\"",
+        "\",\"",
+    ]) {
+        x = (x.wrappingMul(1103515245).wrappingAdd(12345)) & 0x7FFFFFFF;
+        v.extend(field.bytes())!;
+        v.extend(names[((x >> 16) & 7) as usize].bytes())!;
+        for (k in 0..6) { v.push(truncate<u8>(48 + (x >> (3 * k)) % 10))!; }
+    }
+    v.extend("\"],\"validation\":{\"code\":\"XSD_ZATCA_VALID\",\"message\":\"Complied with the standards\"}}".bytes())!;
+    return v;
+}
+
+fn back(
+    w: borrow mut ZstdWorkspace,
+    frame: Slice<u8>,
+    d: borrow ZstdDictionary,
+    limit: usize,
+) -> Result<Vector<u8>, DecodeError> {
+    var out = Vector<u8>.create();
+    w.decompress(frame, d, limit, mut out)?;
+    return Ok(out);
+}
+
+fn say(label: StringView, r: Result<Vector<u8>, DecodeError>) {
+    Console.write(label);
+    match (r) {
+        Ok(v) => {
+            Console.write(StringView.fromUtf8(v.view()) ?? "?");
+            Console.writeLine("");
+        }
+        Err(e) => {
+            Console.writeLine(match (e) {
+                DecodeError.Malformed => "Malformed",
+                DecodeError.TooLarge => "TooLarge",
+                DecodeError.Unsupported => "Unsupported",
+                DecodeError.ChecksumMismatch => "ChecksumMismatch",
+                DecodeError.OutOfMemory(_) => "OutOfMemory",
+            });
+        }
+    }
+}
+
+fn trained(count: u32) -> Vector<u8> {
+    var samples = Vector<u8>.create();
+    var sizes = Vector<usize>.create();
+    for (k in 0..count) {
+        let r = record(1000 + k);
+        samples.extend(r.view())!;
+        sizes.push(r.length)!;
+    }
+    return ZstdDictionary.train(samples.view(), sizes.view(), 1024)!;
+}
+
+fn roundTrips(content: Slice<u8>) {
+    var w = ZstdWorkspace.create();
+    for (level in [1u32, 3, 5, 6, 9]) {
+        let d = ZstdDictionary.create(content, level)!;
+        let bare = ZstdDictionary.forDecoding(content)!;
+        var good: usize = 0;
+        var small: usize = 0;
+        for (k in 0u32..20) {
+            let r = record(k);
+            var frame = Vector<u8>.create();
+            frame.push(7)!; // what `out` holds stays
+            w.compress(r.view(), d, mut frame)!;
+            let b = back(mut w, frame[1..], bare, r.length)!;
+            if (b.view() == r.view() && frame[0] == 7) { good += 1; }
+            if ((frame.length - 1) * 2 < r.length) { small += 1; }
+        }
+        Console.write("level ");
+        Console.write(level);
+        Console.write(": ");
+        Console.write(good);
+        Console.write(" of 20 back, ");
+        Console.write(small);
+        Console.writeLine(" under half");
+    }
+}
+
+fn edges(content: Slice<u8>) {
+    var w = ZstdWorkspace.create();
+    let d = ZstdDictionary.create(content, 3)!;
+    let bare = ZstdDictionary.forDecoding(content)!;
+    let none = ZstdDictionary.create(content[0..0], 3)!;
+    var good: usize = 0;
+    var big = Vector<u8>.create(); // more than a block, from the dictionary and not
+    for (k in 0u32..700) { big.extend(record(k).view())!; }
+    for (input in [content[0..0], content[0..1], content[0..15], content, big.view()]) {
+        for (which in 0..3) {
+            let with = if (which == 0) borrow d else if (which == 1) borrow bare else borrow none;
+            var frame = Vector<u8>.create();
+            w.compress(input, with, mut frame)!;
+            if (back(mut w, frame.view(), with, input.length)!.view() == input) { good += 1; }
+        }
+    }
+    Console.write("edges: ");
+    Console.write(good);
+    Console.write(" of 15, big above a block ");
+    Console.writeLine(big.length > 131072);
+    let r = record(5);
+    var frame = Vector<u8>.create();
+    w.compress(r.view(), d, mut frame)!;
+    say("limit: ", back(mut w, frame.view(), d, r.length - 1));
+    say("without it: ", back(mut w, frame.view(), none, r.length));
+    frame.push(0)!;
+    say("a byte after: ", back(mut w, frame.view(), d, r.length));
+}
+
+/// One sequence: no literals, 8 bytes from 8 back and from 9 back, after a dictionary of 8.
+fn offsets() {
+    var w = ZstdWorkspace.create();
+    let d = ZstdDictionary.forDecoding("stuvwxyz".bytes())!;
+    // a single segment of 8; a compressed last block of 7: raw literals 0; 1 sequence; every table RLE: a literal
+    // length of 0, offset code 3 (8 and 3 bits, less 3), match length code 5 (8 bytes); the offset's bits, then the mark
+    var f = Vector<u8>.create();
+    f.extend([0x28u8, 0xB5, 0x2F, 0xFD, 0x20, 8, 0x3D, 0, 0, 0, 1, 0x54, 0, 3, 5, 0xB][..])!;
+    say("its first byte on: ", back(mut w, f.view(), d, 100));
+    f[15] = 0xC;
+    say("one before it: ", back(mut w, f.view(), d, 100));
+}
+
+fn refusals() {
+    say("zstd's own format: ", match (ZstdDictionary.create([0x37u8, 0xA4, 0x30, 0xEC, 1, 2, 3, 4][..], 3)) {
+        Ok(_) => Ok(Vector<u8>.create()),
+        Err(e) => Err(e),
+    });
+    let few = ZstdDictionary.train("abcdefg".bytes(), [7usize][..], 1000)!;
+    let unlike = ZstdDictionary.train("abcdefghijklmnopqrstuvwxyz0123456789".bytes(), [18usize, 18][..], 1000)!;
+    let untrue = ZstdDictionary.train("abcdefghabcdefgh".bytes(), [8usize, 800][..], 1000)!;
+    Console.write("trained on too little: ");
+    Console.write(few.length);
+    Console.write(" ");
+    Console.write(unlike.length);
+    Console.write(" ");
+    Console.writeLine(untrue.length);
+}
+
+fn main() {
+    let content = trained(40);
+    Console.write("trained: at most 1024 ");
+    Console.write(content.length > 100 && content.length <= 1024);
+    Console.write(", the same again ");
+    Console.writeLine(content.view() == trained(40).view());
+    roundTrips(content.view());
+    edges(content.view());
+    offsets();
+    refusals();
+}
+
+// expect-stdout: trained: at most 1024 true, the same again true
+// expect-stdout: level 1: 20 of 20 back, 20 under half
+// expect-stdout: level 3: 20 of 20 back, 20 under half
+// expect-stdout: level 5: 20 of 20 back, 20 under half
+// expect-stdout: level 6: 20 of 20 back, 20 under half
+// expect-stdout: level 9: 20 of 20 back, 20 under half
+// expect-stdout: edges: 15 of 15, big above a block true
+// expect-stdout: limit: TooLarge
+// expect-stdout: without it: Malformed
+// expect-stdout: a byte after: Malformed
+// expect-stdout: its first byte on: stuvwxyz
+// expect-stdout: one before it: Malformed
+// expect-stdout: zstd's own format: Unsupported
+// expect-stdout: trained on too little: 0 0 0

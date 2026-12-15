@@ -724,6 +724,8 @@ signature):
 | `Zstd.compress(input, level, mut out)` | `Result<void, AllocError>`: one frame that states its size, without a checksum; libzstd's levels 1 to 9 in meaning and parameters, 0 its default (3), above 9 taken as 9 |
 | `ZstdDecoder.create(limit, windowLimit)`, `z.step(input, mut out)` | a zstd decoder that streams, as `Inflater`; it allocates a window of `windowLimit` bytes at `create` (libzstd's default limit is 2^27) and refuses a frame whose window is larger |
 | `ZstdEncoder.create(level, checksum)`, `e.update(input, mut out)`, `e.flush(mut out)`, `e.finish(mut out)` | a zstd encoder that streams, as `Deflater`: `flush` writes what it holds as blocks (all so far decodes), `finish` ends the frame, with its XXH64 if `checksum`; its memory is the level's tables and up to twice its window (2 MiB at level 3) |
+| `ZstdDictionary.train(samples, sizes, capacity)`, `.create(content, level)`, `.forDecoding(content)`, `d.bytes()` | what many small inputs have in common, for zstd frames of them one by one: alike JSON or XML records of a few KiB come out several times smaller than without it; plain content only, chosen from `samples` (one after the other, each one's length in `sizes`; 100 KiB of `capacity` is usual) |
+| `ZstdWorkspace.create()`, `w.compress(input, dictionary, mut out)`, `w.decompress(input, dictionary, limit, mut out)` | one zstd frame made with a dictionary, and back; it keeps its memory from call to call, so each thread keeps one. A frame does not name its dictionary: keep `d.bytes()` with the frames |
 | `Xxh64` | XXH64 with a seed, zstd's checksum, with `create(seed)`, `update`, `finish` and `of(bytes, seed)` |
 
 Every decoder takes a limit, so a decompression bomb costs at most `limit` bytes, and no input panics one: every

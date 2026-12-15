@@ -1,5 +1,5 @@
 // Names two imports provide, where they are not a use of the simple name (package_tests.py §48, cee-whatsapp's F6):
-// a variant, a field, a method, a parameter, a local and a closure's parameter, and the names written with their
+// a variant, a field, a method, a parameter, a local, a pattern's binding and a closure's parameter, and the names written with their
 // package. `check` is clean.
 import up;
 import down;
@@ -19,7 +19,7 @@ impl Totals {
 
 fn describe(x: Accepted) -> u32 => match (x) {
     Accepted.Version => 0,
-    Accepted.Upload(n) => n,
+    Accepted.Upload(Token) => Token,
 };
 
 fn twice(Report: u32) -> u32 => Report * 2;

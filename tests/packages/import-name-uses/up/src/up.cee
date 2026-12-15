@@ -12,3 +12,8 @@ public fn total() -> u32 => 40;
 public struct Token {
     public n: u32;
 }
+
+public const LOW: u32 = 1;
+public const MID: u32 = 2;
+public const HIGH: u32 = 3;
+public const SHOWN: u32 = 4;

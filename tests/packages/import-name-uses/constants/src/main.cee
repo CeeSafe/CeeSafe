@@ -1,0 +1,32 @@
+// Constants two imports provide are N0313 where a pattern or a format hole names them (package_tests.py §48): alone, as
+// a payload, as a field, and in a hole, which the checker first checks as a trial.
+import up;
+import down;
+
+enum Level {
+    Of(u32),
+}
+
+struct Range {
+    HIGH: u32;
+}
+
+fn alone(x: u32) -> u32 => match (x) {
+    LOW => 10,
+    _ => 20,
+};
+
+fn payload(x: Level) -> u32 => match (x) {
+    Level.Of(MID) => 10,
+    _ => 20,
+};
+
+fn field(x: Range) -> u32 => match (x) {
+    Range { HIGH } => 10,
+    _ => 20,
+};
+
+fn main() {
+    Console.writeLine($"{SHOWN}");
+    Console.writeLine(alone(1) + payload(Level.Of(2)) + field(Range { HIGH: 3 }));
+}

@@ -1272,6 +1272,15 @@ fn privateFileOf(c: borrow Checker, entity: Entity) -> u32 {
     }
 }
 
+/// A use whose diagnostic is raised once however often it is checked (N0296, N0293). `reportedAt` is the diagnostic's
+/// index: a trial check's is dropped, and the use is then unreported again (dropDiagnosticsSince).
+struct ReportedUse {
+    file: u32;
+    start: u32;
+    end: u32;
+    reportedAt: usize;
+}
+
 /// Was a private item's use at `start` in the current file reported already? A name is looked up more than once
 /// (a call's callee, a generic's instances), and is reported once.
 fn reportedPrivate(c: borrow Checker, start: u32) -> bool {
@@ -1295,7 +1304,8 @@ fn reportPrivate(
         return Ok();
     }
     let here = c.file;
-    c.reportedPrivate.push(LayoutUse { typ: 0, start: span.start, end: span.end, file: here })?;
+    let at = diagnosticsMark(c);
+    c.reportedPrivate.push(ReportedUse { file: here, start: span.start, end: span.end, reportedAt: at })?;
     var message = Vector<u8>.create();
     appendText(mut message, "'")?;
     appendBytes(mut message, text.view())?;

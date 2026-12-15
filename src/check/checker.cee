@@ -227,10 +227,10 @@ struct Checker {
     statics: Vector<StaticEntry>;
     staticLocals: Vector<StaticLocal>; // each function's static-address locals (§39.2)
     freestanding: bool;                // --profile freestanding (profiles.md §4)
-    profileReports: Vector<LayoutUse>;
+    profileReports: Vector<ReportedUse>;
     reportedQualified: Vector<LayoutUse>;
     ambiguousNames: Vector<AmbiguousName>; // each file's names two imports provide (N0313)
-    reportedPrivate: Vector<LayoutUse>;
+    reportedPrivate: Vector<ReportedUse>;
     duplicateNames: Vector<u32>;         // (file, symbol) of each second declaration of a name (N0201)
     packages: Vector<PackageInfo>;       // the root first, then its dependencies (single-file mode: one, unnamed)
     filePackage: Vector<u32>;            // each file's package, none for the libraries

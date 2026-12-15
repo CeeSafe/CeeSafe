@@ -1063,7 +1063,8 @@ fn hostedOnly(c: borrow mut Checker, span: Span, what: Slice<u8>) -> Result<void
         }
     }
     let file = c.file;
-    c.profileReports.push(LayoutUse { typ: 0, start: span.start, end: span.end, file: file })?;
+    let at = diagnosticsMark(c);
+    c.profileReports.push(ReportedUse { file: file, start: span.start, end: span.end, reportedAt: at })?;
     var message = Vector<u8>.create();
     appendBytes(mut message, what)?;
     appendText(

@@ -31,7 +31,8 @@ struct GenericFunctionEntry {
 /// A diagnostics mark for CheckInstance and Quietly: diagnostics after it are dropped when the trial ends.
 fn diagnosticsMark(c: borrow Checker) -> usize => c.front.diagnostics.items.length;
 
-/// Quietly's end: the trial's diagnostics are dropped, and a name whose N0313 was among them is unreported again.
+/// Quietly's end: the trial's diagnostics are dropped, and what is reported once and was among them (a name's N0313, a
+/// use's N0296 or N0293) is unreported again: the check that counts reports it.
 fn dropDiagnosticsSince(c: borrow mut Checker, mark: usize) {
     c.front.diagnostics.items.truncate(mark);
     for (k in 0..c.ambiguousNames.length) {
@@ -40,6 +41,17 @@ fn dropDiagnosticsSince(c: borrow mut Checker, mark: usize) {
             c.ambiguousNames[k].reportedAt = none();
         }
     }
+    forgetReportsSince(mut c.reportedPrivate, mark);
+    forgetReportsSince(mut c.profileReports, mark);
+}
+
+/// Forgets the uses reported at or after `mark`: the last ones, since uses are added as diagnostics are.
+fn forgetReportsSince(uses: borrow mut Vector<ReportedUse>, mark: usize) {
+    var kept = uses.length;
+    while (kept > 0 && uses[kept - 1].reportedAt >= mark) {
+        kept -= 1;
+    }
+    uses.truncate(kept);
 }
 
 /// The type a name stands for in the current type environment, or none.

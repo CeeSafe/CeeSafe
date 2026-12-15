@@ -73,26 +73,59 @@ cee_str ceesafe_io_message(uint32_t kind) {
     return (cee_str){ .ptr = (const uint8_t *)text, .len = length };
 }
 
+/* Are the 8, or the 16, bytes at `p` all ASCII? A loop the C compiler makes vector code of (no libc here). */
+static inline bool cee_ascii8(const uint8_t *p) {
+    uint8_t any = 0;
+    for (uint32_t k = 0; k < 8u; k++) any = (uint8_t)(any | p[k]);
+    return any < 0x80u;
+}
+
+static inline bool cee_ascii16(const uint8_t *p) {
+    uint8_t any = 0;
+    for (uint32_t k = 0; k < 16u; k++) any = (uint8_t)(any | p[k]);
+    return any < 0x80u;
+}
+
+/* The Unicode Standard's Table 3-7: a first byte, and the range of second bytes it allows. ASCII is taken 16 bytes
+ * together where a run of it may be: at the start, and 16 bytes after the last place that was not ASCII, so text that
+ * mixes the two pays for few tries. What is left of the text then is tried with bytes before it, checked already. */
 bool ceesafe_utf8_valid(const uint8_t *bytes, uint64_t length) {
     uint64_t i = 0;
+    uint64_t next = length < 8u ? length : 0u; /* from where bytes are tried together */
     while (i < length) {
         uint8_t b = bytes[i];
-        uint64_t extra;
-        uint32_t min;
-        uint32_t code;
-        if (b < 0x80u) { i++; continue; }
-        if ((b & 0xE0u) == 0xC0u) { extra = 1; min = 0x80u; code = b & 0x1Fu; }
-        else if ((b & 0xF0u) == 0xE0u) { extra = 2; min = 0x800u; code = b & 0x0Fu; }
-        else if ((b & 0xF8u) == 0xF0u) { extra = 3; min = 0x10000u; code = b & 0x07u; }
-        else return false;
-        if (extra > length - i - 1) return false;
-        for (uint64_t k = 1; k <= extra; k++) {
-            uint8_t c = bytes[i + k];
-            if ((c & 0xC0u) != 0x80u) return false;
-            code = (code << 6) | (c & 0x3Fu);
+        uint64_t left = length - i;
+        if (b < 0x80u) {
+            if (i < next) { i++; continue; }
+            while (length - i >= 16u && cee_ascii16(bytes + i)) i += 16u;
+            if (length - i < 16u) {
+                bool rest = length >= 16u ? cee_ascii16(bytes + (length - 16u))
+                                          : cee_ascii8(bytes) && cee_ascii8(bytes + (length - 8u));
+                if (rest) return true;
+            }
+            next = i + 16u;
+            continue;
         }
-        if (code < min || code > 0x10FFFFu || (code >= 0xD800u && code <= 0xDFFFu)) return false;
-        i += extra + 1;
+        if (b < 0xC2u) return false;
+        if (b < 0xE0u) {
+            if (left < 2u || (bytes[i + 1u] & 0xC0u) != 0x80u) return false;
+            i += 2u;
+        } else if (b < 0xF0u) {
+            if (left < 3u) return false;
+            uint8_t second = bytes[i + 1u];
+            if ((second & 0xC0u) != 0x80u || (bytes[i + 2u] & 0xC0u) != 0x80u) return false;
+            if ((b == 0xE0u && second < 0xA0u) || (b == 0xEDu && second > 0x9Fu)) return false;
+            i += 3u;
+        } else {
+            if (b > 0xF4u || left < 4u) return false;
+            uint8_t second = bytes[i + 1u];
+            if ((second & 0xC0u) != 0x80u || (bytes[i + 2u] & 0xC0u) != 0x80u || (bytes[i + 3u] & 0xC0u) != 0x80u) {
+                return false;
+            }
+            if ((b == 0xF0u && second < 0x90u) || (b == 0xF4u && second > 0x8Fu)) return false;
+            i += 4u;
+        }
+        next = i + 16u;
     }
     return true;
 }

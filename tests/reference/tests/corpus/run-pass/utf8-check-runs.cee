@@ -1,0 +1,92 @@
+// The UTF-8 check takes ASCII 16 bytes together (runtime/core): each sequence below, well formed or not, at every place
+// in runs of ASCII whose lengths are around a multiple of 16. One line for each: how many of the 194 texts are UTF-8.
+// Expected output: Python's bytes.decode("utf-8").
+const SEQUENCES: [StringView; 26] = [
+    "C3A9",
+    "E697A5",
+    "F09F9880",
+    "EFBFBF",
+    "F48FBFBF",
+    "E0A080",
+    "ED9FBF",
+    "F0908080",
+    "80",
+    "BF",
+    "C080",
+    "C1BF",
+    "C3",
+    "C361",
+    "E08080",
+    "E09FBF",
+    "EDA080",
+    "E697",
+    "E69761",
+    "F08FBFBF",
+    "F4908080",
+    "F5808080",
+    "F09F98",
+    "FF",
+    "7F",
+    "00",
+];
+
+const LENGTHS: [usize; 9] = [0, 1, 15, 16, 17, 31, 32, 33, 40];
+
+fn digit(b: u8) -> u8 => if (b >= 'A') b - 'A' + 10 else b - '0';
+
+fn isText(sequence: StringView, before: usize, after: usize) -> bool {
+    var v = Vector<u8>.create();
+    for (i in 0..before) {
+        v.push('a')!;
+    }
+    let hex = sequence.bytes();
+    var k: usize = 0;
+    while (k < hex.length) {
+        v.push(digit(hex[k]) * 16 + digit(hex[k + 1]))!;
+        k += 2;
+    }
+    for (i in 0..after) {
+        v.push('a')!;
+    }
+    return StringView.fromUtf8(v.view()).isSome();
+}
+
+fn main() {
+    for (sequence in SEQUENCES) {
+        var count: u32 = 0;
+        for (length in LENGTHS) {
+            for (at in 0..length + 1) {
+                if (isText(sequence, at, length - at)) {
+                    count += 1;
+                }
+            }
+        }
+        Console.writeLine($"{sequence} {count}");
+    }
+}
+// expect-stdout: C3A9 194
+// expect-stdout: E697A5 194
+// expect-stdout: F09F9880 194
+// expect-stdout: EFBFBF 194
+// expect-stdout: F48FBFBF 194
+// expect-stdout: E0A080 194
+// expect-stdout: ED9FBF 194
+// expect-stdout: F0908080 194
+// expect-stdout: 80 0
+// expect-stdout: BF 0
+// expect-stdout: C080 0
+// expect-stdout: C1BF 0
+// expect-stdout: C3 0
+// expect-stdout: C361 0
+// expect-stdout: E08080 0
+// expect-stdout: E09FBF 0
+// expect-stdout: EDA080 0
+// expect-stdout: E697 0
+// expect-stdout: E69761 0
+// expect-stdout: F08FBFBF 0
+// expect-stdout: F4908080 0
+// expect-stdout: F5808080 0
+// expect-stdout: F09F98 0
+// expect-stdout: FF 0
+// expect-stdout: 7F 194
+// expect-stdout: 00 194

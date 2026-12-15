@@ -1,0 +1,19 @@
+# CeeSafe on macOS arm64, on Buildkite's hosted Macs: GitHub has been short of them, and its workflows run no test there
+# (release.yml builds and smoke-tests). What runs is tools/ci_macos.sh, which any Mac can run. No secret is used: the
+# release's signing and notarization stay in .github/workflows/release.yml.
+#
+# A hosted Mac's minutes are metered, so one job does it all, and only for a release (a tag v<version>), a release
+# branch or a build started by hand; a push or a pull request elsewhere starts nothing here.
+steps:
+  - label: "macOS arm64: the seed and the corpus"
+    if: build.tag =~ /^v[0-9]/ || build.branch =~ /^release\// || build.source == "ui" || build.source == "api"
+    command: "sh tools/ci_macos.sh"
+    agents:
+      queue: "macos-26-medium"
+    timeout_in_minutes: 60
+    artifact_paths:
+      - "out/ci/*.log"
+    retry:
+      automatic:
+        - exit_status: -1 # the agent was lost
+          limit: 1

@@ -328,7 +328,9 @@ def vectors(ceesafec: str, work: Path):
         "    if (regs.count != 1 || regs.q[1] != sent || regs.last.bytes()[15] != 16) {\n        return 4;\n    }\n"
         "    return 50;\n}\n")
     exe = work / "vectors-program"
-    build = subprocess.run([ceesafec, "build", str(program), str(out), str(FIXTURE / "vectors.c"),
+    # With clang: vectors.h spells a type with ext_vector_type, which gcc (Linux's cc) ignores.
+    build = subprocess.run([ceesafec, "build", "--cc", os.environ.get("CLANG", "clang"),
+                            str(program), str(out), str(FIXTURE / "vectors.c"),
                             "--cflag", f"-I{FIXTURE}", "-o", str(exe)], capture_output=True, text=True)
     if build.returncode != 0:
         problem(f"vectors.h: the program does not build:\n{(build.stdout + build.stderr)[:3000]}")

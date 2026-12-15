@@ -169,7 +169,7 @@ struct AmbiguousName {
     symbol: u32;
     first: u32; // the first two packages that provide it
     second: u32;
-    reported: bool;
+    reportedAt: u32; // the index of its diagnostic, or none: a trial check's is dropped (dropDiagnosticsSince)
 }
 
 /// N0313 (CheckAmbiguousImports): a simple name that two of the file's imports provide, not declared by its package
@@ -235,7 +235,7 @@ fn checkAmbiguousImports(
             symbol: p.symbol,
             first: p.packages[0],
             second: p.packages[1],
-            reported: false,
+            reportedAt: none(),
         })?;
     }
     for (k in identifiers) {
@@ -258,10 +258,10 @@ fn checkAmbiguousName(c: borrow mut Checker, ident: u32) -> Result<void, AllocEr
 fn reportAmbiguousName(c: borrow mut Checker, file: u32, symbol: u32, span: Span) -> Result<void, AllocError> {
     for (k in 0..c.ambiguousNames.length) {
         let a = c.ambiguousNames[k];
-        if (a.file != file || a.symbol != symbol || a.reported) {
+        if (a.file != file || a.symbol != symbol || a.reportedAt != none()) {
             continue;
         }
-        c.ambiguousNames[k].reported = true;
+        c.ambiguousNames[k].reportedAt = truncate<u32>(c.front.diagnostics.items.length);
         let first = c.packages[a.first as usize].name.view();
         let second = c.packages[a.second as usize].name.view();
         var message = Vector<u8>.create();

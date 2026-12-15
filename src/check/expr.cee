@@ -1121,7 +1121,7 @@ fn coerce(c: borrow mut Checker, e: u32, expected: u32, span: Span) -> Result<u3
         // A `T` where a `T?` is expected is `Some(value)` (§22.1), tried quietly.
         let saved = c.front.diagnostics.items.length;
         let inner = coerce(c, e, wrapped, span)?;
-        c.front.diagnostics.items.truncate(saved);
+        dropDiagnosticsSince(c, saved);
         if (!c.isBottom(inner)) {
             let some = variantAt(c, expected, 1);
             return enumValue(c, some, inner, expected, span);

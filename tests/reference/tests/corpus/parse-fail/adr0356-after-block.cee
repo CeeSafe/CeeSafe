@@ -1,0 +1,8 @@
+// ADR 0356 §2.3: after a trailing block, `.m()`, `?` and `!` continue the expression, but `(` and `[` do not: a
+// block followed by parentheses would read as a second call.
+fn make(f: borrow fn() -> i32) -> i32 => f();
+
+fn main() {
+    let a = make { return 1; }(2); // error[N0100]
+    Console.writeLine(a);
+}

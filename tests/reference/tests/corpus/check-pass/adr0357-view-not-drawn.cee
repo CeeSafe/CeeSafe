@@ -1,0 +1,29 @@
+// ADR 0357 §2.5: outside a builder body, a statement whose value a builder target could draw (its type has the
+// target's drawing method) makes the value and drops it: warning N0410. In a builder body it is drawn, and
+// `let _ =` keeps it anywhere without a word.
+@builder(draw)
+struct Frame {
+    lines: u32;
+}
+
+struct Mark {
+    n: u32;
+
+    fn draw(this, f: borrow mut Frame) {
+        f.lines += this.n;
+    }
+}
+
+fn mark(n: u32) -> Mark => Mark { n: n };
+
+@builder fn drawn(f: borrow mut Frame) {
+    mark(1);
+}
+
+fn main() {
+    var f = Frame { lines: 0 };
+    drawn(mut f);
+    mark(2); // warning[N0410]
+    let _ = mark(3);
+    Console.writeLine(f.lines);
+}

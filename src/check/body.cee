@@ -35,6 +35,7 @@ fn checkFunctionBody(c: borrow mut Checker, function: u32) -> Result<void, Alloc
         }
     }
     let syntax = c.front.ast.functions[c.hir.functions[function as usize].syntax as usize];
+    enterBuilderFunction(c, function)?; // a `@builder` function's target (ADR 0357 §2.1)
     var body = none();
     if (syntax.body != none()) {
         body = checkBlock(c, syntax.body)?;
@@ -55,6 +56,7 @@ fn checkFunctionBody(c: borrow mut Checker, function: u32) -> Result<void, Alloc
         body = c.hir.addStmt(HirStmt.Block(statements), span.start, span.end)?;
     }
     c.hir.functions[function as usize].body = body;
+    setBuilderState(c, noBuilder());
     let doc = if (syntax.hasDoc) c.front.ast.textOf(syntax.doc) else c.front.ast.textOf(emptyRange());
     if ((syntax.isUnsafe || c.usedUnsafe) && !hasSafetyComment(doc)) {
         let id = c.front.ast.idents[syntax.name as usize];
@@ -191,6 +193,11 @@ fn checkExpressionStatement(c: borrow mut Checker, e: u32) -> Result<u32, AllocE
         ExprNode.Try(_) => { ok = true; } // sqlclient's finding 7: not only on a call
         ExprNode.Unwrap(_) => { ok = true; }
         ExprNode.Await(_) => { ok = true; } // an awaited call (type-system.md §40.2)
+        ExprNode.StructLiteral(name, fields, _) => {
+            // A component, drawn (ADR 0357 §2.4); or `f {}`, a call with an empty trailing block (ADR 0356 §2.2).
+            ok = c.builderTarget != none() ||
+                (fields.count == 0 && namesFunction(c, c.front.ast.idents[name as usize].symbol)?);
+        }
         _ => {}
     }
     if (!ok) {
@@ -202,6 +209,14 @@ fn checkExpressionStatement(c: borrow mut Checker, e: u32) -> Result<u32, AllocE
     c.statementCall = span;
     let reported = c.front.diagnostics.items.length;
     let value = synth(c, e, none())?;
+    if (!c.isBottom(value) && !c.types.is(c.typeOf(value), TypeKind.Void)) {
+        if (c.builderTarget != none()) {
+            return drawStatement(c, e, value, span); // ADR 0357 §2.2
+        }
+        if (c.front.diagnostics.items.length == reported) {
+            warnViewNotDrawn(c, value, span)?; // N0410 (ADR 0357 §2.5)
+        }
+    }
     if (!c.isBottom(value) && isResultType(c, c.typeOf(value)) && c.front.diagnostics.items.length == reported) {
         // A call statement whose `Result` nothing reads (ADR 0105): noted here, reported once after every body
         // (warnUnusedResults), since a generic body is checked once for each instance. Not when the statement has an

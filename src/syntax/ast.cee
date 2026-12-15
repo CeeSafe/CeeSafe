@@ -169,6 +169,9 @@ struct Closure {
     body: u32;         // an expression, or none
     isMove: bool;
     isAsync: bool; // `async (…) => …` (type-system.md §40.3)
+    /// Written after its call, `f(x) { … }` (ADR 0356): no parameters are written; a builder block's one parameter
+    /// takes its name from the builder body it is written in (ADR 0357 §2.3).
+    isTrailing: bool;
 }
 
 struct ClosureParameter {

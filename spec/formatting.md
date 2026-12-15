@@ -144,7 +144,10 @@ The author's breaks of the same kinds (§3.1) are laid out by the same rules.
   `*p`), before `?` and `!` (`f()?`, `r!`), or before `,` and `;`.
 - Keywords: one space after `if`, `while`, `for`, `match`, `return` (with a value), `fn` (in a declaration), `let`,
   `var`, `borrow`, `mut`, `move`, `as` and the visibility keywords; `if (c) {`, `} else {`, `} else if (d) {`.
-- One space before an opening `{` that follows code on its line.
+- One space before an opening `{` that follows code on its line, a trailing block's included (ADR 0356):
+  `f(x) { … }`, `VStack { … }`, `f() {}`. A trailing block is laid out as any block, its `}` at the call's
+  indentation. A `;` written after a statement that ends with one is removed; a `() => { … }` written as a call's last
+  argument stays as written.
 - Attributes are followed by one space or a line break, as written: `@context(atomic) fn f()`.
 
 ## 5. Comments
@@ -163,7 +166,7 @@ The author's breaks of the same kinds (§3.1) are laid out by the same rules.
 - **Same tree:** for every file of the repository that parses (the corpus included), the formatted text parses
   without error to an AST equal to the original's, spans aside.
 - **Comments:** the comments of the formatted text are those of the original, in order.
-- **Same tokens:** apart from commas, the tokens are the original's; a raw literal is compared by its value, which its
+- **Same tokens:** apart from commas and a `;` after a `}` (ADR 0356 §2.5), the tokens are the original's; a raw literal is compared by its value, which its
   re-indentation keeps.
 - **Fixed point:** formatting the formatted text changes nothing. `tools/fmt_snapshots.py` checks the reviewed
   snapshots in `tests/formatting/` (`NAME.cee` formats to `NAME.formatted.cee`, which formats to itself).

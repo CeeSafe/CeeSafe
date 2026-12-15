@@ -3116,6 +3116,15 @@
               }
             ]
           }
+        },
+        {
+          "type": "ALIAS",
+          "content": {
+            "type": "SYMBOL",
+            "name": "trailing_block_call"
+          },
+          "named": true,
+          "value": "call_expression"
         }
       ]
     },
@@ -3205,6 +3214,15 @@
         {
           "type": "SYMBOL",
           "name": "call_expression"
+        },
+        {
+          "type": "ALIAS",
+          "content": {
+            "type": "SYMBOL",
+            "name": "trailing_block_call"
+          },
+          "named": true,
+          "value": "call_expression"
         },
         {
           "type": "SYMBOL",
@@ -4210,6 +4228,47 @@
             "content": {
               "type": "SYMBOL",
               "name": "arguments"
+            }
+          }
+        ]
+      }
+    },
+    "trailing_block_call": {
+      "type": "PREC",
+      "value": 13,
+      "content": {
+        "type": "SEQ",
+        "members": [
+          {
+            "type": "FIELD",
+            "name": "function",
+            "content": {
+              "type": "SYMBOL",
+              "name": "_expression"
+            }
+          },
+          {
+            "type": "FIELD",
+            "name": "arguments",
+            "content": {
+              "type": "CHOICE",
+              "members": [
+                {
+                  "type": "SYMBOL",
+                  "name": "arguments"
+                },
+                {
+                  "type": "BLANK"
+                }
+              ]
+            }
+          },
+          {
+            "type": "FIELD",
+            "name": "trailing_block",
+            "content": {
+              "type": "SYMBOL",
+              "name": "block"
             }
           }
         ]
@@ -6142,6 +6201,14 @@
     [
       "_type",
       "scoped_type_identifier"
+    ],
+    [
+      "expression_statement",
+      "_expression"
+    ],
+    [
+      "call_expression",
+      "trailing_block_call"
     ],
     [
       "let_declaration",

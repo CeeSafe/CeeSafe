@@ -261,11 +261,18 @@ struct Checker {
     filePackagePaths: Vector<Vector<u8>>; // by file: its path in its package
     recordPaths: Vector<Vector<u8>>;      // by file: its path as a dependent names it, for the root's record
     recordedEffects: Vector<RecordedEffects>;
-    recordedFunction: Vector<u32>;             // by HIR function: its entry in recordedEffects, or none
-    recording: bool;                           // make the records of the packages `recordedPackages` marks
-    recordedPackages: Vector<bool>;            // by package in this check: its record is made here
-    qualifyRoot: bool;                         // name the root's items as a dependent does (qualifiedName)
-    lintAll: bool;                             // N0400 and N0401 for every package's own files (check --all)
+    recordedFunction: Vector<u32>;         // by HIR function: its entry in recordedEffects, or none
+    recording: bool;                       // make the records of the packages `recordedPackages` marks
+    recordedPackages: Vector<bool>;        // by package in this check: its record is made here
+    qualifyRoot: bool;                     // name the root's items as a dependent does (qualifiedName)
+    lintAll: bool;                         // N0400 and N0401 for every package's own files (check --all)
+    builderTargets: Vector<BuilderTarget>; // structs marked `@builder(m)` (ADR 0357 §2.1)
+    builderClosures: Vector<u32>;          // closure literals given for a `@builder` parameter (ADR 0357 §2.1)
+    builderTarget: u32;                    // in a builder body: its target's name (a symbol), else none
+    builderMethod: u32;                    // in a builder body: the drawing method's symbol, else none
+    builderTypeAllowed: bool;              // a parameter's type is resolved: `@builder fn` may be written there
+    precheckedSyntax: u32;                 // an expression already checked, whose value synth returns (drawStatement)
+    precheckedValue: u32;
     unusedResults: Vector<u32>;                // N0402: (file, start, end) of each call statement whose value is a Result
     unfinishedAppenders: Vector<u32>;          // N0408: (file, start, end) of each `x.add()…` chain without `done()`
     copiedChanges: Vector<u32>;                // N0403: (file, start, end, local, name, read later) of each Copy capture a move literal changes

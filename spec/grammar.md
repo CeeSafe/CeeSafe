@@ -224,7 +224,8 @@ Type = QualifiedName
      | Type '?'                                (* M6c: optional; `borrow T?` is an optional reference *)
      | '(' Type ')'                            (* M11 (G6): `borrow (T?)` is a reference to an optional *)
      | Attribute* 'fn' '(' (Type (',' Type)*)? ')' ('->' Type)?   (* M11 (G8a): a function value, type-system.md §36.1;
-                                               G8b′: `@effects(…)` before `fn`, §36.3 *)
+                                               G8b′: `@effects(…)` before `fn`, §36.3; `@builder` in a
+                                               parameter's type, §36.6 (ADR 0357) *)
      | Identifier '<' GenericArg (',' GenericArg)* '>'   (* M6a: an instantiation of a generic struct or enum; also
                                                   Box, Pool, … *)
      | 'extern' StringLiteral 'fn' '(' (Type (',' Type)*)? ')' ('->' Type)?   (* M8d: a pointer to a C function,
@@ -273,6 +274,8 @@ AssignOp  = '=' | '+=' | '-=' | '*=' | '/=' | '%=' | '&=' | '|=' | '^=' | '<<=' 
 
 Notes:
 - Braces are **mandatory** after `if`, `else`, `while` and `loop`, so there is no dangling-else ambiguity.
+- An expression statement whose expression ends with a trailing block (ADR 0356 §2.3) may omit its `;`, as a
+  statement that ends with an `if`'s or a loop's block does.
 - Assignment is a statement, so `if (x = 1)` is a syntax error. The assignment target
   must be a name, `this`, a member access or an element (N0104 otherwise). Whether it is
   *assignable* (a `var`, or `this` in a `borrow mut this` method: ADR 0107) is checked later.
@@ -341,8 +344,12 @@ ValueBlock = '{' Statement* Expr '}'                 (* its last Expr has no ';'
 FieldInits = FieldInit (',' FieldInit)* ','?
 FieldInit  = Identifier ':' Expr
 GenericArgs = '<' GenericArg (',' GenericArg)* '>'   (* only when followed by '(', '.' or '{' — see below *)
-Postfix = Primary ( '(' ArgList? ')' | '.' Identifier | '[' IndexOrRange ']'
+Postfix = Primary ( '(' ArgList? ')' TrailingBlock? | '.' Identifier | '[' IndexOrRange ']'
                   | '?' | '!' )*                     (* M3a: propagate / unwrap a Result *)
+        | Primary TrailingBlock Postfix'*            (* ADR 0356 §2.2: `VStack { … }`, the block the only argument,
+                                                        after a name or a member whose `{` opens no struct literal *)
+TrailingBlock = Block                                (* ADR 0356: the closure `() => Block`, the call's last argument;
+                                                        after it only `.`, `?` and `!` continue: `(` and `[` do not *)
 IndexOrRange = Expr | Expr? '..' Expr?               (* M2d: element or slice *)
 ArgList = Arg (',' Arg)* ','?
 Arg     = 'mut' Expr | Expr                (* `mut x` for a `borrow mut` parameter, M2b *)
@@ -369,9 +376,18 @@ the call `i<k, true, j>(k)`, an error where `i` is not generic: write `(i < k)`;
 compares, since `(` cannot be a generic argument in an expression.
 
 **Struct literals** (M2a): in expression position, an identifier *immediately followed by `{`* is
-a struct literal. This is unambiguous in CeeSafe because every `{` that opens a block follows a
-keyword (`else`, `loop`), a `)` (conditions are parenthesised) or a type (`-> T {`), never an
-expression.
+a struct literal when the braces are empty or start with a name and `:` (`Point { x: 1 }`, `Empty {}`), or with a
+name and `,` or `}` (Rust's shorthand, `Point { x, y }`, which the literal then refuses: N0100, write `x: x`). This
+is unambiguous in CeeSafe because every `{` that opens a block follows a keyword (`else`, `loop`), a `)` (conditions
+are parenthesised) or a type (`-> T {`), no statement starts with a name and `:` or `,`, and no block is a name
+alone (a block ends in a value only as a branch).
+
+**Trailing blocks** (ADR 0356): a `{` right after a call's `)` opens a trailing block, the closure `() => { … }`
+given as the call's last argument: `f(x) { … }` is `f(x, () => { … })`. After a name or a member (`a.b`), a `{` that
+opens no struct literal (above) is a call whose only argument is the block: `f { … }` is `f() { … }`. `Name {}` is a
+struct literal for the parser, and the checker reads it as the call `Name() {}` when `Name` is a function. An
+expression statement that ends with a trailing block (or with `Name {}`) needs no `;`. No trailing block is read in
+an `await` operand, nor in a condition written without its parentheses (reported).
 
 A `Receiver` (`this`) is only meaningful as the first parameter of a function declared inside a
 `struct`. The parser accepts it as any first parameter; the checker rejects it elsewhere (N0232).

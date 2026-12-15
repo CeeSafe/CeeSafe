@@ -3219,7 +3219,14 @@ Each parameter and the result of a function have **flow names**:
   function value gives its result, so a parameter `f: fn(StringView) -> U` flows to a result `U` (ADR 0131); a
   `borrow fn` then is a deep source: its result holds what the closure's captures hold. Through a `borrow mut fn`
   nothing is stored: it is no target of flows;
-- `Self` in a struct's or an enum's own function has the type's parameters and regions;
+- **lent regions** (ADR 0357 §2.6): a region parameter of a struct that every field's type names only in the
+  parameter types of function or closure types (`content: borrow mut(r) fn(borrow mut Frame<f>)` lends `f`), or as a
+  region another struct lends, is **lent**. A value of the struct holds no loan under it: a closure's loans are its
+  environment's, under the closure reference's own region, and a call through a function type stores nothing between
+  its arguments (§36.1). So a lent region is no flow name of a parameter, receiver or result of the struct's type, nor
+  of `Self` in the struct's functions. A region named in a function type's result, or by a field anywhere else, is
+  not lent;
+- `Self` in a struct's or an enum's own function has the type's parameters and regions (less those it lends);
 - for what a `borrow dyn I<T>` or `borrow mut dyn I<T>` refers to: the names of `I`'s arguments, since it may be a
   scoped implementation (§37.2). An owned `dyn` value (`Box<dyn I<T>>`) and a `dyn I + Send` have none;
 - for a parameter of scoped type without written regions: a fresh name of its own (elision);
@@ -5645,6 +5652,8 @@ An item may be preceded by attributes `@name` or `@name(arguments)` (grammar §2
 | `@interiorMutable` | lib/core's `RawCell` | its contents change through a shared loan (§41.1; ADR 0084 §2.1); N0290 anywhere else |
 | `@cfg("NAME")`, `@cfg("!NAME")` | an `@export` function; an `extern "C"` function, or a field of an imported struct or union (ADR 0080) | its C symbol only in builds where the C macro `NAME` is non-zero (ADR 0043); a C function or member that only those builds have, used only inside `if (cfg("NAME"))` (N0350), §28.4 |
 | `@test` | a top-level function with no parameters, not generic, not exported, returning `void` or `Result<void, E>` | a test that `ceesafec test` runs (ADR 0049; tooling.md §10); `build` leaves it out, and only the generated harness may call it (**N0348** otherwise) |
+| `@builder(m)` | a struct | a builder target: a builder body's statement draws its value `v` into a target of this type with `v.m(mut target)` (§36.6, ADR 0357) |
+| `@builder` | a function or method; a parameter's function type, before `fn` | a builder body: its statements' values are drawn into its target, its one `borrow mut` parameter of a builder target's type; on a parameter's type, a closure literal given for it is one (§36.6, ADR 0357). Elsewhere N0371 |
 | `@derive(Equal, HashKey, OrderKey)` | a struct or enum | one or more of these, each once: `==` and `!=`, a `HashKey` impl, an `OrderKey` impl (ADR 0087 §2.3, §28.7) |
 
 An unknown attribute, a known one in the wrong place or with the wrong arguments, or the same
@@ -6957,7 +6966,10 @@ fn main() {
 }
 ```
 - **Literals** (grammar.md §2): `(x: i32, y) => expression` or `(x) => { statements }`, with `()` for none. A `(` … `)` followed
-  by `=>` is a closure; a parenthesised expression cannot be followed by `=>`. The body is a block or an expression,
+  by `=>` is a closure; a parenthesised expression cannot be followed by `=>`. A **trailing block** (ADR 0356) is the
+  literal `() => { statements }` written after a call, its last argument: `f(x) { … }`, or `f { … }` when it is the
+  only one. Its parameter must take a closure or function without parameters (or be a `@builder` one, §36.6):
+  otherwise N0370. `move` and `async` literals are written in the parentheses. The body is a block or an expression,
   which extends as far right as an expression can (as for branches, §15.3).
 - **Parameter types** are written, or taken from an expected function or closure type. The **result type** is the
   expected type's, else the expression body's type, else `void` for a block. A parameter without a type and without an
@@ -7216,6 +7228,56 @@ fn main() {
   contents. The box is a `dyn` pair (§37.4) whose table has one entry, the body.
 
 Diagnostics: N0332 (a scoped capture), N0333 (a move literal outside `Box.create`).
+
+### 36.6 Builder blocks (ADR 0357)
+```ceesafe
+@builder(draw)
+struct Frame { lines: u32; }
+
+struct Mark {
+    n: u32;
+    fn draw(this, f: borrow mut Frame) { f.lines += this.n; }
+}
+
+fn mark(n: u32) -> Mark => Mark { n: n };
+
+struct Group<region r> {
+    content: borrow mut(r) fn(borrow mut Frame);
+    fn draw(this, f: borrow mut Frame) { (this.content)(mut f); }
+}
+
+fn group<region r>(content: borrow mut(r) @builder fn(borrow mut Frame)) -> Group<r> => Group { content: content };
+
+@builder fn page(show: bool, f: borrow mut Frame) {
+    mark(1);                                    // f.lines += 1: `mark(1).draw(mut f);`
+    if (show) { mark(2); }
+    group { mark(3); f.lines += 10; }           // the block's parameter is named `f` too (below)
+    let _ = mark(4);                            // kept, not drawn
+}
+```
+- **Targets.** `@builder(m)` on a struct makes it a builder target, whose values are drawn with the method `m`.
+- **Builder bodies.** A function or method marked `@builder` is one: its target is its one parameter `borrow mut T`
+  with `T` a builder target, and it returns nothing (N0371 otherwise). A closure literal given for a parameter whose
+  type is written `@builder fn(borrow mut T)` (behind any reference, `borrow mut(r) @builder fn(…)`) is one: its target
+  is its one parameter. `@builder` there changes how the literal is checked, not the type: `@builder fn(X)` is
+  `fn(X)`. Only a function's or method's parameter type may say it (N0371).
+- **The rewrite.** In a builder body with target `t` of type `borrow mut T…`, `T` marked `@builder(m)`, an expression
+  statement whose value is not `void` is drawn: `e;` is `e.m(mut t);`, checked as that call (N0372 if `e`'s type has
+  no such method, or its `m` returns a value). It applies at any depth of the body's blocks (`if`, `else`, `match`
+  arms, `for`, `while`, `loop`, `unsafe`), not in a nested closure that is not itself a builder body, nor to a
+  `defer`'s statement. A `void` call, a `let`, an assignment and `let _ = e;` are as anywhere. In a builder body a
+  struct literal is a statement too (a component, `Row { name: n };`), which N0225 refuses elsewhere. The value's
+  temporaries live to the end of the statement, so a value may borrow what it shows.
+- **The target's name** (ADR 0357 §2.3). A trailing block given for a builder parameter writes no parameter: it is
+  named as the target of the builder body around it (`f` above), the one closure parameter that may have the name of
+  a local in scope (N0203 is not reported). The outer target is lent to the call that draws the value while the block
+  runs, so it could not be used there anyway. Outside a builder body the parameter has no name a program can write.
+- **A view not drawn.** Outside a builder body, a statement whose value has the drawing method of a builder target
+  (`m(this, …: borrow mut T…)`, `T` marked `@builder(m)`) is warning N0410.
+- **Loans.** A container that keeps its content closure (`Group<r>`, or one whose closure takes a target with a
+  region, `Stack<r, f>` with `content: borrow mut(r) fn(borrow mut Frame<f>)`) lends the target's region (§25.6), so
+  drawing it does not store the closure's loans into the target.
+- **C.** Nothing new: the rewrite makes ordinary calls.
 
 ## 37. Dynamic dispatch: `dyn` (M13 G2; ADR 0015)
 ```ceesafe

@@ -1,0 +1,22 @@
+fn twice(f: borrow mut fn()) {
+    f();
+    f();
+}
+
+fn wrap(n: i32, f: borrow fn() -> i32) -> i32 => n + f();
+
+fn main() {
+    var count = 0;
+    twice{ count += 1; };
+    twice(){count += 2;}
+    let k = wrap(1) { return 2; };
+    twice {
+        count += 3;
+        twice { count += 4; };
+    }
+    let m = wrap(1) {
+        return 3;
+    }
+        .abs();
+    Console.writeLine(count + k + m);
+}

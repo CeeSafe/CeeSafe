@@ -110,6 +110,11 @@ fn synthStructLiteral(
     if (selfEntry == none() && index != none()) {
         checkPrivateItem(c, Entity.Struct(index), nameSpan)?; // ADR 0109
     }
+    if (index == none() && fields.count == 0 && selfEntry == none() && namesFunction(c, nameIdent.symbol)?) {
+        // `f {}`: the call `f() {}`, whose trailing block is empty (ADR 0356 §2.2).
+        let call = emptyBlockCall(c, typeName, typeArguments, span)?;
+        return synth(c, call, expected);
+    }
     if (index == none()) {
         var text = Vector<u8>.create();
         appendBytes(mut text, c.name(nameIdent.symbol))?;

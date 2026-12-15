@@ -10,7 +10,7 @@ repository = "https://github.com/CeeSafe/CeeSafe"
 # release's: the release workflow's zed job checks that it has not changed since (docs/release.md).
 [grammars.ceesafe]
 repository = "https://github.com/CeeSafe/CeeSafe"
-rev = "a8693103a580398ec11111fa274c40147f36ecac"
+rev = "ea7e4cd59712d80611ae9f883db7c2af1d45b79f"
 path = "editors/tree-sitter-ceesafe"
 
 [language_servers.ceesafec]

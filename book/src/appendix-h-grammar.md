@@ -251,7 +251,8 @@ Type = QualifiedName
      | Type '?'                                (* M6c: optional; `borrow T?` is an optional reference *)
      | '(' Type ')'                            (* M11 (G6): `borrow (T?)` is a reference to an optional *)
      | Attribute* 'fn' '(' (Type (',' Type)*)? ')' ('->' Type)?   (* M11 (G8a): a function value, type-system.md §36.1;
-                                               G8b′: `@effects(…)` before `fn`, §36.3 *)
+                                               G8b′: `@effects(…)` before `fn`, §36.3; `@builder` in a
+                                               parameter's type, §36.6 (ADR 0357) *)
      | Identifier '<' GenericArg (',' GenericArg)* '>'   (* M6a: an instantiation of a generic struct or enum; also
                                                   Box, Pool, … *)
      | 'extern' StringLiteral 'fn' '(' (Type (',' Type)*)? ')' ('->' Type)?   (* M8d: a pointer to a C function,
@@ -392,8 +393,12 @@ ValueBlock = '{' Statement* Expr '}'                 (* its last Expr has no ';'
 FieldInits = FieldInit (',' FieldInit)* ','?
 FieldInit  = Identifier ':' Expr
 GenericArgs = '<' GenericArg (',' GenericArg)* '>'   (* only when followed by '(', '.' or '{' — see below *)
-Postfix = Primary ( '(' ArgList? ')' | '.' Identifier | '[' IndexOrRange ']'
+Postfix = Primary ( '(' ArgList? ')' TrailingBlock? | '.' Identifier | '[' IndexOrRange ']'
                   | '?' | '!' )*                     (* M3a: propagate / unwrap a Result *)
+        | Primary TrailingBlock Postfix'*            (* ADR 0356 §2.2: `VStack { … }`, the block the only argument,
+                                                        after a name or a member whose `{` opens no struct literal *)
+TrailingBlock = Block                                (* ADR 0356: the closure `() => Block`, the call's last argument;
+                                                        after it only `.`, `?` and `!` continue: `(` and `[` do not *)
 IndexOrRange = Expr | Expr? '..' Expr?               (* M2d: element or slice *)
 ArgList = Arg (',' Arg)* ','?
 Arg     = 'mut' Expr | Expr                (* `mut x` for a `borrow mut` parameter, M2b *)

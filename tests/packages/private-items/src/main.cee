@@ -72,7 +72,7 @@ fn main() {
     let twiceCall = same(helper()); // N0296
     let twiceMethod = same(o.secret()); // N0296
     let twiceConstant = same(LIMIT); // N0296
-    let twiceClosure = applied((n) => n + helper()); // N0296
+    let twiceClosure = applied((step) => step + helper()); // N0296
     Console.writeLine($"{LIMIT}"); // N0296
     let text = String.format("{}", helper())!; // N0296
 }

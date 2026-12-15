@@ -135,6 +135,8 @@ struct Parser {
     /// While a condition written without its parentheses is parsed (`if x > 2 {`, reported): a name before `{` is
     /// the condition's end, not a struct literal.
     noStructLiteral: bool;
+    /// The end of the last trailing block's `}` (ADR 0356 §2.3): an expression statement that ends there needs no `;`.
+    trailingEnd: u32;
     /// ADR 0285 §3.3: a tuple type may be written here (a function's result, and the first argument of its
     /// `Result`); and the first argument of the generic type being parsed may be one.
     tupleTypes: bool;
@@ -2188,7 +2190,7 @@ struct Parser {
         }
         let range = this.list(parameters)?;
         this.front.ast.closures.push(
-            Closure { parameters: range, block: block, body: body, isMove: false, isAsync: false },
+            Closure { parameters: range, block: block, body: body, isMove: false, isAsync: false, isTrailing: false },
         )?;
         let closure = truncate<u32>(this.front.ast.closures.length - 1);
         return this.front.ast.addExpr(ExprNode.Closure(closure), start, this.endFrom(start));
@@ -3105,7 +3107,9 @@ struct Parser {
             _ => false,
         };
         this.valueHint = !this.semicolonFixable;
-        this.expect(TokenKind.Semicolon)?;
+        if (this.at(TokenKind.Semicolon) || !(this.endsWithTrailingBlock(expr) || this.isEmptyBraces(expr))) {
+            this.expect(TokenKind.Semicolon)?; // after a trailing block, as after an `if`, none is needed (ADR 0356 §2.3)
+        }
         this.valueHint = false;
         this.semicolonFixable = true;
         return this.front.ast.addStmt(StmtNode.Expression(expr), start, this.endFrom(start));
@@ -3458,8 +3462,26 @@ struct Parser {
                     }
                 }
                 this.expect(TokenKind.CloseParen)?;
+                if (this.at(TokenKind.OpenBrace) && !this.noStructLiteral && !awaiting) {
+                    arguments.push(this.parseTrailingBlock()?)?; // `f(x) { … }` (ADR 0356 §2.1)
+                }
                 let range = this.list(arguments)?;
                 expr = this.front.ast.addExpr(ExprNode.Call(expr, range), start, this.endFrom(start))?;
+                if (this.endsWithTrailingBlock(expr) && (this.at(
+                    TokenKind.OpenParen,
+                ) || this.at(TokenKind.OpenBracket))) {
+                    return this.endAwait(expr, awaiting, awaitStart); // `f { … }(x)`: no second call (§2.3)
+                }
+            } else if (this.at(TokenKind.OpenBrace) && !this.noStructLiteral && !awaiting && this.isCallee(expr) &&
+                !this.structLiteralAt(0)) {
+                // `VStack { … }`, `a.m { … }`: the block is the only argument (ADR 0356 §2.2).
+                var arguments = Vector<u32>.create();
+                arguments.push(this.parseTrailingBlock()?)?;
+                let range = this.list(arguments)?;
+                expr = this.front.ast.addExpr(ExprNode.Call(expr, range), start, this.endFrom(start))?;
+                if (this.at(TokenKind.OpenParen) || this.at(TokenKind.OpenBracket)) {
+                    return this.endAwait(expr, awaiting, awaitStart);
+                }
             } else if (this.at(TokenKind.Dot)) {
                 this.advance();
                 if (this.at(TokenKind.AwaitKeyword)) {
@@ -3507,6 +3529,52 @@ struct Parser {
             }
         }
     }
+
+    /// A trailing block (ADR 0356): a closure literal with no written parameters, whose body is the block.
+    fn parseTrailingBlock(borrow mut this) -> Result<u32, AllocError> {
+        let start = this.current().start;
+        let block = this.parseBlock()?;
+        this.trailingEnd = this.previous().end;
+        this.front.ast.closures.push(Closure {
+            parameters: emptyRange(),
+            block: block,
+            body: none(),
+            isMove: false,
+            isAsync: false,
+            isTrailing: true,
+        })?;
+        let closure = truncate<u32>(this.front.ast.closures.length - 1);
+        return this.front.ast.addExpr(ExprNode.Closure(closure), start, this.endFrom(start));
+    }
+
+    /// Whether `expr` ends with the last trailing block parsed.
+    fn endsWithTrailingBlock(borrow this, expr: u32) -> bool =>
+        this.trailingEnd != none() && this.front.ast.exprSpans[expr as usize].end == this.trailingEnd;
+
+    /// `Name {}`, which the checker reads as a call with an empty trailing block when `Name` is a function (ADR 0356 §2.2).
+    fn isEmptyBraces(borrow this, expr: u32) -> bool => match (this.front.ast.exprs[expr as usize]) {
+        ExprNode.StructLiteral(_, fields, _) => fields.count == 0 && sameKind(
+            this.previous().kind,
+            TokenKind.CloseBrace,
+        ),
+        _ => false,
+    };
+
+    /// A name or a member, which a block may follow as a call's only argument (ADR 0356 §2.2).
+    fn isCallee(borrow this, expr: u32) -> bool => match (this.front.ast.exprs[expr as usize]) {
+        ExprNode.Name(_, _) => true,
+        ExprNode.Member(_, _) => true,
+        _ => false,
+    };
+
+    /// At the `{` `offset` tokens ahead: whether braces there are a struct literal's, `{}`, `{ name: …`, `{ name, …` or
+    /// `{ name }`, and not a block (ADR 0356 §2.2). No statement starts with a name and `:` or `,`, and no block is a
+    /// name alone; the last two are Rust's shorthand, which the struct literal's parser refuses with its own message.
+    fn structLiteralAt(borrow this, offset: usize) -> bool =>
+        this.peekIs(offset + 1, TokenKind.CloseBrace) ||
+            (this.peekIs(offset + 1, TokenKind.Identifier) &&
+                (this.peekIs(offset + 2, TokenKind.Colon) || this.peekIs(offset + 2, TokenKind.Comma) ||
+                    this.peekIs(offset + 2, TokenKind.CloseBrace)));
 
     /// `expr` as `await`'s operand, if the chain ended before a `?` or `!` applied the `await`.
     fn endAwait(borrow mut this, expr: u32, awaiting: bool, awaitStart: u32) -> Result<u32, AllocError> {
@@ -3605,8 +3673,9 @@ struct Parser {
                     Some(close) => this.peekIs(close + 1, TokenKind.OpenBrace),
                     null => false,
                 };
+                let dottedBrace = this.peekIs(2, TokenKind.OpenBrace) && this.structLiteralAt(2);
                 if (!this.noStructLiteral && this.at(TokenKind.Dot) && this.peekIs(1, TokenKind.Identifier) &&
-                    (this.peekIs(2, TokenKind.OpenBrace) || genericThenBrace)) {
+                    (dottedBrace || genericThenBrace)) {
                     // `geometry.Point { … }`: a struct literal of a dependency's type, named as one dotted name that
                     // the type checker resolves (type-system.md §2, M10 T5).
                     this.advance();
@@ -3634,7 +3703,7 @@ struct Parser {
                 }
                 let typeArguments =
                     if (this.isGenericArgumentListAhead()) this.parseGenericArguments()? else emptyRange();
-                if (this.at(TokenKind.OpenBrace) && !this.noStructLiteral) {
+                if (this.at(TokenKind.OpenBrace) && !this.noStructLiteral && this.structLiteralAt(0)) {
                     this.front.ast.lookupIdents.push(name)?; // a struct's name (N0313)
                     return this.parseStructLiteral(name, token.start, typeArguments);
                 }
@@ -4031,6 +4100,7 @@ fn parseFile(file: u32, lexed: Lexed, front: Frontend) -> Result<Frontend, Alloc
         parsingExtern: false,
         recovering: false,
         noStructLiteral: false,
+        trailingEnd: none(),
         tupleTypes: false,
         resultTuple: false,
         tupleValue: false,

@@ -194,6 +194,98 @@ closure on each element and waits for each call. Such a call is a task, so it ne
 your own functions: a function marked `@effectsOf(f)` for its closure parameter `f` waits for an async `f`. It must
 then only call `f`, or pass it on to another such function. It must not store it.
 
+## Trailing blocks
+
+When a closure with no parameters is a call's last argument, it can be written after the call as a block. Without
+other arguments, the parentheses can go too:
+
+```ceesafe
+fn twice(f: borrow mut fn()) {
+    f();
+    f();
+}
+
+fn after(n: i32, f: borrow fn() -> i32) -> i32 => n + f();
+
+fn main() {
+    var count = 0;
+    twice { count += 1; }
+    twice() { count += 10; }
+    let k = after(5) { return 2; };
+    Console.writeLine(count);
+    Console.writeLine(k);
+}
+```
+
+```text
+22
+7
+```
+
+`twice { … }` is `twice(() => { … })`. A statement that ends with the block needs no `;`, as after an `if`. A closure
+that takes parameters is written in the parentheses: `each((x) => { … })`.
+
+## Builder blocks
+
+A builder body draws each statement's value into its target when the statement ends. It is how CeeUI writes views,
+as SwiftUI does, and nothing in it is particular to UI. The target is a struct marked `@builder(m)`, and each value is
+drawn with its method `m`:
+
+```ceesafe
+@builder(write)
+struct Html {
+    text: String;
+}
+
+struct Words<region r> {
+    text: StringView<r>;
+
+    fn write(this, html: borrow mut Html) {
+        html.text.append(this.text)!;
+    }
+}
+
+struct Tag<region r> {
+    name: StringView<r>;
+    content: borrow mut(r) fn(borrow mut Html);
+
+    fn write(this, html: borrow mut Html) {
+        html.text.format($"<{this.name}>")!;
+        (this.content)(mut html);
+        html.text.format($"</{this.name}>")!;
+    }
+}
+
+fn tag<region r>(name: StringView<r>, content: borrow mut(r) @builder fn(borrow mut Html)) -> Tag<r> =>
+    Tag { name: name, content: content };
+
+fn words<region r>(text: StringView<r>) -> Words<r> => Words { text: text };
+
+@builder fn page(items: Slice<StringView>, html: borrow mut Html) {
+    tag("ul") {
+        for (item in items) {
+            tag("li") { words(item); }
+        }
+    }
+}
+
+fn main() {
+    var html = Html { text: String.create() };
+    let items = ["one", "two"];
+    page(items[..], mut html);
+    Console.writeLine(html.text.view());
+}
+```
+
+```text
+<ul><li>one</li><li>two</li></ul>
+```
+
+In `page`, `words(item);` is `words(item).write(mut html);`. A block given for a `@builder fn(…)` parameter is a
+builder body too, and its target takes the name of the one around it (`html` here). `if`, `match` and loops draw what
+their blocks make. A `void` call, a `let`, and `let _ = value;` draw nothing. Outside a builder body, a value that
+could have been drawn and was dropped is warning N0410.
+
 ## Effect lists
 
 In kernel code, a callback may run where sleeping or allocating is forbidden. A function type can say what its

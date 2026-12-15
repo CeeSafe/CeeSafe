@@ -999,7 +999,10 @@ fn synthNullTest(
 /// `defer s;` (§24): the body may not jump out (N0254).
 fn checkDefer(c: borrow mut Checker, body: u32, span: Span) -> Result<u32, AllocError> {
     c.deferDepth += 1;
+    let savedBuilder = builderState(c);
+    setBuilderState(c, noBuilder()); // a deferred statement is not drawn (ADR 0357 §2.2)
     let checked = checkStmt(c, body)?;
+    setBuilderState(c, savedBuilder);
     c.deferDepth -= 1;
     let jump = findJump(c, body);
     if (jump != none()) {

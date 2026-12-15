@@ -44,7 +44,14 @@ fn checkInterpolation(c: borrow mut Checker, literal: Range, span: Span, expecte
     parameters.push(truncate<u32>(c.front.ast.closureParameters.length - 1))?;
     let range = c.front.ast.list(parameters)?;
     c.front.ast.closures.push(
-        Closure { parameters: range, block: block, body: none(), isMove: false, isAsync: false },
+        Closure {
+            parameters: range,
+            block: block,
+            body: none(),
+            isMove: false,
+            isAsync: false,
+            isTrailing: false,
+        },
     )?;
     let closure = c.front.ast.addExpr(
         ExprNode.Closure(truncate<u32>(c.front.ast.closures.length - 1)),

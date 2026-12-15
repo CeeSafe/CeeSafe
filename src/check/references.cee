@@ -701,6 +701,7 @@ fn pushFlowTypeNames(c: borrow Checker, list: Range, out: borrow mut Vector<u32>
 fn resolveFlows(c: borrow mut Checker, f: u32, function: u32, owner: u32) -> Result<void, AllocError> {
     let decl = c.front.ast.functions[f as usize];
     var ownerRegions = Vector<u32>.create();
+    var ownerLends = Vector<bool>.create(); // parallel: a region the owner struct lends (ADR 0357 §2.6)
     var ownerTypeParameters = Vector<u32>.create();
     var typeParameters = Vector<u32>.create();
     pushFlowTypeNames(c, decl.typeParameters, mut typeParameters)?;
@@ -714,6 +715,9 @@ fn resolveFlows(c: borrow mut Checker, f: u32, function: u32, owner: u32) -> Res
             match (c.front.ast.items[item as usize].kind) {
                 ItemKind.Struct(k) => {
                     pushRegionNames(c, c.front.ast.structs[k as usize].regionParameters, mut ownerRegions)?;
+                    for (r in 0..c.front.ast.structs[k as usize].regionParameters.count) {
+                        ownerLends.push(lendsRegion(c, k, r, 0))?;
+                    }
                     pushFlowTypeNames(c, c.front.ast.structs[k as usize].typeParameters, mut ownerTypeParameters)?;
                     bounded.push(c.front.ast.structs[k as usize].typeParameters)?;
                 }
@@ -757,8 +761,10 @@ fn resolveFlows(c: borrow mut Checker, f: u32, function: u32, owner: u32) -> Res
         for (t in ownerTypeParameters.view()) {
             selfNames.push(t)?;
         }
-        for (r in ownerRegions.view()) {
-            selfRegions.push(r)?;
+        for (r in 0..ownerRegions.length) {
+            if (r >= ownerLends.length || !ownerLends[r]) {
+                selfRegions.push(ownerRegions[r])?; // not a region the struct lends (ADR 0357 §2.6)
+            }
         }
         ownerTypeParameters.push(c.selfSymbol)?;
     }
@@ -773,8 +779,10 @@ fn resolveFlows(c: borrow mut Checker, f: u32, function: u32, owner: u32) -> Res
     for (i in 0..parameterCount) {
         var set = Vector<u64>.create();
         if (i < receiverOffset) {
-            for (r in ownerRegions.view()) {
-                addName(mut set, regionFlowName(r))?;
+            for (r in 0..ownerRegions.length) {
+                if (r >= ownerLends.length || !ownerLends[r]) {
+                    addName(mut set, regionFlowName(ownerRegions[r]))?;
+                }
             }
             for (t in ownerTypeParameters.view()) {
                 addName(mut set, typeFlowName(t))?;
@@ -1435,6 +1443,7 @@ fn collectFlowNames(
             let symbol = c.front.ast.idents[c.front.ast.at(name.parts, 0) as usize].symbol;
             let text = c.name(symbol);
             var regions: u32 = 0;
+            let lender = astStructNamed(c, name); // a struct may lend some of its regions (ADR 0357 §2.6)
             match (c.item(symbol)) {
                 Entity.Struct(index) => { regions = itemRegionCount(c, c.structs[index as usize].item); }
                 Entity.Enum(index) => { regions = itemRegionCount(c, c.enums[index as usize].item); }
@@ -1450,7 +1459,8 @@ fn collectFlowNames(
                 let argument = c.front.ast.at(arguments, k);
                 if (hasRegions && k < regions) {
                     let r = singleName(c, argument);
-                    if (isRegionName(c, argument) && !sameText(c.name(r), "static")) {
+                    if (isRegionName(c, argument) && !sameText(c.name(r), "static") &&
+                        !(lender != none() && lendsRegion(c, lender, k, 0))) {
                         addName(names, regionFlowName(r))?;
                     }
                 } else {

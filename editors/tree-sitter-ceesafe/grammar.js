@@ -65,6 +65,8 @@ module.exports = grammar({
     [$._expression, $.closure_parameter],
     [$._expression, $.struct_literal],
     [$._type, $.scoped_type_identifier],
+    [$.expression_statement, $._expression],
+    [$.call_expression, $.trailing_block_call],
     [$.let_declaration, $.binding_pattern],
     [$.qualified_pattern_name, $.binding_pattern],
     [$.range_pattern, $.constant_pattern],
@@ -417,6 +419,8 @@ module.exports = grammar({
       choice(
         seq($._expression, ";"),
         prec(1, choice($.if_expression, $.match_expression, $.unsafe_block, $.block)),
+        // No `;` after a statement that ends with a trailing block (ADR 0356 §2.3).
+        alias($.trailing_block_call, $.call_expression),
       ),
 
     // ---- Expressions ----
@@ -444,6 +448,7 @@ module.exports = grammar({
         $.unsafe_block,
         $.block,
         $.call_expression,
+        alias($.trailing_block_call, $.call_expression),
         $.field_expression,
         $.index_expression,
         $.try_expression,
@@ -572,6 +577,16 @@ module.exports = grammar({
 
     call_expression: ($) =>
       prec(PREC.postfix, seq(field("function", $._expression), field("arguments", $.arguments))),
+    // `f(x) { … }` and `f { … }`: a block as the call's last argument (ADR 0356).
+    trailing_block_call: ($) =>
+      prec(
+        PREC.postfix,
+        seq(
+          field("function", $._expression),
+          field("arguments", optional($.arguments)),
+          field("trailing_block", $.block),
+        ),
+      ),
     arguments: ($) => seq("(", commaSep($._argument), optional(","), ")"),
     _argument: ($) => choice($._expression, $.mut_argument),
     mut_argument: ($) => seq("mut", $._expression),

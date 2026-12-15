@@ -131,7 +131,8 @@ r"""Package tests for system libraries in the manifest (ADR 0047), on a copy of 
     src/more.cee (a struct's and an enum's), named in src/main.cee in a call, a value, a type, a bound, `dyn`, an `impl` header, a literal and
     a pattern: N0296 at each marked line and nowhere else, the message naming the declaring file; a private field
     and a private struct in a struct pattern too, and a struct with a drop block taken apart outside its file
-    (N0252, ADR 0123 §2.6). Without those
+    (N0252, ADR 0123 §2.6); and uses checked twice, a generic call's argument, a closure's result and a format hole,
+    which 0.95.96 accepted or gave N0216. Without those
     lines the program runs: a generic of shapes.cee instantiated from main.cee, values of private types held there,
     and locals named like private items are all allowed.
 36. qualified-literals (type-system.md §2): shapes and boxes both have `Item` and `Pair<T>`, and app imports both.
@@ -2910,7 +2911,7 @@ def main():
             found = [p.stdout[:300] + p.stderr[:300]]
         expected = sorted([("N0296", "main.cee", line) for line in marked + twice]
                           + [("N0252", "main.cee", line) for line in apart])
-        if p.returncode != 1 or len(marked) != 30 or len(apart) != 1 or found != expected:
+        if p.returncode != 1 or len(marked) != 36 or len(apart) != 1 or found != expected:
             problems.append(f"private-items: expected N0296 at main.cee's {len(marked)} marked lines "
                             f"(line {twice} twice) and N0252 at {apart}: {p.returncode} {found}")
         for name, where in (("'helper'", "src/shapes.cee"), ("'Open.mine'", "src/more.cee")):

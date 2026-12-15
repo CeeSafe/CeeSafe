@@ -68,4 +68,15 @@ fn main() {
     let light = Light.On;
     let lightHidden = light.hidden(); // N0296
     let lightDark = Light.dark(); // N0296
+    // Checked twice, the first time to find a type, whose errors are dropped: the second check still reports them.
+    let twiceCall = same(helper()); // N0296
+    let twiceMethod = same(o.secret()); // N0296
+    let twiceConstant = same(LIMIT); // N0296
+    let twiceClosure = applied((n) => n + helper()); // N0296
+    Console.writeLine($"{LIMIT}"); // N0296
+    let text = String.format("{}", helper())!; // N0296
 }
+
+fn same<T: Copy>(x: T) -> T => x;
+
+fn applied<T: Copy>(f: borrow fn(i32) -> T) -> T => f(1);

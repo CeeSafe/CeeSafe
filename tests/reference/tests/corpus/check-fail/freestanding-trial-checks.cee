@@ -1,0 +1,10 @@
+// profile: freestanding
+// An argument that decides a generic's type is checked twice, and the first check's errors are dropped: what needs
+// the hosted runtime is still N0293 at its place (profiles.md §4.1), once. 0.95.96 gave the internal error N0216.
+fn same<T>(x: T) -> T => x;
+
+@export("probe_entry")
+fn probeEntry() -> u32 {
+    let made = same(Vector<u8>.create()); // error[N0293]
+    return 0;
+}

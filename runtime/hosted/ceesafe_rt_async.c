@@ -2682,6 +2682,7 @@ static _Thread_local struct {
     bool converted;         /* made a fiber by the runtime, which makes it a thread again when its loop ends */
 #else
     void *sp;               /* the executor's saved stack pointer while a stack runs */
+    void *left;             /* where a dying side's is put; nothing reads it */
 #endif
 #if defined(CEE_SLICE_ASAN)
     void *fake;
@@ -3032,8 +3033,9 @@ static void cee_slice_hop(cee_stack *from, cee_stack *to, bool dying) {
     (void)dying;
     SwitchToFiber(to != NULL ? to->fiber : cee_slice.fiber);
 #else
-    void *left = NULL;
-    cee_slice_switch(dying ? &left : (from != NULL ? &from->sp : &cee_slice.sp), to != NULL ? to->sp : cee_slice.sp);
+    /* Not a local for a dying side: ASan has freed its fake frames, the locals' places, just above. */
+    cee_slice_switch(dying ? &cee_slice.left : (from != NULL ? &from->sp : &cee_slice.sp),
+                     to != NULL ? to->sp : cee_slice.sp);
 #endif
 #if defined(CEE_SLICE_ASAN)
     __sanitizer_finish_switch_fiber(from != NULL ? from->fake : cee_slice.fake, NULL, NULL);

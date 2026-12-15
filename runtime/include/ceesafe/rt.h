@@ -779,11 +779,11 @@ CEE_UNSIGNED_ABS(int64_t, i64, uint64_t)
 #define CEE_BITS_UNSIGNED(T, S, W, N)                                                                  \
     static inline T cee_rotl_##S(T x, uint32_t n) {                                                     \
         n &= (N) - 1u;                                                                                  \
-        return n == 0u ? x : (T)(((W)x << n) | ((W)x >> ((N) - n)));                                    \
+        return (T)(n == 0u ? (W)x : ((W)x << n) | ((W)x >> ((N) - n)));                                 \
     }                                                                                                   \
     static inline T cee_rotr_##S(T x, uint32_t n) {                                                     \
         n &= (N) - 1u;                                                                                  \
-        return n == 0u ? x : (T)(((W)x >> n) | ((W)x << ((N) - n)));                                    \
+        return (T)(n == 0u ? (W)x : ((W)x >> n) | ((W)x << ((N) - n)));                                 \
     }                                                                                                   \
     static inline T cee_shl_wrap_##S(T x, uint32_t n) { return (T)((W)x << (n & ((N) - 1u))); }          \
     static inline T cee_shr_wrap_##S(T x, uint32_t n) { return (T)((W)x >> (n & ((N) - 1u))); }          \
@@ -860,7 +860,7 @@ static inline int64_t cee_bswap_i64(int64_t x) { return cee_as_i64(cee_bswap_u64
     static inline T cee_shl_wrap_##S(T x, uint32_t n) { return cee_as_##S(cee_shl_wrap_##US((uint##N##_t)x, n)); } \
     static inline T cee_shr_wrap_##S(T x, uint32_t n) {                                                 \
         n &= (N##u) - 1u;                                                                               \
-        return x < 0 ? (T)~(T)((T)~x >> n) : (T)(x >> n);                                               \
+        return (T)(x < 0 ? ~((T)~x >> n) : x >> n);                                                     \
     }
 CEE_SHIFTS_SIGNED(int8_t, i8, u8, 8)
 CEE_SHIFTS_SIGNED(int16_t, i16, u16, 16)

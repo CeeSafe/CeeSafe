@@ -2,9 +2,9 @@
 // lib/std's IoList (ADR 0314): lists of 1, 8, 9, 64 and 2 000 parts over one buffer, empty parts among them, sent with
 // writeAllList to a slow reader through a small send buffer (so steps stop inside parts, and 2 000 parts, past IOV_MAX,
 // take several); one writeList step after `skip` bytes; count and totalLength after pushParts and clear. Each expected
-// line is the generator's (the bytes' total and FNV-1a, computed in Python). About a minute in the interpreter, the
-// 2 000-part layout and its byte-by-byte checksums most of it.
-// interp-timeout: 180
+// line is the generator's (the bytes' total and FNV-1a, computed in Python). Six minutes in the interpreter on a slow
+// core, the 2 000-part layout and its byte-by-byte checksums most of it.
+// interp-timeout: 900
 
 fn io<T>(r: Result<T, IoError>) -> Result<T, AsyncError> => match (r) {
     Ok(v) => Ok(v),

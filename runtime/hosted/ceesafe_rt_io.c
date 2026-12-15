@@ -1385,7 +1385,8 @@ cee_io_result ceesafe_fd_set_length(int32_t fd, uint64_t length) {
  * system, Linux fallocate PUNCH_HOLE, FreeBSD fspacectl, Windows FSCTL_SET_ZERO_DATA on a sparse file); the edges,
  * and the whole range where no call frees it, written as zeros. */
 static cee_io_result cee_write_zeros(int32_t fd, uint64_t offset, uint64_t length) {
-    static const uint8_t zeros[65536];
+    /* Not const: a const array is stored in the binary, 64 KiB in every program; this one is only memory. */
+    static uint8_t zeros[65536];
     while (length > 0) {
         uint64_t n = length < sizeof zeros ? length : (uint64_t)sizeof zeros;
         cee_io_result r = ceesafe_fd_write_at(fd, zeros, n, offset);
@@ -8119,7 +8120,7 @@ static inline void cee_mul64(uint64_t a, uint64_t b, uint64_t *lo, uint64_t *hi)
 #if defined(_MSC_VER) && !defined(__clang__)
     *lo = _umul128(a, b, hi);
 #else
-    unsigned __int128 p = (unsigned __int128)a * b;
+    cee_u128 p = (cee_u128)a * b;
     *lo = (uint64_t)p;
     *hi = (uint64_t)(p >> 64);
 #endif
@@ -8347,13 +8348,14 @@ static void cee_mont_final(uint64_t *out, const uint64_t *t, uint64_t top, const
 #if defined(CEE_MONT_X86)
 /* One product into the row: t[k] += lo(x[k]·y) on the carry chain and += the previous product's high half on the
  * overflow chain; r8 holds that high half from one product to the next. */
-#define CEE_MONT_STEP(o) \
-    "mulx " #o "(%[x]), %%r9, %%r10\n\t" \
-    "mov " #o "(%[t]), %%r11\n\t" \
+#define CEE_MONT_STEP_AT(o) \
+    "mulx " o "(%[x]), %%r9, %%r10\n\t" \
+    "mov " o "(%[t]), %%r11\n\t" \
     "adcx %%r9, %%r11\n\t" \
     "adox %%r8, %%r11\n\t" \
-    "mov %%r11, " #o "(%[t])\n\t" \
+    "mov %%r11, " o "(%[t])\n\t" \
     "mov %%r10, %%r8\n\t"
+#define CEE_MONT_STEP(o) CEE_MONT_STEP_AT(#o)
 
 /* t[0..len] += x[0..len)·y + carryIn, where t[len] is a whole limb: returns what carries out of t[len] (0 to 2). The
  * products go 4, 2 and 1 at a time as len's low bits say, then eight at a time. Only MOV, LEA, JRCXZ and JMP come
@@ -8416,16 +8418,15 @@ __attribute__((target("bmi2,adx"))) static inline uint64_t cee_mont_row(
 
 /* The same row unrolled for one length, the products at fixed offsets from t and x and no branch: for the five sizes
  * of RSA-2048 to RSA-4096 (CRT halves of 16, 24 and 32 limbs; moduli of 32, 48 and 64), where the general row's
- * branches cost a fifth of its time (ADR 0340 §8). */
-#define CEE_MONT_STEP8(o) \
-    CEE_MONT_STEP(o) CEE_MONT_STEP(o + 8) CEE_MONT_STEP(o + 16) CEE_MONT_STEP(o + 24) \
-    CEE_MONT_STEP(o + 32) CEE_MONT_STEP(o + 40) CEE_MONT_STEP(o + 48) CEE_MONT_STEP(o + 56)
-#define CEE_MONT_FIXED_ROW(name, steps, top) \
+ * branches cost a fifth of its time (ADR 0340 §8). The assembler repeats the step for each offset (.irp), since a string
+ * of them all is longer than C11 promises to take (4,095 characters, §5.2.4.1). */
+#define CEE_MONT_FIXED_ROW(name, offsets, top) \
     __attribute__((target("bmi2,adx"))) static inline uint64_t name( \
         uint64_t *t, const uint64_t *x, uint64_t y, uint64_t carryIn) { \
         uint64_t out; \
         __asm__ __volatile__( \
-            "xor %%r8d, %%r8d\n\t" steps \
+            "xor %%r8d, %%r8d\n\t" \
+            ".irp o," offsets "\n\t" CEE_MONT_STEP_AT("\\o") ".endr\n\t" \
             "mov " #top "(%[t]), %%r11\n\t" \
             "adcx %[cin], %%r11\n\t" \
             "adox %%r8, %%r11\n\t" \
@@ -8439,18 +8440,26 @@ __attribute__((target("bmi2,adx"))) static inline uint64_t cee_mont_row(
             : "r8", "r9", "r10", "r11", "cc", "memory"); \
         return out; \
     }
-CEE_MONT_FIXED_ROW(cee_mont_row16, CEE_MONT_STEP8(0) CEE_MONT_STEP8(64), 128)
-CEE_MONT_FIXED_ROW(cee_mont_row24, CEE_MONT_STEP8(0) CEE_MONT_STEP8(64) CEE_MONT_STEP8(128), 192)
-CEE_MONT_FIXED_ROW(cee_mont_row32, CEE_MONT_STEP8(0) CEE_MONT_STEP8(64) CEE_MONT_STEP8(128) CEE_MONT_STEP8(192), 256)
-CEE_MONT_FIXED_ROW(cee_mont_row48,
-    CEE_MONT_STEP8(0) CEE_MONT_STEP8(64) CEE_MONT_STEP8(128) CEE_MONT_STEP8(192) CEE_MONT_STEP8(256)
-        CEE_MONT_STEP8(320), 384)
-CEE_MONT_FIXED_ROW(cee_mont_row64,
-    CEE_MONT_STEP8(0) CEE_MONT_STEP8(64) CEE_MONT_STEP8(128) CEE_MONT_STEP8(192) CEE_MONT_STEP8(256)
-        CEE_MONT_STEP8(320) CEE_MONT_STEP8(384) CEE_MONT_STEP8(448), 512)
+#define CEE_MONT_OFFSETS_16 "0,8,16,24,32,40,48,56,64,72,80,88,96,104,112,120"
+#define CEE_MONT_OFFSETS_24 CEE_MONT_OFFSETS_16 ",128,136,144,152,160,168,176,184"
+#define CEE_MONT_OFFSETS_32 CEE_MONT_OFFSETS_24 ",192,200,208,216,224,232,240,248"
+#define CEE_MONT_OFFSETS_48 CEE_MONT_OFFSETS_32 \
+    ",256,264,272,280,288,296,304,312,320,328,336,344,352,360,368,376"
+#define CEE_MONT_OFFSETS_64 CEE_MONT_OFFSETS_48 \
+    ",384,392,400,408,416,424,432,440,448,456,464,472,480,488,496,504"
+CEE_MONT_FIXED_ROW(cee_mont_row16, CEE_MONT_OFFSETS_16, 128)
+CEE_MONT_FIXED_ROW(cee_mont_row24, CEE_MONT_OFFSETS_24, 192)
+CEE_MONT_FIXED_ROW(cee_mont_row32, CEE_MONT_OFFSETS_32, 256)
+CEE_MONT_FIXED_ROW(cee_mont_row48, CEE_MONT_OFFSETS_48, 384)
+CEE_MONT_FIXED_ROW(cee_mont_row64, CEE_MONT_OFFSETS_64, 512)
+#undef CEE_MONT_OFFSETS_16
+#undef CEE_MONT_OFFSETS_24
+#undef CEE_MONT_OFFSETS_32
+#undef CEE_MONT_OFFSETS_48
+#undef CEE_MONT_OFFSETS_64
 #undef CEE_MONT_FIXED_ROW
-#undef CEE_MONT_STEP8
 #undef CEE_MONT_STEP
+#undef CEE_MONT_STEP_AT
 
 /* a·b·R⁻¹ mod m (CIOS): row i adds a·b[i] and q·m at t + i, so the low limbs that reduction empties are left behind
  * rather than moved. t[i + n + 1] is 0 before row i, and takes the row's carries. */
@@ -8496,10 +8505,10 @@ __attribute__((target("bmi2,adx"))) static void cee_mont_mul_x86(
 /* c2:c1:c0 += x·y */
 #define CEE_MONT_MAC3(x, y) \
     do { \
-        unsigned __int128 p_ = (unsigned __int128)(x) * (y); \
-        unsigned __int128 s_ = (unsigned __int128)c0 + (uint64_t)p_; \
+        cee_u128 p_ = (cee_u128)(x) * (y); \
+        cee_u128 s_ = (cee_u128)c0 + (uint64_t)p_; \
         c0 = (uint64_t)s_; \
-        s_ = (unsigned __int128)c1 + (uint64_t)(p_ >> 64) + (uint64_t)(s_ >> 64); \
+        s_ = (cee_u128)c1 + (uint64_t)(p_ >> 64) + (uint64_t)(s_ >> 64); \
         c1 = (uint64_t)s_; \
         c2 += (uint64_t)(s_ >> 64); \
     } while (0)
@@ -8557,9 +8566,9 @@ static void cee_mont_sqr_columns(uint64_t *out, const uint64_t *a, const uint64_
         c1 = (c1 << 1) | (c0 >> 63);
         c0 <<= 1;
         {
-            unsigned __int128 s = (unsigned __int128)c0 + d0;
+            cee_u128 s = (cee_u128)c0 + d0;
             c0 = (uint64_t)s;
-            s = (unsigned __int128)c1 + d1 + (uint64_t)(s >> 64);
+            s = (cee_u128)c1 + d1 + (uint64_t)(s >> 64);
             c1 = (uint64_t)s;
             c2 += d2 + (uint64_t)(s >> 64);
         }
@@ -10027,7 +10036,7 @@ cee_io_result ceesafe_file_open_with(cee_str path, uint32_t flags, uint32_t perm
 #elif defined(__linux__) && defined(SYS_openat2) && defined(CEE_HAVE_OPENAT2)
         struct open_how how;
         memset(&how, 0, sizeof how);
-        how.flags = (uint64_t)o;
+        how.flags = (unsigned)o;
         how.mode = (flags & 16u) ? (uint64_t)(permissions & 07777) : 0;
         how.resolve = RESOLVE_NO_SYMLINKS;
         long r;

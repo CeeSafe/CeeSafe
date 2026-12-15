@@ -271,6 +271,7 @@ fn checkProgramWith(
         freestanding: freestanding,
         profileReports: Vector<LayoutUse>.create(),
         reportedQualified: Vector<LayoutUse>.create(),
+        ambiguousNames: Vector<AmbiguousName>.create(),
         reportedPrivate: Vector<LayoutUse>.create(),
         duplicateNames: Vector<u32>.create(),
         packages: packages,

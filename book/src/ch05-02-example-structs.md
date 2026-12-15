@@ -170,15 +170,20 @@ and it keeps working when the struct later gets a field that owns something.
 
 ## Printing a struct
 
-`show` prints the order one field at a time, because that is the only way. `Console.writeLine` prints numbers,
-booleans and text. `order.item.view()` gives the text of the `String` in a form it can print. CeeSafe has no
-built-in way to print a whole struct for debugging, and no attribute that makes one. A function like `show` is how
-a program prints its own types, and you choose what it prints.
+`show` prints the order one field at a time. `Console.writeLine` prints numbers, booleans, text and values that
+implement lib/core's `Display` interface. `order.item.view()` gives the text of the `String` in a form it can print.
+
+A struct prints whole once it implements `Display`, whose one method is
+`fn display<S: TextSink>(borrow this, out: borrow mut S, spec: FormatSpec)` that writes its text to `out`. Then
+`Console.writeLine(order)` and `$"{order}"` work; [chapter 10](./ch10-02-interfaces) covers interfaces. No attribute
+writes it for you: the derives are `Equal`, `HashKey` and `OrderKey`. A function like `show` or a `Display`
+implementation is how a program prints its own types, and you choose what it prints.
 
 ## Mistakes
 
 ::: warning Mistake: printing a struct
-Passing the struct itself to `Console.writeLine` does not compile. The message lists what can be printed.
+Passing a struct that does not implement `Display` to `Console.writeLine` does not compile. The message lists what
+can be printed.
 :::
 
 <span class="listing-caption"><strong>Listing 5-14</strong>, <code>main.cee</code>: A whole struct is given to <code>Console.writeLine</code>. This does not compile.</span>
@@ -213,14 +218,15 @@ struct gets a field that owns something. Write `borrow Order` from the start.
 :::
 
 ::: details Coming from Rust
-There is no `#[derive(Debug)]`, no `{:?}` and no `dbg!`. Write a function that prints the fields. The borrow at
-the call is implicit: `total(order)`, not `total(&order)`.
+There is no `#[derive(Debug)]`, no `{:?}` and no `dbg!`. Write a function that prints the fields, or implement
+`Display`, as you would implement `fmt::Display`. The borrow at the call is implicit: `total(order)`, not
+`total(&order)`.
 :::
 
 ::: details Coming from C#, Java, TypeScript or Python
-There is no `ToString()`, `toString()` or `__repr__` that the console calls for you, and `Console.writeLine` does
-not take an object. Passing a struct to a function does not share it: it copies it or moves it, unless the
-parameter is a `borrow`.
+There is no `ToString()`, `toString()` or `__repr__` that every type has. `Console.writeLine` takes a struct only
+when the struct implements `Display`. Passing a struct to a function does not share it: it copies it or moves it,
+unless the parameter is a `borrow`.
 :::
 
 ## Summary
@@ -229,7 +235,7 @@ parameter is a `borrow`.
 - A struct with only Copy fields is copied when passed by value. Give it a field that owns something, and passing
   it by value moves it (`N0250` if it is used afterwards).
 - A function that only reads a struct takes `borrow S`; the call is written the same.
-- A struct is printed field by field. `Console.writeLine` does not take a struct (`N0207`), and there is no debug
-  printing.
+- A struct is printed field by field, or whole once it implements `Display`; otherwise `Console.writeLine` rejects
+  it (`N0207`). There is no debug printing.
 
 Next: [methods](./ch05-03-methods), which put functions like `total` and `show` inside the struct.

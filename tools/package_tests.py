@@ -202,6 +202,12 @@ r"""Package tests for system libraries in the manifest (ADR 0047), on a copy of 
     misuse imports `checker` from src/: N0409 with `check` and with `build`. both names `checker` in both tables:
     N0321. user depends on lib, whose test dependency does not exist: `fetch`, `build` and `check --all` succeed,
     and user's lock has no entry for it.
+48. import-name-uses (type-system.md §2, cee-whatsapp's F6): up and down both provide Upload, Report, Token and
+    total. app names them where they are not a use of the simple name (a variant, a field, a method, a parameter, a
+    local, a pattern's binding, a closure's parameter, and with the package): `check` is clean and the program prints
+    77. ambiguous uses each in a type, a pattern, a struct literal and a call after the block of a local that shadowed
+    it: N0313 at each, once a name. constants names constants in patterns (alone, a payload, a field) and in a format
+    hole: N0313 at each.
 
 usage: python3 tools/package_tests.py --compiler out/ceesafec
 """
@@ -468,6 +474,27 @@ def qualified_literals(compiler, work, problems):
     found = [(d["code"], d["start"]["line"]) for d in document["diagnostics"]] if document else []
     if status != 1 or found != [("N0313", 6), ("N0313", 7)]:
         problems.append(f"qualified-literals/ambiguous: expected N0313 at lines 6 and 7: {status} {found}")
+
+
+def import_name_uses(compiler, work, problems):
+    """A name two imports provide is N0313 only where it is used as a simple name (§48, cee-whatsapp's F6)."""
+    root = os.path.join(work, "import-name-uses")
+    shutil.copytree(os.path.join(ROOT, "tests", "packages", "import-name-uses"), root)
+    app = os.path.join(root, "app")
+    status, document = json_check(compiler, app)
+    found = [(d["code"], d["start"]["line"]) for d in document["diagnostics"]] if document else ["no document"]
+    if status != 0 or found:
+        problems.append(f"import-name-uses: check should be clean: {status} {found}")
+    p = run([compiler, "run", "--interp"], app)
+    if p.returncode != 0 or p.stdout.strip() != "77":
+        problems.append(f"import-name-uses: run --interp printed {p.stdout.strip()!r} ({p.returncode}) "
+                        f"{p.stderr[-300:]}")
+    for name, lines in (("ambiguous", (6, 9, 13, 18)), ("constants", (15, 20, 25, 30))):
+        status, document = json_check(compiler, os.path.join(root, name))
+        found = [(d["code"], d["start"]["line"]) for d in document["diagnostics"]] if document else []
+        wanted = [("N0313", line) for line in lines]
+        if status != 1 or sorted(found, key=lambda d: d[1]) != wanted:
+            problems.append(f"import-name-uses/{name}: expected {wanted}: {status} {found}")
 
 
 def impl_statics(compiler, work, problems):
@@ -2899,6 +2926,7 @@ def main():
         impl_bounds_order(compiler, work, problems)
         region_bounds(compiler, work, problems)
         qualified_literals(compiler, work, problems)
+        import_name_uses(compiler, work, problems)
         impl_statics(compiler, work, problems)
         impl_order(compiler, work, problems)
         interface_scope(compiler, work, problems)

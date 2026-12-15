@@ -173,8 +173,9 @@ fn main() {
 - `word[0]` is one byte, a `u8`: 99 is the letter `c`.
 - `word.bytes()` is the text as a `Slice<u8>`, which a `for` loop visits byte by byte.
 
-The library has no iterator over characters. In UTF-8, every byte of a character after its first has the form
-`10xxxxxx`, so the loop above counts the bytes that do not.
+In UTF-8, every byte of a character after its first has the form `10xxxxxx`, so the loop above counts the bytes
+that do not. It shows how the bytes are laid out; the library does the same with `s.chars()`, which iterates the
+characters: `for (c in "café".chars())` runs four times.
 
 ## Slicing a view
 
@@ -396,8 +397,8 @@ Write `line.format("count = {count}")!;`, whose template shows the value, or `li
 ::: details Coming from Rust
 `String` is `String` and `StringView` is `&str`. A `String` argument is lent to a `StringView` parameter without
 `&` or `.as_str()`. `String.from("…")` is `String::from` and `s.clone()` is `clone`, but each returns a `Result`,
-as `append` does. `String.format("{x}")` and `String.format($"{x}")` stand for `format!`; there is no `chars()`. `s[lo..hi]` panics off a character
-boundary, as in Rust.
+as `append` does. `String.format("{x}")` and `String.format($"{x}")` stand for `format!`, and `s.chars()` for `chars()`.
+`s[lo..hi]` panics off a character boundary, as in Rust.
 :::
 
 ::: details Coming from C#, Java, TypeScript, Go or Python

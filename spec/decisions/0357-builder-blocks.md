@@ -9,7 +9,7 @@
   checker (a rewrite beside ADR 0350's, src/check/builder.cee) and the borrow checker's flow names, the guide, the
   book and the corpus. No NIR, interpreter or C change: a builder block is rewritten into calls the language has.
 
-**Implemented in 0.95.96, 2026-12-15** (type-system.md §25.6, §28.1, §36.6; src/check/builder.cee, body.cee,
+**Implemented in 0.95.97, 2026-12-15** (type-system.md §25.6, §28.1, §36.6; src/check/builder.cee, body.cee,
 closures.cee, references.cee). Where the implementation settles what the text left open: (1) the codes are
 **N0371** and **N0372** for the errors and **N0410** for the warning: N0400–N0499 are warnings, so the errors take
 the next free codes below them. (2) `@builder` on a function type that is not a parameter's is N0371, not N0290. (3)

@@ -627,11 +627,12 @@ Write `Point { x: 0, .. }`. The rule means that a field added to the struct late
 
 ::: details Coming from Rust
 What is the same: `_`, literals, `..=` and `..` ranges, nested variants, `|`, `name @ pattern`, slice patterns with
-`..` and `rest @ ..`, guards (here with parentheses). What is not there:
+`..` and `rest @ ..`, guards (here with parentheses), and struct patterns that name every field or end with `..`.
+Tuple patterns are there too: `(a, b)` takes apart values matched together, `match (x, y)`, bound together,
+`let (a, b) = (x, y);`, or returned together, `let (a, b) = f()?;` (ADR 0285). What is not there:
 
-- **Tuple patterns.** `(a, b)` takes apart values matched together, `match (x, y)`, bound together,
-  `let (a, b) = (x, y);`, or returned together, `let (a, b) = f()?;` (ADR 0285). A struct pattern names every
-  field or ends with `..`, as in Rust.
+- **A tuple kept as a value.** `let p = (1, 2);` and `p.0` are not there: a tuple is taken apart where it is
+  written.
 - **`ref`, `ref mut`, `&` and `box` patterns.** How a name binds is decided by the matched value: write
   `match (borrow x)` or `match (borrow mut x)`. A payload that is itself a borrow is bound and matched in a second
   `match`.
@@ -648,8 +649,9 @@ counterparts. What is not there:
 
 - **Type patterns** (`is int n`, `is Circle c`). A value's type is known when the program is compiled. The cases
   of an enum are told apart by variant patterns.
-- **Positional patterns** (`(0, _)`). A property pattern, `{ X: 0 }`, is the struct pattern `Point { x: 0, .. }`:
-  it starts with the struct's name, and `..` stands for the fields it leaves out.
+- **Positional patterns that deconstruct an object.** `(0, _)` works on values matched together,
+  `match (a, b)`. A property pattern, `{ X: 0 }`, is the struct pattern `Point { x: 0, .. }`: it starts with the
+  struct's name, and `..` stands for the fields it leaves out.
 - **Relational patterns** (`> 5`, `>= 0 and < 10`). Write a range, `0..10`, or a guard.
 - **`and` and `not`.** Write a guard, or `!(e is P)` around the test.
 - `var n` does not mean "of any type": it means the binding can be assigned.
@@ -658,14 +660,16 @@ counterparts. What is not there:
 ## Summary
 
 - The forms: `_`, a name (`var` for one that changes), literals and constants, ranges `a..=b` and `a..b`, variants
-  with a pattern in each position, text, slices, structs, alternatives `p | q`, `name @ p`, and parentheses.
+  with a pattern in each position, text, slices, structs, tuples `(a, b)`, alternatives `p | q`, `name @ p`, and
+  parentheses.
 - Patterns nest to any depth. A variant pattern lists all of its data or none.
 - Alternatives bind the same names (`N0356`). `@` binds tighter than `|`.
 - A name copies a Copy part and moves any other part out of a value, which consumes the value (`N0250` on a later
   use). On a borrow, names are borrows: `match (borrow x)`, `match (borrow mut x)`, `match (this)`.
 - A pattern name is a new local and cannot repeat an existing one (`N0203`).
 - A struct pattern, `P { x, y: 0, .. }`, names every field or ends with `..` (`N0229`). One that cannot fail may
-  stand in a plain `let`. Two values are matched together through a small struct.
+  stand in a plain `let`, as may a tuple pattern. Two values are matched together as `match (a, b)`, with a tuple
+  pattern in each arm.
 - There are no float or type patterns: bind and use a guard, or match a small struct.
 
 This is the end of the chapter. Chapter 20 turns to advanced features.

@@ -1087,6 +1087,7 @@ fn checkPattern(
             if (!mutable) {
                 let constant = constantNamed(c, name);
                 if (constant != none()) {
+                    checkAmbiguousName(c, name)?; // N0313
                     return constantPattern(c, constant, typ, span, failed);
                 }
                 // `Some`, `Ok` and `Err` alone name their variant, payload unlisted, as before ADR 0085.
@@ -1268,6 +1269,7 @@ fn checkPattern(
                     payload.push(checkPattern(c, binding.nested, t, reference, failed, alternatives)?)?;
                 } else if (binding.name != none() && !binding.mutable && constantNamed(c, binding.name) != none()) {
                     // A payload named like a constant in scope is that constant (ADR 0085 §2.6).
+                    checkAmbiguousName(c, binding.name)?; // N0313
                     let constant = constantNamed(c, binding.name);
                     let ident = c.front.ast.idents[binding.name as usize];
                     let at = Span { start: ident.start, end: ident.end };
@@ -2003,6 +2005,7 @@ fn checkStructPattern(
             trees[index] = checkPattern(c, b.nested, t, reference, failed, alternatives)?;
         } else if (!b.mutable && constantNamed(c, b.name) != none()) {
             // A field written alone is `f: f`: a constant of that name in scope is that constant (ADR 0085 §2.6).
+            checkAmbiguousName(c, b.name)?; // N0313
             let constant = constantNamed(c, b.name);
             trees[index] = constantPattern(c, constant, referentOf(c, t), at, failed)?;
         } else {

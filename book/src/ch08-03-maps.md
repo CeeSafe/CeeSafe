@@ -356,7 +356,8 @@ Look the value up again after the `put`, or copy it out before it by giving the 
 ::: details Coming from Rust
 `HashMap` and `OrderedMap` are `HashMap` and `BTreeMap`. `put` is `insert` and returns the old value, inside a
 `Result`. There is no `entry` API: use `getMut`, and `put` in the `null` arm. A `HashMap` iterates in insertion
-order, as `IndexMap` does, and its lookups take `borrow K`, so a `String` map is looked up with a `String`.
+order, as `IndexMap` does, except that a removal moves the last pair into the removed one's place, as
+`swap_remove` does. Its lookups take `borrow K`, so a `String` map is looked up with a `String`.
 :::
 
 ::: details Coming from C#, Java, TypeScript, Go or Python
@@ -372,7 +373,8 @@ a `String` in moves it.
 - `get(key)` is an optional borrow of the value (`N0205` if you give it a plain fallback); `getMut(key)` lets you
   change it; `contains(key)` is a `bool`.
 - `remove(key)` returns the value as an optional.
-- A `HashMap` iterates by position in insertion order; an `OrderedMap` iterates by cursor in key order.
+- A `HashMap` iterates by position in insertion order, but a removal moves the last pair into the gap; an
+  `OrderedMap` iterates by cursor in key order.
 - A key type implements `HashKey` or `OrderKey` (`N0268`): integers, `bool`, `String`, `Vector<u8>`, and structs
   with `@derive(Equal, HashKey, OrderKey)`.
 - While a value is borrowed from a map, the map cannot change (`N0241`).

@@ -13,11 +13,11 @@ trip you up.
 
 | If you know | Read | The biggest changes |
 |---|---|---|
-| Rust | [CeeSafe for Rust programmers](rust.md) | no lifetime syntax on plain borrows; allocators per allocation; checks in every build; no macros or traits-as-types |
+| Rust | [CeeSafe for Rust programmers](rust.md) | no lifetime syntax on plain borrows; allocators per allocation; checks in every build; no macros, blanket impls or `impl Trait`; interface values are `dyn I` |
 | Zig | [CeeSafe for Zig programmers](zig.md) | use-after-free and dangling pointers are compile errors; checks never turn off; generics instead of `comptime` |
 | C or C++ | [CeeSafe for C and C++ programmers](c-and-cpp.md) | the compiler tracks ownership and borrows; no undefined behaviour; no preprocessor |
 | C#, Java or TypeScript | [CeeSafe for C#, Java and TypeScript programmers](csharp-java-typescript.md) | no garbage collector, no classes or inheritance, no exceptions, no null references |
-| Go | [CeeSafe for Go programmers](go.md) | no garbage collector; errors propagate with `?`; interfaces are explicit and static; no goroutines yet |
+| Go | [CeeSafe for Go programmers](go.md) | no garbage collector; errors propagate with `?`; interfaces are explicit and static; async tasks and `Channel<T>` instead of goroutines |
 
 Why CeeSafe is built the way it is, against those languages, is on the repository's
 [README](https://github.com/CeeSafe/CeeSafe#why-ceesafe).

@@ -37,8 +37,9 @@ Most rows are a change of spelling.
 | `x as u8`, which truncates | `truncate<u8>(x)`. `as` converts only where nothing can be lost. | [20.4](./ch20-04-arithmetic) |
 | `u8::try_from(x)` | `checkedTruncate<u8>(x)`, an optional | [20.4](./ch20-04-arithmetic) |
 | `x.wrapping_add(y)`, `x.checked_add(y)`, `x.saturating_add(y)` | `x.wrappingAdd(y)`, `x.checkedAdd(y)`, `x.saturatingAdd(y)` | [20.4](./ch20-04-arithmetic) |
-| `!x` on an integer | `x ^ 0xFFFFFFFF` for a `u32`. There is no complement operator. | [20.4](./ch20-04-arithmetic) |
-| `println!("{}", x);` | `Console.writeLine(x);`. There are no format strings. | [1.2](./ch01-02-hello-world) |
+| `!x` on an integer | `~x`, on unsigned integers only. `!` is for `bool`. | [20.4](./ch20-04-arithmetic) |
+| `println!("{}", x);` | `Console.writeLine(x);`, or `Console.writeLine($"x = {x}");`. A hole takes a spec, as in `{x:.2}`. | [1.2](./ch01-02-hello-world) |
+| `format!("{} of {}", a, b)` | `String.format($"{a} of {b}")!`, or `s.format("{} of {}", a, b)!` to append to `s` | [8.2](./ch08-02-strings) |
 | `eprintln!("{}", text);` | `Console.writeErrorLine(text);` | [12.6](./ch12-06-standard-error) |
 | `std::process::exit(1)` | `Process.exit(1)` | [12.6](./ch12-06-standard-error) |
 
@@ -171,8 +172,8 @@ In Rust and not in CeeSafe:
 
 - shadowing (`let x = x + 1;` is N0203), tuple fields (`.0`) and tuple types other than a function's result, type
   aliases and a `char` type;
-- macros, `format!` and derives for `Clone`, `Debug` and `Default`;
-- iterator adapters (`map`, `filter`, `collect`), `iter()` and `into_iter()`, and a range as a value;
+- macros, and derives for `Clone`, `Debug` and `Default`;
+- `into_iter()`, and a range as a value;
 - `Rc` and `Weak`: use borrows, or a `SlotMap` and handles ([15.5](./ch15-05-shared-ownership));
 - `impl Trait`, blanket implementations over a bare `T`, `where` clauses, and operator traits such as `Add`;
 - `ref` and `&` patterns, and open ranges;
@@ -209,7 +210,7 @@ looking at it. What it removes is undefined behaviour.
 | `int a[4] = {1, 2, 3, 4};` | `let a: [i32; 4] = [1, 2, 3, 4];` | [3.2](./ch03-02-data-types) |
 | `(int64_t)x`, widening | `x as i64` | [3.2](./ch03-02-data-types) |
 | `(uint8_t)x`, narrowing | `truncate<u8>(x)`, or `checkedTruncate<u8>(x)`, or `saturatingTruncate<u8>(x)` | [20.4](./ch20-04-arithmetic) |
-| `~x` | `x ^ 0xFFFFFFFF` for a `u32` | [20.4](./ch20-04-arithmetic) |
+| `~x` | `~x`, on unsigned integers only | [20.4](./ch20-04-arithmetic) |
 | `x++;` | `x += 1;` | [3.1](./ch03-01-variables) |
 | `int f(int a) { return a; }` | `fn f(a: i32) -> i32 { return a; }` | [3.3](./ch03-03-functions) |
 | `c ? a : b` | `if (c) a else b` | [3.5](./ch03-05-control-flow) |
@@ -380,7 +381,7 @@ In Go and not in CeeSafe:
 - `select` over several channels (`Async.race` takes two tasks), and a channel of capacity 0;
 - an interface that a type meets by having the methods, with no `impl`;
 - type switches and type assertions on an interface value;
-- struct embedding, several results from one function, zero values, and `recover`.
+- struct embedding, zero values, and `recover`.
 
 In CeeSafe and not in Go:
 
@@ -414,6 +415,7 @@ inheritance, no exception and no null reference. A row names its language where 
 | C# `(byte)x`, narrowing | `truncate<u8>(x)`, or `checkedTruncate<u8>(x)` | [20.4](./ch20-04-arithmetic) |
 | C# `Console.WriteLine(x);`, Java `System.out.println(x);`, TypeScript `console.log(x);` | `Console.writeLine(x);` | [1.2](./ch01-02-hello-world) |
 | C# `$"total {x}"`, TypeScript `` `total ${x}` `` | `$"total {x}"`: a hole names a value or field, so `{a + b}` goes into a local first | [1.2](./ch01-02-hello-world) |
+| C# `x.ToString()`, Java `String.valueOf(x)`, TypeScript `String(x)` | `String.format($"{x}")!` | [8.2](./ch08-02-strings) |
 | `a + b` on strings | `s.append(b)!;` on a `String` | [8.2](./ch08-02-strings) |
 | `args[i]` in `main` | `Process.argument(i)`, an optional | [12.1](./ch12-01-arguments) |
 
@@ -500,8 +502,8 @@ In C#, Java or TypeScript and not in CeeSafe:
 - exceptions, `try`, `catch` and `finally`;
 - overloads, default values for parameters and named arguments;
 - properties, events, reflection, and attributes that a program declares;
-- `+` on strings, `ToString()`, and interpolation holes that compute (`{a + b}`);
-- generators and `yield`, LINQ's query syntax, and iterator chains;
+- `+` on strings, and interpolation holes that compute (`{a + b}`);
+- generators and `yield`, and LINQ's query syntax;
 - a `Task` or a `Promise` that is stored and awaited later;
 - type tests on a value (`is int`, `instanceof`) and structural typing.
 
@@ -588,7 +590,8 @@ In Zig and not in CeeSafe:
 - error sets that join by themselves: `?` needs the function's error type, or an `@from` variant;
 - `errdefer`: a value built before the failure is destroyed by its owner;
 - build modes: there is no ReleaseFast, and checks are on in every build;
-- packed structs, integers of any width such as `u3`, SIMD vectors and inline assembly;
+- packed structs, integers of any width such as `u3`, general SIMD vectors (only `U32x4` and `U64x2`) and inline
+  assembly;
 - the build system, and a cross-compiling toolchain in one program: CeeSafe uses a C compiler.
 
 In CeeSafe and not in Zig:

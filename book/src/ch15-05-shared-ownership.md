@@ -88,7 +88,8 @@ is no `Rc`.
 
 ## The value is read-only
 
-Several owners may use the value at once, so `get()` lends a shared borrow only. Nothing lends a `borrow mut`.
+Several owners may use the value at once, so `get()` lends a shared borrow only. `getMut()` lends a `borrow mut`
+while this is the only owner, and is `null` once there is another: it cannot change a value that is shared.
 
 A cell does not help here. A cell is for one thread and an `Arc` may be shared between threads, so the compiler
 refuses an `Arc` of anything that holds a cell (the mistakes below show it). `Arc<T>` requires `T: Share`: a type
@@ -387,9 +388,9 @@ Build the value completely before it goes into the `Arc`, or put the part that c
 
 ::: details Coming from Rust
 `Arc<T>` is `Arc<T>` with `T: Send + Sync` always required, and `get()` where Rust dereferences. There is no
-`Rc`, no `Weak`, no `Arc::get_mut` and no `Arc::try_unwrap`. So the patterns `Rc<RefCell<T>>` and parent links
-through `Weak` do not carry over: use a `SlotMap` and handles, which is what the `slotmap` and `generational-arena`
-crates give Rust.
+`Rc`, no `Weak` and no `Arc::try_unwrap`; `getMut()` is `Arc::get_mut`. So the patterns `Rc<RefCell<T>>` and
+parent links through `Weak` do not carry over: use a `SlotMap` and handles, which is what the `slotmap` and
+`generational-arena` crates give Rust.
 :::
 
 ::: details Coming from C#, Java, Go, Python or TypeScript
@@ -407,8 +408,8 @@ the checked form of keeping an index into an array, and of the dangling pointer 
 
 - `Arc<T>.create(v)` returns `Result<Arc<T>, AllocError>`. `clone()` makes another owner, `get()` lends a
   `borrow T`, and the value is destroyed with its last owner.
-- The value is read-only (`N0211`) and is reached only through `get()` (`N0230`). To change it, it holds a
-  `Mutex` or an atomic. It cannot hold a cell (`N0334`).
+- The value is read-only (`N0211`) and is reached only through `get()` (`N0230`), or `getMut()` while one owner
+  is left. To change it while it is shared, it holds a `Mutex` or an atomic. It cannot hold a cell (`N0334`).
 - There is no `Rc` and no weak reference. A cycle of `Arc` owners leaks, and `ceesafec test` reports it.
 - A `SlotMap<T>` owns values and names them by `Handle<T>`: Copy, storable, checked at each use, and free of
   cycles of ownership.

@@ -31,9 +31,15 @@ struct GenericFunctionEntry {
 /// A diagnostics mark for CheckInstance and Quietly: diagnostics after it are dropped when the trial ends.
 fn diagnosticsMark(c: borrow Checker) -> usize => c.front.diagnostics.items.length;
 
-/// Quietly's end: the trial's diagnostics are dropped.
+/// Quietly's end: the trial's diagnostics are dropped, and a name whose N0313 was among them is unreported again.
 fn dropDiagnosticsSince(c: borrow mut Checker, mark: usize) {
     c.front.diagnostics.items.truncate(mark);
+    for (k in 0..c.ambiguousNames.length) {
+        let at = c.ambiguousNames[k].reportedAt;
+        if (at != none() && (at as usize) >= mark) {
+            c.ambiguousNames[k].reportedAt = none();
+        }
+    }
 }
 
 /// The type a name stands for in the current type environment, or none.

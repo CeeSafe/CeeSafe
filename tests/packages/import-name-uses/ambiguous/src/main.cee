@@ -1,0 +1,20 @@
+// Uses of names two imports provide are N0313, once a name (package_tests.py §48): a type, a pattern, a struct
+// literal, and a call after the block of the local that shadowed it.
+import up;
+import down;
+
+fn size(u: Upload) -> u32 => u.n;
+
+fn count(r: up.Report) -> u32 => match (r) {
+    Report { n } => n,
+};
+
+fn main() {
+    let t = Token { n: 1 };
+    {
+        let total: u32 = 2;
+        Console.writeLine(total);
+    }
+    Console.writeLine(total() + t.n + count(up.Report { n: 3 }) + size(up.Upload { n: 4 }));
+    Console.writeLine(size(Upload { n: 5 }));
+}

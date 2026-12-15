@@ -156,6 +156,10 @@ data that is already wrong, could write a bad file or send a bad answer. Stoppin
 So a panic is never the way to report something that a correct program must expect, such as bad input. For that,
 return a `Result`, which [section 9.2](./ch09-02-result) teaches.
 
+The rule has one exception, for programs such as servers that must outlive one bad request. An async task started
+with `set.spawnIsolated(crashed, …)` that panics ends alone, with the tasks it made; its task set gets
+`Err(crashed)`, and the process goes on. [Chapter 17](./ch17-00-async) covers task sets.
+
 ## Calling `panic` yourself
 
 `panic(message)` stops the program with your own message. Use it where your code finds that something which must
@@ -278,8 +282,9 @@ Hello, world
 ```
 
 ::: warning Mistake: expecting to recover from a panic
-There is no way to run a piece of code and continue if it panics. If a failure is one your program must survive,
-it has to be a value from the start: an optional or a `Result`.
+Apart from an isolated async task (`set.spawnIsolated`), there is no way to run a piece of code and continue if it
+panics. If a failure is one your program must survive, it has to be a value from the start: an optional or a
+`Result`.
 :::
 
 Listing 9-2 panics for 200. When a number too large is something the program expects, the function returns an
@@ -322,7 +327,8 @@ program at a known place with a message. Exit status 134 is what a shell reports
 - A panic prints `ceesafe panic: <reason> at <file>:<line>:<column>` on standard error and ends the process with
   exit status 134.
 - An index out of range, integer overflow, division by zero, and `!` on `null` or on an `Err` all panic.
-- Nothing catches a panic, and no cleanup runs after it.
+- Nothing catches a panic, and no cleanup runs after it. Only a task started with `set.spawnIsolated` ends alone
+  and leaves the process running.
 - Call `panic(message)` or `assert(condition, message)` where only a bug can be the cause.
 - Do not use `!` on input from outside the program. Use `??`, `match`, or a `checked` method to get a value
   instead of a panic.

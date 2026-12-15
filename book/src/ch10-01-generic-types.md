@@ -112,8 +112,10 @@ a bare `Pair`. A type may have several parameters: `struct Entry<K, V> { key: K;
 parameters, as do a generic struct's when they are written outside its body: `impl<T> Maybe<T> { … }`.
 
 You have used generic types already. `Vector<T>`, `HashMap<K, V>` and `Result<T, E>` are generic types of the
-library, and `T?` is an optional of any `T`. A static function of a generic type is called with the type written,
-`Vector<i32>.create()`, because `create` has no argument to infer from.
+library, and `T?` is an optional of any `T`. A static function of a generic type is usually called with the type
+written, `Vector<i32>.create()`, because `create` has no argument to infer from. A few library constructors take the
+type from where the result goes instead: `var v: Vector<i32> = Vector.create();` compiles, and so do
+`Vector.withCapacity(n)`, `Box.create(value)` and the `String` constructors.
 
 ## What generic code may do with a `T`
 
@@ -256,7 +258,9 @@ main.cee:7:12: error[N0250]: 'value' is used here after it was moved (on at leas
 Listing 10-5 does.
 
 ::: warning Mistake: a type argument that nothing determines
-A call infers from its arguments only. The type of the variable that receives the result does not help.
+A call infers from its arguments only. The type of the variable that receives the result does not help, except
+for a few library constructors such as `Vector.create()` and `Box.create(value)`. A generic function of your own,
+and `HashMap.create()`, get nothing from it.
 :::
 
 <span class="listing-caption"><strong>Listing 10-8</strong>, <code>main.cee</code>: No argument of <code>nothing</code> mentions <code>T</code>. This does not compile.</span>
@@ -287,7 +291,8 @@ Write the type argument as the message says: `let a = nothing<i32>();`. The same
 Type parameters, bounds and one compiled copy for each set of type arguments work as in Rust. Four things differ:
 
 - type arguments at a call are written `f<u8>(x)`, not `f::<u8>(x)`;
-- a call does not infer from the expected type of its result, so `let a: i32? = nothing();` needs `nothing<i32>()`;
+- a call does not infer from the expected type of its result, so `let a: i32? = nothing();` needs `nothing<i32>()`
+  (`Vector.create()`, `Vector.withCapacity(n)`, `Box.create` and the `String` constructors are the exceptions);
 - there is no `where` clause for bounds: they are written in the parameter list, `<T: Shape + Copy>`;
 - there are no operator interfaces such as `Add` or `PartialOrd`: an operator cannot be applied to a `T`.
 :::
@@ -302,7 +307,8 @@ for each set of type arguments, for value types and all others alike. Nothing is
 
 - `fn f<T>(…)`, `struct S<T>` and `enum E<T>` declare type parameters.
 - A call infers type arguments from its arguments; a struct or enum value infers them from its fields or payload,
-  or from the type its place expects. Otherwise write them: `f<u8>(…)`, `Pair<u8> { … }`, `Vector<i32>.create()`
+  or from the type its place expects, and so do `Vector.create()`, `Vector.withCapacity(n)`, `Box.create` and the
+  `String` constructors. Otherwise write them: `f<u8>(…)`, `Pair<u8> { … }`, `Vector<i32>.create()`
   (`N0265` if they are missing).
 - Generic code is checked once. A `T` can be moved, borrowed, stored and returned, and nothing else: no operators
   (`N0207`), no second use (`N0250`).

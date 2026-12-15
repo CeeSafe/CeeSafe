@@ -300,7 +300,10 @@ fn main() {
 
 ## What CeeSafe does not have
 
-- **No tuples.** To group values, declare a struct ([chapter 5](./ch05-00-structs)).
+- **No tuple values to keep.** A tuple exists only where it is written: a function returns several values,
+  `fn divide(a: u32, b: u32) -> (u32, u32)`, and the caller takes them apart, `let (q, r) = divide(17, 5);`;
+  `match (a, b) { … }` matches values together ([chapter 19](./ch19-03-the-syntax-whole)). A tuple has no fields
+  (`.0`) and no `==`. To keep values together, declare a struct ([chapter 5](./ch05-00-structs)).
 - **No type aliases.** Write the type itself, or wrap it in a struct.
 - **No character type**, as above.
 
@@ -379,8 +382,10 @@ main.cee:4:30: error[N0205]: expected 'usize', found 'i32'
 Declare it as `let index: usize = 2;`.
 
 ::: warning Mistake: keeping a tuple
-A tuple is taken apart where it is written ([Chapter 19](./ch19-03-the-syntax-whole)): `let (a, b) = (1, 2);` and
-`match (a, b) { … }`. It is never a value to keep.
+A tuple is written in only two places: as a function's result, `-> (A, B)` and `return (a, b);`, and where it is
+taken apart, `let (a, b) = (1, 2);`, `let (q, r) = divide(17, 5);` and `match (a, b) { … }`
+([Chapter 19](./ch19-03-the-syntax-whole)). A variable can hold a function's result, `let t = divide(17, 5);`,
+until `let (q, r) = t;` takes it apart, but a tuple cannot be made anywhere else, and it has no fields.
 :::
 
 <span class="listing-caption"><strong>Listing 3-21</strong>, <code>main.cee</code>: A pair of values kept in one variable. This does not compile.</span>
@@ -425,7 +430,8 @@ main.cee:1:1: error[N0101]: expected 'fn', 'const', 'struct' or 'enum', found 't
 ::: details Coming from Rust
 The integer and float types have Rust's names. Three things differ: overflow panics in every build, not only in
 debug builds; `as` refuses any conversion that can lose information, where Rust's `as` truncates silently; and
-there is no `char`, no tuple and no `type` alias.
+there is no `char`, no `type` alias, and a tuple is only a function's result or values taken apart or matched
+where they are written: no `let p = (1, 2);`, no `.0`.
 :::
 
 ::: details Coming from C, C#, Java, JavaScript or TypeScript
@@ -444,6 +450,7 @@ Nothing is promoted or widened for you: an `i32` plus an `i64` is an error, not 
   the rest.
 - Text is a `StringView` of UTF-8 bytes; a character literal is an integer.
 - An array `[T; N]` has a fixed length and `usize` indexes.
-- There are no tuples (`N0100`) and no type aliases (`N0101`).
+- A tuple is only a function's result, `-> (A, B)`, or values taken apart or matched where they are written; a
+  tuple kept anywhere else is `N0100`. There are no type aliases (`N0101`).
 
 Next: [functions](./ch03-03-functions).

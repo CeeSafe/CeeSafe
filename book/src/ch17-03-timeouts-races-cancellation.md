@@ -157,10 +157,11 @@ Nothing else happens to the task: it runs on from that `Err`, and it ends by ret
 *Specification: `type-system.md` §40.7.*
 :::
 
-A task is cancelled when a sibling in its scope fails, when it loses a race, when its timeout passes, or when the
-task that awaits it is cancelled. The places where it can notice are its **cancellation points**: the library's
-waits (a sleep, a read, a write, a channel receive), and `Async.checkpoint`, which is one and nothing else. Code
-between two cancellation points is never interrupted.
+A task is cancelled when a sibling in its scope fails, when it loses a race, when its timeout passes, when its task
+set cancels it (`set.cancel(task)`, for an isolated child), or when the task that awaits it is cancelled. The places
+where it can notice are its **cancellation points**: the library's waits (a sleep, a read, a write, a channel
+receive), and `Async.checkpoint`, which is one and nothing else. Code between two cancellation points is never
+interrupted.
 
 So a cancelled task cleans up with ordinary code. `?` returns the error, and the locals of each function are
 destroyed as it returns, as on any error. A task that must do something first matches on the error:

@@ -255,11 +255,11 @@ CeeSafe
 true
 ```
 
-- `s.add()` starts a chain of appends: `text`, `char`, `number`, `signed`, `hex`, `padded` and `fixed`, then `done()`,
-  whose one `?` reports an allocation that failed anywhere in the chain. A chain that never reaches `done()` is
-  warning N0408. The same appends exist one at a time, `s.append(…)?` and `s.appendNumber(…)?`, each with its own
-  `?`, and a `Vector<u8>` has `add()` too. `"x = {x}"` is printed as written; `$"x = {x}"` and `format` (below) show values
-  in a checked template.
+- `s.add()` starts a chain of appends: `text`, `char`, `number` (or `decimal`), `signed`, `hex`, `padded` and `fixed`,
+  then `done()`, whose one `?` reports an allocation that failed anywhere in the chain. A chain that never reaches
+  `done()` is warning N0408. The same appends exist one at a time, `s.append(…)?` and `s.appendNumber(…)?`, each with
+  its own `?`, and a `Vector<u8>` has `add()` too. `"x = {x}"` is printed as written; `$"x = {x}"` and `format` (below)
+  show values in a checked template.
 - `length` is in bytes; `s[i]` is a byte (`u8`); `s.bytes()` is a `Slice<u8>`.
 - Slicing (`s[lo..hi]`) checks that both ends fall on character boundaries.
 - A `String` can only receive valid UTF-8 (`append` takes a view, which always is), so its contents are always valid

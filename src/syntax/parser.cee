@@ -1805,6 +1805,7 @@ struct Parser {
             // A primitive type takes no type arguments, so `a as u64 < b` compares (ADR 0075 §2.13).
             let primitive = !sameKind(this.peek(1).kind, TokenKind.Dot) && this.isPrimitiveTypeName(this.current());
             let name = this.parseQualifiedName()?;
+            this.front.ast.lookupIdents.push(this.front.ast.at(name.parts, 0))?; // a use of its first part (N0313)
             if (this.at(TokenKind.Less) && !primitive) {
                 let saved = this.tupleTypes;
                 this.tupleTypes = false;
@@ -2446,6 +2447,7 @@ struct Parser {
     /// struct pattern (ADR 0123).
     fn pathPattern(borrow mut this, start: u32) -> Result<u32, AllocError> {
         let path = this.parseQualifiedName()?;
+        this.front.ast.lookupIdents.push(this.front.ast.at(path.parts, 0))?; // a use of its first part (N0313)
         if (this.at(TokenKind.OpenBrace)) {
             return this.structPattern(start, path);
         }
@@ -2547,6 +2549,7 @@ struct Parser {
     fn nameBound(borrow mut this) -> Result<u32, AllocError> {
         let start = this.current().start;
         let name = this.parseIdentifier()?;
+        this.front.ast.lookupIdents.push(name)?; // a constant's name, looked up without locals (N0313)
         return this.front.ast.addExpr(ExprNode.Name(name, emptyRange()), start, this.endFrom(start));
     }
 
@@ -3701,6 +3704,7 @@ struct Parser {
                 let typeArguments =
                     if (this.isGenericArgumentListAhead()) this.parseGenericArguments()? else emptyRange();
                 if (this.at(TokenKind.OpenBrace) && !this.noStructLiteral && this.structLiteralAt(0)) {
+                    this.front.ast.lookupIdents.push(name)?; // a struct's name (N0313)
                     return this.parseStructLiteral(name, token.start, typeArguments);
                 }
                 return this.front.ast.addExpr(

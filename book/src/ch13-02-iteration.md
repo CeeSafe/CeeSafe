@@ -438,10 +438,10 @@ Push a copy, `kept.push(name.clone()!)!`. An iterator is different: the value it
 the loop variable, also when its type is not Copy.
 
 ::: details Coming from Rust
-- There is no `IntoIterator`, no `iter()`, `iter_mut()` or `into_iter()`: `for (x in v)` borrows the vector,
-  and gives copies of Copy elements and shared borrows of others.
+- There is no `IntoIterator`, `iter_mut()` or `into_iter()`: `for (x in v)` borrows the vector, and gives
+  copies of Copy elements and shared borrows of others. `v.iter()` starts a chain that lends the elements.
 - `Iterator<T>` has its item as a type parameter, not an associated type, and only the method `next`. There
-  are no provided methods: no `map`, `filter`, `enumerate`, `zip`, `collect`.
+  are no provided methods: `map`, `filter`, `enumerate`, `zip`, `collect` and the rest are on `Chain`.
 - `a..b` is not a value: it is part of the `for` syntax. There is no `..=`, `rev()` or `step_by()`.
 :::
 

@@ -27,8 +27,8 @@ CeeSafe keeps both features small, and the chapter says where the edges are:
 - A closure borrows what it uses. It is checked as a borrow is, costs no allocation, and cannot leave the
   function that made it. A closure that must live longer owns what it uses and lives in a box, which you ask
   for in writing.
-- There is no library of iterator adapters. A chain such as `map(…).filter(…).sum()` from another language is
-  a `for` loop with an `if` in CeeSafe, or an iterator of your own.
+- An iterator has one method, `next`. The adapters are on lib/core's `Chain`, which `iter()`, `values()` or
+  `Chain.of(it)` starts: `v.values().map(…).filter(…).sum()` is a chain, and a `for` loop does the same.
 
 The sections:
 

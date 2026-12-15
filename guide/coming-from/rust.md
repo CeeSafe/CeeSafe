@@ -34,7 +34,7 @@ for you. This page assumes you know Rust well.
 | `if let Some(v) = e`, `while let …`, `matches!(e, P)` | `if (e is Some(v))`, `while (e is …)`, `e is P` | one operator; it chains with `&&` |
 | `std::thread::spawn(move \|\| …)` | `Thread.spawn(move () => …)!` | with `Arc`, `Mutex` and atomics |
 | `Send`, `Sync` | `Send`, `Share` | |
-| `println!("{}", x)` | `Console.writeLine(x)` | no macros, no format strings yet |
+| `println!("{}", x)` | `Console.writeLine(x)` | no macros; `Console.writeLine($"{x}")` or `Console.formatLine("{}", x)` for a template |
 | `#![no_std]` | `--profile freestanding` | |
 | `unsafe { }` with a `// SAFETY:` convention | `unsafe { }` with a required `/// Safety:` doc line | the compiler enforces it |
 | Cargo, `Cargo.toml`, `Cargo.lock` | `ceesafec`, `ceesafe.toml`, `ceesafe.lock` | path, git and registry dependencies |

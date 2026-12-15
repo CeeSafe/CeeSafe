@@ -119,9 +119,11 @@ A **package** is the unit of compilation and of naming (ADR 0013, `tooling.md` �
   parameter in scope is an error (N0203), as in C#. Shadowing an *item* with a local is allowed.
 - **Lookup order** for a simple name: locals (innermost first), the package's items, the file's imports, `lib/core`,
   built-ins. Two imports that both provide a name are an error where the name is used (N0313), not where it is
-  imported. For `a.b`: if `a` is a local or an item of the package or of `lib/core`, `.b` is a member as before;
-  otherwise, `a` being a dependency (and so not an item, N0315), `a.b` is that dependency's item `b`, unless a local
-  `a` is in scope there (ADR 0074 §2.10). `T.NAME`, with `T` a struct or an enum, is its associated constant (§10).
+  imported. A use is a lookup of the simple name: a declaration's name (a variant, field, method, parameter or local),
+  a member after `.` and a name a local or parameter in scope shadows are not uses. For `a.b`: if `a` is a local or an
+  item of the package or of `lib/core`, `.b` is a member as before; otherwise, `a` being a dependency (and so not an
+  item, N0315), `a.b` is that dependency's item `b`, unless a local `a` is in scope there (ADR 0074 §2.10). `T.NAME`,
+  with `T` a struct or an enum, is its associated constant (§10).
 - **Messages and C names** write an item of a dependency with its package's name, `geometry.Point`; the C backend
   gives it a prefixed name, `ceeT_8geometry_Point` (`c-backend.md` §2.1).
 
@@ -554,7 +556,8 @@ struct Point {
   struct's: `v.m()`, `S.f()` and `S.NAME` elsewhere in the package are N0296 (§2). Before ADR 0109 only fields were
   checked, and the modifier on anything else had no effect within a package.
 - **Operators.** No operator applies to struct values (N0207), except `==` and `!=` on a struct with
-  `@derive(Equal)` (§28.7). `Console.write` cannot print structs (N0207).
+  `@derive(Equal)` (§28.7). `Console.write` prints a struct only through lib/core's
+  `Display` (§26.31), N0207 otherwise.
 - **Layout.** Fields are laid out in declaration order with C's rules (`@repr(C)` by default,
   `memory-model.md` §2). The compiler computes size, alignment and field offsets from `TargetInfo`.
   The generated C checks them with `_Static_assert` (`c-backend.md` §2), so a disagreement with the
@@ -3715,7 +3718,9 @@ ADR 0221's; one that names the first twenty-three does not cover `SymbolicLink`:
   and the idle time, `0` the system's; null turns it off), `s.setSendBuffer(bytes: u32)` and
   `s.setRecvBuffer(bytes: u32)` (`SO_SNDBUF`, `SO_RCVBUF`; the kernel may round, and Linux doubles),
   `s.setLinger(seconds: u32?)` (`SO_LINGER`: `0` makes the close reset the connection; null
-  restores the default). Where the platform has no such option (CosmoOS): `Unsupported`.
+  restores the default). Where the platform has no such option: `Unsupported`. On CosmoOS (ADR 0358) that is
+  `setLinger` with more than 0 seconds (it has no close that waits), and every option on a CosmoOS without
+  `SYS_setsockopt`; its buffers stay 64 KiB whatever is asked.
 - The typed addresses (`SocketAddress`, `bindWith`, `connectTo`, `peerAddress`, `localAddress`)
   are the async types' (§40.4): a built-in cannot name a library type.
 - Both are move types that need drop; destroying one closes the socket.

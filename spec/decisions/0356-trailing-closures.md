@@ -10,7 +10,7 @@
   diagnostics.md (one new code), the guide, the book and the corpus.
 - No change to closures' types, captures, loans or C: a trailing block *is* a closure literal, written elsewhere.
 
-**Implemented in 0.95.96, 2026-12-15** (grammar.md §2, §2.1; type-system.md §36.2; formatting.md §4, §6;
+**Implemented in 0.95.97, 2026-12-15** (grammar.md §2, §2.1; type-system.md §36.2; formatting.md §4, §6;
 src/syntax/parser.cee, src/check/builder.cee, src/formatting). Where the implementation settles what the text left
 open: (1) the diagnostic is **N0370**, not N0410: N0400–N0499 are warnings (diagnostics.md). (2) A statement that
 ends with `Name {}` (a struct literal to the parser, a call when `Name` is a function) needs no `;` either. (3) The

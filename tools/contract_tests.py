@@ -311,6 +311,9 @@ def main():
                 ok = True
                 summary += f" (GCC: {', '.join(sorted(failures))}, recorded)"
             print(f"{name:14} {'ok  ' if ok else 'FAIL'} {summary}")
+            if not ok:
+                for line in [line for line in lines if line.startswith("FAIL ")][:20]:
+                    print(f"    {line[:300]}")
             sys.stdout.flush()
             failed += not ok
     return 1 if failed else 0

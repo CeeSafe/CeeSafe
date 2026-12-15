@@ -2193,7 +2193,8 @@ cee_io_result ceesafe_tcp_shutdown_write(int32_t fd) {
 #else
 #ifdef COSMO_AF_INET
 /* CosmoOS's own address layout: host-order port, address bytes in network order (sys/socket.h), 16 of them for
-   AF_INET6. It has no setsockopt or getpeername: the options and the peer's address are EOPNOTSUPP there. */
+   AF_INET6. It has no getpeername, so the peer's address is EOPNOTSUPP there, and its libc no setsockopt: the options
+   go to SYS_setsockopt (ADR 0358), below. */
 typedef union {
     struct sockaddr sa;
 } cee_sockaddr;
@@ -2216,7 +2217,35 @@ static bool cee_endpoint_from(const cee_sockaddr *a, ceesafe_endpoint *e) {
     memcpy(e->bytes, a->sa.sa_addr, e->family == 6u ? 16u : 4u);
     return true;
 }
+#if defined(CEE_COSMOOS)
+/* ADR 0358: CosmoOS's SYS_setsockopt, called directly (its libc has none), with Linux's levels and options, named here
+   so that older CosmoOS headers build the runtime. ENOSYS from a kernel without it is EOPNOTSUPP, as before. */
+#define CEE_COSMO_SETOPT 121 /* SYS_setsockopt */
+#define CEE_COSMO_SOL_SOCKET 1
+#define CEE_COSMO_SO_REUSEADDR 2
+#define CEE_COSMO_SO_SNDBUF 7
+#define CEE_COSMO_SO_RCVBUF 8
+#define CEE_COSMO_SO_KEEPALIVE 9
+#define CEE_COSMO_SO_LINGER 13
+#define CEE_COSMO_IPPROTO_TCP 6
+#define CEE_COSMO_TCP_NODELAY 1
+#define CEE_COSMO_TCP_KEEPIDLE 4
+#define CEE_COSMO_IPPROTO_IPV6 41
+#define CEE_COSMO_IPV6_V6ONLY 26
+
+static int cee_cosmo_setopt(int fd, int level, int opt, const void *value, size_t length) {
+    long rc = cosmo_syscall5(CEE_COSMO_SETOPT, fd, level, opt, value, length);
+    if (rc == -(long)ENOSYS) return EOPNOTSUPP;
+    return rc < 0 ? (int)-rc : 0;
+}
+
+static int cee_cosmo_setint(int fd, int level, int opt, int value) {
+    int32_t v = (int32_t)value;
+    return cee_cosmo_setopt(fd, level, opt, &v, sizeof v);
+}
+#else
 #define CEE_NO_SETSOCKOPT 1
+#endif
 #ifndef SOMAXCONN
 #define SOMAXCONN 128
 #endif
@@ -2301,17 +2330,24 @@ static int64_t cee_listen_endpoint(const ceesafe_endpoint *e, uint32_t backlog, 
     cee_sockaddr a;
     uint32_t length = ceesafe_endpoint_sockaddr(e, &a, (uint32_t)sizeof a);
     if (length == 0) return -(int64_t)EAFNOSUPPORT;
-#if defined(CEE_NO_SETSOCKOPT) || !defined(SO_REUSEPORT)
-    if ((flags & CEE_LISTEN_REUSE_PORT) != 0u) return -(int64_t)EOPNOTSUPP;
+#if defined(CEE_NO_SETSOCKOPT) || defined(CEE_COSMO_SETOPT) || !defined(SO_REUSEPORT)
+    if ((flags & CEE_LISTEN_REUSE_PORT) != 0u) return -(int64_t)EOPNOTSUPP; /* CosmoOS: none yet (ADR 0358 §2.2) */
 #endif
-#if defined(CEE_NO_SETSOCKOPT) || !defined(IPV6_V6ONLY)
+#if defined(CEE_NO_SETSOCKOPT) || (!defined(IPV6_V6ONLY) && !defined(CEE_COSMO_SETOPT))
     if (e->family == 6u && (flags & CEE_LISTEN_V6_ONLY) != 0u) return -(int64_t)EOPNOTSUPP;
 #endif
     int64_t made = ceesafe_tcp_socket_for(e);
     if (made < 0) return made;
     int fd = (int)made;
     int failure = 0;
-#if !defined(CEE_NO_SETSOCKOPT)
+#if defined(CEE_COSMO_SETOPT)
+    /* ADR 0358 §2.2: v6Only false sets nothing, since CosmoOS's IPv6 sockets never carry IPv4; the listener is
+       IPv6-only either way (spec/profiles.md §2.2). */
+    if ((flags & CEE_LISTEN_REUSE_ADDRESS) != 0u) (void)cee_cosmo_setint(fd, CEE_COSMO_SOL_SOCKET, CEE_COSMO_SO_REUSEADDR, 1);
+    if (e->family == 6u && (flags & CEE_LISTEN_V6_ONLY) != 0u) {
+        failure = cee_cosmo_setint(fd, CEE_COSMO_IPPROTO_IPV6, CEE_COSMO_IPV6_V6ONLY, 1);
+    }
+#elif !defined(CEE_NO_SETSOCKOPT)
     int one = 1;
     if ((flags & CEE_LISTEN_REUSE_ADDRESS) != 0u) (void)setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
 #ifdef SO_REUSEPORT
@@ -2471,6 +2507,31 @@ static int32_t cee_option_set(int fd, uint32_t option, int64_t value) {
     (void)option;
     (void)value;
     return EOPNOTSUPP;
+#elif defined(CEE_COSMO_SETOPT)
+    /* ADR 0358 §2.1: as on Linux, through SYS_setsockopt; the errors are the kernel's. */
+    switch (option) {
+    case CEE_SOCKET_OPTION_NO_DELAY:
+        return cee_cosmo_setint(fd, CEE_COSMO_IPPROTO_TCP, CEE_COSMO_TCP_NODELAY, value != 0 ? 1 : 0);
+    case CEE_SOCKET_OPTION_KEEP_ALIVE: {
+        if (value > INT32_MAX) return EINVAL;
+        int failure = cee_cosmo_setint(fd, CEE_COSMO_SOL_SOCKET, CEE_COSMO_SO_KEEPALIVE, value >= 0 ? 1 : 0);
+        if (failure == 0 && value > 0) failure = cee_cosmo_setint(fd, CEE_COSMO_IPPROTO_TCP, CEE_COSMO_TCP_KEEPIDLE, (int)value);
+        return failure;
+    }
+    case CEE_SOCKET_OPTION_SEND_BUFFER:
+    case CEE_SOCKET_OPTION_RECEIVE_BUFFER: {
+        if (value < 0 || value > INT32_MAX) return EINVAL;
+        int name = option == CEE_SOCKET_OPTION_SEND_BUFFER ? CEE_COSMO_SO_SNDBUF : CEE_COSMO_SO_RCVBUF;
+        return cee_cosmo_setint(fd, CEE_COSMO_SOL_SOCKET, name, (int)value);
+    }
+    case CEE_SOCKET_OPTION_LINGER: {
+        if (value > 0) return EOPNOTSUPP; /* no close that waits for the send buffer (ADR 0358 §2.1) */
+        int32_t l[2] = { value == 0 ? 1 : 0, 0 }; /* struct cosmo_linger: onoff, seconds */
+        return cee_cosmo_setopt(fd, CEE_COSMO_SOL_SOCKET, CEE_COSMO_SO_LINGER, l, sizeof l);
+    }
+    default:
+        return EINVAL;
+    }
 #else
     switch (option) {
     case CEE_SOCKET_OPTION_NO_DELAY: {

@@ -69,8 +69,11 @@ allowed or not, and the list below is normative.
   omits them in v0.
 - **Async** (type-system.md §40; ADRs 0040 and 0353): the hosted executor. Where the kernel has `SYS_poll` (CosmoOS
   PR #583), it waits on its parked tasks' descriptors and a wake pipe through it, at most 1024 at once, and async
-  sockets are made non-blocking with `SYS_setnonblock`, so they work, within CosmoOS's 64 handles a process, IPv4
-  only, and without vectored sends, `sendfile` or a reset from `SO_LINGER` 0 (ADR 0353 §6); an async connect is done once its
+  sockets are made non-blocking with `SYS_setnonblock`, so they work, within CosmoOS's 1024 handles a process and a
+  listen backlog of 128, and without vectored sends or `sendfile` (ADR 0353 §6); an IPv6 listener is IPv6-only, also
+  with `v6Only: false`. Where the kernel has `SYS_setsockopt` (ADR 0358), the stream options and a listener's
+  `reuseAddress` and `v6Only: true` go to it directly (its libc has no `setsockopt`): `setLinger` takes only null and
+  0, `reusePort` is `Unsupported`, and on an older CosmoOS every option is `Unsupported`; an async connect is done once its
   socket is writable with no pending `SO_ERROR` (CosmoOS has no `getpeername`). `AsyncPingSocket` stays
   `EOPNOTSUPP` (no ICMP sockets; ADR 0301). On an older CosmoOS (`SYS_poll` is `ENOSYS`, asked once), ADR 0040's
   executor: a descriptor counts as ready, as consoles and files do on Windows; with no task ready the executor waits

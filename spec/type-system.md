@@ -3711,7 +3711,9 @@ ADR 0221's; one that names the first twenty-three does not cover `SymbolicLink`:
   and the idle time, `0` the system's; null turns it off), `s.setSendBuffer(bytes: u32)` and
   `s.setRecvBuffer(bytes: u32)` (`SO_SNDBUF`, `SO_RCVBUF`; the kernel may round, and Linux doubles),
   `s.setLinger(seconds: u32?)` (`SO_LINGER`: `0` makes the close reset the connection; null
-  restores the default). Where the platform has no such option (CosmoOS): `Unsupported`.
+  restores the default). Where the platform has no such option: `Unsupported`. On CosmoOS (ADR 0358) that is
+  `setLinger` with more than 0 seconds (it has no close that waits), and every option on a CosmoOS without
+  `SYS_setsockopt`; its buffers stay 64 KiB whatever is asked.
 - The typed addresses (`SocketAddress`, `bindWith`, `connectTo`, `peerAddress`, `localAddress`)
   are the async types' (§40.4): a built-in cannot name a library type.
 - Both are move types that need drop; destroying one closes the socket.

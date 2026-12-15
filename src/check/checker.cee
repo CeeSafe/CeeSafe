@@ -229,6 +229,7 @@ struct Checker {
     freestanding: bool;                // --profile freestanding (profiles.md §4)
     profileReports: Vector<LayoutUse>;
     reportedQualified: Vector<LayoutUse>;
+    ambiguousNames: Vector<AmbiguousName>; // each file's names two imports provide (N0313)
     reportedPrivate: Vector<LayoutUse>;
     duplicateNames: Vector<u32>;         // (file, symbol) of each second declaration of a name (N0201)
     packages: Vector<PackageInfo>;       // the root first, then its dependencies (single-file mode: one, unnamed)

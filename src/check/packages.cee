@@ -29,6 +29,10 @@ fn checkQualifiedNames(c: borrow mut Checker) -> Result<void, AllocError> {
     for (r in c.front.ast.replacedIdents.view()) {
         markType(mut replaced, r)?;
     }
+    var lookups = Vector<bool>.create();
+    for (l in c.front.ast.lookupIdents.view()) {
+        markType(mut lookups, l)?;
+    }
     for (u in 0..c.front.ast.units.length) {
         let file = c.front.ast.units[u].file;
         if (c.fileIsLibrary[file as usize]) {
@@ -79,7 +83,7 @@ fn checkQualifiedNames(c: borrow mut Checker) -> Result<void, AllocError> {
                 )?;
             }
         }
-        checkAmbiguousImports(c, truncate<u32>(u), identifiers.view())?;
+        checkAmbiguousImports(c, truncate<u32>(u), identifiers.view(), borrow lookups)?;
     }
     c.setFile(saved);
     return Ok();
@@ -158,9 +162,26 @@ struct Provider {
     packages: Vector<u32>;
 }
 
+/// A simple name that two of a file's imports provide and neither its package nor lib/core declares (N0313): an error
+/// at its first use, once.
+struct AmbiguousName {
+    file: u32;
+    symbol: u32;
+    first: u32; // the first two packages that provide it
+    second: u32;
+    reported: bool;
+}
+
 /// N0313 (CheckAmbiguousImports): a simple name that two of the file's imports provide, not declared by its package
-/// or lib/core, at its first use.
-fn checkAmbiguousImports(c: borrow mut Checker, unit: u32, identifiers: Slice<u32>) -> Result<void, AllocError> {
+/// or lib/core, at its first use. The names are kept for the checker (checkAmbiguousName); here the uses are those the
+/// checker looks up without locals (Ast.lookupIdents: types, pattern paths, struct literals), in source order. A
+/// declaration's name, a member after `.` and a name a local shadows are not uses (type-system.md §2).
+fn checkAmbiguousImports(
+    c: borrow mut Checker,
+    unit: u32,
+    identifiers: Slice<u32>,
+    lookups: borrow Vector<bool>,
+) -> Result<void, AllocError> {
     let file = c.front.ast.units[unit as usize].file;
     var count: u32 = 0;
     for (imported in c.fileImports.view()) {
@@ -204,34 +225,57 @@ fn checkAmbiguousImports(c: borrow mut Checker, unit: u32, identifiers: Slice<u3
         }
     }
     let package = packageOfFile(c, file);
-    var reported = Vector<u32>.create();
-    for (k in identifiers) {
-        let symbol = c.front.ast.idents[k as usize].symbol;
-        if (containsU32(reported, symbol)) {
+    for (p in providers.view()) {
+        let declared = declaredForFile(c, package, file, p.symbol) || declaredIn(c, none(), p.symbol) != 0;
+        if (p.packages.length < 2 || declared) {
             continue;
         }
-        for (p in providers.view()) {
-            if (p.symbol != symbol || p.packages.length < 2 || declaredForFile(c, package, file, symbol) ||
-                declaredIn(c, none(), symbol) != 0) {
-                continue;
-            }
-            reported.push(symbol)?;
+        c.ambiguousNames.push(AmbiguousName {
+            file: file,
+            symbol: p.symbol,
+            first: p.packages[0],
+            second: p.packages[1],
+            reported: false,
+        })?;
+    }
+    for (k in identifiers) {
+        if (inSet(lookups, k)) {
             let id = c.front.ast.idents[k as usize];
-            let first = c.packages[p.packages[0] as usize].name.view();
-            let second = c.packages[p.packages[1] as usize].name.view();
-            var message = Vector<u8>.create();
-            appendQuotedName(mut message, c, symbol)?;
-            appendText(mut message, " is imported from both '")?;
-            appendBytes(mut message, first)?;
-            appendText(mut message, "' and '")?;
-            appendBytes(mut message, second)?;
-            appendText(mut message, "': write '")?;
-            appendBytes(mut message, first)?;
-            appendText(mut message, ".")?;
-            appendBytes(mut message, c.name(symbol))?;
-            appendText(mut message, "' or import only one")?;
-            c.error(ambiguousImport(), id.start, id.end, message)?;
+            reportAmbiguousName(c, file, id.symbol, Span { start: id.start, end: id.end })?;
         }
+    }
+    return Ok();
+}
+
+/// N0313 for a name expression (ADR 0109's checkPrivateName calls it): a use only if no local or type parameter has
+/// the name.
+fn checkAmbiguousName(c: borrow mut Checker, ident: u32) -> Result<void, AllocError> {
+    let id = c.front.ast.idents[ident as usize];
+    return reportAmbiguousName(c, c.file, id.symbol, Span { start: id.start, end: id.end });
+}
+
+/// N0313 at `span` if `symbol` is one of `file`'s ambiguous names and not yet reported.
+fn reportAmbiguousName(c: borrow mut Checker, file: u32, symbol: u32, span: Span) -> Result<void, AllocError> {
+    for (k in 0..c.ambiguousNames.length) {
+        let a = c.ambiguousNames[k];
+        if (a.file != file || a.symbol != symbol || a.reported) {
+            continue;
+        }
+        c.ambiguousNames[k].reported = true;
+        let first = c.packages[a.first as usize].name.view();
+        let second = c.packages[a.second as usize].name.view();
+        var message = Vector<u8>.create();
+        appendQuotedName(mut message, c, symbol)?;
+        appendText(mut message, " is imported from both '")?;
+        appendBytes(mut message, first)?;
+        appendText(mut message, "' and '")?;
+        appendBytes(mut message, second)?;
+        appendText(mut message, "': write '")?;
+        appendBytes(mut message, first)?;
+        appendText(mut message, ".")?;
+        appendBytes(mut message, c.name(symbol))?;
+        appendText(mut message, "' or import only one")?;
+        return c.error(ambiguousImport(), span.start, span.end, message);
     }
     return Ok();
 }
@@ -1309,6 +1353,7 @@ fn checkPrivateName(c: borrow mut Checker, ident: u32) -> Result<void, AllocErro
     if (c.findLocal(id.symbol) != none() || environmentType(c, id.symbol) != none()) {
         return Ok();
     }
+    checkAmbiguousName(c, ident)?; // N0313: a name no local shadows
     let entity = c.item(id.symbol);
     return checkPrivateItem(c, entity, Span { start: id.start, end: id.end });
 }

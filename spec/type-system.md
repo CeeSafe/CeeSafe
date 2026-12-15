@@ -119,9 +119,11 @@ A **package** is the unit of compilation and of naming (ADR 0013, `tooling.md` �
   parameter in scope is an error (N0203), as in C#. Shadowing an *item* with a local is allowed.
 - **Lookup order** for a simple name: locals (innermost first), the package's items, the file's imports, `lib/core`,
   built-ins. Two imports that both provide a name are an error where the name is used (N0313), not where it is
-  imported. For `a.b`: if `a` is a local or an item of the package or of `lib/core`, `.b` is a member as before;
-  otherwise, `a` being a dependency (and so not an item, N0315), `a.b` is that dependency's item `b`, unless a local
-  `a` is in scope there (ADR 0074 §2.10). `T.NAME`, with `T` a struct or an enum, is its associated constant (§10).
+  imported. A use is a lookup of the simple name: a declaration's name (a variant, field, method, parameter or local),
+  a member after `.` and a name a local or parameter in scope shadows are not uses. For `a.b`: if `a` is a local or an
+  item of the package or of `lib/core`, `.b` is a member as before; otherwise, `a` being a dependency (and so not an
+  item, N0315), `a.b` is that dependency's item `b`, unless a local `a` is in scope there (ADR 0074 §2.10). `T.NAME`,
+  with `T` a struct or an enum, is its associated constant (§10).
 - **Messages and C names** write an item of a dependency with its package's name, `geometry.Point`; the C backend
   gives it a prefixed name, `ceeT_8geometry_Point` (`c-backend.md` §2.1).
 

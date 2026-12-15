@@ -1,0 +1,14 @@
+// One of two libraries with the same public names (package_tests.py §48).
+public struct Upload {
+    public n: u32;
+}
+
+public struct Report {
+    public n: u32;
+}
+
+public fn total() -> u32 => 40;
+
+public struct Token {
+    public n: u32;
+}

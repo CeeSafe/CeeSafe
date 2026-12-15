@@ -1,0 +1,36 @@
+// Names two imports provide, where they are not a use of the simple name (package_tests.py §48, cee-whatsapp's F6):
+// a variant, a field, a method, a parameter, a local and a closure's parameter, and the names written with their
+// package. `check` is clean.
+import up;
+import down;
+
+enum Accepted {
+    Version,
+    Upload(u32),
+}
+
+struct Totals {
+    Report: u32;
+}
+
+impl Totals {
+    fn Upload(borrow this) -> u32 => this.Report + 1;
+}
+
+fn describe(x: Accepted) -> u32 => match (x) {
+    Accepted.Version => 0,
+    Accepted.Upload(n) => n,
+};
+
+fn twice(Report: u32) -> u32 => Report * 2;
+
+fn main() {
+    let t = Totals { Report: 2 };
+    let total: u32 = 5;
+    let add = (Upload: u32) => Upload + total;
+    let u = up.Upload { n: 7 };
+    let r: down.Report = down.Report { n: 8 };
+    Console.writeLine(
+        describe(Accepted.Upload(3)) + t.Report + t.Upload() + twice(4) + add(1) + u.n + r.n + up.total(),
+    );
+}

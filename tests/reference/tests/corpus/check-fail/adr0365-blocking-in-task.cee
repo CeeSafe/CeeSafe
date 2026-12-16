@@ -1,0 +1,9 @@
+// ADR 0365 §2.5: an async fn must not block its thread (N0295, type-system.md §40.1); the diagnostic names what a task
+// uses instead, `AsyncFiles` and `AsyncTcpStream` for files and sockets, `AsyncConsole` for the console.
+async fn blocks() -> Result<void, AsyncError> {
+    var file = File.create("x")!; // error[N0295]
+    Console.writeLine("x");       // error[N0295]
+    return Ok();
+}
+
+fn main() {}

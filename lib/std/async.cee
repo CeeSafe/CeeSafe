@@ -166,6 +166,12 @@ public struct AsyncConsole {
     public async fn writeError(text: StringView) -> Result<void, AsyncError> =>
         await AsyncIo.writeAll(2, text.bytes());
 
+    /// Writes `text` and a newline to standard error (ADR 0365 §2.4).
+    public async fn writeErrorLine(text: StringView) -> Result<void, AsyncError> {
+        await AsyncIo.writeAll(2, text.bytes())?;
+        return await AsyncIo.writeAll(2, "\n".bytes());
+    }
+
     /// Standard output as an `AsyncWriter` (ADR 0349 §2.4), in order with `write`.
     public fn output() -> AsyncStandardOutput => AsyncStandardOutput {};
 }
@@ -1979,6 +1985,164 @@ public struct AsyncFiles {
             Ok() => { return Ok(); }
             Err(e) => { return Err(AsyncError.Io(e)); }
         }
+    }
+
+    // ---- Whole files and paths (ADR 0365): each step on a worker thread; a cancelled task starts none. ----
+
+    /// The whole regular file at `path` (ADR 0365 §2.1). It is read a mebibyte a step, each on a worker thread, and a
+    /// cancelled task stops between steps with `Err(Cancelled)` (or `TimedOut` past its shield), the file closed. A
+    /// directory is `Io(IsDirectory)`, a FIFO, device or socket `Io(InvalidInput)` (`File.openRegular`): a read that
+    /// may never end is refused, not waited for. A failed allocation is `Io(OutOfMemory)`.
+    public async fn readBytes(path: StringView) -> Result<Vector<u8>, AsyncError> {
+        AsyncLeaf.status()?;
+        var file = await AsyncFiles.openRegular(path)?;
+        var bytes = Vector<u8>.create();
+        loop {
+            AsyncLeaf.status()?;
+            match (await Async.blocking(() => AsyncFiles.readStep(mut file, mut bytes))) {
+                Ok(0) => { return Ok(bytes); }
+                Ok(_) => {}
+                Err(e) => { return Err(AsyncError.Io(e)); }
+            }
+        }
+    }
+
+    /// The whole regular file at `path` as text (ADR 0365 §2.1): `readBytes`, then `Io(InvalidInput)` if it is not
+    /// UTF-8. The string takes the bytes' buffer.
+    public async fn readText(path: StringView) -> Result<String, AsyncError> {
+        let bytes = await AsyncFiles.readBytes(path)?;
+        match (String.fromUtf8(bytes)) {
+            Ok(text) => { return Ok(text); }
+            Err(_) => { return Err(AsyncError.Io(IoError.InvalidInput)); }
+        }
+    }
+
+    /// Creates or truncates `path` and writes every byte of `bytes` (ADR 0365 §2.2), in one call on a worker thread:
+    /// a cancelled task does not start it, and once started it finishes, so a cancellation never leaves the file half
+    /// written by this call. It is not atomic for readers: write another name, then `rename`, for that.
+    public async fn writeBytes(path: StringView, bytes: Slice<u8>) -> Result<void, AsyncError> {
+        AsyncLeaf.status()?;
+        match (await Async.blocking(() => AsyncFiles.writeWhole(path, bytes, false))) {
+            Ok() => { return Ok(); }
+            Err(e) => { return Err(AsyncError.Io(e)); }
+        }
+    }
+
+    /// `writeBytes` of `text`'s UTF-8 bytes.
+    public async fn writeText(path: StringView, text: StringView) -> Result<void, AsyncError> =>
+        await AsyncFiles.writeBytes(path, text.bytes());
+
+    /// Appends every byte of `bytes` to `path`, created if missing (`File.openAppend`: each write at the end), as
+    /// `writeBytes` does: started only if the task is not cancelled, then finished (ADR 0365 §2.2).
+    public async fn appendBytes(path: StringView, bytes: Slice<u8>) -> Result<void, AsyncError> {
+        AsyncLeaf.status()?;
+        match (await Async.blocking(() => AsyncFiles.writeWhole(path, bytes, true))) {
+            Ok() => { return Ok(); }
+            Err(e) => { return Err(AsyncError.Io(e)); }
+        }
+    }
+
+    /// `appendBytes` of `text`'s UTF-8 bytes.
+    public async fn appendText(path: StringView, text: StringView) -> Result<void, AsyncError> =>
+        await AsyncFiles.appendBytes(path, text.bytes());
+
+    /// Whether anything is at `path`, following symbolic links (`File.kind`; ADR 0365 §2.3).
+    public async fn exists(path: StringView) -> Result<bool, AsyncError> {
+        let kind = await AsyncFiles.pathKind(path)?;
+        return Ok(kind.isSome());
+    }
+
+    /// What is at `path`, following symbolic links, or null if nothing is (`File.kind`; ADR 0365 §2.3).
+    public async fn pathKind(path: StringView) -> Result<PathKind?, AsyncError> {
+        AsyncLeaf.status()?;
+        match (await Async.blocking(() => File.kind(path))) {
+            Ok(k) => { return Ok(k); }
+            Err(e) => { return Err(AsyncError.Io(e)); }
+        }
+    }
+
+    /// The last modification time of the file at `path` (`File.modified`; ADR 0365 §2.3).
+    public async fn pathModified(path: StringView) -> Result<UnixTime, AsyncError> {
+        AsyncLeaf.status()?;
+        match (await Async.blocking(() => File.modified(path))) {
+            Ok(t) => { return Ok(t); }
+            Err(e) => { return Err(AsyncError.Io(e)); }
+        }
+    }
+
+    /// The status of what is at `path`, following symbolic links (`File.status`, type-system.md §26.27; ADR 0365
+    /// §2.3): its kind, size, permissions, owners and times. `Io(Unsupported)` where `File.status` is.
+    public async fn status(path: StringView) -> Result<FileStatus, AsyncError> {
+        AsyncLeaf.status()?;
+        match (await Async.blocking(() => File.status(path))) {
+            Ok(s) => { return Ok(s); }
+            Err(e) => { return Err(AsyncError.Io(e)); }
+        }
+    }
+
+    /// The names in the directory `path`, sorted by byte value (`Directory.list`; ADR 0365 §2.3).
+    public async fn list(path: StringView) -> Result<Vector<String>, AsyncError> {
+        AsyncLeaf.status()?;
+        match (await Async.blocking(() => Directory.list(path))) {
+            Ok(names) => { return Ok(names); }
+            Err(e) => { return Err(AsyncError.Io(e)); }
+        }
+    }
+
+    /// Removes the file at `path` (`File.remove`; ADR 0365 §2.3).
+    public async fn remove(path: StringView) -> Result<void, AsyncError> {
+        AsyncLeaf.status()?;
+        match (await Async.blocking(() => File.remove(path))) {
+            Ok() => { return Ok(); }
+            Err(e) => { return Err(AsyncError.Io(e)); }
+        }
+    }
+
+    /// Makes the directory `path` (`Directory.create`; ADR 0365 §2.3).
+    public async fn createDirectory(path: StringView) -> Result<void, AsyncError> {
+        AsyncLeaf.status()?;
+        match (await Async.blocking(() => Directory.create(path))) {
+            Ok() => { return Ok(); }
+            Err(e) => { return Err(AsyncError.Io(e)); }
+        }
+    }
+
+    /// Removes the empty directory `path` (`Directory.remove`; ADR 0365 §2.3).
+    public async fn removeDirectory(path: StringView) -> Result<void, AsyncError> {
+        AsyncLeaf.status()?;
+        match (await Async.blocking(() => Directory.remove(path))) {
+            Ok() => { return Ok(); }
+            Err(e) => { return Err(AsyncError.Io(e)); }
+        }
+    }
+
+    /// One step of `readBytes`, on a worker thread: at most a mebibyte more of `file` after `bytes`' end; the count, 0
+    /// at the end of the file.
+    fn readStep(file: borrow mut File, bytes: borrow mut Vector<u8>) -> Result<usize, IoError> {
+        let start = bytes.length;
+        match (bytes.resize(start + 1048576, 0)) {
+            Ok() => {}
+            Err(_) => { return Err(IoError.OutOfMemory); }
+        }
+        var filled = start;
+        while (filled < bytes.length) {
+            match (file.read(mut bytes[filled..])) {
+                Ok(0) => { break; }
+                Ok(n) => { filled += n; }
+                Err(e) => {
+                    bytes.truncate(start);
+                    return Err(e);
+                }
+            }
+        }
+        bytes.truncate(filled);
+        return Ok(filled - start);
+    }
+
+    /// `writeBytes`' and `appendBytes`' call, on a worker thread.
+    fn writeWhole(path: StringView, bytes: Slice<u8>, append: bool) -> Result<void, IoError> {
+        var file = if (append) File.openAppend(path)? else File.create(path)?;
+        return file.write(bytes);
     }
 }
 

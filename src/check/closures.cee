@@ -986,9 +986,8 @@ struct EnvironmentRecord {
 // ---- FieldPrecise ----
 
 /// Field-precise captures (FieldPrecise, M13 G5, §36.2): a captured struct local that the body reaches only as `s.f`
-/// (never whole, and not from a nested closure) is captured as one reference per field it names. The walk visits the
-/// HIR in the reference's property order; like its reflection walk, it does not look into struct literals' fields,
-/// match bindings or the projections of places not rooted at the local.
+/// (never whole, and not from a nested closure) is captured as one reference per field it names. The walk visits
+/// the whole body, every form listed: a field it missed would be missing from the closure's environment.
 fn fieldPrecise(
     c: borrow mut Checker,
     body: u32,
@@ -1102,6 +1101,8 @@ fn walkStmt(c: borrow Checker, s: u32, walk: borrow mut FieldWalk) -> Result<voi
         HirStmt.Expression(e) => { walkExpr(c, e, none(), none(), walk)?; }
         HirStmt.Yield(value) => { walkExpr(c, value, none(), none(), walk)?; }
         HirStmt.Defer(body) => { walkStmt(c, body, walk)?; }
+        HirStmt.Break => {}
+        HirStmt.Continue => {}
         HirStmt.Match(scrutinee, arms, _, _) => {
             walkExpr(c, scrutinee, none(), none(), walk)?;
             for (k in 0..arms.count) {
@@ -1113,34 +1114,32 @@ fn walkStmt(c: borrow Checker, s: u32, walk: borrow mut FieldWalk) -> Result<voi
                 walkStmt(c, arm.body, walk)?;
             }
         }
-        _ => {}
     }
     return Ok();
 }
 
-/// A place (HirPlace): rooted at the local, it is noted through its first field; any other place is skipped whole
-/// (its projections are value types to the reference's walk).
+/// A place (HirPlace): rooted at the local, it is noted through its first field. Its indexes are walked, whatever its
+/// root: `items[s.next]` names the local in one.
 fn walkPlace(c: borrow Checker, place: u32, walk: borrow mut FieldWalk) -> Result<void, AllocError> {
     let p = c.hir.places[place as usize];
-    if (p.root != walk.local) {
-        return Ok();
-    }
-    let first = if (p.projections.count > 0) c.hir.projections[p.projections.start as usize] else derefProjection();
-    let second =
-        if (p.projections.count > 1) c.hir.projections[(p.projections.start + 1) as usize] else derefProjection();
-    if (!walk.throughReference && p.projections.count > 0 && isFieldProjection(first)) {
-        note(walk, first.field)?;
-    } else if (walk.throughReference && p.projections.count > 1 && isDerefProjection(
-        first,
-    ) && isFieldProjection(second)) {
-        note(walk, second.field)?;
-    } else {
-        walk.whole = true;
+    if (p.root == walk.local) {
+        let first = if (p.projections.count > 0) c.hir.projections[p.projections.start as usize] else derefProjection();
+        let second =
+            if (p.projections.count > 1) c.hir.projections[(p.projections.start + 1) as usize] else derefProjection();
+        if (!walk.throughReference && p.projections.count > 0 && isFieldProjection(first)) {
+            note(walk, first.field)?;
+        } else if (walk.throughReference && p.projections.count > 1 && isDerefProjection(first) && isFieldProjection(
+            second,
+        )) {
+            note(walk, second.field)?;
+        } else {
+            walk.whole = true;
+        }
     }
     for (k in 0..p.projections.count) {
         let projection = c.hir.projections[(p.projections.start + k) as usize];
         if (isIndexProjection(projection) && projection.index != none()) {
-            walkExpr(c, projection.index, none(), none(), walk)?; // `s.items[s.next]` names the local in an index too
+            walkExpr(c, projection.index, none(), none(), walk)?;
         }
     }
     return Ok();
@@ -1272,7 +1271,26 @@ fn walkExpr(
             walkExpr(c, leave, e, parent, walk)?;
         }
         HirExpr.FloatToInt(operand, _) => { walkExpr(c, operand, e, parent, walk)?; }
-        _ => {} // constants, struct literals (their fields are value tuples to the reference's walk), addresses
+        HirExpr.StructLiteral(fields) => {
+            for (k in 0..fields.count) {
+                walkExpr(c, c.hir.fieldValues[(fields.start + k) as usize].value, e, parent, walk)?;
+            }
+        }
+        HirExpr.SetSpawn(record, admitted, closure) => {
+            walkExpr(c, record, e, parent, walk)?;
+            walkExpr(c, admitted, e, parent, walk)?;
+            walkExpr(c, closure, e, parent, walk)?;
+        }
+        // The leaves. Every form is listed, with no `_` arm, so that a new form is a compile error here.
+        HirExpr.IntConst(_) => {}
+        HirExpr.BoolConst(_) => {}
+        HirExpr.StringConst(_) => {}
+        HirExpr.FloatConst(_) => {}
+        HirExpr.FunctionAddress(_) => {}
+        HirExpr.StaticAddress(_) => {}
+        HirExpr.StaticCString(_) => {}
+        HirExpr.Here => {}
+        HirExpr.Error => {}
     }
     return Ok();
 }

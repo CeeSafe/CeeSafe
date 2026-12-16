@@ -1,0 +1,77 @@
+// A closure that reaches a struct only through its fields captures each field it names (type-system.md §36.2), wherever
+// in its body it names it: in a struct literal, in an index of another variable.
+// expect-stdout: video
+// expect-stdout: 1 7
+// expect-stdout: 30 1
+// expect-stdout: 9
+
+struct Ask {
+    name: String;
+}
+
+struct App {
+    id: String;
+    video: bool;
+    count: i32;
+    next: usize;
+    handing: Ask;
+}
+
+struct Pair {
+    a: i32;
+    b: i32;
+}
+
+fn textOf(text: StringView) -> String {
+    var s = String.create();
+    s.append(text)!;
+    return s;
+}
+
+fn run(f: borrow mut fn()) {
+    f();
+}
+
+fn hand(app: borrow mut App) {
+    run(() => {
+        if (app.id.length > 0) {
+            app.handing = Ask { name: textOf(if (app.video) "video" else "") };
+        }
+    });
+}
+
+fn pair(app: borrow mut App) {
+    run(() => {
+        let p = Pair { a: if (app.video) 1 else 2, b: app.count };
+        app.count = p.a;
+        Console.formatLine("{} {}", p.a, p.b);
+    });
+}
+
+fn index(app: borrow mut App) {
+    var items = [10, 20, 30];
+    run(() => {
+        app.count = items[app.next];
+        items[app.next] = 1;
+    });
+    Console.formatLine("{} {}", app.count, items[2]);
+}
+
+fn local() {
+    let app = Pair { a: 4, b: 5 };
+    var sum = 0;
+    run(() => {
+        let inner = Pair { a: app.b, b: app.a };
+        sum = inner.a + inner.b;
+    });
+    Console.writeLine(sum);
+}
+
+fn main() {
+    var app = App { id: textOf("c1"), video: true, count: 7, next: 2, handing: Ask { name: String.create() } };
+    hand(mut app);
+    Console.writeLine(app.handing.name.view());
+    pair(mut app);
+    index(mut app);
+    local();
+}

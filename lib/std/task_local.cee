@@ -1,0 +1,112 @@
+// SPDX-License-Identifier: GPL-2.0-only WITH Classpath-exception-2.0
+// Task-local values (type-system.md §40.13, ADR 0366): a value bound for a body and everything it runs, its awaits,
+// its children and its Async.blocking calls, reached without being passed. Each binding is a record in the frame of
+// the TaskLocal.scope call that made it, on the running task's list in the hosted runtime (ceesafe_task_locals,
+// runtime/hosted/ceesafe_rt_async.c), which never reads it. Hosted only.
+
+extern "C" {
+    @effects()
+    fn ceesafe_task_locals() -> *mut void;
+    @effects()
+    fn ceesafe_task_locals_set(head: *mut void);
+}
+
+/// One binding: the key's address, the value's, and the binding it hides or the one before it on the list. It lives
+/// in the frame of the `scope` call that made it, which outlives every task that can reach it (ADR 0366 §2.3).
+struct TaskLocalBinding {
+    key: *void;
+    value: *void;
+    next: *mut void;
+}
+
+/// A value each task sees as its own: the current request, the signed-in user, a transaction (ADR 0366). Declare the
+/// key once, as a static, then bind a value for a body with `scope` and read it from anything that body runs, at any
+/// depth, with `with` (or `get`, for a `Copy` value):
+///
+/// ```ceesafe
+/// static REQUEST: TaskLocal<u64> = TaskLocal<u64>.create();
+///
+/// async fn log(text: StringView) -> Result<void, AsyncError> {
+///     let id = REQUEST.get() ?? 0;
+///     let line = String.format($"request {id}: {text}")!;
+///     return await AsyncConsole.writeLine(line.view());
+/// }
+///
+/// async fn handle(id: u64) -> Result<void, AsyncError> => await REQUEST.scope(id, async () => await log("started"));
+/// ```
+///
+/// A body that is a block and returns `Ok()` names the result type, which its `return` cannot give:
+/// `await REQUEST.scope<Result<void, AsyncError>>(id, async () => { …; return Ok(); })`.
+///
+/// - A binding is seen by its body, everything the body awaits, the children it starts (`Async.scope`'s `spawn` and
+///   `spawnSend`, `race`, `all`, `timeout`, `shield`) and its `Async.blocking` closures, and by an `Async.run` made
+///   inside it. A task set's child sees what the task that began the set saw then, never a binding made inside the
+///   set's body, which may end first. A thread a body starts sees none.
+/// - An inner `scope` of the same key hides the outer one for its body; another task's bindings are never seen.
+/// - `T` is `Share`: children on other workers (`spawnSend`) and `Async.blocking` read the value from other threads.
+///   It is borrowed, never moved out or changed except through its own synchronisation (`Mutex`, atomics).
+/// - The value is dropped when `scope` returns, after its body, including a body that ends cancelled.
+@noncopy // the key is its address: a copy would be another key
+public struct TaskLocal<T: Share> {
+    private tag: u8; // a key has a size, so two keys have two addresses
+
+    /// A key, in a static's initialiser too: `static USER: TaskLocal<User> = TaskLocal<User>.create();`.
+    @constant
+    public fn create() -> TaskLocal<T> => TaskLocal<T> { tag: 0 };
+
+    /// Runs `body` with `value` bound to this key, then drops `value`: the body's result. `body` may be an async
+    /// closure, `await KEY.scope(v, async () => …)`, which binds the value for the task and what it starts.
+    /// Safety: the record and the value are this call's locals, which stay where they are until it returns; the list
+    /// is restored to what it was before it does, so nothing reaches them afterwards.
+    @effectsOf(body)
+    public fn scope<R>(borrow this, value: T, body: borrow mut fn() -> R) -> R {
+        var binding = TaskLocalBinding {
+            key: this as *TaskLocal<T> as *void,
+            value: borrow value as *T as *void,
+            next: unsafe { ceesafe_task_locals() },
+        };
+        unsafe { ceesafe_task_locals_set(borrow mut binding as *mut TaskLocalBinding as *mut void); }
+        let result = body();
+        unsafe { ceesafe_task_locals_set(binding.next); }
+        return result;
+    }
+
+    /// Calls `f` with a borrow of the innermost value bound to this key: its result, or null where none is bound.
+    /// `f` cannot keep the borrow: it lasts for the call (N0245, N0272). It may be an async closure,
+    /// `await KEY.with(async (v) => …)`: the value lives at least as long as the task that reads it.
+    /// Safety: a binding on the list is a live `scope` call's, whose `T` is this key's (the key is its address, and
+    /// only `scope` of this `TaskLocal<T>` makes bindings of it); the value outlives `f`'s call, since the scope that
+    /// bound it returns only after everything that can reach the list.
+    @effectsOf(f)
+    public fn with<R>(borrow this, f: borrow mut fn(borrow T) -> R) -> R? {
+        let found = this.find();
+        if (found.isNull()) {
+            return null;
+        }
+        let value = unsafe { Ptr.toBorrow(found as *T) };
+        return Some(f(value));
+    }
+
+    /// Whether a value is bound to this key here.
+    public fn isSet(borrow this) -> bool => !this.find().isNull();
+
+    /// The innermost value's address, or null.
+    /// Safety: each record on the list is a live `scope` call's (see `scope`), read during this call only.
+    fn find(borrow this) -> *void {
+        let key = this as *TaskLocal<T> as *void;
+        var at = unsafe { ceesafe_task_locals() };
+        while (!at.isNull()) {
+            let binding = unsafe { (at as *TaskLocalBinding).read() };
+            if (binding.key == key) {
+                return binding.value;
+            }
+            at = binding.next;
+        }
+        return 0 as *void;
+    }
+}
+
+impl<T: Share + Copy> TaskLocal<T> {
+    /// A copy of the innermost value bound to this key, or null where none is bound.
+    public fn get(borrow this) -> T? => this.with((v) => *v);
+}

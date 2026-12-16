@@ -221,7 +221,7 @@ struct AsyncAllJoin<E> {
 /// A task set's record (ADR 0053 §3.4): the runtime's ceesafe_task_set, then the slot where a child's first error is
 /// copied. It lives in the frame of AsyncTasks.run's task, which never moves.
 struct TaskSetRecord<E> {
-    words: [u64; 12];
+    words: [u64; 13]; // 104 bytes since ADR 0366 (the set's task-local values)
     first: Result<void, E>;
 }
 
@@ -356,8 +356,8 @@ public struct AsyncTasksIn<E: Copy + Send, A> {
         oom: E,
         body: borrow mut fn(borrow TaskSet<E>) -> Result<void, E>,
     ) -> Result<void, E> {
-        var record = TaskSetRecord<E> { words: [0u64; 12], first: Ok() };
-        let raw = borrow mut record.words as *mut [u64; 12] as *mut void;
+        var record = TaskSetRecord<E> { words: [0u64; 13], first: Ok() };
+        let raw = borrow mut record.words as *mut [u64; 13] as *mut void;
         unsafe { ceesafe_async_set_init(raw, limit, borrow mut record.first as *mut Result<void, E> as *mut void); }
         Async.setAllocator(raw, alloc); // the children's frames from A's adapters (c-backend.md §3a)
         let set = TaskSet<E> { record: raw, oom: oom };

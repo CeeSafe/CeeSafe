@@ -1,0 +1,25 @@
+// ADR 0366 §2.4: a task-local value is lent for the call of `with`'s closure only. Returning the borrow (N0245) or
+// storing it, or a view of it, where it outlives the call (N0272) is refused, and a key is not copied out of its
+// static (N0251): a key is its address.
+struct Name { text: String; }
+
+static NAME: TaskLocal<Name> = TaskLocal<Name>.create();
+
+fn escape() -> u64 {
+    let kept = NAME.with((n) => n); // error[N0245]
+    return 0;
+}
+
+fn store() {
+    var views = Vector<StringView>.create();
+    let _ = NAME.with((n) => {
+        views.push(n.text.view())!; // error[N0272]
+        return true;
+    });
+}
+
+fn copied() {
+    let key = NAME; // error[N0251]
+}
+
+fn main() {}

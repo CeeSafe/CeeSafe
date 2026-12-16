@@ -1,0 +1,175 @@
+// Task-local values (ADR 0366, type-system.md §40.13). `scope(value, body)` binds a `TaskLocal<T>` for the length of
+// `body`, in the task that calls it; `with`, `get` and `isSet` read the innermost binding. A child of `Async.scope`
+// (`spawn` or `spawnSend` on any worker), of `Async.timeout`, `race` or `all`, and an `Async.blocking` closure see the
+// bindings of the task that made them; a child of a task set sees those of the task that made the set; a thread sees
+// none. A binding ends with its body, also when the body is cancelled: the value is dropped then, and the outer one
+// is back.
+
+static REQUEST: TaskLocal<u64> = TaskLocal<u64>.create();
+
+struct User {
+    name: String;
+    id: u64;
+    drop { note(this.id); }
+}
+
+static USER: TaskLocal<User> = TaskLocal<User>.create();
+
+static LOG: AtomicU64 = AtomicU64.constant(0);
+static SEEN: AtomicU64 = AtomicU64.constant(0);
+
+fn note(k: u64) { LOG.store(LOG.load() * 10 + k); }
+
+fn request() -> u64 => REQUEST.get() ?? 0;
+
+async fn say(text: StringView) -> Result<void, AsyncError> {
+    let id = request();
+    let line = String.format($"{id}: {text}")!;
+    return await AsyncConsole.writeLine(line.view());
+}
+
+async fn whoIs() -> Result<void, AsyncError> {
+    let said = await USER.with(async (u) => {
+        await Timer.sleep(1)?;
+        return await AsyncConsole.writeLine(u.name.view());
+    });
+    return said ?? { return await AsyncConsole.writeLine("nobody"); };
+}
+
+fn user(name: StringView, id: u64) -> User => User { name: String.from(name)!, id: id };
+
+async fn nested() -> Result<void, AsyncError> {
+    await say("outer")?;
+    await REQUEST.scope(1, async () => {
+        await say("one")?;
+        await REQUEST.scope(2, async () => await say("two"))?;
+        return await say("one again");
+    })?;
+    await say("outer again")?;
+    await whoIs()?;
+    await USER.scope(user("ann", 3), async () => await whoIs())?;
+    return Ok();
+}
+
+async fn children() -> Result<u64, AsyncError> {
+    let total = AtomicU64.create(0);
+    await REQUEST.scope(5, async () => {
+        return await Async.scope(AsyncError.Cancelled, (s) => {
+            for (i in 0..4u64) {
+                s.spawnSend(async () => {
+                    await Timer.sleep(1)?;
+                    total.fetchAdd(request() + i);
+                    return Ok();
+                });
+            }
+            s.spawn(async () => await REQUEST.scope<Result<void, AsyncError>>(100, async () => {
+                await Timer.sleep(2)?;
+                total.fetchAdd(request());
+                return Ok();
+            }));
+        });
+    })?;
+    return Ok(total.load()); // 4 × 5 + 0 + 1 + 2 + 3 + 100
+}
+
+async fn setChild() -> Result<u64, AsyncError> {
+    SEEN.store(0);
+    await REQUEST.scope(6, async () => {
+        return await Async.tasks(2, AsyncError.Cancelled, async (set) => {
+            // The child sees 6, the set's, not 7: it may run after this inner scope has ended.
+            return await REQUEST.scope<Result<void, AsyncError>>(7, async () => {
+                await set.spawn(async move () => {
+                    await Timer.sleep(1)?;
+                    SEEN.store(request());
+                    return Ok();
+                })?;
+                return Ok();
+            });
+        });
+    })?;
+    return Ok(SEEN.load());
+}
+
+async fn cancelled() -> Result<void, AsyncError> {
+    await USER.scope<Result<void, AsyncError>>(user("outer", 1), async () => {
+        let r = await Async.timeout(
+            5,
+            AsyncError.TimedOut,
+            async () => await USER.scope<Result<void, AsyncError>>(user("inner", 2), async () => {
+                await Timer.sleep(10000)?;
+                return Ok();
+            }),
+        );
+        note(if (r.isErr()) 8 else 9);
+        await whoIs()?;
+        return Ok();
+    })?;
+    return Ok();
+}
+
+async fn raced() -> Result<u64, AsyncError> {
+    return await REQUEST.scope<Result<u64, AsyncError>>(40, async () => {
+        let raced: Result<Raced<u64>, AsyncError> = await Async.race(async () => {
+            await Timer.sleep(1)?;
+            return Ok(request());
+        }, async () => {
+            await Timer.sleep(1000)?;
+            return Ok(0);
+        });
+        let first = raced?.value;
+        let worker = await Async.blocking(() => request());
+        return Ok(first + worker);
+    });
+}
+
+fn main() {
+    Console.writeLine(if (REQUEST.isSet()) "set" else "not set");
+    match (REQUEST.scope(99, () => Async.run(nested()))) {
+        Ok() => {}
+        Err(_) => { Console.writeLine("failed"); }
+    }
+    Console.writeLine(request());
+    match (Async.runWorkers(4, children())) {
+        Ok(v) => { Console.writeLine(v); }
+        Err(_) => { Console.writeLine("failed"); }
+    }
+    match (Async.run(children())) {
+        Ok(v) => { Console.writeLine(v); }
+        Err(_) => { Console.writeLine("failed"); }
+    }
+    match (Async.run(setChild())) {
+        Ok(v) => { Console.writeLine(v); }
+        Err(_) => { Console.writeLine("failed"); }
+    }
+    LOG.store(0);
+    match (Async.run(cancelled())) {
+        Ok() => {}
+        Err(_) => { Console.writeLine("failed"); }
+    }
+    Console.writeLine(LOG.load()); // inner dropped when cancelled, then the timeout seen, then outer dropped
+    match (Async.run(raced())) {
+        Ok(v) => { Console.writeLine(v); }
+        Err(_) => { Console.writeLine("failed"); }
+    }
+    let seen = REQUEST.scope<u64>(12, () => {
+        let t = Thread.spawn(move () => request())!;
+        return request() * 100 + t.join();
+    });
+    Console.writeLine(seen); // 12 here, 0 on the thread
+}
+// expect-stdout: not set
+// expect-stdout: 99: outer
+// expect-stdout: 1: one
+// expect-stdout: 2: two
+// expect-stdout: 1: one again
+// expect-stdout: 99: outer again
+// expect-stdout: nobody
+// expect-stdout: ann
+// expect-stdout: 0
+// expect-stdout: 126
+// expect-stdout: 126
+// expect-stdout: 6
+// expect-stdout: outer
+// expect-stdout: 281
+// expect-stdout: 80
+// expect-stdout: 1200

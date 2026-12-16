@@ -2175,6 +2175,7 @@ typedef struct ceesafe_task_set {
     void *(*allocate)(size_t size, size_t align);
     void (*release)(void *p, size_t size, size_t align);
     void *isolation;    /* what the set keeps for its isolated children (ADR 0175), from the first; else NULL */
+    void *locals;       /* its owner's task-local values when it began, which its children have (ADR 0366); hosted */
 } ceesafe_task_set;
 /* Isolated tasks (ADR 0175; runtime/hosted/ceesafe_rt_async.c says what each does). Hosted only. */
 void ceesafe_async_isolate_next(void *set, const void *crashed, uint64_t size);
@@ -2244,7 +2245,7 @@ void ceesafe_async_signal_raise(void *signal);
  * so nothing is allocated; it is started like a spawned child and never freed. ceesafe_async_cancel cancels a scope's
  * children and wakes those waiting. */
 typedef struct ceesafe_task_slot {
-    _Alignas(16) unsigned char bytes[192];
+    _Alignas(16) unsigned char bytes[208];
 } ceesafe_task_slot;
 void ceesafe_async_start(ceesafe_scope *scope, ceesafe_task_slot *slot, void *frame,
                          bool (*resume)(void *frame, ceesafe_scope *scope), const ceesafe_frame_info *info);
@@ -2271,6 +2272,13 @@ typedef struct ceesafe_blocking {
 void ceesafe_async_blocking_start(ceesafe_blocking *b, void *(*body)(void *), void *arg);
 bool ceesafe_async_blocking_ready(ceesafe_blocking *b);
 void ceesafe_async_blocking_finish(ceesafe_blocking *b);
+/* Task-local values (ADR 0366; lib/std's TaskLocal): the running task's list of bindings, records lib/std keeps in the
+ * frames of its TaskLocal.scope calls, innermost first (outside a task, the thread's), and its replacement. A task is
+ * made with its maker's list, a task set's child with the one its set's owner had when the set began, the root of
+ * Async.run with its caller's; an Async.blocking body runs with its task's. The runtime never reads a record. Hosted
+ * only. */
+void *ceesafe_task_locals(void);
+void ceesafe_task_locals_set(void *head);
 /* Channels (ADR 0032; lib/std/channel.cee): a reference-counted bounded ring of `capacity` values of `size` bytes, under
  * a spin lock whose critical sections are constant steps. lib/std moves each value in or out between begin and end
  * (begin returns the slot and keeps the lock; status 0 a slot, 1 full or empty, 2 closed), and drops values after end.

@@ -184,6 +184,8 @@ typedef struct cee_task {
     void *budget;          /* its allocation budget (ADR 0170): its maker's when it was made, then its own; hosted */
     struct cee_unit *unit; /* the isolation unit it belongs to (ADR 0175): its maker's, or its own if it is the root
                               of one; NULL for none; hosted */
+    void *locals;          /* its task-local bindings (ADR 0366): lib/std's TaskLocal records, innermost first; its
+                              maker's when it was made (a task set's child: the set's); hosted */
 } cee_task;
 
 _Static_assert(sizeof(cee_task) <= sizeof(ceesafe_task_slot), "ceesafe_task_slot holds a task");
@@ -1370,6 +1372,26 @@ int64_t ceesafe_async_write(int32_t fd, const uint8_t *bytes, uint64_t length) {
 }
 #endif /* the console and descriptors */
 
+#if !defined(CEE_FREESTANDING)
+/* ---- Task-local values (ADR 0366; lib/std's TaskLocal) ----
+ * A list of bindings, each a TaskLocal.scope's record in the frame that runs the scope, innermost first. The running
+ * task's is its own (`locals`); outside a task, the thread's below, which an Async.blocking body is given for the call
+ * (its task's list, which outlives the call: the task waits for it). Only lib/std reads and writes the records. */
+static _Thread_local void *cee_locals_outside;
+
+static void *cee_locals_now(void) { return cee_exec.current != NULL ? cee_exec.current->locals : cee_locals_outside; }
+
+void *ceesafe_task_locals(void) { return cee_locals_now(); }
+
+void ceesafe_task_locals_set(void *head) {
+    if (cee_exec.current != NULL) {
+        cee_exec.current->locals = head;
+    } else {
+        cee_locals_outside = head;
+    }
+}
+#endif
+
 static void cee_task_init(cee_task *t, void *frame, ceesafe_scope *scope, const ceesafe_frame_info *info) {
     ceesafe_mem_set(t, 0, sizeof *t);
     t->frame = frame;
@@ -1381,6 +1403,7 @@ static void cee_task_init(cee_task *t, void *frame, ceesafe_scope *scope, const 
 #if !defined(CEE_FREESTANDING)
     t->budget = ceesafe_budget_retain(); /* a task is made under its maker's budget (ADR 0170) */
     t->unit = cee_exec.current != NULL ? cee_exec.current->unit : NULL; /* and in its unit (ADR 0175) */
+    t->locals = cee_locals_now(); /* and with its maker's task-local values (ADR 0366) */
 #endif
 }
 
@@ -1498,6 +1521,11 @@ static void *cee_spawn(ceesafe_scope *scope, size_t frame_size, bool (*resume)(v
     t->release = release;
     t->block_size = block_size;
 #if !defined(CEE_FREESTANDING)
+    if (scope->set) {
+        /* A set's child may outlive the TaskLocal scope it was spawned in, never the set: it has the values the set's
+           owner had when the set began (ADR 0366 §2.3). */
+        t->locals = ((ceesafe_task_set *)(void *)scope)->locals;
+    }
     if (isolated && scope->set) {
         cee_unit_begin(t, crashed, crashed_size, bound); /* without memory for it, the child is an ordinary one */
     } else if (crashed != NULL) {
@@ -1806,6 +1834,7 @@ typedef struct cee_bpool_worker {
     cee_thread *thread;            /* set under the pool's lock, read by whoever joins it */
     void *(*body)(void *);         /* the call it runs, or NULL while idle */
     void *arg;
+    void *locals;                   /* the calling task's task-local values, for the call (ADR 0366 §2.4) */
     struct cee_bpool_worker *next;  /* on `idle` or `retired` */
     cee_bpool_cond cv;              /* signalled when it is given a call, or the pool stops */
 } cee_bpool_worker;
@@ -1952,9 +1981,11 @@ static void *cee_bpool_main(void *arg) {
         }
         void *(*body)(void *) = w->body;
         void *body_arg = w->arg;
+        cee_locals_outside = w->locals; /* the task waits for the call, so its values outlive it (ADR 0366 §2.4) */
         cee_bpool_release(p);
         cee_next_workers = 0u; /* as a thread of its own: no Async.runWorkers left over from an earlier body */
         (void)body(body_arg);  /* ends with ceesafe_async_blocking_finish */
+        cee_locals_outside = NULL;
         cee_bpool_acquire(p);
         w->body = NULL;
         w->arg = NULL;
@@ -1975,7 +2006,7 @@ static void cee_bpool_join(cee_bpool_worker *w) {
 }
 
 /* Gives body(arg) to an idle worker, or to a new one; false if neither can be had. */
-static bool cee_bpool_give(cee_bpool *p, void *(*body)(void *), void *arg) {
+static bool cee_bpool_give(cee_bpool *p, void *(*body)(void *), void *arg, void *locals) {
     cee_bpool_acquire(p);
     cee_bpool_worker *left = p->retired;
     p->retired = NULL;
@@ -1985,6 +2016,7 @@ static bool cee_bpool_give(cee_bpool *p, void *(*body)(void *), void *arg) {
         w->next = NULL;
         w->body = body;
         w->arg = arg;
+        w->locals = locals;
         cee_bpool_signal(&w->cv);
         cee_bpool_release(p);
         cee_bpool_join(left);
@@ -2000,6 +2032,7 @@ static bool cee_bpool_give(cee_bpool *p, void *(*body)(void *), void *arg) {
     w->thread = NULL;
     w->body = body;
     w->arg = arg;
+    w->locals = locals;
     w->next = NULL;
     cee_bpool_cond_init(&w->cv);
     /* Under the lock: the worker takes it first thing, so it runs only once its record is complete. */
@@ -2043,7 +2076,7 @@ void ceesafe_async_blocking_start(ceesafe_blocking *b, void *(*body)(void *), vo
     b->executor = &cee_exec;
     b->thread = NULL; /* unused since ADR 0094: workers belong to the run's pool */
     ceesafe_atomic_store_u32(&b->done, 0u);
-    if (cee_exec.pool != NULL && cee_bpool_give(cee_exec.pool, body, arg)) {
+    if (cee_exec.pool != NULL && cee_bpool_give(cee_exec.pool, body, arg, cee_locals_now())) {
         return;
     }
     /* No worker: at once, here (as Thread.both, type-system.md §38.6), with a scratch stack of its own. */
@@ -2179,7 +2212,7 @@ static void cee_free_chunks(void) {
 
 /* ---- Task sets (ADR 0053): a scope with a limit, spawned into while it runs by the task that owns it. ---- */
 
-_Static_assert(sizeof(ceesafe_task_set) <= 96, "lib/core's TaskSetRecord holds a task set");
+_Static_assert(sizeof(ceesafe_task_set) <= 104, "lib/core's TaskSetRecord holds a task set");
 
 void ceesafe_async_set_init(void *set, uint32_t limit, void *error) {
     ceesafe_task_set *s = (ceesafe_task_set *)set;
@@ -2188,6 +2221,9 @@ void ceesafe_async_set_init(void *set, uint32_t limit, void *error) {
     s->scope.owner = cee_exec.current; /* the task that awaits the set, which the body runs in */
     s->limit = limit == 0u ? 1u : limit;
     s->error = error;
+#if !defined(CEE_FREESTANDING)
+    s->locals = cee_locals_now(); /* what its children have (ADR 0366 §2.3) */
+#endif
 }
 
 #if !defined(CEE_FREESTANDING)
@@ -5195,6 +5231,7 @@ static void *cee_worker(void *arg) {
 }
 
 void ceesafe_async_run(void *frame, bool (*resume)(void *), const ceesafe_frame_info *info) {
+    void *locals = cee_locals_now(); /* the root has the caller's task-local values (ADR 0366 §2.3) */
     uint32_t workers = cee_next_workers;
     cee_next_workers = 0u;
     if (workers > CEE_MAX_WORKERS) {
@@ -5223,6 +5260,7 @@ void ceesafe_async_run(void *frame, bool (*resume)(void *), const ceesafe_frame_
     }
     cee_task root;
     cee_task_init(&root, frame, NULL, info);
+    root.locals = locals;
     root.resume.root = resume;
     cee_cancel_root = &root;
     cee_thread *threads[CEE_MAX_WORKERS];

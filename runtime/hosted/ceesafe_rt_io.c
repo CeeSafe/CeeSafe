@@ -3345,7 +3345,8 @@ int64_t ceesafe_host_env(uint8_t const *name, uint64_t length, uint8_t const **v
  * removed, and changed in place by one atomic store of an entry's pointer when a variable is set again. A thread that
  * reads `environ` meanwhile sees the old array or the new one, each complete. The changes themselves are made one at a
  * time, under cee_env_lock. What this cannot cover is C code that changes the environment itself (setenv, putenv) on
- * another thread, which no C library makes safe. */
+ * another thread, which no C library makes safe. What is kept stays reachable from the runtime's lists (POSIX), so a
+ * leak check does not count it. */
 static uint32_t cee_env_lock; /* a spin lock (ceesafe_atomic_*): a change is a copy of the table at most */
 
 static void cee_env_enter(void) {
@@ -3373,15 +3374,12 @@ static bool cee_env_value_ok(uint8_t const *value, uint64_t length) {
     return true;
 }
 
+#if defined(_WIN32)
 /* A new "NAME=VALUE" text, NUL-terminated, kept for the process's life; NULL if there is no memory. Not the program's
    allocator: it is never freed, and no leak check should count it. */
 static char *cee_env_entry(uint8_t const *name, uint64_t name_length, uint8_t const *value, uint64_t value_length) {
     if (value_length > (uint64_t)SIZE_MAX - name_length - 2u) return NULL;
-#ifdef _WIN32
     char *entry = (char *)HeapAlloc(GetProcessHeap(), 0, (size_t)(name_length + value_length + 2u));
-#else
-    char *entry = (char *)malloc((size_t)(name_length + value_length + 2u));
-#endif
     if (entry == NULL) return NULL;
     memcpy(entry, name, (size_t)name_length);
     entry[name_length] = '=';
@@ -3390,7 +3388,6 @@ static char *cee_env_entry(uint8_t const *name, uint64_t name_length, uint8_t co
     return entry;
 }
 
-#if defined(_WIN32)
 /* The UTF-16 form of WTF-8 `text` (`length` bytes, then a NUL), NUL-terminated, from the process heap; NULL if it is
    not well-formed WTF-8 or there is no memory. */
 static wchar_t *cee_env_wide(const char *text, size_t length) {
@@ -3520,6 +3517,19 @@ int64_t ceesafe_host_env_list(uint8_t const **names, uint64_t *name_lengths, uin
 static char **cee_env_table;    /* the runtime's array, once a change has made one; never freed */
 static size_t cee_env_capacity; /* its slots, the NULL that ends it included */
 
+/* Every array and every text the runtime has made, each linked to the one made before it, so that what is kept for
+   the process's life stays reachable from here: a leak check (LeakSanitizer, Valgrind) finds them all in use. */
+struct cee_env_array {
+    struct cee_env_array *previous;
+    char *slots[];
+};
+struct cee_env_text {
+    struct cee_env_text *previous;
+    char text[];
+};
+static struct cee_env_array *cee_env_arrays;
+static struct cee_env_text *cee_env_texts;
+
 /* The length of the name of `entry` ("NAME=VALUE"); the whole entry when it has no "=". */
 static size_t cee_env_entry_name(const char *entry) {
     const char *equals = strchr(entry, '=');
@@ -3542,8 +3552,12 @@ static bool cee_env_replace(char **table, uint8_t const *drop, uint64_t drop_len
     while (table != NULL && table[count] != NULL) count++;
     size_t capacity = (count + more + 1u) * 2u;
     if (capacity < 32u) capacity = 32u;
-    char **made = (char **)calloc(capacity, sizeof(char *));
-    if (made == NULL) return false;
+    struct cee_env_array *array =
+        (struct cee_env_array *)calloc(1u, sizeof(struct cee_env_array) + capacity * sizeof(char *));
+    if (array == NULL) return false;
+    array->previous = cee_env_arrays;
+    cee_env_arrays = array;
+    char **made = array->slots;
     size_t kept = 0;
     for (size_t i = 0; i < count; i++) {
         if (drop != NULL && cee_env_entry_name(table[i]) == drop_length &&
@@ -3560,8 +3574,15 @@ static bool cee_env_replace(char **table, uint8_t const *drop, uint64_t drop_len
 
 int64_t ceesafe_host_env_set(uint8_t const *name, uint64_t name_length, uint8_t const *value, uint64_t value_length) {
     if (!cee_env_name_ok(name, name_length) || !cee_env_value_ok(value, value_length)) return -(int64_t)EINVAL;
-    char *entry = cee_env_entry(name, name_length, value, value_length);
-    if (entry == NULL) return -(int64_t)ENOMEM;
+    if (value_length > (uint64_t)SIZE_MAX - sizeof(struct cee_env_text) - name_length - 2u) return -(int64_t)ENOMEM;
+    struct cee_env_text *kept =
+        (struct cee_env_text *)malloc(sizeof(struct cee_env_text) + (size_t)(name_length + value_length + 2u));
+    if (kept == NULL) return -(int64_t)ENOMEM;
+    char *entry = kept->text;
+    memcpy(entry, name, (size_t)name_length);
+    entry[name_length] = '=';
+    if (value_length > 0u) memcpy(entry + name_length + 1u, value, (size_t)value_length);
+    entry[name_length + 1u + value_length] = 0;
     int64_t result = 0;
     cee_env_enter();
     char **table = __atomic_load_n(&environ, __ATOMIC_ACQUIRE);
@@ -3585,8 +3606,12 @@ int64_t ceesafe_host_env_set(uint8_t const *name, uint64_t name_length, uint8_t 
             __atomic_store_n(&table[at], entry, __ATOMIC_RELEASE);
         }
     }
+    if (result == 0) {
+        kept->previous = cee_env_texts;
+        cee_env_texts = kept;
+    }
     cee_env_leave();
-    if (result != 0) free(entry);
+    if (result != 0) free(kept);
     return result;
 }
 

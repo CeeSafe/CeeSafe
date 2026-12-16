@@ -66,7 +66,9 @@ text of the environment is ever freed or rewritten (§2.3). Every call that comp
 
 - **Texts.** Each `setVariable` makes a new `name=value` text (the C library's `malloc`, outside the program's
   allocator and its leak count), kept for the process's life. A view of a value set earlier, or of the environment
-  the program started with, stays valid after the variable is set again or removed.
+  the program started with, stays valid after the variable is set again or removed. On POSIX every text and every
+  array the runtime makes is linked from a list of its own, so a leak checker (LeakSanitizer, Valgrind) finds them in
+  use.
 - **POSIX.** The first change copies `environ` into an array of the runtime's, with room to grow, and puts it in
   `environ` by one atomic (release) store. Setting a variable that is there stores the new entry's pointer in its slot,
   one atomic store; adding one stores it in the slot after the last, whose next slot is already the terminating
@@ -137,8 +139,8 @@ Hosted, on Linux, macOS, FreeBSD, Android and Windows. CosmoOS's runtime has no 
 - Corpus `run-pass/adr0367-environment.cee`: a value returned from a method with `this` (N0245 before), set, set again
   (the first view still valid), listed as text and as OS strings, removed (and the first view still valid), invalid
   names and a zero byte refused with `InvalidInput`, 100 variables added (the array grows) and each found, and a child
-  (`sh`) that sees a variable set before it started. Natively, and in the interpreter, which answers `Unsupported` and
-  prints what a native run shows.
+  (`sh`) that sees a variable set before it started. Natively, with `--split` and `-Werror`, under ASan and UBSan with
+  leak checks, and in the interpreter, which answers `Unsupported` and prints what a native run shows.
 - `gcc` and `clang` with `-Wall -Wextra -Wcast-qual` on the runtime; the Windows branch is not built here (no
   MinGW): the release's Windows jobs build it.
 

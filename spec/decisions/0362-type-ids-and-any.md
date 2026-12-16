@@ -5,8 +5,9 @@
   the owner are §6.
 - Scope: type-system.md §43 (new), lib/core (`any.cee`: `TypeId`, `Any`, `Downcast`), lib/std (`HashKey` for
   `TypeId`), the checker (two builtins, `src/check/type_ids.cee`; `Any`'s impl made per type), two pointer operations
-  on `dyn` values (§2.4, amending type-system.md §27.2 and §34.2), the C backend and the interpreter for them,
-  diagnostics.md (N0411, N0412), the guide and the corpus.
+  on `dyn` values (§2.4, amending type-system.md §27.2 and §34.2), the C backend and the interpreter for them, the
+  type table (a `dyn` type only the library names has no table), diagnostics.md (N0411, N0412), the guide and the
+  corpus.
 
 ## 1. Context
 
@@ -116,6 +117,10 @@ N0413 and N0414 were assigned and are not used.
   Programs that do not use them pay nothing.
 - `Any` is the first interface every type implements without an impl of its own. The checker special-cases one
   template, found by its place (lib/core) and shape (`impl<T> Any for T`); no program can write such an impl.
+- `Downcast`'s signatures are the first `dyn` types in lib/core. So that a program which does not use them gets no
+  `dyn Any` table and no `TypeId` in its C, a `dyn` type gets a table signature only when code outside the library
+  asks for it, as a library struct is emitted only when used (src/types/types.cee `touch`, program_tables.cee). The
+  emit-c snapshots are unchanged.
 - A `dyn I` still does not become a `dyn Any` (§37.2), even with `interface I: Any`: a `dyn Service` can say its
   `typeId()`, and a program that wants to downcast keeps a `Box<dyn Any>`.
 - A type id is the program's: another program, or the same one after its types change, may give one id to another

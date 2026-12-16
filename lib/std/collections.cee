@@ -204,6 +204,12 @@ impl HashKey<ByteString> for ByteString {
     fn sameAs(borrow this, other: borrow ByteString) -> bool => this.view() == other.view();
 }
 
+/// A type's id (type-system.md §43.1): `HashMap<TypeId, V>` holds a value for each type, as a service container does.
+impl HashKey<TypeId> for TypeId {
+    fn hash(borrow this, h: borrow mut Hasher) { h.u64(this.bits()); }
+    fn sameAs(borrow this, other: borrow TypeId) -> bool => this == other;
+}
+
 impl HashKey<Vector<u8>> for Vector<u8> {
     fn hash(borrow this, h: borrow mut Hasher) {
         h.bytes(this.view());

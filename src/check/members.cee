@@ -730,6 +730,13 @@ fn checkMethodCallVia(
             return c.errorResult(span.start, span.end);
         }
     }
+    if (function == none() && sameText(c.name(memberIdent.symbol), "typeId")) {
+        // `x.typeId()` on a type that nothing has asked for `Any` yet: lib/core's impl, made now (ADR 0362).
+        let any = anyBound(c)?;
+        if (any != none() && implementsOpen(c, structType, any, memberSpan)?) {
+            function = findMethod(c, structType, memberIdent.symbol, memberSpan)?;
+        }
+    }
     let definition = c.types.info(structType).structDef;
     if (function == none() && (!c.types.is(readType, TypeKind.Struct) || c.types.info(readType).structDef == none())) {
         return checkNonStructMethod(c, receiver, readType, member, arguments, span);

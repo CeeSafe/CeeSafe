@@ -37,7 +37,8 @@ fn summaryOf(number: u32) -> StringView => match (number) {
     201 =>
         "Item defined twice in one scope: the package's `public` and `internal` items, or one file's `private` items with the package's items of that file (two files may each have a private item of one name, ADR 0230; a library item's name is not a clash since ADR 0075 §5: the package's item shadows it), or a C name declared twice by C functions, exports or `@repr` types, even in different packages (`type-system.md` §28.2, §28.5, ADR 0081 §2.2); or an item given a reserved built-in name (`type-system.md` §2)",
     202 => "Parameter declared twice",
-    203 => "Local redeclares a local or parameter in scope (no shadowing of locals)",
+    203 =>
+        "Local redeclares a local or parameter in scope (no shadowing of locals). Not for a trailing builder block's parameter, which takes its target's name (ADR 0357 §2.3)",
     204 => "Unknown type name",
     205 => "Type mismatch against the expected type",
     206 => "Integer literal out of range for its type",
@@ -262,6 +263,12 @@ fn summaryOf(number: u32) -> StringView => match (number) {
         "A `format` value that cannot be shown (`type-system.md` §26.31, ADR 0350 §2.3): its type does not implement `Display`, or the hole's spec does not fit a built-in type: a radix or `c` on anything but an integer, a precision on anything but a float, zeros on a text or a `bool`",
     369 =>
         "`format` on a receiver that is not a destination (`type-system.md` §26.31, ADR 0350 §2.4): its type implements none of `FormatTarget` (as `String` and `Vector<u8>` do), `TextSink` (as `TextWriter` does) and `Writer`",
+    370 =>
+        "A trailing block (ADR 0356 §2.1) given to a parameter whose function or closure type takes parameters (other than a `@builder` one, ADR 0357), to a parameter that is no function type, or to no parameter: a trailing block is a closure with no parameters; one with parameters is written in the parentheses (`type-system.md` §36.2)",
+    371 =>
+        "A builder declared wrongly (ADR 0357 §2.1; `type-system.md` §36.6): a `@builder` function or method with no parameter `borrow mut T` of a struct marked `@builder(m)`, or with several, or with a result; a `@builder` function type that does not take exactly one such parameter or returns a value; `@builder` on a function type that is not a parameter's (a field's, a local's, a result's), or with arguments; a struct's `@builder` without one method name",
+    372 =>
+        "A statement of a builder body whose value cannot be drawn into the body's target (ADR 0357 §2.2; `type-system.md` §36.6): its type has no method `m(this, …: borrow mut T…)` for the target's `@builder(m)`, or that method returns a value. Keep a value without drawing it with `let _ = …;`",
     400 =>
         "A string literal's text has `{name}`, `name` bound where the literal stands (a local, a parameter, `this`, a constant or a static): a plain literal is printed as written. An interpolated string, `$\"x = {x}\"`, shows the value (`grammar.md` §1.6, ADR 0352); `\\{` means the brace and does not warn",
     401 =>
@@ -282,5 +289,11 @@ fn summaryOf(number: u32) -> StringView => match (number) {
         "A statement made of a chain of method calls that starts with `x.add()` (a `String`'s or a `Vector<u8>`'s appender) and does not end in `done()`: the appender is dropped at the statement's end, so a failed allocation in the chain is lost (ADR 0217 §7.2). End the chain with `.done()?`; an appender kept in a variable is not reported",
     409 =>
         "A file outside the package's test directories imports one of its test dependencies (`[test-dependencies]`, ADR 0342 §2.3): only the tests may use them, and `build` and `run` do not have them. Move the test to a test directory (`tests = [...]`), or move the package to `[dependencies]`",
+    410 =>
+        "Outside a builder body, an expression statement whose value a builder target could draw (its type has a method `m(this, …: borrow mut T…)` with `T` marked `@builder(m)`): the value is made and dropped without being drawn. Mark the function `@builder`, or keep the value with `let _ = …;` (ADR 0357 §2.5)",
+    411 =>
+        "An `impl Any for T` written in a program: lib/core's `Any` is implemented by the compiler, for every type that holds no loans, so that a `dyn Any`'s type id is always its value's type's and a downcast can trust it (`type-system.md` §43.3)",
+    412 =>
+        "`typeId<T>()` of a type that holds loans (a reference, a view, a slice, a struct or enum with region parameters): regions are not kept at run time, so two such types could not be told apart. Such a type does not implement `Any` either (N0268 where one is asked for) (`type-system.md` §43.1)",
     _ => "",
 };

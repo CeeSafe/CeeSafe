@@ -60,6 +60,10 @@ fn checkPointerCast(c: borrow mut Checker, operand: u32, target: u32, span: Span
     } else if (targetPointer) {
         ok = fromPointer || from == usize || (fromReference && !fromView && f.pointee == t.pointee &&
             (f.mutableReference || !t.mutablePointer));
+        // A `dyn` reference's data address, untyped (ADR 0362 §2.4): `r as *void`, `r as *mut void`.
+        let dynData = fromReference && c.types.isDyn(f.pointee) && c.types.info(f.pointee).dynInterface != none() &&
+            c.types.is(t.pointee, TypeKind.Void) && (f.mutableReference || !t.mutablePointer);
+        ok = ok || dynData;
     } else {
         ok = fromPointer && target == usize;
     }
@@ -422,7 +426,9 @@ fn checkBoxRaw(
             c.error(typeMismatch(), argumentSpan.start, argumentSpan.end, message)?;
             return c.errorResult(span.start, span.end);
         }
-        let pointer = c.types.pointerTo(c.types.info(boxType).pointee, true)?;
+        // A `Box<dyn I>`'s is its data's address, untyped (ADR 0362 §2.4): the table is forgotten with the box.
+        let contents = c.types.info(boxType).pointee;
+        let pointer = c.types.pointerTo(if (c.types.isDyn(contents)) c.types.voidType else contents, true)?;
         let values = [box];
         let list = c.hir.list(values[..])?;
         return c.expr(HirExpr.BuiltinCall(bfBoxIntoRaw(), list), pointer, span.start, span.end);

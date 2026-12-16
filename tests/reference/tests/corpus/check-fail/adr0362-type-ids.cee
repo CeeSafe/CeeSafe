@@ -1,0 +1,29 @@
+// ADR 0362 (type-system.md §43): `Any` has one implementation, lib/core's, for every type that can have an identity
+// (N0411 for another); a type that holds a borrow has no identity, so it has no `typeId` (N0412) and no `Any`
+// (N0268; a generic function given such a type also reports its body's N0412 as N0274, as for any failed bound on a
+// scoped type); `typeId` and `typeName` take one type argument and no value (N0209).
+struct Mine {
+    n: u32;
+}
+
+impl Any for Mine { // error[N0411]
+    fn typeId(borrow this) -> TypeId => typeId<u32>();
+}
+
+struct Name<region r> {
+    text: StringView<r>;
+}
+
+fn keep(value: borrow dyn Any) -> bool => Downcast.is<Mine>(value);
+
+fn main() {
+    let a = typeId<StringView>(); // error[N0412]
+    let text = "hello";
+    let name = Name { text: text };
+    let b = keep(name); // error[N0268]
+    let mine = Mine { n: 1 };
+    let c = Downcast.is<Name>(mine); // error[N0268] // error[N0274]
+    let d = typeId<i32, u32>();      // error[N0209]
+    let e = typeName<i32>(5);        // error[N0209]
+    let f = typeName();              // error[N0209]
+}

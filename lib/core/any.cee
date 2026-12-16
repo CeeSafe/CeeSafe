@@ -1,0 +1,93 @@
+// SPDX-License-Identifier: GPL-2.0-only WITH Classpath-exception-2.0
+// Types at run time (type-system.md §43; ADR 0362): `TypeId`, what `typeId<T>()` gives, and `Any`, the interface every
+// type that holds no loans implements, with the checked conversions of a `dyn Any` back to its own type. Their unsafe
+// code rests on two facts the compiler keeps: two types of a program never have one id (§43.1), and `typeId` of
+// `Any` is this file's impl's, which no program can replace (N0411).
+
+/// A type's identity, for as long as the program runs: `typeId<T>()`. Two ids are equal iff they are one type's. It is
+/// derived from the type's name, so a program built twice has the same ids, and it is no address. It can be compared,
+/// hashed (`HashMap<TypeId, V>`; lib/std's `HashKey`) and copied; a program cannot make one any other way.
+@derive(Equal)
+public struct TypeId {
+    private value: u64;
+
+    /// The id as a number: the same for a type in every build of the program, and different for each of its types.
+    /// For logs and hashing; `==` is the comparison.
+    public fn bits(this) -> u64 => this.value;
+}
+
+/// A value of a type that holds no loans, whose type is asked at run time (§43.3). Every such type implements it, by
+/// lib/core's `impl<T> Any for T`, which the compiler makes for each type asked for it; an `impl Any` in a program is
+/// N0411.
+/// `Box<dyn Any>`, `borrow dyn Any` and `Box<dyn Any + Send + Share>` hold a value of any such type, and `Downcast`
+/// gets it back, checked.
+public interface Any {
+    /// The id of the value's own type: through `dyn Any`, the type the value had before it became one.
+    fn typeId(borrow this) -> TypeId;
+}
+
+impl<T> Any for T {
+    fn typeId(borrow this) -> TypeId => typeId<T>();
+}
+
+/// The checked conversions of a `dyn Any` back to its type (§43.3): each compares the value's type id with `T`'s, and
+/// gives the value as a `T` only when they are equal.
+public struct Downcast {
+    /// Whether `value` is a `T`.
+    public fn is<T: Any>(value: borrow dyn Any) -> bool => value.typeId() == typeId<T>();
+
+    /// `value` as a `T`, lent for as long as `value` is; null when it is of another type.
+    /// Safety: a `dyn Any`'s type id is its value's type's (lib/core's impl, which no program replaces), and no two types
+    /// share an id, so when it is `T`'s the value at its address is a `T`, lent for as long as `value`.
+    public fn to<T: Any>(value: borrow dyn Any) -> borrow T? {
+        if (value.typeId() != typeId<T>()) {
+            return null;
+        }
+        return unsafe { Ptr.toBorrow(value as *void as *T) };
+    }
+
+    /// `value` as a `borrow mut T`; null when it is of another type.
+    /// Safety: as `to`; the loan is `value`'s, which is exclusive.
+    public fn toMut<T: Any>(value: borrow mut dyn Any) -> borrow mut T? {
+        if (value.typeId() != typeId<T>()) {
+            return null;
+        }
+        return unsafe { Ptr.toBorrowMut(value as *mut void as *mut T) };
+    }
+
+    /// The box as a `Box<T>`, or `Err` with the box itself, unchanged, when its value is of another type.
+    /// Safety: as `to`. The box was made as a `Box<T>` (§37.2: a coercion to `Box<dyn Any>` moves the box, and its
+    /// allocator is `SystemHeap`'s), so its address is one `Box.fromRaw` may take back as a `Box<T>`, once.
+    public fn box<T: Any>(value: Box<dyn Any>) -> Result<Box<T>, Box<dyn Any>> {
+        if (value.typeId() != typeId<T>()) {
+            return Err(value);
+        }
+        let address = Box.intoRaw(value);
+        let typed: Box<T> = unsafe { Box.fromRaw(address as *mut T) };
+        return Ok(typed);
+    }
+
+    /// `box` for a `Box<dyn Any + Send>`, which an `Err` gives back as it was.
+    /// Safety: as `box`.
+    public fn boxSend<T: Any + Send>(value: Box<dyn Any + Send>) -> Result<Box<T>, Box<dyn Any + Send>> {
+        if (value.typeId() != typeId<T>()) {
+            return Err(value);
+        }
+        let address = Box.intoRaw(value);
+        let typed: Box<T> = unsafe { Box.fromRaw(address as *mut T) };
+        return Ok(typed);
+    }
+
+    /// `box` for a `Box<dyn Any + Send + Share>`, which an `Err` gives back as it was.
+    /// Safety: as `box`.
+    public fn boxShared<T: Any + Send + Share>(
+        value: Box<dyn Any + Send + Share>,
+    ) -> Result<Box<T>, Box<dyn Any + Send + Share>> {
+        if (value.typeId() != typeId<T>()) {
+            return Err(value);
+        }
+        let address = Box.intoRaw(value);
+        let typed: Box<T> = unsafe { Box.fromRaw(address as *mut T) };
+        return Ok(typed);
+    }
+}

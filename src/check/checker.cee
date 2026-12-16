@@ -65,7 +65,9 @@ fn builtinEmbed() -> u32 => 34;       // ADR 0087 §2.8
 fn builtinEmbedText() -> u32 => 35;
 fn builtinArrayFrom() -> u32 => 36; // ADR 0198 §2.2
 fn builtinSecret() -> u32 => 37;    // ADR 0197 §2.2
-fn builtinCount() -> u32 => 38;
+fn builtinTypeId() -> u32 => 38;    // ADR 0362
+fn builtinTypeName() -> u32 => 39;
+fn builtinCount() -> u32 => 40;
 
 // BuiltinFunction members are in src/hir/builtins.cee (generated); only ConsoleWrite (0) and ConsoleWriteLine (1)
 // print by name (HirPrinter.BuiltinName).
@@ -304,6 +306,8 @@ struct Checker {
     completingDepth: u32;             // the instantiation depth of the functions being declared for a use
     typeWeights: Map<Word, Word>;     // by type: how many types and members it is made of (typeWeight), once known
     weightCuts: u32;                  // how often typeWeight met a type inside itself: a count made across one is partial
+    typeIds: Vector<TypeIdEntry>;     // the program's type ids, in the order they were first asked for (ADR 0362)
+    anyTemplate: u32;                 // lib/core's `impl<T> Any for T` (c.implTemplates), or none before it is read
 
     fn letKeywordOf(borrow this, local: u32) -> u32 {
         for (k in this.letKeywords.view()) {

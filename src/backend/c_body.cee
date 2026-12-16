@@ -2358,6 +2358,14 @@ fn appendCast(
         appendBytes(out, site.view())?;
         return appendText(out, "))");
     }
+    if (c.types.isDynReference(from) && c.types.is(t, TypeKind.RawPointer)) {
+        // A dyn reference's data address (ADR 0362 §2.4).
+        appendText(out, "((")?;
+        appendCTypeName(c, out, t)?;
+        appendText(out, ")(uintptr_t)(")?;
+        appendBytes(out, operand.view())?;
+        return appendText(out, ").data)");
+    }
     if (c.types.isClosure(t) || c.types.is(t, TypeKind.RawPointer) || c.types.is(t, TypeKind.FunctionPointer)) {
         // `borrow fn` to `borrow mut fn`, and pointers: through uintptr_t, no pointer-to-pointer cast (unsafe.md §4).
         appendText(out, "((")?;
@@ -2769,6 +2777,12 @@ fn appendBuiltinRvalue(
         appendText(out, "((")?;
         appendCTypeName(c, out, t)?;
         out.push(')')?;
+        if (c.types.isDynBox(argumentType(n, arguments, 0))) {
+            // A dyn box's data address (ADR 0362 §2.4).
+            out.push('(')?;
+            appendBytes(out, value.view())?;
+            return appendText(out, ").data)");
+        }
         appendBytes(out, value.view())?;
         return out.push(')');
     }

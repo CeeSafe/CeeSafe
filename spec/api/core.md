@@ -4,6 +4,9 @@
 - [struct VirtAddr](#struct-virtaddr)
 - [struct Layout](#struct-layout)
 - [interface Allocator](#interface-allocator)
+- [struct TypeId](#struct-typeid)
+- [interface Any](#interface-any)
+- [struct Downcast](#struct-downcast)
 - [enum AsyncError](#enum-asyncerror)
 - [struct Timer](#struct-timer)
 - [struct AsyncControl](#struct-asynccontrol)
@@ -198,6 +201,106 @@ public interface Allocator {
 ```
 
 An allocator a `Box<T, A>` can use: a struct without fields that implements this (type-system.md §30.2).
+
+## struct TypeId
+
+```ceesafe
+@derive(Equal)
+public struct TypeId
+```
+
+A type's identity, for as long as the program runs: `typeId<T>()`. Two ids are equal iff they are one type's. It is
+derived from the type's name, so a program built twice has the same ids, and it is no address. It can be compared,
+hashed (`HashMap<TypeId, V>`; lib/std's `HashKey`) and copied; a program cannot make one any other way.
+
+### TypeId.bits
+
+```ceesafe
+public fn bits(this) -> u64
+```
+
+The id as a number: the same for a type in every build of the program, and different for each of its types.
+For logs and hashing; `==` is the comparison.
+
+## interface Any
+
+```ceesafe
+public interface Any {
+    fn typeId(borrow this) -> TypeId;
+}
+```
+
+A value of a type that holds no loans, whose type is asked at run time (§43.3). Every such type implements it, by
+lib/core's `impl<T> Any for T`, which the compiler makes for each type asked for it; an `impl Any` in a program is
+N0411.
+`Box<dyn Any>`, `borrow dyn Any` and `Box<dyn Any + Send + Share>` hold a value of any such type, and `Downcast`
+gets it back, checked.
+
+## struct Downcast
+
+```ceesafe
+public struct Downcast
+```
+
+The checked conversions of a `dyn Any` back to its type (§43.3): each compares the value's type id with `T`'s, and
+gives the value as a `T` only when they are equal.
+
+### Downcast.is
+
+```ceesafe
+public fn is<T: Any>(value: borrow dyn Any) -> bool
+```
+
+Whether `value` is a `T`.
+
+### Downcast.to
+
+```ceesafe
+public fn to<T: Any>(value: borrow dyn Any) -> borrow T?
+```
+
+`value` as a `T`, lent for as long as `value` is; null when it is of another type.
+Safety: a `dyn Any`'s type id is its value's type's (lib/core's impl, which no program replaces), and no two types
+share an id, so when it is `T`'s the value at its address is a `T`, lent for as long as `value`.
+
+### Downcast.toMut
+
+```ceesafe
+public fn toMut<T: Any>(value: borrow mut dyn Any) -> borrow mut T?
+```
+
+`value` as a `borrow mut T`; null when it is of another type.
+Safety: as `to`; the loan is `value`'s, which is exclusive.
+
+### Downcast.box
+
+```ceesafe
+public fn box<T: Any>(value: Box<dyn Any>) -> Result<Box<T>, Box<dyn Any>>
+```
+
+The box as a `Box<T>`, or `Err` with the box itself, unchanged, when its value is of another type.
+Safety: as `to`. The box was made as a `Box<T>` (§37.2: a coercion to `Box<dyn Any>` moves the box, and its
+allocator is `SystemHeap`'s), so its address is one `Box.fromRaw` may take back as a `Box<T>`, once.
+
+### Downcast.boxSend
+
+```ceesafe
+public fn boxSend<T: Any + Send>(value: Box<dyn Any + Send>) -> Result<Box<T>, Box<dyn Any + Send>>
+```
+
+`box` for a `Box<dyn Any + Send>`, which an `Err` gives back as it was.
+Safety: as `box`.
+
+### Downcast.boxShared
+
+```ceesafe
+public fn boxShared<T: Any + Send + Share>(
+    value: Box<dyn Any + Send + Share>,
+) -> Result<Box<T>, Box<dyn Any + Send + Share>>
+```
+
+`box` for a `Box<dyn Any + Send + Share>`, which an `Err` gives back as it was.
+Safety: as `box`.
 
 ## enum AsyncError
 

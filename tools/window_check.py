@@ -2256,6 +2256,12 @@ fn main() -> i32 {
         Err(WindowError.Resources) => { Console.writeLine("camera refused"); }
         Err(_) => { Console.writeLine("scanner error"); }
     }
+    // For products' barcodes (ADR 0361): the same, with a title of the program's own.
+    match (CodeScanner.openFor(mut window, ScanCodes.Barcodes, "\u{627}\u{645}\u{633}\u{62D}")) {
+        Ok(_) => { Console.writeLine("a scanner"); }
+        Err(WindowError.Unsupported) => { Console.writeLine("no barcode scanner"); }
+        Err(_) => { Console.writeLine("barcode scanner error"); }
+    }
     // Call video (ADR 0279): the script grants the camera, and a scripted window has no call video.
     match (CallVideo.start(mut window, VideoSettings.call())) {
         Ok(v) => {
@@ -4532,14 +4538,14 @@ def main():
         share_script = os.path.join(work, "share_script.txt")
         with open(share_script, "w", encoding="utf-8") as f:
             f.write("0:dialog;0:dialog;0:dialog;0:dialog:Ada Lovelace:+15550001:+15550009|Bob:+15550002|Cy;"
-                    "0:dialog:Dee:+15550004;0:dialog;0:dialog;0:dialog;0:dialog:yes;0:dialog:yes")
+                    "0:dialog:Dee:+15550004;0:dialog;0:dialog;0:dialog;0:dialog:yes;0:dialog:yes;0:dialog:yes")
         r = run([share], {"CEESAFE_WINDOW_SCRIPT": share_script}, work)
         want = ["share ok", "file ok", "link ok", "nothing Unsupported", "line break Unsupported",
                 "empty path Unsupported", "file link Unsupported", "script link Unsupported", "app link Unsupported",
                 "spaced link Unsupported",
                 "contacts Ada Lovelace/+15550001/+15550009 Bob/+15550002 Cy", "picked Dee 1", "mail ok", "no haptics", "microphone refused",
                 "no such sound" if sys.platform in ("darwin",) else "no player", "call audio refused", "no system calls", "video shown",
-                "no scanner", "no call video"]
+                "no scanner", "no barcode scanner", "no call video"]
         if r.returncode != 0 or r.stdout.splitlines() != want:
             problems.append("sharing and opening: expected\n  " + "\n  ".join(want) +
                             f"\ngot (status {r.returncode})\n  " + "\n  ".join(r.stdout.splitlines()) + "\n" +

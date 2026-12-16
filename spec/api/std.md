@@ -253,6 +253,7 @@
 - [struct VideoPlayer](#struct-videoplayer)
 - [struct VideoView](#struct-videoview)
 - [enum ScanState](#enum-scanstate)
+- [enum ScanCodes](#enum-scancodes)
 - [struct CodeScanner](#struct-codescanner)
 
 ## struct AsyncConsole
@@ -11820,6 +11821,18 @@ public enum ScanState {
 
 What a code scanner has for the program since it last asked (ADR 0274).
 
+## enum ScanCodes
+
+```ceesafe
+public enum ScanCodes {
+    Qr,
+    Barcodes,
+    All,
+}
+```
+
+The codes a scanner looks for (`CodeScanner.openFor`, ADR 0361).
+
 ## struct CodeScanner
 
 ```ceesafe
@@ -11829,11 +11842,11 @@ public struct CodeScanner {
 }
 ```
 
-A live camera over the app, for reading a QR code (§26.13, ADR 0274): the back camera's picture full screen with
-a Cancel button, until the program closes it (at its drop) or the user does. iOS reads QR codes itself
-(AVFoundation's metadata output); Android gives the frames' luminance, for a decoder of the program's (CeeSafeLibs'
-`qrcode`). The camera's permission is asked first (`Resources` when refused). Windows, Linux, FreeBSD and macOS:
-`Unsupported`.
+A live camera over the app, for reading a QR code or a product's barcode (§26.13, ADRs 0274 and 0361): the back
+camera's picture full screen with a Cancel button, until the program closes it (at its drop) or the user does. iOS
+reads the codes itself (AVFoundation's metadata output); Android gives the frames' luminance, for a decoder of the
+program's (CeeSafeLibs' `qrcode` and `barcode`). The camera's permission is asked first (`Resources` when refused).
+Windows, Linux, FreeBSD and macOS: `Unsupported`.
 
 ```
 var scanner = CodeScanner.open(mut window)?;
@@ -11852,8 +11865,22 @@ match (scanner.poll()?) {
 public fn open(window: borrow mut Window) -> Result<CodeScanner, WindowError>
 ```
 
-Asks the camera's permission (once), then shows the scanner over the app.
-Safety: the runtime's scanner is given back once (drop).
+Asks the camera's permission (once), then shows the scanner over the app, for a QR code.
+
+### CodeScanner.openFor
+
+```ceesafe
+public fn openFor(
+    window: borrow mut Window,
+    codes: ScanCodes,
+    title: StringView,
+) -> Result<CodeScanner, WindowError>
+```
+
+`open` for the codes in `codes`, with a title of the program's own at the top, in any language (none when
+empty; at most 255 bytes are shown). For barcodes the viewfinder is wide, iOS reads only what is near it, and
+Android's frames are about 1280 by 720 in place of 640 by 480 (ADR 0361).
+Safety: the runtime reads the title during the call only; its scanner is given back once (drop).
 
 ### CodeScanner.poll
 

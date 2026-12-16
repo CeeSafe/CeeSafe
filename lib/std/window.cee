@@ -182,7 +182,8 @@ extern "C" {
     fn ceesafe_calls_offer(id: *u8, idLength: u64, title: *u8, titleLength: u64, text: *u8, textLength: u64) -> i32;
     @effects()
     fn ceesafe_calls_offers_noticed() -> i32;
-    fn ceesafe_scanner_open(window: *mut void) -> i64;
+    // ADR 0361: which codes (1 QR, 2 line barcodes, 3 both), and the title.
+    fn ceesafe_scanner_open(window: *mut void, codes: i32, title: *u8, title_length: u64) -> i64;
     fn ceesafe_scanner_poll(
         handle: i64,
         code: *mut u8,
@@ -1777,9 +1778,13 @@ public struct StatusItem {
     /// PNG the system reads.
     /// Safety: the runtime reads the bytes during the call only.
     public fn setImage(borrow mut this, png: Slice<u8>, template: bool) -> Result<void, WindowError> {
-        let result = unsafe {
-            ceesafe_status_set_icon(this.raw, 1, png.ptr, png.length as u64, if (template) 1 else 0)
-        };
+        let result = unsafe { ceesafe_status_set_icon(
+            this.raw,
+            1,
+            png.ptr,
+            png.length as u64,
+            if (template) 1 else 0,
+        ) };
         return if (result < 0) Err(Window.errorOf(0 - result)) else Ok();
     }
 
@@ -3170,11 +3175,20 @@ public enum ScanState {
     Closed,
 }
 
-/// A live camera over the app, for reading a QR code (§26.13, ADR 0274): the back camera's picture full screen with
-/// a Cancel button, until the program closes it (at its drop) or the user does. iOS reads QR codes itself
-/// (AVFoundation's metadata output); Android gives the frames' luminance, for a decoder of the program's (CeeSafeLibs'
-/// `qrcode`). The camera's permission is asked first (`Resources` when refused). Windows, Linux, FreeBSD and macOS:
-/// `Unsupported`.
+/// The codes a scanner looks for (`CodeScanner.openFor`, ADR 0361).
+public enum ScanCodes {
+    Qr,
+    /// The line barcodes of products: EAN-13 (a UPC-A code is one whose first digit is 0), EAN-8, UPC-E, Code 128,
+    /// Code 39 and ITF-14.
+    Barcodes,
+    All,
+}
+
+/// A live camera over the app, for reading a QR code or a product's barcode (§26.13, ADRs 0274 and 0361): the back
+/// camera's picture full screen with a Cancel button, until the program closes it (at its drop) or the user does. iOS
+/// reads the codes itself (AVFoundation's metadata output); Android gives the frames' luminance, for a decoder of the
+/// program's (CeeSafeLibs' `qrcode` and `barcode`). The camera's permission is asked first (`Resources` when refused).
+/// Windows, Linux, FreeBSD and macOS: `Unsupported`.
 ///
 /// ```
 /// var scanner = CodeScanner.open(mut window)?;
@@ -3194,12 +3208,32 @@ public struct CodeScanner {
     frameWidth: usize;
     frameHeight: usize;
 
-    /// Asks the camera's permission (once), then shows the scanner over the app.
-    /// Safety: the runtime's scanner is given back once (drop).
-    public fn open(window: borrow mut Window) -> Result<CodeScanner, WindowError> {
+    /// Asks the camera's permission (once), then shows the scanner over the app, for a QR code.
+    public fn open(window: borrow mut Window) -> Result<CodeScanner, WindowError> =>
+        CodeScanner.openFor(window, ScanCodes.Qr, "Scan the QR code");
+
+    /// `open` for the codes in `codes`, with a title of the program's own at the top, in any language (none when
+    /// empty; at most 255 bytes are shown). For barcodes the viewfinder is wide, iOS reads only what is near it, and
+    /// Android's frames are about 1280 by 720 in place of 640 by 480 (ADR 0361).
+    /// Safety: the runtime reads the title during the call only; its scanner is given back once (drop).
+    public fn openFor(
+        window: borrow mut Window,
+        codes: ScanCodes,
+        title: StringView,
+    ) -> Result<CodeScanner, WindowError> {
+        let which: i32 = match (codes) {
+            ScanCodes.Qr => 1,
+            ScanCodes.Barcodes => 2,
+            ScanCodes.All => 3,
+        };
         var none = Vector<String>.create();
         FileDialog.run(window, 15, "", "", "", mut none)?;
-        let handle = unsafe { ceesafe_scanner_open(window.raw) };
+        let handle = unsafe { ceesafe_scanner_open(
+            window.raw,
+            which,
+            title.bytes().ptr,
+            title.length as u64,
+        ) };
         if (handle < 0) {
             return Err(Window.errorOf(truncate<i32>(0 - handle)));
         }

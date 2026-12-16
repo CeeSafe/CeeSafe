@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
-// A code scanner (ADR 0274): a full-screen dialog over the activity of the back camera's live picture (Camera2 into
+// A code scanner (ADRs 0274 and 0361): a full-screen dialog over the activity of the back camera's live picture (Camera2 into
 // a TextureView, cropped to fill it), a dark bar with Cancel and the title, and a viewfinder, whose frames' luminance (an ImageReader's Y plane, about
-// 640 by 480) the program reads and decodes itself: Android has no QR decoder of its own. CAMERA is granted first
+// 640 by 480, or 1280 by 720 where line barcodes are read) the program reads and decodes itself: Android has no
+// decoder of its own. CAMERA is granted first
 // (Picker's kind 15). The program's thread calls open, then take, width, height and state each frame, then close; the
 // camera runs on a thread of its own, and the dialog on the activity's.
 
@@ -41,6 +42,7 @@ import android.widget.FrameLayout;
 import android.widget.TextView;
 
 import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 
 final class Scanner {
@@ -63,13 +65,18 @@ final class Scanner {
     private int height;
     private volatile int state = OPEN;
 
-    private Scanner(Activity activity) {
+    private final int codes;    // 1 QR codes, 2 line barcodes, 3 both
+    private final String title;
+
+    private Scanner(Activity activity, int codes, String title) {
         this.activity = activity;
+        this.codes = codes;
+        this.title = title;
     }
 
     /** The scanner, its dialog shown on the activity's thread. */
-    static Object open(final Activity activity) {
-        final Scanner scanner = new Scanner(activity);
+    static Object open(final Activity activity, int codes, byte[] title) {
+        final Scanner scanner = new Scanner(activity, codes, new String(title, StandardCharsets.UTF_8));
         activity.runOnUiThread(new Runnable() {
             @Override
             public void run() {
@@ -137,18 +144,19 @@ final class Scanner {
             final TextureView view = new TextureView(activity);
             root.addView(view, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT));
-            // As on iOS: a dark bar along the top with Cancel and the title, and a square viewfinder in the middle.
+            // As on iOS: a dark bar along the top with Cancel and the title, and a viewfinder in the middle,
+            // square for QR codes and wide where barcodes are read.
             float dp = activity.getResources().getDisplayMetrics().density;
             FrameLayout bar = new FrameLayout(activity);
             bar.setBackgroundColor(0x99000000);
             root.addView(bar, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Math.round(56 * dp),
                 Gravity.TOP));
-            TextView title = new TextView(activity);
-            title.setText("Scan the QR code");
-            title.setTextColor(Color.WHITE);
-            title.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
-            title.setTypeface(Typeface.DEFAULT_BOLD);
-            bar.addView(title, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
+            TextView name = new TextView(activity);
+            name.setText(title);
+            name.setTextColor(Color.WHITE);
+            name.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
+            name.setTypeface(Typeface.DEFAULT_BOLD);
+            bar.addView(name, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER));
             TextView cancel = new TextView(activity);
             cancel.setText(android.R.string.cancel);
@@ -184,8 +192,9 @@ final class Scanner {
             finder.setBackground(frame);
             int screen = Math.min(activity.getResources().getDisplayMetrics().widthPixels,
                 activity.getResources().getDisplayMetrics().heightPixels);
-            int side = Math.round(screen * 0.68f);
-            root.addView(finder, new FrameLayout.LayoutParams(side, side, Gravity.CENTER));
+            int wide = Math.round(screen * (codes == 1 ? 0.68f : 0.84f));
+            int high = Math.round(screen * (codes == 1 ? 0.68f : 0.42f));
+            root.addView(finder, new FrameLayout.LayoutParams(wide, high, Gravity.CENTER));
             cancel.setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View button) {
@@ -225,7 +234,7 @@ final class Scanner {
         }
     }
 
-    /** The back camera (else the first), its preview and a reader of about 640 by 480. */
+    /** The back camera (else the first), its preview and a reader of the frames. */
     private void start(TextureView view, SurfaceTexture texture, int viewW, int viewH) {
         try {
             CameraManager manager = (CameraManager) activity.getSystemService(Context.CAMERA_SERVICE);
@@ -245,7 +254,8 @@ final class Scanner {
             }
             StreamConfigurationMap map = manager.getCameraCharacteristics(chosen)
                 .get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP);
-            Size frameSize = nearest(map.getOutputSizes(ImageFormat.YUV_420_888), 640 * 480);
+            Size frameSize = nearest(map.getOutputSizes(ImageFormat.YUV_420_888),
+                codes == 1 ? 640 * 480 : 1280 * 720);
             Size previewSize = nearest(map.getOutputSizes(SurfaceTexture.class), 1280 * 720);
             texture.setDefaultBufferSize(previewSize.getWidth(), previewSize.getHeight());
             crop(view, viewW, viewH, previewSize);

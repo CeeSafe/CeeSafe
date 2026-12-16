@@ -456,6 +456,38 @@ A function that takes an `OsStringView` takes a string literal, a `StringView` o
 
 ```ceesafe
 fn main() {
+### Characters: `Unicode`
+
+A character is a `u32` code point: a character literal (`'é'`) and `TextChar`'s `value` are. lib/core's `Unicode`
+classifies one as Unicode 17.0.0 does, as Rust's `char` methods do (ADR 0368): `isAlphabetic`, `isNumeric` (the
+digits of every script, `²`, `½`, Roman numerals), `isAlphanumeric`, `isWhitespace`, `isLowercase` and
+`isUppercase`, each a `bool`, and `toUppercase` and `toLowercase`, the simple mapping of one code point to one (`ß`
+stays `ß`). `Unicode.version()` is `"17.0.0"`.
+
+```ceesafe
+/// A `$NAME` reference's name: up to the first character that is neither alphanumeric nor `_`.
+fn referenceName(text: StringView) -> StringView {
+    for (ch in text.chars()) {
+        if (!Unicode.isAlphanumeric(ch.value) && ch.value != '_') {
+            return text[..ch.offset];
+        }
+    }
+    return text;
+}
+
+fn main() {
+    Console.writeLine(referenceName("Größe_2 und mehr"));
+    Console.writeLine(Unicode.isNumeric('٣'));
+    Console.writeLine(Unicode.toUppercase('é') == 'É');
+}
+```
+
+```text
+Größe_2
+true
+true
+```
+
     let raw = [0x61u8, 0xFF, 0x62];
     var name = OsString.fromText("dir/")!;
     name.appendBytes(raw[..])!;

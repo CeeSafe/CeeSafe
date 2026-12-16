@@ -115,6 +115,7 @@
 - [struct TextPieces](#struct-textpieces)
 - [struct TextChar](#struct-textchar)
 - [struct TextChars](#struct-textchars)
+- [struct Unicode](#struct-unicode)
 
 ## struct PhysAddr
 
@@ -5460,3 +5461,99 @@ fn next(borrow mut this) -> TextChar?
 The next character, or null after the last.
 
 Implements `Iterator<TextChar>`.
+
+## struct Unicode
+
+```ceesafe
+public struct Unicode
+```
+
+Unicode's character classes and simple case mappings of a code point (ADR 0368), as Unicode 17.0.0 defines them:
+static functions; the struct has no fields and is never made. A character is a `u32` code point, as a character
+literal (`'é'`) and `t.chars()`'s `value` are. A value that is no code point (a surrogate, or past U+10FFFF) is in no
+class and maps to itself. ASCII is answered without a table.
+
+```ceesafe
+for (ch in "Grüße 42".chars()) {
+    if (Unicode.isAlphabetic(ch.value)) { … }
+}
+```
+
+### Unicode.version
+
+```ceesafe
+public fn version() -> StringView<static>
+```
+
+The version of Unicode whose data the classes and mappings follow: "17.0.0".
+
+### Unicode.isAlphabetic
+
+```ceesafe
+public fn isAlphabetic(c: u32) -> bool
+```
+
+Whether `c` is Alphabetic (DerivedCoreProperties.txt): the letters, the letter numbers (Nl, such as Roman
+numerals) and the other marks that are part of words (Other_Alphabetic). Rust's `char::is_alphabetic`.
+
+### Unicode.isNumeric
+
+```ceesafe
+public fn isNumeric(c: u32) -> bool
+```
+
+Whether `c` is numeric: of the general category Nd (decimal digits, in every script), Nl (letter numbers) or
+No (other numbers, such as `²` and `½`). Rust's `char::is_numeric`.
+
+### Unicode.isAlphanumeric
+
+```ceesafe
+public fn isAlphanumeric(c: u32) -> bool
+```
+
+Whether `c` is alphabetic or numeric. Rust's `char::is_alphanumeric`.
+
+### Unicode.isWhitespace
+
+```ceesafe
+public fn isWhitespace(c: u32) -> bool
+```
+
+Whether `c` is White_Space (PropList.txt): ASCII's tab, line feed, vertical tab, form feed, carriage return and
+space, and U+0085, U+00A0, U+1680, U+2000 to U+200A, U+2028, U+2029, U+202F, U+205F and U+3000. Rust's
+`char::is_whitespace`.
+
+### Unicode.isLowercase
+
+```ceesafe
+public fn isLowercase(c: u32) -> bool
+```
+
+Whether `c` is Lowercase (DerivedCoreProperties.txt). Rust's `char::is_lowercase`.
+
+### Unicode.isUppercase
+
+```ceesafe
+public fn isUppercase(c: u32) -> bool
+```
+
+Whether `c` is Uppercase (DerivedCoreProperties.txt). Rust's `char::is_uppercase`.
+
+### Unicode.toUppercase
+
+```ceesafe
+public fn toUppercase(c: u32) -> u32
+```
+
+`c`'s simple uppercase mapping (UnicodeData.txt), one code point for one: `'é'` to `'É'`, `'ǆ'` to `'Ǆ'`, and
+`c` itself where it has none. A mapping to several characters (SpecialCasing.txt: `'ß'` to "SS") is not
+made: `'ß'` stays `'ß'`.
+
+### Unicode.toLowercase
+
+```ceesafe
+public fn toLowercase(c: u32) -> u32
+```
+
+`c`'s simple lowercase mapping (UnicodeData.txt), one code point for one: `'É'` to `'é'`, and `c` itself where
+it has none.

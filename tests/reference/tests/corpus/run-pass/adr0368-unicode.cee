@@ -1,0 +1,91 @@
+// ADR 0368: Unicode's character classes and simple case mappings, Unicode 17.0.0. The expected lines were written
+// by a Python script from the UCD's own files (DerivedCoreProperties.txt, PropList.txt, UnicodeData.txt of 17.0.0),
+// not by CeeSafe: each is the code point, then a (alphabetic), n (numeric), m (alphanumeric), w (whitespace),
+// l (lowercase), u (uppercase) or "-", then its simple uppercase and lowercase mappings. U+16EA0 is new in 17.0.
+
+fn flag(on: bool, letter: StringView) -> StringView => if (on) letter else "-";
+
+fn show(c: u32) -> Result<void, AllocError> {
+    var flags = String.create();
+    flags.append(flag(Unicode.isAlphabetic(c), "a"))?;
+    flags.append(flag(Unicode.isNumeric(c), "n"))?;
+    flags.append(flag(Unicode.isAlphanumeric(c), "m"))?;
+    flags.append(flag(Unicode.isWhitespace(c), "w"))?;
+    flags.append(flag(Unicode.isLowercase(c), "l"))?;
+    flags.append(flag(Unicode.isUppercase(c), "u"))?;
+    let upper = Unicode.toUppercase(c);
+    let lower = Unicode.toLowercase(c);
+    Console.writeLine($"{c:x} {flags} {upper:x} {lower:x}");
+    return Ok();
+}
+
+/// A `$NAME` reference's name as dotenvy reads it: up to the first character that is neither alphanumeric nor `_`.
+fn referenceName(text: StringView) -> StringView {
+    var end = text.length;
+    for (ch in text.chars()) {
+        if (!Unicode.isAlphanumeric(ch.value) && ch.value != '_') {
+            end = ch.offset;
+            break;
+        }
+    }
+    return text[..end];
+}
+
+fn main() {
+    let points = [
+        0x41u32, 0x7A, 0x30, 0x20, 0x09, 0x7F, 0xE9, 0xC9, 0xDF, 0xB2, 0xBD, 0x663, 0x966, 0x2167, 0x2170, 0x85, 0xA0,
+        0x3000, 0x2028, 0x1680, 0x4E00, 0xAC00, 0x1F600, 0x1C4, 0x1C5, 0x1C6, 0x3A3, 0x3C2, 0x3C3, 0x345, 0x10400,
+        0x10428, 0x1E9E, 0xFF21, 0xFF41, 0x1F130, 0xD800, 0x110000, 0x1FAE9, 0x16EA0, 0x2C2F,
+    ];
+    for (c in points[..]) {
+        show(c)!;
+    }
+    Console.writeLine(referenceName("Grüße_2½ und mehr"));
+    Console.writeLine(referenceName("ИМЯ-значение"));
+    Console.writeLine(Unicode.version());
+}
+
+// expect-stdout: 41 a-m--u 41 61
+// expect-stdout: 7a a-m-l- 5a 7a
+// expect-stdout: 30 -nm--- 30 30
+// expect-stdout: 20 ---w-- 20 20
+// expect-stdout: 9 ---w-- 9 9
+// expect-stdout: 7f ------ 7f 7f
+// expect-stdout: e9 a-m-l- c9 e9
+// expect-stdout: c9 a-m--u c9 e9
+// expect-stdout: df a-m-l- df df
+// expect-stdout: b2 -nm--- b2 b2
+// expect-stdout: bd -nm--- bd bd
+// expect-stdout: 663 -nm--- 663 663
+// expect-stdout: 966 -nm--- 966 966
+// expect-stdout: 2167 anm--u 2167 2177
+// expect-stdout: 2170 anm-l- 2160 2170
+// expect-stdout: 85 ---w-- 85 85
+// expect-stdout: a0 ---w-- a0 a0
+// expect-stdout: 3000 ---w-- 3000 3000
+// expect-stdout: 2028 ---w-- 2028 2028
+// expect-stdout: 1680 ---w-- 1680 1680
+// expect-stdout: 4e00 a-m--- 4e00 4e00
+// expect-stdout: ac00 a-m--- ac00 ac00
+// expect-stdout: 1f600 ------ 1f600 1f600
+// expect-stdout: 1c4 a-m--u 1c4 1c6
+// expect-stdout: 1c5 a-m--- 1c4 1c6
+// expect-stdout: 1c6 a-m-l- 1c4 1c6
+// expect-stdout: 3a3 a-m--u 3a3 3c3
+// expect-stdout: 3c2 a-m-l- 3a3 3c2
+// expect-stdout: 3c3 a-m-l- 3a3 3c3
+// expect-stdout: 345 a-m-l- 399 345
+// expect-stdout: 10400 a-m--u 10400 10428
+// expect-stdout: 10428 a-m-l- 10400 10428
+// expect-stdout: 1e9e a-m--u 1e9e df
+// expect-stdout: ff21 a-m--u ff21 ff41
+// expect-stdout: ff41 a-m-l- ff21 ff41
+// expect-stdout: 1f130 a-m--u 1f130 1f130
+// expect-stdout: d800 ------ d800 d800
+// expect-stdout: 110000 ------ 110000 110000
+// expect-stdout: 1fae9 ------ 1fae9 1fae9
+// expect-stdout: 16ea0 a-m--u 16ea0 16ebb
+// expect-stdout: 2c2f a-m--u 2c2f 2c5f
+// expect-stdout: Grüße_2½
+// expect-stdout: ИМЯ
+// expect-stdout: 17.0.0

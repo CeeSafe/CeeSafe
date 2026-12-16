@@ -2778,6 +2778,27 @@ both are `@derive(Equal)`.
 
 Diagnostics: none new (N0205, N0270, N0274, N0296).
 
+### 22.7 Unicode's character classes (ADR 0368)
+- lib/core's `Unicode` holds static functions of a code point, a `u32` as a character literal and `TextChar.value`
+  are, following the Unicode Character Database **17.0.0** (`Unicode.version()` is `"17.0.0"`):
+  - `isAlphabetic(c)`: Alphabetic (DerivedCoreProperties.txt);
+  - `isNumeric(c)`: the general category Nd, Nl or No (UnicodeData.txt);
+  - `isAlphanumeric(c)`: either of the two;
+  - `isWhitespace(c)`: White_Space (PropList.txt);
+  - `isLowercase(c)`, `isUppercase(c)`: Lowercase and Uppercase (DerivedCoreProperties.txt);
+  - `toUppercase(c)`, `toLowercase(c)`: the simple case mapping (UnicodeData.txt's fields 12 and 13), one code point
+    for one, or `c` itself where there is none. Mappings to several code points (SpecialCasing.txt, `ß` to `SS`) and
+    titlecase are not made.
+- These are the definitions of Rust's `char::is_alphabetic`, `is_numeric`, `is_alphanumeric`, `is_whitespace`,
+  `is_lowercase` and `is_uppercase`. A value that is not a scalar value (a surrogate, or above U+10FFFF) is in no
+  class and maps to itself; nothing panics.
+- The tables are lib/core/unicode_tables.cee, which `tools/gen_unicode.py` writes from the UCD's files: a set is one
+  `u32` per range of consecutive code points, searched by halves; a mapping is a run of four `u32`s, [first, last,
+  delta, stride]. ASCII is answered without them. A program that calls none of these has none of the tables in its
+  C. A new version of Unicode is a run of the generator and a new ADR.
+
+Diagnostics: none new.
+
 ## 23. `Vector<T, A>` and `String<A>` (M6d)
 
 ### 23.1 `Vector<T, A>`

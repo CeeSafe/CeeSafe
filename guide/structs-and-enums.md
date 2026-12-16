@@ -733,7 +733,8 @@ true
   `m.get(a) == m.get(b)` compares the two values. A `String` compares with a `StringView`: `name == "abc"`.
 - `o ?? fallback` is the value, or `fallback` when `o` is `null`. The fallback is evaluated only then, and a chain
   `a ?? b ?? c` takes the first value present. The fallback may be a block that leaves or ends in a value:
-  `let n = parse(text) ?? { return Err(Bad); };`, `?? { continue; }`.
+  `let n = parse(text) ?? { return Err(Bad); };`, `?? { continue; }`. With a block that leaves, it stands alone as a
+  statement when the value is not needed: `slot ?? { return Err(Missing); };`.
 - `o!` is the value; on `null` it stops the program with "unwrapped null". `o!;` alone just checks.
 - `o?` is the value; on `null` the enclosing function returns `null` (it must return an optional).
 - A borrow can be optional (`borrow T?`), and so can a box (`Box<T>?`); both are one pointer.

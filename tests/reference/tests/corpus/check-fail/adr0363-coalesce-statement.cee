@@ -1,0 +1,23 @@
+// ADR 0363 §2.1, §2.3: the block of an `a ?? { … };` statement must leave (N0213) and cannot end with a value
+// (N0225); a `??` with a value fallback stays N0225 as a statement; a `Result` on the left is N0262, whose message
+// says to take it apart with a pattern.
+enum Fault {
+    Lost,
+}
+
+fn find(n: u32) -> u32? => if (n > 0) Some(n) else null;
+
+fn load(n: u32) -> Result<u32, Fault> => if (n > 0) Ok(n) else Err(Fault.Lost);
+
+fn f(n: u32) -> u32 {
+    find(n) ?? { Console.writeLine("none"); }; // error[N0213]
+    find(n) ?? { 5 };                          // error[N0225]
+    find(n) ?? 5;                              // error[N0225]
+    load(n) ?? { return 0; };                  // error[N0262]
+    let x = load(n) ?? 3;                      // error[N0262]
+    return x;
+}
+
+fn main() {
+    Console.writeLine(f(1));
+}

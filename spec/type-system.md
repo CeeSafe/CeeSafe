@@ -371,6 +371,10 @@ flexible literal is typed as `u32`. Other mismatches are N0207.
 - An expression statement must be a call, an `await`, or `?` or `!` on any operand (N0225; ADR 0138 §5): `x!;` checks
   that `x` holds a value, and `x?;` returns when it does not. `1 + 2;` is rejected; `let _ = 1 + 2;` discards any value (§3).
   A call statement whose value is a `Result` is warning N0402 (§17.5).
+- `a ?? { … };` is a statement too (ADR 0363): `a` is an optional (§22.1), and when it is `null` the block runs, which
+  must leave: its end reachable is N0213, a block that ends with a value N0225. When `a` holds a value, the value is
+  not read and is dropped, and the statement does nothing more: `slot ?? { return Err(e); };`. A `Result` is taken
+  apart by a pattern instead, `let Ok(_) = r else { … };` (§15.5); `??` on one is N0262, whose message says so.
 - `break`/`continue` must be inside `while`, `loop` or `for` (N0214).
 - `return;` only in a `void` function. `return e;` only in a non-`void` function (N0215), except that `return v;` of a
   unit local is `return;` (§20.4). Neither is allowed in a `never` function (§1), which does not return (N0215).
@@ -2534,6 +2538,7 @@ fn main() {
   a call of type *never*, stops with a message. `a` is consumed, as by `match (a)`: a non-Copy payload moves out.
   `b` may be a block (ADR 0138 §2), checked as a branch of an `if` expression is (§15.3, ADR 0073): it ends in its
   value, written without `;`, or cannot complete (`?? { return Err(e); }`, `?? { continue; }`; N0235 otherwise).
+  With such a block, `a ?? { … };` stands as a statement, whose block must leave (§8, ADR 0363).
   `a` may also be a borrowed optional, a `borrow (T?)` or `borrow mut (T?)` (ADR 0139 §2): it is lent as `a.asBorrow()`
   (or `asBorrowMut()`) lends it, so the value is a `borrow T` (`borrow mut T`) and nothing moves out of the referent.
   `??` binds less tightly than every other binary operator, `||` included, and is right-associative

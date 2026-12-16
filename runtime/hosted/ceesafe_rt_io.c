@@ -720,17 +720,31 @@ static bool cee_win_arguments(int32_t *count, const uint8_t *const **arguments) 
 }
 
 /* This process's environment as Windows has it (UTF-16, names without case), read once (GetEnvironmentStringsW) and
- * kept for the process's life: each variable's name in UTF-16, and its value in WTF-8, so that Environment.variable and
- * variableOs give views that stay valid (ADR 0257 §2.6). The C runtime's copy (getenv) is in the ANSI code page. */
+ * kept for the process's life: each variable's name in UTF-16, and its entry ("NAME=VALUE") in WTF-8, so that
+ * Environment.variable, variableOs and variables give views that stay valid (ADR 0257 §2.6, ADR 0367). The C runtime's
+ * copy (getenv) is in the ANSI code page. Environment.setVariable and removeVariable change the table, under
+ * cee_win_variables_lock, which every reader takes too; the texts a change replaces or removes are never freed. */
 typedef struct cee_win_variable {
-    const wchar_t *name; /* in the copied block; not NUL-terminated at the name's end */
+    const wchar_t *name; /* not NUL-terminated at the name's end */
     size_t name_length;
-    const char *value; /* WTF-8, NUL-terminated */
+    const char *entry; /* WTF-8, NUL-terminated: the name, "=", the value */
+    size_t entry_name_length;
+    const char *value; /* in entry, after the "=" */
     size_t value_length;
 } cee_win_variable;
 static cee_win_variable *cee_win_variables;
 static size_t cee_win_variable_count;
+static size_t cee_win_variable_capacity;
 static uint32_t cee_win_variables_state; /* 0 not read, 1 being read, 2 read */
+static uint32_t cee_win_variables_lock;  /* a spin lock (ceesafe_atomic_*): a scan of the table, or a change of it */
+
+static void cee_win_variables_enter(void) {
+    while (ceesafe_atomic_cas_u32(&cee_win_variables_lock, 0u, 1u) != 0u) {
+        SwitchToThread();
+    }
+}
+
+static void cee_win_variables_leave(void) { ceesafe_atomic_store_u32(&cee_win_variables_lock, 0u); }
 
 /* The length of the name of the variable `entry` ("NAME=VALUE"): to its first `=` after the first unit, since the
    hidden per-drive variables' names begin with one ("=C:=C:\dir"). */
@@ -738,6 +752,23 @@ static size_t cee_win_name_length(const wchar_t *entry) {
     size_t n = entry[0] != 0 ? 1u : 0u;
     while (entry[n] != 0 && entry[n] != L'=') n++;
     return n;
+}
+
+/* The same in a WTF-8 entry. */
+static size_t cee_win_entry_name_length(const char *entry) {
+    size_t n = entry[0] != 0 ? 1u : 0u;
+    while (entry[n] != 0 && entry[n] != '=') n++;
+    return n;
+}
+
+/* Fills `v` from its UTF-16 name and its WTF-8 entry. */
+static void cee_win_set_variable(cee_win_variable *v, const wchar_t *name, size_t name_length, const char *entry) {
+    v->name = name;
+    v->name_length = name_length;
+    v->entry = entry;
+    v->entry_name_length = cee_win_entry_name_length(entry);
+    v->value = entry[v->entry_name_length] == '=' ? entry + v->entry_name_length + 1u : entry + v->entry_name_length;
+    v->value_length = strlen(v->value);
 }
 
 static void cee_win_read_variables(void) {
@@ -758,23 +789,19 @@ static void cee_win_read_variables(void) {
         HANDLE heap = GetProcessHeap();
         cee_win_variable *list = (cee_win_variable *)HeapAlloc(heap, 0, (count + 1u) * sizeof(cee_win_variable));
         wchar_t *names = (wchar_t *)HeapAlloc(heap, 0, (units + 1u) * sizeof(wchar_t));
-        char *values = (char *)HeapAlloc(heap, 0, bytes + 1u);
-        if (list != NULL && names != NULL && values != NULL) {
+        char *entries = (char *)HeapAlloc(heap, 0, bytes + 1u);
+        if (list != NULL && names != NULL && entries != NULL) {
             memcpy(names, all, units * sizeof(wchar_t));
             size_t made = 0, used = 0;
             for (wchar_t *p = names; made < count; p += wcslen(p) + 1u) {
-                size_t name = cee_win_name_length(p);
-                const wchar_t *value = p[name] == L'=' ? p + name + 1u : p + name;
-                if (!cee_win_narrow(value, values + used, (int)(bytes + 1u - used))) break;
-                list[made].name = p;
-                list[made].name_length = name;
-                list[made].value = values + used;
-                list[made].value_length = strlen(values + used);
-                used += list[made].value_length + 1u;
+                if (!cee_win_narrow(p, entries + used, (int)(bytes + 1u - used))) break;
+                cee_win_set_variable(&list[made], p, cee_win_name_length(p), entries + used);
+                used += strlen(entries + used) + 1u;
                 made++;
             }
             cee_win_variables = list;
             cee_win_variable_count = made;
+            cee_win_variable_capacity = count + 1u;
         }
         (void)FreeEnvironmentStringsW(all);
     }
@@ -3288,15 +3315,19 @@ int64_t ceesafe_host_env(uint8_t const *name, uint64_t length, uint8_t const **v
     if (!cee_win_wide(key, wide, 4096)) return -(int64_t)EINVAL;
     cee_win_read_variables();
     size_t n = wcslen(wide);
+    int64_t found = 0;
+    cee_win_variables_enter();
     for (size_t i = 0; i < cee_win_variable_count; i++) {
         const cee_win_variable *v = &cee_win_variables[i];
         if (cee_win_same_name(v->name, v->name_length, wide, n)) {
             *value = (const uint8_t *)v->value;
             *value_length = (uint64_t)v->value_length;
-            return 1;
+            found = 1;
+            break;
         }
     }
-    return 0;
+    cee_win_variables_leave();
+    return found;
 #else
     const char *found = getenv(key);
     if (found == NULL) return 0;
@@ -3305,6 +3336,323 @@ int64_t ceesafe_host_env(uint8_t const *name, uint64_t length, uint8_t const **v
     return 1;
 #endif
 }
+
+/* ---- Changing the environment (ADR 0367) ----------------------------------------------------------------------
+ * Environment.variable gives a view of static text, and the C library's own reads (getenv, which tzset, the resolver
+ * and locales call on any thread) take no lock of ours. So a change never frees or rewrites anything a reader may hold:
+ * each variable set is a new "NAME=VALUE" text that is kept for the process's life, and on POSIX `environ` is an array
+ * of the runtime's, replaced whole, never freed, by one atomic store when a variable is added beyond its room or
+ * removed, and changed in place by one atomic store of an entry's pointer when a variable is set again. A thread that
+ * reads `environ` meanwhile sees the old array or the new one, each complete. The changes themselves are made one at a
+ * time, under cee_env_lock. What this cannot cover is C code that changes the environment itself (setenv, putenv) on
+ * another thread, which no C library makes safe. What is kept stays reachable from the runtime's lists (POSIX), so a
+ * leak check does not count it. */
+static uint32_t cee_env_lock; /* a spin lock (ceesafe_atomic_*): a change is a copy of the table at most */
+
+static void cee_env_enter(void) {
+    while (ceesafe_atomic_cas_u32(&cee_env_lock, 0u, 1u) != 0u) {
+        cee_spin_hint();
+    }
+}
+
+static void cee_env_leave(void) { ceesafe_atomic_store_u32(&cee_env_lock, 0u); }
+
+/* A name a variable can be given: 1 to 4,095 bytes, no NUL, no "=". */
+static bool cee_env_name_ok(uint8_t const *name, uint64_t length) {
+    if (length == 0u || length > 4095u) return false;
+    for (uint64_t i = 0; i < length; i++) {
+        if (name[i] == 0u || name[i] == '=') return false;
+    }
+    return true;
+}
+
+/* A value a variable can be given: no NUL. */
+static bool cee_env_value_ok(uint8_t const *value, uint64_t length) {
+    for (uint64_t i = 0; i < length; i++) {
+        if (value[i] == 0u) return false;
+    }
+    return true;
+}
+
+#if defined(_WIN32)
+/* A new "NAME=VALUE" text, NUL-terminated, kept for the process's life; NULL if there is no memory. Not the program's
+   allocator: it is never freed, and no leak check should count it. */
+static char *cee_env_entry(uint8_t const *name, uint64_t name_length, uint8_t const *value, uint64_t value_length) {
+    if (value_length > (uint64_t)SIZE_MAX - name_length - 2u) return NULL;
+    char *entry = (char *)HeapAlloc(GetProcessHeap(), 0, (size_t)(name_length + value_length + 2u));
+    if (entry == NULL) return NULL;
+    memcpy(entry, name, (size_t)name_length);
+    entry[name_length] = '=';
+    if (value_length > 0u) memcpy(entry + name_length + 1u, value, (size_t)value_length);
+    entry[name_length + 1u + value_length] = 0;
+    return entry;
+}
+
+/* The UTF-16 form of WTF-8 `text` (`length` bytes, then a NUL), NUL-terminated, from the process heap; NULL if it is
+   not well-formed WTF-8 or there is no memory. */
+static wchar_t *cee_env_wide(const char *text, size_t length) {
+    wchar_t *wide = (wchar_t *)HeapAlloc(GetProcessHeap(), 0, (length + 1u) * sizeof(wchar_t));
+    if (wide == NULL) return NULL;
+    if (!cee_win_wide(text, wide, (int)(length + 1u))) {
+        (void)HeapFree(GetProcessHeap(), 0, wide);
+        return NULL;
+    }
+    return wide;
+}
+
+int64_t ceesafe_host_env_set(uint8_t const *name, uint64_t name_length, uint8_t const *value, uint64_t value_length) {
+    if (!cee_env_name_ok(name, name_length) || value_length > 0x7FFFFFF0u || !cee_env_value_ok(value, value_length)) {
+        return -(int64_t)EINVAL;
+    }
+    char *entry = cee_env_entry(name, name_length, value, value_length);
+    if (entry == NULL) return -(int64_t)ENOMEM;
+    /* The UTF-16 name is kept with the entry, which the table compares by it; the value's the system copies. */
+    entry[name_length] = 0;
+    wchar_t *wide_name = cee_env_wide(entry, (size_t)name_length);
+    entry[name_length] = '=';
+    wchar_t *wide_value = wide_name == NULL ? NULL : cee_env_wide(entry + name_length + 1u, (size_t)value_length);
+    if (wide_name == NULL || wide_value == NULL) {
+        if (wide_name != NULL) (void)HeapFree(GetProcessHeap(), 0, wide_name);
+        (void)HeapFree(GetProcessHeap(), 0, entry);
+        return -(int64_t)EINVAL;
+    }
+    cee_win_read_variables();
+    int64_t result = 0;
+    cee_win_variables_enter();
+    if (!SetEnvironmentVariableW(wide_name, wide_value)) {
+        result = -(int64_t)EINVAL;
+    } else {
+        size_t n = wcslen(wide_name);
+        size_t i = 0;
+        while (i < cee_win_variable_count &&
+               !cee_win_same_name(cee_win_variables[i].name, cee_win_variables[i].name_length, wide_name, n)) {
+            i++;
+        }
+        if (i == cee_win_variable_count && cee_win_variable_count == cee_win_variable_capacity) {
+            size_t capacity = cee_win_variable_capacity < 8u ? 16u : cee_win_variable_capacity * 2u;
+            cee_win_variable *grown =
+                cee_win_variables == NULL
+                    ? (cee_win_variable *)HeapAlloc(GetProcessHeap(), 0, capacity * sizeof *grown)
+                    : (cee_win_variable *)HeapReAlloc(GetProcessHeap(), 0, cee_win_variables, capacity * sizeof *grown);
+            if (grown == NULL) {
+                result = -(int64_t)ENOMEM; /* the program reads this table: the system's change is taken back */
+                (void)SetEnvironmentVariableW(wide_name, NULL);
+            } else {
+                cee_win_variables = grown;
+                cee_win_variable_capacity = capacity;
+            }
+        }
+        if (result == 0) {
+            cee_win_set_variable(&cee_win_variables[i], wide_name, n, entry);
+            if (i == cee_win_variable_count) cee_win_variable_count++;
+        }
+    }
+    cee_win_variables_leave();
+    (void)HeapFree(GetProcessHeap(), 0, wide_value);
+    if (result != 0) {
+        (void)HeapFree(GetProcessHeap(), 0, wide_name);
+        (void)HeapFree(GetProcessHeap(), 0, entry);
+    }
+    return result;
+}
+
+int64_t ceesafe_host_env_remove(uint8_t const *name, uint64_t name_length) {
+    if (!cee_env_name_ok(name, name_length)) return -(int64_t)EINVAL;
+    char key[4096];
+    memcpy(key, name, (size_t)name_length);
+    key[name_length] = 0;
+    wchar_t wide[4096];
+    if (!cee_win_wide(key, wide, 4096)) return -(int64_t)EINVAL;
+    cee_win_read_variables();
+    size_t n = wcslen(wide);
+    int64_t result = 0;
+    cee_win_variables_enter();
+    if (!SetEnvironmentVariableW(wide, NULL) && GetLastError() != ERROR_ENVVAR_NOT_FOUND) {
+        result = -(int64_t)EINVAL;
+    } else {
+        size_t kept = 0;
+        for (size_t i = 0; i < cee_win_variable_count; i++) {
+            const cee_win_variable *v = &cee_win_variables[i];
+            if (!cee_win_same_name(v->name, v->name_length, wide, n)) cee_win_variables[kept++] = *v;
+        }
+        cee_win_variable_count = kept;
+    }
+    cee_win_variables_leave();
+    return result;
+}
+
+int64_t ceesafe_host_env_list(uint8_t const **names, uint64_t *name_lengths, uint8_t const **values,
+                              uint64_t *value_lengths, uint64_t capacity) {
+    cee_win_read_variables();
+    cee_win_variables_enter();
+    uint64_t count = (uint64_t)cee_win_variable_count;
+    if (count <= capacity) {
+        for (size_t i = 0; i < cee_win_variable_count; i++) {
+            const cee_win_variable *v = &cee_win_variables[i];
+            names[i] = (const uint8_t *)v->entry;
+            name_lengths[i] = (uint64_t)v->entry_name_length;
+            values[i] = (const uint8_t *)v->value;
+            value_lengths[i] = (uint64_t)v->value_length;
+        }
+    }
+    cee_win_variables_leave();
+    return (int64_t)count;
+}
+#elif defined(CEE_COSMOOS) || defined(COSMO_AF_INET)
+/* CosmoOS has no process environment to change or list (ADR 0367 §2.5). */
+int64_t ceesafe_host_env_set(uint8_t const *name, uint64_t name_length, uint8_t const *value, uint64_t value_length) {
+    (void)name; (void)name_length; (void)value; (void)value_length;
+    return -(int64_t)EOPNOTSUPP;
+}
+int64_t ceesafe_host_env_remove(uint8_t const *name, uint64_t name_length) {
+    (void)name; (void)name_length;
+    return -(int64_t)EOPNOTSUPP;
+}
+int64_t ceesafe_host_env_list(uint8_t const **names, uint64_t *name_lengths, uint8_t const **values,
+                              uint64_t *value_lengths, uint64_t capacity) {
+    (void)names; (void)name_lengths; (void)values; (void)value_lengths; (void)capacity;
+    return -(int64_t)EOPNOTSUPP;
+}
+#else
+static char **cee_env_table;    /* the runtime's array, once a change has made one; never freed */
+static size_t cee_env_capacity; /* its slots, the NULL that ends it included */
+
+/* Every array and every text the runtime has made, each linked to the one made before it, so that what is kept for
+   the process's life stays reachable from here: a leak check (LeakSanitizer, Valgrind) finds them all in use. */
+struct cee_env_array {
+    struct cee_env_array *previous;
+    char *slots[];
+};
+struct cee_env_text {
+    struct cee_env_text *previous;
+    char text[];
+};
+static struct cee_env_array *cee_env_arrays;
+static struct cee_env_text *cee_env_texts;
+
+/* The length of the name of `entry` ("NAME=VALUE"); the whole entry when it has no "=". */
+static size_t cee_env_entry_name(const char *entry) {
+    const char *equals = strchr(entry, '=');
+    return equals != NULL ? (size_t)(equals - entry) : strlen(entry);
+}
+
+/* The index of the first entry of `table` named `name`, or -1. */
+static ptrdiff_t cee_env_find(char **table, uint8_t const *name, uint64_t name_length) {
+    for (ptrdiff_t i = 0; table != NULL && table[i] != NULL; i++) {
+        if (cee_env_entry_name(table[i]) == name_length && memcmp(table[i], name, (size_t)name_length) == 0) return i;
+    }
+    return -1;
+}
+
+/* A new array of the runtime's with the entries of `table` that `keep` keeps, and room for `more` beyond them, put in
+   `environ` by one atomic store; false if there is no memory. Under cee_env_lock. The array it replaces is not freed:
+   a reader may be walking it. */
+static bool cee_env_replace(char **table, uint8_t const *drop, uint64_t drop_length, size_t more) {
+    size_t count = 0;
+    while (table != NULL && table[count] != NULL) count++;
+    size_t capacity = (count + more + 1u) * 2u;
+    if (capacity < 32u) capacity = 32u;
+    struct cee_env_array *array =
+        (struct cee_env_array *)calloc(1u, sizeof(struct cee_env_array) + capacity * sizeof(char *));
+    if (array == NULL) return false;
+    array->previous = cee_env_arrays;
+    cee_env_arrays = array;
+    char **made = array->slots;
+    size_t kept = 0;
+    for (size_t i = 0; i < count; i++) {
+        if (drop != NULL && cee_env_entry_name(table[i]) == drop_length &&
+            memcmp(table[i], drop, (size_t)drop_length) == 0) {
+            continue;
+        }
+        made[kept++] = table[i];
+    }
+    cee_env_table = made;
+    cee_env_capacity = capacity;
+    __atomic_store_n(&environ, made, __ATOMIC_RELEASE);
+    return true;
+}
+
+int64_t ceesafe_host_env_set(uint8_t const *name, uint64_t name_length, uint8_t const *value, uint64_t value_length) {
+    if (!cee_env_name_ok(name, name_length) || !cee_env_value_ok(value, value_length)) return -(int64_t)EINVAL;
+    if (value_length > (uint64_t)SIZE_MAX - sizeof(struct cee_env_text) - name_length - 2u) return -(int64_t)ENOMEM;
+    struct cee_env_text *kept =
+        (struct cee_env_text *)malloc(sizeof(struct cee_env_text) + (size_t)(name_length + value_length + 2u));
+    if (kept == NULL) return -(int64_t)ENOMEM;
+    char *entry = kept->text;
+    memcpy(entry, name, (size_t)name_length);
+    entry[name_length] = '=';
+    if (value_length > 0u) memcpy(entry + name_length + 1u, value, (size_t)value_length);
+    entry[name_length + 1u + value_length] = 0;
+    int64_t result = 0;
+    cee_env_enter();
+    char **table = __atomic_load_n(&environ, __ATOMIC_ACQUIRE);
+    if (table != cee_env_table && !cee_env_replace(table, NULL, 0u, 1u)) {
+        result = -(int64_t)ENOMEM; /* the first change copies the array the program started with */
+    } else {
+        table = cee_env_table;
+        ptrdiff_t at = cee_env_find(table, name, name_length);
+        if (at < 0) {
+            size_t count = 0;
+            while (table[count] != NULL) count++;
+            if (count + 1u >= cee_env_capacity) {
+                if (!cee_env_replace(table, NULL, 0u, 1u)) result = -(int64_t)ENOMEM;
+                table = cee_env_table;
+            }
+            if (result == 0) {
+                /* The slot after it is NULL already: the array is zeroed past its entries, and never shrinks in place. */
+                __atomic_store_n(&table[count], entry, __ATOMIC_RELEASE);
+            }
+        } else {
+            __atomic_store_n(&table[at], entry, __ATOMIC_RELEASE);
+        }
+    }
+    if (result == 0) {
+        kept->previous = cee_env_texts;
+        cee_env_texts = kept;
+    }
+    cee_env_leave();
+    if (result != 0) free(kept);
+    return result;
+}
+
+int64_t ceesafe_host_env_remove(uint8_t const *name, uint64_t name_length) {
+    if (!cee_env_name_ok(name, name_length)) return -(int64_t)EINVAL;
+    int64_t result = 0;
+    cee_env_enter();
+    char **table = __atomic_load_n(&environ, __ATOMIC_ACQUIRE);
+    if (cee_env_find(table, name, name_length) >= 0 && !cee_env_replace(table, name, name_length, 0u)) {
+        result = -(int64_t)ENOMEM;
+    }
+    cee_env_leave();
+    return result;
+}
+
+int64_t ceesafe_host_env_list(uint8_t const **names, uint64_t *name_lengths, uint8_t const **values,
+                              uint64_t *value_lengths, uint64_t capacity) {
+    cee_env_enter();
+    char **table = __atomic_load_n(&environ, __ATOMIC_ACQUIRE);
+    uint64_t count = 0;
+    for (size_t i = 0; table != NULL && table[i] != NULL; i++) {
+        const char *entry = table[i];
+        size_t name = cee_env_entry_name(entry);
+        if (entry[name] != '=') continue; /* no value: getenv never finds it either */
+        bool earlier = false;             /* getenv finds the first of two with one name */
+        for (size_t j = 0; j < i && !earlier; j++) {
+            earlier = cee_env_entry_name(table[j]) == name && memcmp(table[j], entry, name) == 0;
+        }
+        if (earlier) continue;
+        if (count < capacity) {
+            names[count] = (const uint8_t *)entry;
+            name_lengths[count] = (uint64_t)name;
+            values[count] = (const uint8_t *)entry + name + 1u;
+            value_lengths[count] = (uint64_t)strlen(entry + name + 1u);
+        }
+        count++;
+    }
+    cee_env_leave();
+    return (int64_t)count;
+}
+#endif
 
 /* 0: nothing there; 1: a file; 2: a directory; 3: something else. Symbolic links are followed. */
 int64_t ceesafe_host_path_kind(uint8_t const *path, uint64_t length) {

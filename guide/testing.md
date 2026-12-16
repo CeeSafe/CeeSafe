@@ -37,7 +37,8 @@ async fn waits() -> Result<void, AsyncError> {
 ```
 
 - **Shape.** A test takes no parameters and returns `void` or `Result<void, E>`. An `Err` is its failure, and so is a
-  panic. It may be `async`.
+  panic. It may be `async`. An `async fn` test is async code, so it cannot call what may block a thread, such as
+  reading a file with `File` (N0295): read files in a plain `@test fn`, or through `Async.blocking`.
 - **Checks.** `Check`'s functions (`isTrue`, `equalU64`, `equalText`, `equalBytes`, `fail`, …) return
   `Result<void, TestFailure>`, so a failed check returns from the test with `?`, destroying what it holds as any return
   does.

@@ -1874,6 +1874,14 @@ bool ceesafe_utf8_valid(const uint8_t *bytes, uint64_t length);
 /* Host services (type-system.md §26.7-§26.10, ADR 0028; lib/std/host.cee): a value >= 0, or a negated errno. The types
  * are written as ceesafec writes lib/std's extern declarations, which repeat them. */
 int64_t ceesafe_host_env(uint8_t const *name, uint64_t length, uint8_t const **value, uint64_t *value_length);
+/* ADR 0367: set, remove and list variables. A name is 1 to 4,095 bytes without NUL or "=", a value has no NUL
+ * (EINVAL). Nothing a reader may hold is freed or rewritten: each text set is kept for the process's life. The list
+ * gives each variable once (the first of two with one name, as getenv finds it), and returns how many there are; it
+ * fills the arrays only when they all fit in `capacity`. EOPNOTSUPP where the system has no environment (CosmoOS). */
+int64_t ceesafe_host_env_set(uint8_t const *name, uint64_t name_length, uint8_t const *value, uint64_t value_length);
+int64_t ceesafe_host_env_remove(uint8_t const *name, uint64_t name_length);
+int64_t ceesafe_host_env_list(uint8_t const **names, uint64_t *name_lengths, uint8_t const **values,
+                              uint64_t *value_lengths, uint64_t capacity);
 int64_t ceesafe_host_path_kind(uint8_t const *path, uint64_t length);
 int64_t ceesafe_host_dir_create(uint8_t const *path, uint64_t length);
 int64_t ceesafe_host_dir_remove(uint8_t const *path, uint64_t length);

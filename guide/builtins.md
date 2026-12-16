@@ -110,8 +110,31 @@ only in the system directories and `PATH` (ADR 0259). The `arguments` of `captur
 `spawn` and `spawnWith` may be a `Vector<OsStringView>` too. `ChildOptions` sets a child's environment:
 `options.setEnvironment("HOME", home)`, `options.removeEnvironment(name)` and `options.clearEnvironment()`.
 
-Environment variables are lib/std's `Environment.variable(name)`, a `StringView?`, and `Environment.variableOs(name)`,
-an `OsStringView?` that also gives a value that is not UTF-8.
+Environment variables are lib/std's `Environment.variable(name)`, a `StringView<static>?`, and
+`Environment.variableOs(name)`, an `OsStringView<static>?` that also gives a value that is not UTF-8. The value is
+static text, so a method may return it whatever it was given. `Environment.setVariable(name, value)` and
+`Environment.removeVariable(name)` change the process's environment (`Result<void, IoError>`), for its own reads, for
+C code's `getenv` and for the children it starts afterwards; `Environment.variables()` lists the variables as
+`EnvironmentVariable`s (`name`, `value`), and `variablesOs()` in the system's encoding (ADR 0367). A view of a value
+stays valid after the variable changes: each text set is kept for the process's life. Set the environment at
+start, before starting threads that read it. In the interpreter the changes and the list are `Unsupported`.
+
+<!-- ceesafe: check -->
+```ceesafe
+fn main() {
+    Environment.setVariable("APP_MODE", "test")!;
+    let mode = Environment.variable("APP_MODE") ?? "none";
+    Environment.removeVariable("APP_MODE")!;
+    Console.writeLine(mode);
+    var count = 0u32;
+    for (v in Environment.variables()!) {
+        count += if (v.name == "APP_MODE") 1 else 0;
+    }
+    Console.writeLine(count);
+}
+```
+
+Built and run, it prints `test`, then `0`: the variable was set, read, and gone from the list.
 
 ```ceesafe
 fn main() {
@@ -431,6 +454,38 @@ true
 "a�"
 97
 65533 (not UTF-8)
+```
+
+### Characters: `Unicode`
+
+A character is a `u32` code point: a character literal (`'é'`) and `TextChar`'s `value` are. lib/core's `Unicode`
+classifies one as Unicode 17.0.0 does, as Rust's `char` methods do (ADR 0368): `isAlphabetic`, `isNumeric` (the
+digits of every script, `²`, `½`, Roman numerals), `isAlphanumeric`, `isWhitespace`, `isLowercase` and
+`isUppercase`, each a `bool`, and `toUppercase` and `toLowercase`, the simple mapping of one code point to one (`ß`
+stays `ß`). `Unicode.version()` is `"17.0.0"`.
+
+```ceesafe
+/// A `$NAME` reference's name: up to the first character that is neither alphanumeric nor `_`.
+fn referenceName(text: StringView) -> StringView {
+    for (ch in text.chars()) {
+        if (!Unicode.isAlphanumeric(ch.value) && ch.value != '_') {
+            return text[..ch.offset];
+        }
+    }
+    return text;
+}
+
+fn main() {
+    Console.writeLine(referenceName("Größe_2 und mehr"));
+    Console.writeLine(Unicode.isNumeric('٣'));
+    Console.writeLine(Unicode.toUppercase('é') == 'É');
+}
+```
+
+```text
+Größe_2
+true
+true
 ```
 
 ### Names for the system: `OsString` and `OsStringView`
@@ -862,6 +917,9 @@ fn everything() -> Result<void, IoError> {
     let ran: Result<i32, IoError> = Process.runWith("true", borrow arguments, options);
     let home: StringView? = Environment.variable("HOME");
     let homeOs: OsStringView? = Environment.variableOs("HOME");
+    let changed: Result<void, IoError> = Environment.setVariable("CEESAFE_GUIDE", "1");
+    let unset: Result<void, IoError> = Environment.removeVariable("CEESAFE_GUIDE");
+    let listed: Result<EnvironmentVariables<static>, IoError> = Environment.variables();
     let given: OsStringView? = Process.argumentOs(0);
     let names: Result<Vector<OsString>, IoError> = Directory.listOs(".");
     return Ok();

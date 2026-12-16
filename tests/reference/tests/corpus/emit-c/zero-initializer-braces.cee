@@ -1,0 +1,50 @@
+// A zero value whose first member is an aggregate, as a member's initializer: GCC's -Wmissing-braces warned at
+// `((Name){0})` there, so the C names the path to the first scalar instead, `{ .f_parts = {0} }`, and leaves the
+// other members to the zero of a designated initializer (c-backend.md §2; found building ceesafec itself, whose
+// `TypeNode.Missing` was such a value).
+
+struct Range {
+    start: u32;
+    count: u32;
+}
+
+struct Name {
+    parts: Range;
+    start: u32;
+}
+
+struct Grid {
+    rows: [[u8; 4]; 2];
+    names: [Name; 2];
+    last: u32;
+}
+
+enum Node {
+    Named(Name),
+    Missing,
+    Laid(Grid),
+}
+
+fn node(k: u32) -> Node {
+    if (k == 1) {
+        return Node.Missing;
+    }
+    if (k == 2) {
+        return Node.Laid(
+            Grid { rows: [[1u8; 4]; 2], names: [Name { parts: Range { start: 1, count: 2 }, start: 3 }; 2], last: 4 },
+        );
+    }
+    return Node.Named(Name { parts: Range { start: 0, count: 0 }, start: 0 });
+}
+
+fn main() -> i32 {
+    var total: u32 = 0;
+    for (k in 0..3u32) {
+        total += match (node(k)) {
+            Node.Named(n) => n.start + n.parts.count,
+            Node.Missing => 10,
+            Node.Laid(g) => g.last + g.rows[1][3] as u32 + g.names[1].parts.count,
+        };
+    }
+    return truncate<i32>(total);
+}

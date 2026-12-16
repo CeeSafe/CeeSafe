@@ -97,6 +97,10 @@
 - [struct ChildInput](#struct-childinput)
 - [struct ChildOutput](#struct-childoutput)
 - [struct Environment](#struct-environment)
+- [struct EnvironmentVariable](#struct-environmentvariable)
+- [struct EnvironmentVariableOs](#struct-environmentvariableos)
+- [struct EnvironmentVariables](#struct-environmentvariables)
+- [struct EnvironmentVariablesOs](#struct-environmentvariablesos)
 - [struct OpenFileLimit](#struct-openfilelimit)
 - [struct ProcessLimits](#struct-processlimits)
 - [struct ProcessMemory](#struct-processmemory)
@@ -4981,12 +4985,14 @@ Safety: the runtime writes at most the buffer's 4096 bytes, during the call only
 ### Environment.variable
 
 ```ceesafe
-public fn variable(name: StringView) -> StringView?
+public fn variable(name: StringView) -> StringView<static>?
 ```
 
-The value of the variable `name` as static text, or null if it is not set or not valid UTF-8.
-Safety: the runtime returns getenv's text, which stays valid and unchanged: CeeSafe has no way to change the
-environment (C code that calls setenv breaks this, as it does in C).
+The value of the variable `name` as static text, or null if it is not set or not valid UTF-8. The text is
+static whatever `name`'s region (ADR 0367): it stays valid after the variable is set again or removed.
+Safety: the runtime returns getenv's text, which it never frees or rewrites: a change of the environment
+(`setVariable`, `removeVariable`) keeps every text it replaces (ADR 0367 §2.3). C code that calls setenv
+breaks this, as it does in C.
 
 ### Environment.variableOs
 
@@ -4996,8 +5002,123 @@ public fn variableOs(name: OsStringView) -> OsStringView<static>?
 
 The value of the variable `name` in the system's encoding (ADR 0257), or null if it is not set. On Windows
 names compare without case.
-Safety: as `variable`; on Windows the runtime's copy of the environment, made once, is kept for the process's
-life.
+Safety: as `variable`; on Windows the runtime's copy of the environment, made once and changed only by
+`setVariable` and `removeVariable`, keeps every text for the process's life.
+
+### Environment.setVariable
+
+```ceesafe
+public fn setVariable(name: OsStringView, value: OsStringView) -> Result<void, IoError>
+```
+
+Sets the variable `name` to `value` for this process, and for the children it starts after (ADR 0367): what
+`variable` and `variables` give from then on, and what C code that calls getenv sees. A name is 1 to 4,095
+bytes with no `=` and no zero byte, a value has no zero byte: otherwise `InvalidInput`, and nothing changes.
+`Unsupported` on CosmoOS and in the interpreter.
+
+The text is kept for the process's life, as every view of the environment is static: each call keeps its
+`name=value`, so a program that sets a variable in a loop holds each value it set. Set the environment at
+start, before the threads that read it: the runtime makes each change whole, so a thread that reads the
+environment meanwhile (CeeSafe's calls, and the C library's own, such as its time zone's) sees it before or
+after, never torn; but C code that itself calls setenv or putenv on another thread is not covered (§2.4).
+Safety: the runtime copies both texts, reading at most their lengths, and frees nothing a view may hold.
+
+### Environment.removeVariable
+
+```ceesafe
+public fn removeVariable(name: OsStringView) -> Result<void, IoError>
+```
+
+Removes the variable `name` from this process's environment, and from that of the children it starts after
+(ADR 0367); nothing if it is not set. A name with `=` or a zero byte, or empty, is `InvalidInput`.
+`Unsupported` on CosmoOS and in the interpreter. A view of its value that the program holds stays valid.
+Safety: the runtime reads at most the name's length, and frees nothing a view may hold.
+
+### Environment.variables
+
+```ceesafe
+public fn variables() -> Result<EnvironmentVariables<static>, IoError>
+```
+
+The variables of the environment as text, as they are at the call (ADR 0367): an iterator of
+`EnvironmentVariable`s, each name once, in the system's order. A variable whose name or value is not UTF-8 is
+left out (`variablesOs` has it). `OutOfMemory` if the list cannot be made; `Unsupported` on CosmoOS and in the
+interpreter.
+
+```ceesafe
+for (v in Environment.variables()?) {
+    Console.writeLine($"{v.name}={v.value}");
+}
+```
+
+### Environment.variablesOs
+
+```ceesafe
+public fn variablesOs() -> Result<EnvironmentVariablesOs<static>, IoError>
+```
+
+The variables of the environment in the system's encoding (ADR 0257), as they are at the call: every one,
+each name once, in the system's order. Otherwise as `variables`.
+
+## struct EnvironmentVariable
+
+```ceesafe
+public struct EnvironmentVariable<region r> {
+    public name: StringView<r>;
+    public value: StringView<r>;
+}
+```
+
+A variable of the environment as text (`Environment.variables()`, ADR 0367). The environment's are
+`EnvironmentVariable<static>`: views of static text, which stay valid after the variable is set again or removed.
+
+## struct EnvironmentVariableOs
+
+```ceesafe
+public struct EnvironmentVariableOs<region r> {
+    public name: OsStringView<r>;
+    public value: OsStringView<r>;
+}
+```
+
+A variable of the environment in the system's encoding (`Environment.variablesOs()`, ADR 0367).
+
+## struct EnvironmentVariables
+
+```ceesafe
+public struct EnvironmentVariables<region r>
+```
+
+The variables of the environment as text, as they were when listed (`Environment.variables()`, ADR 0367).
+
+### EnvironmentVariables.next
+
+```ceesafe
+fn next(borrow mut this) -> EnvironmentVariable<r>?
+```
+
+The next variable whose name and value are UTF-8, or null after the last.
+
+Implements `Iterator<EnvironmentVariable<r>>`.
+
+## struct EnvironmentVariablesOs
+
+```ceesafe
+public struct EnvironmentVariablesOs<region r>
+```
+
+The variables of the environment in the system's encoding, as they were when listed
+(`Environment.variablesOs()`, ADR 0367).
+
+### EnvironmentVariablesOs.next
+
+```ceesafe
+fn next(borrow mut this) -> EnvironmentVariableOs<r>?
+```
+
+The next variable, or null after the last.
+
+Implements `Iterator<EnvironmentVariableOs<r>>`.
 
 ## struct OpenFileLimit
 

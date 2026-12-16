@@ -512,6 +512,8 @@ These functions are part of the compiler and are called by name alone. A functio
 | `embed(path) -> Slice<u8>`, `embedText(path) -> StringView` | The bytes, or the UTF-8 text, of a file of the package, read when the program is compiled. `path` is a string literal, relative to the source file. | A compile error (N0362) for a path that is missing or leads out of the package | [14.1](./ch14-01-build-settings) |
 | `layoutOf<T>() -> Layout` | The size and alignment of the type `T` in bytes, as the fields `size` and `align`. | No | – |
 | `offsetOf<T>(field) -> usize` | The offset in bytes of a field in the struct type `T`. | No | – |
+| `typeId<T>() -> TypeId` | The run-time identity of the type `T`: compared with `==` and usable as a `HashMap` key, the same in every build. `T` may hold no borrows (ADR 0362). | A compile error (N0412) for a type that holds borrows | – |
+| `typeName<T>() -> StringView` | The name of the type `T`, written as error messages write it; inside a generic function, the name of the instance's type (ADR 0362). | No | – |
 | `callerAddress() -> usize` | In the body of an `@export` function: the address its C caller returns to; 0 when CeeSafe code calls the function. | No | – |
 
 ## Where the rest is documented

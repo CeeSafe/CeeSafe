@@ -1,8 +1,8 @@
 # ADR 0364 — Re-exports: `public import` hands a dependency's items on
 
-- Status: **Proposed — implemented** 2026-12-16 on the branch `gap/lang`, asked for by the Laravel for Rust port
-  (CeeSafe/laravel, CEESAFE_GAPS.md; the owner: "Assign sub agents to work on CEESAFE_GAPS.md"). Its questions for the
-  owner are §7.
+- Status: **Accepted** by the owner 2026-12-16 ("Accept and release", with the answers §7 proposes), asked for by the
+  Laravel for Rust port (CeeSafe/laravel, CEESAFE_GAPS.md). Implemented on the branch `gap/lang`; released in
+  0.95.102.
 - Scope: grammar.md §2 (`ImportDecl`), type-system.md §2 (a new paragraph, "Re-exports", and the imports and lookup
   paragraphs), diagnostics.md (N0415, new; N0313's and N0100's wording), the parser and AST (`Unit.publicImports`), the
   AST dump, the formatter, the checker's package model (src/check/packages.cee), the Tree-sitter grammar, the guide's

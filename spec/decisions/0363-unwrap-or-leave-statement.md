@@ -1,8 +1,8 @@
 # ADR 0363 — `a ?? { … };` as a statement: unwrap or leave, the value discarded
 
-- Status: **Proposed — implemented** 2026-12-16 on the branch `gap/lang`, asked for by the Laravel for Rust port
-  (CeeSafe/laravel, CEESAFE_GAPS.md; the owner: "Assign sub agents to work on CEESAFE_GAPS.md"). Its questions for the
-  owner are §6.
+- Status: **Accepted** by the owner 2026-12-16 ("Accept and release", with the answers §6 proposes), asked for by the
+  Laravel for Rust port (CeeSafe/laravel, CEESAFE_GAPS.md). Implemented on the branch `gap/lang`; released in
+  0.95.102.
 - Scope: type-system.md §8 (expression statements), §22.1 (`??`), §15.5 (a pointer from `??` to `let … else` for a
   `Result`); diagnostics.md (N0225's and N0262's wording; N0213 for the new block); the checker
   (src/check/body.cee, src/check/options.cee); the corpus and the guide. No grammar, AST, NIR, interpreter, C backend

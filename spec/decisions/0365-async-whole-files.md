@@ -1,8 +1,8 @@
 # ADR 0365 — Whole-file work in a task: `AsyncFiles.readText`, `writeText`, `list` and the rest
 
-- Status: **Proposed — implemented** 2026-12-16 on the branch `gap/async`, asked for by the Laravel for Rust port
-  (CeeSafe/laravel, CEESAFE_GAPS.md; the owner: "Assign sub agents to work on CEESAFE_GAPS.md"). Its questions for the
-  owner are §6.
+- Status: **Accepted** by the owner 2026-12-16 ("Accept and release", with the answers §6 proposes), asked for by the
+  Laravel for Rust port (CeeSafe/laravel, CEESAFE_GAPS.md). Implemented on the branch `gap/async`; released in
+  0.95.102.
 - Scope: lib/std/async.cee (`AsyncFiles`' whole-file and path operations, `AsyncConsole.writeErrorLine`),
   src/nir/effect_check.cee (N0295's message names what a task uses instead), type-system.md §40.4, spec/api/std.md,
   guide/async.md, guide/for-agents.md, the corpus. No change to the language, the runtime or the C backend.

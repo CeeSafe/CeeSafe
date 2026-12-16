@@ -1,6 +1,6 @@
 id = "ceesafe"
 name = "CeeSafe"
-version = "0.95.101"
+version = "0.95.102"
 schema_version = 1
 authors = ["The CeeSafe authors"]
 description = "The CeeSafe language: syntax highlighting, and diagnostics, hover, go to definition, outline, formatting and quick fixes from ceesafec lsp."
@@ -10,7 +10,7 @@ repository = "https://github.com/CeeSafe/CeeSafe"
 # release's: the release workflow's zed job checks that it has not changed since (docs/release.md).
 [grammars.ceesafe]
 repository = "https://github.com/CeeSafe/CeeSafe"
-rev = "ea7e4cd59712d80611ae9f883db7c2af1d45b79f"
+rev = "831d8491debb41ba43e5fba33928de909dd2f009"
 path = "editors/tree-sitter-ceesafe"
 
 [language_servers.ceesafec]

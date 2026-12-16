@@ -1,8 +1,8 @@
 # ADR 0368 — Unicode's character classes and simple case mappings
 
-- Status: **Proposed — implemented** 2026-12-16 on the branch `gap/envtext`, asked for by the Laravel for Rust port
-  (CeeSafe/laravel, CEESAFE_GAPS.md; the owner: "Assign sub agents to work on CEESAFE_GAPS.md"). Its questions for the
-  owner are §6.
+- Status: **Accepted** by the owner 2026-12-16 ("Accept and release", with the answers §6 proposes), asked for by the
+  Laravel for Rust port (CeeSafe/laravel, CEESAFE_GAPS.md). Implemented on the branch `gap/envtext`; released in
+  0.95.102.
 - Scope: lib/core/unicode.cee (`Unicode`), lib/core/unicode_tables.cee (generated), tools/gen_unicode.py,
   type-system.md §22.7, spec/api/core.md, guide/builtins.md and the corpus. No change to the language or the compiler.
 

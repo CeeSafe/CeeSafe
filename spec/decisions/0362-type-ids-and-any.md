@@ -1,8 +1,8 @@
 # ADR 0362 — Types at run time: `typeId<T>()`, `typeName<T>()` and `Any`
 
-- Status: **Proposed — implemented** 2026-12-16 on the branch `gap/typeid`, asked for by the Laravel for Rust port
-  (CeeSafe/laravel, CEESAFE_GAPS.md; the owner: "Assign sub agents to work on CEESAFE_GAPS.md"). Its questions for
-  the owner are §6.
+- Status: **Accepted** by the owner 2026-12-16 ("Accept and release", with the answers §6 proposes), asked for by the
+  Laravel for Rust port (CeeSafe/laravel, CEESAFE_GAPS.md). Implemented on the branch `gap/typeid`; released in
+  0.95.102.
 - Scope: type-system.md §43 (new), lib/core (`any.cee`: `TypeId`, `Any`, `Downcast`), lib/std (`HashKey` for
   `TypeId`), the checker (two builtins, `src/check/type_ids.cee`; `Any`'s impl made per type), two pointer operations
   on `dyn` values (§2.4, amending type-system.md §27.2 and §34.2), the C backend and the interpreter for them, the

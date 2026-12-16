@@ -1,8 +1,8 @@
 # ADR 0367 — Setting, removing and listing environment variables
 
-- Status: **Proposed — implemented** 2026-12-16 on the branch `gap/envtext`, asked for by the Laravel for Rust port
-  (CeeSafe/laravel, CEESAFE_GAPS.md; the owner: "Assign sub agents to work on CEESAFE_GAPS.md"). Its questions for the
-  owner are §6.
+- Status: **Accepted** by the owner 2026-12-16 ("Accept and release", with the answers §6 proposes), asked for by the
+  Laravel for Rust port (CeeSafe/laravel, CEESAFE_GAPS.md). Implemented on the branch `gap/envtext`; released in
+  0.95.102.
 - Scope: lib/std/host.cee (`Environment.setVariable`, `removeVariable`, `variables`, `variablesOs`,
   `EnvironmentVariable`, `EnvironmentVariableOs`, `EnvironmentVariables`, `EnvironmentVariablesOs`; `variable`'s
   result type), runtime/hosted/ceesafe_rt_io.c (`ceesafe_host_env_set`, `_remove`, `_list`; the Windows table),

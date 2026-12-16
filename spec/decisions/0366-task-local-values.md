@@ -1,8 +1,8 @@
 # ADR 0366 — Task-local values: `TaskLocal<T>`, `scope` and `with`
 
-- Status: **Proposed — implemented** 2026-12-16 on the branch `gap/async`, asked for by the Laravel for Rust port
-  (CeeSafe/laravel, CEESAFE_GAPS.md; the owner: "Assign sub agents to work on CEESAFE_GAPS.md"). Its questions for the
-  owner are §7.
+- Status: **Accepted** by the owner 2026-12-16 ("Accept and release", with the answers §7 proposes), asked for by the
+  Laravel for Rust port (CeeSafe/laravel, CEESAFE_GAPS.md). Implemented on the branch `gap/async`; released in
+  0.95.102.
 - Scope: lib/std/task_local.cee (new: `TaskLocal<T>`), runtime/hosted/ceesafe_rt_async.c and rt.h (a task's list of
   bindings, `ceesafe_task_locals`, `ceesafe_task_locals_set`), lib/core/async.cee (`TaskSetRecord`'s size),
   src/backend/c_async.cee (the task slot's size), src/interpreter/io.cee (the same lists in the interpreter),

@@ -1,8 +1,8 @@
 # ADR 0370 — `import`, `public`, `internal` and `private` are names where no declaration begins
 
-- Status: **Proposed — implemented** 2026-12-16 on the branch `gap/lang`, asked for by the Laravel for Rust port
-  (CeeSafe/laravel, CEESAFE_GAPS.md; the owner: "Assign sub agents to work on CEESAFE_GAPS.md"). Its questions for the
-  owner are §6.
+- Status: **Accepted** by the owner 2026-12-16 ("Accept and release", with the answers §6 proposes), asked for by the
+  Laravel for Rust port (CeeSafe/laravel, CEESAFE_GAPS.md). Implemented on the branch `gap/lang`; released in
+  0.95.102.
 - Scope: grammar.md §1.3 (the contextual words), the lexer (src/syntax/lexer.cee), the Tree-sitter grammar (a field's
   name), the corpus and the guide. No change to the parser's rules, the AST, the checker or the backends.
 

@@ -108,7 +108,87 @@ fn appendZeroValue(c: borrow Checker, out: borrow mut Vector<u8>, t: u32) -> Res
     }
     appendText(out, "((")?;
     appendCTypeName(c, out, t)?;
-    return appendText(out, "){0})");
+    out.push(')')?;
+    appendZeroBody(c, out, t)?;
+    return out.push(')');
+}
+
+/// The initializer list of a zero of aggregate `t` (ZeroBody): `{0}` where `t`'s first member is a scalar, else the
+/// path to its first scalar by designators, `{ .f_parts = {0} }`, `{ .e = { { .f_a = {0} } } }` for an array of such
+/// structs. `{0}` would reach that scalar by brace elision, which GCC's -Wmissing-braces accepts only where the
+/// literal is not itself a member's initializer, and an inner `{{0}}` would leave the members after it to
+/// -Wmissing-field-initializers; a designated list is neither.
+fn appendZeroBody(c: borrow Checker, out: borrow mut Vector<u8>, t: u32) -> Result<void, AllocError> {
+    if (zeroBraceDepth(c, t) <= 1) {
+        return appendText(out, "{0}");
+    }
+    if (c.types.is(t, TypeKind.Array)) {
+        let element = c.types.info(t).element;
+        appendText(out, "{ .e = ")?;
+        if (sameText(localZero(c, element).bytes(), "{0}")) {
+            appendText(out, "{ ")?;
+            appendZeroBody(c, out, element)?;
+            appendText(out, " }")?;
+        } else {
+            appendText(out, "{0}")?;
+        }
+        return appendText(out, " }");
+    }
+    if (c.types.is(t, TypeKind.StableVector)) {
+        return appendText(out, "{ .chunks = {0} }");
+    }
+    if (c.types.is(t, TypeKind.Lanes)) {
+        return appendText(out, "{ .l = {0} }");
+    }
+    let first = c.types.structs[c.types.info(t).structDef as usize].fields[0];
+    appendText(out, "{ .")?;
+    appendFieldName(c, out, first)?;
+    appendText(out, " = ")?;
+    appendZeroBody(c, out, c.types.fields[first as usize].typ)?;
+    return appendText(out, " }");
+}
+
+/// The aggregates from aggregate `t` to its first scalar, through each first member (ZeroBraces): as zeroElisionDepth
+/// walks them, but exact for the runtime's types. 1 where `{0}` sets that scalar with no brace elision. A type a C
+/// header defines counts as 1: its layout is unknown here, and its zero is `{0}` as before.
+fn zeroBraceDepth(c: borrow Checker, t: u32) -> u32 {
+    var depth = 0u32;
+    var at = t;
+    while (depth < 4 * zeroElisionLimit()) {
+        if (c.types.info(at).enumDef != none()) {
+            return depth + 1; // its tag, or a niche optional's pointer
+        }
+        if (c.types.is(at, TypeKind.Array)) {
+            depth += 2; // `struct { T e[N]; }`
+            at = c.types.info(at).element;
+            continue;
+        }
+        if (c.types.is(at, TypeKind.StableVector) || c.types.is(at, TypeKind.Lanes)) {
+            return depth + 2; // `void *chunks[…]`, `uint32_t l[4]`
+        }
+        if (c.types.is(at, TypeKind.Struct)) {
+            let s = c.types.info(at).structDef;
+            if (s == none() || isImportedStruct(c, at)) {
+                return depth + 1;
+            }
+            let fields = borrow c.types.structs[s as usize].fields;
+            if (fields.length == 0) {
+                return depth + 1; // `uint8_t cee_empty`
+            }
+            let first = c.types.fields[fields[0] as usize].typ;
+            if (isReprCStruct(c, at) && atomicFieldInteger(c, first) != none()) {
+                return depth + 1; // a @repr(C) struct's atomic member is its integer
+            }
+            depth += 1;
+            at = first;
+            continue;
+        }
+        if (sameText(localZero(c, at).bytes(), "{0}")) {
+            return depth + 1; // a vector, slice, slot map, box or region: a pointer first
+        }
+        return depth;
+    }
+    return depth;
 }
 
 /// A value of an enum's variant without a payload, `index` its tag (UnitValue, ADR 0247 §2.1). Tag 0 is `{0}`, which

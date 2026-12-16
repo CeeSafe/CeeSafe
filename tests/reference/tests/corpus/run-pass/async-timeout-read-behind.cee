@@ -9,10 +9,15 @@
 // delivers loopback bytes from its network thread, not within the write, and 100 attempts back to back ended before
 // they came (the test printed 2 there).
 
-/// Waits `ms` milliseconds on the clock, in the thread and outside the executor.
+/// Waits `ms` milliseconds on the clock, in the thread and outside the executor, or 100 000 turns. The interpreter's
+/// clock is virtual and moves only when a task waits (type-system.md §40.8), so there the turns end the loop: without
+/// them it never ended when the bytes missed the first attempt. They take real time, in which the bytes arrive.
 fn spin(ms: u64) {
     let end = Timer.now() + ms;
-    while (Timer.now() < end) {}
+    var turns = 0u32;
+    while (Timer.now() < end && turns < 100000) {
+        turns += 1;
+    }
 }
 
 async fn attempt(stream: borrow AsyncTcpStream, buffer: borrow mut [u8; 64], ms: u64) -> Result<usize, AsyncError> {

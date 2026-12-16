@@ -110,8 +110,31 @@ only in the system directories and `PATH` (ADR 0259). The `arguments` of `captur
 `spawn` and `spawnWith` may be a `Vector<OsStringView>` too. `ChildOptions` sets a child's environment:
 `options.setEnvironment("HOME", home)`, `options.removeEnvironment(name)` and `options.clearEnvironment()`.
 
-Environment variables are lib/std's `Environment.variable(name)`, a `StringView?`, and `Environment.variableOs(name)`,
-an `OsStringView?` that also gives a value that is not UTF-8.
+Environment variables are lib/std's `Environment.variable(name)`, a `StringView<static>?`, and
+`Environment.variableOs(name)`, an `OsStringView<static>?` that also gives a value that is not UTF-8. The value is
+static text, so a method may return it whatever it was given. `Environment.setVariable(name, value)` and
+`Environment.removeVariable(name)` change the process's environment (`Result<void, IoError>`), for its own reads, for
+C code's `getenv` and for the children it starts afterwards; `Environment.variables()` lists the variables as
+`EnvironmentVariable`s (`name`, `value`), and `variablesOs()` in the system's encoding (ADR 0367). A view of a value
+stays valid after the variable changes: each text set is kept for the process's life. Set the environment at
+start, before starting threads that read it. In the interpreter the changes and the list are `Unsupported`.
+
+<!-- ceesafe: check -->
+```ceesafe
+fn main() {
+    Environment.setVariable("APP_MODE", "test")!;
+    let mode = Environment.variable("APP_MODE") ?? "none";
+    Environment.removeVariable("APP_MODE")!;
+    Console.writeLine(mode);
+    var count = 0u32;
+    for (v in Environment.variables()!) {
+        count += if (v.name == "APP_MODE") 1 else 0;
+    }
+    Console.writeLine(count);
+}
+```
+
+Built and run, it prints `test`, then `0`: the variable was set, read, and gone from the list.
 
 ```ceesafe
 fn main() {
@@ -433,29 +456,6 @@ true
 65533 (not UTF-8)
 ```
 
-### Names for the system: `OsString` and `OsStringView`
-
-A file name, a program's argument or an environment variable is bytes on Linux, macOS and FreeBSD, and UTF-16 on
-Windows; neither need be UTF-8. lib/core's `OsString` (owned) and `OsStringView` (borrowed) hold a name in the
-system's encoding: the bytes on POSIX, and WTF-8 on Windows (UTF-8, in which an unpaired surrogate keeps its three
-bytes). UTF-8 text is the same bytes in both, so text becomes a name with no copy (ADR 0257, type-system.md §22.6).
-
-A function that takes an `OsStringView` takes a string literal, a `StringView` or a `String` too, as every path of
-`File` and `Directory` does. Nothing converts a name to text silently:
-
-| Member | Type |
-|---|---|
-| `OsStringView.fromText(text)`, `fromBytes(bytes)`, `fromByteString(v)` | a view of the bytes, no copy |
-| `OsString.create()`, `fromString(s)`, `fromBytes(v)`, `fromByteString(b)`, `intoBytes()`, `intoByteString()` | the buffer taken or given back, no copy |
-| `OsString.fromText(text)`, `copyOf(bytes)`, `o.clone()`, `v.toOsString()` | `Result<OsString, AllocError>`, a copy |
-| `toUtf8()`, `isUtf8()`, `o.intoString()` | `StringView?` with no copy when the bytes are UTF-8; `Result<String, OsString>` |
-| `toUtf8Lossy()` | a `String`, U+FFFD for each surrogate and each bad sequence |
-| `OsString.fromWide(units)`, `toWide()`, `isWtf8()` | Windows' UTF-16, on every system |
-| `o.append(name)`, `appendBytes(bytes)`, `appendByte(b)`, `clear()` | build a path: `Result<void, AllocError>` |
-| `Directory.listOs(path)`, `Directory.currentOs()`, `Process.executableOs()` | the names as `OsString`s, none refused |
-
-```ceesafe
-fn main() {
 ### Characters: `Unicode`
 
 A character is a `u32` code point: a character literal (`'é'`) and `TextChar`'s `value` are. lib/core's `Unicode`
@@ -488,6 +488,29 @@ true
 true
 ```
 
+### Names for the system: `OsString` and `OsStringView`
+
+A file name, a program's argument or an environment variable is bytes on Linux, macOS and FreeBSD, and UTF-16 on
+Windows; neither need be UTF-8. lib/core's `OsString` (owned) and `OsStringView` (borrowed) hold a name in the
+system's encoding: the bytes on POSIX, and WTF-8 on Windows (UTF-8, in which an unpaired surrogate keeps its three
+bytes). UTF-8 text is the same bytes in both, so text becomes a name with no copy (ADR 0257, type-system.md §22.6).
+
+A function that takes an `OsStringView` takes a string literal, a `StringView` or a `String` too, as every path of
+`File` and `Directory` does. Nothing converts a name to text silently:
+
+| Member | Type |
+|---|---|
+| `OsStringView.fromText(text)`, `fromBytes(bytes)`, `fromByteString(v)` | a view of the bytes, no copy |
+| `OsString.create()`, `fromString(s)`, `fromBytes(v)`, `fromByteString(b)`, `intoBytes()`, `intoByteString()` | the buffer taken or given back, no copy |
+| `OsString.fromText(text)`, `copyOf(bytes)`, `o.clone()`, `v.toOsString()` | `Result<OsString, AllocError>`, a copy |
+| `toUtf8()`, `isUtf8()`, `o.intoString()` | `StringView?` with no copy when the bytes are UTF-8; `Result<String, OsString>` |
+| `toUtf8Lossy()` | a `String`, U+FFFD for each surrogate and each bad sequence |
+| `OsString.fromWide(units)`, `toWide()`, `isWtf8()` | Windows' UTF-16, on every system |
+| `o.append(name)`, `appendBytes(bytes)`, `appendByte(b)`, `clear()` | build a path: `Result<void, AllocError>` |
+| `Directory.listOs(path)`, `Directory.currentOs()`, `Process.executableOs()` | the names as `OsString`s, none refused |
+
+```ceesafe
+fn main() {
     let raw = [0x61u8, 0xFF, 0x62];
     var name = OsString.fromText("dir/")!;
     name.appendBytes(raw[..])!;
@@ -894,6 +917,9 @@ fn everything() -> Result<void, IoError> {
     let ran: Result<i32, IoError> = Process.runWith("true", borrow arguments, options);
     let home: StringView? = Environment.variable("HOME");
     let homeOs: OsStringView? = Environment.variableOs("HOME");
+    let changed: Result<void, IoError> = Environment.setVariable("CEESAFE_GUIDE", "1");
+    let unset: Result<void, IoError> = Environment.removeVariable("CEESAFE_GUIDE");
+    let listed: Result<EnvironmentVariables<static>, IoError> = Environment.variables();
     let given: OsStringView? = Process.argumentOs(0);
     let names: Result<Vector<OsString>, IoError> = Directory.listOs(".");
     return Ok();

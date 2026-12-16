@@ -23811,7 +23811,9 @@ static void cee_wl_cairo_plugin(void) {
             return;
         }
     }
-    setenv("LIBDECOR_PLUGIN_DIR", folder, 1);
+    /* Through the runtime, whose changes free nothing a reader may hold (ADR 0367). */
+    (void)ceesafe_host_env_set((const uint8_t *)"LIBDECOR_PLUGIN_DIR", 19u, (const uint8_t *)folder,
+                               (uint64_t)strlen(folder));
 }
 
 static void cee_wl_decor_error(void *context, int error, const char *message) {
@@ -24115,7 +24117,9 @@ static int cee_wl_open(struct cee_window *w, const char *title) {
         cee_wl_cairo_plugin();
         /* Should libdecor still take its GTK plugin, GTK's accessibility bridge would make this process a second
            application for readers beside the runtime's own (ADR 0164 §11). */
-        setenv("NO_AT_BRIDGE", "1", 0);
+        if (getenv("NO_AT_BRIDGE") == NULL) {
+            (void)ceesafe_host_env_set((const uint8_t *)"NO_AT_BRIDGE", 12u, (const uint8_t *)"1", 1u); /* ADR 0367 */
+        }
         cee_wls.decor = cee_wl.decor_new(cee_wls.display, &cee_wl_decor_interface);
     }
     if (cee_wls.decor != NULL && !bare) {
@@ -24163,7 +24167,7 @@ static int cee_wl_open(struct cee_window *w, const char *title) {
         cee_wl.marshal_flags(cee_wls.activation, 2 /* activate */, NULL, 1, 0, token, ww->surface);
         cee_wl.flush(cee_wls.display);
     }
-    unsetenv("XDG_ACTIVATION_TOKEN");
+    (void)ceesafe_host_env_remove((const uint8_t *)"XDG_ACTIVATION_TOKEN", 20u); /* ADR 0367 */
     size_t title_length = strlen(title);
     n->title = (char *)ceesafe_platform_alloc(title_length + 1u);
     if (n->title != NULL) {

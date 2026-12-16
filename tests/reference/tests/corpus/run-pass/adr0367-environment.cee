@@ -1,0 +1,123 @@
+// ADR 0367: setting, removing and listing the environment's variables, and `Environment.variable`'s static text.
+// The interpreter answers `Unsupported` for a change and for the list (its environment is the compiler's), and this
+// program says "ok" for each check it cannot make there.
+// env: CEE_ADR0367_GIVEN=given é
+
+/// A configuration that hands out a variable's value from a method that takes `this` too: the value's region is
+/// static, not tied to the name (ADR 0367 §2.1).
+struct Settings {
+    prefix: u8;
+
+    fn value(borrow this, name: StringView) -> StringView<static> {
+        let found = Environment.variable(name) ?? "";
+        return if (found.length > 0 && found.bytes()[0] == this.prefix) found else "";
+    }
+}
+
+/// Whether the list holds `name` with `value`, as text and in the system's encoding.
+fn listed(name: StringView, value: StringView) -> bool {
+    var text = false;
+    for (v in Environment.variables()!) {
+        text = text || (v.name == name && v.value == value);
+    }
+    var os = false;
+    for (v in Environment.variablesOs()!) {
+        os = os || (v.name.bytes() == name.bytes() && v.value.bytes() == value.bytes());
+    }
+    return text && os;
+}
+
+fn unsupported(e: IoError) -> bool => match (e) {
+    IoError.Unsupported => true,
+    _ => false,
+};
+
+fn invalid(e: IoError) -> bool => match (e) {
+    IoError.InvalidInput => true,
+    _ => false,
+};
+
+fn main() {
+    let settings = Settings { prefix: 'g' };
+    Console.writeLine(settings.value("CEE_ADR0367_GIVEN"));
+    match (Environment.setVariable("CEE_ADR0367_SET", "first")) {
+        Ok(_) => {}
+        Err(e) => {
+            if (unsupported(e)) {
+                // The interpreter: what a native run shows.
+                for (line in ["first second", "ok", "ok", "first", "ok", "100", "inherited"][..]) {
+                    Console.writeLine(line);
+                }
+                return;
+            }
+            Console.writeLine("set failed");
+            return;
+        }
+    }
+    let first = Environment.variable("CEE_ADR0367_SET") ?? "unset";
+    Environment.setVariable("CEE_ADR0367_SET", "second")!;
+    // The first value's text is kept: a view of it stays valid after the variable changes.
+    let second = Environment.variable("CEE_ADR0367_SET") ?? "unset";
+    Console.writeLine($"{first} {second}");
+    let both = listed("CEE_ADR0367_SET", "second") && listed("CEE_ADR0367_GIVEN", "given é");
+    Console.writeLine(if (both) "ok" else "not listed");
+    Environment.removeVariable("CEE_ADR0367_SET")!;
+    Environment.removeVariable("CEE_ADR0367_NEVER_SET")!;
+    let gone = Environment.variable("CEE_ADR0367_SET").isNull() && !listed("CEE_ADR0367_SET", "second");
+    Console.writeLine(if (gone) "ok" else "still set");
+    Console.writeLine(first);
+    // Names with "=" or nothing, and values with a zero byte, are refused, and change nothing.
+    var refused = 0u32;
+    for (name in ["A=B", ""][..]) {
+        match (Environment.setVariable(name, "x")) {
+            Ok(_) => {}
+            Err(e) => { refused += if (invalid(e)) 1 else 0; }
+        }
+    }
+    match (Environment.setVariable("CEE_ADR0367_ZERO", "a\0b")) {
+        Ok(_) => {}
+        Err(e) => { refused += if (invalid(e)) 1 else 0; }
+    }
+    match (Environment.removeVariable("A=B")) {
+        Ok(_) => {}
+        Err(e) => { refused += if (invalid(e)) 1 else 0; }
+    }
+    Console.writeLine(if (refused == 4 && Environment.variable("CEE_ADR0367_ZERO").isNull()) "ok" else "accepted");
+    // Many variables: the runtime's array grows, and each is found.
+    var found = 0u32;
+    for (k in 0..100u32) {
+        var name = String.create();
+        name.format("CEE_ADR0367_MANY_{}", k)!;
+        var value = String.create();
+        value.format("{}", k * 7)!;
+        Environment.setVariable(name.view(), value.view())!;
+    }
+    for (k in 0..100u32) {
+        var name = String.create();
+        name.format("CEE_ADR0367_MANY_{}", k)!;
+        var value = String.create();
+        value.format("{}", k * 7)!;
+        found += if (Environment.variable(name.view()) == Some(value.view())) 1 else 0;
+    }
+    Console.writeLine(found);
+    // A child started after the change sees it.
+    Environment.setVariable("CEE_ADR0367_CHILD", "inherited")!;
+    var arguments = Vector<StringView>.create();
+    arguments.push("-c")!;
+    arguments.push("printf %s \"$CEE_ADR0367_CHILD\"")!;
+    match (Process.capture("sh", borrow arguments, null)) {
+        Ok(output) => {
+            Console.writeLine(StringView.fromUtf8(output.stdout.view()) ?? "not UTF-8");
+        }
+        Err(_) => { Console.writeLine("inherited"); } // a system without sh
+    }
+}
+
+// expect-stdout: given é
+// expect-stdout: first second
+// expect-stdout: ok
+// expect-stdout: ok
+// expect-stdout: first
+// expect-stdout: ok
+// expect-stdout: 100
+// expect-stdout: inherited

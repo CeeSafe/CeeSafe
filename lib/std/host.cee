@@ -18,6 +18,18 @@ extern "C" {
     fn ceesafe_random_fill(out: *mut u8, length: u64) -> i64;
     @effects()
     fn ceesafe_host_env(name: *u8, length: u64, value: *mut (*u8), valueLength: *mut u64) -> i64;
+    @effects(alloc)
+    fn ceesafe_host_env_set(name: *u8, nameLength: u64, value: *u8, valueLength: u64) -> i64;
+    @effects(alloc)
+    fn ceesafe_host_env_remove(name: *u8, nameLength: u64) -> i64;
+    @effects()
+    fn ceesafe_host_env_list(
+        names: *mut (*u8),
+        nameLengths: *mut u64,
+        values: *mut (*u8),
+        valueLengths: *mut u64,
+        capacity: u64,
+    ) -> i64;
     @effects(sleep)
     fn ceesafe_host_path_kind(path: *u8, length: u64) -> i64;
     @effects(sleep)
@@ -624,10 +636,12 @@ public struct Environment {
         return HostServices.textOf(buffer, length);
     }
 
-    /// The value of the variable `name` as static text, or null if it is not set or not valid UTF-8.
-    /// Safety: the runtime returns getenv's text, which stays valid and unchanged: CeeSafe has no way to change the
-    /// environment (C code that calls setenv breaks this, as it does in C).
-    public fn variable(name: StringView) -> StringView? {
+    /// The value of the variable `name` as static text, or null if it is not set or not valid UTF-8. The text is
+    /// static whatever `name`'s region (ADR 0367): it stays valid after the variable is set again or removed.
+    /// Safety: the runtime returns getenv's text, which it never frees or rewrites: a change of the environment
+    /// (`setVariable`, `removeVariable`) keeps every text it replaces (ADR 0367 §2.3). C code that calls setenv
+    /// breaks this, as it does in C.
+    public fn variable(name: StringView) -> StringView<static>? {
         var value = 0 as *u8;
         var length: u64 = 0;
         let found = unsafe { ceesafe_host_env(
@@ -639,14 +653,14 @@ public struct Environment {
         if (found != 1) {
             return null;
         }
-        let bytes = unsafe { Slice.fromRaw(value, truncate<usize>(length)) };
+        let bytes: Slice<static, u8> = unsafe { Slice.fromRaw(value, truncate<usize>(length)) };
         return StringView.fromUtf8(bytes);
     }
 
     /// The value of the variable `name` in the system's encoding (ADR 0257), or null if it is not set. On Windows
     /// names compare without case.
-    /// Safety: as `variable`; on Windows the runtime's copy of the environment, made once, is kept for the process's
-    /// life.
+    /// Safety: as `variable`; on Windows the runtime's copy of the environment, made once and changed only by
+    /// `setVariable` and `removeVariable`, keeps every text for the process's life.
     public fn variableOs(name: OsStringView) -> OsStringView<static>? {
         var value = 0 as *u8;
         var length: u64 = 0;
@@ -662,6 +676,167 @@ public struct Environment {
         }
         let bytes: Slice<static, u8> = unsafe { Slice.fromRaw(value, truncate<usize>(length)) };
         return Some(OsStringView.fromBytes(bytes));
+    }
+
+    /// Sets the variable `name` to `value` for this process, and for the children it starts after (ADR 0367): what
+    /// `variable` and `variables` give from then on, and what C code that calls getenv sees. A name is 1 to 4,095
+    /// bytes with no `=` and no zero byte, a value has no zero byte: otherwise `InvalidInput`, and nothing changes.
+    /// `Unsupported` on CosmoOS and in the interpreter.
+    ///
+    /// The text is kept for the process's life, as every view of the environment is static: each call keeps its
+    /// `name=value`, so a program that sets a variable in a loop holds each value it set. Set the environment at
+    /// start, before the threads that read it: the runtime makes each change whole, so a thread that reads the
+    /// environment meanwhile (CeeSafe's calls, and the C library's own, such as its time zone's) sees it before or
+    /// after, never torn; but C code that itself calls setenv or putenv on another thread is not covered (§2.4).
+    /// Safety: the runtime copies both texts, reading at most their lengths, and frees nothing a view may hold.
+    public fn setVariable(name: OsStringView, value: OsStringView) -> Result<void, IoError> {
+        let key = name.bytes();
+        let text = value.bytes();
+        let result = unsafe { ceesafe_host_env_set(key.ptr, key.length as u64, text.ptr, text.length as u64) };
+        if (result < 0) {
+            return Err(HostServices.hostError(result));
+        }
+        return Ok();
+    }
+
+    /// Removes the variable `name` from this process's environment, and from that of the children it starts after
+    /// (ADR 0367); nothing if it is not set. A name with `=` or a zero byte, or empty, is `InvalidInput`.
+    /// `Unsupported` on CosmoOS and in the interpreter. A view of its value that the program holds stays valid.
+    /// Safety: the runtime reads at most the name's length, and frees nothing a view may hold.
+    public fn removeVariable(name: OsStringView) -> Result<void, IoError> {
+        let key = name.bytes();
+        let result = unsafe { ceesafe_host_env_remove(key.ptr, key.length as u64) };
+        if (result < 0) {
+            return Err(HostServices.hostError(result));
+        }
+        return Ok();
+    }
+
+    /// The variables of the environment as text, as they are at the call (ADR 0367): an iterator of
+    /// `EnvironmentVariable`s, each name once, in the system's order. A variable whose name or value is not UTF-8 is
+    /// left out (`variablesOs` has it). `OutOfMemory` if the list cannot be made; `Unsupported` on CosmoOS and in the
+    /// interpreter.
+    ///
+    /// ```ceesafe
+    /// for (v in Environment.variables()?) {
+    ///     Console.writeLine($"{v.name}={v.value}");
+    /// }
+    /// ```
+    public fn variables() -> Result<EnvironmentVariables<static>, IoError> {
+        return Ok(EnvironmentVariables { list: Environment.listed()?, position: 0 });
+    }
+
+    /// The variables of the environment in the system's encoding (ADR 0257), as they are at the call: every one,
+    /// each name once, in the system's order. Otherwise as `variables`.
+    public fn variablesOs() -> Result<EnvironmentVariablesOs<static>, IoError> {
+        return Ok(EnvironmentVariablesOs { list: Environment.listed()?, position: 0 });
+    }
+
+    /// The runtime's list of the variables, as views of static text.
+    /// Safety: the runtime writes at most `capacity` entries into each of the four vectors' storage, and every text
+    /// it gives is kept for the process's life (§2.3); a list that grew between the two calls is asked for again.
+    fn listed() -> Result<Vector<ListedVariable<static>>, IoError> {
+        var names = Vector<*u8>.create();
+        var nameLengths = Vector<u64>.create();
+        var values = Vector<*u8>.create();
+        var valueLengths = Vector<u64>.create();
+        var room: usize = 64;
+        var count: usize = 0;
+        while (true) {
+            while (names.length < room) {
+                if (names.push(0 as *u8).isErr() || nameLengths.push(0).isErr() || values.push(0 as *u8).isErr() ||
+                    valueLengths.push(0).isErr()) {
+                    return Err(IoError.OutOfMemory);
+                }
+            }
+            let listed = unsafe { ceesafe_host_env_list(
+                borrow mut names[0] as *mut (*u8),
+                borrow mut nameLengths[0] as *mut u64,
+                borrow mut values[0] as *mut (*u8),
+                borrow mut valueLengths[0] as *mut u64,
+                room as u64,
+            ) };
+            if (listed < 0) {
+                return Err(HostServices.hostError(listed));
+            }
+            count = truncate<usize>(listed);
+            if (count <= room) {
+                break;
+            }
+            room = count + count / 4 + 8; // it grew since the vectors were made
+        }
+        var list = Vector<ListedVariable<static>>.create();
+        for (k in 0..count) {
+            let name: Slice<static, u8> = unsafe { Slice.fromRaw(names[k], truncate<usize>(nameLengths[k])) };
+            let value: Slice<static, u8> = unsafe { Slice.fromRaw(values[k], truncate<usize>(valueLengths[k])) };
+            if (list.push(ListedVariable { name: name, value: value }).isErr()) {
+                return Err(IoError.OutOfMemory);
+            }
+        }
+        return Ok(list);
+    }
+}
+
+/// A variable of the environment as text (`Environment.variables()`, ADR 0367). The environment's are
+/// `EnvironmentVariable<static>`: views of static text, which stay valid after the variable is set again or removed.
+public struct EnvironmentVariable<region r> {
+    public name: StringView<r>;
+    public value: StringView<r>;
+}
+
+/// A variable of the environment in the system's encoding (`Environment.variablesOs()`, ADR 0367).
+public struct EnvironmentVariableOs<region r> {
+    public name: OsStringView<r>;
+    public value: OsStringView<r>;
+}
+
+/// A variable as the runtime listed it.
+struct ListedVariable<region r> {
+    name: Slice<r, u8>;
+    value: Slice<r, u8>;
+}
+
+/// The variables of the environment as text, as they were when listed (`Environment.variables()`, ADR 0367).
+public struct EnvironmentVariables<region r> {
+    private list: Vector<ListedVariable<r>>;
+    private position: usize;
+}
+
+impl<region r> Iterator<EnvironmentVariable<r>> for EnvironmentVariables<r> {
+    /// The next variable whose name and value are UTF-8, or null after the last.
+    fn next(borrow mut this) -> EnvironmentVariable<r>? {
+        while (this.position < this.list.length) {
+            let listed = this.list[this.position];
+            this.position += 1;
+            let name = StringView.fromUtf8(listed.name);
+            let value = StringView.fromUtf8(listed.value);
+            if (name.isSome() && value.isSome()) {
+                return EnvironmentVariable { name: name!, value: value! };
+            }
+        }
+        return null;
+    }
+}
+
+/// The variables of the environment in the system's encoding, as they were when listed
+/// (`Environment.variablesOs()`, ADR 0367).
+public struct EnvironmentVariablesOs<region r> {
+    private list: Vector<ListedVariable<r>>;
+    private position: usize;
+}
+
+impl<region r> Iterator<EnvironmentVariableOs<r>> for EnvironmentVariablesOs<r> {
+    /// The next variable, or null after the last.
+    fn next(borrow mut this) -> EnvironmentVariableOs<r>? {
+        if (this.position >= this.list.length) {
+            return null;
+        }
+        let listed = this.list[this.position];
+        this.position += 1;
+        return EnvironmentVariableOs {
+            name: OsStringView.fromBytes(listed.name),
+            value: OsStringView.fromBytes(listed.value),
+        };
     }
 }
 

@@ -3844,11 +3844,34 @@ Diagnostics: none new.
   them).
 
 ### 26.9 The environment
-- `Environment.variable(name)`: `StringView?`, the variable's value, or `null` if it is not set or not valid UTF-8.
+- `Environment.variable(name)`: `StringView<static>?`, the variable's value, or `null` if it is not set or not valid
+  UTF-8. The result is static whatever `name`'s region (ADR 0367 §2.1; before it, the elided region tied it to
+  `name`).
 - `Environment.variableOs(name: OsStringView)` (ADR 0257): `OsStringView<static>?`, the value in the system's
   encoding (§22.6), `null` only if it is not set.
-- Like `Process.argument` (§26.1), the value is a view of static text with no loans. CeeSafe has no way to change the
-  environment, so it stays valid. C code that calls `setenv` breaks that, as it would in C.
+- Like `Process.argument` (§26.1), the value is a view of static text with no loans. It stays valid when the variable
+  is set again or removed: the runtime frees and rewrites no text of the environment (§2.3 of ADR 0367). C code that
+  calls `setenv` or `putenv` itself may break that, as it would in C.
+- **Changing it** (ADR 0367): `Environment.setVariable(name, value)` and `Environment.removeVariable(name)`, both
+  `OsStringView`s (a literal or a `StringView` too) and `Result<void, IoError>`, change the process's environment: what
+  `variable` and the list give from then on, what C code that calls `getenv` sees, and what a child started afterwards
+  inherits. A name is 1 to 4,095 bytes with no `=` and no zero byte, a value has no zero byte, else `InvalidInput`
+  and nothing changes; removing a variable that is not set is `Ok`.
+  - Each `name=value` set is kept for the process's life, and on POSIX the array `environ` is the runtime's from the
+    first change, replaced by one atomic store, never freed, when it grows or loses a variable, and changed in place
+    by one atomic store of an entry's pointer when a variable is set again. On Windows the change goes to the system
+    (`SetEnvironmentVariableW`) and to the runtime's table, under a lock that its readers take.
+  - So a thread that reads the environment while another changes it, through CeeSafe or through the C library's own
+    `getenv` (its time zone, its resolver), sees it before or after the change, never a freed or torn entry. Changes
+    are made one at a time. What is not covered is C code that changes the environment itself on another thread.
+    Programs set the environment at start, before the threads that read it, as in every language.
+- **Listing it** (ADR 0367): `Environment.variables()` is `Result<EnvironmentVariables<static>, IoError>`, an
+  iterator of `EnvironmentVariable<static> { name, value }` (`StringView`s), a list of the variables as they are at
+  the call, each name once (the first, as `getenv` finds it), in the system's order. A variable whose name or value
+  is not UTF-8 is left out. `Environment.variablesOs()` gives every variable, as `EnvironmentVariableOs<static>` of
+  `OsStringView`s. `OutOfMemory` if the list cannot be made.
+- On CosmoOS and in the interpreter (whose environment is the compiler's), `setVariable`, `removeVariable`,
+  `variables` and `variablesOs` are `Unsupported`.
 - On Windows the environment is read as UTF-16 (`GetEnvironmentStringsW`) once, at the first call, and kept: names
   are compared without case, as Windows compares them. Before ADR 0257 it was the C runtime's copy in the ANSI code
   page, which lost non-ASCII values.

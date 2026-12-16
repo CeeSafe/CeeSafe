@@ -1,0 +1,5 @@
+// ADR 0366 §2.5: a task-local value is read from other threads (`spawnSend` children, `Async.blocking`), so its type
+// is `Share` (N0334): a `Cell` is not.
+static COUNT: TaskLocal<Cell<u64>> = TaskLocal<Cell<u64>>.create(); // error[N0334] // error[N0334]
+
+fn main() {}

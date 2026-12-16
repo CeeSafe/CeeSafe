@@ -8164,6 +8164,26 @@ empty.
   `IoError.Unsupported` on the BSDs (raw sockets need root), on Windows (`IcmpSendEcho2`, a later step, ADR 0301 §2.2),
   on CosmoOS and in the interpreter.
 
+**Whole files** (lib/std, ADR 0365). An async fn reads and writes files with `AsyncFiles`, never with `File`, whose
+calls block their thread (N0295; the diagnostic names `AsyncFiles` and `AsyncConsole`). Besides the operations on an
+open file, `AsyncFiles` has whole-file and path operations, each on a worker thread through `Async.blocking`:
+
+- `await AsyncFiles.readBytes(path)` is `Result<Vector<u8>, AsyncError>`, the whole regular file, read a mebibyte a
+  step: a cancelled task stops between steps (`Err(Cancelled)`, or `TimedOut` past its shield, §40.7), the file
+  closed. A directory is `Io(IsDirectory)`, a FIFO, device or socket `Io(InvalidInput)` (as `File.openRegular`: a read
+  that may never end is refused). `readText(path)` is `Result<String, AsyncError>`: `readBytes`, then
+  `Io(InvalidInput)` if the bytes are not UTF-8.
+- `writeBytes(path, bytes)` and `writeText(path, text)` create or truncate the file and write it all;
+  `appendBytes` and `appendText` add to its end, created if missing (`File.openAppend`). Each is one call on a worker
+  thread: a cancelled task does not start it, and once started it finishes. Neither is atomic for readers: write
+  another name, then `AsyncFiles.rename`.
+- `exists(path)` (`bool`), `pathKind(path)` (`PathKind?`), `pathModified(path)` (`UnixTime`), `status(path)`
+  (`FileStatus`, §26.27; `Io(Unsupported)` where `File.status` is), `list(path)` (`Vector<String>`, sorted),
+  `remove(path)`, `createDirectory(path)` and `removeDirectory(path)` are `File`'s and `Directory`'s calls of the same
+  meaning, awaited; each starts only if the task is not cancelled.
+- `AsyncConsole.writeErrorLine(text)` writes `text` and a newline to standard error, beside `write`, `writeLine` and
+  `writeError`.
+
 ### 40.5 Scopes
 - **`await Async.scopeIn(alloc, oom, (s) => { … })`**, and `Async.scope(oom, body)` with the system heap (and the
   `alloc` effect). With `scopeIn`, each child's task and frame come from `alloc` and go back to it when the child
@@ -8426,6 +8446,34 @@ scope's children); N0334 (`Async.blocking`'s captures and result, and `spawnSend
 - **`Async.pauses()`** (`u64`) is how many times a task has been paused. A pause writes nothing to standard error.
 - **The interpreter** takes a slice and pauses nothing: its clock does not move while a task computes (§40.8), so a
   pause would change nothing a program can see. `Async.runSlice` is `true` there, and `Async.pauses()` is 0.
+
+### 40.13 Task-local values (ADR 0366)
+- **A key** is a static of type `TaskLocal<T>` (lib/std, hosted), made by `TaskLocal<T>.create()`, a constant:
+  `static REQUEST: TaskLocal<Request> = TaskLocal<Request>.create();`. `TaskLocal` is `@noncopy`: the key is its
+  address, so it is used where it is, never copied out (N0251). `T` must be `Share` (N0334): the value is read from
+  other threads (a `spawnSend` child, an `Async.blocking` closure).
+- **`KEY.scope(value, body)`** binds `value` for `body`, a closure with no parameters, and returns the body's result.
+  It is `@effectsOf(body)` (§32.5): with an async closure it is awaited, `await KEY.scope(v, async () => …)`, and binds
+  the value for that task; with a plain closure it binds it for the code the closure runs, on this thread or task.
+  The value moves into the call and is dropped when it returns, after the body, also a body that ends cancelled
+  (§40.7). An inner `scope` of the same key hides the outer one for its body. A block body that returns `Ok()` names
+  the result type, which its `return` cannot give: `KEY.scope<Result<void, AsyncError>>(v, async () => { …; return
+  Ok(); })`.
+- **`KEY.with(f)`** calls `f` with a borrow of the innermost value bound to the key where it is called, and is
+  `f`'s result as `R?`: null where none is bound. `f` may be an async closure (`await KEY.with(async (v) => …)`). The
+  borrow lasts for `f`'s call: `f` cannot return it (N0245) or store it, or a view of it, where it outlives the call
+  (N0272). `R` is not `void` (N0226): return a `bool`. `KEY.get()`, for a `Copy` `T`, is a copy of the value, `T?`;
+  `KEY.isSet()` is whether one is bound.
+- **Who sees a binding.** The body, everything it calls and awaits, and what it starts while the binding stands: a
+  child of `Async.scope` (`spawn`, `spawnSend`, on any worker of `Async.runWorkers`), of `race`, `all`, `timeout`,
+  `deadline` and `shield`, an `Async.blocking` closure, and the root task of an `Async.run` made in the body. A child
+  of a task set (ADR 0053) sees what the task that began the set saw then, not a binding made inside the set's body,
+  which may end before the child. A thread (§38.2) starts with none. Another task's bindings are never seen. A child
+  can outlive no binding it sees: each of these is joined, or its set ended, before the `scope` that bound it returns.
+- **Runtime.** Each binding is a record in the frame of its `scope` call (task frames never move, §40.6); the running
+  task's list of them is a field of its task record, and a thread outside tasks has one of its own. A task gets its
+  maker's list when it is made, and a blocking worker the waiting task's for the call. Nothing is allocated and
+  nothing is copied; a lookup walks the list. The interpreter keeps the same lists.
 
 ## 41. Interior mutability: `RawCell`, `Cell`, `RefCell` and `OnceCell` (ADR 0084, ADR 0096)
 

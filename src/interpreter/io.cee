@@ -30,7 +30,8 @@ struct InterpThread {
     data: u64;       // its environment, or the closure value's environment pointer
     block: u64;      // the thread's record, where the result goes
     resultType: u32;
-    service: bool; // `Thread.service` (ADR 0182): no record; resultType is its environment's type, freed at its end
+    service: bool;   // `Thread.service` (ADR 0182): no record; resultType is its environment's type, freed at its end
+    taskLocals: u64; // ADR 0366: its task-local bindings outside any task (lib/std's records), 0 for none
 }
 
 struct InterpRuntime {
@@ -140,6 +141,7 @@ fn startRuntime(it: borrow mut Interp) -> Result<void, Stop> {
             block: 0,
             resultType: none(),
             service: false,
+            taskLocals: 0,
         },
     )!;
     return Ok();
@@ -1566,6 +1568,12 @@ fn cLibraryShape(name: Slice<u8>) -> StringView? {
     if (sameText(name, "ceesafe_async_status")) {
         return ":u";
     }
+    if (sameText(name, "ceesafe_task_locals")) {
+        return ":P"; // ADR 0366
+    }
+    if (sameText(name, "ceesafe_task_locals_set")) {
+        return "P:-";
+    }
     if (sameText(name, "ceesafe_async_wait_readable") || sameText(name, "ceesafe_async_close")) {
         return "i:-";
     }
@@ -2989,6 +2997,13 @@ fn callC(
         sameText(n0, "ceesafe_async_isolation_report") || sameText(n0, "ceesafe_panic_poisoned")) {
         return isolationService(it, n0, arguments); // ADR 0175
     }
+    if (sameText(n0, "ceesafe_task_locals")) {
+        return Ok(valueOf(taskLocalsNow(it), 8)); // ADR 0366
+    }
+    if (sameText(n0, "ceesafe_task_locals_set")) {
+        setTaskLocals(it, arguments[0].bits(0, 8)?);
+        return Ok(null);
+    }
     if (sameText(n0, "ceesafe_async_isolation_given")) {
         return Ok(null); // ADR 0290: the interpreter's leakedBytes is 0, so there is nothing to add to
     }
@@ -3274,6 +3289,7 @@ fn addThread(it: borrow mut Interp, isClosure: bool, function: u32, data: u64, b
             block: block,
             resultType: resultType,
             service: false,
+            taskLocals: 0,
         },
     )!;
     return truncate<u32>(it.runtime.threads.length - 1);
@@ -3513,6 +3529,7 @@ fn asyncSet(it: borrow mut Interp, name: Slice<u8>, arguments: borrow Vector<Val
     let record = arguments[0].bits(0, 8)?;
     if (sameText(name, "ceesafe_async_set_init")) {
         let limit = truncate<u32>(arguments[1].bits(0, 4)?);
+        let locals = taskLocalsNow(it); // its children's (ADR 0366 §2.3)
         it.asyncScopes.push(
             InterpScope {
                 task: it.asyncCurrent,
@@ -3536,6 +3553,7 @@ fn asyncSet(it: borrow mut Interp, name: Slice<u8>, arguments: borrow Vector<Val
                 errorSlot: arguments[2].bits(0, 8)?,
                 allocator: none(),
                 childResult: none(),
+                locals: locals,
             },
         )!;
         it.memory.storeBits(record, it.asyncScopes.length as u64, 8)?;
@@ -3642,7 +3660,7 @@ fn asyncSetSpawn(
     var releaseBlock: u64 = 0;
     var releaseSize: u64 = 0;
     if (allocator != none()) {
-        releaseSize = 192 + truncate<u64>(frameReport(c, n, function)!.layout.size); // CEE_TASK_HEAD on 64-bit hosts
+        releaseSize = 208 + truncate<u64>(frameReport(c, n, function)!.layout.size); // CEE_TASK_HEAD on 64-bit hosts
         if (builtinItemIndex(c, allocator) == 3) {
             // FailingAllocator: the runtime's attempt (failAfter's count), the block given back at once, since the
             // interpreter's frames are its own.
@@ -3697,6 +3715,7 @@ fn asyncSetSpawn(
         it.asyncIsolatedLast = it.asyncUnits.length as u64;
         it.asyncIsolateBound = 0;
     }
+    let setLocals = it.asyncScopes[scope as usize].locals; // the set's (ADR 0366 §2.3)
     it.asyncSpawns.push(
         InterpSpawn {
             function: function,
@@ -3709,6 +3728,7 @@ fn asyncSetSpawn(
             releaseBlock: releaseBlock,
             releaseSize: releaseSize,
             unit: unit,
+            locals: setLocals,
         },
     )!;
     return Ok(valueOf(0, 4));
@@ -3840,7 +3860,8 @@ struct InterpSpawn {
     release: u32;         // Async.scopeIn's user allocator, or none
     releaseBlock: u64;
     releaseSize: u64;
-    unit: u32; // an isolated child's own unit (ADR 0175); none: its maker's
+    unit: u32;   // an isolated child's own unit (ADR 0175); none: its maker's
+    locals: u64; // its task-local bindings (ADR 0366): its maker's, a set's child its set's
 }
 
 /// An isolation unit (ADR 0175, type-system.md §40.10): an isolated child of a task set and every task made under
@@ -4236,6 +4257,7 @@ struct InterpScope {
     errorSlot: u64;   // where a set's first child error is stored
     allocator: u32;   // a set's user allocator type (Async.tasksIn), or none
     childResult: u32; // the children's result type, set when one spawns: a later child's error is dropped (bug B13)
+    locals: u64;      // a set's: its owner's task-local bindings when it began, its children's (ADR 0366 §2.3)
 }
 
 /// What cancellation needs of a task, beside runTasks' own record (InterpTask).
@@ -4244,6 +4266,25 @@ struct InterpTaskInfo {
     shields: u32;
     shieldDeadline: u64;
     cancelled: bool; // cancelled alone: an isolated child its set cancelled (ADR 0319)
+    locals: u64;     // its task-local bindings (ADR 0366), lib/std's records, 0 for none
+}
+
+/// The running task's task-local bindings (ADR 0366), or the thread's outside any task: the address of lib/std's
+/// innermost record, 0 for none.
+fn taskLocalsNow(it: borrow Interp) -> u64 {
+    if (it.asyncCurrent != none() && (it.asyncCurrent as usize) < it.asyncTasks.length) {
+        return it.asyncTasks[it.asyncCurrent as usize].locals;
+    }
+    return it.runtime.threads[it.runtime.current as usize].taskLocals;
+}
+
+fn setTaskLocals(it: borrow mut Interp, head: u64) {
+    if (it.asyncCurrent != none() && (it.asyncCurrent as usize) < it.asyncTasks.length) {
+        it.asyncTasks[it.asyncCurrent as usize].locals = head;
+    } else {
+        let me = it.runtime.current as usize;
+        it.runtime.threads[me].taskLocals = head;
+    }
 }
 
 /// ceesafe_async_status: 0 runs on, 1 cancelled (itself, its scope, or the scope's task, transitively; ADR 0319), 2
@@ -4318,6 +4359,7 @@ fn interpScope(it: borrow mut Interp, site: u32) -> u32 {
             errorSlot: 0,
             allocator: none(),
             childResult: none(),
+            locals: 0,
         },
     )!;
     return truncate<u32>(it.asyncScopes.length - 1);
@@ -4372,7 +4414,7 @@ fn asyncSpawn(
             }
             return Ok(null); // the scope already failed to start a child: it starts no more
         }
-        releaseSize = 192 + truncate<u64>(frameReport(c, n, function)!.layout.size); // CEE_TASK_HEAD on 64-bit hosts
+        releaseSize = 208 + truncate<u64>(frameReport(c, n, function)!.layout.size); // CEE_TASK_HEAD on 64-bit hosts
         releaseBlock = interpAllocate(it, c, n, allocator, releaseSize, 16)?;
         if (releaseBlock == 0) {
             it.asyncScopes[scope as usize].oom = true;
@@ -4388,6 +4430,7 @@ fn asyncSpawn(
         release = allocator;
     }
     it.asyncScopes[scope as usize].live += 1;
+    let locals = taskLocalsNow(it); // the spawner's (ADR 0366 §2.3)
     it.asyncSpawns.push(
         InterpSpawn {
             function: function,
@@ -4400,6 +4443,7 @@ fn asyncSpawn(
             releaseBlock: releaseBlock,
             releaseSize: releaseSize,
             unit: none(),
+            locals: locals,
         },
     )!;
     return Ok(null);
@@ -4464,6 +4508,7 @@ fn runTasks(
     arguments: Vector<Value>,
 ) -> Result<Value?, Stop> {
     let savedCurrent = it.asyncCurrent;
+    let rootLocals = taskLocalsNow(it);
     let savedTasks = it.asyncTasks.length;
     let first = truncate<u32>(savedTasks); // this run's tasks are it.asyncTasks[first..]
     var stacks = Vector<Vector<Activation>>.create();
@@ -4506,7 +4551,13 @@ fn runTasks(
     )!;
     ready.push(0)!;
     it.asyncTasks.push(
-        InterpTaskInfo { scope: none(), shields: 0, shieldDeadline: 0xFFFFFFFFFFFFFFFF, cancelled: false },
+        InterpTaskInfo {
+            scope: none(),
+            shields: 0,
+            shieldDeadline: 0xFFFFFFFFFFFFFFFF,
+            cancelled: false,
+            locals: rootLocals, // the caller's (ADR 0366 §2.3)
+        },
     )!;
     while (it.asyncUnitOf.length < savedTasks) {
         it.asyncUnitOf.push(none())!; // tasks made before any unit was
@@ -4733,6 +4784,7 @@ fn runTasks(
                     shields: 0,
                     shieldDeadline: 0xFFFFFFFFFFFFFFFF,
                     cancelled: false,
+                    locals: spawn.locals,
                 },
             )!;
             // Its unit (ADR 0175): its own if it is an isolated child, else the task's that spawned it.
@@ -4998,6 +5050,7 @@ fn asyncJoin(
                 values.push(closure)!; // a timeout's deadline child, given the deadline (ADR 0046)
             }
             it.asyncScopes[scope as usize].live += 1;
+            let locals = taskLocalsNow(it); // the awaiting task's (ADR 0366 §2.3)
             it.asyncSpawns.push(
                 InterpSpawn {
                     function: function,
@@ -5010,6 +5063,7 @@ fn asyncJoin(
                     releaseBlock: 0,
                     releaseSize: 0,
                     unit: none(),
+                    locals: locals,
                 },
             )!;
         }

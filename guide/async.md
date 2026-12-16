@@ -423,8 +423,8 @@ The library's waiting operations are async functions, in the hosted profile:
 |---|---|
 | Time | `Timer.sleep(ms)`; `Timer.now()` (not async), a monotonic clock for waits and measurements; `Clock.now()`, the date as a `UnixTime` (seconds and nanoseconds since 1970), which may jump |
 | Random bytes | `Random.fill(bytes)` (not async, and cheap enough per message): bytes from the system's cryptographic source, for keys, masks and tokens. `Random.below(n)`: an integer from 0 to `n - 1`, each as likely (no modulo bias) |
-| Console | `AsyncConsole.write(text)`, `writeLine(text)`, `writeError(text)` |
-| Files | `AsyncFiles.open`, `create`, `read`, `write` (each on a worker thread while the task waits) |
+| Console | `AsyncConsole.write(text)`, `writeLine(text)`, `writeError(text)`, `writeErrorLine(text)` |
+| Files | Whole files: `AsyncFiles.readText(path)`, `readBytes`, `writeText(path, text)`, `writeBytes`, `appendText`, `appendBytes`; paths: `exists`, `pathKind`, `status`, `list`, `remove`, `createDirectory`, `removeDirectory`, `rename`; an open file: `open`, `create`, `read`, `write` (each on a worker thread while the task waits; [ADR 0365](../spec/decisions/0365-async-whole-files.md)) |
 | Sockets | `AsyncTcpListener.bind` or `bindWith(address, options)` (not async), `accept`; `AsyncTcpStream.connect` or `connectTo(address)`, `read`, `write`, `writeVectored(parts)` and `writeAllVectored(parts)` (an `IoParts`, up to eight byte parts sent in one call); `writeList(list, skip)` and `writeAllList(list)` (an `IoList`, any number of parts, [ADR 0314](../spec/decisions/0314-vectored-lists.md)); `sendFile(file, offset, length)` and `sendFileAll(file, offset, length)`, a file's bytes sent by the kernel where it can (`sendfile`, `TransmitFile`), the file's position untouched; `AsyncUdpSocket.bind(address, options)`, `sendTo`, `recvFrom`, and `sendMsg`/`recvMsg` with the local address, ECN bits, truncation and segments; `AsyncDns.resolve(host, port)`, a name's addresses, cancellable; the options (`setNoDelay`, `setKeepAlive`, buffers, `setLinger`) and `peerAddress`/`localAddress`, not async |
 | Tasks to tasks | `Channel<T>`: `sendAsync`, `recvAsync`, `close` (`send` and `recv` block, for threads); `trySend` and `tryRecv`, which never wait (a full or empty channel answers at once), and `isClosed()`; `AsyncMutex<T>`: `lock`, whose guard may be held across `await` |
 | Blocking calls | `Async.blocking(() => …)`: any sync code on a worker thread while the task waits |
@@ -438,8 +438,9 @@ a `SocketAddress`, `V4` or `V6`, made from text by `SocketAddresses.parse("[::1]
 `SocketAddresses.parseIp("::1", 8080)`, and written back with `a.write(mut w)`. A listener on `SocketAddresses.v6Any(port)`
 also accepts IPv4 clients, whose `peerAddress()` is `V4`. Network failures have their own `IoError` kinds,
 `ConnectionReset`, `TimedOut`, `HostUnreachable` and the rest, the same on every platform. A blocking call made
-directly in async code would stop every task of the thread, so it is a compile error (N0295): a `File` read or a
-`Mutex` lock belongs in `Async.blocking`.
+directly in async code would stop every task of the thread, so it is a compile error (N0295): read files with
+`AsyncFiles`, write to the console with `AsyncConsole`, and put anything else that blocks, a `Mutex` lock, in
+`Async.blocking`.
 
 The calls that do not wait (`bind`, `port`, `shutdownWrite`) return `Result<T, IoError>`, as their blocking forms do.
 In a function that returns `AsyncError`, `?` works on both kinds: it wraps an `IoError` in `AsyncError.Io`. `main`
@@ -517,6 +518,49 @@ the page cache (`sendfile`, or `TransmitFile` on Windows), and where it cannot, 
 worker thread and writes them, with the same result. The offset is explicit and the file's position stays where it was,
 so one open file can be sent on many connections at once. If the file is shorter than `offset + length`, the result
 is `Io(InvalidInput)`. `sendFile` is one step and returns how many bytes went.
+
+## Values a task carries: task-locals
+
+Some values belong to what a task is doing rather than to any one function: the request a server is answering, the
+user who sent it, the transaction it runs in. A `TaskLocal<T>` lets code read such a value without every function
+between passing it on ([ADR 0366](../spec/decisions/0366-task-local-values.md)). The key is a static; `scope` binds a
+value for a body, and `get` (or `with`, for a value that is not `Copy`) reads it anywhere below:
+
+```ceesafe
+static REQUEST: TaskLocal<u64> = TaskLocal<u64>.create();
+
+async fn log(text: StringView) -> Result<void, AsyncError> {
+    let id = REQUEST.get() ?? 0; // null where no request is bound
+    let line = String.format($"request {id}: {text}")!;
+    return await AsyncConsole.writeLine(line.view());
+}
+
+async fn handle(id: u64) -> Result<void, AsyncError> => await REQUEST.scope(id, async () => await log("started"));
+
+async fn serve() -> Result<void, AsyncError> {
+    await Async.scope(AsyncError.Cancelled, (s) => {
+        s.spawn(async () => await handle(1));
+        s.spawn(async () => await handle(2)); // each task sees its own request
+    })?;
+    return Ok();
+}
+
+fn main() {
+    match (Async.run(serve())) {
+        Ok() => {}
+        Err(_) => { Console.writeLine("failed"); }
+    }
+}
+```
+
+- `with` lends the value to a closure, `REQUEST.with((r) => …)`, and is its result, or null when nothing is bound. The
+  closure cannot keep the borrow: returning it or storing it is a compile error.
+- The children a body starts (in a scope, a race, a timeout) and its `Async.blocking` closures see its values; a task
+  set's children see what the task that began the set saw; a thread sees none.
+- The value is dropped when `scope` returns, also when its body was cancelled, and the outer value, if any, is back.
+- The value's type must be `Share`, since children on other workers read it: an `Arc<Mutex<…>>`, not a `Cell`.
+- A block body that ends in `return Ok();` names its result type: `REQUEST.scope<Result<void, AsyncError>>(id, async
+  () => { …; return Ok(); })`.
 
 ## Stopping at Ctrl+C
 

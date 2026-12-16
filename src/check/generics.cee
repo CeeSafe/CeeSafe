@@ -1279,6 +1279,9 @@ fn unify(
 fn isFunctionKind(c: borrow Checker, t: u32) -> bool =>
     c.types.is(t, TypeKind.FunctionPointer) || c.types.is(t, TypeKind.Function) || c.types.is(t, TypeKind.Closure);
 
+/// Whether the closure literal is `async` (ADR 0037).
+fn isAsyncClosure(c: borrow Checker, closure: u32) -> bool => c.front.ast.closures[closure as usize].isAsync;
+
 /// One (declared type, expression) pair for inference.
 struct InferencePair {
     declared: u32;
@@ -1341,11 +1344,13 @@ fn typeArgumentsFor(
             _ => p.value,
         };
         let takesItsTypes = match (c.front.ast.exprs[value as usize]) {
-            ExprNode.Closure(closure) => closureNeedsTypes(c, closure),
+            ExprNode.Closure(closure) => closureNeedsTypes(c, closure) || isAsyncClosure(c, closure),
             _ => false,
         };
         if (takesItsTypes) {
-            // A closure whose parameters have no types takes them from the call (§36.2): it says nothing here.
+            // A closure whose parameters have no types takes them from the call (§36.2): it says nothing here. Nor
+            // does an async one, which is a task only as an @effectsOf argument (ADR 0037): its body gives the result
+            // type below, as for `scope(value, async () => …)` (ADR 0366).
             untypedClosure = true;
             deferred.push(InferencePair { declared: p.declared, value: value })?;
             continue;

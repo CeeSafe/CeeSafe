@@ -1544,6 +1544,17 @@ fn reportEffect(
             else ", but this may suspend: it ",
     )?;
     explainOp(c, e, op, effect, mut message)?;
+    if (effect == sleepEffect() && (instance || isAsyncFunction(c, source))) {
+        // What a task does instead (ADR 0365 §2.5): the same work on a worker thread, awaited.
+        if (endsWithText(message.view(), "does console I/O")) {
+            appendText(mut message, "; a task writes to the console with 'AsyncConsole' (type-system.md §40.4)")?;
+        } else if (endsWithText(message.view(), "does file or socket I/O")) {
+            appendText(
+                mut message,
+                "; a task uses 'AsyncFiles' for files, 'AsyncTcpStream' for sockets, or 'Async.blocking' (type-system.md §40.4)",
+            )?;
+        }
+    }
     var file = c.hir.functions[source as usize].file;
     var span = n.statementSpans[s as usize];
     if (instance) {
@@ -1561,6 +1572,21 @@ fn reportEffect(
     }
     e.reported.push(EffectReport { file: file, start: span.start, message: copyBytes(message.view())? })?;
     return c.front.diagnostics.error(effectViolation(), file, span.start, span.end, message);
+}
+
+/// Whether `bytes` ends with `text`.
+fn endsWithText(bytes: Slice<u8>, text: StringView) -> bool {
+    let tail = text.bytes();
+    if (tail.length > bytes.length) {
+        return false;
+    }
+    let start = bytes.length - tail.length;
+    for (k in 0..tail.length) {
+        if (bytes[start + k] != tail[k]) {
+            return false;
+        }
+    }
+    return true;
 }
 
 fn checkFunctionEffects(

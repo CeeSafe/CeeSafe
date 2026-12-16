@@ -734,14 +734,14 @@ fn main() {
 ```
 
 ```text
-main.cee:2:5: error[N0295]: 'greet' is an async fn, which must not block its thread (type-system.md §40.1), but this may sleep: it does console I/O
+main.cee:2:5: error[N0295]: 'greet' is an async fn, which must not block its thread (type-system.md §40.1), but this may sleep: it does console I/O; a task writes to the console with 'AsyncConsole' (type-system.md §40.4)
   |
 2 |     Console.writeLine("hello");
   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^
 ```
 
-The same holds for `File` and `TcpStream`: async code uses `AsyncFiles`, `AsyncTcpListener` and `AsyncTcpStream`
-from lib/std. A call through `dyn` counts as blocking unless the interface method is declared `@effects()`.
+The same holds for `File` and `TcpStream`: async code uses `AsyncFiles` (`await AsyncFiles.readText(path)`,
+`writeText`, `appendText`, `exists`, `list`, ADR 0365), `AsyncTcpListener` and `AsyncTcpStream` from lib/std. A call through `dyn` counts as blocking unless the interface method is declared `@effects()`.
 
 ```ceesafe
 async fn greet() -> Result<void, AsyncError> {

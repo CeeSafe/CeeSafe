@@ -176,6 +176,7 @@
 - [struct Arc](#struct-arc)
 - [enum SpawnError](#enum-spawnerror)
 - [struct OnceLock](#struct-oncelock)
+- [struct TaskLocal](#struct-tasklocal)
 - [struct Testing](#struct-testing)
 - [struct TestFailure](#struct-testfailure)
 - [struct Check](#struct-check)
@@ -287,6 +288,14 @@ public async fn writeError(text: StringView) -> Result<void, AsyncError>
 ```
 
 Writes `text` to standard error.
+
+### AsyncConsole.writeErrorLine
+
+```ceesafe
+public async fn writeErrorLine(text: StringView) -> Result<void, AsyncError>
+```
+
+Writes `text` and a newline to standard error (ADR 0365 §2.4).
 
 ### AsyncConsole.output
 
@@ -1619,6 +1628,126 @@ public async fn syncDirectory(path: StringView) -> Result<void, AsyncError>
 ```
 
 Makes a directory's entries durable (ADR 0075 §2.1).
+
+### AsyncFiles.readBytes
+
+```ceesafe
+public async fn readBytes(path: StringView) -> Result<Vector<u8>, AsyncError>
+```
+
+The whole regular file at `path` (ADR 0365 §2.1). It is read a mebibyte a step, each on a worker thread, and a
+cancelled task stops between steps with `Err(Cancelled)` (or `TimedOut` past its shield), the file closed. A
+directory is `Io(IsDirectory)`, a FIFO, device or socket `Io(InvalidInput)` (`File.openRegular`): a read that
+may never end is refused, not waited for. A failed allocation is `Io(OutOfMemory)`.
+
+### AsyncFiles.readText
+
+```ceesafe
+public async fn readText(path: StringView) -> Result<String, AsyncError>
+```
+
+The whole regular file at `path` as text (ADR 0365 §2.1): `readBytes`, then `Io(InvalidInput)` if it is not
+UTF-8. The string takes the bytes' buffer.
+
+### AsyncFiles.writeBytes
+
+```ceesafe
+public async fn writeBytes(path: StringView, bytes: Slice<u8>) -> Result<void, AsyncError>
+```
+
+Creates or truncates `path` and writes every byte of `bytes` (ADR 0365 §2.2), in one call on a worker thread:
+a cancelled task does not start it, and once started it finishes, so a cancellation never leaves the file half
+written by this call. It is not atomic for readers: write another name, then `rename`, for that.
+
+### AsyncFiles.writeText
+
+```ceesafe
+public async fn writeText(path: StringView, text: StringView) -> Result<void, AsyncError>
+```
+
+`writeBytes` of `text`'s UTF-8 bytes.
+
+### AsyncFiles.appendBytes
+
+```ceesafe
+public async fn appendBytes(path: StringView, bytes: Slice<u8>) -> Result<void, AsyncError>
+```
+
+Appends every byte of `bytes` to `path`, created if missing (`File.openAppend`: each write at the end), as
+`writeBytes` does: started only if the task is not cancelled, then finished (ADR 0365 §2.2).
+
+### AsyncFiles.appendText
+
+```ceesafe
+public async fn appendText(path: StringView, text: StringView) -> Result<void, AsyncError>
+```
+
+`appendBytes` of `text`'s UTF-8 bytes.
+
+### AsyncFiles.exists
+
+```ceesafe
+public async fn exists(path: StringView) -> Result<bool, AsyncError>
+```
+
+Whether anything is at `path`, following symbolic links (`File.kind`; ADR 0365 §2.3).
+
+### AsyncFiles.pathKind
+
+```ceesafe
+public async fn pathKind(path: StringView) -> Result<PathKind?, AsyncError>
+```
+
+What is at `path`, following symbolic links, or null if nothing is (`File.kind`; ADR 0365 §2.3).
+
+### AsyncFiles.pathModified
+
+```ceesafe
+public async fn pathModified(path: StringView) -> Result<UnixTime, AsyncError>
+```
+
+The last modification time of the file at `path` (`File.modified`; ADR 0365 §2.3).
+
+### AsyncFiles.status
+
+```ceesafe
+public async fn status(path: StringView) -> Result<FileStatus, AsyncError>
+```
+
+The status of what is at `path`, following symbolic links (`File.status`, type-system.md §26.27; ADR 0365
+§2.3): its kind, size, permissions, owners and times. `Io(Unsupported)` where `File.status` is.
+
+### AsyncFiles.list
+
+```ceesafe
+public async fn list(path: StringView) -> Result<Vector<String>, AsyncError>
+```
+
+The names in the directory `path`, sorted by byte value (`Directory.list`; ADR 0365 §2.3).
+
+### AsyncFiles.remove
+
+```ceesafe
+public async fn remove(path: StringView) -> Result<void, AsyncError>
+```
+
+Removes the file at `path` (`File.remove`; ADR 0365 §2.3).
+
+### AsyncFiles.createDirectory
+
+```ceesafe
+public async fn createDirectory(path: StringView) -> Result<void, AsyncError>
+```
+
+Makes the directory `path` (`Directory.create`; ADR 0365 §2.3).
+
+### AsyncFiles.removeDirectory
+
+```ceesafe
+public async fn removeDirectory(path: StringView) -> Result<void, AsyncError>
+```
+
+Removes the empty directory `path` (`Directory.remove`; ADR 0365 §2.3).
 
 ## interface AsyncReader
 
@@ -8743,6 +8872,92 @@ public fn intoInner(this) -> T?
 ```
 
 The value, the cell consumed.
+
+## struct TaskLocal
+
+```ceesafe
+@noncopy // the key is its address: a copy would be another key
+public struct TaskLocal<T: Share>
+```
+
+A value each task sees as its own: the current request, the signed-in user, a transaction (ADR 0366). Declare the
+key once, as a static, then bind a value for a body with `scope` and read it from anything that body runs, at any
+depth, with `with` (or `get`, for a `Copy` value):
+
+```ceesafe
+static REQUEST: TaskLocal<u64> = TaskLocal<u64>.create();
+
+async fn log(text: StringView) -> Result<void, AsyncError> {
+    let id = REQUEST.get() ?? 0;
+    let line = String.format($"request {id}: {text}")!;
+    return await AsyncConsole.writeLine(line.view());
+}
+
+async fn handle(id: u64) -> Result<void, AsyncError> => await REQUEST.scope(id, async () => await log("started"));
+```
+
+A body that is a block and returns `Ok()` names the result type, which its `return` cannot give:
+`await REQUEST.scope<Result<void, AsyncError>>(id, async () => { …; return Ok(); })`.
+
+- A binding is seen by its body, everything the body awaits, the children it starts (`Async.scope`'s `spawn` and
+  `spawnSend`, `race`, `all`, `timeout`, `shield`) and its `Async.blocking` closures, and by an `Async.run` made
+  inside it. A task set's child sees what the task that began the set saw then, never a binding made inside the
+  set's body, which may end first. A thread a body starts sees none.
+- An inner `scope` of the same key hides the outer one for its body; another task's bindings are never seen.
+- `T` is `Share`: children on other workers (`spawnSend`) and `Async.blocking` read the value from other threads.
+  It is borrowed, never moved out or changed except through its own synchronisation (`Mutex`, atomics).
+- The value is dropped when `scope` returns, after its body, including a body that ends cancelled.
+
+### TaskLocal.create
+
+```ceesafe
+@constant
+public fn create() -> TaskLocal<T>
+```
+
+A key, in a static's initialiser too: `static USER: TaskLocal<User> = TaskLocal<User>.create();`.
+
+### TaskLocal.scope
+
+```ceesafe
+@effectsOf(body)
+public fn scope<R>(borrow this, value: T, body: borrow mut fn() -> R) -> R
+```
+
+Runs `body` with `value` bound to this key, then drops `value`: the body's result. `body` may be an async
+closure, `await KEY.scope(v, async () => …)`, which binds the value for the task and what it starts.
+Safety: the record and the value are this call's locals, which stay where they are until it returns; the list
+is restored to what it was before it does, so nothing reaches them afterwards.
+
+### TaskLocal.with
+
+```ceesafe
+@effectsOf(f)
+public fn with<R>(borrow this, f: borrow mut fn(borrow T) -> R) -> R?
+```
+
+Calls `f` with a borrow of the innermost value bound to this key: its result, or null where none is bound.
+`f` cannot keep the borrow: it lasts for the call (N0245, N0272). It may be an async closure,
+`await KEY.with(async (v) => …)`: the value lives at least as long as the task that reads it.
+Safety: a binding on the list is a live `scope` call's, whose `T` is this key's (the key is its address, and
+only `scope` of this `TaskLocal<T>` makes bindings of it); the value outlives `f`'s call, since the scope that
+bound it returns only after everything that can reach the list.
+
+### TaskLocal.isSet
+
+```ceesafe
+public fn isSet(borrow this) -> bool
+```
+
+Whether a value is bound to this key here.
+
+### TaskLocal.get
+
+```ceesafe
+public fn get(borrow this) -> T?
+```
+
+A copy of the innermost value bound to this key, or null where none is bound.
 
 ## struct Testing
 

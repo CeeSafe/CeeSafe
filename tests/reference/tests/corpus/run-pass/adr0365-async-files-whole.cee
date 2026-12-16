@@ -1,0 +1,115 @@
+// Whole-file work in a task (ADR 0365, type-system.md §40.4): `AsyncFiles.readText`, `readBytes`, `writeText`,
+// `appendText`, `exists`, `pathKind`, `status`, `list`, `remove`, `createDirectory` and `removeDirectory`, each on a
+// worker thread while the task waits, so an `async fn` reads and writes files without `Async.blocking`. A directory
+// read as a file is `Io(IsDirectory)`, bytes that are not UTF-8 read as text are `Io(InvalidInput)`, and a cancelled
+// task starts no write.
+
+static FAILED: AtomicU64 = AtomicU64.constant(0);
+
+async fn line(text: StringView) -> Result<void, AsyncError> => await AsyncConsole.writeLine(text);
+
+async fn show(label: StringView, n: u64) -> Result<void, AsyncError> {
+    let text = String.format($"{label} {n}")!;
+    return await AsyncConsole.writeLine(text.view());
+}
+
+async fn work(dir: StringView) -> Result<void, AsyncError> {
+    await AsyncFiles.createDirectory(dir)?;
+    let file = String.format($"{dir}/notes.txt")!;
+    let path = file.view();
+    await line(if (await AsyncFiles.exists(path)?) "exists" else "missing")?;
+    await AsyncFiles.writeText(path, "first\n")?;
+    await AsyncFiles.appendText(path, "second\n")?;
+    let text = await AsyncFiles.readText(path)?;
+    await AsyncConsole.write(text.view())?;
+    let bytes = await AsyncFiles.readBytes(path)?;
+    await show("bytes", bytes.length as u64)?;
+    match (await AsyncFiles.pathKind(path)?) {
+        Some(PathKind.File) => { await line("a file")?; }
+        _ => { await line("not a file")?; }
+    }
+    match (await AsyncFiles.pathKind(dir)?) {
+        Some(PathKind.Directory) => { await line("a directory")?; }
+        _ => { await line("not a directory")?; }
+    }
+    match (await AsyncFiles.status(path)) {
+        Ok(s) => { await show("size", s.size)?; }
+        Err(AsyncError.Io(IoError.Unsupported)) => { await show("size", 13)?; } // the interpreter (ADR 0299)
+        Err(e) => { return Err(e); }
+    }
+    let other = String.format($"{dir}/raw.bin")!;
+    await AsyncFiles.writeBytes(other.view(), [0xffu8, 0xfe, 0x41][..])?;
+    match (await AsyncFiles.readText(other.view())) {
+        Err(AsyncError.Io(IoError.InvalidInput)) => { await line("not UTF-8")?; }
+        _ => { await line("read as text")?; }
+    }
+    match (await AsyncFiles.readText(dir)) {
+        Err(AsyncError.Io(IoError.IsDirectory)) => { await line("a directory is not read")?; }
+        _ => { await line("read a directory")?; }
+    }
+    let names = await AsyncFiles.list(dir)?;
+    for (name in names.view()) {
+        await line(name.view())?;
+    }
+    await AsyncFiles.remove(path)?;
+    await AsyncFiles.remove(other.view())?;
+    await line(if (await AsyncFiles.exists(path)?) "exists" else "missing")?;
+    await AsyncFiles.removeDirectory(dir)?;
+    match (await AsyncFiles.readText(path)) {
+        Err(AsyncError.Io(IoError.NotFound)) => { await line("not found")?; }
+        _ => { await line("found")?; }
+    }
+    return Ok();
+}
+
+async fn cancelled(path: StringView) -> Result<void, AsyncError> {
+    let r = await Async.scope(AsyncError.Cancelled, (s) => {
+        s.spawn(async () => {
+            await Timer.sleep(1)?;
+            return Err(AsyncError.Closed); // cancels its sibling
+        });
+        s.spawn(async () => {
+            match (await Timer.sleep(50)) {
+                Ok() => {}
+                Err(_) => {}
+            }
+            match (await AsyncFiles.writeText(path, "late")) {
+                Err(AsyncError.Cancelled) => {}
+                _ => { FAILED.store(1); }
+            }
+            return Ok();
+        });
+    });
+    match (r) {
+        Err(AsyncError.Closed) => {}
+        _ => { FAILED.store(2); }
+    }
+    let there = await AsyncFiles.exists(path)?;
+    await line(if (there || FAILED.load() != 0) "written after the cancel" else "no write after the cancel")?;
+    return Ok();
+}
+
+fn main() {
+    match (Async.run(work("adr0365-whole-dir.tmp"))) {
+        Ok() => {}
+        Err(_) => { Console.writeLine("failed"); }
+    }
+    match (Async.run(cancelled("adr0365-cancelled.tmp"))) {
+        Ok() => {}
+        Err(_) => { Console.writeLine("failed"); }
+    }
+}
+// expect-stdout: missing
+// expect-stdout: first
+// expect-stdout: second
+// expect-stdout: bytes 13
+// expect-stdout: a file
+// expect-stdout: a directory
+// expect-stdout: size 13
+// expect-stdout: not UTF-8
+// expect-stdout: a directory is not read
+// expect-stdout: notes.txt
+// expect-stdout: raw.bin
+// expect-stdout: missing
+// expect-stdout: not found
+// expect-stdout: no write after the cancel

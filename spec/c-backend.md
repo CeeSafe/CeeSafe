@@ -612,7 +612,7 @@ static bool ceeAT_<F>(void *frame);                  /* ceeAR_<F> as the runtime
   pointer `struct ceeAF_<C> *cee_a<k>`, which needs only the struct's name. The await sets it to
   `ceesafe_async_stack_push(sizeof(struct ceeAF_<C>), _Alignof(struct ceeAF_<C>))`, starts and resumes the callee
   through it, reads its result, and calls `ceesafe_async_stack_pop` on it. The runtime keeps the task's top chunk in
-  `cee_task.stack` (the task record is 192 bytes since ADR 0062, `ceesafe_task_slot` with it) and each executor's
+  `cee_task.stack` (the task record is 192 bytes since ADR 0062, 208 since ADR 0366 added its task-local list, `ceesafe_task_slot` with it) and each executor's
   free chunks, which it frees as it ends. Freestanding code has no stack: there a cycle is N0343.
 - **Which locals are frame fields** (L1 A3): the parameters, every local that is ever borrowed, every local live just
   after a suspension point (backward liveness over the NIR, where a `StorageDead` reads nothing), and the locals a
@@ -669,7 +669,8 @@ static bool ceeAT_<F>(void *frame);                  /* ceeAR_<F> as the runtime
   its frame.
 - **Task sets** (ADR 0053). The record is lib/core's `TaskSetRecord<E>` in the frame of `AsyncTasks<E>.run`'s task:
   the runtime's `ceesafe_task_set` (a `ceesafe_scope` with `set` true, the limit, the oom flag, the error slot, the
-  task waiting for room, the allocator), then the first child error. `AsyncSetSpawn` emits, in any function (sync too,
+  task waiting for room, the allocator, and since ADR 0366 the task-local list its children start with; 104 bytes,
+  lib/core's 13 words), then the first child error. `AsyncSetSpawn` emits, in any function (sync too,
   for `trySpawn`): if the admission code is 0, `ceesafe_async_set_spawn(record, sizeof(struct ceeAF_<C>), ceeAC_<C>,
   &ceeAN_<C>)` and the frame's initialisation, or code 3 if it is NULL; a child not started drops its environment.
   `spawnSend` calls `ceesafe_async_set_spawn_send`, then `ceesafe_async_publish`. `Async.setAllocator(record, alloc)`

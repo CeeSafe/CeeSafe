@@ -112,8 +112,8 @@ fn finishProgramTables(c: borrow mut Checker) -> Result<void, AllocError> {
     while (i < c.types.dynList.length) {
         let dyn = c.types.dynList[i];
         i += 1;
-        if (c.types.isGeneric(dyn)) {
-            continue;
+        if (c.types.isGeneric(dyn) || !c.types.info(dyn).usedOutsideHostedLibrary) {
+            continue; // a `dyn` type only the library names (lib/core's `Downcast`, ADR 0362) has no table
         }
         var methods = Vector<u32>.create();
         let bound = c.types.info(dyn).dynInterface;

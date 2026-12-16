@@ -143,7 +143,7 @@ Semantic checks run only when every file parsed without errors.
 | N0210 | Not callable, or a function or built-in used as a value | `local()`, `let f = two;` |
 | N0211 | Assignment to an immutable binding (`let`, parameter, constant, function), or an assignment or `borrow mut` of a const parameter (ADR 0083 §2.3) | `param = 3;` |
 | N0212 | Local read before it is definitely assigned | `var x: i32; return x;` |
-| N0213 | End of a non-`void` function is reachable (for a `never` function too, type-system §15.3); the end of the `else` block of a `let … else` is reachable (§15.5, ADR 0117) | `fn f() -> i32 { }`, `let Some(n) = v else { log(); };` |
+| N0213 | End of a non-`void` function is reachable (for a `never` function too, type-system §15.3); the end of the `else` block of a `let … else` is reachable (§15.5, ADR 0117), or of the block of an `a ?? { … };` statement (§8, ADR 0363) | `fn f() -> i32 { }`, `let Some(n) = v else { log(); };` |
 | N0214 | `break`/`continue` outside a loop | `break;` at function level |
 | N0215 | `return` with or without a value contradicts the return type, or `return` in a `never` function | `return 1;` in a `void` function |
 | N0216 | Construct not supported in M1 (string values, member access, qualified types, generic arguments other than `truncate<T>`; floats and `char` until M11); also ceesafec's internal check that an expression with no value, which no diagnostic explains, never reaches code generation (a defect of ceesafec, ADR 0087 §9), and that the bounds of a bounded `impl` block are asked for only once they can be decided (ADR 0130 §2.6), and that every instance of a function has its declaration's flows (ADR 0131 §2.9) | `truncate<i32, u8>(x)` |
@@ -155,7 +155,7 @@ Semantic checks run only when every file parsed without errors.
 | N0222 | A generic's substituted copy does not check for its type arguments, and no other error explains why (type-system §20.4) | `fn copyOf<M: Metrics + Copy>(m: borrow M) -> M => m;` used with `dyn Metrics`, which no value holds (ADR 0064 §3.1) |
 | N0223 | *(unassigned)* | |
 | N0224 | Value of type `void` used as a value, or a `let` of a `never` expression | `let d = nothing();` |
-| N0225 | Expression statement that is not a call, an `await`, or `?` or `!` (ADR 0138 §5) | `1 + 2;` |
+| N0225 | Expression statement that is not a call, an `await`, `?` or `!`, or `a ?? { … };` whose block leaves (ADR 0138 §5, ADR 0363); the block of such a statement that ends with a value | `1 + 2;`, `slot ?? { 0 };` |
 | N0226 | `void` used other than as a return type, or `never` other than as a function's return type; since ADR 0213 an instance at `void` of a generic struct with a field of that type, or of a generic enum whose variant would have a `void` payload beside others (a variant's one `void` payload makes a unit variant, §20.4) | `var e: void;`, `fn f(x: never)`, `Pair<void>` |
 | N0227 | Struct contains itself by value (infinite size); reported at the field that closes the cycle. Also an interface that is its own supertrait (ADR 0086 §2.6) | `struct Node { next: Node; }` |
 | N0228 | Duplicate member (field or function) in a struct, an associated constant named like a field, method, variant or another constant of its type (ADR 0074 §2.7), or a function of an enum's `impl` named like a variant, another function or an interface's method of the enum (ADR 0107); an impl's method (an inherited default too) named like the type's own method, or like another impl's of the same interface (ADR 0229 §2.1: two interfaces may each give a method of one name) | `struct D { a: i32; a: i64; }` |
@@ -328,7 +328,7 @@ Names across packages (N0310–N0319; `type-system.md` §2, ADR 0013):
 | N0310 | The package named in an import, or in a struct literal `p.T { … }`, is not a dependency of the package (elsewhere an unknown `p` in `p.x` is N0200) | `import geometri;` |
 | N0311 | A dependency has no item of that name | `geometry.Pointt` |
 | N0312 | The item exists but is not `public`, or a field or method of a public struct is not | `geometry.helper()` with `fn helper` internal |
-| N0313 | A simple name is provided by two imports | `import a; import b;` both with `Point`, then `Point` |
+| N0313 | A simple name is provided by two imports that reach different items, and no import of the name itself settles it (ADR 0364) | `import a; import b;` both with `Point`, then `Point` |
 | N0314 | A public item's signature names a type that other packages cannot see | `public fn make() -> Hidden` with `struct Hidden` internal |
 | N0315 | An item or a type parameter has the name of one of the package's dependencies (a local, parameter, loop variable or binding may, ADR 0074 §2.10) | `struct geometry { … }` |
 
@@ -462,6 +462,7 @@ error, and the command fails (ADR 0073 §2.4).
 | N0408 | A statement made of a chain of method calls that starts with `x.add()` (a `String`'s or a `Vector<u8>`'s appender) and does not end in `done()`: the appender is dropped at the statement's end, so a failed allocation in the chain is lost (ADR 0217 §7.2). End the chain with `.done()?`; an appender kept in a variable is not reported | `line.add().text("n = ").number(n);` |
 | N0409 | A file outside the package's test directories imports one of its test dependencies (`[test-dependencies]`, ADR 0342 §2.3): only the tests may use them, and `build` and `run` do not have them. Move the test to a test directory (`tests = [...]`), or move the package to `[dependencies]` | `import pkey;` in `src/` with `pkey` under `[test-dependencies]` |
 | N0410 | Outside a builder body, an expression statement whose value a builder target could draw (its type has a method `m(this, …: borrow mut T…)` with `T` marked `@builder(m)`): the value is made and dropped without being drawn. Mark the function `@builder`, or keep the value with `let _ = …;` (ADR 0357 §2.5) | `Text("x");` in a plain function |
+| N0415 | An error, though in this range: a package's re-exports give one name two meanings, or hide its own (ADR 0364; `type-system.md` §2). Two `public import a.X;` of one name from different items; two `public import a;` that both provide a name that no own item or by-name re-export settles; or `public import a.X;` where the package declares `X` itself. Reported in the re-exporting package, at each import concerned | `public import http.Reply; public import server.Reply;` |
 
 ### Types at run time (N0411–N0414; `type-system.md` §43, ADR 0362)
 

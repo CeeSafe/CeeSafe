@@ -1688,6 +1688,10 @@
         {
           "type": "identifier",
           "named": true
+        },
+        {
+          "type": "visibility_modifier",
+          "named": true
         }
       ]
     }

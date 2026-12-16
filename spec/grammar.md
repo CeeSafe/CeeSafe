@@ -49,6 +49,13 @@ resolved by name resolution, not keywords.
 `is` (ADR 0085 §2.8) is **contextual**: it is the operator of `e is P` (§2.1) only where a complete operand is followed
 by the identifier `is`; everywhere else it is an identifier, so `c.types.is(t, k)` and a local named `is` keep working.
 
+`import`, `public`, `internal` and `private` (ADR 0370) are **contextual** too, decided by the next token alone:
+`import` is the keyword when a name other than `is` follows it; a visibility is the keyword when a name other than
+`is` follows it, or a word that begins a declaration (`fn`, `struct`, `enum`, `interface`, `const`, `static`,
+`extern`, `unsafe`, `async`, `impl`, `type`, `import`, or another visibility). Everywhere else each is an identifier:
+a local, parameter, field, loop variable or function (`for (import in chunk.imports)`, `pair.public`,
+`public private: u32;`). The other keywords stay reserved.
+
 `class` (ADR 0195 §2.3) is **contextual** too: at the start of an item, followed by an identifier (`class Foo { … }`),
 it is N0101 "CeeSafe has no classes: declare a 'struct' (behind 'Box' for a value with identity; language-spec.md
 Ex4)"; everywhere else it is an identifier, so `class: StorageClass` is a field and `class` a parameter or local.
@@ -153,7 +160,8 @@ Any other character is N0001 (unexpected character).
 ```
 CompilationUnit = NamespaceDecl? ImportDecl* Item* EOF
 NamespaceDecl   = 'namespace' QualifiedName ';'     (* retired by ADR 0013: accepted, no effect *)
-ImportDecl      = 'import' Identifier ('.' Identifier)? ';'   (* M10 T5: a dependency, or one of its items; type-system.md §2 *)
+ImportDecl      = 'public'? 'import' Identifier ('.' Identifier)? ';'   (* M10 T5: a dependency, or one of its items; type-system.md §2 *)
+                (* 'public import' re-exports what it imports (ADR 0364); 'internal'/'private' before 'import' is N0100 *)
 QualifiedName   = Identifier ('.' Identifier)*
 
 Item       = Attribute* Visibility? (FunctionDecl | ConstDecl | StaticDecl | StructDecl | EnumDecl | InterfaceDecl

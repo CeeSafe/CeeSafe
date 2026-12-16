@@ -420,9 +420,10 @@ fn fmtWalkUnit(l: borrow mut FmtLayout, ast: borrow Ast, unit: borrow Unit) -> R
         let name = l.first(unit.namespaceName.start);
         l.unitElements.push(if (name > 0) name - 1 else 0)?;
     }
-    for (imported in unit.imports.view()) {
-        let name = l.first(imported.start);
-        l.unitElements.push(if (name > 0) name - 1 else 0)?;
+    for (k in 0..unit.imports.length) {
+        let name = l.first(unit.imports[k].start);
+        let keywords: u32 = if (unit.publicImports[k]) 2 else 1; // `public import` (ADR 0364)
+        l.unitElements.push(if (name >= keywords) name - keywords else 0)?;
     }
     for (k in 0..unit.items.count) {
         let item = ast.at(unit.items, k);

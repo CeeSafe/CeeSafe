@@ -133,7 +133,8 @@ A file is a list of items: the declarations at its top level. There is no statem
 ```text
 CompilationUnit = NamespaceDecl? ImportDecl* Item* EOF
 NamespaceDecl   = 'namespace' QualifiedName ';'     (* retired by ADR 0013: accepted, no effect *)
-ImportDecl      = 'import' Identifier ('.' Identifier)? ';'   (* M10 T5: a dependency, or one of its items; type-system.md §2 *)
+ImportDecl      = 'public'? 'import' Identifier ('.' Identifier)? ';'   (* M10 T5: a dependency, or one of its items; type-system.md §2 *)
+                (* 'public import' re-exports what it imports (ADR 0364); 'internal'/'private' before 'import' is N0100 *)
 QualifiedName   = Identifier ('.' Identifier)*
 ```
 

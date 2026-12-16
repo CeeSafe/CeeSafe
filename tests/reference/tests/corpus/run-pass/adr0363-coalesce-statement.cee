@@ -1,0 +1,82 @@
+// ADR 0363 §2.1: `a ?? { … };` is a statement when its block leaves. The value is discarded, destroyed at the end of
+// the statement; the block runs when `a` is null.
+struct Owned {
+    n: u32;
+
+    drop {
+        Console.writeLine("dropped");
+    }
+}
+
+fn find(n: u32) -> u32? => if (n > 0) Some(n) else null;
+
+fn owned(n: u32) -> Owned? => if (n > 0) Some(Owned { n: n }) else null;
+
+fn die(message: StringView) -> never {
+    Console.writeLine(message);
+    Process.exit(4);
+}
+
+fn first(n: u32) -> u32 {
+    find(n) ?? { return 0; };
+    return n + 1;
+}
+
+fn kept(n: u32) -> u32 {
+    owned(n) ?? { return 7; };
+    Console.writeLine("after");
+    return n;
+}
+
+fn counted(limit: u32) -> u32 {
+    var total: u32 = 0;
+    var k: u32 = 0;
+    while (k < limit) {
+        k += 1;
+        find(k % 3) ?? { continue; };
+        find(5 - k) ?? { break; };
+        total += k;
+    }
+    return total;
+}
+
+fn lent(slot: borrow (u32?)) -> u32 {
+    slot ?? { return 100; }; // lent: the optional is not moved
+    let value = slot ?? { return 0; };
+    return *value;
+}
+
+fn main() {
+    Console.writeLine(first(4));
+    Console.writeLine(first(0));
+    Console.writeLine(kept(2));
+    Console.writeLine(kept(0));
+    Console.writeLine(counted(10));
+    let present: u32? = Some(9);
+    let absent: u32? = null;
+    Console.writeLine(lent(borrow present));
+    Console.writeLine(lent(borrow absent));
+    var seen: u32 = 0;
+    let check = (n: u32) => {
+        find(n) ?? { return; };
+        seen += n;
+    };
+    check(3);
+    check(0);
+    Console.writeLine(seen);
+    let local = find(0);
+    local ?? { die("none"); };
+    Console.writeLine("not reached");
+}
+// expect-stdout: 5
+// expect-stdout: 0
+// expect-stdout: dropped
+// expect-stdout: after
+// expect-stdout: 2
+// expect-stdout: 7
+// expect-stdout: 7
+// expect-stdout: 9
+// expect-stdout: 100
+// expect-stdout: 3
+// expect-stdout: none
+// expect-exit: 4

@@ -864,7 +864,26 @@ fn checkFallbackAlone(c: borrow mut Checker, rightSyntax: u32) -> Result<void, A
 /// `a ?? b` (SynthCoalesce, ADR 0072 §2.1): `a`'s payload, or `b` when `a` is null; `b` is evaluated only then. It
 /// is lowered to the statement it replaces: `{ let t = a; if (t == null) b else t! }`. With `b` a `T?` of `a`'s type,
 /// the whole is that optional (`if (t == null) b else t`).
-fn synthCoalesce(c: borrow mut Checker, leftSyntax: u32, rightSyntax: u32, span: Span) -> Result<u32, AllocError> {
+fn synthCoalesce(c: borrow mut Checker, leftSyntax: u32, rightSyntax: u32, span: Span) -> Result<u32, AllocError> =>
+    coalesce(c, leftSyntax, rightSyntax, false, span);
+
+/// `a ?? { … };`, a statement (ADR 0363): `a`'s payload is discarded, and the block runs when `a` is null; the block
+/// must leave (N0213), as a `let … else`'s does. Lowered to `{ let t = a; if (t == null) { … } else { } }`, of type
+/// `void`.
+fn checkCoalesceStatement(
+    c: borrow mut Checker,
+    leftSyntax: u32,
+    rightSyntax: u32,
+    span: Span,
+) -> Result<u32, AllocError> => coalesce(c, leftSyntax, rightSyntax, true, span);
+
+fn coalesce(
+    c: borrow mut Checker,
+    leftSyntax: u32,
+    rightSyntax: u32,
+    statement: bool,
+    span: Span,
+) -> Result<u32, AllocError> {
     let leftSpan = c.front.ast.exprSpans[leftSyntax as usize];
     let rightSpan = c.front.ast.exprSpans[rightSyntax as usize];
     var left = synth(c, leftSyntax, none())?;
@@ -885,6 +904,14 @@ fn synthCoalesce(c: borrow mut Checker, leftSyntax: u32, rightSyntax: u32, span:
         var message = Vector<u8>.create();
         appendText(mut message, "'??' needs an optional value on its left, found ")?;
         appendQuotedType(mut message, c, option)?;
+        if (isResultType(c, option)) {
+            // ADR 0363 §2.3: a `Result` is taken apart by a pattern, which says that its error is dropped.
+            appendText(
+                mut message,
+                if (statement) ": to leave on an error, write 'let Ok(_) = … else { … };' or 'if (… is Err(_)) { … }' (type-system.md §15.5)"
+                    else ": a 'Result' is taken apart by a pattern, 'let Ok(v) = … else { … };' or a 'match' (type-system.md §15.5)",
+            )?;
+        }
         c.error(notAResult(), leftSpan.start, leftSpan.end, message)?;
         checkFallbackAlone(c, rightSyntax)?;
         return c.errorResult(span.start, span.end);
@@ -896,7 +923,37 @@ fn synthCoalesce(c: borrow mut Checker, leftSyntax: u32, rightSyntax: u32, span:
     var right = none();
     var blockFallback = none();
     var result = payload;
-    if (rightIsBlock) {
+    if (statement) {
+        // ADR 0363 §2.1: the block leaves; a value it ended with would be discarded unseen.
+        let block = match (c.front.ast.exprs[rightSyntax as usize]) {
+            ExprNode.Block(b) => b,
+            _ => { return c.errorResult(span.start, span.end); }
+        };
+        if (blockValue(c, rightSyntax) != none()) {
+            let final = c.front.ast.exprSpans[blockValue(c, rightSyntax) as usize];
+            var message = Vector<u8>.create();
+            appendText(
+                mut message,
+                "the block of an 'a ?? { … };' statement must leave, not end with a value that nothing reads; to keep the value, write 'let x = a ?? { … };', to discard it 'let _ = a ?? { … };' (ADR 0363)",
+            )?;
+            c.error(statementNotCall(), final.start, final.end, message)?;
+            checkFallbackAlone(c, rightSyntax)?;
+            return c.errorResult(span.start, span.end);
+        }
+        blockFallback = checkBlock(c, block)?;
+        var loopExits = Vector<bool>.create();
+        let blockSpan = c.front.ast.exprSpans[rightSyntax as usize];
+        if (completes(c, blockFallback, mut loopExits)?) {
+            var message = Vector<u8>.create();
+            appendText(
+                mut message,
+                "the block of an 'a ?? { … };' statement must leave: its end is reachable; end it with 'return', 'break', 'continue' or a call that does not return (ADR 0363)",
+            )?;
+            let at = if (blockSpan.end > blockSpan.start) blockSpan.end - 1 else blockSpan.end;
+            c.error(missingReturn(), at, blockSpan.end, message)?;
+        }
+        result = c.types.voidType;
+    } else if (rightIsBlock) {
         // `a ?? { … }` (ADR 0138 §2): the block is a branch of type `T`, a value block or one that cannot complete.
         var branches = branchType(payload);
         blockFallback = checkBranch(c, rightSyntax, mut branches, 0)?;
@@ -918,14 +975,20 @@ fn synthCoalesce(c: borrow mut Checker, leftSyntax: u32, rightSyntax: u32, span:
     let boolType = c.types.boolType;
     let test = c.expr(HirExpr.IsNull(borrowed, true), boolType, leftSpan.start, leftSpan.end)?;
     let fallback = if (rightIsBlock) blockFallback else yieldBlock(c, right, rightSpan)?;
-    let read = c.expr(HirExpr.LocalRef(local), option, leftSpan.start, leftSpan.end)?;
-    let present = if (result == option) read else c.expr(
-        HirExpr.Unwrap(read),
-        payload,
-        leftSpan.start,
-        leftSpan.end,
-    )?;
-    let presentBlock = yieldBlock(c, present, leftSpan)?;
+    var presentBlock = none();
+    if (statement) {
+        // The payload stays in the hidden local, destroyed with it at the end of the statement.
+        presentBlock = c.hir.addStmt(HirStmt.Block(emptyRange()), leftSpan.start, leftSpan.end)?;
+    } else {
+        let read = c.expr(HirExpr.LocalRef(local), option, leftSpan.start, leftSpan.end)?;
+        let present = if (result == option) read else c.expr(
+            HirExpr.Unwrap(read),
+            payload,
+            leftSpan.start,
+            leftSpan.end,
+        )?;
+        presentBlock = yieldBlock(c, present, leftSpan)?;
+    }
     let choice = c.hir.addStmt(HirStmt.If(test, fallback, presentBlock), span.start, span.end)?;
     let statements = [declaration, choice];
     let list = c.hir.list(statements[..])?;

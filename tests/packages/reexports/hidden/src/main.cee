@@ -1,0 +1,4 @@
+// What a re-export does not hand on (package_tests.py §49, ADR 0364): an item its package keeps public to no one.
+fn main() {
+    let h = frame.Hidden { n: 1 }; // N0311
+}

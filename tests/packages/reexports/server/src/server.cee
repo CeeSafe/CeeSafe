@@ -1,0 +1,34 @@
+// A server library whose types a framework hands on (package_tests.py §49, ADR 0364).
+public interface Handler<S> {
+    fn handle(borrow this, state: borrow S, context: borrow Context) -> Reply;
+}
+
+public struct Context {
+    public path: u32;
+}
+
+public struct Reply {
+    public status: u32;
+    public body: u32;
+}
+
+public enum Status {
+    Ready,
+    Busy(u32),
+}
+
+public struct Pair<T> {
+    public left: T;
+    public right: T;
+    public fn make(left: T, right: T) -> Pair<T> => Pair<T> { left: left, right: right };
+}
+
+public fn reply(status: u32, body: u32) -> Reply => Reply { status: status, body: body };
+
+public const PORT: u32 = 8000;
+
+struct Hidden {
+    n: u32;
+}
+
+fn hidden() -> Hidden => Hidden { n: 1 };

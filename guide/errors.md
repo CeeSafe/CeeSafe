@@ -148,6 +148,45 @@ missing
 error by value, so what it does not keep (the `String` here) is destroyed. Only `?` converts: `return Err(e)` names
 the variant or calls the method itself.
 
+## Leaving on an error or a missing value
+
+Where a function should stop on an error but has another result to give than the error, take the `Result` apart with
+a pattern and an `else` block that leaves: `let Ok(n) = e else { … };`. For an optional whose value you do not need,
+`o ?? { … };` is a statement whose block runs when `o` is `null`; the block must leave, by `return`, `break`,
+`continue` or a call that does not return:
+
+```ceesafe
+fn size(text: StringView) -> Result<usize, StringView> => if (text.length == 0) Err("empty") else Ok(text.length);
+
+fn report(text: StringView, slot: u32?) -> usize {
+    let Ok(n) = size(text) else {
+        Console.writeLine("nothing to measure");
+        return 0;
+    };
+    slot ?? {
+        Console.writeLine("no slot");
+        return n;
+    };
+    return n + 100;
+}
+
+fn main() {
+    Console.writeLine(report("abc", Some(1)));
+    Console.writeLine(report("abc", null));
+    Console.writeLine(report("", Some(1)));
+}
+```
+
+```text
+103
+no slot
+3
+nothing to measure
+0
+```
+
+`??` is for optionals only; on a `Result`, `let Ok(_) = e else { … };` leaves on an error and keeps nothing.
+
 ## `!`: this cannot fail
 
 `e!` is the value inside `Ok` (or a present optional's value). If it is an `Err` (or `null`), the program panics. Use

@@ -66,6 +66,18 @@ A **package** is the unit of compilation and of naming (ADR 0013, `tooling.md` �
 - **Imports.** `import geometry;` at the top of a file brings every public item of the dependency `geometry` into
   that file's scope; `import geometry.Point;` brings one (N0311 if it has none of that name, N0312 if it is not
   public). An import applies to its file only. The name before the `.` must be a dependency of the package (N0310).
+- **Re-exports (ADR 0364).** `public import geometry;` and `public import geometry.Point;` import as above and also
+  make what they import a public name of the importing package: a package that depends on it reaches the item as
+  `frame.Point`, through `import frame;` or `import frame.Point;`, without naming `geometry` in its manifest. The
+  re-exported name is the same item, not a copy: `frame.Point` and `geometry.Point` are one type, and a package that
+  reaches it both ways has no N0313 for it. A package's public names are, in this order, its own public items, then
+  its by-name re-exports, then what its whole re-exports export; a re-export of a re-export is followed to the item
+  that declares the name, which always ends, since dependencies form no cycle. Only a public item is re-exported:
+  `public import geometry.Hidden;` of a non-public item is N0312, as any import of it. In the re-exporting package,
+  **N0415** (an error) reports a name re-exported twice with two meanings (two by-name re-exports of one name from
+  different items, or two whole re-exports both providing one name that no own item or by-name re-export settles),
+  and a by-name re-export of a name the package declares itself. `internal import` and `private import` are N0100.
+  The package's generated documentation lists its own items, not what it re-exports.
 - **Where a name is resolved.** A name in a declaration is resolved in the file that declares it. So the types in an
   interface's method signatures are those of the interface's file wherever it is implemented: an impl in a file that
   does not import `geometry.Drag` still implements `fn drag(borrow this) -> Drag?` of `geometry`'s interface by
@@ -119,7 +131,8 @@ A **package** is the unit of compilation and of naming (ADR 0013, `tooling.md` �
   parameter in scope is an error (N0203), as in C#. Shadowing an *item* with a local is allowed.
 - **Lookup order** for a simple name: locals (innermost first), the package's items, the file's imports, `lib/core`,
   built-ins. Two imports that both provide a name are an error where the name is used (N0313), not where it is
-  imported. A use is a lookup of the simple name: a declaration's name (a variant, field, method, parameter or local),
+  imported. An import of the name itself (`import geometry.Point;`) settles it in its file against whole imports
+  that also provide it, and two imports that reach one item, the same item re-exported, are not N0313 (ADR 0364). A use is a lookup of the simple name: a declaration's name (a variant, field, method, parameter or local),
   a member after `.` and a name a local or parameter in scope shadows are not uses. For `a.b`: if `a` is a local or an
   item of the package or of `lib/core`, `.b` is a member as before; otherwise, `a` being a dependency (and so not an
   item, N0315), `a.b` is that dependency's item `b`, unless a local `a` is in scope there (ADR 0074 §2.10). `T.NAME`,
@@ -371,6 +384,10 @@ flexible literal is typed as `u32`. Other mismatches are N0207.
 - An expression statement must be a call, an `await`, or `?` or `!` on any operand (N0225; ADR 0138 §5): `x!;` checks
   that `x` holds a value, and `x?;` returns when it does not. `1 + 2;` is rejected; `let _ = 1 + 2;` discards any value (§3).
   A call statement whose value is a `Result` is warning N0402 (§17.5).
+- `a ?? { … };` is a statement too (ADR 0363): `a` is an optional (§22.1), and when it is `null` the block runs, which
+  must leave: its end reachable is N0213, a block that ends with a value N0225. When `a` holds a value, the value is
+  not read and is dropped, and the statement does nothing more: `slot ?? { return Err(e); };`. A `Result` is taken
+  apart by a pattern instead, `let Ok(_) = r else { … };` (§15.5); `??` on one is N0262, whose message says so.
 - `break`/`continue` must be inside `while`, `loop` or `for` (N0214).
 - `return;` only in a `void` function. `return e;` only in a non-`void` function (N0215), except that `return v;` of a
   unit local is `return;` (§20.4). Neither is allowed in a `never` function (§1), which does not return (N0215).
@@ -2534,6 +2551,7 @@ fn main() {
   a call of type *never*, stops with a message. `a` is consumed, as by `match (a)`: a non-Copy payload moves out.
   `b` may be a block (ADR 0138 §2), checked as a branch of an `if` expression is (§15.3, ADR 0073): it ends in its
   value, written without `;`, or cannot complete (`?? { return Err(e); }`, `?? { continue; }`; N0235 otherwise).
+  With such a block, `a ?? { … };` stands as a statement, whose block must leave (§8, ADR 0363).
   `a` may also be a borrowed optional, a `borrow (T?)` or `borrow mut (T?)` (ADR 0139 §2): it is lent as `a.asBorrow()`
   (or `asBorrowMut()`) lends it, so the value is a `borrow T` (`borrow mut T`) and nothing moves out of the referent.
   `??` binds less tightly than every other binary operator, `||` included, and is right-associative

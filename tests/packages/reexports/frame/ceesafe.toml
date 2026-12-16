@@ -1,0 +1,9 @@
+[package]
+name = "frame"
+version = "0.1.0"
+kind = "library"
+
+[dependencies]
+http = { path = "../http" }
+json = { path = "../json" }
+server = { path = "../server" }

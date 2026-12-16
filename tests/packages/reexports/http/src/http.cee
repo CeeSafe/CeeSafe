@@ -1,0 +1,12 @@
+// A second library, with a `Reply` of its own (package_tests.py §49, ADR 0364).
+public struct Request {
+    public path: u32;
+}
+
+public struct Reply {
+    public code: u32;
+}
+
+public fn request(path: u32) -> Request => Request { path: path };
+
+public const PORT: u32 = 80;

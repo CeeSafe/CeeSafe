@@ -76,7 +76,8 @@ module.exports = grammar({
     source_file: ($) => repeat(choice($.namespace_declaration, $.import_declaration, $._item)),
 
     namespace_declaration: ($) => seq("namespace", sep1(".", $.identifier), ";"),
-    import_declaration: ($) => seq("import", sep1(".", $.identifier), ";"),
+    // `public import` re-exports (ADR 0364); the compiler refuses `internal` and `private` there (N0100).
+    import_declaration: ($) => seq(optional($.visibility_modifier), "import", sep1(".", $.identifier), ";"),
 
     // ---- Items ----
 
@@ -194,7 +195,10 @@ module.exports = grammar({
       seq(
         repeat($.attribute),
         optional($.visibility_modifier),
-        field("name", $.identifier),
+        // `import`, `public`, `internal` and `private` are names where no declaration begins with them (ADR 0370).
+        // Elsewhere the lexer, which looks only for the tokens valid where it is, already reads them as names; here a
+        // visibility could begin the member, so the field's name takes them by name.
+        field("name", choice($.identifier, alias(choice("import", "public", "internal", "private"), $.identifier))),
         ":",
         field("type", $._type),
         ";",

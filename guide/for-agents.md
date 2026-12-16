@@ -682,7 +682,7 @@ main.cee:2:24: error[N0100]: expected '.', found '::': '::' is not CeeSafe; a me
 
 Some keywords read like ordinary names: `own`, `type`, `move`, `drop`, `where`, `yield`, `macro`, `using`,
 `static` and `in` are among them ([grammar](../spec/grammar.md) §1.3 lists them all). `class` is a name, except at
-the start of an item.
+the start of an item; `import`, `public`, `internal` and `private` are names except where a declaration begins.
 
 <!-- ceesafe: fail N0100 -->
 ```ceesafe

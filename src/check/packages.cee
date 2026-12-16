@@ -86,7 +86,7 @@ fn checkQualifiedNames(c: borrow mut Checker) -> Result<void, AllocError> {
         checkAmbiguousImports(c, truncate<u32>(u), identifiers.view(), borrow lookups)?;
     }
     c.setFile(saved);
-    return Ok();
+    return checkReexports(c); // N0415 (ADR 0364)
 }
 
 /// A file's identifiers in source order, without those PackageNames replaced (Identifiers).
@@ -133,7 +133,7 @@ fn checkQualified(
         return c.reportedQualified.push(LayoutUse { typ: 0, start: span.start, end: span.end, file: file });
     }
     let symbol = c.front.symbols.intern(itemName)?.id;
-    let declared = declaredIn(c, dependency, symbol);
+    let declared = exportedState(c, dependency, symbol); // its own items and its re-exports (ADR 0364)
     if (declared == 0) {
         var message = Vector<u8>.create();
         appendText(mut message, "package '")?;
@@ -159,7 +159,8 @@ fn checkQualified(
 /// One name two imports provide (CheckAmbiguousImports' providers).
 struct Provider {
     symbol: u32;
-    packages: Vector<u32>;
+    packages: Vector<u32>; // the imported packages, one for each item
+    origins: Vector<u32>;  // the packages that declare those items (ADR 0364)
 }
 
 /// A simple name that two of a file's imports provide and neither its package nor lib/core declares (N0313): an error
@@ -192,6 +193,13 @@ fn checkAmbiguousImports(
     if (count < 2) {
         return Ok();
     }
+    // A name the file imports by itself is settled: whole-package imports do not make it ambiguous (ADR 0364 §2.4).
+    var settled = Vector<u32>.create();
+    for (imported in c.fileImports.view()) {
+        if (imported.file == file && imported.item != none()) {
+            settled.push(imported.item)?;
+        }
+    }
     var providers = Vector<Provider>.create();
     for (k in 0..c.fileImports.length) {
         let imported = c.fileImports[k];
@@ -199,16 +207,18 @@ fn checkAmbiguousImports(
             continue;
         }
         var names = Vector<u32>.create();
+        var origins = Vector<u32>.create();
         if (imported.item != none()) {
             names.push(imported.item)?;
+            origins.push(exportOrigin(c, imported.package, imported.item, 0))?;
         } else {
-            for (d in c.declaredOrder.view()) {
-                if (d.package == imported.package && d.isPublic) {
-                    names.push(d.symbol)?;
-                }
-            }
+            exportedNames(c, imported.package, mut names, mut origins, 0)?; // re-exports too (ADR 0364)
         }
-        for (name in names.view()) {
+        for (n in 0..names.length) {
+            let name = names[n];
+            if (imported.item == none() && containsU32(settled, name)) {
+                continue;
+            }
             var found = none();
             for (p in 0..providers.length) {
                 if (providers[p].symbol == name) {
@@ -216,10 +226,15 @@ fn checkAmbiguousImports(
                 }
             }
             if (found == none()) {
-                providers.push(Provider { symbol: name, packages: Vector<u32>.create() })?;
+                providers.push(
+                    Provider { symbol: name, packages: Vector<u32>.create(), origins: Vector<u32>.create() },
+                )?;
                 found = truncate<u32>(providers.length - 1);
             }
-            if (!containsU32(providers[found as usize].packages, imported.package)) {
+            // Two imports that bring one item, the second through a re-export, do not make it ambiguous.
+            let origin = origins[n];
+            if (!containsU32(providers[found as usize].origins, origin)) {
+                providers[found as usize].origins.push(origin)?;
                 providers[found as usize].packages.push(imported.package)?;
             }
         }
@@ -919,6 +934,16 @@ fn declarePackageNames(c: borrow mut Checker) -> Result<void, AllocError> {
                     1,
                 ) as usize].symbol else none();
                 c.fileImports.push(FileImport { file: file, package: dependency, item: item })?;
+                if (c.front.ast.units[u].publicImports[k] && package != none()) {
+                    c.reexports.push(Reexport {
+                        package: package,
+                        file: file,
+                        source: dependency,
+                        item: item,
+                        start: imported.start,
+                        end: imported.end,
+                    })?;
+                }
             }
         }
     }
@@ -985,6 +1010,230 @@ fn declaredIn(c: borrow Checker, package: u32, symbol: u32) -> u32 {
     };
 }
 
+// ---- Re-exports (ADR 0364) ----
+
+/// A `public import` of package `package`'s file `file`: the dependency `source`'s item `item`, or every public name of
+/// `source` (item none).
+struct Reexport {
+    package: u32;
+    file: u32;
+    source: u32;
+    item: u32;
+    start: u32;
+    end: u32;
+}
+
+/// The deepest chain of re-exports followed: the dependency graph has no cycles (tooling.md §4), so a chain is at most
+/// as long as the build's packages; the bound only keeps a malformed build from recursing without end.
+fn maxReexportDepth() -> u32 => 256;
+
+/// The package that declares the item `symbol` names among package `package`'s names as other packages see them
+/// (ADR 0364 §2.2), or none: the package itself if it declares the name (public or not); else the origin of its
+/// re-export of that one name, the first if several (N0415 reports the others); else the first origin of its
+/// whole-package re-exports that provides the name publicly.
+fn exportOrigin(c: borrow Checker, package: u32, symbol: u32, depth: u32) -> u32 {
+    if (package == none() || depth > maxReexportDepth()) {
+        return none();
+    }
+    if (declaredIn(c, package, symbol) != 0) {
+        return package;
+    }
+    for (r in c.reexports.view()) {
+        if (r.package == package && r.item == symbol) {
+            let origin = exportOrigin(c, r.source, symbol, depth + 1);
+            if (origin != none()) {
+                return origin;
+            }
+        }
+    }
+    for (r in c.reexports.view()) {
+        if (r.package == package && r.item == none()) {
+            let origin = exportOrigin(c, r.source, symbol, depth + 1);
+            if (origin != none() && declaredIn(c, origin, symbol) == 2) {
+                return origin;
+            }
+        }
+    }
+    return none();
+}
+
+/// declaredIn for another package's view of `package`: 0 no such name, 1 not public, 2 public, its re-exports
+/// included (a re-exported item is public in the package that declares it).
+fn exportedState(c: borrow Checker, package: u32, symbol: u32) -> u32 {
+    let origin = exportOrigin(c, package, symbol, 0);
+    return if (origin == none()) 0u32 else declaredIn(c, origin, symbol);
+}
+
+/// Every name package `package` gives other packages, with the package that declares each, in a deterministic order:
+/// its public items, then its re-exports in source order (ADR 0364 §2.2). A name may come twice.
+fn exportedNames(
+    c: borrow Checker,
+    package: u32,
+    names: borrow mut Vector<u32>,
+    origins: borrow mut Vector<u32>,
+    depth: u32,
+) -> Result<void, AllocError> {
+    var candidates = Vector<u32>.create();
+    candidateNames(c, package, mut candidates, depth)?;
+    for (symbol in candidates.view()) {
+        if (containsU32(names, symbol)) {
+            continue;
+        }
+        // The item the name means, which an item of the package or a re-export by name may have settled.
+        let origin = exportOrigin(c, package, symbol, depth);
+        if (origin != none() && declaredIn(c, origin, symbol) == 2) {
+            names.push(symbol)?;
+            origins.push(origin)?;
+        }
+    }
+    return Ok();
+}
+
+/// The names package `package` may give other packages, before exportOrigin settles which item each means.
+fn candidateNames(
+    c: borrow Checker,
+    package: u32,
+    out: borrow mut Vector<u32>,
+    depth: u32,
+) -> Result<void, AllocError> {
+    if (package == none() || depth > maxReexportDepth()) {
+        return Ok();
+    }
+    for (d in c.declaredOrder.view()) {
+        if (d.package == package && d.isPublic) {
+            out.push(d.symbol)?;
+        }
+    }
+    for (r in c.reexports.view()) {
+        if (r.package != package) {
+            continue;
+        }
+        if (r.item != none()) {
+            out.push(r.item)?;
+        } else {
+            candidateNames(c, r.source, out, depth + 1)?;
+        }
+    }
+    return Ok();
+}
+
+/// N0415 (ADR 0364 §2.3): a package gives other packages one item of each name. A re-export of a name the package
+/// declares, two re-exports of one name from different items, and two whole-package re-exports that both provide a
+/// name the package neither declares nor re-exports by name, are reported at the later `public import`.
+fn checkReexports(c: borrow mut Checker) -> Result<void, AllocError> {
+    let saved = c.file;
+    for (k in 0..c.reexports.length) {
+        let r = c.reexports[k];
+        if (c.fileIsLibrary[r.file as usize]) {
+            continue;
+        }
+        c.setFile(r.file);
+        if (r.item != none()) {
+            let origin = exportOrigin(c, r.source, r.item, 0);
+            if (origin == none()) {
+                continue; // N0311 or N0312, reported by checkQualified
+            }
+            if (declaredIn(c, r.package, r.item) != 0 && !onlyPrivate(c, r.package, r.item)) {
+                var message = Vector<u8>.create();
+                appendQuotedName(mut message, c, r.item)?;
+                appendText(mut message, " is an item of this package, so it cannot also be re-exported from '")?;
+                appendBytes(mut message, c.packages[r.source as usize].name.view())?;
+                appendText(
+                    mut message,
+                    "': a package gives other packages one item of each name; rename the item, or import it without 'public' (ADR 0364)",
+                )?;
+                c.error(reexportConflict(), r.start, r.end, message)?;
+                continue;
+            }
+            for (j in 0..k) {
+                let earlier = c.reexports[j];
+                if (earlier.package != r.package || earlier.item != r.item) {
+                    continue;
+                }
+                let earlierOrigin = exportOrigin(c, earlier.source, earlier.item, 0);
+                if (earlierOrigin != none() && earlierOrigin != origin) {
+                    var message = Vector<u8>.create();
+                    appendQuotedName(mut message, c, r.item)?;
+                    appendText(mut message, " is re-exported from both '")?;
+                    appendBytes(mut message, c.packages[earlier.source as usize].name.view())?;
+                    appendText(mut message, "' and '")?;
+                    appendBytes(mut message, c.packages[r.source as usize].name.view())?;
+                    appendText(
+                        mut message,
+                        "', two items: a package gives other packages one item of each name; keep one 'public import' (ADR 0364)",
+                    )?;
+                    c.error(reexportConflict(), r.start, r.end, message)?;
+                    break;
+                }
+            }
+            continue;
+        }
+        // A whole-package re-export: each name it provides that an earlier one provides as another item, and that the
+        // package does not settle by declaring it or re-exporting it by name.
+        var names = Vector<u32>.create();
+        var origins = Vector<u32>.create();
+        exportedNames(c, r.source, mut names, mut origins, 1)?;
+        var reported = Vector<u32>.create();
+        for (n in 0..names.length) {
+            let symbol = names[n];
+            if (containsU32(reported, symbol) || declaredIn(c, r.package, symbol) != 0 ||
+                reexportsByName(c, r.package, symbol)) {
+                continue;
+            }
+            for (j in 0..k) {
+                let earlier = c.reexports[j];
+                if (earlier.package != r.package || earlier.item != none()) {
+                    continue;
+                }
+                let earlierOrigin = exportOrigin(c, earlier.source, symbol, 0);
+                if (earlierOrigin == none() || earlierOrigin == origins[n]) {
+                    continue;
+                }
+                if (declaredIn(c, earlierOrigin, symbol) != 2) {
+                    continue;
+                }
+                reported.push(symbol)?;
+                var message = Vector<u8>.create();
+                appendQuotedName(mut message, c, symbol)?;
+                appendText(mut message, " is a public item of both '")?;
+                appendBytes(mut message, c.packages[earlier.source as usize].name.view())?;
+                appendText(mut message, "' and '")?;
+                appendBytes(mut message, c.packages[r.source as usize].name.view())?;
+                appendText(mut message, "', which this package both re-exports: choose one with 'public import ")?;
+                appendBytes(mut message, c.packages[earlier.source as usize].name.view())?;
+                appendText(mut message, ".")?;
+                appendBytes(mut message, c.name(symbol))?;
+                appendText(mut message, ";' (ADR 0364)")?;
+                c.error(reexportConflict(), r.start, r.end, message)?;
+                break;
+            }
+        }
+    }
+    c.setFile(saved);
+    return Ok();
+}
+
+/// Does package `package` re-export `symbol` by name (`public import dep.symbol;`)?
+fn reexportsByName(c: borrow Checker, package: u32, symbol: u32) -> bool {
+    for (r in c.reexports.view()) {
+        if (r.package == package && r.item == symbol) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/// Do only files' private items of package `package` have the name `symbol` (ADR 0230)? They are their files' own,
+/// not names the package gives others.
+fn onlyPrivate(c: borrow Checker, package: u32, symbol: u32) -> bool {
+    return match (c.packageDeclared.get(packageKey(package, symbol))) {
+        Some(w) => w.value == 2,
+        null => false,
+    };
+}
+
+fn reexportConflict() -> u32 => 415;
+
 /// Is an item public (IsPublic)?
 fn isPublicEntity(c: borrow Checker, entity: Entity) -> bool {
     match (entity) {
@@ -1050,10 +1299,16 @@ fn isNameableHere(c: borrow Checker, entity: Entity) -> bool {
 /// Package `package`'s item `symbol`, or else its first private item of that name (ADR 0230).
 fn sharedOrPrivate(c: borrow Checker, package: u32, symbol: u32) -> Entity {
     let found = foundEntity(c.packageItems, packageKey(package, symbol));
-    return match (found) {
-        Entity.None => foundEntity(c.privateItems, packageKey(package, symbol)),
-        _ => found,
-    };
+    match (found) {
+        Entity.None => {}
+        _ => { return found; }
+    }
+    // A name the package re-exports is the item of the package that declares it (ADR 0364 §2.2).
+    let origin = exportOrigin(c, package, symbol, 0);
+    if (origin != none() && origin != package) {
+        return foundEntity(c.packageItems, packageKey(origin, symbol));
+    }
+    return foundEntity(c.privateItems, packageKey(package, symbol));
 }
 
 /// packageItem after the file's and the package's own items: `dep.X`, the imports, lib/core.
@@ -1076,26 +1331,40 @@ fn visiblePackageItem(c: borrow Checker, package: u32, symbol: u32) -> Entity {
             null => Entity.None,
         };
     }
-    for (imported in c.fileImports.view()) {
-        if (imported.file != c.file || (imported.item != none() && imported.item != symbol)) {
-            continue;
+    // An import of the one item first: it settles its name over the whole-package imports (ADR 0364 §2.4).
+    var pass: u32 = 0;
+    while (pass < 2) {
+        for (imported in c.fileImports.view()) {
+            let wanted = if (pass == 0) imported.item == symbol else imported.item == none();
+            if (imported.file != c.file || !wanted) {
+                continue;
+            }
+            let found = if (imported.item != none()) sharedOrPrivate(c, imported.package, symbol) else exportedEntity(
+                c,
+                imported.package,
+                symbol,
+            );
+            let isNone = match (found) {
+                Entity.None => true,
+                _ => false,
+            };
+            if (!isNone && (imported.item != none() || isPublicEntity(c, found))) {
+                return found;
+            }
         }
-        let found = if (imported.item != none()) sharedOrPrivate(c, imported.package, symbol) else foundEntity(
-            c.packageItems,
-            packageKey(imported.package, symbol),
-        );
-        let isNone = match (found) {
-            Entity.None => true,
-            _ => false,
-        };
-        if (!isNone && (imported.item != none() || isPublicEntity(c, found))) {
-            return found;
-        }
+        pass += 1;
     }
     if (namesTupleStruct(c.name(symbol))) {
         return Entity.None; // lib/core's TupleN is a tuple's, never named by a program (ADR 0285 §3.3)
     }
     return foundEntity(c.coreItems, Word { value: symbol as u64 });
+}
+
+/// The item `symbol` among package `package`'s own items and the names it re-exports (ADR 0364 §2.2): what a whole
+/// import of the package brings, before the check that the item is public.
+fn exportedEntity(c: borrow Checker, package: u32, symbol: u32) -> Entity {
+    let origin = exportOrigin(c, package, symbol, 0);
+    return if (origin == none()) Entity.None else foundEntity(c.packageItems, packageKey(origin, symbol));
 }
 
 /// lib/core's struct behind a tuple (ADR 0285): `<tuple2>` to `<tuple6>`, the names the parser gives a tuple's literal

@@ -183,12 +183,26 @@ fn checkInLoop(c: borrow mut Checker, span: Span, keyword: StringView) -> Result
     return Ok();
 }
 
-/// Only calls, `?` and `!` (on any operand: `x!;` checks that `x` holds a value, `x?;` returns when it does not), and
-/// awaits can be statements (N0225).
+/// Only calls, `?` and `!` (on any operand: `x!;` checks that `x` holds a value, `x?;` returns when it does not),
+/// awaits, and `a ?? { … };` whose block leaves (ADR 0363) can be statements (N0225).
 fn checkExpressionStatement(c: borrow mut Checker, e: u32) -> Result<u32, AllocError> {
     let span = c.front.ast.exprSpans[e as usize];
     var ok = false;
     match (c.front.ast.exprs[e as usize]) {
+        ExprNode.Binary(left, op, right) => {
+            // `a ?? { … };` (ADR 0363): unwrap or leave, the value discarded, as `a?;` discards it.
+            let isCoalesce = match (op) {
+                BinaryOp.Coalesce => true,
+                _ => false,
+            };
+            let rightIsBlock = match (c.front.ast.exprs[right as usize]) {
+                ExprNode.Block(_) => true,
+                _ => false,
+            };
+            if (isCoalesce && rightIsBlock) {
+                return checkCoalesceStatement(c, left, right, span);
+            }
+        }
         ExprNode.Call(_, _) => { ok = true; }
         ExprNode.Try(_) => { ok = true; } // sqlclient's finding 7: not only on a call
         ExprNode.Unwrap(_) => { ok = true; }

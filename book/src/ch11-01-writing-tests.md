@@ -325,7 +325,7 @@ fn halves() -> Result<void, TestFailure> {
 ```
 
 ```text
-main.cee:14:23: error[N0262]: '??' needs an optional value on its left, found 'Result<u64, HalfError>'
+main.cee:14:23: error[N0262]: '??' needs an optional value on its left, found 'Result<u64, HalfError>': a 'Result' is taken apart by a pattern, 'let Ok(v) = … else { … };' or a 'match' (type-system.md §15.5)
    |
 14 |     Check.equalU64(4, half(8) ?? 0)?;
    |                       ^^^^^^^

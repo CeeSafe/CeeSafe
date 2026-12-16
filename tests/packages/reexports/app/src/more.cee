@@ -1,0 +1,4 @@
+// A second file: names through the package and by one import.
+import outer.Request;
+
+fn more(request: Request) -> u32 => request.path + describe(outer.Status.Ready);

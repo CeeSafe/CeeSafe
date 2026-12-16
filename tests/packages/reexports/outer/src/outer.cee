@@ -1,0 +1,4 @@
+// A package that hands on what frame hands on: re-exports of re-exports (package_tests.py §49, ADR 0364).
+public import frame;
+
+public fn twice(n: u32) -> u32 => n * 2;

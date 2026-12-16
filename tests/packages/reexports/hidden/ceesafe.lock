@@ -1,0 +1,17 @@
+# Written by ceesafec fetch (spec/tooling.md §4.3). Commit it with ceesafe.toml.
+
+[[package]]
+name = "frame"
+source = "path+../frame"
+
+[[package]]
+name = "http"
+source = "path+../http"
+
+[[package]]
+name = "json"
+source = "path+../json"
+
+[[package]]
+name = "server"
+source = "path+../server"

@@ -877,5 +877,62 @@ fn lex(
         pendingDoc: Vector<Vector<u8>>.create(),
     };
     lexer.run(text, symbols, diagnostics)?;
+    resolveDeclarationWords(mut lexer.out, symbols)?;
     return Ok(lexer.out);
 }
+
+/// `import`, `public`, `internal` and `private` are contextual (ADR 0370; grammar.md §1.3): keywords only where a
+/// declaration begins with them, names everywhere else (`for (import in chunk.imports)`, `pair.public`). Each is a
+/// keyword when the next token can follow it in a declaration, and a name otherwise; no name is followed by such a
+/// token in a program that parses, so the choice never changes a program that has no such name. Read from the end, so
+/// that `public import` sees what `import` is.
+fn resolveDeclarationWords(out: borrow mut Lexed, symbols: borrow mut Interner) -> Result<void, AllocError> {
+    var k = out.tokens.length;
+    while (k > 0) {
+        k -= 1;
+        let kind = out.tokens[k].kind;
+        let isImport = sameKind(kind, TokenKind.ImportKeyword);
+        let isVisibility = sameKind(kind, TokenKind.PublicKeyword) || sameKind(kind, TokenKind.InternalKeyword) ||
+            sameKind(kind, TokenKind.PrivateKeyword);
+        if (!isImport && !isVisibility) {
+            continue;
+        }
+        let next = if (k + 1 < out.tokens.length) out.tokens[k + 1] else out.tokens[k];
+        var keyword = k + 1 < out.tokens.length && sameKind(next.kind, TokenKind.Identifier) &&
+            !sameBytes(symbols.name(Symbol { id: next.data }), "is".bytes());
+        if (isVisibility && !keyword && k + 1 < out.tokens.length) {
+            keyword = beginsDeclaration(next.kind);
+        }
+        if (!keyword) {
+            let symbol = symbols.intern(keywordText(kind).bytes())?;
+            out.tokens[k] = Token {
+                kind: TokenKind.Identifier,
+                start: out.tokens[k].start,
+                end: out.tokens[k].end,
+                data: symbol.id,
+            };
+        }
+    }
+    return Ok();
+}
+
+/// The keywords that may follow a visibility in a declaration (grammar.md §2: an item, a member, an `extern` block's
+/// declaration, a re-export).
+fn beginsDeclaration(kind: TokenKind) -> bool => match (kind) {
+    TokenKind.FnKeyword => true,
+    TokenKind.StructKeyword => true,
+    TokenKind.EnumKeyword => true,
+    TokenKind.InterfaceKeyword => true,
+    TokenKind.ConstKeyword => true,
+    TokenKind.StaticKeyword => true,
+    TokenKind.ExternKeyword => true,
+    TokenKind.UnsafeKeyword => true,
+    TokenKind.AsyncKeyword => true,
+    TokenKind.ImplKeyword => true,
+    TokenKind.TypeKeyword => true,
+    TokenKind.ImportKeyword => true,
+    TokenKind.PublicKeyword => true,
+    TokenKind.InternalKeyword => true,
+    TokenKind.PrivateKeyword => true,
+    _ => false,
+};

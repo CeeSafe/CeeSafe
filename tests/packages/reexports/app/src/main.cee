@@ -1,0 +1,38 @@
+// An app that lists one dependency, outer, and reaches server's, http's and json's types through it
+// (package_tests.py §49, ADR 0364).
+import outer;
+
+struct State {
+    hits: u32;
+}
+
+struct Home {
+    base: u32;
+}
+
+impl Handler<State> for Home {
+    fn handle(borrow this, state: borrow State, context: borrow Context) -> Reply =>
+        reply(200, this.base + state.hits + context.path);
+}
+
+fn describe(status: Status) -> u32 => match (status) {
+    Status.Ready => 1,
+    Status.Busy(n) => n,
+};
+
+fn main() {
+    let state = State { hits: 4 };
+    let home = Home { base: 10 };
+    let context = Context { path: 3 };
+    let answer = home.handle(borrow state, borrow context);
+    let request = outer.request(5);
+    let pair = Pair<u32>.make(1, 2);
+    let value: outer.Value = number(7);
+    let qualified = outer.Reply { status: 1, body: 2 };
+    let read = more(request);
+    Console.writeLine(
+        answer.status + answer.body + describe(Status.Busy(6)) + pair.left + pair.right + PORT + version() +
+            twice(qualified.body) + read,
+    );
+    Console.writeLine(value.n + ok(5).body as i64);
+}

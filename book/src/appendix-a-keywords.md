@@ -21,7 +21,9 @@ those the checker accepts. The grammar is in
 ## Reserved words
 
 A reserved word cannot name anything: not a local, a parameter, a field, a function, a type or a package. That
-holds for every word of this table, also for the five that have no meaning yet. The names of the built-in types
+holds for every word of this table, also for the five that have no meaning yet, except four: `import`, `public`,
+`internal` and `private` are read as these words only where a declaration begins, and as names everywhere else, so a
+loop variable may be `import` and a field `public`. The names of the built-in types
 (`i32`, `u8`, `bool`, `void`, `never`, `StringView`, `Vector`, …) are not here because they are not reserved: they
 are names that the compiler declares, found like any other name.
 

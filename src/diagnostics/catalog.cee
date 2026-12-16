@@ -51,7 +51,7 @@ fn summaryOf(number: u32) -> StringView => match (number) {
         "Assignment to an immutable binding (`let`, parameter, constant, function), or an assignment or `borrow mut` of a const parameter (ADR 0083 §2.3)",
     212 => "Local read before it is definitely assigned",
     213 =>
-        "End of a non-`void` function is reachable (for a `never` function too, type-system §15.3); the end of the `else` block of a `let … else` is reachable (§15.5, ADR 0117)",
+        "End of a non-`void` function is reachable (for a `never` function too, type-system §15.3); the end of the `else` block of a `let … else` is reachable (§15.5, ADR 0117), or of the block of an `a ?? { … };` statement (§8, ADR 0363)",
     214 => "`break`/`continue` outside a loop",
     215 => "`return` with or without a value contradicts the return type, or `return` in a `never` function",
     216 =>
@@ -66,7 +66,8 @@ fn summaryOf(number: u32) -> StringView => match (number) {
         "A generic's substituted copy does not check for its type arguments, and no other error explains why (type-system §20.4)",
     223 => "*(unassigned)*",
     224 => "Value of type `void` used as a value, or a `let` of a `never` expression",
-    225 => "Expression statement that is not a call, an `await`, or `?` or `!` (ADR 0138 §5)",
+    225 =>
+        "Expression statement that is not a call, an `await`, `?` or `!`, or `a ?? { … };` whose block leaves (ADR 0138 §5, ADR 0363); the block of such a statement that ends with a value",
     226 =>
         "`void` used other than as a return type, or `never` other than as a function's return type; since ADR 0213 an instance at `void` of a generic struct with a field of that type, or of a generic enum whose variant would have a `void` payload beside others (a variant's one `void` payload makes a unit variant, §20.4)",
     227 =>
@@ -171,7 +172,8 @@ fn summaryOf(number: u32) -> StringView => match (number) {
         "The package named in an import, or in a struct literal `p.T { … }`, is not a dependency of the package (elsewhere an unknown `p` in `p.x` is N0200)",
     311 => "A dependency has no item of that name",
     312 => "The item exists but is not `public`, or a field or method of a public struct is not",
-    313 => "A simple name is provided by two imports",
+    313 =>
+        "A simple name is provided by two imports that reach different items, and no import of the name itself settles it (ADR 0364)",
     314 => "A public item's signature names a type that other packages cannot see",
     315 =>
         "An item or a type parameter has the name of one of the package's dependencies (a local, parameter, loop variable or binding may, ADR 0074 §2.10)",
@@ -295,5 +297,7 @@ fn summaryOf(number: u32) -> StringView => match (number) {
         "An `impl Any for T` written in a program: lib/core's `Any` is implemented by the compiler, for every type that holds no loans, so that a `dyn Any`'s type id is always its value's type's and a downcast can trust it (`type-system.md` §43.3)",
     412 =>
         "`typeId<T>()` of a type that holds loans (a reference, a view, a slice, a struct or enum with region parameters): regions are not kept at run time, so two such types could not be told apart. Such a type does not implement `Any` either (N0268 where one is asked for) (`type-system.md` §43.1)",
+    415 =>
+        "An error, though in this range: a package's re-exports give one name two meanings, or hide its own (ADR 0364; `type-system.md` §2). Two `public import a.X;` of one name from different items; two `public import a;` that both provide a name that no own item or by-name re-export settles; or `public import a.X;` where the package declares `X` itself. Reported in the re-exporting package, at each import concerned",
     _ => "",
 };

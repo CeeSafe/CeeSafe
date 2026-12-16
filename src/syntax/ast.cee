@@ -394,6 +394,7 @@ struct Unit {
     hasNamespace: bool;
     namespaceName: QualifiedName;
     imports: Vector<QualifiedName>;
+    publicImports: Vector<bool>; // by import: `public import`, a re-export (ADR 0364)
     items: Range;
     identStart: u32; // the file's identifiers are Ast.idents[identStart..identEnd], in source order
     identEnd: u32;

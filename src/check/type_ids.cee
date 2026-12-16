@@ -1,0 +1,235 @@
+// Types at run time (ADR 0362; type-system.md §43): `typeId<T>()` and `typeName<T>()`, folded to constants as
+// `layoutOf<T>()` is, and lib/core's `Any`, which every type that holds no loans implements through lib/core's one
+// impl for a type parameter, `impl<T> Any for T`, made for each type that is asked for it (implementAny).
+
+fn anyWrittenByHand() -> u32 => 411;
+fn typeIdOfScoped() -> u32 => 412;
+
+/// One type's id (ADR 0362 §2.2): the program's ids are made as the types are first asked for, and no two are equal.
+struct TypeIdEntry {
+    typ: u32;
+    value: u64;
+}
+
+/// FNV-1a, 64 bits, of `bytes`.
+fn fnv1a64(bytes: Slice<u8>) -> u64 {
+    var h: u64 = 0xcbf29ce484222325;
+    for (b in bytes) {
+        h = (h ^ (b as u64)).wrappingMul(0x100000001b3);
+    }
+    return h;
+}
+
+/// The id of `typ` in this program: FNV-1a of its name as messages write it; should two types of the program have
+/// one name, or their names one hash, the later one's name is followed by `#1`, `#2`, … until its id is new. The
+/// checker asks in the same order whenever it checks the same sources, so a program's ids are the same in every
+/// build, the interpreter's and C's alike.
+fn typeIdValue(c: borrow mut Checker, typ: u32) -> Result<u64, AllocError> {
+    for (e in c.typeIds.view()) {
+        if (e.typ == typ) {
+            return Ok(e.value);
+        }
+    }
+    var name = Vector<u8>.create();
+    appendBytes(mut name, c.types.name(typ))?;
+    var value = fnv1a64(name.view());
+    var suffix: u64 = 0;
+    while (typeIdTaken(c, value)) {
+        suffix += 1;
+        var text = Vector<u8>.create();
+        appendBytes(mut text, name.view())?;
+        text.push('#')?;
+        appendDecimal(mut text, suffix)?;
+        value = fnv1a64(text.view());
+    }
+    c.typeIds.push(TypeIdEntry { typ: typ, value: value })?;
+    return Ok(value);
+}
+
+fn typeIdTaken(c: borrow Checker, value: u64) -> bool {
+    for (e in c.typeIds.view()) {
+        if (e.value == value) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/// `typeId<T>()` (lib/core's `TypeId` of `T`) or `typeName<T>()` (`T`'s name, a `StringView`): §43.1, §43.2.
+fn checkTypeQuery(
+    c: borrow mut Checker,
+    wantsName: bool,
+    typeArguments: Range,
+    arguments: Range,
+    span: Span,
+) -> Result<u32, AllocError> {
+    let what = if (wantsName) "typeName" else "typeId";
+    if (typeArguments.count != 1 || arguments.count != 0) {
+        var message = Vector<u8>.create();
+        appendText(mut message, what)?;
+        appendText(mut message, " takes one type argument and no arguments: ")?;
+        appendText(mut message, what)?;
+        appendText(mut message, "<T>()")?;
+        c.error(argumentCount(), span.start, span.end, message)?;
+        checkArgumentsLoosely(c, arguments)?;
+        return c.errorResult(span.start, span.end);
+    }
+    let typeSyntax = c.front.ast.at(typeArguments, 0);
+    c.allowImported = true;
+    let asked = c.resolveType(typeSyntax, false)?;
+    if (c.types.is(asked, TypeKind.Error)) {
+        return c.errorResult(span.start, span.end);
+    }
+    let generic = c.types.isGeneric(asked); // a generic version is never lowered: each instance asks with its types
+    if (wantsName) {
+        let view = c.types.stringView;
+        var name = Vector<u8>.create();
+        if (!generic) {
+            appendBytes(mut name, c.types.name(asked))?;
+        }
+        let text = c.hir.addText(name.view())?;
+        return c.expr(HirExpr.StringConst(text), view, span.start, span.end);
+    }
+    let typeIdSymbol = c.intern("TypeId")?;
+    let typeIdType = match (foundEntity(c.coreItems, Word { value: typeIdSymbol as u64 })) {
+        Entity.Struct(index) => c.structs[index as usize].typ,
+        _ => none(),
+    };
+    if (typeIdType == none()) {
+        return c.errorResult(span.start, span.end); // lib/core is always there
+    }
+    if (c.types.isScoped(asked)) {
+        let typeSpan = c.front.ast.typeSpans[typeSyntax as usize];
+        var message = Vector<u8>.create();
+        appendQuotedType(mut message, c, asked)?;
+        appendText(
+            mut message,
+            " holds loans, and its regions are not kept at run time, so it has no type id: typeId<T>() and Any are for types that hold none (type-system.md §43.1)",
+        )?;
+        c.error(typeIdOfScoped(), typeSpan.start, typeSpan.end, message)?;
+        return c.errorResult(span.start, span.end);
+    }
+    let value = if (generic) 0u64 else typeIdValue(c, asked)?;
+    let definition = c.types.info(typeIdType).structDef;
+    let valueSymbol = c.intern("value")?;
+    let u64Type = c.types.u64;
+    let bits = c.expr(HirExpr.IntConst(IntValue { negative: false, magnitude: value }), u64Type, span.start, span.end)?;
+    let start = truncate<u32>(c.hir.fieldValues.length);
+    c.hir.fieldValues.push(HirFieldValue { field: findField(c, definition, valueSymbol), value: bits })?;
+    return c.expr(HirExpr.StructLiteral(Range { start: start, count: 1 }), typeIdType, span.start, span.end);
+}
+
+// ---- Any (§43.3) ----
+
+/// Is interface entry `entry` lib/core's `Any`?
+fn isAnyInterface(c: borrow Checker, entry: u32) -> bool {
+    let interfaceEntry = borrow c.interfaces[entry as usize];
+    let file = interfaceEntry.file;
+    if ((file as usize) >= c.filePaths.length || !startsWithText(c.filePaths[file as usize].view(), "lib/core/")) {
+        return false;
+    }
+    let name = c.front.ast.items[interfaceEntry.item as usize].name;
+    return sameText(c.name(c.front.ast.idents[name as usize].symbol), "Any");
+}
+
+fn isAnyBound(c: borrow Checker, bound: u32) -> bool =>
+    bound != none() && isAnyInterface(c, c.types.bounds[bound as usize].interfaceEntry);
+
+/// Is the impl being read lib/core's `impl<T> Any for T` (one type parameter, which is the whole target)?
+fn isAnyBlanket(c: borrow Checker, forType: u32, bound: u32, parameters: Slice<u32>) -> bool {
+    if (!isAnyBound(c, bound) || parameters.length != 1 || forType != parameters[0]) {
+        return false;
+    }
+    let file = c.file;
+    return (file as usize) < c.filePaths.length && startsWithText(c.filePaths[file as usize].view(), "lib/core/");
+}
+
+/// `impl Any for T` written in a program (N0411): `Any` is the compiler's, so that a `dyn Any`'s type id is always its
+/// value's type's.
+fn refuseAnyImpl(c: borrow mut Checker, bound: u32, span: Span) -> Result<bool, AllocError> {
+    if (!isAnyBound(c, bound)) {
+        return Ok(false);
+    }
+    let file = c.file;
+    if ((file as usize) < c.filePaths.length && startsWithText(c.filePaths[file as usize].view(), "lib/core/")) {
+        return Ok(false);
+    }
+    var message = Vector<u8>.create();
+    appendText(
+        mut message,
+        "'Any' is implemented by the compiler, for every type that holds no loans, and by no impl a program writes: a downcast trusts its type id (type-system.md §43.3)",
+    )?;
+    c.error(anyWrittenByHand(), span.start, span.end, message)?;
+    return Ok(true);
+}
+
+/// lib/core's `impl<T> Any for T` (§43.3): checked once with `T` opaque, as a generic impl is, and kept as the
+/// template implementAny makes the impl from. Its methods are no type's until then.
+fn declareAnyBlanket(
+    c: borrow mut Checker,
+    item: u32,
+    forType: u32,
+    bound: u32,
+    parameters: Slice<u32>,
+    implEnvironment: Range,
+) -> Result<void, AllocError> {
+    let list = c.types.addList(parameters)?;
+    c.implTemplates.push(
+        ImplTemplate {
+            item: item,
+            file: c.file,
+            target: forType,
+            bound: bound,
+            parameters: list,
+            byInterface: false,
+        },
+    )?;
+    c.anyTemplate = truncate<u32>(c.implTemplates.length - 1);
+    let methodsBefore = c.implMethods.length;
+    implementFor(c, item, forType, bound, implEnvironment, true)?;
+    c.implMethods.truncate(methodsBefore);
+    return Ok();
+}
+
+/// Does `typ` implement `Any`, making lib/core's impl for it if it does (§43.3)? Every type that holds no loans and
+/// has a size does; a type parameter only through its own bounds (`implements` answered for it). In generic code a
+/// type that names type parameters is answered yes and nothing is made: each instance asks with its own types.
+fn implementAny(c: borrow mut Checker, typ: u32, bound: u32) -> Result<bool, AllocError> {
+    if (c.anyTemplate == none() || c.types.isBottom(typ) || c.types.is(typ, TypeKind.TypeParameter) ||
+        c.types.is(typ, TypeKind.Void) || c.types.isDyn(typ) || c.types.isUnsized(typ) || c.types.isScoped(typ)) {
+        return Ok(false);
+    }
+    if (c.types.isGeneric(typ)) {
+        return Ok(true);
+    }
+    let template = c.implTemplates[c.anyTemplate as usize];
+    let savedFile = c.file;
+    {
+        let fileToSet = template.file;
+        c.setFile(fileToSet);
+    }
+    let typeSyntax = match (c.front.ast.items[template.item as usize].kind) {
+        ItemKind.Impl(_, _, _, ts, _) => ts,
+        _ => emptyRange(),
+    };
+    let arguments = [typ];
+    var pairs = Vector<EnvPair>.create();
+    zipEnvironment(c, typeSyntax, arguments[..], mut pairs)?;
+    let environment = storeEnvironment(c, pairs.view())?;
+    let mark = diagnosticsMark(c);
+    let firstFunction = c.hir.functions.length;
+    implementFor(c, template.item, typ, bound, environment, false)?;
+    markRepeatsOf(c, typ, firstFunction);
+    c.front.diagnostics.keepSince(mark, instantiationTooDeep(), false, mark);
+    c.setFile(savedFile);
+    return Ok(true);
+}
+
+/// The `Any` bound (no arguments), for a method call that finds `typeId` on a type that has not been asked for `Any`
+/// yet; none before lib/core's impl is read.
+fn anyBound(c: borrow mut Checker) -> Result<u32, AllocError> {
+    if (c.anyTemplate == none()) {
+        return Ok(none());
+    }
+    return Ok(c.implTemplates[c.anyTemplate as usize].bound);
+}

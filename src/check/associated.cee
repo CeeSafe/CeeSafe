@@ -342,7 +342,10 @@ fn checkPendingAssocBounds(c: borrow mut Checker) -> Result<void, AllocError> {
         let p = c.pendingAssocBounds[k];
         c.setFile(p.file);
         completeMembers(c, p.assigned, Span { start: p.start, end: p.end })?;
-        let met = if (p.bound == none()) c.types.isCopy(p.assigned) else implements(c, p.assigned, p.bound);
+        var met = if (p.bound == none()) c.types.isCopy(p.assigned) else implements(c, p.assigned, p.bound);
+        if (!met && p.bound != none() && isAnyBound(c, p.bound)) {
+            met = implementAny(c, p.assigned, p.bound)?; // `interface Service: Any` (ADR 0362)
+        }
         if (!met) {
             var message = Vector<u8>.create();
             appendQuotedType(mut message, c, p.assigned)?;

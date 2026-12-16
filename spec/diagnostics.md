@@ -462,3 +462,12 @@ error, and the command fails (ADR 0073 §2.4).
 | N0408 | A statement made of a chain of method calls that starts with `x.add()` (a `String`'s or a `Vector<u8>`'s appender) and does not end in `done()`: the appender is dropped at the statement's end, so a failed allocation in the chain is lost (ADR 0217 §7.2). End the chain with `.done()?`; an appender kept in a variable is not reported | `line.add().text("n = ").number(n);` |
 | N0409 | A file outside the package's test directories imports one of its test dependencies (`[test-dependencies]`, ADR 0342 §2.3): only the tests may use them, and `build` and `run` do not have them. Move the test to a test directory (`tests = [...]`), or move the package to `[dependencies]` | `import pkey;` in `src/` with `pkey` under `[test-dependencies]` |
 | N0410 | Outside a builder body, an expression statement whose value a builder target could draw (its type has a method `m(this, …: borrow mut T…)` with `T` marked `@builder(m)`): the value is made and dropped without being drawn. Mark the function `@builder`, or keep the value with `let _ = …;` (ADR 0357 §2.5) | `Text("x");` in a plain function |
+
+### Types at run time (N0411–N0414; `type-system.md` §43, ADR 0362)
+
+These are errors, numbered from the warnings' range when they were added (ADR 0362 §6).
+
+| Code | Meaning | Example |
+|---|---|---|
+| N0411 | An `impl Any for T` written in a program: lib/core's `Any` is implemented by the compiler, for every type that holds no loans, so that a `dyn Any`'s type id is always its value's type's and a downcast can trust it (`type-system.md` §43.3) | `impl Any for Config { fn typeId(borrow this) -> TypeId => typeId<Mailer>(); }` |
+| N0412 | `typeId<T>()` of a type that holds loans (a reference, a view, a slice, a struct or enum with region parameters): regions are not kept at run time, so two such types could not be told apart. Such a type does not implement `Any` either (N0268 where one is asked for) (`type-system.md` §43.1) | `typeId<StringView>()`; `typeId<borrow Config>()` |

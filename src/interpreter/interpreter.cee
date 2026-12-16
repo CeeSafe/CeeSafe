@@ -1536,6 +1536,9 @@ fn rvalue(
                 pair.put(8, valueOf(dynTableAddress(c, pointeeOf(c, from), pointeeOf(c, t))?, 8));
                 return Ok(pair);
             }
+            if (c.types.isDynReference(from) && c.types.is(t, TypeKind.RawPointer)) {
+                return Ok(valueOf(v.bits(0, 8)?, 8)); // a dyn reference's data address (ADR 0362 §2.4)
+            }
             return Ok(v); // reference and other same-representation conversions
         }
         NirRvalue.Truncate(value) => {

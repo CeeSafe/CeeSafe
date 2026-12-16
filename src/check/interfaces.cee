@@ -421,6 +421,13 @@ fn processImpl(c: borrow mut Checker, item: u32) -> Result<void, AllocError> {
         return Ok();
     }
     let span = c.front.ast.typeSpans[forSyntax as usize];
+    if (refuseAnyImpl(c, bound, c.front.ast.typeSpans[interfaceSyntax as usize])?) {
+        return Ok(); // N0411 (ADR 0362)
+    }
+    if (isAnyBlanket(c, forType, bound, parameters.view())) {
+        let anyEnvironment = storeEnvironment(c, pairs.view())?;
+        return declareAnyBlanket(c, item, forType, bound, parameters.view(), anyEnvironment); // ADR 0362
+    }
     var byInterface = false; // a parameter is chosen by the interface's arguments, not the target (ADR 0165)
     if (parameters.length > 0) {
         if (declarationOf(c, forType) == none()) {
@@ -606,6 +613,9 @@ fn processImpl(c: borrow mut Checker, item: u32) -> Result<void, AllocError> {
 fn implementsOpen(c: borrow mut Checker, typ: u32, bound: u32, span: Span) -> Result<bool, AllocError> {
     if (implements(c, typ, bound)) {
         return Ok(true);
+    }
+    if (isAnyBound(c, bound)) {
+        return implementAny(c, typ, bound); // lib/core's impl for every type that holds no loans (ADR 0362)
     }
     let constructor = declarationOf(c, typ);
     if (constructor == none()) {

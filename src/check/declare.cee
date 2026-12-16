@@ -66,7 +66,9 @@ fn builtinName(k: u32) -> StringView => match (k) {
     34 => "embed",
     35 => "embedText",
     36 => "arrayFrom",
-    _ => "Secret",
+    37 => "Secret",
+    38 => "typeId",
+    _ => "typeName",
 };
 
 /// The names the reference interns while declaring the built-in items (DeclareAllocError, DeclareIoError,
@@ -344,6 +346,8 @@ fn checkProgramWith(
         completingDepth: 0,
         typeWeights: Map<Word, Word>.create(),
         weightCuts: 0,
+        typeIds: Vector<TypeIdEntry>.create(),
+        anyTemplate: none(),
     };
     // The constructor: the builtins' names, `this`, and a scratch frame's two parts.
     for (k in 0..builtinCount()) {

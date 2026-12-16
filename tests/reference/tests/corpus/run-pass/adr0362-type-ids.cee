@@ -1,0 +1,122 @@
+// ADR 0362: a service container keyed by type (type-system.md §43). `typeId<T>()` is a comparable, hashable key;
+// `Box<dyn Any + Send + Share>` holds a value of any type; `Downcast` gets it back checked, by borrow or by box.
+// `typeName<T>()` names a type, also inside a generic function's instance.
+struct Config {
+    name: String;
+    port: u16;
+}
+
+struct Mailer {
+    from: String;
+    sent: u32;
+}
+
+interface Handler {
+    fn handle(borrow this) -> u32;
+}
+
+struct ShowUser {}
+
+impl Handler for ShowUser {
+    fn handle(borrow this) -> u32 => 200;
+}
+
+/// An interface that requires `Any`: its `dyn` values say their type.
+interface Service: Any {
+    fn port(borrow this) -> u16;
+}
+
+impl Service for Config {
+    fn port(borrow this) -> u16 => this.port;
+}
+
+struct Container {
+    parts: HashMap<TypeId, Box<dyn Any + Send + Share>>;
+
+    fn create() -> Container => Container { parts: HashMap<TypeId, Box<dyn Any + Send + Share>>.create() };
+
+    fn put<T: Any + Send + Share>(borrow mut this, value: T) -> Result<void, AllocError> {
+        let part: Box<dyn Any + Send + Share> = Box.create(value)?;
+        let _ = this.parts.put(typeId<T>(), part)?;
+        return Ok();
+    }
+
+    fn part<T: Any>(borrow this) -> borrow T? {
+        let part = this.parts.get(typeId<T>())?;
+        return Downcast.to<T>(part);
+    }
+
+    fn partMut<T: Any>(borrow mut this) -> borrow mut T? {
+        let part = this.parts.getMut(typeId<T>())?;
+        return Downcast.toMut<T>(part);
+    }
+}
+
+fn route<H: Handler>(path: StringView, handler: H) {
+    let name = typeName<H>();
+    let status = handler.handle();
+    Console.writeLine($"GET {path} -> {name} ({status})");
+}
+
+fn sameType<A, B>() -> bool => typeId<A>() == typeId<B>();
+
+fn main() {
+    var app = Container.create();
+    app.put(Config { name: String.from("laravel")!, port: 8000 })!;
+    app.put(Mailer { from: String.from("hi@example.com")!, sent: 0 })!;
+
+    let config = app.part<Config>()!;
+    Console.writeLine($"{config.name} on {config.port}");
+    let mailer = app.partMut<Mailer>()!;
+    mailer.sent += 1;
+    Console.writeLine(app.part<Mailer>()!.sent);
+    Console.writeLine(app.part<u32>().isNull());
+
+    let boxed: Box<dyn Any> = Box.create(Config { name: String.from("boxed")!, port: 1 })!;
+    Console.writeLine(Downcast.is<Mailer>(boxed));
+    Console.writeLine(Downcast.is<Config>(boxed));
+    let back = match (Downcast.box<Mailer>(boxed)) {
+        Ok(_) => {
+            Console.writeLine("wrong type");
+            return;
+        }
+        Err(same) => same,
+    };
+    match (Downcast.box<Config>(back)) {
+        Ok(c) => {
+            Console.writeLine($"{c.name} {c.port}");
+        }
+        Err(_) => {
+            Console.writeLine("wrong type");
+        }
+    }
+
+    let n: i32 = 5;
+    Console.writeLine(n.typeId() == typeId<i32>());
+    Console.writeLine(sameType<i32, i32>());
+    Console.writeLine(sameType<i32, u32>());
+    Console.writeLine(sameType<Vector<Config>, Vector<Config>>());
+    Console.writeLine(typeName<Vector<Config>>());
+    Console.writeLine(typeName<HashMap<TypeId, String>>());
+    route("/users/{id}", ShowUser {});
+
+    let service: Box<dyn Service> = Box.create(Config { name: String.from("svc")!, port: 9000 })!;
+    Console.writeLine(service.typeId() == typeId<Config>());
+    Console.writeLine(service.port());
+}
+
+// expect-stdout: laravel on 8000
+// expect-stdout: 1
+// expect-stdout: true
+// expect-stdout: false
+// expect-stdout: true
+// expect-stdout: boxed 1
+// expect-stdout: true
+// expect-stdout: true
+// expect-stdout: false
+// expect-stdout: true
+// expect-stdout: Vector<Config>
+// expect-stdout: HashMap<TypeId, String>
+// expect-stdout: GET /users/{id} -> ShowUser (200)
+// expect-stdout: true
+// expect-stdout: 9000

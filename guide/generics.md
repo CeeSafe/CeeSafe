@@ -489,7 +489,7 @@ square: 16
 ```
 
 - A `borrow T` or a `Box<T>` converts to the `dyn` type where one is expected, if `T` implements the interface.
-  There is no way back to `T`.
+  There is no way back to `T`, except from `dyn Any` (below).
 - Every method of the interface must take `borrow this` or `borrow mut this`, have no type or const parameters of
   its own and not name `Self` except as its receiver: a static function or a generic method has no place in a table.
   Defaults are fine. Async methods are allowed:
@@ -498,6 +498,62 @@ square: 16
 - A call through `dyn` cannot be inlined. Prefer a bound when one type is enough.
 - An interface method may declare its effects, `@effects() fn visit(borrow mut this, x: u64);`, which every `impl`
   must keep: kernel code in an atomic context can then call it through `dyn`.
+
+## Types at run time: `typeId` and `Any`
+
+`typeId<T>()` is a value that stands for the type `T`: two are equal exactly when they are one type's, and a
+`TypeId` can be a map's key. `Any` is an interface every type implements, unless it holds a borrow, so a
+`Box<dyn Any>` holds a value of any type, and `Downcast` gives it back as its own type, checked. Together they make a
+map from a type to one value of that type, as a service container is:
+
+```ceesafe
+struct Config {
+    port: u16;
+}
+
+struct Mailer {
+    sent: u32;
+}
+
+struct Container {
+    parts: HashMap<TypeId, Box<dyn Any>>;
+
+    fn put<T: Any>(borrow mut this, value: T) -> Result<void, AllocError> {
+        let part: Box<dyn Any> = Box.create(value)?;
+        let _ = this.parts.put(typeId<T>(), part)?;
+        return Ok();
+    }
+
+    fn part<T: Any>(borrow this) -> borrow T? {
+        let part = this.parts.get(typeId<T>())?;
+        return Downcast.to<T>(part); // null if the value is not a T
+    }
+}
+
+fn main() {
+    var app = Container { parts: HashMap<TypeId, Box<dyn Any>>.create() };
+    app.put(Config { port: 8000 })!;
+    app.put(Mailer { sent: 0 })!;
+    Console.writeLine(app.part<Config>()!.port);
+    Console.writeLine(app.part<u32>().isNull());
+    Console.writeLine(typeName<Vector<Config>>());
+}
+```
+
+```text
+8000
+true
+Vector<Config>
+```
+
+- `Downcast.to` and `Downcast.toMut` lend the value as a `T`, `Downcast.box` turns a `Box<dyn Any>` back into a
+  `Box<T>` (or gives the box back in `Err`), and `Downcast.is` only asks. `Box<dyn Any + Send + Share>` holds values
+  that threads may share.
+- A type that holds a borrow (a `StringView`, a `borrow T`, a struct with a region) has no `typeId` and is not an
+  `Any`: its region is not kept at run time, so a downcast could not check it.
+- `typeName<T>()` is the type's name, for messages and logs: in a generic function it names the instance's type.
+  Compare types with `typeId`, which is unique; names are not.
+- A type id is the same in every build of a program, but it is not a type's name: don't store it or send it.
 
 ## Next
 

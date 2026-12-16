@@ -1376,6 +1376,9 @@ fn synthCall(
                     if (b == builtinOffsetOf()) {
                         return checkOffsetOf(c, typeArguments, arguments, span);
                     }
+                    if (b == builtinTypeId() || b == builtinTypeName()) {
+                        return checkTypeQuery(c, b == builtinTypeName(), typeArguments, arguments, span); // ADR 0362
+                    }
                     if (b == builtinCallerAddress()) {
                         return checkCallerAddress(c, typeArguments, arguments, span);
                     }

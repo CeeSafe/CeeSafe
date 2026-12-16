@@ -8651,3 +8651,104 @@ let r = (a & mask) | (b & ~mask);
 - lib/std's `ConstantTime` (`select`, `selectU32`, `selectU8`, `selectBytes`, `isZero`, `equal`) is written with it.
 - `x.carryingAdd` and `x.borrowingSub` (§6, ADR 0332) give a carry the compiler also knows to be 0 or 1: a mask made
   from one goes through the barrier the same way.
+
+## 43. Types at run time: `typeId`, `typeName` and `Any` (ADR 0362)
+
+```ceesafe
+struct Config { port: u16; }
+struct Mailer { sent: u32; }
+
+/// One value of each type, found by its type: a service container.
+struct Container {
+    parts: HashMap<TypeId, Box<dyn Any + Send + Share>>;
+
+    fn put<T: Any + Send + Share>(borrow mut this, value: T) -> Result<void, AllocError> {
+        let part: Box<dyn Any + Send + Share> = Box.create(value)?;
+        let _ = this.parts.put(typeId<T>(), part)?;
+        return Ok();
+    }
+
+    fn part<T: Any>(borrow this) -> borrow T? {
+        let part = this.parts.get(typeId<T>())?;
+        return Downcast.to<T>(part);
+    }
+}
+
+fn main() {
+    var app = Container { parts: HashMap<TypeId, Box<dyn Any + Send + Share>>.create() };
+    app.put(Config { port: 8000 })!;
+    app.put(Mailer { sent: 0 })!;
+    Console.writeLine(app.part<Config>()!.port);   // 8000
+    Console.writeLine(app.part<u32>().isNull());   // true
+    Console.writeLine(typeName<Vector<Config>>()); // Vector<Config>
+}
+```
+
+### 43.1 `typeId<T>()` and `TypeId`
+- **`typeId<T>()`** is lib/core's `TypeId` of the type `T`. It takes one type argument and no arguments (N0209), and,
+  like `layoutOf<T>()` (§30.1), is folded to a constant: it reads nothing at run time. In generic code each instance
+  has its own type's id (§20.4): `typeId<T>()` in `put<T>` above is `Config`'s in `put<Config>`.
+- Two ids are equal iff they are one type's. Types are the same as everywhere else: `Vector<Config>` named in two
+  functions is one type, `dyn Any` and `dyn Any + Send` are two, and so are `[u8; 4]` and `[u8; 5]`.
+- A type that holds loans (§19.1, §25.3: a reference, a view, a slice, a closure that borrows, a struct or enum with
+  region parameters, or one made of such a type) has no id: **N0412**. Regions are erased (§25.5), so `View<r>` and
+  `View<s>` would have one, and a downcast (§43.3) could then change a loan's region.
+- **The value** is FNV-1a (64 bits) of the type's name as `typeName<T>()` gives it (§43.2). Should two types of one
+  program have one name (a program's own `Layout` beside lib/core's) or two names one hash, the type asked for later
+  is hashed with `#1`, `#2`, … after its name until its id is new. The checker asks in the same order whenever it
+  checks the same sources, so an id is the same in every build of a program, on every target, compiled and
+  interpreted, and it is no address. It is the program's: another program, or the same one after its types change,
+  may give one id to another type, so a type id is not a type's name to store or send.
+- `TypeId` is a struct of lib/core with one private `u64`: Copy, `Send` and `Share`, compared with `==` and `!=`
+  (`@derive(Equal)`), a `HashKey` of lib/std (§24.3), and `id.bits()` is its number. A program makes one only with
+  `typeId<T>()`.
+
+### 43.2 `typeName<T>()`
+- **`typeName<T>()`** is `T`'s name as a `StringView` of the program's static text, written as messages write
+  types: `i32`, `Vector<Config>`, `Box<dyn Any + Send>`, a dependency's item with its package's name
+  (`httpserver.Router`), the root package's own items without it (`HomeController`). One type argument and no
+  arguments (N0209); any type, one that holds loans too (`typeName<StringView>()`); folded to a constant.
+- It is for people: a route list, a log line, a message. It is not unique (a program's `Layout` and lib/core's are
+  both `Layout`), so a program compares types with `typeId<T>()`.
+
+### 43.3 `Any`
+- **`interface Any { fn typeId(borrow this) -> TypeId; }`** (lib/core) is implemented by every type that has a size
+  (§37.2) and holds no loans: every type with an id but `void` and the `dyn` types. `dyn Any` implements it as any
+  `dyn I` implements `I` (§37.2), through its table. lib/core's `impl<T> Any for T`, whose `typeId` is
+  `typeId<T>()`, is the one impl: the compiler makes it for a type when the type is asked for `Any` (a bound
+  `T: Any`, a coercion to `dyn Any`, a call `x.typeId()`, a supertrait `interface Service: Any`), as it makes a generic impl's for an instance (§20.4,
+  ADR 0165). A type parameter implements `Any` only through a bound `T: Any`. In generic code a type that names type
+  parameters (`Vector<T>`) is taken to implement it, and each instance asks again with its own types.
+- An `impl Any for X` in a program is **N0411**: the type id a `dyn Any` gives is always its value's type's, and the
+  downcasts trust it. A type that holds loans does not implement `Any`; asked for it, as a bound or by a coercion, it
+  is N0268.
+- `Box<dyn Any>`, `Box<dyn Any + Send + Share>`, `borrow dyn Any` and `borrow mut dyn Any` are `dyn` types (§37): a
+  `Box<T>` or a `borrow T` coerces to one, and `+ Send` and `+ Share` are checked as there (§38.4).
+- **Getting the value back.** §37.2 has no conversion from a `dyn I` back to its type; for `dyn Any` there is one,
+  checked, in lib/core's `Downcast`. Each compares the value's type id with `T`'s (`T: Any`) and gives the value as
+  a `T` only when they are equal:
+
+  | Function | Result |
+  |---|---|
+  | `Downcast.is<T>(value: borrow dyn Any)` | `bool` |
+  | `Downcast.to<T>(value: borrow dyn Any)` | `borrow T?`, the loan `value`'s (§13.5) |
+  | `Downcast.toMut<T>(value: borrow mut dyn Any)` | `borrow mut T?` |
+  | `Downcast.box<T>(value: Box<dyn Any>)` | `Result<Box<T>, Box<dyn Any>>`: `Err` gives back the box, unchanged |
+  | `Downcast.boxSend<T>(…)`, `Downcast.boxShared<T>(…)` | the same for `Box<dyn Any + Send>` and `Box<dyn Any + Send + Share>`, given back as they were |
+
+  A `borrow Box<dyn Any + Send + Share>` (what a map's `get` lends) is a `borrow dyn Any` for `to` (§37.2, §38.4).
+- A `dyn I` does not become a `dyn Any` (§37.2: no `dyn` type converts to another), even where `I` requires `Any`
+  (`interface Service: Any`): a `dyn Service` can say its `typeId()`, and is kept as a `Box<dyn Any>` to be
+  downcast.
+
+### 43.4 A `dyn` value's data address
+`Downcast` is written in lib/core with two pointer operations, which are for any `dyn` type (they amend §27.2 and
+§34.2):
+
+- `r as *void`, and `r as *mut void` for a `borrow mut`, where `r` is a `dyn` reference (not a `dyn fn`): the
+  address of the value it lends, without its table. Making it is safe; using it is unsafe (§27.3).
+- `Box.intoRaw(b)` of a `Box<dyn I, A>` or `Box<dyn fn…, A>` is a `*mut void`, the value's address; its table is
+  forgotten with the box, and nothing is dropped or freed. `Box.fromRaw` may take the address back only as a box of
+  the value's own type (§34.2's contract), which is what `Downcast.box` does once the ids are equal.
+
+Diagnostics: N0411 (an `impl Any` in a program), N0412 (`typeId` of a type that holds loans).

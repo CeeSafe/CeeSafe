@@ -37,7 +37,8 @@ fn summaryOf(number: u32) -> StringView => match (number) {
     201 =>
         "Item defined twice in one scope: the package's `public` and `internal` items, or one file's `private` items with the package's items of that file (two files may each have a private item of one name, ADR 0230; a library item's name is not a clash since ADR 0075 §5: the package's item shadows it), or a C name declared twice by C functions, exports or `@repr` types, even in different packages (`type-system.md` §28.2, §28.5, ADR 0081 §2.2); or an item given a reserved built-in name (`type-system.md` §2)",
     202 => "Parameter declared twice",
-    203 => "Local redeclares a local or parameter in scope (no shadowing of locals)",
+    203 =>
+        "Local redeclares a local or parameter in scope (no shadowing of locals). Not for a trailing builder block's parameter, which takes its target's name (ADR 0357 §2.3)",
     204 => "Unknown type name",
     205 => "Type mismatch against the expected type",
     206 => "Integer literal out of range for its type",
@@ -50,7 +51,7 @@ fn summaryOf(number: u32) -> StringView => match (number) {
         "Assignment to an immutable binding (`let`, parameter, constant, function), or an assignment or `borrow mut` of a const parameter (ADR 0083 §2.3)",
     212 => "Local read before it is definitely assigned",
     213 =>
-        "End of a non-`void` function is reachable (for a `never` function too, type-system §15.3); the end of the `else` block of a `let … else` is reachable (§15.5, ADR 0117)",
+        "End of a non-`void` function is reachable (for a `never` function too, type-system §15.3); the end of the `else` block of a `let … else` is reachable (§15.5, ADR 0117), or of the block of an `a ?? { … };` statement (§8, ADR 0363)",
     214 => "`break`/`continue` outside a loop",
     215 => "`return` with or without a value contradicts the return type, or `return` in a `never` function",
     216 =>
@@ -65,7 +66,8 @@ fn summaryOf(number: u32) -> StringView => match (number) {
         "A generic's substituted copy does not check for its type arguments, and no other error explains why (type-system §20.4)",
     223 => "*(unassigned)*",
     224 => "Value of type `void` used as a value, or a `let` of a `never` expression",
-    225 => "Expression statement that is not a call, an `await`, or `?` or `!` (ADR 0138 §5)",
+    225 =>
+        "Expression statement that is not a call, an `await`, `?` or `!`, or `a ?? { … };` whose block leaves (ADR 0138 §5, ADR 0363); the block of such a statement that ends with a value",
     226 =>
         "`void` used other than as a return type, or `never` other than as a function's return type; since ADR 0213 an instance at `void` of a generic struct with a field of that type, or of a generic enum whose variant would have a `void` payload beside others (a variant's one `void` payload makes a unit variant, §20.4)",
     227 =>
@@ -170,7 +172,8 @@ fn summaryOf(number: u32) -> StringView => match (number) {
         "The package named in an import, or in a struct literal `p.T { … }`, is not a dependency of the package (elsewhere an unknown `p` in `p.x` is N0200)",
     311 => "A dependency has no item of that name",
     312 => "The item exists but is not `public`, or a field or method of a public struct is not",
-    313 => "A simple name is provided by two imports",
+    313 =>
+        "A simple name is provided by two imports that reach different items, and no import of the name itself settles it (ADR 0364)",
     314 => "A public item's signature names a type that other packages cannot see",
     315 =>
         "An item or a type parameter has the name of one of the package's dependencies (a local, parameter, loop variable or binding may, ADR 0074 §2.10)",
@@ -262,6 +265,12 @@ fn summaryOf(number: u32) -> StringView => match (number) {
         "A `format` value that cannot be shown (`type-system.md` §26.31, ADR 0350 §2.3): its type does not implement `Display`, or the hole's spec does not fit a built-in type: a radix or `c` on anything but an integer, a precision on anything but a float, zeros on a text or a `bool`",
     369 =>
         "`format` on a receiver that is not a destination (`type-system.md` §26.31, ADR 0350 §2.4): its type implements none of `FormatTarget` (as `String` and `Vector<u8>` do), `TextSink` (as `TextWriter` does) and `Writer`",
+    370 =>
+        "A trailing block (ADR 0356 §2.1) given to a parameter whose function or closure type takes parameters (other than a `@builder` one, ADR 0357), to a parameter that is no function type, or to no parameter: a trailing block is a closure with no parameters; one with parameters is written in the parentheses (`type-system.md` §36.2)",
+    371 =>
+        "A builder declared wrongly (ADR 0357 §2.1; `type-system.md` §36.6): a `@builder` function or method with no parameter `borrow mut T` of a struct marked `@builder(m)`, or with several, or with a result; a `@builder` function type that does not take exactly one such parameter or returns a value; `@builder` on a function type that is not a parameter's (a field's, a local's, a result's), or with arguments; a struct's `@builder` without one method name",
+    372 =>
+        "A statement of a builder body whose value cannot be drawn into the body's target (ADR 0357 §2.2; `type-system.md` §36.6): its type has no method `m(this, …: borrow mut T…)` for the target's `@builder(m)`, or that method returns a value. Keep a value without drawing it with `let _ = …;`",
     400 =>
         "A string literal's text has `{name}`, `name` bound where the literal stands (a local, a parameter, `this`, a constant or a static): a plain literal is printed as written. An interpolated string, `$\"x = {x}\"`, shows the value (`grammar.md` §1.6, ADR 0352); `\\{` means the brace and does not warn",
     401 =>
@@ -282,5 +291,9 @@ fn summaryOf(number: u32) -> StringView => match (number) {
         "A statement made of a chain of method calls that starts with `x.add()` (a `String`'s or a `Vector<u8>`'s appender) and does not end in `done()`: the appender is dropped at the statement's end, so a failed allocation in the chain is lost (ADR 0217 §7.2). End the chain with `.done()?`; an appender kept in a variable is not reported",
     409 =>
         "A file outside the package's test directories imports one of its test dependencies (`[test-dependencies]`, ADR 0342 §2.3): only the tests may use them, and `build` and `run` do not have them. Move the test to a test directory (`tests = [...]`), or move the package to `[dependencies]`",
+    410 =>
+        "Outside a builder body, an expression statement whose value a builder target could draw (its type has a method `m(this, …: borrow mut T…)` with `T` marked `@builder(m)`): the value is made and dropped without being drawn. Mark the function `@builder`, or keep the value with `let _ = …;` (ADR 0357 §2.5)",
+    415 =>
+        "An error, though in this range: a package's re-exports give one name two meanings, or hide its own (ADR 0364; `type-system.md` §2). Two `public import a.X;` of one name from different items; two `public import a;` that both provide a name that no own item or by-name re-export settles; or `public import a.X;` where the package declares `X` itself. Reported in the re-exporting package, at each import concerned",
     _ => "",
 };

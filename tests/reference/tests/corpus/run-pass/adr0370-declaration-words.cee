@@ -1,0 +1,51 @@
+// ADR 0370: `import`, `public`, `internal` and `private` are keywords only where a declaration begins with them; they
+// name locals, parameters, fields, loop variables, bindings and functions everywhere else.
+struct KeyPair {
+    public public: u32;
+    private: u32;
+    internal internal: u32;
+}
+
+struct Chunk {
+    imports: [u32; 3];
+    import: u32;
+}
+
+public fn import(n: u32) -> u32 => n + 1;
+
+fn private(pair: borrow KeyPair) -> u32 => pair.private;
+
+fn sum(chunk: borrow Chunk) -> u32 {
+    var total: u32 = chunk.import;
+    for (import in chunk.imports) {
+        total += import;
+    }
+    return total;
+}
+
+fn pick(public: u32?, internal: bool) -> u32 {
+    if (public is Some(n)) {
+        return if (internal) n * 2 else n;
+    }
+    return 0;
+}
+
+fn main() {
+    let pair = KeyPair { public: 3, private: 4, internal: 5 };
+    let public = pair.public;
+    let internal = private(borrow pair) + pair.internal;
+    Console.writeLine(public + internal);
+    let chunk = Chunk { imports: [1, 2, 3], import: 10 };
+    Console.writeLine(sum(borrow chunk));
+    Console.writeLine(import(public as u32));
+    Console.writeLine(pick(Some(4), true) + pick(null, false));
+    let words = [public, internal];
+    match (words[0]) {
+        private => { Console.writeLine(private + 1); }
+    }
+}
+// expect-stdout: 12
+// expect-stdout: 16
+// expect-stdout: 4
+// expect-stdout: 8
+// expect-stdout: 4

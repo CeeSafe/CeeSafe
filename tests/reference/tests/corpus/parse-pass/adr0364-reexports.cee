@@ -1,0 +1,7 @@
+// ADR 0364 §2.1: `public import` re-exports a dependency's items, whole or one; ADR 0370: the declaration words are
+// names where no declaration begins with them.
+import geometry;
+public import geometry.Point;
+public import shapes;
+
+public fn import(public: u32) -> u32 => public;

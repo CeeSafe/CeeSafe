@@ -358,15 +358,18 @@ struct Parser {
         }
 
         var imports = Vector<QualifiedName>.create();
-        while (this.at(TokenKind.ImportKeyword)) {
+        var publicImports = Vector<bool>.create();
+        while (this.atImport()) {
+            let isPublic = this.parseImportVisibility()?;
             imports.push(this.parseImport()?)?;
+            publicImports.push(isPublic)?;
             this.synchronizeItem();
         }
 
         var items = Vector<u32>.create();
         while (!this.at(TokenKind.EndOfFile)) {
             let startPos = this.pos;
-            if (this.at(TokenKind.ImportKeyword)) {
+            if (this.atImport()) {
                 let token = this.current();
                 this.error(
                     misplacedImport(),
@@ -374,6 +377,7 @@ struct Parser {
                     token.end,
                     textMessage("an import declaration must come before the file's items")?,
                 )?;
+                this.parseImportVisibility()?;
                 this.parseImport()?;
             } else if (this.at(TokenKind.NamespaceKeyword)) {
                 let token = this.current();
@@ -431,11 +435,39 @@ struct Parser {
             hasNamespace: hasNamespace,
             namespaceName: namespaceName,
             imports: imports,
+            publicImports: publicImports,
             items: range,
             identStart: identStart,
             identEnd: truncate<u32>(this.front.ast.idents.length),
         })?;
         return Ok();
+    }
+
+    /// At an import: `import`, or a visibility before it (`public import`, a re-export: ADR 0364).
+    fn atImport(borrow this) -> bool =>
+        this.at(TokenKind.ImportKeyword) || (isVisibilityKeyword(this.current().kind) &&
+            sameKind(this.peek(1).kind, TokenKind.ImportKeyword));
+
+    /// The visibility before an `import`: `public` re-exports what it imports (ADR 0364 §2.1); `internal` and `private`
+    /// are N0100, since a plain import is already its file's alone.
+    fn parseImportVisibility(borrow mut this) -> Result<bool, AllocError> {
+        if (this.at(TokenKind.PublicKeyword)) {
+            this.advance();
+            return Ok(true);
+        }
+        if (isVisibilityKeyword(this.current().kind)) {
+            let token = this.current();
+            this.error(
+                expectedToken(),
+                token.start,
+                token.end,
+                textMessage(
+                    "an import is plain, for its file, or 'public', which re-exports what it imports (ADR 0364); 'internal' and 'private' do not apply",
+                )?,
+            )?;
+            this.advance();
+        }
+        return Ok(false);
     }
 
     /// `'import' Identifier ('.' Identifier)? ';'` (grammar.md §2, M10 T5).

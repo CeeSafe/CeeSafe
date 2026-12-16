@@ -139,6 +139,44 @@ fn main() {
   ```
 - Two packages may declare the same name: in the generated C, a dependency's items carry its package's name.
 
+## Re-exports
+
+A package can hand on its dependencies' items as its own public names, so that its users depend on it alone. A
+`public import` imports as `import` does and also re-exports what it imports:
+
+<!-- ceesafe: skip -->
+```ceesafe
+// frame/src/prelude.cee: frame depends on server, http and json
+public import server;             // every public item of server, as frame.X
+public import http;               // and of http
+public import server.Reply;       // one item; settles `Reply`, which http has too
+public import json.Value;
+
+public fn version() -> u32 => 3;
+```
+
+<!-- ceesafe: skip -->
+```ceesafe
+// app/src/main.cee: app depends on frame only
+import frame;
+
+fn main() {
+    let reply = Reply.text("hello");    // server's Reply, through frame
+    let v: frame.Value = frame.Value.Number(2);
+    Console.writeLine(version());
+}
+```
+
+- A re-exported name is the item itself, not a copy: `frame.Reply` and `server.Reply` are one type, so a package
+  that reaches it both ways may use either name.
+- A package's own public items come first, then the items it re-exports by name, then what its whole re-exports
+  provide. Re-exports of re-exports are followed to the package that declares the item.
+- A name that two re-exports give different meanings, or a by-name re-export of a name the package declares itself,
+  is error N0415 in the re-exporting package. Settle it with a by-name `public import` of the one you mean.
+- Only public items are re-exported; `public import geometry.Hidden;` of an internal item is N0312.
+- In a file, an import of a name itself (`import server.Reply;`) settles that name against whole imports that also
+  provide it.
+
 ## Working on a dependency
 
 A package reaches each library through one source: a path, a git commit, or a registry version. When an

@@ -1,0 +1,11 @@
+// Re-exports that would give two items one name (package_tests.py §49, ADR 0364): N0415 at each marked line.
+public import server;
+public import http;           // N0415: PORT
+public import server.Context; // N0415: an item of this package
+public import server.Reply;
+public import http.Reply;    // N0415: two items
+public import server.Hidden; // N0312
+
+public struct Context {
+    public n: u32;
+}

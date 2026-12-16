@@ -47,7 +47,7 @@ struct AstPrinter {
         }
         for (i in 0..unit.imports.length) {
             this.open()?;
-            this.text("(import ")?;
+            this.text(if (unit.publicImports[i]) "(public import " else "(import ")?;
             this.qualifiedName(ast, symbols, unit.imports[i])?;
             this.text(")")?;
             this.close()?;

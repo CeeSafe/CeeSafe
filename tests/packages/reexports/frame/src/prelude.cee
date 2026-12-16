@@ -1,0 +1,13 @@
+// The framework's prelude (package_tests.py §49, ADR 0364): one `import frame;` gives an app the framework's names
+// and its dependencies' types. server and http both have `Reply` and `PORT`; frame names server's.
+public import server;
+public import http;
+public import server.Reply;
+public import server.PORT;
+public import json.Value;
+
+/// The framework's own item, beside what it re-exports.
+public fn version() -> u32 => 3;
+
+/// A re-exported type in the framework's own signature.
+public fn ok(body: u32) -> Reply => reply(200, body);

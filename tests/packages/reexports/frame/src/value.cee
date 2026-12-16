@@ -1,0 +1,4 @@
+// Another file of the framework: a `public import` imports into its own file only.
+import json;
+
+public fn number(n: i64) -> Value => parse(n);

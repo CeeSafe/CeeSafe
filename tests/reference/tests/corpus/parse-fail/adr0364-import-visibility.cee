@@ -1,0 +1,5 @@
+// ADR 0364 §2.1: an import is plain or `public`; `internal` and `private` do not apply to it.
+internal import geometry; // error[N0100]
+private import geometry.Point; // error[N0100]
+
+fn main() {}

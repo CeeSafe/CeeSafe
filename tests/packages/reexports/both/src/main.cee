@@ -1,0 +1,11 @@
+// An app that imports server and frame, which re-exports server's items: one item through two imports is not
+// ambiguous (N0313) (package_tests.py §49, ADR 0364).
+import frame;
+import server;
+
+fn main() {
+    let context = Context { path: 2 };
+    let reply: server.Reply = frame.reply(context.path, PORT);
+    let same: frame.Reply = reply;
+    Console.writeLine(same.status + same.body);
+}

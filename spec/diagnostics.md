@@ -328,7 +328,7 @@ Names across packages (N0310–N0319; `type-system.md` §2, ADR 0013):
 | N0310 | The package named in an import, or in a struct literal `p.T { … }`, is not a dependency of the package (elsewhere an unknown `p` in `p.x` is N0200) | `import geometri;` |
 | N0311 | A dependency has no item of that name | `geometry.Pointt` |
 | N0312 | The item exists but is not `public`, or a field or method of a public struct is not | `geometry.helper()` with `fn helper` internal |
-| N0313 | A simple name is provided by two imports | `import a; import b;` both with `Point`, then `Point` |
+| N0313 | A simple name is provided by two imports that reach different items, and no import of the name itself settles it (ADR 0364) | `import a; import b;` both with `Point`, then `Point` |
 | N0314 | A public item's signature names a type that other packages cannot see | `public fn make() -> Hidden` with `struct Hidden` internal |
 | N0315 | An item or a type parameter has the name of one of the package's dependencies (a local, parameter, loop variable or binding may, ADR 0074 §2.10) | `struct geometry { … }` |
 
@@ -462,3 +462,4 @@ error, and the command fails (ADR 0073 §2.4).
 | N0408 | A statement made of a chain of method calls that starts with `x.add()` (a `String`'s or a `Vector<u8>`'s appender) and does not end in `done()`: the appender is dropped at the statement's end, so a failed allocation in the chain is lost (ADR 0217 §7.2). End the chain with `.done()?`; an appender kept in a variable is not reported | `line.add().text("n = ").number(n);` |
 | N0409 | A file outside the package's test directories imports one of its test dependencies (`[test-dependencies]`, ADR 0342 §2.3): only the tests may use them, and `build` and `run` do not have them. Move the test to a test directory (`tests = [...]`), or move the package to `[dependencies]` | `import pkey;` in `src/` with `pkey` under `[test-dependencies]` |
 | N0410 | Outside a builder body, an expression statement whose value a builder target could draw (its type has a method `m(this, …: borrow mut T…)` with `T` marked `@builder(m)`): the value is made and dropped without being drawn. Mark the function `@builder`, or keep the value with `let _ = …;` (ADR 0357 §2.5) | `Text("x");` in a plain function |
+| N0415 | An error, though in this range: a package's re-exports give one name two meanings, or hide its own (ADR 0364; `type-system.md` §2). Two `public import a.X;` of one name from different items; two `public import a;` that both provide a name that no own item or by-name re-export settles; or `public import a.X;` where the package declares `X` itself. Reported in the re-exporting package, at each import concerned | `public import http.Reply; public import server.Reply;` |

@@ -255,6 +255,7 @@ struct Checker {
     boundedPending: Vector<u64>;       // the entries still to get them: a struct's index, or an enum's with bit 32
     boundedDraining: bool;
     memberConstants: Vector<MemberConstant>; // the constants of structs and impls (ADR 0074 §2.7)
+    reexports: Vector<Reexport>;             // every package's `public import`s, in unit and source order (ADR 0364)
     fileImports: Vector<FileImport>;         // where a qualified name was reported unknown (N0310, N0311): file and start // the places N0293 was reported, once each
     // Interface records (ADR 0082 §2.7, src/check/interface_records.cee).
     fileFromRecord: Vector<bool>;         // by file: its package's skipped bodies come from a record

@@ -209,6 +209,14 @@ r"""Package tests for system libraries in the manifest (ADR 0047), on a copy of 
     77. ambiguous uses each in a type, a pattern, a struct literal and a call after the block of a local that shadowed
     it: N0313 at each, once a name. constants names constants in patterns (alone, a payload, a field) and in a format
     hole: N0313 at each.
+49. reexports (ADR 0364): frame re-exports server and http whole, server's `Reply` and `PORT` by name (both libraries
+    have them), and json's `Value`; outer re-exports frame. app lists outer alone, and uses server's interface, types,
+    enum, generic struct, function and constant, http's `Request` (by `import outer.Request;` too) and json's `Value`,
+    by simple name and through `outer.`: `check` is clean (twice, the second from the interface records, and with
+    `--whole-program`), and the program prints 8239 and 12, interpreted and compiled. both imports frame and server:
+    one item through both is not N0313, and it prints 8002. clash: N0415 for two whole re-exports with one name, a
+    re-export of the package's own item's name and two re-exports of one name by name, and N0312 for a re-export of an
+    item that is not public, each at its marked line. hidden: an item frame's dependency keeps is N0311.
 
 usage: python3 tools/package_tests.py --compiler out/ceesafec
 """
@@ -496,6 +504,41 @@ def import_name_uses(compiler, work, problems):
         wanted = [("N0313", line) for line in lines]
         if status != 1 or sorted(found, key=lambda d: d[1]) != wanted:
             problems.append(f"import-name-uses/{name}: expected {wanted}: {status} {found}")
+
+
+def reexports(compiler, work, problems):
+    """Re-exports (§49, ADR 0364): a package hands on its dependencies' items."""
+    root = os.path.join(work, "reexports")
+    shutil.copytree(os.path.join(ROOT, "tests", "packages", "reexports"), root)
+    for name, expected in (("app", ["8239", "12"]), ("both", ["8002"])):
+        directory = os.path.join(root, name)
+        for extra in ((), (), ("--whole-program",)):
+            status, document = json_check(compiler, directory, *extra)
+            found = [(d["code"], d["start"]["line"]) for d in document["diagnostics"]] if document else ["no document"]
+            if status != 0 or found:
+                problems.append(f"reexports/{name}: check {' '.join(extra)} should be clean: {status} {found}")
+        p = run([compiler, "run", "--interp"], directory)
+        if p.returncode != 0 or p.stdout.split() != expected:
+            problems.append(f"reexports/{name}: run --interp printed {p.stdout.strip()!r} ({p.returncode}) "
+                            f"{p.stderr[-300:]}")
+    app = os.path.join(root, "app")
+    p = run([compiler, "build", "-o", os.path.join(app, "app-native")], app)
+    if p.returncode != 0:
+        problems.append(f"reexports/app: build failed: {p.stderr[-300:]}")
+    else:
+        p = run([os.path.join(app, "app-native")], app)
+        if p.returncode != 0 or p.stdout.split() != ["8239", "12"]:
+            problems.append(f"reexports/app: the compiled program printed {p.stdout.strip()!r} ({p.returncode})")
+    for name in ("clash", "hidden"):
+        directory = os.path.join(root, name)
+        with open(os.path.join(directory, "src", name + ".cee" if name == "clash" else "main.cee"),
+                  encoding="utf-8") as f:
+            wanted = sorted((m.group(1), k + 1) for k, line in enumerate(f.read().split("\n"))
+                            for m in [re.search(r"// (N\d{4})", line)] if m)
+        status, document = json_check(compiler, directory)
+        found = sorted((d["code"], d["start"]["line"]) for d in document["diagnostics"]) if document else []
+        if status != 1 or found != wanted or not wanted:
+            problems.append(f"reexports/{name}: expected {wanted}: {status} {found}")
 
 
 def impl_statics(compiler, work, problems):
@@ -2928,6 +2971,7 @@ def main():
         region_bounds(compiler, work, problems)
         qualified_literals(compiler, work, problems)
         import_name_uses(compiler, work, problems)
+        reexports(compiler, work, problems)
         impl_statics(compiler, work, problems)
         impl_order(compiler, work, problems)
         interface_scope(compiler, work, problems)
@@ -2951,7 +2995,7 @@ def main():
         out_of_memory_setting(compiler, work, problems)
 
     skipped = " (interface records skipped: FreeBSD keeps none)" if freebsd else ""
-    print(f"package_tests: 43 checks; {len(problems)} problems{skipped}")
+    print(f"package_tests: 44 checks; {len(problems)} problems{skipped}")
     for problem in problems:
         print("  FAIL " + problem)
     sys.exit(1 if problems else 0)

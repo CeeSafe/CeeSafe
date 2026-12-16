@@ -66,6 +66,18 @@ A **package** is the unit of compilation and of naming (ADR 0013, `tooling.md` ย
 - **Imports.** `import geometry;` at the top of a file brings every public item of the dependency `geometry` into
   that file's scope; `import geometry.Point;` brings one (N0311 if it has none of that name, N0312 if it is not
   public). An import applies to its file only. The name before the `.` must be a dependency of the package (N0310).
+- **Re-exports (ADR 0364).** `public import geometry;` and `public import geometry.Point;` import as above and also
+  make what they import a public name of the importing package: a package that depends on it reaches the item as
+  `frame.Point`, through `import frame;` or `import frame.Point;`, without naming `geometry` in its manifest. The
+  re-exported name is the same item, not a copy: `frame.Point` and `geometry.Point` are one type, and a package that
+  reaches it both ways has no N0313 for it. A package's public names are, in this order, its own public items, then
+  its by-name re-exports, then what its whole re-exports export; a re-export of a re-export is followed to the item
+  that declares the name, which always ends, since dependencies form no cycle. Only a public item is re-exported:
+  `public import geometry.Hidden;` of a non-public item is N0312, as any import of it. In the re-exporting package,
+  **N0415** (an error) reports a name re-exported twice with two meanings (two by-name re-exports of one name from
+  different items, or two whole re-exports both providing one name that no own item or by-name re-export settles),
+  and a by-name re-export of a name the package declares itself. `internal import` and `private import` are N0100.
+  The package's generated documentation lists its own items, not what it re-exports.
 - **Where a name is resolved.** A name in a declaration is resolved in the file that declares it. So the types in an
   interface's method signatures are those of the interface's file wherever it is implemented: an impl in a file that
   does not import `geometry.Drag` still implements `fn drag(borrow this) -> Drag?` of `geometry`'s interface by
@@ -119,7 +131,8 @@ A **package** is the unit of compilation and of naming (ADR 0013, `tooling.md` ย
   parameter in scope is an error (N0203), as in C#. Shadowing an *item* with a local is allowed.
 - **Lookup order** for a simple name: locals (innermost first), the package's items, the file's imports, `lib/core`,
   built-ins. Two imports that both provide a name are an error where the name is used (N0313), not where it is
-  imported. A use is a lookup of the simple name: a declaration's name (a variant, field, method, parameter or local),
+  imported. An import of the name itself (`import geometry.Point;`) settles it in its file against whole imports
+  that also provide it, and two imports that reach one item, the same item re-exported, are not N0313 (ADR 0364). A use is a lookup of the simple name: a declaration's name (a variant, field, method, parameter or local),
   a member after `.` and a name a local or parameter in scope shadows are not uses. For `a.b`: if `a` is a local or an
   item of the package or of `lib/core`, `.b` is a member as before; otherwise, `a` being a dependency (and so not an
   item, N0315), `a.b` is that dependency's item `b`, unless a local `a` is in scope there (ADR 0074 ยง2.10). `T.NAME`,

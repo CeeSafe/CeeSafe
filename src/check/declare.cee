@@ -297,6 +297,7 @@ fn checkProgramWith(
         boundedPending: Vector<u64>.create(),
         boundedDraining: false,
         memberConstants: Vector<MemberConstant>.create(),
+        reexports: Vector<Reexport>.create(),
         fileImports: Vector<FileImport>.create(),
         fileFromRecord: records.fileFromRecord,
         filePackagePaths: records.filePackagePaths,

@@ -1,7 +1,7 @@
 # ADR 0416 — An SMTP client and a MIME writer: CeeSafeLibs' `smtp` and `mime`
 
-- Status: **Proposed**, asked for by the Laravel for Rust port (CeeSafe/laravel, CEESAFE_GAPS.md), as ADR 0400's
-  question 3 (accepted 2026-12-17) asked
+- Status: **Accepted** by the owner, 2026-12-17 (as recommended, with the recommended answers), asked for by the
+  Laravel for Rust port (CeeSafe/laravel, CEESAFE_GAPS.md), as ADR 0400's question 3 (accepted 2026-12-17) asked
 - Scope: two new CeeSafeLibs packages: `mime` (writing RFC 5322 messages with MIME parts) and `smtp` (an async SMTP
   submission client). They depend on lib/std (`AsyncTcpStream`, `Random`, `UnixTime` and ADR 0390's
   `OffsetDateTime` for the `Date` header), CeeSafeLibs' `encoding` (base64) and `tls` (STARTTLS and implicit TLS).
@@ -100,7 +100,7 @@ await c.quit()?;
 
 `mime` about 1,200 lines, `smtp` about 1,000, with 1,500 of tests. Two person-weeks.
 
-## 7. Questions for the owner
+## 7. Questions for the owner (answered 2026-12-17: each as recommended)
 
 1. **Both in CeeSafeLibs** (`mime`, `smtp`), rather than in the mailserver repository? Recommended: **yes** (§3).
 2. **A submission client only** (to a relay or provider on 587 or 465), not direct delivery by MX lookup? Recommended:

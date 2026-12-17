@@ -102,6 +102,7 @@ usage: python3 tools/window_check.py --compiler out/ceesafec [--display]
 
 import argparse
 import base64
+import ctypes
 import os
 import subprocess
 import sys
@@ -4308,8 +4309,12 @@ def main():
             with open(os.path.join(work, "text"), "w", encoding="utf-8") as f:
                 f.write("not a video")
             r = subprocess.run([names], capture_output=True, text=True, timeout=60, cwd=work)
-            want = ("red.mp4: 32x32\n  a second\n  made anew\nred: 32x32\n  a second\n  made anew\n"
-                    "text: no video\n  none\n  no video\nitself refused")
+            # A video whose name has no extension needs AVURLAssetOverrideMIMETypeKey (macOS 14; ADR 0273): without it,
+            # the name decides, and it is no video.
+            av = ctypes.CDLL("/System/Library/Frameworks/AVFoundation.framework/AVFoundation")
+            video, none = ": 32x32\n  a second\n  made anew\n", ": no video\n  none\n  no video\n"
+            bare = video if hasattr(av, "AVURLAssetOverrideMIMETypeKey") else none
+            want = f"red.mp4{video}red{bare}text{none}itself refused"
             if r.returncode != 0 or r.stdout.strip() != want:
                 problems.append(f"videos by name: expected {want!r}, got {r.stdout.strip()!r} (status {r.returncode})")
         # The desktop's sound alone (ADR 0282): it links the window runtime too. On macOS it starts or is refused (the

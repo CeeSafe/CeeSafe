@@ -7335,8 +7335,9 @@ void ceesafe_async_msg_send_to(void *op, uint32_t socket_family, uint32_t family
         m->datagram.name_length = ceesafe_endpoint_sockaddr_for(&e, socket_family, m->name, (uint32_t)sizeof m->name);
     }
 #if defined(CEE_COSMOOS)
-    (void)from_family;
+    /* SYS_sendto takes no control messages: one asked for makes cee_ready_sendmsg refuse the datagram (ADR 0371). */
     (void)from_bytes;
+    m->datagram.control_length = from_family != 0u || m->datagram.ecn != 0u ? 1u : 0u;
 #else
     uint32_t used = 0;
     bool v6 = socket_family == 6u;
@@ -7436,6 +7437,9 @@ static void cee_msg_header(cee_msg_op *m, uint32_t count, bool receiving) {
 /* A readiness step of a datagram send: one sendmsg, or the wait for writability. */
 static int64_t cee_ready_sendmsg(cee_msg_op *m, int32_t fd, uint32_t count) {
 #if defined(CEE_COSMOOS)
+    if (m->datagram.control_length != 0u) {
+        return -(int64_t)EOPNOTSUPP; /* a source address or ECN bits, which would be left out */
+    }
     /* ADR 0371: SYS_sendto takes one buffer, so a datagram of several parts is joined first. */
     uint64_t total = cee_msg_total(m, count);
     if (total > 65535u) {

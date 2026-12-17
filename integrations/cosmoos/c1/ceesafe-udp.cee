@@ -1,0 +1,55 @@
+// CosmoOS has no control messages on a datagram (ADR 0371 §2): a message that asks for its source address or its ECN bits
+// is refused, not sent without them, and the same message without them is sent. The corpus cannot say this: other systems
+// take them. Run by c1.py --corpus --sockets.
+
+fn io<T>(r: Result<T, IoError>) -> Result<T, AsyncError> => match (r) {
+    Ok(v) => Ok(v),
+    Err(e) => Err(AsyncError.Io(e)),
+};
+
+async fn send(
+    socket: borrow AsyncUdpSocket, to: SocketAddress, from: SocketAddress?, ecn: u8, segment: u16,
+    what: StringView, out: borrow mut String,
+) {
+    let bytes = [7u8; 20];
+    let message = UdpMessage { parts: IoParts.of(bytes[..]), to: to, from: from, ecn: ecn, segmentSize: segment };
+    let said = match (await socket.sendMsg(borrow message)) {
+        Ok(_) => "sent",
+        Err(AsyncError.Io(IoError.Unsupported)) => "unsupported",
+        Err(_) => "another error",
+    };
+    out.add().text(what).text(": ").text(said).text("\n").done()!;
+}
+
+async fn messages(out: borrow mut String) -> Result<void, AsyncError> {
+    let a = io(AsyncUdpSocket.bind(SocketAddresses.v4Loopback(0), UdpOptions.defaults()))?;
+    let b = io(AsyncUdpSocket.bind(SocketAddresses.v4Loopback(0), UdpOptions.defaults()))?;
+    let to = io(a.localAddress())?;
+    let from = io(b.localAddress())?;
+    await send(borrow b, to, Some(from), 0, 0, "a source address", mut out);
+    await send(borrow b, to, null, 1, 0, "ECN bits", mut out);
+    await send(borrow b, to, null, 1, 10, "ECN bits, in segments", mut out);
+    await send(borrow b, to, null, 0, 0, "neither", mut out);
+    var buffer = [0u8; 64];
+    let got = await a.recvFrom(mut buffer[..])?;
+    out.add().number(got.length as u64).text(" bytes came").text("\n").done()!;
+    match (await Async.timeout(50, AsyncError.TimedOut, async () => await a.recvFrom(mut buffer[..]))) {
+        Ok(_) => { out.add().text("and another").done()!; }
+        Err(_) => { out.add().text("and nothing else").done()!; }
+    }
+    return Ok();
+}
+
+fn main() {
+    var out = String.create();
+    let result = Async.run(messages(mut out));
+    Console.writeLine(out.view());
+    Console.writeLine(if (result.isOk()) "done" else "failed");
+}
+// expect-stdout: a source address: unsupported
+// expect-stdout: ECN bits: unsupported
+// expect-stdout: ECN bits, in segments: unsupported
+// expect-stdout: neither: sent
+// expect-stdout: 20 bytes came
+// expect-stdout: and nothing else
+// expect-stdout: done

@@ -836,11 +836,7 @@ fn passReceiver(
             }
         }
         _ => {
-            // A view's interface method takes the view by value (ADR 0253 §2.2), not what it refers to.
-            argument = if (isViewImplTarget(c, structType) && c.typeOf(receiver) == structType) receiver else autoDeref(
-                c,
-                receiver,
-            )?;
+            argument = receiverByValue(c, receiver, structType)?;
         }
     }
     if (c.isBottom(argument)) {
@@ -862,6 +858,29 @@ fn passReceiver(
         return c.errorResult(span.start, span.end);
     }
     return checkUserCallWith(c, function, arguments, span, argument);
+}
+
+/// The `structType` a `this` taken by value is given: read through references and owners up to that type, and no
+/// further. A `String` or a `Vector<T>` with the method is itself moved (§14.3), not the contents it would be read
+/// through to, whose move leaves the owner to be dropped again (issue #13); a view's method takes the view (ADR 0253
+/// §2.2), not what it refers to.
+fn receiverByValue(c: borrow mut Checker, receiver: u32, structType: u32) -> Result<u32, AllocError> {
+    let isOwner = !c.types.is(structType, TypeKind.Reference);
+    if (!isOwner && !isViewImplTarget(c, structType)) {
+        return autoDeref(c, receiver);
+    }
+    var value = receiver;
+    loop {
+        let t = c.typeOf(value);
+        if (t == structType) {
+            return Ok(value);
+        }
+        if (!c.types.is(t, TypeKind.Reference) && !c.types.is(t, TypeKind.Box)) {
+            return autoDeref(c, value);
+        }
+        let span = c.spanOf(value);
+        value = c.expr(HirExpr.Deref(value), c.types.info(t).pointee, span.start, span.end)?;
+    }
 }
 
 /// Type arguments written on a call of a function that has none of its own (ADR 0064 §1): N0209, reported here.

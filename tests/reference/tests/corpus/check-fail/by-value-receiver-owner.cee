@@ -1,0 +1,34 @@
+// A `String` or a `Vector<T>` given to a method that takes `this` by value is moved (type-system.md §14.3), so it is
+// not used again (N0250), and it is not moved out of a reference or an element (N0251), as a struct is not (issue #13).
+interface Into {
+    fn into(this) -> usize;
+}
+
+impl Into for String {
+    fn into(this) -> usize => this.length;
+}
+
+impl Into for Vector<u8> {
+    fn into(this) -> usize => this.length;
+}
+
+fn behind(s: borrow String) -> usize => s.into(); // error[N0251]
+
+fn bytesBehind(v: borrow mut Vector<u8>) -> usize => v.into(); // error[N0251]
+
+fn element(v: borrow Vector<String>) -> usize => v[0].into(); // error[N0251]
+
+fn main() {
+    let read = String.from("read after the move")!;
+    let first = read.into();
+    let length = read.length; // error[N0250]
+
+    let twice = Vector<u8>.create();
+    let once = twice.into();
+    let more = twice.into(); // error[N0250]
+
+    let looped = String.from("moved in a loop")!;
+    for (i in 0..2) {
+        let n = looped.into(); // error[N0250]
+    }
+}

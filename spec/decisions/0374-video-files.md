@@ -1,6 +1,6 @@
 # ADR 0374 — A video's length, a smaller video, and a recording with a limit
 
-- Status: **Proposed — implemented** 2026-12-17 on the branch `feat/video-files`, for Marivil's CeeUI port (its MAUI app
+- Status: **Accepted and implemented** (the owner, releasing it: "Yes release CeeSafe version 0.95.104"); proposed 2026-12-17 on the branch `feat/video-files`, for Marivil's CeeUI port (its MAUI app
   makes an iPhone's videos smaller before they are sent, and has round video notes of a minute at most).
 - Scope: `lib/std/photo.cee` (`VideoFile`), `lib/std/window.cee` (`MediaPicker.captureVideo`),
   `runtime/hosted/ceesafe_rt_image.c`, `ceesafe_rt_window.c` (the capture dialog's limit), `Photos.java`, `Picker.java`,

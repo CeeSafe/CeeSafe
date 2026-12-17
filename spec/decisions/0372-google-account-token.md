@@ -1,6 +1,6 @@
 # ADR 0372 — A Google account's access token on Android
 
-- Status: **Proposed — implemented** 2026-12-17 on the branch `feat/google-account`, for Marivil's CeeUI port (the
+- Status: **Accepted and implemented** (the owner, releasing it: "Yes release CeeSafe version 0.95.104"); proposed 2026-12-17 on the branch `feat/google-account`, for Marivil's CeeUI port (the
   backup of the chats in the person's Google Drive, as its MAUI app keeps one).
 - Scope: `lib/std/window.cee` (`GoogleAccount`), `runtime/hosted/ceesafe_rt_window.c` (dialog kind 18),
   `runtime/android/org/ceesafe/window/Accounts.java` (new) and `Picker.java`, type-system.md §26.13, `spec/api/std.md`,

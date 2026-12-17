@@ -1,6 +1,6 @@
 # ADR 0373 — A folder in the person's iCloud
 
-- Status: **Proposed — implemented** 2026-12-17 on the branch `feat/cloud-folder`, for Marivil's CeeUI port (phase 6: a
+- Status: **Accepted and implemented** (the owner, releasing it: "Yes release CeeSafe version 0.95.104"); proposed 2026-12-17 on the branch `feat/cloud-folder`, for Marivil's CeeUI port (phase 6: a
   backup of the chats in the person's own cloud, as its MAUI app keeps one).
 - Scope: `lib/std/push.cee` (`CloudFolder`, `CloudState`), `runtime/hosted/ceesafe_rt_push.c`, the interpreter,
   type-system.md §26.23, `spec/api/std.md`, `tools/push_check.py`.

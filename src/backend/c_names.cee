@@ -34,6 +34,20 @@ fn appendId(out: borrow mut Vector<u8>, name: Slice<u8>) -> Result<void, AllocEr
     return appendIdTail(out, name, dot + 1);
 }
 
+/// Whether a type's name is an identifier, or a dependency's `package.Item`: letters, digits and `_`, and `.`.
+fn isIdentifierName(name: Slice<u8>) -> bool {
+    if (name.length == 0) {
+        return false;
+    }
+    for (k in 0..name.length) {
+        let b = name[k];
+        if (!(isAsciiLetterOrDigit(b) || b == '_' || b == '.')) {
+            return false;
+        }
+    }
+    return true;
+}
+
 /// A name with its length, inside a longer C name (c-backend.md §2.1): `5Point`, or for a dependency's item `0`, the
 /// package's name with its length, then the item's: `08geometry5Point`. A length never starts with `0`.
 fn appendLengthId(out: borrow mut Vector<u8>, name: Slice<u8>) -> Result<void, AllocError> {
@@ -605,8 +619,9 @@ fn appendCFunctionName(c: borrow Checker, out: borrow mut Vector<u8>, function: 
             appendText(out, if (genericMethod) "ceeMG_" else "ceeM_")?;
         }
         // An instance, or a built-in type whose name is not an identifier (an impl on Vector<u8>, ADR 0052 §3.3; on
-        // Slice<u8>, ADR 0253).
-        if (isInstanceType(c, f.owner) || c.types.is(f.owner, TypeKind.Vector) || c.types.isSlice(f.owner)) {
+        // Slice<u8>, ADR 0253; on an optional `A?` or any other type written with punctuation), by its mangle.
+        if (isInstanceType(c, f.owner) || c.types.is(f.owner, TypeKind.Vector) || c.types.isSlice(f.owner) ||
+            !isIdentifierName(c.types.name(f.owner))) {
             appendMangle(c, out, f.owner)?;
         } else {
             let owner = c.types.name(f.owner);

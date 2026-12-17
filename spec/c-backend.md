@@ -47,6 +47,11 @@ Status: Milestone 0 proposal. Applies from M1. CosmoOS-specific flags are covere
 - **No CRC recognition under gcc 15.** `rt.h` turns `-foptimize-crc` off with `#pragma GCC optimize` for gcc 15 and
   later (not clang): on at `-O2`, the pass compiled a bit-at-a-time CRC loop, as the backend writes it, to a
   function with no code (gcc 15.2 and 15.3, x86-64), and a program has no way to see that coming.
+- **No devirtualization analysis under gcc.** `rt.h` turns `-fdevirtualize` off with `#pragma GCC optimize` for gcc
+  (not clang). The pass is for C++'s virtual calls, which C has none of, so it finds nothing to do; but at `-O2` its
+  analysis walks the type of each pointer argument field by field along every path, and an async function's frame
+  holds the frames it awaits by value (§3a), so a web server's test program spent most of an hour in it
+  (CeeSafe/laravel, CEESAFE_GAPS.md).
 - **No compiler-rt / libgcc.** CosmoOS links no builtins library, so generated code
   must never need one. That rules out `__int128` division, `long double` arithmetic,
   16-byte atomics and, in AArch64 userland, outline-atomic helpers (to be verified in C1;

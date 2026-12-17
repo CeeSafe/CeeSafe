@@ -49,6 +49,35 @@ fn main() {
   `Arc<AsyncMutex<Store>>`, declare a struct with one field: `struct StoreHandle { shared: Arc<AsyncMutex<Store>>; }`.
   It has a place for its methods, and the type checker tells it apart from other handles.
   `struct Meters { value: f64; }` is a distinct unit in one line.
+- A **function type** that repeats is named the same way: a struct with one field of that type (ADR 0386). The type is
+  written once, and a field or parameter of the struct's type is called through its field:
+
+```ceesafe
+struct Config {
+    port: u16;
+}
+
+/// One step of the configuration, which a section of the program registers.
+struct Section {
+    configure: fn(borrow mut Config, u16) -> Result<void, AllocError>;
+}
+
+fn usePort(config: borrow mut Config, port: u16) -> Result<void, AllocError> {
+    config.port = port;
+    return Ok();
+}
+
+fn apply(section: Section, config: borrow mut Config) -> Result<void, AllocError> {
+    return section.configure(mut config, 8080);
+}
+
+fn main() {
+    var config = Config { port: 0 };
+    let section = Section { configure: usePort };
+    apply(section, mut config)!;
+    Console.writeLine(config.port);
+}
+```
 
 ### Visibility
 

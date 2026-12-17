@@ -72,7 +72,6 @@
 - The C backend calls a new `ceesafe_str_cmp` in `ceesafe/rt.h` (a `memcmp` over the shorter length, then the
   lengths), and the interpreter compares the bytes the same way; neither goes through lib/core's `compare`, which
   gives the same order.
-- Not done: folding two literal operands in a constant's initialiser (§2's last point). Such a comparison is
-  evaluated when the program runs, as before; no request needs it.
+- In a constant's initialiser two literal operands fold (`src/check/consts.cee`), as `==` on them does.
 - Tests: `run-pass/adr0383-text-ordering.cee` (expected values from Python's `bytes` comparison) and
   `check-fail/adr0383-text-ordering.cee`. The book's strings chapter (§8.2) says text is ordered.

@@ -2,14 +2,16 @@
 // §4.1): `[table]` and `[[array]]` headers, `key = value`, basic strings with the escapes \" \\ \n \t, true/false,
 // arrays of strings, inline tables of strings, and `#` comments. Anything else is N0320.
 
-/// A value: kind 0 a string (`text`), 1 a boolean (`flag`), 2 an array of strings, 3 an inline table of strings
-/// (`keys` and `strings` in the order written).
+/// A value: kind 0 a string (`text`), 1 a boolean (`flag`), 2 an array of strings, 3 an inline table of strings and
+/// booleans (`keys` and `strings` in the order written; a boolean is the string `true` or `false`, marked in `flags`,
+/// ADR 0392).
 struct TomlValue {
     kind: u32;
     text: Vector<u8>;
     flag: bool;
     strings: Vector<Vector<u8>>;
     keys: Vector<Vector<u8>>;
+    flags: Vector<bool>;
     start: u32;
     end: u32;
 
@@ -71,6 +73,7 @@ fn newValue(kind: u32, start: u32) -> TomlValue => TomlValue {
     flag: false,
     strings: Vector<Vector<u8>>.create(),
     keys: Vector<Vector<u8>>.create(),
+    flags: Vector<bool>.create(),
     start: start,
     end: start,
 };
@@ -289,15 +292,22 @@ struct TomlReader {
                 }
                 this.skipSpaces(text);
                 var item: Vector<u8>? = null;
+                var isFlag = false;
                 if (this.position < text.length && text[this.position] == '"') {
                     item = this.string(text, diagnostics)?;
+                } else if (this.take(text, "true")) {
+                    item = Some(copyBytes("true".bytes())?);
+                    isFlag = true;
+                } else if (this.take(text, "false")) {
+                    item = Some(copyBytes("false".bytes())?);
+                    isFlag = true;
                 }
                 let itemText = match (item) {
                     Some(s) => s,
                     null => {
                         var message = copyBytes("'".bytes())?;
                         appendBytes(mut message, name.view())?;
-                        appendText(mut message, "' in an inline table takes a string")?;
+                        appendText(mut message, "' in an inline table takes a string, true or false")?;
                         let at = truncate<u32>(if (this.position < text.length) this.position else text.length);
                         this.fail(text, diagnostics, message, at, at)?;
                         return Ok(null);
@@ -315,6 +325,7 @@ struct TomlReader {
                 }
                 v.keys.push(name)?;
                 v.strings.push(itemText)?;
+                v.flags.push(isFlag)?;
                 this.skipSpaces(text);
                 if (this.take(text, ",")) {
                     this.skipSpaces(text);
@@ -456,7 +467,12 @@ fn appendTomlQuoted(out: borrow mut Vector<u8>, text: Slice<u8>) -> Result<void,
 /// An inline table's value for `key`, copied, or null.
 fn fieldCopy(v: borrow TomlValue, key: StringView) -> Result<Vector<u8>?, AllocError> {
     match (v.fieldAt(key)) {
-        Some(k) => { return Ok(copyBytes(v.strings[k].view())?); }
+        Some(k) => {
+            if (k < v.flags.length && v.flags[k]) {
+                return Ok(null); // a boolean is not a string
+            }
+            return Ok(copyBytes(v.strings[k].view())?);
+        }
         null => { return Ok(null); }
     }
 }

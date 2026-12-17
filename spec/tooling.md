@@ -268,6 +268,7 @@ roots = ["../build/codegen"]
 
 [dependencies]
 geometry = { path = "../geometry" }
+framework = { path = "../framework", patches = true }   # the root takes framework's [patch] as its own (ADR 0392)
 lz4 = { git = "https://example.org/lz4-cee.git", tag = "v1.2.0" }      # or rev = "<commit>", or branch = "main"
 widgets = { git = "https://example.org/ui.git", tag = "v0.3.0", dir = "widgets" }   # a package in a subdirectory
 shapes = "2.1"               # from the registry (§4.6): a version requirement
@@ -414,8 +415,23 @@ absolute) is N0322 at the dependency.
 **Patches** (ADR 0174). The root manifest's `[patch]` gives a package's source for the whole build: each dependency
 named like a patch, wherever it is reached, is resolved as the patch says instead, as if the root had named it (a
 patch's `path` is relative to the root's directory, its errors are at the patch, its package is code the user works
-on). A dependency's own `[patch]` is not applied. A patch with a version requirement instead of a source, a package
-patched twice, and a patch that names no package of the build are N0321.
+on). A dependency's own `[patch]` is applied only when the root takes it with `patches = true` (below). A patch with
+a version requirement instead of a source, a package patched twice, and a patch that names no package of the build are
+N0321.
+
+**Taken patches** (ADR 0392). `patches = true` on a `[dependencies]` entry makes the root take that dependency's
+patches as its own. A manifest's *patches in effect* are its own `[patch]` entries, then, for each of its dependencies
+marked `patches = true`, that dependency's patches in effect, recursively; only a chain of `patches = true` from the
+root reaches a manifest, so a library still changes no build unasked. A name the manifest patches itself keeps its own
+entry; taken entries for one name that give the same source are one, and two different sources are N0321 at the
+root's dependency through which the second is taken, naming both manifests: the root chooses by patching the name
+itself. The build applies the root's patches in effect as it applies the root's `[patch]`. A taken patch's `path` is
+relative to the manifest that holds it; in a git checkout it must stay inside the checkout (N0322 otherwise), as a
+git package's path dependency does. The chain's manifests are read after the root's own patches are applied to
+them, so the root can still choose the source of a dependency it takes patches from. A taken patch that names no
+package of the build is not an error. `patches` on a `[test-dependencies]` entry or a `[patch]` entry, and a value
+that is not `true` or `false`, are N0321. A dependency's `[patch]` that changes changes the resolution, so `check` and
+`build` report N0324 until `fetch`.
 
 **Test dependencies** (ADR 0342). The root manifest's `[test-dependencies]` are written as dependencies are, and are
 part of a build only when the root's test directories are: `check`, `fix` and `test` resolve them as the root's own
@@ -594,7 +610,7 @@ lock's hash (§4.3), which covers a package's manifest and sources, nor `fetch` 
 | Code | Meaning |
 |---|---|
 | N0320 | `ceesafe.toml` or `ceesafe.lock` is not valid in the TOML subset of §4.1 |
-| N0321 | A manifest field is missing, unknown, or has an invalid value; a `[patch]` without a source, given twice, or naming no package of the build; a name in both `[dependencies]` and `[test-dependencies]` |
+| N0321 | A manifest field is missing, unknown, or has an invalid value; a `[patch]` without a source, given twice, or naming no package of the build; two taken patches (ADR 0392) giving one name two sources; a name in both `[dependencies]` and `[test-dependencies]` |
 | N0322 | A dependency's directory or manifest is missing, a git package's `dir` or path dependency leads out of its checkout (ADR 0152), or a dependency is named differently from its key |
 | N0323 | A git dependency cannot be fetched or resolved, or is needed with `--offline` and absent |
 | N0324 | The lock file is missing or does not match the manifest: run `ceesafec fetch` |

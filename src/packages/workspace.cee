@@ -61,6 +61,21 @@ struct ResolvedPackage {
     // Where its files may embed from (ADR 0087 §2.8): empty when it was reached from the root package through path
     // dependencies only, else the checkout of the git or registry package it is, or was reached through.
     boundary: Vector<u8>;
+    // ADR 0392: reached by a chain of `patches = true` from the root, so the root takes its [patch]; how many links
+    // the chain has (1 for the root's own dependency), and the span of the root's dependency it starts at.
+    takesPatches: bool;
+    chainDepth: u32;
+    chainStart: u32;
+    chainEnd: u32;
+}
+
+/// A patch the root takes from a dependency's manifest (ADR 0392): its source, as the root's own patch would be (a
+/// path absolute, or a git package's path made that package's directory), its errors at the root's dependency that
+/// takes it; the package whose manifest has it, and how far down the chain.
+struct TakenPatch {
+    spec: DependencySpec;
+    holder: Vector<u8>;
+    depth: u32;
 }
 
 /// A dependency waiting to be resolved: the manifest that names it (none for the root, else a resolved package's

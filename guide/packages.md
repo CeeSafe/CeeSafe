@@ -195,9 +195,26 @@ ceeui = { path = "../CeeUI/ceeui" }    # every package of the build takes this o
 
 - A patch is a path or git source, written as a dependency is; a path is relative to the application's directory.
 - Only the package being built applies its `[patch]`: a library's patches are for its own development and do not
-  reach its users.
+  reach its users, unless a user asks for them (below).
 - `ceesafec fetch` records the patched source in `ceesafe.lock`. A patch that names no package of the build is an
   error (N0321): usually a misspelt name.
+
+A library whose own build needs a `[patch]` (one of its dependencies names a package by a path that only works
+beside its authors' checkout, say) would make every user copy it. Instead, a user takes the library's patches with
+`patches = true` on the dependency:
+
+```toml
+[dependencies]
+laravel = { git = "https://example.org/laravel.git", rev = "9c41d07", patches = true }
+```
+
+- The library's `[patch]` then applies to the whole build, as if the application had written it, and so do the
+  patches the library itself takes with `patches = true`. When the library moves to another source for a patched
+  package, so does the application, at its next `ceesafec fetch`.
+- The application's own `[patch]` of the same name wins. Two taken patches that give one name two sources are an
+  error (N0321) until the application patches that name itself.
+- A taken patch's path is relative to the library's directory; a taken patch that names no package of the build is
+  not an error.
 
 ## Dependencies for the tests only
 

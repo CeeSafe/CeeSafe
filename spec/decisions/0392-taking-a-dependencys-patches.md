@@ -121,3 +121,23 @@ laravel = { path = "..", patches = true }      # or { git = "…", rev = "…", 
    Recommended: **yes**; with it, `laravel` needs no `[patch]` at all today.
 
 **Answers (the owner, 2026-12-17):** 1. yes, as recommended; 2. yes, as recommended; 3. yes, as recommended; 4. yes, as recommended.
+
+## 7. Implementation (2026-12-17)
+
+- `patches` is read by the manifest (`src/packages/manifest.cee`, with booleans in inline tables in
+  `src/packages/toml.cee`); the resolver (`src/packages/resolve.cee`) marks each package reached by a chain of
+  `patches = true` from the root, computes the patches the root takes from their manifests, and resolves again with
+  them until a round takes what it was given (at most eight rounds; one for a root that takes none, as before). Only
+  the last round's messages are reported and only it writes the lock, so a package that is missing until a taken
+  patch applies is no error.
+- **Where an error is reported.** Two taken patches that disagree are N0321 at the root's dependency through which
+  the second is taken (its line in the root's manifest), naming both manifests: the root is where the choice is made,
+  and an error in a dependency's checkout is not one the user can edit. A taken patch's path errors (N0322) are
+  reported there too. tooling.md §4.2 says so.
+- Specified in tooling.md §4.1 (the example) and §4.2 ("Taken patches"), the diagnostics table's N0321, and the
+  guide's packages page ("Working on a dependency").
+- Tests: `tools/package_tests.py` case 50, taken-patches, as §5 lists them (without, with, the lock's one `x`, `check`,
+  `run --interp`, `build`; a changed patch N0324 then `fetch`; the root's own patch wins; agreeing and disagreeing
+  patches; a chain of two; an unused taken patch; `patches` on a test dependency, a patch entry, and not a boolean;
+  by git, inside the checkout and out of it). Run 2026-12-17 with out/ceesafec built from this tree:
+  `python3 tools/package_tests.py`, 45 checks, 0 problems.

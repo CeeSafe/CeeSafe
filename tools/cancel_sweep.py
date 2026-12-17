@@ -6,7 +6,8 @@ CEESAFE_CANCEL_REPORT=1 to count its suspensions n (the runtime prints `ceesafe 
 Async.run; the last line counts the whole program). Then once per suspension k <= n (sampled past 200, like
 fault_injection.py) with CEESAFE_CANCEL_AT=k, which cancels the running root task at the program's k-th suspension.
 Each run must exit 0 with no sanitizer report and no live allocation (CEESAFE_ALLOC_REPORT: live=0). Its output may
-differ from the expected one: a cancelled task returns early by ordinary code.
+differ from the expected one: a cancelled task returns early by ordinary code. A corpus program runs in an empty
+directory of its own each time: cancelled, it leaves files behind that its next run, or the corpus's, would find.
 
 With --package DIR (repeatable), each directory is an executable package instead: it is built there with its manifest
 and swept the same way, from that directory.
@@ -41,6 +42,9 @@ def sample(n):
 
 
 def run(exe, cwd, extra):
+    if cwd is None:
+        with tempfile.TemporaryDirectory(prefix="ceesafe-cancel-run-") as empty:
+            return run(exe, empty, extra)
     env = dict(os.environ)
     env.update({"CEESAFE_ALLOC_REPORT": "1"})
     env.update(extra)
@@ -72,6 +76,7 @@ def main():
     failures, total = [], 0
     with tempfile.TemporaryDirectory(prefix="ceesafe-cancel-") as work:
         for name, cwd, inputs in programs:
+            where = cwd if args.package else None
             exe = os.path.join(work, name.removesuffix(".cee"))
             flags = [x for f in SANITIZERS for x in ("--cflag", f)]
             build = subprocess.run([compiler, "build", "--cc", SANITIZER_CC] + flags + inputs + ["-o", exe],
@@ -79,7 +84,7 @@ def main():
             if build.returncode != 0:
                 failures.append(f"{name}: build failed: {build.stderr.strip()[:300]}")
                 continue
-            status, out, err = run(exe, cwd, {"CEESAFE_CANCEL_REPORT": "1"})
+            status, out, err = run(exe, where, {"CEESAFE_CANCEL_REPORT": "1"})
             counts = POINTS.findall(err)
             if status != 0 or not counts:
                 failures.append(f"{name}: the uncancelled run failed (status {status}): {err.strip()[:300]}")
@@ -87,7 +92,7 @@ def main():
             points = int(counts[-1])
             for k in sample(points):
                 total += 1
-                status, out, err = run(exe, cwd, {"CEESAFE_CANCEL_AT": str(k)})
+                status, out, err = run(exe, where, {"CEESAFE_CANCEL_AT": str(k)})
                 m = ALLOC.search(err)
                 if status != 0 or not m or m.group(2) != "0":
                     failures.append(f"{name}: cancelled at {k}: status {status}, stderr {err.strip()[:300]!r}")

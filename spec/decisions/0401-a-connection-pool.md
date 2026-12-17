@@ -113,3 +113,17 @@ About 600 to 900 lines, with 800 of tests. One person-week.
    each query doubles round trips; 5 s matches Laravel for Rust's Redis rule, and `0` gives sqlx's always-check.
 4. **Read/write splitting and sticky writes in the port**, not the pool? Recommended: **yes**: they depend on
    Laravel's request and transaction model.
+
+## 8. Implementation notes (2026-12-17)
+
+- Built as CeeSafeLibs `pool` (branch claude/laravel-new-libs, a839ed1). The type is `ConnectionPool`: `Pool` is a
+  built-in name. The manager is `PoolManager<C, E>`, generic rather than with associated types, because an associated
+  type cannot be bounded by `Send`.
+- No `Mutex`: `Mutex.lock` may sleep, which an async function must not (N0295). Idle connections are held in a
+  `Channel` of capacity `maxSize`, and the counts (open, idle, free places, waiting, closed) are atomics. A freed
+  place is an empty item in the channel, which wakes one waiter. The clock is an `@effects() fn() -> u64`.
+- Waiters are served in the channel's order, not strictly first come first served: a `get` that finds an idle
+  connection does not queue behind earlier waiters. `close()` is synchronous: it closes the channel and drops the
+  idle connections; leases still out drop theirs when they end.
+- 12 tests pass natively and with `--interp`; `--sweep alloc` (179 runs) and `--sweep cancel` (199 runs) find no
+  failure.

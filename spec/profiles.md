@@ -74,8 +74,9 @@ allowed or not, and the list below is normative.
   with `v6Only: false`. Where the kernel has `SYS_setsockopt` (ADR 0358), the stream options and a listener's
   `reuseAddress` and `v6Only: true` go to it directly (its libc has no `setsockopt`): `setLinger` takes only null and
   0, `reusePort` is `Unsupported`, and on an older CosmoOS every option is `Unsupported`; an async connect is done once its
-  socket is writable with no pending `SO_ERROR` (CosmoOS has no `getpeername`). `AsyncPingSocket` stays
-  `EOPNOTSUPP` (no ICMP sockets; ADR 0301). On an older CosmoOS (`SYS_poll` is `ENOSYS`, asked once), ADR 0040's
+  socket is writable with no pending `SO_ERROR` (CosmoOS has no `getpeername`). UDP
+  sockets work too (ADR 0371), without a buffer's size, `reusePort`, the local address or ECN, which are `Unsupported`,
+  and without the mark of a truncated datagram. `AsyncPingSocket` stays `EOPNOTSUPP` (no ICMP sockets; ADR 0301). On an older CosmoOS (`SYS_poll` is `ENOSYS`, asked once), ADR 0040's
   executor: a descriptor counts as ready, as consoles and files do on Windows; with no task ready the executor waits
   on its own `cosmo_cond_t`, timed to the earliest deadline, and another thread's wake signals it; and opening an
   async socket (listen, accept, connect) fails with `ENOSYS`, which the library reports as `AsyncError.Io`. Channels

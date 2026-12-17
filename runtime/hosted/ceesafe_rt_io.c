@@ -9188,23 +9188,57 @@ uint32_t ceesafe_endpoint_sockaddr_for(const ceesafe_endpoint *e, uint32_t socke
 }
 
 #if defined(CEE_COSMOOS) || defined(COSMO_AF_INET)
-/* CosmoOS userland's socket layer has no UDP yet (ADR 0050 §3.2). */
+/* CosmoOS (ADR 0371): its datagram sockets through its libc's sendto and recvfrom. It has no datagram socket options, so
+   a buffer's size, a shared port, the local address and ECN are EOPNOTSUPP; an IPv6 socket never carries IPv4. */
 int64_t ceesafe_async_udp_bind(uint32_t family, const uint8_t *bytes, uint16_t port, uint32_t scope, uint32_t flags,
                                uint32_t send_buffer, uint32_t receive_buffer) {
-    (void)family; (void)bytes; (void)port; (void)scope; (void)flags; (void)send_buffer; (void)receive_buffer;
-    return -(int64_t)EOPNOTSUPP;
+    ceesafe_endpoint e;
+    if (!ceesafe_endpoint_make(family, bytes, port, scope, &e)) return -(int64_t)EINVAL;
+    cee_sockaddr a;
+    uint32_t length = ceesafe_endpoint_sockaddr(&e, &a, (uint32_t)sizeof a);
+    if (length == 0) return -(int64_t)EAFNOSUPPORT;
+    if ((flags & (CEE_UDP_REUSE_PORT | CEE_UDP_RECEIVE_LOCAL | CEE_UDP_RECEIVE_ECN)) != 0u || send_buffer > 0u ||
+        receive_buffer > 0u) {
+        return -(int64_t)EOPNOTSUPP;
+    }
+    int s = socket(e.family == 6u ? AF_INET6 : AF_INET, SOCK_DGRAM, 0);
+    if (s < 0) return -(int64_t)errno;
+    if (!cee_nonblocking(s) || bind(s, &a.sa, (socklen_t)length) != 0) {
+        int failure = errno;
+        (void)ceesafe_fd_close(s);
+        return -(int64_t)failure;
+    }
+    return (int64_t)s;
 }
 
 int64_t ceesafe_async_udp_send(int32_t fd, const uint8_t *data, uint64_t length, uint32_t socket_family, uint32_t family,
                                const uint8_t *bytes, uint16_t port, uint32_t scope) {
-    (void)fd; (void)data; (void)length; (void)socket_family; (void)family; (void)bytes; (void)port; (void)scope;
-    return -(int64_t)EOPNOTSUPP;
+    ceesafe_endpoint e;
+    if (!ceesafe_endpoint_make(family, bytes, port, scope, &e)) return -(int64_t)EINVAL;
+    cee_sockaddr a;
+    uint32_t to = ceesafe_endpoint_sockaddr_for(&e, socket_family, &a, (uint32_t)sizeof a);
+    if (to == 0) return -(int64_t)EAFNOSUPPORT;
+    if (length > 65535u) return -(int64_t)EINVAL;
+    ssize_t n = sendto(fd, data, (size_t)length, 0, &a.sa, (socklen_t)to);
+    if (n < 0) return errno == EAGAIN ? CEE_ASYNC_WOULD_BLOCK : -(int64_t)errno;
+    return (int64_t)n;
 }
 
+/* The kernel does not say that a datagram was longer than the buffer: the rest is lost without the flag. */
 int64_t ceesafe_async_udp_recv(int32_t fd, uint8_t *buffer, uint64_t length, uint8_t *bytes, uint32_t *scope,
                                uint32_t *info) {
-    (void)fd; (void)buffer; (void)length; (void)bytes; (void)scope; (void)info;
-    return -(int64_t)EOPNOTSUPP;
+    cee_sockaddr a;
+    ceesafe_mem_set(&a, 0, sizeof a);
+    socklen_t from = (socklen_t)sizeof a;
+    uint64_t room = length > 65536u ? 65536u : length;
+    ssize_t n = recvfrom(fd, buffer, (size_t)room, 0, &a.sa, &from);
+    if (n < 0) return errno == EAGAIN ? CEE_ASYNC_WOULD_BLOCK : -(int64_t)errno;
+    ceesafe_endpoint e;
+    if (!cee_endpoint_from(&a, &e)) return -(int64_t)EAFNOSUPPORT;
+    for (int k = 0; k < 16; k++) bytes[k] = e.bytes[k];
+    *scope = e.scope;
+    *info = (e.family << 24) | (uint32_t)e.port;
+    return (int64_t)n;
 }
 
 int64_t ceesafe_async_ping_open(uint32_t family) {

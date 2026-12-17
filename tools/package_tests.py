@@ -221,6 +221,11 @@ r"""Package tests for system libraries in the manifest (ADR 0047), on a copy of 
     library's internal function and public enum, and hide them in the test files only: `check` is clean, `test`
     passes both tests natively and with `--interp`, and the library still calls its own `contains`. A second test
     file's `contains` is N0201, and a library file calling the tests' `failure` is N0200.
+51. caller-locations (ADR 0389): app calls its dependency's `@tracksCaller` function, which passes the location on
+    through another: it prints app's `src/main.cee:4:18`, dep's own `dep/src/lib.cee:12:32`, a call in
+    src/console/kernel.cee's function, and `functionName` of dep's and app's functions, in the interpreter, compiled,
+    and built from src/console; the C of two copies of the packages at different paths is byte for byte the same, and
+    holds neither path.
 
 usage: python3 tools/package_tests.py --compiler out/ceesafec
 """
@@ -1855,6 +1860,46 @@ def test_scope(compiler, work, problems):
     os.remove(library)
 
 
+def caller_locations(compiler, work, problems):
+    """51. Locations are relative to the package's root, a dependency's after its name (ADR 0389 §2.1)."""
+    expected = ["src/main.cee:4:18", "dep/src/lib.cee:12:32", "src/main.cee:8:16", "dep.serve", "prune"]
+    copies = []
+    for parent in ("one", os.path.join("two", "deeper path")):
+        base = os.path.join(work, "caller-locations-" + parent.replace(os.sep, "-"), "caller-locations")
+        shutil.copytree(os.path.join(ROOT, "tests", "packages", "caller-locations"), base)
+        copies.append(base)
+    app = os.path.join(copies[0], "app")
+    p = run([compiler, "check"], app)
+    if p.returncode != 0:
+        problems.append(f"caller-locations: check failed: {p.stdout[-600:]}{p.stderr[-600:]}")
+    p = run([compiler, "run", "--interp"], app)
+    if p.returncode != 0 or p.stdout.split() != expected:
+        problems.append(f"caller-locations: run --interp printed {p.stdout!r} ({p.returncode}) {p.stderr[-300:]}")
+    for where in (app, os.path.join(app, "src", "console")):
+        exe = os.path.join(work, "caller-locations.exe" if WINDOWS else "caller-locations")
+        p = run([compiler, "build", "-o", exe], where)
+        if p.returncode != 0:
+            problems.append(f"caller-locations: build in {where} failed: {p.stderr[-600:]}")
+            continue
+        out = run([exe], where).stdout.split()
+        if out != expected:
+            problems.append(f"caller-locations: the program built in {where} printed {out!r}")
+    sources = []
+    for base in copies:
+        out = os.path.join(base, "app", "c")
+        p = run([compiler, "build", "--emit", "c", "-o", out], os.path.join(base, "app"))
+        if p.returncode != 0:
+            problems.append(f"caller-locations: --emit c failed: {p.stderr[-600:]}")
+            return
+        with open(os.path.join(out, "main.c"), "rb") as f:
+            sources.append(f.read())
+    if sources[0] != sources[1]:
+        problems.append("caller-locations: the C of two copies at different paths differs")
+    for base in copies:
+        if os.path.dirname(base).encode() in sources[0]:
+            problems.append(f"caller-locations: the C names the host path {os.path.dirname(base)!r}")
+
+
 def file_private_names(compiler, work, problems):
     """46. Each file's private items have a scope of their own (ADR 0230)."""
     base = os.path.join(work, "file-private-names")
@@ -3027,11 +3072,12 @@ def main():
         polls_from_manifest(compiler, work, problems)
         file_private_names(compiler, work, problems)
         test_scope(compiler, work, problems)
+        caller_locations(compiler, work, problems)
         test_dependencies(compiler, work, problems)
         out_of_memory_setting(compiler, work, problems)
 
     skipped = " (interface records skipped: FreeBSD keeps none)" if freebsd else ""
-    print(f"package_tests: 44 checks; {len(problems)} problems{skipped}")
+    print(f"package_tests: 45 checks; {len(problems)} problems{skipped}")
     for problem in problems:
         print("  FAIL " + problem)
     sys.exit(1 if problems else 0)

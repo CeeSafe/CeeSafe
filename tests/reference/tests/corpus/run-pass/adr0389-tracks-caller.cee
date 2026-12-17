@@ -1,0 +1,118 @@
+// ADR 0389 §2.2, §2.3: a `@tracksCaller` function's `Location.caller()` is the location of the call that invoked it.
+// A call from another `@tracksCaller` function passes its own caller's on, so a helper layer changes nothing. It goes
+// through an interface method that has the attribute (called directly, through `dyn` and through a bound), a generic
+// function, a generic struct's method and an async fn. A function value of one passes the place where the value was
+// made, its name written, also where a type with an effect list is expected. `functionName(f)` is the name of a function written at the call.
+
+interface Named {
+    @tracksCaller
+    fn name(borrow this) -> Location;
+}
+
+struct Task {}
+
+impl Named for Task {
+    @tracksCaller
+    fn name(borrow this) -> Location => Location.caller();
+}
+
+@tracksCaller
+fn where() -> Location => Location.caller();
+
+@tracksCaller
+fn helper() -> Location => where(); // passes its caller's location on
+
+@tracksCaller
+fn deeper() -> Location => helper();
+
+@tracksCaller
+fn generic<T>(value: T) -> Location {
+    let _ = value;
+    return Location.caller();
+}
+
+fn throughBound<T: Named>(value: borrow T) -> Location => value.name(); // this call's location
+
+struct Stack<T> {
+    items: Vector<T>;
+
+    @tracksCaller
+    fn pushAt(borrow mut this, item: T) -> Location {
+        this.items.push(item)!;
+        return Location.caller();
+    }
+}
+
+@tracksCaller
+async fn later(n: u32) -> Location {
+    let at = Location.caller();
+    let _ = n;
+    return at;
+}
+
+async fn twice() -> u32 {
+    let first = await later(1);
+    let second = await later(2);
+    return first.line() * 1000 + second.line();
+}
+
+fn call(f: fn() -> Location) -> Location => f();
+
+fn prune() {}
+
+struct Scheduler {
+    fn run(borrow this) {}
+}
+
+fn main() {
+    let a = where();
+    let b = where();
+    Console.writeLine($"{a}");
+    Console.writeLine($"{b}");
+    let through = deeper();
+    Console.writeLine($"{through}");
+    let task = Task {};
+    let direct = task.name();
+    Console.writeLine($"{direct}");
+    let named: borrow dyn Named = borrow task;
+    let viaDyn = named.name();
+    Console.writeLine($"{viaDyn}");
+    let viaBound = throughBound(borrow task);
+    Console.writeLine($"{viaBound}");
+    let g = generic(7u8);
+    let h = generic("text");
+    Console.writeLine($"{g} {h}");
+    var stack = Stack<u32> { items: Vector<u32>.create() };
+    let pushed = stack.pushAt(5);
+    Console.writeLine($"{pushed}");
+    let value = where;
+    let viaValue = call(value);
+    Console.writeLine($"{viaValue}");
+    let awaited = Async.run(later(3));
+    Console.writeLine($"{awaited}");
+    Console.writeLine(Async.run(twice()));
+    Console.writeLine(functionName(prune));
+    Console.writeLine(functionName(Scheduler.run));
+    Console.writeLine(functionName(generic));
+    Console.writeLine(functionName(where));
+    let pure = callPure(where);
+    Console.writeLine($"{pure}");
+}
+
+fn callPure(f: @effects() fn() -> Location) -> Location => f(); // an effect list: as a named function (§36.3)
+// expect-stdout: run-pass/adr0389-tracks-caller.cee:68:13
+// expect-stdout: run-pass/adr0389-tracks-caller.cee:69:13
+// expect-stdout: run-pass/adr0389-tracks-caller.cee:72:19
+// expect-stdout: run-pass/adr0389-tracks-caller.cee:75:18
+// expect-stdout: run-pass/adr0389-tracks-caller.cee:78:18
+// expect-stdout: run-pass/adr0389-tracks-caller.cee:34:59
+// expect-stdout: run-pass/adr0389-tracks-caller.cee:82:13 run-pass/adr0389-tracks-caller.cee:83:13
+// expect-stdout: run-pass/adr0389-tracks-caller.cee:86:18
+// expect-stdout: run-pass/adr0389-tracks-caller.cee:88:17
+// expect-stdout: run-pass/adr0389-tracks-caller.cee:91:29
+// expect-stdout: 54055
+// expect-stdout: prune
+// expect-stdout: Scheduler.run
+// expect-stdout: generic
+// expect-stdout: where
+// expect-stdout: run-pass/adr0389-tracks-caller.cee:98:25

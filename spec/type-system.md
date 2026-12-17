@@ -7045,7 +7045,7 @@ fn main() {
   and a `fn` type are never the same (N0205).
 - **Values.**
   - A named async fn (a generic one with its type arguments, `echo<u32>`) is a value of its async function type,
-    where such a type is expected or as a `let`'s initialiser. N0298's other cases (§36.1) stay: `extern`, `unsafe`,
+    wherever a value can be, as a named function is (§36.1). N0298's other cases (§36.1) stay: `extern`, `unsafe`,
     region parameters, flows between arguments, `main`. Where a `fn(…)` type is expected it is N0298.
   - An `async (x, …) => body` literal that captures nothing is a value where an async function type is expected; its
     parameter and result types come from that type, and its body is an async body (§40.3). A sync literal where an

@@ -158,6 +158,12 @@ fn emitChildThunk(
     return Ok();
 }
 
+/// Whether async closure `f`'s frame takes its own copy of its environment when it starts (ADR 0033): every async
+/// closure's but an owning async closure's (ADR 0375 §2.2), whose body may run again and reaches the box's contents,
+/// as a method reaches `this`.
+fn copiesEnvironment(c: borrow Checker, f: u32) -> bool =>
+    c.hir.functions[f as usize].closureEnvironment != none() && !isBoxedAsyncClosure(c, f);
+
 /// Whether async closure `child` owns what its environment holds (`async move`, ADR 0033 §3.3) and must drop it.
 fn ownsEnvironment(c: borrow Checker, child: u32) -> bool {
     let environment = c.hir.functions[child as usize].closureEnvironment;
@@ -280,6 +286,11 @@ fn sameDynFamily(c: borrow Checker, a: u32, b: u32) -> bool {
     }
     let x = c.types.info(a);
     let y = c.types.info(b);
+    if (x.dynInterface == none() && y.dynInterface == none()) {
+        // `dyn async fn(…)` with and without `+ Send` or `+ Share` (ADR 0375 §2.2): one C name, so one frame.
+        return x.mutableDynFunction == y.mutableDynFunction && x.effects == y.effects &&
+            x.asyncFunction == y.asyncFunction && sameLists(c, x.parameters, y.parameters) && x.result == y.result;
+    }
     if (x.dynInterface == none() || y.dynInterface == none()) {
         return false;
     }
@@ -671,7 +682,7 @@ fn emitFrameStruct(
     e.emit()?;
     e.line("    uint32_t cee_state;")?;
     let environment = c.hir.functions[source as usize].closureEnvironment;
-    if (environment != none()) {
+    if (copiesEnvironment(c, source)) {
         // An async closure's own copy of its environment, taken when it starts (ADR 0033): the closure value it was
         // made from may be made again, by the next iteration of a loop, while this task runs.
         e.t("    ")?;
@@ -1019,7 +1030,7 @@ fn emitAsyncFunction(
         e.t(";")?;
         e.emit()?;
     }
-    if (c.hir.functions[source as usize].closureEnvironment != none() && function.parameterCount > 0) {
+    if (copiesEnvironment(c, source) && function.parameterCount > 0) {
         // Its own copy of the environment (ADR 0033): captures by value are this child's, and the closure value
         // it came from may be made again while it runs.
         e.t("    cee_frame->cee_env = *")?;
@@ -2115,7 +2126,7 @@ fn frameReportWith(
     var l = LayoutBuilder { size: 0, align: 1 };
     layoutAdd(mut l, 4, 4); // cee_state
     let environment = c.hir.functions[source as usize].closureEnvironment;
-    if (environment != none()) {
+    if (copiesEnvironment(c, source)) {
         addLayout(mut l, typeLayout(c, environment)); // cee_env (ADR 0033)
     }
     var report = FrameReport {

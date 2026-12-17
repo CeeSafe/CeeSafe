@@ -74,6 +74,56 @@ memory for it stops the program, as a deep sync recursion does; `Async.boxed(all
 allocator instead, with the failure as a value. In freestanding code, which has no frame stack, such recursion is N0343
 and `Async.boxed` is the way.
 
+### Async functions as values
+
+An async fn is a value of an `async fn(…) -> R` type, which a field, a vector or a parameter can hold, as a route
+table or a scheduler does. An `async (…) => …` literal that captures nothing is one too. An async closure that owns
+what it captures is an `async move` literal boxed as a `Box<dyn async fn(…) -> R>`, like a sync owning closure
+([Functions and closures](closures.md)). A call through either is a task like any other, awaited, run or spawned:
+
+```ceesafe
+async fn double(n: u32) -> u32 {
+    let _ = await Timer.sleep(1);
+    return n * 2;
+}
+
+struct Route {
+    path: String;
+    handle: async fn(u32) -> u32;
+}
+
+fn tagger(tag: String) -> Box<dyn async fn(u32) -> usize> {
+    return Box.create(async move (n) => {
+        let _ = await Timer.sleep(1);
+        return tag.length + n as usize;
+    })!;
+}
+
+async fn serve(routes: borrow Vector<Route>, tag: borrow Box<dyn async fn(u32) -> usize>) -> usize {
+    var total: usize = 0;
+    for (route in routes) {
+        total += await route.handle(10) as usize;
+    }
+    return total + await tag(1);
+}
+
+fn main() {
+    var routes = Vector<Route>.create();
+    routes.push(Route { path: String.from("/double")!, handle: double })!;
+    routes.push(Route { path: String.from("/next")!, handle: async (n) => n + 1 })!;
+    let tag = tagger(String.from("v1")!);
+    Console.writeLine(Async.run(serve(routes, tag)));
+}
+```
+
+```text
+34
+```
+
+The awaiting frame has room for the largest function or closure body converted to that type anywhere in the program,
+as for a call through `dyn`. A closure may run again, so it cannot move what it captured out; one that changes it is
+a `Box<dyn async mut fn(…) -> R>`, and a call needs exclusive access to the box while its task runs.
+
 ## Running tasks at once: scopes
 
 `Async.scope` starts **children** that run while the scope waits, and returns once every child has. A child is an

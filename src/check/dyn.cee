@@ -126,7 +126,13 @@ fn resolveDynType(
             listTypes(c, c.types.info(callable).parameters, mut types)?;
             let callableResult = c.types.info(callable).result;
             let callableEffects = c.types.info(callable).effects;
-            var dynFunction = c.types.dynFunctionOf(types.view(), callableResult, callableEffects, mutable, send)?;
+            var dynFunction = if (isAsync) c.types.dynAsyncFunctionOf(
+                types.view(),
+                callableResult,
+                callableEffects,
+                mutable,
+                send,
+            )? else c.types.dynFunctionOf(types.view(), callableResult, callableEffects, mutable, send)?;
             if (share) {
                 dynFunction = c.types.shareDynOf(dynFunction)?;
             }
@@ -528,7 +534,7 @@ fn sameDyn(c: borrow Checker, a: u32, b: u32) -> bool {
     let y = c.types.info(b);
     if (x.dynInterface == none()) {
         return y.dynInterface == none() && x.mutableDynFunction == y.mutableDynFunction && x.effects == y.effects &&
-            sameLists(c, x.parameters, y.parameters) && x.result == y.result;
+            x.asyncFunction == y.asyncFunction && sameLists(c, x.parameters, y.parameters) && x.result == y.result;
     }
     return y.dynInterface != none() && sameBound(c, x.dynInterface, y.dynInterface);
 }
@@ -558,7 +564,7 @@ fn dynFunctionMethod(c: borrow mut Checker, dynType: u32) -> Result<u32, AllocEr
         typeParameters: emptyRange(),
         regionParameters: emptyRange(),
         isUnsafe: false,
-        isAsync: false,
+        isAsync: d.asyncFunction,
         hasDoc: false,
         doc: emptyRange(),
         isExtern: false,
@@ -641,6 +647,9 @@ fn checkDynFunctionCall(c: borrow mut Checker, callee: u32, arguments: Range, sp
         return c.errorResult(span.start, span.end);
     }
     let list = c.hir.list(values.view())?;
+    if (d.asyncFunction) {
+        checkTaskCall(c, method, span)?; // a call of an owning async closure is a task (ADR 0375 §2.2)
+    }
     return c.expr(HirExpr.Call(method, list), d.result, span.start, span.end);
 }
 

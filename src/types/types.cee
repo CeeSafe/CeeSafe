@@ -1441,6 +1441,45 @@ struct TypeTable {
         return Ok(this.touch(added));
     }
 
+    /// The unique `dyn async fn(…) -> R` or `dyn async mut fn(…) -> R` (ADR 0375 §2.2): an owning async closure's
+    /// type. Without an effect list its effects are `asyncEffects()`, and its name has none.
+    fn dynAsyncFunctionOf(
+        borrow mut this,
+        parameters: Slice<u32>,
+        result: u32,
+        effects: u32,
+        mutable: bool,
+        isSend: bool,
+    ) -> Result<u32, AllocError> {
+        let extra: u64 =
+            (6 << 8) | ((effects as u64) << 2) | (if (mutable) 2u64 else 0u64) | (if (isSend) 1u64 else 0u64);
+        let key = this.signatureKey(parameters, result, extra)?;
+        let found = foundIn(this.dyns, key);
+        if (found != none()) {
+            return Ok(this.touch(found));
+        }
+        var name = Vector<u8>.create();
+        appendText(mut name, if (mutable) "dyn async mut " else "dyn async ")?;
+        if (effects != asyncEffects()) {
+            this.appendEffectListOf(mut name, effects)?;
+        }
+        this.appendSignature(mut name, parameters, result)?;
+        if (isSend) {
+            appendText(mut name, " + Send")?;
+        }
+        var info = blankType(TypeKind.Dyn, this.addName(name)?);
+        info.parameters = this.addList(parameters)?;
+        info.result = result;
+        info.effects = effects;
+        info.mutableDynFunction = mutable;
+        info.asyncFunction = true;
+        info.sendDyn = isSend;
+        let id = this.add(info)?;
+        this.dyns.put(key, id)?;
+        this.dynList.push(id)?;
+        return Ok(this.touch(id));
+    }
+
     /// The unique `dyn fn(…) -> R` or `dyn mut fn(…) -> R` (DynFunctionOf).
     fn dynFunctionOf(
         borrow mut this,

@@ -273,6 +273,9 @@ fn appendMangle(c: borrow Checker, out: borrow mut Vector<u8>, t: u32) -> Result
             if (info.dynInterface == none()) {
                 // `dyn fn`: `DF` (`DG` for `dyn mut fn`), the effect list, then the signature (§36.5).
                 appendText(out, if (info.mutableDynFunction) "DG" else "DF")?;
+                if (info.asyncFunction) {
+                    out.push('a')?; // `dyn async fn` (ADR 0375)
+                }
                 appendMangledEffects(c, out, t)?;
                 appendMangledSignature(c, out, t)?;
             } else {

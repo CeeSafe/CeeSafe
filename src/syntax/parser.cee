@@ -1813,13 +1813,36 @@ struct Parser {
         let next = this.peek(1).kind;
         if (this.at(TokenKind.Identifier) &&
             (sameKind(next, TokenKind.Identifier) || sameKind(next, TokenKind.FnKeyword) ||
-                sameKind(next, TokenKind.MutKeyword) || sameKind(next, TokenKind.At)) &&
+                sameKind(next, TokenKind.MutKeyword) || sameKind(next, TokenKind.At) ||
+                sameKind(next, TokenKind.AsyncKeyword)) &&
             this.nameIs(this.current(), "dyn")) {
             // `dyn I`: an interface instantiation dispatched at run time (type-system.md §37); `dyn` is a keyword only
-            // here. `dyn fn(…) -> R` and `dyn mut fn(…) -> R`: an owning closure's type (§36.5).
+            // here. `dyn fn(…) -> R` and `dyn mut fn(…) -> R`: an owning closure's type (§36.5); `dyn async fn(…)` and
+            // `dyn async mut fn(…)`: an owning async closure's (ADR 0375 §2.2).
             let start = this.advance().start;
+            let isAsync = this.eat(TokenKind.AsyncKeyword);
             let isMutable = this.eat(TokenKind.MutKeyword);
             let interfaceType = this.parseTypeCore()?;
+            if (isAsync) {
+                match (this.front.ast.types[interfaceType as usize]) {
+                    TypeNode.Function(attributes, parameters, result, _) => {
+                        this.front.ast.types[interfaceType as usize] = TypeNode.Function(
+                            attributes,
+                            parameters,
+                            result,
+                            true,
+                        );
+                    }
+                    _ => {
+                        this.error(
+                            expectedToken(),
+                            start,
+                            this.endFrom(start),
+                            textMessage("'dyn async' is only for function types: 'dyn async fn(…) -> R' (ADR 0375)")?,
+                        )?;
+                    }
+                }
+            }
             // `dyn I + Send` (type-system.md §38.4) and `dyn I + Share`, or `+ Send + Share` (ADR 0084 §2.5): the
             // markers a dyn type takes.
             var marker: u32 = 0;
@@ -3947,8 +3970,9 @@ struct Parser {
                     TokenKind.FalseKeyword => true,
                     TokenKind.BorrowKeyword => true,
                     TokenKind.MutKeyword => true,
-                    TokenKind.AsyncKeyword => this.peekIs(i + 1, TokenKind.FnKeyword), // `Vector<async fn()>` (ADR 0375)
-                    TokenKind.StaticKeyword => true,                                   // a region argument: `Vector<StringView<static>>.create()`
+                    TokenKind.AsyncKeyword => this.peekIs(i + 1, TokenKind.FnKeyword) ||
+                        this.peekIs(i + 1, TokenKind.MutKeyword), // `Box<dyn async fn()>` (ADR 0375)
+                    TokenKind.StaticKeyword => true,              // a region argument: `Vector<StringView<static>>.create()`
                     TokenKind.Star => true,
                     TokenKind.Question => true,
                     TokenKind.QuestionQuestion => true,

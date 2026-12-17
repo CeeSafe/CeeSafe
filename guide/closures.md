@@ -149,6 +149,8 @@ fn main() {
   there.
 - A captured variable is moved in, and cannot be used afterwards (a Copy one is copied). It cannot hold a borrow.
 - The body changes the closure's own copy of what it captured, and cannot move it out.
+- An async fn is a value of an `async fn(…) -> R` type, and an `async move` literal an owning async closure,
+  `Box<dyn async fn(…) -> R>`: [Async tasks](async.md#async-functions-as-values).
 
 ## Methods that take closures
 

@@ -884,7 +884,7 @@ fn finishMoveLiteral(
     for (capture in captures) {
         let local = c.hir.locals[capture.local as usize];
         if (c.types.isScoped(local.typ)) {
-            if (isAsync) {
+            if (isAsync && c.runOnceLiteral) {
                 holdsLoan = true;
                 continue;
             }
@@ -911,7 +911,11 @@ fn finishMoveLiteral(
                 appendQuotedType(mut message, c, moveInto)?;
                 appendText(mut message, ", but this closure changes its ")?;
                 appendQuotedName(mut message, c, c.hir.locals[capture.local as usize].name)?;
-                appendText(mut message, ", so it is a 'dyn mut fn' (type-system.md §36.5)")?;
+                appendText(
+                    mut message,
+                    if (c.types.info(moveInto).asyncFunction) ", so it is a 'dyn async mut fn' (ADR 0375 §2.2)"
+                        else ", so it is a 'dyn mut fn' (type-system.md §36.5)",
+                )?;
                 c.error(closureKind(), span.start, span.end, message)?;
                 return c.errorResult(span.start, span.end);
             }
@@ -965,6 +969,18 @@ fn finishMoveLiteral(
     c.types.structs[definition as usize].isCopy = isCopy;
     c.moveBodies.push(MoveBody { environment: environment, function: function })?;
     return c.expr(HirExpr.Closure(function, range), environment, span.start, span.end);
+}
+
+/// Whether `function` is an owning async closure's body (ADR 0375 §2.2): an `async move` literal boxed as a
+/// `dyn async fn`, whose environment is not run once (an `async move` child's is).
+fn isBoxedAsyncClosure(c: borrow Checker, function: u32) -> bool {
+    let environment = c.hir.functions[function as usize].closureEnvironment;
+    if (environment == none() || !isAsyncFunction(c, function)) {
+        return false;
+    }
+    let definition = c.types.info(environment).structDef;
+    return definition != none() && c.types.structs[definition as usize].isMoveEnvironment &&
+        !c.types.structs[definition as usize].isOnceEnvironment;
 }
 
 /// A move literal's environment type and its body (the reference's _moveBodies).
@@ -1521,7 +1537,7 @@ fn misplacedMoveLiteral(c: borrow mut Checker, span: Span) -> Result<u32, AllocE
     var message = Vector<u8>.create();
     appendText(
         mut message,
-        "a 'move' closure must be boxed where its type is known: 'Box.create(move (…) => …)' where a 'Box<dyn fn(…) -> R>' is expected (type-system.md §36.5)",
+        "a 'move' closure must be boxed where its type is known: 'Box.create(move (…) => …)' where a 'Box<dyn fn(…) -> R>' is expected, or 'Box.create(async move (…) => …)' where a 'Box<dyn async fn(…) -> R>' is (type-system.md §36.5, ADR 0375)",
     )?;
     c.error(moveLiteralPlace(), span.start, span.end, message)?;
     return c.errorResult(span.start, span.end);

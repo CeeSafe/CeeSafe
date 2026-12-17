@@ -5525,6 +5525,13 @@ pipe, a standard stream, a slice or a vector. They are in lib/core, so freestand
   `Show.integer`, `Show.float`, `Show.text`, `Show.characters`). A value of a type without `Display`, and a spec that
   does not fit a built-in type (a radix on a text, a precision on an integer, `c` on a float, zeros on a `bool`), are
   N0368. A program's own type takes any spec.
+- `x.toString() -> Result<String, AllocError>` (ADR 0391 §2.1) is a default method of `Display`: `String.format("{}",
+  x)`, so every type that implements `Display` has it, the integer types, `f32`, `f64`, `bool`, `String` and
+  `ByteString` among them. A type with a method `toString` of its own calls its own, also through a bound `T: Display`.
+- Of the same ADR (§2.2, §2.3): lib/core's `FloatClass`, implemented for `f32` and `f64`, gives `x.isNaN()`,
+  `x.isInfinite()` and `x.isFinite()`, tests of the bits, in every profile; lib/std's `AppendAscii` gives a `String`
+  `appendAscii(b: u8) -> Result<void, AllocError>`, the ASCII character whose byte is `b`, which panics for a byte
+  of 128 or more. Text is ordered by `compare` (`TextView`, an `i32`, by the bytes).
 - Destinations: a type that implements `FormatTarget<E>` (`fn put(borrow mut this, text: StringView) ->
   Result<void, E>`: `String` and `Vector<u8>`, `E = AllocError`) is written through a `FormatRun`, which keeps the
   first error and appends nothing after it; the call is `Result<void, E>`. A `TextSink` (`TextWriter`, which cuts

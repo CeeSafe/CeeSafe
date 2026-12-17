@@ -85,6 +85,7 @@
 - [struct Volatile](#struct-volatile)
 - [struct MmioPtr](#struct-mmioptr)
 - [struct NumberParsing](#struct-numberparsing)
+- [interface FloatClass](#interface-floatclass)
 - [struct OsStringView](#struct-osstringview)
 - [struct OsString](#struct-osstring)
 - [struct ResultMethods](#struct-resultmethods)
@@ -3145,6 +3146,7 @@ Where formatted text goes. A sink keeps the first failure and takes no more text
 ```ceesafe
 public interface Display {
     fn display<S: TextSink>(borrow this, out: borrow mut S, spec: FormatSpec);
+    fn toString(borrow this) -> Result<String, AllocError> => String.format("{}", this);
 }
 ```
 
@@ -4216,6 +4218,19 @@ public fn parseF32(s: Slice<u8>) -> f32?
 ```
 
 Text as an `f32`, correctly rounded (once: not through an `f64`), or null; the grammar of parseF64.
+
+## interface FloatClass
+
+```ceesafe
+public interface FloatClass {
+    fn isNaN(this) -> bool;
+    fn isInfinite(this) -> bool;
+    fn isFinite(this) -> bool;
+}
+```
+
+What kind of value a float is (ADR 0391 §2.2): tests of its bits, so they need no C library and are there in every
+profile. `x.isNaN()`, `x.isInfinite()`, `x.isFinite()` on an `f32` or an `f64`.
 
 ## struct OsStringView
 

@@ -146,3 +146,23 @@ those names mean any byte on every type that has them, and a `String` cannot tak
    ADR (§2.4)? Recommended: **yes**.
 
 **Answers (the owner, 2026-12-17):** 1. yes, as recommended; 2. yes, as recommended; 3. yes, as recommended; 4. yes, as recommended.
+
+## 7. Implementation (2026-12-17)
+
+- §2.1: `Display.toString` is a default method in lib/core/display.cee, `String.format("{}", this)`.
+- §2.2, *a reviewed change of route*: the three float methods are lib/core's, an interface `FloatClass`
+  (lib/core/numbers.cee) implemented for `f32` and `f64` with the bit tests §2.2 describes, not new checker builtins.
+  A method of an interface implemented for a built-in type is found by `x.isNaN()` as the checker's own are, and is
+  compiled and interpreted as any library code, so the checker, the interpreter and the backend are unchanged; it is
+  available in the freestanding profile (checked: a `--profile freestanding --emit obj` build of a function that calls
+  `isNaN` and `isFinite`).
+- §2.3: `String.appendAscii` is lib/std's, an interface `AppendAscii` implemented for `String` in lib/std/format.cee,
+  beside `appendChar` (`AppendText`), which is where `String`'s library methods are.
+- §2.4: the guide's `StringView` and `String` table names `compare` and `compareIgnoreAsciiCase`. N0207's note was not
+  added: the owner accepted the language ADR 0383 (`<` on text) the same day, which makes the operators valid, so the
+  note would be moot (§2.4's own condition).
+- Docs: guide/builtins.md (the text table, `appendAscii`, the float rows), type-system.md §26.31.
+- Tests (run 2026-12-17 with out/ceesafec built from this tree; `run_corpus.py --filter adr0391`, natively with
+  `--check-leaks` and with `--interp`: 4 of 4 pass): `run-pass/adr0391-to-string.cee`,
+  `run-pass/adr0391-float-classes.cee`, `run-pass/adr0391-append-ascii.cee`,
+  `run-fail/adr0391-append-ascii-non-ascii.cee`.

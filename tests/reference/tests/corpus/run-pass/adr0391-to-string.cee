@@ -1,0 +1,75 @@
+// ADR 0391 §2.1: `toString` is a default method of `Display`, so every type that `{}` shows has it; a type with a
+// `toString` of its own keeps calling its own.
+struct Point {
+    x: i32;
+    y: i32;
+}
+
+impl Display for Point {
+    fn display<S: TextSink>(borrow this, out: borrow mut S, spec: FormatSpec) {
+        let x = this.x;
+        let y = this.y;
+        out.put("(");
+        Display.display(borrow x, out, spec);
+        out.put(", ");
+        Display.display(borrow y, out, spec);
+        out.put(")");
+    }
+}
+
+struct Named {
+    name: u32;
+}
+
+impl Display for Named {
+    fn display<S: TextSink>(borrow this, out: borrow mut S, spec: FormatSpec) {
+        out.put("library");
+    }
+}
+
+impl Named {
+    fn toString(borrow this) -> Result<String, AllocError> => String.from("its own");
+}
+
+fn shown<T: Display>(value: borrow T) -> Result<String, AllocError> => value.toString();
+
+fn main() {
+    let code: u32 = 23505;
+    Console.writeLine(code.toString()!.view());
+    let least: i64 = -9223372036854775807 - 1;
+    Console.writeLine(least.toString()!.view());
+    let most: u64 = 18446744073709551615;
+    Console.writeLine(most.toString()!.view());
+    let small: i8 = -128;
+    Console.writeLine(small.toString()!.view());
+    let ratio: f64 = 2.5;
+    Console.writeLine(ratio.toString()!.view());
+    let third: f64 = 0.1 + 0.2;
+    Console.writeLine(third.toString()!.view());
+    let zero: f64 = 0.0;
+    let negativeZero = -zero;
+    Console.writeLine(negativeZero.toString()!.view());
+    let single: f32 = 1.5;
+    Console.writeLine(single.toString()!.view());
+    Console.writeLine(true.toString()!.view());
+    let text = String.from("text")!;
+    Console.writeLine(text.toString()!.view());
+    let p = Point { x: 3, y: -4 };
+    Console.writeLine(p.toString()!.view());
+    Console.writeLine(shown(borrow p)!.view());
+    let n = Named { name: 1 };
+    Console.writeLine(n.toString()!.view());
+}
+// expect-stdout: 23505
+// expect-stdout: -9223372036854775808
+// expect-stdout: 18446744073709551615
+// expect-stdout: -128
+// expect-stdout: 2.5
+// expect-stdout: 0.30000000000000004
+// expect-stdout: 0
+// expect-stdout: 1.5
+// expect-stdout: true
+// expect-stdout: text
+// expect-stdout: (3, -4)
+// expect-stdout: (3, -4)
+// expect-stdout: its own

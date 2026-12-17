@@ -1,0 +1,11 @@
+// ADR 0391 §2.3: `appendAscii` panics for a byte of 128 or more, which is part of a character and not one.
+fn main() {
+    var out = String.create();
+    out.appendAscii('a')!;
+    Console.writeLine(out.view());
+    let b: u8 = 200;
+    out.appendAscii(b)!;
+    Console.writeLine("after");
+}
+// expect-stdout: a
+// expect-library-panic: appendAscii: a byte of 128 or more is not an ASCII character

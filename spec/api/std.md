@@ -74,6 +74,7 @@
 - [struct DesktopPicture](#struct-desktoppicture)
 - [struct DesktopInput](#struct-desktopinput)
 - [struct SystemClipboard](#struct-systemclipboard)
+- [interface AppendAscii](#interface-appendascii)
 - [struct TextAppend](#struct-textappend)
 - [struct TextAppender](#struct-textappender)
 - [struct ByteAppend](#struct-byteappend)
@@ -4178,6 +4179,16 @@ public fn clear(borrow mut this)
 
 The clipboard emptied.
 Safety: the runtime only asks the system.
+
+## interface AppendAscii
+
+```ceesafe
+public interface AppendAscii {
+    fn appendAscii(borrow mut this, b: u8) -> Result<void, AllocError>;
+}
+```
+
+`s.appendAscii(b)` on a `String` (ADR 0391 §2.3): one ASCII character, given as its byte.
 
 ## struct TextAppend
 

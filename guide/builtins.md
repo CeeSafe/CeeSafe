@@ -291,12 +291,15 @@ header
 | `s[i]`, `s[lo..hi]`, `s.bytes()` | `u8`; a `StringView` (character boundaries checked); `Slice<u8>` |
 | `StringView.fromUtf8(bytes)` | `StringView?`: `null` for bytes that are not UTF-8 |
 | `==`, `!=` | compare the bytes |
+| `s.compare(t)`, `s.compareIgnoreAsciiCase(t)` | `i32`: negative, zero or positive, by the bytes, so UTF-8 text orders by code point; the comparator `sortBy` takes: `names.sortBy((a, b) => a.compare(*b))` (ADR 0391 §2.4) |
+| `x.toString()` | `Result<String, AllocError>`: the text `$"{x}"` shows, for any value whose type implements `Display`: numbers, `bool`, `String`, your own types (ADR 0391 §2.1) |
 | `String.create()`, `String.withCapacity(n)` | `String`; `Result<String, AllocError>` |
 | `String.from(view)`, `t.clone()` | `Result<String, AllocError>`: a new string with a copy of the text |
 | `t.intoBytes()`, `String.fromUtf8(v)` | `Vector<u8>`; `Result<String, Vector<u8>>`: the buffer moves, no copy; `Err(v)`, unchanged, for bytes that are not UTF-8 |
 | `t.append(view)`, `t.appendNumber(n)` | `Result<void, AllocError>` |
 | `t.add()`, then `.text(view)`, `.char(c)`, `.number(n)`, `.signed(n)`, `.hex(n, minWidth, upper)`, `.padded(view, width, align, fill)`, `.fixed(f, digits)`, `.done()` | an appender whose steps chain; `done()` is `Result<void, AllocError>`, an `Err` if any step could not allocate (ADR 0217; also on a `Vector<u8>`) |
 | `t.appendHex(n, minWidth, upper)`, `t.appendOctal(n)`, `t.appendFixed(f, digits)`, `t.appendPadded(view, width, align, fill)` | `Result<void, AllocError>`: Rust's `{:08x}`, `{:o}`, `{:.3}`, `{:>8}` (also on a `Vector<u8>`, and as `VectorBytes.appendHex(mut v, …)`) |
+| `t.appendAscii(b)` | `Result<void, AllocError>`: the ASCII character whose byte is `b`; panics for a byte of 128 or more, which is part of a character, not one (ADR 0391 §2.3). A `String` has no `appendByte`: it holds UTF-8; a `ByteString` or `Vector<u8>` takes any byte |
 | `t.appendChar(c)`, `t.appendUtf8(bytes)` | `Result<bool, AllocError>`: a character (`c: u32`) in UTF-8, or bytes that are UTF-8 (checked once, not copied first); `false`, appending nothing, otherwise (also on a `Vector<u8>`) |
 | `t.view()`, `t.clear()`, `t.length`, `t.capacity` | a `StringView` borrowed from `t`; … |
 | `s.indexOf(t)`, `s.lastIndexOf(t)`, `s.indexOfByte(b)` | `usize?` |
@@ -658,6 +661,8 @@ Medium
 | `truncate<T>(x)` | wraps an integer; a float to an integer rounds toward zero and panics out of range or on NaN |
 | `checkedTruncate<T>(x)`, `saturatingTruncate<T>(x)` | an integer or a float to an integer `T`: a `T?` that is `null` where `T` cannot hold the value (where `truncate` would wrap an integer or panic on a float); the nearest bound of `T` (NaN gives 0) |
 | `round<T>(x)` | to a float type, rounding to nearest |
+| `f.isNaN()`, `f.isInfinite()`, `f.isFinite()` | floats: a NaN; `+∞` or `-∞`; neither. Tests of the bits, so in every profile (ADR 0391 §2.2) |
+| `x.toString()` | `Result<String, AllocError>`: the number as `{}` shows it, `23505`, `2.5` (ADR 0391 §2.1) |
 | `f.sqrt()`, `f.abs()`, `f.floor()`, `f.ceil()`, `f.min(g)`, `f.max(g)`, `f.bits()` | floats |
 | `f.trunc()`, `f.round()`, `f.roundEven()`, `f.copySign(g)` | floats: toward zero, half away from zero, half to even; `f`'s magnitude with `g`'s sign |
 | `f.exp()`, `f.exp2()`, `f.expM1()`, `f.ln()`, `f.log2()`, `f.log10()`, `f.ln1p()`, `f.pow(g)`, `f.sin()`, `f.cos()`, `f.tan()`, `f.asin()`, `f.acos()`, `f.atan()`, `f.atan2(g)`, `f.sinh()`, `f.cosh()`, `f.tanh()`, `f.asinh()`, `f.acosh()`, `f.atanh()`, `f.cbrt()`, `f.hypot(g)`, `f.fma(g, h)`, `f.remainder(g)`, `f.truncatingRemainder(g)`, `f.scaleB(n)`, `f.logB()` | floats: the C library's functions, hosted only ([Math methods](closures.md#math-methods)) |

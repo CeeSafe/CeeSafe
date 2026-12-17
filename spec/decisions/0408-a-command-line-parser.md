@@ -1,6 +1,7 @@
 # ADR 0408 — A command-line parser: CeeSafeLibs' `args`
 
-- Status: **Proposed**, asked for by the Laravel for Rust port (CeeSafe/laravel, CEESAFE_GAPS.md)
+- Status: **Accepted** by the owner, 2026-12-17 (as recommended, with the recommended answers), asked for by the
+  Laravel for Rust port (CeeSafe/laravel, CEESAFE_GAPS.md)
 - Scope: CeeSafeLibs' `args` (new): `src/`, `tests/`, `tools/oracle`. Depends on lib/std only. No change to the
   language, lib/core or lib/std.
 
@@ -83,7 +84,7 @@ let help = command.help()?;                         // String, clap's layout
 
 About 1,500 to 2,000 lines, with 1,200 of tests. Two person-weeks.
 
-## 7. Questions for the owner
+## 7. Questions for the owner (answered 2026-12-17: each as recommended)
 
 1. **A clap-compatible parser built by calls, in CeeSafeLibs**? Recommended: **yes**.
 2. **Help and error text in clap's layout**, not a layout of its own? Recommended: **yes**: Laravel's output is

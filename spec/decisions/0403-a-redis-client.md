@@ -1,6 +1,7 @@
 # ADR 0403 — A Redis and Valkey client: CeeSafe/RedisClient
 
-- Status: **Proposed**, asked for by the Laravel for Rust port (CeeSafe/laravel, CEESAFE_GAPS.md)
+- Status: **Accepted** by the owner, 2026-12-17 (as recommended, with the recommended answers), asked for by the
+  Laravel for Rust port (CeeSafe/laravel, CEESAFE_GAPS.md)
 - Scope: a new repository, `CeeSafe/RedisClient`, package `redis`. Depends on lib/std (`AsyncTcpStream`,
   `AsyncUnixStream`), CeeSafeLibs' `tls` and `pool` (ADR 0401). No change to the language, lib/core or lib/std.
 
@@ -95,7 +96,7 @@ let item = await r.blpop(["uploads"], 5000)?;                           // (key,
 
 About 2,500 to 3,500 lines, with 2,000 of tests. Two person-weeks.
 
-## 7. Questions for the owner
+## 7. Questions for the owner (answered 2026-12-17: each as recommended)
 
 1. **Its own repository, `CeeSafe/RedisClient`**? Recommended: **yes**, as the other network clients.
 2. **RESP2 only, at first**? Recommended: **yes** (§3).

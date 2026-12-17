@@ -1,6 +1,7 @@
 # ADR 0411 — English plurals and singulars: CeeSafeLibs' `inflect`
 
-- Status: **Proposed**, asked for by the Laravel for Rust port (CeeSafe/laravel, CEESAFE_GAPS.md)
+- Status: **Accepted** by the owner, 2026-12-17 (as recommended, with the recommended answers), asked for by the
+  Laravel for Rust port (CeeSafe/laravel, CEESAFE_GAPS.md)
 - Scope: CeeSafeLibs' `inflect` (new): the rules, irregulars and uncountables, `tests/`, `tools/oracle`. Depends on
   CeeSafeLibs' `regex` (ADR 0369). No change to the language, lib/core or lib/std.
 
@@ -69,7 +70,7 @@ let label = Inflect.pluralize("item", count, true)?;   // "3 items", as pluraliz
 About 400 to 600 lines, half of them the rule lists, with 300 lines of tests and the oracle's word list. Three to
 four days.
 
-## 7. Questions for the owner
+## 7. Questions for the owner (answered 2026-12-17: each as recommended)
 
 1. **An `inflect` package in CeeSafeLibs on `regex`**? Recommended: **yes**.
 2. **`pluralizer` 0.6's rules exactly**, not Doctrine's or Rails'? Recommended: **yes**: they are what Laravel for

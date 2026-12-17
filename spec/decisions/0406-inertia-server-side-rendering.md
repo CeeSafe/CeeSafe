@@ -1,6 +1,7 @@
 # ADR 0406 — Server-side rendering for Inertia: a gateway in the port, no CeeSafe library
 
-- Status: **Proposed**, asked for by the Laravel for Rust port (CeeSafe/laravel, CEESAFE_GAPS.md)
+- Status: **Accepted** by the owner, 2026-12-17 (as recommended, with the recommended answers), asked for by the
+  Laravel for Rust port (CeeSafe/laravel, CEESAFE_GAPS.md)
 - Scope: the Laravel port (`src/inertia.cee`, a new `src/inertia_ssr.cee`), on httpclient. Nothing in the compiler,
   lib/, or CeeSafeLibs. This ADR records why, so the gap list can close the row.
 
@@ -62,7 +63,7 @@
 
 About 200 to 300 lines in the port, with 300 of tests. Two to three days.
 
-## 7. Questions for the owner
+## 7. Questions for the owner (answered 2026-12-17: each as recommended)
 
 1. **No JavaScript engine in CeeSafe for this**? Recommended: **yes** (§2.1).
 2. **The gateway in the port, not a library**? Recommended: **yes**, until a second user appears.

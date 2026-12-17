@@ -1,6 +1,7 @@
 # ADR 0400 — Libraries for the Laravel port: where each lives, and in what order
 
-- Status: **Proposed**, asked for by the Laravel for Rust port (CeeSafe/laravel, CEESAFE_GAPS.md)
+- Status: **Accepted** by the owner, 2026-12-17 (as recommended, with the recommended answers), asked for by the
+  Laravel for Rust port (CeeSafe/laravel, CEESAFE_GAPS.md)
 - Scope: this ADR decides nothing of its own beyond where the libraries of ADRs 0401 to 0411 live and the order in
   which to build them. Each library is its own ADR, accepted or rejected on its own. No change to the language,
   lib/core or lib/std.
@@ -19,7 +20,7 @@
    | 0404 | `sigv4`, and `s3`, `sqs`, `ses` on it | `storage` on S3, queues on SQS, mail through SES; Laravel Cloud's buckets |
    | 0405 | `jinja`: a template engine, a MiniJinja-compatible subset | views and mail templates |
    | 0406 | Server-side rendering for Inertia | `INERTIA_SSR` |
-   | 0407 | `time` and `tzdata`: civil dates, times and time zones (IANA tzdb) | Carbon-style dates in a zone, the scheduler's zones, the `date` filter, date validation |
+   | 0407 | `time` and `tzdata`: IANA time zones, spans and zoned arithmetic on ADR 0390's civil types | Carbon-style dates in a zone, the scheduler's zones, the `date` filter, date validation |
    | 0408 | `args`: a command-line parser | `laravel` commands (`serve`, `migrate`, `queue:work`, `make:*`) |
    | 0409 | `idna`, `url` and `validate`: the formats (e-mail, URL, IP, UUID, ULID, file types) | the rules the port's `Rules` lacks |
    | 0410 | `fake`: fake data | model factories, seeders |
@@ -56,7 +57,7 @@
    |---|---|---|
    | 1 | `pool` (0401) | The database queue's worker, the database cache store and its locks, and every request hold a connection between awaits. Without a pool each of them opens one (a TLS handshake on PostgreSQL), and `sqlite::memory:` cannot be shared, so the queue's and cache's tests cannot use it. Small, and 0403 builds on it. |
    | 2 | `jinja` (0405) | Mail is views: `mail.order-shipped`, and Laravel's own `laravel::mail.layout`, `message` and `components` are templates with `extends`, `block`, `macro` and `call`. Notifications' mail channel renders the same. The largest library here, so start it early, in parallel with 1. |
-   | 3 | `time` (0407), civil dates and formatting first, zones second | The `date` and `for_humans` filters in mail, job delays and `retry_until` shown to people, `queue:failed`'s dates, the scheduler's zones (now a fixed offset). `schedule.cee` already holds the civil-date code to move here. |
+   | 3 | `time` (0407), after ADR 0390's civil types | Named zones for the `date(tz=…)` filter in mail, the scheduler's zones (now a fixed offset), `date_format` validation; ADR 0390 already gives civil dates, RFC 3339 and formatting. |
    | 4 | `redis` (0403) | The production backend of cache, queue, sessions, locks and broadcasting (pub/sub). Phase 5 can ship on the database drivers; Redis is the first thing a deployed app asks for after. |
    | 5 | `args` (0408) | `queue:work --queue=high,default --tries=3 --timeout=60`, `queue:retry all`, `cache:clear store`. The port's `Signature` parser (`src/console.cee`) works meanwhile. |
    | 6 | `inflect` (0411), `fake` (0410) | Small; the port's stopgaps (`schema.cee`'s regular plural, `faker.cee`) work. `make:job`, `make:mail` and `make:notification` want `inflect`. |
@@ -97,7 +98,7 @@ replaces is deleted and the port's tests, and its differential comparison with L
 About 40,000 to 50,000 lines of CeeSafe with tests, of which `jinja`, `mysql`, `time` and `aws` are two thirds.
 The per-ADR figures are in each §6.
 
-## 7. Questions for the owner
+## 7. Questions for the owner (answered 2026-12-17: each as recommended)
 
 1. **The homes of §2.1** (pure libraries in CeeSafeLibs, network clients in their own repositories)? Recommended:
    **yes**, as `regex` and PostgresClient already are.
@@ -105,3 +106,6 @@ The per-ADR figures are in each §6.
    can be built at the same time.
 3. **An SMTP client and a MIME writer** (§2.4): a further ADR from the mail port, in mailserver's repository?
    Recommended: **yes**, before Phase 5's mail.
+
+**Answered 2026-12-17.** All three as recommended; ADR 0407 was narrowed to build on ADR 0390's civil types
+(lib/core) and `TimeZone` (lib/std), so `time` adds the IANA zones, spans, `Zoned`, parsing and RFC 9557 only.

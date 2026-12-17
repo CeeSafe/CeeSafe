@@ -1,6 +1,7 @@
 # ADR 0401 — A connection pool, generic over the driver: CeeSafeLibs' `pool`
 
-- Status: **Proposed**, asked for by the Laravel for Rust port (CeeSafe/laravel, CEESAFE_GAPS.md)
+- Status: **Accepted** by the owner, 2026-12-17 (as recommended, with the recommended answers), asked for by the
+  Laravel for Rust port (CeeSafe/laravel, CEESAFE_GAPS.md)
 - Scope: CeeSafeLibs' `pool` (new): `src/`, `tests/`. Depends on lib/std only (`Mutex`, `Arc`, `Channel`,
   `Async.timeout`, `Clock.monotonicNanos`). The port adapts its drivers to it; PostgresClient and sqlite are not
   changed. No change to the language, lib/core or lib/std.
@@ -103,7 +104,7 @@ Laravel builds from `add_connection`), and metrics hooks.
 
 About 600 to 900 lines, with 800 of tests. One person-week.
 
-## 7. Questions for the owner
+## 7. Questions for the owner (answered 2026-12-17: each as recommended)
 
 1. **A generic pool in CeeSafeLibs**, beside the drivers' own pools rather than replacing them? Recommended:
    **yes**; whether PostgresClient and sqlite later drop theirs is their owners' choice.

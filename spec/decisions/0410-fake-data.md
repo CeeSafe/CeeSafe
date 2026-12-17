@@ -1,6 +1,7 @@
 # ADR 0410 — Fake data for factories and seeders: CeeSafeLibs' `fake`
 
-- Status: **Proposed**, asked for by the Laravel for Rust port (CeeSafe/laravel, CEESAFE_GAPS.md)
+- Status: **Accepted** by the owner, 2026-12-17 (as recommended, with the recommended answers), asked for by the
+  Laravel for Rust port (CeeSafe/laravel, CEESAFE_GAPS.md)
 - Scope: CeeSafeLibs' `fake` (new): a seeded generator, English data lists, `tests/`, `tools/oracle`. Depends on
   lib/std only (and ADR 0407's `time` for dates, ADR 0409's `validate` for UUIDs and ULIDs, both optional through
   plain `UnixTime` and bytes if those are not accepted). No change to the language, lib/core or lib/std.
@@ -80,7 +81,7 @@ let pick = fake.pick(["draft", "published"]);
 About 1,200 to 1,600 lines of code and 3,000 lines of generated data, with 800 of tests. Two person-weeks, most of
 it matching rand's sampling.
 
-## 7. Questions for the owner
+## 7. Questions for the owner (answered 2026-12-17: each as recommended)
 
 1. **A `fake` package in CeeSafeLibs, with `fake`'s English data**? Recommended: **yes**.
 2. **Bit-for-bit the same values as Laravel for Rust for the same seed**, at its pinned versions? Recommended:

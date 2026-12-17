@@ -1,109 +1,111 @@
-# ADR 0407 — Civil dates, times and the IANA time zones: CeeSafeLibs' `time` and `tzdata`
+# ADR 0407 — The IANA time zones, spans and zoned arithmetic: CeeSafeLibs' `time` and `tzdata`
 
-- Status: **Proposed**, asked for by the Laravel for Rust port (CeeSafe/laravel, CEESAFE_GAPS.md)
-- Scope: CeeSafeLibs' `time` (new: civil types, instants, spans, zones, formatting and parsing; reads the system's
-  zone files) and `tzdata` (new: the IANA database built into the program with `embed`). Depend on lib/std only.
-  No change to the language, lib/core or lib/std (`UnixTime`, `Clock.localOffset` and `ZoneName` stay as they are).
+- Status: **Accepted** by the owner, 2026-12-17 (as recommended, with the recommended answers), narrowed to build on
+  ADR 0390, asked for by the Laravel for Rust port (CeeSafe/laravel, CEESAFE_GAPS.md)
+- Scope: CeeSafeLibs' `time` (new: named zones implementing ADR 0390's `TimeZone`, the TZif and POSIX `TZ` reader,
+  `Zoned`, Jiff-style spans and arithmetic, `strptime`-style parsing, RFC 9557) and `tzdata` (new: the IANA database
+  built into the program with `embed`). They depend on lib/core's and lib/std's civil types and `TimeZone` (ADR 0390)
+  and on nothing else. No change to the language, lib/core or lib/std.
 
 ## 1. Context
 
-1. CEESAFE_GAPS.md has two rows: "Time zone database — Carbon-style dates in a zone, the scheduler's zones", and,
-   under the language, "No standard date or time-of-day type: `UnixTime` and `Clock.localOffset` only, with no civil
-   date, no RFC 3339 reading or writing, and no formatting". The port's stopgap is in `src/schedule.cee` (Hinnant's
-   days-to-civil and civil-to-days, RFC 3339 `timestamp(text)`, its own formatting), and httpserver's `Cron` has its
-   own private civil helpers and a `Zone` of UTC, the system's zone or a fixed offset only. A task in
-   `America/New_York` is `Zone.Fixed(…)`, wrong half the year.
-2. Laravel for Rust re-exports Jiff as `laravel::time` (`time.md`): `Timestamp`, `Zoned` (`ZonedDateTime`),
-   `civil::Date`, `DateTime` and `Time`, spans (`1.week()`, `2.hours().minutes(30)`) with calendar arithmetic (a
-   month after January 31 is February 28; days across DST keep the time of day), `in_tz("America/Chicago")`,
-   `start_of_day`, `first_of_month`, `round`, `until`/`since` with a largest unit, strftime `format` and `strptime`,
-   RFC 3339 and RFC 9557 parsing (`2026-10-05T14:30:00-05:00[America/Chicago]`). It uses them for models'
-   timestamps, the `date` filter (0405), date validation (`date`, `datetime`, `date_format`, `timezone`, `after`, …),
-   the scheduler's `timezone(...)`, and queue delays. "Jiff includes the IANA time zone database, so names like
-   `America/Chicago` work even on a server that doesn't have one installed."
-3. The IANA tz database changes several times a year. A program built today must see a later change, which is why
-   systems ship it as files (`/usr/share/zoneinfo`) apart from programs; a container `FROM scratch` has none.
+1. CEESAFE_GAPS.md: "Time zone database — Carbon-style dates in a zone, the scheduler's zones". httpserver's `Zone`
+   is UTC, the system's zone or a fixed offset, so a task in `America/New_York` is `Zone.Fixed(…)`, wrong half the
+   year.
+2. ADR 0390 (accepted 2026-12-17) gives the civil types and their arithmetic in lib/core (`Weekday`, `Date`,
+   `TimeOfDay`, `DateTime`, `OffsetDateTime`), and in lib/std `UnixTime`'s conversions, RFC 3339, `strftime`
+   formatting, and the `TimeZone` interface (`offsetAt`, and `resolve` with the `compatible` default) with
+   `FixedZone` and `SystemZone`. It leaves out named zones and the tz database ("which another ADR proposes", its
+   §2.6 says how they plug in), reading by pattern (its question 5), and a duration or span type.
+3. What Laravel for Rust (`time.md`, Jiff) still needs beyond that: `in_tz("America/Chicago")`; a zoned time that keeps
+   its zone through arithmetic (`ZonedDateTime`); spans of several units (`2.hours().minutes(30)`, `1.month()`) with
+   days following the zone's clock across DST and hours following the instant; `until`/`since` with a largest unit;
+   `start_of_day`, `round`; `strptime` (`civil::Date::strptime("%d/%m/%Y", …)`, the `date_format` validation rule);
+   RFC 9557 text (`2026-10-05T14:30:00-05:00[America/Chicago]`); and "Jiff includes the IANA time zone database, so
+   names like `America/Chicago` work even on a server that doesn't have one installed."
+4. The tz database changes several times a year, which is why systems ship it as files (`/usr/share/zoneinfo`) apart
+   from programs; a container `FROM scratch` has none.
 
 ## 2. Decision
 
 ```ceesafe
-let zone = TimeZone.named("America/Chicago")?;                     // Result<TimeZone, TimeError>
-let now = Zoned.now(borrow zone);                                  // from Clock.now()
-let meeting = Date.create(2026, 10, 5)?.at(14, 30, 0, 0)?.inZone(borrow zone)?;
-let later = now.plus(Span.months(1).days(2))?;                     // calendar-aware; Result, never a panic
+let chicago = TzZone.named("America/Chicago")?;                    // Result<TzZone, TimeError>; implements TimeZone
+let at = Clock.now().inZone(borrow chicago)!;                       // ADR 0390: an OffsetDateTime
+let now = Zoned.now(chicago.clone());                               // the instant and its zone, kept together
+let later = now.plus(Span.months(1).days(2))?;                      // calendar-aware, in the zone
 let start = now.startOfDay()?;
-let days = Timestamp.now().until(deadline, Unit.Day)?.days();
-let text = now.format("%B %-d, %Y")?;                              // "October 5, 2026"
-let at = Timestamp.parse("2026-10-05T19:30:00Z")?;
-let z = Zoned.parse("2026-10-05T14:30:00-05:00[America/Chicago]")?;
-let d = Date.strptime("%d/%m/%Y", "29/02/2024")?;
+let left = Zoned.now(chicago.clone()).until(borrow deadline, Unit.Day)?.days();
+let z = Zoned.parse("2026-10-05T14:30:00-05:00[America/Chicago]")?;   // RFC 9557
+let d = Parse.date("%d/%m/%Y", "29/02/2024")?;                      // a lib/core Date
+let text = now.format("%B %-d, %Y %Z")?;                            // ADR 0390's directives, plus %Z and %Q
 ```
 
-1. **Types, as Jiff's**: `Date`, `Time` and `DateTime` (civil, proleptic Gregorian, years -9999 to 9999), `Timestamp`
-   (an instant, seconds and nanoseconds, convertible to and from lib/std's `UnixTime`), `Offset`, `TimeZone`
-   (`Utc`, a fixed `Offset`, or rules read from a TZif file, shared in an `Arc`), `Zoned` (a `Timestamp` with a
-   `TimeZone`), `Span` (years to nanoseconds, each signed) and `SignedDuration`. All `Copy` except `TimeZone` and
-   `Zoned`. `OrderKey` and `Equal` where comparison makes sense; a `Span` compares only through `toDuration`.
-2. **Arithmetic and meaning are Jiff's**: months clamp to the month's last day, days and larger units follow the
-   zone's civil clock, hours and smaller follow the instant; a civil time in a gap or fold is resolved `compatible`
-   (later for a gap, earlier for a fold) unless `Disambiguation` says otherwise; overflow is an error, never a wrap.
-3. **Zones**: `TimeZone.named` looks for a TZif file (versions 1 to 4, with the POSIX `TZ` footer for times past its
-   last transition) under `TZDIR`, then `/usr/share/zoneinfo`, `/usr/lib/zoneinfo`, `/usr/share/lib/zoneinfo`, then in
-   the bundled database if the program depends on `tzdata`; `TimeZone.system()` is `TZ`, `/etc/localtime`'s target or
-   its contents, else UTC. Zones read are cached by name for the process (`TimeZones.cache`), and
-   `TimeZones.names()` lists them (for Laravel's `timezone` rule). Windows names zones otherwise; there, only the
-   bundled database is used.
-4. **`tzdata`**: the database compiled with `zic -b slim` into one file of about 400 KB, `embed`ded, with its
-   version (`2026x`) and a generator `tools/gen_tzdata.py` that fetches a release, checks its signature, compiles
-   and writes it. Updated with each tz release; a program that wants the newest without rebuilding uses the system's.
-5. **Formatting and parsing**: strftime and strptime with Jiff's directives (`%Y %m %d %e %H %I %M %S %f %.f %p %Z
-   %z %:z %A %a %B %b %j %U %W %V %G %s %Q %%` and the `-`, `_`, `0`, `^`, `#` flags), English names only;
-   RFC 3339 and RFC 9557 (zone annotation in brackets) both ways; ISO 8601 dates, weeks and durations (`P1Y2M`).
-   A bad format string is an error at the call, not a panic.
-6. **Out of the first version**: calendars other than Gregorian, leap seconds, localized names, Windows zone names,
-   `for_humans` (Laravel's wording; the port's, on `until`).
+1. **No civil type of its own.** Dates, times of day, civil date-times, offset date-times and weekdays are ADR 0390's;
+   instants are `UnixTime`. `time` adds only what 0390 left out.
+2. **`TzZone`** implements 0390's `TimeZone`: `offsetAt` from its transitions, and `resolve` overridden with a binary
+   search of them (same `compatible` answers as the default, faster). It also gives `name()`, `abbreviationAt(at)`
+   (`CDT`), `isDst(at)`, `transitions(from, to)`. Its rules are shared in an `Arc`, so `clone` is cheap and a zone goes
+   to other threads.
+3. **Where zones come from**: `TzZone.named` reads a TZif file (versions 1 to 4, with the POSIX `TZ` footer for times
+   past the last transition) under `TZDIR`, then `/usr/share/zoneinfo`, `/usr/lib/zoneinfo`,
+   `/usr/share/lib/zoneinfo`, then the bundled database if the program depends on `tzdata`. `TzZone.system()` is `TZ`,
+   `/etc/localtime`'s target or contents, else UTC. Zones read are cached by name for the process;
+   `TzZones.names()` lists them (Laravel's `timezone` rule). Windows names zones otherwise: there, only the bundled
+   database. Names are checked (no `..`, no absolute paths) before a file is opened.
+4. **`tzdata`**: the database compiled with `zic -b slim` into one file of about 400 KB, `embed`ded, with its version
+   (`2026x`), written by `tools/gen_tzdata.py` from a signed release. A program opts in by depending on it and calling
+   `TzData.install()` once; one that wants the newest data without rebuilding uses the system's.
+5. **`Zoned`**: a `UnixTime` and a `TzZone` (or any 0390 `TimeZone` through `Zoned.withZone`), with `dateTime()`,
+   `offsetDateTime()`, `inZone(other)`, `compare` by instant, `Display` as RFC 9557 (`…-05:00[America/Chicago]`).
+6. **Spans and arithmetic, as Jiff's**: `Span` holds signed years, months, weeks, days, hours, minutes, seconds and
+   nanoseconds (`Span.hours(2).minutes(30)`); `Zoned.plus` adds years, months, weeks and days on the civil date in the
+   zone (months clamping as 0390's `plusMonths`) and resolves the result with the zone's `resolve` (`compatible`),
+   then adds the smaller units to the instant. `until`/`since` with a largest `Unit` give a `Span`; `round(Unit,
+   Rounding)`, `startOfDay`, `endOfDay`, `firstOfMonth`, `lastOfMonth`. Every operation that can leave 0390's range of
+   years returns a `Result`. `Span.parse`/`Display` use ISO 8601 durations (`P1Y2M3DT4H`).
+7. **Parsing by pattern** (0390's question 5): `Parse.date`, `Parse.time`, `Parse.dateTime`, `Parse.offsetDateTime`
+   and `Parse.zoned` take 0390's directives plus `%Z` and `%Q` (an IANA name), with Jiff's `strptime` rules: the
+   whole text must match, numbers are exact width unless the `-` flag is given, a date must exist.
+8. **Out of the first version**: calendars other than Gregorian, leap seconds, localized names, Windows zone names,
+   `for_humans` (Laravel's wording, the port's, on `until`).
 
 ## 3. Alternatives
 
-- **Civil dates in lib/std**: many languages put them in the standard library, and httpserver's `Cron` could use them
-  without a dependency; but the zone database must be updatable without a compiler release, and the formatting and
-  parsing surface is large. lib/std can take `Date` and `Timestamp` later if a third user asks; this ADR keeps them
-  together.
-- **The system's database only**: no 400 KB in a binary, but a `FROM scratch` container or a minimal image fails at
-  `TimeZone.named`, which Laravel promises works.
-- **The bundled database only**: reproducible, but stale between rebuilds; Jiff prefers the system's on Unix too.
-- **libc's `localtime_r` with `TZ` set per call**: no parser, but process-global, not thread-safe, and only one zone
-  at a time.
+- **The first draft of this ADR**: `time` with civil types of its own, as Jiff. Rejected by the owner in favour of
+  ADR 0390's types in lib/core, so a date in httpserver, the port and this package is one type.
+- **Named zones in lib/std**: one dependency less, but the tz database must be updatable without a compiler release.
+- **The system's database only**: no 400 KB in a binary, but a minimal container fails at `TzZone.named`, which
+  Laravel promises works. **The bundled database only**: stale between rebuilds; Jiff prefers the system's on Unix.
+- **libc's `localtime_r` with `TZ` set per call**: process-global, not thread-safe, one zone at a time.
 
 ## 4. Consequences
 
-- The port replaces `schedule.cee`'s civil code and fixed-offset zones; the scheduler's `timezone("America/New_York")`
-  becomes right across DST; validation gets `date`, `datetime`, `date_format`, `timezone` and the comparisons; the
-  template engine gets `date`. httpserver's `Cron` could take a `time.TimeZone` later (its owners' choice).
-- Safety: no `unsafe`; TZif files are untrusted input, read with every count and offset checked (a fuzzer test).
-- Licence: the tz database is in the public domain. Jiff is MIT or Unlicense, so its algorithms may be followed, and
-  its tests used, with attribution in the package's README.
+- The port's scheduler takes a `TzZone` (httpserver's `Cron` taking 0390's `TimeZone`, its own decision 0003), so
+  `timezone("America/New_York")` is right across DST; validation gets `date_format` and `timezone`; the template
+  engine's `date(tz=…)` filter works.
+- Safety: no `unsafe`; TZif files are untrusted input, read with every count and offset checked, under a fuzzer.
+- Licence: the tz database is in the public domain. Jiff is MIT or Unlicense; its algorithms may be followed and its
+  tests used, with attribution in the package's README.
 
 ## 5. Testing
 
-- The oracle is Jiff, from `tools/oracle` (a Rust program): for every zone in the database, every transition from
-  1900 to 2100 and a sample of instants, the offset, abbreviation and civil time compared; arithmetic of random spans
-  on random zoned times, compared; formatting and parsing of every directive. Python's `zoneinfo` as a second oracle
-  for transitions.
+- The oracle is Jiff, from `tools/oracle` (a Rust program): for every zone, every transition from 1900 to 2100 and a
+  sample of instants, the offset, abbreviation and civil time compared; random spans added to random zoned times;
+  `strptime` of every directive. Python's `zoneinfo` as a second oracle for transitions.
 - System files and the bundled database give the same answers for the same tz version.
-- The port's scheduler tests in zones, its date validation tests, and `schedule:list` output against Laravel for Rust.
-- TZif reader under a fuzzer; `--sweep alloc`; the interpreter with the bundled database (no file access needed).
+- The port's scheduler tests in zones and its date validation tests.
+- The TZif reader under a fuzzer; `--sweep alloc`; the interpreter with the bundled database.
 
 ## 6. Size estimate
 
-`time` about 4,500 to 6,000 lines (types and arithmetic 2,500, TZif and POSIX rules 800, strftime and strptime 1,200,
-RFC and ISO parsing 600), with 3,000 of tests; `tzdata` a generator and the data. Four person-weeks.
+`time` about 3,000 to 4,000 lines (TZif and POSIX rules 800, `Zoned` and spans 1,500, parsing 800, RFC 9557 300), with
+2,000 of tests; `tzdata` a generator and the data. Three person-weeks, after ADR 0390 is implemented.
 
-## 7. Questions for the owner
+## 7. Questions for the owner (answered 2026-12-17, as recommended)
 
-1. **CeeSafeLibs, not lib/std**? Recommended: **yes**, for §3's reason (tz updates without a compiler release).
+1. **CeeSafeLibs, not lib/std**, for the zones? **Yes**, so tz updates need no compiler release.
 2. **The system's database first, the bundled one as a fallback a program opts into by depending on `tzdata`**?
-   Recommended: **yes**, as Jiff on Unix.
-3. **Jiff's types and semantics as the model**, `Span` included? Recommended: **yes**: Laravel for Rust's API is
-   Jiff's, so the port maps one to one.
-4. **English names only in `%A` and `%B`**? Recommended: **yes**; i18n's catalogs can supply others later.
+   **Yes**, as Jiff on Unix.
+3. **Jiff's spans and zoned semantics as the model**, on ADR 0390's civil types? **Yes** (narrowed: 0390's types, not
+   Jiff's).
+4. **English names only in `%A`, `%B` and when parsing them**? **Yes**.

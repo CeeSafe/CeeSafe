@@ -1,6 +1,7 @@
 # ADR 0404 — AWS Signature Version 4, and S3, SQS and SES clients on it
 
-- Status: **Proposed**, asked for by the Laravel for Rust port (CeeSafe/laravel, CEESAFE_GAPS.md)
+- Status: **Accepted** by the owner, 2026-12-17 (as recommended, with the recommended answers), asked for by the
+  Laravel for Rust port (CeeSafe/laravel, CEESAFE_GAPS.md)
 - Scope: CeeSafeLibs' `sigv4` (new; lib/std's `Sha256`, `HmacSha256` and `encoding`'s hex only), and a new
   repository `CeeSafe/aws` with packages `aws_core` (credentials, endpoints, errors, a small XML reader), `s3`, `sqs`
   and `ses`, on httpclient and `json`. No change to the language, lib/core or lib/std.
@@ -104,7 +105,7 @@ await ses.sendRaw(mime, SesOptions.configurationSet("transactional"))?;
 `sigv4` 500 to 700 lines; `aws_core` (credentials, XML, retries) 1,200; `s3` 1,500; `sqs` 500; `ses` 300. About
 4,000 to 4,500 lines, with 2,500 of tests. Three person-weeks.
 
-## 7. Questions for the owner
+## 7. Questions for the owner (answered 2026-12-17: each as recommended)
 
 1. **`sigv4` in CeeSafeLibs and the clients in a new `CeeSafe/aws` repository**? Recommended: **yes**.
 2. **SQS on the JSON protocol only**? Recommended: **yes**.

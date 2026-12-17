@@ -1,6 +1,7 @@
 # ADR 0402 — A MySQL and MariaDB client: CeeSafe/MySQLClient
 
-- Status: **Proposed**, asked for by the Laravel for Rust port (CeeSafe/laravel, CEESAFE_GAPS.md)
+- Status: **Accepted** by the owner, 2026-12-17 (as recommended, with the recommended answers), asked for by the
+  Laravel for Rust port (CeeSafe/laravel, CEESAFE_GAPS.md)
 - Scope: a new repository, `CeeSafe/MySQLClient`, package `mysql`, beside PostgresClient. Depends on lib/std
   (`AsyncTcpStream`, `AsyncUnixStream`, `Sha1`, `Sha256`, `Montgomery`) and CeeSafeLibs' `tls` (TLS through
   OpenSSL 3, as PostgresClient's). No change to the language, lib/core or lib/std.
@@ -93,7 +94,7 @@ await c.close()?;
 
 About 5,000 to 7,000 lines, with 3,000 of tests. Three to four person-weeks.
 
-## 7. Questions for the owner
+## 7. Questions for the owner (answered 2026-12-17: each as recommended)
 
 1. **Its own repository, `CeeSafe/MySQLClient`**, as PostgresClient? Recommended: **yes**.
 2. **The RSA path of `caching_sha2_password` in the first version**, in CeeSafe on `Montgomery`? Recommended:

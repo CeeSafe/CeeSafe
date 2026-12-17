@@ -1,6 +1,7 @@
 # ADR 0409 — Validation: the formats in CeeSafeLibs (`idna`, `url`, `validate`), the rules in the port
 
-- Status: **Proposed**, asked for by the Laravel for Rust port (CeeSafe/laravel, CEESAFE_GAPS.md)
+- Status: **Accepted** by the owner, 2026-12-17 (as recommended, with the recommended answers), asked for by the
+  Laravel for Rust port (CeeSafe/laravel, CEESAFE_GAPS.md)
 - Scope: three new CeeSafeLibs packages: `idna` (UTS 46 with the NFC it needs, Punycode), `url` (the WHATWG URL
   Standard's parser and serializer, on `idna`), and `validate` (e-mail addresses, IP and MAC addresses, UUIDs,
   ULIDs, hex colours, file types by content and by extension). Depend on lib/std, lib/core's `Unicode` (ADR 0368),
@@ -96,7 +97,7 @@ let mime = MimeTypes.forExtension("pdf");                                // Stri
 `idna` about 1,200 lines and generated tables (about 60 KB of data); `url` 2,000 to 2,500; `validate` 1,500, with
 `FileType` and `MimeTypes`. About 5,000 lines, with 2,500 of tests. Four person-weeks.
 
-## 7. Questions for the owner
+## 7. Questions for the owner (answered 2026-12-17: each as recommended)
 
 1. **Formats in CeeSafeLibs, Laravel's rules and messages in the port**? Recommended: **yes**.
 2. **`idna` and `url` as packages of their own**, not inside `validate`? Recommended: **yes**: httpclient, the

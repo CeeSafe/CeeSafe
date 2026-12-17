@@ -1,6 +1,7 @@
 # ADR 0405 — A template engine, a MiniJinja-compatible subset: CeeSafeLibs' `jinja`
 
-- Status: **Proposed**, asked for by the Laravel for Rust port (CeeSafe/laravel, CEESAFE_GAPS.md)
+- Status: **Accepted** by the owner, 2026-12-17 (as recommended, with the recommended answers), asked for by the
+  Laravel for Rust port (CeeSafe/laravel, CEESAFE_GAPS.md)
 - Scope: CeeSafeLibs' `jinja` (new): lexer, parser, a tree-walking renderer, the built-in filters, tests and
   functions; `tests/`, `tools/oracle`. Depends on lib/std and CeeSafeLibs' `json`. No change to the language,
   lib/core or lib/std.
@@ -106,7 +107,7 @@ let text = env.renderString("Hello {{ name }}", borrow context)?;
 About 7,000 to 9,000 lines: lexer and parser 2,000, renderer 2,500, values 1,000, filters and tests 2,000; with
 4,000 of tests. Five to six person-weeks, the largest of the libraries here.
 
-## 7. Questions for the owner
+## 7. Questions for the owner (answered 2026-12-17: each as recommended)
 
 1. **A MiniJinja-compatible subset in CeeSafeLibs, named `jinja`**? Recommended: **yes**.
 2. **Written from the documentation, MiniJinja only as an oracle** (licence)? Recommended: **yes**.

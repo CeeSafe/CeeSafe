@@ -123,6 +123,7 @@ fn copyDiagnostic(d: borrow Diagnostic) -> Result<Diagnostic, AllocError> {
             fixEnd: d.fixEnd,
             fixText: copyBytes(d.fixText.view())?,
             hasSecondEdit: d.hasSecondEdit,
+            fixFile: d.fixFile,
             secondStart: d.secondStart,
             secondEnd: d.secondEnd,
             secondText: copyBytes(d.secondText.view())?,

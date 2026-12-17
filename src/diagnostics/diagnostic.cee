@@ -43,6 +43,7 @@ struct Diagnostic {
     fixEnd: u32;
     fixText: Vector<u8>;
     hasSecondEdit: bool; // a fix of two edits in the same file, applied together
+    fixFile: u32;        // the file the fix's edits are in: the diagnostic's own, or another (ADR 0381 §2.3)
     secondStart: u32;
     secondEnd: u32;
     secondText: Vector<u8>;
@@ -85,6 +86,7 @@ struct Diagnostics {
             fixEnd: 0,
             fixText: Vector<u8>.create(),
             hasSecondEdit: false,
+            fixFile: file,
             secondStart: 0,
             secondEnd: 0,
             secondText: Vector<u8>.create(),
@@ -131,6 +133,7 @@ struct Diagnostics {
             fixEnd: end,
             fixText: fixText,
             hasSecondEdit: false,
+            fixFile: file,
             secondStart: 0,
             secondEnd: 0,
             secondText: Vector<u8>.create(),
@@ -165,11 +168,30 @@ struct Diagnostics {
             fixEnd: fixEnd,
             fixText: fixText,
             hasSecondEdit: false,
+            fixFile: file,
             secondStart: 0,
             secondEnd: 0,
             secondText: Vector<u8>.create(),
             notes: Vector<DiagnosticNote>.create(),
         })?;
+        return Ok();
+    }
+
+    /// An error whose fix is one edit in another file, `fixFile` (an interface's method, for a call in another file).
+    fn errorWithEditIn(
+        borrow mut this,
+        code: u32,
+        file: u32,
+        start: u32,
+        end: u32,
+        message: Vector<u8>,
+        fixTitle: Vector<u8>,
+        fixFile: u32,
+        fixStart: u32,
+        fixText: Vector<u8>,
+    ) -> Result<void, AllocError> {
+        this.errorWithEdit(code, file, start, end, message, fixTitle, fixStart, fixStart, fixText)?;
+        this.items[this.items.length - 1].fixFile = fixFile;
         return Ok();
     }
 
@@ -201,6 +223,7 @@ struct Diagnostics {
             fixEnd: fixStart,
             fixText: fixText,
             hasSecondEdit: true,
+            fixFile: file,
             secondStart: secondStart,
             secondEnd: secondEnd,
             secondText: secondText,
@@ -470,10 +493,12 @@ fn writeJsonDiagnostic(
         json.name("edits")?;
         json.startArray()?;
         json.startObject()?;
+        let fixSource =
+            if ((d.fixFile as usize) < sources.length) borrow sources[d.fixFile as usize] else source;
         json.name("file")?;
-        json.stringBytes(source.shownPath())?;
-        writePosition(mut json, "start", source, d.fixStart)?;
-        writePosition(mut json, "end", source, d.fixEnd)?;
+        json.stringBytes(fixSource.shownPath())?;
+        writePosition(mut json, "start", fixSource, d.fixStart)?;
+        writePosition(mut json, "end", fixSource, d.fixEnd)?;
         json.name("newText")?;
         json.stringBytes(d.fixText.view())?;
         json.endObject()?;

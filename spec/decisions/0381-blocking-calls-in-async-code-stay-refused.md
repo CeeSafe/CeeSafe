@@ -88,3 +88,10 @@ since ADR 0036), and `Output` can write through `AsyncConsole`, so a command's p
 3. Add the sure fix of §2.3 at a `dyn` call's N0295? Recommended: **yes**; it is small.
 
 The owner rejected the change to the rule and accepted §2.3's sure fix and §2.4's paragraph in the guide.
+
+*Implementation note (2026-12-17).* §2.3's fix is on N0295 where an async fn or task calls the `dyn` method directly;
+its edit is in the interface's file, which may be another file of the package than the call's (a diagnostic's fix
+now names its file, `fixFile`; the language server offers a fix only in the file it is shown in). When an
+implementation may sleep, the message ends "its implementation 'Loud.run' may sleep, so no list without sleep fits
+it". tooling.md §5.2's table has the row; the guide's async page has §2.4's paragraph. Tests: check-fail and run-pass
+adr0381-dyn-effects-*, a case in tools/fix_kinds_check.py.

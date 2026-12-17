@@ -1,0 +1,42 @@
+// ADR 0381 §2.2, §2.4: an interface method declared `@effects()` bounds its implementations, which need no list of
+// their own, and async code calls it through `dyn` (type-system.md §37.3).
+// expect-stdout: 11
+// expect-stdout: 3
+
+interface Migration {
+    @effects() fn name(borrow this) -> StringView;
+}
+
+struct First {}
+
+impl Migration for First {
+    fn name(borrow this) -> StringView => "first";
+}
+
+struct Second {
+    label: String;
+}
+
+impl Migration for Second {
+    fn name(borrow this) -> StringView => this.label.view();
+}
+
+async fn migrate(all: borrow Vector<Box<dyn Migration>>) -> usize {
+    var total: usize = 0;
+    for (m in all.view()) {
+        total += m.name().length;
+    }
+    return total;
+}
+
+async fn third(m: borrow dyn Migration) -> usize => m.name().length;
+
+fn main() {
+    var all = Vector<Box<dyn Migration>>.create();
+    let first: Box<dyn Migration> = Box.create(First {})!;
+    let second: Box<dyn Migration> = Box.create(Second { label: String.from("second")! })!;
+    all.push(first)!;
+    all.push(second)!;
+    Console.writeLine(Async.run(migrate(borrow all)));
+    Console.writeLine(Async.run(third(Second { label: String.from("one")! })));
+}

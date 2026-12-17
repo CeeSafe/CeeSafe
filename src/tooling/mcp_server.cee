@@ -1257,7 +1257,9 @@ fn fixTool(server: borrow McpServer, doc: borrow JsonDoc, arguments: u32) -> Res
         for (d in diagnostics.items.view()) {
             // A fix is applied to the program's own files: not to the libraries', nor to a dependency's (ADR 0208).
             let yes = d.hasFix && (d.file as usize) >= compiled.firstUser &&
-                (d.file as usize) - compiled.firstUser < sources.rootFiles;
+                (d.file as usize) - compiled.firstUser < sources.rootFiles &&
+                (d.fixFile as usize) >= compiled.firstUser &&
+                (d.fixFile as usize) - compiled.firstUser < sources.rootFiles;
             fixable.push(yes)!;
             any = any || yes;
         }

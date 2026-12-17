@@ -440,7 +440,10 @@ also accepts IPv4 clients, whose `peerAddress()` is `V4`. Network failures have 
 `ConnectionReset`, `TimedOut`, `HostUnreachable` and the rest, the same on every platform. A blocking call made
 directly in async code would stop every task of the thread, so it is a compile error (N0295): read files with
 `AsyncFiles`, write to the console with `AsyncConsole`, and put anything else that blocks, a `Mutex` lock, in
-`Async.blocking`.
+`Async.blocking`. A call through `dyn` may do whatever its interface's method allows, everything without a list, so
+an interface whose methods async code calls through `dyn` declares their effects once, in the interface:
+`@effects() fn name(borrow this) -> StringView;`. Its implementations need no list of their own; each is held to the
+interface's, and `ceesafec fix` writes the list when the program's implementations fit it (ADR 0381).
 
 The calls that do not wait (`bind`, `port`, `shutdownWrite`) return `Result<T, IoError>`, as their blocking forms do.
 In a function that returns `AsyncError`, `?` works on both kinds: it wraps an `IoError` in `AsyncError.Io`. `main`

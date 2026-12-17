@@ -1,0 +1,72 @@
+// ADR 0387: a generic method's bounds may name its struct's type parameters (§2.1), and a handler that wraps a boxed
+// handler in a task-local scope awaits through `dyn` back into itself, which is stacked (§2.2).
+// expect-stdout: 3
+// expect-stdout: 10
+// expect-stdout: 7
+// expect-stdout: 106
+
+interface Model {
+    fn table() -> StringView;
+}
+
+interface RowOf<M: Model> {
+    fn count(borrow this) -> u32;
+}
+
+struct User {}
+
+impl Model for User {
+    fn table() -> StringView => "users";
+}
+
+struct UserRow {
+    n: u32;
+}
+
+impl RowOf<User> for UserRow {
+    fn count(borrow this) -> u32 => this.n;
+}
+
+struct ModelQuery<M: Model> {
+    n: u32;
+
+    fn update<R: RowOf<M>>(borrow this, row: R) -> u32 => this.n + row.count();
+}
+
+impl<M: Model> ModelQuery<M> {
+    fn insert<R: RowOf<M>>(borrow this, row: R) -> u32 => row.count() * 2;
+}
+
+static MARK: TaskLocal<i32> = TaskLocal<i32>.create();
+
+interface Handler {
+    async fn handle(borrow this) -> i32;
+}
+
+struct Leaf {
+    value: i32;
+}
+
+impl Handler for Leaf {
+    async fn handle(borrow this) -> i32 => this.value + (MARK.get() ?? 0);
+}
+
+struct Wrap {
+    inner: Box<dyn Handler>;
+    mark: i32;
+}
+
+impl Handler for Wrap {
+    async fn handle(borrow this) -> i32 => await MARK.scope(this.mark, async () => await this.inner.handle());
+}
+
+fn main() {
+    let q = ModelQuery<User> { n: 1 };
+    Console.writeLine(q.update(UserRow { n: 2 }));
+    Console.writeLine(q.insert(UserRow { n: 5 }));
+    let leaf: Box<dyn Handler> = Box.create(Leaf { value: 7 })!;
+    Console.writeLine(Async.run(leaf.handle()));
+    let inner: Box<dyn Handler> = Box.create(Wrap { inner: Box.create(Leaf { value: 100 })!, mark: 6 })!;
+    let outer = Wrap { inner: inner, mark: 2 };
+    Console.writeLine(Async.run(outer.handle()));
+}

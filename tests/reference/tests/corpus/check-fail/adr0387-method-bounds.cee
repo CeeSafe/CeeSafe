@@ -1,0 +1,39 @@
+// ADR 0387 §2.1: a method's bound that names its struct's parameter is checked at the struct's and the method's type
+// arguments together: another model's row is refused.
+
+interface Model {
+    fn table() -> StringView;
+}
+
+interface RowOf<M: Model> {
+    fn count(borrow this) -> u32;
+}
+
+struct User {}
+
+impl Model for User {
+    fn table() -> StringView => "users";
+}
+
+struct Post {}
+
+impl Model for Post {
+    fn table() -> StringView => "posts";
+}
+
+struct PostRow {}
+
+impl RowOf<Post> for PostRow {
+    fn count(borrow this) -> u32 => 1;
+}
+
+struct ModelQuery<M: Model> {
+    n: u32;
+
+    fn update<R: RowOf<M>>(borrow this, row: R) -> u32 => this.n + row.count();
+}
+
+fn main() {
+    let q = ModelQuery<User> { n: 1 };
+    Console.writeLine(q.update(PostRow {})); // error[N0268]
+}

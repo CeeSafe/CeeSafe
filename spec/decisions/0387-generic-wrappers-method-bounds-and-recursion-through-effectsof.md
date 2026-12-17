@@ -113,3 +113,13 @@ profile, which has no frame stack, keeps N0343 for every cycle, as today.
 1. Let a generic method's bounds name its struct's type parameters (§2.1)? Recommended: **yes** (a defect fix).
 2. Stack the stackable edges of a cycle through an `@effectsOf` instance, keeping N0343 only for a cycle of embedded
    edges (§2.2)? Recommended: **yes**.
+
+*Implementation note (2026-12-17).* §2.1: a struct's (or enum's) own generic methods declared their parameters'
+bounds without the struct's parameters in scope; they now see them, as an `impl` block's and an interface's generic
+methods already did (`src/check/structs.cee`). §2.2: the coroutine pass (`src/nir/coroutines.cee`) reports N0343 at
+an async instance's await only when its callee reaches it again through embedded awaits alone (an instance's own
+awaits, and a closure's call of the instance it is bound to); the other awaits of the cycle are stacked as before.
+Type-system.md §20.1 and §40.1, diagnostics.md's N0343 row. Tests: run-pass adr0387-method-bounds-and-wrappers (two
+nested `Wrap`s around a `Leaf`), check-fail adr0387-method-bounds (N0268); async-effects-of-instances keeps its
+N0343.
+

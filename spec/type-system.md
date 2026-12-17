@@ -1982,7 +1982,9 @@ EnumDecl     = 'enum' Identifier TypeParams? '{' … '}'
 - A top-level function, struct or enum may declare **type parameters**. Inside the declaration,
   each parameter is a type. Methods of a generic struct see the struct's parameters.
 - **Generic methods** (ADR 0064 §1). A struct's method or static function may declare type parameters of its own:
-  `fn add<S: Shape>(borrow mut this, s: borrow S)`. It sees the struct's parameters too. It is checked once with its
+  `fn add<S: Shape>(borrow mut this, s: borrow S)`. It sees the struct's parameters too, in its bounds as well
+  (ADR 0387 §2.1): `fn update<R: RowOf<M>>(borrow this, row: R)` in `struct ModelQuery<M: Model>` takes only rows
+  of `M`, checked at the struct's and the method's arguments together (N0268). It is checked once with its
   parameters opaque (§20.3) and instantiated per call (§20.4), as a top-level generic function is. Its type
   arguments are inferred from the arguments after the receiver, or written after the name: `canvas.add<Square>(s)`,
   `Pair<i32>.make<u8>(…)`. Type arguments on a call of a function without type parameters of its own are N0209.
@@ -7984,8 +7986,12 @@ fn main() {
   back to its executor's pool (up to 64) for the next tasks; if no chunk can be had, the program panics (`async frame
   stack: out of memory`), as a sync program whose call stack overflows stops. Awaits not on a cycle are embedded as
   before. `--explain-frames` names the stacked ones. **N0343** remains where there is no frame stack (the freestanding
-  profile), for a cycle through a `race` or `all` child, and for an async instance calling itself with its closure
-  (§32.5). A recursive *sync* call from an async fn is an ordinary call.
+  profile), for a cycle through a `race` or `all` child, and for a cycle of **embedded** awaits alone (ADR 0387
+  §2.2): an `@effectsOf` function's async instance (§32.5) lays its closure's frame out in its own, so its awaits are
+  embedded, and so is its closure's call of the same instance; a cycle that also passes any other await (a direct
+  call, a call through `dyn`) has that await stacked, and is accepted. So a handler that runs a boxed `dyn Handler`
+  inside `MARK.scope(v, async () => await this.inner.handle())`, which may be itself, compiles; an instance that
+  calls itself with its own closure is N0343. A recursive *sync* call from an async fn is an ordinary call.
 - **`await Async.boxed(alloc, f(…))`** awaits a task whose frame comes from `alloc` (an allocator type, as for
   `Box.createIn`, §30) and is given back when it returns; the awaiting frame holds only a pointer, so recursion through
   it is allowed. Its value is `Result<T, AllocError>`: `Err(AllocError.OutOfMemory)` if the frame cannot be had, and

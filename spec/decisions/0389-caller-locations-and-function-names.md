@@ -104,3 +104,37 @@ schedule.callNamed(functionName(prune), prune)?;                       // "conso
    Recommended: **yes**.
 3. Add a compile-time `functionName(f)` for a named function (§2.3), and no run-time names? Recommended: **yes**.
 4. Package-relative paths with the dependency's name as prefix (§2.1)? Recommended: **yes**.
+
+## 7. Implementation (2026-12-17)
+
+- `Location` is in `lib/core/location.cee`; `Location.here()` and `Location.caller()` are lib/core functions whose
+  calls the checker replaces (`src/check/caller_locations.cee`). `@tracksCaller` gives a function a hidden last
+  parameter, a HIR local of type `Location`; each call to a tracked function gets one more argument after checking,
+  either the caller's own hidden parameter (a tracked caller) or a constant `Location` struct literal. NIR, the C
+  backend and the interpreter see an ordinary parameter and argument, so direct calls, bounds, `dyn` calls, generic
+  instances and async functions need nothing of their own. `functionName(f)` is a builtin (`builtinNameOfFunction`).
+- Paths: the package's sources relative to its directory, a dependency's prefixed with its name
+  (`dep/src/lib.cee`); a loose file, and the library, use the path the source was given as (c-backend.md §7).
+  `tools/package_tests.py` (caller-locations) builds the same package from two directories and compares the C.
+- **Departures.**
+  - `Location`'s fields are private, read by `file()`, `line()` and `column()`, so that only the compiler makes one;
+    its `StringView` field has no region parameter, which the checker allows for this one lib/core struct (its text
+    is always static). It derives `Equal`, is `@threadSafe` (`Send` and `Share`) and implements `Display` as well as
+    `write`.
+  - The hidden argument is the `Location` itself, by value, not a pointer to a static record.
+  - A location is the start of the call expression: the receiver for a method call (`stack.pushAt(5)` gives the
+    column of `stack`), the function's name for a plain call; line and column are 1-based, columns in UTF-16 units
+    as diagnostics count them.
+  - A tracked function as a value is a capture-less closure that calls it with the location where the name was
+    written; it is treated as a named function where a function type with an effect list is expected (§36.3). An
+    async tracked function as a value passes the location of its adapter.
+  - `@tracksCaller` on an impl method whose interface method lacks it is N0290 too (the ADR only refused the other
+    way), since a call through the interface could not pass a location. `Location.caller()` in a closure is N0290
+    (no fix). The attribute is also refused with `@callback`, `@test` and `@constant`, and on a method named `drop`.
+  - `functionName` also takes `T.m` for a struct's or enum's method and a generic function's name (an instance
+    prints the base name). CeeSafe has no modules, so a package's own function prints unqualified (`prune`, not
+    `console.prune`); a dependency's is prefixed with its package (`dep.serve`).
+  - No library function uses `@tracksCaller`: §4 leaves panics reporting the caller to a later change.
+- Tests: `run-pass/adr0389-location-here.cee`, `run-pass/adr0389-tracks-caller.cee`,
+  `check-fail/adr0389-tracks-caller-errors.cee`, `tests/packages/caller-locations` (package_tests.py), and two
+  N0290 fixes in `tools/fix_kinds_check.py`.

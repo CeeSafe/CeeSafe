@@ -1,0 +1,22 @@
+// --explain-frames through an `async fn(…)` value (ADR 0375 §2.1): the awaiter's waiting storage has room for the
+// largest frame among the functions converted to `async fn(u32) -> u32`, here large's, and the report names it.
+
+async fn small(n: u32) -> u32 {
+    let _ = await Timer.sleep(1);
+    return n + 1;
+}
+
+async fn large(n: u32) -> u32 {
+    var buffer = [0u8; 256];
+    buffer[3] = truncate<u8>(n);
+    let view = borrow buffer;
+    let _ = await Timer.sleep(2);
+    return view[3] as u32;
+}
+
+async fn apply(f: async fn(u32) -> u32, n: u32) -> u32 => await f(n);
+
+fn main() {
+    Console.writeLine(Async.run(apply(small, 1)));
+    Console.writeLine(Async.run(apply(large, 2)));
+}

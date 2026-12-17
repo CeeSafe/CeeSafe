@@ -1089,7 +1089,19 @@ fn coerce(c: borrow mut Checker, e: u32, expected: u32, span: Span) -> Result<u3
         c.error(typeMismatch(), span.start, span.end, message)?;
         return c.errorResult(span.start, span.end);
     }
-    if (((c.types.is(expected, TypeKind.Function) && c.types.is(t, TypeKind.Function)) ||
+    if (c.types.is(expected, TypeKind.Function) && c.types.is(t, TypeKind.Function) &&
+        c.types.info(t).asyncFunction != c.types.info(expected).asyncFunction) {
+        // An async fn's value where a plain function type is expected, or the reverse (ADR 0375 §2.1).
+        let named = match (c.hir.exprs[e as usize]) {
+            HirExpr.FunctionAddress(f) => f,
+            _ => none(),
+        };
+        if (named != none() && c.types.info(t).asyncFunction) {
+            return asyncNotAFunctionValue(c, named, span);
+        }
+    }
+    if (((c.types.is(expected, TypeKind.Function) && c.types.is(t, TypeKind.Function) &&
+        c.types.info(t).asyncFunction == c.types.info(expected).asyncFunction) ||
         (c.types.is(expected, TypeKind.FunctionPointer) && c.types.is(t, TypeKind.FunctionPointer))) &&
         sameSignature(c, t, expected)) {
         // Function types, or C function pointer types (ADR 0181), that differ only in their effect lists (§36.3): a

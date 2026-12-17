@@ -1347,7 +1347,17 @@ fn coerceToClosure(c: borrow mut Checker, e: u32, expected: u32, span: Span) -> 
         }
         return c.expr(HirExpr.Cast(e), expected, span.start, span.end);
     }
-    if (c.types.is(t, TypeKind.Function) && sameSignature(c, t, callable)) {
+    if (c.types.is(t, TypeKind.Function) && c.types.info(t).asyncFunction) {
+        // An async fn's value is no closure (ADR 0375 §2.3): a named one only for an `@effectsOf` parameter.
+        let named = match (c.hir.exprs[e as usize]) {
+            HirExpr.FunctionAddress(f) => f,
+            _ => none(),
+        };
+        if (named != none()) {
+            return asyncNotAFunctionValue(c, named, span);
+        }
+    }
+    if (c.types.is(t, TypeKind.Function) && !c.types.info(t).asyncFunction && sameSignature(c, t, callable)) {
         var value = e;
         let named = match (c.hir.exprs[e as usize]) {
             HirExpr.FunctionAddress(_) => true,

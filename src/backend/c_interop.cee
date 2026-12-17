@@ -731,10 +731,12 @@ fn emitFunctionPointerTypedefs(e: borrow mut CEmitter, c: borrow Checker) -> Res
         e.t(");")?;
         e.emit()?;
     }
+    emitAsyncFunctionTypedefs(e, c)?; // `async fn(…)` values: pointers to descriptors (ADR 0375 §2.1)
     // CeeSafe function values (§36.1): pointers to the functions' own C signatures, with the reference's C types.
     for (t in c.types.functionList.view()) {
         // As for composites (c_program.cee): a type only unused library code made has no C, nor its result type.
-        if (c.types.isGeneric(t) || !(c.types.info(t).usedOutsideHostedLibrary || inSet(e.usedTypes, t))) {
+        if (c.types.isGeneric(t) || !(c.types.info(t).usedOutsideHostedLibrary || inSet(e.usedTypes, t)) ||
+            c.types.info(t).asyncFunction) {
             continue;
         }
         let parameters = c.types.info(t).parameters;

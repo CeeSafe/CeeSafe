@@ -255,7 +255,13 @@ fn appendMangle(c: borrow Checker, out: borrow mut Vector<u8>, t: u32) -> Result
         }
         TypeKind.Function => {
             out.push('N')?;
-            appendMangledEffects(c, out, t)?;
+            if (info.asyncFunction) {
+                // `async fn(…)` (ADR 0375): its effect list changes nothing in C, so types that differ only there
+                // share one descriptor type and one frame for their calls.
+                out.push('a')?;
+            } else {
+                appendMangledEffects(c, out, t)?;
+            }
             appendMangledSignature(c, out, t)?;
         }
         TypeKind.Closure => {

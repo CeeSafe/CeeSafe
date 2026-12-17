@@ -12,6 +12,97 @@ struct DynTable {
     methods: Range; // HIR functions, in Hir.lists
 }
 
+/// An async function converted to an `async fn(…)` value (ADR 0375 §2.1): one entry of the descriptors a call
+/// through a value of that type may reach, so of the frame the call's awaiter makes room for.
+struct AsyncFunctionValue {
+    function: u32; // the HIR function: a named async fn, or an async literal that captures nothing
+    typ: u32;      // the `async fn(…)` type it was converted to
+}
+
+/// Do two `async fn(…)` types share their C type, their descriptors and their calls' frame (ADR 0375 §2.1): the same
+/// parameters and result, whatever their effect lists?
+fn sameAsyncFunctionFamily(c: borrow Checker, a: u32, b: u32) -> bool =>
+    a == b || (c.types.info(a).asyncFunction && c.types.info(b).asyncFunction &&
+        c.types.is(a, TypeKind.Function) && c.types.is(b, TypeKind.Function) &&
+        sameLists(c, c.types.info(a).parameters, c.types.info(b).parameters) &&
+        c.types.info(a).result == c.types.info(b).result);
+
+/// Records that async fn `function` is a value of `async fn(…)` type `typ` (ADR 0375 §2.1). Generic code records
+/// nothing: each instance records its own, as for a `dyn` table.
+fn recordAsyncValue(c: borrow mut Checker, function: u32, typ: u32) -> Result<void, AllocError> {
+    if (function == none() || functionIsGeneric(c, function) || c.types.isGeneric(typ)) {
+        return Ok();
+    }
+    for (v in c.asyncValues.view()) {
+        if (v.function == function && sameAsyncFunctionFamily(c, v.typ, typ)) {
+            return Ok();
+        }
+    }
+    asyncFunctionCallMethod(c, typ)?; // its frame's name, which the descriptor's size names
+    return c.asyncValues.push(AsyncFunctionValue { function: function, typ: typ });
+}
+
+/// The method `call` of an `async fn(…)` type (ADR 0375 §2.1): a bodiless async method taking the value itself and
+/// the parameters, with the type's effect list. Its one "table" is the value: a call reaches the function the value
+/// holds, as a `dyn` call reaches its receiver's method, so it is marked a dyn method in slot 0.
+fn asyncFunctionCallMethod(c: borrow mut Checker, fnType: u32) -> Result<u32, AllocError> {
+    let callSymbol = c.intern("call")?;
+    for (m in c.boundMethods.view()) {
+        if (m.typ == fnType && m.bound == none() && m.name == callSymbol) {
+            return Ok(m.function);
+        }
+    }
+    let d = c.types.info(fnType);
+    let nameIdent = c.front.ast.addIdent(Ident { symbol: callSymbol, start: 0, end: 0, missing: false })?;
+    c.front.ast.functions.push(Function {
+        visibility: Visibility.Default,
+        name: nameIdent,
+        receiver: ReceiverKind.Value,
+        receiverStart: 0,
+        receiverEnd: 0,
+        parameters: emptyRange(),
+        returnType: none(),
+        body: none(),
+        expressionBody: none(),
+        typeParameters: emptyRange(),
+        regionParameters: emptyRange(),
+        isUnsafe: false,
+        isAsync: true,
+        hasDoc: false,
+        doc: emptyRange(),
+        isExtern: false,
+        variadicStart: none(),
+        attributes: emptyRange(),
+        start: 0,
+        end: 0,
+    })?;
+    let syntax = truncate<u32>(c.front.ast.functions.length - 1);
+    let library = isLibraryFile(c);
+    let function = c.hir.addFunction(callSymbol, fnType, d.result, c.file, syntax, library, false)?;
+    c.hir.functions[function as usize].isDynMethod = true;
+    c.hir.functions[function as usize].dynSlot = 0;
+    c.hir.functions[function as usize].declaredEffects = boundOf(c, fnType);
+    let thisSymbol = c.thisSymbol;
+    let receiver = c.hir.addLocal(function, thisSymbol, fnType, false, true, 0, 0)?;
+    c.hir.functions[function as usize].parameters.push(receiver)?;
+    for (k in 0..d.parameters.count) {
+        var text = Vector<u8>.create();
+        text.push('a')?;
+        appendDecimal(mut text, k as u64)?;
+        let name = c.front.symbols.intern(text.view())?.id;
+        let t = c.types.listAt(d.parameters, k);
+        let local = c.hir.addLocal(function, name, t, false, true, 0, 0)?;
+        c.hir.functions[function as usize].parameters.push(local)?;
+    }
+    c.boundMethods.push(BoundMethod { typ: fnType, bound: none(), name: callSymbol, function: function })?;
+    return Ok(function);
+}
+
+/// Whether HIR function `f` is the call of an `async fn(…)` value (ADR 0375 §2.1), not of a `dyn` type's table.
+fn isAsyncValueCall(c: borrow Checker, f: u32) -> bool =>
+    f != none() && c.hir.functions[f as usize].isDynMethod &&
+        c.types.is(c.hir.functions[f as usize].owner, TypeKind.Function);
+
 /// `dyn I` or `dyn I + Send` (ResolveDynType, §37.1): only behind a reference or in a box (`allowed`).
 fn resolveDynType(
     c: borrow mut Checker,
@@ -24,10 +115,10 @@ fn resolveDynType(
     let send = marker != 0;
     let share = marker == 2;
     match (c.front.ast.types[interfaceSyntax as usize]) {
-        TypeNode.Function(attributes, parameters, result) => {
-            // `dyn fn(…) -> R` / `dyn mut fn(…) -> R` (§36.5).
+        TypeNode.Function(attributes, parameters, result, isAsync) => {
+            // `dyn fn(…) -> R` / `dyn mut fn(…) -> R` (§36.5), `dyn async fn(…) -> R` (ADR 0375 §2.2).
             let functionSpan = c.front.ast.typeSpans[interfaceSyntax as usize];
-            let callable = c.resolveFunctionType(attributes, parameters, result, functionSpan)?;
+            let callable = c.resolveFunctionType(attributes, parameters, result, isAsync, functionSpan)?;
             if (c.types.isBottom(callable)) {
                 return Ok(c.types.error);
             }
@@ -168,7 +259,7 @@ fn typeNamesSelf(c: borrow Checker, t: u32, depth: u32) -> bool {
         TypeNode.Pointer(_, pointee) => typeNamesSelf(c, pointee, depth + 1),
         TypeNode.Array(element, _) => typeNamesSelf(c, element, depth + 1),
         TypeNode.Dyn(inner, _, _) => typeNamesSelf(c, inner, depth + 1),
-        TypeNode.Function(_, parameters, result) => listNamesSelf(c, parameters, depth) || typeNamesSelf(
+        TypeNode.Function(_, parameters, result, _) => listNamesSelf(c, parameters, depth) || typeNamesSelf(
             c,
             result,
             depth + 1,
@@ -443,7 +534,8 @@ fn sameDyn(c: borrow Checker, a: u32, b: u32) -> bool {
 }
 
 /// The method `call` of a `dyn fn` type (DynFunctionMethod, §36.5): a bodiless dyn method taking the closure (shared,
-/// or mutable for `dyn mut fn`) and the parameters, with the type's effect list.
+/// or mutable for `dyn mut fn`) and the parameters, with the type's effect list. Of a `dyn async fn`, an async method
+/// (ADR 0375 §2.2), whose calls are awaited through the table as an async interface method's (ADR 0036).
 fn dynFunctionMethod(c: borrow mut Checker, dynType: u32) -> Result<u32, AllocError> {
     let callSymbol = c.intern("call")?;
     for (m in c.boundMethods.view()) {

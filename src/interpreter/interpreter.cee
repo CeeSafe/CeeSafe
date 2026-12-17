@@ -916,6 +916,14 @@ fn prepareCall(
     callee: u32,
     arguments: Range,
 ) -> Result<PreparedCall, Stop> {
+    if (isAsyncValueCall(c, callee)) {
+        // Through an `async fn(…)` value (ADR 0375 §2.1): the function it holds, with the other arguments.
+        let values = operandsOf(it, c, n, frame, arguments, 1)?;
+        let held = operand(it, c, n, frame, n.at(arguments, 0))?.bits(0, 8)?;
+        let hir = asyncValueFunction(it, held)?;
+        let f = nirFunctionOf(it, hir, 0)?;
+        return Ok(PreparedCall { direct: true, function: f, arguments: values, result: null });
+    }
     if (c.hir.functions[callee as usize].isDynMethod) {
         // Through the receiver's table (§37.3): T's method, with the data address as its receiver.
         var values = operandsOf(it, c, n, frame, arguments, 0)?;
@@ -1354,6 +1362,16 @@ fn functionAddressOf(it: borrow mut Interp, hir: u32) -> u64 {
     return functionAddressBase() + (index as u64) * 16;
 }
 
+/// The async function an `async fn(…)` value holds (ADR 0375 §2.1): its address, as a function value's.
+fn asyncValueFunction(it: borrow Interp, addr: u64) -> Result<u32, Stop> {
+    let index = addr.wrappingSub(functionAddressBase()) / 16;
+    if (addr < functionAddressBase() || (addr - functionAddressBase()) % 16 != 0 ||
+        index >= (it.addressed.length as u64)) {
+        return Err(addressMessage("call through an invalid async function value ", addr, ""));
+    }
+    return Ok(it.addressed[index as usize]);
+}
+
 /// A call through a C function pointer: to the function, or to the C library model for an extern.
 fn callThrough(
     it: borrow mut Interp,
@@ -1547,6 +1565,14 @@ fn rvalue(
         }
         NirRvalue.FloatToInt(value, kind) => { return Ok(floatToInt(it, c, n, frame, r, value, kind)?); }
         NirRvalue.Call(callee, arguments) => {
+            if (isAsyncValueCall(c, callee)) {
+                // Through an `async fn(…)` value (ADR 0375 §2.1), run as a call (§40.8).
+                let values = operandsOf(it, c, n, frame, arguments, 1)?;
+                let held = operand(it, c, n, frame, n.at(arguments, 0))?.bits(0, 8)?;
+                let hir = asyncValueFunction(it, held)?;
+                let f = nirFunctionOf(it, hir, 0)?;
+                return callFunction(it, c, n, f, values);
+            }
             if (c.hir.functions[callee as usize].isDynMethod) {
                 // Through the receiver's table (§37.3): T's method, with the data address as its receiver.
                 var values = operandsOf(it, c, n, frame, arguments, 0)?;

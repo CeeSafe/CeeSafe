@@ -96,8 +96,9 @@ enum TypeNode {
     /// `@effects(…) extern "C" fn(T…) -> R`: the ABI's text, the parameter types, the result type or none, and the
     /// attributes before `extern` (an effect list, ADR 0181; empty for none).
     FunctionPointer(Range, Range, u32, Range),
-    /// `@effects(…) fn(T…) -> R`: attributes, parameter types, the result type or none.
-    Function(Range, Range, u32),
+    /// `@effects(…) fn(T…) -> R`: attributes, parameter types, the result type or none, and whether it is an
+    /// `async fn(…)` (ADR 0375).
+    Function(Range, Range, u32, bool),
     /// `*T` or `*mut T`: mutable, pointee.
     Pointer(bool, u32),
     /// `dyn I`, `dyn mut fn(…)`, `dyn I + Send`, `dyn I + Share`: the interface type, mutable, the marker (0 none,

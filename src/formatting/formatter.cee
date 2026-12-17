@@ -885,7 +885,7 @@ fn fmtWalkType(l: borrow mut FmtLayout, ast: borrow Ast, t: u32) -> Result<void,
             fmtWalkExpr(l, ast, length)?;
         }
         TypeNode.Constant(value) => { fmtWalkExpr(l, ast, value)?; } // a const argument (ADR 0083)
-        TypeNode.Function(attributes, parameters, result) => {
+        TypeNode.Function(attributes, parameters, result, _) => {
             fmtWalkAttributes(l, ast, attributes)?;
             let fnToken = l.find(core.start, TokenKind.FnKeyword);
             l.glueBeforeAt(fnToken + 1);

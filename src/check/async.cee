@@ -62,6 +62,16 @@ fn checkTaskCall(c: borrow mut Checker, function: u32, span: Span) -> Result<voi
         return Ok();
     }
     var message = Vector<u8>.create();
+    if (c.hir.functions[function as usize].isDynMethod && c.hir.functions[function as usize].owner != none() &&
+        (c.types.is(c.hir.functions[function as usize].owner, TypeKind.Function) ||
+            c.types.info(c.hir.functions[function as usize].owner).asyncFunction)) {
+        // Through an `async fn(…)` value or an owning async closure (ADR 0375).
+        appendText(mut message, "a call through ")?;
+        appendQuotedType(mut message, c, c.hir.functions[function as usize].owner)?;
+        appendText(mut message, " is a task: await it, or pass it to 'Async.run' (type-system.md §40.1, ADR 0375)")?;
+        c.error(taskNotAwaited(), span.start, span.end, message)?;
+        return Ok();
+    }
     appendText(mut message, "a call of the async fn ")?;
     appendQuotedName(mut message, c, c.hir.functions[function as usize].name)?;
     appendText(mut message, " is a task: await it, or pass it to 'Async.run' (type-system.md §40.1)")?;

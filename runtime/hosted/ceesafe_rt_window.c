@@ -4338,8 +4338,9 @@ static int cee_ios_is_extension(void) {
     return n > 6 && strcmp(path + n - 6, ".appex") == 0;
 }
 
-/* An extension's start: the principal class, the program's thread, and NSExtensionMain (which does not return). */
-static void cee_ios_extension_main(void) {
+/* An extension's start: the principal class and the program's thread. NSExtensionMain, which is returned, serves the
+   class on the main thread and does not return. NULL when this is not an extension CeeSafe can serve. */
+static int (*cee_ios_extension_start(void))(int, char **) {
     (void)dlopen("/System/Library/Frameworks/UserNotifications.framework/UserNotifications", RTLD_NOW | RTLD_GLOBAL);
     cee_ios_ext.block_copy = (void *(*)(const void *))dlsym(RTLD_DEFAULT, "_Block_copy");
     cee_ios_ext.block_release = (void (*)(const void *))dlsym(RTLD_DEFAULT, "_Block_release");
@@ -4347,7 +4348,7 @@ static void cee_ios_extension_main(void) {
     cee_id base = cee_ios_cls("UNNotificationServiceExtension");
     cee_id service = base != NULL ? cee_uikit.allocate_class(base, "CeeSafeNotificationService", 0) : NULL;
     if (service == NULL || extension_main == NULL || cee_ios_ext.block_copy == NULL) {
-        return; /* not an extension CeeSafe can serve: main runs as a program with no window */
+        return NULL; /* not an extension CeeSafe can serve: main runs as a program with no window */
     }
     cee_uikit.add_method(service, cee_ios_sel("didReceiveNotificationRequest:withContentHandler:"),
                          (cee_fn)cee_ios_ext_receive, "v@:@@?");
@@ -4361,23 +4362,42 @@ static void cee_ios_extension_main(void) {
     pthread_attr_setdetachstate(&attributes, PTHREAD_CREATE_DETACHED);
     if (pthread_create(&program, &attributes, cee_ios_ext_program, NULL) != 0) {
         cee_ios_ext.extension = 0;
-        return;
+        return NULL;
     }
-    exit(extension_main(*_NSGetArgc(), *_NSGetArgv()));
+    return extension_main;
+}
+
+/* The extension's NSExtensionMain when it was started before main, by cee_ios_extension_early. */
+static int (*cee_ios_extension_entry)(int, char **);
+
+/* An extension is started before main (ADR 0246 §2.7): the App Store takes an extension only when its executable's
+   entry point is NSExtensionMain (linked with `-e _NSExtensionMain`), and then main is never called by the system. So
+   the class is registered and the program's thread started here, as the executable is loaded; the program's main,
+   on that thread, finds them done. An extension linked with main as its entry gets NSExtensionMain from main. */
+__attribute__((constructor)) static void cee_ios_extension_early(void) {
+    if (cee_uikit_load() && cee_ios_is_extension()) {
+        cee_ios_extension_entry = cee_ios_extension_start();
+    }
 }
 
 void ceesafe_window_app_start(void) {
     static int started;
+    if (cee_ios_extension_entry != NULL && pthread_main_np()) {
+        /* main is the entry point: the system's thread is NSExtensionMain's; the program runs on its own thread */
+        exit(cee_ios_extension_entry(*_NSGetArgc(), *_NSGetArgv()));
+    }
     if (started) {
         return;
     }
     started = 1;
+    if (cee_ios_extension_entry != NULL) {
+        return; /* the program's thread, which the start made */
+    }
     if (!cee_uikit_load()) {
         return; /* no UIKit: the program runs, and Window.open is NoDisplay */
     }
     if (cee_ios_is_extension()) {
-        cee_ios_extension_main(); /* returns only when it cannot serve: main then runs as it is */
-        return;
+        return; /* an extension CeeSafe cannot serve (cee_ios_extension_early): main runs as it is */
     }
     cee_id delegate = cee_uikit.allocate_class(cee_ios_cls("UIResponder"), "CeeSafeAppDelegate", 0);
     if (delegate != NULL) {

@@ -41,6 +41,13 @@
 6. **Building**: CeeUI's packer builds the extension (`--extension DIR`, `--group ID`): the package in DIR into
    `PlugIns/<app>Notifications.appex`, identifier `<app's>.NotificationService`, its Info.plist with the extension
    point and the principal class, signed with its own profile and the group.
+7. **Amended 2026-12-18: the extension starts before `main`.** The App Store refuses an extension whose executable's
+   entry point is not `NSExtensionMain` (found when Marivil 1.1.0 was uploaded: "Invalid Mach-O entry point"), and with
+   that entry point the system never calls `main`. So the runtime registers the class and starts the program's thread
+   from a constructor, as the executable is loaded, when its bundle is an `.appex`; the program's `main`, on that thread,
+   finds them done. The packer links the extension with `-e _NSExtensionMain` and Foundation. An extension linked with
+   `main` as its entry (a packer from before) still works: its `main` on the main thread gives that thread to
+   `NSExtensionMain`.
 
 ## 3. Consequences
 
@@ -60,6 +67,8 @@
 
 - `tools/push_check.py`: the extension through `CEESAFE_PUSH_REQUEST` (a push read and delivered, then none), no
   extension `Unsupported`, the App Group's folder (a path on macOS), `Secrets` in a group.
+- §2.7 in the iOS Simulator (2026-12-18): Marivil's port, its extension linked with `-e _NSExtensionMain`, shows a push
+  sent with `xcrun simctl push` as the extension delivers it.
 - By hand (2026-11-25), the owner's iPhone 14 Plus with Marivil's port against marivil.com: a message from Bob, sent
   while the app was not running, was shown as "Bob" and his text. On the way, the iPhone's log showed the account lost
   where the app moved it into the group and then removed its old copy (§2.4, fixed).

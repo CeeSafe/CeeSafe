@@ -281,12 +281,12 @@ fn main() {
 ```
 
 ```text
-main.cee:2:18: error[N0295]: 'serveOne' is an async fn, which must not block its thread (type-system.md §40.1), but this may sleep: it does file or socket I/O
+main.cee:2:18: error[N0295]: 'serveOne' is an async fn, which must not block its thread (type-system.md §40.1), but this may sleep: it does file or socket I/O; a task uses 'AsyncFiles' for files, 'AsyncTcpStream' for sockets, or 'Async.blocking' (type-system.md §40.4)
   |
 2 |     var stream = listener.accept()?;
   |                  ^^^^^^^^^^^^^^^^^
 
-main.cee:3:5: error[N0295]: 'serveOne' is an async fn, which must not block its thread (type-system.md §40.1), but this may sleep: it does file or socket I/O
+main.cee:3:5: error[N0295]: 'serveOne' is an async fn, which must not block its thread (type-system.md §40.1), but this may sleep: it does file or socket I/O; a task uses 'AsyncFiles' for files, 'AsyncTcpStream' for sockets, or 'Async.blocking' (type-system.md §40.4)
   |
 3 |     stream.write("HTTP/1.1 200 OK\r\n\r\n".bytes())?;
   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

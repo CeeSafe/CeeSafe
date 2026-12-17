@@ -11,7 +11,7 @@ One program is built and run:
    title, body and payload once, then nothing; deliver() writes `deliver TITLE<TAB>BODY` to
    CEESAFE_NOTIFICATIONS_DUMP; without the file, Unsupported (no extension); an App Group's folder is a path on
    macOS and null elsewhere; Secrets.readIn/writeIn/removeIn in a group, with CEESAFE_SECRETS_DIR;
-5. an iCloud container (ADR 0371): with CEESAFE_CLOUD_FOLDER its folder is that one, a file in it is Sent and one that
+5. an iCloud container (ADR 0373): with CEESAFE_CLOUD_FOLDER its folder is that one, a file in it is Sent and one that
    is not there Missing; without it, and interpreted, there is no folder (this program is signed for none), and a file
    outside any container is in no iCloud.
 
@@ -191,7 +191,7 @@ def main():
             if text != "deliver Bob\tthe text\n":
                 problems.append(f"extension: the delivery wrote {text!r}")
 
-        # iCloud (ADR 0371).
+        # iCloud (ADR 0373).
         cloud_source = os.path.join(work, "cloud.cee")
         cloud_exe = os.path.join(work, "cloud.exe" if os.name == "nt" else "cloud")
         with open(cloud_source, "w", encoding="utf-8") as f:

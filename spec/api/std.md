@@ -8371,7 +8371,7 @@ Where a file of a `CloudFolder` is.
 public struct CloudFolder
 ```
 
-An iCloud container's folder (ADR 0371): files an app puts there are kept in the person's own iCloud, where they
+An iCloud container's folder (ADR 0373): files an app puts there are kept in the person's own iCloud, where they
 outlive the app and reach their other devices. Read and written as any file; the system does the rest.
 
 ### CloudFolder.folder

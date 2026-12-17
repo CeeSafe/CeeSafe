@@ -1,4 +1,4 @@
-# ADR 0371 — A folder in the person's iCloud
+# ADR 0373 — A folder in the person's iCloud
 
 - Status: **Proposed — implemented** 2026-12-17 on the branch `feat/cloud-folder`, for Marivil's CeeUI port (phase 6: a
   backup of the chats in the person's own cloud, as its MAUI app keeps one).

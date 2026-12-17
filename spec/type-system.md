@@ -5273,7 +5273,7 @@ Diagnostics: none new.
 - **`AppGroup.folder(group)`**: `String?`, an App Group's folder on Apple's systems, which an app and its extensions
   share; on Android, which has no groups, the app's files folder, which its processes share (ADR 0263); null where
   there is none.
-- **`CloudFolder.folder(container)`** (ADR 0371): `String?`, an iCloud container's folder on Apple's systems, whose files
+- **`CloudFolder.folder(container)`** (ADR 0373): `String?`, an iCloud container's folder on Apple's systems, whose files
   the system keeps in the person's iCloud; null where there is none (no iCloud account, an app not signed for it,
   another system, `ceesafec run --interp`). **`CloudFolder.fetch(path)`**: `CloudState?`, where a file in it is, asking
   iCloud for it when it is not here: `Missing`, `Coming`, `Here` (not in iCloud yet) or `Sent` (in both). Both have the

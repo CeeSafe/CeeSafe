@@ -8,7 +8,7 @@
 
 ## 1. Context
 
-- Where ADR 0371 gives a folder in iCloud, Android has none: what outlives an app goes to Google Drive, over its web API.
+- Where ADR 0373 gives a folder in iCloud, Android has none: what outlives an app goes to Google Drive, over its web API.
   That needs an OAuth access token for an account the phone already holds.
 - A native program has no Google Play services library; but the system's own `AccountManager` reaches the same
   authenticator (the MAUI app takes its tokens there too).

@@ -19,7 +19,7 @@
  * folder on Android (ADR 0263), else -2. On Android the extension is the program the APK's Firebase service starts in
  * its own process (ceesafe_android_push_extension_*, the window runtime's, weak here).
  *
- * iCloud (ADR 0371): ceesafe_cloud_folder is an iCloud container's folder (Apple's systems), else -2;
+ * iCloud (ADR 0373): ceesafe_cloud_folder is an iCloud container's folder (Apple's systems), else -2;
  * ceesafe_cloud_fetch asks for a file in one and says where it is. CEESAFE_CLOUD_FOLDER=<dir> is any container's
  * folder instead, on every system, and a file in it is in iCloud too.
  */

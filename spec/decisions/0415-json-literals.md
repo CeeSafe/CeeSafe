@@ -1,8 +1,9 @@
 # ADR 0415 — JSON literals without macros: CeeSafeLibs' `Json.literal`, `Json.value` and chained `with`
 
-- Status: **Proposed**, asked for by the Laravel for Rust port (CeeSafe/laravel, CEESAFE_GAPS.md, "json": "No
-  literal for a JSON value (`json!`)"). Not implemented. Probed with ceesafec 0.95.102 and CeeSafeLibs' `json` at
-  b4bd46d, through stand-ins written outside the package (§5).
+- Status: **Accepted** by the owner, 2026-12-17 (as recommended, with the recommended answers). Asked for by the
+  Laravel for Rust port (CeeSafe/laravel, CEESAFE_GAPS.md, "json": "No literal for a JSON value (`json!`)"). To be
+  implemented in CeeSafeLibs' `json` (branch `claude/laravel-gaps`). Probed with ceesafec 0.95.102 and CeeSafeLibs'
+  `json` at b4bd46d, through stand-ins written outside the package (§5).
 - Scope: CeeSafeLibs' `json`: `src/parse.cee` (a private option for single-quoted strings), `src/write.cee` (a
   private mode of `JsonWriter` that builds a tree), `src/typed.cee` (`Json.literal`, `Json.value`), `src/value.cee`
   (`JsonValue.with`, `JsonValue.and`), `tests/`, README. No change to the language, lib/core or lib/std.
@@ -130,3 +131,10 @@ let row = Json.value(user)?;                                         // serde_js
 6. **A caller-location attribute, so a library's panic names the caller's line (§1.3)?** Recommended: **not in
    this ADR**: the message carries the literal's start instead; worth an ADR of its own if other libraries panic on
    their callers' mistakes.
+
+### 6.1 Answers (2026-12-17)
+
+The owner took every recommended answer: (1) yes, `Json.literal` panics on a syntax error and returns a `Result`
+only for memory; (2) yes, `'…'` strings in `Json.literal` only; (3) yes, a duplicate key in a literal panics; (4)
+yes, `Json.value`, `with` and `and` through a tree-building `JsonWriter`; (5) not now, a one-line raw literal and a
+compile-time literal check are each their own ADR; (6) not in this ADR, a caller-location attribute.

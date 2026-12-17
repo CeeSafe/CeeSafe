@@ -91,3 +91,11 @@ fn hidden() -> Slice<static, StringView> => ["password", "remember_token"][..];
 
 1. Make a slice of an array literal of constants static data (§2.1, §2.2)? Recommended: **yes**.
 2. Also elide `static` in the result of a function with no scoped parameter (§3)? Recommended: **no**; keep it written.
+
+*Implementation note (2026-12-17).* Type-system.md §39.7. The checker makes the static where it checks `[…][range]`
+(`src/check/arrays.cee`, constantTable): a HIR static with no item, named `0table<k>` (C `ceeS_0table<k>`), read
+through the hidden static-address local a static's name uses, so the borrow checker sees region `static` with no rule
+of its own. N0245's message shows the one-line form; N0244's, for a literal with a non-constant element, says that
+only a table of constants is static data (it does not name the element). ADR 0226's check-fail test now has a
+non-constant element. Tests: run-pass and check-fail adr0385-constant-tables*; the guide's basics page.
+

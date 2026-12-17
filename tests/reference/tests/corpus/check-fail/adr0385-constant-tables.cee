@@ -1,0 +1,8 @@
+// ADR 0385: a slice of a literal with an element that is not a constant stays a temporary, which a result cannot
+// borrow (N0244); the result's region is still written (N0245).
+
+fn hidden() -> Slice<StringView> => ["password", "remember_token"][..]; // error[N0245]
+
+fn main() {
+    Console.writeLine(hidden().length);
+}

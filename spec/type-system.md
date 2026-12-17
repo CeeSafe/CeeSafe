@@ -7925,6 +7925,21 @@ Diagnostics: N0337 (a static whose type is not `Share`, or one that is generic o
   also drops a `const`.
 - The interpreter has none of C's data: a program with an imported static, or with a `const NAME: T;`, faults at start.
 
+### 39.7 Constant tables (ADR 0385)
+
+- An array literal is a **constant table** when every element is a constant (a literal, a `const`, a constant
+  operation on them, a string literal's view, a plain struct literal of those) and the array's type is one a `static`
+  may hold (§39.2: `Share`, holding no reference but static string data). An array of arrays is not a table.
+- A **slice of a constant table**, `[…][range]` written in a function, is a slice of anonymous static data, of region
+  `static`: it may be returned as `Slice<static, T>` (or `Slice<T>` where the result's source is `static`, §25.6),
+  stored in a static's place, and outlives every local:
+  `fn hidden() -> Slice<static, StringView> => ["password", "remember_token"][..];`. Each such literal is one
+  static of the program, with no name (`ceeS_0table<k>` in C); the data is immutable, so identical tables may share
+  their bytes. A mutable slice (`borrow mut […][..]`) is never promoted.
+- Only a slice taken directly of the literal is: `let a = [1, 2, 3];` is a local array, and a literal that is not a
+  constant table stays a temporary (N0244 when a slice of it is returned). The result's region is still written:
+  `-> Slice<StringView>` with no reference parameter is N0245, whose message shows the form above.
+
 ## 40. Async functions and structured concurrency (L1; ADR 0031)
 
 ```ceesafe

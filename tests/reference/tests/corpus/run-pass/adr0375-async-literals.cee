@@ -1,0 +1,37 @@
+// Async literals that capture nothing as `async fn(…) -> R` values (ADR 0375 §2.1): in a local, a field and a
+// vector, beside a named async fn of the same type; one awaits, and the awaiter's frame has room for its frame too.
+
+async fn double(n: u32) -> u32 => n * 2;
+
+struct Step {
+    run: async fn(u32) -> u32;
+}
+
+async fn apply(f: async fn(u32) -> u32, n: u32) -> u32 => await f(n);
+
+async fn steps(list: borrow Vector<Step>, n: u32) -> u32 {
+    var value = n;
+    for (step in list) {
+        value = await step.run(value);
+    }
+    return value;
+}
+
+fn main() {
+    let add: async fn(u32) -> u32 = async (n) => n + 100;
+    Console.writeLine(Async.run(apply(add, 1)));
+    Console.writeLine(Async.run(add(2)));
+    var list = Vector<Step>.create();
+    list.push(Step { run: double })!;
+    list.push(Step { run: async (n) => {
+        let _ = await Timer.sleep(1);
+        var buffer = [0u32; 32];
+        buffer[31] = n + 1;
+        return buffer[31];
+    } })!;
+    list.push(Step { run: add })!;
+    Console.writeLine(Async.run(steps(borrow list, 5)));
+}
+// expect-stdout: 101
+// expect-stdout: 102
+// expect-stdout: 111

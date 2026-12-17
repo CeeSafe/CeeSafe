@@ -161,8 +161,19 @@ fn checkExpr(c: borrow mut Checker, e: u32, expected: u32) -> Result<u32, AllocE
             if (c.front.ast.closures[closure as usize].isMove) {
                 return misplacedMoveLiteral(c, span);
             }
-            if (c.front.ast.closures[closure as usize].isAsync) {
+            let asyncExpected = expected != none() && c.types.is(expected, TypeKind.Function) &&
+                c.types.info(expected).asyncFunction;
+            if (c.front.ast.closures[closure as usize].isAsync && !asyncExpected) {
                 return misplacedAsyncClosure(c, span); // only `spawn` takes one in A2a (§40.3)
+            }
+            if (asyncExpected && !c.front.ast.closures[closure as usize].isAsync) {
+                // A sync literal's call is no task (ADR 0375 §2.1).
+                var message = Vector<u8>.create();
+                appendText(mut message, "expected ")?;
+                appendQuotedType(mut message, c, expected)?;
+                appendText(mut message, ", whose call is a task: write the literal 'async (…) => …' (ADR 0375)")?;
+                c.error(typeMismatch(), span.start, span.end, message)?;
+                return c.errorResult(span.start, span.end);
             }
             let value = checkClosure(c, closure, expected, span)?;
             return coerce(c, value, expected, span);

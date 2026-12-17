@@ -530,6 +530,13 @@ fn checkClosureWith(
         c.runOnceLiteral = false;
         return finished;
     }
+    if (!asClosure && literal.isAsync && expectsFunction && c.types.info(expected).asyncFunction) {
+        // An async literal that captures nothing, where an `async fn(…)` is expected (ADR 0375 §2.1): a value of
+        // that type, as a named async fn is.
+        let asyncType = c.types.asyncFunctionTo(parameterTypes.view(), returnType, effects)?;
+        recordAsyncValue(c, function, asyncType)?;
+        return c.expr(HirExpr.Closure(function, emptyRange()), asyncType, span.start, span.end);
+    }
     if (!asClosure) {
         return c.expr(HirExpr.Closure(function, emptyRange()), callableType, span.start, span.end);
     }

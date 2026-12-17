@@ -185,3 +185,9 @@ uses an explicit stack in the executor, sized by the deepest nesting met, so a d
   - corpus `run-pass/async-cancel-nested.cee`: an outer race's loser owns a task set. The set's 8 children and its
     body each wait in a race against a 100 s sleep. All 9 see the cancellation, and it ends in 0.24 s natively and in
     the interpreter. It also passes on 0.10.2, whose full walk was correct, only slow.
+- **Corrected 2026-12-17:** a `spawnSend` child that failed on another worker than its scope's owner visited the
+  scope's list (§3.2), whose tasks are parked on the owner's worker: it took them off that worker's lists and heap from
+  outside, and corrupted both. It also touched the scope after the lock, when another worker's last child could have
+  ended it. Such a worker now sets `cancelled` under the lock, walks its own parked tasks and announces the epoch
+  (§3.3); the owner's worker wakes the listed ones, also when it is busy (every `CEE_POLL_EVERY` resumes).
+  run-pass/adr0038-cancel-across-workers.

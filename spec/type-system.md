@@ -152,6 +152,12 @@ A **package** is the unit of compilation and of naming (ADR 0013, `tooling.md` �
 - Parameters and `const` items are immutable. Assigning to them, or to a `let`, is N0211.
 - An assignment target is a mutable place: a `var` local, or a field (§12), an element (§16.3) or the referent of a
   `borrow mut` (§13.3) reached from one. (In M1 only locals were; a member target was N0216.)
+- A target may also start at an expression whose type is a `borrow mut T` or a `SliceMut<T>`, a call's result most
+  often, followed by fields and indexes (ADR 0388): `g.data().bytes = 5`, `m.getMut(k)?.total += 1`,
+  `rows.slot(i)[0] = x`. The write goes through that reference, which is evaluated first, before the right-hand side,
+  and held until the end of the statement, as `{ let held = g.data(); held.bytes = 5; }` holds it: a right-hand side
+  that borrows its receiver again is N0241. Through a `borrow T` it is N0211. A path that starts at a call returning
+  a value is N0216: the write would go to a temporary that no one could read.
 
 ## 4. Integer literals
 

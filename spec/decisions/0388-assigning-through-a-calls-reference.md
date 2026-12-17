@@ -74,3 +74,15 @@
    **yes**.
 2. Evaluate the target's call before the right-hand side (§4), by the order every place has today? Recommended:
    **yes**; it is the existing rule, stated for the new targets.
+
+## 7. Implementation (2026-12-17)
+
+- `src/check/body.cee`: when an assignment's target is a field, index or dereference path whose base is no place
+  but has a reference type, the base is held in a hidden local and the assignment becomes
+  `{ let held = base; held.path = value; }`, so the base is evaluated before the right-hand side and the borrow
+  checker sees the loan the explicit `let` would make. A shared reference reaches the existing N0211; a call that
+  returns a value gets N0216 with the message of §2.
+- type-system.md §3 states the rule.
+- Tests: `run-pass/adr0388-assign-through-call.cee` (a field, `+=`, an element of an array field, an element of a
+  `SliceMut` result, `?` on an optional reference), `check-fail/adr0388-assign-through-call.cee` (N0216, N0211) and
+  `check-fail/adr0388-assign-through-call-loans.cee` (N0241).

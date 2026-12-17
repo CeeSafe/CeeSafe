@@ -445,7 +445,8 @@ fn checkAssign(
     span: Span,
 ) -> Result<u32, AllocError> {
     let operator = assignOperator(op);
-    let place = resolveAssignmentTarget(c, targetSyntax)?;
+    var prelude = none();
+    let place = resolveAssignmentTarget(c, targetSyntax, mut prelude)?;
     if (place == none()) {
         // Still report errors inside the value; a bare `null` has none, only the missing expected type (N0260).
         let isNull = match (c.front.ast.exprs[unparenthesized(c, valueSyntax) as usize]) {
@@ -476,12 +477,55 @@ fn checkAssign(
             span.start,
             span.end,
         )?;
-        return c.hir.addStmt(HirStmt.Assign(place, 0, combined), span.start, span.end);
+        let assigned = c.hir.addStmt(HirStmt.Assign(place, 0, combined), span.start, span.end)?;
+        return afterPrelude(c, prelude, assigned, span);
     }
     if (operator != 0 && !c.types.isBottom(targetType)) {
         checkOperatorApplies(c, binaryOpOf(operator), targetType, span)?;
     }
-    return c.hir.addStmt(HirStmt.Assign(place, operator, value), span.start, span.end);
+    let assigned = c.hir.addStmt(HirStmt.Assign(place, operator, value), span.start, span.end)?;
+    return afterPrelude(c, prelude, assigned, span);
+}
+
+/// An assignment whose target starts at a reference a call returned (ADR 0388): the block `{ let held = call();
+/// held.field = value; }`, so the reference is evaluated first and lives until the end of the statement.
+fn afterPrelude(c: borrow mut Checker, prelude: u32, assigned: u32, span: Span) -> Result<u32, AllocError> {
+    if (prelude == none()) {
+        return Ok(assigned);
+    }
+    let statements = [prelude, assigned];
+    let list = c.hir.list(statements[..])?;
+    return c.hir.addStmt(HirStmt.Block(list), span.start, span.end);
+}
+
+/// The innermost expression of a field, element and dereference path (`e` in `e.a[i].b`): the place's root when
+/// the path is a place.
+fn pathBase(c: borrow Checker, e: u32) -> u32 => match (c.hir.exprs[e as usize]) {
+    HirExpr.FieldAccess(target, _) => pathBase(c, target),
+    HirExpr.Deref(reference) => pathBase(c, reference),
+    HirExpr.Index(target, _) => pathBase(c, target),
+    _ => e,
+};
+
+/// The path `e` with its base expression replaced by a read of `held` (ADR 0388).
+fn rebasePath(c: borrow mut Checker, e: u32, held: u32) -> Result<u32, AllocError> {
+    let span = c.spanOf(e);
+    let t = c.typeOf(e);
+    match (c.hir.exprs[e as usize]) {
+        HirExpr.FieldAccess(target, field) => {
+            let inner = rebasePath(c, target, held)?;
+            return c.expr(HirExpr.FieldAccess(inner, field), t, span.start, span.end);
+        }
+        HirExpr.Deref(reference) => {
+            let inner = rebasePath(c, reference, held)?;
+            return c.expr(HirExpr.Deref(inner), t, span.start, span.end);
+        }
+        HirExpr.Index(target, index) => {
+            let inner = rebasePath(c, target, held)?;
+            return c.expr(HirExpr.Index(inner, index), t, span.start, span.end);
+        }
+        _ => { return c.expr(HirExpr.LocalRef(held), t, span.start, span.end); }
+    }
 }
 
 fn unparenthesized(c: borrow Checker, e: u32) -> u32 => match (c.front.ast.exprs[e as usize]) {
@@ -503,7 +547,9 @@ fn inDropBlock(c: borrow Checker) -> bool {
 }
 
 /// ResolveAssignmentTarget: the place an assignment writes, or none after reporting why it cannot.
-fn resolveAssignmentTarget(c: borrow mut Checker, target: u32) -> Result<u32, AllocError> {
+/// A target that starts at an expression of type `borrow mut T` or `SliceMut<T>` (a call's result, ADR 0388) is
+/// written through it: the reference is held in a local `prelude` declares, for the statement.
+fn resolveAssignmentTarget(c: borrow mut Checker, target: u32, prelude: borrow mut u32) -> Result<u32, AllocError> {
     let span = c.front.ast.exprSpans[target as usize];
     match (c.front.ast.exprs[target as usize]) {
         ExprNode.Name(name, _) => {
@@ -584,8 +630,34 @@ fn resolveAssignmentTarget(c: borrow mut Checker, target: u32) -> Result<u32, Al
     }
     var place = toPlace(c, value)?;
     if (place == none()) {
+        let base = pathBase(c, value);
+        let baseType = c.typeOf(base);
+        if (base != value && c.types.is(baseType, TypeKind.Reference)) {
+            // `g.data().bytes = 5` (ADR 0388): `{ let held = g.data(); held.bytes = 5; }`. A shared reference is
+            // held too, and the write through it is refused below (N0211), as through a `borrow T` local.
+            let baseSpan = c.spanOf(base);
+            let heldName = c.intern("held")?;
+            let held = c.hir.addLocal(c.function, heldName, baseType, false, false, baseSpan.start, baseSpan.end)?;
+            prelude = c.hir.addStmt(HirStmt.LocalDecl(held, base), baseSpan.start, baseSpan.end)?;
+            let rebased = rebasePath(c, value, held)?;
+            place = toPlace(c, rebased)?;
+        }
+    }
+    if (place == none()) {
         var message = Vector<u8>.create();
-        appendText(mut message, "only variables, their fields, and places reached through references can be assigned")?;
+        let base = pathBase(c, value);
+        let call = match (c.hir.exprs[base as usize]) {
+            HirExpr.Call(_, _) => true,
+            HirExpr.BuiltinCall(_, _) => true,
+            _ => false,
+        };
+        appendText(
+            mut message,
+            if (call &&
+                base !=
+                    value) "this call returns a value, not a reference: a write to it would be lost (type-system.md §3)"
+                else "only variables, their fields, and places reached through references can be assigned",
+        )?;
         c.error(unsupported(), span.start, span.end, message)?;
         return Ok(none());
     }

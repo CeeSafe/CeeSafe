@@ -203,7 +203,7 @@ conversions.
 | `& \| ^` | **unsigned** integer | same | |
 | `<< >>` | left: **unsigned** integer; right: any integer type | left type | amount `< 0` or `≥ bit width` → panic. `>>` is logical |
 | `== !=` | integer or `bool`; also floats, views, pointers, fieldless enums, slices and arrays (§16.2), `String` (its text), and a type `@derive(Equal)` gave equality (§28.7) | `bool` | |
-| `< <= > >=` | integer | `bool` | |
+| `< <= > >=` | integer; also floats (§35.3), and text: `StringView` and `String`, mixed as for `==` (ADR 0383) | `bool` | text compares its bytes in order, as `a.compare(b)` |
 | `&& \|\|` | `bool` | `bool` | short-circuit |
 | unary `-` | **signed** integer | same | `-MIN` → panic |
 | unary `!` | `bool` | `bool` | |
@@ -2608,6 +2608,10 @@ fn main() {
   - `==` and `!=` compare the bytes; so do they between a `String` and a `StringView`, in either order and with a
     string literal (`name == "abc"`, `"abc" == name`), reading the string's text as `name.view()` does (ADR 0251
     §2.6);
+  - `<`, `<=`, `>` and `>=` order the bytes (ADR 0383), between the same operands as `==`: the first byte that
+    differs decides, and a prefix comes before the text it begins. `a < b` is `a.compare(b) < 0`. It is the order of
+    code points, the same on every target, with no locale and no normalisation (`"é" > "z"`, `"Z" < "a"`). Other
+    views (`Slice<u8>`, `ByteStringView`) have no ordering operators (N0207): call `compare`;
   - `Console.write(s)` and `Console.writeLine(s)` print it;
   - searching, trimming, splitting and parsing numbers: §16.6.
 - `for (b in s)` is not defined: iterate over `s.bytes()` (characters come with `String`
@@ -2991,6 +2995,8 @@ fn main() -> i32 {
     `s.bytes()`, and the searches, trims, splits and parsers of §16.6;
   - `==` and `!=` between two strings compare their bytes; so do they between a `String` and a `StringView` (ADR
     0251 §2.6, §22.2) or a `ByteStringView` (ADR 0253 §2.6, §22.5), the string's text lent;
+  - `<`, `<=`, `>` and `>=` order two strings, or a string and a `StringView`, by their bytes, as on views (§22.2,
+    ADR 0383);
   - printing: `Console.writeLine(s)` prints the text of a string, a place or a value. A `String` value that
     is not a place (`make().name`, `a ?? b`, `String.from(t)!`), printed or given for a `StringView` parameter, is
     held to the end of the statement, where it is destroyed, and its text is lent from it (ADR 0115 §2.2).

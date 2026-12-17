@@ -63,3 +63,16 @@
 
 1. Give `StringView` and `String` the four ordering operators, by byte order (§2)? Recommended: **yes**.
 2. Leave `ByteStringView`, `OsStringView`, `CStr` and slices without them? Recommended: **yes**, until asked.
+
+## 7. Implementation (2026-12-17)
+
+- The checker accepts the four operators on two `StringView`s, two `String`s, or a `String` and a `StringView`
+  (`src/check/expr.cee`, the `String` side lent as `==` lends it); `<` on a slice or a `ByteStringView` keeps N0207
+  and its message names `a.compare(b)`. `StringView < u8` is N0207, the operator's mismatch, not N0205 as §5 guessed.
+- The C backend calls a new `ceesafe_str_cmp` in `ceesafe/rt.h` (a `memcmp` over the shorter length, then the
+  lengths), and the interpreter compares the bytes the same way; neither goes through lib/core's `compare`, which
+  gives the same order.
+- Not done: folding two literal operands in a constant's initialiser (§2's last point). Such a comparison is
+  evaluated when the program runs, as before; no request needs it.
+- Tests: `run-pass/adr0383-text-ordering.cee` (expected values from Python's `bytes` comparison) and
+  `check-fail/adr0383-text-ordering.cee`. The book's strings chapter (§8.2) says text is ordered.

@@ -145,7 +145,7 @@ and `i64`.
 |---|---|---|
 | `+ - * / %` | integers, floats | integer overflow stops the program; so does dividing by zero |
 | `& \| ^ << >>` | unsigned integers | a shift by the width or more stops the program |
-| `== != < <= > >=` | integers, floats, `bool` (`==`, `!=`), text (`==`, `!=`) | |
+| `== != < <= > >=` | integers, floats, text (`StringView`, `String`: bytes in order), `bool` (`==`, `!=`) | |
 | `== !=` | enums without payloads; arrays and slices of integers, `bool` or such enums | compare the elements |
 | `&& \|\| !` | `bool` | `&&` and `\|\|` short-circuit |
 | `??` | an optional and a fallback | `o ?? d`: `o`'s value, or `d` when `o` is `null` |

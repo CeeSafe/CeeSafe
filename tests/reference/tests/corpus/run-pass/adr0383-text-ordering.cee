@@ -1,0 +1,64 @@
+// ADR 0383: `<`, `<=`, `>` and `>=` order text by its bytes, on views and on strings, mixed as `==` mixes them.
+fn order(a: StringView, b: StringView) -> i32 => if (a < b) -1 else if (a > b) 1 else 0;
+
+fn main() {
+    let a: StringView = "apple";
+    let b: StringView = "banana";
+    Console.writeLine(a < b);
+    Console.writeLine(a > b);
+    Console.writeLine("app" < a); // a prefix comes first
+    Console.writeLine(a <= "apple");
+    Console.writeLine(a >= "apple");
+    Console.writeLine(a < "apple");
+    Console.writeLine("é" > "z"); // a byte beyond ASCII
+    Console.writeLine("Z" < "a");
+    Console.writeLine("" < "a");
+    Console.writeLine("" <= "");
+    let s = String.from("mysql")!;
+    let t = String.from("pgsql")!;
+    Console.writeLine(s < t);
+    Console.writeLine(s > "mariadb");
+    Console.writeLine("sqlite" >= s);
+    let view: StringView = "mysql";
+    Console.writeLine(s <= view);
+    var names = Vector<StringView>.create();
+    names.push("sqlite")!;
+    names.push("mysql")!;
+    names.push("élan")!;
+    names.push("pgsql")!;
+    names.push("Mysql")!;
+    names.push("my")!;
+    // An insertion sort by the operators.
+    for (i in 1..names.length) {
+        var j = i;
+        while (j > 0 && order(names[j - 1], names[j]) > 0) {
+            let earlier = names[j - 1];
+            names[j - 1] = names[j];
+            names[j] = earlier;
+            j -= 1;
+        }
+    }
+    for (name in names.view()) {
+        Console.writeLine(name);
+    }
+}
+// expect-stdout: true
+// expect-stdout: false
+// expect-stdout: true
+// expect-stdout: true
+// expect-stdout: true
+// expect-stdout: false
+// expect-stdout: true
+// expect-stdout: true
+// expect-stdout: true
+// expect-stdout: true
+// expect-stdout: true
+// expect-stdout: true
+// expect-stdout: true
+// expect-stdout: true
+// expect-stdout: Mysql
+// expect-stdout: my
+// expect-stdout: mysql
+// expect-stdout: pgsql
+// expect-stdout: sqlite
+// expect-stdout: élan

@@ -823,11 +823,14 @@ fn synthBinary(
         return constantConcatenation(c, leftHir, rightHir, span); // ADR 0087 §2.7
     }
     if (c.types.isStringView(lt) && c.types.isStringView(rt)) {
-        if (index != 2 && index != 3) {
+        if (index < 2 || index > 7) { // `==`, `!=`, and `<` `<=` `>` `>=` by byte order (ADR 0383)
             var message = Vector<u8>.create();
             appendText(mut message, "operator '")?;
             appendText(mut message, binaryOpText(op))?;
-            appendText(mut message, "' cannot be applied to type 'StringView'; views compare with '==' and '!='")?;
+            appendText(
+                mut message,
+                "' cannot be applied to type 'StringView'; text compares with '==', '!=', '<', '<=', '>' and '>='",
+            )?;
             if (index == 13) {
                 appendText(
                     mut message,
@@ -837,7 +840,22 @@ fn synthBinary(
             c.error(invalidOperandTypes(), span.start, span.end, message)?;
             return c.errorResult(span.start, span.end);
         }
-        return c.expr(HirExpr.Binary(op, leftHir, rightHir), boolType, span.start, span.end); // compares the bytes
+        return c.expr(HirExpr.Binary(op, leftHir, rightHir), boolType, span.start, span.end); // the bytes, in order
+    }
+    if (index >= 4 && index <= 7) {
+        // Two strings, or a string and a view, order their text (ADR 0383), as `s.view() < v`.
+        let l = sliceOperand(c, leftHir);
+        let r = sliceOperand(c, rightHir);
+        let ls = c.types.isString(c.typeOf(l));
+        let rs = c.types.isString(c.typeOf(r));
+        if ((ls || rs) && (ls || c.types.isStringView(c.typeOf(l))) && (rs || c.types.isStringView(c.typeOf(r)))) {
+            let lv = if (ls) stringText(c, l)? else l;
+            let rv = if (rs) stringText(c, r)? else r;
+            if (c.isBottom(lv) || c.isBottom(rv)) {
+                return c.errorResult(span.start, span.end);
+            }
+            return c.expr(HirExpr.Binary(op, lv, rv), boolType, span.start, span.end);
+        }
     }
     if ((index == 2 || index == 3) && comparableOptionals(c, lt, rt)) {
         return synthOptionalEquality(c, op, leftHir, rightHir, span); // ADR 0138 §3, ADR 0251
@@ -948,6 +966,9 @@ fn checkOperatorApplies(c: borrow mut Checker, op: BinaryOp, typ: u32, span: Spa
                     else if (isComparison(op)) "; vectors are not compared: compare their 'lanes()' (ADR 0333)"
                     else "; vectors have '&', '|', '^' and '~', and methods for the arithmetic (ADR 0333)",
             )?;
+        }
+        if (index >= 4 && index <= 7 && (c.types.isSlice(typ) || isByteStringViewType(c, typ))) {
+            appendText(mut message, "; order the bytes with 'a.compare(b)', negative, zero or positive (ADR 0383)")?;
         }
         if ((index == 2 || index == 3) && (c.types.is(typ, TypeKind.Struct) || c.types.is(typ, TypeKind.Enum))) {
             appendText(

@@ -241,6 +241,7 @@
 - [struct Haptics](#struct-haptics)
 - [struct Contact](#struct-contact)
 - [struct Contacts](#struct-contacts)
+- [struct GoogleAccount](#struct-googleaccount)
 - [enum Permission](#enum-permission)
 - [enum PermissionState](#enum-permissionstate)
 - [struct Permissions](#struct-permissions)
@@ -11315,6 +11316,47 @@ public fn pick(window: borrow mut Window) -> Result<Contact?, WindowError>
 ```
 
 One contact chosen in the system's picker (Android: one of its numbers), or null when the user cancelled.
+
+## struct GoogleAccount
+
+```ceesafe
+public struct GoogleAccount {
+    public name: String;
+    public token: String;
+}
+```
+
+A Google account on the person's phone, and an access token for one of its services (§26.13, ADR 0372): what a
+program sends as `Authorization: Bearer` to Google's web APIs. Android only, where the phone holds the accounts;
+elsewhere `Unsupported` (as on an Android phone without Google's services), and a program signs in on the web.
+
+Google knows the app by its package's name and signing certificate, which are registered as an Android OAuth client
+in the app's Google project; the program has no key or secret.
+
+```
+let scope = "https://www.googleapis.com/auth/drive.appdata";
+match (GoogleAccount.authorize(mut window, scope, "", "")?) {
+    Some(account) => {} // account.name is kept for the next time, account.token is good for about an hour
+    null => {} // cancelled, or refused
+}
+```
+
+### GoogleAccount.authorize
+
+```ceesafe
+public fn authorize(
+    window: borrow mut Window,
+    scope: StringView,
+    account: StringView,
+    stale: StringView,
+) -> Result<GoogleAccount?, WindowError>
+```
+
+A token for `scope` (several are separated by spaces). With an empty `account` the person chooses one in the
+system's chooser; a name kept from an earlier answer is asked without it, and nothing is shown when the person
+has agreed before. `stale` is a token the service no longer took (HTTP 401), or empty: the phone keeps tokens,
+and would give the same one again. Null when the person cancelled. It returns when the person has answered.
+`Resources`: no connection, or Google does not know the app.
 
 ## enum Permission
 

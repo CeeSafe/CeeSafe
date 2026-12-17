@@ -1,7 +1,7 @@
 # ADR 0371 — UDP sockets on CosmoOS
 
-- Status: **Accepted** by the owner, 2026-12-17 ("Yes, I accept ADR 0371"). Implemented on the branch
-  `fix/cosmoos-udp`; not released.
+- Status: **Accepted** by the owner, 2026-12-17 ("Yes, I accept ADR 0371"). Released in
+  0.95.103.
 - Raised by CeeVM (`~/dev/CeeSafeApps/CeeVM`): a Windows guest on a CosmoOS laptop got its address from CeeVM's NAT and
   had no internet, because the NAT's DNS flows open an `AsyncUdpSocket`, which fails on CosmoOS.
 - Scope: the CosmoOS branches of `runtime/hosted/ceesafe_rt_io.c` (`ceesafe_async_udp_bind`, `_send`, `_recv`) and

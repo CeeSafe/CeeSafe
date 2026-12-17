@@ -14,6 +14,9 @@
   controls. MAUI's NativeVideoViewerPage is a page of its own over a native video surface.
 - iOS has AVKit's AVPlayerViewController; macOS AVKit's AVPlayerView; Android a VideoView with a MediaController. A
   first frame: AVFoundation's AVAssetImageGenerator, Android's MediaMetadataRetriever.
+- AVFoundation goes by a file's extension: a video kept under a name without one was no video to it. The runtime reads
+  the file's first box and says the type itself (`AVURLAssetOverrideMIMETypeKey`, iOS 17 and macOS 14; on an earlier
+  macOS the name still decides), for the frame, the player and a `VideoView` (ADR 0335). Android reads the contents.
 - Windows and Linux open the file in the system's player already (`Launcher.openFile`, ADR 0268).
 
 ## 2. Decision

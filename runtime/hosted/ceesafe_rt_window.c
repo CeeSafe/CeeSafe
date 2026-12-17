@@ -52,6 +52,56 @@
 #include <stdlib.h>
 #include <string.h>
 
+#if defined(__APPLE__)
+#include <dlfcn.h>
+
+/* The AVURLAsset of the video at `path`, whose file URL is `url` (autoreleased), or NULL. AVFoundation goes by a file's
+   extension alone, so a video kept under a name without one (an id) was no video to it. A file that begins as an MP4
+   or a QuickTime movie does is said to be one (AVURLAssetOverrideMIMETypeKey: iOS 17, macOS 14; before them its name
+   decides). */
+__attribute__((unused)) static void *cee_movie_asset(const void *url, const char *path) {
+    void (*send)(void) = (void (*)(void))dlsym(RTLD_DEFAULT, "objc_msgSend");
+    void *(*cls)(const char *) = (void *(*)(const char *))dlsym(RTLD_DEFAULT, "objc_getClass");
+    void *(*sel)(const char *) = (void *(*)(const char *))dlsym(RTLD_DEFAULT, "sel_registerName");
+    if (url == NULL || send == NULL || cls == NULL || sel == NULL || cls("AVURLAsset") == NULL) {
+        return NULL;
+    }
+    void *options = NULL;
+    void **key = (void **)dlsym(RTLD_DEFAULT, "AVURLAssetOverrideMIMETypeKey");
+    FILE *f = key != NULL && *key != NULL ? fopen(path, "rb") : NULL;
+    if (f != NULL) {
+        /* Its first box's kind, after the box's length: ISO/IEC 14496-12 §4.3, or QuickTime's. */
+        char head[8];
+        if (fread(head, 1, sizeof head, f) == sizeof head) {
+            static const char *const kinds[] = {"ftyp", "moov", "mdat", "wide", "free", "skip"};
+            for (size_t k = 0; k < sizeof kinds / sizeof kinds[0]; k++) {
+                if (memcmp(head + 4, kinds[k], 4) == 0) {
+                    void *type = ((void *(*)(void *, void *, const char *))send)(
+                        cls("NSString"), sel("stringWithUTF8String:"), k == 0 ? "video/mp4" : "video/quicktime");
+                    options = ((void *(*)(void *, void *, void *, void *))send)(
+                        cls("NSDictionary"), sel("dictionaryWithObject:forKey:"), type, *key);
+                    break;
+                }
+            }
+        }
+        (void)fclose(f);
+    }
+    return ((void *(*)(void *, void *, const void *, void *))send)(cls("AVURLAsset"), sel("URLAssetWithURL:options:"),
+                                                                    url, options);
+}
+
+/* An AVPlayerItem of the video at `path` (cee_movie_asset), or NULL. */
+__attribute__((unused)) static void *cee_movie_item(void *url, const char *path) {
+    void (*send)(void) = (void (*)(void))dlsym(RTLD_DEFAULT, "objc_msgSend");
+    void *(*cls)(const char *) = (void *(*)(const char *))dlsym(RTLD_DEFAULT, "objc_getClass");
+    void *(*sel)(const char *) = (void *(*)(const char *))dlsym(RTLD_DEFAULT, "sel_registerName");
+    void *asset = cee_movie_asset(url, path);
+    return asset != NULL ? ((void *(*)(void *, void *, void *))send)(cls("AVPlayerItem"),
+                                                                     sel("playerItemWithAsset:"), asset)
+                         : NULL;
+}
+#endif
+
 /* WindowError's numbers (lib/std/window.cee). */
 #define CEE_WINDOW_UNSUPPORTED 1
 #define CEE_WINDOW_NO_DISPLAY 2
@@ -5599,7 +5649,8 @@ static int32_t cee_native_video(struct cee_window *w, const char *path) {
                 session, cee_ios_sel("setActive:error:"), 1, NULL);
         }
         cee_id player = ((cee_id(*)(cee_id, cee_sel, cee_id))cee_uikit.send)(cee_ios_cls("AVPlayer"),
-                                                                            cee_ios_sel("playerWithURL:"), url);
+                                                                            cee_ios_sel("playerWithPlayerItem:"),
+                                                                            (cee_id)cee_movie_item(url, path));
         cee_id shown = cee_ios_send(cee_ios_send(cee_ios_cls("AVPlayerViewController"), "alloc"), "init");
         if (player == NULL || shown == NULL) {
             result = -CEE_WINDOW_RESOURCES;
@@ -9313,7 +9364,8 @@ static int32_t cee_native_video(struct cee_window *w, const char *path) {
     int32_t result = 0;
     cee_id url = cee_mac_existing_file(path);
     cee_id player = url != NULL ? ((cee_id(*)(cee_id, cee_sel, cee_id))cee_objc.send)(
-                                      cee_mac_cls("AVPlayer"), cee_mac_sel("playerWithURL:"), url)
+                                      cee_mac_cls("AVPlayer"), cee_mac_sel("playerWithPlayerItem:"),
+                                      (cee_id)cee_movie_item(url, path))
                                 : NULL;
     if (url == NULL) {
         result = -CEE_WINDOW_RESOURCES; /* no file there */
@@ -34513,7 +34565,7 @@ static int cee_vview_native_open(struct cee_vview *v, const char *path) {
         return -CEE_WINDOW_UNSUPPORTED;
     }
     cee_av_id url = cee_av_url(path);
-    cee_av_id item = url != NULL ? cee_av_msg_id(cee_av.cls("AVPlayerItem"), "playerItemWithURL:", url) : NULL;
+    cee_av_id item = url != NULL ? (cee_av_id)cee_movie_item(url, path) : NULL;
     cee_av_id player = item != NULL ? cee_av_msg_id(cee_av.cls("AVPlayer"), "playerWithPlayerItem:", item) : NULL;
     cee_av_id layer = player != NULL ? cee_av_msg_id(cee_av.cls("AVPlayerLayer"), "playerLayerWithPlayer:", player)
                                      : NULL;

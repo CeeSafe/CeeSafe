@@ -836,11 +836,11 @@ fn passReceiver(
             }
         }
         _ => {
-            // A view's interface method takes the view by value (ADR 0253 §2.2), not what it refers to.
-            argument = if (isViewImplTarget(c, structType) && c.typeOf(receiver) == structType) receiver else autoDeref(
-                c,
-                receiver,
-            )?;
+            // `this` by value is the impl's type itself (§13.2): the receiver is read through references and boxes
+            // until it is one, and no further. A view's interface method takes the view by value (ADR 0253 §2.2), not
+            // what it refers to; a `String` or a `Vector<T>` is moved as it is, not read through to its `str` or
+            // slice (which left the moved value to be dropped again).
+            argument = receiverThroughReferences(c, receiver, structType)?;
         }
     }
     if (c.isBottom(argument)) {
@@ -862,6 +862,24 @@ fn passReceiver(
         return c.errorResult(span.start, span.end);
     }
     return checkUserCallWith(c, function, arguments, span, argument);
+}
+
+/// The by-value receiver of an impl method on `structType` (§13.2): `receiver` read through references and boxes until
+/// it is a `structType`, and no further, or as far as they go if it never is one.
+fn receiverThroughReferences(c: borrow mut Checker, receiver: u32, structType: u32) -> Result<u32, AllocError> {
+    var value = receiver;
+    loop {
+        let t = c.typeOf(value);
+        if (t == structType) {
+            return Ok(value);
+        }
+        let readThrough = (c.types.is(t, TypeKind.Reference) && !c.types.isClosure(t)) || c.types.is(t, TypeKind.Box);
+        if (!readThrough) {
+            return autoDeref(c, value);
+        }
+        let span = c.spanOf(value);
+        value = c.expr(HirExpr.Deref(value), c.types.info(t).pointee, span.start, span.end)?;
+    }
 }
 
 /// Type arguments written on a call of a function that has none of its own (ADR 0064 §1): N0209, reported here.

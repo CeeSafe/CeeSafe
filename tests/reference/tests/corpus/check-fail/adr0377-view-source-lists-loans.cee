@@ -1,0 +1,19 @@
+// ADR 0377: the view a `borrow(a, b) StringView` function returns comes from the parameters it names, and lasts as
+// long as they do: returning another parameter's view, or keeping the result past the string it was borrowed from,
+// is an error.
+struct Manifest {
+    names: Vector<String>;
+}
+
+fn key(manifest: borrow Manifest, key: StringView) -> borrow(manifest) StringView => key; // error[N0245]
+
+fn pick(a: StringView, b: StringView, first: bool) -> borrow(a, b) StringView => if (first) a else b;
+
+fn main() {
+    var kept: StringView = "";
+    {
+        let text = String.from("owned")!;
+        kept = pick(text.view(), "static", true);
+    } // error[N0243]
+    Console.writeLine(kept);
+}

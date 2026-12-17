@@ -687,6 +687,13 @@ N0243 (out of scope or temporary dropped while borrowed).
   `borrow mut` result naming a shared parameter. After `borrow`, a `(` begins a source list only when it holds
   names separated by commas and a type follows the `)`; otherwise it begins a parenthesised type (M11, §22.1), so
   `borrow (T?)` is a reference to an optional and `borrow(a) (T?)` names a source.
+- Before a view type (`StringView`, `Slice<T>`, `SliceMut<T>`), a source list names the view's sources (ADR 0377):
+  `fn pick(a: StringView, b: StringView, first: bool) -> borrow(a, b) StringView` returns a `StringView` borrowed
+  from `a` or `b`, as `fn pick<region r>(a: StringView<r>, b: StringView<r>, first: bool) -> StringView<r>` does; it
+  is not a reference to a view (which `borrow StringView` alone still is, N0246). A `SliceMut<T>` result names
+  `borrow mut` or `SliceMut` parameters (N0245). The list is the result's only: a view inside another type
+  (`Result<StringView, E>`) takes a region parameter (§25.6). N0245 on a view result names this form, and its fix
+  writes the list with every reference parameter.
 - The body may only return references derived from the named parameters (N0245). A reference to
   a local or temporary of the function is N0244.
 - A value read through a local reference made from a parameter (`for (pair in this.pairs) { return pair.value; }`,

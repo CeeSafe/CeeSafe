@@ -106,3 +106,15 @@ fn file<region r>(manifest: borrow(r) Manifest, key: StringView) -> StringView<r
 2. Change N0245's message on a view result to name that form (§2.2)? Recommended: **yes**.
 3. Also allow parameter names as region arguments (`StringView<a>`, inside other types)? Recommended: **no, not now**;
    region parameters serve the nested case, and the message names them.
+
+## 7. Implementation (2026-12-17)
+
+- `src/check/references.cee`: a source list before `StringView`, `Slice<T>` or `SliceMut<T>` in a return type is the
+  view itself, and its names are read as any result's sources, so the body's returns and the callers' loans are
+  checked as for `borrow(a, b) T`. `ByteStringView`, `OsStringView` and `CStr` (library structs, not reference
+  types) are not covered: a source list before them is refused as before.
+- N0245 on a view result names `-> borrow(a, b) StringView` with the function's reference parameters, and its fix
+  writes the list (not offered for a `SliceMut` result when a reference parameter is shared); tooling.md §5.2 lists it.
+- type-system.md §13.5; the guide's ownership page; the book's regions chapter (§10.3).
+- Tests: `run-pass/adr0377-view-source-lists.cee`, `check-fail/adr0377-view-source-lists.cee` (N0245, N0246) and
+  `check-fail/adr0377-view-source-lists-loans.cee` (N0245 for a parameter not named, N0243).

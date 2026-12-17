@@ -7411,8 +7411,36 @@ static void cee_msg_header(cee_msg_op *m, uint32_t count, bool receiving) {
 /* A readiness step of a datagram send: one sendmsg, or the wait for writability. */
 static int64_t cee_ready_sendmsg(cee_msg_op *m, int32_t fd, uint32_t count) {
 #if defined(CEE_COSMOOS)
-    (void)m; (void)fd; (void)count;
-    return -(int64_t)EOPNOTSUPP;
+    /* ADR 0371: SYS_sendto takes one buffer, so a datagram of several parts is joined first. */
+    uint64_t total = cee_msg_total(m, count);
+    if (total > 65535u) {
+        return -(int64_t)EMSGSIZE;
+    }
+    const uint8_t *data = m->parts[0].base;
+    uint8_t *joined = NULL;
+    if (count > 1u) {
+        joined = (uint8_t *)ceesafe_platform_alloc(total > 0u ? (size_t)total : 1u);
+        if (joined == NULL) {
+            return -(int64_t)ENOMEM;
+        }
+        uint64_t at = 0;
+        for (uint32_t k = 0; k < count; k++) {
+            if (m->parts[k].len > 0u) {
+                memcpy(joined + at, m->parts[k].base, (size_t)m->parts[k].len);
+            }
+            at += m->parts[k].len;
+        }
+        data = joined;
+    }
+    long n = cosmo_syscall5(SYS_sendto, fd, data, (size_t)total, m->name, m->datagram.name_length);
+    if (joined != NULL) {
+        ceesafe_platform_free(joined);
+    }
+    if (n == -(long)EAGAIN) {
+        ceesafe_async_wait_writable(fd);
+        return CEE_ASYNC_PENDING;
+    }
+    return (int64_t)n;
 #elif defined(_WIN32)
     SOCKET s = (SOCKET)ceesafe_socket_handle(fd);
     if (s == INVALID_SOCKET) {
@@ -7527,8 +7555,13 @@ int64_t ceesafe_async_op_sendmsg(void *op, int32_t fd, uint32_t count) {
 /* A readiness step of a receive: one recvmsg, or the wait for readability. */
 static int64_t cee_ready_recvmsg(cee_msg_op *m, int32_t fd) {
 #if defined(CEE_COSMOOS)
-    (void)m; (void)fd;
-    return -(int64_t)EOPNOTSUPP;
+    size_t from = sizeof m->name;
+    long n = cosmo_syscall5(SYS_recvfrom, fd, m->parts[0].base, (size_t)m->parts[0].len, m->name, &from);
+    if (n == -(long)EAGAIN) {
+        ceesafe_async_wait_readable(fd);
+        return CEE_ASYNC_PENDING;
+    }
+    return (int64_t)n;
 #elif defined(_WIN32)
     SOCKET s = (SOCKET)ceesafe_socket_handle(fd);
     if (s == INVALID_SOCKET) {

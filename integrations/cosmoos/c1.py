@@ -44,7 +44,10 @@ CEESAFE_ROOT = Path(__file__).resolve().parents[2]
 C1_DIR = Path(__file__).resolve().parent / "c1"
 CORPUS_DIR = CEESAFE_ROOT / "tests" / "reference" / "tests" / "corpus"  # CeeSafe's corpus
 # A program that uses async sockets (lib/std/async.cee), which CosmoOS userland does not have (ADR 0040).
-SOCKETS = re.compile(r"\bAsyncTcp|\bAsyncSockets\b")
+SOCKETS = re.compile(r"\bAsyncTcp|\bAsyncUdp|\bAsyncSockets\b")
+# Programs that ask for what CosmoOS does not have, not run there: async-udp wants a datagram's local address and the mark
+# of a truncated one (ADR 0371 §2); async-udp-plain covers the rest.
+UNSUPPORTED = {"async-udp"}
 # The compiler under test: $CEESAFEC, else the tree's out/ceesafec (built by tools/bootstrap_release.sh or by itself).
 CEESAFEC = Path(os.environ.get("CEESAFEC", CEESAFE_ROOT / "out" / "ceesafec")).resolve()
 PROMPT = b"\ncosmo$ "
@@ -308,6 +311,7 @@ def main():
                         help="also build and run the corpus's run-pass and run-fail in the guest")
     parser.add_argument("--sockets", action="store_true",
                         help="with --corpus, the programs with async sockets too: a CosmoOS with SYS_poll (ADR 0353)")
+    parser.add_argument("--only", metavar="REGEX", help="with --corpus, only the programs whose names match")
     args = parser.parse_args()
 
     root = args.cosmoos.resolve()
@@ -335,6 +339,11 @@ def main():
     if args.corpus:
         for kind in ("run-pass", "run-fail"):
             for source in sorted((CORPUS_DIR / kind).glob("*.cee")):
+                if args.only and not re.search(args.only, source.stem):
+                    continue
+                if source.stem in UNSUPPORTED:
+                    log(f"not run, unsupported on CosmoOS: {kind}/{source.name}")
+                    continue
                 if not args.sockets and SOCKETS.search(source.read_text(encoding="utf-8")):
                     skipped.append(f"{kind}/{source.name}")
                     continue

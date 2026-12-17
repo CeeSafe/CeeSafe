@@ -1,0 +1,165 @@
+// AsyncUdpSocket with no more than every host has, CosmoOS included (ADR 0371): no local address and no truncation asked
+// for, which async-udp.cee covers. IPv4 and IPv6 loopback, the peer, an empty datagram, one of two parts, segments, a
+// receive that waits for its datagram, one that times out, and the options CosmoOS refuses left alone.
+
+fn io<T>(r: Result<T, IoError>) -> Result<T, AsyncError> => match (r) {
+    Ok(v) => Ok(v),
+    Err(e) => Err(AsyncError.Io(e)),
+};
+
+fn fnv(bytes: Slice<u8>) -> u64 {
+    var x: u32 = 2166136261;
+    for (b in bytes) {
+        x = truncate<u32>((x ^ (b as u32)) as u64 * 16777619);
+    }
+    return x as u64;
+}
+
+/// The case's bytes: byte i is (7 i + case) mod 251.
+fn content(case: u32, total: usize) -> Result<Vector<u8>, AsyncError> {
+    var v = Vector<u8>.create();
+    for (i in 0..total) {
+        match (v.push(truncate<u8>((7 * i as u64 + case as u64) % 251))) {
+            Ok() => {}
+            Err(_) => { return Err(AsyncError.Io(IoError.OutOfMemory)); }
+        }
+    }
+    return Ok(v);
+}
+
+fn same(a: SocketAddress, b: SocketAddress) -> bool {
+    match (a) {
+        SocketAddress.V4(x, p) => {
+            match (b) {
+                SocketAddress.V4(y, q) => {
+                    return p == q && x[0] == y[0] && x[1] == y[1] && x[2] == y[2] && x[3] == y[3];
+                }
+                _ => { return false; }
+            }
+        }
+        SocketAddress.V6(x, p, s) => {
+            match (b) {
+                SocketAddress.V6(y, q, t) => {
+                    var equal = p == q && s == t;
+                    for (k in 0..16usize) {
+                        if (x[k] != y[k]) {
+                            equal = false;
+                        }
+                    }
+                    return equal;
+                }
+                _ => { return false; }
+            }
+        }
+    }
+}
+
+fn line(out: borrow mut String, length: usize, hash: u64) {
+    out.add().number(length as u64).text(" ").number(hash).text("\n").done()!;
+}
+
+fn say(out: borrow mut String, what: StringView) {
+    out.add().text(what).text("\n").done()!;
+}
+
+fn truth(b: bool) -> StringView => if (b) "true" else "false";
+
+async fn pair(loopback: SocketAddress, loopback2: SocketAddress, out: borrow mut String) -> Result<void, AsyncError> {
+    let a = io(AsyncUdpSocket.bind(loopback, UdpOptions.defaults()))?;
+    let b = io(AsyncUdpSocket.bind(loopback2, UdpOptions.defaults()))?;
+    let aAddress = io(a.localAddress())?;
+    let bAddress = io(b.localAddress())?;
+    var buffer = [0u8; 4096];
+
+    let first = content(0, 100)?;
+    await b.sendTo(first.view(), aAddress)?;
+    let got = await a.recvFrom(mut buffer[..])?;
+    line(mut out, got.length, fnv(buffer[0..got.length]));
+    say(mut out, truth(same(got.from, bAddress)));
+
+    let none = first.view();
+    await b.sendTo(none[0..0], aAddress)?;
+    let empty = await a.recvFrom(mut buffer[..])?;
+    line(mut out, empty.length, fnv(buffer[0..empty.length]));
+
+    // Two parts: one datagram, then three segments that cross them.
+    let whole = content(4, 2500)?;
+    let all = whole.view();
+    for (segment in [0u16, 1000][..]) {
+        let parts = match (IoParts.of(all[0..700]).then(all[700..2500])) {
+            Some(p) => p,
+            null => { return Err(AsyncError.Io(IoError.InvalidInput)); }
+        };
+        let message = UdpMessage { parts: parts, to: aAddress, from: null, ecn: 0, segmentSize: segment };
+        let sent = await b.sendMsg(borrow message)?;
+        out.add().number(sent as u64).text("\n").done()!;
+        for (_k in 0..(if (segment == 0) 1 else 3)) {
+            let piece = await a.recvFrom(mut buffer[..])?;
+            line(mut out, piece.length, fnv(buffer[0..piece.length]));
+        }
+    }
+
+    // A receive that waits: the datagram is sent 50 ms after it began.
+    let both: Result<Raced<bool>, AsyncError> = await Async.race(
+        async () => {
+            let late = await a.recvFrom(mut buffer[..])?;
+            line(mut out, late.length, fnv(buffer[0..late.length]));
+            return Ok(true);
+        },
+        async () => {
+            await Timer.sleep(50)?;
+            await b.sendTo(first.view(), aAddress)?;
+            await Timer.sleep(5000)?;
+            return Ok(false);
+        },
+    );
+    say(mut out, truth(both?.value));
+
+    match (await Async.timeout(50, AsyncError.TimedOut, async () => await a.recvFrom(mut buffer[..]))) {
+        Ok(_) => { say(mut out, "a datagram from nowhere"); }
+        Err(_) => { say(mut out, "timed out"); }
+    }
+    return Ok();
+}
+
+async fn run(out: borrow mut String) -> Result<void, AsyncError> {
+    await pair(SocketAddresses.v4Loopback(0), SocketAddresses.v4Loopback(0), mut out)?;
+    await pair(SocketAddresses.v6Loopback(0), SocketAddresses.v6Loopback(0), mut out)?;
+    return Ok();
+}
+
+fn main() {
+    var out = String.create();
+    let result = Async.run(run(mut out));
+    Console.write(out.view());
+    match (result) {
+        Ok() => { Console.writeLine("done"); }
+        Err(AsyncError.Io(e)) => { Console.writeLine(e.message()); }
+        Err(_) => { Console.writeLine("failed"); }
+    }
+}
+// expect-stdout: 100 3408729937
+// expect-stdout: true
+// expect-stdout: 0 2166136261
+// expect-stdout: 2500
+// expect-stdout: 2500 2814034010
+// expect-stdout: 2500
+// expect-stdout: 1000 2003083805
+// expect-stdout: 1000 1276381397
+// expect-stdout: 500 2247404802
+// expect-stdout: 100 3408729937
+// expect-stdout: true
+// expect-stdout: timed out
+// expect-stdout: 100 3408729937
+// expect-stdout: true
+// expect-stdout: 0 2166136261
+// expect-stdout: 2500
+// expect-stdout: 2500 2814034010
+// expect-stdout: 2500
+// expect-stdout: 1000 2003083805
+// expect-stdout: 1000 1276381397
+// expect-stdout: 500 2247404802
+// expect-stdout: 100 3408729937
+// expect-stdout: true
+// expect-stdout: timed out
+// expect-stdout: done

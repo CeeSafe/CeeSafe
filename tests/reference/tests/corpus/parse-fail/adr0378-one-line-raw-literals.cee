@@ -1,0 +1,6 @@
+// ADR 0378 §2.2: a one-line raw literal may not be empty or end with `"`, and needs its closing `"""` on its line.
+fn f() {
+    let a = """"""; // error[N0011]
+    let b = """a""""; // error[N0011]
+    let c = """no end; // error[N0005] // error[N0100] (the statement has no `;`)
+}

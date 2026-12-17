@@ -22,9 +22,10 @@
       ]
     },
     "raw-strings": {
-      "name": "string.quoted.triple.ceesafe",
-      "begin": "\"\"\"",
-      "end": "^\\s*\"\"\""
+      "patterns": [
+        { "name": "string.quoted.triple.ceesafe", "match": "\"\"\"(?=[ \\t]*[^ \\t\\r\\n]).*?\"\"\"" },
+        { "name": "string.quoted.triple.ceesafe", "begin": "\"\"\"", "end": "^\\s*\"\"\"" }
+      ]
     },
     "strings": {
       "name": "string.quoted.double.ceesafe",

@@ -1,9 +1,7 @@
-// N0011 (grammar.md §1.6, ADR 0074 §2.6): text after the opening `"""`, and a content line indented less than the
-// closing line. Each annotation is part of the literal's text, on the line it is reported for.
+// N0011 (grammar.md §1.6, ADR 0074 §2.6): a content line indented less than the closing line. Each annotation is
+// part of the literal's text, on the line it is reported for. (Text after an opening `"""` makes a one-line raw
+// literal, ADR 0378: parse-fail/adr0378-one-line-raw-literals.cee.)
 fn f() {
-    let a = """ text // error[N0011]@17
-        x
-        """;
     let b = """
         fine
 

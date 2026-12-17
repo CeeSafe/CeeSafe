@@ -74,6 +74,6 @@ run code in a sandbox. The specification is embedded in `ceesafec`, so its answe
 - Look a name up before deciding it does not exist: MCP `ceesafe_api` (`TextWriter.decimal`, `Process.argument`), or
   the guide's built-in types page and the lib/core and lib/std API pages. A "did you mean" in an error names the real one.
 - A lookup that may find nothing is an optional (`Process.argument(i)`, `StringView.fromUtf8(b)`): `Some`/`null`.
-- Some keywords read like names (`own`, `type`, `move`, `drop`, `where`); async code uses `AsyncConsole`, not `Console`.
+- Some keywords read like names (`type`, `move`, `in`, `static`, `yield`); async code uses `AsyncConsole`, not `Console`.
 
 <!--CEESAFE END-->

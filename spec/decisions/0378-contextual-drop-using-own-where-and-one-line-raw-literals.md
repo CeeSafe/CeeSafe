@@ -108,3 +108,19 @@
 2. Keep `own` and `where` as contextual keywords for later features, and correct language-spec.md §3's claim that
    `own T` is accepted? Recommended: **yes**.
 3. Add one-line raw literals (§2.2)? Recommended: **yes**.
+
+## 7. Implementation (2026-12-17)
+
+- The lexer (`src/syntax/lexer.cee`, `resolveDeclarationWords`) decides the four words from the next token, as ADR
+  0370's; after `struct`, `enum`, `interface`, `type` and `namespace` they stay keywords, so an item named by one is
+  N0100 as before. `lexOneLineRawString` reads a one-line raw literal; the multi-line form is unchanged.
+- grammar.md §1.3 and §1.6; language-spec.md §3 now says `own` is reserved, not accepted; the guide for agents and
+  the agents' template (AGENTS.md) no longer list the four as reserved names.
+- The formatter keeps a one-line raw literal on its line as any string token.
+- The Tree-sitter scanner reads a one-line raw literal, and a field may be named `drop` (grammar regenerated with
+  tree-sitter-cli 0.27.2; `tools/tree_sitter_check.py --highlights`: 936 files, 0 problems); the TextMate grammar
+  matches a one-line raw literal (a case in `editors/vscode/test/grammar.test.mjs`). Zed's grammar `rev`
+  (editors/zed/extension.toml) is to move to a commit with this grammar when it is released.
+- Tests: `run-pass/adr0378-contextual-words.cee`, `parse-fail/adr0378-contextual-words.cee`,
+  `parse-fail/adr0378-one-line-raw-literals.cee`; `parse-fail/raw-string-layout.cee` and
+  `parse-fail/adr0352-interpolation.cee` changed, since text after an opening `"""` is now a one-line literal.

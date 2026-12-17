@@ -195,10 +195,14 @@ module.exports = grammar({
       seq(
         repeat($.attribute),
         optional($.visibility_modifier),
-        // `import`, `public`, `internal` and `private` are names where no declaration begins with them (ADR 0370).
-        // Elsewhere the lexer, which looks only for the tokens valid where it is, already reads them as names; here a
-        // visibility could begin the member, so the field's name takes them by name.
-        field("name", choice($.identifier, alias(choice("import", "public", "internal", "private"), $.identifier))),
+        // `import`, `public`, `internal` and `private` are names where no declaration begins with them (ADR 0370),
+        // and so is `drop` where no drop block begins (ADR 0378). Elsewhere the lexer, which looks only for the
+        // tokens valid where it is, already reads them as names; here a visibility or a drop block could begin the
+        // member, so the field's name takes them by name.
+        field(
+          "name",
+          choice($.identifier, alias(choice("import", "public", "internal", "private", "drop"), $.identifier)),
+        ),
         ":",
         field("type", $._type),
         ";",

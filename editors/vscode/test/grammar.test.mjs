@@ -84,6 +84,12 @@ describe("ceesafe.tmLanguage.json", () => {
     expect(all[3]).toEqual([["fn", "keyword.declaration.ceesafe"]]);
   });
 
+  test("a raw literal on one line ends on it (ADR 0378)", () => {
+    const line = 'let j = """{"a": "b\\"}"""; // c';
+    expect(scopeOf(line, '"""{"a": "b\\"}"""')).toBe("string.quoted.triple.ceesafe");
+    expect(scopeOf(line, "// c")).toBe("comment.line.double-slash.ceesafe");
+  });
+
   test("comments", () => {
     expect(scopeOf("/// Docs.", "/// Docs.")).toBe("comment.line.documentation.ceesafe");
     expect(scopeOf("x(); // later", "// later")).toBe("comment.line.double-slash.ceesafe");

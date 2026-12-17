@@ -1,6 +1,6 @@
 // ADR 0352 §2.1: `$"…"` is a one-line literal (a `$` before a raw literal is N0100), and a value: where only a plain
-// literal stands, an `extern` ABI or a pattern, it is N0100. (The raw literal's N0011 is this file's: the comment
-// that says what is expected follows its opening `"""`, which must end its line.)
+// literal stands, an `extern` ABI or a pattern, it is N0100. (The raw literal after the `$` is a one-line one, ADR
+// 0378, so that the comment that says what is expected can follow it.)
 
 extern $"C" { // error[N0100]
     fn abs(x: i32) -> i32;
@@ -12,8 +12,5 @@ fn main() {
         $"a" => {} // error[N0100]
         _ => {}
     }
-    let t = $""" // error[N0100] // error[N0011]
-        two
-        lines
-        """;
+    let t = $"""two"""; // error[N0100]
 }

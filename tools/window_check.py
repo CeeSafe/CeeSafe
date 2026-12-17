@@ -1954,7 +1954,7 @@ fn main() -> i32 {
     show("several", MediaPicker.pick(mut window, true, true, 3));
     show("cancelled", MediaPicker.pick(mut window, true, true, 3));
     show("neither", MediaPicker.pick(mut window, false, false, 1));
-    match (MediaPicker.capture(mut window, MediaKind.Video)) {
+    match (MediaPicker.captureVideo(mut window, 60)) {
         Ok(Some(item)) => { Console.write("captured "); Console.writeLine(item.path.view()); }
         Ok(null) => { Console.writeLine("captured nothing"); }
         Err(_) => { Console.writeLine("capture error"); }
@@ -4057,6 +4057,19 @@ fn main() -> i32 {
         Err(IoError.Unsupported) => { Console.writeLine("no frames"); }
         Err(_) => { Console.writeLine("frame error"); }
     }
+    // Its length, and a smaller one (ADR 0374): the same.
+    match (VideoFile.milliseconds("none.mp4")) {
+        Ok(_) => { Console.writeLine("a length"); }
+        Err(IoError.NotFound) => { Console.writeLine("no such video"); }
+        Err(IoError.Unsupported) => { Console.writeLine("no lengths"); }
+        Err(_) => { Console.writeLine("length error"); }
+    }
+    match (VideoFile.shrink("none.mp4", "less.mp4", 1280, 0)) {
+        Ok() => { Console.writeLine("a smaller one"); }
+        Err(IoError.NotFound) => { Console.writeLine("no such video"); }
+        Err(IoError.Unsupported) => { Console.writeLine("none smaller"); }
+        Err(_) => { Console.writeLine("shrink error"); }
+    }
     return 0;
 }
 """
@@ -4095,7 +4108,25 @@ fn main() {
             Err(IoError.InvalidInput) => { Console.writeLine(": no video"); }
             Err(_) => { Console.writeLine(": error"); }
         }
+        // Its length, and its first second made anew, read again (ADR 0374).
+        match (VideoFile.milliseconds(name)) {
+            Ok(length) => { Console.writeLine(if (length == 1000) "  a second" else "  another length"); }
+            Err(IoError.InvalidInput) => { Console.writeLine("  none"); }
+            Err(_) => { Console.writeLine("  error"); }
+        }
+        match (VideoFile.shrink(name, "again", 1280, 1)) {
+            Ok() => {
+                let well = match (VideoFile.milliseconds("again")) {
+                    Ok(length) => length > 0 && length <= 1100,
+                    Err(_) => false,
+                };
+                Console.writeLine(if (well) "  made anew" else "  made wrong");
+            }
+            Err(IoError.InvalidInput) => { Console.writeLine("  no video"); }
+            Err(_) => { Console.writeLine("  not made"); }
+        }
     }
+    Console.writeLine(if (VideoFile.shrink("red", "red", 1280, 0) is Err(IoError.InvalidInput)) "itself refused" else "itself");
 }
 """
 
@@ -4247,7 +4278,8 @@ def main():
         # A program that only plays a sound, with no window (ADR 0272): it links the window runtime too.
         _, sound = build(compiler, SOUND_ONLY, work, "sound")
         r = subprocess.run([sound], capture_output=True, text=True, timeout=60, cwd=work)
-        want = "no such sound\nno such video" if sys.platform == "darwin" else "no player\nno frames"
+        want = ("no such sound" + "\nno such video" * 3 if sys.platform == "darwin"
+                else "no player\nno frames\nno lengths\nnone smaller")
         if r.returncode != 0 or r.stdout.strip() != want:
             problems.append(f"a sound without a window: expected {want!r}, got {r.stdout.strip()!r} (status {r.returncode})")
         if sys.platform == "darwin":
@@ -4258,7 +4290,8 @@ def main():
             with open(os.path.join(work, "text"), "w", encoding="utf-8") as f:
                 f.write("not a video")
             r = subprocess.run([names], capture_output=True, text=True, timeout=60, cwd=work)
-            want = "red.mp4: 32x32\nred: 32x32\ntext: no video"
+            want = ("red.mp4: 32x32\n  a second\n  made anew\nred: 32x32\n  a second\n  made anew\n"
+                    "text: no video\n  none\n  no video\nitself refused")
             if r.returncode != 0 or r.stdout.strip() != want:
                 problems.append(f"videos by name: expected {want!r}, got {r.stdout.strip()!r} (status {r.returncode})")
         # The desktop's sound alone (ADR 0282): it links the window runtime too. On macOS it starts or is refused (the

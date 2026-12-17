@@ -23,6 +23,17 @@ extern "C" {
         w: *mut u32,
         h: *mut u32,
     ) -> i32;
+    @effects(sleep, alloc)
+    fn ceesafe_image_video_length(from: *u8, fromLength: u64, milliseconds: *mut u64) -> i32;
+    @effects(sleep, alloc)
+    fn ceesafe_image_video_shrink(
+        from: *u8,
+        fromLength: u64,
+        to: *u8,
+        toLength: u64,
+        longest: u32,
+        most: u32,
+    ) -> i32;
 }
 
 /// A photo's size in pixels, as `PhotoFile.shrink` wrote it.
@@ -86,12 +97,58 @@ public struct PhotoFile {
             borrow mut w as *mut u32,
             borrow mut h as *mut u32,
         ) };
-        return match (code) {
-            0 => Ok(PhotoSize { w: w, h: h }),
-            -1 => Err(IoError.Unsupported),
-            -2 => Err(IoError.NotFound),
-            -3 => Err(IoError.InvalidInput),
-            _ => Err(IoError.Other(5)),
-        };
+        return if (code == 0) Ok(PhotoSize { w: w, h: h }) else Err(whyNot(code));
+    }
+}
+
+/// The error of a runtime's answer other than 0.
+fn whyNot(code: i32) -> IoError => match (code) {
+    -1 => IoError.Unsupported,
+    -2 => IoError.NotFound,
+    -3 => IoError.InvalidInput,
+    _ => IoError.Other(5),
+};
+
+/// Videos as files (ADR 0374).
+///
+/// ```
+/// // A camera's minute, a hundred MB, made a chat's: 1280 pixels at most, the whole of it.
+/// if (VideoFile.milliseconds("IMG_0043.MOV")? > 3000) {
+///     VideoFile.shrink("IMG_0043.MOV", "clip.mp4", 1280, 0)?;
+/// }
+/// ```
+public struct VideoFile {
+    /// How long the video at `from` plays, in milliseconds. macOS and iOS: AVFoundation; Android:
+    /// MediaMetadataRetriever. `Unsupported` elsewhere (Windows, Linux, FreeBSD, a program on Android with no window);
+    /// `NotFound` when `from` is not there; `InvalidInput` when it is no video the system reads.
+    /// Safety: the runtime reads the path during the call and writes the length.
+    public fn milliseconds(from: StringView) -> Result<u64, IoError> {
+        var length: u64 = 0;
+        let code = unsafe { ceesafe_image_video_length(
+            from.ptr,
+            from.length as u64,
+            borrow mut length as *mut u64,
+        ) };
+        return if (code == 0) Ok(length) else Err(whyNot(code));
+    }
+
+    /// Encodes the video at `from` again as an MP4 at `to` (replaced when it is there): its longest side at most
+    /// `longest` pixels (640 at the least, and never enlarged), only its first `seconds` when that is not 0, ready to
+    /// be played as it arrives, and without where it was taken. It takes a part of the time the video plays: call it
+    /// off the window's thread. The result can be larger than a video that was small already: compare the two.
+    /// macOS and iOS: AVFoundation's AVAssetExportSession. `Unsupported` elsewhere; `NotFound` when `from` is not
+    /// there; `InvalidInput` when it is no video the system reads, `longest` is 0, or `to` is `from`; `Other(5)` when
+    /// it could not be encoded or written (also when an iOS app leaves the screen meanwhile), and `to` is not there.
+    /// Safety: the runtime reads the two paths during the call.
+    public fn shrink(from: StringView, to: StringView, longest: u32, seconds: u32) -> Result<void, IoError> {
+        let code = unsafe { ceesafe_image_video_shrink(
+            from.ptr,
+            from.length as u64,
+            to.ptr,
+            to.length as u64,
+            longest,
+            seconds,
+        ) };
+        return if (code == 0) Ok() else Err(whyNot(code));
     }
 }

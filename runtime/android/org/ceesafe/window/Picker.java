@@ -84,6 +84,7 @@ public final class Picker extends Fragment {
     /** A capture: the gallery's item the camera writes, whether it is a photo, and the permissions asked first. */
     private Uri capturing;
     private boolean capturingPhoto;
+    private int capturingSeconds; // a video's longest, 0 for no limit (ADR 0374)
     /** The permission a request of ADR 0331's asked for, between its start and its result. */
     private int permitting;
 
@@ -189,6 +190,7 @@ public final class Picker extends Fragment {
             }
             if (kind == CAPTURE) {
                 picker.capturingPhoto = !extensions.equals("video");
+                picker.capturingSeconds = name.isEmpty() ? 0 : Integer.parseInt(name);
                 String[] needed = needed(activity);
                 if (needed.length > 0) {
                     Permits.record(activity, needed);
@@ -453,6 +455,9 @@ public final class Picker extends Fragment {
                 return;
             }
             intent.putExtra(MediaStore.EXTRA_OUTPUT, capturing);
+            if (capturingSeconds > 0) {
+                intent.putExtra(MediaStore.EXTRA_DURATION_LIMIT, capturingSeconds);
+            }
             intent.setClipData(ClipData.newRawUri("", capturing)); // the grant reaches older camera apps too
             intent.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
             startActivityForResult(intent, CAPTURE + 1);

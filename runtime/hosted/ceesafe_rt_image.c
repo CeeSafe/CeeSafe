@@ -11,6 +11,10 @@
  * AVAssetImageGenerator, through the Objective-C runtime's functions; Android: Photos.videoFrame
  * (MediaMetadataRetriever). Elsewhere Unsupported.
  *
+ * ceesafe_image_video_length (ADR 0374) is a video's length in milliseconds (AVURLAsset's duration; Photos.videoLength),
+ * and ceesafe_image_video_shrink writes a smaller MP4 of it, its first `most` seconds alone when `most` is not 0:
+ * AVFoundation's AVAssetExportSession, waited for on the caller's thread; elsewhere Unsupported.
+ *
  * Apple's systems: ImageIO (CGImageSourceCreateThumbnailAtIndex, which decodes no more than it needs, with the
  * transform; CGImageDestination for the JPEG), loaded with dlopen. Android: the runtime's class
  * org.ceesafe.window.Photos (BitmapFactory, ExifInterface, Bitmap.compress), through the window runtime (weak here:
@@ -32,6 +36,9 @@ int32_t ceesafe_image_shrink(const uint8_t *from, uint64_t from_length, const ui
                              uint32_t longest, uint32_t quality, uint32_t *w, uint32_t *h);
 int32_t ceesafe_image_video_frame(const uint8_t *from, uint64_t from_length, const uint8_t *to, uint64_t to_length,
                                   uint32_t longest, uint32_t quality, uint32_t *w, uint32_t *h);
+int32_t ceesafe_image_video_length(const uint8_t *from, uint64_t from_length, uint64_t *milliseconds);
+int32_t ceesafe_image_video_shrink(const uint8_t *from, uint64_t from_length, const uint8_t *to, uint64_t to_length,
+                                   uint32_t longest, uint32_t most);
 
 /* A NUL-terminated copy of a path, or NULL (no memory, a NUL inside, too long). */
 static char *cee_image_path(const uint8_t *text, uint64_t length) {
@@ -49,6 +56,7 @@ static char *cee_image_path(const uint8_t *text, uint64_t length) {
 #if defined(__APPLE__)
 #include <dlfcn.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 /* CoreFoundation's, CoreGraphics' and ImageIO's types, as opaque pointers (no headers needed to build). */
 typedef const void *cee_cf;
@@ -296,6 +304,146 @@ static int32_t cee_image_video(const char *from, const char *to, uint32_t longes
     return result;
 }
 
+/* A video's AVURLAsset (autoreleased) when the system reads a video track in it, else NULL; its length, when known. */
+static void *cee_video_asset(cee_cf url, const char *path, cee_cm_time *length) {
+    void *asset = cee_movie_asset(url, path);
+    void *tracks = asset != NULL ? ((void *(*)(void *, void *, void *))cee_av_image.send)(
+                                       asset, cee_av_image.sel("tracksWithMediaType:"),
+                                       ((void *(*)(void *, void *, const char *))cee_av_image.send)(
+                                           cee_av_image.cls("NSString"), cee_av_image.sel("stringWithUTF8String:"),
+                                           "vide"))
+                                 : NULL;
+    if (tracks == NULL || ((unsigned long (*)(void *, void *))cee_av_image.send)(tracks, cee_av_image.sel("count")) == 0) {
+        return NULL;
+    }
+#if defined(__x86_64__)
+    /* A struct this large is answered in memory, by a function of its own there. */
+    void (*answer)(cee_cm_time *, void *, void *) =
+        (void (*)(cee_cm_time *, void *, void *))dlsym(RTLD_DEFAULT, "objc_msgSend_stret");
+    if (answer == NULL) {
+        return NULL;
+    }
+    answer(length, asset, cee_av_image.sel("duration"));
+#else
+    *length = ((cee_cm_time(*)(void *, void *))cee_av_image.send)(asset, cee_av_image.sel("duration"));
+#endif
+    /* Valid (1), and neither infinite nor indefinite (4, 8, 16). */
+    return (length->flags & 0x1du) == 1u && length->timescale > 0 && length->value >= 0 ? asset : NULL;
+}
+
+static int32_t cee_image_video_length(const char *from, uint64_t *milliseconds) {
+    struct stat st;
+    if (!cee_image_load() || !cee_av_image_load()) {
+        return CEE_IMAGE_UNSUPPORTED;
+    }
+    if (stat(from, &st) != 0) {
+        return CEE_IMAGE_NOT_FOUND;
+    }
+    void *pool = cee_av_image.pool_push();
+    cee_cf url = cee_io.url(NULL, (const uint8_t *)from, (long)strlen(from), 0);
+    cee_cm_time length = {0, 0, 0, 0};
+    int32_t result = CEE_IMAGE_INVALID;
+    if (cee_video_asset(url, from, &length) != NULL) {
+        *milliseconds = (uint64_t)((double)length.value * 1000.0 / (double)length.timescale + 0.5);
+        result = 0;
+    }
+    if (url != NULL) cee_io.release(url);
+    cee_av_image.pool_pop(pool);
+    return result;
+}
+
+/* The export's completion handler: a block that does nothing (its state is asked for instead). */
+struct cee_export_block {
+    void *isa;
+    int flags;
+    int reserved;
+    void (*invoke)(void *);
+    const void *descriptor;
+};
+static void cee_export_done(void *block) {
+    (void)block;
+}
+static const struct {
+    unsigned long reserved, size;
+} cee_export_descriptor = {0ul, sizeof(struct cee_export_block)};
+
+static int32_t cee_image_video_shrink(const char *from, const char *to, uint32_t longest, uint32_t most) {
+    struct stat st;
+    if (!cee_image_load() || !cee_av_image_load() || cee_av_image.cls("AVAssetExportSession") == NULL) {
+        return CEE_IMAGE_UNSUPPORTED;
+    }
+    if (stat(from, &st) != 0) {
+        return CEE_IMAGE_NOT_FOUND;
+    }
+    void *(*named)(void *, void *, const char *) = (void *(*)(void *, void *, const char *))cee_av_image.send;
+    void *(*with)(void *, void *, void *) = (void *(*)(void *, void *, void *))cee_av_image.send;
+    void (*set)(void *, void *, const void *) = (void (*)(void *, void *, const void *))cee_av_image.send;
+    void *pool = cee_av_image.pool_push();
+    void *string = cee_av_image.cls("NSString");
+    void *utf8 = cee_av_image.sel("stringWithUTF8String:");
+    cee_cf in_url = cee_io.url(NULL, (const uint8_t *)from, (long)strlen(from), 0);
+    cee_cf out_url = cee_io.url(NULL, (const uint8_t *)to, (long)strlen(to), 0);
+    cee_cm_time length = {0, 0, 0, 0};
+    void *asset = cee_video_asset(in_url, from, &length);
+    int32_t result = asset == NULL || out_url == NULL ? CEE_IMAGE_INVALID : CEE_IMAGE_FAILED;
+    if (result == CEE_IMAGE_FAILED) {
+        /* The largest of the system's sizes within `longest` (the least is 640 by 480). None enlarges. */
+        void *preset = named(string, utf8,
+                             longest >= 1920u   ? "AVAssetExportPreset1920x1080"
+                             : longest >= 1280u ? "AVAssetExportPreset1280x720"
+                             : longest >= 960u  ? "AVAssetExportPreset960x540"
+                                                : "AVAssetExportPreset640x480");
+        void *session_class = cee_av_image.cls("AVAssetExportSession");
+        void *fitting = with(session_class, cee_av_image.sel("exportPresetsCompatibleWithAsset:"), asset);
+        if (fitting == NULL ||
+            !((signed char (*)(void *, void *, void *))cee_av_image.send)(fitting, cee_av_image.sel("containsObject:"),
+                                                                        preset)) {
+            preset = named(string, utf8, "AVAssetExportPresetMediumQuality");
+        }
+        void *session = ((void *(*)(void *, void *, void *, void *))cee_av_image.send)(
+            session_class, cee_av_image.sel("exportSessionWithAsset:presetName:"), asset, preset);
+        static struct cee_export_block done = {NULL, 1 << 28 /* global */, 0, cee_export_done, &cee_export_descriptor};
+        done.isa = dlsym(RTLD_DEFAULT, "_NSConcreteGlobalBlock");
+        if (session != NULL && done.isa != NULL) {
+            (void)unlink(to); /* the export refuses a file that is there */
+            set(session, cee_av_image.sel("setOutputURL:"), out_url);
+            set(session, cee_av_image.sel("setOutputFileType:"), named(string, utf8, "public.mpeg-4"));
+            ((void (*)(void *, void *, signed char))cee_av_image.send)(
+                session, cee_av_image.sel("setShouldOptimizeForNetworkUse:"), 1);
+            /* Without where it was taken, as a photo made smaller is. */
+            void *filter = cee_av_image.cls("AVMetadataItemFilter");
+            if (filter != NULL) {
+                set(session, cee_av_image.sel("setMetadataItemFilter:"),
+                    ((void *(*)(void *, void *))cee_av_image.send)(filter,
+                                                                   cee_av_image.sel("metadataItemFilterForSharing")));
+            }
+            if (most > 0 && (double)length.value > (double)most * (double)length.timescale) {
+                struct {
+                    cee_cm_time start, length;
+                } part = {{0, 600, 1u, 0}, {(int64_t)most * 600, 600, 1u, 0}};
+                ((void (*)(void *, void *, __typeof__(part)))cee_av_image.send)(session,
+                                                                               cee_av_image.sel("setTimeRange:"), part);
+            }
+            set(session, cee_av_image.sel("exportAsynchronouslyWithCompletionHandler:"), &done);
+            /* AVAssetExportSessionStatus: 0 unknown, 1 waiting, 2 exporting, 3 completed, 4 failed, 5 cancelled. */
+            long state = 1;
+            while (state >= 0 && state < 3) {
+                (void)usleep(20000);
+                state = ((long (*)(void *, void *))cee_av_image.send)(session, cee_av_image.sel("status"));
+            }
+            if (state == 3) {
+                result = 0;
+            } else {
+                (void)unlink(to);
+            }
+        }
+    }
+    if (in_url != NULL) cee_io.release(in_url);
+    if (out_url != NULL) cee_io.release(out_url);
+    cee_av_image.pool_pop(pool);
+    return result;
+}
+
 #elif defined(__ANDROID__)
 #include <jni.h>
 #include <sys/stat.h>
@@ -381,6 +529,14 @@ static int32_t cee_image_system(const char *from, const char *to, uint32_t longe
 static int32_t cee_image_video(const char *from, const char *to, uint32_t longest, uint32_t quality, uint32_t *w,
                                uint32_t *h) {
     return cee_image_android("videoFrame", from, to, longest, quality, w, h);
+}
+
+static int32_t cee_image_video_length(const char *from, uint64_t *milliseconds) {
+    uint32_t length = 0;
+    uint32_t unused = 0;
+    int32_t result = cee_image_android("videoLength", from, "", 0, 0, &length, &unused);
+    *milliseconds = length;
+    return result;
 }
 
 #elif defined(_WIN32)
@@ -607,7 +763,46 @@ static int32_t cee_image_video(const char *from, const char *to, uint32_t longes
     (void)h;
     return CEE_IMAGE_UNSUPPORTED; /* the phones and macOS (ADR 0273 §2) */
 }
+
+static int32_t cee_image_video_length(const char *from, uint64_t *milliseconds) {
+    (void)from;
+    (void)milliseconds;
+    return CEE_IMAGE_UNSUPPORTED;
+}
 #endif
+
+#if !defined(__APPLE__)
+static int32_t cee_image_video_shrink(const char *from, const char *to, uint32_t longest, uint32_t most) {
+    (void)from;
+    (void)to;
+    (void)longest;
+    (void)most;
+    return CEE_IMAGE_UNSUPPORTED; /* Apple's systems (ADR 0374 §2) */
+}
+#endif
+
+int32_t ceesafe_image_video_length(const uint8_t *from, uint64_t from_length, uint64_t *milliseconds) {
+    *milliseconds = 0;
+    char *a = cee_image_path(from, from_length);
+    int32_t result = a == NULL ? CEE_IMAGE_NOT_FOUND : cee_image_video_length(a, milliseconds);
+    free(a);
+    return result;
+}
+
+int32_t ceesafe_image_video_shrink(const uint8_t *from, uint64_t from_length, const uint8_t *to, uint64_t to_length,
+                                   uint32_t longest, uint32_t most) {
+    if (longest == 0) {
+        return CEE_IMAGE_INVALID;
+    }
+    char *a = cee_image_path(from, from_length);
+    char *b = cee_image_path(to, to_length);
+    int32_t result = a == NULL || b == NULL ? CEE_IMAGE_NOT_FOUND
+                     : strcmp(a, b) == 0    ? CEE_IMAGE_INVALID
+                                            : cee_image_video_shrink(a, b, longest, most);
+    free(a);
+    free(b);
+    return result;
+}
 
 int32_t ceesafe_image_video_frame(const uint8_t *from, uint64_t from_length, const uint8_t *to, uint64_t to_length,
                                   uint32_t longest, uint32_t quality, uint32_t *w, uint32_t *h) {

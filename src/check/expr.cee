@@ -1425,8 +1425,9 @@ fn synthCall(
                     }
                     let primitive = if (typeArguments.count == 0) primitiveTypeNamedInExpression(c, targetSymbol)
                         else none();
-                    if (primitive != none()) {
-                        // `i64.fromValue(v)` (ADR 0384).
+                    if (primitive != none() && !(c.types.is(primitive, TypeKind.Float) &&
+                        sameText(c.name(c.front.ast.idents[member as usize].symbol), "fromBits"))) {
+                        // `i64.fromValue(v)` (ADR 0384); `f64.fromBits(b)` is the float's own (§35.2).
                         return checkTypeCall(c, primitive, target, member, arguments, expected, calleeSpan, span);
                     }
                     if (sameText(c.name(targetSymbol), "Vec") && isNoItem(c, targetSymbol) &&

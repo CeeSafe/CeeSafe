@@ -548,6 +548,20 @@ fn isTestFile(info: borrow PackageInfo, diskPath: Slice<u8>) -> bool {
     return false;
 }
 
+/// Is `file` one of a package's test files, whose items that are not private are in the package's test scope
+/// (ADR 0382)? Only the root's tests are part of a build, and only with them (`check`, `fix`, `test`).
+fn isTestScopeFile(c: borrow Checker, file: u32) -> bool {
+    if (file == none() || file as usize >= c.fileDiskPaths.length || file as usize >= c.filePackage.length) {
+        return false;
+    }
+    if (file as usize < c.fileIsLibrary.length && c.fileIsLibrary[file as usize]) {
+        return false;
+    }
+    let package = c.filePackage[file as usize];
+    return package != none() && (package as usize) < c.packages.length &&
+        isTestFile(c.packages[package as usize], c.fileDiskPaths[file as usize].view());
+}
+
 /// Whether a file of the package at `diskPath` may use test dependency `name`: one of the package's test dependencies,
 /// in a build that has them, from a file in a test directory.
 fn seesTestDependency(info: borrow PackageInfo, diskPath: Slice<u8>, name: Slice<u8>) -> bool {
@@ -1255,7 +1269,8 @@ fn isPublicEntity(c: borrow Checker, entity: Entity) -> bool {
 fn itemIsPublic(c: borrow Checker, item: u32) -> bool =>
     item != none() && isPublicVisibility(c.front.ast.items[item as usize].visibility);
 
-/// The item a name means in the current file (Item, §2): the file's own private item (ADR 0230); the package's own;
+/// The item a name means in the current file (Item, §2): the file's own private item (ADR 0230); in a test file, the
+/// test scope's (ADR 0382); the package's own;
 /// for a dotted name `dep.X`, the dependency's item; then the file's imports; then lib/core's. Last, a private item of
 /// another file of the package (or of the dependency), which the name cannot mean: it is found so that the use is
 /// N0296 (or N0312), saying whose it is, and not an unknown name (ADR 0109 §2.4).
@@ -1273,6 +1288,13 @@ fn packageItem(c: borrow Checker, symbol: u32) -> Entity {
     match (ofFile) {
         Entity.None => {}
         _ => { return ofFile; }
+    }
+    if (isTestScopeFile(c, c.file)) {
+        let tested = foundEntity(c.testItems, packageKey(package, symbol));
+        match (tested) {
+            Entity.None => {}
+            _ => { return tested; }
+        }
     }
     let mine = foundEntity(c.packageItems, packageKey(package, symbol));
     match (mine) {

@@ -1,0 +1,16 @@
+@test
+fn helpersOfTheTests() -> Result<void, TestFailure> {
+    Check.isTrue(contains("a test scope", "scope"), "the scope is found")?;
+    Check.isTrue(!contains("a test scope", "space"), "no space is found")?;
+    let f = failure(3);
+    Check.equalU64(3, f.what as u64)?;
+    return Ok();
+}
+
+@test
+fn libraryKeepsItsOwn() -> Result<void, TestFailure> {
+    let words = ["one", "two words", "", "three"];
+    Check.equalU64(2, accepted(words[..]) as u64)?;
+    Check.isTrue(checkWord("a b") is Err(_), "a spaced word is refused")?;
+    return Ok();
+}

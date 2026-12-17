@@ -45,6 +45,12 @@
 - **C names.** Test items get a prefix of their own in C (`ceeF_test_…`), so a test and a library item of one name
   never meet in the generated program.
 
+  *Implementation note (2026-12-17).* The mark is `0t_` (`ceeF_0t_contains`, c-backend.md §2.1), not `test_`: a
+  package function named `test_contains` would have met `ceeF_test_contains`, and no name has `0t` where the mark
+  goes. The generated harness, which calls the tests, is one of the test files (its directory counts as a test
+  directory); its entry function keeps the package scope and its C name. The fixture is tests/packages/test-scope,
+  checked by tools/package_tests.py (check 50).
+
 ## 3. Alternatives considered
 
 - **Test files' items private by default.** Simple, but helpers shared between test files (a fixture builder) would

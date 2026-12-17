@@ -104,6 +104,14 @@ A **package** is the unit of compilation and of naming (ADR 0013, `tooling.md` �
     keeps one scope in the package, private or not; C names that C defines (`extern "C"` functions, `@export`,
     `@repr` types) stay one namespace (§28.2). An `impl` names its interface and type, and `impl T { … }` its
     target, as its file means them.
+  - **A package's tests have a scope of their own (ADR 0382).** The items of the files in the root's test
+    directories (tooling.md §10.1), other than `private` ones, are the package's **test scope**, not the package's
+    scope. A name in a test file means, in this order: a local, parameter or type parameter; the file's own private
+    item; the test scope's item; the package's item; then as in any file. So a test helper may have the name of a
+    package item, and hides it in the test files only, as a private item hides one in its file; no warning says
+    so. Two items of one name in the test scope are N0201, `@test` functions included. The package's sources never
+    see the test scope: a source file naming a test item is N0200. The test scope's C names have a mark of their
+    own (`ceeF_0t_contains`, c-backend.md §2.1), so a test item and a package item of one name never meet in C.
   - Only naming is confined. A value whose type is a private struct or enum may reach another file through a
     function that is not private, and be held, passed on and inferred there; its fields and methods keep their own
     visibility. A generic function's body is checked as its own file's code in every instance, whichever file asks

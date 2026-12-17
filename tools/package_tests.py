@@ -217,6 +217,10 @@ r"""Package tests for system libraries in the manifest (ADR 0047), on a copy of 
     one item through both is not N0313, and it prints 8002. clash: N0415 for two whole re-exports with one name, a
     re-export of the package's own item's name and two re-exports of one name by name, and N0312 for a re-export of an
     item that is not public, each at its marked line. hidden: an item frame's dependency keeps is N0311.
+50. test-scope (ADR 0382, the Laravel for Rust port): the tests' `contains` and `Failure` have the names of the
+    library's internal function and public enum, and hide them in the test files only: `check` is clean, `test`
+    passes both tests natively and with `--interp`, and the library still calls its own `contains`. A second test
+    file's `contains` is N0201, and a library file calling the tests' `failure` is N0200.
 
 usage: python3 tools/package_tests.py --compiler out/ceesafec
 """
@@ -1820,6 +1824,37 @@ def out_of_memory_setting(compiler, work, problems):
     os.remove(os.path.join(words, "src", "extra.cee"))
 
 
+def test_scope(compiler, work, problems):
+    """50. A package's tests have a scope of their own (ADR 0382)."""
+    base = os.path.join(work, "test-scope")
+    shutil.copytree(os.path.join(ROOT, "tests", "packages", "test-scope"), base)
+    p = run([compiler, "check"], base)
+    if p.returncode != 0:
+        problems.append(f"test-scope: check failed: {p.stdout[-600:]}{p.stderr[-600:]}")
+    for extra in ([], ["--interp"]):
+        p = run([compiler, "test"] + extra, base)
+        if p.returncode != 0 or "2 passed, 0 failed" not in p.stdout:
+            problems.append(f"test-scope: test {extra} should pass both tests: {p.returncode} {p.stdout[-600:]!r} "
+                            f"{p.stderr[-300:]!r}")
+    extra_test = os.path.join(base, "tests", "again.cee")
+    with open(extra_test, "w", encoding="utf-8") as f:
+        f.write("fn contains(text: StringView) -> bool => text.length > 0;\n")
+    library = os.path.join(base, "src", "uses.cee")
+    with open(library, "w", encoding="utf-8") as f:
+        f.write("fn uses() -> u32 => failure(1).what;\n")
+    p = run([compiler, "check", "--diagnostics-format=json"], base)
+    try:
+        found = sorted((d["code"], os.path.basename(d["file"])) for d in json.loads(p.stdout)["diagnostics"])
+    except (ValueError, KeyError):
+        found = [p.stdout[:300] + p.stderr[:300]]
+    if p.returncode != 1 or ("N0200", "uses.cee") not in found or not any(
+            code == "N0201" and name in ("again.cee", "helpers.cee") for code, name in found):
+        problems.append(f"test-scope: expected N0201 for the second test 'contains' and N0200 in uses.cee: "
+                        f"{p.returncode} {found}")
+    os.remove(extra_test)
+    os.remove(library)
+
+
 def file_private_names(compiler, work, problems):
     """46. Each file's private items have a scope of their own (ADR 0230)."""
     base = os.path.join(work, "file-private-names")
@@ -2991,6 +3026,7 @@ def main():
         library_build_default(compiler, work, problems)
         polls_from_manifest(compiler, work, problems)
         file_private_names(compiler, work, problems)
+        test_scope(compiler, work, problems)
         test_dependencies(compiler, work, problems)
         out_of_memory_setting(compiler, work, problems)
 

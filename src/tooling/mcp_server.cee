@@ -1503,13 +1503,19 @@ fn testTool(server: borrow McpServer, doc: borrow JsonDoc, arguments: u32) -> Re
     if (filter.length > 0 && chosen.length == 0) {
         return Err(toolFailure(textOf("no test's name contains '", filter.view(), "'")));
     }
-    // Then with the harness, whose entry runs the test its arguments name (ADR 0049 §3.4).
+    // Then with the harness, whose entry runs the test its arguments name (ADR 0049 §3.4). It calls the tests, so it
+    // is one of the test files, in the test scope (ADR 0382): its path on disk, never read, is in a test directory.
+    var harnessDisk = Vector<u8>.create();
+    if (sources.packages.length > 0 && sources.packages[0].testDirectories.length > 0) {
+        harnessDisk = copyBytes(sources.packages[0].testDirectories[0].view())!;
+        appendText(mut harnessDisk, "ceesafe-test-harness.cee")!;
+    }
     sources.files.push(
         InputFile {
             path: copyBytes(mcpHarnessPath().bytes())!,
             text: harnessSource(borrow tests)!,
             package: 0,
-            diskPath: Vector<u8>.create(),
+            diskPath: harnessDisk,
         },
     )!;
     var compiled = compileInMemoryFrom(

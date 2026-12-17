@@ -149,6 +149,7 @@ fn checkProgramWith(
         noFloat: noFloat,
         packageItems: Map<Word, Entity>.create(),
         fileItems: Map<Word, Entity>.create(),
+        testItems: Map<Word, Entity>.create(),
         privateItems: Map<Word, Entity>.create(),
         coreItems: Map<Word, Entity>.create(),
         ownTupleNames: false,
@@ -573,7 +574,8 @@ fn isDeclared(c: borrow Checker, symbol: u32) -> bool => isDeclaredAs(c, symbol,
 /// Would an item named `symbol`, `private` or not, declared in the current file be a second one (N0201)? A
 /// package's items share one scope, and each file's private items have one of their own (ADR 0230): a private item
 /// meets the package's items of its own file and its file's private ones; any other meets the package's items and
-/// the current file's private ones. The entry function's name keeps one scope in a package, private or not.
+/// the current file's private ones. The entry function's name keeps one scope in a package, private or not. In a test
+/// file, the test scope stands for the package's items (ADR 0382).
 fn isDeclaredAs(c: borrow Checker, symbol: u32, isPrivate: bool) -> bool {
     let key = Word { value: symbol as u64 };
     if (isLibraryFile(c)) {
@@ -583,7 +585,10 @@ fn isDeclaredAs(c: borrow Checker, symbol: u32, isPrivate: bool) -> bool {
     // finds its own (packageItem looks in the package first; a library file only in the libraries). So a name added
     // to lib/core or lib/std is not a source change (ADR 0075 §5).
     let package = currentPackage(c);
-    let shared = foundEntity(c.packageItems, packageKey(package, symbol));
+    let shared = if (isTestScopeFile(c, c.file)) foundEntity(c.testItems, packageKey(package, symbol)) else foundEntity(
+        c.packageItems,
+        packageKey(package, symbol),
+    );
     let isShared = match (shared) {
         Entity.None => false,
         _ => true,
@@ -632,6 +637,9 @@ fn ownItem(c: borrow mut Checker, symbol: u32, entity: Entity) -> Result<void, A
         if (c.privateItems.find(packageKey(package, symbol)) == null) {
             c.privateItems.put(packageKey(package, symbol), entity)?;
         }
+        c.packageSymbols.put(key, key)?;
+    } else if (isTestScopeFile(c, c.file) && !isEntryName(c, symbol)) {
+        c.testItems.put(packageKey(currentPackage(c), symbol), entity)?; // the test scope (ADR 0382)
         c.packageSymbols.put(key, key)?;
     } else {
         c.packageItems.put(packageKey(currentPackage(c), symbol), entity)?;

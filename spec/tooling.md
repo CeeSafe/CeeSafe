@@ -1177,7 +1177,9 @@ test from anything but the generated harness, is N0348.
 
 - **Where tests are.** Beside the code in the package's sources, or in its test directories (`tests = ["tests"]` in
   `[package]`, by default `tests`). They are part of the same package and see its items that are not public; an item
-  marked `private` stays within its own file (type-system.md §2, ADR 0109).
+  marked `private` stays within its own file (type-system.md §2, ADR 0109). The test directories' items are the
+  package's test scope (ADR 0382): seen by the test files (and the generated harness) only, before the package's
+  items, so a test helper may have the name of a package item.
 - **Build and check.** `check` checks the test directories too. `build` leaves them out, and emits no `@test`
   function. Only the root package's tests are run; a dependency's are not.
 - **Checks** (lib/std's `testing.cee`): `Check.isTrue`, `isFalse`, `equalU64`, `equalI64`, `equalText`, `equalBytes`

@@ -277,7 +277,7 @@ fn checkMemberType(
         c.error(referenceNotAllowed(), span.start, span.end, message)?;
         return Ok(c.types.error);
     }
-    if (c.types.isScoped(typ) && !hasRegions) {
+    if (c.types.isScoped(typ) && !hasRegions && !(typ == c.types.stringView && isCoreLocationStruct(c, declaration))) {
         var message = Vector<u8>.create();
         appendText(
             mut message,

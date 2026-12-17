@@ -68,7 +68,8 @@ fn builtinName(k: u32) -> StringView => match (k) {
     36 => "arrayFrom",
     37 => "Secret",
     38 => "typeId",
-    _ => "typeName",
+    39 => "typeName",
+    _ => "functionName",
 };
 
 /// The names the reference interns while declaring the built-in items (DeclareAllocError, DeclareIoError,
@@ -350,6 +351,9 @@ fn checkProgramWith(
         weightCuts: 0,
         typeIds: Vector<TypeIdEntry>.create(),
         anyTemplate: none(),
+        callSites: Vector<CallSite>.create(),
+        namingFunction: false,
+        trackedValues: Vector<u32>.create(),
     };
     // The constructor: the builtins' names, `this`, and a scratch frame's two parts.
     for (k in 0..builtinCount()) {
@@ -512,6 +516,7 @@ fn checkProgramWith(
     warnUnusedResults(mut c)?;       // ADR 0105
     warnUnfinishedAppenders(mut c)?; // ADR 0217 §7.2
     warnCopiedChanges(mut c)?;       // ADR 0113
+    passCallerLocations(mut c)?;     // ADR 0389 §2.2: after every body, before anything reads a call's arguments
     foldStatics(mut c)?;
     finishFunctionFacts(mut c)?;
     finishAtomicStructs(mut c);
@@ -958,6 +963,9 @@ fn declareFunctionCore(c: borrow mut Checker, f: u32, owner: u32, environment: R
         }
         let local = c.hir.addLocal(function, id.symbol, t, false, true, id.start, id.end)?;
         c.hir.functions[function as usize].parameters.push(local)?;
+    }
+    if (!decl.isExtern && hasAttributeNamed(c, decl.attributes, "tracksCaller")) {
+        declareCallerParameter(c, function)?; // ADR 0389 §2.2
     }
     resolveFlows(c, f, function, owner)?;
     return Ok(function);

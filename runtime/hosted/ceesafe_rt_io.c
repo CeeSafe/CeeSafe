@@ -3347,6 +3347,8 @@ int64_t ceesafe_host_env(uint8_t const *name, uint64_t length, uint8_t const **v
  * time, under cee_env_lock. What this cannot cover is C code that changes the environment itself (setenv, putenv) on
  * another thread, which no C library makes safe. What is kept stays reachable from the runtime's lists (POSIX), so a
  * leak check does not count it. */
+#if !defined(CEE_COSMOOS) && !defined(COSMO_AF_INET) /* CosmoOS has no environment to change: nothing calls these */
+#if !defined(_WIN32) /* Windows' own table has its own lock */
 static uint32_t cee_env_lock; /* a spin lock (ceesafe_atomic_*): a change is a copy of the table at most */
 
 static void cee_env_enter(void) {
@@ -3356,6 +3358,7 @@ static void cee_env_enter(void) {
 }
 
 static void cee_env_leave(void) { ceesafe_atomic_store_u32(&cee_env_lock, 0u); }
+#endif
 
 /* A name a variable can be given: 1 to 4,095 bytes, no NUL, no "=". */
 static bool cee_env_name_ok(uint8_t const *name, uint64_t length) {
@@ -3373,6 +3376,7 @@ static bool cee_env_value_ok(uint8_t const *value, uint64_t length) {
     }
     return true;
 }
+#endif
 
 #if defined(_WIN32)
 /* A new "NAME=VALUE" text, NUL-terminated, kept for the process's life; NULL if there is no memory. Not the program's

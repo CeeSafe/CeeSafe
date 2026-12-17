@@ -31,5 +31,8 @@ does. UDP's functions stayed the stubs of ADR 0050 §3.2, written when CosmoOS's
 - A program on a CosmoOS laptop: a DNS question to the router answered over `AsyncUdpSocket`, and the same question as a
   guest's frame through CeeVM's NAT answered three times of three (2026-12-17).
 - Windows 11 in CeeVM on the same laptop went online with it: names looked up, TCP connections made (2026-12-17).
-- Still to do before a release: `async-udp` and `async-udp-cancelled-receive` in the guest
-  (`integrations/cosmoos/c1.py --corpus --sockets`).
+- In a CosmoOS guest under QEMU (x86-64, `integrations/cosmoos/c1.py --corpus --sockets --only '^async-(udp|tcp)'`):
+  `async-udp-cancelled-receive` and the new `async-udp-plain` pass. `async-udp` is not run there: it asks for the local
+  address and the mark of a truncated datagram (§2).
+- The functions of ADR 0367 that check and lock a change of the environment are compiled only where they are called:
+  CosmoOS has none of those calls, and its `-Werror` refused 0.95.102's runtime for them.

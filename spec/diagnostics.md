@@ -93,7 +93,7 @@ up to three it might be: the type's members within a few edits of it, then those
 the built-in types page lists for it, the longest shared start first (the type's own close members are looked for
 before any other type's, so `Console.WriteLine` gives `writeLine`); and for a small type with no close member, all
 its members. A reserved word where a name goes (N0100) says so, once: the word is taken as the name, so a parameter,
-field (`own: u32;`) or variant (`move(u32)`) is parsed on as one (ADR 0195 §2.3).
+field (`macro: u32;`) or variant (`move(u32)`) is parsed on as one (ADR 0195 §2.3).
 
 A method that does not exist on a value that is not a struct (N0234) is treated the same: a number is offered its
 built-in methods, the very names the checker accepts (`n.rotateLef(1)` gives `rotateLeft`), and the methods of its

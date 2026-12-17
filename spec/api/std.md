@@ -8552,7 +8552,8 @@ let signature = DeviceKey.sign("Marivil", "device", payload)? ?? { return reenro
 macOS and iOS: the Secure Enclave, tagged "<app>.<name>", after the first unlock, this device only (a key in the
 keychain where the Enclave cannot hold it: an unsigned macOS program, a simulator); a new key is attested with App
 Attest where the app may. Android: the Android Keystore, alias "ceesafe.key.<app>.<name>", its attestation chain
-carrying the challenge. Windows, Linux, FreeBSD, `CEESAFE_SECRETS_DIR` and the interpreter: `Unsupported`.
+carrying the challenge. An empty `app` names the key by `name` alone, the tag or alias as the system keeps it: a key
+another program of the same app made, such as the version an app replaces. Windows, Linux, FreeBSD, `CEESAFE_SECRETS_DIR` and the interpreter: `Unsupported`.
 
 ### DeviceKey.obtain
 

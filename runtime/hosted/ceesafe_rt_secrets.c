@@ -728,10 +728,10 @@ static cee_cf cee_key_dictionary(void) {
     return cee_sec.dictionary(NULL, 0, cee_sec.key_callbacks, cee_sec.value_callbacks);
 }
 
-/* The tag "<app>.<name>" as CFData; the caller releases it. */
+/* The tag "<app>.<name>", or `name` alone for an empty app (ADR 0275 §2.1), as CFData; the caller releases it. */
 static cee_cf cee_key_tag(const char *app, const char *name) {
     char tag[CEE_SEC_NAME_LIMIT * 2 + 2];
-    int n = snprintf(tag, sizeof tag, "%s.%s", app, name);
+    int n = app[0] == 0 ? snprintf(tag, sizeof tag, "%s", name) : snprintf(tag, sizeof tag, "%s.%s", app, name);
     return n > 0 && (size_t)n < sizeof tag ? cee_sec.data(NULL, (const uint8_t *)tag, (cee_cf_index)n) : NULL;
 }
 
@@ -1532,9 +1532,15 @@ int64_t ceesafe_secrets_key(int32_t op, const uint8_t *app, uint64_t app_length,
                             uint64_t capacity) {
     char a[CEE_SEC_NAME_LIMIT + 1];
     char n[CEE_SEC_NAME_LIMIT + 1];
-    if (op < 0 || op > 3 || !cee_sec_names(app, app_length, name, name_length, a, n) ||
+    /* An empty app names the key by `name` alone: the tag or alias another program gave it (ADR 0275 §2.1). */
+    static const uint8_t none[1] = {'x'};
+    int named = app_length == 0;
+    if (op < 0 || op > 3 || !cee_sec_names(named ? none : app, named ? 1u : app_length, name, name_length, a, n) ||
         input_length > CEE_SEC_VALUE_LIMIT) {
         return CEE_SEC_INVALID;
+    }
+    if (named) {
+        a[0] = 0;
     }
     if (cee_sec_test_dir() != NULL) {
         return CEE_SEC_UNSUPPORTED; /* plain files hold no key */

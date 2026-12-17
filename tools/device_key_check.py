@@ -86,6 +86,21 @@ fn main() -> i32 {
             Console.writeLine(kind(e));
         }
     }
+    var tag = String.create();
+    let _ = tag.append(app);
+    let _ = tag.append(".");
+    let _ = tag.append(name);
+    match (DeviceKey.publicKey("", tag.view())) {
+        Ok(Some(p)) => {
+            Console.write("exact ");
+            hex(p.view());
+        }
+        Ok(null) => { Console.writeLine("exact none"); }
+        Err(e) => {
+            Console.write("exact ");
+            Console.writeLine(kind(e));
+        }
+    }
     match (DeviceKey.sign(app, name, "marivil-device-assert.v1|nonce|key|aud".bytes())) {
         Ok(Some(s)) => {
             Console.write("signature ");
@@ -177,6 +192,8 @@ def main():
             spki = got.get("spki", "")
             if len(spki) != 182 or got.get("spki2") != spki or got.get("public") != spki:
                 problems.append("macOS: the public half is not one 91-byte SPKI, the same each time")
+            elif got.get("exact") != spki:
+                problems.append(f"macOS: the key named by its tag alone is not the same key: {got.get('exact')!r}")
             elif "signature" not in got or len(got["signature"]) < 16:
                 problems.append(f"macOS: no signature: {got.get('signature')!r}")
             else:

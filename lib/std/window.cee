@@ -2065,8 +2065,23 @@ public struct MediaPicker {
             MediaKind.Photo => "photo",
             MediaKind.Video => "video",
         };
+        return MediaPicker.take(window, what, "");
+    }
+
+    /// A video from the camera as `capture`'s, at most `seconds` long (0: no limit; ADR 0374): iOS stops recording
+    /// there; on Android the limit is asked of the camera's app, and one that ignores it can give a longer video
+    /// (`VideoFile.milliseconds` tells).
+    public fn captureVideo(window: borrow mut Window, seconds: u32) -> Result<PickedMedia?, WindowError> {
+        var limit = String.create();
+        if (seconds > 0) {
+            let _ = limit.appendNumber(seconds);
+        }
+        return MediaPicker.take(window, "video", limit.view());
+    }
+
+    fn take(window: borrow mut Window, what: StringView, limit: StringView) -> Result<PickedMedia?, WindowError> {
         var paths = Vector<String>.create();
-        FileDialog.run(window, 7, "", "", what, mut paths)?;
+        FileDialog.run(window, 7, "", limit, what, mut paths)?;
         var found = MediaPicker.kindsOf(mut paths)?;
         return Ok(found.pop());
     }

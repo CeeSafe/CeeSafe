@@ -5914,7 +5914,7 @@ static int cee_native_can_capture(int video) {
     return can;
 }
 
-static int32_t cee_native_capture(struct cee_window *w, const char *kind) {
+static int32_t cee_native_capture(struct cee_window *w, const char *kind, const char *seconds) {
     int video = strcmp(kind, "video") == 0;
     if (!cee_native_can_capture(video)) {
         return -CEE_WINDOW_UNSUPPORTED; /* no camera (a simulator) */
@@ -5934,6 +5934,11 @@ static int32_t cee_native_capture(struct cee_window *w, const char *kind) {
                       ((cee_id(*)(cee_id, cee_sel, cee_id))cee_uikit.send)(
                           cee_ios_cls("NSArray"), cee_ios_sel("arrayWithObject:"),
                           cee_ios_string(video ? "public.movie" : "public.image")));
+    if (video && atoi(seconds) > 0) {
+        /* The camera stops by itself there (ADR 0374). */
+        ((void (*)(cee_id, cee_sel, double))cee_uikit.send)(picker, cee_ios_sel("setVideoMaximumDuration:"),
+                                                            (double)atoi(seconds));
+    }
     int32_t result = cee_ios_picker_run(w, picker);
     cee_ios_send_v(picker, "release");
     cee_id info = cee_ios_picker_urls; /* the info dictionary, retained */
@@ -20377,10 +20382,10 @@ static int32_t cee_native_media(struct cee_window *w, const char *kinds, const c
     return cee_android_media_answer(w, status, paths, length);
 }
 
-static int32_t cee_native_capture(struct cee_window *w, const char *kind) {
+static int32_t cee_native_capture(struct cee_window *w, const char *kind, const char *seconds) {
     char *paths = NULL;
     size_t length = 0;
-    int32_t status = cee_android_pick(CEE_DIALOG_CAPTURE, kind, "", "", &paths, &length);
+    int32_t status = cee_android_pick(CEE_DIALOG_CAPTURE, kind, seconds, "", &paths, &length);
     return cee_android_media_answer(w, status, paths, length);
 }
 
@@ -35526,7 +35531,7 @@ static int32_t cee_window_media(struct cee_window *w, int kind, const char *titl
                                 const char *kinds) {
 #if defined(CEE_WINDOW_UIKIT) || defined(__ANDROID__)
     (void)title;
-    return kind == CEE_DIALOG_MEDIA ? cee_native_media(w, kinds, limit) : cee_native_capture(w, kinds);
+    return kind == CEE_DIALOG_MEDIA ? cee_native_media(w, kinds, limit) : cee_native_capture(w, kinds, limit);
 #else
     if (kind == CEE_DIALOG_CAPTURE) {
         return -CEE_WINDOW_UNSUPPORTED; /* no camera's app on a desktop (ADR 0265 §2.2) */

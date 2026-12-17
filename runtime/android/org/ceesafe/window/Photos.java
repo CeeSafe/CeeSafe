@@ -58,6 +58,29 @@ final class Photos {
         return new int[] {made.getWidth(), made.getHeight()};
     }
 
+    /** How long a video plays (ADR 0374), in milliseconds: {length, 0}; null when the file is no video the system reads.
+        (The last three are for the shape the runtime calls all of these by.) */
+    static int[] videoLength(String from, String to, int longest, int quality) {
+        android.media.MediaMetadataRetriever retriever = new android.media.MediaMetadataRetriever();
+        try {
+            retriever.setDataSource(from);
+            String video = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_HAS_VIDEO);
+            String length = retriever.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION);
+            if (video == null || length == null) {
+                return null;
+            }
+            return new int[] {(int) Math.max(0, Math.min(Integer.MAX_VALUE, Long.parseLong(length))), 0};
+        } catch (RuntimeException e) {
+            return null;
+        } finally {
+            try {
+                retriever.release();
+            } catch (Exception e) {
+                // released already: nothing to do
+            }
+        }
+    }
+
     static int[] shrink(String from, String to, int longest, int quality) {
         try {
             BitmapFactory.Options bounds = new BitmapFactory.Options();

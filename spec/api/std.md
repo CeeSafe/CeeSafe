@@ -157,6 +157,7 @@
 - [struct OrderedMap](#struct-orderedmap)
 - [struct PhotoSize](#struct-photosize)
 - [struct PhotoFile](#struct-photofile)
+- [struct VideoFile](#struct-videofile)
 - [enum PushError](#enum-pusherror)
 - [enum PushService](#enum-pushservice)
 - [struct PushToken](#struct-pushtoken)
@@ -8172,6 +8173,47 @@ MediaMetadataRetriever. `Unsupported` elsewhere (Windows, Linux, FreeBSD, a prog
 `NotFound` when `from` is not there; `InvalidInput` when it is no video the system reads; `Other(5)` when the
 JPEG could not be written.
 
+## struct VideoFile
+
+```ceesafe
+public struct VideoFile
+```
+
+Videos as files (ADR 0374).
+
+```
+// A camera's minute, a hundred MB, made a chat's: 1280 pixels at most, the whole of it.
+if (VideoFile.milliseconds("IMG_0043.MOV")? > 3000) {
+    VideoFile.shrink("IMG_0043.MOV", "clip.mp4", 1280, 0)?;
+}
+```
+
+### VideoFile.milliseconds
+
+```ceesafe
+public fn milliseconds(from: StringView) -> Result<u64, IoError>
+```
+
+How long the video at `from` plays, in milliseconds. macOS and iOS: AVFoundation; Android:
+MediaMetadataRetriever. `Unsupported` elsewhere (Windows, Linux, FreeBSD, a program on Android with no window);
+`NotFound` when `from` is not there; `InvalidInput` when it is no video the system reads.
+Safety: the runtime reads the path during the call and writes the length.
+
+### VideoFile.shrink
+
+```ceesafe
+public fn shrink(from: StringView, to: StringView, longest: u32, seconds: u32) -> Result<void, IoError>
+```
+
+Encodes the video at `from` again as an MP4 at `to` (replaced when it is there): its longest side at most
+`longest` pixels (640 at the least, and never enlarged), only its first `seconds` when that is not 0, ready to
+be played as it arrives, and without where it was taken. It takes a part of the time the video plays: call it
+off the window's thread. The result can be larger than a video that was small already: compare the two.
+macOS and iOS: AVFoundation's AVAssetExportSession. `Unsupported` elsewhere; `NotFound` when `from` is not
+there; `InvalidInput` when it is no video the system reads, `longest` is 0, or `to` is `from`; `Other(5)` when
+it could not be encoded or written (also when an iOS app leaves the screen meanwhile), and `to` is not there.
+Safety: the runtime reads the two paths during the call.
+
 ## enum PushError
 
 ```ceesafe
@@ -11190,6 +11232,16 @@ public fn capture(window: borrow mut Window, kind: MediaKind) -> Result<PickedMe
 A photo or a video from the camera, or null when the user cancelled. `Unsupported` where there is no camera
 (`canCapture`); `Resources` when the system refused (the camera's permission, or an iOS app without the usage
 description, which iOS would end).
+
+### MediaPicker.captureVideo
+
+```ceesafe
+public fn captureVideo(window: borrow mut Window, seconds: u32) -> Result<PickedMedia?, WindowError>
+```
+
+A video from the camera as `capture`'s, at most `seconds` long (0: no limit; ADR 0374): iOS stops recording
+there; on Android the limit is asked of the camera's app, and one that ignores it can give a longer video
+(`VideoFile.milliseconds` tells).
 
 ### MediaPicker.canCapture
 

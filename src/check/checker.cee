@@ -306,7 +306,6 @@ struct Checker {
     pendingCount: usize;              // how many still wait
     completingDepth: u32;             // the instantiation depth of the functions being declared for a use
     typeWeights: Map<Word, Word>;     // by type: how many types and members it is made of (typeWeight), once known
-    weightCuts: u32;                  // how often typeWeight met a type inside itself: a count made across one is partial
     typeIds: Vector<TypeIdEntry>;     // the program's type ids, in the order they were first asked for (ADR 0362)
     anyTemplate: u32;                 // lib/core's `impl<T> Any for T` (c.implTemplates), or none before it is read
 

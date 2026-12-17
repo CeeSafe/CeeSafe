@@ -1,0 +1,116 @@
+// A query builder's syntax tree: a select holds expressions, conditions, sources, joins, orders, functions and
+// common table expressions, and each of those can hold a select again. A finite set of mutually recursive types, with
+// no polymorphic recursion: generic code over them is no N0266. The size of a type argument (type-system.md §20.4)
+// counts the types of such a cycle once, as a whole; it counted them again along every path through the cycle, more
+// than 1048576 here, and the count depended on which type was reached first.
+struct Name { text: String; }
+enum Value { Null, Int(i64), Text(String) }
+enum Expr {
+    Column(Name),
+    Literal(Value),
+    Binary(Box<Expr>, Box<Expr>),
+    Call(Name, Vector<Expr>),
+    Case(Vector<CaseArm>, Box<Expr>?),
+    Sub(Box<Select>),
+    Over(Box<Expr>, Box<Window>),
+    Test(Box<Condition>),
+    Apply(Box<Function>),
+    Total(Box<Aggregate>),
+}
+struct CaseArm { when: Condition; then: Expr; }
+struct Window { partition: Vector<Expr>; orders: Vector<Order>; filter: Condition?; }
+struct Function { name: Name; arguments: Vector<Expr>; filter: Condition?; over: Window?; orders: Vector<Order>; }
+struct Aggregate { value: Expr; filter: Condition?; orders: Vector<Order>; over: Window?; }
+struct Cte { name: Name; select: Select; columns: Vector<Name>; }
+enum Condition {
+    Compare(Expr, Expr),
+    And(Vector<Condition>),
+    Not(Box<Condition>),
+    In(Expr, Box<Select>),
+    Exists(Box<Select>),
+    Joined(Box<Join>),
+    Counted(Box<Aggregate>),
+}
+struct Join { source: Source; on: Vector<Condition>; shared: Vector<Expr>; }
+enum Source {
+    Table(Name, String?),
+    Subquery(Box<Select>, String),
+    Union(Vector<Select>, bool),
+    Joined(Box<Source>, Vector<Join>),
+    Rows(Expr, Vector<Expr>),
+    Call(Box<Function>),
+    With(Box<Cte>),
+}
+struct Order { expr: Expr; window: Window?; }
+struct Having { condition: Condition; groups: Vector<Expr>; }
+struct Select {
+    columns: Vector<Expr>;
+    source: Source?;
+    joins: Vector<Join>;
+    wheres: Vector<Condition>;
+    havings: Vector<Having>;
+    orders: Vector<Order>;
+    windows: Vector<Window>;
+    limit: u64?;
+    ctes: Vector<Cte>;
+    functions: Vector<Function>;
+}
+
+struct User { id: i64; }
+
+/// A filter kept by a generic query: instantiated with `Condition`, the type whose count went along every path.
+struct Filter<C> { condition: C; }
+
+struct ModelQuery<M> { select: Select; model: M?; }
+
+impl<M> ModelQuery<M> {
+    fn create() -> ModelQuery<M> => ModelQuery<M> {
+        select: Select {
+            columns: Vector<Expr>.create(),
+            source: null,
+            joins: Vector<Join>.create(),
+            wheres: Vector<Condition>.create(),
+            havings: Vector<Having>.create(),
+            orders: Vector<Order>.create(),
+            windows: Vector<Window>.create(),
+            limit: null,
+            ctes: Vector<Cte>.create(),
+            functions: Vector<Function>.create(),
+        },
+        model: null,
+    };
+
+    fn filter(borrow mut this, f: Filter<Condition>) {
+        this.select.wheres.push(f.condition)!;
+    }
+
+    fn count(borrow this) -> usize => this.select.wheres.length;
+}
+
+fn keep<T>(x: T) -> T => x;
+
+fn keptSelect(s: Select) -> Select => keep(s);
+
+fn keptExpr(e: Expr) -> Expr => keep(e);
+
+fn keptSource(s: Source) -> Source => keep(s);
+
+fn keptCondition(c: Condition) -> Condition => keep(c);
+
+fn keptJoin(j: Join) -> Join => keep(j);
+
+fn keptOrder(o: Order) -> Order => keep(o);
+
+fn main() {
+    var q = ModelQuery<User>.create();
+    let nested = ModelQuery<User>.create();
+    q.filter(Filter<Condition> { condition: Condition.Exists(Box.create(nested.select)!) });
+    let n = q.count();
+    let o = keptOrder(Order { expr: keptExpr(Expr.Literal(Value.Int(1))), window: null });
+    let descending = match (o.expr) {
+        Expr.Literal(Value.Int(v)) => v,
+        _ => 0,
+    };
+    Console.writeLine($"{n} {descending}");
+}
+// expect-stdout: 1 1

@@ -1,8 +1,8 @@
 # ADR 0383 — `<`, `<=`, `>` and `>=` on text: byte order of `StringView` and `String`
 
-- Status: **Proposed**, asked for by the Laravel for Rust port (CeeSafe/laravel, CEESAFE_GAPS.md: "`StringView` has no
-  `<` (N0207)", for sorting connection names). The same row's `u32.toString`, `String.pushByte` and `f64.isFinite`
-  are library methods, not this ADR's.
+- Status: **Accepted** by the owner, 2026-12-17 (as recommended, with the recommended answers); asked for by the Laravel
+  for Rust port (CeeSafe/laravel, CEESAFE_GAPS.md: "`StringView` has no `<` (N0207)", for sorting connection names). The
+  same row's `u32.toString`, `String.pushByte` and `f64.isFinite` are library methods, not this ADR's.
 - Scope: type-system.md §6 (the operator table), §22.2 (`StringView`), §23.2 (`String`); the checker's operator rule
   (`src/check/expr.cee`, `equality.cee`), NIR lowering to lib/core's comparison, the C backend and the interpreter
   (through that call); N0207's message; the guide's text page; the corpus.
@@ -59,7 +59,7 @@
   Python's `bytes` comparison; natively and with `--interp`.
 - run-pass: `String < StringView`. check-fail: `<` on `Slice<u8>` (N0207 naming `compare`); `StringView < u8` (N0205).
 
-## 6. Questions for the owner
+## 6. Questions for the owner (answered 2026-12-17: as recommended)
 
 1. Give `StringView` and `String` the four ordering operators, by byte order (§2)? Recommended: **yes**.
 2. Leave `ByteStringView`, `OsStringView`, `CStr` and slices without them? Recommended: **yes**, until asked.

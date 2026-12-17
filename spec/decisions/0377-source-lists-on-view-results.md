@@ -1,8 +1,8 @@
 # ADR 0377 — A source list on a view result: `-> borrow(a, b) StringView`
 
-- Status: **Proposed**, asked for by the Laravel for Rust port (CeeSafe/laravel, CEESAFE_GAPS.md: "A function with two
-  or more reference parameters can't return a `StringView` of one of them without a borrow list, and
-  `borrow(x) StringView` is a reference to a reference").
+- Status: **Accepted** by the owner, 2026-12-17 (as recommended, with the recommended answers); asked for by the Laravel
+  for Rust port (CeeSafe/laravel, CEESAFE_GAPS.md: "A function with two or more reference parameters can't return a
+  `StringView` of one of them without a borrow list, and `borrow(x) StringView` is a reference to a reference").
 - Scope: type-system.md §13.5 (returning references) and §25.6 (flows: a source list's names), grammar.md §2 (no
   change to the syntax: a form that parses today and is refused gets a meaning); the checker's signature reading
   (`src/check/references.cee`: N0245, N0246), N0245's message; the guide's references page; the corpus.
@@ -100,7 +100,7 @@ fn file<region r>(manifest: borrow(r) Manifest, key: StringView) -> StringView<r
   (N0246, unchanged).
 - The corpus's N0245 message snapshots, edited for §2.2.
 
-## 6. Questions for the owner
+## 6. Questions for the owner (answered 2026-12-17: as recommended)
 
 1. Give `borrow(p, …) V`, before a view type, the meaning of §2.1? Recommended: **yes**.
 2. Change N0245's message on a view result to name that form (§2.2)? Recommended: **yes**.

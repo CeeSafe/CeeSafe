@@ -1,10 +1,10 @@
 # ADR 0381 — Blocking calls in async code stay refused: the console, and `dyn` methods without an effect list
 
-- Status: **Proposed**, asked for by the Laravel for Rust port (CeeSafe/laravel, CEESAFE_GAPS.md: "An async fn may not
-  write to the console (N0295), and `Command.handle` is sync" and "An interface method called from an async fn counts
-  as blocking unless the interface declares it `@effects()` (N0295), and each implementation repeats the
-  annotation"). This ADR recommends **no change to the rule**, a sure fix for the `dyn` case, and a correction of the
-  gap list.
+- Status: **Rejected** by the owner, 2026-12-17 (as recommended); asked for by the Laravel for Rust port
+  (CeeSafe/laravel, CEESAFE_GAPS.md: "An async fn may not write to the console (N0295), and `Command.handle` is sync"
+  and "An interface method called from an async fn counts as blocking unless the interface declares it `@effects()`
+  (N0295), and each implementation repeats the annotation"). This ADR recommends **no change to the rule**, a sure fix
+  for the `dyn` case, and a correction of the gap list.
 - Scope, if accepted as recommended: diagnostics.md (N0295's fix at a `dyn` call); the checker's fix
   (`src/check/effects.cee`); the guide's async page (one paragraph on `AsyncConsole` and interface effect lists). No
   change to type-system.md §32 or §40.
@@ -81,8 +81,10 @@ since ADR 0036), and `Output` can write through `AsyncConsole`, so a command's p
   the first.
 - run-pass: an interface method declared `@effects()` with unannotated impls, called through `dyn` from async code.
 
-## 6. Questions for the owner
+## 6. Questions for the owner (answered 2026-12-17: as recommended)
 
 1. Keep console I/O refused in async code (§2.1)? Recommended: **yes**.
 2. Keep a `dyn` call's effects as its interface's list, not the program's impls (§2.2, §3)? Recommended: **yes**.
 3. Add the sure fix of §2.3 at a `dyn` call's N0295? Recommended: **yes**; it is small.
+
+The owner rejected the change to the rule and accepted §2.3's sure fix and §2.4's paragraph in the guide.

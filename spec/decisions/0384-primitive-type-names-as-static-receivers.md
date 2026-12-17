@@ -1,8 +1,8 @@
 # ADR 0384 — A primitive type's name before `.` in an expression: `i64.fromValue(v)`
 
-- Status: **Proposed**, asked for by the Laravel for Rust port (CeeSafe/laravel, CEESAFE_GAPS.md: "A static function
-  of an interface can't be called on a built-in type by name: `i64.fromValue(v)` is N0200, though `T.fromValue(v)`
-  with `T = i64` works").
+- Status: **Accepted** by the owner, 2026-12-17 (as recommended, with the recommended answers); asked for by the Laravel
+  for Rust port (CeeSafe/laravel, CEESAFE_GAPS.md: "A static function of an interface can't be called on a built-in type
+  by name: `i64.fromValue(v)` is N0200, though `T.fromValue(v)` with `T = i64` works").
 - Scope: type-system.md §2 (lookup of a simple name in an expression), §20.2 (static functions), §21.1 (an
   interface's static functions); the checker's expression lookup (`src/check/expr.cee`, `members.cee`); N0200's
   message; the guide's built-in types page; the corpus.
@@ -63,7 +63,7 @@
 - check-fail: `i64.unknown()` (N0234, naming `i64`); `let x = i64;` (N0200, the new message); a local named `u32`
   hiding the type in `u32.x`.
 
-## 6. Questions for the owner
+## 6. Questions for the owner (answered 2026-12-17: as recommended)
 
 1. Let a primitive type's name before `.` name the type in expressions (§2)? Recommended: **yes**.
 2. Should integer and float types also get associated constants (`i64.MAX`, `u8.MIN`) by name? Recommended: **not in

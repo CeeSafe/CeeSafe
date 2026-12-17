@@ -1,9 +1,9 @@
 # ADR 0376 — Extractor handlers: generated adapters, not blanket impls or variadic generics
 
-- Status: **Proposed**, asked for by the Laravel for Rust port (CeeSafe/laravel, CEESAFE_GAPS.md: "No blanket impls
-  and no variadic generics", a blocker; and the scheduled-function row's injected services). This ADR recommends **no
-  language change**: the adapters are generated in the open (ADR 0087), and, once ADR 0375 is accepted, a library may
-  offer them by arity.
+- Status: **Rejected** by the owner, 2026-12-17 (as recommended); asked for by the Laravel for Rust port
+  (CeeSafe/laravel, CEESAFE_GAPS.md: "No blanket impls and no variadic generics", a blocker; and the scheduled-function
+  row's injected services). This ADR recommends **no language change**: the adapters are generated in the open (ADR
+  0087), and, once ADR 0375 is accepted, a library may offer them by arity.
 - Scope, if accepted as recommended: none in the specification. ADR 0087 §2's "generation in the open" is applied to a
   second case; the port's generator (`laravel-gen`) and httpserver's or the port's library are where the work is.
   Recorded so that the owner decides the language question once.
@@ -116,7 +116,7 @@ no variadic generics, and it is the library's to decide, not the language's.
 - After ADR 0375: a run-pass corpus test of an arity-2 library adapter over a named async fn, natively and with
   `--interp`.
 
-## 6. Questions for the owner
+## 6. Questions for the owner (answered 2026-12-17: as recommended)
 
 1. No blanket impls over function types and no variadic generics, for §3's reasons? Recommended: **yes (reject the
    language change)**.
@@ -125,3 +125,6 @@ no variadic generics, and it is the library's to decide, not the language's.
    choice**; the language needs nothing more for them.
 4. Should a specified JSON form of a package's declarations (for generators) be proposed as a tooling ADR?
    Recommended: **yes**, separately.
+
+The owner rejected the language change: handler adapters are generated (§2.2), and arity adapters are a
+library's choice (§2.3).

@@ -1,7 +1,8 @@
 # ADR 0375 — Async function values and owning async closures: `async fn(…) -> R` and `Box<dyn async fn(…) -> R>`
 
-- Status: **Proposed**, asked for by the Laravel for Rust port (CeeSafe/laravel, CEESAFE_GAPS.md: "No stored async
-  closures", "A scheduled function is a plain `fn(…)`", "Stored closures capture nothing").
+- Status: **Accepted** by the owner, 2026-12-17 (as recommended, with the recommended answers); asked for by the Laravel
+  for Rust port (CeeSafe/laravel, CEESAFE_GAPS.md: "No stored async closures", "A scheduled function is a plain
+  `fn(…)`", "Stored closures capture nothing").
 - Scope: grammar.md §2 (function types: `async fn(…)`, `dyn async fn(…)`); type-system.md §36.1 (function values),
   §36.5 (owning closures), §37 (`dyn`), §40.1–§40.3 (tasks, async closures), §32.1 (effects of a call through a
   value); the parser, the checker (`src/check/closures.cee`, the function-value rules behind N0298, N0333, N0342), the
@@ -147,7 +148,7 @@ async fn tick(jobs: borrow Vector<Box<dyn async fn(borrow Application) -> Result
 - The cancel sweep (`ceesafec test --sweep cancel`) over the run-pass programs: a cancelled call through a value
   drops its frame and not the closure.
 
-## 6. Questions for the owner
+## 6. Questions for the owner (answered 2026-12-17: as recommended)
 
 1. Add `async fn(…) -> R` values for named async fns and literals that capture nothing (§2.1)? Recommended: **yes**.
 2. Add owning async closures, `Box<dyn async fn(…)>` from `Box.create(async move (…) => …)` (§2.2), as a `dyn` value

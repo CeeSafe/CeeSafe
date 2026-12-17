@@ -1,8 +1,9 @@
 # ADR 0388 — Assigning through the reference a call returns: `guard.data().bytes = x`
 
-- Status: **Proposed**, asked for by the Laravel for Rust port (CeeSafe/laravel, CEESAFE_GAPS.md: "a field can't be
-  assigned through a call's result (`guard.data().bytes = x`, N0216)"). The same row's `TaskLocal<T>.with(f)` with a
-  `void` `f` (N0226) is a library signature, not this ADR's.
+- Status: **Accepted** by the owner, 2026-12-17 (as recommended, with the recommended answers); asked for by the Laravel
+  for Rust port (CeeSafe/laravel, CEESAFE_GAPS.md: "a field can't be assigned through a call's result
+  (`guard.data().bytes = x`, N0216)"). The same row's `TaskLocal<T>.with(f)` with a `void` `f` (N0226) is a library
+  signature, not this ADR's.
 - Scope: type-system.md §3 (assignment targets), §13.2–§13.3 (places, writes through references), ADR 0227 (temporaries
   to the end of their statement); the checker's place rule (`src/check/places.cee`), NIR lowering of an assignment's
   target, the borrow checker (the temporary reference's loan); N0216's message; the corpus.
@@ -67,7 +68,7 @@
 - check-fail: a call that returns a value (N0216, the new message); through a `borrow T` result (N0211); a
   right-hand side that borrows the same receiver (N0241).
 
-## 6. Questions for the owner
+## 6. Questions for the owner (answered 2026-12-17: as recommended)
 
 1. Let an assignment's target start at an expression of type `borrow mut T` or `SliceMut<T>` (§2)? Recommended:
    **yes**.

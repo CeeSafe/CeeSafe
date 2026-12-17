@@ -1,8 +1,8 @@
 # ADR 0382 — A package's tests have a scope of their own
 
-- Status: **Proposed**, asked for by the Laravel for Rust port (CeeSafe/laravel, CEESAFE_GAPS.md: "One namespace per
-  package, tests included: … a test file's helper (`failure`, `contains`, `Registered`) collides with a library's
-  private one. `Scratch` is a built-in name").
+- Status: **Accepted** by the owner, 2026-12-17 (as recommended, with the recommended answers); asked for by the Laravel
+  for Rust port (CeeSafe/laravel, CEESAFE_GAPS.md: "One namespace per package, tests included: … a test file's helper
+  (`failure`, `contains`, `Registered`) collides with a library's private one. `Scratch` is a built-in name").
 - Scope: type-system.md §2 (name lookup: one scope more), tooling.md §10.1 (where tests are); the checker's scopes
   (`src/check/declare.cee`, `packages.cee`, `suggest.cee`), C names of test items (`src/backend/c_names.cee`);
   diagnostics.md (N0201's message); the guide's testing page; the corpus.
@@ -67,7 +67,7 @@
   and with `--interp`.
 - check-fail: two test helpers of one name in two test files (N0201); a library file naming a test helper (N0200).
 
-## 6. Questions for the owner
+## 6. Questions for the owner (answered 2026-12-17: as recommended)
 
 1. Give a package's tests a scope of their own, consulted before the package's in test files (§2)? Recommended:
    **yes**.

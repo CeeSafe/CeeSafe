@@ -1,9 +1,10 @@
 # ADR 0385 — A slice of an array literal of constants is static data
 
-- Status: **Proposed**, asked for by the Laravel for Rust port (CeeSafe/laravel, CEESAFE_GAPS.md: "A function without
-  reference parameters can't return a slice of a literal (N0245): the array must be a `static`"). It reopens ADR 0226
-  §3's option "Promoting constant literals to statics", which was "left for when a second use appears": the SQLite
-  port's finding 17 was the first, this is the second.
+- Status: **Accepted** by the owner, 2026-12-17 (as recommended, with the recommended answers); asked for by the Laravel
+  for Rust port (CeeSafe/laravel, CEESAFE_GAPS.md: "A function without reference parameters can't return a slice of a
+  literal (N0245): the array must be a `static`"). It reopens ADR 0226 §3's option "Promoting constant literals to
+  statics", which was "left for when a second use appears": the SQLite port's finding 17 was the first, this is the
+  second.
 - Scope: type-system.md §16.2 (array values), §39 (statics), §25.6 (`static` results); the checker
   (`src/check/arrays.cee`, `statics.cee`), the borrow checker's temporaries (`src/nir/borrow.cee`), the C backend's
   static data (`src/backend/c_skeleton.cee`), the interpreter's statics; N0244's and N0245's messages; the corpus.
@@ -86,7 +87,7 @@ fn hidden() -> Slice<static, StringView> => ["password", "remember_token"][..];
 - check-fail: a table with a local's value in it (N0244, naming the element); a table of `String` (N0244); the result
   without `static` (N0245, the new message).
 
-## 6. Questions for the owner
+## 6. Questions for the owner (answered 2026-12-17: as recommended)
 
 1. Make a slice of an array literal of constants static data (§2.1, §2.2)? Recommended: **yes**.
 2. Also elide `static` in the result of a function with no scoped parameter (§3)? Recommended: **no**; keep it written.

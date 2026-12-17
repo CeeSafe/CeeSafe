@@ -1,7 +1,8 @@
 # ADR 0380 — A closure's result type from its block, wherever its parameters are known
 
-- Status: **Proposed**, asked for by the Laravel for Rust port (CeeSafe/laravel, CEESAFE_GAPS.md: "A block closure given
-  to `Async.blocking` can't infer its result type (N0236)").
+- Status: **Accepted** by the owner, 2026-12-17 (as recommended, with the recommended answers); asked for by the Laravel
+  for Rust port (CeeSafe/laravel, CEESAFE_GAPS.md: "A block closure given to `Async.blocking` can't infer its result
+  type (N0236)").
 - Scope: type-system.md §36.2 (a closure literal's result type), §40.4 (`Async.blocking`'s `T`); the checker
   (`src/check/closures.cee`: `checkClosureGiven`; `src/check/async.cee`); N0236's message; the guide's closures page;
   the corpus.
@@ -77,7 +78,7 @@
 - check-fail: two returns of different types (N0205); a first `return Ok(1)` in a block with no `?` (N0260); a
   parameter without a type (N0236, unchanged).
 
-## 6. Questions for the owner
+## 6. Questions for the owner (answered 2026-12-17: as recommended)
 
 1. Apply the first-`return` rule to every closure literal whose parameter types are known and that has no expected
    result type (§2)? Recommended: **yes**.

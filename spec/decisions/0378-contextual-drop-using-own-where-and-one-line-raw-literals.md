@@ -1,8 +1,8 @@
 # ADR 0378 — `drop`, `using`, `own` and `where` are names where nothing begins; a raw `"""` literal on one line
 
-- Status: **Proposed**, asked for by the Laravel for Rust port (CeeSafe/laravel, CEESAFE_GAPS.md: "`drop`, `using`,
-  `own` and `where` are reserved words" and "A raw `"""` literal can't be on one line (N0011)"). Two lexer questions,
-  answered apart (§6).
+- Status: **Accepted** by the owner, 2026-12-17 (as recommended, with the recommended answers); asked for by the Laravel
+  for Rust port (CeeSafe/laravel, CEESAFE_GAPS.md: "`drop`, `using`, `own` and `where` are reserved words" and "A raw
+  `"""` literal can't be on one line (N0011)"). Two lexer questions, answered apart (§6).
 - Scope: grammar.md §1.3 (the contextual words) and §1.6 (raw literals); the lexer (src/syntax/lexer.cee); the
   formatter (a one-line raw literal is kept on its line); the TextMate and Tree-sitter grammars; language-spec.md §3
   (its sentence on `own T`, which is not so); the corpus and the guide. No change to the parser's rules, the AST, the
@@ -102,7 +102,7 @@
 - lex-fail: `""""""` (empty), `"""a""""` (ends with `"`), no closing `"""` on the line (N0005).
 - tools/tree_sitter_check.py over the corpus; the VS Code keyword test.
 
-## 6. Questions for the owner
+## 6. Questions for the owner (answered 2026-12-17: as recommended)
 
 1. Make `drop` (before `{`), and `using`, `own`, `where` (before a name), contextual (§2.1)? Recommended: **yes**.
 2. Keep `own` and `where` as contextual keywords for later features, and correct language-spec.md §3's claim that

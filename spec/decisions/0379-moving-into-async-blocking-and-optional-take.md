@@ -1,8 +1,8 @@
 # ADR 0379 — `Async.blocking(move () => …)` owns what it captures; `o.take()` on an optional
 
-- Status: **Proposed**, asked for by the Laravel for Rust port (CeeSafe/laravel, CEESAFE_GAPS.md: "`Async.blocking`
-  lends its closure's captures, so an owned value can't be moved into the blocking call; a `move` closure is refused
-  there (N0209), and an optional has no `take()`").
+- Status: **Accepted** by the owner, 2026-12-17 (as recommended, with the recommended answers); asked for by the Laravel
+  for Rust port (CeeSafe/laravel, CEESAFE_GAPS.md: "`Async.blocking` lends its closure's captures, so an owned value
+  can't be moved into the blocking call; a `move` closure is refused there (N0209), and an optional has no `take()`").
 - Scope: type-system.md §40.4 (`Async.blocking`), §36.5 (run-once environments), §22.1 (optionals' methods); the
   checker's `Async.blocking` rule (`src/check/async.cee`), the coroutine and NIR lowering of its closure, the C
   backend's and the interpreter's worker hand-off; N0209's and N0234's messages; the guide's async page; the corpus.
@@ -86,7 +86,7 @@ async fn close(connection: Connection) -> Result<void, SqliteError> =>
 - run-pass: `o.take()` on a `var`, a field through `borrow mut`, a vector element; check-fail on a `let` (N0248) and on
   a call's result (N0247).
 
-## 6. Questions for the owner
+## 6. Questions for the owner (answered 2026-12-17: as recommended)
 
 1. Accept `Async.blocking(move () => …)` as a run-once environment (§2.1)? Recommended: **yes**.
 2. Add `o.take()` on an optional place, as `replace(mut o, null)` (§2.2)? Recommended: **yes**.

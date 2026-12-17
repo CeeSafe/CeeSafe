@@ -1,9 +1,10 @@
 # ADR 0387 — Generic wrappers: bounds that name the struct's parameters; recursion through `@effectsOf` stacked
 
-- Status: **Proposed**, asked for by the Laravel for Rust port (CeeSafe/laravel, CEESAFE_GAPS.md: "A generic method's
-  bound can't name its struct's own type parameter: `R: RowOf<M>` in `ModelQuery<M>` is N0204" and "A generic handler
-  wrapped around a boxed handler is instantiated without end (N0343)"). Two limits met by the port's wrappers; the
-  first is a defect against the specification as written, the second lifts a rule ADR 0056 kept.
+- Status: **Accepted** by the owner, 2026-12-17 (as recommended, with the recommended answers); asked for by the Laravel
+  for Rust port (CeeSafe/laravel, CEESAFE_GAPS.md: "A generic method's bound can't name its struct's own type parameter:
+  `R: RowOf<M>` in `ModelQuery<M>` is N0204" and "A generic handler wrapped around a boxed handler is instantiated
+  without end (N0343)"). Two limits met by the port's wrappers; the first is a defect against the specification as
+  written, the second lifts a rule ADR 0056 kept.
 - Scope: type-system.md §20.1 (generic methods: their bounds), §40.1 and §32.5 (N0343), ADR 0056 §3.1; the checker's
   scope for a method's type parameters (`src/check/generics.cee`, `declare.cee`); the coroutine pass's cycle rule
   (the strongly connected components of the await graph, and which edges are stacked); `--explain-frames`;
@@ -107,7 +108,7 @@ profile, which has no frame stack, keeps N0343 for every cycle, as today.
 - check-fail: an `@effectsOf` function that calls itself with its own closure and nothing between (N0343, unchanged);
   §1.2's program in the freestanding profile (N0343).
 
-## 6. Questions for the owner
+## 6. Questions for the owner (answered 2026-12-17: as recommended)
 
 1. Let a generic method's bounds name its struct's type parameters (§2.1)? Recommended: **yes** (a defect fix).
 2. Stack the stackable edges of a cycle through an `@effectsOf` instance, keeping N0343 only for a cycle of embedded

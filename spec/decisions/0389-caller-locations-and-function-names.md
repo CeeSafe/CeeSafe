@@ -1,8 +1,9 @@
 # ADR 0389 — Where a call was written: `@tracksCaller` and `Location.caller()`; a function's name: `functionName(f)`
 
-- Status: **Proposed**, asked for by the Laravel for Rust port (CeeSafe/laravel, CEESAFE_GAPS.md: "A function can't
-  name itself: no `type_name`, no caller location (`#[track_caller]`)"). `typeName<T>()` exists since ADR 0362
-  (type-system.md §43.2), so the type half is done; this ADR is about the function and the call.
+- Status: **Accepted** by the owner, 2026-12-17 (as recommended, with the recommended answers); asked for by the Laravel
+  for Rust port (CeeSafe/laravel, CEESAFE_GAPS.md: "A function can't name itself: no `type_name`, no caller location
+  (`#[track_caller]`)"). `typeName<T>()` exists since ADR 0362 (type-system.md §43.2), so the type half is done; this
+  ADR is about the function and the call.
 - Scope: type-system.md §28.1 (a new closed attribute), a new §43.5 (`Location`, `functionName`); lib/core
   (`Location`); the checker (`src/check/attributes.cee`, `builtin_functions.cee`), NIR lowering (a hidden argument),
   the C backend and the interpreter; tooling.md (paths in locations, for reproducible builds); diagnostics.md; the
@@ -96,7 +97,7 @@ schedule.callNamed(functionName(prune), prune)?;                       // "conso
 - check-fail: `Location.caller()` without the attribute (N0290, fix); `functionName(f)` of a local value (N0298); an
   impl lacking the interface's `@tracksCaller` (N0290).
 
-## 6. Questions for the owner
+## 6. Questions for the owner (answered 2026-12-17: as recommended)
 
 1. Add `Location` and `Location.here()` (§2.1)? Recommended: **yes**.
 2. Add `@tracksCaller` and `Location.caller()`, with the location passed on through tracked helpers (§2.2)?

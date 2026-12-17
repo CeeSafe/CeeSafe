@@ -1,9 +1,9 @@
 # ADR 0386 — Type aliases, revisited after ADR 0215: still none
 
-- Status: **Proposed**, asked for by the Laravel for Rust port (CeeSafe/laravel, CEESAFE_GAPS.md: "No type aliases",
-  for a function type written as a field, a parameter and an optional). ADR 0215 (accepted 2026-11-24) decided "no
-  type aliases" and listed, in its §4, what would change that. This ADR measures the port against that list and
-  recommends **keeping the decision**.
+- Status: **Rejected** by the owner, 2026-12-17 (as recommended); asked for by the Laravel for Rust port
+  (CeeSafe/laravel, CEESAFE_GAPS.md: "No type aliases", for a function type written as a field, a parameter and an
+  optional). ADR 0215 (accepted 2026-11-24) decided "no type aliases" and listed, in its §4, what would change that.
+  This ADR measures the port against that list and recommends **keeping the decision**.
 - Scope, if accepted as recommended: none in the specification. The guide's types page gains the example of §2.2.
 
 ## 1. Context
@@ -63,7 +63,9 @@ applies it. This is ADR 0215 §2's fourth reason, applied to a function type; th
 
 None: no change. The guide's example is checked by the guide's own example tests.
 
-## 6. Questions for the owner
+## 6. Questions for the owner (answered 2026-12-17: as recommended)
 
 1. Keep "no type aliases" (ADR 0215), since the port meets neither condition of its §4? Recommended: **yes**.
 2. Add §2.2's one-field struct for a function type to the guide's types page? Recommended: **yes**.
+
+The owner kept ADR 0215 and accepted §2.2's example for the guide's types page.

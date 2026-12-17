@@ -68,3 +68,12 @@
 1. Let a primitive type's name before `.` name the type in expressions (§2)? Recommended: **yes**.
 2. Should integer and float types also get associated constants (`i64.MAX`, `u8.MIN`) by name? Recommended: **not in
    this ADR**; worth its own, since the language has no spelling for them today.
+
+## 7. Implementation (2026-12-17)
+
+- `primitiveTypeNamedInExpression` (src/check/self_types.cee) gives the type of a primitive name that no local or item
+  has; `synthCall` (src/check/expr.cee) sends `i64.f(…)` to `checkTypeCall`, as for `T.f(…)`.
+- type-system.md §20.2 and the guide's generics page say so.
+- Corpus: run-pass/adr0384-primitive-static-calls.cee (an impl for `i32` calling the one for `i64` by name, `bool`,
+  `u8`, lib/core's `Number.zero` as `u16.zero()`), check-fail/adr0384-primitive-static-calls.cee (N0200 twice).
+- Not done: N0200's own message for a primitive name used as a value (§2's last point); the message is unchanged.

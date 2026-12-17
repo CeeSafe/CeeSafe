@@ -1,0 +1,42 @@
+// ADR 0384: a primitive type's name before `.` in an expression names the type, so an interface's static function
+// implemented for it is called by the type's name, as a struct's is.
+interface FromValue {
+    fn fromValue(v: u64) -> Self;
+}
+
+impl FromValue for i64 {
+    fn fromValue(v: u64) -> i64 => checkedTruncate<i64>(v) ?? -1;
+}
+
+impl FromValue for i32 {
+    fn fromValue(v: u64) -> i32 => checkedTruncate<i32>(i64.fromValue(v)) ?? -1;
+}
+
+impl FromValue for bool {
+    fn fromValue(v: u64) -> bool => v != 0;
+}
+
+interface Origin {
+    fn origin() -> Self;
+}
+
+impl Origin for u8 {
+    fn origin() -> u8 => 3;
+}
+
+fn read<T: FromValue>(v: u64) -> T => T.fromValue(v);
+
+fn main() {
+    Console.writeLine(i64.fromValue(42));
+    Console.writeLine(i32.fromValue(1u64 << 40));
+    Console.writeLine(bool.fromValue(1));
+    Console.writeLine(u8.origin() + 1);
+    Console.writeLine(read<i32>(7) == i32.fromValue(7));
+    Console.writeLine(u16.zero()); // lib/core's Number, by the type's name
+}
+// expect-stdout: 42
+// expect-stdout: -1
+// expect-stdout: true
+// expect-stdout: 4
+// expect-stdout: true
+// expect-stdout: 0

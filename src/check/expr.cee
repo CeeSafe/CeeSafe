@@ -1423,6 +1423,12 @@ fn synthCall(
                     if (namedType != none()) {
                         return checkTypeCall(c, namedType, target, member, arguments, expected, calleeSpan, span);
                     }
+                    let primitive = if (typeArguments.count == 0) primitiveTypeNamedInExpression(c, targetSymbol)
+                        else none();
+                    if (primitive != none()) {
+                        // `i64.fromValue(v)` (ADR 0384).
+                        return checkTypeCall(c, primitive, target, member, arguments, expected, calleeSpan, span);
+                    }
                     if (sameText(c.name(targetSymbol), "Vec") && isNoItem(c, targetSymbol) &&
                         (typeArguments.count > 0 || (expected != none() && c.types.is(expected, TypeKind.Vector)))) {
                         let undeclared = match (c.lookup(targetSymbol)?) {

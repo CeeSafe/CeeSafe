@@ -1,0 +1,13 @@
+// ADR 0384: a primitive type's name names the type only before `.`, and only its static functions are found there.
+interface Origin {
+    fn origin() -> Self;
+}
+
+impl Origin for u8 {
+    fn origin() -> u8 => 3;
+}
+
+fn main() {
+    let a = u8.unknown(); // error[N0200]
+    let b = i64.origin(); // error[N0200]
+}

@@ -1996,6 +1996,10 @@ EnumDecl     = 'enum' Identifier TypeParams? '{' … '}'
   `Arc<T>.create(v)` for `v`'s type. A parameter the arguments do not determine is N0265, and the expected type is
   not used: `Vector<u8>.create()`, `Cache<K, V>.empty()`. All of the arguments are written or none (N0204). It holds
   for a generic struct's static functions and a generic enum's own (ADR 0107).
+- **A primitive type's name** (ADR 0384) before `.` in an expression names the type, as a struct's name does, where
+  no local or item has that name: `i64.fromValue(v)` calls the static function `fromValue` that an interface
+  implemented for `i64` declares, and finds it as `T.fromValue(v)` does at `T = i64` (two interfaces giving one name
+  are N0267, §21.4). The primitive types have no static functions of their own.
 
 - **Inference from a bound** (ADR 0086 §2.7). A type parameter that the arguments do not determine is inferred from a
   bound `I: J<…T…>` when `I`'s argument implements exactly one instantiation of `J` (its impls; for a `dyn` type, its

@@ -4292,7 +4292,9 @@ Diagnostics: none new.
   - **The photo library and the camera** (ADR 0265): `MediaPicker.pick(window, photos: bool, videos: bool, limit:
     u32)` is `Result<Vector<PickedMedia>, WindowError>`, up to `limit` items (0 is 1), empty at a cancel, `Unsupported`
     for neither kind; `MediaPicker.capture(window, kind: MediaKind)` is `Result<PickedMedia?, WindowError>`, null at a
-    cancel; `MediaPicker.canCapture(kind)` is `bool`. A `PickedMedia` is a `path` (a copy in the app's temporary
+    cancel; `MediaPicker.captureVideo(window, seconds: u32)` (ADR 0374) is `capture`'s video at most
+    `seconds` long (iOS's `videoMaximumDuration`; Android's `EXTRA_DURATION_LIMIT`, which a camera's app may ignore);
+    `MediaPicker.canCapture(kind)` is `bool`. A `PickedMedia` is a `path` (a copy in the app's temporary
     folder, as the open dialogs' are) and a `kind`, `MediaKind.Photo` or `Video`, by the file's extension. A photo
     is JPEG (HEIC and HEIF made JPEG at 0.9), or a PNG, GIF or WebP as it was; a video is as the system gives it. A
     capture is also kept in the system's gallery. iOS: `PHPickerViewController` (no permission; the compatible
@@ -4331,6 +4333,12 @@ Diagnostics: none new.
     `CNContactPickerViewController`); Android: `ContactsContract`'s phone numbers, and `ACTION_PICK` on them (one
     number). Windows, Linux, FreeBSD and the Mac's `pick`: `Unsupported`. A scripted window's `dialog` answer is
     `name:number:number|name:number`.
+  - **Google accounts** (ADR 0372): `GoogleAccount.authorize(window, scope, account, stale)` is
+    `Result<GoogleAccount?, WindowError>`, the `name` (e-mail address) of a Google account on an Android phone and an
+    access `token` for `scope`; null when the person cancelled. An empty `account` shows the system's chooser; `stale`
+    is a token to forget first. `Resources` without a connection or when Google does not know the app (its package and
+    signing certificate), `Unsupported` with an empty scope and on every other system. A scripted window's `dialog`
+    answer is `name|token`.
   - **Permission states** (ADR 0331): `Permission` is `Microphone`, `Camera`, `Notifications`, `Photos` or `Contacts`;
     `PermissionState` is `Allowed`, `Limited`, `NotAsked`, `Blocked`, `Restricted` or `Off`.
     `Permissions.state(window, permission)` is `Result<PermissionState, WindowError>` and shows nothing;
@@ -5265,6 +5273,12 @@ Diagnostics: none new.
 - **`AppGroup.folder(group)`**: `String?`, an App Group's folder on Apple's systems, which an app and its extensions
   share; on Android, which has no groups, the app's files folder, which its processes share (ADR 0263); null where
   there is none.
+- **`CloudFolder.folder(container)`** (ADR 0373): `String?`, an iCloud container's folder on Apple's systems, whose files
+  the system keeps in the person's iCloud; null where there is none (no iCloud account, an app not signed for it,
+  another system, `ceesafec run --interp`). **`CloudFolder.fetch(path)`**: `CloudState?`, where a file in it is, asking
+  iCloud for it when it is not here: `Missing`, `Coming`, `Here` (not in iCloud yet) or `Sent` (in both). Both have the
+  `sleep` effect. `CEESAFE_CLOUD_FOLDER=<dir>` is any container's folder instead, natively on every system, where a
+  file there is `Sent` and another `Missing`.
 
 ### 26.24 Making a photo smaller (ADR 0266)
 
@@ -5285,6 +5299,13 @@ Diagnostics: none new.
   (the video's rotation applied), its longest side at most `longest`, a JPEG at `quality`, with the same errors. macOS
   and iOS: AVFoundation's `AVAssetImageGenerator`; Android: `Photos.videoFrame` (`MediaMetadataRetriever`); elsewhere
   `Unsupported`.
+- **`VideoFile.milliseconds(from)`** (ADR 0374) is `Result<u64, IoError>`, how long a video plays, with the same errors:
+  macOS and iOS, `AVURLAsset`'s duration; Android, `Photos.videoLength`; elsewhere `Unsupported`.
+- **`VideoFile.shrink(from, to, longest, seconds)`** (ADR 0374) is `Result<void, IoError>`: the video encoded again as an
+  MP4 at `to`, which is replaced: at most `longest` pixels on its longest side (the largest of 640, 960, 1280 and 1920
+  within it, 640 at the least; never enlarged), its first `seconds` alone when that is not 0, its index first, without
+  where it was taken. The call waits for it. `InvalidInput` also when `to` is `from`; `Other(5)` when the encoder failed,
+  and then nothing is at `to`. macOS and iOS: `AVAssetExportSession`; elsewhere `Unsupported`.
 
 ### 26.25 Transparent huge pages (ADR 0284)
 

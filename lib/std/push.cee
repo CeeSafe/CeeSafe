@@ -10,6 +10,10 @@ extern "C" {
     fn ceesafe_push_extension_deliver(id: u64, title: *u8, titleLength: u64, body: *u8, bodyLength: u64) -> i32;
     @effects(sleep)
     fn ceesafe_push_group_folder(group: *u8, groupLength: u64, out: *mut u8, capacity: u64) -> i64;
+    @effects(sleep)
+    fn ceesafe_cloud_folder(container: *u8, containerLength: u64, out: *mut u8, capacity: u64) -> i64;
+    @effects(sleep)
+    fn ceesafe_cloud_fetch(path: *u8, pathLength: u64) -> i32;
 }
 
 /// Why no push token came.
@@ -211,4 +215,60 @@ public struct AppGroup {
         }
         return Some(path);
     }
+}
+
+/// Where a file of a `CloudFolder` is.
+public enum CloudState {
+    /// iCloud has none that this device has heard of yet: a new device hears of its files some time after it signs in.
+    Missing,
+    /// In iCloud and not here: it is being downloaded.
+    Coming,
+    /// Here, and not in iCloud yet: it is uploaded when the system finds the time and the network.
+    Here,
+    /// Here and in iCloud: another device of the person's can have it.
+    Sent,
+}
+
+/// An iCloud container's folder (ADR 0373): files an app puts there are kept in the person's own iCloud, where they
+/// outlive the app and reach their other devices. Read and written as any file; the system does the rest.
+public struct CloudFolder {
+    /// The folder of `container` (`iCloud.com.example.app`), made at the first call, which may take seconds: not for
+    /// the window's thread. Null where there is none: the person is not signed in to iCloud or keeps it from the app,
+    /// the app is not signed for the container, or the system is not Apple's. Files under its `Documents` are shown in
+    /// the Files app, others are not.
+    /// Safety: the runtime reads the name during the call only, and writes at most the buffer's length.
+    public fn folder(container: StringView) -> String? {
+        if (container.length == 0 || container.length > 255) {
+            return null;
+        }
+        var buffer = [0u8; 2048];
+        let length = unsafe { ceesafe_cloud_folder(
+            container.ptr,
+            container.length as u64,
+            borrow mut buffer[0] as *mut u8,
+            2048,
+        ) };
+        if (length <= 0) {
+            return null;
+        }
+        var path = String.create();
+        match (path.append(StringView.fromUtf8(buffer[0..truncate<usize>(length)]) ?? "")) {
+            Ok() => {}
+            Err(_) => { return null; }
+        }
+        return Some(path);
+    }
+
+    /// Where the file at `path` in a container's folder is, asking for it when it is not here: called again until it
+    /// is `Here` or `Sent`, and then read. Null for a path that is in no container, or where there is no iCloud.
+    /// Safety: the runtime reads the path during the call only.
+    public fn fetch(path: StringView) -> CloudState? => match (unsafe {
+        ceesafe_cloud_fetch(path.ptr, path.length as u64)
+    }) {
+        0 => Some(CloudState.Missing),
+        1 => Some(CloudState.Coming),
+        2 => Some(CloudState.Here),
+        3 => Some(CloudState.Sent),
+        _ => null,
+    };
 }

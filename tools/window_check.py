@@ -88,7 +88,7 @@ that opened a window would open one on the developer's screen:
    path holding a line break, an empty path, and a link whose scheme is not http, https, mailto or tel (file:,
    javascript:, an app's own), each Unsupported. Haptics (ADR 0270): a scripted window has none, and playing one does
    nothing. Contacts (ADR 0271): a scripted window's `dialog` answer is the address book (`name:number|...`) or the
-   contact picked. Voice notes (ADR 0272): a refused microphone is Resources; a file that is not there cannot be
+   contact picked. A Google account (ADR 0372): the answer is `name|token`. Voice notes (ADR 0272): a refused microphone is Resources; a file that is not there cannot be
    played (Resources on macOS, Unsupported where there is no player). Permission states (ADR 0331): the script's
    `permission:NAME:STATE` items, a request that takes a `dialog` item only from NotAsked and keeps its answer, the
    settings page taking the next item, and the notifications' state from lib/std's own runtime. Status items (ADR
@@ -1954,7 +1954,7 @@ fn main() -> i32 {
     show("several", MediaPicker.pick(mut window, true, true, 3));
     show("cancelled", MediaPicker.pick(mut window, true, true, 3));
     show("neither", MediaPicker.pick(mut window, false, false, 1));
-    match (MediaPicker.capture(mut window, MediaKind.Video)) {
+    match (MediaPicker.captureVideo(mut window, 60)) {
         Ok(Some(item)) => { Console.write("captured "); Console.writeLine(item.path.view()); }
         Ok(null) => { Console.writeLine("captured nothing"); }
         Err(_) => { Console.writeLine("capture error"); }
@@ -2139,6 +2139,20 @@ async fn callPump(audio: borrow mut CallAudio) -> Result<void, AsyncError> {
     return Ok();
 }
 
+fn google(result: Result<GoogleAccount?, WindowError>) {
+    match (result) {
+        Ok(Some(account)) => {
+            Console.write("google ");
+            Console.write(account.name.view());
+            Console.write(" ");
+            Console.writeLine(account.token.view());
+        }
+        Ok(null) => { Console.writeLine("google cancelled"); }
+        Err(WindowError.Unsupported) => { Console.writeLine("google Unsupported"); }
+        Err(_) => { Console.writeLine("google error"); }
+    }
+}
+
 fn main() -> i32 {
     var window = match (Window.open("window_check share", 40, 30)) {
         Ok(w) => w,
@@ -2180,6 +2194,10 @@ fn main() -> i32 {
         Ok(null) => { Console.writeLine("picked nothing"); }
         Err(_) => { Console.writeLine("pick error"); }
     }
+    // A Google account (ADR 0372): the script's answer, then a cancel; no scope is refused before anything is shown.
+    google(GoogleAccount.authorize(mut window, "s", "", ""));
+    google(GoogleAccount.authorize(mut window, "s", "me@example.com", "old"));
+    google(GoogleAccount.authorize(mut window, "", "", ""));
     show("mail", Launcher.openLink(mut window, "mailto:someone@example.com"));
     // Haptics (ADR 0270): a scripted window has none; a haptic does nothing there.
     Haptics.play(mut window, HapticKind.Success);
@@ -4057,6 +4075,19 @@ fn main() -> i32 {
         Err(IoError.Unsupported) => { Console.writeLine("no frames"); }
         Err(_) => { Console.writeLine("frame error"); }
     }
+    // Its length, and a smaller one (ADR 0374): the same.
+    match (VideoFile.milliseconds("none.mp4")) {
+        Ok(_) => { Console.writeLine("a length"); }
+        Err(IoError.NotFound) => { Console.writeLine("no such video"); }
+        Err(IoError.Unsupported) => { Console.writeLine("no lengths"); }
+        Err(_) => { Console.writeLine("length error"); }
+    }
+    match (VideoFile.shrink("none.mp4", "less.mp4", 1280, 0)) {
+        Ok() => { Console.writeLine("a smaller one"); }
+        Err(IoError.NotFound) => { Console.writeLine("no such video"); }
+        Err(IoError.Unsupported) => { Console.writeLine("none smaller"); }
+        Err(_) => { Console.writeLine("shrink error"); }
+    }
     return 0;
 }
 """
@@ -4095,7 +4126,25 @@ fn main() {
             Err(IoError.InvalidInput) => { Console.writeLine(": no video"); }
             Err(_) => { Console.writeLine(": error"); }
         }
+        // Its length, and its first second made anew, read again (ADR 0374).
+        match (VideoFile.milliseconds(name)) {
+            Ok(length) => { Console.writeLine(if (length == 1000) "  a second" else "  another length"); }
+            Err(IoError.InvalidInput) => { Console.writeLine("  none"); }
+            Err(_) => { Console.writeLine("  error"); }
+        }
+        match (VideoFile.shrink(name, "again", 1280, 1)) {
+            Ok() => {
+                let well = match (VideoFile.milliseconds("again")) {
+                    Ok(length) => length > 0 && length <= 1100,
+                    Err(_) => false,
+                };
+                Console.writeLine(if (well) "  made anew" else "  made wrong");
+            }
+            Err(IoError.InvalidInput) => { Console.writeLine("  no video"); }
+            Err(_) => { Console.writeLine("  not made"); }
+        }
     }
+    Console.writeLine(if (VideoFile.shrink("red", "red", 1280, 0) is Err(IoError.InvalidInput)) "itself refused" else "itself");
 }
 """
 
@@ -4247,7 +4296,8 @@ def main():
         # A program that only plays a sound, with no window (ADR 0272): it links the window runtime too.
         _, sound = build(compiler, SOUND_ONLY, work, "sound")
         r = subprocess.run([sound], capture_output=True, text=True, timeout=60, cwd=work)
-        want = "no such sound\nno such video" if sys.platform == "darwin" else "no player\nno frames"
+        want = ("no such sound" + "\nno such video" * 3 if sys.platform == "darwin"
+                else "no player\nno frames\nno lengths\nnone smaller")
         if r.returncode != 0 or r.stdout.strip() != want:
             problems.append(f"a sound without a window: expected {want!r}, got {r.stdout.strip()!r} (status {r.returncode})")
         if sys.platform == "darwin":
@@ -4258,7 +4308,8 @@ def main():
             with open(os.path.join(work, "text"), "w", encoding="utf-8") as f:
                 f.write("not a video")
             r = subprocess.run([names], capture_output=True, text=True, timeout=60, cwd=work)
-            want = "red.mp4: 32x32\nred: 32x32\ntext: no video"
+            want = ("red.mp4: 32x32\n  a second\n  made anew\nred: 32x32\n  a second\n  made anew\n"
+                    "text: no video\n  none\n  no video\nitself refused")
             if r.returncode != 0 or r.stdout.strip() != want:
                 problems.append(f"videos by name: expected {want!r}, got {r.stdout.strip()!r} (status {r.returncode})")
         # The desktop's sound alone (ADR 0282): it links the window runtime too. On macOS it starts or is refused (the
@@ -4588,12 +4639,13 @@ def main():
         share_script = os.path.join(work, "share_script.txt")
         with open(share_script, "w", encoding="utf-8") as f:
             f.write("0:dialog;0:dialog;0:dialog;0:dialog:Ada Lovelace:+15550001:+15550009|Bob:+15550002|Cy;"
-                    "0:dialog:Dee:+15550004;0:dialog;0:dialog;0:dialog;0:dialog:yes;0:dialog:yes;0:dialog:yes")
+                    "0:dialog:Dee:+15550004;0:dialog:me@example.com|tok;0:dialog;0:dialog;0:dialog;0:dialog;0:dialog:yes;0:dialog:yes;0:dialog:yes")
         r = run([share], {"CEESAFE_WINDOW_SCRIPT": share_script}, work)
         want = ["share ok", "file ok", "link ok", "nothing Unsupported", "line break Unsupported",
                 "empty path Unsupported", "file link Unsupported", "script link Unsupported", "app link Unsupported",
                 "spaced link Unsupported",
-                "contacts Ada Lovelace/+15550001/+15550009 Bob/+15550002 Cy", "picked Dee 1", "mail ok", "no haptics", "microphone refused",
+                "contacts Ada Lovelace/+15550001/+15550009 Bob/+15550002 Cy", "picked Dee 1",
+                "google me@example.com tok", "google cancelled", "google Unsupported", "mail ok", "no haptics", "microphone refused",
                 "no such sound" if sys.platform in ("darwin",) else "no player", "call audio refused", "no system calls", "video shown",
                 "no scanner", "no barcode scanner", "no call video"]
         if r.returncode != 0 or r.stdout.splitlines() != want:

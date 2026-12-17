@@ -2065,8 +2065,23 @@ public struct MediaPicker {
             MediaKind.Photo => "photo",
             MediaKind.Video => "video",
         };
+        return MediaPicker.take(window, what, "");
+    }
+
+    /// A video from the camera as `capture`'s, at most `seconds` long (0: no limit; ADR 0374): iOS stops recording
+    /// there; on Android the limit is asked of the camera's app, and one that ignores it can give a longer video
+    /// (`VideoFile.milliseconds` tells).
+    public fn captureVideo(window: borrow mut Window, seconds: u32) -> Result<PickedMedia?, WindowError> {
+        var limit = String.create();
+        if (seconds > 0) {
+            let _ = limit.appendNumber(seconds);
+        }
+        return MediaPicker.take(window, "video", limit.view());
+    }
+
+    fn take(window: borrow mut Window, what: StringView, limit: StringView) -> Result<PickedMedia?, WindowError> {
         var paths = Vector<String>.create();
-        FileDialog.run(window, 7, "", "", what, mut paths)?;
+        FileDialog.run(window, 7, "", limit, what, mut paths)?;
         var found = MediaPicker.kindsOf(mut paths)?;
         return Ok(found.pop());
     }
@@ -2308,6 +2323,47 @@ public struct Contacts {
             }
         }
         return Ok(contacts);
+    }
+}
+
+/// A Google account on the person's phone, and an access token for one of its services (§26.13, ADR 0372): what a
+/// program sends as `Authorization: Bearer` to Google's web APIs. Android only, where the phone holds the accounts;
+/// elsewhere `Unsupported` (as on an Android phone without Google's services), and a program signs in on the web.
+///
+/// Google knows the app by its package's name and signing certificate, which are registered as an Android OAuth client
+/// in the app's Google project; the program has no key or secret.
+///
+/// ```
+/// let scope = "https://www.googleapis.com/auth/drive.appdata";
+/// match (GoogleAccount.authorize(mut window, scope, "", "")?) {
+///     Some(account) => {} // account.name is kept for the next time, account.token is good for about an hour
+///     null => {} // cancelled, or refused
+/// }
+/// ```
+public struct GoogleAccount {
+    /// The account's e-mail address.
+    public name: String;
+    public token: String;
+
+    /// A token for `scope` (several are separated by spaces). With an empty `account` the person chooses one in the
+    /// system's chooser; a name kept from an earlier answer is asked without it, and nothing is shown when the person
+    /// has agreed before. `stale` is a token the service no longer took (HTTP 401), or empty: the phone keeps tokens,
+    /// and would give the same one again. Null when the person cancelled. It returns when the person has answered.
+    /// `Resources`: no connection, or Google does not know the app.
+    public fn authorize(
+        window: borrow mut Window,
+        scope: StringView,
+        account: StringView,
+        stale: StringView,
+    ) -> Result<GoogleAccount?, WindowError> {
+        if (scope.length == 0) {
+            return Err(WindowError.Unsupported);
+        }
+        var answer = Vector<String>.create();
+        FileDialog.run(window, 18, stale, account, scope, mut answer)?;
+        let token = answer.pop() ?? { return Ok(null); };
+        let name = answer.pop() ?? { return Err(WindowError.Resources); };
+        return Ok(Some(GoogleAccount { name: name, token: token }));
     }
 }
 

@@ -336,6 +336,8 @@ def main():
     require_compiler()
     programs = [Program("ceesafe-hello", C1_DIR, "ceesafe-hello.cee"), Program("ceesafe-panic", C1_DIR, "ceesafe-panic.cee")]
     skipped = []
+    if args.corpus and args.sockets:
+        programs.append(Program("ceesafe-udp", C1_DIR, "ceesafe-udp.cee"))
     if args.corpus:
         for kind in ("run-pass", "run-fail"):
             for source in sorted((CORPUS_DIR / kind).glob("*.cee")):
@@ -365,7 +367,7 @@ def main():
         "ceesafe-panic printed before panicking": "CEEPANIC: before" in serial,
         "ceesafe-panic reported overflow with location": re.search(r"ceesafe panic: integer overflow at \S*ceesafe-panic\.cee:5:23", serial) is not None,
     }
-    corpus = [p for p in programs if p.base == CORPUS_DIR]
+    corpus = [p for p in programs if p.base == CORPUS_DIR or p.guest_name == "ceesafe-udp"]
     if corpus:
         failures = check_corpus(serial, corpus)
         for failure in failures:

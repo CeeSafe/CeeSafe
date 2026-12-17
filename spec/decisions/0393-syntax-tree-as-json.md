@@ -1,6 +1,7 @@
 # ADR 0393 — The syntax tree as specified JSON, with doc comments: `parse --dump-ast=json`
 
-- Status: **Proposed**, asked for by the Laravel for Rust port (CeeSafe/laravel, CEESAFE_GAPS.md).
+- Status: **Accepted** by the owner, 2026-12-17 (as recommended, with the recommended answers), asked for by the
+  Laravel for Rust port (CeeSafe/laravel, CEESAFE_GAPS.md).
 - Scope: `ceesafec parse` (src/main.cee's options), a JSON writer beside src/syntax/ast_printer.cee, tooling.md (a new
   §13 for the format, §12.1's option table), the guide's ceesafec page, the corpus (`.ast.json` snapshots). No change
   to the language, the parser's rules or the AST tables.
@@ -182,3 +183,5 @@ writing a generator reads the same tree without a shell.
 3. The stability rule: **additions within a version, removals only in a new version** (§2.3)? Recommended: **yes**,
    as for diagnostics' JSON.
 4. Add the **`ceesafe_parse` MCP tool** (§2.4)? Recommended: **yes**, small and in keeping with `ceesafe_check`.
+
+**Answers (the owner, 2026-12-17):** 1. yes, as recommended; 2. yes, as recommended; 3. yes, as recommended; 4. yes, as recommended.

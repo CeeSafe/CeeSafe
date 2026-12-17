@@ -1,6 +1,7 @@
 # ADR 0390 — Civil dates, times of day, RFC 3339 and date formatting
 
-- Status: **Proposed**, asked for by the Laravel for Rust port (CeeSafe/laravel, CEESAFE_GAPS.md).
+- Status: **Accepted** by the owner, 2026-12-17 (as recommended, with the recommended answers), asked for by the
+  Laravel for Rust port (CeeSafe/laravel, CEESAFE_GAPS.md).
 - Scope: a new lib/core file, `lib/core/calendar.cee` (`Weekday`, `Date`, `TimeOfDay`, `DateTime`, `OffsetDateTime`,
   `DateFormatError`); lib/std/host.cee (`UnixTime`'s new methods and `Display`, the `TimeZone` interface,
   `FixedZone`, `SystemZone`, `Clock.utcNow`, `Clock.localNow`); type-system.md §26.11 and a new §26.32;
@@ -295,3 +296,5 @@ Reading by a pattern (`strptime`, Carbon's `createFromFormat`) is not part of th
 6. A leap second (`:60`) in RFC 3339 text reads as `:59` (§2.4)? Recommended: **yes** (jiff's choice; Go refuses
    it, and a refused log line is worse than one second's error).
 7. Write an offset with seconds as `+hh:mm:ss` rather than refusing or rounding (§2.4)? Recommended: **yes**.
+
+**Answers (the owner, 2026-12-17):** 1. yes, as recommended; 2. yes, as recommended; 3. yes, as recommended; 4. yes, as recommended; 5. yes, as recommended; 6. yes, as recommended; 7. yes, as recommended.

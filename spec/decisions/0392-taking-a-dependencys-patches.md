@@ -1,6 +1,7 @@
 # ADR 0392 — Taking a dependency's `[patch]`: `patches = true`
 
-- Status: **Proposed**, asked for by the Laravel for Rust port (CeeSafe/laravel, CEESAFE_GAPS.md).
+- Status: **Accepted** by the owner, 2026-12-17 (as recommended, with the recommended answers), asked for by the
+  Laravel for Rust port (CeeSafe/laravel, CEESAFE_GAPS.md).
 - Scope: the manifest (a dependency's `patches` field), the resolver (`src/packages/manifest.cee`,
   `src/packages/resolve.cee`), tooling.md §4.1 and §4.2, the diagnostics table, the guide's packages page,
   `tools/package_tests.py`. No change to the language. Amends ADR 0174 (patching a dependency) without reversing it.
@@ -118,3 +119,5 @@ laravel = { path = "..", patches = true }      # or { git = "…", rev = "…", 
    **yes**.
 4. Separately from this ADR, open an issue on CeeSafe/PostgresClient to name `sha256` and `encoding` by git?
    Recommended: **yes**; with it, `laravel` needs no `[patch]` at all today.
+
+**Answers (the owner, 2026-12-17):** 1. yes, as recommended; 2. yes, as recommended; 3. yes, as recommended; 4. yes, as recommended.

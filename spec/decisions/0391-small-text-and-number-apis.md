@@ -1,6 +1,7 @@
 # ADR 0391 — `toString`, float classification, `String.appendAscii`, and ordering text by `compare`
 
-- Status: **Proposed**, asked for by the Laravel for Rust port (CeeSafe/laravel, CEESAFE_GAPS.md).
+- Status: **Accepted** by the owner, 2026-12-17 (as recommended, with the recommended answers), asked for by the
+  Laravel for Rust port (CeeSafe/laravel, CEESAFE_GAPS.md).
 - Scope: lib/core/display.cee (a default method of `Display`); the checker's float methods (src/check/io.cee), the
   interpreter (src/interpreter/math.cee) and the C backend (three float methods); lib/core/text.cee (`String`'s
   `appendAscii`); the text of N0207 for an ordering operator on a view; guide/builtins.md and type-system.md
@@ -143,3 +144,5 @@ those names mean any byte on every type that has them, and a `String` cannot tak
 3. Add **`String.appendAscii(b)`**, panicking above 127, and no `pushByte` on `String` (§2.3)? Recommended: **yes**.
 4. For ordering text, only **document `compare`** and name it in N0207's note here, leaving operators to the language
    ADR (§2.4)? Recommended: **yes**.
+
+**Answers (the owner, 2026-12-17):** 1. yes, as recommended; 2. yes, as recommended; 3. yes, as recommended; 4. yes, as recommended.

@@ -1,0 +1,57 @@
+// ADR 0390 §2.7: `strftime`-style patterns.
+fn shown(r: Result<String, DateFormatError>) {
+    match (r) {
+        Ok(text) => { Console.writeLine(text.view()); }
+        Err(DateFormatError.BadDirective(at)) => { Console.writeLine($"bad directive at {at}"); }
+        Err(DateFormatError.OutOfMemory) => { Console.writeLine("out of memory"); }
+    }
+}
+
+fn main() {
+    let x = OffsetDateTime.parseRfc3339("2026-10-05T09:05:47.123456789+03:00")!;
+    shown(x.formatted("%F %T"));
+    shown(x.formatted("%Y-%m-%d %H:%M:%S.%f %z %:z"));
+    shown(x.formatted("%a %e %b %Y, %-I:%M %p"));
+    shown(x.formatted("%A %d %B %y, day %j, ISO %u, Sunday-based %w, %3f %6f, %s, 100%%"));
+    shown(x.formatted("%-d/%-m/%-y %-H:%-M:%-S %-j"));
+    let early = OffsetDateTime.parseRfc3339("1969-07-20T20:17:40-05:00")!;
+    shown(early.formatted("%c %s"));
+    shown(early.formatted("%s %I %p %e"));
+    let late = OffsetDateTime.parseRfc3339("2040-02-29T00:00:00Z")!;
+    shown(late.formatted("%F %I %p %j %a"));
+    let ancient = Date.of(-44, 3, 15)!;
+    shown(ancient.formatted("%Y %y %F %A"));
+    shown(ancient.formatted("%F %H"));
+    let t = TimeOfDay.of(13, 4, 5)!;
+    shown(t.formatted("%T %I%p"));
+    shown(t.formatted("%d"));
+    let dt = DateTime.of(ancient, t);
+    shown(dt.formatted("%F %T"));
+    shown(dt.formatted("%F %z"));
+    shown(dt.formatted("%q"));
+    shown(dt.formatted("ends in %"));
+    shown(dt.formatted("%:H"));
+    shown(dt.formatted("%-a"));
+    var out = String.from("at ")!;
+    x.appendFormatted(mut out, "%T")!;
+    Console.writeLine(out.view());
+}
+// expect-stdout: 2026-10-05 09:05:47
+// expect-stdout: 2026-10-05 09:05:47.123456789 +0300 +03:00
+// expect-stdout: Mon  5 Oct 2026, 9:05 AM
+// expect-stdout: Monday 05 October 26, day 278, ISO 1, Sunday-based 1, 123 123456, 1791180347, 100%
+// expect-stdout: 5/10/26 9:5:47 278
+// expect-stdout: bad directive at 0
+// expect-stdout: -14164940 08 PM 20
+// expect-stdout: 2040-02-29 12 AM 060 Wed
+// expect-stdout: -0044 56 -0044-03-15 Thursday
+// expect-stdout: bad directive at 3
+// expect-stdout: 13:04:05 01PM
+// expect-stdout: bad directive at 0
+// expect-stdout: -0044-03-15 13:04:05
+// expect-stdout: bad directive at 3
+// expect-stdout: bad directive at 0
+// expect-stdout: bad directive at 8
+// expect-stdout: bad directive at 0
+// expect-stdout: bad directive at 0
+// expect-stdout: at 09:05:47

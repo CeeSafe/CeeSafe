@@ -30,6 +30,12 @@
 - [struct ByteString](#struct-bytestring)
 - [struct Utf8Chunk](#struct-utf8chunk)
 - [struct Utf8Chunks](#struct-utf8chunks)
+- [enum Weekday](#enum-weekday)
+- [struct Date](#struct-date)
+- [struct TimeOfDay](#struct-timeofday)
+- [struct DateTime](#struct-datetime)
+- [struct OffsetDateTime](#struct-offsetdatetime)
+- [enum DateFormatError](#enum-dateformaterror)
 - [struct RawCell](#struct-rawcell)
 - [struct Cell](#struct-cell)
 - [struct RefCell](#struct-refcell)
@@ -2339,6 +2345,745 @@ fn next(borrow mut this) -> Utf8Chunk<r>?
 The next chunk, or null after the last.
 
 Implements `Iterator<Utf8Chunk<r>>`.
+
+## enum Weekday
+
+```ceesafe
+public enum Weekday {
+    Monday,
+    Tuesday,
+    Wednesday,
+    Thursday,
+    Friday,
+    Saturday,
+    Sunday,
+}
+```
+
+A day of the week, in ISO 8601's order (Monday first).
+
+### Weekday.isoNumber
+
+```ceesafe
+public fn isoNumber(this) -> u32
+```
+
+Monday 1 to Sunday 7 (ISO 8601).
+
+### Weekday.fromIsoNumber
+
+```ceesafe
+public fn fromIsoNumber(n: u32) -> Weekday?
+```
+
+The weekday whose ISO number is `n` (Monday 1 to Sunday 7), or null.
+
+### Weekday.daysFromSunday
+
+```ceesafe
+public fn daysFromSunday(this) -> u32
+```
+
+Sunday 0 to Saturday 6: cron's numbers, and C's `tm_wday`.
+
+### Weekday.fromDaysFromSunday
+
+```ceesafe
+public fn fromDaysFromSunday(n: u32) -> Weekday?
+```
+
+The weekday whose number from Sunday is `n` (Sunday 0 to Saturday 6), or null.
+
+### Weekday.plus
+
+```ceesafe
+public fn plus(this, days: i64) -> Weekday
+```
+
+The weekday `days` later, or earlier for a negative count.
+
+### Weekday.name
+
+```ceesafe
+public fn name(this) -> StringView<static>
+```
+
+`Monday`: English, as `%A` writes it.
+
+### Weekday.shortName
+
+```ceesafe
+public fn shortName(this) -> StringView<static>
+```
+
+`Mon`: English, as `%a` writes it.
+
+### Weekday.display
+
+```ceesafe
+fn display<S: TextSink>(borrow this, out: borrow mut S, spec: FormatSpec)
+```
+
+Implements `Display`.
+
+## struct Date
+
+```ceesafe
+@derive(Equal)
+public struct Date
+```
+
+A day of the calendar: a year from -9999 to 9999, a month and a day that the month has. Made with `Date.of`,
+`Date.fromDaysSinceEpoch` or `Date.parse`, so every value is a real day.
+
+### Date.of
+
+```ceesafe
+public fn of(year: i32, month: u32, day: u32) -> Date?
+```
+
+`year`-`month`-`day`, or null for a day the month does not have or a year outside -9999 to 9999.
+
+### Date.fromDaysSinceEpoch
+
+```ceesafe
+public fn fromDaysSinceEpoch(days: i64) -> Date?
+```
+
+The day `days` after 1970-01-01 (before it, for a negative count), or null outside the range of years.
+
+### Date.parse
+
+```ceesafe
+public fn parse(text: StringView) -> Date?
+```
+
+Exactly `YYYY-MM-DD`, four digits of year, or null.
+
+### Date.isLeapYear
+
+```ceesafe
+public fn isLeapYear(year: i32) -> bool
+```
+
+Is `year` a leap year of the Gregorian calendar?
+
+### Date.daysInMonth
+
+```ceesafe
+public fn daysInMonth(year: i32, month: u32) -> u32
+```
+
+The days of `month` in `year`: 28 to 31, or 0 for a month that is not 1 to 12.
+
+### Date.year
+
+```ceesafe
+public fn year(this) -> i32
+```
+
+The year, -9999 to 9999.
+
+### Date.month
+
+```ceesafe
+public fn month(this) -> u32
+```
+
+The month, 1 to 12.
+
+### Date.day
+
+```ceesafe
+public fn day(this) -> u32
+```
+
+The day of the month, 1 to 31.
+
+### Date.daysSinceEpoch
+
+```ceesafe
+public fn daysSinceEpoch(this) -> i64
+```
+
+The days from 1970-01-01 to this day, negative before it (Howard Hinnant's days_from_civil).
+
+### Date.weekday
+
+```ceesafe
+public fn weekday(this) -> Weekday
+```
+
+The day of the week.
+
+### Date.dayOfYear
+
+```ceesafe
+public fn dayOfYear(this) -> u32
+```
+
+The day of the year, 1 to 366.
+
+### Date.checkedPlusDays
+
+```ceesafe
+public fn checkedPlusDays(this, n: i64) -> Date?
+```
+
+The day `n` days later (earlier, negative), or null outside the range of years.
+
+### Date.plusDays
+
+```ceesafe
+public fn plusDays(this, n: i64) -> Date
+```
+
+The day `n` days later (earlier, negative). Panics outside the range of years; `checkedPlusDays` does not.
+
+### Date.checkedPlusMonths
+
+```ceesafe
+public fn checkedPlusMonths(this, n: i64) -> Date?
+```
+
+The same day `n` months later (earlier, negative), clamped to the new month's last day (2026-01-31 plus one
+month is 2026-02-28), or null outside the range of years.
+
+### Date.plusMonths
+
+```ceesafe
+public fn plusMonths(this, n: i64) -> Date
+```
+
+`checkedPlusMonths`, panicking outside the range of years.
+
+### Date.checkedPlusYears
+
+```ceesafe
+public fn checkedPlusYears(this, n: i64) -> Date?
+```
+
+The same day `n` years later (earlier, negative); February 29th becomes the 28th in a year without one. Null
+outside the range of years.
+
+### Date.plusYears
+
+```ceesafe
+public fn plusYears(this, n: i64) -> Date
+```
+
+`checkedPlusYears`, panicking outside the range of years.
+
+### Date.daysUntil
+
+```ceesafe
+public fn daysUntil(this, other: Date) -> i64
+```
+
+The days from this day to `other`: negative when `other` is earlier.
+
+### Date.firstOfMonth
+
+```ceesafe
+public fn firstOfMonth(this) -> Date
+```
+
+The first day of this day's month.
+
+### Date.lastOfMonth
+
+```ceesafe
+public fn lastOfMonth(this) -> Date
+```
+
+The last day of this day's month.
+
+### Date.next
+
+```ceesafe
+public fn next(this, day: Weekday) -> Date
+```
+
+The first `day` strictly after this one. Panics past 9999-12-31.
+
+### Date.previous
+
+```ceesafe
+public fn previous(this, day: Weekday) -> Date
+```
+
+The last `day` strictly before this one. Panics before -9999-01-01.
+
+### Date.compare
+
+```ceesafe
+public fn compare(this, other: Date) -> i32
+```
+
+Negative, zero or positive as this day is before, the same as or after `other`.
+
+### Date.formatted
+
+```ceesafe
+public fn formatted(this, pattern: StringView) -> Result<String, DateFormatError>
+```
+
+The day by a `strftime` pattern (ADR 0390 §2.7): `%F`, `%a %e %b %Y`. A time or an offset directive is
+`BadDirective`.
+
+### Date.appendFormatted
+
+```ceesafe
+public fn appendFormatted(this, out: borrow mut String, pattern: StringView) -> Result<void, DateFormatError>
+```
+
+`formatted`, appended to `out`.
+
+### Date.display
+
+```ceesafe
+fn display<S: TextSink>(borrow this, out: borrow mut S, spec: FormatSpec)
+```
+
+Implements `Display`.
+
+## struct TimeOfDay
+
+```ceesafe
+@derive(Equal)
+public struct TimeOfDay
+```
+
+A time of day: hours 0 to 23, minutes and seconds 0 to 59 (no leap second, as `UnixTime` counts none), and
+nanoseconds.
+
+### TimeOfDay.of
+
+```ceesafe
+public fn of(hour: u32, minute: u32, second: u32) -> TimeOfDay?
+```
+
+`hour`:`minute`:`second`, or null if one is out of range.
+
+### TimeOfDay.ofNanosecond
+
+```ceesafe
+public fn ofNanosecond(hour: u32, minute: u32, second: u32, nanosecond: u32) -> TimeOfDay?
+```
+
+`of`, with nanoseconds 0 to 999,999,999.
+
+### TimeOfDay.midnight
+
+```ceesafe
+public fn midnight() -> TimeOfDay
+```
+
+00:00:00.
+
+### TimeOfDay.fromSecondsOfDay
+
+```ceesafe
+public fn fromSecondsOfDay(s: u32) -> TimeOfDay?
+```
+
+The time `s` seconds after midnight (0 to 86,399), or null.
+
+### TimeOfDay.fromNanosecondsOfDay
+
+```ceesafe
+public fn fromNanosecondsOfDay(n: u64) -> TimeOfDay?
+```
+
+The time `n` nanoseconds after midnight, or null past the day's last.
+
+### TimeOfDay.parse
+
+```ceesafe
+public fn parse(text: StringView) -> TimeOfDay?
+```
+
+`HH:MM`, `HH:MM:SS` or `HH:MM:SS.f` with 1 to 9 digits of fraction, or null.
+
+### TimeOfDay.hour
+
+```ceesafe
+public fn hour(this) -> u32
+```
+
+The hour, 0 to 23.
+
+### TimeOfDay.minute
+
+```ceesafe
+public fn minute(this) -> u32
+```
+
+The minute, 0 to 59.
+
+### TimeOfDay.second
+
+```ceesafe
+public fn second(this) -> u32
+```
+
+The second, 0 to 59.
+
+### TimeOfDay.nanosecond
+
+```ceesafe
+public fn nanosecond(this) -> u32
+```
+
+The nanoseconds after the second, 0 to 999,999,999.
+
+### TimeOfDay.secondsOfDay
+
+```ceesafe
+public fn secondsOfDay(this) -> u32
+```
+
+The whole seconds since midnight, 0 to 86,399.
+
+### TimeOfDay.nanosecondsOfDay
+
+```ceesafe
+public fn nanosecondsOfDay(this) -> u64
+```
+
+The nanoseconds since midnight.
+
+### TimeOfDay.compare
+
+```ceesafe
+public fn compare(this, other: TimeOfDay) -> i32
+```
+
+Negative, zero or positive as this time is before, the same as or after `other`.
+
+### TimeOfDay.formatted
+
+```ceesafe
+public fn formatted(this, pattern: StringView) -> Result<String, DateFormatError>
+```
+
+The time by a `strftime` pattern (ADR 0390 §2.7): `%T`, `%-I:%M %p`. A date or an offset directive is
+`BadDirective`.
+
+### TimeOfDay.appendFormatted
+
+```ceesafe
+public fn appendFormatted(this, out: borrow mut String, pattern: StringView) -> Result<void, DateFormatError>
+```
+
+`formatted`, appended to `out`.
+
+### TimeOfDay.display
+
+```ceesafe
+fn display<S: TextSink>(borrow this, out: borrow mut S, spec: FormatSpec)
+```
+
+Implements `Display`.
+
+## struct DateTime
+
+```ceesafe
+@derive(Equal)
+public struct DateTime {
+    public date: Date;
+    public time: TimeOfDay;
+}
+```
+
+A civil date and time with no offset: what a wall clock shows. Each field is valid by itself, and every pair is
+a `DateTime`.
+
+### DateTime.of
+
+```ceesafe
+public fn of(date: Date, time: TimeOfDay) -> DateTime
+```
+
+`date` at `time`.
+
+### DateTime.parse
+
+```ceesafe
+public fn parse(text: StringView) -> DateTime?
+```
+
+A `Date`, then `T`, `t` or one space, then `HH:MM:SS` with an optional fraction of 1 to 9 digits; or null.
+
+### DateTime.secondsSinceEpochAsUtc
+
+```ceesafe
+public fn secondsSinceEpochAsUtc(this) -> i64
+```
+
+The seconds from 1970-01-01T00:00 to this time, as if both were UTC.
+
+### DateTime.fromSecondsSinceEpochAsUtc
+
+```ceesafe
+public fn fromSecondsSinceEpochAsUtc(seconds: i64, nanosecond: u32) -> DateTime?
+```
+
+The civil time `seconds` (and `nanosecond`) after 1970-01-01T00:00, read as UTC; null outside the range of
+years or for nanoseconds over 999,999,999.
+
+### DateTime.checkedPlusSeconds
+
+```ceesafe
+public fn checkedPlusSeconds(this, n: i64) -> DateTime?
+```
+
+The civil time `n` seconds later (earlier, negative): a day is always 86,400 seconds here. Null outside the
+range of years.
+
+### DateTime.plusSeconds
+
+```ceesafe
+public fn plusSeconds(this, n: i64) -> DateTime
+```
+
+`checkedPlusSeconds`, panicking outside the range of years.
+
+### DateTime.checkedPlusNanoseconds
+
+```ceesafe
+public fn checkedPlusNanoseconds(this, n: i64) -> DateTime?
+```
+
+The civil time `n` nanoseconds later (earlier, negative), or null outside the range of years.
+
+### DateTime.plusNanoseconds
+
+```ceesafe
+public fn plusNanoseconds(this, n: i64) -> DateTime
+```
+
+`checkedPlusNanoseconds`, panicking outside the range of years.
+
+### DateTime.checkedPlusDays
+
+```ceesafe
+public fn checkedPlusDays(this, n: i64) -> DateTime?
+```
+
+The same time `n` days later (earlier, negative), or null outside the range of years.
+
+### DateTime.plusDays
+
+```ceesafe
+public fn plusDays(this, n: i64) -> DateTime
+```
+
+`checkedPlusDays`, panicking outside the range of years.
+
+### DateTime.checkedPlusMonths
+
+```ceesafe
+public fn checkedPlusMonths(this, n: i64) -> DateTime?
+```
+
+The same time `n` months later (earlier, negative), its day clamped as `Date.plusMonths` does, or null.
+
+### DateTime.plusMonths
+
+```ceesafe
+public fn plusMonths(this, n: i64) -> DateTime
+```
+
+`checkedPlusMonths`, panicking outside the range of years.
+
+### DateTime.checkedPlusYears
+
+```ceesafe
+public fn checkedPlusYears(this, n: i64) -> DateTime?
+```
+
+The same time `n` years later (earlier, negative), as `Date.plusYears`, or null.
+
+### DateTime.plusYears
+
+```ceesafe
+public fn plusYears(this, n: i64) -> DateTime
+```
+
+`checkedPlusYears`, panicking outside the range of years.
+
+### DateTime.compare
+
+```ceesafe
+public fn compare(this, other: DateTime) -> i32
+```
+
+Negative, zero or positive as this time is before, the same as or after `other`.
+
+### DateTime.formatted
+
+```ceesafe
+public fn formatted(this, pattern: StringView) -> Result<String, DateFormatError>
+```
+
+The date and time by a `strftime` pattern (ADR 0390 §2.7): `%F %T`. An offset directive (`%z`, `%:z`, `%s`)
+is `BadDirective`.
+
+### DateTime.appendFormatted
+
+```ceesafe
+public fn appendFormatted(this, out: borrow mut String, pattern: StringView) -> Result<void, DateFormatError>
+```
+
+`formatted`, appended to `out`.
+
+### DateTime.display
+
+```ceesafe
+fn display<S: TextSink>(borrow this, out: borrow mut S, spec: FormatSpec)
+```
+
+Implements `Display`.
+
+## struct OffsetDateTime
+
+```ceesafe
+@derive(Equal)
+public struct OffsetDateTime
+```
+
+A civil time and its offset from UTC, in seconds east (less than a day either way): one instant, as RFC 3339
+writes it. `==` compares the fields; `compare` compares the instants.
+
+### OffsetDateTime.of
+
+```ceesafe
+public fn of(local: DateTime, offsetSeconds: i32) -> OffsetDateTime?
+```
+
+`local` at `offsetSeconds` east of UTC; null for an offset of a day or more either way, or when the instant's
+date in UTC leaves the range of years.
+
+### OffsetDateTime.fromUnix
+
+```ceesafe
+public fn fromUnix(seconds: i64, nanosecond: u32, offsetSeconds: i32) -> OffsetDateTime?
+```
+
+The instant `seconds` (and `nanosecond`) after 1970-01-01T00:00:00Z, shown at `offsetSeconds` east of UTC; null
+when the offset is a day or more, the nanoseconds over 999,999,999, or a date leaves the range of years.
+
+### OffsetDateTime.parseRfc3339
+
+```ceesafe
+public fn parseRfc3339(text: StringView) -> OffsetDateTime?
+```
+
+RFC 3339 §5.6's `date-time`: `2026-10-05T09:05:47Z`, `2026-10-05t09:05:47.25+03:00`, or with one space for
+the `T`; seconds required, 1 to 9 digits of fraction, `Z`, `z` or `±hh:mm` (`-00:00` is 0). A second of `60`
+(a leap second) reads as `59`. Null for anything else.
+
+### OffsetDateTime.local
+
+```ceesafe
+public fn local(this) -> DateTime
+```
+
+The civil date and time at the offset.
+
+### OffsetDateTime.date
+
+```ceesafe
+public fn date(this) -> Date
+```
+
+The civil date at the offset.
+
+### OffsetDateTime.time
+
+```ceesafe
+public fn time(this) -> TimeOfDay
+```
+
+The civil time of day at the offset.
+
+### OffsetDateTime.offsetSeconds
+
+```ceesafe
+public fn offsetSeconds(this) -> i32
+```
+
+The offset, in seconds east of UTC.
+
+### OffsetDateTime.unixSeconds
+
+```ceesafe
+public fn unixSeconds(this) -> i64
+```
+
+The instant's whole seconds since 1970-01-01T00:00:00Z.
+
+### OffsetDateTime.nanosecond
+
+```ceesafe
+public fn nanosecond(this) -> u32
+```
+
+The nanoseconds after the instant's second.
+
+### OffsetDateTime.withOffset
+
+```ceesafe
+public fn withOffset(this, offsetSeconds: i32) -> OffsetDateTime?
+```
+
+The same instant at another offset, or null as `of` would be.
+
+### OffsetDateTime.compare
+
+```ceesafe
+public fn compare(this, other: OffsetDateTime) -> i32
+```
+
+Negative, zero or positive as this instant is before, the same as or after `other`'s, whatever the offsets:
+`12:00+03:00` and `09:00Z` compare 0.
+
+### OffsetDateTime.formatted
+
+```ceesafe
+public fn formatted(this, pattern: StringView) -> Result<String, DateFormatError>
+```
+
+The instant by a `strftime` pattern (ADR 0390 §2.7): every directive, `%z`, `%:z` and `%s` among them.
+
+### OffsetDateTime.appendFormatted
+
+```ceesafe
+public fn appendFormatted(this, out: borrow mut String, pattern: StringView) -> Result<void, DateFormatError>
+```
+
+`formatted`, appended to `out`.
+
+### OffsetDateTime.display
+
+```ceesafe
+fn display<S: TextSink>(borrow this, out: borrow mut S, spec: FormatSpec)
+```
+
+Implements `Display`.
+
+## enum DateFormatError
+
+```ceesafe
+public enum DateFormatError {
+    OutOfMemory,
+    BadDirective(usize),
+}
+```
+
+Why `formatted` wrote nothing: no memory, or the directive whose `%` is at that byte of the pattern is unknown, or
+asks for what the value does not have (`%H` of a `Date`, `%z` of a `DateTime`), or the pattern ends in `%`.
 
 ## struct RawCell
 

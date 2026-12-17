@@ -2437,6 +2437,7 @@ public struct ZoneName {
 
 /// A point in real time (ADR 0055): seconds since 1970-01-01T00:00:00Z, leap seconds not counted (POSIX time), negative
 /// before it, and the nanoseconds after them.
+@derive(Equal)
 public struct UnixTime {
     public seconds: i64;
     /// 0 to 999 999 999.
@@ -2444,6 +2445,143 @@ public struct UnixTime {
 
     /// The milliseconds since 1970, rounded toward minus infinity (the nanoseconds are never negative).
     public fn millis(borrow this) -> i64 => this.seconds * 1000 + (this.nanoseconds / 1000000) as i64;
+
+    /// Negative, zero or positive as this instant is before, the same as or after `other` (ADR 0390 §2.5).
+    public fn compare(borrow this, other: UnixTime) -> i32 {
+        if (this.seconds != other.seconds) {
+            return if (this.seconds < other.seconds) -1 else 1;
+        }
+        return if (this.nanoseconds < other.nanoseconds) -1 else if (this.nanoseconds > other.nanoseconds) 1 else 0;
+    }
+
+    /// The instant `n` seconds later (earlier, negative). Panics on `i64` overflow, as `+` does.
+    public fn plusSeconds(borrow this, n: i64) -> UnixTime =>
+        UnixTime { seconds: this.seconds + n, nanoseconds: this.nanoseconds };
+
+    /// The instant `n` nanoseconds later (earlier, negative). Panics on `i64` overflow, as `+` does.
+    public fn plusNanoseconds(borrow this, n: i64) -> UnixTime {
+        var seconds = this.seconds + n / 1000000000;
+        var nanos = n % 1000000000 + (this.nanoseconds as i64);
+        if (nanos < 0) {
+            nanos += 1000000000;
+            seconds -= 1;
+        } else if (nanos >= 1000000000) {
+            nanos -= 1000000000;
+            seconds += 1;
+        }
+        return UnixTime { seconds: seconds, nanoseconds: truncate<u32>(nanos) };
+    }
+
+    /// This instant in UTC (ADR 0390 §2.5), or null when its date leaves the years -9999 to 9999 or its nanoseconds
+    /// are over 999,999,999: a `UnixTime` may come from a file or the network, and be any `i64`.
+    public fn utc(borrow this) -> OffsetDateTime? => OffsetDateTime.fromUnix(this.seconds, this.nanoseconds, 0);
+
+    /// This instant at the system's local offset for it (`Clock.localOffset`), or null as `utc`.
+    public fn local(borrow this) -> OffsetDateTime? =>
+        OffsetDateTime.fromUnix(this.seconds, this.nanoseconds, Clock.localOffset(*this));
+
+    /// This instant at `offsetSeconds` east of UTC, or null as `utc`, or for an offset of a day or more.
+    public fn withOffset(borrow this, offsetSeconds: i32) -> OffsetDateTime? =>
+        OffsetDateTime.fromUnix(this.seconds, this.nanoseconds, offsetSeconds);
+
+    /// This instant in `zone`, at the offset the zone has then, or null as `utc`.
+    public fn inZone<Z: TimeZone>(borrow this, zone: borrow Z) -> OffsetDateTime? =>
+        OffsetDateTime.fromUnix(this.seconds, this.nanoseconds, zone.offsetAt(*this));
+
+    /// The instant `x` names.
+    public fn of(x: OffsetDateTime) -> UnixTime => UnixTime { seconds: x.unixSeconds(), nanoseconds: x.nanosecond() };
+
+    /// The instant an RFC 3339 `date-time` names (`OffsetDateTime.parseRfc3339`), or null.
+    public fn parseRfc3339(text: StringView) -> UnixTime? {
+        let x = OffsetDateTime.parseRfc3339(text) ?? { return null; };
+        return Some(UnixTime.of(x));
+    }
+}
+
+/// RFC 3339 in UTC, `2026-10-05T09:05:47Z` (ADR 0390 §2.5); outside the years -9999 to 9999, `@seconds.nanoseconds`.
+impl Display for UnixTime {
+    fn display<S: TextSink>(borrow this, out: borrow mut S, spec: FormatSpec) {
+        match (this.utc()) {
+            Some(x) => { Display.display(borrow x, out, spec); }
+            null => {
+                let seconds = this.seconds;
+                let nanos = this.nanoseconds;
+                out.put("@");
+                Display.display(borrow seconds, out, FormatSpec.plain());
+                out.put(".");
+                Display.display(borrow nanos, out, FormatSpec.of(9, '0', 2, -1, 10, false, true, false));
+            }
+        }
+    }
+}
+
+/// A time zone (ADR 0390 §2.6): the offset its clocks have from UTC at each instant. `FixedZone` and `SystemZone`
+/// here; a tz database's zone is one more.
+public interface TimeZone {
+    /// The seconds to add to UTC to get this zone's civil time at `at`.
+    fn offsetAt(borrow this, at: UnixTime) -> i32;
+
+    /// The instant at which this zone's clocks show `local`: where they went back and `local` happened twice, the
+    /// earlier; where they went forward and `local` never happened, `local` moved forward by the gap's length (RFC
+    /// 9557's and Temporal's `compatible`). Null only outside the years -9999 to 9999.
+    fn resolve(borrow this, local: DateTime) -> OffsetDateTime? {
+        let wall = local.secondsSinceEpochAsUtc();
+        let nanos = local.time.nanosecond();
+        // The offsets in effect a day either side of `local`, read as UTC, bound the ones that can apply to it.
+        let before = this.offsetAt(UnixTime { seconds: wall - 86400, nanoseconds: 0 }) as i64;
+        let after = this.offsetAt(UnixTime { seconds: wall + 86400, nanoseconds: 0 }) as i64;
+        let around = this.offsetAt(UnixTime { seconds: wall, nanoseconds: 0 }) as i64;
+        // Each candidate offset gives an instant; it is valid when the zone has that offset then.
+        let first = if (before < after) after else before; // the larger offset gives the earlier instant
+        let second = if (before < after) before else after;
+        let candidates = [first, around, second];
+        for (k in 0..3usize) {
+            let offset = candidates[k];
+            let instant = wall - offset;
+            if ((this.offsetAt(UnixTime { seconds: instant, nanoseconds: nanos }) as i64) == offset) {
+                return OffsetDateTime.of(local, truncate<i32>(offset));
+            }
+        }
+        // A gap: no offset fits. The instant at the offset before the gap is the wall time moved forward by its length,
+        // shown at the offset after it.
+        let instant = wall - second.min(first).min(around);
+        let shown = this.offsetAt(UnixTime { seconds: instant, nanoseconds: nanos });
+        return OffsetDateTime.fromUnix(instant, nanos, shown);
+    }
+}
+
+/// A zone whose offset never changes: UTC, or `+03:00` (ADR 0390 §2.6).
+@derive(Equal)
+public struct FixedZone {
+    seconds: i32;
+
+    /// UTC, offset 0.
+    public fn utc() -> FixedZone => FixedZone { seconds: 0 };
+
+    /// `seconds` east of UTC, or null for a day or more either way.
+    public fn of(seconds: i32) -> FixedZone? =>
+        if (seconds <= -86400 || seconds >= 86400) null else Some(FixedZone { seconds: seconds });
+
+    /// Its offset, in seconds east of UTC.
+    public fn offsetSeconds(borrow this) -> i32 => this.seconds;
+}
+
+impl TimeZone for FixedZone {
+    fn offsetAt(borrow this, at: UnixTime) -> i32 => this.seconds;
+
+    fn resolve(borrow this, local: DateTime) -> OffsetDateTime? => OffsetDateTime.of(local, this.seconds);
+}
+
+/// The system's time zone, as `Clock.localOffset` reads it (ADR 0390 §2.6): UTC in the interpreter.
+public struct SystemZone {
+    unused: u8;
+
+    /// The system's zone.
+    public fn create() -> SystemZone => SystemZone { unused: 0 };
+}
+
+impl TimeZone for SystemZone {
+    fn offsetAt(borrow this, at: UnixTime) -> i32 => Clock.localOffset(at);
 }
 
 /// The system's real time (ADR 0055): the date, which may jump backward or forward (NTP, the user). Measure and wait
@@ -2461,6 +2599,14 @@ public struct Clock {
 
     /// Now, in milliseconds since 1970.
     public fn unixMillis() -> i64 => Clock.now().millis();
+
+    /// Now in UTC (ADR 0390 §2.5). Panics if the system's clock is outside the years -9999 to 9999.
+    public fn utcNow() -> OffsetDateTime =>
+        Clock.now().utc() ?? { panic("Clock.utcNow: the system's clock is outside the years -9999 to 9999"); };
+
+    /// Now at the system's local offset (ADR 0390 §2.5). Panics as `utcNow`.
+    public fn localNow() -> OffsetDateTime =>
+        Clock.now().local() ?? { panic("Clock.localNow: the system's clock is outside the years -9999 to 9999"); };
 
     /// Sets the system's real time to `at` (ADR 0311): one step, which `now()` sees at once; the monotonic clock is
     /// not moved, nor the hardware clock written. `PermissionDenied` without the privilege (root, `CAP_SYS_TIME`;

@@ -39,9 +39,9 @@ Console.writeLine($"{now}");                                // 2026-12-17T09:05:
 let next = Date.of(2026, 10, 5)!.plusDays(1);               // Date? → Date
 Console.writeLine($"{next} is a {next.weekday()}");         // 2026-10-06 is a Tuesday
 let at = UnixTime.parseRfc3339("2026-10-05T09:05:47Z") ?? { return; };
-let shown = at.utc()!.format("%F %T")!;                     // "2026-10-05 09:05:47", schedule:list's form
+let shown = at.utc()!.formatted("%F %T")!;                     // "2026-10-05 09:05:47", schedule:list's form
 let local = at.local()!;                                    // OffsetDateTime in the system's zone
-Console.writeLine(local.format("%a %e %b %Y, %-I:%M %p %:z")!);  // Mon  5 Oct 2026, 12:05 PM +03:00
+Console.writeLine(local.formatted("%a %e %b %Y, %-I:%M %p %:z")!);  // Mon  5 Oct 2026, 12:05 PM +03:00
 ```
 
 ### 2.1 Where the types live
@@ -192,7 +192,8 @@ public struct SystemZone { … }   // SystemZone.create(): Clock.localOffset's z
 
 ### 2.7 Formatting
 
-`d.format(pattern: StringView) -> Result<String, DateFormatError>` and `d.appendFormatted(mut out: String, pattern:
+`d.formatted(pattern: StringView) -> Result<String, DateFormatError>` (named `format` until the implementation;
+see §7) and `d.appendFormatted(mut out: String, pattern:
 StringView) -> Result<void, DateFormatError>`, on `Date`, `TimeOfDay`, `DateTime` and `OffsetDateTime`. The pattern is
 `strftime`'s (C, POSIX, Python, Rust's chrono and jiff, Ruby): text is copied, and `%` starts a directive.
 
@@ -245,7 +246,7 @@ Reading by a pattern (`strptime`, Carbon's `createFromFormat`) is not part of th
 ## 4. Consequences
 
 - The port drops `CivilTime`, `civilOf`, `daysFromCivil`, `isLeapYear`, `daysInMonth`, `digitsOf`, `timestamp` and
-  `dateTimeText` from `src/schedule.cee` (about 170 lines), and `schedule:list` writes `next.utc()!.format("%F %T")`.
+  `dateTimeText` from `src/schedule.cee` (about 170 lines), and `schedule:list` writes `next.utc()!.formatted("%F %T")`.
   httpserver can drop its private `civil` and `offsetAt`.
 - type-system.md §26.11 loses "Calendar dates and formatting are not part of the library"; a new §26.32 describes the
   types; the guide's builtins page gains a section "Dates and times".
@@ -298,3 +299,29 @@ Reading by a pattern (`strptime`, Carbon's `createFromFormat`) is not part of th
 7. Write an offset with seconds as `+hh:mm:ss` rather than refusing or rounding (§2.4)? Recommended: **yes**.
 
 **Answers (the owner, 2026-12-17):** 1. yes, as recommended; 2. yes, as recommended; 3. yes, as recommended; 4. yes, as recommended; 5. yes, as recommended; 6. yes, as recommended; 7. yes, as recommended.
+
+## 7. Implementation (2026-12-17)
+
+- lib/core/calendar.cee: `Weekday`, `Date`, `TimeOfDay`, `DateTime`, `OffsetDateTime`, `DateFormatError`, as §2.2
+  to §2.4 and §2.7 specify them; lib/std/host.cee: `UnixTime`'s `@derive(Equal)`, `compare`, `plusSeconds`,
+  `plusNanoseconds`, `utc`, `local`, `withOffset`, `inZone`, `of`, `parseRfc3339` and `Display`, `TimeZone` with
+  `resolve`'s default, `FixedZone`, `SystemZone`, `Clock.utcNow` and `Clock.localNow`. No compiler or runtime change.
+- *A reviewed change of name:* `format(pattern)` is **`formatted(pattern)`**. A call `x.format("…")` whose first
+  argument is a string literal is always checked formatting (type-system.md §26.31, ADR 0350), which would write into
+  `x`, so a method of that name could not be called with a literal pattern, which is the usual call.
+  `appendFormatted` keeps its name. The types and every other signature are as §2 gives them.
+- *Added:* `OffsetDateTime.fromUnix(seconds: i64, nanosecond: u32, offsetSeconds: i32) -> OffsetDateTime?`, the
+  inverse of `unixSeconds` and `nanosecond`, which lib/std's conversions use and freestanding code may.
+- type-system.md §26.11 and a new §26.32; guide/builtins.md "Dates and times" (its example is run by
+  tools/guide_check.py).
+- Tests: `run-pass/adr0390-calendar.cee`, `adr0390-rfc3339.cee`, `adr0390-format.cee`, `adr0390-zones.cee`.
+  The expected values come from Python's `datetime` (proleptic Gregorian, shifted by whole 400-year cycles of 146,097
+  days, a multiple of 7, for years outside 1 to 9999) and `date`, not from this code. Not done: the 10,000-instant
+  differential against GNU `date` that §5 proposes.
+- Run on 2026-12-17 with out/ceesafec built from this tree: `run_corpus.py --filter adr039`, natively with
+  `--check-leaks` and with `--interp`, all pass; the whole corpus (`run_corpus.py --jobs 3`): every family passes but
+  for four network programs that fail the same way with the compiler before these ADRs (`async-tcp-ipv6`,
+  `tcp-ipv6-options`, `async-udp`, `async-udp-plain`: the machine has no IPv6 and drops UDP) and the four snapshots
+  ADR 0391's change moves (updated with it); tools/guide_check.py, 226 examples, 0 problems.
+- lib/core has no module-level constant: one would be in every program's HIR dump (the check-pass snapshots), so the
+  range of dates is written as literals.

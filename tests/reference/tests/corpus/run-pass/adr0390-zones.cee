@@ -1,0 +1,62 @@
+// ADR 0390 §2.6: time zones. `resolve`'s default chooses the earlier instant in a fold and moves a time in a gap
+// forward by the gap's length; a zone written here has New York's rules for 2026 by hand.
+struct NewYork2026 {
+    unused: u8;
+}
+
+impl TimeZone for NewYork2026 {
+    fn offsetAt(borrow this, at: UnixTime) -> i32 {
+        // EDT from 2026-03-08T07:00:00Z to 2026-11-01T06:00:00Z, EST otherwise.
+        if (at.seconds >= 1772953200 && at.seconds < 1793512800) {
+            return -14400;
+        }
+        return -18000;
+    }
+}
+
+fn resolved<Z: TimeZone>(zone: borrow Z, text: StringView) {
+    let local = DateTime.parse(text)!;
+    let x = zone.resolve(local)!;
+    let at = UnixTime.of(x);
+    Console.writeLine($"{text} -> {x} = {at}");
+}
+
+fn main() {
+    let ny = NewYork2026 { unused: 0 };
+    resolved(borrow ny, "2026-01-15 12:00:00");
+    resolved(borrow ny, "2026-07-04 12:00:00");
+    resolved(borrow ny, "2026-03-08 01:59:59");
+    resolved(borrow ny, "2026-03-08 02:30:00"); // in the gap: 03:30 EDT
+    resolved(borrow ny, "2026-03-08 03:00:00");
+    resolved(borrow ny, "2026-11-01 01:30:00"); // in the fold: the earlier, EDT
+    resolved(borrow ny, "2026-11-01 02:00:00");
+    let utc = FixedZone.utc();
+    resolved(borrow utc, "2026-10-05 09:05:47");
+    let plus3 = FixedZone.of(10800)!;
+    resolved(borrow plus3, "2026-10-05 09:05:47");
+    Console.writeLine(FixedZone.of(86400).isNull());
+    let at = UnixTime.parseRfc3339("2026-07-04T16:00:00Z")!;
+    let there = at.inZone(borrow ny)!;
+    Console.writeLine($"{there}");
+    // The interpreter's and a test machine's system zone may differ; its offset is the one `Clock.localOffset` gives.
+    let system = SystemZone.create();
+    Console.writeLine(system.offsetAt(at) == Clock.localOffset(at));
+    let now = Clock.utcNow();
+    Console.writeLine(now.offsetSeconds());
+    let here = Clock.localNow();
+    Console.writeLine(here.offsetSeconds() == Clock.localOffset(UnixTime.of(here)));
+}
+// expect-stdout: 2026-01-15 12:00:00 -> 2026-01-15T12:00:00-05:00 = 2026-01-15T17:00:00Z
+// expect-stdout: 2026-07-04 12:00:00 -> 2026-07-04T12:00:00-04:00 = 2026-07-04T16:00:00Z
+// expect-stdout: 2026-03-08 01:59:59 -> 2026-03-08T01:59:59-05:00 = 2026-03-08T06:59:59Z
+// expect-stdout: 2026-03-08 02:30:00 -> 2026-03-08T03:30:00-04:00 = 2026-03-08T07:30:00Z
+// expect-stdout: 2026-03-08 03:00:00 -> 2026-03-08T03:00:00-04:00 = 2026-03-08T07:00:00Z
+// expect-stdout: 2026-11-01 01:30:00 -> 2026-11-01T01:30:00-04:00 = 2026-11-01T05:30:00Z
+// expect-stdout: 2026-11-01 02:00:00 -> 2026-11-01T02:00:00-05:00 = 2026-11-01T07:00:00Z
+// expect-stdout: 2026-10-05 09:05:47 -> 2026-10-05T09:05:47Z = 2026-10-05T09:05:47Z
+// expect-stdout: 2026-10-05 09:05:47 -> 2026-10-05T09:05:47+03:00 = 2026-10-05T06:05:47Z
+// expect-stdout: true
+// expect-stdout: 2026-07-04T12:00:00-04:00
+// expect-stdout: true
+// expect-stdout: 0
+// expect-stdout: true

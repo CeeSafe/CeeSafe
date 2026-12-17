@@ -737,6 +737,53 @@ fn main() {
 1
 ```
 
+## Dates and times
+
+`Clock.now()` is a `UnixTime`, an instant. lib/core's `Date`, `TimeOfDay` and `DateTime` are what a calendar and a
+wall clock show, and `OffsetDateTime` is a `DateTime` with its offset from UTC: one instant, as RFC 3339 writes it
+(ADR 0390). Years run from -9999 to 9999; a constructor that could leave them returns an optional, and arithmetic
+that leaves them panics, beside a `checked…` form.
+
+| Member | Type |
+|---|---|
+| `Date.of(y, m, d)`, `Date.parse("2026-10-05")`, `Date.fromDaysSinceEpoch(n)` | `Date?` |
+| `d.year()`, `d.month()`, `d.day()`, `d.weekday()`, `d.dayOfYear()`, `d.daysSinceEpoch()` | `i32`, `u32`, `u32`, `Weekday`, `u32`, `i64` |
+| `d.plusDays(n)`, `d.plusMonths(n)`, `d.plusYears(n)`, `d.next(Weekday.Monday)`, `d.previous(…)` | `Date`; months and years clamp the day to the month's last |
+| `TimeOfDay.of(h, m, s)`, `TimeOfDay.parse("08:01")`; `DateTime.of(d, t)`, `DateTime.parse(…)` | `TimeOfDay?`; `DateTime`, `DateTime?` |
+| `OffsetDateTime.parseRfc3339(text)`, `UnixTime.parseRfc3339(text)` | `OffsetDateTime?`, `UnixTime?` |
+| `t.utc()`, `t.local()`, `t.withOffset(seconds)`, `t.inZone(zone)` on a `UnixTime`; `UnixTime.of(x)` | `OffsetDateTime?`; `UnixTime` |
+| `Clock.utcNow()`, `Clock.localNow()` | `OffsetDateTime` |
+| `x.formatted("%F %T")`, `x.appendFormatted(mut s, pattern)` | `Result<String, DateFormatError>`: `strftime`'s directives |
+| `a.compare(b)`, `==`, `$"{x}"` | order, equality, ISO 8601 and RFC 3339 text |
+
+```ceesafe
+fn main() {
+    let at = UnixTime.parseRfc3339("2026-10-05T09:05:47Z") ?? { return; };
+    let utc = at.utc() ?? { return; };
+    Console.writeLine($"{utc}");
+    Console.writeLine(utc.formatted("%F %T")!.view());
+    let riyadh = at.withOffset(10800) ?? { return; };
+    Console.writeLine(riyadh.formatted("%a %e %b %Y, %-I:%M %p %:z")!.view());
+    let next = utc.date().plusDays(1);
+    let day = next.weekday();
+    Console.writeLine($"{next} is a {day}");
+    let end = Date.of(2026, 1, 31) ?? { return; };
+    Console.writeLine(end.plusMonths(1));
+}
+```
+
+```text
+2026-10-05T09:05:47Z
+2026-10-05 09:05:47
+Mon  5 Oct 2026, 12:05 PM +03:00
+2026-10-06 is a Tuesday
+2026-02-28
+```
+
+A time zone is a `TimeZone`: `FixedZone.utc()`, `FixedZone.of(seconds)`, `SystemZone.create()` (the system's), or a
+tz database's. `zone.resolve(dateTime)` gives the instant its clocks show that time: the earlier one when the clocks
+went back, and the time moved forward by the gap when they went forward.
+
 ## `Box` and memory
 
 | Type or function | Notes |

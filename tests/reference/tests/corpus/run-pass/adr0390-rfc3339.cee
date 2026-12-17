@@ -1,0 +1,109 @@
+// ADR 0390 §2.4, §2.5: reading and writing RFC 3339, and instants.
+fn read(text: StringView) {
+    match (OffsetDateTime.parseRfc3339(text)) {
+        Some(x) => {
+            let seconds = x.unixSeconds();
+            let nanos = x.nanosecond();
+            Console.writeLine($"{x} {seconds} {nanos}");
+        }
+        null => { Console.writeLine("null"); }
+    }
+}
+
+fn main() {
+    // RFC 3339 §5.8's examples.
+    read("1985-04-12T23:20:50.52Z");
+    read("1996-12-19T16:39:57-08:00");
+    read("1990-12-31T23:59:60Z");
+    read("1990-12-31T15:59:60-08:00");
+    read("1937-01-01T12:00:27.87+00:20");
+    // Lower case, a space, `-00:00`, nine digits, offsets at their bounds.
+    read("2026-10-05t09:05:47z");
+    read("2026-10-05 09:05:47-00:00");
+    read("2026-10-05T09:05:47.123456789+03:00");
+    read("2026-10-05T09:05:47+23:59");
+    read("2026-10-05T09:05:47-23:59");
+    // Refused.
+    read("2026-10-05T09:05:47.1234567891Z");
+    read("2026-10-05T09:05Z");
+    read("2026-02-30T09:05:47Z");
+    read("2026-10-05T09:05:47");
+    read("2026-10-05T09:05:47+24:00");
+    read("2026-10-05T09:05:47+0300");
+    read("2026-10-05T09:05:47.Z");
+    read("2026-10-05T09:05:47Z ");
+    // Instants.
+    let at = UnixTime.parseRfc3339("2026-10-05T09:05:47Z")!;
+    Console.writeLine(at.seconds);
+    Console.writeLine($"{at}");
+    let local = at.withOffset(10800)!;
+    Console.writeLine($"{local}");
+    let half = at.withOffset(-12600)!;
+    Console.writeLine($"{half}");
+    let odd = at.withOffset(-17762)!; // a local mean time, with seconds
+    Console.writeLine($"{odd}");
+    Console.writeLine(local.compare(at.utc()!));
+    Console.writeLine(local == at.utc()!);
+    Console.writeLine(UnixTime.of(local) == at);
+    let later = at.plusNanoseconds(-1);
+    Console.writeLine($"{later}");
+    Console.writeLine(later.compare(at));
+    let before = UnixTime { seconds: -1, nanoseconds: 500000000 };
+    Console.writeLine($"{before}");
+    let far = UnixTime { seconds: 400000000000, nanoseconds: 7 };
+    Console.writeLine($"{far}");
+    Console.writeLine(far.utc().isNull());
+    let dt = DateTime.parse("2026-10-05 09:05:47.5")!;
+    Console.writeLine($"{dt}");
+    let next = dt.plusSeconds(86400 * 3 + 60);
+    Console.writeLine($"{next}");
+    Console.writeLine(DateTime.parse("2026-10-05T09:05").isNull());
+    let t = TimeOfDay.parse("08:01")!;
+    let u = TimeOfDay.parse("23:59:59.000001")!;
+    Console.writeLine($"{t} {u}");
+    Console.writeLine(TimeOfDay.parse("24:00").isNull());
+    Console.writeLine(t.compare(u));
+    let x = OffsetDateTime.fromUnix(0, 0, 3600)!;
+    let y = x.withOffset(0)!;
+    Console.writeLine($"{x} {y}");
+    Console.writeLine(OffsetDateTime.fromUnix(0, 0, 86400).isNull());
+}
+// expect-stdout: 1985-04-12T23:20:50.52Z 482196050 520000000
+// expect-stdout: 1996-12-19T16:39:57-08:00 851042397 0
+// expect-stdout: 1990-12-31T23:59:59Z 662687999 0
+// expect-stdout: 1990-12-31T15:59:59-08:00 662687999 0
+// expect-stdout: 1937-01-01T12:00:27.87+00:20 -1041337173 870000000
+// expect-stdout: 2026-10-05T09:05:47Z 1791191147 0
+// expect-stdout: 2026-10-05T09:05:47Z 1791191147 0
+// expect-stdout: 2026-10-05T09:05:47.123456789+03:00 1791180347 123456789
+// expect-stdout: 2026-10-05T09:05:47+23:59 1791104807 0
+// expect-stdout: 2026-10-05T09:05:47-23:59 1791277487 0
+// expect-stdout: null
+// expect-stdout: null
+// expect-stdout: null
+// expect-stdout: null
+// expect-stdout: null
+// expect-stdout: null
+// expect-stdout: null
+// expect-stdout: null
+// expect-stdout: 1791191147
+// expect-stdout: 2026-10-05T09:05:47Z
+// expect-stdout: 2026-10-05T12:05:47+03:00
+// expect-stdout: 2026-10-05T05:35:47-03:30
+// expect-stdout: 2026-10-05T04:09:45-04:56:02
+// expect-stdout: 0
+// expect-stdout: false
+// expect-stdout: true
+// expect-stdout: 2026-10-05T09:05:46.999999999Z
+// expect-stdout: -1
+// expect-stdout: 1969-12-31T23:59:59.5Z
+// expect-stdout: @400000000000.000000007
+// expect-stdout: true
+// expect-stdout: 2026-10-05T09:05:47.5
+// expect-stdout: 2026-10-08T09:06:47.5
+// expect-stdout: true
+// expect-stdout: 08:01:00 23:59:59.000001
+// expect-stdout: true
+// expect-stdout: -1
+// expect-stdout: 1970-01-01T01:00:00+01:00 1970-01-01T00:00:00Z
+// expect-stdout: true

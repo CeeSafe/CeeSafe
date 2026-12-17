@@ -3958,8 +3958,8 @@ Diagnostics: none new.
   the system refuses or nanoseconds over 999,999,999, `Unsupported` on iOS, CosmoOS userland and in the interpreter.
 - Hosted only: in freestanding code `Clock` and `UnixTime`, being lib/std's, are not defined (N0200).
 - The interpreter answers 2000-01-01T00:00:00Z (946,684,800 seconds) plus its virtual clock (§40.8), so a run stays
-  reproducible. Calendar dates and formatting are not part of the library, and of time zones only the local offset and
-  abbreviation are (below).
+  reproducible. Calendar dates, RFC 3339 and date formatting are §26.32's (ADR 0390); of time zones the library has
+  the local offset and abbreviation (below), fixed offsets and the `TimeZone` interface (§26.32).
 - `Clock.localOffset(at: UnixTime)` (ADR 0153) is an `i32`: the seconds to add to UTC to get the local time at `at`, as
   the system's time zone gives it, daylight saving included (10800 for UTC+3; -18000 for New York in winter, -14400 in
   summer). It is the offset at `at`, so a stored time is shown with the offset it had. POSIX systems: `localtime_r`'s
@@ -5557,6 +5557,40 @@ pipe, a standard stream, a slice or a vector. They are in lib/core, so freestand
   `writeLine`, `writeError` or `writeErrorLine`, it is that `format` itself (`Console.writeLine($"x = {x}")` is
   `Console.formatLine("x = {x}")`, with no closure); as the template of a `format` it is the same template. It is
   not returned from the function that writes it, and a value it names cannot change while it lives (§36).
+
+### 26.32 Civil dates and times (ADR 0390)
+
+The proleptic Gregorian calendar of ISO 8601 and RFC 3339, years -9999 to 9999 (year 0 is 1 BC).
+
+- **lib/core** (`lib/core/calendar.cee`, every profile): `Weekday` (Monday to Sunday; `isoNumber`,
+  `daysFromSunday`, `plus`, `name`, `shortName`), `Date`, `TimeOfDay`, `DateTime { public date: Date; public time:
+  TimeOfDay; }` (a civil time with no offset), `OffsetDateTime` (a civil time and its offset, less than a day either
+  way: one instant) and `DateFormatError { OutOfMemory, BadDirective(usize) }`. Each is `Copy`, has `==`
+  (`@derive(Equal)`; on `OffsetDateTime` the fields, so `12:00+03:00` and `09:00Z` are not `==`), `Display` and
+  `compare(other) -> i32` (on `OffsetDateTime`, of the instants).
+- Constructors that could leave the range return an optional (`Date.of`, `Date.fromDaysSinceEpoch`, `TimeOfDay.of`,
+  `OffsetDateTime.of`, `fromUnix`, and the readers); arithmetic (`plusDays`, `plusMonths`, `plusYears`,
+  `DateTime.plusSeconds`, `plusNanoseconds`) panics outside it, beside `checked…` forms that return an optional.
+  `plusMonths` and `plusYears` clamp the day to the new month's last.
+- Reading: `Date.parse` (`YYYY-MM-DD`), `TimeOfDay.parse` (`HH:MM`, `HH:MM:SS`, a fraction of 1 to 9 digits),
+  `DateTime.parse` (a `T`, `t` or a space between), `OffsetDateTime.parseRfc3339` (RFC 3339 §5.6's `date-time`; `Z`,
+  `z` or `±hh:mm`, `-00:00` as 0, a second of 60 read as 59, more than nine digits of fraction refused).
+- Writing: `Display` writes ISO 8601 and RFC 3339: `2026-10-05`, `-0044-03-15`, `09:05:47` with the fraction's
+  significant digits (`.25`), `2026-10-05T09:05:47`, and `…Z` for offset 0 or `…+03:00` (`+hh:mm:ss` for an offset
+  with seconds). `formatted(pattern) -> Result<String, DateFormatError>` and `appendFormatted(mut out, pattern)` take
+  (not `format`, whose call with a literal is §26.31's checked formatting)
+  `strftime`'s directives: `%Y %y %m %d %e %j %H %I %M %S %p %f %3f %6f %a %A %b %B %u %w %F %T %z %:z %s %%`, `-`
+  after `%` dropping a number's padding, English names. A directive the value has nothing for (`%H` of a `Date`, `%z`
+  of a `DateTime`), an unknown one and a trailing `%` are `BadDirective(offset of its %)`, and nothing is appended.
+- **lib/std** (`lib/std/host.cee`): `UnixTime` has `==`, `compare`, `plusSeconds`, `plusNanoseconds`, `utc()`,
+  `local()`, `withOffset(seconds)`, `inZone(zone)` (each an `OffsetDateTime?`, null outside the range, since a
+  `UnixTime` may be any `i64`), `UnixTime.of(x)`, `UnixTime.parseRfc3339(text)` and `Display` (RFC 3339 in UTC;
+  `@seconds.nanoseconds` outside the range). `Clock.utcNow()` and `Clock.localNow()` are `OffsetDateTime`s.
+- `interface TimeZone { fn offsetAt(borrow this, at: UnixTime) -> i32; fn resolve(borrow this, local: DateTime) ->
+  OffsetDateTime?; }`: `resolve`'s default gives, where the clocks went back and `local` happened twice, the earlier
+  instant, and where they went forward and it never happened, `local` moved forward by the gap's length (RFC 9557's
+  `compatible`). `FixedZone.utc()`, `FixedZone.of(seconds)` and `SystemZone.create()` (the zone `Clock.localOffset`
+  reads; UTC in the interpreter) implement it; a tz database's zone is one more type that does.
 
 ## 27. Raw pointers and `unsafe` (M8a)
 

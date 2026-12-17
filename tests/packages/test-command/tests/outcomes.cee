@@ -120,3 +120,15 @@ fn passesTextOf() -> Result<void, TestFailure> {
     let b = ByteString.fromText("abc")!;
     return Check.equalTextOf("abc", b.view());
 }
+
+@header("limits.h")
+extern "C" {
+    const INT_MAX: i32;
+}
+
+/// Reads C data (ADR 0080 §3.2), which only a native build has: skipped under --interp, as a test that calls C is.
+@test
+fn readsCData() -> Result<void, TestFailure> {
+    Check.isTrue(INT_MAX > 0, "INT_MAX is positive")?;
+    return Ok();
+}

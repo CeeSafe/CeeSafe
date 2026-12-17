@@ -456,8 +456,11 @@ fn classifyTestRun(result: borrow mut TestOutcome, status: i32, interp: bool) {
     let points = numberAfter(err, "ceesafe cancel: points=");
     result.attempts = if (attempts == none() as u64) 0 else attempts;
     result.points = if (points == none() as u64) 0 else points;
-    if (interp && containsText(err, "the interpreter runs no C code")) {
-        result.outcome = 7; // --interp cannot run a test that calls C (ADR 0049 §3.3)
+    if (interp &&
+        (containsText(err, "the interpreter runs no C code") || containsText(err, "which only a native build has"))) {
+        // --interp cannot run a test that calls C (ADR 0049 §3.3), or reads a C static (ADR 0080 §3.2): either is
+        // `extern "C"`, which only a native build has.
+        result.outcome = 7;
         appendText(mut result.message, "it calls C, which the interpreter cannot run")!;
     } else if (containsText(err, "ceesafe-test 1 timeout")) {
         result.outcome = 4;
@@ -485,6 +488,12 @@ fn classifyTestRun(result: borrow mut TestOutcome, status: i32, interp: bool) {
             result.message.push('-')!;
         }
         appendDecimal(mut result.message, truncate<u64>(if (status < 0) 0 - (status as i64) else status as i64))!;
+        if (interp && containsText(err, "ceesafe interp: ")) {
+            // The interpreter's own stop (a fault, exit status 70) says why: without it the test ends with no message.
+            let why = failureMessage(err, "ceesafe interp: ", "");
+            appendText(mut result.message, ": ")!;
+            appendBytes(mut result.message, why.view())!;
+        }
     }
 }
 

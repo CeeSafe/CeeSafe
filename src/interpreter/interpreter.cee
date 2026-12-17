@@ -1639,7 +1639,13 @@ fn rvalue(
         }
         NirRvalue.Builtin(_, _) => { return builtin(it, c, n, frame, r); }
         NirRvalue.FunctionAddress(f) => { return Ok(valueOf(functionAddressOf(it, f), 8)); }
-        NirRvalue.StaticAddress(s) => { return Ok(valueOf(it.statics[s as usize], 8)); }
+        NirRvalue.StaticAddress(s) => {
+            let address = it.statics[s as usize];
+            if (address == 0) {
+                return Err(cDataStatic(c, s));
+            }
+            return Ok(valueOf(address, 8));
+        }
         NirRvalue.ArrayRepeat(_) => { return Err(fault("an array repeat outside an assignment")); }
     }
 }
@@ -2051,16 +2057,23 @@ fn execute(
 
 // ---- Statics ----
 
-/// Evaluates every static's initialiser into its memory before `main` (§39.5).
+/// The stop where a program uses C data (ADR 0080 §3.1–§3.2): its value is C's, which the interpreter does not have.
+fn cDataStatic(c: borrow Checker, k: u32) -> Stop {
+    var m = copyBytes("the static '".bytes())!;
+    appendBytes(mut m, c.name(c.hir.statics[k as usize].name))!;
+    appendBytes(mut m, "' is C data, which only a native build has (ADR 0080 §3.2)".bytes())!;
+    return faultBytes(m.view());
+}
+
+/// Evaluates every static's initialiser into its memory before `main` (§39.5). C data has no address here (0): a
+/// program stops where it uses one (cDataStatic), not because it declares one, as a program that never calls C runs
+/// though it declares C functions (a dependency's `extern "C"` block among them).
 fn initialiseStatics(it: borrow mut Interp, c: borrow Checker) -> Result<void, Stop> {
     for (k in 0..c.hir.statics.length) {
         let item = borrow c.hir.statics[k];
         if (item.value == none()) {
-            // C data (ADR 0080 §3.1–§3.2): its value is C's, which the interpreter does not have.
-            var m = copyBytes("the static '".bytes())!;
-            appendBytes(mut m, c.name(item.name))!;
-            appendBytes(mut m, "' is C data, which only a native build has (ADR 0080 §3.2)".bytes())!;
-            return Err(faultBytes(m.view()));
+            it.statics.push(0)!;
+            continue;
         }
         var what = copyBytes("static ".bytes())!;
         appendBytes(mut what, c.name(item.name))!;
@@ -2409,7 +2422,7 @@ fn runMainSteps(it: borrow mut Interp, c: borrow Checker, n: borrow NirProgram, 
         while (k > 0) {
             k -= 1;
             let typ = c.hir.statics[k].typ;
-            if (k < it.statics.length && c.types.needsDrop(typ)) {
+            if (k < it.statics.length && it.statics[k] != 0 && c.types.needsDrop(typ)) {
                 let address = it.statics[k];
                 destroy(it, c, n, typ, address)?;
             }

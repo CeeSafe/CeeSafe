@@ -88,7 +88,7 @@ that opened a window would open one on the developer's screen:
    path holding a line break, an empty path, and a link whose scheme is not http, https, mailto or tel (file:,
    javascript:, an app's own), each Unsupported. Haptics (ADR 0270): a scripted window has none, and playing one does
    nothing. Contacts (ADR 0271): a scripted window's `dialog` answer is the address book (`name:number|...`) or the
-   contact picked. Voice notes (ADR 0272): a refused microphone is Resources; a file that is not there cannot be
+   contact picked. A Google account (ADR 0372): the answer is `name|token`. Voice notes (ADR 0272): a refused microphone is Resources; a file that is not there cannot be
    played (Resources on macOS, Unsupported where there is no player). Permission states (ADR 0331): the script's
    `permission:NAME:STATE` items, a request that takes a `dialog` item only from NotAsked and keeps its answer, the
    settings page taking the next item, and the notifications' state from lib/std's own runtime. Status items (ADR
@@ -2139,6 +2139,20 @@ async fn callPump(audio: borrow mut CallAudio) -> Result<void, AsyncError> {
     return Ok();
 }
 
+fn google(result: Result<GoogleAccount?, WindowError>) {
+    match (result) {
+        Ok(Some(account)) => {
+            Console.write("google ");
+            Console.write(account.name.view());
+            Console.write(" ");
+            Console.writeLine(account.token.view());
+        }
+        Ok(null) => { Console.writeLine("google cancelled"); }
+        Err(WindowError.Unsupported) => { Console.writeLine("google Unsupported"); }
+        Err(_) => { Console.writeLine("google error"); }
+    }
+}
+
 fn main() -> i32 {
     var window = match (Window.open("window_check share", 40, 30)) {
         Ok(w) => w,
@@ -2180,6 +2194,10 @@ fn main() -> i32 {
         Ok(null) => { Console.writeLine("picked nothing"); }
         Err(_) => { Console.writeLine("pick error"); }
     }
+    // A Google account (ADR 0372): the script's answer, then a cancel; no scope is refused before anything is shown.
+    google(GoogleAccount.authorize(mut window, "s", "", ""));
+    google(GoogleAccount.authorize(mut window, "s", "me@example.com", "old"));
+    google(GoogleAccount.authorize(mut window, "", "", ""));
     show("mail", Launcher.openLink(mut window, "mailto:someone@example.com"));
     // Haptics (ADR 0270): a scripted window has none; a haptic does nothing there.
     Haptics.play(mut window, HapticKind.Success);
@@ -4588,12 +4606,13 @@ def main():
         share_script = os.path.join(work, "share_script.txt")
         with open(share_script, "w", encoding="utf-8") as f:
             f.write("0:dialog;0:dialog;0:dialog;0:dialog:Ada Lovelace:+15550001:+15550009|Bob:+15550002|Cy;"
-                    "0:dialog:Dee:+15550004;0:dialog;0:dialog;0:dialog;0:dialog:yes;0:dialog:yes;0:dialog:yes")
+                    "0:dialog:Dee:+15550004;0:dialog:me@example.com|tok;0:dialog;0:dialog;0:dialog;0:dialog;0:dialog:yes;0:dialog:yes;0:dialog:yes")
         r = run([share], {"CEESAFE_WINDOW_SCRIPT": share_script}, work)
         want = ["share ok", "file ok", "link ok", "nothing Unsupported", "line break Unsupported",
                 "empty path Unsupported", "file link Unsupported", "script link Unsupported", "app link Unsupported",
                 "spaced link Unsupported",
-                "contacts Ada Lovelace/+15550001/+15550009 Bob/+15550002 Cy", "picked Dee 1", "mail ok", "no haptics", "microphone refused",
+                "contacts Ada Lovelace/+15550001/+15550009 Bob/+15550002 Cy", "picked Dee 1",
+                "google me@example.com tok", "google cancelled", "google Unsupported", "mail ok", "no haptics", "microphone refused",
                 "no such sound" if sys.platform in ("darwin",) else "no player", "call audio refused", "no system calls", "video shown",
                 "no scanner", "no barcode scanner", "no call video"]
         if r.returncode != 0 or r.stdout.splitlines() != want:

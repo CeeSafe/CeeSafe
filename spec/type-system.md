@@ -4331,6 +4331,12 @@ Diagnostics: none new.
     `CNContactPickerViewController`); Android: `ContactsContract`'s phone numbers, and `ACTION_PICK` on them (one
     number). Windows, Linux, FreeBSD and the Mac's `pick`: `Unsupported`. A scripted window's `dialog` answer is
     `name:number:number|name:number`.
+  - **Google accounts** (ADR 0372): `GoogleAccount.authorize(window, scope, account, stale)` is
+    `Result<GoogleAccount?, WindowError>`, the `name` (e-mail address) of a Google account on an Android phone and an
+    access `token` for `scope`; null when the person cancelled. An empty `account` shows the system's chooser; `stale`
+    is a token to forget first. `Resources` without a connection or when Google does not know the app (its package and
+    signing certificate), `Unsupported` with an empty scope and on every other system. A scripted window's `dialog`
+    answer is `name|token`.
   - **Permission states** (ADR 0331): `Permission` is `Microphone`, `Camera`, `Notifications`, `Photos` or `Contacts`;
     `PermissionState` is `Allowed`, `Limited`, `NotAsked`, `Blocked`, `Restricted` or `Off`.
     `Permissions.state(window, permission)` is `Result<PermissionState, WindowError>` and shows nothing;

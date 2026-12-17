@@ -16,6 +16,7 @@
 package org.ceesafe.window;
 
 import android.Manifest;
+import android.accounts.AccountManager;
 import android.app.Activity;
 import android.app.Fragment;
 import android.app.FragmentManager;
@@ -66,6 +67,7 @@ public final class Picker extends Fragment {
     private static final int CAMERA = 15;
     private static final int PERMISSION = 16;
     private static final int PERMIT = 17;
+    private static final int GOOGLE = 18;
     private static final int PERMISSIONS_CONTACTS = 101;
     private static final int PERMISSIONS_MICROPHONE = 102;
     private static final int PERMISSIONS_CAMERA = 103;
@@ -86,6 +88,9 @@ public final class Picker extends Fragment {
     private boolean capturingPhoto;
     /** The permission a request of ADR 0331's asked for, between its start and its result. */
     private int permitting;
+    /** The scope a token is asked for, and the token no longer good (ADR 0372), while the account is chosen. */
+    private String scope;
+    private String stale;
 
     /** The picker's answer: 1 with the paths of the copies, each followed by a zero byte (none for an export), 0 a
         cancel, -1 a failure. */
@@ -181,6 +186,19 @@ public final class Picker extends Fragment {
                 }
                 return;
             }
+            if (kind == GOOGLE) {
+                // A Google account's token (ADR 0372): the chooser first, unless the program names one it has.
+                if (!Accounts.here(activity)) {
+                    nativePicked(UNSUPPORTED, null);
+                } else if (Accounts.known(activity, name)) {
+                    Accounts.token(activity, name, extensions, file);
+                } else {
+                    picker.scope = extensions;
+                    picker.stale = file;
+                    picker.startActivityForResult(Accounts.chooser(), kind + 1);
+                }
+                return;
+            }
             if (kind == CONTACT) {
                 // One contact's number from the system's picker: it grants that row, and needs no permission.
                 picker.startActivityForResult(
@@ -256,6 +274,16 @@ public final class Picker extends Fragment {
                 AddressBook.answerPicked(activity, data.getData());
             } else {
                 nativePicked(CANCELLED, null);
+            }
+            return;
+        }
+        if (kind == GOOGLE) {
+            String name = result == Activity.RESULT_OK && data != null
+                ? data.getStringExtra(AccountManager.KEY_ACCOUNT_NAME) : null;
+            if (name == null || activity == null || scope == null) {
+                nativePicked(CANCELLED, null);
+            } else {
+                Accounts.token(activity, name, scope, stale);
             }
             return;
         }

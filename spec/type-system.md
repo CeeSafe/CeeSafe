@@ -5754,6 +5754,7 @@ An item may be preceded by attributes `@name` or `@name(arguments)` (grammar §2
 | `@builder(m)` | a struct | a builder target: a builder body's statement draws its value `v` into a target of this type with `v.m(mut target)` (§36.6, ADR 0357) |
 | `@builder` | a function or method; a parameter's function type, before `fn` | a builder body: its statements' values are drawn into its target, its one `borrow mut` parameter of a builder target's type; on a parameter's type, a closure literal given for it is one (§36.6, ADR 0357). Elsewhere N0371 |
 | `@derive(Equal, HashKey, OrderKey)` | a struct or enum | one or more of these, each once: `==` and `!=`, a `HashKey` impl, an `OrderKey` impl (ADR 0087 §2.3, §28.7) |
+| `@tracksCaller` | a function, method, interface method or impl method; not an `@export`, `@callback`, `@test` or `@constant` function, `main`, a drop block or an `extern` function | a hidden parameter, the location of the call that invoked it, which `Location.caller()` reads; an interface method's is needed on every impl, and an impl's on its interface method (§43.5, ADR 0389) |
 
 An unknown attribute, a known one in the wrong place or with the wrong arguments, or the same
 attribute twice is N0290.
@@ -8919,4 +8920,62 @@ fn main() {
   forgotten with the box, and nothing is dropped or freed. `Box.fromRaw` may take the address back only as a box of
   the value's own type (§34.2's contract), which is what `Downcast.box` does once the ids are equal.
 
-Diagnostics: N0411 (an `impl Any` in a program), N0412 (`typeId` of a type that holds loans).
+### 43.5 Where a call was written: `Location`, `@tracksCaller` and `functionName` (ADR 0389)
+
+```ceesafe
+struct Task {
+    at: Location;
+    every: u32;
+}
+
+@tracksCaller
+fn schedule(every: u32) -> Task => Task { at: Location.caller(), every: every };
+
+@tracksCaller
+fn daily() -> Task => schedule(86400); // a helper layer: the location is its caller's
+
+fn prune() {}
+
+fn main() {
+    let t = daily();
+    Console.writeLine($"{t.at} every {t.every}s"); // src/main.cee:15:13 every 86400s
+    Console.writeLine(functionName(prune));        // prune
+    Console.writeLine(Location.here().line());     // 18
+}
+```
+
+- **`Location`** is a struct of lib/core: a file, a line and a column, which `loc.file()` (a `StringView<static>`),
+  `loc.line()` and `loc.column()` (`u32`) give, and `loc.write(w)` (a `TextWriter`) and a `format` hole (`Display`)
+  show as `file:line:column`. It is Copy, `Send` and `Share`, compared with `==`, and holds no loans, so any struct
+  may keep one. Its fields are private to lib/core: only the compiler makes one, always of the program's static
+  text.
+- **The file** is the path of the source file relative to its package's root, with `/` separators
+  (`src/console/kernel.cee`); a dependency's is prefixed by its package's name (`httpserver/src/router.cee`), and a
+  library's is its own (`lib/core/…`). Files given to the compiler alone, outside a package, have their source path
+  (c-backend.md §7). The text depends on no host path, so a program's C is the same wherever its packages are (ADR 0389
+  §4; tooling.md §4.4.2). Lines and columns count from 1, columns in UTF-16 code units, as
+  diagnostics and panics count them.
+- **`Location.here()`** is the location of that call, the start of the expression `Location.here()`, folded to a
+  constant.
+- **`@tracksCaller`** on a function or method (§28.1) gives it a hidden parameter: the location of the call that
+  invoked it, the start of the call expression (`schedule.call(…)` at its `schedule`). In its body,
+  **`Location.caller()`** reads it. A call from the body of another `@tracksCaller` function passes that function's
+  own caller's location on, so a layer of tracked helpers changes nothing the caller sees. `Location.caller()`
+  anywhere else is **N0290**, with a fix that adds the attribute to the function; in a closure, which has no caller
+  of its own, it is N0290 too (read it into a local before the closure).
+- **The attribute is not part of a function's type.** A `@tracksCaller` function named as a function value
+  (`let f = schedule;`) is a value that calls it with the location where the value was made, its name written; a
+  closure that calls one passes the location of that call. An interface method may carry `@tracksCaller`: a call of
+  it, directly, through `dyn` or through a bound, passes the call's location, and every impl must carry it too
+  (**N0290**, with a fix). An impl method may carry it only if its interface method does (**N0290**): a call through
+  the interface would pass none.
+- **Async.** An `async fn` may carry it: the location is an argument of the task like any other.
+- **`functionName(f)`**, where `f` is a function's name written at the call — a function of the package (`prune`), a
+  dependency's (`httpserver.serve`), a generic function (`identity`, or `identity<i32>`) or a struct's or enum's
+  function (`Scheduler.run`) — is a `StringView<static>` of its name as messages write it, folded to a constant. A
+  value, such as a local holding a function value, has no name: **N0298**. There is no name for a function value at
+  run time: a value is an address (§36.1).
+
+Diagnostics: N0411 (an `impl Any` in a program), N0412 (`typeId` of a type that holds loans); N0290 (`@tracksCaller`
+in a wrong place, `Location.caller()` outside a `@tracksCaller` function, an impl and its interface method that
+disagree on it), N0298 (`functionName` of a value).

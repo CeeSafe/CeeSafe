@@ -556,6 +556,54 @@ Vector<Config>
   Compare types with `typeId`, which is unique; names are not.
 - A type id is the same in every build of a program, but it is not a type's name: don't store it or send it.
 
+## Where a call was written: `Location` and `@tracksCaller`
+
+`Location.here()` is the place in the source where it is written: a file, a line and a column. A function marked
+`@tracksCaller` gets the place it was *called from*, as `Location.caller()`, without its callers passing anything. A
+scheduler can so show where each task was registered, and a helper that calls a tracked function, if it is tracked
+itself, passes its own caller's place on. `functionName(f)` is the name of a function you write there:
+
+```ceesafe
+struct Task {
+    at: Location;
+    every: u32;
+}
+
+@tracksCaller
+fn schedule(every: u32) -> Task => Task { at: Location.caller(), every: every };
+
+@tracksCaller
+fn daily() -> Task => schedule(86400); // passes its caller's place on
+
+fn prune() {}
+
+fn main() {
+    let first = schedule(60);
+    let second = daily();
+    Console.writeLine($"every {first.every}s, registered at {first.at}");
+    Console.writeLine($"every {second.every}s, registered at {second.at}");
+    Console.writeLine(Location.here().line());
+    Console.writeLine(functionName(prune));
+}
+```
+
+```text
+every 60s, registered at main.cee:15:17
+every 86400s, registered at main.cee:16:18
+19
+prune
+```
+
+- A location's file is relative to its package's root (`src/console/kernel.cee`), a dependency's after the
+  package's name (`httpserver/src/router.cee`), so a build does not depend on where the sources are. `loc.file()`,
+  `loc.line()` and `loc.column()` are its parts; a `Location` is Copy and any struct can keep one.
+- `Location.caller()` is only in a `@tracksCaller` function: anywhere else the compiler offers to add the attribute.
+  Read it into a local before a closure that needs it.
+- The attribute is not part of the function's type: `let f = schedule;` makes a value that reports where `schedule`
+  was named. An interface method can be `@tracksCaller`; then every impl is, and a call through `dyn` or a bound
+  passes the caller's place too.
+- `functionName` takes a name, not a value: a function value is only an address, and has no name at run time.
+
 ## Next
 
 [Functions and closures](closures.md).

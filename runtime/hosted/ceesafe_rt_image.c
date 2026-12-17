@@ -19,6 +19,7 @@
 #include "ceesafe/rt.h"
 
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -221,6 +222,41 @@ static int cee_av_image_load(void) {
     return cee_av_image.loaded == 1;
 }
 
+/* The AVURLAsset of the video at `path`, whose file URL is `url` (autoreleased), or NULL. AVFoundation goes by a file's
+   extension alone, so a video kept under a name without one (an id) was no video to it. A file that begins as an MP4
+   or a QuickTime movie does is said to be one (AVURLAssetOverrideMIMETypeKey: iOS 17, macOS 14; before them its name
+   decides). */
+static void *cee_movie_asset(const void *url, const char *path) {
+    void (*send)(void) = (void (*)(void))dlsym(RTLD_DEFAULT, "objc_msgSend");
+    void *(*cls)(const char *) = (void *(*)(const char *))dlsym(RTLD_DEFAULT, "objc_getClass");
+    void *(*sel)(const char *) = (void *(*)(const char *))dlsym(RTLD_DEFAULT, "sel_registerName");
+    if (url == NULL || send == NULL || cls == NULL || sel == NULL || cls("AVURLAsset") == NULL) {
+        return NULL;
+    }
+    void *options = NULL;
+    void **key = (void **)dlsym(RTLD_DEFAULT, "AVURLAssetOverrideMIMETypeKey");
+    FILE *f = key != NULL && *key != NULL ? fopen(path, "rb") : NULL;
+    if (f != NULL) {
+        /* Its first box's kind, after the box's length: ISO/IEC 14496-12 §4.3, or QuickTime's. */
+        char head[8];
+        if (fread(head, 1, sizeof head, f) == sizeof head) {
+            static const char *const kinds[] = {"ftyp", "moov", "mdat", "wide", "free", "skip"};
+            for (size_t k = 0; k < sizeof kinds / sizeof kinds[0]; k++) {
+                if (memcmp(head + 4, kinds[k], 4) == 0) {
+                    void *type = ((void *(*)(void *, void *, const char *))send)(
+                        cls("NSString"), sel("stringWithUTF8String:"), k == 0 ? "video/mp4" : "video/quicktime");
+                    options = ((void *(*)(void *, void *, void *, void *))send)(
+                        cls("NSDictionary"), sel("dictionaryWithObject:forKey:"), type, *key);
+                    break;
+                }
+            }
+        }
+        (void)fclose(f);
+    }
+    return ((void *(*)(void *, void *, const void *, void *))send)(cls("AVURLAsset"), sel("URLAssetWithURL:options:"),
+                                                                    url, options);
+}
+
 static int32_t cee_image_video(const char *from, const char *to, uint32_t longest, uint32_t quality, uint32_t *w,
                                uint32_t *h) {
     if (!cee_image_load() || !cee_av_image_load()) {
@@ -235,10 +271,7 @@ static int32_t cee_image_video(const char *from, const char *to, uint32_t longes
     /* A CFURL is an NSURL (toll-free bridged). */
     cee_cf in_url = cee_io.url(NULL, (const uint8_t *)from, (long)strlen(from), 0);
     cee_cf out_url = cee_io.url(NULL, (const uint8_t *)to, (long)strlen(to), 0);
-    void *asset = in_url != NULL ? ((void *(*)(void *, void *, cee_cf, void *))cee_av_image.send)(
-                                       cee_av_image.cls("AVURLAsset"), cee_av_image.sel("URLAssetWithURL:options:"),
-                                       in_url, NULL)
-                                 : NULL;
+    void *asset = cee_movie_asset(in_url, from);
     void *generator = asset != NULL ? ((void *(*)(void *, void *, void *))cee_av_image.send)(
                                           cee_av_image.cls("AVAssetImageGenerator"),
                                           cee_av_image.sel("assetImageGeneratorWithAsset:"), asset)

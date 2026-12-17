@@ -101,6 +101,7 @@ usage: python3 tools/window_check.py --compiler out/ceesafec [--display]
 """
 
 import argparse
+import base64
 import os
 import subprocess
 import sys
@@ -4061,6 +4062,44 @@ fn main() -> i32 {
 """
 
 
+# One red frame of 32x32 in H.264, an MP4 (made with ffmpeg: -f lavfi -i color=red:size=32x32).
+RED_VIDEO = """
+AAAAIGZ0eXBpc29tAAACAGlzb21pc28yYXZjMW1wNDEAAAAIZnJlZQAAAthtZGF0AAACrQYF//+p3EXpvebZSLeWLNgg2SPu73gyNjQgLSBjb3JlIDE2
+NSByMzIyMiBiMzU2MDVhIC0gSC4yNjQvTVBFRy00IEFWQyBjb2RlYyAtIENvcHlsZWZ0IDIwMDMtMjAyNSAtIGh0dHA6Ly93d3cudmlkZW9sYW4ub3Jn
+L3gyNjQuaHRtbCAtIG9wdGlvbnM6IGNhYmFjPTEgcmVmPTMgZGVibG9jaz0xOjA6MCBhbmFseXNlPTB4MzoweDExMyBtZT1oZXggc3VibWU9NyBwc3k9
+MSBwc3lfcmQ9MS4wMDowLjAwIG1peGVkX3JlZj0xIG1lX3JhbmdlPTE2IGNocm9tYV9tZT0xIHRyZWxsaXM9MSA4eDhkY3Q9MSBjcW09MCBkZWFkem9u
+ZT0yMSwxMSBmYXN0X3Bza2lwPTEgY2hyb21hX3FwX29mZnNldD0tMiB0aHJlYWRzPTEgbG9va2FoZWFkX3RocmVhZHM9MSBzbGljZWRfdGhyZWFkcz0w
+IG5yPTAgZGVjaW1hdGU9MSBpbnRlcmxhY2VkPTAgYmx1cmF5X2NvbXBhdD0wIGNvbnN0cmFpbmVkX2ludHJhPTAgYmZyYW1lcz0zIGJfcHlyYW1pZD0y
+IGJfYWRhcHQ9MSBiX2JpYXM9MCBkaXJlY3Q9MSB3ZWlnaHRiPTEgb3Blbl9nb3A9MCB3ZWlnaHRwPTIga2V5aW50PTI1MCBrZXlpbnRfbWluPTEgc2Nl
+bmVjdXQ9NDAgaW50cmFfcmVmcmVzaD0wIHJjX2xvb2thaGVhZD00MCByYz1jcmYgbWJ0cmVlPTEgY3JmPTIzLjAgcWNvbXA9MC42MCBxcG1pbj0wIHFw
+bWF4PTY5IHFwc3RlcD00IGlwX3JhdGlvPTEuNDAgYXE9MToxLjAwAIAAAAAbZYiEABX//uzPfgU2aOYvw/FFc458deN7oQ//AAAC8W1vb3YAAABsbXZo
+ZAAAAAAAAAAAAAAAAAAAA+gAAAPoAAEAAAEAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAAAA
+AAAAAAAAAAAAAAAAAAIAAAJAdHJhawAAAFx0a2hkAAAAAwAAAAAAAAAAAAAAAQAAAAAAAAPoAAAAAAAAAAAAAAAAAAAAAAABAAAAAAAAAAAAAAAAAAAA
+AQAAAAAAAAAAAAAAAAAAQAAAAAAgAAAAIAAAAAAAJGVkdHMAAAAcZWxzdAAAAAAAAAABAAAD6AAAAAAAAQAAAAABuG1kaWEAAAAgbWRoZAAAAAAAAAAA
+AAAAAAAAQAAAAEAAVcQAAAAAAC1oZGxyAAAAAAAAAAB2aWRlAAAAAAAAAAAAAAAAVmlkZW9IYW5kbGVyAAAAAWNtaW5mAAAAFHZtaGQAAAABAAAAAAAA
+AAAAAAAkZGluZgAAABxkcmVmAAAAAAAAAAEAAAAMdXJsIAAAAAEAAAEjc3RibAAAAL9zdHNkAAAAAAAAAAEAAACvYXZjMQAAAAAAAAABAAAAAAAAAAAA
+AAAAAAAAAAAgACAASAAAAEgAAAAAAAAAAQxMYXZjIGxpYngyNjQAAAAAAAAAAAAAAAAAAAAAAAAAABj//wAAADVhdmNDAWQACv/hABhnZAAKrNlJbARA
+AAADAEAAAAMAg8SJZYABAAZo6+PLIsD9+PgAAAAAEHBhc3AAAAABAAAAAQAAABRidHJ0AAAAAAAAFoAAAAAAAAAAGHN0dHMAAAAAAAAAAQAAAAEAAEAA
+AAAAHHN0c2MAAAAAAAAAAQAAAAEAAAABAAAAAQAAABRzdHN6AAAAAAAAAtAAAAABAAAAFHN0Y28AAAAAAAAAAQAAADAAAAA9dWR0YQAAADVtZXRhAAAA
+AAAAACFoZGxyAAAAAAAAAABtZGlyYXBwbAAAAAAAAAAAAAAAAAhpbHN0
+"""
+
+# A video kept under a name without an extension is read as the same file with one is (ADR 0273); a file that is no
+# video is none.
+VIDEO_NAMES = """
+fn main() {
+    for (name in ["red.mp4", "red", "text"]) {
+        Console.write(name);
+        match (PhotoFile.videoFrame(name, "red.jpg", 320, 0.8)) {
+            Ok(size) => { Console.writeLine(if (size.w == 32 && size.h == 32) ": 32x32" else ": another size"); }
+            Err(IoError.InvalidInput) => { Console.writeLine(": no video"); }
+            Err(_) => { Console.writeLine(": error"); }
+        }
+    }
+}
+"""
+
+
 def build(compiler, source, work, name):
     path = os.path.join(work, name + ".cee")
     with open(path, "w", encoding="utf-8") as f:
@@ -4211,6 +4250,17 @@ def main():
         want = "no such sound\nno such video" if sys.platform == "darwin" else "no player\nno frames"
         if r.returncode != 0 or r.stdout.strip() != want:
             problems.append(f"a sound without a window: expected {want!r}, got {r.stdout.strip()!r} (status {r.returncode})")
+        if sys.platform == "darwin":
+            _, names = build(compiler, VIDEO_NAMES, work, "videonames")
+            for name in ("red.mp4", "red"):
+                with open(os.path.join(work, name), "wb") as f:
+                    f.write(base64.b64decode(RED_VIDEO))
+            with open(os.path.join(work, "text"), "w", encoding="utf-8") as f:
+                f.write("not a video")
+            r = subprocess.run([names], capture_output=True, text=True, timeout=60, cwd=work)
+            want = "red.mp4: 32x32\nred: 32x32\ntext: no video"
+            if r.returncode != 0 or r.stdout.strip() != want:
+                problems.append(f"videos by name: expected {want!r}, got {r.stdout.strip()!r} (status {r.returncode})")
         # The desktop's sound alone (ADR 0282): it links the window runtime too. On macOS it starts or is refused (the
         # Screen Recording permission); on Windows 10 2004 or later it starts; elsewhere there is none.
         _, alone = build(compiler, DESKTOP_SOUND_ONLY, work, "desktopsound")

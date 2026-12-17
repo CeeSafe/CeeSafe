@@ -2199,6 +2199,12 @@ fn cLibraryShape(name: Slice<u8>) -> StringView? {
     if (sameText(name, "ceesafe_push_group_folder")) {
         return "PsPs:l";
     }
+    if (sameText(name, "ceesafe_cloud_folder")) {
+        return "PsPs:l"; // ADR 0371
+    }
+    if (sameText(name, "ceesafe_cloud_fetch")) {
+        return "Ps:i";
+    }
     if (sameText(name, "ceesafe_secrets_group_read")) {
         return "PsPsPsPs:l";
     }
@@ -2799,12 +2805,12 @@ fn callC(
         return Ok(hostResult(-2));
     }
     if (sameText(n0, "ceesafe_push_extension_next") || sameText(n0, "ceesafe_push_group_folder") ||
-        sameText(n0, "ceesafe_secrets_group_read")) {
-        // ADR 0246: no extension, App Group or system store in the interpreter: Unsupported (-2).
+        sameText(n0, "ceesafe_secrets_group_read") || sameText(n0, "ceesafe_cloud_folder")) {
+        // ADR 0246, ADR 0371: no extension, App Group, system store or iCloud in the interpreter: Unsupported (-2).
         return Ok(hostResult(-2));
     }
     if (sameText(n0, "ceesafe_push_extension_deliver") || sameText(n0, "ceesafe_secrets_group_write") ||
-        sameText(n0, "ceesafe_secrets_group_remove")) {
+        sameText(n0, "ceesafe_secrets_group_remove") || sameText(n0, "ceesafe_cloud_fetch")) {
         return Ok(valueOf(0xFFFFFFFE, 4)); // -2 as an i32
     }
     if (sameText(n0, "ceesafe_host_fs_status") ||

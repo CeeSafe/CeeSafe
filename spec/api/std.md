@@ -164,6 +164,8 @@
 - [struct PushRequest](#struct-pushrequest)
 - [struct NotificationExtension](#struct-notificationextension)
 - [struct AppGroup](#struct-appgroup)
+- [enum CloudState](#enum-cloudstate)
+- [struct CloudFolder](#struct-cloudfolder)
 - [enum SecretError](#enum-secreterror)
 - [struct Secrets](#struct-secrets)
 - [enum KeyAttestation](#enum-keyattestation)
@@ -8306,6 +8308,50 @@ public fn folder(group: StringView) -> String?
 ```
 
 Safety: the runtime reads the name during the call only, and writes at most the buffer's length.
+
+## enum CloudState
+
+```ceesafe
+public enum CloudState {
+    Missing,
+    Coming,
+    Here,
+    Sent,
+}
+```
+
+Where a file of a `CloudFolder` is.
+
+## struct CloudFolder
+
+```ceesafe
+public struct CloudFolder
+```
+
+An iCloud container's folder (ADR 0371): files an app puts there are kept in the person's own iCloud, where they
+outlive the app and reach their other devices. Read and written as any file; the system does the rest.
+
+### CloudFolder.folder
+
+```ceesafe
+public fn folder(container: StringView) -> String?
+```
+
+The folder of `container` (`iCloud.com.example.app`), made at the first call, which may take seconds: not for
+the window's thread. Null where there is none: the person is not signed in to iCloud or keeps it from the app,
+the app is not signed for the container, or the system is not Apple's. Files under its `Documents` are shown in
+the Files app, others are not.
+Safety: the runtime reads the name during the call only, and writes at most the buffer's length.
+
+### CloudFolder.fetch
+
+```ceesafe
+public fn fetch(path: StringView) -> CloudState?
+```
+
+Where the file at `path` in a container's folder is, asking for it when it is not here: called again until it
+is `Here` or `Sent`, and then read. Null for a path that is in no container, or where there is no iCloud.
+Safety: the runtime reads the path during the call only.
 
 ## enum SecretError
 

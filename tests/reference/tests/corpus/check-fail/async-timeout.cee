@@ -12,8 +12,8 @@ async fn misuse() -> Result<void, AsyncError> {
     let notClosure = await Async.timeout(5, WebError.TimedOut, () => 1);                   // error[N0209]
     let notTime = await Async.deadline(true, WebError.TimedOut, async () => await body()); // error[N0205]
     let missing = await Async.timeout(5);                                                  // error[N0209]
-    let unknown = await Async.timeout(5, WebError.TimedOut, async () => {                  // error[N0236]
-        return Ok(1);
+    let unknown = await Async.timeout(5, WebError.TimedOut, async () => {
+        return Ok(1); // error[N0260] (no `?` before it gives the error type, ADR 0380)
     });
     return Ok();
 }

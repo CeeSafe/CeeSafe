@@ -85,3 +85,16 @@
 2. Complete a first `return Ok(x)`'s error type from the block's first `?`, in every place the rule applies (§2)?
    Recommended: **yes**; without it the rule does not reach the reported case.
 3. Keep "first `return`" rather than a join of all returns (§3)? Recommended: **yes**, as ADR 0209 decided.
+
+## 7. Implementation (2026-12-17)
+
+- `src/check/closures.cee`: a block body with no expected result type is always checked with its result type
+  inferred from its first `return` (before, only for `move` literals and closures matched in generic inference).
+- `src/check/body.cee` (`inferredOk`): a first `return Ok(x)` or `return Ok()` after a `?` on a `Result` is a
+  `Result<T, E>` with `T` from `x` and `E` from that `?`'s operand; the payload is checked once.
+- N0236 now only reports a parameter without a type. `return Ok(1)` with no `?` before it, in an `async` child of
+  `Async.race` or `Async.timeout`, is N0260 where it was N0236 (two corpus tests changed).
+- type-system.md §36.2, diagnostics.md's N0236 row; the guide's closures page.
+- Tests: `run-pass/adr0380-closure-block-results.cee` (a `let` closure, a typed parameter, a `void` block,
+  `Ok()` after `?`, `Async.blocking` with `?` and `return Ok(…)`, the same in `Thread.spawn`) and
+  `check-fail/adr0380-closure-block-results.cee`.

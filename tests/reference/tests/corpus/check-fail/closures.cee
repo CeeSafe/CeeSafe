@@ -12,7 +12,7 @@ fn kinds() {
     let r = run((v) => { total += v; return true; }); // error[N0299]
     let p = plain((x) => x + k); // error[N0299]
     let q = (x) => x + 1; // error[N0236]
-    let b = (x: i32) => { return x; }; // error[N0236]
+    let b = (x: i32) => { return x; }; // its first `return` gives its result type (ADR 0380)
 }
 
 

@@ -1,0 +1,14 @@
+// ADR 0380: every `return` of a block whose first `return` gives the result type has that type; a first `return
+// Ok(x)` with no `?` before it leaves the error type unknown; a parameter still needs a type.
+fn main() {
+    let a = (x: i32) => {
+        if (x > 0) {
+            return x;
+        }
+        return true; // error[N0205]
+    };
+    let b = () => {
+        return Ok(1); // error[N0260]
+    };
+    let c = (y) => y; // error[N0236]
+}

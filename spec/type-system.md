@@ -7061,8 +7061,12 @@ fn main() {
   otherwise N0370. `move` and `async` literals are written in the parentheses. The body is a block or an expression,
   which extends as far right as an expression can (as for branches, §15.3).
 - **Parameter types** are written, or taken from an expected function or closure type. The **result type** is the
-  expected type's, else the expression body's type, else `void` for a block. A parameter without a type and without an
-  expected type, or a block body that returns a value without an expected type, is N0236 (a new code).
+  expected type's, else the expression body's type, else, for a block, its first `return`'s type (ADR 0380): every
+  other `return` must have it (N0205), and a block that returns no value is `void`. A first `return Ok(x)` takes its
+  error type from the block's first `?` on a `Result` before it (`let a = query(n)?; return Ok(a + 1);` is a
+  `Result<i32, E>` with `query`'s `E`); without one it is N0260. This is the rule of a thread's body (§38.2), of an
+  `async move` child (§40.4) and of a closure matched in generic inference (§20.2). A parameter without a type and
+  without an expected type is N0236.
 - **Captures.** The body may name the enclosing function's locals and parameters, `this` included, also from nested
   closures. Each one named is *captured by reference*:
   - **mutably** if the body assigns to it or to a place rooted at it, passes it as `mut`, borrows it mutably, calls

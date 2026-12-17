@@ -67,7 +67,10 @@ fn main() {
 ```
 
 - Parameter types can be left out where the expected type gives them, as in the calls above.
-- The body is an expression, or a block: `(v) => { total += v; }`.
+- The body is an expression, or a block: `(v) => { total += v; }`. Without an expected type, a block's result type
+  is its first `return`'s: `let f = () => { let a = 3; return a + 1; };` returns an `i32`. A first `return Ok(x)`
+  takes its error type from a `?` before it, so `() => { let a = query(n)?; return Ok(a + 1); }` needs no annotation
+  in `Async.blocking`.
 - A closure that captures nothing is an ordinary function value, and can be stored anywhere a function can.
 
 ### Closures do not outlive their block

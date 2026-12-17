@@ -42,8 +42,8 @@ async fn joins() -> Result<void, AsyncError> {
         shared += 2;
         return Ok();
     })?;
-    let unknown = await Async.race(async () => { // error[N0236]
-        return Ok(1);
+    let unknown = await Async.race(async () => {
+        return Ok(1); // error[N0260] (no `?` before it gives the error type, ADR 0380)
     }, async () => Ok(2));
     await Async.race(1, 2); // error[N0209]
     return Ok();

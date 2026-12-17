@@ -1155,6 +1155,14 @@ fn checkReturn(c: borrow mut Checker, valueSyntax: u32, span: Span) -> Result<u3
         return c.hir.addStmt(HirStmt.Return(none()), span.start, span.end);
     }
     if (inferring) {
+        let built = inferredOk(c, valueSyntax)?; // `return Ok(x)` after a `?` (ADR 0380 §2)
+        if (built != none()) {
+            if (!c.isBottom(built)) {
+                c.hir.functions[c.function as usize].returnType = c.typeOf(built);
+                settleInferredReturn(c, c.typeOf(built))?;
+            }
+            return c.hir.addStmt(HirStmt.Return(built), span.start, span.end);
+        }
         let value = checkExpr(c, valueSyntax, none())?;
         let t = c.typeOf(value);
         if (!c.types.isBottom(t)) {
@@ -1188,6 +1196,75 @@ fn checkReturn(c: borrow mut Checker, valueSyntax: u32, span: Span) -> Result<u3
     }
     let value = checkExpr(c, valueSyntax, returnType)?;
     return c.hir.addStmt(HirStmt.Return(value), span.start, span.end);
+}
+
+/// A first `return Ok(x)` (or `return Ok();`) in a block whose result type it gives (ADR 0380 §2): the error type is
+/// the one of the block's first `?` on a `Result`, so the value is a `Result<T, E>` with `T` from `x`. None when the
+/// value is no `Ok(…)` or no such `?` came before it.
+fn inferredOk(c: borrow mut Checker, valueSyntax: u32) -> Result<u32, AllocError> {
+    var errorType = none();
+    var k = c.inferTriesStart;
+    while (errorType == none() && k < c.inferredTries.length) {
+        let t = c.inferredTries[k].operandType;
+        if (isResultType(c, t)) {
+            errorType = resultErr(c, t);
+        }
+        k += 1;
+    }
+    if (errorType == none()) {
+        return Ok(none());
+    }
+    var callee = none();
+    var arguments = emptyRange();
+    match (c.front.ast.exprs[valueSyntax as usize]) {
+        ExprNode.Call(target, list) => {
+            callee = target;
+            arguments = list;
+        }
+        _ => { return Ok(none()); }
+    }
+    let isOk = match (c.front.ast.exprs[callee as usize]) {
+        ExprNode.Name(name, typeArguments) => typeArguments.count == 0 &&
+            sameText(c.name(c.front.ast.idents[name as usize].symbol), "Ok") &&
+            c.findLocal(c.front.ast.idents[name as usize].symbol) == none(),
+        _ => false,
+    };
+    if (!isOk || arguments.count > 1) {
+        return Ok(none());
+    }
+    let okSymbol = match (c.front.ast.exprs[callee as usize]) {
+        ExprNode.Name(name, _) => c.front.ast.idents[name as usize].symbol,
+        _ => none(),
+    };
+    let valueSpan = c.front.ast.exprSpans[valueSyntax as usize];
+    if (arguments.count == 0) {
+        let resultType = resultOf(c, c.types.voidType, errorType)?;
+        let variant = findVariant(c, c.types.info(resultType).enumDef, okSymbol);
+        return c.expr(HirExpr.EnumValue(variant, emptyRange()), resultType, valueSpan.start, valueSpan.end);
+    }
+    // The payload's own type, as an expression body's (§36.2), checked once.
+    let argument = c.front.ast.at(arguments, 0);
+    let argumentSpan = c.front.ast.exprSpans[argument as usize];
+    var payload = synth(c, argument, none())?;
+    payload = coerce(c, payload, c.typeOf(payload), argumentSpan)?; // a `borrow mut` variable is reborrowed
+    if (c.isBottom(payload)) {
+        return Ok(payload);
+    }
+    let payloadType = c.typeOf(payload);
+    let isVoid = c.types.is(payloadType, TypeKind.Void);
+    let resultType = resultOf(c, payloadType, errorType)?;
+    let variant = findVariant(c, c.types.info(resultType).enumDef, okSymbol);
+    if (!isVoid) {
+        return enumValue(c, variant, payload, resultType, valueSpan);
+    }
+    // `Ok(f())` with `f` returning `void` (§20.4): the call is kept, and the value has no payload.
+    let value = c.expr(HirExpr.EnumValue(variant, emptyRange()), resultType, valueSpan.start, valueSpan.end)?;
+    let first = c.hir.addStmt(HirStmt.Expression(payload), argumentSpan.start, argumentSpan.end)?;
+    let yielded = c.hir.addStmt(HirStmt.Yield(value), valueSpan.start, valueSpan.end)?;
+    let statements = [first, yielded];
+    let list = c.hir.list(statements[..])?;
+    let block = c.hir.addStmt(HirStmt.Block(list), valueSpan.start, valueSpan.end)?;
+    return c.expr(HirExpr.StmtValue(block), resultType, valueSpan.start, valueSpan.end);
 }
 
 // ---- FlowAnalysis ----

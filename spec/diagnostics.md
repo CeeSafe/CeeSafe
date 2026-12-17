@@ -166,7 +166,7 @@ Semantic checks run only when every file parsed without errors.
 | N0233 | Method called as a static function, or a static function called on a value or through `I.f(…)`, which has no value to name its type by (ADR 0229 §2.3) | `Point.sum()`, `p.origin()` |
 | N0234 | Field access, method call or literal on something that is not a struct (an optional has only `isSome` and `isNull`, ADR 0072) | `n.x` with `n: i32` |
 | N0235 | A block branch of an `if` or `match` expression can complete, so it has no value (type-system.md §15.3) | `let a = if (c) { f(); } else 2;` |
-| N0236 | A closure whose type cannot be inferred: a parameter without a type, or a block body returning a value, where no function or closure type is expected (type-system.md §36.2) | `let f = (x) => x + 1;` |
+| N0236 | A closure whose type cannot be inferred: a parameter without a type where no function or closure type is expected (type-system.md §36.2; a block body takes its first `return`'s type, ADR 0380) | `let f = (x) => x + 1;` |
 
 ### References and borrows (N0240–N0249; `lifetimes.md`)
 

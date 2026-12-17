@@ -282,7 +282,7 @@ fn main() {
 ```
 
 ```text
-main.cee:2:5: error[N0295]: 'greet' is an async fn, which must not block its thread (type-system.md §40.1), but this may sleep: it does console I/O
+main.cee:2:5: error[N0295]: 'greet' is an async fn, which must not block its thread (type-system.md §40.1), but this may sleep: it does console I/O; a task writes to the console with 'AsyncConsole' (type-system.md §40.4)
   |
 2 |     Console.writeLine("hello");
   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^

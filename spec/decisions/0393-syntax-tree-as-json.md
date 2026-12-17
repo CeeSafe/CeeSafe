@@ -185,3 +185,38 @@ writing a generator reads the same tree without a shell.
 4. Add the **`ceesafe_parse` MCP tool** (§2.4)? Recommended: **yes**, small and in keeping with `ceesafe_check`.
 
 **Answers (the owner, 2026-12-17):** 1. yes, as recommended; 2. yes, as recommended; 3. yes, as recommended; 4. yes, as recommended.
+
+## 7. Implementation (2026-12-17)
+
+- `src/syntax/ast_json.cee` writes the document from the parser's tables; `parse --dump-ast=json` (and `--dump-ast
+  json`, `=json1`; `=sexpr` is the old form) in `src/main.cee`, and the MCP tool `ceesafe_parse` in
+  `src/tooling/mcp_server.cee`, share `syntaxTreesJson`. Specified in tooling.md §13 (the kinds' tables), §6.3 (the
+  tool) and §12.1 (the option), with the guide's command-line and agents pages.
+- **Changes from §2.2, decided while implementing:**
+  - Kinds are unique across the categories, so that a reader needs no context to know a node: an expression's `if`,
+    `match`, `unsafe` and block are `ifExpression`, `matchExpression`, `unsafeExpression` and `blockExpression`, and
+    every pattern's kind ends in `Pattern`. Types end in `Type` (`namedType` as §2.2 shows).
+  - `namedType` has no `regions` member: the parser keeps region arguments among the type arguments, so they are
+    `namedType` nodes in `arguments`.
+  - A `_` among a variant pattern's bindings has no span in the tree: it is a `wildcardPattern` whose `span` is
+    `null`, the one exception, which tooling.md §13 states.
+  - `doc` is grammar.md §1.2's text as the lexer keeps it (all spaces and tabs after `///` removed), which is what
+    the compiler pairs with declarations; `ceesafec doc` removes only one space so that Markdown indentation is kept.
+    §2.2 said both; the lexer's is the grammar's.
+  - §2.3's "tooling.md §13 is generated from the writer's tables": instead, `tools/ast_json_check.py` (contract step
+    `astjson`) checks the output against the tables, kind by kind and member by member, for every parse-pass and
+    run-pass program of the corpus, and fails on a kind of the tables that no program produces. That keeps the
+    specification and the writer in step without a generator; §5's per-program `.ast.json` snapshots are not added,
+    since the check covers every node's form and its positions and doc comments are computed independently.
+- Tests: `tools/ast_json_check.py`: the corpus's parse-pass and run-pass programs and `tests/astjson/` (`docs.cee`:
+  doc comments on every kind of declaration that takes one, before attributes, across a blank line, `////`;
+  `positions.cee`: tabs, CRLF and lone CR line ends, characters outside the BMP; `forms.cee`: an imported C enum and an
+  indexed array, which the corpus lacks). Positions and doc comments are
+  worked out by the script from the files' bytes (an independent oracle), not taken from the compiler. A syntax error
+  gives `"tree": null`, the diagnostic and status 1; a package gives `package` and `role`. `tools/mcp_test_check.py`
+  checks `ceesafe_parse` is listed and answers the document.
+- Also: the book's appendix E (`--dump-ast`'s row) and appendix I (`ceesafe_parse` in the tools' table), and
+  tools/contract_tests.py's `astjson` step.
+- Run on 2026-12-17 with out/ceesafec built from this tree: `tools/ast_json_check.py`, 637 files and 99 kinds,
+  0 problems; `tools/mcp_test_check.py`, `tools/mcp_api_check.py`, `tools/cli_check.py` (61 options against the help
+  text and §12.1), `tools/guide_check.py`, `tools/book_appendix_check.py` and `tools/spec_check.py`, 0 problems.

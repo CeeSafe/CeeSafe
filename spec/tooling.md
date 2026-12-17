@@ -891,6 +891,7 @@ nothing else for them.
 | `ceesafe_api` | `name`: a type (`TextWriter`), a member (`TextWriter.decimal`) or a bare member name (`decimal`) | `results`: the entries of `spec/api/core.md`, `spec/api/std.md` and `guide/builtins.md` that document the name (`document`, `heading`, `text`): a type's whole section, a member's entry, or the built-in table rows naming it. With no entry, `suggestions`: up to eight names, the closest by edit distance (for `Type.member`, that type's close members first: `Console.WriteLine` gives `Console.writeLine`), the type's real members for `Type.member`, and the entries whose text mentions the member's name |
 | `ceesafe_test` | `filter` (as `test --filter`), `maxSteps` and `maxOutputBytes` per test (defaults as `ceesafe_run`'s) | the root package's `@test` functions (with `package`, its test directories too), each in a fresh sandboxed interpreter in the order of their names (ADR 0240): `version`, `tests` (each `name`, `outcome`, `steps` the statements it ran, `message`, `stdout`, `stderr`, `truncated`), `passed`, `failed`, `skipped`, as `ceesafec test --interp --format json` gives them. An outcome is one of §10.2's, or `fault`: the interpreter stopped the test (a sandbox refusal, the step budget spent, uninitialised memory), with the end of its standard error as the message; so a test that would time out is a `fault`, and none crashes. Not compiled: `outcome: "not-compiled"` and the diagnostics. A `filter` no name contains is a tool error |
 | `ceesafe_doc` | `missing` (default false) | `markdown`: the page `ceesafec doc` writes for the root package's public items (§1.2), titled with the package's name, or for `files`/`paths` the first file's; with `missing`, `missing`: each public item without a doc comment as `path`, `line`, `kind`, `name` (§1.3). A file that does not parse is a tool error with its diagnostics |
+| `ceesafe_parse` | | the document of `ceesafec parse --dump-ast=json` (§13, ADR 0393) for the root package's files (with `package`) or the files given: `version`, `files` (each `file`, `package`, `role` and its `tree`, or `null` if it does not parse), `diagnostics` |
 
 `ceesafe_run` runs the program in the interpreter (`run --interp`) **sandboxed**:
 - files, sockets and processes are refused (a fault that names the refusal);
@@ -1442,7 +1443,7 @@ for it.
 | `--deny-warnings` | parse, check, build, fix, test | check, build, fix, test | parse: nothing |
 | `--diagnostics-format` | parse, check, build, run, fix, test | all six | `fmt`, `doc`, `fetch`, `publish` and `index-check` take it too; `new`, `agents` and `explain` accept it and have no diagnostics to print |
 | `--dry-run` | fix | fix | |
-| `--dump-ast` | parse, check, build, run, fix, test | parse | check, without files: prints nothing, and the package is checked as `--whole-program` checks it. build, run, fix, test: nothing |
+| `--dump-ast` | parse, check, build, run, fix, test | parse: `--dump-ast=json` (or `--dump-ast json`) the trees as JSON (§13), `--dump-ast` or `=sexpr` the unspecified S-expressions | check, without files: prints nothing, and the package is checked as `--whole-program` checks it. build, run, fix, test: nothing |
 | `--dump-hir` | parse, check, build, run, fix, test | check | run, fix (in each round) and test (in its check) print the HIR too. build prints nothing. parse: nothing. With it, build, run and test do not report the warnings of a program without errors |
 | `--dump-nir` | build, test | build, test (the test program's) | |
 | `--dump-tokens` | parse, check, build, run, fix, test | parse | internal (§12.2). Elsewhere as `--dump-ast` |
@@ -1508,3 +1509,156 @@ interpreted program and numbers its attempts as the runtime would (`intermediate
   compiler cannot turn its own report off: the runtime has read the variable before `main` runs.
 - Under `ceesafec test` a test's report and its failing attempt are the harness's (`ceesafe_test_begin`, §10.3),
   which override the variables in the test's process.
+
+## 13. The syntax tree as JSON (ADR 0393)
+
+`ceesafec parse --dump-ast=json [files…]` (also `--dump-ast json`) writes one JSON document, as one line, on
+standard output: the syntax tree of each file, with positions and doc comments. It is for tools that read CeeSafe
+source, such as code generators. Without files, in a package, it is the root package's files. `--dump-ast` alone (or
+`--dump-ast=sexpr`) prints the S-expressions the compiler's own tests compare (`tests/…/parse-pass/*.ast`): that
+form is not specified and may change in any release; tools read this one.
+
+```json
+{"version":1,"files":[{"file":"src/main.cee","package":"app","role":"source","tree":{"kind":"unit","span":{…},…}}],"diagnostics":[]}
+```
+
+- **The document.** `version` is 1. `files` has one object per file, in the order read: `file`, the path as
+  diagnostics print it (§5.1); `package`, the package's name, in package mode only; `role`, `"test"` for a file in
+  the package's test directories and `"source"` otherwise; `tree`, the file's `unit` node, or `null` if the file has
+  a syntax error. `diagnostics` holds every diagnostic, in §5.1's form; the exit status is 1 if there is an error, as
+  for `parse`. `--diagnostics-format=json` with it changes nothing.
+- **Nodes.** Every node is an object whose first members are `kind`, a string, and `span`; its other members follow
+  in the order of the tables below. A member that may be absent is `null` (marked *or null*). Lists are arrays, in
+  source order. A `_` among a variant pattern's bindings is a `wildcardPattern` whose `span` is `null`; every other
+  node has a span.
+- **Positions.** A span is `{"start": P, "end": P}`, `end` exclusive; a position `P` is `{"line": L, "column": C,
+  "offset": O}`: a 1-based line, a 1-based column in UTF-16 code units (as diagnostics count them, §5.1), and the
+  0-based byte offset in the file (after a byte order mark, if any). `nameSpan` is a declaration's name's span.
+- **Doc comments.** `doc` is the `///` comment directly before the declaration (before its attributes, if any), as
+  grammar.md §1.2 defines it: each line's text after `///` and the spaces and tabs that follow it, the lines joined by
+  `\n`; `null` if there is none. Other comments are not in the tree.
+- **Text.** Names, literal values and doc comments are JSON strings. A string, C string, interpolation or character
+  literal's `value` is its value, escapes applied (an interpolation's holes are kept as written). An integer's `text`
+  is its digits as written, without the suffix, and `value` its value in decimal; a float's `text` is its digits
+  without `_` separators. `suffix` is the literal's type suffix (`u8`, `f32`), or `null`.
+- **Stability.** Within a version, kinds and members may be added, never removed, renamed or given another type: a
+  reader ignores members and kinds it does not know. A change that removes or renames is version 2, and
+  `--dump-ast=json1` then writes version 1 for one minor release more. `tools/ast_json_check.py` (in the contract
+  suite as `astjson`) checks the output for the corpus's programs against these tables: every node's kind is listed,
+  with exactly these members in this order.
+
+### 13.1 The unit and items
+
+| Kind | Members after `kind` and `span` |
+|---|---|
+| `unit` | `namespace` (string or null), `imports`, `items` |
+| `import` | `name` (string, `a.b.c`), `public` (bool) |
+| `function` | `doc`, `attributes`, `visibility`, `name`, `nameSpan`, `async` (bool), `unsafe` (bool), `extern` (bool), `typeParameters`, `regionParameters`, `receiver` (a `receiver` or null), `parameters`, `variadic` (bool), `returnType` (type or null), `body` (`block` statement or null), `expressionBody` (expression or null) |
+| `receiver` | `mode` (`"value"`, `"borrow"` or `"borrowMut"`) |
+| `parameter` | `name`, `nameSpan`, `type` |
+| `extern` | `doc`, `attributes`, `visibility`, `abi` (string), `functions`, `items` |
+| `struct` | `doc`, `attributes`, `visibility`, `name`, `nameSpan`, `form` (`"struct"`, `"cStruct"` or `"cUnion"`), `opaque` (bool), `typeParameters`, `regionParameters`, `fields`, `functions`, `constants` (`const` items), `drop` (a `drop` or null) |
+| `field` | `doc`, `attributes`, `visibility`, `name`, `nameSpan`, `type`, `inUnion` (bool) |
+| `drop` | `doc`, `body` (`block`) |
+| `enum` | `doc`, `attributes`, `visibility`, `name`, `nameSpan`, `typeParameters`, `regionParameters`, `variants` |
+| `variant` | `doc`, `name`, `nameSpan`, `from` (bool, `@from`), `payload` (types) |
+| `interface` | `doc`, `attributes`, `visibility`, `name`, `nameSpan`, `typeParameters`, `regionParameters`, `supertraits` (types), `functions`, `constants`, `associatedTypes` |
+| `impl` | `doc`, `attributes`, `visibility`, `interface` (type, or null for `impl S { … }`), `type`, `typeParameters`, `regionParameters`, `functions`, `constants`, `associatedTypes` |
+| `associatedType` | `doc`, `name`, `nameSpan`, `bounds` (types), `type` (type or null) |
+| `const` | `doc`, `attributes`, `visibility`, `name`, `nameSpan`, `type` (type or null), `value` (expression or null) |
+| `static` | `doc`, `attributes`, `visibility`, `name`, `nameSpan`, `mutable` (bool), `type` (type or null), `value` (expression or null) |
+| `importedEnum` | `doc`, `attributes`, `visibility`, `name`, `nameSpan`, `type` |
+| `attribute` | `name`, `parentheses` (bool), `arguments` (expressions) |
+| `typeParameter` | `name`, `nameSpan`, `bounds` (types) |
+| `constParameter` | `name`, `nameSpan`, `type` |
+| `regionParameter` | `name`, `nameSpan`, `bounds` (types: the regions it outlives) |
+
+`visibility` is `"default"`, `"public"`, `"internal"` or `"private"`. `typeParameters` holds `typeParameter` and
+`constParameter` nodes.
+
+### 13.2 Statements
+
+| Kind | Members after `kind` and `span` |
+|---|---|
+| `block` | `statements` |
+| `local` | `binding` (`"let"`, `"var"` or `"using"`), `name`, `nameSpan`, `type` (type or null), `value` (expression or null) |
+| `letElse` | `pattern`, `value`, `else` (`block`) |
+| `defer` | `body` |
+| `match` | `scrutinee`, `arms` (`matchArm`s) |
+| `matchArm` | `pattern`, `guard` (expression or null), `body` (`block`) |
+| `if` | `condition`, `then` (`block`), `else` (`block`, `if` or null) |
+| `while` | `condition`, `body` |
+| `for` | `variable` (string), `variableSpan`, `from` (the range's start, or the value iterated), `to` (the range's end, or null), `body` |
+| `loop` | `body` |
+| `break` | |
+| `continue` | |
+| `return` | `value` (expression or null) |
+| `assign` | `target`, `operator` (`"="`, `"+="`, …, `">>="`), `value` |
+| `expression` | `expression` |
+| `unsafe` | `body` |
+| `value` | `value`: a value block's last expression, written without `;` |
+
+### 13.3 Expressions
+
+| Kind | Members after `kind` and `span` |
+|---|---|
+| `integer` | `text`, `value` (string), `suffix` (string or null) |
+| `float` | `text`, `suffix` (string or null) |
+| `string`, `cString`, `interpolation`, `char` | `value` (string) |
+| `bool` | `value` (bool) |
+| `null`, `this`, `error` | |
+| `name` | `name`, `typeArguments` (types) |
+| `paren` | `expression` |
+| `unary` | `operator` (`"-"`, `"!"` or `"~"`), `operand` |
+| `binary` | `operator` (`"+"`, `"&&"`, `"??"`, …), `left`, `right` |
+| `cast` | `operand`, `type` |
+| `call` | `callee`, `arguments` |
+| `member` | `target`, `name`, `nameSpan`, `typeArguments` (types) |
+| `unsafeExpression` | `expression` |
+| `ifExpression` | `condition`, `then`, `else` |
+| `matchExpression` | `scrutinee`, `arms` (`valueArm`s) |
+| `valueArm` | `pattern`, `guard` (expression or null), `value` |
+| `closure` | `move` (bool), `async` (bool), `trailing` (bool), `parameters`, `block` (`block` statement or null), `expression` (or null) |
+| `closureParameter` | `name`, `nameSpan`, `type` (type or null) |
+| `blockExpression` | `block` (a `block` statement) |
+| `borrow` | `mutable` (bool), `operand` |
+| `move`, `deref`, `mutArgument`, `try`, `unwrap`, `await` | `operand` |
+| `structLiteral` | `name`, `nameSpan`, `typeArguments`, `fields` |
+| `fieldInit` | `name`, `nameSpan`, `value` |
+| `array` | `elements` |
+| `arrayIndexed` | `indexes`, `values` (as many) |
+| `arrayRepeat` | `value`, `count` |
+| `index` | `target`, `index` |
+| `slice` | `target`, `low` (or null), `high` (or null) |
+| `is` | `operand`, `pattern` |
+
+### 13.4 Patterns
+
+| Kind | Members after `kind` and `span` |
+|---|---|
+| `wildcardPattern`, `nullPattern` | |
+| `literalPattern` | `value` (expression) |
+| `variantPattern` | `path` (string, `E.V`), `parentheses` (bool), `bindings` (patterns) |
+| `bindingPattern` | `name`, `nameSpan`, `mutable` (bool) |
+| `orPattern` | `alternatives` |
+| `rangePattern` | `low`, `high` (expressions), `inclusive` (bool) |
+| `atPattern` | `name`, `nameSpan`, `pattern` |
+| `slicePattern` | `items` |
+| `restPattern` | `name`, `nameSpan` (or null) |
+| `structPattern` | `path`, `fields`, `rest` (bool) |
+| `fieldPattern` | `name`, `nameSpan`, `mutable` (bool), `pattern` (or null for the shorthand) |
+
+### 13.5 Types
+
+| Kind | Members after `kind` and `span` |
+|---|---|
+| `namedType` | `name` (string, `a.b.C`), `arguments` (types; region arguments are `namedType`s too) |
+| `missingType` | |
+| `functionType` | `attributes`, `parameters` (types), `result` (type or null) |
+| `functionPointerType` | `abi` (string), `attributes`, `parameters`, `result` (type or null) |
+| `pointerType` | `mutable` (bool), `pointee` |
+| `referenceType` | `mutable` (bool), `sources` (strings, or null when none are written), `pointee` |
+| `dynType` | `interface`, `mutable` (bool), `marker` (`"Send"`, `"Share"` or null) |
+| `optionalType` | `inner` |
+| `arrayType` | `element`, `length` (expression) |
+| `constantType` | `value` (expression): a const argument written as a value |

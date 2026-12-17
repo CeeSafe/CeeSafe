@@ -1,0 +1,57 @@
+// Doc comments on every kind of declaration that takes one (ADR 0393, tooling.md §13; tools/ast_json_check.py).
+
+/// A point.
+///
+/// Its two coordinates.
+@derive(Equal)
+public struct Point {
+    /// Across.
+
+    x: i32;
+    //// four slashes: not a doc comment
+    y: i32;
+
+    /// Its length.
+    fn length(borrow this) -> i32 => this.x + this.y;
+
+    /// Says goodbye.
+    drop {
+        Console.writeLine("bye");
+    }
+}
+
+/// A shape.
+enum Shape {
+    /// Round.
+    Circle(i32),
+    Square,
+}
+
+/// Has an area.
+interface Area {
+    /// Its unit.
+    type Unit;
+
+    /// The area.
+    fn area(borrow this) -> i32;
+}
+
+/// Area of a point.
+impl Area for Point {
+    type Unit = i32;
+
+    fn area(borrow this) -> i32 => 0;
+}
+
+/// The most.
+const LIMIT: i32 = 10;
+
+/// Counts.
+static counter: i32 = 0;
+
+// a plain comment ends nothing it does not follow
+
+fn main() {
+    let p = Point { x: 1, y: 2 };
+    Console.writeLine(p.length());
+}

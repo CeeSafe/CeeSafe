@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""ceesafe_test and ceesafe_doc over the MCP server (ADR 0240; spec/tooling.md §6.3).
+"""ceesafe_test, ceesafe_doc and ceesafe_parse over the MCP server (ADR 0240, ADR 0393; spec/tooling.md §6.3).
 
 - ceesafe_test on tests/packages/test-command: each test's outcome is the `--interp` column of the package's
   expected.tsv (reviewed by hand, ADR 0049), except that `timed out` is `fault` (the interpreter's budget is steps, not
@@ -8,6 +8,8 @@
 - ceesafe_test on `files`: a test that reads a file is a `fault` that names the sandbox's refusal, a passing one passes.
 - ceesafe_doc on `files`: the page has each public item's heading, and `missing` lists exactly the public items
   written here without a doc comment, as `path:line: kind name` would, by line.
+- ceesafe_parse on `files` (ADR 0393): `parse --dump-ast=json`'s document, version 1, a tree for a file that
+  parses, with its doc comments, and `null` and a diagnostic for one that does not.
 Nothing is written to disk: the check runs the server in a copy of the package.
 
 usage: python3 tools/mcp_test_check.py --compiler out/ceesafec
@@ -111,9 +113,11 @@ def main():
             ("ceesafe_test", {"files": [{"path": "t.cee", "text": FILE_TESTS}]}),
             ("ceesafe_doc", {"files": [{"path": "lib.cee", "text": DOC_SOURCE}]}),
             ("ceesafe_doc", {"files": [{"path": "lib.cee", "text": DOC_SOURCE}], "missing": True}),
+            ("ceesafe_parse", {"files": [{"path": "lib.cee", "text": DOC_SOURCE},
+                                         {"path": "bad.cee", "text": "fn main( {}\n"}]}),
         ]
         tools, replies = call_all(compiler, package, calls)
-        for name in ("ceesafe_test", "ceesafe_doc"):
+        for name in ("ceesafe_test", "ceesafe_doc", "ceesafe_parse"):
             if name not in tools:
                 problems.append(f"tools/list does not list {name}: {tools}")
         if any(r is None or "result" not in r for r in replies):
@@ -178,11 +182,23 @@ def main():
         items = [(i["path"], i["line"], i["kind"], i["name"]) for i in listed.get("missing", [])]
         if items != DOC_MISSING:
             problems.append(f"missing listed {items}, expected {DOC_MISSING}")
+
+        # ceesafe_parse (ADR 0393): parse --dump-ast=json's document, a tree for lib.cee and null for bad.cee.
+        trees, _ = content(replies[6])
+        files = trees.get("files", [])
+        kinds = [f["tree"]["kind"] if f.get("tree") else None for f in files]
+        if (trees.get("version") != 1 or [f.get("file") for f in files] != ["lib.cee", "bad.cee"] or
+                kinds != ["unit", None] or not trees.get("diagnostics")):
+            problems.append(f"ceesafe_parse: version {trees.get('version')}, files "
+                            f"{[f.get('file') for f in files]}, trees {kinds}, {len(trees.get('diagnostics', []))} "
+                            "diagnostics")
+        elif not any(item.get("doc") for item in files[0]["tree"]["items"]):
+            problems.append("ceesafe_parse: no item of lib.cee has its doc comment")
     finally:
         shutil.rmtree(work, ignore_errors=True)
     for p in problems:
         print("FAIL", p)
-    print(f"mcp_test_check: ceesafe_test on {len(expected_outcomes())} tests, a filter and files; ceesafe_doc: "
+    print(f"mcp_test_check: ceesafe_test on {len(expected_outcomes())} tests, a filter and files; ceesafe_doc; ceesafe_parse: "
           f"{len(problems)} problems")
     sys.exit(1 if problems else 0)
 

@@ -60,6 +60,7 @@ C files given with the CeeSafe files (`ceesafec build main.cee shim.c`) are comp
 | `--explain-overflow-checks` | each checked `+`, `-`, `*` and negation, and whether its check was removed |
 | `--no-placement`, `--no-bce`, `--no-oce` | turn off box placement, bounds-check elimination, overflow-check elimination |
 | `--dump-ast`, `--dump-hir`, `--dump-nir` | the compiler's intermediate forms (`parse`, `check`, `build`) |
+| `--dump-ast=json` | (`parse`) each file's syntax tree as one JSON document, with positions and doc comments: the specified, versioned form for tools such as code generators ([tooling.md §13](../spec/tooling.md#13-the-syntax-tree-as-json-adr-0393)). The other dumps may change in any release |
 
 The optimisations never remove a check that could fail; their preconditions are in
 [Optimisations](../spec/optimisations.md).

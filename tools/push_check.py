@@ -10,7 +10,10 @@ One program is built and run:
 4. a notification service extension (ADR 0246), with CEESAFE_PUSH_REQUEST naming a push in a file: next() gives its
    title, body and payload once, then nothing; deliver() writes `deliver TITLE<TAB>BODY` to
    CEESAFE_NOTIFICATIONS_DUMP; without the file, Unsupported (no extension); an App Group's folder is a path on
-   macOS and null elsewhere; Secrets.readIn/writeIn/removeIn in a group, with CEESAFE_SECRETS_DIR.
+   macOS and null elsewhere; Secrets.readIn/writeIn/removeIn in a group, with CEESAFE_SECRETS_DIR;
+5. an iCloud container (ADR 0371): with CEESAFE_CLOUD_FOLDER its folder is that one, a file in it is Sent and one that
+   is not there Missing; without it, and interpreted, there is no folder (this program is signed for none), and a file
+   outside any container is in no iCloud.
 
 usage: python3 tools/push_check.py --compiler out/ceesafec
 """
@@ -71,6 +74,33 @@ EXTENSION = r'''fn main() -> i32 {
     let removed = Secrets.removeIn("group.com.example.ceesafe-check", "ceesafe-push-check", "shared") is Ok(_);
     Console.writeLine(if (wrote && read && removed) "group secret" else "no group secret");
     Console.writeLine(if (Secrets.readIn("", "a", "b") is Err(SecretError.InvalidInput)) "empty group invalid" else "empty group taken");
+    return 0;
+}
+'''
+
+CLOUD = r'''fn say(path: StringView) {
+    Console.writeLine(match (CloudFolder.fetch(path)) {
+        Some(CloudState.Missing) => "missing",
+        Some(CloudState.Coming) => "coming",
+        Some(CloudState.Here) => "here",
+        Some(CloudState.Sent) => "sent",
+        null => "no iCloud",
+    });
+}
+
+fn main() -> i32 {
+    match (CloudFolder.folder("iCloud.com.example.ceesafe-check")) {
+        Some(folder) => {
+            Console.writeLine(folder.view());
+            var path = String.create();
+            let _ = path.format("{}/kept.txt", folder);
+            say(path.view());
+            let _ = path.append(".not");
+            say(path.view());
+        }
+        null => { Console.writeLine("no folder"); }
+    }
+    Console.writeLine(if (CloudFolder.folder("") == null) "empty has none" else "empty has one");
     return 0;
 }
 '''
@@ -160,6 +190,36 @@ def main():
             text = open(dump, encoding="utf-8").read() if os.path.exists(dump) else ""
             if text != "deliver Bob\tthe text\n":
                 problems.append(f"extension: the delivery wrote {text!r}")
+
+        # iCloud (ADR 0371).
+        cloud_source = os.path.join(work, "cloud.cee")
+        cloud_exe = os.path.join(work, "cloud.exe" if os.name == "nt" else "cloud")
+        with open(cloud_source, "w", encoding="utf-8") as f:
+            f.write(CLOUD)
+        built = subprocess.run([compiler, "build", cloud_source, "-o", cloud_exe], capture_output=True, text=True)
+        if built.returncode != 0:
+            problems.append(f"iCloud build: {built.stderr.strip()[:800]}")
+        else:
+            folder = os.path.join(work, "cloud-folder")
+            os.mkdir(folder)
+            with open(os.path.join(folder, "kept.txt"), "w", encoding="utf-8") as f:
+                f.write("kept")
+            none = "no folder\nempty has none\n"
+            for label, command, value, want in [
+                ("a test folder", [cloud_exe], folder, f"{folder}\nsent\nmissing\nempty has none\n"),
+                ("not signed", [cloud_exe], None, none),
+                ("interpreted", [compiler, "run", "--interp", cloud_source], folder, none),
+            ]:
+                cases += 1
+                env = dict(os.environ)
+                env.pop("CEESAFE_CLOUD_FOLDER", None)
+                if value is not None:
+                    env["CEESAFE_CLOUD_FOLDER"] = value
+                result = subprocess.run(command, capture_output=True, env=env)
+                out = result.stdout.decode("utf-8", "replace").replace("\r\n", "\n")
+                if result.returncode != 0 or out != want:
+                    problems.append(f"iCloud, {label}: printed {out!r}, not {want!r} "
+                                    f"(exit {result.returncode}: {result.stderr.decode('utf-8', 'replace')[:300]})")
     for p in problems:
         print(f"FAIL {p}")
     print(f"push_check: {cases} cases: {len(problems)} problems")

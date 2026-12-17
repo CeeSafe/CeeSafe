@@ -18,6 +18,10 @@
  * CEESAFE_NOTIFICATIONS_DUMP. ceesafe_push_group_folder is an App Group's folder (Apple's systems), the app's files
  * folder on Android (ADR 0263), else -2. On Android the extension is the program the APK's Firebase service starts in
  * its own process (ceesafe_android_push_extension_*, the window runtime's, weak here).
+ *
+ * iCloud (ADR 0371): ceesafe_cloud_folder is an iCloud container's folder (Apple's systems), else -2;
+ * ceesafe_cloud_fetch asks for a file in one and says where it is. CEESAFE_CLOUD_FOLDER=<dir> is any container's
+ * folder instead, on every system, and a file in it is in iCloud too.
  */
 #if defined(_WIN32) && !defined(_CRT_SECURE_NO_WARNINGS)
 #define _CRT_SECURE_NO_WARNINGS /* getenv */
@@ -37,6 +41,8 @@ int64_t ceesafe_push_extension_next(uint32_t milliseconds, uint8_t *out, uint64_
 int32_t ceesafe_push_extension_deliver(uint64_t id, const uint8_t *title, uint64_t title_length, const uint8_t *body,
                                        uint64_t body_length);
 int64_t ceesafe_push_group_folder(const uint8_t *group, uint64_t group_length, uint8_t *out, uint64_t capacity);
+int64_t ceesafe_cloud_folder(const uint8_t *container, uint64_t container_length, uint8_t *out, uint64_t capacity);
+int32_t ceesafe_cloud_fetch(const uint8_t *path, uint64_t path_length);
 #if defined(__ANDROID__)
 int64_t ceesafe_host_android_files(uint8_t *out, uint64_t capacity); /* ceesafe_rt_io.c */
 #endif
@@ -234,9 +240,10 @@ static int32_t cee_push_test_deliver(const uint8_t *title, uint64_t title_length
 
 #if defined(__APPLE__)
 #include <dlfcn.h>
-/* The App Group's container: NSFileManager's containerURLForSecurityApplicationGroupIdentifier:, through the
-   Objective-C runtime. Its path's length, or -2 when there is none for this program (not entitled, or no such group). */
-static int64_t cee_push_apple_group(const char *group, uint8_t *out, uint64_t capacity) {
+/* A container's folder: what NSFileManager's method `selector` gives for `group`, through the Objective-C runtime:
+   containerURLForSecurityApplicationGroupIdentifier: an App Group's, URLForUbiquityContainerIdentifier: an iCloud
+   container's. Its path's length, or -2 when there is none for this program (not entitled, or no such one). */
+static int64_t cee_push_apple_container(const char *selector, const char *group, uint8_t *out, uint64_t capacity) {
     void *objc = dlopen("/usr/lib/libobjc.A.dylib", RTLD_NOW | RTLD_GLOBAL);
     (void)dlopen("/System/Library/Frameworks/Foundation.framework/Foundation", RTLD_NOW | RTLD_GLOBAL);
     if (objc == NULL) {
@@ -255,7 +262,7 @@ static int64_t cee_push_apple_group(const char *group, uint8_t *out, uint64_t ca
     void *manager = ((void *(*)(void *, void *))send)(cls("NSFileManager"), sel("defaultManager"));
     void *url = string != NULL && manager != NULL
                     ? ((void *(*)(void *, void *, void *))send)(
-                          manager, sel("containerURLForSecurityApplicationGroupIdentifier:"), string)
+                          manager, sel(selector), string)
                     : NULL;
     void *path = url != NULL ? ((void *(*)(void *, void *))send)(url, sel("path")) : NULL;
     const char *text = path != NULL ? ((const char *(*)(void *, void *))send)(path, sel("UTF8String")) : NULL;
@@ -267,6 +274,56 @@ static int64_t cee_push_apple_group(const char *group, uint8_t *out, uint64_t ca
             result = (int64_t)n;
         } else {
             result = -6;
+        }
+    }
+    pop(pool);
+    return result;
+}
+
+/* Asks iCloud for the file at `path`, and where it is now: 0 iCloud knows of none (that this device has heard of),
+   1 on its way, 2 here but not in iCloud yet, 3 here and in iCloud. */
+static int32_t cee_cloud_apple_fetch(const char *path) {
+    void *objc = dlopen("/usr/lib/libobjc.A.dylib", RTLD_NOW | RTLD_GLOBAL);
+    void *foundation = dlopen("/System/Library/Frameworks/Foundation.framework/Foundation", RTLD_NOW | RTLD_GLOBAL);
+    if (objc == NULL || foundation == NULL) {
+        return CEE_PUSH_UNSUPPORTED;
+    }
+    void *(*cls)(const char *) = (void *(*)(const char *))dlsym(objc, "objc_getClass");
+    void *(*sel)(const char *) = (void *(*)(const char *))dlsym(objc, "sel_registerName");
+    void (*send)(void) = (void (*)(void))dlsym(objc, "objc_msgSend");
+    void *(*push)(void) = (void *(*)(void))dlsym(objc, "objc_autoreleasePoolPush");
+    void (*pop)(void *) = (void (*)(void *))dlsym(objc, "objc_autoreleasePoolPop");
+    void **status_key = (void **)dlsym(foundation, "NSURLUbiquitousItemDownloadingStatusKey");
+    void **not_downloaded = (void **)dlsym(foundation, "NSURLUbiquitousItemDownloadingStatusNotDownloaded");
+    void **uploaded_key = (void **)dlsym(foundation, "NSURLUbiquitousItemIsUploadedKey");
+    if (cls == NULL || sel == NULL || send == NULL || push == NULL || pop == NULL || status_key == NULL ||
+        not_downloaded == NULL || uploaded_key == NULL) {
+        return CEE_PUSH_UNSUPPORTED;
+    }
+    void *pool = push();
+    int32_t result = CEE_PUSH_FAILED;
+    void *string = ((void *(*)(void *, void *, const char *))send)(cls("NSString"), sel("stringWithUTF8String:"), path);
+    void *url = string != NULL
+                    ? ((void *(*)(void *, void *, void *))send)(cls("NSURL"), sel("fileURLWithPath:"), string)
+                    : NULL;
+    if (url != NULL) {
+        typedef signed char (*value_fn)(void *, void *, void **, void *, void **);
+        value_fn value = (value_fn)send;
+        void *status = NULL;
+        (void)value(url, sel("getResourceValue:forKey:error:"), &status, *status_key, NULL);
+        int here = status != NULL && !((signed char (*)(void *, void *, void *))send)(status, sel("isEqualToString:"),
+                                                                                      *not_downloaded);
+        if (here) {
+            void *sent = NULL;
+            (void)value(url, sel("getResourceValue:forKey:error:"), &sent, *uploaded_key, NULL);
+            result = sent != NULL && ((signed char (*)(void *, void *))send)(sent, sel("boolValue")) ? 3 : 2;
+        } else {
+            /* A file this device has only heard of has no status on iOS 16 and before: asking for it says. */
+            void *manager = ((void *(*)(void *, void *))send)(cls("NSFileManager"), sel("defaultManager"));
+            result = ((signed char (*)(void *, void *, void *, void **))send)(
+                         manager, sel("startDownloadingUbiquitousItemAtURL:error:"), url, NULL)
+                         ? 1
+                         : 0;
         }
     }
     pop(pool);
@@ -309,7 +366,7 @@ int64_t ceesafe_push_group_folder(const uint8_t *group, uint64_t group_length, u
     memcpy(name, group, (size_t)group_length);
     name[group_length] = 0;
 #if defined(__APPLE__)
-    return cee_push_apple_group(name, out, capacity);
+    return cee_push_apple_container("containerURLForSecurityApplicationGroupIdentifier:", name, out, capacity);
 #elif defined(__ANDROID__)
     /* Android has no groups: the app's processes (its program and a notification extension's, ADR 0263 §2.5) share
        its files folder, which stands for any group. */
@@ -318,6 +375,53 @@ int64_t ceesafe_push_group_folder(const uint8_t *group, uint64_t group_length, u
 #else
     (void)out;
     (void)capacity;
+    return CEE_PUSH_UNSUPPORTED;
+#endif
+}
+
+int64_t ceesafe_cloud_folder(const uint8_t *container, uint64_t container_length, uint8_t *out, uint64_t capacity) {
+    char name[256];
+    if (container_length == 0 || container_length >= sizeof name ||
+        memchr(container, 0, (size_t)container_length) != NULL) {
+        return -3;
+    }
+    memcpy(name, container, (size_t)container_length);
+    name[container_length] = 0;
+    const char *test = getenv("CEESAFE_CLOUD_FOLDER");
+    if (test != NULL && test[0] != 0) {
+        size_t length = strlen(test);
+        if (length > capacity) {
+            return CEE_PUSH_FAILED;
+        }
+        memcpy(out, test, length);
+        return (int64_t)length;
+    }
+#if defined(__APPLE__)
+    return cee_push_apple_container("URLForUbiquityContainerIdentifier:", name, out, capacity);
+#else
+    return CEE_PUSH_UNSUPPORTED;
+#endif
+}
+
+int32_t ceesafe_cloud_fetch(const uint8_t *path, uint64_t path_length) {
+    char name[4096];
+    if (path_length == 0 || path_length >= sizeof name || memchr(path, 0, (size_t)path_length) != NULL) {
+        return -3;
+    }
+    memcpy(name, path, (size_t)path_length);
+    name[path_length] = 0;
+    const char *test = getenv("CEESAFE_CLOUD_FOLDER");
+    if (test != NULL && test[0] != 0) {
+        FILE *f = fopen(name, "rb");
+        if (f == NULL) {
+            return 0;
+        }
+        (void)fclose(f);
+        return 3;
+    }
+#if defined(__APPLE__)
+    return cee_cloud_apple_fetch(name);
+#else
     return CEE_PUSH_UNSUPPORTED;
 #endif
 }

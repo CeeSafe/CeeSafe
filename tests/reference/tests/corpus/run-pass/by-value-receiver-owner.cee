@@ -1,0 +1,74 @@
+// A `this` taken by value moves the receiver (type-system.md §14.3) when it is a `String` or a `Vector<T>`, as when it
+// is a struct (issue #13: the contents were passed and the owner was dropped again, a double free). Directly, through
+// a bound, as the qualified call, from a field, a temporary, one branch, and a variable assigned again after the move.
+interface Into {
+    fn into(this) -> String;
+}
+
+impl Into for String {
+    fn into(this) -> String => this;
+}
+
+impl Into for Vector<String> {
+    fn into(this) -> String {
+        var all = String.create();
+        for (s in this) {
+            all.append(s.view())!;
+        }
+        return all;
+    }
+}
+
+impl Into for Vector<u8> {
+    fn into(this) -> String => String.fromUtf8(this)!;
+}
+
+struct Name {
+    text: String;
+    count: i32;
+}
+
+fn text(s: StringView) -> String => String.from(s)!;
+
+fn take<V: Into>(v: V) -> String => v.into();
+
+fn pair() -> Vector<String> {
+    var v = Vector<String>.create();
+    v.push(text("a first string on the heap, "))!;
+    v.push(text("a second string on the heap"))!;
+    return v;
+}
+
+fn main() {
+    let direct = text("a string given directly, on the heap");
+    let moved = direct.into();
+    Console.writeLine(moved.view());
+    Console.writeLine(take(text("a string given through a bound")).view());
+    Console.writeLine(pair().into().view());
+    let strings = pair();
+    Console.writeLine(strings.into().view());
+    Console.writeLine(take(pair()).view());
+
+    let name = Name { text: text("a string given from a field"), count: 1 };
+    Console.writeLine(name.text.into().view());
+
+    let maybe = text("a string given on one path");
+    if (name.count == 1) {
+        Console.writeLine(maybe.into().view());
+    }
+
+    var again = text("a string given first");
+    Console.writeLine(again.into().view());
+    again = text("a string given after it");
+    Console.writeLine(Into.into(again).view());
+}
+
+// expect-stdout: a string given directly, on the heap
+// expect-stdout: a string given through a bound
+// expect-stdout: a first string on the heap, a second string on the heap
+// expect-stdout: a first string on the heap, a second string on the heap
+// expect-stdout: a first string on the heap, a second string on the heap
+// expect-stdout: a string given from a field
+// expect-stdout: a string given on one path
+// expect-stdout: a string given first
+// expect-stdout: a string given after it

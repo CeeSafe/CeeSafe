@@ -166,3 +166,9 @@ those names mean any byte on every type that has them, and a `String` cannot tak
   `--check-leaks` and with `--interp`: 4 of 4 pass): `run-pass/adr0391-to-string.cee`,
   `run-pass/adr0391-float-classes.cee`, `run-pass/adr0391-append-ascii.cee`,
   `run-fail/adr0391-append-ascii-non-ascii.cee`.
+- Snapshots (testing.md §2: a library change that moves them, a reviewed edit that changes nothing else), found by the
+  whole corpus run on 2026-12-17: `emit-c/adr0350-text-writer.c` and `emit-c/adr0352-console.c`, whose locations in
+  lib/core/display.cee move down four lines (the `toString` default and its doc comment), checked line by line to be
+  the only difference; `closure-calls/known.calls` and `closure-calls/fields.calls` gain two variants of
+  `TextOut.over` for `Interpolation`'s `toString` (its `display` into a `String`), which the program never calls and
+  the link drops.

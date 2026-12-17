@@ -1,0 +1,46 @@
+// A `spawnSend` child that fails on another worker cancels its scope (ADR 0038, type-system.md §40.5). The scope's
+// `spawn` children are parked on the owner's worker, in its timer heap and on its lists: only that worker wakes them.
+// The failing worker once did, and corrupted both workers' lists.
+
+async fn round(total: borrow AtomicU64, i: u64) -> Result<void, AsyncError> {
+    return await Async.scope(AsyncError.Cancelled, (s) => {
+        for (k in 0..6u64) {
+            // Parked on this worker until cancelled.
+            s.spawn(async () => {
+                let slept = await Timer.sleep(60000 + k);
+                total.fetchAdd(1);
+                return slept;
+            });
+        }
+        for (k in 0..4u64) {
+            // On any worker; the first to fail cancels the rest, and the last to end ends the scope.
+            s.spawnSend(async () => {
+                await Timer.sleep((i + k) % 2)?;
+                total.fetchAdd(1);
+                return Err(AsyncError.TimedOut);
+            });
+        }
+    });
+}
+
+async fn rounds(total: borrow AtomicU64) -> Result<u64, AsyncError> {
+    var failed: u64 = 0;
+    for (i in 0..300u64) {
+        if (await round(total, i) is Err(_)) {
+            failed += 1;
+        }
+    }
+    return Ok(failed);
+}
+
+fn main() {
+    let total = AtomicU64.create(0);
+    match (Async.runWorkers(4, rounds(total))) {
+        Ok(n) => { Console.writeLine(n); }
+        Err(_) => { Console.writeLine("failed"); }
+    }
+    // Every sleeper returned, and every round had at least one child fail.
+    Console.writeLine(if (total.load() >= 300 * 7) "all ended" else "some did not");
+}
+// expect-stdout: 300
+// expect-stdout: all ended

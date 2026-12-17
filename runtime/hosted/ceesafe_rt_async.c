@@ -399,6 +399,15 @@ static void cee_cancel_scope(ceesafe_scope *scope) {
     }
 }
 
+/* Cancels, from this worker, a shared scope whose owner is another's: `cancelled` is set already, under the run's lock.
+   The scope is not touched: its last child may have ended it since. Nor are its listed children, which are on the
+   owner's worker, parked on its lists and in its heap: that worker wakes them when it sees the epoch. */
+static void cee_cancel_away(void) {
+    cee_wake_waiters();
+    (void)ceesafe_atomic_add_u64(&cee_exec.run->cancel_epoch, 1u);
+    cee_run_poke(cee_exec.run);
+}
+
 /* The oldest unstarted spawnSend child, taken by this worker; NULL if there is none. */
 static cee_task *cee_steal(void) {
 #if defined(CEE_FREESTANDING)
@@ -4762,8 +4771,16 @@ static void cee_child_gone(cee_task *t, bool keep) {
             set->room_waiter = NULL;
         }
     }
+    /* A spawnSend child may return on another worker than its scope's owner: that worker's tasks are not for this one
+       to wake, and from the unlock on the scope itself may end, when another worker's child is its last. */
+    bool away = cancel && scope->shared && ((cee_task *)scope->owner)->home != (void *)&cee_exec;
+    if (away) {
+        ceesafe_atomic_store_u32(&scope->cancelled, 1u);
+    }
     cee_scope_unlock(scope);
-    if (cancel) {
+    if (away) {
+        cee_cancel_away();
+    } else if (cancel) {
         cee_cancel_scope(scope); /* the first error cancels the other children (type-system.md §40.5) */
     }
     if (waiter != NULL) {
@@ -4795,6 +4812,14 @@ static void cee_collect(void) {
 #endif
 #endif
     (void)cee_ready_woken();
+    if (cee_exec.run != NULL) {
+        /* A shared scope cancelled on another worker: a busy worker's parked tasks see it here, an idle one's in its wait. */
+        uint64_t epoch = ceesafe_atomic_load_u64(&cee_exec.run->cancel_epoch);
+        if (epoch != cee_exec.cancel_seen) {
+            cee_exec.cancel_seen = epoch;
+            cee_wake_waiters();
+        }
+    }
     uint64_t now = ceesafe_async_now();
     cee_exec.collected_at = now;
     while (cee_exec.heap_count > 0u && cee_task_key(cee_exec.heap[0]) <= now) {

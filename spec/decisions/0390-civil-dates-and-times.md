@@ -316,8 +316,26 @@ Reading by a pattern (`strptime`, Carbon's `createFromFormat`) is not part of th
   tools/guide_check.py).
 - Tests: `run-pass/adr0390-calendar.cee`, `adr0390-rfc3339.cee`, `adr0390-format.cee`, `adr0390-zones.cee`.
   The expected values come from Python's `datetime` (proleptic Gregorian, shifted by whole 400-year cycles of 146,097
-  days, a multiple of 7, for years outside 1 to 9999) and `date`, not from this code. Not done: the 10,000-instant
-  differential against GNU `date` that §5 proposes.
+  days, a multiple of 7, for years outside 1 to 9999) and `date`, not from this code.
+- *The differential §5 proposes, done more widely:* tools/calendar_differential.py, a step of tools/contract_tests.py
+  (skipped where GNU `date` is missing). It draws 10,000 cases from a fixed seed (390) and runs
+  tests/calendar/differential.cee, built once, against GNU `date` with `LC_ALL=C`: `formatted` with patterns drawn
+  from every directive of type-system.md §26.32 (`%f` against `%N`), in UTC and fixed offsets (`TZ=FIX±hh:mm:ss`,
+  some with seconds), years 1000 to 9999 (30%); `inZone(SystemZone.create())` under `TZ=America/New_York`,
+  `Europe/London` and `Australia/Lord_Howe` (its half-hour change), 40% of them within a day of one of the zone's
+  changes, found with Python's `zoneinfo` (30%); `Display` against `date -u +%Y-%m-%dT%H:%M:%S.%N%:z` with the
+  fraction's zeros trimmed and `+00:00` as `Z` (15%); `parseRfc3339` against `date -d`, and 20 texts RFC 3339 refuses,
+  which must read as null (15%); `SystemZone.resolve` of local times, against `date -d` away from changes and against
+  `zoneinfo`'s `fold=0` (the earlier in a fold, forward in a gap, Q4) at them (10%).
+- Run on 2026-12-17, GNU coreutils 9.4, out/ceesafec built from this tree: seed 390, 10,000 cases (F 3000, Z 3000,
+  W 1500, R 1500, L 893, 61 in folds, 46 in gaps), 0 problems; seeds 7 and 11 with `--cases 40000`, 0 problems each.
+  No defect in this code was found. The two differences found were GNU's, and the script allows for them:
+  `date`'s `%z` and `%:z` drop an offset's seconds (New York's LMT, -4:56:02, prints `-0456`), where ours writes them
+  as Q7's answer says, so the script compares them with `%::z`; and `date`'s `%s` goes back through `mktime`, which
+  in a fold can pick the other instant (`TZ=Europe/London date -d @-864604177 +%s` prints -864600577), so `%s` is
+  compared with the instant's own seconds. `run-pass/adr0390-offset-seconds.cee` keeps the first as a regression
+  test (an LMT offset under `%z`, `%:z`, `%s` and `Display`; values from Python's `datetime`), natively with
+  `--check-leaks` and with `--interp`, passing; type-system.md §26.32 now says that `%z` and `%:z` write seconds.
 - Run on 2026-12-17 with out/ceesafec built from this tree: `run_corpus.py --filter adr039`, natively with
   `--check-leaks` and with `--interp`, all pass; the whole corpus (`run_corpus.py --jobs 3`): every family passes but
   for four network programs that fail the same way with the compiler before these ADRs (`async-tcp-ipv6`,

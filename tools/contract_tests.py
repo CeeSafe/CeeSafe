@@ -50,6 +50,8 @@
   accepts which option, and the allocation variables under `run --interp`.
 - The syntax tree as JSON (tools/ast_json_check.py; tooling.md §13, ADR 0393): `parse --dump-ast=json` for the
   corpus's programs against §13's tables, with positions and doc comments worked out independently.
+- Dates and times against GNU `date` (tools/calendar_differential.py; type-system.md §26.32, ADR 0390): 10,000
+  instants from a fixed seed, in UTC, fixed offsets and three zones that change their clocks; skipped without GNU `date`.
 - `fix` and `fmt` write each file where they read it (tools/fix_paths_check.py; tooling.md §4.4 and §5.3): absolute
   and relative paths, symbolic links and packages, run from another directory.
 Each step's last line is printed.
@@ -239,6 +241,7 @@ def main():
             ("tests", py + [f"{HERE}/test_command_check.py", "--compiler", cee]),
             ("cli", py + [f"{HERE}/cli_check.py", "--compiler", cee]),
             ("astjson", py + [f"{HERE}/ast_json_check.py", "--compiler", cee]),  # ADR 0393
+            ("calendar", py + [f"{HERE}/calendar_differential.py", "--compiler", cee]),  # ADR 0390
             ("unused code", py + [f"{HERE}/unused_code_check.py", "--ceesafec", cee]),
             ("fix paths", py + [f"{HERE}/fix_paths_check.py", "--compiler", cee]),
             ("collections", py + [f"{HERE}/collection_properties.py", "--compiler", cee, "--sweep"]),

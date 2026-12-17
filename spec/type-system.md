@@ -5580,7 +5580,8 @@ The proleptic Gregorian calendar of ISO 8601 and RFC 3339, years -9999 to 9999 (
   with seconds). `formatted(pattern) -> Result<String, DateFormatError>` and `appendFormatted(mut out, pattern)` take
   (not `format`, whose call with a literal is §26.31's checked formatting)
   `strftime`'s directives: `%Y %y %m %d %e %j %H %I %M %S %p %f %3f %6f %a %A %b %B %u %w %F %T %z %:z %s %%`, `-`
-  after `%` dropping a number's padding, English names. A directive the value has nothing for (`%H` of a `Date`, `%z`
+  after `%` dropping a number's padding, English names; `%z` and `%:z` write an offset's seconds when it has any
+  (`-045602`, `-04:56:02`, as `Display` does). A directive the value has nothing for (`%H` of a `Date`, `%z`
   of a `DateTime`), an unknown one and a trailing `%` are `BadDirective(offset of its %)`, and nothing is appended.
 - **lib/std** (`lib/std/host.cee`): `UnixTime` has `==`, `compare`, `plusSeconds`, `plusNanoseconds`, `utc()`,
   `local()`, `withOffset(seconds)`, `inZone(zone)` (each an `OffsetDateTime?`, null outside the range, since a

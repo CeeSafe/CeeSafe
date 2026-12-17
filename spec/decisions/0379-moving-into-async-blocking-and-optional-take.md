@@ -90,3 +90,14 @@ async fn close(connection: Connection) -> Result<void, SqliteError> =>
 
 1. Accept `Async.blocking(move () => …)` as a run-once environment (§2.1)? Recommended: **yes**.
 2. Add `o.take()` on an optional place, as `replace(mut o, null)` (§2.2)? Recommended: **yes**.
+
+## 7. Implementation (2026-12-17)
+
+- `Async.blocking` accepts a `move` literal with no parameters (`src/check/async.cee`). It is checked as a run-once
+  environment, as `Thread.spawn`'s literal is, and each capture must be `Send` (N0334, naming it).
+- The C backend keeps the environment by value in the blocking call's record and calls its body through the
+  environment's code pointer; the body drops what it did not move. The interpreter puts the environment in a local
+  slot for the call, as the worker would hold it.
+- `o.take()` is checked in `src/check/members.cee` as `replace(mut o, null)` and lowers to the same builtin; N0234's
+  message for optionals lists it.
+- Tests: `run-pass/adr0379-blocking-move.cee` and `check-fail/adr0379-blocking-move.cee`.

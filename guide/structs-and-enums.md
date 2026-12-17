@@ -737,6 +737,8 @@ true
   statement when the value is not needed: `slot ?? { return Err(Missing); };`.
 - `o!` is the value; on `null` it stops the program with "unwrapped null". `o!;` alone just checks.
 - `o?` is the value; on `null` the enclosing function returns `null` (it must return an optional).
+- `o.take()`, on a `var` or another mutable place, moves the optional out and leaves `null` there: it is
+  `replace(mut o, null)`.
 - A borrow can be optional (`borrow T?`), and so can a box (`Box<T>?`); both are one pointer.
 
 ## Results

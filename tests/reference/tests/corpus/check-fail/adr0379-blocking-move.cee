@@ -1,0 +1,21 @@
+// ADR 0379: a `move` literal given to `Async.blocking` owns its captures, each of which must be Send; `o.take()`
+// needs a mutable place.
+struct Connection {
+    name: String;
+
+    fn close(this) -> usize => this.name.length;
+}
+
+fn make() -> Connection? => null;
+
+async fn work(n: u64) -> Result<bool, AsyncError> {
+    let pointer = borrow n as *u64;
+    let a = await Async.blocking(move () => pointer.isNull()); // error[N0334]
+    return Ok(a);
+}
+
+fn main() {
+    let fixed: Connection? = null;
+    let e = fixed.take();  // error[N0248]
+    let f = make().take(); // error[N0247]
+}

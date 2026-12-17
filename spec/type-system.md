@@ -2537,7 +2537,9 @@ fn main() {
   `borrow T?`: `Some` borrows the payload, and `null` is `null`. `o.asBorrowMut()`, on a mutable place of type `T?`
   or on a `borrow mut (T?)`, is a `(borrow mut T)?` (N0248 otherwise). Either is a shared or mutable loan of the place
   for as long as the result is used, and is lowered as `match` would be: a tag test, then the payload's address or
-  `null`. Any other method on an optional is N0234.
+  `null`. `o.take()` (ADR 0379), on a mutable place of type `T?` or through a `borrow mut (T?)`, is
+  `replace(mut o, null)`: the `T?` the place held, which is left `null` (N0248 on a place that is not mutable, N0247
+  on a value that is no place). Any other method on an optional is N0234.
 - **Optional borrow arguments.** At an argument whose parameter is `borrow T?`, a place of type `T?` is borrowed as
   by `asBorrow()`, and a place of type `T` as `Some(borrow t)`, as a place of `T` is borrowed for a `borrow T`
   parameter (§13.2). At a `(borrow mut T)?` parameter the same holds with `mut p` and `asBorrowMut()` (N0249 without
@@ -7287,9 +7289,9 @@ fn main() {
   run once. A capture of a Copy type that the body changes, where the function reads the variable after the literal,
   is warning **N0403** (ADR 0113): the closure changed its copy, and the read sees the old value.
 - **Run-once environments** (ADR 0074 §2.3, ADR 0112). An `async move` child (§40.4, §40.5) and the literal of
-  `Thread.spawn(move () => …)` (§38.2) run their body at most once, so the
-  body may move each capture out, once: `s.spawn(async move () => await serve(stream))`,
-  `Thread.spawn(move () => text)`. A second move is N0250, and
+  `Thread.spawn(move () => …)` (§38.2) and of `Async.blocking(move () => …)` (§40.4, ADR 0379) run their body at
+  most once, so the body may move each capture out, once: `s.spawn(async move () => await serve(stream))`,
+  `Thread.spawn(move () => text)`, `Async.blocking(move () => connection.close())`. A second move is N0250, and
   a capture whose type has a drop block cannot be partly moved (N0252). The body drops, as it returns, the captures it
   did not move, as a function drops its locals (§14.5): one that may or may not have been moved has a drop flag. A
   cancelled body returns along a normal path (§40.6), so it drops them there too; a child that never starts drops its
@@ -7990,7 +7992,7 @@ after `await`; `checkpoint` and `isCancelled` are plain calls that never suspend
 | `Async.isCancelled()` | `bool` | Whether the current task is cancelled and not shielded (`AsyncControl<E>.isCancelled`) |
 | `Async.runBound(ms, mode)` | `bool` | The program's bound on one resume of a task, `ms: u64` (0: none), and what a task in no isolated unit past it does, `mode: RunBound`; `false` in a build without polls (§40.11, ADR 0186). Hosted only |
 | `Async.overruns()` | `u64` | How many tasks ran past their bound, ended or not (§40.11). Hosted only |
-| `Async.blocking(closure)` | `T` | Runs a sync closure literal with no parameters on a worker thread and waits for it without blocking other tasks. Its captures follow §38.6's rule and `T` must be `Send` (N0334). If no worker can be started, it runs on the calling thread: the result is the same. The body's effects are the worker's (the task has `suspend`), and the wait is not cancelled: a cancelled task still waits for its worker |
+| `Async.blocking(closure)` | `T` | Runs a sync closure literal with no parameters on a worker thread and waits for it without blocking other tasks. Its captures follow §38.6's rule and `T` must be `Send` (N0334). A `move` literal (ADR 0379) owns its captures instead, each of which must be `Send` (N0334): its body runs once, so it may move each out, and drops the rest (§36.5). If no worker can be started, it runs on the calling thread: the result is the same. The body's effects are the worker's (the task has `suspend`), and the wait is not cancelled: a cancelled task still waits for its worker |
 | `Async.park()`, `Async.waker()` | `void`, `u64` | Library-only primitives (**N0345** elsewhere): suspend the current task until its waker is woken; the current task's waker id |
 | `AsyncSignal.create()`, `s.raise()`, `await s.wait()` | `AsyncSignal`, `void`, `Result<void, AsyncError>` | lib/core (ADR 0039): `raise` is `@effects()`, so another thread or an `@context(irq)` handler may call it; `wait` parks the task until a raise, which a raise before the wait satisfies. One task waits at a time; a cancelled wait returns `Err(Cancelled)` |
 

@@ -1752,8 +1752,13 @@ fn emitBlockingThunk(
     if (!c.types.is(n.rvalueTypes[r as usize], TypeKind.Void)) {
         e.t("b->result = ")?;
     }
-    // A closure is called through its environment's code pointer, with the environment first (§36.2).
-    if (c.hir.functions[body as usize].closureEnvironment != none()) {
+    // A closure is called through its environment's code pointer, with the environment first (§36.2); a `move`
+    // literal's environment is held by value, and its body drops what it did not move (ADR 0379).
+    let list = builtinArguments(n, r);
+    if (c.hir.functions[body as usize].closureEnvironment != none() &&
+        !c.types.isClosure(n.operandTypes[n.at(list, 2) as usize])) {
+        e.t("b->body.f_0code(&b->body);")?;
+    } else if (c.hir.functions[body as usize].closureEnvironment != none()) {
         e.t("(*b->body)(b->body);")?;
     } else {
         e.t("b->body();")?;

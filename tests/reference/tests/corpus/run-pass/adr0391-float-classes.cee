@@ -19,7 +19,7 @@ fn main() {
     let nan = zero / zero;
     classes64(zero);
     classes64(-zero);
-    classes64(f64.fromBits(1)); // the smallest subnormal
+    classes64(f64.fromBits(1));                  // the smallest subnormal
     classes64(f64.fromBits(0x7FEFFFFFFFFFFFFF)); // the largest finite
     classes64(infinity);
     classes64(-infinity);

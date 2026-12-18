@@ -32,7 +32,7 @@ fn main() {
     Console.writeLine(bool.fromValue(1));
     Console.writeLine(u8.origin() + 1);
     Console.writeLine(read<i32>(7) == i32.fromValue(7));
-    Console.writeLine(u16.zero()); // lib/core's Number, by the type's name
+    Console.writeLine(u16.zero());                              // lib/core's Number, by the type's name
     Console.writeLine(f64.fromBits(0x3FF0000000000000) == 1.0); // the float's own function
 }
 // expect-stdout: 42

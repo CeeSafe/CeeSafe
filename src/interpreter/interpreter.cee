@@ -1739,6 +1739,14 @@ fn binary(
         let equal = left.bits(0, 8)? == right.bits(0, 8)?;
         return Ok(valueOf(if (equal == (k == 2)) 1 else 0, 1));
     }
+    if (c.types.isStringView(t) && k >= 4 && k <= 7) {
+        // Text in byte order (ADR 0383).
+        let a = bytesOf(it, left)?;
+        let b = bytesOf(it, right)?;
+        let order = byteOrder(a.view(), b.view());
+        let holds = if (k == 4) order < 0 else if (k == 5) order <= 0 else if (k == 6) order > 0 else order >= 0;
+        return Ok(valueOf(if (holds) 1 else 0, 1));
+    }
     if (c.types.isStringView(t)) {
         let a = bytesOf(it, left)?;
         let b = bytesOf(it, right)?;
@@ -2445,4 +2453,15 @@ fn hostTargetHolds(cfg: Slice<u8>) -> bool? {
         (sameText(name, "target.windows") && system == 3) || (sameText(name, "target.freebsd") && system == 4) ||
         (sameText(name, "target.unix") && (system == 1 || system == 2 || system == 4));
     return Some(holds != negated);
+}
+
+/// The byte order of two texts (ADR 0383): -1, 0 or 1, the shorter first when one begins the other.
+fn byteOrder(a: Slice<u8>, b: Slice<u8>) -> i32 {
+    let n = if (a.length < b.length) a.length else b.length;
+    for (i in 0..n) {
+        if (a[i] != b[i]) {
+            return if (a[i] < b[i]) -1 else 1;
+        }
+    }
+    return if (a.length < b.length) -1 else if (a.length > b.length) 1 else 0;
 }

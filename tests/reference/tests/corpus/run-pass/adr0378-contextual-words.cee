@@ -1,0 +1,66 @@
+// ADR 0378: `drop`, `using`, `own` and `where` are names where nothing begins with them (a method, a field, a
+// parameter, a local, a loop variable), beside a real `drop { … }` block and a `using` statement; and a raw literal
+// may be on one line.
+struct Query {
+    count: u32;
+    drop: bool;
+    own: u8;
+
+    fn where(borrow mut this, own: u32) -> borrow mut Query {
+        this.count += own;
+        return this;
+    }
+
+    fn using(borrow this, using: u32) -> u32 => this.count * using;
+}
+
+struct Schema {
+    dropped: u32;
+
+    fn drop(borrow mut this, table: StringView) {
+        this.dropped += 1;
+        Console.writeLine($"drop {table}");
+    }
+}
+
+struct Guard {
+    name: u32;
+
+    drop {
+        Console.writeLine($"released {this.name}");
+    }
+}
+
+fn main() {
+    var q = Query { count: 1, drop: false, own: 0 };
+    q.where(2).where(3);
+    Console.writeLine(q.count);
+    Console.writeLine(q.using(2));
+    Console.writeLine(q.drop);
+    var schema = Schema { dropped: 0 };
+    schema.drop("users");
+    let own = 7;
+    var where = 0;
+    for (using in 0..3) {
+        where += using;
+    }
+    Console.writeLine(own + where);
+    {
+        using guard = Guard { name: 5 };
+        Console.writeLine(guard.name);
+    }
+    let json = """{"email": "a@b.co", "path": "C:\\temp\\{x}"}""";
+    Console.writeLine(json);
+    Console.writeLine("""  two spaces kept """.length);
+    Console.writeLine("""say "hi" now""");
+}
+// expect-stdout: 6
+// expect-stdout: 12
+// expect-stdout: false
+// expect-stdout: drop users
+// expect-stdout: 10
+// expect-stdout: 5
+// expect-stdout: released 5
+// expect-stdout: {"email": "a@b.co", "path": "C:\\temp\\{x}"}
+// expect-stdout: 18
+// expect-stdout: say "hi" now

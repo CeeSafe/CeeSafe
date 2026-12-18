@@ -72,6 +72,9 @@ CASES = [
     ('! for an allocation used as its value (ADR 0261 §2.4)', "N0205",
      'fn main() {\n    let s: String = String.from("ada");\n    Console.writeLine(s.view());\n}\n',
      'fn main() {\n    let s: String = String.from("ada")!;\n    Console.writeLine(s.view());\n}\n'),
+    ("@effects on an interface method a task calls through dyn (ADR 0381 §2.3)", "N0295",
+     'interface Named {\n    fn name(borrow this) -> StringView;\n}\n\nstruct A {}\n\nimpl Named for A {\n    fn name(borrow this) -> StringView => "a";\n}\n\nasync fn size(n: borrow dyn Named) -> usize => n.name().length;\n\nfn main() {\n    Console.writeLine(Async.run(size(A {})));\n}\n',
+     'interface Named {\n    @effects() fn name(borrow this) -> StringView;\n}\n\nstruct A {}\n\nimpl Named for A {\n    fn name(borrow this) -> StringView => "a";\n}\n\nasync fn size(n: borrow dyn Named) -> usize => n.name().length;\n\nfn main() {\n    Console.writeLine(Async.run(size(A {})));\n}\n'),
 ]
 
 # What must get no fix: a widening of what is not a variable or a field (the row's condition), and a narrowing.

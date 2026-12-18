@@ -640,16 +640,21 @@ fn appendCFunctionName(c: borrow Checker, out: borrow mut Vector<u8>, function: 
         return appendBytes(out, name);
     }
     let shadowed = f.file != none() && c.fileIsLibrary[f.file as usize] && isPackageSymbol(c, f.name);
+    let tested = isTestScopeFunction(c, function);
     if (f.typeArguments.count == 0) {
         appendText(out, if (shadowed) "ceeF_lib_" else "ceeF_")?;
         if (privateFile != none()) {
             appendPrivateMark(out, privateFile)?;
+        } else if (tested) {
+            appendText(out, "0t_")?;
         }
         return appendId(out, name);
     }
     appendText(out, if (shadowed) "ceeG_lib_" else "ceeG_")?;
     if (privateFile != none()) {
         appendPrivateMark(out, privateFile)?;
+    } else if (tested) {
+        appendText(out, "0t_")?;
     }
     appendLengthId(out, name)?;
     return appendMangledArguments(c, out, f.typeArguments);
@@ -905,7 +910,7 @@ fn appendShadowMark(c: borrow Checker, out: borrow mut Vector<u8>, t: u32) -> Re
         if (item != none() && isPrivateVisibility(c.front.ast.items[item as usize].visibility)) {
             return appendPrivateMark(out, file);
         }
-        return Ok();
+        return appendTestMark(c, out, file);
     }
     let name = if (isInstanceType(c, t)) baseNameOf(c, t) else c.types.name(t);
     match (c.front.symbols.find(name)) {
@@ -926,6 +931,25 @@ fn appendPrivateMark(out: borrow mut Vector<u8>, file: u32) -> Result<void, Allo
     appendText(out, "00")?;
     appendDecimal(out, file as u64)?;
     return out.push('_');
+}
+
+/// `0t_` before the name of an item of a package's test scope (ADR 0382): a test helper may have the name of a package
+/// item, and their C names must not meet. No other name starts with `0t`: a private item's mark is `00`, a
+/// dependency's item's `0` and a length.
+fn appendTestMark(c: borrow Checker, out: borrow mut Vector<u8>, file: u32) -> Result<void, AllocError> {
+    if (isTestScopeFile(c, file)) {
+        appendText(out, "0t_")?;
+    }
+    return Ok();
+}
+
+/// Is `function` a top-level function of a package's test scope (ADR 0382), whose C name has the test mark?
+fn isTestScopeFunction(c: borrow Checker, function: u32) -> bool {
+    let f = borrow c.hir.functions[function as usize];
+    if (f.owner != none() || f.syntax == none() || f.file == none() || isEntryName(c, f.name)) {
+        return false;
+    }
+    return !isPrivateVisibility(c.front.ast.functions[f.syntax as usize].visibility) && isTestScopeFile(c, f.file);
 }
 
 /// The file of a package's private top-level function (an instance of a generic one, an extern function), whose C
@@ -951,7 +975,7 @@ fn appendInterfaceMark(c: borrow Checker, out: borrow mut Vector<u8>, entryIndex
         return Ok();
     }
     if (!isPrivateVisibility(c.front.ast.items[entry.item as usize].visibility)) {
-        return Ok();
+        return appendTestMark(c, out, entry.file);
     }
     return appendPrivateMark(out, entry.file);
 }

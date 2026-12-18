@@ -154,8 +154,7 @@ fn main() {
         threads.push(Thread.spawn(move () => {
             for (k in 0..250u64) {
                 var guard = mine.get().lock();
-                let data = guard.data();
-                data.count += 1;
+                guard.data().count += 1;
             }
         })!)!;
     }
@@ -168,6 +167,8 @@ fn main() {
 ```text
 1000
 ```
+
+`guard.data().count += 1` writes through the reference `data()` returns; it lasts until the end of the statement.
 
 An owner that is the only one left may change the value without a lock: `a.getMut()` lends it exclusively when no
 other owner exists, and is null otherwise. Once the threads that had clones are joined, the value is the program's

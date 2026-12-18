@@ -756,6 +756,8 @@ diagnostic and introduces none at the edited place. The kinds:
 |---|---|---|
 | N0249 | an argument for a `borrow mut` parameter lacks `mut`, and is a place that can be borrowed mutably | insert `mut ` before the argument; if the place is a `let` local, also `let` → `var` at its declaration (one fix) |
 | N0249 | an argument for a shared parameter has `mut` | delete the `mut ` |
+| N0245 | a function with several reference parameters returns a view (`StringView`, `Slice<T>`, `SliceMut<T>`) and names no source; for a `SliceMut<T>` result, every reference parameter is mutable | insert `borrow(a, b) ` before the result type, naming every reference parameter (ADR 0377) |
+| N0295 | an async fn or task calls a `dyn` method whose interface method has no `@effects` list, and none of the program's implementations of it (the types coerced to that `dyn`) may sleep | insert `@effects(…) ` before the interface method's `fn`, with the `alloc` and `suspend` its implementations have (often `@effects()`), in the interface's file (ADR 0381 §2.3) |
 | N0211 | assignment to a `let` local declared in the function | `let` → `var` at its declaration |
 | N0248 | `borrow mut` (or a `borrow mut this` call) of a `let` local declared in the function | `let` → `var` at its declaration |
 | N0208 | `e as T` between integer types that can lose information | `truncate<T>(e)` (wrap-around, as the message says) |
@@ -1176,7 +1178,9 @@ test from anything but the generated harness, is N0348.
 
 - **Where tests are.** Beside the code in the package's sources, or in its test directories (`tests = ["tests"]` in
   `[package]`, by default `tests`). They are part of the same package and see its items that are not public; an item
-  marked `private` stays within its own file (type-system.md §2, ADR 0109).
+  marked `private` stays within its own file (type-system.md §2, ADR 0109). The test directories' items are the
+  package's test scope (ADR 0382): seen by the test files (and the generated harness) only, before the package's
+  items, so a test helper may have the name of a package item.
 - **Build and check.** `check` checks the test directories too. `build` leaves them out, and emits no `@test`
   function. Only the root package's tests are run; a dependency's are not.
 - **Checks** (lib/std's `testing.cee`): `Check.isTrue`, `isFalse`, `equalU64`, `equalI64`, `equalText`, `equalBytes`

@@ -1715,6 +1715,16 @@ fn compileFiles(
             let name = sourcePath(path);
             var source = SourceText.create(name.view(), bytes.view())!;
             source.package = copyBytes(packages[0].name.view())!;
+            // It calls the tests, so it is one of the test files, in the test scope (ADR 0382): its directory is one
+            // of the package's test directories.
+            source.diskPath = absolutePath(path.bytes());
+            var directory = copyBytes(source.diskPath.view())!;
+            while (directory.length > 0 && directory[directory.length - 1] != '/') {
+                let _ = directory.pop();
+            }
+            if (directory.length > 0) {
+                packages[0].testDirectories.push(directory)!;
+            }
             sources.push(source)!;
             filePackage.push(0)!;
         }

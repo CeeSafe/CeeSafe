@@ -576,12 +576,112 @@ fn synthSliceExpecting(
         _ => false,
     };
     let hint = if (literal && expected != none() && c.types.isSlice(expected)) expected else none();
-    let synthesized = synth(c, targetSyntax, hint)?;
+    var synthesized = synth(c, targetSyntax, hint)?;
+    if (literal && !mutable) {
+        // A slice of a constant table is a slice of static data (ADR 0385): it may be returned as `Slice<static, T>`.
+        let table = constantTable(c, synthesized)?;
+        if (table != none()) {
+            synthesized = table;
+        }
+    }
     let usize = c.types.usize;
     let low = if (lowSyntax == none()) none() else checkExpr(c, lowSyntax, usize)?;
     let high = if (highSyntax == none()) none() else checkExpr(c, highSyntax, usize)?;
     let targetSpan = c.front.ast.exprSpans[targetSyntax as usize];
     return sliceOfChecked(c, synthesized, targetSpan, low, high, mutable, span);
+}
+
+/// The array literal `literal`, checked, as an anonymous static when it is a constant table (ADR 0385 §2.1): every
+/// element a constant (a literal, a `const`, a constant operation on them, a plain struct of those) of a type a
+/// `static` may hold. The result is the static's place, as a static's name gives it (staticUse); none otherwise.
+fn constantTable(c: borrow mut Checker, literal: u32) -> Result<u32, AllocError> {
+    let function = c.function;
+    if (function == none() || c.inStaticInitializer || !isConstantElement(c, literal, 0)) {
+        return Ok(none());
+    }
+    let t = c.typeOf(literal);
+    let element = if (c.types.is(t, TypeKind.Array)) c.types.info(t).element else none();
+    if (element == none() || c.types.is(element, TypeKind.Array)) {
+        return Ok(none());
+    }
+    // As a static's type (§39.2): Share, or static string data (ADR 0066), which is the one reference it may hold.
+    if (!isConstantView(c, t) && (!c.types.isShare(t)? || c.types.isScoped(t))) {
+        return Ok(none());
+    }
+    let none0 = Vector<FoldBinding>.create();
+    let value = staticFold(c, literal, none0.view(), false, 0)?;
+    let span = c.hir.exprSpans[literal as usize];
+    // A name no item can have (an item's starts with a letter or `_`), unique in the program; its C name is
+    // `ceeS_0table<k>`, which no other static's is (c-backend.md §2.1).
+    var text = Vector<u8>.create();
+    appendText(mut text, "0table")?;
+    appendDecimal(mut text, c.hir.statics.length as u64)?;
+    let symbol = c.front.symbols.intern(text.view())?.id;
+    let file = c.file;
+    c.hir.statics.push(
+        HirStatic {
+            name: symbol,
+            typ: t,
+            mutable: false,
+            file: file,
+            start: span.start,
+            end: span.end,
+            value: value,
+            cName: emptyRange(),
+            imported: false,
+            exported: false,
+            cInitializer: emptyRange(),
+            cfgName: emptyRange(),
+        },
+    )?;
+    let hir = truncate<u32>(c.hir.statics.length - 1);
+    let typ = c.types.referenceTo(t, false)?;
+    let local = c.hir.addLocal(function, symbol, typ, false, false, span.start, span.end)?;
+    c.staticLocals.push(StaticLocal { function: function, staticIndex: hir, local: local })?;
+    let reference = c.expr(HirExpr.LocalRef(local), typ, span.start, span.end)?;
+    return c.expr(HirExpr.Deref(reference), t, span.start, span.end);
+}
+
+/// Is `e` a constant a constant table may hold (ADR 0385 §2.1)? A literal, a constant operation on constants, a
+/// string literal's view, a plain struct literal or an array literal of those (an array of arrays is not a table).
+fn isConstantElement(c: borrow Checker, e: u32, depth: u32) -> bool {
+    if (depth > 8) {
+        return false;
+    }
+    if (stringLiteralOf(c, e).count != 0xFFFFFFFF) {
+        return true;
+    }
+    match (c.hir.exprs[e as usize]) {
+        HirExpr.IntConst(_) => { return true; }
+        HirExpr.BoolConst(_) => { return true; }
+        HirExpr.FloatConst(_) => { return true; }
+        HirExpr.Unary(_, operand) => { return isConstantElement(c, operand, depth + 1); }
+        HirExpr.Cast(operand) => { return isConstantElement(c, operand, depth + 1); }
+        HirExpr.Truncate(operand) => { return isConstantElement(c, operand, depth + 1); }
+        HirExpr.Binary(_, left, right) => {
+            return isConstantElement(c, left, depth + 1) && isConstantElement(c, right, depth + 1);
+        }
+        HirExpr.StructLiteral(fields) => {
+            for (k in 0..fields.count) {
+                if (!isConstantElement(c, c.hir.fieldValues[(fields.start + k) as usize].value, depth + 1)) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        HirExpr.ArrayLiteral(elements) => {
+            if (depth > 0) {
+                return false;
+            }
+            for (k in 0..elements.count) {
+                if (!isConstantElement(c, c.hir.at(elements, k), depth + 1)) {
+                    return false;
+                }
+            }
+            return elements.count > 0;
+        }
+        _ => { return false; }
+    }
 }
 
 /// `e[low..high]` of a checked `e` (synthSlice's rest; ADR 0075 §2.10's array methods start here, with no bounds).

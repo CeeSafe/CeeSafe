@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // The raw string literal of CeeSafe (spec/grammar.md §1.6): `"""` that ends its line, the lines that follow, and a
-// closing line that holds only spaces or tabs and then `"""`. Tree-sitter's lexer takes the longest match, so it
+// closing line that holds only spaces or tabs and then `"""`; or `"""`, text, and `"""` on one line (ADR 0378). Tree-sitter's lexer takes the longest match, so it
 // cannot stop at the first closing line; this scanner does.
 #include "tree_sitter/parser.h"
 
@@ -49,6 +49,19 @@ bool tree_sitter_ceesafe_external_scanner_scan(void *payload, TSLexer *lexer, co
   }
   while (lexer->lookahead == ' ' || lexer->lookahead == '\t') {
     advance(lexer);
+  }
+  if (lexer->lookahead != '\n' && lexer->lookahead != '\r') {
+    // A one-line raw literal (ADR 0378 §2.2): the text up to the next `"""` on the line.
+    int quotes = 0;
+    while (!lexer->eof(lexer) && lexer->lookahead != '\n' && lexer->lookahead != '\r') {
+      quotes = lexer->lookahead == '"' ? quotes + 1 : 0;
+      advance(lexer);
+      if (quotes == 3) {
+        lexer->result_symbol = RAW_STRING_LITERAL;
+        return true;
+      }
+    }
+    return false;
   }
   if (!line_end(lexer)) {
     return false;

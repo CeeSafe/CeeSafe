@@ -252,6 +252,9 @@ fn main() {
 4
 ```
 
+A view is a borrow already, and takes the list the same way: `fn pick(a: StringView, b: StringView, first: bool) ->
+borrow(a, b) StringView` returns text borrowed from `a` or `b`.
+
 A result that holds a borrow without being one, such as `Result<Slice<u8>, E>`, cannot carry a `borrow(a)` list
 (that would make the whole `Result` a borrow). It names a region instead, written on the parameter and in the result:
 `fn take<region r>(bytes: Slice<r, u8>, n: usize) -> Result<Slice<r, u8>, E>` ([regions](#borrows-in-structs-regions)).

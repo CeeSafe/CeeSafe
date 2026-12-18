@@ -168,8 +168,9 @@ log
 - In an `impl` block and in a struct's or enum's body, `Self` is the type itself, with its parameters:
   `Self { … }`, `Self.make()` and `Self.MAX` work as with the type's name.
 - A method without a receiver is a static function: `fn create(options: borrow Options) -> Self;` is called as
-  `T.create(o)` through a bound `T`, as `Self.create(o)` in a default and as `Rule.create(o)` on a type. A method may
-  also have type parameters of its own, `fn visit<T: Copy>(borrow mut this, value: T)`, instantiated per call.
+  `T.create(o)` through a bound `T`, as `Self.create(o)` in a default and as `Rule.create(o)` on a type, a primitive
+  one too (`i64.create(o)`). A method may also have type parameters of its own, `fn visit<T: Copy>(borrow mut this,
+  value: T)`, instantiated per call.
 
 ## Two interfaces with a method of the same name
 

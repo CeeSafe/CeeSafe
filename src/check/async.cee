@@ -1537,7 +1537,6 @@ fn checkAsyncBlocking(c: borrow mut Checker, arguments: Range, expected: u32, sp
     }
     let literal = if (arguments.count == 1) match (c.front.ast.exprs[c.front.ast.at(arguments, 0) as usize]) {
         ExprNode.Closure(closure) => if (!c.front.ast.closures[closure as usize].isAsync &&
-            !c.front.ast.closures[closure as usize].isMove &&
             c.front.ast.closures[closure as usize].parameters.count == 0) closure else none(),
         _ => none(),
     } else none();
@@ -1552,13 +1551,27 @@ fn checkAsyncBlocking(c: borrow mut Checker, arguments: Range, expected: u32, sp
     }
     let syntax = c.front.ast.at(arguments, 0);
     let syntaxSpan = c.front.ast.exprSpans[syntax as usize];
-    var closureType = none();
-    if (expected != none() && !c.types.isBottom(expected)) {
-        let none0 = Vector<u32>.create();
-        let callable = c.types.closureTo(none0.view(), expected, allEffects())?;
-        closureType = c.types.referenceTo(callable, true)?;
+    let isMove = c.front.ast.closures[literal as usize].isMove;
+    var closure = none();
+    if (isMove) {
+        // `Async.blocking(move () => …)` (ADR 0379): the body runs once, so it owns its captures, may move each out
+        // once, and drops the rest (§36.5, as a thread's body).
+        var moveInto = none();
+        if (expected != none() && !c.types.isBottom(expected)) {
+            let none0 = Vector<u32>.create();
+            moveInto = c.types.dynFunctionOf(none0.view(), expected, allEffects(), true, false)?;
+        }
+        c.runOnceLiteral = true;
+        closure = checkClosureWith(c, literal, none(), moveInto, true, none(), syntaxSpan)?;
+    } else {
+        var closureType = none();
+        if (expected != none() && !c.types.isBottom(expected)) {
+            let none0 = Vector<u32>.create();
+            let callable = c.types.closureTo(none0.view(), expected, allEffects())?;
+            closureType = c.types.referenceTo(callable, true)?;
+        }
+        closure = checkClosure(c, literal, closureType, syntaxSpan)?;
     }
-    let closure = checkClosure(c, literal, closureType, syntaxSpan)?;
     var function = none();
     var captures = emptyRange();
     match (c.hir.exprs[closure as usize]) {
@@ -1577,6 +1590,23 @@ fn checkAsyncBlocking(c: borrow mut Checker, arguments: Range, expected: u32, sp
         let local = c.hir.locals[capture.local as usize];
         let t = if (capture.field != none()) c.types.fields[capture.field as usize].typ else local.typ;
         let mutably = isMutableCapture(capture.mode);
+        if (isMove) {
+            // Moved into the closure: each capture goes to the worker thread, so it must be Send (ADR 0379).
+            if (!c.types.isSendType(t)?) {
+                var message = Vector<u8>.create();
+                appendText(mut message, "this closure captures ")?;
+                appendQuotedName(mut message, c, local.name)?;
+                appendText(mut message, ", a ")?;
+                appendQuotedType(mut message, c, t)?;
+                appendText(
+                    mut message,
+                    ", which is not Send: it moves to a worker thread (type-system.md §40.4)",
+                )?;
+                c.error(notSend(), syntaxSpan.start, syntaxSpan.end, message)?;
+                ok = false;
+            }
+            continue;
+        }
         if (!c.types.isForkSafe(t, mutably)?) {
             var message = Vector<u8>.create();
             appendText(mut message, if (mutably) "this closure changes " else "this closure reads ")?;

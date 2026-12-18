@@ -488,8 +488,8 @@ fn checkClosureWith(
     }
     var body = none();
     if (literal.block != none()) {
-        // A run-once literal's block with no expected type: its result type is its first `return`'s (§38.2).
-        let infers = callable == none() && (moveLiteral || given != none());
+        // A block with no expected result type: its result type is its first `return`'s (§36.2, §38.2, ADR 0380).
+        let infers = callable == none();
         let savedInfer = c.inferReturn;
         let savedTries = c.inferTriesStart;
         let savedReturns = c.inferReturnsStart;
@@ -548,8 +548,8 @@ fn checkClosureWith(
     c.function = savedFunction;
     c.loopDepth = savedLoop;
     setBuilderState(c, savedBuilder);
-    if (callable == none() && literal.block != none() && (moveLiteral || given != none()) && returnsValue(c, body)) {
-        // A spawned body's result is its first `return`'s type; every other `return` must have it (§38.2).
+    if (callable == none() && literal.block != none() && returnsValue(c, body)) {
+        // A block's result is its first `return`'s type; every other `return` must have it (§38.2, ADR 0380).
         var returned = Vector<u32>.create();
         returnTypes(c, body, mut returned)?;
         let first = if (returned.length > 0) returned[0] else c.types.error;
@@ -570,16 +570,7 @@ fn checkClosureWith(
             }
         }
     } else if (callable == none() && literal.block != none()) {
-        if (returnsValue(c, body)) {
-            var message = Vector<u8>.create();
-            appendText(
-                mut message,
-                "this closure's block returns a value, but its result type is unknown: use it where a function or closure type is expected (type-system.md §36.2)",
-            )?;
-            c.error(closureTypeUnknown(), span.start, span.end, message)?;
-            return c.errorResult(span.start, span.end);
-        }
-        c.hir.functions[function as usize].returnType = c.types.voidType;
+        c.hir.functions[function as usize].returnType = c.types.voidType; // a block that returns no value
     }
     declareStaticLocals(c, function)?;
     analyzeFlow(c, function)?;

@@ -1298,6 +1298,16 @@ static inline void cee_check_str_range(cee_str text, uint64_t low, uint64_t high
     if (!cee_str_boundary(text, low) || !cee_str_boundary(text, high)) ceesafe_panic(CEE_PANIC_STR_BOUNDARY, *loc);
 }
 
+/* The byte order of two texts (ADR 0383): negative, zero or positive, the shorter of two first when one begins the
+   other. */
+static inline int32_t ceesafe_str_cmp(cee_str a, cee_str b) {
+    uint64_t n = a.len < b.len ? a.len : b.len;
+    for (uint64_t i = 0; i < n; i++) {
+        if (a.ptr[i] != b.ptr[i]) return (uint8_t)a.ptr[i] < (uint8_t)b.ptr[i] ? -1 : 1;
+    }
+    return a.len < b.len ? -1 : (a.len > b.len ? 1 : 0);
+}
+
 static inline bool ceesafe_str_eq(cee_str a, cee_str b) {
     if (a.len != b.len) return false;
     for (uint64_t i = 0; i < a.len; i++) {

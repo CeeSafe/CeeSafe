@@ -549,10 +549,17 @@ fn processFunctionAttributesOf(c: borrow mut Checker, f: u32) -> Result<void, Al
 /// The current package's own item `symbol` (the reference's Own): lib/core's in a library file, else the program's.
 fn ownEntity(c: borrow Checker, symbol: u32) -> Entity {
     let key = Word { value: symbol as u64 };
-    return if (isLibraryFile(c)) foundEntity(c.coreItems, key) else foundEntity(
-        c.packageItems,
-        packageKey(currentPackage(c), symbol),
-    );
+    if (isLibraryFile(c)) {
+        return foundEntity(c.coreItems, key);
+    }
+    if (isTestScopeFile(c, c.file)) {
+        let tested = foundEntity(c.testItems, packageKey(currentPackage(c), symbol));
+        match (tested) {
+            Entity.None => {}
+            _ => { return tested; }
+        }
+    }
+    return foundEntity(c.packageItems, packageKey(currentPackage(c), symbol));
 }
 
 /// The C symbol `@export` gives: the item's name, or the string argument; count 0xFFFFFFFF when invalid.

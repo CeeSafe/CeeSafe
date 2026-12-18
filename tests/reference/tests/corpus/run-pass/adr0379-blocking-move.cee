@@ -1,0 +1,68 @@
+// ADR 0379: `Async.blocking(move () => …)` owns its captures: the body runs once, so it may consume one, and drops
+// the ones it does not move. `o.take()` moves an optional out of a mutable place and leaves `null`.
+
+struct Connection {
+    name: String;
+
+    fn close(this) -> usize {
+        let length = this.name.length;
+        Console.writeLine($"closing {this.name}");
+        return length;
+    }
+}
+
+struct Holder {
+    slot: Connection?;
+}
+
+fn empty(h: borrow mut Holder) -> Connection? => h.slot.take();
+
+async fn work() -> Result<usize, AsyncError> {
+    let connection = Connection { name: String.from("main")! };
+    let closed = await Async.blocking(move () => connection.close());
+    // One capture consumed, the other dropped by the body as it returns.
+    let first = Connection { name: String.from("first")! };
+    let second = Connection { name: String.from("second")! };
+    let label = String.from("label")!;
+    let n = await Async.blocking(move () => {
+        Console.writeLine(label);
+        return first.close();
+    });
+    let unused = second.name.length;
+    return Ok(closed + n + unused);
+}
+
+fn main() {
+    match (Async.run(work())) {
+        Ok(v) => { Console.writeLine(v); }
+        Err(_) => { Console.writeLine("failed"); }
+    }
+    var slot: Connection? = Connection { name: String.from("slot")! };
+    let taken = slot.take();
+    Console.writeLine(taken.isSome());
+    Console.writeLine(slot.isNull());
+    Console.writeLine(slot.take().isNull());
+    var h = Holder { slot: Some(Connection { name: String.from("held")! }) };
+    match (empty(mut h)) {
+        Some(c) => { Console.writeLine(c.close()); }
+        null => { Console.writeLine("none"); }
+    }
+    Console.writeLine(h.slot.isNull());
+    var all = Vector<String?>.create();
+    all.push(Some(String.from("x")!))!;
+    let x = all[0].take();
+    Console.writeLine(x ?? String.from("?")!);
+    Console.writeLine(all[0].isNull());
+}
+// expect-stdout: closing main
+// expect-stdout: label
+// expect-stdout: closing first
+// expect-stdout: 15
+// expect-stdout: true
+// expect-stdout: true
+// expect-stdout: true
+// expect-stdout: closing held
+// expect-stdout: 4
+// expect-stdout: true
+// expect-stdout: x
+// expect-stdout: true

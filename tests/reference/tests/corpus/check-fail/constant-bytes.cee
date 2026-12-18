@@ -10,6 +10,6 @@ const CAST: Slice<u8> = "abc" as Slice<u8>;          // error[N0208]
 const AS_VIEW: StringView = "abc".bytes();           // error[N0205]
 static FROM_CALL: Slice<u8> = name().bytes();        // error[N0338]
 static mut WRITABLE: [Slice<u8>; 1] = ["a".bytes()]; // error[N0337]
-const ORDER: bool = "a" < "b";                       // error[N0207]
+const ORDER: bool = "a".bytes() < "b".bytes();       // error[N0207]
 
 fn main() {}

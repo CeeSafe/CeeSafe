@@ -1,0 +1,9 @@
+// ADR 0377: a `SliceMut` result's source list names mutable sources; without a list, N0245 names the form; and
+// `borrow StringView` alone is still a reference to a view.
+fn front(bytes: Slice<u8>, other: Slice<u8>) -> borrow(bytes) SliceMut<u8> => panic("no"); // error[N0245]
+
+fn either(a: StringView, b: StringView) -> StringView => a; // error[N0245]
+
+fn lent(text: borrow StringView) {} // error[N0246]
+
+fn main() {}

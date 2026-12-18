@@ -304,6 +304,11 @@ never `0`, and in a name written with its length with a single `0` then a length
 names C itself gives (an extern function's C symbol, an `@export` name, a `@repr` type's C interface name) have no
 mark: those stay one namespace (N0201).
 
+**Test items** (ADR 0382): the items of a package's test scope (`type-system.md` §2) that are not private have `0t_`
+where a private item has its file's mark, `ceeF_0t_contains`, `ceeT_0t_Failure`, `ceeS_0t_COUNT`, so a test helper
+and a package item of one name never meet in C. No other name has `0t` there: a private item's mark is `00`, a
+dependency's item's `0` and a length. The harness's entry function has no mark.
+
 Before M7d, top-level functions were `cee_<name>`. A function named `add_i32` then collided with
 the runtime's `cee_add_i32`, and the C failed to compile. The random program generator found this,
 and `run-pass/runtime-names.cee` keeps it fixed.

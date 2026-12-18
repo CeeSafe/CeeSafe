@@ -105,6 +105,14 @@ A **package** is the unit of compilation and of naming (ADR 0013, `tooling.md` �
     keeps one scope in the package, private or not; C names that C defines (`extern "C"` functions, `@export`,
     `@repr` types) stay one namespace (§28.2). An `impl` names its interface and type, and `impl T { … }` its
     target, as its file means them.
+  - **A package's tests have a scope of their own (ADR 0382).** The items of the files in the root's test
+    directories (tooling.md §10.1), other than `private` ones, are the package's **test scope**, not the package's
+    scope. A name in a test file means, in this order: a local, parameter or type parameter; the file's own private
+    item; the test scope's item; the package's item; then as in any file. So a test helper may have the name of a
+    package item, and hides it in the test files only, as a private item hides one in its file; no warning says
+    so. Two items of one name in the test scope are N0201, `@test` functions included. The package's sources never
+    see the test scope: a source file naming a test item is N0200. The test scope's C names have a mark of their
+    own (`ceeF_0t_contains`, c-backend.md §2.1), so a test item and a package item of one name never meet in C.
   - Only naming is confined. A value whose type is a private struct or enum may reach another file through a
     function that is not private, and be held, passed on and inferred there; its fields and methods keep their own
     visibility. A generic function's body is checked as its own file's code in every instance, whichever file asks
@@ -153,6 +161,12 @@ A **package** is the unit of compilation and of naming (ADR 0013, `tooling.md` �
 - Parameters and `const` items are immutable. Assigning to them, or to a `let`, is N0211.
 - An assignment target is a mutable place: a `var` local, or a field (§12), an element (§16.3) or the referent of a
   `borrow mut` (§13.3) reached from one. (In M1 only locals were; a member target was N0216.)
+- A target may also start at an expression whose type is a `borrow mut T` or a `SliceMut<T>`, a call's result most
+  often, followed by fields and indexes (ADR 0388): `g.data().bytes = 5`, `m.getMut(k)?.total += 1`,
+  `rows.slot(i)[0] = x`. The write goes through that reference, which is evaluated first, before the right-hand side,
+  and held until the end of the statement, as `{ let held = g.data(); held.bytes = 5; }` holds it: a right-hand side
+  that borrows its receiver again is N0241. Through a `borrow T` it is N0211. A path that starts at a call returning
+  a value is N0216: the write would go to a temporary that no one could read.
 
 ## 4. Integer literals
 
@@ -204,7 +218,7 @@ conversions.
 | `& \| ^` | **unsigned** integer | same | |
 | `<< >>` | left: **unsigned** integer; right: any integer type | left type | amount `< 0` or `≥ bit width` → panic. `>>` is logical |
 | `== !=` | integer or `bool`; also floats, views, pointers, fieldless enums, slices and arrays (§16.2), `String` (its text), and a type `@derive(Equal)` gave equality (§28.7) | `bool` | |
-| `< <= > >=` | integer | `bool` | |
+| `< <= > >=` | integer; also floats (§35.3), and text: `StringView` and `String`, mixed as for `==` (ADR 0383) | `bool` | text compares its bytes in order, as `a.compare(b)` |
 | `&& \|\|` | `bool` | `bool` | short-circuit |
 | unary `-` | **signed** integer | same | `-MIN` → panic |
 | unary `!` | `bool` | `bool` | |
@@ -682,6 +696,13 @@ N0243 (out of scope or temporary dropped while borrowed).
   `borrow mut` result naming a shared parameter. After `borrow`, a `(` begins a source list only when it holds
   names separated by commas and a type follows the `)`; otherwise it begins a parenthesised type (M11, §22.1), so
   `borrow (T?)` is a reference to an optional and `borrow(a) (T?)` names a source.
+- Before a view type (`StringView`, `Slice<T>`, `SliceMut<T>`), a source list names the view's sources (ADR 0377):
+  `fn pick(a: StringView, b: StringView, first: bool) -> borrow(a, b) StringView` returns a `StringView` borrowed
+  from `a` or `b`, as `fn pick<region r>(a: StringView<r>, b: StringView<r>, first: bool) -> StringView<r>` does; it
+  is not a reference to a view (which `borrow StringView` alone still is, N0246). A `SliceMut<T>` result names
+  `borrow mut` or `SliceMut` parameters (N0245). The list is the result's only: a view inside another type
+  (`Result<StringView, E>`) takes a region parameter (§25.6). N0245 on a view result names this form, and its fix
+  writes the list with every reference parameter.
 - The body may only return references derived from the named parameters (N0245). A reference to
   a local or temporary of the function is N0244.
 - A value read through a local reference made from a parameter (`for (pair in this.pairs) { return pair.value; }`,
@@ -1962,7 +1983,9 @@ EnumDecl     = 'enum' Identifier TypeParams? '{' … '}'
 - A top-level function, struct or enum may declare **type parameters**. Inside the declaration,
   each parameter is a type. Methods of a generic struct see the struct's parameters.
 - **Generic methods** (ADR 0064 §1). A struct's method or static function may declare type parameters of its own:
-  `fn add<S: Shape>(borrow mut this, s: borrow S)`. It sees the struct's parameters too. It is checked once with its
+  `fn add<S: Shape>(borrow mut this, s: borrow S)`. It sees the struct's parameters too, in its bounds as well
+  (ADR 0387 §2.1): `fn update<R: RowOf<M>>(borrow this, row: R)` in `struct ModelQuery<M: Model>` takes only rows
+  of `M`, checked at the struct's and the method's arguments together (N0268). It is checked once with its
   parameters opaque (§20.3) and instantiated per call (§20.4), as a top-level generic function is. Its type
   arguments are inferred from the arguments after the receiver, or written after the name: `canvas.add<Square>(s)`,
   `Pair<i32>.make<u8>(…)`. Type arguments on a call of a function without type parameters of its own are N0209.
@@ -1997,6 +2020,10 @@ EnumDecl     = 'enum' Identifier TypeParams? '{' … '}'
   `Arc<T>.create(v)` for `v`'s type. A parameter the arguments do not determine is N0265, and the expected type is
   not used: `Vector<u8>.create()`, `Cache<K, V>.empty()`. All of the arguments are written or none (N0204). It holds
   for a generic struct's static functions and a generic enum's own (ADR 0107).
+- **A primitive type's name** (ADR 0384) before `.` in an expression names the type, as a struct's name does, where
+  no local or item has that name: `i64.fromValue(v)` calls the static function `fromValue` that an interface
+  implemented for `i64` declares, and finds it as `T.fromValue(v)` does at `T = i64` (two interfaces giving one name
+  are N0267, §21.4). The primitive types have no static functions of their own.
 
 - **Inference from a bound** (ADR 0086 §2.7). A type parameter that the arguments do not determine is inferred from a
   bound `I: J<…T…>` when `I`'s argument implements exactly one instantiation of `J` (its impls; for a `dyn` type, its
@@ -2542,7 +2569,9 @@ fn main() {
   `borrow T?`: `Some` borrows the payload, and `null` is `null`. `o.asBorrowMut()`, on a mutable place of type `T?`
   or on a `borrow mut (T?)`, is a `(borrow mut T)?` (N0248 otherwise). Either is a shared or mutable loan of the place
   for as long as the result is used, and is lowered as `match` would be: a tag test, then the payload's address or
-  `null`. Any other method on an optional is N0234.
+  `null`. `o.take()` (ADR 0379), on a mutable place of type `T?` or through a `borrow mut (T?)`, is
+  `replace(mut o, null)`: the `T?` the place held, which is left `null` (N0248 on a place that is not mutable, N0247
+  on a value that is no place). Any other method on an optional is N0234.
 - **Optional borrow arguments.** At an argument whose parameter is `borrow T?`, a place of type `T?` is borrowed as
   by `asBorrow()`, and a place of type `T` as `Some(borrow t)`, as a place of `T` is borrowed for a `borrow T`
   parameter (§13.2). At a `(borrow mut T)?` parameter the same holds with `mut p` and `asBorrowMut()` (N0249 without
@@ -2613,6 +2642,10 @@ fn main() {
   - `==` and `!=` compare the bytes; so do they between a `String` and a `StringView`, in either order and with a
     string literal (`name == "abc"`, `"abc" == name`), reading the string's text as `name.view()` does (ADR 0251
     §2.6);
+  - `<`, `<=`, `>` and `>=` order the bytes (ADR 0383), between the same operands as `==`: the first byte that
+    differs decides, and a prefix comes before the text it begins. `a < b` is `a.compare(b) < 0`. It is the order of
+    code points, the same on every target, with no locale and no normalisation (`"é" > "z"`, `"Z" < "a"`). Other
+    views (`Slice<u8>`, `ByteStringView`) have no ordering operators (N0207): call `compare`;
   - `Console.write(s)` and `Console.writeLine(s)` print it;
   - searching, trimming, splitting and parsing numbers: §16.6.
 - `for (b in s)` is not defined: iterate over `s.bytes()` (characters come with `String`
@@ -2996,6 +3029,8 @@ fn main() -> i32 {
     `s.bytes()`, and the searches, trims, splits and parsers of §16.6;
   - `==` and `!=` between two strings compare their bytes; so do they between a `String` and a `StringView` (ADR
     0251 §2.6, §22.2) or a `ByteStringView` (ADR 0253 §2.6, §22.5), the string's text lent;
+  - `<`, `<=`, `>` and `>=` order two strings, or a string and a `StringView`, by their bytes, as on views (§22.2,
+    ADR 0383);
   - printing: `Console.writeLine(s)` prints the text of a string, a place or a value. A `String` value that
     is not a place (`make().name`, `a ?? b`, `String.from(t)!`), printed or given for a `StringView` parameter, is
     held to the end of the statement, where it is destroyed, and its text is lent from it (ADR 0115 §2.2).
@@ -7066,8 +7101,12 @@ fn main() {
   otherwise N0370. `move` and `async` literals are written in the parentheses. The body is a block or an expression,
   which extends as far right as an expression can (as for branches, §15.3).
 - **Parameter types** are written, or taken from an expected function or closure type. The **result type** is the
-  expected type's, else the expression body's type, else `void` for a block. A parameter without a type and without an
-  expected type, or a block body that returns a value without an expected type, is N0236 (a new code).
+  expected type's, else the expression body's type, else, for a block, its first `return`'s type (ADR 0380): every
+  other `return` must have it (N0205), and a block that returns no value is `void`. A first `return Ok(x)` takes its
+  error type from the block's first `?` on a `Result` before it (`let a = query(n)?; return Ok(a + 1);` is a
+  `Result<i32, E>` with `query`'s `E`); without one it is N0260. This is the rule of a thread's body (§38.2), of an
+  `async move` child (§40.4) and of a closure matched in generic inference (§20.2). A parameter without a type and
+  without an expected type is N0236.
 - **Captures.** The body may name the enclosing function's locals and parameters, `this` included, also from nested
   closures. Each one named is *captured by reference*:
   - **mutably** if the body assigns to it or to a place rooted at it, passes it as `mut`, borrows it mutably, calls
@@ -7307,9 +7346,9 @@ fn main() {
   run once. A capture of a Copy type that the body changes, where the function reads the variable after the literal,
   is warning **N0403** (ADR 0113): the closure changed its copy, and the read sees the old value.
 - **Run-once environments** (ADR 0074 §2.3, ADR 0112). An `async move` child (§40.4, §40.5) and the literal of
-  `Thread.spawn(move () => …)` (§38.2) run their body at most once, so the
-  body may move each capture out, once: `s.spawn(async move () => await serve(stream))`,
-  `Thread.spawn(move () => text)`. A second move is N0250, and
+  `Thread.spawn(move () => …)` (§38.2) and of `Async.blocking(move () => …)` (§40.4, ADR 0379) run their body at
+  most once, so the body may move each capture out, once: `s.spawn(async move () => await serve(stream))`,
+  `Thread.spawn(move () => text)`, `Async.blocking(move () => connection.close())`. A second move is N0250, and
   a capture whose type has a drop block cannot be partly moved (N0252). The body drops, as it returns, the captures it
   did not move, as a function drops its locals (§14.5): one that may or may not have been moved has a drop flag. A
   cancelled body returns along a normal path (§40.6), so it drops them there too; a child that never starts drops its
@@ -7918,6 +7957,21 @@ Diagnostics: N0337 (a static whose type is not `Share`, or one that is generic o
   also drops a `const`.
 - The interpreter has none of C's data: a program with an imported static, or with a `const NAME: T;`, faults at start.
 
+### 39.7 Constant tables (ADR 0385)
+
+- An array literal is a **constant table** when every element is a constant (a literal, a `const`, a constant
+  operation on them, a string literal's view, a plain struct literal of those) and the array's type is one a `static`
+  may hold (§39.2: `Share`, holding no reference but static string data). An array of arrays is not a table.
+- A **slice of a constant table**, `[…][range]` written in a function, is a slice of anonymous static data, of region
+  `static`: it may be returned as `Slice<static, T>` (or `Slice<T>` where the result's source is `static`, §25.6),
+  stored in a static's place, and outlives every local:
+  `fn hidden() -> Slice<static, StringView> => ["password", "remember_token"][..];`. Each such literal is one
+  static of the program, with no name (`ceeS_0table<k>` in C); the data is immutable, so identical tables may share
+  their bytes. A mutable slice (`borrow mut […][..]`) is never promoted.
+- Only a slice taken directly of the literal is: `let a = [1, 2, 3];` is a local array, and a literal that is not a
+  constant table stays a temporary (N0244 when a slice of it is returned). The result's region is still written:
+  `-> Slice<StringView>` with no reference parameter is N0245, whose message shows the form above.
+
 ## 40. Async functions and structured concurrency (L1; ADR 0031)
 
 ```ceesafe
@@ -7962,8 +8016,12 @@ fn main() {
   back to its executor's pool (up to 64) for the next tasks; if no chunk can be had, the program panics (`async frame
   stack: out of memory`), as a sync program whose call stack overflows stops. Awaits not on a cycle are embedded as
   before. `--explain-frames` names the stacked ones. **N0343** remains where there is no frame stack (the freestanding
-  profile), for a cycle through a `race` or `all` child, and for an async instance calling itself with its closure
-  (§32.5). A recursive *sync* call from an async fn is an ordinary call.
+  profile), for a cycle through a `race` or `all` child, and for a cycle of **embedded** awaits alone (ADR 0387
+  §2.2): an `@effectsOf` function's async instance (§32.5) lays its closure's frame out in its own, so its awaits are
+  embedded, and so is its closure's call of the same instance; a cycle that also passes any other await (a direct
+  call, a call through `dyn`) has that await stacked, and is accepted. So a handler that runs a boxed `dyn Handler`
+  inside `MARK.scope(v, async () => await this.inner.handle())`, which may be itself, compiles; an instance that
+  calls itself with its own closure is N0343. A recursive *sync* call from an async fn is an ordinary call.
 - **`await Async.boxed(alloc, f(…))`** awaits a task whose frame comes from `alloc` (an allocator type, as for
   `Box.createIn`, §30) and is given back when it returns; the awaiting frame holds only a pointer, so recursion through
   it is allowed. Its value is `Result<T, AllocError>`: `Err(AllocError.OutOfMemory)` if the frame cannot be had, and
@@ -8010,7 +8068,7 @@ after `await`; `checkpoint` and `isCancelled` are plain calls that never suspend
 | `Async.isCancelled()` | `bool` | Whether the current task is cancelled and not shielded (`AsyncControl<E>.isCancelled`) |
 | `Async.runBound(ms, mode)` | `bool` | The program's bound on one resume of a task, `ms: u64` (0: none), and what a task in no isolated unit past it does, `mode: RunBound`; `false` in a build without polls (§40.11, ADR 0186). Hosted only |
 | `Async.overruns()` | `u64` | How many tasks ran past their bound, ended or not (§40.11). Hosted only |
-| `Async.blocking(closure)` | `T` | Runs a sync closure literal with no parameters on a worker thread and waits for it without blocking other tasks. Its captures follow §38.6's rule and `T` must be `Send` (N0334). If no worker can be started, it runs on the calling thread: the result is the same. The body's effects are the worker's (the task has `suspend`), and the wait is not cancelled: a cancelled task still waits for its worker |
+| `Async.blocking(closure)` | `T` | Runs a sync closure literal with no parameters on a worker thread and waits for it without blocking other tasks. Its captures follow §38.6's rule and `T` must be `Send` (N0334). A `move` literal (ADR 0379) owns its captures instead, each of which must be `Send` (N0334): its body runs once, so it may move each out, and drops the rest (§36.5). If no worker can be started, it runs on the calling thread: the result is the same. The body's effects are the worker's (the task has `suspend`), and the wait is not cancelled: a cancelled task still waits for its worker |
 | `Async.park()`, `Async.waker()` | `void`, `u64` | Library-only primitives (**N0345** elsewhere): suspend the current task until its waker is woken; the current task's waker id |
 | `AsyncSignal.create()`, `s.raise()`, `await s.wait()` | `AsyncSignal`, `void`, `Result<void, AsyncError>` | lib/core (ADR 0039): `raise` is `@effects()`, so another thread or an `@context(irq)` handler may call it; `wait` parks the task until a raise, which a raise before the wait satisfies. One task waits at a time; a cancelled wait returns `Err(Cancelled)` |
 

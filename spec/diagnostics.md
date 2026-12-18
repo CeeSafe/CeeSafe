@@ -93,7 +93,7 @@ up to three it might be: the type's members within a few edits of it, then those
 the built-in types page lists for it, the longest shared start first (the type's own close members are looked for
 before any other type's, so `Console.WriteLine` gives `writeLine`); and for a small type with no close member, all
 its members. A reserved word where a name goes (N0100) says so, once: the word is taken as the name, so a parameter,
-field (`own: u32;`) or variant (`move(u32)`) is parsed on as one (ADR 0195 §2.3).
+field (`macro: u32;`) or variant (`move(u32)`) is parsed on as one (ADR 0195 §2.3).
 
 A method that does not exist on a value that is not a struct (N0234) is treated the same: a number is offered its
 built-in methods, the very names the checker accepts (`n.rotateLef(1)` gives `rotateLeft`), and the methods of its
@@ -166,7 +166,7 @@ Semantic checks run only when every file parsed without errors.
 | N0233 | Method called as a static function, or a static function called on a value or through `I.f(…)`, which has no value to name its type by (ADR 0229 §2.3) | `Point.sum()`, `p.origin()` |
 | N0234 | Field access, method call or literal on something that is not a struct (an optional has only `isSome` and `isNull`, ADR 0072) | `n.x` with `n: i32` |
 | N0235 | A block branch of an `if` or `match` expression can complete, so it has no value (type-system.md §15.3) | `let a = if (c) { f(); } else 2;` |
-| N0236 | A closure whose type cannot be inferred: a parameter without a type, or a block body returning a value, where no function or closure type is expected (type-system.md §36.2) | `let f = (x) => x + 1;` |
+| N0236 | A closure whose type cannot be inferred: a parameter without a type where no function or closure type is expected (type-system.md §36.2; a block body takes its first `return`'s type, ADR 0380) | `let f = (x) => x + 1;` |
 
 ### References and borrows (N0240–N0249; `lifetimes.md`)
 
@@ -374,7 +374,7 @@ Async functions and tasks (N0341–N0345 and N0349; `type-system.md` §40, ADR 0
 |---|---|---|
 | N0341 | `await` outside the body of an async fn or async closure: in a sync function or closure, a `drop` block or a deferred statement (`type-system.md` §40.2, ADR 0031) | `fn f() { await g(); }` |
 | N0342 | A task that is not awaited, run or spawned: a call of an async fn, an async closure, or a call with an async closure for an `@effectsOf` parameter, anywhere else; an `await` whose operand is not a task; an `Async.run` or `Async.runWorkers` operand that is not a call of an async fn (`Async.run(Async.scope(…))`); or an `@effectsOf` function that uses such a closure other than by calling it or passing it on to an `@effectsOf` parameter (`type-system.md` §40.1, §40.3, §32.5) | `let t = fetch(url);` |
-| N0343 | Recursion through `await` where no frame stack takes it (ADR 0056): in the freestanding profile, an async fn whose frame would contain itself, directly or through a call through `dyn` that may reach it; in any profile, a cycle through a `race` or `all` child, or an `@effectsOf` function's async instance calling itself with its closure (`type-system.md` §40.1, §32.5, ADRs 0036, 0037) | `async fn walk(n: u32) { if (n > 0) { await walk(n - 1); } }` |
+| N0343 | Recursion through `await` where no frame stack takes it (ADR 0056): in the freestanding profile, an async fn whose frame would contain itself, directly or through a call through `dyn` that may reach it; in any profile, a cycle through a `race` or `all` child, or a cycle of embedded awaits alone, an `@effectsOf` function's async instance calling itself with its closure (`type-system.md` §40.1, §32.5, ADRs 0036, 0037, 0387) | `async fn walk(n: u32) { if (n > 0) { await walk(n - 1); } }` |
 | N0344 | A scope's child that captures one of the scope body's own locals, which end before the child does, other than a `Copy` value it only reads, which it copies, or what an `async move` child moves (`type-system.md` §40.5, ADR 0033) | `Async.scope(E.Oom, (s) => { var n = 0; s.spawn(async () => { n += 1; return Ok(); }); })` |
 | N0345 | `Async.park()` or `Async.waker()` outside the library (`type-system.md` §40.4) | `await Async.park();` in a program |
 | N0349 | A task set's child that captures a value holding a loan (a reference, a slice, a `StringView`, a struct with region parameters, the set itself): it may outlive the code that started it (`type-system.md` §40.5, ADR 0053 §3.2) | `await set.spawn(async move () => { let k = n + 1; return Ok(); })` with `n: borrow u32` |

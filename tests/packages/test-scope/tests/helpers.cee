@@ -1,0 +1,21 @@
+/// The tests' own `contains`, a substring search: it has the name of the library's internal `contains`, which it
+/// hides in the test files only (ADR 0382).
+fn contains(text: StringView, part: StringView) -> bool {
+    if (part.length > text.length) {
+        return false;
+    }
+    for (k in 0..(text.length - part.length + 1)) {
+        if (text[k..(k + part.length)] == part) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/// A test's failure, the name of the library's internal enum.
+struct Failure {
+    what: u32;
+}
+
+/// A failure that says `what`.
+fn failure(what: u32) -> Failure => Failure { what: what };

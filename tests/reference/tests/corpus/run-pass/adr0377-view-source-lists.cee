@@ -1,0 +1,47 @@
+// ADR 0377: a source list before a view type names the view's sources: `-> borrow(a, b) StringView` is a view
+// borrowed from `a` or `b`, as a region parameter written on them and on the result would say.
+struct Manifest {
+    names: Vector<String>;
+    files: Vector<String>;
+
+    fn fileOf(borrow this, key: StringView) -> borrow(this) StringView {
+        for (i in 0..this.names.length) {
+            if (this.names[i] == key) {
+                return this.files[i].view();
+            }
+        }
+        return "";
+    }
+}
+
+fn pick(a: StringView, b: StringView, first: bool) -> borrow(a, b) StringView => if (first) a else b;
+
+fn file(manifest: borrow Manifest, key: StringView) -> borrow(manifest) StringView => manifest.fileOf(key);
+
+fn head(bytes: Slice<u8>, other: Slice<u8>, n: usize) -> borrow(bytes) Slice<u8> => bytes[0..n];
+
+fn front(bytes: SliceMut<u8>, other: Slice<u8>) -> borrow(bytes) SliceMut<u8> => borrow mut bytes[0..other.length];
+
+fn main() {
+    Console.writeLine(pick("left", "right", true));
+    Console.writeLine(pick("left", "right", false));
+    var m = Manifest { names: Vector<String>.create(), files: Vector<String>.create() };
+    m.names.push(String.from("app")!)!;
+    m.files.push(String.from("src/app.cee")!)!;
+    let found = file(m, "app");
+    Console.writeLine(found);
+    Console.writeLine(file(m, "none").length);
+    let data = [1u8, 2, 3, 4];
+    Console.writeLine(head(data[..], data[..], 2).length);
+    var buffer = [0u8, 0, 0];
+    let two = [9u8, 9];
+    let part = front(mut buffer[..], two[..]);
+    part[0] = 7;
+    Console.writeLine(buffer[0]);
+}
+// expect-stdout: left
+// expect-stdout: right
+// expect-stdout: src/app.cee
+// expect-stdout: 0
+// expect-stdout: 2
+// expect-stdout: 7

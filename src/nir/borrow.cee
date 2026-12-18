@@ -2355,7 +2355,7 @@ fn checkReturns(c: borrow mut Checker, n: borrow NirProgram, b: borrow Borrows) 
                     // `[1, 2, 3][..]` returned (ADR 0226 §2.4): a table of constants is a `static`.
                     appendText(
                         mut message,
-                        "; to return a table of constants, put it in a 'static' and slice that: 'static NAMES: [StringView; 2] = [\"a\", \"b\"];' and 'return NAMES[..];', with the result 'Slice<static, StringView>' (type-system.md §39)",
+                        "; only a table whose every element is a constant is static data, which a slice may outlive: compute the others into a 'Vector', or put the table in a 'static' (type-system.md §39.7)",
                     )?;
                 }
                 appendSendHint(c, c.hir.functions[source as usize].returnType, mut message)?;

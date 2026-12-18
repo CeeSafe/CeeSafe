@@ -518,7 +518,8 @@ struct Lexer {
         return this.out.interpolations.push(index);
     }
 
-    /// A raw literal (grammar.md §1.6, ADR 0074 §2.6): `"""` ends its line; the content is the lines up to one holding
+    /// A raw literal (grammar.md §1.6, ADR 0074 §2.6): `"""` ends its line (else it is a one-line raw literal, ADR 0378);
+    /// the content is the lines up to one holding
     /// only whitespace and `"""`, whose indentation is removed from each; blank lines are empty, lines are joined by
     /// "\n" (also in a CRLF file), there is no final newline and no escape.
     fn lexRawString(
@@ -532,14 +533,7 @@ struct Lexer {
             p += 1;
         }
         if (p < text.length && text[p] != '\n' && text[p] != '\r') {
-            var end = p;
-            while (end < text.length && text[end] != '\n' && text[end] != '\r') {
-                end += 1;
-            }
-            var message = Vector<u8>.create();
-            appendText(mut message, "a raw string literal's opening '\"\"\"' must end its line")?;
-            this.error(diagnostics, rawStringLayout(), p, end, message)?;
-            p = end;
+            return this.lexOneLineRawString(text, start, diagnostics);
         }
         if (p < text.length && text[p] == '\r') {
             p += 1;
@@ -610,6 +604,57 @@ struct Lexer {
                     appendDecoded(mut value, text[ws..lineEnd])?;
                 }
             }
+        }
+        this.out.strings.push(value)?;
+        return this.add(TokenKind.StringLiteral, start, truncate<u32>(this.out.strings.length - 1));
+    }
+
+    /// A one-line raw literal (ADR 0378 §2.2): `"""` with text after it on its line. The content is the text up to the
+    /// next `"""` on that line, with no escape; it may not be empty or end with `"` (N0011), and a line with no closing
+    /// `"""` is N0005.
+    fn lexOneLineRawString(
+        borrow mut this,
+        text: Slice<u8>,
+        start: usize,
+        diagnostics: borrow mut Diagnostics,
+    ) -> Result<void, AllocError> {
+        let contentStart = start + 3;
+        var end = contentStart;
+        var close = text.length;
+        while (end < text.length && text[end] != '\n' && text[end] != '\r') {
+            if (close == text.length && end + 2 < text.length && text[end] == '"' && text[end + 1] == '"' &&
+                text[end + 2] == '"') {
+                close = end;
+            }
+            end += 1;
+        }
+        var value = Vector<u8>.create();
+        if (close == text.length) {
+            this.pos = end;
+            var message = Vector<u8>.create();
+            appendText(
+                mut message,
+                "unterminated raw string literal: a one-line raw literal ends with '\"\"\"' on its line, and a multi-line one begins with '\"\"\"' at the end of its line",
+            )?;
+            this.error(diagnostics, unterminatedString(), start, end, message)?;
+        } else {
+            this.pos = close + 3;
+            if (close == contentStart) {
+                var message = Vector<u8>.create();
+                appendText(mut message, "a one-line raw string literal may not be empty: write \"\"")?;
+                this.error(diagnostics, rawStringLayout(), start, this.pos, message)?;
+            } else if (this.pos < text.length && text[this.pos] == '"') {
+                var message = Vector<u8>.create();
+                appendText(
+                    mut message,
+                    "a one-line raw string literal may not end with '\"': its closing '\"\"\"' would be ambiguous; write an escaped string",
+                )?;
+                this.error(diagnostics, rawStringLayout(), start, this.pos + 1, message)?;
+                while (this.pos < text.length && text[this.pos] == '"') {
+                    this.pos += 1;
+                }
+            }
+            appendDecoded(mut value, text[contentStart..close])?;
         }
         this.out.strings.push(value)?;
         return this.add(TokenKind.StringLiteral, start, truncate<u32>(this.out.strings.length - 1));
@@ -882,7 +927,8 @@ fn lex(
 }
 
 /// `import`, `public`, `internal` and `private` are contextual (ADR 0370; grammar.md §1.3): keywords only where a
-/// declaration begins with them, names everywhere else (`for (import in chunk.imports)`, `pair.public`). Each is a
+/// declaration begins with them, names everywhere else (`for (import in chunk.imports)`, `pair.public`). So are
+/// `drop` (a keyword before `{`), and `using`, `own` and `where` (keywords before a name) (ADR 0378). Each is a
 /// keyword when the next token can follow it in a declaration, and a name otherwise; no name is followed by such a
 /// token in a program that parses, so the choice never changes a program that has no such name. Read from the end, so
 /// that `public import` sees what `import` is.
@@ -894,7 +940,10 @@ fn resolveDeclarationWords(out: borrow mut Lexed, symbols: borrow mut Interner) 
         let isImport = sameKind(kind, TokenKind.ImportKeyword);
         let isVisibility = sameKind(kind, TokenKind.PublicKeyword) || sameKind(kind, TokenKind.InternalKeyword) ||
             sameKind(kind, TokenKind.PrivateKeyword);
-        if (!isImport && !isVisibility) {
+        let isDrop = sameKind(kind, TokenKind.DropKeyword);
+        let beforeName = sameKind(kind, TokenKind.UsingKeyword) || sameKind(kind, TokenKind.OwnKeyword) ||
+            sameKind(kind, TokenKind.WhereKeyword);
+        if (!isImport && !isVisibility && !isDrop && !beforeName) {
             continue;
         }
         let next = if (k + 1 < out.tokens.length) out.tokens[k + 1] else out.tokens[k];
@@ -902,6 +951,13 @@ fn resolveDeclarationWords(out: borrow mut Lexed, symbols: borrow mut Interner) 
             !sameBytes(symbols.name(Symbol { id: next.data }), "is".bytes());
         if (isVisibility && !keyword && k + 1 < out.tokens.length) {
             keyword = beginsDeclaration(next.kind);
+        }
+        if (isDrop) {
+            // `drop { … }`, a struct's drop block (ADR 0378): a name before anything else (`schema.drop(t)`).
+            keyword = k + 1 < out.tokens.length && sameKind(next.kind, TokenKind.OpenBrace);
+        }
+        if ((isDrop || beforeName) && k > 0 && namesItem(out.tokens[k - 1].kind)) {
+            keyword = true; // `struct drop { … }`: an item is not named by them (N0100, as before)
         }
         if (!keyword) {
             let symbol = symbols.intern(keywordText(kind).bytes())?;
@@ -915,6 +971,16 @@ fn resolveDeclarationWords(out: borrow mut Lexed, symbols: borrow mut Interner) 
     }
     return Ok();
 }
+
+/// The keywords whose next token is an item's name: `drop`, `using`, `own` and `where` stay reserved there (ADR 0378).
+fn namesItem(kind: TokenKind) -> bool => match (kind) {
+    TokenKind.StructKeyword => true,
+    TokenKind.EnumKeyword => true,
+    TokenKind.InterfaceKeyword => true,
+    TokenKind.TypeKeyword => true,
+    TokenKind.NamespaceKeyword => true,
+    _ => false,
+};
 
 /// The keywords that may follow a visibility in a declaration (grammar.md §2: an item, a member, an `extern` block's
 /// declaration, a re-export).

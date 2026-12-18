@@ -427,7 +427,7 @@ The library's waiting operations are async functions, in the hosted profile:
 | Files | Whole files: `AsyncFiles.readText(path)`, `readBytes`, `writeText(path, text)`, `writeBytes`, `appendText`, `appendBytes`; paths: `exists`, `pathKind`, `status`, `list`, `remove`, `createDirectory`, `removeDirectory`, `rename`; an open file: `open`, `create`, `read`, `write` (each on a worker thread while the task waits; [ADR 0365](../spec/decisions/0365-async-whole-files.md)) |
 | Sockets | `AsyncTcpListener.bind` or `bindWith(address, options)` (not async), `accept`; `AsyncTcpStream.connect` or `connectTo(address)`, `read`, `write`, `writeVectored(parts)` and `writeAllVectored(parts)` (an `IoParts`, up to eight byte parts sent in one call); `writeList(list, skip)` and `writeAllList(list)` (an `IoList`, any number of parts, [ADR 0314](../spec/decisions/0314-vectored-lists.md)); `sendFile(file, offset, length)` and `sendFileAll(file, offset, length)`, a file's bytes sent by the kernel where it can (`sendfile`, `TransmitFile`), the file's position untouched; `AsyncUdpSocket.bind(address, options)`, `sendTo`, `recvFrom`, and `sendMsg`/`recvMsg` with the local address, ECN bits, truncation and segments; `AsyncDns.resolve(host, port)`, a name's addresses, cancellable; the options (`setNoDelay`, `setKeepAlive`, buffers, `setLinger`) and `peerAddress`/`localAddress`, not async |
 | Tasks to tasks | `Channel<T>`: `sendAsync`, `recvAsync`, `close` (`send` and `recv` block, for threads); `trySend` and `tryRecv`, which never wait (a full or empty channel answers at once), and `isClosed()`; `AsyncMutex<T>`: `lock`, whose guard may be held across `await` |
-| Blocking calls | `Async.blocking(() => …)`: any sync code on a worker thread while the task waits |
+| Blocking calls | `Async.blocking(() => …)`: any sync code on a worker thread while the task waits; `Async.blocking(move () => connection.close())` owns what it captures (each `Send`) and may consume it, since the body runs once ([ADR 0379](../spec/decisions/0379-moving-into-async-blocking-and-optional-take.md)) |
 | Your own descriptors | `AsyncFd.readable(fd)`, `writable(fd)`: after a read or write on your non-blocking descriptor would block (EAGAIN), the task waits with the executor's other descriptors, then tries again; `AsyncFd.closing(fd)` before you close it. POSIX only (`Unsupported` on Windows) ([ADR 0183](../spec/decisions/0183-async-fd.md)) |
 | Signals | `AsyncSignal`: one task waits, any thread or interrupt handler raises |
 | Requests to stop | `ProcessSignals.subscribe()` (not async), then `waitAsync()`: Ctrl+C (`SIGINT`) or `SIGTERM` (see below) |
@@ -440,7 +440,10 @@ also accepts IPv4 clients, whose `peerAddress()` is `V4`. Network failures have 
 `ConnectionReset`, `TimedOut`, `HostUnreachable` and the rest, the same on every platform. A blocking call made
 directly in async code would stop every task of the thread, so it is a compile error (N0295): read files with
 `AsyncFiles`, write to the console with `AsyncConsole`, and put anything else that blocks, a `Mutex` lock, in
-`Async.blocking`.
+`Async.blocking`. A call through `dyn` may do whatever its interface's method allows, everything without a list, so
+an interface whose methods async code calls through `dyn` declares their effects once, in the interface:
+`@effects() fn name(borrow this) -> StringView;`. Its implementations need no list of their own; each is held to the
+interface's, and `ceesafec fix` writes the list when the program's implementations fit it (ADR 0381).
 
 The calls that do not wait (`bind`, `port`, `shutdownWrite`) return `Result<T, IoError>`, as their blocking forms do.
 In a function that returns `AsyncError`, `?` works on both kinds: it wraps an `IoError` in `AsyncError.Io`. `main`

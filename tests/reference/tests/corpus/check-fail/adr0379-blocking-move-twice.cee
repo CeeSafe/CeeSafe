@@ -1,0 +1,20 @@
+// ADR 0379: the body of `Async.blocking(move () => …)` runs once: it may move a capture out once, and the local is
+// gone after the call.
+struct Connection {
+    name: String;
+
+    fn close(this) -> usize => this.name.length;
+}
+
+async fn work() -> Result<usize, AsyncError> {
+    let connection = Connection { name: String.from("c")! };
+    let b = await Async.blocking(move () => connection.close() + connection.close()); // error[N0250]
+    let other = Connection { name: String.from("d")! };
+    let c = await Async.blocking(move () => other.close());
+    let d = other.close(); // error[N0250]
+    return Ok(b + c + d);
+}
+
+fn main() {
+    let r = Async.run(work());
+}

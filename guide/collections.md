@@ -264,7 +264,8 @@ true
 - Slicing (`s[lo..hi]`) checks that both ends fall on character boundaries.
 - A `String` can only receive valid UTF-8 (`append` takes a view, which always is), so its contents are always valid
   text.
-- `==` compares bytes, on views and on `String`s.
+- `==` compares bytes, on views and on `String`s; `<`, `<=`, `>` and `>=` order them by their bytes
+  (`"apple" < "banana"`, `"Z" < "a"`, `"é" > "z"`): the order of code points, with no locale.
 
 `String.from(text)` makes an owned string from a view in one call, and `s.clone()` copies a string. Both allocate,
 so both return a `Result`; neither touches the text it copies.

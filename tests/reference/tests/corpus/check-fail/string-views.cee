@@ -9,7 +9,7 @@ fn twoViews(a: StringView, b: StringView) -> StringView { // error[N0245]
 fn main() {
     let s: StringView = "text";
     for (b in s) { } // error[N0205]
-    Console.writeLine(s < "u"); // error[N0207]
+    Console.writeLine(s < 1); // error[N0207]
     Console.writeLine(s == 1); // error[N0207]
     s.reverse(); // error[N0200]
     let b = s.bytes(1); // error[N0209]

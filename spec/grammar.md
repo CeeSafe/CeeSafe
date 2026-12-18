@@ -40,7 +40,7 @@ import in interface internal let loop match move mut namespace null own private
 public return Self static struct this true type unsafe using var where while
 async await yield macro
 ```
-A keyword where a name goes (`let own = 1;`, `fn f(own: u32)`, a field `own: u32;`, a variant `move(u32)`) is one
+A keyword where a name goes (`let move = 1;`, `fn f(move: u32)`, a field `move: u32;`, a variant `move(u32)`) is one
 N0100, "…, which is a reserved word: choose another name"; the word is passed over as the name, and the declaration
 is parsed as it would be with a name (ADR 0195 §2.3).
 Primitive type names (`i32`, `u64`, `bool`, `void`, …) are **identifiers**,
@@ -54,7 +54,14 @@ by the identifier `is`; everywhere else it is an identifier, so `c.types.is(t, k
 `is` follows it, or a word that begins a declaration (`fn`, `struct`, `enum`, `interface`, `const`, `static`,
 `extern`, `unsafe`, `async`, `impl`, `type`, `import`, or another visibility). Everywhere else each is an identifier:
 a local, parameter, field, loop variable or function (`for (import in chunk.imports)`, `pair.public`,
-`public private: u32;`). The other keywords stay reserved.
+`public private: u32;`).
+
+`drop`, `using`, `own` and `where` (ADR 0378) are **contextual** the same way: `drop` is the keyword when `{` follows
+it (a struct's `drop { … }` block); `using`, `own` and `where` are keywords when a name other than `is` follows them
+(`using name = e;`; `own` and `where` are kept for features to come). Everywhere else each is an identifier: a method,
+function, field, parameter, local or loop variable (`schema.drop("users")`, `query.where("votes", 1)`,
+`column.using(e)`, `let own = 1;`). After `struct`, `enum`, `interface`, `type` and `namespace` they stay keywords,
+so no item is named by them (N0100). The other keywords stay reserved.
 
 `class` (ADR 0195 §2.3) is **contextual** too: at the start of an item, followed by an identifier (`class Foo { … }`),
 it is N0101 "CeeSafe has no classes: declare a 'struct' (behind 'Box' for a value with identity; language-spec.md
@@ -102,7 +109,11 @@ FloatSuffix = 'f32' | 'f64'
       """;
   ```
 
-  - The opening `"""` ends its line: anything but spaces and tabs after it is N0011.
+  - The opening `"""` ends its line. If text other than spaces and tabs follows it, it is a **one-line raw literal**
+    (ADR 0378): its content is the text up to the next `"""` on that line, which closes it, with no escape and no
+    indentation removed (`"""{"email": "a@b.co"}"""` is `{"email": "a@b.co"}`); tokens may follow. Its content may
+    not be empty, and may not end with `"` (the closing `"""` would be ambiguous): N0011. A line with no closing
+    `"""` is N0005. The rules below are the multi-line form's.
   - The content is the lines that follow, up to the first line holding only spaces or tabs and then `"""`. That
     closing line's `"""` ends the literal; tokens may follow it on the line. A content line may hold `"""` among
     other text.

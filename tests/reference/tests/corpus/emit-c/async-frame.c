@@ -29,7 +29,7 @@ struct ceeAF_ceeF_twice {
     int32_t t_6;
     int32_t cee_result;
     union {
-        struct ceeAF_ceeF_add cee_a1;
+        _Alignas(struct ceeAF_ceeF_add) unsigned char cee_a1[sizeof(struct ceeAF_ceeF_add)];
     } cee_u;
 };
 _Static_assert(sizeof(struct ceeAF_ceeF_twice) == 44, "ceesafec frame layout");
@@ -95,11 +95,11 @@ bb1:
     if (t_5) goto bb2; else goto bb4;
 bb2:
     v_i_2 = t_3;
-    ceeAI_ceeF_add(&cee_frame->cee_u.cee_a1, v_x_0, v_i_2);
+    ceeAI_ceeF_add(((struct ceeAF_ceeF_add *)(void *)cee_frame->cee_u.cee_a1), v_x_0, v_i_2);
     cee_frame->cee_state = 1u;
 cee_resume_1:
-    if (!ceeAR_ceeF_add(&cee_frame->cee_u.cee_a1)) return false;
-    t_6 = cee_frame->cee_u.cee_a1.cee_result;
+    if (!ceeAR_ceeF_add(((struct ceeAF_ceeF_add *)(void *)cee_frame->cee_u.cee_a1))) return false;
+    t_6 = ((struct ceeAF_ceeF_add *)(void *)cee_frame->cee_u.cee_a1)->cee_result;
     v_total_1 = cee_add_i32(v_total_1, t_6, &ceeL_2);
     goto bb3;
 bb3:

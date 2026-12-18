@@ -262,3 +262,33 @@ or UDP. §6 repeats these checks on the real implementation.
 5. Land §5 A (only the root frame as a room) first as a stopgap? Recommended: **no**: §2 is a small change to the
    emitter (the frame struct, the join struct, the dyn frame and their uses in `c_async.cee` and `c_dyn.cee`), and A
    would be undone by it.
+
+## 8. Implementation (2026-12-18)
+
+- **The backend.** `appendFrameRoom` and `appendRoomFrame` in `src/backend/c_async.cee` write a room and the cast to its
+  frame. The frame struct's awaited-call members, the join struct's `f0` and `f1` and the dyn frame's members are
+  rooms. The awaited call, the join's initialisers and `ceesafe_async_start`, and the dyn adapters
+  (`src/backend/c_dyn.cee`) reach the child through the cast. A stacked await keeps its pointer.
+- **Spec.** c-backend.md §1 has the rooms' strict-aliasing paragraph, the stack protector's, and the pragma's reason;
+  §3a has the rooms. The `emit-c` snapshots `async-frame.c` and `temporary-forwarding.c` changed, and `frames` did not.
+- **The regression check.** `tools/frame_rooms_check.py`, in the contract suite, generates an await tree 24 levels
+  deep (two awaits per function), a race and a call through `dyn`. It fails if a frame or join holds a frame by value,
+  if any type has more than 1,000 field paths, or if gcc `-O2 -fstack-protector-strong` does not build the program
+  within 300 s and print the expected values. Against the old layout it reports 102 problems (369,098,858 field paths
+  in the top frame). Against the new one it passes in about 10 s.
+- **Verification** (gcc 13.3, Ubuntu 24.04, four shared cores):
+  - the async `run-pass` corpus: 70 of 73 pass natively with `--check-leaks`, and 69 of 73 with `--interp`. The
+    failures are `async-tcp-ipv6`, `async-udp` and `async-udp-plain`, which fail the same way with the old compiler
+    (the sandbox has no IPv6 or UDP). Under `--interp` `async-udp-cancelled-receive` also timed out, under load, and
+    passes alone. With gcc `-O1 -fsanitize=address,undefined`, 70 of 73 pass, with the same 3 failures and no
+    sanitizer report;
+  - `tools/cancel_sweep.py --filter async`: 72 programs, 2,375 cancellation points, 0 fail;
+  - `tools/fault_injection.py --filter async` (gcc ASan+UBSan): 54 programs that allocate, 1,407 failure points,
+    0 fail;
+  - the full corpus: 1,374 of 1,384 pass. Of the 5 `run-pass` failures, 4 are the network's (`tcp-ipv6-options`
+    too). The fifth, `adr0365-async-files-whole`, met a directory that the cancel sweep, running at the same time,
+    left in the shared working directory, and passes alone. The freestanding family is partial, as before;
+  - the fixed point at the implementation's commit: reached;
+  - `spec_check`, `guide_check` and `fmt_snapshots`: 0 problems;
+  - the Laravel port, `ceesafec test` with gcc's defaults (`-O2`, `-fstack-protector-strong`): built and ran in
+    **250 s**, 234 passed and 0 failed. With today's layout the build did not finish in 25 minutes.

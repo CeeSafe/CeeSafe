@@ -82,6 +82,7 @@
 - [enum RunBound](#enum-runbound)
 - [struct AsyncBound](#struct-asyncbound)
 - [interface Iterator](#interface-iterator)
+- [struct Location](#struct-location)
 - [struct Volatile](#struct-volatile)
 - [struct MmioPtr](#struct-mmioptr)
 - [struct NumberParsing](#struct-numberparsing)
@@ -3963,6 +3964,77 @@ A source of values, one at a time: `next()` gives each, then null. `for (x in e)
 a method (the shape is enough, ADR 0074 §2.8), on a type parameter bounded by `Iterator<T>`, and on a
 `borrow mut dyn Iterator<T>` or a `Box<dyn Iterator<T>>` (type-system.md §16.4). The item is a parameter, so callers
 fix it directly (`I: Iterator<u8>`) and `dyn Iterator<T>` has a table.
+
+## struct Location
+
+```ceesafe
+@derive(Equal)
+@threadSafe
+public struct Location
+```
+
+A place in a package's source: a file, a line and a column, `src/console/kernel.cee:12:5`. The file is the path
+relative to its package's root, with `/` separators; a dependency's starts with its package's name
+(`httpserver/src/router.cee`), so a program built from the same sources has the same locations wherever it was
+checked out. Lines and columns count from 1, columns as diagnostics count them (UTF-16 code units).
+Copy, `Send` and `Share` (its text is static); `==` compares the three parts.
+
+### Location.here
+
+```ceesafe
+public fn here() -> Location
+```
+
+The location of this call, folded to a constant: the start of `Location.here()` itself.
+
+### Location.caller
+
+```ceesafe
+public fn caller() -> Location
+```
+
+In a `@tracksCaller` function, the location of the call that invoked it; a call from another `@tracksCaller`
+function passes that one's caller on. Anywhere else it is N0290, with a fix that adds the attribute.
+
+### Location.file
+
+```ceesafe
+public fn file(this) -> StringView<static>
+```
+
+The file: its path in its package (`src/console/kernel.cee`), or a dependency's with its package's name first.
+
+### Location.line
+
+```ceesafe
+public fn line(this) -> u32
+```
+
+The line, from 1.
+
+### Location.column
+
+```ceesafe
+public fn column(this) -> u32
+```
+
+The column, from 1, in UTF-16 code units as diagnostics count them.
+
+### Location.write
+
+```ceesafe
+public fn write(this, w: borrow mut TextWriter)
+```
+
+Writes `file:line:column`, as `src/console/kernel.cee:12:5`.
+
+### Location.display
+
+```ceesafe
+fn display<S: TextSink>(borrow this, out: borrow mut S, spec: FormatSpec)
+```
+
+Implements `Display`.
 
 ## struct Volatile
 

@@ -94,6 +94,11 @@ fn checkFloatLiteral(
 
 /// A package function named as a value (FunctionValue, §36.1): its function type.
 fn functionValue(c: borrow mut Checker, function: u32, span: Span) -> Result<u32, AllocError> {
+    if (c.namingFunction) {
+        // `functionName(f<i32>)` (ADR 0389 §2.3): the function is named, not made a value.
+        let voidType = c.types.voidType;
+        return c.expr(HirExpr.FunctionAddress(function), voidType, span.start, span.end);
+    }
     let name = c.hir.functions[function as usize].name;
     let returnType = c.hir.functions[function as usize].returnType;
     let owner = c.hir.functions[function as usize].owner;
@@ -152,6 +157,9 @@ fn functionValue(c: borrow mut Checker, function: u32, span: Span) -> Result<u32
         return c.errorResult(span.start, span.end);
     }
     let typ = c.types.functionTo(parameters.view(), returnType, allEffects())?;
+    if (c.hir.functions[function as usize].tracksCaller && !syntax.isAsync) {
+        return trackedFunctionValue(c, function, typ, span); // ADR 0389 §2.2
+    }
     return c.expr(HirExpr.FunctionAddress(function), typ, span.start, span.end);
 }
 

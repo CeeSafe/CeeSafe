@@ -1414,6 +1414,7 @@ fn coerceToClosure(c: borrow mut Checker, e: u32, expected: u32, span: Span) -> 
         var value = e;
         let named = match (c.hir.exprs[e as usize]) {
             HirExpr.FunctionAddress(_) => true,
+            HirExpr.Closure(f, _) => containsU32(c.trackedValues, f), // a named `@tracksCaller` function (ADR 0389)
             _ => false,
         };
         if (named) {
@@ -1424,6 +1425,7 @@ fn coerceToClosure(c: borrow mut Checker, e: u32, expected: u32, span: Span) -> 
             let callableEffects = c.types.info(callable).effects;
             let retyped = c.types.functionTo(parameters.view(), callableResult, callableEffects)?;
             c.hir.exprTypes[e as usize] = retyped;
+            let _ = retypeTrackedValue(c, e, retyped);
         } else if (!effectsAllowed(c, t, callable, expected, t, span)?) {
             return c.errorResult(span.start, span.end);
         }
@@ -1497,12 +1499,15 @@ fn adapterClosure(c: borrow mut Checker, value: u32, expected: u32, span: Span) 
         arguments.push(c.expr(HirExpr.LocalRef(p), parameterType, span.start, span.end)?)?;
     }
     let list = c.hir.list(arguments.view())?;
+    let savedFunction = c.function;
+    c.function = function; // its call is in its own body (ADR 0389: a `@tracksCaller` callee is given this place)
     var call = if (named != none()) c.expr(HirExpr.Call(named, list), result, span.start, span.end)? else c.expr(
         HirExpr.BuiltinCall(bfCallFunction(), list),
         result,
         span.start,
         span.end,
     )?;
+    c.function = savedFunction;
     if (asyncNamed) {
         call = c.expr(HirExpr.Await(call), result, span.start, span.end)?;
     }

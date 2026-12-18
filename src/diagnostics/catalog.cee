@@ -86,7 +86,7 @@ fn summaryOf(number: u32) -> StringView => match (number) {
         "Field access, method call or literal on something that is not a struct (an optional has only `isSome` and `isNull`, ADR 0072)",
     235 => "A block branch of an `if` or `match` expression can complete, so it has no value (type-system.md §15.3)",
     236 =>
-        "A closure whose type cannot be inferred: a parameter without a type, or a block body returning a value, where no function or closure type is expected (type-system.md §36.2)",
+        "A closure whose type cannot be inferred: a parameter without a type where no function or closure type is expected (type-system.md §36.2; a block body takes its first `return`'s type, ADR 0380)",
     240 => "Assignment to a place while it is borrowed (shared or mutable)",
     241 => "Borrow conflicting with a live borrow",
     242 => "Read of a place while it is mutably borrowed",
@@ -149,7 +149,7 @@ fn summaryOf(number: u32) -> StringView => match (number) {
         "A pointer operation that the pointer or its pointee does not allow: reading or writing a non-Copy type, writing through a `*T`, `toBorrowMut` or `SliceMut.fromRaw` from a `*T`, any access through `*void`",
     283 => "An `unsafe fn`, or a function containing `unsafe`, without a doc comment with a `Safety:` line (U2)",
     290 =>
-        "An unknown attribute, an attribute in the wrong place or with wrong arguments, a repeated attribute, an ABI other than `\"C\"`, or an extern declaration with a body, receiver or type parameters; `@export` on `main`; a `@derive` of anything but `Equal`, `HashKey` and `OrderKey` on a struct or enum, `HashKey` without `Equal`, or an `impl DerivedEqual` written by hand (ADR 0087 §2.3); an `@into` method that is not `fn name(this) -> F`, or a second one in a type (ADR 0128); an effect name other than `sleep`, `alloc` and `suspend`; `async` on an extern, interface or `@constant` function (`type-system.md` §40.1)",
+        "An unknown attribute, an attribute in the wrong place or with wrong arguments, a repeated attribute, an ABI other than `\"C\"`, or an extern declaration with a body, receiver or type parameters; `@export` on `main`; a `@derive` of anything but `Equal`, `HashKey` and `OrderKey` on a struct or enum, `HashKey` without `Equal`, or an `impl DerivedEqual` written by hand (ADR 0087 §2.3); an `@into` method that is not `fn name(this) -> F`, or a second one in a type (ADR 0128); an effect name other than `sleep`, `alloc` and `suspend`; `async` on an extern, interface or `@constant` function (`type-system.md` §40.1); `@tracksCaller` with arguments or on `main`, an `@export`, `@callback`, `@test` or `@constant` function or a drop block, `Location.caller()` outside the body of a `@tracksCaller` function or in a closure, and an impl method and its interface method of which only one has `@tracksCaller` (`type-system.md` §43.5, ADR 0389)",
     291 =>
         "A type that cannot cross the C boundary in an extern declaration, an export, or a `@repr(C)` struct's field; a `drop` on a `@repr(C)` struct that holds C state (ADR 0029)",
     292 =>
@@ -164,7 +164,7 @@ fn summaryOf(number: u32) -> StringView => match (number) {
         "A `private` field named outside the source file that declares its struct: read, assigned, borrowed or given in a literal (type-system.md §12); or, in another file of its package, a `private` function, struct, enum, interface, constant or static that nothing else of that name visible in the file shadows (a file's own private item, the package's, an import's or lib/core's comes first, ADR 0230), or a `private` method, static function or associated constant (type-system.md §2, ADR 0109)",
     297 => "A float type, literal or `fromBits` in a build with `--no-float` (type-system.md §35.9)",
     298 =>
-        "A function that cannot be a function value: an `extern` or `unsafe` function, one with region parameters or whose flows store one argument's loans through another (ADR 0131 §2.10), `main`, or an async fn other than as the argument of an `@effectsOf` parameter (type-system.md §36.1, §32.5)",
+        "A function that cannot be a function value: an `extern` or `unsafe` function, one with region parameters or whose flows store one argument's loans through another (ADR 0131 §2.10), `main`, or an async fn other than as the argument of an `@effectsOf` parameter (type-system.md §36.1, §32.5); `functionName(x)` of anything but a function's name, such as a local holding a function value (type-system.md §43.5, ADR 0389)",
     299 =>
         "A closure of the wrong kind: a `borrow mut fn` where a `borrow fn` is expected, or a capturing closure where a plain `fn` is expected (type-system.md §36.2); a function or closure value whose type's effects are not in the expected type's effect list (§36.3)",
     300 => "`ceesafec build --emit exe` without a `main` function",
@@ -214,7 +214,7 @@ fn summaryOf(number: u32) -> StringView => match (number) {
     342 =>
         "A task that is not awaited, run or spawned: a call of an async fn, an async closure, or a call with an async closure for an `@effectsOf` parameter, anywhere else; an `await` whose operand is not a task; an `Async.run` or `Async.runWorkers` operand that is not a call of an async fn (`Async.run(Async.scope(…))`); or an `@effectsOf` function that uses such a closure other than by calling it or passing it on to an `@effectsOf` parameter (`type-system.md` §40.1, §40.3, §32.5)",
     343 =>
-        "Recursion through `await` where no frame stack takes it (ADR 0056): in the freestanding profile, an async fn whose frame would contain itself, directly or through a call through `dyn` that may reach it; in any profile, a cycle through a `race` or `all` child, or an `@effectsOf` function's async instance calling itself with its closure (`type-system.md` §40.1, §32.5, ADRs 0036, 0037)",
+        "Recursion through `await` where no frame stack takes it (ADR 0056): in the freestanding profile, an async fn whose frame would contain itself, directly or through a call through `dyn` that may reach it; in any profile, a cycle through a `race` or `all` child, or a cycle of embedded awaits alone, an `@effectsOf` function's async instance calling itself with its closure (`type-system.md` §40.1, §32.5, ADRs 0036, 0037, 0387)",
     344 =>
         "A scope's child that captures one of the scope body's own locals, which end before the child does, other than a `Copy` value it only reads, which it copies, or what an `async move` child moves (`type-system.md` §40.5, ADR 0033)",
     345 => "`Async.park()` or `Async.waker()` outside the library (`type-system.md` §40.4)",

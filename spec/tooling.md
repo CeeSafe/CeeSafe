@@ -589,6 +589,14 @@ lock's hash (§4.3), which covers a package's manifest and sources, nor `fetch` 
   started with. Owners and modes are read where `ceesafec` knows `fstat`'s layout, macOS and Linux on arm64 and
   x86-64; elsewhere, Windows included, no record is read or written, and `check` is the whole program's check.
 
+### 4.4.2 Locations in programs (ADR 0389)
+
+A `Location` (`type-system.md` §43.5) names its file by the path relative to the root of the package the file is in,
+with `/` separators, a dependency's after its package's name (`httpserver/src/router.cee`), whatever the working
+directory and wherever the packages are on disk; a library's file keeps its `lib/core/…` path, and files given alone
+their source path (`c-backend.md` §7). A program's C therefore holds no host path for them, and two checkouts of the
+same sources at different paths give the same C, byte for byte (tools/package_tests.py §51).
+
 ### 4.5 Errors
 
 | Code | Meaning |
@@ -756,6 +764,8 @@ diagnostic and introduces none at the edited place. The kinds:
 |---|---|---|
 | N0249 | an argument for a `borrow mut` parameter lacks `mut`, and is a place that can be borrowed mutably | insert `mut ` before the argument; if the place is a `let` local, also `let` → `var` at its declaration (one fix) |
 | N0249 | an argument for a shared parameter has `mut` | delete the `mut ` |
+| N0290 | `Location.caller()` in the body of a function or method without `@tracksCaller` (not `main`, an export, an `extern` function or a drop block) | insert `@tracksCaller ` before the function's declaration (ADR 0389 §2.2) |
+| N0290 | an impl method lacks the `@tracksCaller` its interface method has | insert `@tracksCaller ` before the impl method's declaration (ADR 0389 §2.2) |
 | N0245 | a function with several reference parameters returns a view (`StringView`, `Slice<T>`, `SliceMut<T>`) and names no source; for a `SliceMut<T>` result, every reference parameter is mutable | insert `borrow(a, b) ` before the result type, naming every reference parameter (ADR 0377) |
 | N0295 | an async fn or task calls a `dyn` method whose interface method has no `@effects` list, and none of the program's implementations of it (the types coerced to that `dyn`) may sleep | insert `@effects(…) ` before the interface method's `fn`, with the `alloc` and `suspend` its implementations have (often `@effects()`), in the interface's file (ADR 0381 §2.3) |
 | N0211 | assignment to a `let` local declared in the function | `let` → `var` at its declaration |

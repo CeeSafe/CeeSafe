@@ -63,7 +63,7 @@ fn isAttributeWord(name: Slice<u8>) -> bool =>
             "align",
         ) || sameText(name, "noncopy") || sameText(name, "placed") || sameText(name, "callback") ||
         sameText(name, "cfg") || sameText(name, "test") || sameText(name, "derive") || sameText(name, "into") ||
-        sameText(name, "builder");
+        sameText(name, "builder") || sameText(name, "tracksCaller");
 
 /// Reports repeated attributes and unknown ones (N0290), and returns those named in `known` (KnownAttributes).
 fn knownAttributes(
@@ -392,12 +392,13 @@ fn checkNoPollAttribute(c: borrow mut Checker, known: Slice<u32>) -> Result<void
 }
 
 fn processFunctionAttributesOf(c: borrow mut Checker, f: u32) -> Result<void, AllocError> {
-    let words = "export effects effectsOf context callback constant cfg test noPoll outOfLine builder";
+    let words = "export effects effectsOf context callback constant cfg test noPoll outOfLine builder tracksCaller";
     var known = Vector<u32>.create();
     let attributes = c.front.ast.functions[f as usize].attributes;
     knownAttributes(c, attributes, "a function", words, mut known)?;
     readEffectAttributes(c, f, known.view())?;
     checkNoPollAttribute(c, known.view())?;
+    checkTracksCaller(c, f, known.view(), false)?; // ADR 0389 §2.2
     var hasExport = false;
     for (attribute in known.view()) {
         if (sameText(attributeName(c, attribute), "export")) {
@@ -620,11 +621,12 @@ fn processMethodAttributes(c: borrow mut Checker, s: u32) -> Result<void, AllocE
             let fileToSet = methodFileOf(c, member, savedFile);
             c.setFile(fileToSet);
         }
-        let words = "effects effectsOf context placed constant test into noPoll outOfLine builder";
+        let words = "effects effectsOf context placed constant test into noPoll outOfLine builder tracksCaller";
         var known = Vector<u32>.create();
         let attributes = c.front.ast.functions[member as usize].attributes;
         knownAttributes(c, attributes, "a method", words, mut known)?;
         checkNoPollAttribute(c, known.view())?;
+        checkTracksCaller(c, member, known.view(), true)?; // ADR 0389 §2.2
         if (readIntoAttribute(c, member, known.view(), intoCount)?) {
             intoCount += 1; // ADR 0128
         }

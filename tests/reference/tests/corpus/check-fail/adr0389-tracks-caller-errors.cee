@@ -1,0 +1,59 @@
+// ADR 0389 §2.2, §2.3: `Location.caller()` outside a `@tracksCaller` function is N0290, with a fix that adds the
+// attribute (tools/fix_kinds_check.py applies it), and in a closure, which has no caller of its own. An interface
+// method's `@tracksCaller` is needed on every impl (N0290, with a fix), and an impl cannot have it alone. The attribute
+// takes no arguments and is not for `main`, an export, a callback, a test, a `@constant` function or a drop block.
+// `functionName(f)` names a function written at the call: a value is N0298.
+
+interface Named {
+    @tracksCaller
+    fn name(borrow this) -> Location;
+
+    fn size(borrow this) -> u32;
+}
+
+struct Task {}
+
+impl Named for Task {
+    fn name(borrow this) -> Location => Location.here(); // error[N0290]
+
+    @tracksCaller
+    fn size(borrow this) -> u32 => 1; // error[N0290]
+}
+
+fn untracked() -> Location => Location.caller(); // error[N0290]
+
+@tracksCaller
+fn inClosure() -> u32 {
+    let at = () => Location.caller(); // error[N0290]
+    return at().line();
+}
+
+@tracksCaller(depth) // error[N0290]
+fn withArgument() {}
+
+@export
+@tracksCaller // error[N0290]
+fn exported() {}
+
+@callback
+@tracksCaller // error[N0290]
+fn called() {}
+
+@test
+@tracksCaller // error[N0290]
+fn checks() {}
+
+struct Descriptor {
+    fd: i32;
+
+    @tracksCaller // error[N0290]
+    fn drop(borrow mut this) {}
+}
+
+@tracksCaller // error[N0290]
+fn main() {
+    let f = untracked;
+    Console.writeLine(functionName(f));     // error[N0298]
+    Console.writeLine(functionName(1 + 2)); // error[N0298]
+    let _ = inClosure();
+}

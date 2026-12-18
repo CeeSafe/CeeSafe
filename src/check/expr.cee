@@ -1103,6 +1103,9 @@ fn coerce(c: borrow mut Checker, e: u32, expected: u32, span: Span) -> Result<u3
             c.hir.exprTypes[e as usize] = expected;
             return Ok(e);
         }
+        if (retypeTrackedValue(c, e, expected)) {
+            return Ok(e); // a named `@tracksCaller` function (ADR 0389): as a named function
+        }
         if (!effectsAllowed(c, t, expected, expected, t, span)?) {
             return c.errorResult(span.start, span.end);
         }
@@ -1399,6 +1402,9 @@ fn synthCall(
                     }
                     if (b == builtinTypeId() || b == builtinTypeName()) {
                         return checkTypeQuery(c, b == builtinTypeName(), typeArguments, arguments, span); // ADR 0362
+                    }
+                    if (b == builtinNameOfFunction()) {
+                        return checkFunctionName(c, typeArguments, arguments, span); // ADR 0389 §2.3
                     }
                     if (b == builtinCallerAddress()) {
                         return checkCallerAddress(c, typeArguments, arguments, span);
@@ -1942,6 +1948,10 @@ fn checkUserCallPrepared(
     }
     if (voidMisplacedIn(c, function)) {
         return reportVoidInstance(c, function, span); // sqlclient's finding 6
+    }
+    let locationKind = if (receiver == none()) locationFunctionKind(c, function) else 0u32;
+    if (locationKind != 0) {
+        return checkLocationCall(c, locationKind, arguments, span); // `Location.here()`, `.caller()` (ADR 0389)
     }
     let f = borrow c.hir.functions[function as usize];
     let skip: usize = if (receiver == none()) 0 else 1;

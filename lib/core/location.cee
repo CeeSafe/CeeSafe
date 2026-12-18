@@ -1,0 +1,54 @@
+// SPDX-License-Identifier: GPL-2.0-only WITH Classpath-exception-2.0
+// lib/core: where a call was written (ADR 0389; type-system.md §43.5). `Location.here()` is the location of that call;
+// in a `@tracksCaller` function, `Location.caller()` is the location of the call that invoked it. The compiler makes
+// every `Location`, a constant of the program's static text: a program cannot make one of its own.
+
+/// A place in a package's source: a file, a line and a column, `src/console/kernel.cee:12:5`. The file is the path
+/// relative to its package's root, with `/` separators; a dependency's starts with its package's name
+/// (`httpserver/src/router.cee`), so a program built from the same sources has the same locations wherever it was
+/// checked out. Lines and columns count from 1, columns as diagnostics count them (UTF-16 code units).
+/// Copy, `Send` and `Share` (its text is static); `==` compares the three parts.
+@derive(Equal)
+@threadSafe
+public struct Location {
+    // Only the compiler makes a Location, and always of static text, so the view borrows nothing (ADR 0389 §2.1).
+    private filePath: StringView;
+    private lineNumber: u32;
+    private columnNumber: u32;
+
+    /// The location of this call, folded to a constant: the start of `Location.here()` itself.
+    public fn here() -> Location => Location { filePath: "", lineNumber: 0, columnNumber: 0 }; // made by the checker
+
+    /// In a `@tracksCaller` function, the location of the call that invoked it; a call from another `@tracksCaller`
+    /// function passes that one's caller on. Anywhere else it is N0290, with a fix that adds the attribute.
+    public fn caller() -> Location => Location { filePath: "", lineNumber: 0, columnNumber: 0 }; // made by the checker
+
+    /// The file: its path in its package (`src/console/kernel.cee`), or a dependency's with its package's name first.
+    public fn file(this) -> StringView<static> => this.filePath;
+
+    /// The line, from 1.
+    public fn line(this) -> u32 => this.lineNumber;
+
+    /// The column, from 1, in UTF-16 code units as diagnostics count them.
+    public fn column(this) -> u32 => this.columnNumber;
+
+    /// Writes `file:line:column`, as `src/console/kernel.cee:12:5`.
+    public fn write(this, w: borrow mut TextWriter) {
+        w.text(this.filePath);
+        w.byte(58);
+        w.decimal(this.lineNumber as u64);
+        w.byte(58);
+        w.decimal(this.columnNumber as u64);
+    }
+}
+
+/// `file:line:column` in a `format` hole or an interpolated string: `$"at {location}"`. The hole's spec is not used.
+impl Display for Location {
+    fn display<S: TextSink>(borrow this, out: borrow mut S, spec: FormatSpec) {
+        out.put(this.filePath);
+        out.put(":");
+        Show.integer(out, this.lineNumber as u64, false, FormatSpec.plain());
+        out.put(":");
+        Show.integer(out, this.columnNumber as u64, false, FormatSpec.plain());
+    }
+}

@@ -1,7 +1,7 @@
 # ADR 0417 — The monotonic clock counts the time a device was suspended
 
-- Status: **Proposed**, 2026-12-18, from a fault seen on a phone (below). Fixes a bug: no change to the language or to
-  an API's shape.
+- Status: **Accepted** by the owner, 2026-12-18 ("Go ahead"). Proposed the same day, from a fault seen on a phone
+  (below). Fixes a bug: no change to the language or to an API's shape.
 - It amends ADR 0055 §1's list of the clocks `Timer.now()` reads, and `Clock.monotonicNanos`' documentation
   (ADR 0075 §2.6), on Linux (Android with it) and Apple systems.
 - Scope: `ceesafe_async_now` (runtime/hosted/ceesafe_rt_async.c) and `ceesafe_clock_monotonic_nanos`

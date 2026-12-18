@@ -334,6 +334,7 @@ A `T?` is either `null` or `Some(value)`. In the rows, `o` is an optional of typ
 | `o.okOr(e: E) -> Result<T, E>` | An optional as a `Result`: `Ok` of the value, or `Err(e)` for `null`. | `Err(e)` when the optional is `null` | [9.2](./ch09-02-result) |
 | `o.asBorrow() -> borrow T?` | An optional borrow of the value inside an optional that stays where it is. | No | – |
 | `o.asBorrowMut() -> (borrow mut T)?` | An optional exclusive borrow of the value inside an optional variable, to change the value in place. | No | – |
+| `o.take() -> T?` | The value a mutable optional place (a `var`, a field through `borrow mut`, an element) holds, `Some` or `null`, leaving `null` there (ADR 0379). | A compile error (N0248) for a place that is not mutable | – |
 
 ## `Result<T, E>`
 
@@ -525,6 +526,7 @@ These functions are part of the compiler and are called by name alone. A functio
 | `offsetOf<T>(field) -> usize` | The offset in bytes of a field in the struct type `T`. | No | – |
 | `typeId<T>() -> TypeId` | The run-time identity of the type `T`: compared with `==` and usable as a `HashMap` key, the same in every build. `T` may hold no borrows (ADR 0362). | A compile error (N0412) for a type that holds borrows | – |
 | `typeName<T>() -> StringView` | The name of the type `T`, written as error messages write it; inside a generic function, the name of the instance's type (ADR 0362). | No | – |
+| `functionName(f) -> StringView` | The name of the function `f`, written by its name at the call, as messages write it; a constant (ADR 0389). | A compile error (N0298) for a value, such as a local holding a function value | – |
 | `callerAddress() -> usize` | In the body of an `@export` function: the address its C caller returns to; 0 when CeeSafe code calls the function. | No | – |
 
 ## Where the rest is documented

@@ -60,6 +60,10 @@ fn checkTypeCall(
     if (function == none() && c.types.is(typ, TypeKind.TypeParameter)) {
         function = findMethod(c, typ, memberIdent.symbol, memberSpan)?;
     }
+    if (function == none() && c.types.is(typ, TypeKind.Float)) {
+        // A float type's own static function, `fromBits` (§35.5), reports the name as it did before ADR 0384.
+        return checkFromBits(c, typ, member, arguments, span);
+    }
     if (function == none()) {
         var message = Vector<u8>.create();
         appendQuotedType(mut message, c, typ)?;

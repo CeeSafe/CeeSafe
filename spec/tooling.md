@@ -1668,7 +1668,7 @@ form is not specified and may change in any release; tools read this one.
 |---|---|
 | `namedType` | `name` (string, `a.b.C`), `arguments` (types; region arguments are `namedType`s too) |
 | `missingType` | |
-| `functionType` | `attributes`, `parameters` (types), `result` (type or null) |
+| `functionType` | `attributes`, `async` (bool: `async fn(…)`, ADR 0375), `parameters` (types), `result` (type or null) |
 | `functionPointerType` | `abi` (string), `attributes`, `parameters`, `result` (type or null) |
 | `pointerType` | `mutable` (bool), `pointee` |
 | `referenceType` | `mutable` (bool), `sources` (strings, or null when none are written), `pointee` |

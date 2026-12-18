@@ -1111,9 +1111,10 @@ struct AstJson {
                 this.key("result")?;
                 this.optionalType(ast, symbols, result)?;
             }
-            TypeNode.Function(attributes, parameters, result) => {
+            TypeNode.Function(attributes, parameters, result, isAsync) => {
                 this.node("functionType", span.start, span.end)?;
                 this.attributes(ast, symbols, attributes)?;
+                this.flag("async", isAsync)?;
                 this.key("parameters")?;
                 this.typeList(ast, symbols, parameters)?;
                 this.key("result")?;

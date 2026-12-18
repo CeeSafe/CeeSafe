@@ -121,8 +121,8 @@ extern "C" {
     fn ceesafe_audio_record_level(handle: i64) -> i32;
     fn ceesafe_audio_record_stop(handle: i64, cancel: i32) -> i64;
     fn ceesafe_audio_play_open(path: *u8, length: u64) -> i64;
-    // lib/std's PdfDocument (ADR 0418): a handle, or minus PdfError's number plus one.
-    @effects(sleep, alloc) fn ceesafe_pdf_open(path: *u8, length: u64) -> i64;
+    // lib/std's PdfDocument (ADR 0418): 0 with the handle written, or minus PdfError's number plus one.
+    @effects(sleep, alloc) fn ceesafe_pdf_open(path: *u8, length: u64, handle: *mut i64) -> i32;
     fn ceesafe_pdf_count(handle: i64) -> i64;
     @effects(sleep, alloc) fn ceesafe_pdf_size(handle: i64, index: u64, size: *mut f64) -> i32;
     @effects(sleep, alloc) fn ceesafe_pdf_render(
@@ -2605,7 +2605,7 @@ public struct AudioPlayer {
 }
 
 /// Why a PDF's page could not be had (ADR 0418).
-@derive(Equal, Debug)
+@derive(Equal)
 public enum PdfError {
     /// No renderer on this system: Linux, FreeBSD, the interpreter, a freestanding build.
     Unsupported,
@@ -2620,7 +2620,7 @@ public enum PdfError {
 }
 
 /// A page's size in points (1/72 inch), as it is shown: its crop box, turned by its rotation.
-@derive(Equal, Debug)
+@derive(Equal)
 public struct PdfPageSize {
     public width: f64;
     public height: f64;
@@ -2645,11 +2645,13 @@ public struct PdfDocument {
     pages: usize;
 
     /// The PDF at `path`. `NotPdf` when the system does not read it as one; `Unsupported` where there is no renderer.
-    /// Safety: the runtime reads the path during the call; the document it gives is given back once (drop).
+    /// Safety: the runtime reads the path during the call and writes the handle; the document it gives is given back
+    /// once (drop).
     public fn open(path: StringView) -> Result<PdfDocument, PdfError> {
-        let handle = unsafe { ceesafe_pdf_open(path.ptr, path.length as u64) };
-        if (handle <= 0) {
-            return Err(PdfDocument.errorOf(handle));
+        var handle: i64 = 0;
+        let status = unsafe { ceesafe_pdf_open(path.ptr, path.length as u64, borrow mut handle as *mut i64) };
+        if (status < 0) {
+            return Err(PdfDocument.errorOf(status as i64));
         }
         let pages = unsafe { ceesafe_pdf_count(handle) };
         return Ok(PdfDocument { handle: handle, pages: truncate<usize>(pages.max(0)) });

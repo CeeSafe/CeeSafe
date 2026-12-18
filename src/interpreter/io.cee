@@ -1992,7 +1992,7 @@ fn cLibraryShape(name: Slice<u8>) -> StringView? {
         return "uuP:l"; // ADR 0177
     }
     if (sameText(name, "ceesafe_pdf_open")) {
-        return "Ps:l"; // ADR 0418
+        return "PsP:i"; // ADR 0418
     }
     if (sameText(name, "ceesafe_pdf_count")) {
         return "l:l";
@@ -2928,7 +2928,8 @@ fn callC(
     if (sameText(n0, "ceesafe_pdf_open")) {
         // PdfDocument.open (ADR 0418): the interpreter has no PDF renderer, so it is PdfError.Unsupported, and no
         // document is ever made for the other calls to reach.
-        return Ok(hostFailure(1));
+        it.memory.storeBits(arguments[2].bits(0, 8)?, 0, 8)?;
+        return Ok(valueOf(0xFFFFFFFF, 4)); // -1 as an i32
     }
     if (sameText(n0, "ceesafe_pdf_count")) {
         return Ok(valueOf(0, 8));

@@ -11901,7 +11901,7 @@ Safety: the runtime's player.
 ## enum PdfError
 
 ```ceesafe
-@derive(Equal, Debug)
+@derive(Equal)
 public enum PdfError {
     Unsupported,
     NotPdf,
@@ -11916,7 +11916,7 @@ Why a PDF's page could not be had (ADR 0418).
 ## struct PdfPageSize
 
 ```ceesafe
-@derive(Equal, Debug)
+@derive(Equal)
 public struct PdfPageSize {
     public width: f64;
     public height: f64;
@@ -11955,7 +11955,8 @@ public fn open(path: StringView) -> Result<PdfDocument, PdfError>
 ```
 
 The PDF at `path`. `NotPdf` when the system does not read it as one; `Unsupported` where there is no renderer.
-Safety: the runtime reads the path during the call; the document it gives is given back once (drop).
+Safety: the runtime reads the path during the call and writes the handle; the document it gives is given back
+once (drop).
 
 ### PdfDocument.pageCount
 

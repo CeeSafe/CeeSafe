@@ -28620,9 +28620,11 @@ int64_t ceesafe_audio_play_time(int64_t handle, int32_t which) {
 #endif
 
 /* ---- lib/std's PdfDocument (ADR 0418): a PDF's pages drawn by the system's own renderer ---------------------------
-   A handle is the address of a struct cee_pdf_doc (lib/std keeps it private and gives it back once). Answers: 0 or a
-   count, or minus PdfError's number plus one (1 Unsupported, 2 NotPdf, 3 NoPage, 4 TooLarge, 5 Failed). */
-int64_t ceesafe_pdf_open(const uint8_t *path, uint64_t length);
+   A handle is the address of a struct cee_pdf_doc (lib/std keeps it private and gives it back once), written to
+   `handle` by ceesafe_pdf_open, never returned: an address may read as a negative number (Android tags a heap
+   address's top byte). Answers: 0 or a count, or minus PdfError's number plus one (1 Unsupported, 2 NotPdf, 3 NoPage,
+   4 TooLarge, 5 Failed). */
+int32_t ceesafe_pdf_open(const uint8_t *path, uint64_t length, int64_t *handle);
 int64_t ceesafe_pdf_count(int64_t handle);
 int32_t ceesafe_pdf_size(int64_t handle, uint64_t index, double *size);
 int32_t ceesafe_pdf_render(int64_t handle, uint64_t index, uint32_t width, uint32_t height, uint32_t *pixels,
@@ -28940,7 +28942,8 @@ struct cee_pdf_doc {
     uint32_t pages;
 };
 
-int64_t ceesafe_pdf_open(const uint8_t *path, uint64_t length) {
+int32_t ceesafe_pdf_open(const uint8_t *path, uint64_t length, int64_t *handle) {
+    *handle = 0;
     if (length == 0 || length > 4096u || memchr(path, 0, (size_t)length) != NULL) {
         return -2;
     }
@@ -28958,10 +28961,11 @@ int64_t ceesafe_pdf_open(const uint8_t *path, uint64_t length) {
     ceesafe_platform_free(text);
     if (pages < 0) {
         ceesafe_platform_free(doc);
-        return pages;
+        return (int32_t)pages;
     }
     doc->pages = pages > 0xFFFFFFFF ? 0xFFFFFFFFu : (uint32_t)pages;
-    return (int64_t)(intptr_t)doc;
+    *handle = (int64_t)(intptr_t)doc;
+    return 0;
 }
 
 int64_t ceesafe_pdf_count(int64_t handle) {
@@ -28995,9 +28999,10 @@ void ceesafe_pdf_close(int64_t handle) {
     ceesafe_platform_free(doc);
 }
 #else
-int64_t ceesafe_pdf_open(const uint8_t *path, uint64_t length) {
+int32_t ceesafe_pdf_open(const uint8_t *path, uint64_t length, int64_t *handle) {
     (void)path;
     (void)length;
+    *handle = 0;
     return -1;
 }
 int64_t ceesafe_pdf_count(int64_t handle) {

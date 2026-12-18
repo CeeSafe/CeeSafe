@@ -112,6 +112,20 @@ public final class InputView extends View {
         }
     }
 
+    /** The window has its focus back (a dialog over it, a scanner's or a picker's, was closed): a keyboard asked for
+        while it was away was dropped by the input method, which shows one only to a focused window, and the program
+        asks only once. So it is asked for again here. */
+    @Override
+    public void onWindowFocusChanged(boolean focused) {
+        super.onWindowFocusChanged(focused);
+        if (focused && shown) {
+            requestFocus();
+            InputMethodManager manager = (InputMethodManager) getContext().getSystemService(Context.INPUT_METHOD_SERVICE);
+            manager.restartInput(this);
+            manager.showSoftInput(this, 0);
+        }
+    }
+
     @Override
     public boolean onCheckIsTextEditor() {
         return true;

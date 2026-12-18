@@ -95,7 +95,9 @@ let covered = w.keyboardInset();    // f32: points of the content's bottom that 
     `sendKeyEvent` and `performEditorAction` call the natives, which queue `Text`, `Composition` and `Key` for the
     program under the runtime's lock and wake its looper.
   - **Showing and hiding**: `InputMethodManager.showSoftInput` and `hideSoftInputFromWindow`, and `restartInput`
-    for a new kind (`EditorInfo.inputType`, `imeOptions`).
+    for a new kind (`EditorInfo.inputType`, `imeOptions`). The input method shows a keyboard only to a focused
+    window, and drops one asked for while a dialog covers it (the code scanner's, a picker's); the program asks once,
+    so the view asks again in `onWindowFocusChanged` when its window has the focus back and text input is on.
   - **The inset**: `WindowInsets.getInsets(ime())` (API 30) read where ADR 0156 reads the others, and when the
     view's `onApplyWindowInsets` runs, so that a change is told at once. Before Android 11 it is 0: the window does
     not pan (`SOFT_INPUT_ADJUST_NOTHING`), and those systems tell a window nothing of a keyboard it does not resize

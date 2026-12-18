@@ -43,5 +43,4 @@ fn main() {
         Some(_) => { }
     }
     let f = Some(); // error[N0209]
-    let g: void? = null; // error[N0226]
 }

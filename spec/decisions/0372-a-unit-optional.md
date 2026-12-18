@@ -1,7 +1,7 @@
 # ADR 0372 — `R?` at `R = void`: a unit optional, so `KEY.with(f)` takes an `f` that returns nothing
 
-- Status: **Proposed** 2026-12-17, asked for by the Laravel for Rust port (CeeSafe/laravel, CEESAFE_GAPS.md). Not
-  implemented.
+- Status: **Accepted** by the owner, 2026-12-17 (as recommended, with the recommended answers), asked for by the
+  Laravel for Rust port (CeeSafe/laravel, CEESAFE_GAPS.md).
 - Scope: type-system.md §2 (where `void` may stand), §15 (optionals), §20.4 (instances at `void`, ADR 0213), §40.13
   (`TaskLocal<T>.with`); diagnostics.md N0226; the checker (`voidMisplaced` and the optional's patterns), NIR
   lowering, the C backend's optional layout, the interpreter; the corpus and the guide.

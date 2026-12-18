@@ -974,7 +974,11 @@ struct TypeTable {
         }
         var variants = Vector<u32>.create();
         variants.push(this.addVariant(nullName, 0, none(), 0)?)?;
-        variants.push(this.addVariant(someName, 1, value, payloadName)?)?;
+        // `void?`, a unit optional (ADR 0372): `Some` has no payload, as `Ok` of a `Result<void, E>`.
+        let unit = this.is(value, TypeKind.Void);
+        let some = this.addVariant(someName, 1, if (unit) none() else value, payloadName)?;
+        this.variants[some as usize].unit = unit;
+        variants.push(some)?;
         var name = Vector<u8>.create();
         this.appendName(mut name, value)?;
         appendText(mut name, "?")?;

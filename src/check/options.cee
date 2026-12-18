@@ -169,7 +169,7 @@ fn synthCallStoppingOnNoMemory(
 
 /// `T?` (ResolveTypeCore's OptionalType case).
 fn resolveOptionalType(c: borrow mut Checker, inner: u32, allowSources: bool) -> Result<u32, AllocError> {
-    let value = c.resolveTypeWith(inner, false, allowSources)?;
+    let value = c.resolveTypeWith(inner, true, allowSources)?; // `void?` is a unit optional (ADR 0372)
     if (c.types.isBottom(value)) {
         return Ok(c.types.error);
     }
@@ -373,18 +373,26 @@ fn checkNull(c: borrow mut Checker, expected: u32, span: Span) -> Result<u32, Al
     return c.errorResult(span.start, span.end);
 }
 
-/// `Some(e)` (CheckSomeValue, §22.1): against the expected `T?`, or of `e`'s own type.
+/// `Some(e)` (CheckSomeValue, §22.1): against the expected `T?`, or of `e`'s own type. A unit optional's (`void?`, ADR
+/// 0372) is `Some()`, or `Some(e)` with a `void` `e`, evaluated for its effects.
 fn checkSomeValue(c: borrow mut Checker, arguments: Range, expected: u32, span: Span) -> Result<u32, AllocError> {
+    let wrapped = if (expected == none()) none() else c.types.optionType(expected);
+    let unitExpected = wrapped != none() && c.types.is(wrapped, TypeKind.Void);
+    if (arguments.count == 0 && unitExpected) {
+        return c.expr(HirExpr.EnumValue(variantAt(c, expected, 1), emptyRange()), expected, span.start, span.end);
+    }
     if (arguments.count != 1) {
         var message = Vector<u8>.create();
         appendText(mut message, "'Some' takes one value: 'Some(v)'")?;
+        if (arguments.count == 0) {
+            appendText(mut message, ", or none where a 'void?' is expected (ADR 0372)")?;
+        }
         c.error(argumentCount(), span.start, span.end, message)?;
         checkArgumentsLoosely(c, arguments)?;
         return c.errorResult(span.start, span.end);
     }
     let argument = c.front.ast.at(arguments, 0);
-    let wrapped = if (expected == none()) none() else c.types.optionType(expected);
-    if (wrapped != none()) {
+    if (wrapped != none() && !unitExpected) {
         let payload = checkExpr(c, argument, wrapped)?;
         if (c.isBottom(payload)) {
             return Ok(payload);
@@ -395,15 +403,33 @@ fn checkSomeValue(c: borrow mut Checker, arguments: Range, expected: u32, span: 
     let argumentSpan = c.front.ast.exprSpans[argument as usize];
     var value = synth(c, argument, none())?;
     let ownType = c.typeOf(value);
+    if (c.isBottom(value) && !c.types.is(ownType, TypeKind.Never)) {
+        return Ok(value);
+    }
+    if (c.types.is(ownType, TypeKind.Void) || unitExpected) {
+        if (!c.types.is(ownType, TypeKind.Void) && !c.types.is(ownType, TypeKind.Never)) {
+            var message = Vector<u8>.create();
+            appendText(mut message, "'Some' of 'void?' takes no value, or a 'void' one, but this has type ")?;
+            appendQuotedType(mut message, c, ownType)?;
+            c.error(argumentCount(), argumentSpan.start, argumentSpan.end, message)?;
+            return c.errorResult(span.start, span.end);
+        }
+        // `Some(e)` of a `void?` (ADR 0372): `e` is erased, its effects kept, as `Ok(e)` of a `Result<void, E>`.
+        let option = if (unitExpected) expected else optionOf(c, c.types.voidType)?;
+        let made = c.expr(HirExpr.EnumValue(variantAt(c, option, 1), emptyRange()), option, span.start, span.end)?;
+        if (isUnitValue(c, value)) {
+            return Ok(made);
+        }
+        var statements = Vector<u32>.create();
+        statements.push(c.hir.addStmt(HirStmt.Expression(value), span.start, span.end)?)?;
+        statements.push(c.hir.addStmt(HirStmt.Yield(made), span.start, span.end)?)?;
+        let list = c.hir.list(statements.view())?;
+        let block = c.hir.addStmt(HirStmt.Block(list), span.start, span.end)?;
+        return c.expr(HirExpr.StmtValue(block), option, span.start, span.end);
+    }
     value = coerce(c, value, ownType, argumentSpan)?; // a `borrow mut` variable is reborrowed
     if (c.isBottom(value)) {
         return Ok(value);
-    }
-    if (c.types.is(c.typeOf(value), TypeKind.Void)) {
-        var message = Vector<u8>.create();
-        appendText(mut message, "'Some' needs a value; 'void' has none")?;
-        c.error(voidNotAllowed(), argumentSpan.start, argumentSpan.end, message)?;
-        return c.errorResult(span.start, span.end);
     }
     let valueType = c.typeOf(value);
     let option = optionOf(c, valueType)?;
@@ -957,6 +983,17 @@ fn coalesce(
         // `a ?? { … }` (ADR 0138 §2): the block is a branch of type `T`, a value block or one that cannot complete.
         var branches = branchType(payload);
         blockFallback = checkBranch(c, rightSyntax, mut branches, 0)?;
+    } else if (c.types.is(payload, TypeKind.Void)) {
+        // `o ?? e` with `o` a unit optional (ADR 0372): `e` is a `void` value, evaluated when `o` is null.
+        right = synth(c, rightSyntax, none())?;
+        if (!c.isBottom(right) && !c.types.is(c.typeOf(right), TypeKind.Void)) {
+            var message = Vector<u8>.create();
+            appendText(mut message, "the fallback of a 'void?' is a 'void' value, but this has type ")?;
+            appendQuotedType(mut message, c, c.typeOf(right))?;
+            c.error(typeMismatch(), rightSpan.start, rightSpan.end, message)?;
+            return c.errorResult(span.start, span.end);
+        }
+        result = c.types.voidType;
     } else {
         right = synth(c, rightSyntax, payload)?;
         if (c.typeOf(right) == option) {
@@ -974,9 +1011,17 @@ fn coalesce(
     let borrowed = c.expr(HirExpr.Borrow(false, place), reference, leftSpan.start, leftSpan.end)?;
     let boolType = c.types.boolType;
     let test = c.expr(HirExpr.IsNull(borrowed, true), boolType, leftSpan.start, leftSpan.end)?;
-    let fallback = if (rightIsBlock) blockFallback else yieldBlock(c, right, rightSpan)?;
+    let unitPayload = c.types.is(payload, TypeKind.Void) && !rightIsBlock && !statement;
+    var fallback = none();
+    if (unitPayload) {
+        let run = [c.hir.addStmt(HirStmt.Expression(right), rightSpan.start, rightSpan.end)?];
+        let runList = c.hir.list(run[..])?;
+        fallback = c.hir.addStmt(HirStmt.Block(runList), rightSpan.start, rightSpan.end)?;
+    } else {
+        fallback = if (rightIsBlock) blockFallback else yieldBlock(c, right, rightSpan)?;
+    }
     var presentBlock = none();
-    if (statement) {
+    if (statement || unitPayload) {
         // The payload stays in the hidden local, destroyed with it at the end of the statement.
         presentBlock = c.hir.addStmt(HirStmt.Block(emptyRange()), leftSpan.start, leftSpan.end)?;
     } else {

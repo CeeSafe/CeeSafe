@@ -188,6 +188,7 @@ fn checkInLoop(c: borrow mut Checker, span: Span, keyword: StringView) -> Result
 fn checkExpressionStatement(c: borrow mut Checker, e: u32) -> Result<u32, AllocError> {
     let span = c.front.ast.exprSpans[e as usize];
     var ok = false;
+    var unitCoalesce = false;
     match (c.front.ast.exprs[e as usize]) {
         ExprNode.Binary(left, op, right) => {
             // `a ?? { … };` (ADR 0363): unwrap or leave, the value discarded, as `a?;` discards it.
@@ -202,6 +203,9 @@ fn checkExpressionStatement(c: borrow mut Checker, e: u32) -> Result<u32, AllocE
             if (isCoalesce && rightIsBlock) {
                 return checkCoalesceStatement(c, left, right, span);
             }
+            // `o ?? f();` with `o` a unit optional (ADR 0372): `f()` runs when `o` is null; the whole is `void`.
+            unitCoalesce = isCoalesce;
+            ok = isCoalesce;
         }
         ExprNode.Call(_, _) => { ok = true; }
         ExprNode.Try(_) => { ok = true; } // sqlclient's finding 7: not only on a call
@@ -223,6 +227,12 @@ fn checkExpressionStatement(c: borrow mut Checker, e: u32) -> Result<u32, AllocE
     c.statementCall = span;
     let reported = c.front.diagnostics.items.length;
     let value = synth(c, e, none())?;
+    if (unitCoalesce && !c.isBottom(value) && !c.types.is(c.typeOf(value), TypeKind.Void)) {
+        var message = Vector<u8>.create();
+        appendText(mut message, "only calls can be used as statements")?;
+        c.error(statementNotCall(), span.start, span.end, message)?;
+        return c.errorResult(span.start, span.end);
+    }
     if (!c.isBottom(value) && !c.types.is(c.typeOf(value), TypeKind.Void)) {
         if (c.builderTarget != none()) {
             return drawStatement(c, e, value, span); // ADR 0357 §2.2

@@ -67,8 +67,9 @@
 
 - `tools/push_check.py`: the extension through `CEESAFE_PUSH_REQUEST` (a push read and delivered, then none), no
   extension `Unsupported`, the App Group's folder (a path on macOS), `Secrets` in a group.
-- §2.7 in the iOS Simulator (2026-12-18): Marivil's port, its extension linked with `-e _NSExtensionMain`, shows a push
-  sent with `xcrun simctl push` as the extension delivers it.
+- §2.7 in the iOS Simulator (2026-12-18): Marivil's port, its extension linked with `-e _NSExtensionMain` (its
+  `LC_MAIN` names `NSExtensionMain`), starts, and the app with this runtime starts as before. The Simulator does not run
+  a service extension for `xcrun simctl push`, so a push through it is left to an iPhone.
 - By hand (2026-11-25), the owner's iPhone 14 Plus with Marivil's port against marivil.com: a message from Bob, sent
   while the app was not running, was shown as "Bob" and his text. On the way, the iPhone's log showed the account lost
   where the app moved it into the group and then removed its old copy (§2.4, fixed).

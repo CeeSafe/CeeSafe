@@ -1,7 +1,8 @@
 # ADR 0418 — A PDF's pages drawn by the system's own renderer: lib/std's `PdfDocument`
 
-- Status: **Proposed**, 2026-12-18, asked for by MobilePOS ("I also want a PDF viewer in the app"; the owner chose the
-  pages drawn on the phone over pictures drawn by the server or the system's viewer app).
+- Status: **Accepted** by the owner, 2026-12-18 ("Yes, I accept ADR 0418"). Asked for by MobilePOS ("I also want a
+  PDF viewer in the app"; the owner chose the pages drawn on the phone over pictures drawn by the server or the
+  system's viewer app).
 - Scope: lib/std (a new `PdfDocument`, beside `FileDialog.printFile`, ADR 0178), the window runtime (one renderer per
   system), the runtime's Android dex (one helper class), the guide. No change to the language. CeeUI's viewer control,
   which shows the pages this draws, is CeeUI's own work and not decided here.

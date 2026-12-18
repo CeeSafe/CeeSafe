@@ -372,9 +372,9 @@ main.cee:1:44: error[N0245]: this function has several reference parameters: nam
   |                                            ^^^^^^^^^^
 ```
 
-Write `-> borrow(a, b) i64`. The compiler gives the same message for two `StringView` parameters and a
-`StringView` result, but there `borrow(a, b) StringView` is not accepted: a view is already a borrow. Use a region,
-as `longer` does in Listing 10-17.
+Write `-> borrow(a, b) i64`. For two `StringView` parameters and a `StringView` result the message names
+`-> borrow(a, b) StringView`, which says the same of a view: it is borrowed from `a` or `b`, as a region written on
+both and on the result would say (`longer` in Listing 10-17).
 
 ::: details Coming from Rust
 A region is a lifetime: `struct Word<region src>` is `struct Word<'src>`, `StringView<src>` is `&'src str`, and

@@ -1,0 +1,12 @@
+// A dependency's locations and names (ADR 0389, package_tests.py §51): its file is `dep/src/lib.cee` wherever the
+// package is, and its function is `dep.serve`.
+
+/// Where `serve` was called from: the dependant's call, passed on through `route`.
+@tracksCaller
+public fn serve() -> Location => route();
+
+@tracksCaller
+fn route() -> Location => Location.caller();
+
+/// A location in this package itself.
+public fn own() -> Location => Location.here();

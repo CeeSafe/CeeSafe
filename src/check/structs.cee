@@ -277,7 +277,7 @@ fn checkMemberType(
         c.error(referenceNotAllowed(), span.start, span.end, message)?;
         return Ok(c.types.error);
     }
-    if (c.types.isScoped(typ) && !hasRegions) {
+    if (c.types.isScoped(typ) && !hasRegions && !(typ == c.types.stringView && isCoreLocationStruct(c, declaration))) {
         var message = Vector<u8>.create();
         appendText(
             mut message,
@@ -456,17 +456,14 @@ fn resolveStructPart(c: borrow mut Checker, index: u32, fields: bool, functions:
         if (ownTypeParameters.count > 0) {
             // A generic method (ADR 0064 §1): checked once with its own parameters opaque, instantiated per call.
             var parameters = Vector<u32>.create();
-            var pairs = Vector<EnvPair>.create();
-            declareTypeParameters(c, ownTypeParameters, mut parameters, mut pairs)?;
             // The struct's parameters first, its own after them: a const parameter of the struct is read in the body
-            // through the method's environment (ADR 0083 §2.3).
+            // through the method's environment (ADR 0083 §2.3), and the method's bounds may name the struct's
+            // parameters (`fn update<R: RowOf<M>>` in `ModelQuery<M>`, ADR 0387 §2.1).
             var all = Vector<EnvPair>.create();
             for (e in 0..entry.environment.count) {
                 all.push(c.envPairs[(entry.environment.start + e) as usize])?;
             }
-            for (p in pairs.view()) {
-                all.push(p)?;
-            }
+            declareTypeParameters(c, ownTypeParameters, mut parameters, mut all)?;
             let env = storeEnvironment(c, all.view())?;
             let list = c.types.addList(parameters.view())?;
             c.genericMethod = true;

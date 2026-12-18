@@ -188,6 +188,7 @@ fn checkInLoop(c: borrow mut Checker, span: Span, keyword: StringView) -> Result
 fn checkExpressionStatement(c: borrow mut Checker, e: u32) -> Result<u32, AllocError> {
     let span = c.front.ast.exprSpans[e as usize];
     var ok = false;
+    var unitCoalesce = false;
     match (c.front.ast.exprs[e as usize]) {
         ExprNode.Binary(left, op, right) => {
             // `a ?? { … };` (ADR 0363): unwrap or leave, the value discarded, as `a?;` discards it.
@@ -202,6 +203,9 @@ fn checkExpressionStatement(c: borrow mut Checker, e: u32) -> Result<u32, AllocE
             if (isCoalesce && rightIsBlock) {
                 return checkCoalesceStatement(c, left, right, span);
             }
+            // `o ?? f();` with `o` a unit optional (ADR 0394): `f()` runs when `o` is null; the whole is `void`.
+            unitCoalesce = isCoalesce;
+            ok = isCoalesce;
         }
         ExprNode.Call(_, _) => { ok = true; }
         ExprNode.Try(_) => { ok = true; } // sqlclient's finding 7: not only on a call
@@ -223,6 +227,12 @@ fn checkExpressionStatement(c: borrow mut Checker, e: u32) -> Result<u32, AllocE
     c.statementCall = span;
     let reported = c.front.diagnostics.items.length;
     let value = synth(c, e, none())?;
+    if (unitCoalesce && !c.isBottom(value) && !c.types.is(c.typeOf(value), TypeKind.Void)) {
+        var message = Vector<u8>.create();
+        appendText(mut message, "only calls can be used as statements")?;
+        c.error(statementNotCall(), span.start, span.end, message)?;
+        return c.errorResult(span.start, span.end);
+    }
     if (!c.isBottom(value) && !c.types.is(c.typeOf(value), TypeKind.Void)) {
         if (c.builderTarget != none()) {
             return drawStatement(c, e, value, span); // ADR 0357 §2.2
@@ -445,7 +455,8 @@ fn checkAssign(
     span: Span,
 ) -> Result<u32, AllocError> {
     let operator = assignOperator(op);
-    let place = resolveAssignmentTarget(c, targetSyntax)?;
+    var prelude = none();
+    let place = resolveAssignmentTarget(c, targetSyntax, mut prelude)?;
     if (place == none()) {
         // Still report errors inside the value; a bare `null` has none, only the missing expected type (N0260).
         let isNull = match (c.front.ast.exprs[unparenthesized(c, valueSyntax) as usize]) {
@@ -476,12 +487,55 @@ fn checkAssign(
             span.start,
             span.end,
         )?;
-        return c.hir.addStmt(HirStmt.Assign(place, 0, combined), span.start, span.end);
+        let assigned = c.hir.addStmt(HirStmt.Assign(place, 0, combined), span.start, span.end)?;
+        return afterPrelude(c, prelude, assigned, span);
     }
     if (operator != 0 && !c.types.isBottom(targetType)) {
         checkOperatorApplies(c, binaryOpOf(operator), targetType, span)?;
     }
-    return c.hir.addStmt(HirStmt.Assign(place, operator, value), span.start, span.end);
+    let assigned = c.hir.addStmt(HirStmt.Assign(place, operator, value), span.start, span.end)?;
+    return afterPrelude(c, prelude, assigned, span);
+}
+
+/// An assignment whose target starts at a reference a call returned (ADR 0388): the block `{ let held = call();
+/// held.field = value; }`, so the reference is evaluated first and lives until the end of the statement.
+fn afterPrelude(c: borrow mut Checker, prelude: u32, assigned: u32, span: Span) -> Result<u32, AllocError> {
+    if (prelude == none()) {
+        return Ok(assigned);
+    }
+    let statements = [prelude, assigned];
+    let list = c.hir.list(statements[..])?;
+    return c.hir.addStmt(HirStmt.Block(list), span.start, span.end);
+}
+
+/// The innermost expression of a field, element and dereference path (`e` in `e.a[i].b`): the place's root when
+/// the path is a place.
+fn pathBase(c: borrow Checker, e: u32) -> u32 => match (c.hir.exprs[e as usize]) {
+    HirExpr.FieldAccess(target, _) => pathBase(c, target),
+    HirExpr.Deref(reference) => pathBase(c, reference),
+    HirExpr.Index(target, _) => pathBase(c, target),
+    _ => e,
+};
+
+/// The path `e` with its base expression replaced by a read of `held` (ADR 0388).
+fn rebasePath(c: borrow mut Checker, e: u32, held: u32) -> Result<u32, AllocError> {
+    let span = c.spanOf(e);
+    let t = c.typeOf(e);
+    match (c.hir.exprs[e as usize]) {
+        HirExpr.FieldAccess(target, field) => {
+            let inner = rebasePath(c, target, held)?;
+            return c.expr(HirExpr.FieldAccess(inner, field), t, span.start, span.end);
+        }
+        HirExpr.Deref(reference) => {
+            let inner = rebasePath(c, reference, held)?;
+            return c.expr(HirExpr.Deref(inner), t, span.start, span.end);
+        }
+        HirExpr.Index(target, index) => {
+            let inner = rebasePath(c, target, held)?;
+            return c.expr(HirExpr.Index(inner, index), t, span.start, span.end);
+        }
+        _ => { return c.expr(HirExpr.LocalRef(held), t, span.start, span.end); }
+    }
 }
 
 fn unparenthesized(c: borrow Checker, e: u32) -> u32 => match (c.front.ast.exprs[e as usize]) {
@@ -503,7 +557,9 @@ fn inDropBlock(c: borrow Checker) -> bool {
 }
 
 /// ResolveAssignmentTarget: the place an assignment writes, or none after reporting why it cannot.
-fn resolveAssignmentTarget(c: borrow mut Checker, target: u32) -> Result<u32, AllocError> {
+/// A target that starts at an expression of type `borrow mut T` or `SliceMut<T>` (a call's result, ADR 0388) is
+/// written through it: the reference is held in a local `prelude` declares, for the statement.
+fn resolveAssignmentTarget(c: borrow mut Checker, target: u32, prelude: borrow mut u32) -> Result<u32, AllocError> {
     let span = c.front.ast.exprSpans[target as usize];
     match (c.front.ast.exprs[target as usize]) {
         ExprNode.Name(name, _) => {
@@ -584,8 +640,34 @@ fn resolveAssignmentTarget(c: borrow mut Checker, target: u32) -> Result<u32, Al
     }
     var place = toPlace(c, value)?;
     if (place == none()) {
+        let base = pathBase(c, value);
+        let baseType = c.typeOf(base);
+        if (base != value && c.types.is(baseType, TypeKind.Reference)) {
+            // `g.data().bytes = 5` (ADR 0388): `{ let held = g.data(); held.bytes = 5; }`. A shared reference is
+            // held too, and the write through it is refused below (N0211), as through a `borrow T` local.
+            let baseSpan = c.spanOf(base);
+            let heldName = c.intern("held")?;
+            let held = c.hir.addLocal(c.function, heldName, baseType, false, false, baseSpan.start, baseSpan.end)?;
+            prelude = c.hir.addStmt(HirStmt.LocalDecl(held, base), baseSpan.start, baseSpan.end)?;
+            let rebased = rebasePath(c, value, held)?;
+            place = toPlace(c, rebased)?;
+        }
+    }
+    if (place == none()) {
         var message = Vector<u8>.create();
-        appendText(mut message, "only variables, their fields, and places reached through references can be assigned")?;
+        let base = pathBase(c, value);
+        let call = match (c.hir.exprs[base as usize]) {
+            HirExpr.Call(_, _) => true,
+            HirExpr.BuiltinCall(_, _) => true,
+            _ => false,
+        };
+        appendText(
+            mut message,
+            if (call &&
+                base !=
+                    value) "this call returns a value, not a reference: a write to it would be lost (type-system.md §3)"
+                else "only variables, their fields, and places reached through references can be assigned",
+        )?;
         c.error(unsupported(), span.start, span.end, message)?;
         return Ok(none());
     }
@@ -1083,6 +1165,14 @@ fn checkReturn(c: borrow mut Checker, valueSyntax: u32, span: Span) -> Result<u3
         return c.hir.addStmt(HirStmt.Return(none()), span.start, span.end);
     }
     if (inferring) {
+        let built = inferredOk(c, valueSyntax)?; // `return Ok(x)` after a `?` (ADR 0380 §2)
+        if (built != none()) {
+            if (!c.isBottom(built)) {
+                c.hir.functions[c.function as usize].returnType = c.typeOf(built);
+                settleInferredReturn(c, c.typeOf(built))?;
+            }
+            return c.hir.addStmt(HirStmt.Return(built), span.start, span.end);
+        }
         let value = checkExpr(c, valueSyntax, none())?;
         let t = c.typeOf(value);
         if (!c.types.isBottom(t)) {
@@ -1116,6 +1206,75 @@ fn checkReturn(c: borrow mut Checker, valueSyntax: u32, span: Span) -> Result<u3
     }
     let value = checkExpr(c, valueSyntax, returnType)?;
     return c.hir.addStmt(HirStmt.Return(value), span.start, span.end);
+}
+
+/// A first `return Ok(x)` (or `return Ok();`) in a block whose result type it gives (ADR 0380 §2): the error type is
+/// the one of the block's first `?` on a `Result`, so the value is a `Result<T, E>` with `T` from `x`. None when the
+/// value is no `Ok(…)` or no such `?` came before it.
+fn inferredOk(c: borrow mut Checker, valueSyntax: u32) -> Result<u32, AllocError> {
+    var errorType = none();
+    var k = c.inferTriesStart;
+    while (errorType == none() && k < c.inferredTries.length) {
+        let t = c.inferredTries[k].operandType;
+        if (isResultType(c, t)) {
+            errorType = resultErr(c, t);
+        }
+        k += 1;
+    }
+    if (errorType == none()) {
+        return Ok(none());
+    }
+    var callee = none();
+    var arguments = emptyRange();
+    match (c.front.ast.exprs[valueSyntax as usize]) {
+        ExprNode.Call(target, list) => {
+            callee = target;
+            arguments = list;
+        }
+        _ => { return Ok(none()); }
+    }
+    let isOk = match (c.front.ast.exprs[callee as usize]) {
+        ExprNode.Name(name, typeArguments) => typeArguments.count == 0 &&
+            sameText(c.name(c.front.ast.idents[name as usize].symbol), "Ok") &&
+            c.findLocal(c.front.ast.idents[name as usize].symbol) == none(),
+        _ => false,
+    };
+    if (!isOk || arguments.count > 1) {
+        return Ok(none());
+    }
+    let okSymbol = match (c.front.ast.exprs[callee as usize]) {
+        ExprNode.Name(name, _) => c.front.ast.idents[name as usize].symbol,
+        _ => none(),
+    };
+    let valueSpan = c.front.ast.exprSpans[valueSyntax as usize];
+    if (arguments.count == 0) {
+        let resultType = resultOf(c, c.types.voidType, errorType)?;
+        let variant = findVariant(c, c.types.info(resultType).enumDef, okSymbol);
+        return c.expr(HirExpr.EnumValue(variant, emptyRange()), resultType, valueSpan.start, valueSpan.end);
+    }
+    // The payload's own type, as an expression body's (§36.2), checked once.
+    let argument = c.front.ast.at(arguments, 0);
+    let argumentSpan = c.front.ast.exprSpans[argument as usize];
+    var payload = synth(c, argument, none())?;
+    payload = coerce(c, payload, c.typeOf(payload), argumentSpan)?; // a `borrow mut` variable is reborrowed
+    if (c.isBottom(payload)) {
+        return Ok(payload);
+    }
+    let payloadType = c.typeOf(payload);
+    let isVoid = c.types.is(payloadType, TypeKind.Void);
+    let resultType = resultOf(c, payloadType, errorType)?;
+    let variant = findVariant(c, c.types.info(resultType).enumDef, okSymbol);
+    if (!isVoid) {
+        return enumValue(c, variant, payload, resultType, valueSpan);
+    }
+    // `Ok(f())` with `f` returning `void` (§20.4): the call is kept, and the value has no payload.
+    let value = c.expr(HirExpr.EnumValue(variant, emptyRange()), resultType, valueSpan.start, valueSpan.end)?;
+    let first = c.hir.addStmt(HirStmt.Expression(payload), argumentSpan.start, argumentSpan.end)?;
+    let yielded = c.hir.addStmt(HirStmt.Yield(value), valueSpan.start, valueSpan.end)?;
+    let statements = [first, yielded];
+    let list = c.hir.list(statements[..])?;
+    let block = c.hir.addStmt(HirStmt.Block(list), valueSpan.start, valueSpan.end)?;
+    return c.expr(HirExpr.StmtValue(block), resultType, valueSpan.start, valueSpan.end);
 }
 
 // ---- FlowAnalysis ----

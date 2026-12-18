@@ -67,7 +67,10 @@ fn main() {
 ```
 
 - Parameter types can be left out where the expected type gives them, as in the calls above.
-- The body is an expression, or a block: `(v) => { total += v; }`.
+- The body is an expression, or a block: `(v) => { total += v; }`. Without an expected type, a block's result type
+  is its first `return`'s: `let f = () => { let a = 3; return a + 1; };` returns an `i32`. A first `return Ok(x)`
+  takes its error type from a `?` before it, so `() => { let a = query(n)?; return Ok(a + 1); }` needs no annotation
+  in `Async.blocking`.
 - A closure that captures nothing is an ordinary function value, and can be stored anywhere a function can.
 
 ### Closures do not outlive their block
@@ -146,6 +149,8 @@ fn main() {
   there.
 - A captured variable is moved in, and cannot be used afterwards (a Copy one is copied). It cannot hold a borrow.
 - The body changes the closure's own copy of what it captured, and cannot move it out.
+- An async fn is a value of an `async fn(…) -> R` type, and an `async move` literal an owning async closure,
+  `Box<dyn async fn(…) -> R>`: [Async tasks](async.md#async-functions-as-values).
 
 ## Methods that take closures
 

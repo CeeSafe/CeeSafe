@@ -43,7 +43,10 @@ async fn waits() -> Result<void, AsyncError> {
   `Result<void, TestFailure>`, so a failed check returns from the test with `?`, destroying what it holds as any return
   does.
 - **Where.** Tests go beside the code, or in the package's `tests/` directory (`tests = [...]` in the manifest). They
-  see the package's items that are not public, except those marked `private`, which stay in their own file.
+  see the package's items that are not public, except those marked `private`, which stay in their own file. The
+  items of the `tests/` files are theirs alone: a helper there may have the name of one of the package's items
+  (`fn contains(…)` beside the library's own `contains`) and means the helper in the test files, while the library
+  keeps its own.
 - **`build` leaves them out**, so calling a test from other code is an error (N0348).
 
 ## Running them

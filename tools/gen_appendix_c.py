@@ -195,6 +195,20 @@ TABLES.append(table(
 ))
 
 TABLES.append(table(
+    "Numbers: lib/core's methods",
+    "These are not built in: lib/core's interfaces give them to every integer or float, as they would to a type of "
+    "your own (ADR 0391), so they work in the freestanding profile too.",
+    ["ch03-02"],
+    [
+        ("`x.toString() -> Result<String, AllocError>`",
+         "The text `$\"{x}\"` shows, in a new string: the interface `Display`'s, which every displayable type has.",
+         OOM),
+        ("`f.isNaN() -> bool`, `f.isInfinite() -> bool`, `f.isFinite() -> bool`",
+         "Whether a float is NaN, an infinity, or neither: the interface `FloatClass`, read from the bits.", NO),
+    ],
+))
+
+TABLES.append(table(
     "Vectors: `U32x4` and `U64x2`",
     "`U32x4` holds four `u32` lanes and `U64x2` two `u64` lanes, in 16 bytes. `V` is either type, `T` its lane type and "
     "`N` its lane count. Every operation works lane by lane; the bit operators (`&`, `^`, `~` and or, with their "
@@ -358,6 +372,9 @@ TABLES.append(table(
          "Panics `slice range out of bounds` for a bad range, and `string slice not on a character boundary` when a bound is inside a character",
          ["ch04-03", "ch08-02"]),
         ("`s.bytes() -> Slice<u8>`", "The bytes of a text as a slice.", NO),
+        ("`s.toString() -> Result<String, AllocError>`",
+         "A new string with a copy of the text: `Display`'s `toString` (ADR 0391), which every displayable type has.",
+         OOM),
         ("`s == t`, `s != t`", "Whether two texts have the same bytes.", NO, ["ch08-02"]),
         ("`StringView.fromUtf8(bytes: Slice<u8>) -> StringView?`",
          "The text that the bytes are. Nothing is copied: the view borrows the bytes.",
@@ -427,6 +444,9 @@ TABLES.append(table(
         ("`t.appendPadded(text: StringView, width: usize, align: TextAlign, fill: u32) -> Result<void, AllocError>`",
          "Adds `text` at the end of a string in a field of `width` characters, filled with the character `fill` on the side that `TextAlign.Left`, `TextAlign.Right` or `TextAlign.Center` leaves.",
          OOM + "; panics `the fill is not a Unicode scalar value` for such a `fill`"),
+        ("`t.appendAscii(b: u8) -> Result<void, AllocError>`",
+         "Adds the ASCII character `b` at the end of a string (ADR 0391), as `t.append` would add a one-byte text.",
+         OOM + "; panics `appendAscii: a byte of 128 or more is not an ASCII character` for such a `b`"),
         ("`t.appendChar(c: u32) -> Result<bool, AllocError>`",
          "Adds the character `c` in UTF-8 at the end of a string. `false`, adding nothing, when `c` is not a Unicode scalar value (a surrogate, or past `0x10FFFF`).",
          OOM),
@@ -648,6 +668,9 @@ TABLES.append(table(
          "An optional borrow of the value inside an optional that stays where it is.", NO),
         ("`o.asBorrowMut() -> (borrow mut T)?`",
          "An optional exclusive borrow of the value inside an optional variable, to change the value in place.", NO),
+        ("`o.take() -> T?`",
+         "The value a mutable optional place (a `var`, a field through `borrow mut`, an element) holds, `Some` or `null`, leaving `null` there (ADR 0379).",
+         "A compile error (N0248) for a place that is not mutable"),
     ],
     first="Form",
 ))
@@ -1040,6 +1063,9 @@ TABLES.append(table(
         ("`typeName<T>() -> StringView`",
          "The name of the type `T`, written as error messages write it; inside a generic function, the name of the instance's type (ADR 0362).",
          NO),
+        ("`functionName(f) -> StringView`",
+         "The name of the function `f`, written by its name at the call, as messages write it; a constant (ADR 0389).",
+         "A compile error (N0298) for a value, such as a local holding a function value"),
         ("`callerAddress() -> usize`",
          "In the body of an `@export` function: the address its C caller returns to; 0 when CeeSafe code calls the function.",
          NO),

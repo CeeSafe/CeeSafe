@@ -10,7 +10,7 @@ struct FixEdit {
 
 /// The fix's edits, in its order.
 fn editsOf(d: borrow Diagnostic, index: usize, out: borrow mut Vector<FixEdit>) -> Result<void, AllocError> {
-    out.push(FixEdit { file: d.file, start: d.fixStart, end: d.fixEnd, diagnostic: index, second: false })?;
+    out.push(FixEdit { file: d.fixFile, start: d.fixStart, end: d.fixEnd, diagnostic: index, second: false })?;
     if (d.hasSecondEdit) {
         out.push(FixEdit { file: d.file, start: d.secondStart, end: d.secondEnd, diagnostic: index, second: true })?;
     }
@@ -110,7 +110,7 @@ fn finishFixRound(
     var fixable = Vector<bool>.create();
     var any = false;
     for (d in diagnostics.items.view()) {
-        let yes = d.hasFix && inputs[d.file as usize];
+        let yes = d.hasFix && inputs[d.file as usize] && inputs[d.fixFile as usize];
         fixable.push(yes)!;
         any = any || yes;
     }

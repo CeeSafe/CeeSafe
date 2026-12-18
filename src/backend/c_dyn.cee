@@ -66,6 +66,206 @@ fn emitDynTypedefs(e: borrow mut CEmitter, c: borrow Checker) -> Result<void, Al
     return Ok();
 }
 
+// ---- `async fn(…)` values (ADR 0375 §2.1) ----
+
+/// One `async fn(…)` type per C type that emitted code names or that a function is converted to: types that differ
+/// only in their effect lists share theirs.
+fn asyncFunctionFamilies(
+    e: borrow CEmitter,
+    c: borrow Checker,
+    out: borrow mut Vector<u32>,
+) -> Result<void, AllocError> {
+    for (t in c.types.functionList.view()) {
+        if (!c.types.info(t).asyncFunction || c.types.isGeneric(t)) {
+            continue;
+        }
+        var used = c.types.info(t).usedOutsideHostedLibrary || inSet(e.usedTypes, t);
+        for (v in c.asyncValues.view()) {
+            if (sameAsyncFunctionFamily(c, v.typ, t)) {
+                used = true;
+            }
+        }
+        var seen = false;
+        for (other in out.view()) {
+            if (sameAsyncFunctionFamily(c, other, t)) {
+                seen = true;
+            }
+        }
+        if (used && !seen) {
+            out.push(t)?;
+        }
+    }
+    return Ok();
+}
+
+/// `typedef const ceeDT_<m> *ceeN_<m>;`: an `async fn(…)` value is a pointer to its function's descriptor.
+fn emitAsyncFunctionTypedefs(e: borrow mut CEmitter, c: borrow Checker) -> Result<void, AllocError> {
+    var families = Vector<u32>.create();
+    asyncFunctionFamilies(e, c, mut families)?;
+    for (t in families.view()) {
+        let m = mangled(c, t)?;
+        e.t("typedef struct ceeDT_")?;
+        e.b(m.view())?;
+        e.t(" ceeDT_")?;
+        e.b(m.view())?;
+        e.t("; typedef const ceeDT_")?;
+        e.b(m.view())?;
+        e.t(" *")?;
+        appendCTypeName(c, mut e.buf, t)?;
+        e.t("; /* ")?;
+        e.b(c.types.name(t))?;
+        e.t(" */")?;
+        e.emit()?;
+    }
+    return Ok();
+}
+
+/// An `async fn(…)` type's descriptor type: the entry that starts the function in a call's frame, given the frame and
+/// the arguments, and the size of that frame holding it (Async.boxed), as an async `dyn` method's table entry.
+fn emitAsyncFunctionDescriptorTypes(e: borrow mut CEmitter, c: borrow Checker) -> Result<void, AllocError> {
+    var families = Vector<u32>.create();
+    asyncFunctionFamilies(e, c, mut families)?;
+    for (t in families.view()) {
+        e.t("struct ceeDT_")?;
+        appendMangle(c, mut e.buf, t)?;
+        e.t(" { void (*m0)(void *")?;
+        let parameters = c.types.info(t).parameters;
+        for (k in 0..parameters.count) {
+            e.t(", ")?;
+            appendCTypeName(c, mut e.buf, c.types.listAt(parameters, k))?;
+        }
+        e.t("); uint64_t s0; };")?;
+        e.emit()?;
+    }
+    if (families.length > 0) {
+        e.line("")?;
+    }
+    return Ok();
+}
+
+/// The descriptor of async fn `function` as a value of `typ`'s family: `ceeAV_<m>_<function>`.
+fn appendAsyncValueName(
+    c: borrow Checker,
+    out: borrow mut Vector<u8>,
+    function: u32,
+    typ: u32,
+) -> Result<void, AllocError> {
+    appendText(out, "ceeAV_")?;
+    appendMangle(c, out, typ)?;
+    out.push('_')?;
+    return appendCFunctionName(c, out, function);
+}
+
+/// Each async fn's descriptor as a value of each family it is converted to, after the frames: its start adapter, which
+/// starts it in the call's frame and stores its resume adapter there, as a `dyn` table's async entry does (ADR 0036
+/// §3.6).
+fn emitAsyncFunctionDescriptors(e: borrow mut CEmitter, c: borrow Checker) -> Result<void, AllocError> {
+    var names = Vector<Vector<u8>>.create();
+    for (v in c.asyncValues.view()) {
+        let call = asyncValueCallOf(c, v.typ);
+        if (call == none()) {
+            continue;
+        }
+        var name = Vector<u8>.create();
+        appendAsyncValueName(c, mut name, v.function, v.typ)?;
+        var seen = false;
+        for (other in names.view()) {
+            if (sameBytes(other.view(), name.view())) {
+                seen = true;
+            }
+        }
+        if (seen) {
+            continue;
+        }
+        names.push(copyBytes(name.view())?)?;
+        var frame = copyBytes("struct ".bytes())?;
+        appendAsyncName(c, mut frame, "ceeAF_", dynFrameMethod(c, call))?;
+        var member = Vector<u8>.create();
+        appendDynMember(c, mut member, v.function)?;
+        // The function's frame in its room of the dyn frame (ADR 0395).
+        var room = copyBytes("d->cee_impl.".bytes())?;
+        appendBytes(mut room, member.view())?;
+        var child = Vector<u8>.create();
+        appendRoomFrame(c, mut child, v.function, room.view())?;
+        e.t("static CEE_UNUSED bool ")?;
+        e.b(name.view())?;
+        e.t("_r(void *frame) {")?;
+        e.emit()?;
+        e.t("    ")?;
+        e.b(frame.view())?;
+        e.t(" *d = frame;")?;
+        e.emit()?;
+        e.t("    if (!")?;
+        appendAsyncName(c, mut e.buf, "ceeAR_", v.function)?;
+        e.t("(")?;
+        e.b(child.view())?;
+        e.t(")) return false;")?;
+        e.emit()?;
+        if (!c.types.is(c.hir.functions[v.function as usize].returnType, TypeKind.Void)) {
+            e.t("    d->cee_result = ")?;
+            e.b(child.view())?;
+            e.t("->cee_result;")?;
+            e.emit()?;
+        }
+        e.line("    return true;")?;
+        e.line("}")?;
+        e.t("static CEE_UNUSED void ")?;
+        e.b(name.view())?;
+        e.t("_s(void *frame")?;
+        let count = c.hir.functions[v.function as usize].parameters.length;
+        for (k in 0..count) {
+            e.t(", ")?;
+            appendCTypeName(c, mut e.buf, parameterType(c, v.function, k))?;
+            e.t(" a")?;
+            e.d(k as u64)?;
+        }
+        e.t(") {")?;
+        e.emit()?;
+        e.t("    ")?;
+        e.b(frame.view())?;
+        e.t(" *d = frame;")?;
+        e.emit()?;
+        e.line("    d->cee_state = 0;")?;
+        e.t("    d->cee_resume = ")?;
+        e.b(name.view())?;
+        e.t("_r;")?;
+        e.emit()?;
+        e.t("    d->cee_size = offsetof(")?;
+        e.b(frame.view())?;
+        e.t(", cee_impl) + sizeof(struct ")?;
+        appendAsyncName(c, mut e.buf, "ceeAF_", v.function)?;
+        e.t(");")?;
+        e.emit()?;
+        e.t("    ")?;
+        appendAsyncName(c, mut e.buf, "ceeAI_", v.function)?;
+        e.t("(")?;
+        e.b(child.view())?;
+        for (k in 0..count) {
+            e.t(", a")?;
+            e.d(k as u64)?;
+        }
+        e.t(");")?;
+        e.emit()?;
+        e.line("}")?;
+        e.t("static CEE_UNUSED const ceeDT_")?;
+        appendMangle(c, mut e.buf, v.typ)?;
+        e.t(" ")?;
+        e.b(name.view())?;
+        e.t(" = { .m0 = ")?;
+        e.b(name.view())?;
+        e.t("_s, .s0 = offsetof(")?;
+        e.b(frame.view())?;
+        e.t(", cee_impl) + sizeof(struct ")?;
+        appendAsyncName(c, mut e.buf, "ceeAF_", v.function)?;
+        e.t(") };")?;
+        e.emit()?;
+    }
+    if (names.length > 0) {
+        e.line("")?;
+    }
+    return Ok();
+}
+
 /// The C parameters of a table entry (DynParameters): `void *` for the receiver, then the method's others.
 fn appendDynParameters(
     c: borrow Checker,
@@ -93,6 +293,7 @@ fn appendDynParameters(
 
 /// Each dyn type's table type (EmitDynTableTypes): the drop glue, the size and alignment, one entry per method.
 fn emitDynTableTypes(e: borrow mut CEmitter, c: borrow Checker) -> Result<void, AllocError> {
+    emitAsyncFunctionDescriptorTypes(e, c)?; // ADR 0375 §2.1
     var distinct = Vector<u32>.create();
     distinctDynSignatures(c, mut distinct)?;
     for (k in distinct.view()) {
@@ -149,6 +350,7 @@ fn appendDynTableName(
 
 /// The table of each (T, dyn I) pair a coercion names, after the adapters it points to (EmitDynTables, §37.4).
 fn emitDynTables(e: borrow mut CEmitter, c: borrow Checker) -> Result<void, AllocError> {
+    emitAsyncFunctionDescriptors(e, c)?; // ADR 0375 §2.1
     var names = Vector<Vector<u8>>.create();
     for (table in c.dynTables.view()) {
         var name = Vector<u8>.create();
@@ -300,16 +502,21 @@ fn emitDynAsyncAdapters(
     e.b(frame.view())?;
     e.t(" *d = frame;")?;
     e.emit()?;
+    // The method's frame in its room of the dyn frame (ADR 0395).
+    var room = copyBytes("d->cee_impl.".bytes())?;
+    appendBytes(mut room, member.view())?;
+    var child = Vector<u8>.create();
+    appendRoomFrame(c, mut child, method, room.view())?;
     e.t("    if (!")?;
     appendAsyncName(c, mut e.buf, "ceeAR_", method)?;
-    e.t("(&d->cee_impl.")?;
-    e.b(member.view())?;
+    e.t("(")?;
+    e.b(child.view())?;
     e.t(")) return false;")?;
     e.emit()?;
     if (!c.types.is(c.hir.functions[method as usize].returnType, TypeKind.Void)) {
-        e.t("    d->cee_result = d->cee_impl.")?;
-        e.b(member.view())?;
-        e.t(".cee_result;")?;
+        e.t("    d->cee_result = ")?;
+        e.b(child.view())?;
+        e.t("->cee_result;")?;
         e.emit()?;
     }
     e.line("    return true;")?;
@@ -342,8 +549,8 @@ fn emitDynAsyncAdapters(
     e.emit()?;
     e.t("    ")?;
     appendAsyncName(c, mut e.buf, "ceeAI_", method)?;
-    e.t("(&d->cee_impl.")?;
-    e.b(member.view())?;
+    e.t("(")?;
+    appendRoomFrame(c, mut e.buf, method, room.view())?; // ADR 0395
     e.t(", (")?;
     appendCTypeName(c, mut e.buf, parameterType(c, method, 0))?;
     e.t(")(uintptr_t)self")?;

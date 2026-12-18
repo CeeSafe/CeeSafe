@@ -217,6 +217,23 @@ r"""Package tests for system libraries in the manifest (ADR 0047), on a copy of 
     one item through both is not N0313, and it prints 8002. clash: N0415 for two whole re-exports with one name, a
     re-export of the package's own item's name and two re-exports of one name by name, and N0312 for a re-export of an
     item that is not public, each at its marked line. hidden: an item frame's dependency keeps is N0311.
+50. test-scope (ADR 0382, the Laravel for Rust port): the tests' `contains` and `Failure` have the names of the
+    library's internal function and public enum, and hide them in the test files only: `check` is clean, `test`
+    passes both tests natively and with `--interp`, and the library still calls its own `contains`. A second test
+    file's `contains` is N0201, and a library file calling the tests' `failure` is N0200.
+51. caller-locations (ADR 0389): app calls its dependency's `@tracksCaller` function, which passes the location on
+    through another: it prints app's `src/main.cee:4:18`, dep's own `dep/src/lib.cee:12:32`, a call in
+    src/console/kernel.cee's function, and `functionName` of dep's and app's functions, in the interpreter, compiled,
+    and built from src/console; the C of two copies of the packages at different paths is byte for byte the same, and
+    holds neither path.
+
+50. taken-patches (ADR 0392, tooling.md §4.1, §4.2): b names x by a path that does not exist; a depends on b and
+    patches x; app depends on a. Without `patches = true` app's `fetch` is N0322; with it, the lock has one x, from
+    a's patch, and `check`, `run --interp` and `build` print x's value. The root's own patch of x wins; two taken
+    patches giving one source are one package, two sources are N0321 naming both; a chain of two takes from the
+    second; a taken patch naming no package of the build is no error; `patches` on a test dependency, on a [patch]
+    entry and not a boolean are N0321; a changed patch in a is N0324 until `fetch`. By git: a's patch path inside its
+    checkout resolves, and one leaving it is N0322.
 
 usage: python3 tools/package_tests.py --compiler out/ceesafec
 """
@@ -1359,6 +1376,151 @@ def dependency_patch(compiler, work, problems):
             problems.append(f"patch: {label}: N0321: {p.returncode} {fetch_codes(p)} {p.stderr[:300]!r}")
 
 
+def taken_patches(compiler, work, problems):
+    """50. A dependency's patches taken by the root with `patches = true` (ADR 0392)."""
+    base = os.path.join(work, "taken-patches")
+    git = ["git", "-c", "user.name=test", "-c", "user.email=test@localhost"]
+
+    def write(path, text):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text)
+
+    def fetch_codes(p):
+        return re.findall(r"error\[(N[0-9]{4})\]", p.stderr)
+
+    def library(directory, name, dependencies="", patch="", source="public fn value() -> i32 => 0;\n"):
+        text = f'[package]\nname = "{name}"\nkind = "library"\n'
+        if dependencies:
+            text += "\n[dependencies]\n" + dependencies
+        if patch:
+            text += "\n[patch]\n" + patch
+        write(os.path.join(directory, "ceesafe.toml"), text)
+        write(os.path.join(directory, "src", "lib.cee"), source)
+
+    for name, value in (("x", "7"), ("x2", "70")):
+        library(os.path.join(base, name), "x", source=f"public fn value() -> i32 => {value};\n")
+    library(os.path.join(base, "b"), "b", 'x = { path = "../nowhere/x" }\n',
+            source="public fn value() -> i32 => x.value() + 1;\n")
+    a_dependencies = 'b = { path = "../b" }\n'
+    library(os.path.join(base, "a"), "a", a_dependencies, 'x = { path = "../x" }\n',
+            source="public fn value() -> i32 => b.value() * 10;\n")
+    app = os.path.join(base, "app")
+    write(os.path.join(app, "src", "main.cee"), "fn main() {\n    Console.writeLine(a.value());\n}\n")
+
+    def manifest(dependencies, rest=""):
+        write(os.path.join(app, "ceesafe.toml"), '[package]\nname = "app"\n\n[dependencies]\n' + dependencies + rest)
+
+    # Without `patches = true`: a's patch is not read, and b's path does not exist.
+    manifest('a = { path = "../a" }\n')
+    p = run([compiler, "fetch"], app)
+    if p.returncode == 0 or fetch_codes(p) != ["N0322"]:
+        problems.append(f"taken patches: without, N0322: {p.returncode} {fetch_codes(p)} {p.stderr[:300]!r}")
+
+    # With it: one x, from a's patch, and the program prints (7 + 1) * 10.
+    manifest('a = { path = "../a", patches = true }\n')
+    p = run([compiler, "fetch"], app)
+    lock = open(os.path.join(app, "ceesafe.lock"), encoding="utf-8").read() if p.returncode == 0 else ""
+    if p.returncode != 0 or lock.count('name = "x"') != 1 or 'source = "path+../x"' not in lock:
+        problems.append(f"taken patches: fetch: {p.returncode} {p.stderr[:300]!r} lock {lock!r}")
+    p = run([compiler, "check"], app)
+    if p.returncode != 0:
+        problems.append(f"taken patches: check: {p.returncode} {p.stderr[:300]!r}")
+    p = run([compiler, "run", "--interp"], app)
+    if p.returncode != 0 or p.stdout.split() != ["80"]:
+        problems.append(f"taken patches: run --interp: {p.returncode} {p.stdout!r} {p.stderr[-300:]!r}")
+    p = run([compiler, "build"], app)
+    exe = os.path.join(app, "out", "app.exe" if WINDOWS else "app")
+    if p.returncode != 0 or run([exe], app).stdout.split() != ["80"]:
+        problems.append(f"taken patches: build: {p.returncode} {p.stderr[-300:]!r}")
+
+    # A changed patch in a: N0324 until `fetch`.
+    library(os.path.join(base, "a"), "a", a_dependencies, 'x = { path = "../x2" }\n',
+            source="public fn value() -> i32 => b.value() * 10;\n")
+    p = run([compiler, "check", "--diagnostics-format=json"], app)
+    if p.returncode == 0 or "N0324" not in p.stdout:
+        problems.append(f"taken patches: changed patch, N0324: {p.returncode} {p.stdout[:300]!r} {p.stderr[:300]!r}")
+    p = run([compiler, "fetch"], app)
+    q = run([compiler, "run", "--interp"], app)
+    if p.returncode != 0 or q.stdout.split() != ["710"]:
+        problems.append(f"taken patches: changed patch, fetched: {p.returncode} {p.stderr[:300]!r} {q.stdout!r}")
+    library(os.path.join(base, "a"), "a", a_dependencies, 'x = { path = "../x" }\n',
+            source="public fn value() -> i32 => b.value() * 10;\n")
+
+    # The root's own patch of x wins over the one it takes.
+    manifest('a = { path = "../a", patches = true }\n', '\n[patch]\nx = { path = "../x2" }\n')
+    p = run([compiler, "fetch"], app)
+    q = run([compiler, "run", "--interp"], app)
+    if p.returncode != 0 or q.stdout.split() != ["710"]:
+        problems.append(f"taken patches: the root's wins: {p.returncode} {p.stderr[:300]!r} {q.stdout!r}")
+
+    # Two taken patches: the same source is one package; two sources are N0321 naming both manifests.
+    for name, target in (("c", "../x"), ("d", "../x2")):
+        library(os.path.join(base, name), name, patch=f'x = {{ path = "{target}" }}\n')
+    manifest('a = { path = "../a", patches = true }\nc = { path = "../c", patches = true }\n')
+    p = run([compiler, "fetch"], app)
+    q = run([compiler, "run", "--interp"], app)
+    if p.returncode != 0 or q.stdout.split() != ["80"]:
+        problems.append(f"taken patches: agreeing: {p.returncode} {p.stderr[:300]!r} {q.stdout!r}")
+    manifest('a = { path = "../a", patches = true }\nd = { path = "../d", patches = true }\n')
+    p = run([compiler, "fetch"], app)
+    if p.returncode == 0 or "N0321" not in fetch_codes(p) or "'a'" not in p.stderr or "'d'" not in p.stderr:
+        problems.append(f"taken patches: disagreeing, N0321: {p.returncode} {fetch_codes(p)} {p.stderr[:400]!r}")
+
+    # A chain: app takes from top, which takes from a; a taken patch naming nothing of the build is no error.
+    library(os.path.join(base, "top"), "top", 'a = { path = "../a", patches = true }\n',
+            'unused = { path = "../nowhere/unused" }\n', source="public fn value() -> i32 => a.value() + 1;\n")
+    manifest('top = { path = "../top", patches = true }\n')
+    write(os.path.join(app, "src", "main.cee"), "fn main() {\n    Console.writeLine(top.value());\n}\n")
+    p = run([compiler, "fetch"], app)
+    q = run([compiler, "run", "--interp"], app)
+    if p.returncode != 0 or q.stdout.split() != ["81"]:
+        problems.append(f"taken patches: chain: {p.returncode} {p.stderr[:300]!r} {q.stdout!r}")
+    write(os.path.join(app, "src", "main.cee"), "fn main() {\n    Console.writeLine(a.value());\n}\n")
+
+    # `patches` on a test dependency, on a [patch] entry, and not a boolean: N0321.
+    for label, dependencies, rest in (
+            ("test dependency", 'a = { path = "../a" }\n', '\n[test-dependencies]\nc = { path = "../c", patches = true }\n'),
+            ("patch entry", 'a = { path = "../a", patches = true }\n', '\n[patch]\nx = { path = "../x2", patches = true }\n'),
+            ("not a boolean", 'a = { path = "../a", patches = "yes" }\n', "")):
+        manifest(dependencies, rest)
+        p = run([compiler, "fetch"], app)
+        if p.returncode == 0 or "N0321" not in fetch_codes(p):
+            problems.append(f"taken patches: {label}, N0321: {p.returncode} {fetch_codes(p)} {p.stderr[:300]!r}")
+
+    # By git: a's patch path inside its checkout; v2's leaves it, N0322.
+    repository, remote = os.path.join(base, "repository"), os.path.join(base, "remote.git")
+    library(os.path.join(repository, "x"), "x", source="public fn value() -> i32 => 5;\n")
+    library(os.path.join(repository, "b"), "b", 'x = { path = "../nowhere/x" }\n',
+            source="public fn value() -> i32 => x.value() + 1;\n")
+    library(os.path.join(repository, "a"), "a", a_dependencies, 'x = { path = "../x" }\n',
+            source="public fn value() -> i32 => b.value() * 10;\n")
+    os.makedirs(remote)
+    run(["git", "init", "-q", "--bare"], remote)
+    run(git + ["init", "-q"], repository)
+    run(git + ["remote", "add", "origin", remote], repository)
+
+    def commit_and_tag(tag):
+        for argv in (["add", "-A"], ["commit", "-qm", tag], ["tag", tag], ["push", "-q", "origin", "HEAD:main", tag]):
+            run(git + argv, repository)
+
+    commit_and_tag("v1")
+    library(os.path.join(repository, "a"), "a", a_dependencies, 'x = { path = "../../x" }\n',
+            source="public fn value() -> i32 => b.value() * 10;\n")
+    commit_and_tag("v2")
+    url = remote.replace("\\", "/")
+    manifest(f'a = {{ git = "{url}", tag = "v1", dir = "a", patches = true }}\n')
+    p = run([compiler, "fetch"], app)
+    q = run([compiler, "run", "--interp"], app)
+    if p.returncode != 0 or q.stdout.split() != ["60"]:
+        problems.append(f"taken patches: git: {p.returncode} {p.stderr[:300]!r} {q.stdout!r}")
+    manifest(f'a = {{ git = "{url}", tag = "v2", dir = "a", patches = true }}\n')
+    p = run([compiler, "fetch"], app)
+    if p.returncode == 0 or fetch_codes(p) != ["N0322"]:
+        problems.append(f"taken patches: git, out of the checkout, N0322: {p.returncode} {fetch_codes(p)} "
+                        f"{p.stderr[:300]!r}")
+
+
 def manifest_targets(compiler, work, problems):
     """36. manifest-targets (ADR 0171): a manifest's table for the system the build is for. A package with different
     `links` under [target.<host>], [target.android] and [target.ios]: `--emit c` lists the host's without --target,
@@ -1818,6 +1980,77 @@ def out_of_memory_setting(compiler, work, problems):
         if "!" in f.read():
             problems.append("out-of-memory: fix added '!' in a library")
     os.remove(os.path.join(words, "src", "extra.cee"))
+
+
+def test_scope(compiler, work, problems):
+    """50. A package's tests have a scope of their own (ADR 0382)."""
+    base = os.path.join(work, "test-scope")
+    shutil.copytree(os.path.join(ROOT, "tests", "packages", "test-scope"), base)
+    p = run([compiler, "check"], base)
+    if p.returncode != 0:
+        problems.append(f"test-scope: check failed: {p.stdout[-600:]}{p.stderr[-600:]}")
+    for extra in ([], ["--interp"]):
+        p = run([compiler, "test"] + extra, base)
+        if p.returncode != 0 or "2 passed, 0 failed" not in p.stdout:
+            problems.append(f"test-scope: test {extra} should pass both tests: {p.returncode} {p.stdout[-600:]!r} "
+                            f"{p.stderr[-300:]!r}")
+    extra_test = os.path.join(base, "tests", "again.cee")
+    with open(extra_test, "w", encoding="utf-8") as f:
+        f.write("fn contains(text: StringView) -> bool => text.length > 0;\n")
+    library = os.path.join(base, "src", "uses.cee")
+    with open(library, "w", encoding="utf-8") as f:
+        f.write("fn uses() -> u32 => failure(1).what;\n")
+    p = run([compiler, "check", "--diagnostics-format=json"], base)
+    try:
+        found = sorted((d["code"], os.path.basename(d["file"])) for d in json.loads(p.stdout)["diagnostics"])
+    except (ValueError, KeyError):
+        found = [p.stdout[:300] + p.stderr[:300]]
+    if p.returncode != 1 or ("N0200", "uses.cee") not in found or not any(
+            code == "N0201" and name in ("again.cee", "helpers.cee") for code, name in found):
+        problems.append(f"test-scope: expected N0201 for the second test 'contains' and N0200 in uses.cee: "
+                        f"{p.returncode} {found}")
+    os.remove(extra_test)
+    os.remove(library)
+
+
+def caller_locations(compiler, work, problems):
+    """51. Locations are relative to the package's root, a dependency's after its name (ADR 0389 §2.1)."""
+    expected = ["src/main.cee:4:18", "dep/src/lib.cee:12:32", "src/main.cee:8:16", "dep.serve", "prune"]
+    copies = []
+    for parent in ("one", os.path.join("two", "deeper path")):
+        base = os.path.join(work, "caller-locations-" + parent.replace(os.sep, "-"), "caller-locations")
+        shutil.copytree(os.path.join(ROOT, "tests", "packages", "caller-locations"), base)
+        copies.append(base)
+    app = os.path.join(copies[0], "app")
+    p = run([compiler, "check"], app)
+    if p.returncode != 0:
+        problems.append(f"caller-locations: check failed: {p.stdout[-600:]}{p.stderr[-600:]}")
+    p = run([compiler, "run", "--interp"], app)
+    if p.returncode != 0 or p.stdout.split() != expected:
+        problems.append(f"caller-locations: run --interp printed {p.stdout!r} ({p.returncode}) {p.stderr[-300:]}")
+    for where in (app, os.path.join(app, "src", "console")):
+        exe = os.path.join(work, "caller-locations.exe" if WINDOWS else "caller-locations")
+        p = run([compiler, "build", "-o", exe], where)
+        if p.returncode != 0:
+            problems.append(f"caller-locations: build in {where} failed: {p.stderr[-600:]}")
+            continue
+        out = run([exe], where).stdout.split()
+        if out != expected:
+            problems.append(f"caller-locations: the program built in {where} printed {out!r}")
+    sources = []
+    for base in copies:
+        out = os.path.join(base, "app", "c")
+        p = run([compiler, "build", "--emit", "c", "-o", out], os.path.join(base, "app"))
+        if p.returncode != 0:
+            problems.append(f"caller-locations: --emit c failed: {p.stderr[-600:]}")
+            return
+        with open(os.path.join(out, "main.c"), "rb") as f:
+            sources.append(f.read())
+    if sources[0] != sources[1]:
+        problems.append("caller-locations: the C of two copies at different paths differs")
+    for base in copies:
+        if os.path.dirname(base).encode() in sources[0]:
+            problems.append(f"caller-locations: the C names the host path {os.path.dirname(base)!r}")
 
 
 def file_private_names(compiler, work, problems):
@@ -2987,15 +3220,18 @@ def main():
         manifest_targets(compiler, work, problems)
         git_subdirectories(compiler, work, problems)
         dependency_patch(compiler, work, problems)
+        taken_patches(compiler, work, problems)
         manifest_frameworks(compiler, work, problems)
         library_build_default(compiler, work, problems)
         polls_from_manifest(compiler, work, problems)
         file_private_names(compiler, work, problems)
+        test_scope(compiler, work, problems)
+        caller_locations(compiler, work, problems)
         test_dependencies(compiler, work, problems)
         out_of_memory_setting(compiler, work, problems)
 
     skipped = " (interface records skipped: FreeBSD keeps none)" if freebsd else ""
-    print(f"package_tests: 44 checks; {len(problems)} problems{skipped}")
+    print(f"package_tests: 45 checks; {len(problems)} problems{skipped}")
     for problem in problems:
         print("  FAIL " + problem)
     sys.exit(1 if problems else 0)

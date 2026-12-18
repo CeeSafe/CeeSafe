@@ -786,7 +786,7 @@ fn codeActions(document: borrow LspDocument, doc: borrow JsonDoc, parameters: u3
     json.startArray()!;
     let diagnostics = compiledDiagnostics(document.compiled);
     for (d in diagnostics.items.view()) {
-        if (d.file != document.file || d.start > end || d.end < start || !d.hasFix) {
+        if (d.file != document.file || d.start > end || d.end < start || !d.hasFix || d.fixFile != d.file) {
             continue;
         }
         json.startObject()!;

@@ -94,6 +94,11 @@ fn checkFloatLiteral(
 
 /// A package function named as a value (FunctionValue, §36.1): its function type.
 fn functionValue(c: borrow mut Checker, function: u32, span: Span) -> Result<u32, AllocError> {
+    if (c.namingFunction) {
+        // `functionName(f<i32>)` (ADR 0389 §2.3): the function is named, not made a value.
+        let voidType = c.types.voidType;
+        return c.expr(HirExpr.FunctionAddress(function), voidType, span.start, span.end);
+    }
     let name = c.hir.functions[function as usize].name;
     let returnType = c.hir.functions[function as usize].returnType;
     let owner = c.hir.functions[function as usize].owner;
@@ -117,11 +122,6 @@ fn functionValue(c: borrow mut Checker, function: u32, span: Span) -> Result<u32
         )?;
     } else if (owner == none() && sameBytes(c.name(name), c.entryName.view())) {
         appendText(mut why, "the program's entry point")?;
-    } else if (syntax.isAsync && !c.asyncAdapter) {
-        appendText(
-            mut why,
-            "an async fn, whose call is a task (§40.1); only an '@effectsOf' parameter takes one, as a closure (§32.5)",
-        )?;
     }
     if (why.length > 0) {
         var message = Vector<u8>.create();
@@ -151,8 +151,30 @@ fn functionValue(c: borrow mut Checker, function: u32, span: Span) -> Result<u32
         c.error(notAFunctionValue(), span.start, span.end, message)?;
         return c.errorResult(span.start, span.end);
     }
+    if (syntax.isAsync && !c.asyncAdapter) {
+        // An async fn is a value of an `async fn(…)` type (ADR 0375 §2.1): a call through it is a task.
+        let asyncType = c.types.asyncFunctionTo(parameters.view(), returnType, asyncEffects())?;
+        recordAsyncValue(c, function, asyncType)?;
+        return c.expr(HirExpr.FunctionAddress(function), asyncType, span.start, span.end);
+    }
     let typ = c.types.functionTo(parameters.view(), returnType, allEffects())?;
+    if (c.hir.functions[function as usize].tracksCaller && !syntax.isAsync) {
+        return trackedFunctionValue(c, function, typ, span); // ADR 0389 §2.2
+    }
     return c.expr(HirExpr.FunctionAddress(function), typ, span.start, span.end);
+}
+
+/// N0298 for an async fn's value where a plain function or closure type is expected (§36.1, ADR 0375 §2.1): its
+/// call is a task, and only an `async fn(…)` type, or an `@effectsOf` parameter (§32.5), takes one.
+fn asyncNotAFunctionValue(c: borrow mut Checker, function: u32, span: Span) -> Result<u32, AllocError> {
+    var message = Vector<u8>.create();
+    appendQuotedName(mut message, c, c.hir.functions[function as usize].name)?;
+    appendText(
+        mut message,
+        " cannot be a function value: it is an async fn, whose call is a task (§40.1); only an 'async fn(…)' type, or an '@effectsOf' parameter as a closure (§32.5), takes one (type-system.md §36.1)",
+    )?;
+    c.error(notAFunctionValue(), span.start, span.end, message)?;
+    return c.errorResult(span.start, span.end);
 }
 
 /// A call through a CeeSafe function value (CheckFunctionValueCall): the callee is the first argument.
@@ -187,6 +209,13 @@ fn checkFunctionValueCall(c: borrow mut Checker, callee: u32, arguments: Range, 
         return c.errorResult(span.start, span.end);
     }
     let list = c.hir.list(values.view())?;
+    if (info.asyncFunction) {
+        // A call through an `async fn(…)` value is a task (ADR 0375 §2.1): awaited, run or spawned, as a named
+        // async fn's call.
+        let method = asyncFunctionCallMethod(c, t)?;
+        checkTaskCall(c, method, span)?;
+        return c.expr(HirExpr.Call(method, list), info.result, span.start, span.end);
+    }
     return c.expr(HirExpr.BuiltinCall(bfCallFunction(), list), info.result, span.start, span.end);
 }
 

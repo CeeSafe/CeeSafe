@@ -1,0 +1,97 @@
+// ADR 0390 §2.2, §2.3: civil dates in the proleptic Gregorian calendar, years -9999 to 9999.
+fn show(d: Date) {
+    let day = d.weekday();
+    let n = d.daysSinceEpoch();
+    let y = d.dayOfYear();
+    Console.writeLine($"{d} {day} {n} {y}");
+}
+
+fn main() {
+    show(Date.of(1970, 1, 1)!);
+    show(Date.of(2000, 1, 1)!);
+    show(Date.of(0, 1, 1)!);
+    show(Date.of(-44, 3, 15)!);
+    show(Date.of(-9999, 1, 1)!);
+    show(Date.of(9999, 12, 31)!);
+    show(Date.of(2024, 12, 31)!);
+    Console.writeLine(Date.of(2000, 2, 29).isSome());
+    Console.writeLine(Date.of(2024, 2, 29).isSome());
+    Console.writeLine(Date.of(1900, 2, 29).isNull());
+    Console.writeLine(Date.of(2100, 2, 29).isNull());
+    Console.writeLine(Date.of(2026, 4, 31).isNull());
+    Console.writeLine(Date.of(2026, 13, 1).isNull());
+    Console.writeLine(Date.of(10000, 1, 1).isNull());
+    Console.writeLine(Date.fromDaysSinceEpoch(2932897).isNull());
+    Console.writeLine(Date.fromDaysSinceEpoch(-4371588).isNull());
+    // Round trips, in steps of 997 days over the whole range, and every day of 1969 to 1971.
+    var days: i64 = -4371587;
+    var failures: u32 = 0;
+    while (days <= 2932896) {
+        let d = Date.fromDaysSinceEpoch(days)!;
+        if (d.daysSinceEpoch() != days || Date.of(d.year(), d.month(), d.day())! != d) {
+            failures += 1;
+        }
+        days += 997;
+    }
+    var day = Date.of(1969, 1, 1)!;
+    var previous = day.daysSinceEpoch() - 1;
+    while (day.year() < 1972) {
+        if (day.daysSinceEpoch() != previous + 1) {
+            failures += 1;
+        }
+        previous = day.daysSinceEpoch();
+        day = day.plusDays(1);
+    }
+    Console.writeLine(failures);
+    let end = Date.of(2026, 1, 31)!;
+    let monthLater = end.plusMonths(1);
+    let leap = Date.of(2028, 2, 29)!;
+    let yearLater = leap.plusYears(1);
+    let back = end.plusMonths(-14);
+    Console.writeLine($"{monthLater} {yearLater} {back}");
+    let d = Date.of(2026, 10, 5)!;
+    let nextMonday = d.next(Weekday.Monday);
+    let lastFriday = d.previous(Weekday.Friday);
+    let first = d.firstOfMonth();
+    let last = Date.of(2028, 2, 3)!.lastOfMonth();
+    Console.writeLine($"{nextMonday} {lastFriday} {first} {last}");
+    Console.writeLine(d.daysUntil(Date.of(2026, 12, 25)!));
+    Console.writeLine(d.compare(Date.of(2026, 10, 6)!));
+    Console.writeLine(Date.of(9999, 12, 31)!.checkedPlusDays(1).isNull());
+    Console.writeLine(Date.parse("2026-10-05")! == d);
+    Console.writeLine(Date.parse("2026-1-05").isNull());
+    Console.writeLine(Date.daysInMonth(2024, 2) + Date.daysInMonth(2026, 13));
+    Console.writeLine(Weekday.Sunday.daysFromSunday() + Weekday.Saturday.daysFromSunday());
+    let w = Weekday.Monday.plus(-1);
+    let v = Weekday.fromDaysFromSunday(0)!;
+    Console.writeLine($"{w} {v}");
+    Console.writeLine(Weekday.Wednesday.plus(15).shortName());
+}
+// expect-stdout: 1970-01-01 Thursday 0 1
+// expect-stdout: 2000-01-01 Saturday 10957 1
+// expect-stdout: 0000-01-01 Saturday -719528 1
+// expect-stdout: -0044-03-15 Thursday -735525 75
+// expect-stdout: -9999-01-01 Monday -4371587 1
+// expect-stdout: 9999-12-31 Friday 2932896 365
+// expect-stdout: 2024-12-31 Tuesday 20088 366
+// expect-stdout: true
+// expect-stdout: true
+// expect-stdout: true
+// expect-stdout: true
+// expect-stdout: true
+// expect-stdout: true
+// expect-stdout: true
+// expect-stdout: true
+// expect-stdout: true
+// expect-stdout: 0
+// expect-stdout: 2026-02-28 2029-02-28 2024-11-30
+// expect-stdout: 2026-10-12 2026-10-02 2026-10-01 2028-02-29
+// expect-stdout: 81
+// expect-stdout: -1
+// expect-stdout: true
+// expect-stdout: true
+// expect-stdout: true
+// expect-stdout: 29
+// expect-stdout: 6
+// expect-stdout: Sunday Sunday
+// expect-stdout: Thu

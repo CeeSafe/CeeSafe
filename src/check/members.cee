@@ -896,7 +896,8 @@ fn noMemberTypeArguments(c: borrow mut Checker, member: u32, span: Span) -> Resu
 }
 
 /// `o.isSome()` and `o.isNull()` (ADR 0072 §2.2): `o != null` and `o == null`, reading `o` through a shared borrow,
-/// so it is not consumed; `o.asBorrow()` and `o.asBorrowMut()`, optional borrows (ADR 0074 §2.5). Other methods are
+/// so it is not consumed; `o.asBorrow()` and `o.asBorrowMut()`, optional borrows (ADR 0074 §2.5); `o.take()`, the
+/// value moved out of a mutable place that is left null (ADR 0379). Other methods are
 /// N0234, with a hint naming these, `??` and `match`.
 fn checkOptionalMethod(
     c: borrow mut Checker,
@@ -914,7 +915,8 @@ fn checkOptionalMethod(
     let isNull = sameText(c.name(memberIdent.symbol), "isNull");
     let asBorrow = sameText(c.name(memberIdent.symbol), "asBorrow");
     let asBorrowMut = sameText(c.name(memberIdent.symbol), "asBorrowMut");
-    if (!isSome && !isNull && !asBorrow && !asBorrowMut) {
+    let take = sameText(c.name(memberIdent.symbol), "take");
+    if (!isSome && !isNull && !asBorrow && !asBorrowMut && !take) {
         var message = Vector<u8>.create();
         appendText(mut message, "an optional ")?;
         appendQuotedType(mut message, c, option)?;
@@ -922,7 +924,7 @@ fn checkOptionalMethod(
         appendQuotedName(mut message, c, memberIdent.symbol)?;
         appendText(
             mut message,
-            "; it has 'isSome()', 'isNull()', 'asBorrow()', 'asBorrowMut()' and 'okOr(e)', 'o ?? fallback' gives the value or a fallback, and 'match' the rest (type-system.md §22.1)",
+            "; it has 'isSome()', 'isNull()', 'asBorrow()', 'asBorrowMut()', 'take()' and 'okOr(e)', 'o ?? fallback' gives the value or a fallback, and 'match' the rest (type-system.md §22.1)",
         )?;
         c.error(notAStruct(), memberIdent.start, memberIdent.end, message)?;
         checkArgumentsLoosely(c, arguments)?;
@@ -937,6 +939,17 @@ fn checkOptionalMethod(
         return c.errorResult(span.start, span.end);
     }
     let receiverSpan = Span { start: c.hir.exprSpans[receiver as usize].start, end: memberIdent.start };
+    if (take) {
+        // `o.take()`: `replace(mut o, null)`, the value moved out and the place left null (ADR 0379 §2.3).
+        let place = optionalReference(c, receiver, true, receiverSpan)?;
+        if (place == none()) {
+            return c.errorResult(span.start, span.end);
+        }
+        let empty = c.expr(HirExpr.EnumValue(variantAt(c, option, 0), emptyRange()), option, span.start, span.end)?;
+        let values = [place, empty];
+        let list = c.hir.list(values[..])?;
+        return c.expr(HirExpr.BuiltinCall(bfReplace(), list), option, span.start, span.end);
+    }
     if (asBorrow || asBorrowMut) {
         // `o.asBorrow()`: `borrow T?`; `o.asBorrowMut()`: `(borrow mut T)?` (ADR 0074 §2.5).
         let lent = optionalReference(c, receiver, asBorrowMut, receiverSpan)?;

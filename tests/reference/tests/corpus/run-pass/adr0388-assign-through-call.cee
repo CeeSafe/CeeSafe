@@ -1,0 +1,48 @@
+// ADR 0388: an assignment's target may start at a reference a call returns: the write goes through it, the call is
+// made before the right-hand side, and the reference lasts until the end of the statement.
+struct Counts {
+    bytes: u64;
+    rows: [u32; 3];
+}
+
+struct Guard {
+    counts: Counts;
+    calls: u32;
+
+    fn data(borrow mut this) -> borrow mut Counts {
+        this.calls += 1;
+        return borrow mut this.counts;
+    }
+
+    fn rows(borrow mut this) -> SliceMut<u32> => borrow mut this.counts.rows[..];
+
+    fn find(borrow mut this, present: bool) -> (borrow mut Counts)? =>
+        if (present) Some(borrow mut this.counts) else null;
+}
+
+fn bump(g: borrow mut Guard) -> u64? {
+    g.find(true)?.bytes += 100;
+    g.find(false)?.bytes += 1000;
+    return Some(g.counts.bytes);
+}
+
+fn main() {
+    var g = Guard { counts: Counts { bytes: 0, rows: [0, 0, 0] }, calls: 0 };
+    g.data().bytes = 5;
+    g.data().bytes += 2;
+    g.data().rows[1] = 9;
+    g.rows()[2] = 4;
+    Console.writeLine(g.counts.bytes);
+    Console.writeLine(g.counts.rows[1]);
+    Console.writeLine(g.counts.rows[2]);
+    Console.writeLine(g.calls);
+    let total = bump(mut g);
+    Console.writeLine(total.isNull());
+    Console.writeLine(g.counts.bytes);
+}
+// expect-stdout: 7
+// expect-stdout: 9
+// expect-stdout: 4
+// expect-stdout: 3
+// expect-stdout: true
+// expect-stdout: 107

@@ -1,0 +1,16 @@
+// An async fn given an `async fn(…)` type with an effect list must have no other effects (ADR 0375 §2.1, §36.3).
+
+async fn grows(v: u32) -> u32 {
+    var items = Vector<u32>.create();
+    items.push(v)!;
+    return truncate<u32>(items.length);
+}
+
+async fn work() -> u32 {
+    let q: @effects(suspend) async fn(u32) -> u32 = grows; // error[N0295]
+    return await q(2);
+}
+
+fn main() {
+    Console.writeLine(Async.run(work()));
+}

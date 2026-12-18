@@ -1,0 +1,6 @@
+// A file below src/: its location names the path from the package's root.
+
+@tracksCaller
+fn schedule() -> Location => Location.caller();
+
+fn prune() {}

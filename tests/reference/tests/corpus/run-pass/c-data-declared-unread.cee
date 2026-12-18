@@ -1,0 +1,20 @@
+// C data that a program declares and never reads (ADR 0080 §3.2), as a dependency's `extern "C"` block does: the
+// program runs, natively and in the interpreter, which stops only at a read of one. It stopped before `main` (exit
+// status 70), so every test of a package that used such a dependency ended under `ceesafec test --interp`.
+@header("limits.h")
+extern "C" {
+    const INT_MAX: i32;
+}
+
+static GREETING: StringView = "hello";
+
+/// Reads the C data: never called here.
+fn largest() -> i32 => INT_MAX;
+
+fn main() {
+    Console.writeLine(GREETING);
+    if (GREETING.length == 0) {
+        Console.writeLine(largest());
+    }
+}
+// expect-stdout: hello

@@ -65,7 +65,7 @@ ceesafec <command> [options] <file.cee>... [<file.c>...] [-- <program arguments>
 
 | Option | Argument | What it does | Default |
 |---|---|---|---|
-| `--dump-ast` | none | Prints the syntax tree of each file on standard output. | off |
+| `--dump-ast` | none, `=json` or `=sexpr` | Prints the syntax tree of each file on standard output. With `=json`, one JSON document with positions and doc comments, the specified form for tools (tooling.md §13); without it, S-expressions for the compiler's own tests, which may change. | off |
 | `--diagnostics-format` | `text` or `json` | Chooses how diagnostics are printed: as text on standard error, or as one JSON document on standard output. | `text` |
 | `--offline` | none | In a package, uses only the dependencies that are already fetched, and never runs `git`. | off |
 

@@ -1,0 +1,9 @@
+// ADR 0383: text orders against text only; other views have no ordering operators, and call `compare`.
+fn main() {
+    let v: StringView = "a";
+    let bytes = v.bytes();
+    let n: u8 = 1;
+    let a = bytes < bytes; // error[N0207]
+    let b = v < n;         // error[N0207]
+    let c = v + v;         // error[N0207]
+}

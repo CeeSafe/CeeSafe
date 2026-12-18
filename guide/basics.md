@@ -145,7 +145,7 @@ and `i64`.
 |---|---|---|
 | `+ - * / %` | integers, floats | integer overflow stops the program; so does dividing by zero |
 | `& \| ^ << >>` | unsigned integers | a shift by the width or more stops the program |
-| `== != < <= > >=` | integers, floats, `bool` (`==`, `!=`), text (`==`, `!=`) | |
+| `== != < <= > >=` | integers, floats, text (`StringView`, `String`: bytes in order), `bool` (`==`, `!=`) | |
 | `== !=` | enums without payloads; arrays and slices of integers, `bool` or such enums | compare the elements |
 | `&& \|\| !` | `bool` | `&&` and `\|\|` short-circuit |
 | `??` | an optional and a fallback | `o ?? d`: `o`'s value, or `d` when `o` is `null` |
@@ -307,8 +307,9 @@ A constant is evaluated at compile time. An overflow there is a compile error ra
 A constant may be an array of numbers (floats included), bools, text or plain structs: `const LIMITS: [f64; 3] =
 [1.0, 60.0, 3600.0];`. A use of a constant is its value, a copy; a table that a function returns as a slice is a
 `static`, which has one address: `static NAMES: [StringView; 2] = ["cid", "name"];` and
-`fn names() -> Slice<static, StringView> => NAMES[..];`. A slice of an array literal cannot be returned, since the
-literal is a temporary.
+`fn names() -> Slice<static, StringView> => NAMES[..];`. A literal whose elements are all constants is such static data
+too, with no name, so a slice of it can be returned: `fn hidden() -> Slice<static, StringView> => ["password",
+"token"][..];` (ADR 0385). A literal with any other element is a temporary, and a slice of it cannot be returned.
 
 A constant may be text, and in a constant or a static `+` joins constant text, so a prefix is written once:
 

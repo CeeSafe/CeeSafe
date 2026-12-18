@@ -15,7 +15,7 @@ async fn work() -> Result<void, Fail> {
 async fn sets() -> Result<void, Fail> {
     return await Async.tasks(4, Fail.NoMemory, async (set) => {
         await set.spawnIsolatedBound("250", Fail.Crashed, async move () => await work())?; // error[N0205]
-        await set.spawnIsolatedBound(250, Fail.Crashed, work)?;                            // error[N0209] // error[N0298]
+        await set.spawnIsolatedBound(250, Fail.Crashed, work)?;                            // error[N0209]
         return Ok();
     });
 }

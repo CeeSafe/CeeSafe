@@ -1,0 +1,41 @@
+// A closure whose only use of an outer local is in a template's hole (`$"{path}"`, `String.format("{path}")`)
+// captures it: the scan that decides whether a closure needs an environment reads the holes too. Without it the
+// closure was first made without one, and its hole named one of the closure's own locals (N0250 and N0240 on
+// `format_run__`, or a wrong value), depending on where the captured local stood among the function's.
+struct Failure {
+    message: String;
+}
+
+fn failed(text: Result<String, AllocError>) -> Failure => match (text) {
+    Ok(t) => Failure { message: t },
+    Err(_) => Failure { message: String.create() },
+};
+
+fn decode(command: u8, path: StringView, bytes: Vector<u8>) -> Result<String, Failure> {
+    return String.fromUtf8(bytes).mapErr((e) => failed(String.format($"{path} isn't UTF-8 ({command})")));
+}
+
+fn decodeTemplate(first: u8, second: u8, path: StringView, bytes: Vector<u8>) -> Result<String, Failure> {
+    return String.fromUtf8(bytes).mapErr((e) => failed(String.format("{path}: {first} {second}")));
+}
+
+fn main() {
+    var bad = Vector<u8>.create();
+    bad.push(0xFF)!;
+    match (decode(7, "a.txt", bad)) {
+        Ok(_) => { Console.writeLine("decoded"); }
+        Err(f) => { Console.writeLine(f.message.view()); }
+    }
+    var worse = Vector<u8>.create();
+    worse.push(0xFE)!;
+    match (decodeTemplate(1, 2, "b.txt", worse)) {
+        Ok(_) => { Console.writeLine("decoded"); }
+        Err(f) => { Console.writeLine(f.message.view()); }
+    }
+    let name = "c.txt";
+    let show = (n: i32) => Console.writeLine($"{name}: {n}");
+    show(3);
+}
+// expect-stdout: a.txt isn't UTF-8 (7)
+// expect-stdout: b.txt: 1 2
+// expect-stdout: c.txt: 3

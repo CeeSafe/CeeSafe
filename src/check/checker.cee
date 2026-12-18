@@ -67,7 +67,8 @@ fn builtinArrayFrom() -> u32 => 36; // ADR 0198 §2.2
 fn builtinSecret() -> u32 => 37;    // ADR 0197 §2.2
 fn builtinTypeId() -> u32 => 38;    // ADR 0362
 fn builtinTypeName() -> u32 => 39;
-fn builtinCount() -> u32 => 40;
+fn builtinNameOfFunction() -> u32 => 40; // ADR 0389 §2.3
+fn builtinCount() -> u32 => 41;
 
 // BuiltinFunction members are in src/hir/builtins.cee (generated); only ConsoleWrite (0) and ConsoleWriteLine (1)
 // print by name (HirPrinter.BuiltinName).
@@ -102,6 +103,7 @@ struct Checker {
     noFloat: bool;                       // --no-float (type-system.md §35.9)
     packageItems: Map<Word, Entity>;     // every package's own items, by packageKey (0 the root)
     fileItems: Map<Word, Entity>;        // each file's private items, by fileKey (ADR 0230)
+    testItems: Map<Word, Entity>;        // the test scope: test files' items that are not private, by packageKey (ADR 0382)
     privateItems: Map<Word, Entity>;     // the first private item of each name, by packageKey: for N0296 (ADR 0230)
     coreItems: Map<Word, Entity>;
     ownTupleNames: bool; // a program declares a struct named Tuple2 to Tuple6: types are shown by their names (ADR 0285)
@@ -155,6 +157,7 @@ struct Checker {
     /// referent, a type argument), where a type parameter that is `void` in an instance has no value (ADR 0213).
     typeDepth: u32;
     dynTables: Vector<DynTable>;
+    asyncValues: Vector<AsyncFunctionValue>; // async fns converted to `async fn(…)` values (ADR 0375 §2.1)
     closureContexts: Vector<ClosureContext>; // the closures being checked, outermost first
     asyncScopes: Vector<AsyncScopeContext>;  // the `Async.scope` bodies being checked, outermost first (§40.5)
     copyCaptures: bool;                      // a spawned child is being checked: its Copy captures are values (ADR 0033)
@@ -306,9 +309,14 @@ struct Checker {
     pendingCount: usize;              // how many still wait
     completingDepth: u32;             // the instantiation depth of the functions being declared for a use
     typeWeights: Map<Word, Word>;     // by type: how many types and members it is made of (typeWeight), once known
-    weightCuts: u32;                  // how often typeWeight met a type inside itself: a count made across one is partial
     typeIds: Vector<TypeIdEntry>;     // the program's type ids, in the order they were first asked for (ADR 0362)
     anyTemplate: u32;                 // lib/core's `impl<T> Any for T` (c.implTemplates), or none before it is read
+    /// The calls of `@tracksCaller` functions (ADR 0389 §2.2), each given its location once the bodies are checked.
+    callSites: Vector<CallSite>;
+    /// `functionName(f)` is reading its argument (ADR 0389 §2.3): a function is named, not made a value.
+    namingFunction: bool;
+    /// The functions that stand for a `@tracksCaller` function named as a value (trackedFunctionValue).
+    trackedValues: Vector<u32>;
 
     fn letKeywordOf(borrow this, local: u32) -> u32 {
         for (k in this.letKeywords.view()) {
@@ -379,8 +387,19 @@ struct Checker {
 
     // ---- Expressions in the HIR ----
 
-    fn expr(borrow mut this, node: HirExpr, typ: u32, start: u32, end: u32) -> Result<u32, AllocError> =>
-        this.hir.addExpr(node, typ, start, end);
+    fn expr(borrow mut this, node: HirExpr, typ: u32, start: u32, end: u32) -> Result<u32, AllocError> {
+        let e = this.hir.addExpr(node, typ, start, end)?;
+        match (node) {
+            HirExpr.Call(callee, _) => {
+                if (this.hir.functions[callee as usize].tracksCaller) {
+                    // Where it is written, and in which function's body, for passCallerLocations (ADR 0389).
+                    this.callSites.push(CallSite { expr: e, file: this.file, function: this.function })?;
+                }
+            }
+            _ => {}
+        }
+        return Ok(e);
+    }
 
     fn errorResult(borrow mut this, start: u32, end: u32) -> Result<u32, AllocError> {
         let error = this.types.error;
@@ -550,9 +569,12 @@ struct Checker {
         attributes: Range,
         parameters: Range,
         result: u32,
+        isAsync: bool,
         span: Span,
     ) -> Result<u32, AllocError> {
-        let effects = functionTypeEffects(this, attributes)?;
+        let listed = functionTypeEffects(this, attributes)?;
+        // An `async fn(…)` without a list suspends and allocates (ADR 0375 §2.1).
+        let effects = if (isAsync && attributes.count == 0) asyncEffects() else listed;
         var types = Vector<u32>.create();
         var bottom = false;
         for (k in 0..parameters.count) {
@@ -584,6 +606,9 @@ struct Checker {
             )?;
             this.error(returnSourceMismatch(), resultSpan.start, resultSpan.end, message)?;
             return Ok(this.types.error);
+        }
+        if (isAsync) {
+            return this.types.asyncFunctionTo(types.view(), resultType, effects);
         }
         return this.types.functionTo(types.view(), resultType, effects);
     }
@@ -719,8 +744,8 @@ struct Checker {
             }
             TypeNode.Missing => { return Ok(this.types.error); }
             TypeNode.Constant(_) => { return valueForType(this, span); } // ADR 0083 §2.4
-            TypeNode.Function(attributes, parameters, result) => {
-                return this.resolveFunctionType(attributes, parameters, result, span);
+            TypeNode.Function(attributes, parameters, result, isAsync) => {
+                return this.resolveFunctionType(attributes, parameters, result, isAsync, span);
             }
             TypeNode.Dyn(interfaceType, mutable, send) => {
                 return resolveDynType(this, interfaceType, mutable, send, span, dynAllowed);

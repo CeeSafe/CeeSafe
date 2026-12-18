@@ -1,0 +1,17 @@
+// ADR 0388: the reference a call returns is held from before the right-hand side to the end of the statement, so a
+// right-hand side that borrows the same receiver again conflicts with it (`+=` borrows once).
+struct Counts {
+    bytes: u64;
+}
+
+struct Guard {
+    counts: Counts;
+
+    fn data(borrow mut this) -> borrow mut Counts => borrow mut this.counts;
+}
+
+fn main() {
+    var g = Guard { counts: Counts { bytes: 0 } };
+    g.data().bytes = g.data().bytes + 1; // error[N0241]
+    g.data().bytes += 1;
+}

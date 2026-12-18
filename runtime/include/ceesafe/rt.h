@@ -56,6 +56,15 @@ typedef uint32_t cee_usize;
 #pragma GCC optimize("no-optimize-crc")
 #endif
 
+/* gcc's -fdevirtualize, on at -O2, is for C++'s virtual calls, which C has none of; but its IPA analysis asks of each
+   pointer argument whether its type contains a polymorphic type, walking the type's fields without remembering what it
+   has seen. An async function's frame holds the frames of the functions it awaits, by value, so that walk is as long
+   as every path through those frames (millions of fields for a web server's handler): a package's test program spent
+   most of an hour there. Turning it off loses nothing in C; clang has no such pass. */
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC optimize("no-devirtualize")
+#endif
+
 /* GCC's -Wmaybe-uninitialized (in -Wall at -O1 and above) is a heuristic, and the generated C trips it where nothing is
  * uninitialised: an enum value is a struct with a union, built by a compound literal that names one member, and copying
  * it copies the others' bytes, which C leaves indeterminate and never reads (c-backend.md §2). CeeSafe's own checker has
@@ -1287,6 +1296,16 @@ uint32_t ceesafe_float_text(uint64_t bits, uint32_t width, uint8_t *out);
 static inline void cee_check_str_range(cee_str text, uint64_t low, uint64_t high, const cee_loc *loc) {
     cee_check_range(low, high, text.len, loc);
     if (!cee_str_boundary(text, low) || !cee_str_boundary(text, high)) ceesafe_panic(CEE_PANIC_STR_BOUNDARY, *loc);
+}
+
+/* The byte order of two texts (ADR 0383): negative, zero or positive, the shorter of two first when one begins the
+   other. */
+static inline int32_t ceesafe_str_cmp(cee_str a, cee_str b) {
+    uint64_t n = a.len < b.len ? a.len : b.len;
+    for (uint64_t i = 0; i < n; i++) {
+        if (a.ptr[i] != b.ptr[i]) return (uint8_t)a.ptr[i] < (uint8_t)b.ptr[i] ? -1 : 1;
+    }
+    return a.len < b.len ? -1 : (a.len > b.len ? 1 : 0);
 }
 
 static inline bool ceesafe_str_eq(cee_str a, cee_str b) {

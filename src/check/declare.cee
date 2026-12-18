@@ -68,7 +68,8 @@ fn builtinName(k: u32) -> StringView => match (k) {
     36 => "arrayFrom",
     37 => "Secret",
     38 => "typeId",
-    _ => "typeName",
+    39 => "typeName",
+    _ => "functionName",
 };
 
 /// The names the reference interns while declaring the built-in items (DeclareAllocError, DeclareIoError,
@@ -149,6 +150,7 @@ fn checkProgramWith(
         noFloat: noFloat,
         packageItems: Map<Word, Entity>.create(),
         fileItems: Map<Word, Entity>.create(),
+        testItems: Map<Word, Entity>.create(),
         privateItems: Map<Word, Entity>.create(),
         coreItems: Map<Word, Entity>.create(),
         ownTupleNames: false,
@@ -199,6 +201,7 @@ fn checkProgramWith(
         dynAllowed: false,
         typeDepth: 0,
         dynTables: Vector<DynTable>.create(),
+        asyncValues: Vector<AsyncFunctionValue>.create(),
         closureContexts: Vector<ClosureContext>.create(),
         asyncScopes: Vector<AsyncScopeContext>.create(),
         copyCaptures: false,
@@ -346,9 +349,11 @@ fn checkProgramWith(
         pendingCount: 0,
         completingDepth: 0,
         typeWeights: Map<Word, Word>.create(),
-        weightCuts: 0,
         typeIds: Vector<TypeIdEntry>.create(),
         anyTemplate: none(),
+        callSites: Vector<CallSite>.create(),
+        namingFunction: false,
+        trackedValues: Vector<u32>.create(),
     };
     // The constructor: the builtins' names, `this`, and a scratch frame's two parts.
     for (k in 0..builtinCount()) {
@@ -465,8 +470,9 @@ fn checkProgramWith(
             isRecordedHere(c, truncate<u32>(f))) {
             // A recorded package's body that makes what a record cannot hold makes its record opaque.
             let tables = c.dynTables.length;
+            let values = c.asyncValues.length;
             checkFunctionBody(mut c, truncate<u32>(f))?;
-            if (madeOpaque(c, tables)) {
+            if (madeOpaque(c, tables) || c.asyncValues.length != values) {
                 let file = c.hir.functions[f].file;
                 markOpaque(mut c, file)?;
             }
@@ -511,6 +517,7 @@ fn checkProgramWith(
     warnUnusedResults(mut c)?;       // ADR 0105
     warnUnfinishedAppenders(mut c)?; // ADR 0217 §7.2
     warnCopiedChanges(mut c)?;       // ADR 0113
+    passCallerLocations(mut c)?;     // ADR 0389 §2.2: after every body, before anything reads a call's arguments
     foldStatics(mut c)?;
     finishFunctionFacts(mut c)?;
     finishAtomicStructs(mut c);
@@ -573,7 +580,8 @@ fn isDeclared(c: borrow Checker, symbol: u32) -> bool => isDeclaredAs(c, symbol,
 /// Would an item named `symbol`, `private` or not, declared in the current file be a second one (N0201)? A
 /// package's items share one scope, and each file's private items have one of their own (ADR 0230): a private item
 /// meets the package's items of its own file and its file's private ones; any other meets the package's items and
-/// the current file's private ones. The entry function's name keeps one scope in a package, private or not.
+/// the current file's private ones. The entry function's name keeps one scope in a package, private or not. In a test
+/// file, the test scope stands for the package's items (ADR 0382).
 fn isDeclaredAs(c: borrow Checker, symbol: u32, isPrivate: bool) -> bool {
     let key = Word { value: symbol as u64 };
     if (isLibraryFile(c)) {
@@ -583,7 +591,10 @@ fn isDeclaredAs(c: borrow Checker, symbol: u32, isPrivate: bool) -> bool {
     // finds its own (packageItem looks in the package first; a library file only in the libraries). So a name added
     // to lib/core or lib/std is not a source change (ADR 0075 §5).
     let package = currentPackage(c);
-    let shared = foundEntity(c.packageItems, packageKey(package, symbol));
+    let shared = if (isTestScopeFile(c, c.file)) foundEntity(c.testItems, packageKey(package, symbol)) else foundEntity(
+        c.packageItems,
+        packageKey(package, symbol),
+    );
     let isShared = match (shared) {
         Entity.None => false,
         _ => true,
@@ -632,6 +643,9 @@ fn ownItem(c: borrow mut Checker, symbol: u32, entity: Entity) -> Result<void, A
         if (c.privateItems.find(packageKey(package, symbol)) == null) {
             c.privateItems.put(packageKey(package, symbol), entity)?;
         }
+        c.packageSymbols.put(key, key)?;
+    } else if (isTestScopeFile(c, c.file) && !isEntryName(c, symbol)) {
+        c.testItems.put(packageKey(currentPackage(c), symbol), entity)?; // the test scope (ADR 0382)
         c.packageSymbols.put(key, key)?;
     } else {
         c.packageItems.put(packageKey(currentPackage(c), symbol), entity)?;
@@ -950,6 +964,9 @@ fn declareFunctionCore(c: borrow mut Checker, f: u32, owner: u32, environment: R
         }
         let local = c.hir.addLocal(function, id.symbol, t, false, true, id.start, id.end)?;
         c.hir.functions[function as usize].parameters.push(local)?;
+    }
+    if (!decl.isExtern && hasAttributeNamed(c, decl.attributes, "tracksCaller")) {
+        declareCallerParameter(c, function)?; // ADR 0389 §2.2
     }
     resolveFlows(c, f, function, owner)?;
     return Ok(function);

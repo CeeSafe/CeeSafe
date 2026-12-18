@@ -1,0 +1,11 @@
+// ADR 0378: `drop`, `using`, `own` and `where` stay keywords after `struct`, `enum` and `interface`, so no item is
+// named by them; `own` before a type is still no type.
+struct drop { // error[N0100]
+    x: u32;
+}
+
+enum where { // error[N0100]
+    A,
+}
+
+fn f(t: own String) {} // error[N0105]

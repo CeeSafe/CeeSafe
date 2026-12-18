@@ -1,0 +1,46 @@
+// ADR 0389 §2.1: `Location.here()` is the location of that call, a constant of lib/core's `Location`: its file (the
+// path given to the compiler, here the corpus's), line and column (from 1, as diagnostics count them). A Location is
+// Copy, `Send` and `Share`, compared with `==`, kept in a struct without a region parameter, and shown by `write` and
+// in an interpolated string.
+
+struct Entry {
+    at: Location;
+    label: String;
+}
+
+fn here() -> Location => Location.here();
+
+fn main() {
+    let a = Location.here();
+    Console.writeLine($"{a}");
+    Console.writeLine(a.file());
+    Console.writeLine(a.line());
+    Console.writeLine(a.column());
+    let pair = [Location.here(), Location.here()];
+    let b = pair[0];
+    let c = pair[1];
+    Console.writeLine($"{b} {c}");
+    let same = here() == here();
+    let different = b == c;
+    Console.writeLine($"{same} {different}");
+    let entry = Entry { at: here(), label: String.from("entry")! };
+    Console.writeLine($"{entry.label} {entry.at}");
+    var buffer = [0u8; 64];
+    var w = TextWriter.create(mut buffer[..]);
+    entry.at.write(mut w);
+    Console.writeLine(StringView.fromUtf8(w.written()) ?? "?");
+    let file = entry.at.file(); // static text: it outlives the entry
+    let handle = Thread.spawn(move () => a.line() + c.column())!;
+    Console.writeLine(handle.join());
+    Console.writeLine(file);
+}
+// expect-stdout: run-pass/adr0389-location-here.cee:14:13
+// expect-stdout: run-pass/adr0389-location-here.cee
+// expect-stdout: 14
+// expect-stdout: 13
+// expect-stdout: run-pass/adr0389-location-here.cee:19:17 run-pass/adr0389-location-here.cee:19:34
+// expect-stdout: true false
+// expect-stdout: entry run-pass/adr0389-location-here.cee:11:26
+// expect-stdout: run-pass/adr0389-location-here.cee:11:26
+// expect-stdout: 48
+// expect-stdout: run-pass/adr0389-location-here.cee

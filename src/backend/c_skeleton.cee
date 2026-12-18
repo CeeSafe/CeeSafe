@@ -418,6 +418,8 @@ fn appendStaticName(c: borrow Checker, out: borrow mut Vector<u8>, item: u32) ->
             !c.fileIsLibrary[entry.file as usize] &&
             isPrivateVisibility(c.front.ast.items[entry.item as usize].visibility)) {
             appendPrivateMark(out, entry.file)?;
+        } else if (entry.hir == item && entry.item != none()) {
+            appendTestMark(c, out, entry.file)?;
         }
     }
     for (b in c.name(c.hir.statics[item as usize].name)) {

@@ -10,6 +10,19 @@ fn typeNamedInExpression(c: borrow Checker, symbol: u32) -> u32 {
     return environmentType(c, symbol);
 }
 
+/// `i64.f(…)`: a primitive type's name before `.` in an expression, where it names no local and no item (ADR 0384).
+fn primitiveTypeNamedInExpression(c: borrow Checker, symbol: u32) -> u32 {
+    let name = c.name(symbol);
+    let primitive = sameText(name, "i8") || sameText(name, "i16") || sameText(name, "i32") || sameText(name, "i64") ||
+        sameText(name, "u8") || sameText(name, "u16") || sameText(name, "u32") || sameText(name, "u64") ||
+        sameText(name, "isize") || sameText(name, "usize") || sameText(name, "f32") || sameText(name, "f64") ||
+        sameText(name, "bool");
+    if (!primitive || c.findLocal(symbol) != none() || !isNoItem(c, symbol)) {
+        return none();
+    }
+    return c.types.lookup(name);
+}
+
 /// `X.f(args)` where `X` names the type `typ` (ADR 0086 §2.3): a struct's static function (its own or an impl's), an
 /// enum's variant or an impl's static function, or for a type parameter, a static function of its bounds.
 fn checkTypeCall(
@@ -46,6 +59,10 @@ fn checkTypeCall(
     }
     if (function == none() && c.types.is(typ, TypeKind.TypeParameter)) {
         function = findMethod(c, typ, memberIdent.symbol, memberSpan)?;
+    }
+    if (function == none() && c.types.is(typ, TypeKind.Float)) {
+        // A float type's own static function, `fromBits` (§35.5), reports the name as it did before ADR 0384.
+        return checkFromBits(c, typ, member, arguments, span);
     }
     if (function == none()) {
         var message = Vector<u8>.create();

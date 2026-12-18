@@ -146,10 +146,11 @@ fn declareInterface(c: borrow mut Checker, item: u32) -> Result<void, AllocError
     for (k in 0..methods.count) {
         let method = c.front.ast.at(methods, k);
         let attributes = c.front.ast.functions[method as usize].attributes;
-        let words = "effects";
+        let words = "effects tracksCaller";
         var known = Vector<u32>.create();
         knownAttributes(c, attributes, "an interface method", words, mut known)?;
-        readEffectAttributes(c, method, known.view())?; // §37.3
+        readEffectAttributes(c, method, known.view())?;    // §37.3
+        checkTracksCaller(c, method, known.view(), true)?; // ADR 0389 §2.2
         let declared = c.front.ast.functions[method as usize].parameters;
         for (j in 0..declared.count) {
             let typ = c.front.ast.parameters[c.front.ast.at(declared, j) as usize].typ;
@@ -1116,11 +1117,13 @@ fn implementFor(
         }
         if (first) {
             // Per declaration: an instance of a generic impl shares its generic version's (ADR 0054).
-            let words = "effects context";
+            let words = "effects context tracksCaller";
             var known = Vector<u32>.create();
             knownAttributes(c, decl.attributes, "a method", words, mut known)?;
             readEffectAttributes(c, f, known.view())?;
             inheritEffects(c, signature, f)?;
+            checkTracksCaller(c, f, known.view(), true)?; // ADR 0389 §2.2
+            checkImplTracksCaller(c, signature, f)?;
         }
         if (c.types.is(forType, TypeKind.Integer) && integerMethod(c.name(id.symbol)) != none()) {
             var message = Vector<u8>.create();

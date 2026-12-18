@@ -2285,6 +2285,11 @@ fn appendRvalue(
         }
         NirRvalue.Builtin(b, arguments) => { return appendBuiltinRvalue(e, c, n, sources, f, out, r, b, arguments, t); }
         NirRvalue.FunctionAddress(function) => {
+            if (c.types.is(t, TypeKind.Function) && c.types.info(t).asyncFunction) {
+                // An `async fn(…)` value: its function's descriptor (ADR 0375 §2.1).
+                out.push('&')?;
+                return appendAsyncValueName(c, out, function, t);
+            }
             if (isAsyncFunction(c, function)) {
                 return appendText(out, "0"); // an async closure runs only through its frame (c-backend.md §3a)
             }
@@ -3227,6 +3232,16 @@ fn appendBinary(
         appendText(out, ").len, sizeof *(")?;
         appendBytes(out, l.view())?;
         return appendText(out, ").ptr)");
+    }
+    if (c.types.isStringView(operandType) && index >= 4 && index <= 7) {
+        // Text in byte order (ADR 0383).
+        appendText(out, "(ceesafe_str_cmp(")?;
+        appendBytes(out, l.view())?;
+        appendText(out, ", ")?;
+        appendBytes(out, r.view())?;
+        appendText(out, ") ")?;
+        appendText(out, if (index == 4) "<" else if (index == 5) "<=" else if (index == 6) ">" else ">=")?;
+        return appendText(out, " 0)");
     }
     if (c.types.is(operandType, TypeKind.Handle) || c.types.isStringView(operandType)) {
         if (index == 3) {

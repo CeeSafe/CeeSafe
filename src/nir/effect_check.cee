@@ -1570,8 +1570,90 @@ fn reportEffect(
             return Ok();
         }
     }
+    // A `dyn` call without a list, from a task (ADR 0381 §2.3): the list its implementations allow is the sure fix,
+    // written once on the interface's method; an implementation that may sleep is named, and there is no fix.
+    let dynMethod = if (effect == sleepEffect() && (instance || isAsyncFunction(c, source))) unlistedDynMethod(c, op)
+        else none();
+    if (dynMethod != none()) {
+        let fit = dynImplementationsFit(c, e, dynMethod);
+        if (fit.sleeper != none()) {
+            appendText(mut message, "; its implementation ")?;
+            appendDescribedFunction(c, fit.sleeper, mut message)?;
+            appendText(mut message, " may sleep, so no list without sleep fits it")?;
+        } else if (fit.known) {
+            let syntax = c.hir.functions[dynMethod as usize].syntax;
+            var text = Vector<u8>.create();
+            appendText(mut text, "@effects(")?;
+            appendEffectNames(mut text, fit.effects)?;
+            appendText(mut text, ") ")?;
+            var title = Vector<u8>.create();
+            appendText(mut title, "declare the interface method ")?;
+            appendBytes(mut title, text.view()[..(text.length - 1)])?;
+            appendText(mut title, ", what its implementations do")?;
+            e.reported.push(EffectReport { file: file, start: span.start, message: copyBytes(message.view())? })?;
+            return c.front.diagnostics.errorWithEditIn(
+                effectViolation(),
+                file,
+                span.start,
+                span.end,
+                message,
+                title,
+                c.hir.functions[dynMethod as usize].file,
+                c.front.ast.functions[syntax as usize].start,
+                text,
+            );
+        }
+    }
     e.reported.push(EffectReport { file: file, start: span.start, message: copyBytes(message.view())? })?;
     return c.front.diagnostics.error(effectViolation(), file, span.start, span.end, message);
+}
+
+/// The `dyn` method an operation calls, declared in an interface without an effect list (ADR 0381 §2.3), or none.
+fn unlistedDynMethod(c: borrow Checker, op: borrow EffectOp) -> u32 {
+    for (candidate in [op.function, op.next]) {
+        if (candidate == none()) {
+            continue;
+        }
+        let f = borrow c.hir.functions[candidate as usize];
+        if (!f.isDynMethod || f.declaredEffects != none() || f.syntax == none() || f.file == none()) {
+            continue;
+        }
+        let syntax = borrow c.front.ast.functions[f.syntax as usize];
+        if (syntax.end > syntax.start && !c.fileIsLibrary[f.file as usize]) {
+            return candidate;
+        }
+    }
+    return none();
+}
+
+/// What the implementations of a `dyn` method do, by the `dyn` tables of the program (ADR 0381 §2.3).
+struct DynImplementations {
+    known: bool;  // every implementation's effects are inferred
+    effects: u32; // the union of their alloc and suspend
+    sleeper: u32; // one that may sleep, or none
+}
+
+fn dynImplementationsFit(c: borrow Checker, e: borrow Effects, dynMethod: u32) -> DynImplementations {
+    var out = DynImplementations { known: true, effects: 0, sleeper: none() };
+    let owner = c.hir.functions[dynMethod as usize].owner;
+    let slot = c.hir.functions[dynMethod as usize].dynSlot;
+    for (table in c.dynTables.view()) {
+        if (table.dynType != owner || slot >= table.methods.count) {
+            continue;
+        }
+        let implementation = c.hir.at(table.methods, slot);
+        if (implementation == none() || (implementation as usize) >= e.inferred.length ||
+            !e.inferred[implementation as usize].present) {
+            out.known = false;
+            continue;
+        }
+        let inferred = borrow e.inferred[implementation as usize];
+        if (inferred.hasSleep && out.sleeper == none()) {
+            out.sleeper = implementation;
+        }
+        out.effects = out.effects | (inferred.effects & (allocEffect() | suspendEffect()));
+    }
+    return out;
 }
 
 /// Whether `bytes` ends with `text`.

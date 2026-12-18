@@ -1,11 +1,13 @@
-// ADR 0226 §2.4: a slice of an array literal is a slice of a temporary, even when the elements are constants, so it
-// cannot be returned (N0244, whose message names a `static` table); the static is what works.
+// ADR 0226 §2.4, as ADR 0385 changed it: a slice of an array literal with an element that is not a constant is a slice
+// of a temporary, so it cannot be returned (N0244); a literal of constants is static data, as a `static` is.
 static TABLE: [i32; 3] = [1, 2, 3];
 
-fn nums() -> Slice<static, i32> => [1, 2, 3][..]; // error[N0244]
+fn nums(first: i32) -> Slice<static, i32> => [first, 2, 3][..]; // error[N0244]
+
+fn constants() -> Slice<static, i32> => [1, 2, 3][..];
 
 fn table() -> Slice<static, i32> => TABLE[..];
 
 fn main() {
-    Console.writeLine(nums()[0] + table()[0]);
+    Console.writeLine(nums(1)[0] + table()[0] + constants()[0]);
 }

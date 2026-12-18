@@ -1,0 +1,21 @@
+// ADR 0388: a write through a call's result needs a `borrow mut` reference: a value's would be lost, and a shared
+// reference cannot be written through.
+struct Counts {
+    bytes: u64;
+}
+
+struct Guard {
+    counts: Counts;
+
+    fn data(borrow mut this) -> borrow mut Counts => borrow mut this.counts;
+
+    fn peek(borrow this) -> borrow Counts => borrow this.counts;
+
+    fn copy(borrow this) -> Counts => Counts { bytes: this.counts.bytes };
+}
+
+fn main() {
+    var g = Guard { counts: Counts { bytes: 0 } };
+    g.copy().bytes = 1; // error[N0216]
+    g.peek().bytes = 2; // error[N0211]
+}

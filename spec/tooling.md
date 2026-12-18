@@ -268,6 +268,7 @@ roots = ["../build/codegen"]
 
 [dependencies]
 geometry = { path = "../geometry" }
+framework = { path = "../framework", patches = true }   # the root takes framework's [patch] as its own (ADR 0392)
 lz4 = { git = "https://example.org/lz4-cee.git", tag = "v1.2.0" }      # or rev = "<commit>", or branch = "main"
 widgets = { git = "https://example.org/ui.git", tag = "v0.3.0", dir = "widgets" }   # a package in a subdirectory
 shapes = "2.1"               # from the registry (§4.6): a version requirement
@@ -414,8 +415,23 @@ absolute) is N0322 at the dependency.
 **Patches** (ADR 0174). The root manifest's `[patch]` gives a package's source for the whole build: each dependency
 named like a patch, wherever it is reached, is resolved as the patch says instead, as if the root had named it (a
 patch's `path` is relative to the root's directory, its errors are at the patch, its package is code the user works
-on). A dependency's own `[patch]` is not applied. A patch with a version requirement instead of a source, a package
-patched twice, and a patch that names no package of the build are N0321.
+on). A dependency's own `[patch]` is applied only when the root takes it with `patches = true` (below). A patch with
+a version requirement instead of a source, a package patched twice, and a patch that names no package of the build are
+N0321.
+
+**Taken patches** (ADR 0392). `patches = true` on a `[dependencies]` entry makes the root take that dependency's
+patches as its own. A manifest's *patches in effect* are its own `[patch]` entries, then, for each of its dependencies
+marked `patches = true`, that dependency's patches in effect, recursively; only a chain of `patches = true` from the
+root reaches a manifest, so a library still changes no build unasked. A name the manifest patches itself keeps its own
+entry; taken entries for one name that give the same source are one, and two different sources are N0321 at the
+root's dependency through which the second is taken, naming both manifests: the root chooses by patching the name
+itself. The build applies the root's patches in effect as it applies the root's `[patch]`. A taken patch's `path` is
+relative to the manifest that holds it; in a git checkout it must stay inside the checkout (N0322 otherwise), as a
+git package's path dependency does. The chain's manifests are read after the root's own patches are applied to
+them, so the root can still choose the source of a dependency it takes patches from. A taken patch that names no
+package of the build is not an error. `patches` on a `[test-dependencies]` entry or a `[patch]` entry, and a value
+that is not `true` or `false`, are N0321. A dependency's `[patch]` that changes changes the resolution, so `check` and
+`build` report N0324 until `fetch`.
 
 **Test dependencies** (ADR 0342). The root manifest's `[test-dependencies]` are written as dependencies are, and are
 part of a build only when the root's test directories are: `check`, `fix` and `test` resolve them as the root's own
@@ -589,12 +605,20 @@ lock's hash (§4.3), which covers a package's manifest and sources, nor `fetch` 
   started with. Owners and modes are read where `ceesafec` knows `fstat`'s layout, macOS and Linux on arm64 and
   x86-64; elsewhere, Windows included, no record is read or written, and `check` is the whole program's check.
 
+### 4.4.2 Locations in programs (ADR 0389)
+
+A `Location` (`type-system.md` §43.5) names its file by the path relative to the root of the package the file is in,
+with `/` separators, a dependency's after its package's name (`httpserver/src/router.cee`), whatever the working
+directory and wherever the packages are on disk; a library's file keeps its `lib/core/…` path, and files given alone
+their source path (`c-backend.md` §7). A program's C therefore holds no host path for them, and two checkouts of the
+same sources at different paths give the same C, byte for byte (tools/package_tests.py §51).
+
 ### 4.5 Errors
 
 | Code | Meaning |
 |---|---|
 | N0320 | `ceesafe.toml` or `ceesafe.lock` is not valid in the TOML subset of §4.1 |
-| N0321 | A manifest field is missing, unknown, or has an invalid value; a `[patch]` without a source, given twice, or naming no package of the build; a name in both `[dependencies]` and `[test-dependencies]` |
+| N0321 | A manifest field is missing, unknown, or has an invalid value; a `[patch]` without a source, given twice, or naming no package of the build; two taken patches (ADR 0392) giving one name two sources; a name in both `[dependencies]` and `[test-dependencies]` |
 | N0322 | A dependency's directory or manifest is missing, a git package's `dir` or path dependency leads out of its checkout (ADR 0152), or a dependency is named differently from its key |
 | N0323 | A git dependency cannot be fetched or resolved, or is needed with `--offline` and absent |
 | N0324 | The lock file is missing or does not match the manifest: run `ceesafec fetch` |
@@ -756,6 +780,10 @@ diagnostic and introduces none at the edited place. The kinds:
 |---|---|---|
 | N0249 | an argument for a `borrow mut` parameter lacks `mut`, and is a place that can be borrowed mutably | insert `mut ` before the argument; if the place is a `let` local, also `let` → `var` at its declaration (one fix) |
 | N0249 | an argument for a shared parameter has `mut` | delete the `mut ` |
+| N0290 | `Location.caller()` in the body of a function or method without `@tracksCaller` (not `main`, an export, an `extern` function or a drop block) | insert `@tracksCaller ` before the function's declaration (ADR 0389 §2.2) |
+| N0290 | an impl method lacks the `@tracksCaller` its interface method has | insert `@tracksCaller ` before the impl method's declaration (ADR 0389 §2.2) |
+| N0245 | a function with several reference parameters returns a view (`StringView`, `Slice<T>`, `SliceMut<T>`) and names no source; for a `SliceMut<T>` result, every reference parameter is mutable | insert `borrow(a, b) ` before the result type, naming every reference parameter (ADR 0377) |
+| N0295 | an async fn or task calls a `dyn` method whose interface method has no `@effects` list, and none of the program's implementations of it (the types coerced to that `dyn`) may sleep | insert `@effects(…) ` before the interface method's `fn`, with the `alloc` and `suspend` its implementations have (often `@effects()`), in the interface's file (ADR 0381 §2.3) |
 | N0211 | assignment to a `let` local declared in the function | `let` → `var` at its declaration |
 | N0248 | `borrow mut` (or a `borrow mut this` call) of a `let` local declared in the function | `let` → `var` at its declaration |
 | N0208 | `e as T` between integer types that can lose information | `truncate<T>(e)` (wrap-around, as the message says) |
@@ -875,6 +903,7 @@ nothing else for them.
 | `ceesafe_api` | `name`: a type (`TextWriter`), a member (`TextWriter.decimal`) or a bare member name (`decimal`) | `results`: the entries of `spec/api/core.md`, `spec/api/std.md` and `guide/builtins.md` that document the name (`document`, `heading`, `text`): a type's whole section, a member's entry, or the built-in table rows naming it. With no entry, `suggestions`: up to eight names, the closest by edit distance (for `Type.member`, that type's close members first: `Console.WriteLine` gives `Console.writeLine`), the type's real members for `Type.member`, and the entries whose text mentions the member's name |
 | `ceesafe_test` | `filter` (as `test --filter`), `maxSteps` and `maxOutputBytes` per test (defaults as `ceesafe_run`'s) | the root package's `@test` functions (with `package`, its test directories too), each in a fresh sandboxed interpreter in the order of their names (ADR 0240): `version`, `tests` (each `name`, `outcome`, `steps` the statements it ran, `message`, `stdout`, `stderr`, `truncated`), `passed`, `failed`, `skipped`, as `ceesafec test --interp --format json` gives them. An outcome is one of §10.2's, or `fault`: the interpreter stopped the test (a sandbox refusal, the step budget spent, uninitialised memory), with the end of its standard error as the message; so a test that would time out is a `fault`, and none crashes. Not compiled: `outcome: "not-compiled"` and the diagnostics. A `filter` no name contains is a tool error |
 | `ceesafe_doc` | `missing` (default false) | `markdown`: the page `ceesafec doc` writes for the root package's public items (§1.2), titled with the package's name, or for `files`/`paths` the first file's; with `missing`, `missing`: each public item without a doc comment as `path`, `line`, `kind`, `name` (§1.3). A file that does not parse is a tool error with its diagnostics |
+| `ceesafe_parse` | | the document of `ceesafec parse --dump-ast=json` (§13, ADR 0393) for the root package's files (with `package`) or the files given: `version`, `files` (each `file`, `package`, `role` and its `tree`, or `null` if it does not parse), `diagnostics` |
 
 `ceesafe_run` runs the program in the interpreter (`run --interp`) **sandboxed**:
 - files, sockets and processes are refused (a fault that names the refusal);
@@ -1176,7 +1205,9 @@ test from anything but the generated harness, is N0348.
 
 - **Where tests are.** Beside the code in the package's sources, or in its test directories (`tests = ["tests"]` in
   `[package]`, by default `tests`). They are part of the same package and see its items that are not public; an item
-  marked `private` stays within its own file (type-system.md §2, ADR 0109).
+  marked `private` stays within its own file (type-system.md §2, ADR 0109). The test directories' items are the
+  package's test scope (ADR 0382): seen by the test files (and the generated harness) only, before the package's
+  items, so a test helper may have the name of a package item.
 - **Build and check.** `check` checks the test directories too. `build` leaves them out, and emits no `@test`
   function. Only the root package's tests are run; a dependency's are not.
 - **Checks** (lib/std's `testing.cee`): `Check.isTrue`, `isFalse`, `equalU64`, `equalI64`, `equalText`, `equalBytes`
@@ -1426,7 +1457,7 @@ for it.
 | `--deny-warnings` | parse, check, build, fix, test | check, build, fix, test | parse: nothing |
 | `--diagnostics-format` | parse, check, build, run, fix, test | all six | `fmt`, `doc`, `fetch`, `publish` and `index-check` take it too; `new`, `agents` and `explain` accept it and have no diagnostics to print |
 | `--dry-run` | fix | fix | |
-| `--dump-ast` | parse, check, build, run, fix, test | parse | check, without files: prints nothing, and the package is checked as `--whole-program` checks it. build, run, fix, test: nothing |
+| `--dump-ast` | parse, check, build, run, fix, test | parse: `--dump-ast=json` (or `--dump-ast json`) the trees as JSON (§13), `--dump-ast` or `=sexpr` the unspecified S-expressions | check, without files: prints nothing, and the package is checked as `--whole-program` checks it. build, run, fix, test: nothing |
 | `--dump-hir` | parse, check, build, run, fix, test | check | run, fix (in each round) and test (in its check) print the HIR too. build prints nothing. parse: nothing. With it, build, run and test do not report the warnings of a program without errors |
 | `--dump-nir` | build, test | build, test (the test program's) | |
 | `--dump-tokens` | parse, check, build, run, fix, test | parse | internal (§12.2). Elsewhere as `--dump-ast` |
@@ -1492,3 +1523,156 @@ interpreted program and numbers its attempts as the runtime would (`intermediate
   compiler cannot turn its own report off: the runtime has read the variable before `main` runs.
 - Under `ceesafec test` a test's report and its failing attempt are the harness's (`ceesafe_test_begin`, §10.3),
   which override the variables in the test's process.
+
+## 13. The syntax tree as JSON (ADR 0393)
+
+`ceesafec parse --dump-ast=json [files…]` (also `--dump-ast json`) writes one JSON document, as one line, on
+standard output: the syntax tree of each file, with positions and doc comments. It is for tools that read CeeSafe
+source, such as code generators. Without files, in a package, it is the root package's files. `--dump-ast` alone (or
+`--dump-ast=sexpr`) prints the S-expressions the compiler's own tests compare (`tests/…/parse-pass/*.ast`): that
+form is not specified and may change in any release; tools read this one.
+
+```json
+{"version":1,"files":[{"file":"src/main.cee","package":"app","role":"source","tree":{"kind":"unit","span":{…},…}}],"diagnostics":[]}
+```
+
+- **The document.** `version` is 1. `files` has one object per file, in the order read: `file`, the path as
+  diagnostics print it (§5.1); `package`, the package's name, in package mode only; `role`, `"test"` for a file in
+  the package's test directories and `"source"` otherwise; `tree`, the file's `unit` node, or `null` if the file has
+  a syntax error. `diagnostics` holds every diagnostic, in §5.1's form; the exit status is 1 if there is an error, as
+  for `parse`. `--diagnostics-format=json` with it changes nothing.
+- **Nodes.** Every node is an object whose first members are `kind`, a string, and `span`; its other members follow
+  in the order of the tables below. A member that may be absent is `null` (marked *or null*). Lists are arrays, in
+  source order. A `_` among a variant pattern's bindings is a `wildcardPattern` whose `span` is `null`; every other
+  node has a span.
+- **Positions.** A span is `{"start": P, "end": P}`, `end` exclusive; a position `P` is `{"line": L, "column": C,
+  "offset": O}`: a 1-based line, a 1-based column in UTF-16 code units (as diagnostics count them, §5.1), and the
+  0-based byte offset in the file (after a byte order mark, if any). `nameSpan` is a declaration's name's span.
+- **Doc comments.** `doc` is the `///` comment directly before the declaration (before its attributes, if any), as
+  grammar.md §1.2 defines it: each line's text after `///` and the spaces and tabs that follow it, the lines joined by
+  `\n`; `null` if there is none. Other comments are not in the tree.
+- **Text.** Names, literal values and doc comments are JSON strings. A string, C string, interpolation or character
+  literal's `value` is its value, escapes applied (an interpolation's holes are kept as written). An integer's `text`
+  is its digits as written, without the suffix, and `value` its value in decimal; a float's `text` is its digits
+  without `_` separators. `suffix` is the literal's type suffix (`u8`, `f32`), or `null`.
+- **Stability.** Within a version, kinds and members may be added, never removed, renamed or given another type: a
+  reader ignores members and kinds it does not know. A change that removes or renames is version 2, and
+  `--dump-ast=json1` then writes version 1 for one minor release more. `tools/ast_json_check.py` (in the contract
+  suite as `astjson`) checks the output for the corpus's programs against these tables: every node's kind is listed,
+  with exactly these members in this order.
+
+### 13.1 The unit and items
+
+| Kind | Members after `kind` and `span` |
+|---|---|
+| `unit` | `namespace` (string or null), `imports`, `items` |
+| `import` | `name` (string, `a.b.c`), `public` (bool) |
+| `function` | `doc`, `attributes`, `visibility`, `name`, `nameSpan`, `async` (bool), `unsafe` (bool), `extern` (bool), `typeParameters`, `regionParameters`, `receiver` (a `receiver` or null), `parameters`, `variadic` (bool), `returnType` (type or null), `body` (`block` statement or null), `expressionBody` (expression or null) |
+| `receiver` | `mode` (`"value"`, `"borrow"` or `"borrowMut"`) |
+| `parameter` | `name`, `nameSpan`, `type` |
+| `extern` | `doc`, `attributes`, `visibility`, `abi` (string), `functions`, `items` |
+| `struct` | `doc`, `attributes`, `visibility`, `name`, `nameSpan`, `form` (`"struct"`, `"cStruct"` or `"cUnion"`), `opaque` (bool), `typeParameters`, `regionParameters`, `fields`, `functions`, `constants` (`const` items), `drop` (a `drop` or null) |
+| `field` | `doc`, `attributes`, `visibility`, `name`, `nameSpan`, `type`, `inUnion` (bool) |
+| `drop` | `doc`, `body` (`block`) |
+| `enum` | `doc`, `attributes`, `visibility`, `name`, `nameSpan`, `typeParameters`, `regionParameters`, `variants` |
+| `variant` | `doc`, `name`, `nameSpan`, `from` (bool, `@from`), `payload` (types) |
+| `interface` | `doc`, `attributes`, `visibility`, `name`, `nameSpan`, `typeParameters`, `regionParameters`, `supertraits` (types), `functions`, `constants`, `associatedTypes` |
+| `impl` | `doc`, `attributes`, `visibility`, `interface` (type, or null for `impl S { … }`), `type`, `typeParameters`, `regionParameters`, `functions`, `constants`, `associatedTypes` |
+| `associatedType` | `doc`, `name`, `nameSpan`, `bounds` (types), `type` (type or null) |
+| `const` | `doc`, `attributes`, `visibility`, `name`, `nameSpan`, `type` (type or null), `value` (expression or null) |
+| `static` | `doc`, `attributes`, `visibility`, `name`, `nameSpan`, `mutable` (bool), `type` (type or null), `value` (expression or null) |
+| `importedEnum` | `doc`, `attributes`, `visibility`, `name`, `nameSpan`, `type` |
+| `attribute` | `name`, `parentheses` (bool), `arguments` (expressions) |
+| `typeParameter` | `name`, `nameSpan`, `bounds` (types) |
+| `constParameter` | `name`, `nameSpan`, `type` |
+| `regionParameter` | `name`, `nameSpan`, `bounds` (types: the regions it outlives) |
+
+`visibility` is `"default"`, `"public"`, `"internal"` or `"private"`. `typeParameters` holds `typeParameter` and
+`constParameter` nodes.
+
+### 13.2 Statements
+
+| Kind | Members after `kind` and `span` |
+|---|---|
+| `block` | `statements` |
+| `local` | `binding` (`"let"`, `"var"` or `"using"`), `name`, `nameSpan`, `type` (type or null), `value` (expression or null) |
+| `letElse` | `pattern`, `value`, `else` (`block`) |
+| `defer` | `body` |
+| `match` | `scrutinee`, `arms` (`matchArm`s) |
+| `matchArm` | `pattern`, `guard` (expression or null), `body` (`block`) |
+| `if` | `condition`, `then` (`block`), `else` (`block`, `if` or null) |
+| `while` | `condition`, `body` |
+| `for` | `variable` (string), `variableSpan`, `from` (the range's start, or the value iterated), `to` (the range's end, or null), `body` |
+| `loop` | `body` |
+| `break` | |
+| `continue` | |
+| `return` | `value` (expression or null) |
+| `assign` | `target`, `operator` (`"="`, `"+="`, …, `">>="`), `value` |
+| `expression` | `expression` |
+| `unsafe` | `body` |
+| `value` | `value`: a value block's last expression, written without `;` |
+
+### 13.3 Expressions
+
+| Kind | Members after `kind` and `span` |
+|---|---|
+| `integer` | `text`, `value` (string), `suffix` (string or null) |
+| `float` | `text`, `suffix` (string or null) |
+| `string`, `cString`, `interpolation`, `char` | `value` (string) |
+| `bool` | `value` (bool) |
+| `null`, `this`, `error` | |
+| `name` | `name`, `typeArguments` (types) |
+| `paren` | `expression` |
+| `unary` | `operator` (`"-"`, `"!"` or `"~"`), `operand` |
+| `binary` | `operator` (`"+"`, `"&&"`, `"??"`, …), `left`, `right` |
+| `cast` | `operand`, `type` |
+| `call` | `callee`, `arguments` |
+| `member` | `target`, `name`, `nameSpan`, `typeArguments` (types) |
+| `unsafeExpression` | `expression` |
+| `ifExpression` | `condition`, `then`, `else` |
+| `matchExpression` | `scrutinee`, `arms` (`valueArm`s) |
+| `valueArm` | `pattern`, `guard` (expression or null), `value` |
+| `closure` | `move` (bool), `async` (bool), `trailing` (bool), `parameters`, `block` (`block` statement or null), `expression` (or null) |
+| `closureParameter` | `name`, `nameSpan`, `type` (type or null) |
+| `blockExpression` | `block` (a `block` statement) |
+| `borrow` | `mutable` (bool), `operand` |
+| `move`, `deref`, `mutArgument`, `try`, `unwrap`, `await` | `operand` |
+| `structLiteral` | `name`, `nameSpan`, `typeArguments`, `fields` |
+| `fieldInit` | `name`, `nameSpan`, `value` |
+| `array` | `elements` |
+| `arrayIndexed` | `indexes`, `values` (as many) |
+| `arrayRepeat` | `value`, `count` |
+| `index` | `target`, `index` |
+| `slice` | `target`, `low` (or null), `high` (or null) |
+| `is` | `operand`, `pattern` |
+
+### 13.4 Patterns
+
+| Kind | Members after `kind` and `span` |
+|---|---|
+| `wildcardPattern`, `nullPattern` | |
+| `literalPattern` | `value` (expression) |
+| `variantPattern` | `path` (string, `E.V`), `parentheses` (bool), `bindings` (patterns) |
+| `bindingPattern` | `name`, `nameSpan`, `mutable` (bool) |
+| `orPattern` | `alternatives` |
+| `rangePattern` | `low`, `high` (expressions), `inclusive` (bool) |
+| `atPattern` | `name`, `nameSpan`, `pattern` |
+| `slicePattern` | `items` |
+| `restPattern` | `name`, `nameSpan` (or null) |
+| `structPattern` | `path`, `fields`, `rest` (bool) |
+| `fieldPattern` | `name`, `nameSpan`, `mutable` (bool), `pattern` (or null for the shorthand) |
+
+### 13.5 Types
+
+| Kind | Members after `kind` and `span` |
+|---|---|
+| `namedType` | `name` (string, `a.b.C`), `arguments` (types; region arguments are `namedType`s too) |
+| `missingType` | |
+| `functionType` | `attributes`, `async` (bool: `async fn(…)`, ADR 0375), `parameters` (types), `result` (type or null) |
+| `functionPointerType` | `abi` (string), `attributes`, `parameters`, `result` (type or null) |
+| `pointerType` | `mutable` (bool), `pointee` |
+| `referenceType` | `mutable` (bool), `sources` (strings, or null when none are written), `pointee` |
+| `dynType` | `interface`, `mutable` (bool), `marker` (`"Send"`, `"Share"` or null) |
+| `optionalType` | `inner` |
+| `arrayType` | `element`, `length` (expression) |
+| `constantType` | `value` (expression): a const argument written as a value |

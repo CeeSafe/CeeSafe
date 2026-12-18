@@ -1,0 +1,4 @@
+fn main() {
+	let s = "😀😀";	let t = 1;
+  let u = "été"; let v = s;
+	let w = 2;}

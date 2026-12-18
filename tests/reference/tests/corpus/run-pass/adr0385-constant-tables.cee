@@ -1,0 +1,55 @@
+// ADR 0385: a slice of an array literal whose elements are all constants is static data, of region `static`: it may
+// be returned as `Slice<static, T>` and outlives every local (type-system.md §39.7).
+// expect-stdout: password,remember_token
+// expect-stdout: 2 -3 4000000000
+// expect-stdout: 0.5 true
+// expect-stdout: 3 9
+// expect-stdout: 1 4
+// expect-stdout: 7 8
+
+const LIMIT: u32 = 3;
+
+struct Column {
+    id: u32;
+    width: u32;
+}
+
+fn hidden() -> Slice<static, StringView> => ["password", "remember_token"][..];
+
+fn numbers() -> Slice<static, i64> {
+    return [2i64, -3, 4000000000][..];
+}
+
+fn mixed() -> Slice<static, f64> => [0.5, 1.5][..1];
+
+fn flags() -> Slice<static, bool> => [true, false][..];
+
+fn limits() -> Slice<static, u32> => [LIMIT, LIMIT * 3][..];
+
+fn columns() -> Slice<static, Column> => [Column { id: 1, width: 4 }, Column { id: 2, width: 20 }][..];
+
+/// The table outlives the function's locals: chosen among two, by a value only known at run time.
+fn either(first: bool) -> Slice<static, u8> {
+    let chosen = if (first) [7u8, 8][..] else [9u8][..];
+    return chosen;
+}
+
+fn main() {
+    let names = hidden();
+    let (p, r) = (names[0], names[1]);
+    Console.writeLine($"{p},{r}");
+    let n = numbers();
+    let (a, b, c) = (n[0], n[1], n[2]);
+    Console.writeLine($"{a} {b} {c}");
+    let f = mixed()[0];
+    let t = flags()[0];
+    Console.writeLine($"{f} {t}");
+    let l = limits();
+    let (low, high) = (l[0], l[1]);
+    Console.writeLine($"{low} {high}");
+    let first = columns()[0];
+    Console.writeLine($"{first.id} {first.width}");
+    let k = either(true);
+    let (x, y) = (k[0], k[1]);
+    Console.writeLine($"{x} {y}");
+}

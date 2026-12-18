@@ -1,0 +1,74 @@
+// The CeeSafe side of tools/calendar_differential.py (ADR 0390 §5): reads one case a line from standard input, its
+// fields separated by tabs, and writes one line of answer for each. GNU `date` answers the same cases.
+//   F seconds nanos offset pattern   the instant at a fixed offset, `formatted(pattern)`
+//   Z seconds nanos pattern          the instant in the system zone (TZ), `formatted(pattern)`
+//   W seconds nanos offset           the instant at a fixed offset, written as RFC 3339 (`Display`)
+//   R text                           `UnixTime.parseRfc3339(text)`: `seconds nanos`, or `null`
+//   L text                           the local date and time `text` in the system zone: its Unix seconds, or `null`
+
+fn field(fields: borrow Vector<StringView>, k: usize) -> StringView => if (k < fields.length) fields[k] else "";
+
+fn number(text: StringView) -> i64 => text.parseInt<i64>() ?? 0;
+
+fn instant(fields: borrow Vector<StringView>) -> UnixTime =>
+    UnixTime { seconds: number(field(fields, 1)), nanoseconds: truncate<u32>(number(field(fields, 2))) };
+
+fn shown(x: OffsetDateTime?, pattern: StringView) {
+    let at = x ?? {
+        Console.writeLine("null");
+        return;
+    };
+    match (at.formatted(pattern)) {
+        Ok(text) => { Console.writeLine(text); }
+        Err(_) => { Console.writeLine("error"); }
+    }
+}
+
+fn main() {
+    let zone = SystemZone.create();
+    var line = String.create();
+    while (Console.readLine(mut line)!) {
+        var fields = Vector<StringView>.create();
+        for (part in line.view().split("\t")) {
+            fields.push(part)!;
+        }
+        let kind = field(fields, 0);
+        if (kind == "F") {
+            let at = instant(fields);
+            shown(at.withOffset(truncate<i32>(number(field(fields, 3)))), field(fields, 4));
+        } else if (kind == "Z") {
+            let at = instant(fields);
+            shown(at.inZone(borrow zone), field(fields, 3));
+        } else if (kind == "W") {
+            let at = instant(fields);
+            match (at.withOffset(truncate<i32>(number(field(fields, 3))))) {
+                Some(x) => { Console.writeLine($"{x}"); }
+                null => { Console.writeLine("null"); }
+            }
+        } else if (kind == "R") {
+            match (UnixTime.parseRfc3339(field(fields, 1))) {
+                Some(t) => {
+                    let s = t.seconds;
+                    let n = t.nanoseconds;
+                    Console.writeLine($"{s} {n}");
+                }
+                null => { Console.writeLine("null"); }
+            }
+        } else if (kind == "L") {
+            let local = DateTime.parse(field(fields, 1));
+            let resolved = match (local) {
+                Some(d) => zone.resolve(d),
+                null => null,
+            };
+            match (resolved) {
+                Some(x) => {
+                    let s = x.unixSeconds();
+                    Console.writeLine($"{s}");
+                }
+                null => { Console.writeLine("null"); }
+            }
+        } else {
+            Console.writeLine("unknown");
+        }
+    }
+}

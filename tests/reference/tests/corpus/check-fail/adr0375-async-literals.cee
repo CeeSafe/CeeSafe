@@ -1,0 +1,13 @@
+// Async literals as `async fn(…)` values (ADR 0375 §2.1): a sync literal where one is expected is N0205, and an async
+// literal that captures is no `async fn(…)` value (N0299): only one that captures nothing is.
+
+async fn work(limit: u32) -> u32 {
+    let s: async fn(u32) -> u32 = (v) => v;               // error[N0205]
+    let c: async fn(u32) -> u32 = async (v) => v + limit; // error[N0299]
+    let ok: async fn(u32) -> u32 = async (v) => v + 1;
+    return await ok(limit);
+}
+
+fn main() {
+    Console.writeLine(Async.run(work(1)));
+}

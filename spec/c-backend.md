@@ -38,6 +38,16 @@ Status: Milestone 0 proposal. Applies from M1. CosmoOS-specific flags are covere
   - **A whole array** read from or written to any of these is copied as bytes: `cee_read_unaligned(A, p)`, and a
     typed local of the array struct `A` copied with `ceesafe_mem_copy`.
 
+  - **An awaited frame in its room** (ADR 0395, §3a) is an `unsigned char` array reached as `struct ceeAF_<G>`, and
+    only so: the child's initialiser stores its frame before anything reads it, and a later await at the same bytes
+    stores its own first, so a room's bytes are never read as a type other than the one last stored in them. In
+    allocated storage (a spawned or set child, a stacked or boxed frame) that is C11 6.5p6's effective type. In
+    declared storage (inside `Async.run`'s root frame, a local) C11 6.5p7 by its letter does not allow reading a
+    declared character array through another type. This is what an arena over a static buffer does, and what a frame
+    from an allocator over an array (`Async.boxed`) did before. gcc and clang let a struct with a character-array
+    member hold any type, and they do not order a store against an earlier access by its type. A conforming root
+    would cost an allocation for each `Async.run`, or `may_alias`, which this paragraph refuses for arrays.
+
   gcc 14 at `-O2` on Debian 13 had read and written C array members reached as the array struct as zeros (0.95.11);
   0.95.13 compiled with `-fno-strict-aliasing` until this was in place.
 - **No floating-point contraction or fast-math** (M11 G7, type-system.md §35.6). `rt.h` turns contraction off where
@@ -47,6 +57,17 @@ Status: Milestone 0 proposal. Applies from M1. CosmoOS-specific flags are covere
 - **No CRC recognition under gcc 15.** `rt.h` turns `-foptimize-crc` off with `#pragma GCC optimize` for gcc 15 and
   later (not clang): on at `-O2`, the pass compiled a bit-at-a-time CRC loop, as the backend writes it, to a
   function with no code (gcc 15.2 and 15.3, x86-64), and a program has no way to see that coming.
+- **No devirtualization analysis under gcc.** `rt.h` turns `-fdevirtualize` off with `#pragma GCC optimize` for gcc
+  (not clang). The pass is for C++'s virtual calls, which C has none of, so it finds nothing to do; but at `-O2` its
+  analysis walks the type of each pointer argument field by field along every path. Before ADR 0395 an async
+  function's frame held the frames it awaits by value, so a web server's test program spent most of an hour in it
+  (CeeSafe/laravel, CEESAFE_GAPS.md). Frames are shallow now (§3a), and the pragma stays: it costs nothing in C and
+  covers a data type nested deeply for another reason.
+- **Shallow types for gcc's stack protector** (ADR 0395). Under `-fstack-protector-strong`, Ubuntu's default, gcc
+  classifies each local by walking its type along every path. So no C type the backend writes grows with the await
+  tree: a frame holds the frames it embeds as rooms of bytes (§3a), not as members of their types, and a root frame
+  `cee_root` is as shallow as any frame. The Laravel port's test program (930,000 lines of C) compiles at `-O2` with
+  the stack protector in about three minutes, where it took hours.
 - **No compiler-rt / libgcc.** CosmoOS links no builtins library, so generated code
   must never need one. That rules out `__int128` division, `long double` arithmetic,
   16-byte atomics and, in AArch64 userland, outline-atomic helpers (to be verified in C1;
@@ -197,7 +218,7 @@ relies on) raises the version. Version 1 is the first.
 | Generic code (M6a) | Generic versions are type-, move- and borrow-checked but never emitted. Each instantiation is a separate C type or function. A closure written in a generic version has a generic version too: its environment, and every type that names it (the `Result` of `Box.create(move …)`, §36.5), is generic and not emitted, and each instantiation of the function has its own closure, environment and `dyn fn` table. Struct and enum instances are `ceeT_`/`ceeE_` + `<len><Base><count><args>`, using the element codes (`Pair<i32>` → `ceeT_4Pair1i32`; `S4Pair1i32` inside other names). Generic function instances are `ceeG_<len><name><count><args>` (`id<Pair<i32>>` → `ceeG_2id1S4Pair1i32`). Members of an instance are `ceeM_<mangled owner>_<name>`. A const argument (ADR 0083 §2.6) is `L`, its type's code, the value in decimal (`n` before a negative one; `0`/`1` for a `bool`; the variant's index for an enum), then `_`: `run<true>` → `ceeG_3run1Lbool1_`, `Grouped<5>` → `ceeT_7Grouped1Lusize5_`, `Neg<-3>` → `ceeT_3Neg1Li32n3_`, `hoist<Method.Filter>` → `ceeG_5hoist1LE6Method0_`. `L` is no other type's code and `_` ends the number, so the codes stay prefix-free. Every non-generic form starts with a letter or a length, so the forms cannot collide |
 | `Result<T, E>` (M3a) | like an enum, named `ceeR_<T><E>` with the element codes below (`Result<Res, Code>` → `ceeR_S3ResE4Code`, `void` → `v`). Its drop glue is `ceeD_R<T><E>`. `e!` on `Err` calls `ceesafe_panic(CEE_PANIC_UNWRAP, loc)` |
 | `enum E { A, B(T) }` | `struct { uint32_t tag; union { T B; } u; }`. The tag width is the smallest unsigned that fits, unless `@repr(u8)` etc. A value without a payload is `((E){0})` when its tag is 0; with another tag it also names the union's first member, each field given its zero value (`((E){ .tag = 1, .u.v_A = { .f__0 = ((ceeT_S){0}) } })`), since MSVC walks the whole type of a member a designated initializer leaves out (§1.1, ADR 0247; before 0.95.8 `((E){ .tag = n })`). A value with a payload of scalars and field-less enums is a compound literal too. A variant whose payload may hold a pointer (anything else) has a constructor `static inline ceeMk_<E>_v_<variant>(payload…)`, defined after the type, which zero-initialises the value and stores the tag and each payload field; its values are built by it, in the helpers too. Clang's static analyzer loses a pointer read back from a union built by a compound literal, so a `Box`'s allocation looked leaked (M14, ADR 0025 §7). The constructors are kept off scalar payloads because gcc inlined less around them (`string-building` ran 1.8× slower with one on its cold growth path, inferred from inlining). Static initialisers (§39) keep compound literals, which C requires there |
-| `T?` (M6c) | like an enum with variants `null` (tag 0) and `Some` (tag 1, field `f__0`), named `ceeO_<T>` with the element codes (`i32?` → `ceeO_i32`; `O<T>` inside other names). A niche optional (type-system §22.1, M9e′) is `struct ceeO_<T> { T f__0; }`: its tag is `(o.f__0 != NULL)`, `Some`'s payload is `o.f__0`, and `null` is `{ .f__0 = NULL }`; drop glue `ceeD_O<T>`. Otherwise `null` is `((ceeO_<T>){0})` (ADR 0247). `o!` on `null` calls `ceesafe_panic(CEE_PANIC_UNWRAP_NULL, loc)`; `o == null` compares the tag with 0. The niche layout for `Box` and references is future work (type-system.md §22.1) |
+| `T?` (M6c) | like an enum with variants `null` (tag 0) and `Some` (tag 1, field `f__0`), named `ceeO_<T>` with the element codes (`i32?` → `ceeO_i32`; `O<T>` inside other names). A niche optional (type-system §22.1, M9e′) is `struct ceeO_<T> { T f__0; }`: its tag is `(o.f__0 != NULL)`, `Some`'s payload is `o.f__0`, and `null` is `{ .f__0 = NULL }`; drop glue `ceeD_O<T>`. Otherwise `null` is `((ceeO_<T>){0})` (ADR 0247). `o!` on `null` calls `ceesafe_panic(CEE_PANIC_UNWRAP_NULL, loc)`; `o == null` compares the tag with 0. The niche layout for `Box` and references is future work (type-system.md §22.1). A unit optional, `void?` (ADR 0394), is `struct ceeO_v { uint8_t tag; }`, a `bool`'s size and alignment, with no `Some` field and no drop glue |
 | `Vector<T, A>`, `String<A>` (M6d) | `ceeV_<[T] or Z><A>` = `struct { T *ptr; cee_usize len; cee_usize cap; }` (24 bytes on a 64-bit target and 12 on a 32-bit one, asserted), element code `V<U<T> or Z><A>` (`Vector<i32>` → `ceeV_Ui32S10SystemHeap`). An empty vector points to the runtime's `ceesafe_vec_empty` (a `max_align_t` object, never dereferenced) with `cap == 0`, so slices of it never do arithmetic on NULL. Growth is `ceesafe_vec_grow` (doubling, at least 4; a first buffer is allocated, a later one resized with `ceesafe_realloc`, which keeps the old bytes; NULL with nothing changed on overflow or allocation failure). Push and append call it only when the buffer is full, and pass the capacity through a local, so the vector's address does not escape the helper and the C compiler can keep its length in a register. Per type: `ceeVP_` push (destroys the value on failure), `ceeVO_` pop, `ceeVC_` clear, `ceeVA_` append (strings; it copies a text of up to 16 bytes with a byte loop and a longer one with `ceesafe_mem_copy`, since a `memcpy` of a length unknown to the C compiler is a library call for gcc, also for one byte), `ceeVW_` withCapacity; drop glue `ceeD_V…` destroys the elements in index order, then frees the buffer if `cap != 0`. The elements place `*v` is the vector itself, so elements are `v.ptr[i]` and views are rebuilt from `ptr` and `len` |
 | `SlotMap<T, A>`, `Handle<T>` (M6e) | `ceeK_<T><A>` = `struct { ceeKS_… *ptr; cee_usize len, cap, count; uint32_t free; }` (40 bytes on a 64-bit target) with slots `ceeKS_…` = `{ uint32_t gen; uint32_t next; T value; }`; element code `K<T><A>`. `Handle<T>` is `cee_handle` = `{ uint32_t index; uint32_t gen; }` from `ceesafe/rt.h` (code `H<T>`), compared with `ceesafe_handle_eq`. Generations are odd while a slot is live; a removal whose generation reaches `UINT32_MAX - 1` retires the slot (never put back on the free list), so generations never wrap. Helpers `ceeKI_` insert (grows the slots with `ceesafe_vec_grow`, at most `UINT32_MAX - 1` slots), `ceeKV_` validity, `ceeKG_`/`ceeKM_` get (an optional pointer), `ceeKR_` remove; drop glue destroys values in odd-generation slots |
 | `StableVector<T, A>` (M6e) | `ceeSV_<T><A>` = `struct { void *chunks[CEE_SVEC_CHUNKS]; cee_usize len; }` (264 bytes on a 64-bit target); element code `W<T><A>`. Chunk `k` holds `8 << k` elements and is allocated by `ceesafe_svec_slot` when its first element is pushed; chunks never move or shrink. Element `i` is `(*ceeSVE_…(&sv, i))` (`ceesafe_svec_at`: chunk `60 - clz(i + 8)`). A shared reference to a stable vector is a non-const pointer, since `push` mutates through it. Drop glue destroys the elements, then `ceesafe_svec_free` |
@@ -298,6 +319,11 @@ files. No other name starts with `00` where the mark goes: a dependency's begins
 never `0`, and in a name written with its length with a single `0` then a length. The entry function and the
 names C itself gives (an extern function's C symbol, an `@export` name, a `@repr` type's C interface name) have no
 mark: those stay one namespace (N0201).
+
+**Test items** (ADR 0382): the items of a package's test scope (`type-system.md` §2) that are not private have `0t_`
+where a private item has its file's mark, `ceeF_0t_contains`, `ceeT_0t_Failure`, `ceeS_0t_COUNT`, so a test helper
+and a package item of one name never meet in C. No other name has `0t` there: a private item's mark is `00`, a
+dependency's item's `0` and a length. The harness's entry function has no mark.
 
 Before M7d, top-level functions were `cee_<name>`. A function named `add_i32` then collided with
 the runtime's `cee_add_i32`, and the C failed to compile. The random program generator found this,
@@ -600,14 +626,21 @@ struct ceeAF_<F> {
     /* the parameters, then every local, as fields named like the locals (v_<name>_<n>, t_<n>) */
     /* a scope's struct, one field per scope */
     /* the result, if F's result type is not void: R cee_result; */
-    /* last, the waiting storage: union { struct ceeAF_<G> cee_a<k>; …; } cee_u; one member per suspension point */
+    /* last, the waiting storage: union { <room for G> cee_a<k>; …; } cee_u; one member per suspension point */
 };
 static void ceeAI_<F>(struct ceeAF_<F> *cee_frame, /* the parameters */);  /* zeroes the frame up to cee_u, stores the arguments */
 static bool ceeAR_<F>(struct ceeAF_<F> *cee_frame);  /* runs F until it returns (true) or suspends (false) */
 static bool ceeAT_<F>(void *frame);                  /* ceeAR_<F> as the runtime calls it */
 ```
 
-- **Frames are emitted child-first,** so a frame that embeds another's follows it. A cycle cannot occur: an await on a
+- **An awaited frame is held as a room** (ADR 0395): `_Alignas(struct ceeAF_<G>) unsigned char
+  cee_a<k>[sizeof(struct ceeAF_<G>)]`, with the frame's size and alignment, and reached as `((struct ceeAF_<G> *)(void
+  *)cee_frame->cee_u.cee_a<k>)`. The same is true of a join's children `f0` and `f1` and of a frame through `dyn`'s
+  members `i_<T.m>`. So every frame and join is laid out byte for byte as it would be with the frames embedded, while
+  no frame's C type contains another frame: a frame's field paths are those of its own fields, however deep the await
+  tree is (§1, gcc's stack protector). `tools/frame_rooms_check.py` holds the backend to it.
+- **Frames are emitted child-first,** so a frame that embeds another's follows it (a room needs its child's `sizeof`
+  and `_Alignof`). A cycle cannot occur: an await on a
   cycle of the await graph is **stacked** (ADR 0056; its NIR role `taskStacked`), and its awaiter's union member is a
   pointer `struct ceeAF_<C> *cee_a<k>`, which needs only the struct's name. The await sets it to
   `ceesafe_async_stack_push(sizeof(struct ceeAF_<C>), _Alignof(struct ceeAF_<C>))`, starts and resumes the callee
@@ -644,11 +677,11 @@ static bool ceeAT_<F>(void *frame);                  /* ceeAR_<F> as the runtime
 - **An awaited call** `dest = G(args…)`, suspension point k, is
 
   ```c
-  ceeAI_<G>(&cee_frame->cee_a<k>, args…);
+  ceeAI_<G>(((struct ceeAF_<G> *)(void *)cee_frame->cee_u.cee_a<k>), args…);
   cee_frame->cee_state = k;
   cee_resume_<k>:
-  if (!ceeAR_<G>(&cee_frame->cee_a<k>)) return false;
-  dest = cee_frame->cee_a<k>.cee_result;
+  if (!ceeAR_<G>(((struct ceeAF_<G> *)(void *)cee_frame->cee_u.cee_a<k>))) return false;
+  dest = ((struct ceeAF_<G> *)(void *)cee_frame->cee_u.cee_a<k>)->cee_result;
   ```
 - **`Async.park()`** is `cee_frame->cee_state = k; return false; cee_resume_<k>: ;`.
 - **`return e`** stores `cee_frame->cee_result = e` and returns `true`. Drop elaboration has already dropped the
@@ -694,16 +727,25 @@ static bool ceeAT_<F>(void *frame);                  /* ceeAR_<F> as the runtime
   bound closure is an awaited call of the async closure's body, its frame a member of the instance's union.
 - **Calls through `dyn`** (ADR 0036). An async method `m` in slot `k` of a dyn type `D…` has its own frame,
   `struct ceeAF_dyn_<D…>_m<k>`: `cee_state` (always 0, for the debugger), `cee_resume`, the resume adapter of the
-  receiver's method, `cee_size`, the result, then the union `cee_impl` with one member `i_<T.m>` for the method of
-  every type coerced to the dyn type (and `cee_none`, so it is never empty). Its `ceeAI_` calls the table's entry,
+  receiver's method, `cee_size`, the result, then the union `cee_impl` with one member `i_<T.m>`, a room for the
+  method's frame, for every type coerced to the dyn type (and `cee_none`, so it is never empty). Its `ceeAI_` calls the table's entry,
   `x.vt->m<k>(frame, x.data, args…)`. The entry `ceeVT_<T>_<D…>_<k>` stores `ceeVT_…_<k>_r` and the size, then
   starts `T.m` in its member. `ceeAR_` calls `cee_resume`, which resumes `T.m` and, once it returns, copies its result
   into the frame. So an await, `Async.run` and `Async.boxed` lower as for a direct call. `Async.boxed` allocates the
   table's `s<k>`, `offsetof(…, cee_impl)` plus `T.m`'s frame, and gives back `cee_size`. The frame is emitted after
   every impl's, and its size and the union's offset are asserted; `--explain-frames` reports it at each await.
+- **Calls through an async function value** (ADR 0375, type-system.md §36.1a). An `async fn(…)` type's C type is
+  `ceeN_<m>`, a pointer to a const descriptor `ceeDT_<m>` `{ m0, s0 }`, where `<m>` is the signature without its
+  effect list, so the types of one family share it. Each async fn `F` converted to the type has a descriptor
+  `ceeAV_<m>_<F>`, emitted after the frames: `m0` is `ceeAV_<m>_<F>_s(frame, args…)`, which stores the adapter
+  `…_r` and the size, then starts `F` in the member `i_<F>` of the family's call frame, and `s0` that frame's size for
+  `Async.boxed`. The call frame is a dyn frame as above, `struct ceeAF_dyn_<m>_m0`, whose union has one member per
+  function of the family, and whose `ceeAI_` calls `f->m0(frame, args…)`. A function value is `&ceeAV_<m>_<F>`. An
+  owning async closure (§36.5a) is a dyn fn whose one method is async, lowered as above; its body's frame holds the
+  environment's pointer, not a copy, since the box outlives the call.
 - **Joins.** `race` or `all` at `site` is a field `struct ceeAJ_<site> cee_j<site>` of the awaiting frame: the
   runtime's `ceesafe_scope`, `first` (the child that returned first, 2 for neither), both results, and both children's
-  task slots (`ceesafe_task_slot`) and frames, defined before the frame that holds it. The join zeroes its fields up to
+  task slots (`ceesafe_task_slot`) and frames (rooms `f0` and `f1`), defined before the frame that holds it. The join zeroes its fields up to
   the frames (`offsetof(…, f0)`), initialises both frames, starts both with `ceesafe_async_start` (the caller's
   storage: nothing is allocated, nothing freed), and waits like a scope's end. `ceeAJ<site>_<k>` resumes child k and, once it returns, keeps its result, notes it if it
   was first, and calls `ceesafe_async_cancel` on the join: always for race and for a timeout, on an `Err` for all. A

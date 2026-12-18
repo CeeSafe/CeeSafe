@@ -62,6 +62,7 @@ Its tools:
 | `ceesafe_api` | a library or built-in name looked up (`TextWriter.decimal`, `Process.argument`): its signature and documentation, or the closest names |
 | `ceesafe_test` | runs the package's `@test` functions in the sandboxed interpreter, each with its own budget, and returns each outcome as `ceesafec test --format json` does, with the steps each ran; a test that reads files or calls C needs `ceesafec test` in a shell |
 | `ceesafe_doc` | the Markdown page of the package's public items, or the ones without a doc comment |
+| `ceesafe_parse` | the syntax tree of each file as JSON, with positions and doc comments, for a tool or generator that reads CeeSafe source |
 
 The tools that compile take the program as `files` (texts), as `paths` (files on disk, compiled alone as one package),
 or as `package`: a directory, for the package of the nearest `ceesafe.toml` with the dependencies of its lock. In a
@@ -411,6 +412,9 @@ SELECT id, name
   FROM users
 ```
 
+Text with quotes or backslashes fits on one line the same way, without escapes, when the closing `"""` is on that
+line: `"""{"email": "a@b.co"}"""` (it may not be empty or end with `"`).
+
 ### `for` loops over iterators too
 
 `for` takes arrays, slices, ranges, and any value with `fn next(borrow mut this) -> T?`, such as a `split`:
@@ -680,22 +684,23 @@ main.cee:2:24: error[N0100]: expected '.', found '::': '::' is not CeeSafe; a me
 
 ### Reserved words are not names
 
-Some keywords read like ordinary names: `own`, `type`, `move`, `drop`, `where`, `yield`, `macro`, `using`,
-`static` and `in` are among them ([grammar](../spec/grammar.md) §1.3 lists them all). `class` is a name, except at
-the start of an item; `import`, `public`, `internal` and `private` are names except where a declaration begins.
+Some keywords read like ordinary names: `type`, `move`, `yield`, `macro`, `static` and `in` are among them
+([grammar](../spec/grammar.md) §1.3 lists them all). `class` is a name, except at the start of an item; `import`,
+`public`, `internal` and `private` are names except where a declaration begins; `drop` is a name except before `{`,
+and `using`, `own` and `where` except before a name, so `schema.drop("users")` and `query.where("id", 1)` work.
 
 <!-- ceesafe: fail N0100 -->
 ```ceesafe
 fn main() {
-    let own = 1;
+    let move = 1;
 }
 ```
 
 ```text
-main.cee:2:9: error[N0100]: expected identifier, found 'own', which is a reserved word: choose another name (grammar.md §1.3)
+main.cee:2:9: error[N0100]: expected identifier, found 'move', which is a reserved word: choose another name (grammar.md §1.3)
   |
-2 |     let own = 1;
-  |         ^^^
+2 |     let move = 1;
+  |         ^^^^
 ```
 
 ### A lookup that may find nothing is an optional, not a `Result`

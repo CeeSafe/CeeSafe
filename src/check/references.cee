@@ -41,17 +41,18 @@ fn resolveReferenceType(
         }
     }
     let isFunction = match (c.front.ast.types[pointeeSyntax as usize]) {
-        TypeNode.Function(_, _, _) => true,
+        TypeNode.Function(_, _, _, isAsync) => !isAsync, // `borrow async fn` is no type (ADR 0375 §2.3)
         _ => false,
     };
     if (isFunction) {
         // `borrow fn(…) -> R` is a closure type (§36.2): a reference to a callable object, not to a function value.
         let pointeeSpan = c.front.ast.typeSpans[pointeeSyntax as usize];
         let callable = match (c.front.ast.types[pointeeSyntax as usize]) {
-            TypeNode.Function(attributes, parameters, result) => c.resolveFunctionType(
+            TypeNode.Function(attributes, parameters, result, _) => c.resolveFunctionType(
                 attributes,
                 parameters,
                 result,
+                false,
                 pointeeSpan,
             )?,
             _ => c.types.error,
@@ -67,6 +68,11 @@ fn resolveReferenceType(
         return c.types.referenceTo(closure, mutable);
     }
     let pointee = resolvePointee(c, pointeeSyntax)?;
+    if (hasSources && allowSources && !mutable && (c.types.isStringView(pointee) || c.types.isSlice(pointee))) {
+        // `-> borrow(a, b) StringView` (ADR 0377): the view itself, borrowed from the parameters the list names
+        // (resolveReturnSources reads them), as a region parameter written on them and on the result would say.
+        return Ok(pointee);
+    }
     if (c.types.is(pointee, TypeKind.Reference)) {
         var message = Vector<u8>.create();
         appendText(mut message, "references to references are not supported")?;
@@ -961,7 +967,7 @@ fn resolveFlows(c: borrow mut Checker, f: u32, function: u32, owner: u32) -> Res
                     // Through a `borrow mut fn`, the function is called, and nothing is stored: its result's names
                     // (collectFlowNames) are what it gives, not what it can be given to keep.
                     let callable = match (c.front.ast.types[pointee as usize]) {
-                        TypeNode.Function(_, _, _) => true,
+                        TypeNode.Function(_, _, _, _) => true,
                         TypeNode.FunctionPointer(_, _, _, _) => true,
                         _ => false,
                     };
@@ -1430,7 +1436,7 @@ fn collectFlowNames(
         }
         // A function value gives its result: a parameter `f: fn(StringView) -> U` shares `U` with a result `U`
         // (ADR 0131). A `borrow fn` or a closure then is a deep source: what its captures hold.
-        TypeNode.Function(_, _, result) => {
+        TypeNode.Function(_, _, result, _) => {
             return if (result == none()) Ok() else collectFlowNames(c, result, function, inResult, names);
         }
         TypeNode.FunctionPointer(_, _, result, _) => {
@@ -1636,7 +1642,7 @@ fn resolveReturnSources(
                 // ADR 0226 §2.4: a table of constants is a `static`, and the result names the region `static`.
                 appendText(
                     mut message,
-                    "; to return a table of constants, put it in a 'static' and write the region 'static' in the result: 'static NAMES: [StringView; 2] = [\"a\", \"b\"];' and 'fn names() -> Slice<static, StringView> => NAMES[..];' (type-system.md §25.6, §39)",
+                    "; to return a table of constants, write the region 'static' in the result: 'fn names() -> Slice<static, StringView> => [\"a\", \"b\"][..];' (type-system.md §25.6, §39.7)",
                 )?;
             }
         } else if (!c.types.is(returnType, TypeKind.Reference)) {
@@ -1646,6 +1652,48 @@ fn resolveReturnSources(
                 mut message,
                 "this function has several reference parameters: give the function a region parameter and write it in the result's type and in the type of each parameter the result borrows from, e.g. 'fn f<region r>(a: Slice<r, u8>, b: Slice<u8>) -> Result<Slice<r, u8>, E>' ('borrow(a) T' would make the whole result a reference; type-system.md §25.6)",
             )?;
+        } else if (c.types.isStringView(returnType) || c.types.isSlice(returnType)) {
+            // A view result (ADR 0377): the list goes before it, with the function's own reference parameters.
+            var list = Vector<u8>.create();
+            appendText(mut list, "borrow(")?;
+            for (k in 0..referenceParameters.length) {
+                if (k > 0) {
+                    appendText(mut list, ", ")?;
+                }
+                let local = c.hir.functions[function as usize].parameters[referenceParameters[k] as usize];
+                appendBytes(mut list, c.name(c.hir.locals[local as usize].name))?;
+            }
+            appendText(mut list, ") ")?;
+            appendText(
+                mut message,
+                "this function has several reference parameters: name the ones the result is borrowed from: '-> ",
+            )?;
+            appendBytes(mut message, list.view())?;
+            appendBytes(mut message, c.typeName(returnType))?;
+            appendText(mut message, "' (type-system.md §13.5)")?;
+            var allMutable = true;
+            for (i in referenceParameters.view()) {
+                let local = c.hir.functions[function as usize].parameters[i as usize];
+                let t = c.hir.locals[local as usize].typ;
+                if (!c.types.is(t, TypeKind.Reference) || !c.types.info(t).mutableReference) {
+                    allMutable = false;
+                }
+            }
+            if (returnsMutable && !allMutable) {
+                return c.error(returnSourceMismatch(), returnSpan.start, returnSpan.end, message); // no sure fix
+            }
+            var title = Vector<u8>.create();
+            appendText(mut title, "borrow the result from every reference parameter")?;
+            return c.errorWithFix(
+                returnSourceMismatch(),
+                returnSpan.start,
+                returnSpan.end,
+                message,
+                title,
+                returnSpan.start,
+                returnSpan.start,
+                list,
+            );
         } else {
             appendText(
                 mut message,

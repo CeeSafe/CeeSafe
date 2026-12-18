@@ -615,7 +615,7 @@ fn diagnosticsSchema(json: borrow mut JsonWriter) {
     json.endObject()!;
 }
 
-fn mcpToolCount() -> usize => 12;
+fn mcpToolCount() -> usize => 13;
 
 fn toolName(k: usize) -> StringView => match (k) {
     0 => "ceesafe_check",
@@ -629,7 +629,8 @@ fn toolName(k: usize) -> StringView => match (k) {
     8 => "ceesafe_symbol",
     9 => "ceesafe_api",
     10 => "ceesafe_test",
-    _ => "ceesafe_doc",
+    11 => "ceesafe_doc",
+    _ => "ceesafe_parse",
 };
 
 fn toolTitle(k: usize) -> StringView => match (k) {
@@ -644,7 +645,8 @@ fn toolTitle(k: usize) -> StringView => match (k) {
     8 => "What is at a position",
     9 => "Look up a library or built-in name",
     10 => "Run a package's tests",
-    _ => "Document a package's public items",
+    11 => "Document a package's public items",
+    _ => "Parse CeeSafe into its syntax tree",
 };
 
 fn toolDescription(k: usize) -> StringView => match (k) {
@@ -665,8 +667,10 @@ fn toolDescription(k: usize) -> StringView => match (k) {
         "Look up a type, function or method of lib/core, lib/std or the built-in types by name (TextWriter, TextWriter.decimal, decimal, Process.argument, Vector.push): its signature and documentation, or the closest names when there is none. Use it before concluding a function does not exist.",
     10 =>
         "Run the package's @test functions in the sandboxed interpreter, each with its own step budget: no files, sockets, processes or C. Returns each test's outcome, message and output, as ceesafec test --format json does. Tests that read files or call C, and the sweeps, need ceesafec test in a shell.",
-    _ =>
+    11 =>
         "The Markdown page ceesafec doc writes for the package's public items, or with missing the public items without a doc comment.",
+    _ =>
+        "The syntax tree of each file as JSON, with positions and doc comments, as ceesafec parse --dump-ast=json writes it (tooling.md §13): for code generators and other tools that read CeeSafe source.",
 };
 
 fn writeInputSchema(json: borrow mut JsonWriter, k: usize) {
@@ -736,6 +740,9 @@ fn writeInputSchema(json: borrow mut JsonWriter, k: usize) {
         typeSchema(json, "integer", "statements each test may run (default 10000000)");
         json.name("maxOutputBytes")!;
         typeSchema(json, "integer", "bytes of each test's output to keep (default 65536)");
+        schemaEnd(json, "");
+    } else if (k == 12) {
+        sourceProperties(json);
         schemaEnd(json, "");
     } else if (k == 11) {
         sourceProperties(json);
@@ -855,6 +862,18 @@ fn writeOutputSchema(json: borrow mut JsonWriter, k: usize) {
         objectSchema(json);
         arrayEnd(json, "path, line, kind, name of each public item without a doc comment");
         schemaEnd(json, "");
+    } else if (k == 12) {
+        json.name("version")!;
+        typeSchema(json, "integer", "1");
+        json.name("files")!;
+        arrayStart(json);
+        objectSchema(json);
+        arrayEnd(json, "file, package, role, and tree: its syntax tree (tooling.md §13), or null if it does not parse");
+        json.name("diagnostics")!;
+        arrayStart(json);
+        objectSchema(json);
+        arrayEnd(json, "the diagnostics, as ceesafe_check gives them");
+        schemaEnd(json, "version files diagnostics");
     } else if (k == 9) {
         json.name("results")!;
         arrayStart(json);
@@ -981,7 +1000,8 @@ fn runMcpTool(
         8 => symbolTool(server, doc, arguments),
         9 => apiTool(doc, arguments),
         10 => testTool(server, doc, arguments),
-        _ => docTool(server, doc, arguments),
+        11 => docTool(server, doc, arguments),
+        _ => parseTool(server, doc, arguments),
     };
 }
 
@@ -1257,7 +1277,9 @@ fn fixTool(server: borrow McpServer, doc: borrow JsonDoc, arguments: u32) -> Res
         for (d in diagnostics.items.view()) {
             // A fix is applied to the program's own files: not to the libraries', nor to a dependency's (ADR 0208).
             let yes = d.hasFix && (d.file as usize) >= compiled.firstUser &&
-                (d.file as usize) - compiled.firstUser < sources.rootFiles;
+                (d.file as usize) - compiled.firstUser < sources.rootFiles &&
+                (d.fixFile as usize) >= compiled.firstUser &&
+                (d.fixFile as usize) - compiled.firstUser < sources.rootFiles;
             fixable.push(yes)!;
             any = any || yes;
         }
@@ -1503,13 +1525,19 @@ fn testTool(server: borrow McpServer, doc: borrow JsonDoc, arguments: u32) -> Re
     if (filter.length > 0 && chosen.length == 0) {
         return Err(toolFailure(textOf("no test's name contains '", filter.view(), "'")));
     }
-    // Then with the harness, whose entry runs the test its arguments name (ADR 0049 §3.4).
+    // Then with the harness, whose entry runs the test its arguments name (ADR 0049 §3.4). It calls the tests, so it
+    // is one of the test files, in the test scope (ADR 0382): its path on disk, never read, is in a test directory.
+    var harnessDisk = Vector<u8>.create();
+    if (sources.packages.length > 0 && sources.packages[0].testDirectories.length > 0) {
+        harnessDisk = copyBytes(sources.packages[0].testDirectories[0].view())!;
+        appendText(mut harnessDisk, "ceesafe-test-harness.cee")!;
+    }
     sources.files.push(
         InputFile {
             path: copyBytes(mcpHarnessPath().bytes())!,
             text: harnessSource(borrow tests)!,
             package: 0,
-            diskPath: Vector<u8>.create(),
+            diskPath: harnessDisk,
         },
     )!;
     var compiled = compileInMemoryFrom(
@@ -1612,6 +1640,26 @@ fn testTool(server: borrow McpServer, doc: borrow JsonDoc, arguments: u32) -> Re
 
 /// `ceesafe_doc` (ADR 0240 §2.2): the page `ceesafec doc` writes for the root package's public items, titled as it
 /// titles it (the package's name, or the first file's), or with `missing` its list of those without a doc comment.
+/// The syntax trees of the root package's files, or of the files given, as `parse --dump-ast=json` writes them
+/// (ADR 0393, tooling.md §13).
+fn parseTool(server: borrow McpServer, doc: borrow JsonDoc, arguments: u32) -> Result<ToolResult, McpFailure> {
+    let sources = sourcesOf(server, doc, arguments)?;
+    var texts = Vector<SourceText>.create();
+    var tests = Vector<bool>.create();
+    for (k in 0..sources.rootFiles) {
+        var text = SourceText.create(sources.files[k].path.view(), sources.files[k].text.view())!;
+        if (sources.fromPackage) {
+            text.package = copyBytes(sources.packages[0].name.view())!;
+        }
+        texts.push(text)!;
+        tests.push(false)!;
+    }
+    let trees = syntaxTreesJson(texts, tests)!;
+    var json = JsonWriter.create();
+    json.raw(trees.json.view())!;
+    return toolResult(json, false);
+}
+
 fn docTool(server: borrow McpServer, doc: borrow JsonDoc, arguments: u32) -> Result<ToolResult, McpFailure> {
     let missing = match (optionalBool(doc, arguments, "missing")?) {
         Some(b) => b,

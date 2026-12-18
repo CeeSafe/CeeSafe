@@ -1,0 +1,9 @@
+// ADR 0385: a literal with an element that is not a constant is a temporary: a slice of it cannot be returned (N0244).
+
+fn computed(n: u32) -> Slice<static, u32> {
+    return [n, n + 1][..]; // error[N0244]
+}
+
+fn main() {
+    Console.writeLine(computed(1).length);
+}

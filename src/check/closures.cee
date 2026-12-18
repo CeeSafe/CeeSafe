@@ -102,8 +102,21 @@ fn namesInExpr(c: borrow Checker, e: u32, parameters: borrow Vector<u32>) -> boo
         }
         ExprNode.Cast(operand, _) => { return namesInExpr(c, operand, parameters); }
         ExprNode.Call(callee, arguments) => {
+            if (arguments.count > 0 && isFormatName(c, callee)) {
+                // A `format` template written as a plain literal names values in its holes too (ADR 0350 §2.2).
+                match (c.front.ast.exprs[c.front.ast.at(arguments, 0) as usize]) {
+                    ExprNode.StringLiteral(text) => {
+                        if (holesNameOuterLocal(c, text, parameters)) {
+                            return true;
+                        }
+                    }
+                    _ => {}
+                }
+            }
             return namesInExpr(c, callee, parameters) || namesInList(c, arguments, parameters);
         }
+        // `$"{path}"` names `path` in a hole (ADR 0352), which the checker reads only when it checks the call.
+        ExprNode.Interpolation(text) => { return holesNameOuterLocal(c, text, parameters); }
         ExprNode.Member(target, _) => { return namesInExpr(c, target, parameters); }
         ExprNode.Unsafe(inner) => { return namesInExpr(c, inner, parameters); } // `unsafe { e }` holds an expression
         ExprNode.If(condition, then, otherwise) => {
@@ -160,6 +173,56 @@ fn namesInExpr(c: borrow Checker, e: u32, parameters: borrow Vector<u32>) -> boo
         ExprNode.Await(operand) => { return namesInExpr(c, operand, parameters); } // `async () => await g(x)` captures x
         _ => { return false; }
     }
+}
+
+/// Whether `callee` is a `format` call's (`String.format`, `Console.formatLine`, `out.format`; ADR 0350): a member of
+/// one of their names.
+fn isFormatName(c: borrow Checker, callee: u32) -> bool {
+    match (c.front.ast.exprs[callee as usize]) {
+        ExprNode.Member(_, member) => {
+            let name = c.name(c.front.ast.idents[member as usize].symbol);
+            return sameText(name, "format") || sameText(name, "formatLine") || sameText(name, "formatError") ||
+                sameText(name, "formatErrorLine");
+        }
+        _ => { return false; }
+    }
+}
+
+/// Whether a template's holes (`{name}`, `{name.field:spec}`; ADR 0350 §2.2, ADR 0352) name a local outside the
+/// closure: the name before the first `.` or `:`. Its decoded text is read, so an escaped brace may be taken for a
+/// hole: at worst the closure gets an environment it does not need.
+fn holesNameOuterLocal(c: borrow Checker, literal: Range, parameters: borrow Vector<u32>) -> bool {
+    let text = c.front.ast.textOf(literal);
+    var i: usize = 0;
+    while (i < text.length) {
+        if (text[i] != '{') {
+            i += 1;
+            continue;
+        }
+        var j = i + 1;
+        while (j < text.length && (isAsciiLetterOrDigit(text[j]) || text[j] == '_' || text[j] >= 0x80)) {
+            j += 1;
+        }
+        if (j > i + 1 && j < text.length && (text[j] == '}' || text[j] == '.' || text[j] == ':')) {
+            let name = text[(i + 1)..j];
+            if (sameText(name, "this")) {
+                if (c.findLocal(c.thisSymbol) != none()) {
+                    return true;
+                }
+            } else {
+                match (c.front.symbols.find(name)) {
+                    Some(symbol) => {
+                        if (!containsU32(parameters, symbol.id) && c.findLocal(symbol.id) != none()) {
+                            return true;
+                        }
+                    }
+                    null => {}
+                }
+            }
+        }
+        i = j;
+    }
+    return false;
 }
 
 fn namesInPattern(c: borrow Checker, p: u32, parameters: borrow Vector<u32>) -> bool {
@@ -425,8 +488,8 @@ fn checkClosureWith(
     }
     var body = none();
     if (literal.block != none()) {
-        // A run-once literal's block with no expected type: its result type is its first `return`'s (§38.2).
-        let infers = callable == none() && (moveLiteral || given != none());
+        // A block with no expected result type: its result type is its first `return`'s (§36.2, §38.2, ADR 0380).
+        let infers = callable == none();
         let savedInfer = c.inferReturn;
         let savedTries = c.inferTriesStart;
         let savedReturns = c.inferReturnsStart;
@@ -485,8 +548,8 @@ fn checkClosureWith(
     c.function = savedFunction;
     c.loopDepth = savedLoop;
     setBuilderState(c, savedBuilder);
-    if (callable == none() && literal.block != none() && (moveLiteral || given != none()) && returnsValue(c, body)) {
-        // A spawned body's result is its first `return`'s type; every other `return` must have it (§38.2).
+    if (callable == none() && literal.block != none() && returnsValue(c, body)) {
+        // A block's result is its first `return`'s type; every other `return` must have it (§38.2, ADR 0380).
         var returned = Vector<u32>.create();
         returnTypes(c, body, mut returned)?;
         let first = if (returned.length > 0) returned[0] else c.types.error;
@@ -507,16 +570,7 @@ fn checkClosureWith(
             }
         }
     } else if (callable == none() && literal.block != none()) {
-        if (returnsValue(c, body)) {
-            var message = Vector<u8>.create();
-            appendText(
-                mut message,
-                "this closure's block returns a value, but its result type is unknown: use it where a function or closure type is expected (type-system.md §36.2)",
-            )?;
-            c.error(closureTypeUnknown(), span.start, span.end, message)?;
-            return c.errorResult(span.start, span.end);
-        }
-        c.hir.functions[function as usize].returnType = c.types.voidType;
+        c.hir.functions[function as usize].returnType = c.types.voidType; // a block that returns no value
     }
     declareStaticLocals(c, function)?;
     analyzeFlow(c, function)?;
@@ -538,6 +592,13 @@ fn checkClosureWith(
         let finished = finishMoveLiteral(c, function, environment, captures.view(), into, effects, span);
         c.runOnceLiteral = false;
         return finished;
+    }
+    if (!asClosure && literal.isAsync && expectsFunction && c.types.info(expected).asyncFunction) {
+        // An async literal that captures nothing, where an `async fn(…)` is expected (ADR 0375 §2.1): a value of
+        // that type, as a named async fn is.
+        let asyncType = c.types.asyncFunctionTo(parameterTypes.view(), returnType, effects)?;
+        recordAsyncValue(c, function, asyncType)?;
+        return c.expr(HirExpr.Closure(function, emptyRange()), asyncType, span.start, span.end);
     }
     if (!asClosure) {
         return c.expr(HirExpr.Closure(function, emptyRange()), callableType, span.start, span.end);
@@ -886,7 +947,7 @@ fn finishMoveLiteral(
     for (capture in captures) {
         let local = c.hir.locals[capture.local as usize];
         if (c.types.isScoped(local.typ)) {
-            if (isAsync) {
+            if (isAsync && c.runOnceLiteral) {
                 holdsLoan = true;
                 continue;
             }
@@ -913,7 +974,11 @@ fn finishMoveLiteral(
                 appendQuotedType(mut message, c, moveInto)?;
                 appendText(mut message, ", but this closure changes its ")?;
                 appendQuotedName(mut message, c, c.hir.locals[capture.local as usize].name)?;
-                appendText(mut message, ", so it is a 'dyn mut fn' (type-system.md §36.5)")?;
+                appendText(
+                    mut message,
+                    if (c.types.info(moveInto).asyncFunction) ", so it is a 'dyn async mut fn' (ADR 0375 §2.2)"
+                        else ", so it is a 'dyn mut fn' (type-system.md §36.5)",
+                )?;
                 c.error(closureKind(), span.start, span.end, message)?;
                 return c.errorResult(span.start, span.end);
             }
@@ -967,6 +1032,18 @@ fn finishMoveLiteral(
     c.types.structs[definition as usize].isCopy = isCopy;
     c.moveBodies.push(MoveBody { environment: environment, function: function })?;
     return c.expr(HirExpr.Closure(function, range), environment, span.start, span.end);
+}
+
+/// Whether `function` is an owning async closure's body (ADR 0375 §2.2): an `async move` literal boxed as a
+/// `dyn async fn`, whose environment is not run once (an `async move` child's is).
+fn isBoxedAsyncClosure(c: borrow Checker, function: u32) -> bool {
+    let environment = c.hir.functions[function as usize].closureEnvironment;
+    if (environment == none() || !isAsyncFunction(c, function)) {
+        return false;
+    }
+    let definition = c.types.info(environment).structDef;
+    return definition != none() && c.types.structs[definition as usize].isMoveEnvironment &&
+        !c.types.structs[definition as usize].isOnceEnvironment;
 }
 
 /// A move literal's environment type and its body (the reference's _moveBodies).
@@ -1356,10 +1433,21 @@ fn coerceToClosure(c: borrow mut Checker, e: u32, expected: u32, span: Span) -> 
         }
         return c.expr(HirExpr.Cast(e), expected, span.start, span.end);
     }
-    if (c.types.is(t, TypeKind.Function) && sameSignature(c, t, callable)) {
+    if (c.types.is(t, TypeKind.Function) && c.types.info(t).asyncFunction) {
+        // An async fn's value is no closure (ADR 0375 §2.3): a named one only for an `@effectsOf` parameter.
+        let named = match (c.hir.exprs[e as usize]) {
+            HirExpr.FunctionAddress(f) => f,
+            _ => none(),
+        };
+        if (named != none()) {
+            return asyncNotAFunctionValue(c, named, span);
+        }
+    }
+    if (c.types.is(t, TypeKind.Function) && !c.types.info(t).asyncFunction && sameSignature(c, t, callable)) {
         var value = e;
         let named = match (c.hir.exprs[e as usize]) {
             HirExpr.FunctionAddress(_) => true,
+            HirExpr.Closure(f, _) => containsU32(c.trackedValues, f), // a named `@tracksCaller` function (ADR 0389)
             _ => false,
         };
         if (named) {
@@ -1370,6 +1458,7 @@ fn coerceToClosure(c: borrow mut Checker, e: u32, expected: u32, span: Span) -> 
             let callableEffects = c.types.info(callable).effects;
             let retyped = c.types.functionTo(parameters.view(), callableResult, callableEffects)?;
             c.hir.exprTypes[e as usize] = retyped;
+            let _ = retypeTrackedValue(c, e, retyped);
         } else if (!effectsAllowed(c, t, callable, expected, t, span)?) {
             return c.errorResult(span.start, span.end);
         }
@@ -1443,12 +1532,15 @@ fn adapterClosure(c: borrow mut Checker, value: u32, expected: u32, span: Span) 
         arguments.push(c.expr(HirExpr.LocalRef(p), parameterType, span.start, span.end)?)?;
     }
     let list = c.hir.list(arguments.view())?;
+    let savedFunction = c.function;
+    c.function = function; // its call is in its own body (ADR 0389: a `@tracksCaller` callee is given this place)
     var call = if (named != none()) c.expr(HirExpr.Call(named, list), result, span.start, span.end)? else c.expr(
         HirExpr.BuiltinCall(bfCallFunction(), list),
         result,
         span.start,
         span.end,
     )?;
+    c.function = savedFunction;
     if (asyncNamed) {
         call = c.expr(HirExpr.Await(call), result, span.start, span.end)?;
     }
@@ -1513,7 +1605,7 @@ fn misplacedMoveLiteral(c: borrow mut Checker, span: Span) -> Result<u32, AllocE
     var message = Vector<u8>.create();
     appendText(
         mut message,
-        "a 'move' closure must be boxed where its type is known: 'Box.create(move (…) => …)' where a 'Box<dyn fn(…) -> R>' is expected (type-system.md §36.5)",
+        "a 'move' closure must be boxed where its type is known: 'Box.create(move (…) => …)' where a 'Box<dyn fn(…) -> R>' is expected, or 'Box.create(async move (…) => …)' where a 'Box<dyn async fn(…) -> R>' is (type-system.md §36.5, ADR 0375)",
     )?;
     c.error(moveLiteralPlace(), span.start, span.end, message)?;
     return c.errorResult(span.start, span.end);

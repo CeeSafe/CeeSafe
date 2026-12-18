@@ -65,8 +65,8 @@ Conversions: no implicit numeric conversions except widening of an integer
   use (`var x: i32;` followed by assignment on all paths is allowed).
 - `fn name(p: T, ...) -> R { ... }`, `fn name(...) -> R => expr;`
 - Parameter modes: *by value* (default: copy if Copy, otherwise move),
-  `borrow T`, `borrow mut T`. `own T` is an explicit spelling of by-value for
-  move types, accepted for readability.
+  `borrow T`, `borrow mut T`. `own` is reserved before a type for an explicit
+  spelling of by-value, which is not accepted yet (N0105; ADR 0378).
 - Call-site borrowing: an argument for a `borrow T` parameter is borrowed
   implicitly. An argument for a `borrow mut T` parameter must be written
   `mut x` (as with C# `ref`), so mutation is visible at the call site.
@@ -352,7 +352,7 @@ enum Tree {
 
 struct TreeNode { value: i32; left: Tree; right: Tree; }
 
-fn insert(t: own Tree, v: i32) -> Result<Tree, AllocError> {
+fn insert(t: Tree, v: i32) -> Result<Tree, AllocError> {
     match (t) {
         Tree.Leaf => return Ok(Tree.Node(Box.create(TreeNode {
             value: v, left: Tree.Leaf, right: Tree.Leaf })?)),

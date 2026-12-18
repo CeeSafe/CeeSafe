@@ -1,0 +1,23 @@
+// `async fn(…)` values (ADR 0375 §2.1): a call through one is a task (N0342); an async fn is no plain function
+// value (N0298), and a plain function no async one (N0205); an async literal with no `async fn(…)` expected is still
+// a task (N0342). Literals where one is expected: adr0375-async-literals.
+
+async fn later(v: u32) -> u32 => v;
+
+fn plain(v: u32) -> u32 => v;
+
+fn take(f: borrow fn(u32) -> u32) -> u32 => f(1);
+
+async fn work(limit: u32) -> u32 {
+    let f: async fn(u32) -> u32 = later;
+    let t = f(1);                        // error[N0342]
+    let g: fn(u32) -> u32 = later;       // error[N0298]
+    let k = take(later);                 // error[N0298]
+    let h: async fn(u32) -> u32 = plain; // error[N0205]
+    let stray = async () => 1;           // error[N0342]
+    return await f(2);
+}
+
+fn main() {
+    Console.writeLine(Async.run(work(1)));
+}

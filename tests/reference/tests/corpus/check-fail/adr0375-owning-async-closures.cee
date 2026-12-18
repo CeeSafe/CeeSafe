@@ -1,0 +1,45 @@
+// Owning async closures (ADR 0375 §2.2): what stays an error. A `dyn async fn` cannot change a capture (N0299); a
+// box cannot hold a loan (N0332); an `async move` literal is boxed only where a `Box<dyn async fn…>` is expected
+// (N0333), from an async literal (N0205); a call is a task (N0342); two tasks cannot call one `dyn async mut fn` at
+// once (N0241).
+
+fn plain() -> Box<dyn fn() -> u32> {
+    return Box.create(async move () => 1)!; // error[N0205]
+}
+
+fn notAsync() -> Box<dyn async fn() -> u32> {
+    return Box.create(move () => 1)!; // error[N0205]
+}
+
+fn changes() -> Box<dyn async fn() -> u32> {
+    var n: u32 = 0;
+    return Box.create(async move () => { // error[N0299]
+        n += 1;
+        return n;
+    })!;
+}
+
+fn borrows(text: StringView) -> Box<dyn async fn() -> usize> {
+    return Box.create(async move () => text.length)!; // error[N0332]
+}
+
+async fn misuse(f: borrow Box<dyn async fn() -> u32>) -> u32 {
+    let stray = async move () => 1; // error[N0333]
+    let t = f();                    // error[N0342]
+    return await f();
+}
+
+async fn twice(counter: borrow mut Box<dyn async mut fn() -> u32>) -> Result<void, AsyncError> {
+    return await Async.scope(AsyncError.Cancelled, (s) => {
+        s.spawn(async () => {
+            let _ = await counter();
+            return Ok();
+        });
+        s.spawn(async () => { // error[N0241]
+            let _ = await counter();
+            return Ok();
+        });
+    });
+}
+
+fn main() {}

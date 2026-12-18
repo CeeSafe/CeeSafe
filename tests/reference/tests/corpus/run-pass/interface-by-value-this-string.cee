@@ -1,0 +1,34 @@
+// An interface method that takes `this` by value, implemented for `String` and for `Vector<u8>`: the receiver is
+// moved into the call as it is, not read through to its `str` or slice and then dropped again (a double free, and an
+// interpreter fault, before). Called directly and through a generic bound.
+interface Into {
+    fn into(this) -> String;
+}
+
+impl Into for String {
+    fn into(this) -> String => this;
+}
+
+impl Into for Vector<u8> {
+    fn into(this) -> String => match (String.fromUtf8(this)) {
+        Ok(text) => text,
+        Err(_) => String.create(),
+    };
+}
+
+fn convert<T: Into>(value: T) -> String => value.into();
+
+fn main() {
+    let t = String.from("text")!;
+    let u = t.into();
+    Console.writeLine(u.view());
+    let v = convert(String.from("generic")!);
+    Console.writeLine(v.view());
+    var bytes = Vector<u8>.create();
+    bytes.extend("bytes".bytes())!;
+    let w = bytes.into();
+    Console.writeLine(w.view());
+}
+// expect-stdout: text
+// expect-stdout: generic
+// expect-stdout: bytes

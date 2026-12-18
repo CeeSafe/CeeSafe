@@ -885,7 +885,7 @@ fn fmtWalkType(l: borrow mut FmtLayout, ast: borrow Ast, t: u32) -> Result<void,
             fmtWalkExpr(l, ast, length)?;
         }
         TypeNode.Constant(value) => { fmtWalkExpr(l, ast, value)?; } // a const argument (ADR 0083)
-        TypeNode.Function(attributes, parameters, result) => {
+        TypeNode.Function(attributes, parameters, result, _) => {
             fmtWalkAttributes(l, ast, attributes)?;
             let fnToken = l.find(core.start, TokenKind.FnKeyword);
             l.glueBeforeAt(fnToken + 1);
@@ -1751,8 +1751,18 @@ fn startLine(lines: borrow mut Vector<FmtLine>, indent: u32, blank: bool) -> Res
     return Ok();
 }
 
-fn isRawLiteral(l: borrow FmtLayout, token: Token) -> bool =>
-    sameKind(token.kind, TokenKind.StringLiteral) && isRawLiteralAt(l.source.text.view(), token.start as usize);
+/// A multi-line raw literal; a one-line one (ADR 0378 §2.2) is a token like any string, kept on its line.
+fn isRawLiteral(l: borrow FmtLayout, token: Token) -> bool {
+    let text = l.source.text.view();
+    if (!sameKind(token.kind, TokenKind.StringLiteral) || !isRawLiteralAt(text, token.start as usize)) {
+        return false;
+    }
+    var p = token.start as usize + 3;
+    while (p < text.length && isRawSpace(text[p])) {
+        p += 1;
+    }
+    return p >= text.length || text[p] == '\n' || text[p] == '\r';
+}
 
 fn isRawSpace(b: u8) -> bool => b == ' ' || b == '\t';
 

@@ -255,8 +255,8 @@ todo.txt
 ```
 
 `==` and `!=` compare the bytes of two views, or of two `String`s. To compare a `String` with a view, compare
-its view: `name.view() == "Ada"`. `indexOf` and `lastIndexOf` return an optional position, `usize?`. Views have no
-`<`: text is not ordered by an operator.
+its view: `name.view() == "Ada"`. `indexOf` and `lastIndexOf` return an optional position, `usize?`. `<`, `<=`, `>`
+and `>=` order text by its bytes, which is the order of code points: `"Ada" < "Alan"`, `"Z" < "a"`.
 
 ## Splitting
 
@@ -360,7 +360,7 @@ fn main() {
 ```
 
 ```text
-main.cee:3:16: error[N0207]: operator '+' cannot be applied to type 'StringView'; views compare with '==' and '!=', and only a constant or static initialiser joins them with '+' (append to a 'String' at run time)
+main.cee:3:16: error[N0207]: operator '+' cannot be applied to type 'StringView'; text compares with '==', '!=', '<', '<=', '>' and '>=', and only a constant or static initialiser joins them with '+' (append to a 'String' at run time)
   |
 3 |     let full = first + " Lovelace";
   |                ^^^^^^^^^^^^^^^^^^^
@@ -423,7 +423,7 @@ buffer that knows its length and capacity, and `append` cannot write past it.
   with `format`. There is no `+` on text (`N0207`). `$"x = {x}"` shows values; without the `$`, braces are text
   (`N0400`).
 - `s[lo..hi]` is a view; it panics if an end is inside a character.
-- `==` compares bytes. `contains`, `startsWith`, `endsWith` and `indexOf` search.
+- `==` compares bytes, and `<` orders them. `contains`, `startsWith`, `endsWith` and `indexOf` search.
 - `trim`, `splitOnce` and `split` give views of parts of the text.
 - `parseInt<T>()`, `parseIntRadix<T>(radix)` and `parseFloat<T>()` return an optional.
 

@@ -23,7 +23,7 @@
   making a photo smaller (tools/image_check.py, ADR 0266),
   printing a PDF
   (tools/print_check.py, ADR 0178), C's allocations (tools/foreign_alloc_check.py), task frame
-  stacks (tools/frame_stack_check.py), allocation counting (tools/alloc_counting_check.py), embedding in a C host
+  stacks (tools/frame_stack_check.py), shallow frame types (tools/frame_rooms_check.py, ADR 0395), allocation counting (tools/alloc_counting_check.py), embedding in a C host
   (tools/embed_check.py, ADR 0088), the
   cancellation wake count (tools/wake_check.py), `ceesafec test` on its fixture (tools/test_command_check.py),
   the collection
@@ -48,6 +48,10 @@
   ~/.cache/ceesafe/stage0/ceesafec).
 - The command line (tools/cli_check.py; tooling.md §4.4 and §12): usage errors' status, the help texts, which command
   accepts which option, and the allocation variables under `run --interp`.
+- The syntax tree as JSON (tools/ast_json_check.py; tooling.md §13, ADR 0393): `parse --dump-ast=json` for the
+  corpus's programs against §13's tables, with positions and doc comments worked out independently.
+- Dates and times against GNU `date` (tools/calendar_differential.py; type-system.md §26.32, ADR 0390): 10,000
+  instants from a fixed seed, in UTC, fixed offsets and three zones that change their clocks; skipped without GNU `date`.
 - `fix` and `fmt` write each file where they read it (tools/fix_paths_check.py; tooling.md §4.4 and §5.3): absolute
   and relative paths, symbolic links and packages, run from another directory.
 Each step's last line is printed.
@@ -231,11 +235,14 @@ def main():
             ("window", py + [f"{HERE}/window_check.py", "--compiler", cee]),
             ("foreign alloc", py + [f"{HERE}/foreign_alloc_check.py", "--compiler", cee]),
             ("frame stacks", py + [f"{HERE}/frame_stack_check.py", "--compiler", cee]),
+            ("frame rooms", py + [f"{HERE}/frame_rooms_check.py", "--compiler", cee]),  # ADR 0395
             ("alloc counting", py + [f"{HERE}/alloc_counting_check.py", "--compiler", cee]),
             ("embedding", py + [f"{HERE}/embed_check.py", "--compiler", cee]),
             ("wakes", py + [f"{HERE}/wake_check.py", "--compiler", cee]),
             ("tests", py + [f"{HERE}/test_command_check.py", "--compiler", cee]),
             ("cli", py + [f"{HERE}/cli_check.py", "--compiler", cee]),
+            ("astjson", py + [f"{HERE}/ast_json_check.py", "--compiler", cee]),  # ADR 0393
+            ("calendar", py + [f"{HERE}/calendar_differential.py", "--compiler", cee]),  # ADR 0390
             ("unused code", py + [f"{HERE}/unused_code_check.py", "--ceesafec", cee]),
             ("fix paths", py + [f"{HERE}/fix_paths_check.py", "--compiler", cee]),
             ("collections", py + [f"{HERE}/collection_properties.py", "--compiler", cee, "--sweep"]),

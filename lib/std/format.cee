@@ -76,6 +76,24 @@ impl AppendText for String {
     }
 }
 
+/// `s.appendAscii(b)` on a `String` (ADR 0391 §2.3): one ASCII character, given as its byte.
+public interface AppendAscii {
+    /// Appends the ASCII character `b` (0 to 127). Panics for any other byte: a `String` holds UTF-8, and a byte of
+    /// 128 or more is part of a character, not one; use `appendChar` for a character, or a `ByteString` for bytes.
+    fn appendAscii(borrow mut this, b: u8) -> Result<void, AllocError>;
+}
+
+impl AppendAscii for String {
+    fn appendAscii(borrow mut this, b: u8) -> Result<void, AllocError> {
+        if (b >= 0x80) {
+            panic("appendAscii: a byte of 128 or more is not an ASCII character");
+        }
+        let one = [b];
+        // One ASCII byte is UTF-8, so the view is always there.
+        return this.append(StringView.fromUtf8(one[..])!);
+    }
+}
+
 /// `s.add()` on a `String` (ADR 0217 §7.1): the checker calls `TextAppend.add(mut s)`. The struct is never made.
 public struct TextAppend<region r> {
     public fn add(out: borrow mut(r) String) -> TextAppender<r> => TextAppender { out: out, failed: false };

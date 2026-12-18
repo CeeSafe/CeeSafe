@@ -1,0 +1,521 @@
+// Where a call was written, and a function's name (ADR 0389; type-system.md §43.5): lib/core's `Location`,
+// `Location.here()`, `@tracksCaller` with `Location.caller()`, and `functionName(f)`.
+//
+// A `@tracksCaller` function gets a hidden parameter of type `Location` when it is declared (declareCallerParameter):
+// a local made right after its declared parameters, so that its id is the next parameter's. It is not one of the
+// function's `parameters` while the bodies are checked, so arity, function types, conformance and flows see the
+// declared ones only. The calls of such functions are noted as they are made (Checker.expr); once every body is
+// checked, passCallerLocations gives each call its location, as the last argument (a constant `Location`, or the
+// caller's own hidden parameter in a `@tracksCaller` function), and lists the hidden parameter among the function's.
+// From there on it is an ordinary parameter: NIR, the C backend and the interpreter need nothing of their own.
+
+/// A call of a `@tracksCaller` function, as checked: given its location by passCallerLocations.
+struct CallSite {
+    expr: u32;     // the HirExpr.Call
+    file: u32;     // the file it is written in
+    function: u32; // the function whose body holds it, or none (a static's initialiser)
+}
+
+/// lib/core's `Location`, or none.
+fn coreLocationType(c: borrow mut Checker) -> Result<u32, AllocError> {
+    let name = c.intern("Location")?;
+    return Ok(match (foundEntity(c.coreItems, Word { value: name as u64 })) {
+        Entity.Struct(index) => c.structs[index as usize].typ,
+        _ => none(),
+    });
+}
+
+/// Is the struct being declared lib/core's `Location`, whose text field is static (ADR 0389 §2.1)? Its fields are
+/// not public and only the compiler makes one, always of a path in the program's static text, so the view it holds
+/// borrows nothing and the struct needs no region parameter.
+fn isCoreLocationStruct(c: borrow Checker, declaration: u32) -> bool =>
+    c.file != none() && isLibraryFile(c) && startsWithText(c.filePaths[c.file as usize].view(), "lib/core/") &&
+        sameText(c.name(declaration), "Location");
+
+/// The hidden parameter of a `@tracksCaller` function: the location of the call (ADR 0389 §2.2).
+fn declareCallerParameter(c: borrow mut Checker, function: u32) -> Result<void, AllocError> {
+    let typ = coreLocationType(c)?;
+    if (typ == none()) {
+        return Ok(); // lib/core is always there
+    }
+    // A name no identifier has: the body cannot name it; `Location.caller()` reads it.
+    let name = c.intern("0caller")?;
+    let local = c.hir.addLocal(function, name, typ, false, true, 0, 0)?;
+    c.hir.functions[function as usize].tracksCaller = true;
+    c.hir.functions[function as usize].callerLocal = local;
+    return Ok();
+}
+
+/// `@tracksCaller` among a function's or method's known attributes (ADR 0389 §2.2): no arguments, and not where the
+/// caller is not CeeSafe code that passes a location: an `@export` or `@callback` function, a test, a `@constant`
+/// function, `main`, a drop block.
+fn checkTracksCaller(c: borrow mut Checker, f: u32, known: Slice<u32>, isMethod: bool) -> Result<void, AllocError> {
+    var attribute = none();
+    for (a in known) {
+        if (sameText(attributeName(c, a), "tracksCaller")) {
+            attribute = a;
+        }
+    }
+    if (attribute == none()) {
+        return Ok();
+    }
+    var why: StringView = "";
+    for (other in known) {
+        let n = attributeName(c, other);
+        if (sameText(n, "export")) {
+            why = "an exported function is called from C, which passes no location";
+        } else if (sameText(n, "callback")) {
+            why = "a callback is called from C, which passes no location";
+        } else if (sameText(n, "test")) {
+            why = "a test is called by the test runner, not by code with a location";
+        } else if (sameText(n, "constant")) {
+            why = "a '@constant' function is run at compile time";
+        }
+    }
+    let decl = c.front.ast.functions[f as usize];
+    let name = c.name(c.front.ast.idents[decl.name as usize].symbol);
+    if (!isMethod && sameBytes(name, c.entryName.view())) {
+        why = "the program's entry point is called by its start, which passes no location";
+    } else if (isMethod && sameText(name, "drop")) {
+        why = "a drop block runs where a value is dropped, not where it is called";
+    }
+    let a = c.front.ast.attributes[attribute as usize];
+    if (a.hasParentheses) {
+        why = "'@tracksCaller' takes no arguments";
+    }
+    if (why.length == 0) {
+        return Ok();
+    }
+    var message = Vector<u8>.create();
+    if (!a.hasParentheses) {
+        appendText(mut message, "'@tracksCaller' cannot be used here: ")?;
+    }
+    appendText(mut message, why)?;
+    appendText(mut message, " (type-system.md §28.1, ADR 0389 §2.2)")?;
+    return c.error(invalidAttribute(), a.start, a.end, message);
+}
+
+/// An impl's method and its interface's (ADR 0389 §2.2): an interface method with `@tracksCaller` needs it on every
+/// impl, so that a call through the interface passes the location the impl reads. An impl's own `@tracksCaller` on a
+/// method whose interface method has none is refused too: a call through `dyn` or a bound would pass none.
+fn checkImplTracksCaller(c: borrow mut Checker, signature: u32, f: u32) -> Result<void, AllocError> {
+    let decl = c.front.ast.functions[f as usize];
+    let mine = hasAttributeNamed(c, decl.attributes, "tracksCaller");
+    let theirs = hasAttributeNamed(c, c.front.ast.functions[signature as usize].attributes, "tracksCaller");
+    if (mine == theirs) {
+        return Ok();
+    }
+    let id = c.front.ast.idents[decl.name as usize];
+    var message = Vector<u8>.create();
+    appendQuotedName(mut message, c, id.symbol)?;
+    if (theirs) {
+        appendText(
+            mut message,
+            " implements an interface method that has '@tracksCaller', so it needs '@tracksCaller' too: a call through the interface passes the caller's location (ADR 0389 §2.2)",
+        )?;
+        var title = Vector<u8>.create();
+        appendText(mut title, "add '@tracksCaller' to ")?;
+        appendQuotedName(mut title, c, id.symbol)?;
+        var text = Vector<u8>.create();
+        appendText(mut text, "@tracksCaller ")?;
+        return c.errorWithFix(invalidAttribute(), id.start, id.end, message, title, decl.start, decl.start, text);
+    }
+    appendText(
+        mut message,
+        " has '@tracksCaller', but the interface method it implements has not: a call through the interface would pass no location; give the interface method '@tracksCaller' (ADR 0389 §2.2)",
+    )?;
+    return c.error(invalidAttribute(), id.start, id.end, message);
+}
+
+/// Which of lib/core's `Location` functions `function` is: 1 `here`, 2 `caller`, 0 neither.
+fn locationFunctionKind(c: borrow Checker, function: u32) -> u32 {
+    let f = borrow c.hir.functions[function as usize];
+    if (f.owner == none() || f.file == none() || !c.fileIsLibrary[f.file as usize]) {
+        return 0;
+    }
+    if (!startsWithText(
+        c.filePaths[f.file as usize].view(),
+        "lib/core/",
+    ) || !sameText(c.typeName(f.owner), "Location")) {
+        return 0;
+    }
+    let name = c.name(f.name);
+    return if (sameText(name, "here")) 1u32 else if (sameText(name, "caller")) 2u32 else 0u32;
+}
+
+/// `Location.here()` and `Location.caller()` (ADR 0389 §2.1, §2.2): the call's own location, folded to a constant,
+/// and the location a `@tracksCaller` function was called from, its hidden parameter.
+fn checkLocationCall(c: borrow mut Checker, kind: u32, arguments: Range, span: Span) -> Result<u32, AllocError> {
+    let what = if (kind == 1) "Location.here()" else "Location.caller()";
+    if (arguments.count != 0) {
+        var message = Vector<u8>.create();
+        appendText(mut message, what)?;
+        appendText(mut message, " takes no arguments")?;
+        c.error(argumentCount(), span.start, span.end, message)?;
+        checkArgumentsLoosely(c, arguments)?;
+        return c.errorResult(span.start, span.end);
+    }
+    if (kind == 1) {
+        let file = c.file;
+        return locationLiteral(c, file, span);
+    }
+    let current = c.function;
+    if (current != none() && c.hir.functions[current as usize].callerLocal != none() &&
+        !c.hir.functions[current as usize].isClosure) {
+        let local = c.hir.functions[current as usize].callerLocal;
+        let typ = c.hir.locals[local as usize].typ;
+        return c.expr(HirExpr.LocalRef(local), typ, span.start, span.end);
+    }
+    var message = Vector<u8>.create();
+    if (current != none() && c.hir.functions[current as usize].isClosure) {
+        appendText(
+            mut message,
+            "Location.caller() is where a '@tracksCaller' function was called from, which a closure is not: read it into a local before the closure, 'let at = Location.caller();' (ADR 0389 §2.2)",
+        )?;
+        c.error(invalidAttribute(), span.start, span.end, message)?;
+        return c.errorResult(span.start, span.end);
+    }
+    appendText(
+        mut message,
+        "Location.caller() is only in the body of a '@tracksCaller' function, whose callers pass their location (ADR 0389 §2.2)",
+    )?;
+    if (current == none() || functionIsInstantiation(c, current)) {
+        c.error(invalidAttribute(), span.start, span.end, message)?;
+        return c.errorResult(span.start, span.end);
+    }
+    let syntax = c.front.ast.functions[c.hir.functions[current as usize].syntax as usize];
+    let name = c.hir.functions[current as usize].name;
+    let isMethod = c.hir.functions[current as usize].owner != none();
+    let allowed = if (isMethod) !sameText(c.name(name), "drop") else !sameBytes(c.name(name), c.entryName.view());
+    let fixable = allowed && !syntax.isExtern && !c.hir.functions[current as usize].exported;
+    if (!fixable) {
+        c.error(invalidAttribute(), span.start, span.end, message)?;
+        return c.errorResult(span.start, span.end);
+    }
+    var title = Vector<u8>.create();
+    appendText(mut title, "add '@tracksCaller' to ")?;
+    appendQuotedName(mut title, c, c.front.ast.idents[syntax.name as usize].symbol)?;
+    var text = Vector<u8>.create();
+    appendText(mut text, "@tracksCaller ")?;
+    c.errorWithFix(invalidAttribute(), span.start, span.end, message, title, syntax.start, syntax.start, text)?;
+    return c.errorResult(span.start, span.end);
+}
+
+/// The line and column of byte `offset` of `file`, as diagnostics and panics count them (1-based, columns in UTF-16
+/// code units).
+fn locationPosition(c: borrow Checker, file: u32, offset: u32) -> LinePosition {
+    let text = c.fileTexts[file as usize].view();
+    let end = if (offset as usize > text.length) text.length else offset as usize;
+    var line: u32 = 1;
+    var lineStart: usize = 0;
+    var i: usize = 0;
+    while (i < end) {
+        let b = text[i];
+        if (b == '\r') {
+            if (i + 1 < text.length && text[i + 1] == '\n') {
+                i += 1;
+            }
+            line += 1;
+            lineStart = i + 1;
+        } else if (b == '\n') {
+            line += 1;
+            lineStart = i + 1;
+        }
+        i += 1;
+    }
+    var column: u32 = 1;
+    var j = lineStart;
+    while (j < end) {
+        let d = decodeUtf8(text, j);
+        column += d.utf16Units();
+        j += d.length as usize;
+    }
+    return LinePosition { line: line, column: column };
+}
+
+/// `bytes` with `\` written `/`.
+fn appendSlashed(out: borrow mut Vector<u8>, bytes: Slice<u8>) -> Result<void, AllocError> {
+    for (b in bytes) {
+        out.push(if (b == '\\') '/' else b)?;
+    }
+    return Ok();
+}
+
+/// A location's file (ADR 0389 §2.1): its path relative to its package's root with `/` separators, a dependency's
+/// after its package's name (`httpserver/src/router.cee`), so the C is the same wherever the package is. A library's
+/// file (`lib/core/…`) and a file given alone keep their source path (c-backend.md §7), which holds no host path.
+fn appendLocationPath(c: borrow Checker, file: u32, out: borrow mut Vector<u8>) -> Result<void, AllocError> {
+    if (file == none() || file as usize >= c.filePaths.length) {
+        return appendText(out, "<unknown>");
+    }
+    let package = if (file as usize < c.filePackage.length) c.filePackage[file as usize] else none();
+    if (!c.fileIsLibrary[file as usize] && package != none() && (package as usize) < c.packages.length &&
+        (file as usize) < c.fileDiskPaths.length && c.fileDiskPaths[file as usize].length > 0 &&
+        c.packages[package as usize].directory.length > 0) {
+        var disk = Vector<u8>.create();
+        appendSlashed(mut disk, c.fileDiskPaths[file as usize].view())?;
+        var directory = Vector<u8>.create();
+        appendSlashed(mut directory, c.packages[package as usize].directory.view())?;
+        let below = pathBelow(disk.view(), directory.view())?;
+        if (below.length > 0) {
+            if (package != 0) {
+                appendBytes(out, c.packages[package as usize].name.view())?;
+                out.push('/')?;
+            }
+            return appendBytes(out, below.view());
+        }
+    }
+    return appendSlashed(out, c.filePaths[file as usize].view());
+}
+
+/// lib/core's `Location { filePath: "…", lineNumber: …, columnNumber: … }` of `span`'s start in `file`, a constant.
+fn locationLiteral(c: borrow mut Checker, file: u32, span: Span) -> Result<u32, AllocError> {
+    let typ = coreLocationType(c)?;
+    if (typ == none()) {
+        return c.errorResult(span.start, span.end); // lib/core is always there
+    }
+    var path = Vector<u8>.create();
+    appendLocationPath(c, file, mut path)?;
+    let position = if (file == none()) LinePosition { line: 0, column: 0 } else locationPosition(c, file, span.start);
+    let definition = c.types.info(typ).structDef;
+    let fileName = c.intern("filePath")?;
+    let lineName = c.intern("lineNumber")?;
+    let columnName = c.intern("columnNumber")?;
+    let text = c.hir.addText(path.view())?;
+    let view = c.types.stringView;
+    let u32Type = c.types.u32;
+    let fileValue = c.expr(HirExpr.StringConst(text), view, span.start, span.end)?;
+    let lineValue = c.expr(
+        HirExpr.IntConst(IntValue { negative: false, magnitude: position.line as u64 }),
+        u32Type,
+        span.start,
+        span.end,
+    )?;
+    let columnValue = c.expr(
+        HirExpr.IntConst(IntValue { negative: false, magnitude: position.column as u64 }),
+        u32Type,
+        span.start,
+        span.end,
+    )?;
+    let start = truncate<u32>(c.hir.fieldValues.length);
+    c.hir.fieldValues.push(HirFieldValue { field: findField(c, definition, fileName), value: fileValue })?;
+    c.hir.fieldValues.push(HirFieldValue { field: findField(c, definition, lineName), value: lineValue })?;
+    c.hir.fieldValues.push(HirFieldValue { field: findField(c, definition, columnName), value: columnValue })?;
+    return c.expr(HirExpr.StructLiteral(Range { start: start, count: 3 }), typ, span.start, span.end);
+}
+
+/// Every call of a `@tracksCaller` function gets its location, the last argument: in the body of another
+/// `@tracksCaller` function its own caller's (passed on, ADR 0389 §2.2), else the call's, a constant. Then each such
+/// function's hidden parameter is listed among its parameters. Run once, after every body is checked.
+fn passCallerLocations(c: borrow mut Checker) -> Result<void, AllocError> {
+    let count = c.callSites.length;
+    for (k in 0..count) {
+        let site = c.callSites[k];
+        var callee = none();
+        var arguments = emptyRange();
+        match (c.hir.exprs[site.expr as usize]) {
+            HirExpr.Call(f, list) => {
+                callee = f;
+                arguments = list;
+            }
+            _ => {}
+        }
+        if (callee == none() || c.hir.functions[callee as usize].callerLocal == none() ||
+            arguments.count as usize != c.hir.functions[callee as usize].parameters.length) {
+            continue;
+        }
+        let span = c.hir.exprSpans[site.expr as usize];
+        let owner = site.function;
+        var location = none();
+        if (owner != none() && c.hir.functions[owner as usize].callerLocal != none() &&
+            !c.hir.functions[owner as usize].isClosure) {
+            let local = c.hir.functions[owner as usize].callerLocal;
+            let typ = c.hir.locals[local as usize].typ;
+            location = c.expr(HirExpr.LocalRef(local), typ, span.start, span.end)?;
+        } else {
+            location = locationLiteral(c, site.file, span)?;
+        }
+        var values = Vector<u32>.create();
+        for (j in 0..arguments.count) {
+            values.push(c.hir.at(arguments, j))?;
+        }
+        values.push(location)?;
+        let list = c.hir.list(values.view())?;
+        c.hir.exprs[site.expr as usize] = HirExpr.Call(callee, list);
+    }
+    for (f in 0..c.hir.functions.length) {
+        let local = c.hir.functions[f].callerLocal;
+        if (c.hir.functions[f].tracksCaller && local != none() && !containsU32(c.hir.functions[f].parameters, local)) {
+            c.hir.functions[f].parameters.push(local)?;
+        }
+    }
+    return Ok();
+}
+
+/// A `@tracksCaller` function named as a value (ADR 0389 §2.2): the attribute is not part of its type, so the value
+/// is a function that calls it with the location where the value was made, the name written. It captures nothing, so
+/// it is a plain function value (§36.1).
+fn trackedFunctionValue(c: borrow mut Checker, function: u32, typ: u32, span: Span) -> Result<u32, AllocError> {
+    let parameterList = c.types.info(typ).parameters;
+    let result = c.types.info(typ).result;
+    var names = Vector<u32>.create();
+    var types = Vector<u32>.create();
+    var spans = Vector<Span>.create();
+    for (k in 0..parameterList.count) {
+        var text = Vector<u8>.create();
+        text.push('a')?;
+        appendDecimal(mut text, k as u64)?;
+        names.push(c.front.symbols.intern(text.view())?.id)?;
+        types.push(c.types.listAt(parameterList, k))?;
+        spans.push(span)?;
+    }
+    let closure = newClosureFunction(c, span, names.view(), types.view(), spans.view(), result, false)?;
+    let saved = c.function;
+    c.function = closure; // its call is in its body: given the location written here, not passed on
+    var arguments = Vector<u32>.create();
+    for (k in 0..c.hir.functions[closure as usize].parameters.length) {
+        let p = c.hir.functions[closure as usize].parameters[k];
+        let parameterType = c.hir.locals[p as usize].typ;
+        arguments.push(c.expr(HirExpr.LocalRef(p), parameterType, span.start, span.end)?)?;
+    }
+    let list = c.hir.list(arguments.view())?;
+    let call = c.expr(HirExpr.Call(function, list), result, span.start, span.end)?;
+    let isVoid = c.types.is(result, TypeKind.Void);
+    let statement = c.hir.addStmt(
+        if (isVoid) HirStmt.Expression(call) else HirStmt.Return(call),
+        span.start,
+        span.end,
+    )?;
+    let statements = [statement];
+    let block = c.hir.list(statements[..])?;
+    c.hir.functions[closure as usize].body = c.hir.addStmt(HirStmt.Block(block), span.start, span.end)?;
+    c.function = saved;
+    analyzeFlow(c, closure)?;
+    c.trackedValues.push(closure)?;
+    return c.expr(HirExpr.Closure(closure, emptyRange()), typ, span.start, span.end);
+}
+
+/// A value trackedFunctionValue made, where a function type with an effect list is expected: as a named function, it
+/// takes the expected type, and its body, the call, is held to the list (§36.3). False for any other value.
+fn retypeTrackedValue(c: borrow mut Checker, e: u32, expected: u32) -> bool {
+    let f = match (c.hir.exprs[e as usize]) {
+        HirExpr.Closure(f, _) => f,
+        _ => none(),
+    };
+    if (f == none() || !containsU32(c.trackedValues, f)) {
+        return false;
+    }
+    c.hir.exprTypes[e as usize] = expected;
+    c.hir.functions[f as usize].declaredEffects = boundOf(c, expected);
+    return true;
+}
+
+/// How messages name function `f`: `Scheduler.run`, `prune`, a dependency's `httpserver.serve` (ADR 0389 §2.3).
+fn appendFunctionPath(c: borrow Checker, f: u32, out: borrow mut Vector<u8>) -> Result<void, AllocError> {
+    let owner = c.hir.functions[f as usize].owner;
+    if (owner != none()) {
+        appendBytes(out, c.typeName(owner))?;
+        out.push('.')?;
+    }
+    return appendBytes(out, c.name(c.hir.functions[f as usize].name));
+}
+
+/// `functionName(f)` (ADR 0389 §2.3): the name of the function written as the argument, a `StringView` of the
+/// program's static text, folded to a constant. A value (a local holding a function value) has no name: N0298.
+fn checkFunctionName(
+    c: borrow mut Checker,
+    typeArguments: Range,
+    arguments: Range,
+    span: Span,
+) -> Result<u32, AllocError> {
+    if (typeArguments.count != 0 || arguments.count != 1) {
+        var message = Vector<u8>.create();
+        appendText(mut message, "functionName takes one function's name and no type arguments: functionName(f)")?;
+        c.error(argumentCount(), span.start, span.end, message)?;
+        checkArgumentsLoosely(c, arguments)?;
+        return c.errorResult(span.start, span.end);
+    }
+    let argument = c.front.ast.at(arguments, 0);
+    var name = Vector<u8>.create();
+    var found = false;
+    match (c.front.ast.exprs[argument as usize]) {
+        ExprNode.Name(n, nameArguments) => {
+            if (nameArguments.count == 0) {
+                checkPrivateName(c, n)?;
+                let symbol = c.front.ast.idents[n as usize].symbol;
+                match (c.lookup(symbol)?) {
+                    Entity.Function(f) => {
+                        appendFunctionPath(c, f, mut name)?;
+                        found = true;
+                    }
+                    Entity.GenericFunction(g) => {
+                        let generic = c.genericFunctions[g as usize].generic;
+                        appendFunctionPath(c, generic, mut name)?;
+                        found = true;
+                    }
+                    _ => {}
+                }
+            }
+        }
+        ExprNode.Member(target, member) => {
+            // `Scheduler.run`, `Shape.area`: a function of a struct or enum, named with its type as written.
+            match (c.front.ast.exprs[target as usize]) {
+                ExprNode.Name(targetName, targetArguments) => {
+                    let targetSymbol = c.front.ast.idents[targetName as usize].symbol;
+                    let memberSymbol = c.front.ast.idents[member as usize].symbol;
+                    if (targetArguments.count == 0) {
+                        var has = false;
+                        match (c.lookup(targetSymbol)?) {
+                            Entity.Struct(index) => {
+                                let definition = c.types.info(c.structs[index as usize].typ).structDef;
+                                has = findStructFunction(c, definition, memberSymbol) != none();
+                            }
+                            Entity.Enum(index) => {
+                                has = enumMethodNamed(c, c.enums[index as usize].item, memberSymbol) != none();
+                            }
+                            _ => {}
+                        }
+                        if (has) {
+                            appendBytes(mut name, c.name(targetSymbol))?;
+                            name.push('.')?;
+                            appendBytes(mut name, c.name(memberSymbol))?;
+                            found = true;
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        _ => {}
+    }
+    if (!found) {
+        // Anything else that names a function (`f<i32>`) is the function's value; what is not is a value.
+        let saved = c.namingFunction;
+        c.namingFunction = true;
+        let value = synth(c, argument, none())?;
+        c.namingFunction = saved;
+        if (c.isBottom(value)) {
+            return c.errorResult(span.start, span.end);
+        }
+        match (c.hir.exprs[value as usize]) {
+            HirExpr.FunctionAddress(f) => {
+                appendFunctionPath(c, f, mut name)?;
+                found = true;
+            }
+            _ => {}
+        }
+    }
+    if (!found) {
+        let argumentSpan = c.front.ast.exprSpans[argument as usize];
+        var message = Vector<u8>.create();
+        appendText(
+            mut message,
+            "functionName takes a function's name, written at the call: this is a value, and a function value has no name at run time, only an address (ADR 0389 §2.3)",
+        )?;
+        c.error(notAFunctionValue(), argumentSpan.start, argumentSpan.end, message)?;
+        return c.errorResult(span.start, span.end);
+    }
+    let text = c.hir.addText(name.view())?;
+    let view = c.types.stringView;
+    return c.expr(HirExpr.StringConst(text), view, span.start, span.end);
+}

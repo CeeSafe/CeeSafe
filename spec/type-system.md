@@ -21,7 +21,8 @@ optionals and views §22, vectors and strings §23, raw pointers §27, function 
 (§22.2).
 
 `void` may appear only as a return type (writing `-> void` is the same as omitting the return type) and as the
-success type of a `Result` (`Result<void, E>`, whose value is `Ok()`); anywhere else it is N0226, and a `void` call
+success type of a `Result` (`Result<void, E>`, whose value is `Ok()`) and of an optional (`void?`, a unit optional
+whose values are `Some()` and `null`, §15, ADR 0394); anywhere else it is N0226, and a `void` call
 used as a value is N0224. A *never* expression is accepted wherever any type is expected.
 
 `never` (ADR 0074 §2.2) names the bottom type, and only as the return type of a function or of a struct's method: a
@@ -104,6 +105,14 @@ A **package** is the unit of compilation and of naming (ADR 0013, `tooling.md` �
     keeps one scope in the package, private or not; C names that C defines (`extern "C"` functions, `@export`,
     `@repr` types) stay one namespace (§28.2). An `impl` names its interface and type, and `impl T { … }` its
     target, as its file means them.
+  - **A package's tests have a scope of their own (ADR 0382).** The items of the files in the root's test
+    directories (tooling.md §10.1), other than `private` ones, are the package's **test scope**, not the package's
+    scope. A name in a test file means, in this order: a local, parameter or type parameter; the file's own private
+    item; the test scope's item; the package's item; then as in any file. So a test helper may have the name of a
+    package item, and hides it in the test files only, as a private item hides one in its file; no warning says
+    so. Two items of one name in the test scope are N0201, `@test` functions included. The package's sources never
+    see the test scope: a source file naming a test item is N0200. The test scope's C names have a mark of their
+    own (`ceeF_0t_contains`, c-backend.md §2.1), so a test item and a package item of one name never meet in C.
   - Only naming is confined. A value whose type is a private struct or enum may reach another file through a
     function that is not private, and be held, passed on and inferred there; its fields and methods keep their own
     visibility. A generic function's body is checked as its own file's code in every instance, whichever file asks
@@ -152,6 +161,12 @@ A **package** is the unit of compilation and of naming (ADR 0013, `tooling.md` �
 - Parameters and `const` items are immutable. Assigning to them, or to a `let`, is N0211.
 - An assignment target is a mutable place: a `var` local, or a field (§12), an element (§16.3) or the referent of a
   `borrow mut` (§13.3) reached from one. (In M1 only locals were; a member target was N0216.)
+- A target may also start at an expression whose type is a `borrow mut T` or a `SliceMut<T>`, a call's result most
+  often, followed by fields and indexes (ADR 0388): `g.data().bytes = 5`, `m.getMut(k)?.total += 1`,
+  `rows.slot(i)[0] = x`. The write goes through that reference, which is evaluated first, before the right-hand side,
+  and held until the end of the statement, as `{ let held = g.data(); held.bytes = 5; }` holds it: a right-hand side
+  that borrows its receiver again is N0241. Through a `borrow T` it is N0211. A path that starts at a call returning
+  a value is N0216: the write would go to a temporary that no one could read.
 
 ## 4. Integer literals
 
@@ -203,7 +218,7 @@ conversions.
 | `& \| ^` | **unsigned** integer | same | |
 | `<< >>` | left: **unsigned** integer; right: any integer type | left type | amount `< 0` or `≥ bit width` → panic. `>>` is logical |
 | `== !=` | integer or `bool`; also floats, views, pointers, fieldless enums, slices and arrays (§16.2), `String` (its text), and a type `@derive(Equal)` gave equality (§28.7) | `bool` | |
-| `< <= > >=` | integer | `bool` | |
+| `< <= > >=` | integer; also floats (§35.3), and text: `StringView` and `String`, mixed as for `==` (ADR 0383) | `bool` | text compares its bytes in order, as `a.compare(b)` |
 | `&& \|\|` | `bool` | `bool` | short-circuit |
 | unary `-` | **signed** integer | same | `-MIN` → panic |
 | unary `!` | `bool` | `bool` | |
@@ -681,6 +696,13 @@ N0243 (out of scope or temporary dropped while borrowed).
   `borrow mut` result naming a shared parameter. After `borrow`, a `(` begins a source list only when it holds
   names separated by commas and a type follows the `)`; otherwise it begins a parenthesised type (M11, §22.1), so
   `borrow (T?)` is a reference to an optional and `borrow(a) (T?)` names a source.
+- Before a view type (`StringView`, `Slice<T>`, `SliceMut<T>`), a source list names the view's sources (ADR 0377):
+  `fn pick(a: StringView, b: StringView, first: bool) -> borrow(a, b) StringView` returns a `StringView` borrowed
+  from `a` or `b`, as `fn pick<region r>(a: StringView<r>, b: StringView<r>, first: bool) -> StringView<r>` does; it
+  is not a reference to a view (which `borrow StringView` alone still is, N0246). A `SliceMut<T>` result names
+  `borrow mut` or `SliceMut` parameters (N0245). The list is the result's only: a view inside another type
+  (`Result<StringView, E>`) takes a region parameter (§25.6). N0245 on a view result names this form, and its fix
+  writes the list with every reference parameter.
 - The body may only return references derived from the named parameters (N0245). A reference to
   a local or temporary of the function is N0244.
 - A value read through a local reference made from a parameter (`for (pair in this.pairs) { return pair.value; }`,
@@ -1961,7 +1983,9 @@ EnumDecl     = 'enum' Identifier TypeParams? '{' … '}'
 - A top-level function, struct or enum may declare **type parameters**. Inside the declaration,
   each parameter is a type. Methods of a generic struct see the struct's parameters.
 - **Generic methods** (ADR 0064 §1). A struct's method or static function may declare type parameters of its own:
-  `fn add<S: Shape>(borrow mut this, s: borrow S)`. It sees the struct's parameters too. It is checked once with its
+  `fn add<S: Shape>(borrow mut this, s: borrow S)`. It sees the struct's parameters too, in its bounds as well
+  (ADR 0387 §2.1): `fn update<R: RowOf<M>>(borrow this, row: R)` in `struct ModelQuery<M: Model>` takes only rows
+  of `M`, checked at the struct's and the method's arguments together (N0268). It is checked once with its
   parameters opaque (§20.3) and instantiated per call (§20.4), as a top-level generic function is. Its type
   arguments are inferred from the arguments after the receiver, or written after the name: `canvas.add<Square>(s)`,
   `Pair<i32>.make<u8>(…)`. Type arguments on a call of a function without type parameters of its own are N0209.
@@ -1996,6 +2020,10 @@ EnumDecl     = 'enum' Identifier TypeParams? '{' … '}'
   `Arc<T>.create(v)` for `v`'s type. A parameter the arguments do not determine is N0265, and the expected type is
   not used: `Vector<u8>.create()`, `Cache<K, V>.empty()`. All of the arguments are written or none (N0204). It holds
   for a generic struct's static functions and a generic enum's own (ADR 0107).
+- **A primitive type's name** (ADR 0384) before `.` in an expression names the type, as a struct's name does, where
+  no local or item has that name: `i64.fromValue(v)` calls the static function `fromValue` that an interface
+  implemented for `i64` declares, and finds it as `T.fromValue(v)` does at `T = i64` (two interfaces giving one name
+  are N0267, §21.4). The primitive types have no static functions of their own.
 
 - **Inference from a bound** (ADR 0086 §2.7). A type parameter that the arguments do not determine is inferred from a
   bound `I: J<…T…>` when `I`'s argument implements exactly one instantiation of `J` (its impls; for a `dyn` type, its
@@ -2079,13 +2107,13 @@ EnumDecl     = 'enum' Identifier TypeParams? '{' … '}'
     Its other variants are unchanged. A variant that would have a `void` payload beside others, and a generic struct
     with a field of the type `void`, have no meaning: N0226 where the instance is used.
   - There is no value of `void`, so in an instance a type parameter that is `void` cannot be part of another type:
-    an optional's value (`T?`), an element (`Vector<T>`, `[T; N]`, `Slice<T>`), a referent (`borrow T`) or any other
-    type argument but a `Result`'s success type, a generic enum's and a thread's result (`Thread<void>`, §38.2,
-    whose argument is what the body returns). In the instance's signature that is N0226 at the call; in its body,
-    N0222 there, as any error of an instance's body.
+    an element (`Vector<T>`, `[T; N]`, `Slice<T>`), a referent (`borrow T`) or any other type argument but a
+    `Result`'s success type, an optional's value (`T?` is a unit optional, §15, ADR 0394), a generic enum's and a
+    thread's result (`Thread<void>`, §38.2, whose argument is what the body returns). In the instance's signature
+    that is N0226 at the call; in its body, N0222 there, as any error of an instance's body.
   - A call of an instance whose signature, with `void` for a type parameter, has `void` where §2 allows none (a
-    parameter, `T?`, a `Result`'s error) is N0226 at the call (ADR 0138 §7): `r.ok()` on a `Result<void, E>` is one,
-    and `isOk()` tests it. The instance is never compiled.
+    parameter, a `Result`'s error) is N0226 at the call (ADR 0138 §7). The instance is never compiled. (`r.ok()` on a
+    `Result<void, E>` is a `void?`, `Some()` for `Ok()`, ADR 0394.)
 - **An instantiation that does not check is an error at its use** (M15 S1). §20.3's checking
   covers every type argument; a `void` one's payloads are unit payloads (above). A scoped type argument
   the body cannot take is N0274 (§25.4). Otherwise the copy's errors are usually explained by an
@@ -2483,9 +2511,17 @@ fn main() {
     let i = find(numbers[..], 3)!;         // panics on null
 }
 ```
-- `T?` (postfix `?` in a type) is an optional `T`, for any non-`void` `T`. It is a built-in enum with
+- `T?` (postfix `?` in a type) is an optional `T`, for any `T`. It is a built-in enum with
   two variants, in this order: `null` (no payload) and `Some(T)`. Everything in §15.1 applies:
   it is Copy iff `T` is, needs drop iff `T` does, and is scoped iff `T` is (`borrow T?`).
+- **A unit optional** (ADR 0394). `void?`, written or in an instance at `void` (`R?` with `R = void`), has no value
+  slot: its `Some` is a unit variant (§20.4, ADR 0213 §2.1), and its values are `Some()` and `null`. `Some(e)` with
+  any `void` `e` (a call of a `void` function, a unit local) evaluates `e` for its effects; any other type is N0209.
+  `Some(v) => …` binds a unit local; `Some()`, `Some(_)` and `null` match as for any optional, and `o.isSome()`,
+  `o.isNull()` and `o == null` test it. `o ?? e` with a `void` `e` evaluates `e` when `o` is null and is `void`, so it
+  may be a statement (`found ?? report();`); a fallback of another type is N0205. A unit optional is laid out as a
+  `bool` (one byte, `c-backend.md`), is Copy, needs no drop, and is `Share` and `Send`. `void??` follows the rules
+  for nested optionals unchanged.
 - **Optional references and references to optionals** (M11, G6). `?` applies to the whole type before it, so
   `borrow T?` is an *optional reference*, `(borrow T)?`. A *reference to an optional* is written with parentheses:
   `borrow (T?)`, `borrow mut (Box<Node>?)`. A type may be parenthesised anywhere a type is written (grammar.md
@@ -2533,7 +2569,9 @@ fn main() {
   `borrow T?`: `Some` borrows the payload, and `null` is `null`. `o.asBorrowMut()`, on a mutable place of type `T?`
   or on a `borrow mut (T?)`, is a `(borrow mut T)?` (N0248 otherwise). Either is a shared or mutable loan of the place
   for as long as the result is used, and is lowered as `match` would be: a tag test, then the payload's address or
-  `null`. Any other method on an optional is N0234.
+  `null`. `o.take()` (ADR 0379), on a mutable place of type `T?` or through a `borrow mut (T?)`, is
+  `replace(mut o, null)`: the `T?` the place held, which is left `null` (N0248 on a place that is not mutable, N0247
+  on a value that is no place). Any other method on an optional is N0234.
 - **Optional borrow arguments.** At an argument whose parameter is `borrow T?`, a place of type `T?` is borrowed as
   by `asBorrow()`, and a place of type `T` as `Some(borrow t)`, as a place of `T` is borrowed for a `borrow T`
   parameter (§13.2). At a `(borrow mut T)?` parameter the same holds with `mut p` and `asBorrowMut()` (N0249 without
@@ -2604,6 +2642,10 @@ fn main() {
   - `==` and `!=` compare the bytes; so do they between a `String` and a `StringView`, in either order and with a
     string literal (`name == "abc"`, `"abc" == name`), reading the string's text as `name.view()` does (ADR 0251
     §2.6);
+  - `<`, `<=`, `>` and `>=` order the bytes (ADR 0383), between the same operands as `==`: the first byte that
+    differs decides, and a prefix comes before the text it begins. `a < b` is `a.compare(b) < 0`. It is the order of
+    code points, the same on every target, with no locale and no normalisation (`"é" > "z"`, `"Z" < "a"`). Other
+    views (`Slice<u8>`, `ByteStringView`) have no ordering operators (N0207): call `compare`;
   - `Console.write(s)` and `Console.writeLine(s)` print it;
   - searching, trimming, splitting and parsing numbers: §16.6.
 - `for (b in s)` is not defined: iterate over `s.bytes()` (characters come with `String`
@@ -2987,6 +3029,8 @@ fn main() -> i32 {
     `s.bytes()`, and the searches, trims, splits and parsers of §16.6;
   - `==` and `!=` between two strings compare their bytes; so do they between a `String` and a `StringView` (ADR
     0251 §2.6, §22.2) or a `ByteStringView` (ADR 0253 §2.6, §22.5), the string's text lent;
+  - `<`, `<=`, `>` and `>=` order two strings, or a string and a `StringView`, by their bytes, as on views (§22.2,
+    ADR 0383);
   - printing: `Console.writeLine(s)` prints the text of a string, a place or a value. A `String` value that
     is not a place (`make().name`, `a ?? b`, `String.from(t)!`), printed or given for a `StringView` parameter, is
     held to the end of the statement, where it is destroyed, and its text is lent from it (ADR 0115 §2.2).
@@ -3958,8 +4002,8 @@ Diagnostics: none new.
   the system refuses or nanoseconds over 999,999,999, `Unsupported` on iOS, CosmoOS userland and in the interpreter.
 - Hosted only: in freestanding code `Clock` and `UnixTime`, being lib/std's, are not defined (N0200).
 - The interpreter answers 2000-01-01T00:00:00Z (946,684,800 seconds) plus its virtual clock (§40.8), so a run stays
-  reproducible. Calendar dates and formatting are not part of the library, and of time zones only the local offset and
-  abbreviation are (below).
+  reproducible. Calendar dates, RFC 3339 and date formatting are §26.32's (ADR 0390); of time zones the library has
+  the local offset and abbreviation (below), fixed offsets and the `TimeZone` interface (§26.32).
 - `Clock.localOffset(at: UnixTime)` (ADR 0153) is an `i32`: the seconds to add to UTC to get the local time at `at`, as
   the system's time zone gives it, daylight saving included (10800 for UTC+3; -18000 for New York in winter, -14400 in
   summer). It is the offset at `at`, so a stored time is shown with the offset it had. POSIX systems: `localtime_r`'s
@@ -5546,6 +5590,13 @@ pipe, a standard stream, a slice or a vector. They are in lib/core, so freestand
   `Show.integer`, `Show.float`, `Show.text`, `Show.characters`). A value of a type without `Display`, and a spec that
   does not fit a built-in type (a radix on a text, a precision on an integer, `c` on a float, zeros on a `bool`), are
   N0368. A program's own type takes any spec.
+- `x.toString() -> Result<String, AllocError>` (ADR 0391 §2.1) is a default method of `Display`: `String.format("{}",
+  x)`, so every type that implements `Display` has it, the integer types, `f32`, `f64`, `bool`, `String` and
+  `ByteString` among them. A type with a method `toString` of its own calls its own, also through a bound `T: Display`.
+- Of the same ADR (§2.2, §2.3): lib/core's `FloatClass`, implemented for `f32` and `f64`, gives `x.isNaN()`,
+  `x.isInfinite()` and `x.isFinite()`, tests of the bits, in every profile; lib/std's `AppendAscii` gives a `String`
+  `appendAscii(b: u8) -> Result<void, AllocError>`, the ASCII character whose byte is `b`, which panics for a byte
+  of 128 or more. Text is ordered by `compare` (`TextView`, an `i32`, by the bytes).
 - Destinations: a type that implements `FormatTarget<E>` (`fn put(borrow mut this, text: StringView) ->
   Result<void, E>`: `String` and `Vector<u8>`, `E = AllocError`) is written through a `FormatRun`, which keeps the
   first error and appends nothing after it; the call is `Result<void, E>`. A `TextSink` (`TextWriter`, which cuts
@@ -5571,6 +5622,41 @@ pipe, a standard stream, a slice or a vector. They are in lib/core, so freestand
   `writeLine`, `writeError` or `writeErrorLine`, it is that `format` itself (`Console.writeLine($"x = {x}")` is
   `Console.formatLine("x = {x}")`, with no closure); as the template of a `format` it is the same template. It is
   not returned from the function that writes it, and a value it names cannot change while it lives (§36).
+
+### 26.32 Civil dates and times (ADR 0390)
+
+The proleptic Gregorian calendar of ISO 8601 and RFC 3339, years -9999 to 9999 (year 0 is 1 BC).
+
+- **lib/core** (`lib/core/calendar.cee`, every profile): `Weekday` (Monday to Sunday; `isoNumber`,
+  `daysFromSunday`, `plus`, `name`, `shortName`), `Date`, `TimeOfDay`, `DateTime { public date: Date; public time:
+  TimeOfDay; }` (a civil time with no offset), `OffsetDateTime` (a civil time and its offset, less than a day either
+  way: one instant) and `DateFormatError { OutOfMemory, BadDirective(usize) }`. Each is `Copy`, has `==`
+  (`@derive(Equal)`; on `OffsetDateTime` the fields, so `12:00+03:00` and `09:00Z` are not `==`), `Display` and
+  `compare(other) -> i32` (on `OffsetDateTime`, of the instants).
+- Constructors that could leave the range return an optional (`Date.of`, `Date.fromDaysSinceEpoch`, `TimeOfDay.of`,
+  `OffsetDateTime.of`, `fromUnix`, and the readers); arithmetic (`plusDays`, `plusMonths`, `plusYears`,
+  `DateTime.plusSeconds`, `plusNanoseconds`) panics outside it, beside `checked…` forms that return an optional.
+  `plusMonths` and `plusYears` clamp the day to the new month's last.
+- Reading: `Date.parse` (`YYYY-MM-DD`), `TimeOfDay.parse` (`HH:MM`, `HH:MM:SS`, a fraction of 1 to 9 digits),
+  `DateTime.parse` (a `T`, `t` or a space between), `OffsetDateTime.parseRfc3339` (RFC 3339 §5.6's `date-time`; `Z`,
+  `z` or `±hh:mm`, `-00:00` as 0, a second of 60 read as 59, more than nine digits of fraction refused).
+- Writing: `Display` writes ISO 8601 and RFC 3339: `2026-10-05`, `-0044-03-15`, `09:05:47` with the fraction's
+  significant digits (`.25`), `2026-10-05T09:05:47`, and `…Z` for offset 0 or `…+03:00` (`+hh:mm:ss` for an offset
+  with seconds). `formatted(pattern) -> Result<String, DateFormatError>` and `appendFormatted(mut out, pattern)` take
+  (not `format`, whose call with a literal is §26.31's checked formatting)
+  `strftime`'s directives: `%Y %y %m %d %e %j %H %I %M %S %p %f %3f %6f %a %A %b %B %u %w %F %T %z %:z %s %%`, `-`
+  after `%` dropping a number's padding, English names; `%z` and `%:z` write an offset's seconds when it has any
+  (`-045602`, `-04:56:02`, as `Display` does). A directive the value has nothing for (`%H` of a `Date`, `%z`
+  of a `DateTime`), an unknown one and a trailing `%` are `BadDirective(offset of its %)`, and nothing is appended.
+- **lib/std** (`lib/std/host.cee`): `UnixTime` has `==`, `compare`, `plusSeconds`, `plusNanoseconds`, `utc()`,
+  `local()`, `withOffset(seconds)`, `inZone(zone)` (each an `OffsetDateTime?`, null outside the range, since a
+  `UnixTime` may be any `i64`), `UnixTime.of(x)`, `UnixTime.parseRfc3339(text)` and `Display` (RFC 3339 in UTC;
+  `@seconds.nanoseconds` outside the range). `Clock.utcNow()` and `Clock.localNow()` are `OffsetDateTime`s.
+- `interface TimeZone { fn offsetAt(borrow this, at: UnixTime) -> i32; fn resolve(borrow this, local: DateTime) ->
+  OffsetDateTime?; }`: `resolve`'s default gives, where the clocks went back and `local` happened twice, the earlier
+  instant, and where they went forward and it never happened, `local` moved forward by the gap's length (RFC 9557's
+  `compatible`). `FixedZone.utc()`, `FixedZone.of(seconds)` and `SystemZone.create()` (the zone `Clock.localOffset`
+  reads; UTC in the interpreter) implement it; a tz database's zone is one more type that does.
 
 ## 27. Raw pointers and `unsafe` (M8a)
 
@@ -5740,6 +5826,7 @@ An item may be preceded by attributes `@name` or `@name(arguments)` (grammar §2
 | `@builder(m)` | a struct | a builder target: a builder body's statement draws its value `v` into a target of this type with `v.m(mut target)` (§36.6, ADR 0357) |
 | `@builder` | a function or method; a parameter's function type, before `fn` | a builder body: its statements' values are drawn into its target, its one `borrow mut` parameter of a builder target's type; on a parameter's type, a closure literal given for it is one (§36.6, ADR 0357). Elsewhere N0371 |
 | `@derive(Equal, HashKey, OrderKey)` | a struct or enum | one or more of these, each once: `==` and `!=`, a `HashKey` impl, an `OrderKey` impl (ADR 0087 §2.3, §28.7) |
+| `@tracksCaller` | a function, method, interface method or impl method; not an `@export`, `@callback`, `@test` or `@constant` function, `main`, a drop block or an `extern` function | a hidden parameter, the location of the call that invoked it, which `Location.caller()` reads; an interface method's is needed on every impl, and an impl's on its interface method (§43.5, ADR 0389) |
 
 An unknown attribute, a known one in the wrong place or with the wrong arguments, or the same
 attribute twice is N0290.
@@ -7000,6 +7087,56 @@ fn identity<T>(x: T) -> T => x;
 - **Not in G8a:** `==` on function values (N0207). Closures are §36.2, and effect lists on function types §36.3.
 - **C.** A function type is a C function pointer typedef `ceeN_…` over the functions' C signatures. A value is the
   function's address, and a call is an indirect call.
+- **Async functions** are values of the async function types, §36.1a, not of `fn(…)` types: a named async fn where a
+  `fn(…)` type is expected is N0298.
+
+### 36.1a Async function types: `async fn(…) -> R` (ADR 0375 §2.1)
+```ceesafe
+async fn double(n: u32) -> u32 { let _ = await Timer.sleep(1); return n * 2; }
+async fn square(n: u32) -> u32 => n * n;
+
+struct Step { run: async fn(u32) -> u32; }
+
+async fn applyAll(steps: borrow Vector<Step>, n: u32) -> u32 {
+    var value = n;
+    for (step in steps) { value = await step.run(value); }   // a call through a value is a task
+    return value;
+}
+
+fn main() {
+    var steps = Vector<Step>.create();
+    steps.push(Step { run: double })!;
+    steps.push(Step { run: square })!;
+    steps.push(Step { run: async (n) => n + 1 })!;            // a literal that captures nothing
+    Console.writeLine(Async.run(applyAll(steps, 3)));         // 37
+}
+```
+- **The type** `async fn(T1, …, Tn) -> R` is a plain async function value: like `fn(…) -> R` (§36.1) one code
+  address, Copy, no drop, no loans, not FFI-safe. It may carry an effect list, `@effects(alloc) async fn(u32) -> R`
+  (§36.3); without one, a call's task has `suspend` and `alloc`, as an async `dyn` method without one has (§37.3).
+  Two async function types are the same type when their parameters, results and effect lists are; an `async fn` type
+  and a `fn` type are never the same (N0205).
+- **Values.**
+  - A named async fn (a generic one with its type arguments, `echo<u32>`) is a value of its async function type,
+    wherever a value can be, as a named function is (§36.1). N0298's other cases (§36.1) stay: `extern`, `unsafe`,
+    region parameters, flows between arguments, `main`. Where a `fn(…)` type is expected it is N0298.
+  - An `async (x, …) => body` literal that captures nothing is a value where an async function type is expected; its
+    parameter and result types come from that type, and its body is an async body (§40.3). A sync literal where an
+    async function type is expected is N0205. A literal that captures is §40.3's (an argument of `spawn`, `race`,
+    `all`, `shield` or an `@effectsOf` parameter) or an owning async closure (§36.5a).
+- **Calls.** `f(args)`, with `f` a local, parameter or field of an async function type (`this.handler(request)`), is
+  a task (§40.1): it is awaited, run, spawned or given to `Async.boxed`, and **N0342** anywhere else, exactly as a
+  call of a named async fn. Its effects are the type's.
+- **Frames** (§40.6). The awaiter's waiting storage has room for the largest frame among the async functions
+  converted to that type anywhere in the program, which is compiled whole, as for an async `dyn` method (§40.1, ADR
+  0036 §3.6): async function types that differ only in their effect lists share that room. An await through a value
+  that may reach the function awaiting is stacked (ADR 0056), and **N0343** stays where §40.1 keeps it.
+  `--explain-frames` reports such an await as `the await through 'async fn(u32) -> u32'`, with the largest function.
+- **Cancellation** (§40.7) of a task called through a value is that of the function's own task: its frame is dropped
+  where it returns, and the value itself holds nothing to drop.
+- **C** (c-backend.md §3a). A value is a pointer to the function's **descriptor**, `ceeDT_<m>`, one per async function
+  converted to a value: its start adapter and its frame's size. An await through the value starts the callee in the
+  awaiter's storage through the descriptor; the resume function is the frame's own, as for a `dyn` call.
 
 ### 36.2 Closures (G8b)
 **A closure's statements are the enclosing function's, for loans** (ADR 0131). Its body is checked first, and what
@@ -7057,8 +7194,12 @@ fn main() {
   otherwise N0370. `move` and `async` literals are written in the parentheses. The body is a block or an expression,
   which extends as far right as an expression can (as for branches, §15.3).
 - **Parameter types** are written, or taken from an expected function or closure type. The **result type** is the
-  expected type's, else the expression body's type, else `void` for a block. A parameter without a type and without an
-  expected type, or a block body that returns a value without an expected type, is N0236 (a new code).
+  expected type's, else the expression body's type, else, for a block, its first `return`'s type (ADR 0380): every
+  other `return` must have it (N0205), and a block that returns no value is `void`. A first `return Ok(x)` takes its
+  error type from the block's first `?` on a `Result` before it (`let a = query(n)?; return Ok(a + 1);` is a
+  `Result<i32, E>` with `query`'s `E`); without one it is N0260. This is the rule of a thread's body (§38.2), of an
+  `async move` child (§40.4) and of a closure matched in generic inference (§20.2). A parameter without a type and
+  without an expected type is N0236.
 - **Captures.** The body may name the enclosing function's locals and parameters, `this` included, also from nested
   closures. Each one named is *captured by reference*:
   - **mutably** if the body assigns to it or to a place rooted at it, passes it as `mut`, borrows it mutably, calls
@@ -7134,6 +7275,7 @@ fn demo(lock: *mut spinlock_t, values: Slice<i32>) {
   async closure (§32.5).
   Everything else (Copy, scoped, loans, C representation) is as in §36.1 and §36.2.
 - **Calls** through a value of such a type have the type's effects (§32.1). Without a list, that is `sleep` and `alloc`.
+  Through an async function type or a `dyn async fn` without a list it is `suspend` and `alloc` (§36.1a, ADR 0375).
 - **Values.** Every value of a type with an effect list has at most those effects:
   - a **named function** used where such a type is expected (§36.1) is checked after effect inference: its inferred
     effects must be among the list (N0295, reported where it is named, with the chain of calls);
@@ -7298,9 +7440,9 @@ fn main() {
   run once. A capture of a Copy type that the body changes, where the function reads the variable after the literal,
   is warning **N0403** (ADR 0113): the closure changed its copy, and the read sees the old value.
 - **Run-once environments** (ADR 0074 §2.3, ADR 0112). An `async move` child (§40.4, §40.5) and the literal of
-  `Thread.spawn(move () => …)` (§38.2) run their body at most once, so the
-  body may move each capture out, once: `s.spawn(async move () => await serve(stream))`,
-  `Thread.spawn(move () => text)`. A second move is N0250, and
+  `Thread.spawn(move () => …)` (§38.2) and of `Async.blocking(move () => …)` (§40.4, ADR 0379) run their body at
+  most once, so the body may move each capture out, once: `s.spawn(async move () => await serve(stream))`,
+  `Thread.spawn(move () => text)`, `Async.blocking(move () => connection.close())`. A second move is N0250, and
   a capture whose type has a drop block cannot be partly moved (N0252). The body drops, as it returns, the captures it
   did not move, as a function drops its locals (§14.5): one that may or may not have been moved has a drop flag. A
   cancelled body returns along a normal path (§40.6), so it drops them there too; a child that never starts drops its
@@ -7313,6 +7455,66 @@ fn main() {
   contents. The box is a `dyn` pair (§37.4) whose table has one entry, the body.
 
 Diagnostics: N0332 (a scoped capture), N0333 (a move literal outside `Box.create`).
+
+### 36.5a Owning async closures: `Box<dyn async fn(…) -> R>` (ADR 0375 §2.2)
+```ceesafe
+fn greeter(greeting: String) -> Box<dyn async fn(u32) -> usize> {
+    return Box.create(async move (n: u32) => {
+        let _ = await Timer.sleep(1);
+        return greeting.length + n as usize;         // the closure owns `greeting`
+    })!;
+}
+
+fn counter() -> Box<dyn async mut fn() -> u64> {
+    var count: u64 = 0;
+    return Box.create(async move () => { count += 1; return count; })!;
+}
+
+async fn twice(
+    greet: borrow Box<dyn async fn(u32) -> usize>,
+    next: borrow mut Box<dyn async mut fn() -> u64>,
+) -> usize {
+    let a = await greet(1);
+    let b = await greet(2);
+    let _ = await next();
+    return a + b + await next() as usize;
+}
+
+fn main() {
+    let greet = greeter(String.from("hello")!);
+    var next = counter();
+    Console.writeLine(Async.run(twice(greet, mut next)));   // 15
+}
+```
+- **Types.** `dyn async fn(T…) -> R` and `dyn async mut fn(T…) -> R`, with an optional effect list (`dyn async
+  @effects(alloc) fn(…)`) and `+ Send`, `+ Share` as for any `dyn` type (§37, §38.4). Like `dyn fn` (§36.5) they are
+  unsized: in a `Box<…, A>` (an **owning async closure**) or behind a reference. `dyn async` names only function
+  types (N0100 otherwise).
+- **Literals.** `async move (x, …) => body` is accepted as the value argument of `Box.create(…)` or
+  `Box.createIn(a, …)` whose expected result is such a box, as a `move` literal is for `dyn fn` (§36.5); its parameter
+  and result types come from that type. A sync `move` literal where a `dyn async fn` box is expected, or an `async
+  move` literal where a `dyn fn` box is, is N0205; elsewhere an `async move` literal that is not a run-once child
+  (§36.5) is **N0333**. It captures by move, may not capture a scoped value (**N0332**), and its body is an async
+  body: it may await and forbids `sleep`.
+- **It may run again.** Unlike an `async move` child, the body may be called any number of times, so a capture may
+  not be moved out of it (**N0251**, §36.5). A body that changes a capture makes it a `dyn async mut fn`: where a `dyn
+  async fn` is expected, that is **N0299**.
+- **Calls.** `f(args)` on a place of such a box, or of a `borrow dyn async fn`, is a task (§40.1): awaited, run,
+  spawned or given to `Async.boxed`, else **N0342**. While the task runs it borrows the box: shared for `dyn async fn`
+  (two tasks may run one closure at once, and with `+ Share` on two workers), mutably for `dyn async mut fn` (a `var`
+  box or a `borrow mut`, N0248; a second call while the first is live is N0241). The arguments are lent to the task's
+  frame as for any async call. The effects are the type's list, else `suspend` and `alloc`.
+- **Frames** as in §36.1a, over the bodies coerced to that `dyn async fn` type anywhere in the program (with or
+  without `+ Send`/`+ Share`, and `mut` or not, one family). Each body is one instance, like an impl's method. A
+  body's frame holds a pointer to the environment, not a copy: the environment stays in the box, which the call
+  borrows.
+- **Cancellation.** A cancelled call drops its frame (its locals and its own temporaries) as it returns, and not the
+  closure: the captures stay in the box for the next call.
+- **Drop.** Dropping the box drops the captures, in capture order, then frees it, whether the closure ran, ran many
+  times, or never ran.
+- **Representation.** The box is a `dyn` pair whose table has one entry, the body's start function with its frame's
+  size (ADR 0036 §3.6), and the drop glue, size and alignment of the environment; the environment is the box's
+  contents.
 
 ### 36.6 Builder blocks (ADR 0357)
 ```ceesafe
@@ -7459,6 +7661,8 @@ fn main() {
 - **Async methods** (§40.1, ADR 0036). For an async method, `x.m(args)` is a task (N0342 unless awaited, run or
   boxed): `await x.m(args)` has the method's result type, as through `T: I`. The receiver and the arguments are lent
   to the callee's frame until it returns.
+  `dyn async fn(…)` and `dyn async mut fn(…)` are the owning async closures' types (§36.5a, ADR 0375): a `dyn` type
+  of one async method, called as `f(args)`.
 - **Effects** (§32). An interface method may carry an effect list, which bounds every `impl` of it:
 
   ```ceesafe
@@ -7909,6 +8113,21 @@ Diagnostics: N0337 (a static whose type is not `Share`, or one that is generic o
   also drops a `const`.
 - The interpreter has none of C's data: a program with an imported static, or with a `const NAME: T;`, faults at start.
 
+### 39.7 Constant tables (ADR 0385)
+
+- An array literal is a **constant table** when every element is a constant (a literal, a `const`, a constant
+  operation on them, a string literal's view, a plain struct literal of those) and the array's type is one a `static`
+  may hold (§39.2: `Share`, holding no reference but static string data). An array of arrays is not a table.
+- A **slice of a constant table**, `[…][range]` written in a function, is a slice of anonymous static data, of region
+  `static`: it may be returned as `Slice<static, T>` (or `Slice<T>` where the result's source is `static`, §25.6),
+  stored in a static's place, and outlives every local:
+  `fn hidden() -> Slice<static, StringView> => ["password", "remember_token"][..];`. Each such literal is one
+  static of the program, with no name (`ceeS_0table<k>` in C); the data is immutable, so identical tables may share
+  their bytes. A mutable slice (`borrow mut […][..]`) is never promoted.
+- Only a slice taken directly of the literal is: `let a = [1, 2, 3];` is a local array, and a literal that is not a
+  constant table stays a temporary (N0244 when a slice of it is returned). The result's region is still written:
+  `-> Slice<StringView>` with no reference parameter is N0245, whose message shows the form above.
+
 ## 40. Async functions and structured concurrency (L1; ADR 0031)
 
 ```ceesafe
@@ -7939,7 +8158,8 @@ fn main() {
   frame is recursion through `await` (below). `Async.boxed` takes such a call too, with a frame of the receiver's own
   size.
 - **A call of an async fn is a task**, not a value: it runs nothing until it is awaited (§40.2), run (§40.4) or spawned
-  (§40.5). A task call anywhere else (a `let`, an argument of any other call, a field, a return) is **N0342**. There is
+  (§40.5). So is a call through an `async fn(…)` value (§36.1a) or an owning async closure (§36.5a), whose awaiter's
+  frame has room for the largest function or body converted to that type, as through `dyn` (ADR 0375). A task call anywhere else (a `let`, an argument of any other call, a field, a return) is **N0342**. There is
   no type of tasks in v1, so a task cannot be stored, returned or passed on.
 - **Arguments** are evaluated at the call, in order, and moved or lent into the task's frame. Borrowed arguments stay
   borrowed until the task has returned (§40.6), by the rules for references (§13, `lifetimes.md`).
@@ -7953,8 +8173,12 @@ fn main() {
   back to its executor's pool (up to 64) for the next tasks; if no chunk can be had, the program panics (`async frame
   stack: out of memory`), as a sync program whose call stack overflows stops. Awaits not on a cycle are embedded as
   before. `--explain-frames` names the stacked ones. **N0343** remains where there is no frame stack (the freestanding
-  profile), for a cycle through a `race` or `all` child, and for an async instance calling itself with its closure
-  (§32.5). A recursive *sync* call from an async fn is an ordinary call.
+  profile), for a cycle through a `race` or `all` child, and for a cycle of **embedded** awaits alone (ADR 0387
+  §2.2): an `@effectsOf` function's async instance (§32.5) lays its closure's frame out in its own, so its awaits are
+  embedded, and so is its closure's call of the same instance; a cycle that also passes any other await (a direct
+  call, a call through `dyn`) has that await stacked, and is accepted. So a handler that runs a boxed `dyn Handler`
+  inside `MARK.scope(v, async () => await this.inner.handle())`, which may be itself, compiles; an instance that
+  calls itself with its own closure is N0343. A recursive *sync* call from an async fn is an ordinary call.
 - **`await Async.boxed(alloc, f(…))`** awaits a task whose frame comes from `alloc` (an allocator type, as for
   `Box.createIn`, §30) and is given back when it returns; the awaiting frame holds only a pointer, so recursion through
   it is allowed. Its value is `Result<T, AllocError>`: `Err(AllocError.OutOfMemory)` if the frame cannot be had, and
@@ -7977,10 +8201,13 @@ fn main() {
 ### 40.3 Async closures
 - **`async (x, …) => body`** (grammar.md §2.1) is a closure literal (§36.2) whose call is a task. Its captures, their
   modes and their loans are §36.2's. `return` and `?` in the body return from the closure's task.
-- It is accepted only as the argument of `spawn`, `race`, `all` and `shield` (§40.4, §40.5), or of an `@effectsOf`
+- It is accepted as the argument of `spawn`, `race`, `all` and `shield` (§40.4, §40.5), or of an `@effectsOf`
   parameter (§32.5, ADR 0037), the way §38.6 accepts only literals: its captures must be visible where it is used
-  (N0342 elsewhere). A named async fn becomes such a closure only for an `@effectsOf` parameter. It is never a
-  function or closure value otherwise (N0298).
+  (N0342 elsewhere). A named async fn becomes such a closure for an `@effectsOf` parameter.
+- Two more places take one (ADR 0375): a literal that **captures nothing** where an async function type is expected
+  is a value of that type (§36.1a), and an **`async move`** literal is an owning async closure as the value of
+  `Box.create` where a `Box<dyn async fn…>` is expected (§36.5a). A named async fn is a value of its async function
+  type (§36.1a), never of a `fn(…)` type or a sync closure's (N0298).
 - Its body is an async body: it may await and forbids `sleep`.
 
 ### 40.4 The `Async` operations
@@ -8001,7 +8228,7 @@ after `await`; `checkpoint` and `isCancelled` are plain calls that never suspend
 | `Async.isCancelled()` | `bool` | Whether the current task is cancelled and not shielded (`AsyncControl<E>.isCancelled`) |
 | `Async.runBound(ms, mode)` | `bool` | The program's bound on one resume of a task, `ms: u64` (0: none), and what a task in no isolated unit past it does, `mode: RunBound`; `false` in a build without polls (§40.11, ADR 0186). Hosted only |
 | `Async.overruns()` | `u64` | How many tasks ran past their bound, ended or not (§40.11). Hosted only |
-| `Async.blocking(closure)` | `T` | Runs a sync closure literal with no parameters on a worker thread and waits for it without blocking other tasks. Its captures follow §38.6's rule and `T` must be `Send` (N0334). If no worker can be started, it runs on the calling thread: the result is the same. The body's effects are the worker's (the task has `suspend`), and the wait is not cancelled: a cancelled task still waits for its worker |
+| `Async.blocking(closure)` | `T` | Runs a sync closure literal with no parameters on a worker thread and waits for it without blocking other tasks. Its captures follow §38.6's rule and `T` must be `Send` (N0334). A `move` literal (ADR 0379) owns its captures instead, each of which must be `Send` (N0334): its body runs once, so it may move each out, and drops the rest (§36.5). If no worker can be started, it runs on the calling thread: the result is the same. The body's effects are the worker's (the task has `suspend`), and the wait is not cancelled: a cancelled task still waits for its worker |
 | `Async.park()`, `Async.waker()` | `void`, `u64` | Library-only primitives (**N0345** elsewhere): suspend the current task until its waker is woken; the current task's waker id |
 | `AsyncSignal.create()`, `s.raise()`, `await s.wait()` | `AsyncSignal`, `void`, `Result<void, AsyncError>` | lib/core (ADR 0039): `raise` is `@effects()`, so another thread or an `@context(irq)` handler may call it; `wait` parks the task until a raise, which a raise before the wait satisfies. One task waits at a time; a cancelled wait returns `Err(Cancelled)` |
 
@@ -8527,7 +8754,9 @@ scope's children); N0334 (`Async.blocking`'s captures and result, and `spawnSend
 - **`KEY.with(f)`** calls `f` with a borrow of the innermost value bound to the key where it is called, and is
   `f`'s result as `R?`: null where none is bound. `f` may be an async closure (`await KEY.with(async (v) => …)`). The
   borrow lasts for `f`'s call: `f` cannot return it (N0245) or store it, or a view of it, where it outlives the call
-  (N0272). `R` is not `void` (N0226): return a `bool`. `KEY.get()`, for a `Copy` `T`, is a copy of the value, `T?`;
+  (N0272). With an `f` that returns nothing, `R` is `void` and the result a unit optional (§15, ADR 0394): `Some()`
+  where a value was bound and `f` ran, null where none was; `KEY.with(f).isSome()` asks which, and a statement
+  `KEY.with(f);` discards it. `KEY.get()`, for a `Copy` `T`, is a copy of the value, `T?`;
   `KEY.isSet()` is whether one is bound.
 - **Who sees a binding.** The body, everything it calls and awaits, and what it starts while the binding stands: a
   child of `Async.scope` (`spawn`, `spawnSend`, on any worker of `Async.runWorkers`), of `race`, `all`, `timeout`,
@@ -8882,4 +9111,62 @@ fn main() {
   forgotten with the box, and nothing is dropped or freed. `Box.fromRaw` may take the address back only as a box of
   the value's own type (§34.2's contract), which is what `Downcast.box` does once the ids are equal.
 
-Diagnostics: N0411 (an `impl Any` in a program), N0412 (`typeId` of a type that holds loans).
+### 43.5 Where a call was written: `Location`, `@tracksCaller` and `functionName` (ADR 0389)
+
+```ceesafe
+struct Task {
+    at: Location;
+    every: u32;
+}
+
+@tracksCaller
+fn schedule(every: u32) -> Task => Task { at: Location.caller(), every: every };
+
+@tracksCaller
+fn daily() -> Task => schedule(86400); // a helper layer: the location is its caller's
+
+fn prune() {}
+
+fn main() {
+    let t = daily();
+    Console.writeLine($"{t.at} every {t.every}s"); // src/main.cee:15:13 every 86400s
+    Console.writeLine(functionName(prune));        // prune
+    Console.writeLine(Location.here().line());     // 18
+}
+```
+
+- **`Location`** is a struct of lib/core: a file, a line and a column, which `loc.file()` (a `StringView<static>`),
+  `loc.line()` and `loc.column()` (`u32`) give, and `loc.write(w)` (a `TextWriter`) and a `format` hole (`Display`)
+  show as `file:line:column`. It is Copy, `Send` and `Share`, compared with `==`, and holds no loans, so any struct
+  may keep one. Its fields are private to lib/core: only the compiler makes one, always of the program's static
+  text.
+- **The file** is the path of the source file relative to its package's root, with `/` separators
+  (`src/console/kernel.cee`); a dependency's is prefixed by its package's name (`httpserver/src/router.cee`), and a
+  library's is its own (`lib/core/…`). Files given to the compiler alone, outside a package, have their source path
+  (c-backend.md §7). The text depends on no host path, so a program's C is the same wherever its packages are (ADR 0389
+  §4; tooling.md §4.4.2). Lines and columns count from 1, columns in UTF-16 code units, as
+  diagnostics and panics count them.
+- **`Location.here()`** is the location of that call, the start of the expression `Location.here()`, folded to a
+  constant.
+- **`@tracksCaller`** on a function or method (§28.1) gives it a hidden parameter: the location of the call that
+  invoked it, the start of the call expression (`schedule.call(…)` at its `schedule`). In its body,
+  **`Location.caller()`** reads it. A call from the body of another `@tracksCaller` function passes that function's
+  own caller's location on, so a layer of tracked helpers changes nothing the caller sees. `Location.caller()`
+  anywhere else is **N0290**, with a fix that adds the attribute to the function; in a closure, which has no caller
+  of its own, it is N0290 too (read it into a local before the closure).
+- **The attribute is not part of a function's type.** A `@tracksCaller` function named as a function value
+  (`let f = schedule;`) is a value that calls it with the location where the value was made, its name written; a
+  closure that calls one passes the location of that call. An interface method may carry `@tracksCaller`: a call of
+  it, directly, through `dyn` or through a bound, passes the call's location, and every impl must carry it too
+  (**N0290**, with a fix). An impl method may carry it only if its interface method does (**N0290**): a call through
+  the interface would pass none.
+- **Async.** An `async fn` may carry it: the location is an argument of the task like any other.
+- **`functionName(f)`**, where `f` is a function's name written at the call — a function of the package (`prune`), a
+  dependency's (`httpserver.serve`), a generic function (`identity`, or `identity<i32>`) or a struct's or enum's
+  function (`Scheduler.run`) — is a `StringView<static>` of its name as messages write it, folded to a constant. A
+  value, such as a local holding a function value, has no name: **N0298**. There is no name for a function value at
+  run time: a value is an address (§36.1).
+
+Diagnostics: N0411 (an `impl Any` in a program), N0412 (`typeId` of a type that holds loans); N0290 (`@tracksCaller`
+in a wrong place, `Location.caller()` outside a `@tracksCaller` function, an impl and its interface method that
+disagree on it), N0298 (`functionName` of a value).

@@ -1,0 +1,5 @@
+# ADR 0382's fixture: test helpers named like the library's own items (tools/package_tests.py, test-scope).
+[package]
+name = "testscope"
+version = "0.1.0"
+kind = "library"

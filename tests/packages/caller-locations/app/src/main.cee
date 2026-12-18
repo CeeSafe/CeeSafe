@@ -1,0 +1,12 @@
+// Locations are relative to the package's root, a dependency's after its name (ADR 0389, package_tests.py §51).
+
+fn main() {
+    let called = dep.serve();
+    Console.writeLine($"{called}");
+    let inDep = dep.own();
+    Console.writeLine($"{inDep}");
+    let task = schedule();
+    Console.writeLine($"{task}");
+    Console.writeLine(functionName(dep.serve));
+    Console.writeLine(functionName(prune));
+}

@@ -1,0 +1,118 @@
+// `async fn(…) -> R` values (ADR 0375 §2.1): named async fns, called through a local, a parameter, a field and a
+// vector's element, awaited and run (literals: adr0375-async-literals). The awaiter's frame has room for the largest
+// frame among the functions converted to the type: a small and a large one. A call through a value that may reach
+// itself is stacked (ADR 0056). A guard in a callee's frame is dropped when it returns or is cancelled; Async.boxed
+// takes such a call, its frame's size from the descriptor; and a type with an effect list.
+
+static DROPS: AtomicU32 = AtomicU32.constant(0);
+
+/// Counts its drops: it lives in a callee's frame across an await.
+struct Guard {
+    id: u32;
+
+    drop {
+        DROPS.fetchAdd(1);
+    }
+}
+
+async fn double(n: u32) -> u32 {
+    let _ = await Timer.sleep(1);
+    return n * 2;
+}
+
+async fn padded(n: u32) -> u32 {
+    let guard = Guard { id: n };
+    var buffer = [0u8; 256]; // makes padded's frame the largest
+    buffer[7] = truncate<u8>(n);
+    let view = borrow buffer;
+    let _ = await Timer.sleep(2); // Err(Cancelled) when the call is cancelled
+    return (view[7] as u32) + guard.id;
+}
+
+async fn tick() {
+    let _ = await Timer.sleep(0);
+}
+
+struct Step {
+    id: u32;
+    run: async fn(u32) -> u32;
+}
+
+async fn apply(f: async fn(u32) -> u32, n: u32) -> u32 => await f(n);
+
+async fn steps(list: borrow Vector<Step>, start: u32) -> u32 {
+    var n = start;
+    for (step in list) {
+        n = await step.run(n);
+    }
+    return n;
+}
+
+/// A countdown through an `async fn` value that may be itself: the await is stacked.
+async fn countdown(n: u32) -> u32 {
+    if (n == 0) {
+        return 0;
+    }
+    let next: async fn(u32) -> u32 = countdown;
+    return 1 + await next(n - 1);
+}
+
+async fn breaker() -> Result<void, AsyncError> {
+    await Timer.sleep(1)?;
+    return Err(AsyncError.Cancelled);
+}
+
+/// A call through a value cancelled while its callee sleeps: the callee's guard is dropped as it returns.
+async fn cancelled(f: async fn(u32) -> u32) -> u32 {
+    var outcome: u32 = 0;
+    match (await Async.scope(AsyncError.Cancelled, (scope) => {
+        scope.spawn(async () => {
+            let _ = await f(40);
+            return Ok();
+        });
+        scope.spawn(async () => await breaker());
+    })) {
+        Ok() => { outcome = 1; }
+        Err(_) => { outcome = 2; }
+    }
+    return outcome;
+}
+
+async fn boxed(f: async fn(u32) -> u32) -> u32 => match (await Async.boxed(SystemHeap {}, f(5))) {
+    Ok(v) => v,
+    Err(_) => 0,
+};
+
+async fn quiet(n: u32) -> u32 => n + 1;
+
+async fn listed(f: @effects(suspend) async fn(u32) -> u32) -> u32 => await f(1);
+
+fn main() {
+    let f: async fn(u32) -> u32 = double;
+    Console.writeLine(Async.run(f(21)));            // 42
+    Console.writeLine(Async.run(apply(padded, 3))); // 6
+    Console.writeLine(DROPS.load());                // 1
+    var list = Vector<Step>.create();
+    list.push(Step { id: 1, run: double })!;
+    list.push(Step { id: 2, run: padded })!;
+    list.push(Step { id: 3, run: quiet })!;
+    Console.writeLine(Async.run(steps(borrow list, 5))); // (10 + 10) + 1 = 21
+    Console.writeLine(list[1].id);
+    Console.writeLine(Async.run(countdown(5000)));   // stacked
+    Console.writeLine(Async.run(cancelled(padded))); // 2
+    Console.writeLine(DROPS.load());                 // 3: and the cancelled one's
+    Console.writeLine(Async.run(boxed(double)));     // 10
+    let t: async fn() = tick;
+    Async.run(t());
+    Console.writeLine(Async.run(listed(quiet))); // 2
+}
+// expect-stdout: 42
+// expect-stdout: 6
+// expect-stdout: 1
+// expect-stdout: 21
+// expect-stdout: 2
+// expect-stdout: 5000
+// expect-stdout: 2
+// expect-stdout: 3
+// expect-stdout: 10
+// expect-stdout: 2

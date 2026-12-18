@@ -182,6 +182,11 @@ fn emitAsyncFunctionDescriptors(e: borrow mut CEmitter, c: borrow Checker) -> Re
         appendAsyncName(c, mut frame, "ceeAF_", dynFrameMethod(c, call))?;
         var member = Vector<u8>.create();
         appendDynMember(c, mut member, v.function)?;
+        // The function's frame in its room of the dyn frame (ADR 0395).
+        var room = copyBytes("d->cee_impl.".bytes())?;
+        appendBytes(mut room, member.view())?;
+        var child = Vector<u8>.create();
+        appendRoomFrame(c, mut child, v.function, room.view())?;
         e.t("static CEE_UNUSED bool ")?;
         e.b(name.view())?;
         e.t("_r(void *frame) {")?;
@@ -192,14 +197,14 @@ fn emitAsyncFunctionDescriptors(e: borrow mut CEmitter, c: borrow Checker) -> Re
         e.emit()?;
         e.t("    if (!")?;
         appendAsyncName(c, mut e.buf, "ceeAR_", v.function)?;
-        e.t("(&d->cee_impl.")?;
-        e.b(member.view())?;
+        e.t("(")?;
+        e.b(child.view())?;
         e.t(")) return false;")?;
         e.emit()?;
         if (!c.types.is(c.hir.functions[v.function as usize].returnType, TypeKind.Void)) {
-            e.t("    d->cee_result = d->cee_impl.")?;
-            e.b(member.view())?;
-            e.t(".cee_result;")?;
+            e.t("    d->cee_result = ")?;
+            e.b(child.view())?;
+            e.t("->cee_result;")?;
             e.emit()?;
         }
         e.line("    return true;")?;
@@ -233,8 +238,8 @@ fn emitAsyncFunctionDescriptors(e: borrow mut CEmitter, c: borrow Checker) -> Re
         e.emit()?;
         e.t("    ")?;
         appendAsyncName(c, mut e.buf, "ceeAI_", v.function)?;
-        e.t("(&d->cee_impl.")?;
-        e.b(member.view())?;
+        e.t("(")?;
+        e.b(child.view())?;
         for (k in 0..count) {
             e.t(", a")?;
             e.d(k as u64)?;

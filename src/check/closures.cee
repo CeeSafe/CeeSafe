@@ -102,8 +102,21 @@ fn namesInExpr(c: borrow Checker, e: u32, parameters: borrow Vector<u32>) -> boo
         }
         ExprNode.Cast(operand, _) => { return namesInExpr(c, operand, parameters); }
         ExprNode.Call(callee, arguments) => {
+            if (arguments.count > 0 && isFormatName(c, callee)) {
+                // A `format` template written as a plain literal names values in its holes too (ADR 0350 §2.2).
+                match (c.front.ast.exprs[c.front.ast.at(arguments, 0) as usize]) {
+                    ExprNode.StringLiteral(text) => {
+                        if (holesNameOuterLocal(c, text, parameters)) {
+                            return true;
+                        }
+                    }
+                    _ => {}
+                }
+            }
             return namesInExpr(c, callee, parameters) || namesInList(c, arguments, parameters);
         }
+        // `$"{path}"` names `path` in a hole (ADR 0352), which the checker reads only when it checks the call.
+        ExprNode.Interpolation(text) => { return holesNameOuterLocal(c, text, parameters); }
         ExprNode.Member(target, _) => { return namesInExpr(c, target, parameters); }
         ExprNode.Unsafe(inner) => { return namesInExpr(c, inner, parameters); } // `unsafe { e }` holds an expression
         ExprNode.If(condition, then, otherwise) => {
@@ -160,6 +173,56 @@ fn namesInExpr(c: borrow Checker, e: u32, parameters: borrow Vector<u32>) -> boo
         ExprNode.Await(operand) => { return namesInExpr(c, operand, parameters); } // `async () => await g(x)` captures x
         _ => { return false; }
     }
+}
+
+/// Whether `callee` is a `format` call's (`String.format`, `Console.formatLine`, `out.format`; ADR 0350): a member of
+/// one of their names.
+fn isFormatName(c: borrow Checker, callee: u32) -> bool {
+    match (c.front.ast.exprs[callee as usize]) {
+        ExprNode.Member(_, member) => {
+            let name = c.name(c.front.ast.idents[member as usize].symbol);
+            return sameText(name, "format") || sameText(name, "formatLine") || sameText(name, "formatError") ||
+                sameText(name, "formatErrorLine");
+        }
+        _ => { return false; }
+    }
+}
+
+/// Whether a template's holes (`{name}`, `{name.field:spec}`; ADR 0350 §2.2, ADR 0352) name a local outside the
+/// closure: the name before the first `.` or `:`. Its decoded text is read, so an escaped brace may be taken for a
+/// hole: at worst the closure gets an environment it does not need.
+fn holesNameOuterLocal(c: borrow Checker, literal: Range, parameters: borrow Vector<u32>) -> bool {
+    let text = c.front.ast.textOf(literal);
+    var i: usize = 0;
+    while (i < text.length) {
+        if (text[i] != '{') {
+            i += 1;
+            continue;
+        }
+        var j = i + 1;
+        while (j < text.length && (isAsciiLetterOrDigit(text[j]) || text[j] == '_' || text[j] >= 0x80)) {
+            j += 1;
+        }
+        if (j > i + 1 && j < text.length && (text[j] == '}' || text[j] == '.' || text[j] == ':')) {
+            let name = text[(i + 1)..j];
+            if (sameText(name, "this")) {
+                if (c.findLocal(c.thisSymbol) != none()) {
+                    return true;
+                }
+            } else {
+                match (c.front.symbols.find(name)) {
+                    Some(symbol) => {
+                        if (!containsU32(parameters, symbol.id) && c.findLocal(symbol.id) != none()) {
+                            return true;
+                        }
+                    }
+                    null => {}
+                }
+            }
+        }
+        i = j;
+    }
+    return false;
 }
 
 fn namesInPattern(c: borrow Checker, p: u32, parameters: borrow Vector<u32>) -> bool {

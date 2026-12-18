@@ -210,8 +210,13 @@ fn generateC(
             out.push(runtimeFile(12, "")?)?;
         }
         // Channels (`ceesafe_chan_*`, ADR 0032 §5) are in the async runtime's file, and a program of threads alone
-        // may use them: without this its build did not link.
-        let tasks = containsBytes(mainText.view(), "ceesafe_async_") || containsBytes(mainText.view(), "ceesafe_chan_");
+        // may use them: without this its build did not link. So are task-local values (`ceesafe_task_locals`, ADR
+        // 0366), which a program without async functions may bind and read.
+        let tasks = containsBytes(
+            mainText.view(),
+            "ceesafe_async_",
+        ) || containsBytes(mainText.view(), "ceesafe_chan_") ||
+            containsBytes(mainText.view(), "ceesafe_task_locals");
         if (containsBytes(mainText.view(), "ceesafe_thread_") || containsBytes(mainText.view(), "ceesafe_mutex_") ||
             tasks) {
             // The async runtime starts Async.blocking's workers with the thread runtime.

@@ -56,6 +56,15 @@ typedef uint32_t cee_usize;
 #pragma GCC optimize("no-optimize-crc")
 #endif
 
+/* gcc's -fdevirtualize, on at -O2, is for C++'s virtual calls, which C has none of; but its IPA analysis asks of each
+   pointer argument whether its type contains a polymorphic type, walking the type's fields without remembering what it
+   has seen. An async function's frame holds the frames of the functions it awaits, by value, so that walk is as long
+   as every path through those frames (millions of fields for a web server's handler): a package's test program spent
+   most of an hour there. Turning it off loses nothing in C; clang has no such pass. */
+#if defined(__GNUC__) && !defined(__clang__)
+#pragma GCC optimize("no-devirtualize")
+#endif
+
 /* GCC's -Wmaybe-uninitialized (in -Wall at -O1 and above) is a heuristic, and the generated C trips it where nothing is
  * uninitialised: an enum value is a struct with a union, built by a compound literal that names one member, and copying
  * it copies the others' bytes, which C leaves indeterminate and never reads (c-backend.md §2). CeeSafe's own checker has

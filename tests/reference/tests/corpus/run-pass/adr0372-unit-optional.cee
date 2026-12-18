@@ -1,0 +1,77 @@
+// ADR 0372: `void?` is a unit optional, `Some()` or `null`, so generic code whose result is `R?` means the same at
+// `R = void`: `TaskLocal<T>.with(f)` with an `f` that returns nothing, and a user's `find<R>`.
+static KEY: TaskLocal<u64> = TaskLocal<u64>.create();
+
+fn note() {
+    Console.writeLine("noted");
+}
+
+fn find<R>(found: bool, f: fn() -> R) -> R? {
+    if (!found) {
+        return null;
+    }
+    return Some(f());
+}
+
+fn greeting() -> String => String.from("hello")!;
+
+fn shown(o: void?) -> StringView => match (o) {
+    Some(v) => "some",
+    null => "null",
+};
+
+async fn marked() -> Result<void, AsyncError> {
+    let ran = await KEY.scope(
+        9,
+        async () => await KEY.with(async (v) => { let _ = await AsyncConsole.writeLine("async bound"); }),
+    );
+    let line = if (ran.isSome()) "async ran" else "async unbound";
+    await AsyncConsole.writeLine(line)?;
+    return Ok();
+}
+
+fn main() {
+    let a: void? = Some();
+    let b: void? = null;
+    let c = Some(note());
+    Console.writeLine(shown(a));
+    Console.writeLine(shown(b));
+    match (c) {
+        Some(_) => { Console.writeLine("c some"); }
+        null => { Console.writeLine("c null"); }
+    }
+    Console.writeLine(b == null);
+    Console.writeLine(a.isSome());
+    b ?? note();
+    a ?? note();
+    let d = find(true, note);
+    let e = find(false, note);
+    Console.writeLine(d.isSome());
+    Console.writeLine(e.isNull());
+    let text = find(true, greeting) ?? String.create();
+    Console.writeLine(text.view());
+    let ok: Result<void, i32> = Ok();
+    Console.writeLine(ok.ok().isSome());
+    let unbound = KEY.with((v) => { Console.writeLine("never"); });
+    Console.writeLine(unbound.isNull());
+    let ran = KEY.scope(7, () => KEY.with((v) => { Console.writeLine($"bound {v}"); }));
+    Console.writeLine(ran.isSome());
+    Async.run(marked())!;
+}
+// expect-stdout: noted
+// expect-stdout: some
+// expect-stdout: null
+// expect-stdout: c some
+// expect-stdout: true
+// expect-stdout: true
+// expect-stdout: noted
+// expect-stdout: noted
+// expect-stdout: true
+// expect-stdout: true
+// expect-stdout: hello
+// expect-stdout: true
+// expect-stdout: true
+// expect-stdout: bound 7
+// expect-stdout: true
+// expect-stdout: async bound
+// expect-stdout: async ran

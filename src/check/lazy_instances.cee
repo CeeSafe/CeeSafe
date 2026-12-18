@@ -152,8 +152,7 @@ fn completeMembers(c: borrow mut Checker, typ: u32, span: Span) -> Result<void, 
     if (depth > 64) {
         return reportTooDeep(c, symbol, span);
     }
-    var visiting = Vector<u32>.create();
-    if (typeWeight(c, typ, mut visiting)? > typeWeightLimit()) {
+    if (typeWeight(c, typ)? > typeWeightLimit()) {
         return reportTooLarge(c, symbol, span);
     }
     c.pendingMembers.put(Word { value: typ as u64 }, Word { value: word | 0x200000000 })?;
@@ -297,26 +296,57 @@ fn typeWeightLimit() -> u64 => 1048576;
 /// How many types and members `typ` is made of: itself, the types it names (a pointee, an element, a function type's
 /// parameters and result, type arguments) and the types of its fields or payloads, each counted where it occurs,
 /// except that a type argument's first use as a field's or payload's whole type is the argument itself; more than the
-/// limit is the limit plus one. A type met inside itself (through a box) counts once.
-fn typeWeight(c: borrow mut Checker, typ: u32, visiting: borrow mut Vector<u32>) -> Result<u64, AllocError> {
+/// limit is the limit plus one.
+///
+/// Types that reach each other (`Select` holding an `Expr` that holds a `Box<Select>`) would be counted without end:
+/// such a cycle, a strongly connected component of the types, is counted once, as a whole. Its count is that of each of
+/// its types, plus one for each place one of them names or holds another of them, plus the count of each type outside
+/// it that one of them names or holds, where it occurs. So every type of a cycle has the same count, whichever is
+/// reached first, and no type is counted along every path through a cycle; a type that reaches no cycle is counted as
+/// before, where it occurs (`Two<Two<T>>` holds two `Two<T>`s).
+fn typeWeight(c: borrow mut Checker, typ: u32) -> Result<u64, AllocError> {
     if (typ == none()) {
         return Ok(0);
+    }
+    if (!c.membersResolved) {
+        // Fields and payloads are still being resolved: the counts so far are of this moment, kept for this count only.
+        c.typeWeights = Map<Word, Word>.create();
     }
     match (c.typeWeights.get(Word { value: typ as u64 })) {
         Some(known) => { return Ok(known.value); }
         null => {}
     }
-    if (containsU32(visiting, typ)) {
-        c.weightCuts += 1;
-        return Ok(1);
+    var walk = WeightWalk {
+        order: Map<Word, Word>.create(),
+        low: Vector<u32>.create(),
+        onStack: Vector<bool>.create(),
+        component: Vector<u32>.create(),
+        stack: Vector<u32>.create(),
+    };
+    weighComponents(c, typ, mut walk)?;
+    return Ok(knownWeight(c, typ));
+}
+
+/// The walk of typeWeight: Tarjan's strongly connected components, in the order the types are first met.
+struct WeightWalk {
+    order: Map<Word, Word>; // by type: its index in the walk
+    low: Vector<u32>;       // by index: the lowest index reached from it through types not yet in a component
+    onStack: Vector<bool>;  // by index: whether it waits for its component
+    component: Vector<u32>; // by index: the index of its component's first type, once known
+    stack: Vector<u32>;     // the types waiting for their component
+}
+
+/// The count typeWeight kept for `typ`, or 1 for a type it has not counted (none should be).
+fn knownWeight(c: borrow Checker, typ: u32) -> u64 {
+    match (c.typeWeights.get(Word { value: typ as u64 })) {
+        Some(known) => { return known.value; }
+        null => { return 1; }
     }
-    if (visiting.length == 0 && !c.membersResolved) {
-        // Fields and payloads are still being resolved: the counts so far are of this moment, kept for this count only.
-        c.typeWeights = Map<Word, Word>.create();
-    }
-    let cuts = c.weightCuts;
-    visiting.push(typ)?;
-    let limit = typeWeightLimit();
+}
+
+/// The types `typ` names and holds, once for each place it does (typeWeight): its fields' and payloads' types, except
+/// a type argument at its first use as one's whole type, then the types it names.
+fn weightEdges(c: borrow Checker, typ: u32, edges: borrow mut Vector<u32>) -> Result<void, AllocError> {
     let t = c.types.info(typ);
     var named = Vector<u32>.create();
     var held = Vector<u32>.create();
@@ -341,31 +371,106 @@ fn typeWeight(c: borrow mut Checker, typ: u32, visiting: borrow mut Vector<u32>)
             }
         }
     }
-    var weight: u64 = 1;
     var used = Vector<u32>.create(); // the named types a member has been already
     for (p in held.view()) {
-        if (p != none() && containsU32(named, p) && !containsU32(used, p)) {
+        if (p == none()) {
+            continue;
+        }
+        if (containsU32(named, p) && !containsU32(used, p)) {
             used.push(p)?;
             continue;
         }
-        if (weight <= limit) {
-            weight += typeWeight(c, p, visiting)?;
-        }
+        edges.push(p)?;
     }
     for (p in named.view()) {
-        if (weight <= limit) {
-            weight += typeWeight(c, p, visiting)?;
+        if (p != none()) {
+            edges.push(p)?;
         }
     }
-    if (weight > limit) {
-        weight = limit + 1;
+    return Ok();
+}
+
+/// Visits `typ` (not counted yet, not met yet in this walk) and what it reaches, and counts each component it closes.
+/// Returns `typ`'s index in the walk.
+fn weighComponents(c: borrow mut Checker, typ: u32, walk: borrow mut WeightWalk) -> Result<u32, AllocError> {
+    let index = truncate<u32>(walk.low.length);
+    walk.order.put(Word { value: typ as u64 }, Word { value: index as u64 })?;
+    walk.low.push(index)?;
+    walk.onStack.push(true)?;
+    walk.component.push(none())?;
+    walk.stack.push(typ)?;
+    var edges = Vector<u32>.create();
+    weightEdges(c, typ, mut edges)?;
+    for (e in edges.view()) {
+        if (c.typeWeights.get(Word { value: e as u64 }).isSome()) {
+            continue; // counted: a component closed already, in this walk or an earlier one
+        }
+        var reached = index;
+        match (walk.order.get(Word { value: e as u64 })) {
+            Some(seen) => {
+                let s = truncate<u32>(seen.value);
+                if (walk.onStack[s as usize]) {
+                    reached = s;
+                }
+            }
+            null => {
+                let inner = weighComponents(c, e, walk)?;
+                reached = walk.low[inner as usize];
+            }
+        }
+        if (reached < walk.low[index as usize]) {
+            walk.low[index as usize] = reached;
+        }
     }
-    visiting.pop();
-    // Not kept for a type counted inside itself, whose count is partial.
-    if (visiting.length == 0 || weight > limit || c.weightCuts == cuts) {
-        c.typeWeights.put(Word { value: typ as u64 }, Word { value: weight })?;
+    if (walk.low[index as usize] != index) {
+        return Ok(index);
     }
-    return Ok(weight);
+    // `typ` is the first of its component: the types above it on the stack, and it, are the component.
+    var members = Vector<u32>.create();
+    loop {
+        match (walk.stack.pop()) {
+            Some(m) => {
+                members.push(m)?;
+                match (walk.order.get(Word { value: m as u64 })) {
+                    Some(seen) => {
+                        walk.onStack[seen.value as usize] = false;
+                        walk.component[seen.value as usize] = index;
+                    }
+                    null => {}
+                }
+                if (m == typ) {
+                    break;
+                }
+            }
+            null => { break; }
+        }
+    }
+    let limit = typeWeightLimit();
+    var weight: u64 = 0;
+    for (m in members.view()) {
+        weight += 1;
+        var inner = Vector<u32>.create();
+        weightEdges(c, m, mut inner)?;
+        for (e in inner.view()) {
+            var within = false;
+            match (walk.order.get(Word { value: e as u64 })) {
+                Some(seen) => { within = walk.component[seen.value as usize] == index; }
+                null => {}
+            }
+            // A type of the component met inside it counts once, there.
+            weight += if (within) 1 else knownWeight(c, e);
+            if (weight > limit) {
+                weight = limit + 1;
+            }
+        }
+        if (weight > limit) {
+            weight = limit + 1;
+        }
+    }
+    for (m in members.view()) {
+        c.typeWeights.put(Word { value: m as u64 }, Word { value: weight })?;
+    }
+    return Ok(index);
 }
 
 /// N0266 where the type arguments of a new instantiation of `name` are made of more than typeWeightLimit types and
@@ -375,8 +480,7 @@ fn argumentsTooLarge(c: borrow mut Checker, name: u32, arguments: Slice<u32>, sp
     var weight: u64 = 0;
     for (a in arguments) {
         if (weight <= limit) {
-            var visiting = Vector<u32>.create();
-            weight += typeWeight(c, a, mut visiting)?;
+            weight += typeWeight(c, a)?;
         }
     }
     if (weight <= limit) {

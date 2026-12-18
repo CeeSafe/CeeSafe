@@ -1,0 +1,25 @@
+// An interface implemented for an optional type (`impl IntoA for A?`): its method's C name is the optional's mangle,
+// not the type's written name with its `?`, so the C compiles.
+struct A {
+    n: i32;
+}
+
+interface IntoA {
+    fn intoA(this) -> A;
+}
+
+impl IntoA for A? {
+    fn intoA(this) -> A => this ?? A { n: 0 };
+}
+
+fn first<T: IntoA>(value: T) -> A => value.intoA();
+
+fn main() {
+    let none: A? = null;
+    let b = none.intoA();
+    let some: A? = A { n: 5 };
+    let d = some.intoA();
+    let e = first(Some(A { n: 7 }));
+    Console.writeLine($"{b.n} {d.n} {e.n}");
+}
+// expect-stdout: 0 5 7

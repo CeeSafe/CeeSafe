@@ -1,0 +1,10 @@
+// ADR 0372: a unit optional (`void?`) is `Some()` or `null`; `void` stays refused as any other value slot.
+fn note() {}
+
+fn main() {
+    let a: void? = Some(3); // error[N0209]
+    let b: void? = Some(note());
+    let v: Vector<void>? = null;      // error[N0226]
+    let r: Result<i32, void> = Ok(1); // error[N0226]
+    b ?? 4;                           // error[N0205]
+}

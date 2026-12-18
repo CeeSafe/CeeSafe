@@ -161,8 +161,19 @@ fn checkExpr(c: borrow mut Checker, e: u32, expected: u32) -> Result<u32, AllocE
             if (c.front.ast.closures[closure as usize].isMove) {
                 return misplacedMoveLiteral(c, span);
             }
-            if (c.front.ast.closures[closure as usize].isAsync) {
+            let asyncExpected = expected != none() && c.types.is(expected, TypeKind.Function) &&
+                c.types.info(expected).asyncFunction;
+            if (c.front.ast.closures[closure as usize].isAsync && !asyncExpected) {
                 return misplacedAsyncClosure(c, span); // only `spawn` takes one in A2a (§40.3)
+            }
+            if (asyncExpected && !c.front.ast.closures[closure as usize].isAsync) {
+                // A sync literal's call is no task (ADR 0375 §2.1).
+                var message = Vector<u8>.create();
+                appendText(mut message, "expected ")?;
+                appendQuotedType(mut message, c, expected)?;
+                appendText(mut message, ", whose call is a task: write the literal 'async (…) => …' (ADR 0375)")?;
+                c.error(typeMismatch(), span.start, span.end, message)?;
+                return c.errorResult(span.start, span.end);
             }
             let value = checkClosure(c, closure, expected, span)?;
             return coerce(c, value, expected, span);
@@ -1089,7 +1100,19 @@ fn coerce(c: borrow mut Checker, e: u32, expected: u32, span: Span) -> Result<u3
         c.error(typeMismatch(), span.start, span.end, message)?;
         return c.errorResult(span.start, span.end);
     }
-    if (((c.types.is(expected, TypeKind.Function) && c.types.is(t, TypeKind.Function)) ||
+    if (c.types.is(expected, TypeKind.Function) && c.types.is(t, TypeKind.Function) &&
+        c.types.info(t).asyncFunction != c.types.info(expected).asyncFunction) {
+        // An async fn's value where a plain function type is expected, or the reverse (ADR 0375 §2.1).
+        let named = match (c.hir.exprs[e as usize]) {
+            HirExpr.FunctionAddress(f) => f,
+            _ => none(),
+        };
+        if (named != none() && c.types.info(t).asyncFunction) {
+            return asyncNotAFunctionValue(c, named, span);
+        }
+    }
+    if (((c.types.is(expected, TypeKind.Function) && c.types.is(t, TypeKind.Function) &&
+        c.types.info(t).asyncFunction == c.types.info(expected).asyncFunction) ||
         (c.types.is(expected, TypeKind.FunctionPointer) && c.types.is(t, TypeKind.FunctionPointer))) &&
         sameSignature(c, t, expected)) {
         // Function types, or C function pointer types (ADR 0181), that differ only in their effect lists (§36.3): a

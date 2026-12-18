@@ -201,6 +201,7 @@ fn checkProgramWith(
         dynAllowed: false,
         typeDepth: 0,
         dynTables: Vector<DynTable>.create(),
+        asyncValues: Vector<AsyncFunctionValue>.create(),
         closureContexts: Vector<ClosureContext>.create(),
         asyncScopes: Vector<AsyncScopeContext>.create(),
         copyCaptures: false,
@@ -469,8 +470,9 @@ fn checkProgramWith(
             isRecordedHere(c, truncate<u32>(f))) {
             // A recorded package's body that makes what a record cannot hold makes its record opaque.
             let tables = c.dynTables.length;
+            let values = c.asyncValues.length;
             checkFunctionBody(mut c, truncate<u32>(f))?;
-            if (madeOpaque(c, tables)) {
+            if (madeOpaque(c, tables) || c.asyncValues.length != values) {
                 let file = c.hir.functions[f].file;
                 markOpaque(mut c, file)?;
             }

@@ -1,0 +1,153 @@
+// Owning async closures (ADR 0375 §2.2): `Box<dyn async fn(…)>` from `Box.create(async move (…) => …)`. A closure
+// that captures a `String` and a `Vector`, called three times; a `dyn async mut fn` counter; closures in a vector of a
+// struct, called through a borrow of the box; one that awaits through a `dyn async fn` that may reach itself
+// (stacked, ADR 0056); a closure through `+ Send + Share` on `Async.runWorkers`; a call cancelled mid-await drops its
+// frame and not the closure; a closure that never ran is dropped with what it captured; Async.boxed takes a call.
+
+static DROPS: AtomicU32 = AtomicU32.constant(0);
+
+/// Counts its drops: one is captured by a closure, one lives in a call's frame across an await.
+struct Guard {
+    id: u32;
+
+    drop {
+        DROPS.fetchAdd(1);
+    }
+}
+
+fn greeter(greeting: String, names: Vector<String>) -> Box<dyn async fn(u32) -> usize> {
+    return Box.create(async move (extra) => {
+        let _ = await Timer.sleep(1);
+        var total = greeting.length + (extra as usize);
+        for (name in names) {
+            total += name.length;
+        }
+        return total;
+    })!;
+}
+
+fn counter(start: u64) -> Box<dyn async mut fn(u64) -> u64> {
+    var count = start;
+    return Box.create(async move (step) => {
+        let _ = await Timer.sleep(0);
+        count += step;
+        return count;
+    })!;
+}
+
+struct Scheduler {
+    jobs: Vector<Box<dyn async fn(u32) -> u32>>;
+}
+
+async fn tick(scheduler: borrow Scheduler, base: u32) -> u32 {
+    var sum: u32 = 0;
+    for (job in scheduler.jobs) {
+        sum += await job(base);
+    }
+    return sum;
+}
+
+/// Each layer awaits the next through a `dyn async fn`, which may be a layer again: the await is stacked.
+fn layered(depth: u32) -> Box<dyn async fn(u32) -> u32> {
+    if (depth == 0) {
+        return Box.create(async move (n) => n)!;
+    }
+    let inner = layered(depth - 1);
+    return Box.create(async move (n) => 1 + await inner(n))!;
+}
+
+async fn breaker() -> Result<void, AsyncError> {
+    let _ = await Timer.sleep(1);
+    return Err(AsyncError.Cancelled);
+}
+
+/// A call cancelled while it sleeps: its frame's guard is dropped as it returns, the closure is not.
+async fn cancelled(slow: borrow Box<dyn async fn(u32) -> u32>) -> u32 {
+    var outcome: u32 = 0;
+    match (await Async.scope(AsyncError.Cancelled, (scope) => {
+        scope.spawn(async () => {
+            let _ = await slow(7);
+            return Ok();
+        });
+        scope.spawn(async () => await breaker());
+    })) {
+        Ok() => { outcome = 1; }
+        Err(_) => { outcome = 2; }
+    }
+    return outcome;
+}
+
+async fn boxed(f: borrow Box<dyn async fn(u32) -> u32>) -> u32 => match (await Async.boxed(SystemHeap {}, f(5))) {
+    Ok(v) => v,
+    Err(_) => 0,
+};
+
+async fn greetThrice(f: borrow Box<dyn async fn(u32) -> usize>) -> usize {
+    let a = await f(0);
+    let b = await f(1);
+    return a + b + await f(2);
+}
+
+async fn countTwice(f: borrow mut Box<dyn async mut fn(u64) -> u64>) -> u64 {
+    let _ = await f(1);
+    return await f(10);
+}
+
+async fn shared(f: borrow Box<dyn async fn(u32) -> u32 + Send + Share>) -> u32 => await f(2);
+
+fn main() {
+    var names = Vector<String>.create();
+    names.push(String.from("ada")!)!;
+    names.push(String.from("grace")!)!;
+    let greet = greeter(String.from("hello")!, names);
+    Console.writeLine(Async.run(greetThrice(borrow greet))); // (5 + 8) * 3 + 0 + 1 + 2 = 42
+    var next = counter(100);
+    Console.writeLine(Async.run(countTwice(mut next))); // 111
+    Console.writeLine(Async.run(next(5)));              // 116
+
+    var scheduler = Scheduler { jobs: Vector<Box<dyn async fn(u32) -> u32>>.create() };
+    let offset: u32 = 1000;
+    scheduler.jobs.push(Box.create(async move (n) => n + offset)!)!;
+    scheduler.jobs.push(Box.create(async move (n) => {
+        let _ = await Timer.sleep(1);
+        return n * 2;
+    })!)!;
+    Console.writeLine(Async.run(tick(borrow scheduler, 3))); // 1003 + 6
+
+    let deep = layered(3000);
+    Console.writeLine(Async.run(deep(1))); // 3001
+
+    let guard = Guard { id: 9 };
+    let slow: Box<dyn async fn(u32) -> u32> = Box.create(async move (n) => {
+        let local = Guard { id: n };
+        let _ = await Timer.sleep(3);
+        return local.id + guard.id;
+    })!;
+    Console.writeLine(Async.run(cancelled(borrow slow))); // 2
+    Console.writeLine(DROPS.load());                      // 1: the call's guard, not the captured one
+    Console.writeLine(Async.run(boxed(borrow slow)));     // 14
+    Console.writeLine(DROPS.load());                      // 2
+
+    let label = String.from("workers")!;
+    let worker: Box<dyn async fn(u32) -> u32 + Send + Share> = Box.create(async move (n) => {
+        let _ = await Timer.sleep(1);
+        return truncate<u32>(label.length) + n;
+    })!;
+    Console.writeLine(Async.runWorkers(4, shared(borrow worker))); // 9
+    let held = Guard { id: 1 };
+    {
+        let never: Box<dyn async fn() -> u32> = Box.create(async move () => held.id)!;
+    }
+    Console.writeLine(DROPS.load()); // 3: dropped with the closure that never ran
+}
+// expect-stdout: 42
+// expect-stdout: 111
+// expect-stdout: 116
+// expect-stdout: 1009
+// expect-stdout: 3001
+// expect-stdout: 2
+// expect-stdout: 1
+// expect-stdout: 14
+// expect-stdout: 2
+// expect-stdout: 9
+// expect-stdout: 3

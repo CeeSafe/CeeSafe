@@ -1033,8 +1033,8 @@ struct AstPrinter {
                 }
                 this.signature(ast, symbols, parameters, result)?;
             }
-            TypeNode.Function(attributes, parameters, result) => {
-                this.text("(fn")?;
+            TypeNode.Function(attributes, parameters, result, isAsync) => {
+                this.text(if (isAsync) "(async-fn" else "(fn")?;
                 this.typeAttributes(ast, symbols, attributes)?;
                 this.signature(ast, symbols, parameters, result)?;
             }

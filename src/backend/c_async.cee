@@ -158,6 +158,12 @@ fn emitChildThunk(
     return Ok();
 }
 
+/// Whether async closure `f`'s frame takes its own copy of its environment when it starts (ADR 0033): every async
+/// closure's but an owning async closure's (ADR 0375 §2.2), whose body may run again and reaches the box's contents,
+/// as a method reaches `this`.
+fn copiesEnvironment(c: borrow Checker, f: u32) -> bool =>
+    c.hir.functions[f as usize].closureEnvironment != none() && !isBoxedAsyncClosure(c, f);
+
 /// Whether async closure `child` owns what its environment holds (`async move`, ADR 0033 §3.3) and must drop it.
 fn ownsEnvironment(c: borrow Checker, child: u32) -> bool {
     let environment = c.hir.functions[child as usize].closureEnvironment;
@@ -272,11 +278,19 @@ fn sameDynFamily(c: borrow Checker, a: u32, b: u32) -> bool {
     if (a == b) {
         return true;
     }
+    if (c.types.is(a, TypeKind.Function) || c.types.is(b, TypeKind.Function)) {
+        return sameAsyncFunctionFamily(c, a, b); // `async fn(…)` values (ADR 0375 §2.1)
+    }
     if (!c.types.is(a, TypeKind.Dyn) || !c.types.is(b, TypeKind.Dyn)) {
         return false;
     }
     let x = c.types.info(a);
     let y = c.types.info(b);
+    if (x.dynInterface == none() && y.dynInterface == none()) {
+        // `dyn async fn(…)` with and without `+ Send` or `+ Share` (ADR 0375 §2.2): one C name, so one frame.
+        return x.mutableDynFunction == y.mutableDynFunction && x.effects == y.effects &&
+            x.asyncFunction == y.asyncFunction && sameLists(c, x.parameters, y.parameters) && x.result == y.result;
+    }
     if (x.dynInterface == none() || y.dynInterface == none()) {
         return false;
     }
@@ -299,6 +313,16 @@ fn dynFrameMethod(c: borrow Checker, callee: u32) -> u32 {
     let dyn = c.hir.functions[callee as usize].owner;
     let slot = c.hir.functions[callee as usize].dynSlot;
     var first = callee;
+    if (isAsyncValueCall(c, callee)) {
+        // The calls of `async fn(…)` types that differ only in their effect lists share one frame (ADR 0375 §2.1).
+        for (m in c.boundMethods.view()) {
+            if (m.bound == none() && m.function < first && c.types.is(m.typ, TypeKind.Function) &&
+                sameAsyncFunctionFamily(c, m.typ, dyn)) {
+                first = m.function;
+            }
+        }
+        return first;
+    }
     for (signature in c.dynSignatures.view()) {
         if (slot < signature.methods.count && sameDynFamily(c, signature.dynType, dyn)) {
             let m = c.hir.at(signature.methods, slot);
@@ -317,6 +341,16 @@ fn dynAsyncImpls(c: borrow Checker, callee: u32) -> Result<Vector<u32>, AllocErr
     var out = Vector<u32>.create();
     let dyn = c.hir.functions[callee as usize].owner;
     let slot = c.hir.functions[callee as usize].dynSlot;
+    if (isAsyncValueCall(c, callee)) {
+        // Through an `async fn(…)` value (ADR 0375 §2.1): every async fn converted to its type, or to one that
+        // differs only in its effect list.
+        for (v in c.asyncValues.view()) {
+            if (sameAsyncFunctionFamily(c, v.typ, dyn) && !containsU32(out, v.function)) {
+                out.push(v.function)?;
+            }
+        }
+        return Ok(out);
+    }
     for (t in c.dynTables.view()) {
         if (sameDynFamily(c, t.dynType, dyn)) {
             let m = c.hir.at(t.methods, slot);
@@ -326,6 +360,16 @@ fn dynAsyncImpls(c: borrow Checker, callee: u32) -> Result<Vector<u32>, AllocErr
         }
     }
     return Ok(out);
+}
+
+/// The call method of `async fn(…)` type `typ` or of one in its family (ADR 0375 §2.1), or none.
+fn asyncValueCallOf(c: borrow Checker, typ: u32) -> u32 {
+    for (m in c.boundMethods.view()) {
+        if (m.bound == none() && c.types.is(m.typ, TypeKind.Function) && sameAsyncFunctionFamily(c, m.typ, typ)) {
+            return m.function;
+        }
+    }
+    return none();
 }
 
 /// The C name of impl `m`'s member in a dyn frame's union.
@@ -497,9 +541,14 @@ fn emitDynFrame(
     }
     e.t(") {")?;
     e.emit()?;
-    e.t("    a0.vt->m")?;
-    e.d(c.hir.functions[callee as usize].dynSlot as u64)?;
-    e.t("(cee_frame, a0.data")?;
+    if (isAsyncValueCall(c, callee)) {
+        // Through an `async fn(…)` value, a pointer to its function's descriptor (ADR 0375 §2.1).
+        e.t("    a0->m0(cee_frame")?;
+    } else {
+        e.t("    a0.vt->m")?;
+        e.d(c.hir.functions[callee as usize].dynSlot as u64)?;
+        e.t("(cee_frame, a0.data")?;
+    }
     for (k in 1..count) {
         e.t(", a")?;
         e.d(k as u64)?;
@@ -633,7 +682,7 @@ fn emitFrameStruct(
     e.emit()?;
     e.line("    uint32_t cee_state;")?;
     let environment = c.hir.functions[source as usize].closureEnvironment;
-    if (environment != none()) {
+    if (copiesEnvironment(c, source)) {
         // An async closure's own copy of its environment, taken when it starts (ADR 0033): the closure value it was
         // made from may be made again, by the next iteration of a loop, while this task runs.
         e.t("    ")?;
@@ -840,6 +889,16 @@ fn emitAsyncDeclarations(e: borrow mut CEmitter, c: borrow Checker, n: borrow Ni
             }
         }
     }
+    // An `async fn(…)` value's descriptor needs its type's call frame (its size goes in the descriptor), even when
+    // nothing calls through the type (ADR 0375 §2.1).
+    for (v in c.asyncValues.view()) {
+        let method = asyncValueCallOf(c, v.typ);
+        let callee = if (method == none()) none() else dynFrameMethod(c, method);
+        if (callee != none() && !containsU32(done, callee)) {
+            emitDynFrame(e, c, n, callee)?;
+            done.push(callee)?;
+        }
+    }
     // A dyn table's async entries need their dyn frame (its size goes in the table) even when no call goes through
     // `dyn` (bug B10).
     for (table in c.dynTables.view()) {
@@ -971,7 +1030,7 @@ fn emitAsyncFunction(
         e.t(";")?;
         e.emit()?;
     }
-    if (c.hir.functions[source as usize].closureEnvironment != none() && function.parameterCount > 0) {
+    if (copiesEnvironment(c, source) && function.parameterCount > 0) {
         // Its own copy of the environment (ADR 0033): captures by value are this child's, and the closure value
         // it came from may be made again while it runs.
         e.t("    cee_frame->cee_env = *")?;
@@ -2067,7 +2126,7 @@ fn frameReportWith(
     var l = LayoutBuilder { size: 0, align: 1 };
     layoutAdd(mut l, 4, 4); // cee_state
     let environment = c.hir.functions[source as usize].closureEnvironment;
-    if (environment != none()) {
+    if (copiesEnvironment(c, source)) {
         addLayout(mut l, typeLayout(c, environment)); // cee_env (ADR 0033)
     }
     var report = FrameReport {
@@ -2311,15 +2370,24 @@ fn explainDynAwaits(
             appendBytes(out, c.filePaths[file as usize].view())?;
             out.push(':')?;
             appendWhere(out, sources, file, n.rvalueSpans[statementRvalue(n, s) as usize].start)?;
-            appendText(out, ": the await of '")?;
-            appendBytes(out, c.typeName(c.hir.functions[callee as usize].owner))?;
-            out.push('.')?;
-            appendBytes(out, c.name(c.hir.functions[callee as usize].name))?;
+            let owner = c.hir.functions[callee as usize].owner;
+            if (c.types.is(owner, TypeKind.Function) || c.types.info(owner).asyncFunction) {
+                // A call through an `async fn(…)` value or an owning async closure (ADR 0375).
+                appendText(out, ": the await through '")?;
+                appendBytes(out, c.typeName(owner))?;
+            } else {
+                appendText(out, ": the await of '")?;
+                appendBytes(out, c.typeName(owner))?;
+                out.push('.')?;
+                appendBytes(out, c.name(c.hir.functions[callee as usize].name))?;
+            }
             appendText(out, "' has a frame of ")?;
             appendDecimal(out, truncate<u64>(parts.layout.size))?;
             appendText(out, " bytes, room for ")?;
             appendDecimal(out, impls.length as u64)?;
-            appendText(out, " type(s)")?;
+            // Through an `async fn(…)` value, the functions converted to its type; through `dyn`, the types coerced
+            // to it, an owning async closure's bodies among them (ADR 0375).
+            appendText(out, if (isAsyncValueCall(c, callee)) " function(s)" else " type(s)")?;
             if (largest != none()) {
                 appendText(out, "; largest: ")?;
                 appendDescribedFunction(c, largest, out)?;
@@ -2488,7 +2556,7 @@ fn emitBoxed(
         // The impl's own size, from the receiver's table (ADR 0036 §3.4).
         let receiver = operandText(e, c, n, sources, f, n.at(list, 2))?;
         e.b(receiver.view())?;
-        e.t(".vt->s")?;
+        e.t(if (isAsyncValueCall(c, callee)) "->s" else ".vt->s")?;
         e.d(c.hir.functions[callee as usize].dynSlot as u64)?;
     } else {
         e.t("sizeof(")?;

@@ -105,6 +105,9 @@ fn sleepEffect() -> u32 => 1;
 fn allocEffect() -> u32 => 2;
 fn suspendEffect() -> u32 => 4;
 fn maskEffects() -> u32 => 7;
+/// What an async function or closure type without an effect list may do (ADR 0375 §2.1): its call's task suspends
+/// and allocates, as an async `dyn` method without a list (§37.3). It never sleeps.
+fn asyncEffects() -> u32 => 6;
 
 /// One type. Which fields mean something depends on `kind`; an unused
 /// index is none().
@@ -130,6 +133,8 @@ struct TypeInfo {
     sendDyn: bool;
     shareDyn: bool; // `dyn … + Share` (ADR 0084 §2.5); sendDyn is set too
     mutableDynFunction: bool;
+    /// `async fn(…) -> R` (a Function) and `dyn async fn(…) -> R` (a Dyn): a call is a task (ADR 0375).
+    asyncFunction: bool;
 
     structDef: u32;     // TypeTable.structs
     enumDef: u32;       // TypeTable.enums
@@ -1194,6 +1199,11 @@ struct TypeTable {
         if (effects == allEffects()) {
             return Ok();
         }
+        return this.appendEffectListOf(out, effects);
+    }
+
+    /// `@effects(…) `, whatever the effects.
+    fn appendEffectListOf(borrow this, out: borrow mut Vector<u8>, effects: u32) -> Result<void, AllocError> {
         appendText(out, "@effects(")?;
         var first = true;
         if (effects & 1 != 0) {
@@ -1302,6 +1312,36 @@ struct TypeTable {
         return Ok(id);
     }
 
+    /// The unique `async fn(…) -> R` with an effect list (ADR 0375 §2.1): a plain async function value, whose call
+    /// is a task. Without a list its effects are `asyncEffects()`, and its name has none.
+    fn asyncFunctionTo(
+        borrow mut this,
+        parameters: Slice<u32>,
+        result: u32,
+        effects: u32,
+    ) -> Result<u32, AllocError> {
+        let key = this.signatureKey(parameters, result, 0x200 | effects as u64)?;
+        let found = foundIn(this.functionTypes, key);
+        if (found != none()) {
+            return Ok(found);
+        }
+        var name = Vector<u8>.create();
+        if (effects != asyncEffects()) {
+            this.appendEffectListOf(mut name, effects)?;
+        }
+        appendText(mut name, "async ")?;
+        this.appendSignature(mut name, parameters, result)?;
+        var info = blankType(TypeKind.Function, this.addName(name)?);
+        info.parameters = this.addList(parameters)?;
+        info.result = result;
+        info.effects = effects;
+        info.asyncFunction = true;
+        let id = this.add(info)?;
+        this.functionTypes.put(key, id)?;
+        this.functionList.push(id)?;
+        return Ok(id);
+    }
+
     /// The unique callable object of closures `borrow fn(…) -> R` (ClosureTo).
     fn closureTo(borrow mut this, parameters: Slice<u32>, result: u32, effects: u32) -> Result<u32, AllocError> {
         let key = this.signatureKey(parameters, result, effects as u64)?;
@@ -1403,6 +1443,45 @@ struct TypeTable {
         this.dyns.put(key, added)?;
         this.dynList.push(added)?;
         return Ok(this.touch(added));
+    }
+
+    /// The unique `dyn async fn(…) -> R` or `dyn async mut fn(…) -> R` (ADR 0375 §2.2): an owning async closure's
+    /// type. Without an effect list its effects are `asyncEffects()`, and its name has none.
+    fn dynAsyncFunctionOf(
+        borrow mut this,
+        parameters: Slice<u32>,
+        result: u32,
+        effects: u32,
+        mutable: bool,
+        isSend: bool,
+    ) -> Result<u32, AllocError> {
+        let extra: u64 =
+            (6 << 8) | ((effects as u64) << 2) | (if (mutable) 2u64 else 0u64) | (if (isSend) 1u64 else 0u64);
+        let key = this.signatureKey(parameters, result, extra)?;
+        let found = foundIn(this.dyns, key);
+        if (found != none()) {
+            return Ok(this.touch(found));
+        }
+        var name = Vector<u8>.create();
+        appendText(mut name, if (mutable) "dyn async mut " else "dyn async ")?;
+        if (effects != asyncEffects()) {
+            this.appendEffectListOf(mut name, effects)?;
+        }
+        this.appendSignature(mut name, parameters, result)?;
+        if (isSend) {
+            appendText(mut name, " + Send")?;
+        }
+        var info = blankType(TypeKind.Dyn, this.addName(name)?);
+        info.parameters = this.addList(parameters)?;
+        info.result = result;
+        info.effects = effects;
+        info.mutableDynFunction = mutable;
+        info.asyncFunction = true;
+        info.sendDyn = isSend;
+        let id = this.add(info)?;
+        this.dyns.put(key, id)?;
+        this.dynList.push(id)?;
+        return Ok(this.touch(id));
     }
 
     /// The unique `dyn fn(…) -> R` or `dyn mut fn(…) -> R` (DynFunctionOf).
@@ -2321,6 +2400,7 @@ fn blankType(kind: TypeKind, name: Range) -> TypeInfo => TypeInfo {
     sendDyn: false,
     shareDyn: false,
     mutableDynFunction: false,
+    asyncFunction: false,
     structDef: none(),
     enumDef: none(),
     typeParameter: none(),

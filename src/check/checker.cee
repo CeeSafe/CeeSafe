@@ -157,6 +157,7 @@ struct Checker {
     /// referent, a type argument), where a type parameter that is `void` in an instance has no value (ADR 0213).
     typeDepth: u32;
     dynTables: Vector<DynTable>;
+    asyncValues: Vector<AsyncFunctionValue>; // async fns converted to `async fn(…)` values (ADR 0375 §2.1)
     closureContexts: Vector<ClosureContext>; // the closures being checked, outermost first
     asyncScopes: Vector<AsyncScopeContext>;  // the `Async.scope` bodies being checked, outermost first (§40.5)
     copyCaptures: bool;                      // a spawned child is being checked: its Copy captures are values (ADR 0033)
@@ -568,9 +569,12 @@ struct Checker {
         attributes: Range,
         parameters: Range,
         result: u32,
+        isAsync: bool,
         span: Span,
     ) -> Result<u32, AllocError> {
-        let effects = functionTypeEffects(this, attributes)?;
+        let listed = functionTypeEffects(this, attributes)?;
+        // An `async fn(…)` without a list suspends and allocates (ADR 0375 §2.1).
+        let effects = if (isAsync && attributes.count == 0) asyncEffects() else listed;
         var types = Vector<u32>.create();
         var bottom = false;
         for (k in 0..parameters.count) {
@@ -602,6 +606,9 @@ struct Checker {
             )?;
             this.error(returnSourceMismatch(), resultSpan.start, resultSpan.end, message)?;
             return Ok(this.types.error);
+        }
+        if (isAsync) {
+            return this.types.asyncFunctionTo(types.view(), resultType, effects);
         }
         return this.types.functionTo(types.view(), resultType, effects);
     }
@@ -737,8 +744,8 @@ struct Checker {
             }
             TypeNode.Missing => { return Ok(this.types.error); }
             TypeNode.Constant(_) => { return valueForType(this, span); } // ADR 0083 §2.4
-            TypeNode.Function(attributes, parameters, result) => {
-                return this.resolveFunctionType(attributes, parameters, result, span);
+            TypeNode.Function(attributes, parameters, result, isAsync) => {
+                return this.resolveFunctionType(attributes, parameters, result, isAsync, span);
             }
             TypeNode.Dyn(interfaceType, mutable, send) => {
                 return resolveDynType(this, interfaceType, mutable, send, span, dynAllowed);

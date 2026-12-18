@@ -242,9 +242,10 @@ Type = QualifiedName
      | 'Result' '<' Type ',' Type '>'          (* M3a; type-system.md §17 *)
      | Type '?'                                (* M6c: optional; `borrow T?` is an optional reference *)
      | '(' Type ')'                            (* M11 (G6): `borrow (T?)` is a reference to an optional *)
-     | Attribute* 'fn' '(' (Type (',' Type)*)? ')' ('->' Type)?   (* M11 (G8a): a function value, type-system.md §36.1;
-                                               G8b′: `@effects(…)` before `fn`, §36.3; `@builder` in a
-                                               parameter's type, §36.6 (ADR 0357) *)
+     | Attribute* 'async'? 'fn' '(' (Type (',' Type)*)? ')' ('->' Type)?   (* M11 (G8a): a function value,
+                                               type-system.md §36.1; G8b′: `@effects(…)` before `fn`, §36.3;
+                                               `@builder` in a parameter's type, §36.6 (ADR 0357); `async fn(…)`:
+                                               an async function value, §36.1a (ADR 0375) *)
      | Identifier '<' GenericArg (',' GenericArg)* '>'   (* M6a: an instantiation of a generic struct or enum; also
                                                   Box, Pool, … *)
      | 'extern' StringLiteral 'fn' '(' (Type (',' Type)*)? ')' ('->' Type)?   (* M8d: a pointer to a C function,
@@ -252,8 +253,9 @@ Type = QualifiedName
      | '*' 'mut'? Type                         (* M8a: raw pointer; type-system.md §27 *)
      | 'dyn' Type DynMarker*                   (* M13 G2: an interface instantiation; only behind `borrow` or in
                                                   `Box<…>`; type-system.md §37. `dyn` is a keyword only here *)
-     | 'dyn' 'mut'? Attribute* 'fn' '(' (Type (',' Type)*)? ')' ('->' Type)? DynMarker*
-                                               (* M13 G3: an owning closure's type, §36.5 *)
+     | 'dyn' 'async'? 'mut'? Attribute* 'fn' '(' (Type (',' Type)*)? ')' ('->' Type)? DynMarker*
+                                               (* M13 G3: an owning closure's type, §36.5; with `async`, an
+                                                  owning async closure's, §36.5a (ADR 0375) *)
 DynMarker = '+' ('Send' | 'Share')               (* type-system.md §38.4; `Share`: ADR 0084 §2.5 *)
 Sources = '(' Source (',' Source)* ')'           (* only if a type follows the ')'; else '(' Type ')' *)
 Source  = Identifier | 'this' | 'static'         (* a parameter, the receiver, or a region (type-system.md §25.2) *)

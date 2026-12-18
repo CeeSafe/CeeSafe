@@ -157,3 +157,41 @@ async fn tick(jobs: borrow Vector<Box<dyn async fn(borrow Application) -> Result
    recursive (§2.1)? Recommended: **yes**; it reuses ADRs 0036 and 0056 as they are.
 4. Leave borrowed async closures in fields (`borrow(r) async fn`) and sync capturing closures as they are (§2.3)?
    Recommended: **yes**, until a program needs them.
+
+*Implementation note (2026-12-17).* Type-system.md §36.1a and §36.5a (new), §36.1, §36.3, §37.3, §40.1 and §40.3;
+grammar.md §2; c-backend.md §3a; diagnostics.md's N0298, N0333 and N0342 rows; the guide's async and closures pages.
+An `async fn(…)` type is a function type with an async mark (`src/types/types.cee`). A call through a value goes
+through a synthetic one-method `dyn` call whose frame is ADR 0036's (`src/check/dyn.cee`, `src/backend/c_async.cee`),
+and the functions converted to each type are recorded as a `dyn` type's impls are (`Checker.asyncValues`). An owning
+async closure is ADR 0015's `dyn fn` with its one method async. Departures and limits:
+
+- **Where a named async fn is a value.** §2.1 names the places where an `async fn(…)` type is expected and a `let`'s
+  initialiser; it is a value wherever a value can be, as a named sync fn is (§36.1), so `f(work)` with no expected
+  type gives `work`'s `async fn(…)` type to whatever then checks it. Corpus check-fail/adr0186-run-bound.cee's
+  `spawnIsolatedBound(250, Fail.Crashed, work)` is therefore N0209 alone (the child must be an `async move` literal),
+  no longer also N0298.
+- **The value is a descriptor's address** (c-backend.md §3a): `ceeDT_<m> { m0, s0 }`, the start adapter and the frame
+  size. A call reads `m0` through it, one indirection more than a `fn(…)` value's direct address.
+- **Families.** Async function types that differ only in their effect lists share one C type and one frame room, and
+  so do `dyn async fn` types with and without `mut`, `+ Send` and `+ Share`. §2.1's "the largest frame among the
+  async functions converted to that type" is therefore over the family, which is at least as large.
+- **No alignment in the table.** §2.2 puts the frame's size and alignment in the closure's table; the table has the
+  size (`s0`), and the frame's alignment comes from the C union of the bodies' frames in the awaiting frame, as for
+  ADR 0036's tables. The table's own size and alignment are the environment's, as for every `dyn` table.
+- **A boxed async body's frame holds the environment's address**, not a copy as a run-once `async move` child's does:
+  the box outlives the call, which borrows it (§2.2).
+- **Diagnostics.** A sync literal where an `async fn` type or a `Box<dyn async fn…>` is expected, and an `async move`
+  literal where a `Box<dyn fn…>` is, are N0205 with a message that names the fix; `dyn async` before anything but a
+  function type is N0100. A named async fn where a `fn(…)` type is expected stays N0298, with a message pointing to
+  `async fn(…)`.
+- **Interface records.** A file of a recorded package whose bodies convert async functions to values is opaque in the
+  package's interface record (ADR 0082 §2.7), as one with `dyn` coercions a record cannot hold is: its bodies are
+  checked again with the program, since the program-wide set of functions per type sizes the frames.
+- **The interpreter** holds an `async fn` value as the function's address, as a `fn(…)` value; a call starts that
+  function's task.
+
+Tests: run-pass adr0375-async-function-values, adr0375-async-literals and adr0375-owning-async-closures (natively,
+`--interp`, `--check-leaks`, the cancel and alloc sweeps, ASan and UBSan); check-fail adr0375-async-function-values,
+adr0375-async-literals, adr0375-async-function-value-effects (N0295), adr0375-owning-async-closures and
+adr0375-owning-async-closure-moves (N0251); frames adr0375-async-function-values. Not covered: an await through a value
+in the freestanding profile, where a cycle is N0343 as for `dyn`.

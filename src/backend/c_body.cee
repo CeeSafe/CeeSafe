@@ -2285,6 +2285,11 @@ fn appendRvalue(
         }
         NirRvalue.Builtin(b, arguments) => { return appendBuiltinRvalue(e, c, n, sources, f, out, r, b, arguments, t); }
         NirRvalue.FunctionAddress(function) => {
+            if (c.types.is(t, TypeKind.Function) && c.types.info(t).asyncFunction) {
+                // An `async fn(…)` value: its function's descriptor (ADR 0375 §2.1).
+                out.push('&')?;
+                return appendAsyncValueName(c, out, function, t);
+            }
             if (isAsyncFunction(c, function)) {
                 return appendText(out, "0"); // an async closure runs only through its frame (c-backend.md §3a)
             }

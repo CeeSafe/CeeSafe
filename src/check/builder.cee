@@ -52,7 +52,7 @@ fn isBuilderTypeNode(c: borrow Checker, typ: u32) -> bool {
     }
     return match (c.front.ast.types[typ as usize]) {
         TypeNode.Reference(_, _, _, pointee) => isBuilderTypeNode(c, pointee),
-        TypeNode.Function(attributes, _, _) => hasAttributeNamed(c, attributes, "builder"),
+        TypeNode.Function(attributes, _, _, _) => hasAttributeNamed(c, attributes, "builder"),
         _ => false,
     };
 }
@@ -386,7 +386,7 @@ fn namesRegionOutsideParameters(c: borrow Checker, typ: u32, symbol: u32, depth:
             return namesRegionOutsideParameters(c, pointee, symbol, depth);
         }
         // What a function or closure takes is given to it at a call; only what it gives back can hold the region.
-        TypeNode.Function(_, _, result) => { return namesRegionOutsideParameters(c, result, symbol, depth); }
+        TypeNode.Function(_, _, result, _) => { return namesRegionOutsideParameters(c, result, symbol, depth); }
         TypeNode.FunctionPointer(_, _, result, _) => { return namesRegionOutsideParameters(c, result, symbol, depth); }
         TypeNode.Generic(name, arguments) => {
             let inner = astStructNamed(c, name);

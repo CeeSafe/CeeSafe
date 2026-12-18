@@ -711,6 +711,15 @@ static bool ceeAT_<F>(void *frame);                  /* ceeAR_<F> as the runtime
   into the frame. So an await, `Async.run` and `Async.boxed` lower as for a direct call. `Async.boxed` allocates the
   table's `s<k>`, `offsetof(…, cee_impl)` plus `T.m`'s frame, and gives back `cee_size`. The frame is emitted after
   every impl's, and its size and the union's offset are asserted; `--explain-frames` reports it at each await.
+- **Calls through an async function value** (ADR 0375, type-system.md §36.1a). An `async fn(…)` type's C type is
+  `ceeN_<m>`, a pointer to a const descriptor `ceeDT_<m>` `{ m0, s0 }`, where `<m>` is the signature without its
+  effect list, so the types of one family share it. Each async fn `F` converted to the type has a descriptor
+  `ceeAV_<m>_<F>`, emitted after the frames: `m0` is `ceeAV_<m>_<F>_s(frame, args…)`, which stores the adapter
+  `…_r` and the size, then starts `F` in the member `i_<F>` of the family's call frame, and `s0` that frame's size for
+  `Async.boxed`. The call frame is a dyn frame as above, `struct ceeAF_dyn_<m>_m0`, whose union has one member per
+  function of the family, and whose `ceeAI_` calls `f->m0(frame, args…)`. A function value is `&ceeAV_<m>_<F>`. An
+  owning async closure (§36.5a) is a dyn fn whose one method is async, lowered as above; its body's frame holds the
+  environment's pointer, not a copy, since the box outlives the call.
 - **Joins.** `race` or `all` at `site` is a field `struct ceeAJ_<site> cee_j<site>` of the awaiting frame: the
   runtime's `ceesafe_scope`, `first` (the child that returned first, 2 for neither), both results, and both children's
   task slots (`ceesafe_task_slot`) and frames, defined before the frame that holds it. The join zeroes its fields up to

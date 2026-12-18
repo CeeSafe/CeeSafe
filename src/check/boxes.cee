@@ -191,6 +191,20 @@ fn checkBoxCreate(
         if (dynFunction == none()) {
             return misplacedMoveLiteral(c, literalSpan);
         }
+        let literalAsync = c.front.ast.closures[moveLiteral as usize].isAsync;
+        if (literalAsync != c.types.info(dynFunction).asyncFunction) {
+            // An owning async closure is boxed from an `async move` literal, a sync one from a `move` one (ADR 0375).
+            var message = Vector<u8>.create();
+            appendText(mut message, "expected ")?;
+            appendQuotedType(mut message, c, dynFunction)?;
+            appendText(
+                mut message,
+                if (literalAsync) ", but an 'async move' literal's call is a task: box it as a 'dyn async fn(…)' (ADR 0375)"
+                    else ", whose call is a task: write the literal 'async move (…) => …' (ADR 0375)",
+            )?;
+            c.error(typeMismatch(), literalSpan.start, literalSpan.end, message)?;
+            return c.errorResult(span.start, span.end);
+        }
         let environment = checkClosureWith(c, moveLiteral, none(), dynFunction, true, none(), literalSpan)?;
         if (c.isBottom(environment)) {
             return c.errorResult(span.start, span.end);

@@ -1,0 +1,14 @@
+// An owning async closure's body may run again (ADR 0375 §2.2): it cannot move a capture out (N0251), unlike an
+// `async move` child, which runs once.
+
+fn movesOut(name: String) -> Box<dyn async fn() -> usize> {
+    return Box.create(async move () => {
+        let taken = name; // error[N0251]
+        return taken.length;
+    })!;
+}
+
+fn main() {
+    let f = movesOut(String.from("a")!);
+    Console.writeLine(Async.run(f()));
+}

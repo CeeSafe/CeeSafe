@@ -7045,6 +7045,56 @@ fn identity<T>(x: T) -> T => x;
 - **Not in G8a:** `==` on function values (N0207). Closures are §36.2, and effect lists on function types §36.3.
 - **C.** A function type is a C function pointer typedef `ceeN_…` over the functions' C signatures. A value is the
   function's address, and a call is an indirect call.
+- **Async functions** are values of the async function types, §36.1a, not of `fn(…)` types: a named async fn where a
+  `fn(…)` type is expected is N0298.
+
+### 36.1a Async function types: `async fn(…) -> R` (ADR 0375 §2.1)
+```ceesafe
+async fn double(n: u32) -> u32 { let _ = await Timer.sleep(1); return n * 2; }
+async fn square(n: u32) -> u32 => n * n;
+
+struct Step { run: async fn(u32) -> u32; }
+
+async fn applyAll(steps: borrow Vector<Step>, n: u32) -> u32 {
+    var value = n;
+    for (step in steps) { value = await step.run(value); }   // a call through a value is a task
+    return value;
+}
+
+fn main() {
+    var steps = Vector<Step>.create();
+    steps.push(Step { run: double })!;
+    steps.push(Step { run: square })!;
+    steps.push(Step { run: async (n) => n + 1 })!;            // a literal that captures nothing
+    Console.writeLine(Async.run(applyAll(steps, 3)));         // 37
+}
+```
+- **The type** `async fn(T1, …, Tn) -> R` is a plain async function value: like `fn(…) -> R` (§36.1) one code
+  address, Copy, no drop, no loans, not FFI-safe. It may carry an effect list, `@effects(alloc) async fn(u32) -> R`
+  (§36.3); without one, a call's task has `suspend` and `alloc`, as an async `dyn` method without one has (§37.3).
+  Two async function types are the same type when their parameters, results and effect lists are; an `async fn` type
+  and a `fn` type are never the same (N0205).
+- **Values.**
+  - A named async fn (a generic one with its type arguments, `echo<u32>`) is a value of its async function type,
+    wherever a value can be, as a named function is (§36.1). N0298's other cases (§36.1) stay: `extern`, `unsafe`,
+    region parameters, flows between arguments, `main`. Where a `fn(…)` type is expected it is N0298.
+  - An `async (x, …) => body` literal that captures nothing is a value where an async function type is expected; its
+    parameter and result types come from that type, and its body is an async body (§40.3). A sync literal where an
+    async function type is expected is N0205. A literal that captures is §40.3's (an argument of `spawn`, `race`,
+    `all`, `shield` or an `@effectsOf` parameter) or an owning async closure (§36.5a).
+- **Calls.** `f(args)`, with `f` a local, parameter or field of an async function type (`this.handler(request)`), is
+  a task (§40.1): it is awaited, run, spawned or given to `Async.boxed`, and **N0342** anywhere else, exactly as a
+  call of a named async fn. Its effects are the type's.
+- **Frames** (§40.6). The awaiter's waiting storage has room for the largest frame among the async functions
+  converted to that type anywhere in the program, which is compiled whole, as for an async `dyn` method (§40.1, ADR
+  0036 §3.6): async function types that differ only in their effect lists share that room. An await through a value
+  that may reach the function awaiting is stacked (ADR 0056), and **N0343** stays where §40.1 keeps it.
+  `--explain-frames` reports such an await as `the await through 'async fn(u32) -> u32'`, with the largest function.
+- **Cancellation** (§40.7) of a task called through a value is that of the function's own task: its frame is dropped
+  where it returns, and the value itself holds nothing to drop.
+- **C** (c-backend.md §3a). A value is a pointer to the function's **descriptor**, `ceeDT_<m>`, one per async function
+  converted to a value: its start adapter and its frame's size. An await through the value starts the callee in the
+  awaiter's storage through the descriptor; the resume function is the frame's own, as for a `dyn` call.
 
 ### 36.2 Closures (G8b)
 **A closure's statements are the enclosing function's, for loans** (ADR 0131). Its body is checked first, and what
@@ -7183,6 +7233,7 @@ fn demo(lock: *mut spinlock_t, values: Slice<i32>) {
   async closure (§32.5).
   Everything else (Copy, scoped, loans, C representation) is as in §36.1 and §36.2.
 - **Calls** through a value of such a type have the type's effects (§32.1). Without a list, that is `sleep` and `alloc`.
+  Through an async function type or a `dyn async fn` without a list it is `suspend` and `alloc` (§36.1a, ADR 0375).
 - **Values.** Every value of a type with an effect list has at most those effects:
   - a **named function** used where such a type is expected (§36.1) is checked after effect inference: its inferred
     effects must be among the list (N0295, reported where it is named, with the chain of calls);
@@ -7363,6 +7414,66 @@ fn main() {
 
 Diagnostics: N0332 (a scoped capture), N0333 (a move literal outside `Box.create`).
 
+### 36.5a Owning async closures: `Box<dyn async fn(…) -> R>` (ADR 0375 §2.2)
+```ceesafe
+fn greeter(greeting: String) -> Box<dyn async fn(u32) -> usize> {
+    return Box.create(async move (n: u32) => {
+        let _ = await Timer.sleep(1);
+        return greeting.length + n as usize;         // the closure owns `greeting`
+    })!;
+}
+
+fn counter() -> Box<dyn async mut fn() -> u64> {
+    var count: u64 = 0;
+    return Box.create(async move () => { count += 1; return count; })!;
+}
+
+async fn twice(
+    greet: borrow Box<dyn async fn(u32) -> usize>,
+    next: borrow mut Box<dyn async mut fn() -> u64>,
+) -> usize {
+    let a = await greet(1);
+    let b = await greet(2);
+    let _ = await next();
+    return a + b + await next() as usize;
+}
+
+fn main() {
+    let greet = greeter(String.from("hello")!);
+    var next = counter();
+    Console.writeLine(Async.run(twice(greet, mut next)));   // 15
+}
+```
+- **Types.** `dyn async fn(T…) -> R` and `dyn async mut fn(T…) -> R`, with an optional effect list (`dyn async
+  @effects(alloc) fn(…)`) and `+ Send`, `+ Share` as for any `dyn` type (§37, §38.4). Like `dyn fn` (§36.5) they are
+  unsized: in a `Box<…, A>` (an **owning async closure**) or behind a reference. `dyn async` names only function
+  types (N0100 otherwise).
+- **Literals.** `async move (x, …) => body` is accepted as the value argument of `Box.create(…)` or
+  `Box.createIn(a, …)` whose expected result is such a box, as a `move` literal is for `dyn fn` (§36.5); its parameter
+  and result types come from that type. A sync `move` literal where a `dyn async fn` box is expected, or an `async
+  move` literal where a `dyn fn` box is, is N0205; elsewhere an `async move` literal that is not a run-once child
+  (§36.5) is **N0333**. It captures by move, may not capture a scoped value (**N0332**), and its body is an async
+  body: it may await and forbids `sleep`.
+- **It may run again.** Unlike an `async move` child, the body may be called any number of times, so a capture may
+  not be moved out of it (**N0251**, §36.5). A body that changes a capture makes it a `dyn async mut fn`: where a `dyn
+  async fn` is expected, that is **N0299**.
+- **Calls.** `f(args)` on a place of such a box, or of a `borrow dyn async fn`, is a task (§40.1): awaited, run,
+  spawned or given to `Async.boxed`, else **N0342**. While the task runs it borrows the box: shared for `dyn async fn`
+  (two tasks may run one closure at once, and with `+ Share` on two workers), mutably for `dyn async mut fn` (a `var`
+  box or a `borrow mut`, N0248; a second call while the first is live is N0241). The arguments are lent to the task's
+  frame as for any async call. The effects are the type's list, else `suspend` and `alloc`.
+- **Frames** as in §36.1a, over the bodies coerced to that `dyn async fn` type anywhere in the program (with or
+  without `+ Send`/`+ Share`, and `mut` or not, one family). Each body is one instance, like an impl's method. A
+  body's frame holds a pointer to the environment, not a copy: the environment stays in the box, which the call
+  borrows.
+- **Cancellation.** A cancelled call drops its frame (its locals and its own temporaries) as it returns, and not the
+  closure: the captures stay in the box for the next call.
+- **Drop.** Dropping the box drops the captures, in capture order, then frees it, whether the closure ran, ran many
+  times, or never ran.
+- **Representation.** The box is a `dyn` pair whose table has one entry, the body's start function with its frame's
+  size (ADR 0036 §3.6), and the drop glue, size and alignment of the environment; the environment is the box's
+  contents.
+
 ### 36.6 Builder blocks (ADR 0357)
 ```ceesafe
 @builder(draw)
@@ -7508,6 +7619,8 @@ fn main() {
 - **Async methods** (§40.1, ADR 0036). For an async method, `x.m(args)` is a task (N0342 unless awaited, run or
   boxed): `await x.m(args)` has the method's result type, as through `T: I`. The receiver and the arguments are lent
   to the callee's frame until it returns.
+  `dyn async fn(…)` and `dyn async mut fn(…)` are the owning async closures' types (§36.5a, ADR 0375): a `dyn` type
+  of one async method, called as `f(args)`.
 - **Effects** (§32). An interface method may carry an effect list, which bounds every `impl` of it:
 
   ```ceesafe
@@ -8003,7 +8116,8 @@ fn main() {
   frame is recursion through `await` (below). `Async.boxed` takes such a call too, with a frame of the receiver's own
   size.
 - **A call of an async fn is a task**, not a value: it runs nothing until it is awaited (§40.2), run (§40.4) or spawned
-  (§40.5). A task call anywhere else (a `let`, an argument of any other call, a field, a return) is **N0342**. There is
+  (§40.5). So is a call through an `async fn(…)` value (§36.1a) or an owning async closure (§36.5a), whose awaiter's
+  frame has room for the largest function or body converted to that type, as through `dyn` (ADR 0375). A task call anywhere else (a `let`, an argument of any other call, a field, a return) is **N0342**. There is
   no type of tasks in v1, so a task cannot be stored, returned or passed on.
 - **Arguments** are evaluated at the call, in order, and moved or lent into the task's frame. Borrowed arguments stay
   borrowed until the task has returned (§40.6), by the rules for references (§13, `lifetimes.md`).
@@ -8045,10 +8159,13 @@ fn main() {
 ### 40.3 Async closures
 - **`async (x, …) => body`** (grammar.md §2.1) is a closure literal (§36.2) whose call is a task. Its captures, their
   modes and their loans are §36.2's. `return` and `?` in the body return from the closure's task.
-- It is accepted only as the argument of `spawn`, `race`, `all` and `shield` (§40.4, §40.5), or of an `@effectsOf`
+- It is accepted as the argument of `spawn`, `race`, `all` and `shield` (§40.4, §40.5), or of an `@effectsOf`
   parameter (§32.5, ADR 0037), the way §38.6 accepts only literals: its captures must be visible where it is used
-  (N0342 elsewhere). A named async fn becomes such a closure only for an `@effectsOf` parameter. It is never a
-  function or closure value otherwise (N0298).
+  (N0342 elsewhere). A named async fn becomes such a closure for an `@effectsOf` parameter.
+- Two more places take one (ADR 0375): a literal that **captures nothing** where an async function type is expected
+  is a value of that type (§36.1a), and an **`async move`** literal is an owning async closure as the value of
+  `Box.create` where a `Box<dyn async fn…>` is expected (§36.5a). A named async fn is a value of its async function
+  type (§36.1a), never of a `fn(…)` type or a sync closure's (N0298).
 - Its body is an async body: it may await and forbids `sleep`.
 
 ### 40.4 The `Async` operations

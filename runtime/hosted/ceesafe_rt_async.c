@@ -1062,6 +1062,12 @@ uint64_t ceesafe_async_now(void) {
     (void)QueryPerformanceCounter(&counter);
     uint64_t c = (uint64_t)counter.QuadPart;
     return c / f * 1000u + c % f * 1000u / f;
+#elif defined(__linux__)
+    /* CLOCK_BOOTTIME: it counts the time the system was suspended, which CLOCK_MONOTONIC does not: an idle limit or a
+       timeout across a phone's sleep is the time that passed (ADR 0417). */
+    struct timespec now;
+    (void)clock_gettime(CLOCK_BOOTTIME, &now);
+    return (uint64_t)now.tv_sec * 1000u + (uint64_t)now.tv_nsec / 1000000u;
 #else
     struct timespec now;
     (void)clock_gettime(CLOCK_MONOTONIC, &now);

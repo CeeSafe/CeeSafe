@@ -8990,7 +8990,13 @@ uint64_t ceesafe_clock_monotonic(void) {
     uint64_t ticks = (uint64_t)now.QuadPart;
     return (ticks / per) * UINT64_C(1000000000) + (ticks % per) * UINT64_C(1000000000) / per;
 #elif defined(__APPLE__)
-    return clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+    /* Counting a sleep, as Timer.now's CLOCK_MONOTONIC does here (ADR 0417). */
+    return clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW);
+#elif defined(__linux__)
+    /* Counting a suspend, as Timer.now does (ADR 0417). */
+    struct timespec now;
+    if (clock_gettime(CLOCK_BOOTTIME, &now) != 0) return 0;
+    return (uint64_t)now.tv_sec * UINT64_C(1000000000) + (uint64_t)now.tv_nsec;
 #else
     struct timespec now;
     if (clock_gettime(CLOCK_MONOTONIC, &now) != 0) return 0;

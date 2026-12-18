@@ -6422,8 +6422,9 @@ public fn monotonicNanos() -> u64
 ```
 
 Nanoseconds on the monotonic clock, from an arbitrary start (ADR 0075 §2.6): for measuring durations and
-latencies, never for the date. It never decreases within a process (`CLOCK_MONOTONIC`; `CLOCK_UPTIME_RAW` on
-Apple systems; `QueryPerformanceCounter` on Windows). The interpreter answers its virtual clock.
+latencies, never for the date. It never decreases within a process, and counts the time the device was asleep
+(`CLOCK_BOOTTIME` on Linux and Android, `CLOCK_MONOTONIC_RAW` on Apple systems, `QueryPerformanceCounter` on
+Windows; ADR 0417). The interpreter answers its virtual clock.
 Safety: the runtime only reads the clock.
 
 ## struct Random

@@ -1,6 +1,6 @@
 # ADR 0395 — Shallow async frames: an awaited frame is held as an aligned room of bytes
 
-- Status: **Proposed**, 2026-12-18. Asked for by the owner after the Laravel for Rust port's test build (CeeSafe/laravel,
+- Status: **Accepted** by the owner, 2026-12-18 (as recommended, with the recommended answers). Asked for by the owner after the Laravel for Rust port's test build (CeeSafe/laravel,
   CEESAFE_GAPS.md: "Slow gcc builds only partly: gcc's stack protector still walks the async frames"). The owner chose
   to keep gcc's stack protector on everywhere and make the frames' C types shallow.
 - Scope: c-backend.md §1 (strict aliasing, the devirtualization pragma) and §3a (the frame struct, the await, joins,

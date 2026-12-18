@@ -168,7 +168,8 @@ final class Secrets {
     // the answer written over it from the start; it returns the answer's length, or -1 none, -6 Failed.
 
     private static String alias(String app, String name) {
-        return "ceesafe.key." + app + "." + name;
+        // An empty app names the key by `name` alone: the alias another program gave it (ADR 0275 §2.1).
+        return app.isEmpty() ? name : "ceesafe.key." + app + "." + name;
     }
 
     private static byte[] input(byte[] io) {

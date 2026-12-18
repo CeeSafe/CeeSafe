@@ -36,6 +36,12 @@ DeviceKey.remove("Marivil", "device")?;
   `Secrets` falls back; a simulator). Android, the Keystore, alias "ceesafe.key.<app>.<name>", StrongBox where the
   device has it, else the TEE. Windows, Linux, FreeBSD, `CEESAFE_SECRETS_DIR` and the interpreter: `Unsupported`.
 - Errors are `SecretError`'s; names as `Secrets` takes them.
+- **Amended 2026-12-18: an empty `app` names the key by `name` alone**, its tag (Apple's systems) or alias (Android)
+  as the system keeps it, so an app can use a key an earlier program of the same app made. Marivil's CeeUI port, which
+  replaces the MAUI app under its identity, signs in with the MAUI app's key (`com.murshisoft.messenger.deviceauth` on
+  the iPhone, `marivil_device_auth` on Android): with a new key the server takes the phone for another device and
+  holds the account for 48 hours (found by the owner, 2026-12-18). `tools/device_key_check.py`: a key made as
+  (app, name) is the key ("", "app.name") on macOS.
 
 ## 3. Consequences
 

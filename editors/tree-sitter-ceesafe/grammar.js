@@ -323,6 +323,7 @@ module.exports = grammar({
         seq(
           repeat($.attribute),
           optional(seq("extern", $.string_literal)),
+          optional("async"), // `async fn(…)`, an async function value (ADR 0375)
           "fn",
           "(",
           commaSep($._type),
@@ -335,7 +336,8 @@ module.exports = grammar({
       prec.right(
         seq(
           "dyn",
-          optional("mut"),
+          // `dyn async [mut] fn(…)`, an owning async closure (ADR 0375): `async fn` is function_type's own.
+          optional(choice("mut", seq("async", "mut"))),
           choice($.function_type, alias($.identifier, $.type_identifier), $.generic_type, $.scoped_type_identifier),
           repeat(seq("+", alias($.identifier, $.type_identifier))),
         ),

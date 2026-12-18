@@ -17,6 +17,10 @@ public interface TextSink {
 /// alignment, precision, radix); a type may honour it or ignore it.
 public interface Display {
     fn display<S: TextSink>(borrow this, out: borrow mut S, spec: FormatSpec);
+
+    /// The text `$"{this}"` would show, in a new `String` (ADR 0391 §2.1): `code.toString()?` is `"23505"`. Every
+    /// `Display` type has it; a type with a `toString` method of its own keeps calling its own.
+    fn toString(borrow this) -> Result<String, AllocError> => String.format("{}", this);
 }
 
 /// What a hole of a `format` template asked for: `{:*>8.2}` is fill `*`, alignment right, width 8, precision 2. The

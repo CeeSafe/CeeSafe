@@ -117,6 +117,15 @@ The float types are `f32` and `f64`. In the rows, `f` and `g` are two floats of 
 | `f.bits() -> u32` (`f32`), `f.bits() -> u64` (`f64`) | The IEEE 754 bit pattern of a float as an unsigned integer. | No | – |
 | `f32.fromBits(u: u32) -> f32`, `f64.fromBits(u: u64) -> f64` | The float that has the bit pattern `u`. Every pattern is a value, and some are NaN. | No | – |
 
+## Numbers: lib/core's methods
+
+These are not built in: lib/core's interfaces give them to every integer or float, as they would to a type of your own (ADR 0391), so they work in the freestanding profile too.
+
+| Member | What it does | Fails or panics | Taught in |
+|---|---|---|---|
+| `x.toString() -> Result<String, AllocError>` | The text `$"{x}"` shows, in a new string: the interface `Display`'s, which every displayable type has. | `Err(AllocError.OutOfMemory)` when the allocation fails | – |
+| `f.isNaN() -> bool`, `f.isInfinite() -> bool`, `f.isFinite() -> bool` | Whether a float is NaN, an infinity, or neither: the interface `FloatClass`, read from the bits. | No | – |
+
 ## Vectors: `U32x4` and `U64x2`
 
 `U32x4` holds four `u32` lanes and `U64x2` two `u64` lanes, in 16 bytes. `V` is either type, `T` its lane type and `N` its lane count. Every operation works lane by lane; the bit operators (`&`, `^`, `~` and or, with their compound assignments) apply too, and `+`, `==` and the other operators do not.
@@ -201,6 +210,7 @@ A `StringView` borrows UTF-8 text and cannot change it. A string literal is one.
 | `s[i]` | Byte `i` of a text, a `u8`. | Panics `index out of bounds` when `i` is not below the length | [8.2](./ch08-02-strings) |
 | `s[lo..hi]`, `s[lo..]`, `s[..hi]`, `s[..]` | A `StringView` of part of a text, by byte indexes. | Panics `slice range out of bounds` for a bad range, and `string slice not on a character boundary` when a bound is inside a character | [4.3](./ch04-03-slices-and-views), [8.2](./ch08-02-strings) |
 | `s.bytes() -> Slice<u8>` | The bytes of a text as a slice. | No | [8.2](./ch08-02-strings) |
+| `s.toString() -> Result<String, AllocError>` | A new string with a copy of the text: `Display`'s `toString` (ADR 0391), which every displayable type has. | `Err(AllocError.OutOfMemory)` when the allocation fails | – |
 | `s == t`, `s != t` | Whether two texts have the same bytes. | No | [8.2](./ch08-02-strings) |
 | `StringView.fromUtf8(bytes: Slice<u8>) -> StringView?` | The text that the bytes are. Nothing is copied: the view borrows the bytes. | `null` when the bytes are not valid UTF-8 | [12.2](./ch12-02-reading-a-file) |
 | `s.indexOf(needle: StringView) -> usize?`, `s.lastIndexOf(needle: StringView) -> usize?` | The byte index where `needle` first or last starts in a text. | `null` when `needle` does not occur | [8.2](./ch08-02-strings) |
@@ -232,6 +242,7 @@ A `String` owns UTF-8 text on the heap and can grow. It is a move type. In the r
 | `t.appendOctal(value: u64) -> Result<void, AllocError>` | Adds `value` in octal at the end of a string, with no `0o`. | `Err(AllocError.OutOfMemory)` when the allocation fails | [8.2](./ch08-02-strings) |
 | `t.appendFixed(value: f64, digits: u32) -> Result<void, AllocError>` | Adds a float at the end of a string with exactly `digits` digits after the point. | `Err(AllocError.OutOfMemory)` when the allocation fails | [8.2](./ch08-02-strings) |
 | `t.appendPadded(text: StringView, width: usize, align: TextAlign, fill: u32) -> Result<void, AllocError>` | Adds `text` at the end of a string in a field of `width` characters, filled with the character `fill` on the side that `TextAlign.Left`, `TextAlign.Right` or `TextAlign.Center` leaves. | `Err(AllocError.OutOfMemory)` when the allocation fails; panics `the fill is not a Unicode scalar value` for such a `fill` | [8.2](./ch08-02-strings) |
+| `t.appendAscii(b: u8) -> Result<void, AllocError>` | Adds the ASCII character `b` at the end of a string (ADR 0391), as `t.append` would add a one-byte text. | `Err(AllocError.OutOfMemory)` when the allocation fails; panics `appendAscii: a byte of 128 or more is not an ASCII character` for such a `b` | – |
 | `t.appendChar(c: u32) -> Result<bool, AllocError>` | Adds the character `c` in UTF-8 at the end of a string. `false`, adding nothing, when `c` is not a Unicode scalar value (a surrogate, or past `0x10FFFF`). | `Err(AllocError.OutOfMemory)` when the allocation fails | – |
 | `t.appendUtf8(bytes: Slice<u8>) -> Result<bool, AllocError>` | Adds `bytes` at the end of a string when they are UTF-8, checked once. `false`, adding nothing, when they are not. | `Err(AllocError.OutOfMemory)` when the allocation fails | – |
 | `TextBuffer.append(mut t, text) -> Result<bool, AllocError>`, `t.appendLossy(text) -> Result<void, AllocError>` | lib/core's `TextBuffer` (ADR 0253), for code generic over a `String` and a `ByteString`: `append` adds any text when it is UTF-8 and answers `false`, adding nothing, when it is not; `appendLossy` adds it with U+FFFD for each maximal subpart of a bad sequence. | `Err(AllocError.OutOfMemory)` when the allocation fails | [8.2](./ch08-02-strings) |

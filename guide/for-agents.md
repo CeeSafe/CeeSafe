@@ -62,6 +62,7 @@ Its tools:
 | `ceesafe_api` | a library or built-in name looked up (`TextWriter.decimal`, `Process.argument`): its signature and documentation, or the closest names |
 | `ceesafe_test` | runs the package's `@test` functions in the sandboxed interpreter, each with its own budget, and returns each outcome as `ceesafec test --format json` does, with the steps each ran; a test that reads files or calls C needs `ceesafec test` in a shell |
 | `ceesafe_doc` | the Markdown page of the package's public items, or the ones without a doc comment |
+| `ceesafe_parse` | the syntax tree of each file as JSON, with positions and doc comments, for a tool or generator that reads CeeSafe source |
 
 The tools that compile take the program as `files` (texts), as `paths` (files on disk, compiled alone as one package),
 or as `package`: a directory, for the package of the nearest `ceesafe.toml` with the dependencies of its lock. In a

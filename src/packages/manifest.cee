@@ -52,6 +52,7 @@ struct DependencySpec {
     version: Vector<u8>; // the requirement as written
     hasIndex: bool;
     index: Vector<u8>;
+    takesPatches: bool; // `patches = true` (ADR 0392): the root takes this dependency's [patch] as its own
     start: u32;
     end: u32;
 }
@@ -76,6 +77,7 @@ fn newDependency(name: Slice<u8>, start: u32, end: u32) -> Result<DependencySpec
         version: Vector<u8>.create(),
         hasIndex: false,
         index: Vector<u8>.create(),
+        takesPatches: false,
         start: start,
         end: end,
     },
@@ -101,6 +103,7 @@ fn copyDependency(d: borrow DependencySpec) -> Result<DependencySpec, AllocError
         version: copyBytes(d.version.view())?,
         hasIndex: d.hasIndex,
         index: copyBytes(d.index.view())?,
+        takesPatches: d.takesPatches,
         start: d.start,
         end: d.end,
     },
@@ -797,6 +800,19 @@ fn parseManifest(file: u32, directory: Vector<u8>, report: borrow mut PackageRep
                 Some(d) => d,
                 null => { continue; }
             };
+            if (test.takesPatches) {
+                manifestError(
+                    report,
+                    file,
+                    e.keyStart,
+                    e.keyEnd,
+                    message2(
+                        "the test dependency '",
+                        test.name.view(),
+                        "' cannot give its [patch]: 'patches' is for [dependencies] (ADR 0392)",
+                    )?,
+                )?;
+            }
             for (other in manifest.dependencies.view()) {
                 if (sameBytes(other.name.view(), test.name.view())) {
                     manifestError(
@@ -845,6 +861,20 @@ fn parseManifest(file: u32, directory: Vector<u8>, report: borrow mut PackageRep
                 Some(p) => p,
                 null => { continue; }
             };
+            if (patch.takesPatches) {
+                manifestError(
+                    report,
+                    file,
+                    e.keyStart,
+                    e.keyEnd,
+                    message2(
+                        "the patch of '",
+                        patch.name.view(),
+                        "' replaces a source and brings no patches: 'patches' is for [dependencies] (ADR 0392)",
+                    )?,
+                )?;
+                continue;
+            }
             if (patch.isRegistry) {
                 manifestError(
                     report,
@@ -1188,8 +1218,32 @@ fn readDependency(
     for (k in 0..v.keys.length) {
         let n = v.keys[k].view();
         if (unknown == v.keys.length && !sameText(n, "path") && !sameText(n, "git") && !sameText(n, "rev") &&
-            !sameText(n, "tag") && !sameText(n, "branch") && !sameText(n, "dir")) {
+            !sameText(n, "tag") && !sameText(n, "branch") && !sameText(n, "dir") && !sameText(n, "patches")) {
             unknown = k;
+        }
+    }
+    // `patches` is a boolean (ADR 0392); every other field a string.
+    var takesPatches = false;
+    for (k in 0..v.keys.length) {
+        let isFlag = k < v.flags.length && v.flags[k];
+        if (sameText(v.keys[k].view(), "patches")) {
+            if (!isFlag) {
+                return manifestError(
+                    report,
+                    file,
+                    v.start,
+                    v.end,
+                    message2("'patches' in the dependency '", key, "' is true or false (ADR 0392)")?,
+                );
+            }
+            takesPatches = sameText(v.strings[k].view(), "true");
+        } else if (isFlag && unknown == v.keys.length) {
+            var message = copyBytes("'".bytes())?;
+            appendBytes(mut message, v.keys[k].view())?;
+            appendText(mut message, "' in the dependency '")?;
+            appendBytes(mut message, key)?;
+            appendText(mut message, "' takes a string")?;
+            return manifestError(report, file, v.start, v.end, message);
         }
     }
     let path = fieldCopy(v, "path")?;
@@ -1237,6 +1291,7 @@ fn readDependency(
         );
     }
     var d = newDependency(key, e.keyStart, v.end)?;
+    d.takesPatches = takesPatches;
     match (path) {
         Some(p) => {
             d.hasPath = true;

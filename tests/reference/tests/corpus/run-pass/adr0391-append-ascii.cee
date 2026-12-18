@@ -1,0 +1,26 @@
+// ADR 0391 §2.3: `appendAscii` appends one ASCII character, given as its byte, to a `String`.
+const HEX: StringView = "0123456789ABCDEF";
+
+fn escaped(text: StringView) -> Result<String, AllocError> {
+    var out = String.create();
+    out.appendAscii('\'')?;
+    for (b in text.bytes()) {
+        if (b == '\'') {
+            out.appendAscii('\'')?;
+            out.appendAscii('\'')?;
+        } else if (b < 0x20) {
+            out.appendAscii('%')?;
+            out.appendAscii(HEX[(b >> 4) as usize])?;
+            out.appendAscii(HEX[(b & 15) as usize])?;
+        } else if (b < 0x80) {
+            out.appendAscii(b)?;
+        }
+    }
+    out.appendAscii('\'')?;
+    return Ok(out);
+}
+
+fn main() {
+    Console.writeLine(escaped("it's\n")!.view());
+}
+// expect-stdout: 'it''s%0A'

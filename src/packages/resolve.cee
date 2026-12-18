@@ -26,6 +26,7 @@ struct Workspace {
     update: Vector<Vector<u8>>;
     resolvedHashes: Vector<LockEntry>; // with fetch: git packages' hashes, set once every checkout is known
     git: GitCache;
+    taken: Vector<TakenPatch>; // the patches the root takes from its dependencies (ADR 0392)
 
     fn dependentManifest(borrow this, dependent: u32) -> borrow Manifest {
         if (dependent == none()) {
@@ -223,6 +224,89 @@ fn resolveWorkspace(
     update: borrow Vector<Vector<u8>>,
     withTests: bool,
 ) -> Result<Workspace?, AllocError> {
+    // ADR 0392: when the root takes a dependency's patches (`patches = true`), the patches it takes are known only once
+    // those manifests are read. Each round resolves with the patches the last one took, its messages kept apart, until
+    // a round takes what it was given; then the build is resolved once more with them, and its messages are the
+    // command's. A root that takes none is resolved once, as before.
+    var taken = Vector<TakenPatch>.create();
+    var probe = PackageReport.create();
+    let takes = match (loadManifest(directory, mut probe, "".bytes())?) {
+        Some(m) => rootTakesPatches(m),
+        null => false,
+    };
+    if (takes) {
+        for (round in 0..8u32) {
+            var scratch = PackageReport.create();
+            let given = copyTaken(taken)?;
+            match (resolveRound(directory, mut scratch, fetch, offline, hasUpdate, update, withTests, given, false)?) {
+                Some(w) => {
+                    if (sameTaken(w.taken, taken)) {
+                        break;
+                    }
+                    taken = copyTaken(w.taken)?;
+                }
+                null => { break; }
+            }
+        }
+    }
+    return resolveRound(directory, report, fetch, offline, hasUpdate, update, withTests, taken, true);
+}
+
+/// Whether the root takes any dependency's patches (ADR 0392).
+fn rootTakesPatches(root: Manifest) -> bool {
+    for (d in root.dependencies.view()) {
+        if (d.takesPatches) {
+            return true;
+        }
+    }
+    return false;
+}
+
+fn copyTaken(taken: borrow Vector<TakenPatch>) -> Result<Vector<TakenPatch>, AllocError> {
+    var out = Vector<TakenPatch>.create();
+    for (t in taken.view()) {
+        out.push(TakenPatch { spec: copyDependency(t.spec)?, holder: copyBytes(t.holder.view())?, depth: t.depth })?;
+    }
+    return Ok(out);
+}
+
+/// Whether two sets of taken patches give the same sources to the same names.
+fn sameTaken(a: borrow Vector<TakenPatch>, b: borrow Vector<TakenPatch>) -> bool {
+    if (a.length != b.length) {
+        return false;
+    }
+    for (x in a.view()) {
+        var found = false;
+        for (y in b.view()) {
+            found = found || (sameBytes(x.spec.name.view(), y.spec.name.view()) && sameSource(x.spec, y.spec));
+        }
+        if (!found) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/// Whether two specs give one source: the same path, or the same repository, reference and directory.
+fn sameSource(a: borrow DependencySpec, b: borrow DependencySpec) -> bool =>
+    a.hasPath == b.hasPath && sameBytes(a.path.view(), b.path.view()) && a.hasGit == b.hasGit &&
+        sameBytes(a.git.view(), b.git.view()) && a.hasRev == b.hasRev && sameBytes(a.rev.view(), b.rev.view()) &&
+        a.hasTag == b.hasTag && sameBytes(a.tag.view(), b.tag.view()) && a.hasBranch == b.hasBranch &&
+        sameBytes(a.branch.view(), b.branch.view()) && sameBytes(a.dir.view(), b.dir.view());
+
+/// One resolution of the package in `directory`, with the patches `taken` from its dependencies (ADR 0392); the lock
+/// is written only when `writeLock`.
+fn resolveRound(
+    directory: Slice<u8>,
+    report: borrow mut PackageReport,
+    fetch: bool,
+    offline: bool,
+    hasUpdate: bool,
+    update: borrow Vector<Vector<u8>>,
+    withTests: bool,
+    taken: Vector<TakenPatch>,
+    writeLock: bool,
+) -> Result<Workspace?, AllocError> {
     // `fetch` resolves and locks the test dependencies too, so that one lock serves every command (ADR 0342 §2.4).
     let tests = withTests || fetch;
     let root = match (loadManifest(directory, report, "".bytes())?) {
@@ -283,13 +367,22 @@ fn resolveWorkspace(
         update: names,
         resolvedHashes: Vector<LockEntry>.create(),
         git: GitCache.create()?,
+        taken: taken,
     };
     let before = report.count();
     resolveAll(mut workspace, report)?;
     if (report.count() != before) {
-        return Ok(null);
+        if (writeLock) {
+            return Ok(null);
+        }
+        // A round before the last (ADR 0392): a package may be missing only until a patch it takes is applied, so
+        // the patches it would take are kept whatever else went wrong.
+        var ignored = PackageReport.create();
+        let found = takenPatches(workspace, mut ignored)?;
+        workspace.taken = found;
+        return Ok(workspace);
     }
-    if (fetch) {
+    if (fetch && writeLock) {
         var entries = Vector<LockEntry>.create();
         for (p in workspace.resolved.view()) {
             entries.push(copyLockEntry(p.entry)?)?;
@@ -341,6 +434,10 @@ fn resolveAll(w: borrow mut Workspace, report: borrow mut PackageReport) -> Resu
     if (report.hasErrors()) {
         return Ok();
     }
+    w.taken = takenPatches(w, report)?;
+    if (report.hasErrors()) {
+        return Ok();
+    }
     // A patch that names no package of the build is a mistake (a name misspelt, a dependency since removed). Without
     // the tests, a patch may be for a package only the test dependencies reach: `fetch`, `check` and `test` say it.
     let allReached = w.tests || w.root.testDependencies.length == 0;
@@ -364,6 +461,79 @@ fn resolveAll(w: borrow mut Workspace, report: borrow mut PackageReport) -> Resu
     return Ok();
 }
 
+/// The patches the root takes (ADR 0392): those of each package reached by a chain of `patches = true`, nearer
+/// manifests' before farther ones', none for a name the root patches itself. Two at one depth that give a name two
+/// sources are N0321 at the root's dependency, as the root must choose.
+fn takenPatches(w: borrow Workspace, report: borrow mut PackageReport) -> Result<Vector<TakenPatch>, AllocError> {
+    var out = Vector<TakenPatch>.create();
+    for (h in 0..w.resolved.length) {
+        if (!w.resolved[h].takesPatches) {
+            continue;
+        }
+        let depth = w.resolved[h].chainDepth;
+        for (p in w.resolved[h].manifest.patches.view()) {
+            if (patchOf(w, p.name.view()) != null) {
+                continue; // the root's own patch wins
+            }
+            var spec = copyDependency(p)?;
+            if (spec.hasPath) {
+                if (startsWithText(w.resolved[h].entry.source.view(), "git+")) {
+                    // A patch of a git package names a directory of its checkout, as its path dependencies do.
+                    if (!pathInCheckout(w, truncate<u32>(h), mut spec, report)?) {
+                        continue;
+                    }
+                } else {
+                    spec.path = joinPath(w.resolved[h].manifest.directory.view(), spec.path.view())?;
+                }
+            }
+            spec.takesPatches = false;
+            spec.start = w.resolved[h].chainStart;
+            spec.end = w.resolved[h].chainEnd;
+            var kept = false;
+            for (k in 0..out.length) {
+                if (!sameBytes(out[k].spec.name.view(), spec.name.view())) {
+                    continue;
+                }
+                kept = true;
+                if (depth < out[k].depth) {
+                    out[k] = TakenPatch {
+                        spec: copyDependency(spec)?,
+                        holder: copyBytes(w.resolved[h].manifest.name.view())?,
+                        depth: depth,
+                    };
+                } else if (depth == out[k].depth && !sameSource(out[k].spec, spec)) {
+                    var m = Words.create();
+                    m.t("'")?;
+                    m.b(spec.name.view())?;
+                    m.t("' is patched two ways, by '")?;
+                    m.b(out[k].holder.view())?;
+                    m.t("' and by '")?;
+                    m.b(w.resolved[h].manifest.name.view())?;
+                    m.t("': patch it in this manifest's [patch] to choose one (ADR 0392)")?;
+                    w.error(report, 321, none(), spec, m.out)?;
+                }
+                break;
+            }
+            if (!kept) {
+                out.push(
+                    TakenPatch { spec: spec, holder: copyBytes(w.resolved[h].manifest.name.view())?, depth: depth },
+                )?;
+            }
+        }
+    }
+    return Ok(out);
+}
+
+/// The patch the root takes from a dependency (ADR 0392) of package `name`, if it takes one.
+fn takenOf(w: borrow Workspace, name: Slice<u8>) -> usize? {
+    for (k in 0..w.taken.length) {
+        if (sameBytes(w.taken[k].spec.name.view(), name)) {
+            return k;
+        }
+    }
+    return null;
+}
+
 /// The root's patch (ADR 0174) of package `name`, if it has one.
 fn patchOf(w: borrow Workspace, name: Slice<u8>) -> usize? {
     for (k in 0..w.root.patches.length) {
@@ -384,6 +554,12 @@ fn drain(
         var dependent = queue[next].dependent;
         var spec = copyDependency(queue[next].spec)?;
         next += 1;
+        // Who named it, and whether it takes its patches (ADR 0392), whatever source a patch gives it.
+        let namedBy = dependent;
+        let takes = spec.takesPatches && (namedBy == none() || w.resolved[namedBy as usize].takesPatches);
+        let chainStart = if (namedBy == none()) spec.start else w.resolved[namedBy as usize].chainStart;
+        let chainEnd = if (namedBy == none()) spec.end else w.resolved[namedBy as usize].chainEnd;
+        let chainDepth: u32 = if (namedBy == none()) 1 else w.resolved[namedBy as usize].chainDepth + 1;
         match (patchOf(w, spec.name.view())) {
             Some(p) => {
                 // The root's [patch] gives this package's source wherever it is reached (ADR 0174): resolved as
@@ -392,8 +568,18 @@ fn drain(
                 dependent = none();
             }
             null => {
-                if (!pathInCheckout(w, dependent, mut spec, report)?) {
-                    continue;
+                match (takenOf(w, spec.name.view())) {
+                    Some(t) => {
+                        // A patch the root takes from a dependency (ADR 0392): as the root's own, its path
+                        // absolute or a directory of the checkout that holds it, its errors at the root's dependency.
+                        spec = copyDependency(w.taken[t].spec)?;
+                        dependent = none();
+                    }
+                    null => {
+                        if (!pathInCheckout(w, dependent, mut spec, report)?) {
+                            continue;
+                        }
+                    }
                 }
             }
         }
@@ -468,7 +654,18 @@ fn drain(
             let url = if (spec.hasGit) spec.git.view() else entry.repository.view();
             kept = w.git.checkoutPath(url, entry.commit.view())?;
         }
-        w.resolved.push(ResolvedPackage { manifest: manifest, entry: entry, via: via, boundary: kept })?;
+        w.resolved.push(
+            ResolvedPackage {
+                manifest: manifest,
+                entry: entry,
+                via: via,
+                boundary: kept,
+                takesPatches: takes,
+                chainDepth: chainDepth,
+                chainStart: chainStart,
+                chainEnd: chainEnd,
+            },
+        )?;
         let index = truncate<u32>(w.resolved.length - 1);
         for (d in 0..w.resolved[index as usize].manifest.dependencies.length) {
             let following = copyDependency(w.resolved[index as usize].manifest.dependencies[d])?;

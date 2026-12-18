@@ -291,12 +291,15 @@ header
 | `s[i]`, `s[lo..hi]`, `s.bytes()` | `u8`; a `StringView` (character boundaries checked); `Slice<u8>` |
 | `StringView.fromUtf8(bytes)` | `StringView?`: `null` for bytes that are not UTF-8 |
 | `==`, `!=` | compare the bytes |
+| `s.compare(t)`, `s.compareIgnoreAsciiCase(t)` | `i32`: negative, zero or positive, by the bytes, so UTF-8 text orders by code point; the comparator `sortBy` takes: `names.sortBy((a, b) => a.compare(*b))` (ADR 0391 §2.4) |
+| `x.toString()` | `Result<String, AllocError>`: the text `$"{x}"` shows, for any value whose type implements `Display`: numbers, `bool`, `String`, your own types (ADR 0391 §2.1) |
 | `String.create()`, `String.withCapacity(n)` | `String`; `Result<String, AllocError>` |
 | `String.from(view)`, `t.clone()` | `Result<String, AllocError>`: a new string with a copy of the text |
 | `t.intoBytes()`, `String.fromUtf8(v)` | `Vector<u8>`; `Result<String, Vector<u8>>`: the buffer moves, no copy; `Err(v)`, unchanged, for bytes that are not UTF-8 |
 | `t.append(view)`, `t.appendNumber(n)` | `Result<void, AllocError>` |
 | `t.add()`, then `.text(view)`, `.char(c)`, `.number(n)`, `.signed(n)`, `.hex(n, minWidth, upper)`, `.padded(view, width, align, fill)`, `.fixed(f, digits)`, `.done()` | an appender whose steps chain; `done()` is `Result<void, AllocError>`, an `Err` if any step could not allocate (ADR 0217; also on a `Vector<u8>`) |
 | `t.appendHex(n, minWidth, upper)`, `t.appendOctal(n)`, `t.appendFixed(f, digits)`, `t.appendPadded(view, width, align, fill)` | `Result<void, AllocError>`: Rust's `{:08x}`, `{:o}`, `{:.3}`, `{:>8}` (also on a `Vector<u8>`, and as `VectorBytes.appendHex(mut v, …)`) |
+| `t.appendAscii(b)` | `Result<void, AllocError>`: the ASCII character whose byte is `b`; panics for a byte of 128 or more, which is part of a character, not one (ADR 0391 §2.3). A `String` has no `appendByte`: it holds UTF-8; a `ByteString` or `Vector<u8>` takes any byte |
 | `t.appendChar(c)`, `t.appendUtf8(bytes)` | `Result<bool, AllocError>`: a character (`c: u32`) in UTF-8, or bytes that are UTF-8 (checked once, not copied first); `false`, appending nothing, otherwise (also on a `Vector<u8>`) |
 | `t.view()`, `t.clear()`, `t.length`, `t.capacity` | a `StringView` borrowed from `t`; … |
 | `s.indexOf(t)`, `s.lastIndexOf(t)`, `s.indexOfByte(b)` | `usize?` |
@@ -658,6 +661,8 @@ Medium
 | `truncate<T>(x)` | wraps an integer; a float to an integer rounds toward zero and panics out of range or on NaN |
 | `checkedTruncate<T>(x)`, `saturatingTruncate<T>(x)` | an integer or a float to an integer `T`: a `T?` that is `null` where `T` cannot hold the value (where `truncate` would wrap an integer or panic on a float); the nearest bound of `T` (NaN gives 0) |
 | `round<T>(x)` | to a float type, rounding to nearest |
+| `f.isNaN()`, `f.isInfinite()`, `f.isFinite()` | floats: a NaN; `+∞` or `-∞`; neither. Tests of the bits, so in every profile (ADR 0391 §2.2) |
+| `x.toString()` | `Result<String, AllocError>`: the number as `{}` shows it, `23505`, `2.5` (ADR 0391 §2.1) |
 | `f.sqrt()`, `f.abs()`, `f.floor()`, `f.ceil()`, `f.min(g)`, `f.max(g)`, `f.bits()` | floats |
 | `f.trunc()`, `f.round()`, `f.roundEven()`, `f.copySign(g)` | floats: toward zero, half away from zero, half to even; `f`'s magnitude with `g`'s sign |
 | `f.exp()`, `f.exp2()`, `f.expM1()`, `f.ln()`, `f.log2()`, `f.log10()`, `f.ln1p()`, `f.pow(g)`, `f.sin()`, `f.cos()`, `f.tan()`, `f.asin()`, `f.acos()`, `f.atan()`, `f.atan2(g)`, `f.sinh()`, `f.cosh()`, `f.tanh()`, `f.asinh()`, `f.acosh()`, `f.atanh()`, `f.cbrt()`, `f.hypot(g)`, `f.fma(g, h)`, `f.remainder(g)`, `f.truncatingRemainder(g)`, `f.scaleB(n)`, `f.logB()` | floats: the C library's functions, hosted only ([Math methods](closures.md#math-methods)) |
@@ -731,6 +736,53 @@ fn main() {
 2147483649
 1
 ```
+
+## Dates and times
+
+`Clock.now()` is a `UnixTime`, an instant. lib/core's `Date`, `TimeOfDay` and `DateTime` are what a calendar and a
+wall clock show, and `OffsetDateTime` is a `DateTime` with its offset from UTC: one instant, as RFC 3339 writes it
+(ADR 0390). Years run from -9999 to 9999; a constructor that could leave them returns an optional, and arithmetic
+that leaves them panics, beside a `checked…` form.
+
+| Member | Type |
+|---|---|
+| `Date.of(y, m, d)`, `Date.parse("2026-10-05")`, `Date.fromDaysSinceEpoch(n)` | `Date?` |
+| `d.year()`, `d.month()`, `d.day()`, `d.weekday()`, `d.dayOfYear()`, `d.daysSinceEpoch()` | `i32`, `u32`, `u32`, `Weekday`, `u32`, `i64` |
+| `d.plusDays(n)`, `d.plusMonths(n)`, `d.plusYears(n)`, `d.next(Weekday.Monday)`, `d.previous(…)` | `Date`; months and years clamp the day to the month's last |
+| `TimeOfDay.of(h, m, s)`, `TimeOfDay.parse("08:01")`; `DateTime.of(d, t)`, `DateTime.parse(…)` | `TimeOfDay?`; `DateTime`, `DateTime?` |
+| `OffsetDateTime.parseRfc3339(text)`, `UnixTime.parseRfc3339(text)` | `OffsetDateTime?`, `UnixTime?` |
+| `t.utc()`, `t.local()`, `t.withOffset(seconds)`, `t.inZone(zone)` on a `UnixTime`; `UnixTime.of(x)` | `OffsetDateTime?`; `UnixTime` |
+| `Clock.utcNow()`, `Clock.localNow()` | `OffsetDateTime` |
+| `x.formatted("%F %T")`, `x.appendFormatted(mut s, pattern)` | `Result<String, DateFormatError>`: `strftime`'s directives |
+| `a.compare(b)`, `==`, `$"{x}"` | order, equality, ISO 8601 and RFC 3339 text |
+
+```ceesafe
+fn main() {
+    let at = UnixTime.parseRfc3339("2026-10-05T09:05:47Z") ?? { return; };
+    let utc = at.utc() ?? { return; };
+    Console.writeLine($"{utc}");
+    Console.writeLine(utc.formatted("%F %T")!.view());
+    let riyadh = at.withOffset(10800) ?? { return; };
+    Console.writeLine(riyadh.formatted("%a %e %b %Y, %-I:%M %p %:z")!.view());
+    let next = utc.date().plusDays(1);
+    let day = next.weekday();
+    Console.writeLine($"{next} is a {day}");
+    let end = Date.of(2026, 1, 31) ?? { return; };
+    Console.writeLine(end.plusMonths(1));
+}
+```
+
+```text
+2026-10-05T09:05:47Z
+2026-10-05 09:05:47
+Mon  5 Oct 2026, 12:05 PM +03:00
+2026-10-06 is a Tuesday
+2026-02-28
+```
+
+A time zone is a `TimeZone`: `FixedZone.utc()`, `FixedZone.of(seconds)`, `SystemZone.create()` (the system's), or a
+tz database's. `zone.resolve(dateTime)` gives the instant its clocks show that time: the earlier one when the clocks
+went back, and the time moved forward by the gap when they went forward.
 
 ## `Box` and memory
 

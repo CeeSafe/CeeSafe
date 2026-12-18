@@ -179,7 +179,7 @@ fn summaryOf(number: u32) -> StringView => match (number) {
         "An item or a type parameter has the name of one of the package's dependencies (a local, parameter, loop variable or binding may, ADR 0074 §2.10)",
     320 => "`ceesafe.toml` or `ceesafe.lock` is not valid in the TOML subset",
     321 =>
-        "A manifest field is missing, unknown or invalid, a dependency is an executable, or a `[patch]` has no source, is given twice or names no package of the build",
+        "A manifest field is missing, unknown or invalid, a dependency is an executable, or a `[patch]` has no source, is given twice or names no package of the build, or two taken patches (ADR 0392) give a name two sources",
     322 =>
         "A dependency's directory or manifest is missing, a git package's `dir` or path dependency leads out of its checkout, or its name differs from its key",
     323 => "A git dependency cannot be fetched or resolved, or is absent with `--offline`",

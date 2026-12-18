@@ -106,6 +106,10 @@ fn appendUsage(out: borrow mut Vector<u8>) -> Result<void, AllocError> {
         "  --dry-run         (fix) change no file: print the first round's edits instead (tooling.md §5.3)\n",
     )?;
     appendText(out, "  --dump-ast        (parse) print the AST of each file\n")?;
+    appendText(
+        out,
+        "  --dump-ast=json   (parse) the syntax trees as one JSON document, with positions and doc comments (tooling.md §13)\n",
+    )?;
     appendText(out, "  --dump-hir        (check) print the typed HIR of the package\n")?;
     appendText(out, "  --dump-nir        (build) print the NIR of the package\n")?;
     appendText(
@@ -344,6 +348,7 @@ struct Options {
     json: bool;
     dumpTokens: bool;
     dumpAst: bool;
+    dumpAstJson: bool; // --dump-ast=json (ADR 0393, tooling.md §13)
     dumpHir: bool;
     noFloat: bool;
     outOfMemory: u32;            // --out-of-memory: 0 not given, 1 result, 2 panic (ADR 0261), over the root's manifest
@@ -497,8 +502,25 @@ fn readOptions(options: borrow mut Options) -> i32 {
             // taken out above
         } else if (arg == "--diagnostics-format") {
             a += 1;
+        } else if (arg == "--dump-ast=json" || arg == "--dump-ast=json1") {
+            options.dumpAst = true;
+            options.dumpAstJson = true;
+        } else if (arg == "--dump-ast=sexpr") {
+            options.dumpAst = true;
         } else if (arg == "--dump-ast") {
             options.dumpAst = true;
+            // `--dump-ast json` (ADR 0393): the format as the next argument.
+            match (Process.argument(a)) {
+                Some(next) => {
+                    if (next == "json") {
+                        options.dumpAstJson = true;
+                        a += 1;
+                    } else if (next == "sexpr") {
+                        a += 1;
+                    }
+                }
+                null => {}
+            }
         } else if (arg == "--dump-hir") {
             options.dumpHir = true;
         } else if (options.building && arg == "--dump-nir") {
@@ -1061,6 +1083,7 @@ fn parseCommand() -> i32 {
         json: false,
         dumpTokens: false,
         dumpAst: false,
+        dumpAstJson: false,
         dumpHir: false,
         noFloat: false,
         outOfMemory: 0,
@@ -1145,6 +1168,8 @@ fn parseCommand() -> i32 {
     if (status != 0) {
         return status;
     }
+    var packageName = Vector<u8>.create(); // in package mode, for --dump-ast=json (ADR 0393)
+    var testDirectories = Vector<Vector<u8>>.create();
     if (options.files.length == 0) {
         // Package mode (tooling.md §4.4): the root package's sources.
         var packages = Vector<PackageInfo>.create();
@@ -1156,6 +1181,10 @@ fn parseCommand() -> i32 {
         for (f in packageFiles[0].view()) {
             options.files.push(copyText(StringView.fromUtf8(f.view())!))!;
         }
+        packageName = copyBytes(packages[0].name.view())!;
+        for (d in packages[0].testDirectories.view()) {
+            testDirectories.push(copyBytes(d.view())!)!;
+        }
     }
     var sources = Vector<SourceText>.create();
     let loaded = loadFiles(options.files, mut sources);
@@ -1163,6 +1192,21 @@ fn parseCommand() -> i32 {
         return loaded;
     }
 
+    if (options.dumpAstJson) {
+        // The syntax trees as one JSON document, with the diagnostics in it (ADR 0393, tooling.md §13).
+        var tests = Vector<bool>.create();
+        for (k in 0..sources.length) {
+            if (packageName.length > 0) {
+                sources[k].package = copyBytes(packageName.view())!;
+            }
+            let path = if (sources[k].diskPath.length > 0) sources[k].diskPath.view() else sources[k].path.view();
+            tests.push(inTestDirectory(testDirectories, path))!;
+        }
+        let trees = syntaxTreesJson(sources, tests)!;
+        Console.writeBytes(trees.json.view());
+        Console.writeLine("");
+        return if (trees.hasErrors) 1 else 0;
+    }
     var front = Frontend.create();
     var dump = Vector<u8>.create();
     for (i in 0..sources.length) {
@@ -1197,6 +1241,17 @@ fn parseCommand() -> i32 {
         Console.writeError(StringView.fromUtf8(text.view())!);
     }
     return if (diagnostics.hasErrors()) 1 else 0;
+}
+
+/// Whether `path` is in one of the package's test directories (absolute, each ending in `/`), for --dump-ast=json's
+/// `role` (ADR 0393).
+fn inTestDirectory(directories: borrow Vector<Vector<u8>>, path: Slice<u8>) -> bool {
+    for (d in directories.view()) {
+        if (path.length >= d.length && sameBytes(path[0..d.length], d.view())) {
+            return true;
+        }
+    }
+    return false;
 }
 
 /// Prints the diagnostics as text on stderr or as the JSON document on stdout, and returns the exit status (Report).
@@ -1467,6 +1522,7 @@ fn defaultOptions(building: bool) -> Options => Options {
     json: false,
     dumpTokens: false,
     dumpAst: false,
+    dumpAstJson: false,
     dumpHir: false,
     noFloat: false,
     outOfMemory: 0,

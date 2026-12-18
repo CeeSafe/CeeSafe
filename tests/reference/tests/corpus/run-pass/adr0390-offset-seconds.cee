@@ -1,0 +1,17 @@
+// ADR 0390 §2.4 and §2.7: an offset with seconds (New York's local mean time before 1883, -04:56:02) is written with
+// them by `%z`, `%:z` and RFC 3339, where GNU `date`'s `%z` and `%:z` leave them out (tools/calendar_differential.py
+// compares them with its `%::z`); `%s` is the instant's own seconds. -11063281135 is 1619-06-02T18:21:05Z, a Sunday
+// (Python's datetime).
+fn main() {
+    let at = UnixTime { seconds: -11063281135, nanoseconds: 0 };
+    let x = at.withOffset(-17762)!;
+    Console.writeLine(x.formatted("%a, %d %b %Y %H:%M:%S %z")!);
+    Console.writeLine(x.formatted("%:z %s")!);
+    Console.writeLine($"{x}");
+    let utc = at.utc()!;
+    Console.writeLine($"{utc}");
+}
+// expect-stdout: Sun, 02 Jun 1619 13:25:03 -045602
+// expect-stdout: -04:56:02 -11063281135
+// expect-stdout: 1619-06-02T13:25:03-04:56:02
+// expect-stdout: 1619-06-02T18:21:05Z

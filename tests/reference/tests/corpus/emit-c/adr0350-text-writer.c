@@ -10,42 +10,42 @@ static CEE_UNUSED const char cee_file_0[] = "lib/core/display.cee";
 static CEE_UNUSED const char cee_file_1[] = "lib/core/format.cee";
 static CEE_UNUSED const char cee_file_2[] = "emit-c/adr0350-text-writer.cee";
 
-static CEE_UNUSED const cee_loc ceeL_0 = { cee_file_0, 81u, 9u };
-static CEE_UNUSED const cee_loc ceeL_1 = { cee_file_0, 83u, 17u };
-static CEE_UNUSED const cee_loc ceeL_2 = { cee_file_0, 106u, 18u };
-static CEE_UNUSED const cee_loc ceeL_3 = { cee_file_0, 110u, 18u };
-static CEE_UNUSED const cee_loc ceeL_4 = { cee_file_0, 110u, 43u };
-static CEE_UNUSED const cee_loc ceeL_5 = { cee_file_0, 111u, 18u };
-static CEE_UNUSED const cee_loc ceeL_6 = { cee_file_0, 115u, 18u };
-static CEE_UNUSED const cee_loc ceeL_7 = { cee_file_0, 115u, 43u };
-static CEE_UNUSED const cee_loc ceeL_8 = { cee_file_0, 116u, 18u };
-static CEE_UNUSED const cee_loc ceeL_9 = { cee_file_0, 116u, 44u };
-static CEE_UNUSED const cee_loc ceeL_10 = { cee_file_0, 117u, 18u };
-static CEE_UNUSED const cee_loc ceeL_11 = { cee_file_0, 120u, 14u };
-static CEE_UNUSED const cee_loc ceeL_12 = { cee_file_0, 120u, 39u };
-static CEE_UNUSED const cee_loc ceeL_13 = { cee_file_0, 121u, 14u };
-static CEE_UNUSED const cee_loc ceeL_14 = { cee_file_0, 121u, 40u };
-static CEE_UNUSED const cee_loc ceeL_15 = { cee_file_0, 122u, 14u };
-static CEE_UNUSED const cee_loc ceeL_16 = { cee_file_0, 122u, 40u };
-static CEE_UNUSED const cee_loc ceeL_17 = { cee_file_0, 123u, 14u };
+static CEE_UNUSED const cee_loc ceeL_0 = { cee_file_0, 85u, 9u };
+static CEE_UNUSED const cee_loc ceeL_1 = { cee_file_0, 87u, 17u };
+static CEE_UNUSED const cee_loc ceeL_2 = { cee_file_0, 110u, 18u };
+static CEE_UNUSED const cee_loc ceeL_3 = { cee_file_0, 114u, 18u };
+static CEE_UNUSED const cee_loc ceeL_4 = { cee_file_0, 114u, 43u };
+static CEE_UNUSED const cee_loc ceeL_5 = { cee_file_0, 115u, 18u };
+static CEE_UNUSED const cee_loc ceeL_6 = { cee_file_0, 119u, 18u };
+static CEE_UNUSED const cee_loc ceeL_7 = { cee_file_0, 119u, 43u };
+static CEE_UNUSED const cee_loc ceeL_8 = { cee_file_0, 120u, 18u };
+static CEE_UNUSED const cee_loc ceeL_9 = { cee_file_0, 120u, 44u };
+static CEE_UNUSED const cee_loc ceeL_10 = { cee_file_0, 121u, 18u };
+static CEE_UNUSED const cee_loc ceeL_11 = { cee_file_0, 124u, 14u };
+static CEE_UNUSED const cee_loc ceeL_12 = { cee_file_0, 124u, 39u };
+static CEE_UNUSED const cee_loc ceeL_13 = { cee_file_0, 125u, 14u };
+static CEE_UNUSED const cee_loc ceeL_14 = { cee_file_0, 125u, 40u };
+static CEE_UNUSED const cee_loc ceeL_15 = { cee_file_0, 126u, 14u };
+static CEE_UNUSED const cee_loc ceeL_16 = { cee_file_0, 126u, 40u };
+static CEE_UNUSED const cee_loc ceeL_17 = { cee_file_0, 127u, 14u };
 static CEE_UNUSED const cee_loc ceeL_18 = { cee_file_1, 24u, 13u };
 static CEE_UNUSED const cee_loc ceeL_19 = { cee_file_1, 25u, 25u };
 static CEE_UNUSED const cee_loc ceeL_20 = { cee_file_1, 26u, 13u };
 static CEE_UNUSED const cee_loc ceeL_21 = { cee_file_1, 27u, 25u };
 static CEE_UNUSED const cee_loc ceeL_22 = { cee_file_1, 33u, 9u };
-static CEE_UNUSED const cee_loc ceeL_23 = { cee_file_0, 387u, 54u };
-static CEE_UNUSED const cee_loc ceeL_24 = { cee_file_0, 395u, 34u };
-static CEE_UNUSED const cee_loc ceeL_25 = { cee_file_0, 396u, 13u };
-static CEE_UNUSED const cee_loc ceeL_26 = { cee_file_0, 397u, 67u };
-static CEE_UNUSED const cee_loc ceeL_27 = { cee_file_0, 397u, 79u };
-static CEE_UNUSED const cee_loc ceeL_28 = { cee_file_0, 398u, 20u };
-static CEE_UNUSED const cee_loc ceeL_29 = { cee_file_0, 403u, 40u };
-static CEE_UNUSED const cee_loc ceeL_30 = { cee_file_0, 148u, 21u };
-static CEE_UNUSED const cee_loc ceeL_31 = { cee_file_0, 155u, 20u };
-static CEE_UNUSED const cee_loc ceeL_32 = { cee_file_0, 170u, 18u };
-static CEE_UNUSED const cee_loc ceeL_33 = { cee_file_0, 177u, 32u };
-static CEE_UNUSED const cee_loc ceeL_34 = { cee_file_0, 93u, 39u };
-static CEE_UNUSED const cee_loc ceeL_35 = { cee_file_0, 94u, 9u };
+static CEE_UNUSED const cee_loc ceeL_23 = { cee_file_0, 391u, 54u };
+static CEE_UNUSED const cee_loc ceeL_24 = { cee_file_0, 399u, 34u };
+static CEE_UNUSED const cee_loc ceeL_25 = { cee_file_0, 400u, 13u };
+static CEE_UNUSED const cee_loc ceeL_26 = { cee_file_0, 401u, 67u };
+static CEE_UNUSED const cee_loc ceeL_27 = { cee_file_0, 401u, 79u };
+static CEE_UNUSED const cee_loc ceeL_28 = { cee_file_0, 402u, 20u };
+static CEE_UNUSED const cee_loc ceeL_29 = { cee_file_0, 407u, 40u };
+static CEE_UNUSED const cee_loc ceeL_30 = { cee_file_0, 152u, 21u };
+static CEE_UNUSED const cee_loc ceeL_31 = { cee_file_0, 159u, 20u };
+static CEE_UNUSED const cee_loc ceeL_32 = { cee_file_0, 174u, 18u };
+static CEE_UNUSED const cee_loc ceeL_33 = { cee_file_0, 181u, 32u };
+static CEE_UNUSED const cee_loc ceeL_34 = { cee_file_0, 97u, 39u };
+static CEE_UNUSED const cee_loc ceeL_35 = { cee_file_0, 98u, 9u };
 
 typedef struct ceeT_FormatSpec ceeT_FormatSpec;
 typedef struct ceeT_TextWriter ceeT_TextWriter;
@@ -603,7 +603,7 @@ static void ceeMG_4Show_7integer1S7SinkRun1S10TextWriter(CEE_UNUSED ceeT_7SinkRu
             case ((uint32_t)1):
                 break;
             default:
-                ceesafe_panic(CEE_PANIC_UNWRAP_NULL, CEE_LOC(cee_file_0, 387u, 34u));
+                ceesafe_panic(CEE_PANIC_UNWRAP_NULL, CEE_LOC(cee_file_0, 391u, 34u));
             }
             t_22 = t_27.u.v_Some.f__0;
         }
@@ -655,7 +655,7 @@ static void ceeMG_4Show_7integer1S7SinkRun1S10TextWriter(CEE_UNUSED ceeT_7SinkRu
         case ((uint32_t)1):
             break;
         default:
-            ceesafe_panic(CEE_PANIC_UNWRAP_NULL, CEE_LOC(cee_file_0, 403u, 20u));
+            ceesafe_panic(CEE_PANIC_UNWRAP_NULL, CEE_LOC(cee_file_0, 407u, 20u));
         }
         v_text_15 = t_42.u.v_Some.f__0;
     }
@@ -833,7 +833,7 @@ static CEE_POLLED_INLINE void ceeMG_4Show_6repeat1S7SinkRun1S10TextWriter(CEE_UN
         case ((uint32_t)1):
             break;
         default:
-            ceesafe_panic(CEE_PANIC_UNWRAP_NULL, CEE_LOC(cee_file_0, 93u, 19u));
+            ceesafe_panic(CEE_PANIC_UNWRAP_NULL, CEE_LOC(cee_file_0, 97u, 19u));
         }
         v_one_6 = t_14.u.v_Some.f__0;
     }

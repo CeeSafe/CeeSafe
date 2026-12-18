@@ -557,3 +557,30 @@ struct FloatDecimal {
         return (mantissa & ((1u64 << mantissaBits) - 1)) | (field << mantissaBits);
     }
 }
+
+/// What kind of value a float is (ADR 0391 §2.2): tests of its bits, so they need no C library and are there in every
+/// profile. `x.isNaN()`, `x.isInfinite()`, `x.isFinite()` on an `f32` or an `f64`.
+public interface FloatClass {
+    /// Is it a NaN, of either sign and any payload?
+    fn isNaN(this) -> bool;
+    /// Is it `+∞` or `-∞`?
+    fn isInfinite(this) -> bool;
+    /// Is it neither a NaN nor an infinity: zero, subnormal or normal?
+    fn isFinite(this) -> bool;
+}
+
+impl FloatClass for f64 {
+    fn isNaN(this) -> bool => (this.bits() & 0x7FFFFFFFFFFFFFFF) > 0x7FF0000000000000;
+
+    fn isInfinite(this) -> bool => (this.bits() & 0x7FFFFFFFFFFFFFFF) == 0x7FF0000000000000;
+
+    fn isFinite(this) -> bool => (this.bits() & 0x7FF0000000000000) != 0x7FF0000000000000;
+}
+
+impl FloatClass for f32 {
+    fn isNaN(this) -> bool => (this.bits() & 0x7FFFFFFF) > 0x7F800000;
+
+    fn isInfinite(this) -> bool => (this.bits() & 0x7FFFFFFF) == 0x7F800000;
+
+    fn isFinite(this) -> bool => (this.bits() & 0x7F800000) != 0x7F800000;
+}

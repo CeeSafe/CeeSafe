@@ -227,6 +227,14 @@ r"""Package tests for system libraries in the manifest (ADR 0047), on a copy of 
     and built from src/console; the C of two copies of the packages at different paths is byte for byte the same, and
     holds neither path.
 
+50. taken-patches (ADR 0392, tooling.md §4.1, §4.2): b names x by a path that does not exist; a depends on b and
+    patches x; app depends on a. Without `patches = true` app's `fetch` is N0322; with it, the lock has one x, from
+    a's patch, and `check`, `run --interp` and `build` print x's value. The root's own patch of x wins; two taken
+    patches giving one source are one package, two sources are N0321 naming both; a chain of two takes from the
+    second; a taken patch naming no package of the build is no error; `patches` on a test dependency, on a [patch]
+    entry and not a boolean are N0321; a changed patch in a is N0324 until `fetch`. By git: a's patch path inside its
+    checkout resolves, and one leaving it is N0322.
+
 usage: python3 tools/package_tests.py --compiler out/ceesafec
 """
 
@@ -1366,6 +1374,151 @@ def dependency_patch(compiler, work, problems):
         p = run([compiler, "fetch"], app)
         if p.returncode == 0 or "N0321" not in fetch_codes(p):
             problems.append(f"patch: {label}: N0321: {p.returncode} {fetch_codes(p)} {p.stderr[:300]!r}")
+
+
+def taken_patches(compiler, work, problems):
+    """50. A dependency's patches taken by the root with `patches = true` (ADR 0392)."""
+    base = os.path.join(work, "taken-patches")
+    git = ["git", "-c", "user.name=test", "-c", "user.email=test@localhost"]
+
+    def write(path, text):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(text)
+
+    def fetch_codes(p):
+        return re.findall(r"error\[(N[0-9]{4})\]", p.stderr)
+
+    def library(directory, name, dependencies="", patch="", source="public fn value() -> i32 => 0;\n"):
+        text = f'[package]\nname = "{name}"\nkind = "library"\n'
+        if dependencies:
+            text += "\n[dependencies]\n" + dependencies
+        if patch:
+            text += "\n[patch]\n" + patch
+        write(os.path.join(directory, "ceesafe.toml"), text)
+        write(os.path.join(directory, "src", "lib.cee"), source)
+
+    for name, value in (("x", "7"), ("x2", "70")):
+        library(os.path.join(base, name), "x", source=f"public fn value() -> i32 => {value};\n")
+    library(os.path.join(base, "b"), "b", 'x = { path = "../nowhere/x" }\n',
+            source="public fn value() -> i32 => x.value() + 1;\n")
+    a_dependencies = 'b = { path = "../b" }\n'
+    library(os.path.join(base, "a"), "a", a_dependencies, 'x = { path = "../x" }\n',
+            source="public fn value() -> i32 => b.value() * 10;\n")
+    app = os.path.join(base, "app")
+    write(os.path.join(app, "src", "main.cee"), "fn main() {\n    Console.writeLine(a.value());\n}\n")
+
+    def manifest(dependencies, rest=""):
+        write(os.path.join(app, "ceesafe.toml"), '[package]\nname = "app"\n\n[dependencies]\n' + dependencies + rest)
+
+    # Without `patches = true`: a's patch is not read, and b's path does not exist.
+    manifest('a = { path = "../a" }\n')
+    p = run([compiler, "fetch"], app)
+    if p.returncode == 0 or fetch_codes(p) != ["N0322"]:
+        problems.append(f"taken patches: without, N0322: {p.returncode} {fetch_codes(p)} {p.stderr[:300]!r}")
+
+    # With it: one x, from a's patch, and the program prints (7 + 1) * 10.
+    manifest('a = { path = "../a", patches = true }\n')
+    p = run([compiler, "fetch"], app)
+    lock = open(os.path.join(app, "ceesafe.lock"), encoding="utf-8").read() if p.returncode == 0 else ""
+    if p.returncode != 0 or lock.count('name = "x"') != 1 or 'source = "path+../x"' not in lock:
+        problems.append(f"taken patches: fetch: {p.returncode} {p.stderr[:300]!r} lock {lock!r}")
+    p = run([compiler, "check"], app)
+    if p.returncode != 0:
+        problems.append(f"taken patches: check: {p.returncode} {p.stderr[:300]!r}")
+    p = run([compiler, "run", "--interp"], app)
+    if p.returncode != 0 or p.stdout.split() != ["80"]:
+        problems.append(f"taken patches: run --interp: {p.returncode} {p.stdout!r} {p.stderr[-300:]!r}")
+    p = run([compiler, "build"], app)
+    exe = os.path.join(app, "out", "app.exe" if WINDOWS else "app")
+    if p.returncode != 0 or run([exe], app).stdout.split() != ["80"]:
+        problems.append(f"taken patches: build: {p.returncode} {p.stderr[-300:]!r}")
+
+    # A changed patch in a: N0324 until `fetch`.
+    library(os.path.join(base, "a"), "a", a_dependencies, 'x = { path = "../x2" }\n',
+            source="public fn value() -> i32 => b.value() * 10;\n")
+    p = run([compiler, "check", "--diagnostics-format=json"], app)
+    if p.returncode == 0 or "N0324" not in p.stdout:
+        problems.append(f"taken patches: changed patch, N0324: {p.returncode} {p.stdout[:300]!r} {p.stderr[:300]!r}")
+    p = run([compiler, "fetch"], app)
+    q = run([compiler, "run", "--interp"], app)
+    if p.returncode != 0 or q.stdout.split() != ["710"]:
+        problems.append(f"taken patches: changed patch, fetched: {p.returncode} {p.stderr[:300]!r} {q.stdout!r}")
+    library(os.path.join(base, "a"), "a", a_dependencies, 'x = { path = "../x" }\n',
+            source="public fn value() -> i32 => b.value() * 10;\n")
+
+    # The root's own patch of x wins over the one it takes.
+    manifest('a = { path = "../a", patches = true }\n', '\n[patch]\nx = { path = "../x2" }\n')
+    p = run([compiler, "fetch"], app)
+    q = run([compiler, "run", "--interp"], app)
+    if p.returncode != 0 or q.stdout.split() != ["710"]:
+        problems.append(f"taken patches: the root's wins: {p.returncode} {p.stderr[:300]!r} {q.stdout!r}")
+
+    # Two taken patches: the same source is one package; two sources are N0321 naming both manifests.
+    for name, target in (("c", "../x"), ("d", "../x2")):
+        library(os.path.join(base, name), name, patch=f'x = {{ path = "{target}" }}\n')
+    manifest('a = { path = "../a", patches = true }\nc = { path = "../c", patches = true }\n')
+    p = run([compiler, "fetch"], app)
+    q = run([compiler, "run", "--interp"], app)
+    if p.returncode != 0 or q.stdout.split() != ["80"]:
+        problems.append(f"taken patches: agreeing: {p.returncode} {p.stderr[:300]!r} {q.stdout!r}")
+    manifest('a = { path = "../a", patches = true }\nd = { path = "../d", patches = true }\n')
+    p = run([compiler, "fetch"], app)
+    if p.returncode == 0 or "N0321" not in fetch_codes(p) or "'a'" not in p.stderr or "'d'" not in p.stderr:
+        problems.append(f"taken patches: disagreeing, N0321: {p.returncode} {fetch_codes(p)} {p.stderr[:400]!r}")
+
+    # A chain: app takes from top, which takes from a; a taken patch naming nothing of the build is no error.
+    library(os.path.join(base, "top"), "top", 'a = { path = "../a", patches = true }\n',
+            'unused = { path = "../nowhere/unused" }\n', source="public fn value() -> i32 => a.value() + 1;\n")
+    manifest('top = { path = "../top", patches = true }\n')
+    write(os.path.join(app, "src", "main.cee"), "fn main() {\n    Console.writeLine(top.value());\n}\n")
+    p = run([compiler, "fetch"], app)
+    q = run([compiler, "run", "--interp"], app)
+    if p.returncode != 0 or q.stdout.split() != ["81"]:
+        problems.append(f"taken patches: chain: {p.returncode} {p.stderr[:300]!r} {q.stdout!r}")
+    write(os.path.join(app, "src", "main.cee"), "fn main() {\n    Console.writeLine(a.value());\n}\n")
+
+    # `patches` on a test dependency, on a [patch] entry, and not a boolean: N0321.
+    for label, dependencies, rest in (
+            ("test dependency", 'a = { path = "../a" }\n', '\n[test-dependencies]\nc = { path = "../c", patches = true }\n'),
+            ("patch entry", 'a = { path = "../a", patches = true }\n', '\n[patch]\nx = { path = "../x2", patches = true }\n'),
+            ("not a boolean", 'a = { path = "../a", patches = "yes" }\n', "")):
+        manifest(dependencies, rest)
+        p = run([compiler, "fetch"], app)
+        if p.returncode == 0 or "N0321" not in fetch_codes(p):
+            problems.append(f"taken patches: {label}, N0321: {p.returncode} {fetch_codes(p)} {p.stderr[:300]!r}")
+
+    # By git: a's patch path inside its checkout; v2's leaves it, N0322.
+    repository, remote = os.path.join(base, "repository"), os.path.join(base, "remote.git")
+    library(os.path.join(repository, "x"), "x", source="public fn value() -> i32 => 5;\n")
+    library(os.path.join(repository, "b"), "b", 'x = { path = "../nowhere/x" }\n',
+            source="public fn value() -> i32 => x.value() + 1;\n")
+    library(os.path.join(repository, "a"), "a", a_dependencies, 'x = { path = "../x" }\n',
+            source="public fn value() -> i32 => b.value() * 10;\n")
+    os.makedirs(remote)
+    run(["git", "init", "-q", "--bare"], remote)
+    run(git + ["init", "-q"], repository)
+    run(git + ["remote", "add", "origin", remote], repository)
+
+    def commit_and_tag(tag):
+        for argv in (["add", "-A"], ["commit", "-qm", tag], ["tag", tag], ["push", "-q", "origin", "HEAD:main", tag]):
+            run(git + argv, repository)
+
+    commit_and_tag("v1")
+    library(os.path.join(repository, "a"), "a", a_dependencies, 'x = { path = "../../x" }\n',
+            source="public fn value() -> i32 => b.value() * 10;\n")
+    commit_and_tag("v2")
+    url = remote.replace("\\", "/")
+    manifest(f'a = {{ git = "{url}", tag = "v1", dir = "a", patches = true }}\n')
+    p = run([compiler, "fetch"], app)
+    q = run([compiler, "run", "--interp"], app)
+    if p.returncode != 0 or q.stdout.split() != ["60"]:
+        problems.append(f"taken patches: git: {p.returncode} {p.stderr[:300]!r} {q.stdout!r}")
+    manifest(f'a = {{ git = "{url}", tag = "v2", dir = "a", patches = true }}\n')
+    p = run([compiler, "fetch"], app)
+    if p.returncode == 0 or fetch_codes(p) != ["N0322"]:
+        problems.append(f"taken patches: git, out of the checkout, N0322: {p.returncode} {fetch_codes(p)} "
+                        f"{p.stderr[:300]!r}")
 
 
 def manifest_targets(compiler, work, problems):
@@ -3067,6 +3220,7 @@ def main():
         manifest_targets(compiler, work, problems)
         git_subdirectories(compiler, work, problems)
         dependency_patch(compiler, work, problems)
+        taken_patches(compiler, work, problems)
         manifest_frameworks(compiler, work, problems)
         library_build_default(compiler, work, problems)
         polls_from_manifest(compiler, work, problems)

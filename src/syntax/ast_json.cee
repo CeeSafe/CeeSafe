@@ -1,0 +1,1225 @@
+// `parse --dump-ast=json` (ADR 0393, tooling.md §13): the syntax tree of a file as JSON, with positions and doc
+// comments, in the versioned format that tools read. Every node is an object whose first members are `kind` and `span`;
+// the members of each kind are tooling.md §13's tables, which tools/ast_json_check.py checks the output against. The
+// S-expressions of `--dump-ast` (ast_printer.cee) stay the compiler's own, unspecified form.
+
+/// A doc comment and the byte offset of the token it is attached to.
+struct DocAt {
+    offset: u32;
+    text: Vector<u8>;
+}
+
+struct AstJson {
+    json: JsonWriter;
+    text: Vector<u8>;        // the file's bytes, for positions and literals' source text
+    lineStarts: Vector<u32>; // byte offsets; the first is 0
+    docs: Vector<DocAt>;     // by offset
+
+    fn create() -> AstJson => AstJson {
+        json: JsonWriter.create(),
+        text: Vector<u8>.create(),
+        lineStarts: Vector<u32>.create(),
+        docs: Vector<DocAt>.create(),
+    };
+
+    /// Starts the file `source`, lexed as `lexed`: its text and its doc comments.
+    fn startFile(borrow mut this, source: borrow SourceText, lexed: borrow Lexed) -> Result<void, AllocError> {
+        this.text = copyBytes(source.text.view())?;
+        this.lineStarts.clear();
+        for (s in source.lineStarts.view()) {
+            this.lineStarts.push(s)?;
+        }
+        this.docs.clear();
+        for (d in lexed.docs.view()) {
+            if ((d.token as usize) < lexed.tokens.length) {
+                let offset = lexed.tokens[d.token as usize].start;
+                this.docs.push(DocAt { offset: offset, text: copyBytes(d.text.view())? })?;
+            }
+        }
+        return Ok();
+    }
+
+    // ---- Positions ----
+
+    fn position(borrow mut this, offset: u32) -> Result<void, AllocError> {
+        let at = if ((offset as usize) > this.text.length) this.text.length else offset as usize;
+        var lo: usize = 0;
+        var hi: usize = this.lineStarts.length;
+        while (hi - lo > 1) {
+            let mid = lo + (hi - lo) / 2;
+            if (this.lineStarts[mid] as usize <= at) {
+                lo = mid;
+            } else {
+                hi = mid;
+            }
+        }
+        var units: i64 = 0;
+        var i = this.lineStarts[lo] as usize;
+        while (i < at) {
+            let d = decodeUtf8(this.text.view(), i);
+            units += d.utf16Units() as i64;
+            i += d.length as usize;
+        }
+        this.json.startObject()?;
+        this.json.name("line")?;
+        this.json.number(truncate<i64>(lo + 1))?;
+        this.json.name("column")?;
+        this.json.number(units + 1)?;
+        this.json.name("offset")?;
+        this.json.number(truncate<i64>(at))?;
+        return this.json.endObject();
+    }
+
+    fn spanValue(borrow mut this, start: u32, end: u32) -> Result<void, AllocError> {
+        this.json.startObject()?;
+        this.json.name("start")?;
+        this.position(start)?;
+        this.json.name("end")?;
+        this.position(if (end < start) start else end)?;
+        return this.json.endObject();
+    }
+
+    /// `{"kind": kind, "span": …`: the start of a node; its members follow, then `endObject`.
+    fn node(borrow mut this, kind: StringView, start: u32, end: u32) -> Result<void, AllocError> {
+        this.json.startObject()?;
+        this.json.name("kind")?;
+        this.json.string(kind)?;
+        this.json.name("span")?;
+        return this.spanValue(start, end);
+    }
+
+    /// A node with no span of its own (a `_` among a variant pattern's bindings).
+    fn nodeWithoutSpan(borrow mut this, kind: StringView) -> Result<void, AllocError> {
+        this.json.startObject()?;
+        this.json.name("kind")?;
+        this.json.string(kind)?;
+        this.json.name("span")?;
+        return this.json.nothing();
+    }
+
+    fn end(borrow mut this) -> Result<void, AllocError> => this.json.endObject();
+
+    fn key(borrow mut this, name: StringView) -> Result<void, AllocError> => this.json.name(name);
+
+    fn flag(borrow mut this, name: StringView, value: bool) -> Result<void, AllocError> {
+        this.json.name(name)?;
+        return this.json.boolean(value);
+    }
+
+    fn word(borrow mut this, name: StringView, value: StringView) -> Result<void, AllocError> {
+        this.json.name(name)?;
+        return this.json.string(value);
+    }
+
+    fn absent(borrow mut this, name: StringView) -> Result<void, AllocError> {
+        this.json.name(name)?;
+        return this.json.nothing();
+    }
+
+    // ---- Names and doc comments ----
+
+    fn identName(borrow mut this, ast: borrow Ast, symbols: borrow Interner, ident: u32) -> Result<void, AllocError> =>
+        this.json.stringBytes(symbols.name(Symbol { id: ast.idents[ident as usize].symbol }));
+
+    /// `"name": …, "nameSpan": …` of identifier `ident`.
+    fn named(borrow mut this, ast: borrow Ast, symbols: borrow Interner, ident: u32) -> Result<void, AllocError> {
+        this.key("name")?;
+        if (ident == none()) {
+            this.json.nothing()?;
+            return this.absent("nameSpan");
+        }
+        this.identName(ast, symbols, ident)?;
+        this.key("nameSpan")?;
+        let i = ast.idents[ident as usize];
+        return this.spanValue(i.start, i.end);
+    }
+
+    /// `a.b.c` as one string.
+    fn qualified(
+        borrow mut this,
+        ast: borrow Ast,
+        symbols: borrow Interner,
+        name: QualifiedName,
+    ) -> Result<void, AllocError> {
+        var text = Vector<u8>.create();
+        for (k in 0..name.parts.count) {
+            if (k > 0) {
+                text.push('.')?;
+            }
+            appendBytes(mut text, symbols.name(Symbol { id: ast.idents[ast.at(name.parts, k) as usize].symbol }))?;
+        }
+        return this.json.stringBytes(text.view());
+    }
+
+    /// `"doc": …` for a declaration whose first token (its first attribute's, if any) starts at `start`.
+    fn doc(borrow mut this, ast: borrow Ast, attributes: Range, start: u32) -> Result<void, AllocError> {
+        var first = start;
+        for (k in 0..attributes.count) {
+            let a = ast.attributes[ast.at(attributes, k) as usize];
+            if (a.start < first) {
+                first = a.start;
+            }
+        }
+        this.key("doc")?;
+        var lo: usize = 0;
+        var hi = this.docs.length;
+        while (lo < hi) {
+            let mid = lo + (hi - lo) / 2;
+            if (this.docs[mid].offset < first) {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        if (lo < this.docs.length && this.docs[lo].offset == first) {
+            let text = copyBytes(this.docs[lo].text.view())?;
+            return this.json.stringBytes(text.view());
+        }
+        return this.json.nothing();
+    }
+
+    fn visibility(borrow mut this, visibility: Visibility) -> Result<void, AllocError> =>
+        this.word("visibility", match (visibility) {
+            Visibility.Default => "default",
+            Visibility.Public => "public",
+            Visibility.Internal => "internal",
+            Visibility.Private => "private",
+        });
+
+    fn attributes(
+        borrow mut this,
+        ast: borrow Ast,
+        symbols: borrow Interner,
+        attributes: Range,
+    ) -> Result<void, AllocError> {
+        this.key("attributes")?;
+        this.json.startArray()?;
+        for (k in 0..attributes.count) {
+            let a = ast.attributes[ast.at(attributes, k) as usize];
+            this.node("attribute", a.start, a.end)?;
+            this.key("name")?;
+            this.identName(ast, symbols, a.name)?;
+            this.flag("parentheses", a.hasParentheses)?;
+            this.key("arguments")?;
+            this.exprList(ast, symbols, a.arguments)?;
+            this.end()?;
+        }
+        return this.json.endArray();
+    }
+
+    fn typeParameters(
+        borrow mut this,
+        ast: borrow Ast,
+        symbols: borrow Interner,
+        types: Range,
+        regions: Range,
+    ) -> Result<void, AllocError> {
+        this.key("typeParameters")?;
+        this.json.startArray()?;
+        for (k in 0..types.count) {
+            let p = ast.typeParameters[ast.at(types, k) as usize];
+            if (p.valueType != none()) {
+                this.node("constParameter", p.start, p.end)?;
+                this.named(ast, symbols, p.name)?;
+                this.key("type")?;
+                this.typeNode(ast, symbols, p.valueType)?;
+            } else {
+                this.node("typeParameter", p.start, p.end)?;
+                this.named(ast, symbols, p.name)?;
+                this.key("bounds")?;
+                this.typeList(ast, symbols, p.bounds)?;
+            }
+            this.end()?;
+        }
+        this.json.endArray()?;
+        this.key("regionParameters")?;
+        this.json.startArray()?;
+        for (k in 0..regions.count) {
+            let p = ast.typeParameters[ast.at(regions, k) as usize];
+            this.node("regionParameter", p.start, p.end)?;
+            this.named(ast, symbols, p.name)?;
+            this.key("bounds")?;
+            this.typeList(ast, symbols, p.bounds)?;
+            this.end()?;
+        }
+        return this.json.endArray();
+    }
+
+    // ---- The unit and its items ----
+
+    /// The tree of `unit`, which spans the whole file.
+    fn unit(borrow mut this, ast: borrow Ast, symbols: borrow Interner, unit: borrow Unit) -> Result<void, AllocError> {
+        this.node("unit", 0, truncate<u32>(this.text.length))?;
+        this.key("namespace")?;
+        if (unit.hasNamespace) {
+            this.qualified(ast, symbols, unit.namespaceName)?;
+        } else {
+            this.json.nothing()?;
+        }
+        this.key("imports")?;
+        this.json.startArray()?;
+        for (i in 0..unit.imports.length) {
+            let name = unit.imports[i];
+            this.node("import", name.start, name.end)?;
+            this.key("name")?;
+            this.qualified(ast, symbols, name)?;
+            this.flag("public", unit.publicImports[i])?;
+            this.end()?;
+        }
+        this.json.endArray()?;
+        this.key("items")?;
+        this.itemList(ast, symbols, unit.items)?;
+        return this.end();
+    }
+
+    fn itemList(borrow mut this, ast: borrow Ast, symbols: borrow Interner, items: Range) -> Result<void, AllocError> {
+        this.json.startArray()?;
+        for (k in 0..items.count) {
+            this.item(ast, symbols, ast.at(items, k))?;
+        }
+        return this.json.endArray();
+    }
+
+    fn functionList(
+        borrow mut this,
+        ast: borrow Ast,
+        symbols: borrow Interner,
+        functions: Range,
+    ) -> Result<void, AllocError> {
+        this.json.startArray()?;
+        for (k in 0..functions.count) {
+            this.function(ast, symbols, ast.at(functions, k))?;
+        }
+        return this.json.endArray();
+    }
+
+    fn associatedTypes(
+        borrow mut this,
+        ast: borrow Ast,
+        symbols: borrow Interner,
+        types: Range,
+    ) -> Result<void, AllocError> {
+        this.key("associatedTypes")?;
+        this.json.startArray()?;
+        for (k in 0..types.count) {
+            let t = ast.assocTypes[ast.at(types, k) as usize];
+            this.node("associatedType", t.start, t.end)?;
+            this.doc(ast, emptyRange(), t.start)?;
+            this.named(ast, symbols, t.name)?;
+            this.key("bounds")?;
+            this.typeList(ast, symbols, t.bounds)?;
+            this.key("type")?;
+            this.optionalType(ast, symbols, t.typ)?;
+            this.end()?;
+        }
+        return this.json.endArray();
+    }
+
+    fn item(borrow mut this, ast: borrow Ast, symbols: borrow Interner, id: u32) -> Result<void, AllocError> {
+        let item = ast.items[id as usize];
+        match (item.kind) {
+            ItemKind.Function(f) => {
+                return this.function(ast, symbols, f);
+            }
+            _ => {}
+        }
+        let kind: StringView = match (item.kind) {
+            ItemKind.Function(_) => "function",
+            ItemKind.Extern(_, _, _) => "extern",
+            ItemKind.Struct(_) => "struct",
+            ItemKind.Enum(_, _, _) => "enum",
+            ItemKind.Interface(_, _) => "interface",
+            ItemKind.Impl(_, _, _, _, _) => "impl",
+            ItemKind.InherentImpl(_, _, _, _, _) => "impl",
+            ItemKind.Const(_, _) => "const",
+            ItemKind.Static(_, _, _) => "static",
+            ItemKind.ImportedEnum(_) => "importedEnum",
+        };
+        this.node(kind, item.start, item.end)?;
+        this.doc(ast, item.attributes, item.start)?;
+        this.attributes(ast, symbols, item.attributes)?;
+        this.visibility(item.visibility)?;
+        match (item.kind) {
+            ItemKind.Function(_) => {}
+            ItemKind.Extern(abi, functions, items) => {
+                this.key("abi")?;
+                this.json.stringBytes(ast.textOf(abi))?;
+                this.key("functions")?;
+                this.functionList(ast, symbols, functions)?;
+                this.key("items")?;
+                this.itemList(ast, symbols, items)?;
+            }
+            ItemKind.Struct(index) => {
+                let s = ast.structs[index as usize];
+                this.named(ast, symbols, item.name)?;
+                this.word("form", if (s.isUnion) "cUnion" else if (s.isImported) "cStruct" else "struct")?;
+                this.flag("opaque", s.isOpaque)?;
+                this.typeParameters(ast, symbols, s.typeParameters, s.regionParameters)?;
+                this.key("fields")?;
+                this.json.startArray()?;
+                for (k in 0..s.fields.count) {
+                    let field = ast.fields[ast.at(s.fields, k) as usize];
+                    this.node("field", field.start, field.end)?;
+                    this.doc(ast, field.attributes, field.start)?;
+                    this.attributes(ast, symbols, field.attributes)?;
+                    this.visibility(field.visibility)?;
+                    this.named(ast, symbols, field.name)?;
+                    this.key("type")?;
+                    this.typeNode(ast, symbols, field.typ)?;
+                    this.flag("inUnion", field.unionStart != none())?;
+                    this.end()?;
+                }
+                this.json.endArray()?;
+                this.key("functions")?;
+                this.functionList(ast, symbols, s.functions)?;
+                this.key("constants")?;
+                this.itemList(ast, symbols, s.constants)?;
+                this.key("drop")?;
+                if (s.dropBlock == none()) {
+                    this.json.nothing()?;
+                } else {
+                    this.node("drop", s.dropStart, ast.stmtSpans[s.dropBlock as usize].end)?;
+                    this.key("doc")?;
+                    if (s.hasDropDoc) {
+                        this.json.stringBytes(ast.textOf(s.dropDoc))?;
+                    } else {
+                        this.json.nothing()?;
+                    }
+                    this.key("body")?;
+                    this.stmt(ast, symbols, s.dropBlock)?;
+                    this.end()?;
+                }
+            }
+            ItemKind.Enum(variants, typeParameters, regionParameters) => {
+                this.named(ast, symbols, item.name)?;
+                this.typeParameters(ast, symbols, typeParameters, regionParameters)?;
+                this.key("variants")?;
+                this.json.startArray()?;
+                for (k in 0..variants.count) {
+                    let v = ast.variants[ast.at(variants, k) as usize];
+                    this.node("variant", v.start, v.end)?;
+                    this.doc(ast, emptyRange(), v.start)?;
+                    this.named(ast, symbols, v.name)?;
+                    this.flag("from", v.isFrom)?;
+                    this.key("payload")?;
+                    this.typeList(ast, symbols, v.payload)?;
+                    this.end()?;
+                }
+                this.json.endArray()?;
+            }
+            ItemKind.Interface(methods, typeParameters) => {
+                let parts = ast.partsOf(id);
+                this.named(ast, symbols, item.name)?;
+                this.typeParameters(ast, symbols, typeParameters, emptyRange())?;
+                this.key("supertraits")?;
+                this.typeList(ast, symbols, parts.supertraits)?;
+                this.key("functions")?;
+                this.functionList(ast, symbols, methods)?;
+                this.key("constants")?;
+                this.itemList(ast, symbols, parts.constants)?;
+                this.associatedTypes(ast, symbols, parts.types)?;
+            }
+            ItemKind.Impl(interfaceType, forType, functions, typeParameters, regionParameters) => {
+                let parts = ast.partsOf(id);
+                this.key("interface")?;
+                this.typeNode(ast, symbols, interfaceType)?;
+                this.key("type")?;
+                this.typeNode(ast, symbols, forType)?;
+                this.typeParameters(ast, symbols, typeParameters, regionParameters)?;
+                this.key("functions")?;
+                this.functionList(ast, symbols, functions)?;
+                this.key("constants")?;
+                this.itemList(ast, symbols, parts.constants)?;
+                this.associatedTypes(ast, symbols, parts.types)?;
+            }
+            ItemKind.InherentImpl(forType, functions, typeParameters, regionParameters, constants) => {
+                this.absent("interface")?;
+                this.key("type")?;
+                this.typeNode(ast, symbols, forType)?;
+                this.typeParameters(ast, symbols, typeParameters, regionParameters)?;
+                this.key("functions")?;
+                this.functionList(ast, symbols, functions)?;
+                this.key("constants")?;
+                this.itemList(ast, symbols, constants)?;
+                this.associatedTypes(ast, symbols, emptyRange())?;
+            }
+            ItemKind.Const(typ, value) => {
+                this.named(ast, symbols, item.name)?;
+                this.key("type")?;
+                this.optionalType(ast, symbols, typ)?;
+                this.key("value")?;
+                this.optionalExpr(ast, symbols, value)?;
+            }
+            ItemKind.Static(mutable, typ, value) => {
+                this.named(ast, symbols, item.name)?;
+                this.flag("mutable", mutable)?;
+                this.key("type")?;
+                this.optionalType(ast, symbols, typ)?;
+                this.key("value")?;
+                this.optionalExpr(ast, symbols, value)?;
+            }
+            ItemKind.ImportedEnum(typ) => {
+                this.named(ast, symbols, item.name)?;
+                this.key("type")?;
+                this.typeNode(ast, symbols, typ)?;
+            }
+        }
+        return this.end();
+    }
+
+    fn function(borrow mut this, ast: borrow Ast, symbols: borrow Interner, id: u32) -> Result<void, AllocError> {
+        let f = ast.functions[id as usize];
+        this.node("function", f.start, f.end)?;
+        this.key("doc")?;
+        if (f.hasDoc) {
+            this.json.stringBytes(ast.textOf(f.doc))?;
+        } else {
+            this.json.nothing()?;
+        }
+        this.attributes(ast, symbols, f.attributes)?;
+        this.visibility(f.visibility)?;
+        this.named(ast, symbols, f.name)?;
+        this.flag("async", f.isAsync)?;
+        this.flag("unsafe", f.isUnsafe)?;
+        this.flag("extern", f.isExtern)?;
+        this.typeParameters(ast, symbols, f.typeParameters, f.regionParameters)?;
+        this.key("receiver")?;
+        match (f.receiver) {
+            ReceiverKind.None => { this.json.nothing()?; }
+            _ => {
+                this.node("receiver", f.receiverStart, f.receiverEnd)?;
+                this.word("mode", match (f.receiver) {
+                    ReceiverKind.Borrow => "borrow",
+                    ReceiverKind.BorrowMut => "borrowMut",
+                    _ => "value",
+                })?;
+                this.end()?;
+            }
+        }
+        this.key("parameters")?;
+        this.json.startArray()?;
+        for (k in 0..f.parameters.count) {
+            let p = ast.parameters[ast.at(f.parameters, k) as usize];
+            this.node("parameter", p.start, p.end)?;
+            this.named(ast, symbols, p.name)?;
+            this.key("type")?;
+            this.typeNode(ast, symbols, p.typ)?;
+            this.end()?;
+        }
+        this.json.endArray()?;
+        this.flag("variadic", f.variadicStart != none())?;
+        this.key("returnType")?;
+        this.optionalType(ast, symbols, f.returnType)?;
+        this.key("body")?;
+        this.optionalStmt(ast, symbols, f.body)?;
+        this.key("expressionBody")?;
+        this.optionalExpr(ast, symbols, f.expressionBody)?;
+        return this.end();
+    }
+
+    // ---- Statements ----
+
+    fn optionalStmt(borrow mut this, ast: borrow Ast, symbols: borrow Interner, id: u32) -> Result<void, AllocError> {
+        if (id == none()) {
+            return this.json.nothing();
+        }
+        return this.stmt(ast, symbols, id);
+    }
+
+    fn stmt(borrow mut this, ast: borrow Ast, symbols: borrow Interner, id: u32) -> Result<void, AllocError> {
+        let span = ast.stmtSpans[id as usize];
+        match (ast.stmts[id as usize]) {
+            StmtNode.Block(statements) => {
+                this.node("block", span.start, span.end)?;
+                this.key("statements")?;
+                this.json.startArray()?;
+                for (k in 0..statements.count) {
+                    this.stmt(ast, symbols, ast.at(statements, k))?;
+                }
+                this.json.endArray()?;
+            }
+            StmtNode.Local(kind, name, typ, initializer) => {
+                this.node("local", span.start, span.end)?;
+                this.word("binding", match (kind) {
+                    LocalKind.Let => "let",
+                    LocalKind.Var => "var",
+                    LocalKind.Using => "using",
+                })?;
+                this.named(ast, symbols, name)?;
+                this.key("type")?;
+                this.optionalType(ast, symbols, typ)?;
+                this.key("value")?;
+                this.optionalExpr(ast, symbols, initializer)?;
+            }
+            StmtNode.LetElse(pattern, value, otherwise) => {
+                this.node("letElse", span.start, span.end)?;
+                this.key("pattern")?;
+                this.pattern(ast, symbols, pattern)?;
+                this.key("value")?;
+                this.expr(ast, symbols, value)?;
+                this.key("else")?;
+                this.stmt(ast, symbols, otherwise)?;
+            }
+            StmtNode.Defer(body) => {
+                this.node("defer", span.start, span.end)?;
+                this.key("body")?;
+                this.stmt(ast, symbols, body)?;
+            }
+            StmtNode.Match(scrutinee, arms) => {
+                this.node("match", span.start, span.end)?;
+                this.key("scrutinee")?;
+                this.expr(ast, symbols, scrutinee)?;
+                this.key("arms")?;
+                this.json.startArray()?;
+                for (k in 0..arms.count) {
+                    let arm = ast.matchArms[ast.at(arms, k) as usize];
+                    this.node("matchArm", arm.start, arm.end)?;
+                    this.key("pattern")?;
+                    this.pattern(ast, symbols, arm.pattern)?;
+                    this.key("guard")?;
+                    this.optionalExpr(ast, symbols, arm.guard)?;
+                    this.key("body")?;
+                    this.stmt(ast, symbols, arm.body)?;
+                    this.end()?;
+                }
+                this.json.endArray()?;
+            }
+            StmtNode.If(condition, then, otherwise) => {
+                this.node("if", span.start, span.end)?;
+                this.key("condition")?;
+                this.expr(ast, symbols, condition)?;
+                this.key("then")?;
+                this.stmt(ast, symbols, then)?;
+                this.key("else")?;
+                this.optionalStmt(ast, symbols, otherwise)?;
+            }
+            StmtNode.While(condition, body) => {
+                this.node("while", span.start, span.end)?;
+                this.key("condition")?;
+                this.expr(ast, symbols, condition)?;
+                this.key("body")?;
+                this.stmt(ast, symbols, body)?;
+            }
+            StmtNode.For(variable, first, last, body) => {
+                this.node("for", span.start, span.end)?;
+                this.key("variable")?;
+                this.identName(ast, symbols, variable)?;
+                this.key("variableSpan")?;
+                let v = ast.idents[variable as usize];
+                this.spanValue(v.start, v.end)?;
+                this.key("from")?;
+                this.expr(ast, symbols, first)?;
+                this.key("to")?;
+                this.optionalExpr(ast, symbols, last)?;
+                this.key("body")?;
+                this.stmt(ast, symbols, body)?;
+            }
+            StmtNode.Loop(body) => {
+                this.node("loop", span.start, span.end)?;
+                this.key("body")?;
+                this.stmt(ast, symbols, body)?;
+            }
+            StmtNode.Break => { this.node("break", span.start, span.end)?; }
+            StmtNode.Continue => { this.node("continue", span.start, span.end)?; }
+            StmtNode.Return(value) => {
+                this.node("return", span.start, span.end)?;
+                this.key("value")?;
+                this.optionalExpr(ast, symbols, value)?;
+            }
+            StmtNode.Assign(target, op, value) => {
+                this.node("assign", span.start, span.end)?;
+                this.key("target")?;
+                this.expr(ast, symbols, target)?;
+                this.word("operator", assignOpText(op))?;
+                this.key("value")?;
+                this.expr(ast, symbols, value)?;
+            }
+            StmtNode.Expression(e) => {
+                this.node("expression", span.start, span.end)?;
+                this.key("expression")?;
+                this.expr(ast, symbols, e)?;
+            }
+            StmtNode.Unsafe(body) => {
+                this.node("unsafe", span.start, span.end)?;
+                this.key("body")?;
+                this.stmt(ast, symbols, body)?;
+            }
+            StmtNode.Value(e) => {
+                this.node("value", span.start, span.end)?;
+                this.key("value")?;
+                this.expr(ast, symbols, e)?;
+            }
+        }
+        return this.end();
+    }
+
+    // ---- Expressions ----
+
+    fn optionalExpr(borrow mut this, ast: borrow Ast, symbols: borrow Interner, id: u32) -> Result<void, AllocError> {
+        if (id == none()) {
+            return this.json.nothing();
+        }
+        return this.expr(ast, symbols, id);
+    }
+
+    fn exprList(borrow mut this, ast: borrow Ast, symbols: borrow Interner, list: Range) -> Result<void, AllocError> {
+        this.json.startArray()?;
+        for (k in 0..list.count) {
+            this.expr(ast, symbols, ast.at(list, k))?;
+        }
+        return this.json.endArray();
+    }
+
+    /// `"operand": e`.
+    fn operand(borrow mut this, ast: borrow Ast, symbols: borrow Interner, e: u32) -> Result<void, AllocError> {
+        this.key("operand")?;
+        return this.expr(ast, symbols, e);
+    }
+
+    fn expr(borrow mut this, ast: borrow Ast, symbols: borrow Interner, id: u32) -> Result<void, AllocError> {
+        let span = ast.exprSpans[id as usize];
+        match (ast.exprs[id as usize]) {
+            ExprNode.IntLiteral(value, suffix) => {
+                this.node("integer", span.start, span.end)?;
+                let suffixText = intSuffixText(suffix);
+                var written = this.sourceText(span.start, span.end)?;
+                if (written.length >= suffixText.length()) {
+                    written.truncate(written.length - suffixText.length());
+                }
+                this.key("text")?;
+                this.json.stringBytes(written.view())?;
+                var digits = Vector<u8>.create();
+                appendDecimal(mut digits, value)?;
+                this.key("value")?;
+                this.json.stringBytes(digits.view())?;
+                this.suffix(suffixText)?;
+            }
+            ExprNode.FloatLiteral(digits, suffix) => {
+                this.node("float", span.start, span.end)?;
+                this.key("text")?;
+                this.json.stringBytes(ast.textOf(digits))?;
+                this.suffix(match (suffix) {
+                    FloatSuffix.F32 => "f32",
+                    FloatSuffix.F64 => "f64",
+                    FloatSuffix.None => "",
+                })?;
+            }
+            ExprNode.StringLiteral(value) => { this.literal("string", span, ast.textOf(value))?; }
+            ExprNode.CStringLiteral(value) => { this.literal("cString", span, ast.textOf(value))?; }
+            ExprNode.Interpolation(value) => { this.literal("interpolation", span, ast.textOf(value))?; }
+            ExprNode.CharLiteral(value) => {
+                var encoded = Vector<u8>.create();
+                appendUtf8(mut encoded, value)?;
+                this.literal("char", span, encoded.view())?;
+            }
+            ExprNode.BoolLiteral(value) => {
+                this.node("bool", span.start, span.end)?;
+                this.flag("value", value)?;
+            }
+            ExprNode.NullLiteral => { this.node("null", span.start, span.end)?; }
+            ExprNode.Name(name, typeArguments) => {
+                this.node("name", span.start, span.end)?;
+                this.key("name")?;
+                this.identName(ast, symbols, name)?;
+                this.key("typeArguments")?;
+                this.typeList(ast, symbols, typeArguments)?;
+            }
+            ExprNode.Paren(inner) => {
+                this.node("paren", span.start, span.end)?;
+                this.key("expression")?;
+                this.expr(ast, symbols, inner)?;
+            }
+            ExprNode.Unary(op, operand) => {
+                this.node("unary", span.start, span.end)?;
+                this.word("operator", match (op) {
+                    UnaryOp.Negate => "-",
+                    UnaryOp.Not => "!",
+                    UnaryOp.Complement => "~",
+                })?;
+                this.operand(ast, symbols, operand)?;
+            }
+            ExprNode.Binary(left, op, right) => {
+                this.node("binary", span.start, span.end)?;
+                this.word("operator", binaryOpText(op))?;
+                this.key("left")?;
+                this.expr(ast, symbols, left)?;
+                this.key("right")?;
+                this.expr(ast, symbols, right)?;
+            }
+            ExprNode.Cast(operand, typ) => {
+                this.node("cast", span.start, span.end)?;
+                this.operand(ast, symbols, operand)?;
+                this.key("type")?;
+                this.typeNode(ast, symbols, typ)?;
+            }
+            ExprNode.Call(callee, arguments) => {
+                this.node("call", span.start, span.end)?;
+                this.key("callee")?;
+                this.expr(ast, symbols, callee)?;
+                this.key("arguments")?;
+                this.exprList(ast, symbols, arguments)?;
+            }
+            ExprNode.Member(target, member) => {
+                this.node("member", span.start, span.end)?;
+                this.key("target")?;
+                this.expr(ast, symbols, target)?;
+                this.named(ast, symbols, member)?;
+                this.key("typeArguments")?;
+                this.typeList(ast, symbols, ast.typeArgumentsOfMember(member))?;
+            }
+            ExprNode.Error => { this.node("error", span.start, span.end)?; }
+            ExprNode.This => { this.node("this", span.start, span.end)?; }
+            ExprNode.Unsafe(inner) => {
+                this.node("unsafeExpression", span.start, span.end)?;
+                this.key("expression")?;
+                this.expr(ast, symbols, inner)?;
+            }
+            ExprNode.If(condition, then, otherwise) => {
+                this.node("ifExpression", span.start, span.end)?;
+                this.key("condition")?;
+                this.expr(ast, symbols, condition)?;
+                this.key("then")?;
+                this.expr(ast, symbols, then)?;
+                this.key("else")?;
+                this.expr(ast, symbols, otherwise)?;
+            }
+            ExprNode.Match(scrutinee, arms) => {
+                this.node("matchExpression", span.start, span.end)?;
+                this.key("scrutinee")?;
+                this.expr(ast, symbols, scrutinee)?;
+                this.key("arms")?;
+                this.json.startArray()?;
+                for (k in 0..arms.count) {
+                    let arm = ast.valueArms[ast.at(arms, k) as usize];
+                    this.node("valueArm", arm.start, arm.end)?;
+                    this.key("pattern")?;
+                    this.pattern(ast, symbols, arm.pattern)?;
+                    this.key("guard")?;
+                    this.optionalExpr(ast, symbols, arm.guard)?;
+                    this.key("value")?;
+                    this.expr(ast, symbols, arm.value)?;
+                    this.end()?;
+                }
+                this.json.endArray()?;
+            }
+            ExprNode.Closure(index) => {
+                let closure = ast.closures[index as usize];
+                this.node("closure", span.start, span.end)?;
+                this.flag("move", closure.isMove)?;
+                this.flag("async", closure.isAsync)?;
+                this.flag("trailing", closure.isTrailing)?;
+                this.key("parameters")?;
+                this.json.startArray()?;
+                for (k in 0..closure.parameters.count) {
+                    let p = ast.closureParameters[ast.at(closure.parameters, k) as usize];
+                    this.node("closureParameter", p.start, p.end)?;
+                    this.named(ast, symbols, p.name)?;
+                    this.key("type")?;
+                    this.optionalType(ast, symbols, p.typ)?;
+                    this.end()?;
+                }
+                this.json.endArray()?;
+                this.key("block")?;
+                this.optionalStmt(ast, symbols, closure.block)?;
+                this.key("expression")?;
+                this.optionalExpr(ast, symbols, closure.body)?;
+            }
+            ExprNode.Block(block) => {
+                this.node("blockExpression", span.start, span.end)?;
+                this.key("block")?;
+                this.stmt(ast, symbols, block)?;
+            }
+            ExprNode.Borrow(mutable, operand) => {
+                this.node("borrow", span.start, span.end)?;
+                this.flag("mutable", mutable)?;
+                this.operand(ast, symbols, operand)?;
+            }
+            ExprNode.Move(operand) => {
+                this.node("move", span.start, span.end)?;
+                this.operand(ast, symbols, operand)?;
+            }
+            ExprNode.Deref(operand) => {
+                this.node("deref", span.start, span.end)?;
+                this.operand(ast, symbols, operand)?;
+            }
+            ExprNode.MutArg(operand) => {
+                this.node("mutArgument", span.start, span.end)?;
+                this.operand(ast, symbols, operand)?;
+            }
+            ExprNode.StructLiteral(typeName, fields, typeArguments) => {
+                this.node("structLiteral", span.start, span.end)?;
+                this.named(ast, symbols, typeName)?;
+                this.key("typeArguments")?;
+                this.typeList(ast, symbols, typeArguments)?;
+                this.key("fields")?;
+                this.json.startArray()?;
+                for (k in 0..fields.count) {
+                    let field = ast.fieldInits[ast.at(fields, k) as usize];
+                    this.node("fieldInit", field.start, field.end)?;
+                    this.named(ast, symbols, field.name)?;
+                    this.key("value")?;
+                    this.expr(ast, symbols, field.value)?;
+                    this.end()?;
+                }
+                this.json.endArray()?;
+            }
+            ExprNode.ArrayLiteral(elements) => {
+                this.node("array", span.start, span.end)?;
+                this.key("elements")?;
+                this.exprList(ast, symbols, elements)?;
+            }
+            ExprNode.ArrayIndexed(pairs) => {
+                this.node("arrayIndexed", span.start, span.end)?;
+                this.key("indexes")?;
+                this.json.startArray()?;
+                var k: u32 = 0;
+                while (k + 1 < pairs.count) {
+                    this.expr(ast, symbols, ast.at(pairs, k))?;
+                    k += 2;
+                }
+                this.json.endArray()?;
+                this.key("values")?;
+                this.json.startArray()?;
+                k = 1;
+                while (k < pairs.count) {
+                    this.expr(ast, symbols, ast.at(pairs, k))?;
+                    k += 2;
+                }
+                this.json.endArray()?;
+            }
+            ExprNode.ArrayRepeat(value, count) => {
+                this.node("arrayRepeat", span.start, span.end)?;
+                this.key("value")?;
+                this.expr(ast, symbols, value)?;
+                this.key("count")?;
+                this.expr(ast, symbols, count)?;
+            }
+            ExprNode.Index(target, index) => {
+                this.node("index", span.start, span.end)?;
+                this.key("target")?;
+                this.expr(ast, symbols, target)?;
+                this.key("index")?;
+                this.expr(ast, symbols, index)?;
+            }
+            ExprNode.Slice(target, low, high) => {
+                this.node("slice", span.start, span.end)?;
+                this.key("target")?;
+                this.expr(ast, symbols, target)?;
+                this.key("low")?;
+                this.optionalExpr(ast, symbols, low)?;
+                this.key("high")?;
+                this.optionalExpr(ast, symbols, high)?;
+            }
+            ExprNode.Try(operand) => {
+                this.node("try", span.start, span.end)?;
+                this.operand(ast, symbols, operand)?;
+            }
+            ExprNode.Unwrap(operand) => {
+                this.node("unwrap", span.start, span.end)?;
+                this.operand(ast, symbols, operand)?;
+            }
+            ExprNode.Await(operand) => {
+                this.node("await", span.start, span.end)?;
+                this.operand(ast, symbols, operand)?;
+            }
+            ExprNode.Is(operand, pattern) => {
+                this.node("is", span.start, span.end)?;
+                this.operand(ast, symbols, operand)?;
+                this.key("pattern")?;
+                this.pattern(ast, symbols, pattern)?;
+            }
+        }
+        return this.end();
+    }
+
+    /// A string, C string, interpolation or character literal: its value.
+    fn literal(borrow mut this, kind: StringView, span: Span, value: Slice<u8>) -> Result<void, AllocError> {
+        this.node(kind, span.start, span.end)?;
+        this.key("value")?;
+        return this.json.stringBytes(value);
+    }
+
+    /// `"suffix": "u8"`, or null for none.
+    fn suffix(borrow mut this, text: StringView) -> Result<void, AllocError> {
+        this.key("suffix")?;
+        if (text.length() == 0) {
+            return this.json.nothing();
+        }
+        return this.json.string(text);
+    }
+
+    /// The source's bytes from `start` to `end`.
+    fn sourceText(borrow this, start: u32, end: u32) -> Result<Vector<u8>, AllocError> {
+        let from = if ((start as usize) > this.text.length) this.text.length else start as usize;
+        let to = if ((end as usize) > this.text.length) this.text.length else if (end < start) from else end as usize;
+        return copyBytes(this.text[from..to]);
+    }
+
+    // ---- Patterns ----
+
+    fn pattern(borrow mut this, ast: borrow Ast, symbols: borrow Interner, id: u32) -> Result<void, AllocError> {
+        let span = ast.patternSpans[id as usize];
+        match (ast.patterns[id as usize]) {
+            PatternNode.Wildcard => { this.node("wildcardPattern", span.start, span.end)?; }
+            PatternNode.Null => { this.node("nullPattern", span.start, span.end)?; }
+            PatternNode.Literal(literal) => {
+                this.node("literalPattern", span.start, span.end)?;
+                this.key("value")?;
+                this.expr(ast, symbols, literal)?;
+            }
+            PatternNode.Variant(path, hasBindings, bindings) => {
+                this.node("variantPattern", span.start, span.end)?;
+                this.key("path")?;
+                this.qualified(ast, symbols, path)?;
+                this.flag("parentheses", hasBindings)?;
+                this.key("bindings")?;
+                this.json.startArray()?;
+                for (k in 0..bindings.count) {
+                    let b = ast.bindings[ast.at(bindings, k) as usize];
+                    if (b.nested != none()) {
+                        this.pattern(ast, symbols, b.nested)?;
+                    } else if (b.name == none()) {
+                        this.nodeWithoutSpan("wildcardPattern")?;
+                        this.end()?;
+                    } else {
+                        let i = ast.idents[b.name as usize];
+                        this.node("bindingPattern", i.start, i.end)?;
+                        this.named(ast, symbols, b.name)?;
+                        this.flag("mutable", b.mutable)?;
+                        this.end()?;
+                    }
+                }
+                this.json.endArray()?;
+            }
+            PatternNode.Or(alternatives) => {
+                this.node("orPattern", span.start, span.end)?;
+                this.key("alternatives")?;
+                this.patternList(ast, symbols, alternatives)?;
+            }
+            PatternNode.Range(low, high, inclusive) => {
+                this.node("rangePattern", span.start, span.end)?;
+                this.key("low")?;
+                this.expr(ast, symbols, low)?;
+                this.key("high")?;
+                this.expr(ast, symbols, high)?;
+                this.flag("inclusive", inclusive)?;
+            }
+            PatternNode.At(name, inner) => {
+                this.node("atPattern", span.start, span.end)?;
+                this.named(ast, symbols, name)?;
+                this.key("pattern")?;
+                this.pattern(ast, symbols, inner)?;
+            }
+            PatternNode.Binding(name, mutable) => {
+                this.node("bindingPattern", span.start, span.end)?;
+                this.named(ast, symbols, name)?;
+                this.flag("mutable", mutable)?;
+            }
+            PatternNode.Slice(items) => {
+                this.node("slicePattern", span.start, span.end)?;
+                this.key("items")?;
+                this.patternList(ast, symbols, items)?;
+            }
+            PatternNode.Rest(name) => {
+                this.node("restPattern", span.start, span.end)?;
+                this.named(ast, symbols, name)?;
+            }
+            PatternNode.Struct(path, fields, hasRest) => {
+                this.node("structPattern", span.start, span.end)?;
+                this.key("path")?;
+                this.qualified(ast, symbols, path)?;
+                this.key("fields")?;
+                this.json.startArray()?;
+                for (k in 0..fields.count) {
+                    let b = ast.bindings[ast.at(fields, k) as usize];
+                    let i = ast.idents[b.name as usize];
+                    let end = if (b.nested != none()) ast.patternSpans[b.nested as usize].end else i.end;
+                    this.node("fieldPattern", i.start, end)?;
+                    this.named(ast, symbols, b.name)?;
+                    this.flag("mutable", b.mutable)?;
+                    this.key("pattern")?;
+                    if (b.nested != none()) {
+                        this.pattern(ast, symbols, b.nested)?;
+                    } else {
+                        this.json.nothing()?;
+                    }
+                    this.end()?;
+                }
+                this.json.endArray()?;
+                this.flag("rest", hasRest)?;
+            }
+        }
+        return this.end();
+    }
+
+    fn patternList(
+        borrow mut this,
+        ast: borrow Ast,
+        symbols: borrow Interner,
+        list: Range,
+    ) -> Result<void, AllocError> {
+        this.json.startArray()?;
+        for (k in 0..list.count) {
+            this.pattern(ast, symbols, ast.at(list, k))?;
+        }
+        return this.json.endArray();
+    }
+
+    // ---- Types ----
+
+    fn optionalType(borrow mut this, ast: borrow Ast, symbols: borrow Interner, id: u32) -> Result<void, AllocError> {
+        if (id == none()) {
+            return this.json.nothing();
+        }
+        return this.typeNode(ast, symbols, id);
+    }
+
+    fn typeList(borrow mut this, ast: borrow Ast, symbols: borrow Interner, list: Range) -> Result<void, AllocError> {
+        this.json.startArray()?;
+        for (k in 0..list.count) {
+            this.typeNode(ast, symbols, ast.at(list, k))?;
+        }
+        return this.json.endArray();
+    }
+
+    fn typeNode(borrow mut this, ast: borrow Ast, symbols: borrow Interner, id: u32) -> Result<void, AllocError> {
+        let span = ast.typeSpans[id as usize];
+        match (ast.types[id as usize]) {
+            TypeNode.Named(name) => {
+                this.node("namedType", span.start, span.end)?;
+                this.key("name")?;
+                this.qualified(ast, symbols, name)?;
+                this.key("arguments")?;
+                this.json.startArray()?;
+                this.json.endArray()?;
+            }
+            TypeNode.Generic(name, arguments) => {
+                this.node("namedType", span.start, span.end)?;
+                this.key("name")?;
+                this.qualified(ast, symbols, name)?;
+                this.key("arguments")?;
+                this.typeList(ast, symbols, arguments)?;
+            }
+            TypeNode.Missing => { this.node("missingType", span.start, span.end)?; }
+            TypeNode.FunctionPointer(abi, parameters, result, attributes) => {
+                this.node("functionPointerType", span.start, span.end)?;
+                this.key("abi")?;
+                this.json.stringBytes(ast.textOf(abi))?;
+                this.attributes(ast, symbols, attributes)?;
+                this.key("parameters")?;
+                this.typeList(ast, symbols, parameters)?;
+                this.key("result")?;
+                this.optionalType(ast, symbols, result)?;
+            }
+            TypeNode.Function(attributes, parameters, result) => {
+                this.node("functionType", span.start, span.end)?;
+                this.attributes(ast, symbols, attributes)?;
+                this.key("parameters")?;
+                this.typeList(ast, symbols, parameters)?;
+                this.key("result")?;
+                this.optionalType(ast, symbols, result)?;
+            }
+            TypeNode.Pointer(mutable, pointee) => {
+                this.node("pointerType", span.start, span.end)?;
+                this.flag("mutable", mutable)?;
+                this.key("pointee")?;
+                this.typeNode(ast, symbols, pointee)?;
+            }
+            TypeNode.Dyn(interfaceType, mutable, marker) => {
+                this.node("dynType", span.start, span.end)?;
+                this.key("interface")?;
+                this.typeNode(ast, symbols, interfaceType)?;
+                this.flag("mutable", mutable)?;
+                this.key("marker")?;
+                if (marker == 1) {
+                    this.json.string("Send")?;
+                } else if (marker == 2) {
+                    this.json.string("Share")?;
+                } else {
+                    this.json.nothing()?;
+                }
+            }
+            TypeNode.Optional(inner) => {
+                this.node("optionalType", span.start, span.end)?;
+                this.key("inner")?;
+                this.typeNode(ast, symbols, inner)?;
+            }
+            TypeNode.Array(element, length) => {
+                this.node("arrayType", span.start, span.end)?;
+                this.key("element")?;
+                this.typeNode(ast, symbols, element)?;
+                this.key("length")?;
+                this.expr(ast, symbols, length)?;
+            }
+            TypeNode.Reference(mutable, hasSources, sources, pointee) => {
+                this.node("referenceType", span.start, span.end)?;
+                this.flag("mutable", mutable)?;
+                this.key("sources")?;
+                if (hasSources) {
+                    this.json.startArray()?;
+                    for (k in 0..sources.count) {
+                        this.identName(ast, symbols, ast.at(sources, k))?;
+                    }
+                    this.json.endArray()?;
+                } else {
+                    this.json.nothing()?;
+                }
+                this.key("pointee")?;
+                this.typeNode(ast, symbols, pointee)?;
+            }
+            TypeNode.Constant(value) => {
+                this.node("constantType", span.start, span.end)?;
+                this.key("value")?;
+                this.expr(ast, symbols, value)?;
+            }
+        }
+        return this.end();
+    }
+}
+
+/// The document of `parse --dump-ast=json`, and whether the files have errors.
+struct SyntaxTrees {
+    json: Vector<u8>;
+    hasErrors: bool;
+}
+
+/// `sources` parsed, as the document of `parse --dump-ast=json` (ADR 0393, tooling.md §13): each file's tree, or null
+/// if it has a syntax error, with `tests[k]` whether file k is a test file, then every diagnostic (§5.1's form).
+fn syntaxTreesJson(sources: borrow Vector<SourceText>, tests: borrow Vector<bool>) -> Result<SyntaxTrees, AllocError> {
+    var front = Frontend.create();
+    var tree = AstJson.create();
+    appendText(mut tree.json.out, "{\"version\":1,\"files\":[")?;
+    for (i in 0..sources.length) {
+        let source = borrow sources[i];
+        let file = truncate<u32>(i);
+        let errorsBefore = front.diagnostics.count(true);
+        let lexed = lex(source.text.view(), file, mut front.symbols, mut front.diagnostics)?;
+        tree.startFile(source, lexed)?;
+        front = parseFile(file, lexed, front)?;
+        tree.json.startObject()?;
+        tree.json.name("file")?;
+        tree.json.stringBytes(source.shownPath())?;
+        if (source.package.length > 0) {
+            tree.json.name("package")?;
+            tree.json.stringBytes(source.package.view())?;
+        }
+        tree.json.name("role")?;
+        tree.json.string(if (i < tests.length && tests[i]) "test" else "source")?;
+        tree.json.name("tree")?;
+        if (front.diagnostics.count(true) != errorsBefore) {
+            tree.json.nothing()?;
+        } else {
+            tree.unit(front.ast, front.symbols, front.ast.units[i])?;
+        }
+        tree.json.endObject()?;
+    }
+    tree.json.endArray()?;
+    tree.json.name("diagnostics")?;
+    tree.json.startArray()?;
+    for (d in front.diagnostics.items.view()) {
+        writeJsonDiagnostic(mut tree.json, d, sources)?;
+    }
+    tree.json.endArray()?;
+    tree.json.endObject()?;
+    return Ok(SyntaxTrees { json: tree.json.out, hasErrors: front.diagnostics.hasErrors() });
+}

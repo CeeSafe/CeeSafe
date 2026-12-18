@@ -74,6 +74,7 @@
 - [struct DesktopPicture](#struct-desktoppicture)
 - [struct DesktopInput](#struct-desktopinput)
 - [struct SystemClipboard](#struct-systemclipboard)
+- [interface AppendAscii](#interface-appendascii)
 - [struct TextAppend](#struct-textappend)
 - [struct TextAppender](#struct-textappender)
 - [struct ByteAppend](#struct-byteappend)
@@ -115,6 +116,9 @@
 - [enum ConsoleStream](#enum-consolestream)
 - [struct ZoneName](#struct-zonename)
 - [struct UnixTime](#struct-unixtime)
+- [interface TimeZone](#interface-timezone)
+- [struct FixedZone](#struct-fixedzone)
+- [struct SystemZone](#struct-systemzone)
 - [struct Clock](#struct-clock)
 - [struct Random](#struct-random)
 - [struct IsolationReport](#struct-isolationreport)
@@ -4183,6 +4187,16 @@ public fn clear(borrow mut this)
 The clipboard emptied.
 Safety: the runtime only asks the system.
 
+## interface AppendAscii
+
+```ceesafe
+public interface AppendAscii {
+    fn appendAscii(borrow mut this, b: u8) -> Result<void, AllocError>;
+}
+```
+
+`s.appendAscii(b)` on a `String` (ADR 0391 §2.3): one ASCII character, given as its byte.
+
 ## struct TextAppend
 
 ```ceesafe
@@ -6116,6 +6130,7 @@ two of minutes, `+0300`, `-0500`, `+0530`, `+0000` for 0; seconds are dropped. G
 ## struct UnixTime
 
 ```ceesafe
+@derive(Equal)
 public struct UnixTime {
     public seconds: i64;
     public nanoseconds: u32;
@@ -6132,6 +6147,193 @@ public fn millis(borrow this) -> i64
 ```
 
 The milliseconds since 1970, rounded toward minus infinity (the nanoseconds are never negative).
+
+### UnixTime.compare
+
+```ceesafe
+public fn compare(borrow this, other: UnixTime) -> i32
+```
+
+Negative, zero or positive as this instant is before, the same as or after `other` (ADR 0390 §2.5).
+
+### UnixTime.plusSeconds
+
+```ceesafe
+public fn plusSeconds(borrow this, n: i64) -> UnixTime
+```
+
+The instant `n` seconds later (earlier, negative). Panics on `i64` overflow, as `+` does.
+
+### UnixTime.plusNanoseconds
+
+```ceesafe
+public fn plusNanoseconds(borrow this, n: i64) -> UnixTime
+```
+
+The instant `n` nanoseconds later (earlier, negative). Panics on `i64` overflow, as `+` does.
+
+### UnixTime.utc
+
+```ceesafe
+public fn utc(borrow this) -> OffsetDateTime?
+```
+
+This instant in UTC (ADR 0390 §2.5), or null when its date leaves the years -9999 to 9999 or its nanoseconds
+are over 999,999,999: a `UnixTime` may come from a file or the network, and be any `i64`.
+
+### UnixTime.local
+
+```ceesafe
+public fn local(borrow this) -> OffsetDateTime?
+```
+
+This instant at the system's local offset for it (`Clock.localOffset`), or null as `utc`.
+
+### UnixTime.withOffset
+
+```ceesafe
+public fn withOffset(borrow this, offsetSeconds: i32) -> OffsetDateTime?
+```
+
+This instant at `offsetSeconds` east of UTC, or null as `utc`, or for an offset of a day or more.
+
+### UnixTime.inZone
+
+```ceesafe
+public fn inZone<Z: TimeZone>(borrow this, zone: borrow Z) -> OffsetDateTime?
+```
+
+This instant in `zone`, at the offset the zone has then, or null as `utc`.
+
+### UnixTime.of
+
+```ceesafe
+public fn of(x: OffsetDateTime) -> UnixTime
+```
+
+The instant `x` names.
+
+### UnixTime.parseRfc3339
+
+```ceesafe
+public fn parseRfc3339(text: StringView) -> UnixTime?
+```
+
+The instant an RFC 3339 `date-time` names (`OffsetDateTime.parseRfc3339`), or null.
+
+### UnixTime.display
+
+```ceesafe
+fn display<S: TextSink>(borrow this, out: borrow mut S, spec: FormatSpec)
+```
+
+Implements `Display`.
+
+## interface TimeZone
+
+```ceesafe
+public interface TimeZone {
+    fn offsetAt(borrow this, at: UnixTime) -> i32;
+    fn resolve(borrow this, local: DateTime) -> OffsetDateTime? {
+        let wall = local.secondsSinceEpochAsUtc();
+        let nanos = local.time.nanosecond();
+        // The offsets in effect a day either side of `local`, read as UTC, bound the ones that can apply to it.
+        let before = this.offsetAt(UnixTime { seconds: wall - 86400, nanoseconds: 0 }) as i64;
+        let after = this.offsetAt(UnixTime { seconds: wall + 86400, nanoseconds: 0 }) as i64;
+        let around = this.offsetAt(UnixTime { seconds: wall, nanoseconds: 0 }) as i64;
+        // Each candidate offset gives an instant; it is valid when the zone has that offset then.
+        let first = if (before < after) after else before; // the larger offset gives the earlier instant
+        let second = if (before < after) before else after;
+        let candidates = [first, around, second];
+        for (k in 0..3usize) {
+            let offset = candidates[k];
+            let instant = wall - offset;
+            if ((this.offsetAt(UnixTime { seconds: instant, nanoseconds: nanos }) as i64) == offset) {
+                return OffsetDateTime.of(local, truncate<i32>(offset));
+            }
+        }
+        // A gap: no offset fits. The instant at the offset before the gap is the wall time moved forward by its length,
+        // shown at the offset after it.
+        let instant = wall - second.min(first).min(around);
+        let shown = this.offsetAt(UnixTime { seconds: instant, nanoseconds: nanos });
+        return OffsetDateTime.fromUnix(instant, nanos, shown);
+    }
+}
+```
+
+A time zone (ADR 0390 §2.6): the offset its clocks have from UTC at each instant. `FixedZone` and `SystemZone`
+here; a tz database's zone is one more.
+
+## struct FixedZone
+
+```ceesafe
+@derive(Equal)
+public struct FixedZone
+```
+
+A zone whose offset never changes: UTC, or `+03:00` (ADR 0390 §2.6).
+
+### FixedZone.utc
+
+```ceesafe
+public fn utc() -> FixedZone
+```
+
+UTC, offset 0.
+
+### FixedZone.of
+
+```ceesafe
+public fn of(seconds: i32) -> FixedZone?
+```
+
+`seconds` east of UTC, or null for a day or more either way.
+
+### FixedZone.offsetSeconds
+
+```ceesafe
+public fn offsetSeconds(borrow this) -> i32
+```
+
+Its offset, in seconds east of UTC.
+
+### FixedZone.offsetAt
+
+```ceesafe
+fn offsetAt(borrow this, at: UnixTime) -> i32
+```
+
+### FixedZone.resolve
+
+```ceesafe
+fn resolve(borrow this, local: DateTime) -> OffsetDateTime?
+```
+
+Implements `TimeZone`.
+
+## struct SystemZone
+
+```ceesafe
+public struct SystemZone
+```
+
+The system's time zone, as `Clock.localOffset` reads it (ADR 0390 §2.6): UTC in the interpreter.
+
+### SystemZone.create
+
+```ceesafe
+public fn create() -> SystemZone
+```
+
+The system's zone.
+
+### SystemZone.offsetAt
+
+```ceesafe
+fn offsetAt(borrow this, at: UnixTime) -> i32
+```
+
+Implements `TimeZone`.
 
 ## struct Clock
 
@@ -6159,6 +6361,22 @@ public fn unixMillis() -> i64
 ```
 
 Now, in milliseconds since 1970.
+
+### Clock.utcNow
+
+```ceesafe
+public fn utcNow() -> OffsetDateTime
+```
+
+Now in UTC (ADR 0390 §2.5). Panics if the system's clock is outside the years -9999 to 9999.
+
+### Clock.localNow
+
+```ceesafe
+public fn localNow() -> OffsetDateTime
+```
+
+Now at the system's local offset (ADR 0390 §2.5). Panics as `utcNow`.
 
 ### Clock.set
 

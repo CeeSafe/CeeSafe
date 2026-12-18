@@ -1,0 +1,13 @@
+// Forms the corpus's parse-pass and run-pass programs do not have (ADR 0393; tools/ast_json_check.py).
+
+extern "C" {
+    /// A C enum, imported.
+    enum mode: u32;
+
+    fn abs(x: i32) -> i32;
+}
+
+fn main() {
+    let a = [0: 1, 2: 3];
+    Console.writeLine(a[2]);
+}

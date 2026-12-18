@@ -1,0 +1,51 @@
+// ADR 0391 §2.2: `isNaN`, `isInfinite` and `isFinite` on `f32` and `f64`, tests of the bits.
+fn classes64(x: f64) {
+    let nan = x.isNaN();
+    let infinite = x.isInfinite();
+    let finite = x.isFinite();
+    Console.writeLine($"{nan} {infinite} {finite}");
+}
+
+fn classes32(x: f32) {
+    let nan = x.isNaN();
+    let infinite = x.isInfinite();
+    let finite = x.isFinite();
+    Console.writeLine($"{nan} {infinite} {finite}");
+}
+
+fn main() {
+    let zero: f64 = 0.0;
+    let infinity = 1.0 / zero;
+    let nan = zero / zero;
+    classes64(zero);
+    classes64(-zero);
+    classes64(f64.fromBits(1)); // the smallest subnormal
+    classes64(f64.fromBits(0x7FEFFFFFFFFFFFFF)); // the largest finite
+    classes64(infinity);
+    classes64(-infinity);
+    classes64(nan);
+    classes64(f64.fromBits(0xFFF0000000000001)); // a negative NaN with a payload
+    let zero32: f32 = 0.0;
+    classes32(zero32);
+    classes32(f32.fromBits(1));
+    classes32(f32.fromBits(0x7F7FFFFF));
+    classes32(1.0 / zero32);
+    classes32(-1.0 / zero32);
+    classes32(zero32 / zero32);
+    classes32(f32.fromBits(0x7F800001));
+}
+// expect-stdout: false false true
+// expect-stdout: false false true
+// expect-stdout: false false true
+// expect-stdout: false false true
+// expect-stdout: false true false
+// expect-stdout: false true false
+// expect-stdout: true false false
+// expect-stdout: true false false
+// expect-stdout: false false true
+// expect-stdout: false false true
+// expect-stdout: false false true
+// expect-stdout: false true false
+// expect-stdout: false true false
+// expect-stdout: true false false
+// expect-stdout: true false false

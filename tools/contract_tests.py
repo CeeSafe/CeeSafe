@@ -23,7 +23,7 @@
   making a photo smaller (tools/image_check.py, ADR 0266),
   printing a PDF
   (tools/print_check.py, ADR 0178), C's allocations (tools/foreign_alloc_check.py), task frame
-  stacks (tools/frame_stack_check.py), allocation counting (tools/alloc_counting_check.py), embedding in a C host
+  stacks (tools/frame_stack_check.py), shallow frame types (tools/frame_rooms_check.py, ADR 0395), allocation counting (tools/alloc_counting_check.py), embedding in a C host
   (tools/embed_check.py, ADR 0088), the
   cancellation wake count (tools/wake_check.py), `ceesafec test` on its fixture (tools/test_command_check.py),
   the collection
@@ -231,6 +231,7 @@ def main():
             ("window", py + [f"{HERE}/window_check.py", "--compiler", cee]),
             ("foreign alloc", py + [f"{HERE}/foreign_alloc_check.py", "--compiler", cee]),
             ("frame stacks", py + [f"{HERE}/frame_stack_check.py", "--compiler", cee]),
+            ("frame rooms", py + [f"{HERE}/frame_rooms_check.py", "--compiler", cee]),  # ADR 0395
             ("alloc counting", py + [f"{HERE}/alloc_counting_check.py", "--compiler", cee]),
             ("embedding", py + [f"{HERE}/embed_check.py", "--compiler", cee]),
             ("wakes", py + [f"{HERE}/wake_check.py", "--compiler", cee]),

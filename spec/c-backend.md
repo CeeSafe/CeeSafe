@@ -38,6 +38,16 @@ Status: Milestone 0 proposal. Applies from M1. CosmoOS-specific flags are covere
   - **A whole array** read from or written to any of these is copied as bytes: `cee_read_unaligned(A, p)`, and a
     typed local of the array struct `A` copied with `ceesafe_mem_copy`.
 
+  - **An awaited frame in its room** (ADR 0395, §3a) is an `unsigned char` array reached as `struct ceeAF_<G>`, and
+    only so: the child's initialiser stores its frame before anything reads it, and a later await at the same bytes
+    stores its own first, so a room's bytes are never read as a type other than the one last stored in them. In
+    allocated storage (a spawned or set child, a stacked or boxed frame) that is C11 6.5p6's effective type. In
+    declared storage (inside `Async.run`'s root frame, a local) C11 6.5p7 by its letter does not allow reading a
+    declared character array through another type. This is what an arena over a static buffer does, and what a frame
+    from an allocator over an array (`Async.boxed`) did before. gcc and clang let a struct with a character-array
+    member hold any type, and they do not order a store against an earlier access by its type. A conforming root
+    would cost an allocation for each `Async.run`, or `may_alias`, which this paragraph refuses for arrays.
+
   gcc 14 at `-O2` on Debian 13 had read and written C array members reached as the array struct as zeros (0.95.11);
   0.95.13 compiled with `-fno-strict-aliasing` until this was in place.
 - **No floating-point contraction or fast-math** (M11 G7, type-system.md §35.6). `rt.h` turns contraction off where
@@ -49,9 +59,15 @@ Status: Milestone 0 proposal. Applies from M1. CosmoOS-specific flags are covere
   function with no code (gcc 15.2 and 15.3, x86-64), and a program has no way to see that coming.
 - **No devirtualization analysis under gcc.** `rt.h` turns `-fdevirtualize` off with `#pragma GCC optimize` for gcc
   (not clang). The pass is for C++'s virtual calls, which C has none of, so it finds nothing to do; but at `-O2` its
-  analysis walks the type of each pointer argument field by field along every path, and an async function's frame
-  holds the frames it awaits by value (§3a), so a web server's test program spent most of an hour in it
-  (CeeSafe/laravel, CEESAFE_GAPS.md).
+  analysis walks the type of each pointer argument field by field along every path. Before ADR 0395 an async
+  function's frame held the frames it awaits by value, so a web server's test program spent most of an hour in it
+  (CeeSafe/laravel, CEESAFE_GAPS.md). Frames are shallow now (§3a), and the pragma stays: it costs nothing in C and
+  covers a data type nested deeply for another reason.
+- **Shallow types for gcc's stack protector** (ADR 0395). Under `-fstack-protector-strong`, Ubuntu's default, gcc
+  classifies each local by walking its type along every path. So no C type the backend writes grows with the await
+  tree: a frame holds the frames it embeds as rooms of bytes (§3a), not as members of their types, and a root frame
+  `cee_root` is as shallow as any frame. The Laravel port's test program (930,000 lines of C) compiles at `-O2` with
+  the stack protector in about three minutes, where it took hours.
 - **No compiler-rt / libgcc.** CosmoOS links no builtins library, so generated code
   must never need one. That rules out `__int128` division, `long double` arithmetic,
   16-byte atomics and, in AArch64 userland, outline-atomic helpers (to be verified in C1;
@@ -605,14 +621,21 @@ struct ceeAF_<F> {
     /* the parameters, then every local, as fields named like the locals (v_<name>_<n>, t_<n>) */
     /* a scope's struct, one field per scope */
     /* the result, if F's result type is not void: R cee_result; */
-    /* last, the waiting storage: union { struct ceeAF_<G> cee_a<k>; …; } cee_u; one member per suspension point */
+    /* last, the waiting storage: union { <room for G> cee_a<k>; …; } cee_u; one member per suspension point */
 };
 static void ceeAI_<F>(struct ceeAF_<F> *cee_frame, /* the parameters */);  /* zeroes the frame up to cee_u, stores the arguments */
 static bool ceeAR_<F>(struct ceeAF_<F> *cee_frame);  /* runs F until it returns (true) or suspends (false) */
 static bool ceeAT_<F>(void *frame);                  /* ceeAR_<F> as the runtime calls it */
 ```
 
-- **Frames are emitted child-first,** so a frame that embeds another's follows it. A cycle cannot occur: an await on a
+- **An awaited frame is held as a room** (ADR 0395): `_Alignas(struct ceeAF_<G>) unsigned char
+  cee_a<k>[sizeof(struct ceeAF_<G>)]`, with the frame's size and alignment, and reached as `((struct ceeAF_<G> *)(void
+  *)cee_frame->cee_u.cee_a<k>)`. The same is true of a join's children `f0` and `f1` and of a frame through `dyn`'s
+  members `i_<T.m>`. So every frame and join is laid out byte for byte as it would be with the frames embedded, while
+  no frame's C type contains another frame: a frame's field paths are those of its own fields, however deep the await
+  tree is (§1, gcc's stack protector). `tools/frame_rooms_check.py` holds the backend to it.
+- **Frames are emitted child-first,** so a frame that embeds another's follows it (a room needs its child's `sizeof`
+  and `_Alignof`). A cycle cannot occur: an await on a
   cycle of the await graph is **stacked** (ADR 0056; its NIR role `taskStacked`), and its awaiter's union member is a
   pointer `struct ceeAF_<C> *cee_a<k>`, which needs only the struct's name. The await sets it to
   `ceesafe_async_stack_push(sizeof(struct ceeAF_<C>), _Alignof(struct ceeAF_<C>))`, starts and resumes the callee
@@ -649,11 +672,11 @@ static bool ceeAT_<F>(void *frame);                  /* ceeAR_<F> as the runtime
 - **An awaited call** `dest = G(args…)`, suspension point k, is
 
   ```c
-  ceeAI_<G>(&cee_frame->cee_a<k>, args…);
+  ceeAI_<G>(((struct ceeAF_<G> *)(void *)cee_frame->cee_u.cee_a<k>), args…);
   cee_frame->cee_state = k;
   cee_resume_<k>:
-  if (!ceeAR_<G>(&cee_frame->cee_a<k>)) return false;
-  dest = cee_frame->cee_a<k>.cee_result;
+  if (!ceeAR_<G>(((struct ceeAF_<G> *)(void *)cee_frame->cee_u.cee_a<k>))) return false;
+  dest = ((struct ceeAF_<G> *)(void *)cee_frame->cee_u.cee_a<k>)->cee_result;
   ```
 - **`Async.park()`** is `cee_frame->cee_state = k; return false; cee_resume_<k>: ;`.
 - **`return e`** stores `cee_frame->cee_result = e` and returns `true`. Drop elaboration has already dropped the
@@ -699,8 +722,8 @@ static bool ceeAT_<F>(void *frame);                  /* ceeAR_<F> as the runtime
   bound closure is an awaited call of the async closure's body, its frame a member of the instance's union.
 - **Calls through `dyn`** (ADR 0036). An async method `m` in slot `k` of a dyn type `D…` has its own frame,
   `struct ceeAF_dyn_<D…>_m<k>`: `cee_state` (always 0, for the debugger), `cee_resume`, the resume adapter of the
-  receiver's method, `cee_size`, the result, then the union `cee_impl` with one member `i_<T.m>` for the method of
-  every type coerced to the dyn type (and `cee_none`, so it is never empty). Its `ceeAI_` calls the table's entry,
+  receiver's method, `cee_size`, the result, then the union `cee_impl` with one member `i_<T.m>`, a room for the
+  method's frame, for every type coerced to the dyn type (and `cee_none`, so it is never empty). Its `ceeAI_` calls the table's entry,
   `x.vt->m<k>(frame, x.data, args…)`. The entry `ceeVT_<T>_<D…>_<k>` stores `ceeVT_…_<k>_r` and the size, then
   starts `T.m` in its member. `ceeAR_` calls `cee_resume`, which resumes `T.m` and, once it returns, copies its result
   into the frame. So an await, `Async.run` and `Async.boxed` lower as for a direct call. `Async.boxed` allocates the
@@ -708,7 +731,7 @@ static bool ceeAT_<F>(void *frame);                  /* ceeAR_<F> as the runtime
   every impl's, and its size and the union's offset are asserted; `--explain-frames` reports it at each await.
 - **Joins.** `race` or `all` at `site` is a field `struct ceeAJ_<site> cee_j<site>` of the awaiting frame: the
   runtime's `ceesafe_scope`, `first` (the child that returned first, 2 for neither), both results, and both children's
-  task slots (`ceesafe_task_slot`) and frames, defined before the frame that holds it. The join zeroes its fields up to
+  task slots (`ceesafe_task_slot`) and frames (rooms `f0` and `f1`), defined before the frame that holds it. The join zeroes its fields up to
   the frames (`offsetof(…, f0)`), initialises both frames, starts both with `ceesafe_async_start` (the caller's
   storage: nothing is allocated, nothing freed), and waits like a scope's end. `ceeAJ<site>_<k>` resumes child k and, once it returns, keeps its result, notes it if it
   was first, and calls `ceesafe_async_cancel` on the join: always for race and for a timeout, on an `Err` for all. A

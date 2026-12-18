@@ -300,16 +300,21 @@ fn emitDynAsyncAdapters(
     e.b(frame.view())?;
     e.t(" *d = frame;")?;
     e.emit()?;
+    // The method's frame in its room of the dyn frame (ADR 0395).
+    var room = copyBytes("d->cee_impl.".bytes())?;
+    appendBytes(mut room, member.view())?;
+    var child = Vector<u8>.create();
+    appendRoomFrame(c, mut child, method, room.view())?;
     e.t("    if (!")?;
     appendAsyncName(c, mut e.buf, "ceeAR_", method)?;
-    e.t("(&d->cee_impl.")?;
-    e.b(member.view())?;
+    e.t("(")?;
+    e.b(child.view())?;
     e.t(")) return false;")?;
     e.emit()?;
     if (!c.types.is(c.hir.functions[method as usize].returnType, TypeKind.Void)) {
-        e.t("    d->cee_result = d->cee_impl.")?;
-        e.b(member.view())?;
-        e.t(".cee_result;")?;
+        e.t("    d->cee_result = ")?;
+        e.b(child.view())?;
+        e.t("->cee_result;")?;
         e.emit()?;
     }
     e.line("    return true;")?;
@@ -342,8 +347,8 @@ fn emitDynAsyncAdapters(
     e.emit()?;
     e.t("    ")?;
     appendAsyncName(c, mut e.buf, "ceeAI_", method)?;
-    e.t("(&d->cee_impl.")?;
-    e.b(member.view())?;
+    e.t("(")?;
+    appendRoomFrame(c, mut e.buf, method, room.view())?; // ADR 0395
     e.t(", (")?;
     appendCTypeName(c, mut e.buf, parameterType(c, method, 0))?;
     e.t(")(uintptr_t)self")?;

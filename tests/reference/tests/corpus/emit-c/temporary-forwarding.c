@@ -61,7 +61,7 @@ struct ceeAF_ceeF_awaited {
     int32_t v_v_0;
     int32_t cee_result;
     union {
-        struct ceeAF_ceeF_later cee_a1;
+        _Alignas(struct ceeAF_ceeF_later) unsigned char cee_a1[sizeof(struct ceeAF_ceeF_later)];
     } cee_u;
 };
 _Static_assert(sizeof(struct ceeAF_ceeF_awaited) == 24, "ceesafec frame layout");
@@ -226,11 +226,11 @@ static bool ceeAR_ceeF_awaited(struct ceeAF_ceeF_awaited *cee_frame) {
     case 1u: goto cee_resume_1;
     default: break;
     }
-    ceeAI_ceeF_later(&cee_frame->cee_u.cee_a1, ((int32_t)1));
+    ceeAI_ceeF_later(((struct ceeAF_ceeF_later *)(void *)cee_frame->cee_u.cee_a1), ((int32_t)1));
     cee_frame->cee_state = 1u;
 cee_resume_1:
-    if (!ceeAR_ceeF_later(&cee_frame->cee_u.cee_a1)) return false;
-    v_v_0 = cee_frame->cee_u.cee_a1.cee_result;
+    if (!ceeAR_ceeF_later(((struct ceeAF_ceeF_later *)(void *)cee_frame->cee_u.cee_a1))) return false;
+    v_v_0 = ((struct ceeAF_ceeF_later *)(void *)cee_frame->cee_u.cee_a1)->cee_result;
     t_1 = v_v_0;
     cee_frame->cee_result = t_1; return true;
 #undef v_v_0

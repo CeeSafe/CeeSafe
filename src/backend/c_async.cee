@@ -24,6 +24,38 @@ fn appendAsyncName(
     return appendCFunctionName(c, out, function);
 }
 
+/// `_Alignas(struct ceeAF_<G>) unsigned char <name>[sizeof(struct ceeAF_<G>)]`: room for G's frame, with its size and
+/// alignment. A frame holds the frames it embeds as rooms, not as members of their struct types, so no frame's C type
+/// contains another's and the types stay shallow however deep the await tree is (ADR 0395, c-backend.md §3a).
+fn appendFrameRoom(
+    c: borrow Checker,
+    out: borrow mut Vector<u8>,
+    callee: u32,
+    name: Slice<u8>,
+) -> Result<void, AllocError> {
+    appendText(out, "_Alignas(struct ")?;
+    appendAsyncName(c, out, "ceeAF_", callee)?;
+    appendText(out, ") unsigned char ")?;
+    appendBytes(out, name)?;
+    appendText(out, "[sizeof(struct ")?;
+    appendAsyncName(c, out, "ceeAF_", callee)?;
+    return appendText(out, ")]");
+}
+
+/// `((struct ceeAF_<G> *)(void *)<room>)`: G's frame in its room (ADR 0395).
+fn appendRoomFrame(
+    c: borrow Checker,
+    out: borrow mut Vector<u8>,
+    callee: u32,
+    room: Slice<u8>,
+) -> Result<void, AllocError> {
+    appendText(out, "((struct ")?;
+    appendAsyncName(c, out, "ceeAF_", callee)?;
+    appendText(out, " *)(void *)")?;
+    appendBytes(out, room)?;
+    return appendText(out, ")");
+}
+
 /// The suspension points of a statement: an awaited call, `Async.park()`, or the end of a scope.
 fn isSuspension(n: borrow NirProgram, s: u32) -> bool {
     let r = statementRvalue(n, s);
@@ -463,10 +495,10 @@ fn emitDynFrame(
     e.line("        char cee_none;")?;
     let impls = dynAsyncImpls(c, callee)?;
     for (m in impls.view()) {
-        e.t("        struct ")?;
-        appendAsyncName(c, mut e.buf, "ceeAF_", m)?;
-        e.t(" ")?;
-        appendDynMember(c, mut e.buf, m)?;
+        var member = Vector<u8>.create();
+        appendDynMember(c, mut member, m)?;
+        e.t("        ")?;
+        appendFrameRoom(c, mut e.buf, m, member.view())?;
         e.t(";")?;
         e.emit()?;
     }
@@ -553,11 +585,11 @@ fn emitJoinStruct(e: borrow mut CEmitter, c: borrow Checker, n: borrow NirProgra
         e.d(k as u64)?;
         e.t("; ")?;
     }
-    e.t("ceesafe_task_slot t0, t1; struct ")?;
-    appendAsyncName(c, mut e.buf, "ceeAF_", first)?;
-    e.t(" f0; struct ")?;
-    appendAsyncName(c, mut e.buf, "ceeAF_", second)?;
-    e.t(" f1; };")?;
+    e.t("ceesafe_task_slot t0, t1; ")?;
+    appendFrameRoom(c, mut e.buf, first, "f0".bytes())?;
+    e.t("; ")?;
+    appendFrameRoom(c, mut e.buf, second, "f1".bytes())?;
+    e.t("; };")?;
     return e.emit();
 }
 
@@ -697,11 +729,18 @@ fn emitFrameStruct(
             }
             let callee = awaitedCallee(n, s);
             if (callee != none()) {
-                var member = copyBytes("struct ".bytes())?;
-                appendAsyncName(c, mut member, "ceeAF_", callee)?;
-                // A stacked await (ADR 0056) holds a pointer to its callee's frame on the task's stack.
-                appendText(mut member, if (isStackedStatement(n, s)) " *cee_a" else " cee_a")?;
-                appendDecimal(mut member, site as u64)?;
+                var name = copyBytes("cee_a".bytes())?;
+                appendDecimal(mut name, site as u64)?;
+                var member = Vector<u8>.create();
+                if (isStackedStatement(n, s)) {
+                    // A stacked await (ADR 0056) holds a pointer to its callee's frame on the task's stack.
+                    appendText(mut member, "struct ")?;
+                    appendAsyncName(c, mut member, "ceeAF_", callee)?;
+                    appendText(mut member, " *")?;
+                    appendBytes(mut member, name.view())?;
+                } else {
+                    appendFrameRoom(c, mut member, callee, name.view())?; // ADR 0395
+                }
                 members.push(member)?;
             }
         }
@@ -1292,12 +1331,16 @@ fn emitTaskStatement(
     if (role == taskStacked()) {
         return emitStackedAwait(e, c, callee, args.view(), arguments.count, place.view(), target);
     }
-    // `await g(…)`: start the child in its field, then resume it until it returns.
+    // `await g(…)`: start the child in its room, then resume it until it returns.
     let k = e.nextState()?;
+    var room = copyBytes("cee_frame->cee_u.cee_a".bytes())?;
+    appendDecimal(mut room, k as u64)?;
+    var child = Vector<u8>.create();
+    appendRoomFrame(c, mut child, callee, room.view())?;
     e.t("    ")?;
     appendAsyncName(c, mut e.buf, "ceeAI_", callee)?;
-    e.t("(&cee_frame->cee_u.cee_a")?;
-    e.d(k as u64)?;
+    e.t("(")?;
+    e.b(child.view())?;
     if (arguments.count > 0) {
         e.t(", ")?;
         e.b(args.view())?;
@@ -1314,16 +1357,16 @@ fn emitTaskStatement(
     e.emit()?;
     e.t("    if (!")?;
     appendAsyncName(c, mut e.buf, "ceeAR_", callee)?;
-    e.t("(&cee_frame->cee_u.cee_a")?;
-    e.d(k as u64)?;
+    e.t("(")?;
+    e.b(child.view())?;
     e.t(")) return false;")?;
     e.emit()?;
     if (target != none()) {
         e.t("    ")?;
         e.b(place.view())?;
-        e.t(" = cee_frame->cee_u.cee_a")?;
-        e.d(k as u64)?;
-        e.t(".cee_result;")?;
+        e.t(" = ")?;
+        e.b(child.view())?;
+        e.t("->cee_result;")?;
         e.emit()?;
     }
     return Ok(true);
@@ -1635,12 +1678,13 @@ fn emitJoin(
         let child = constArgument(n, r, 2 + 2 * k);
         let value = operandText(e, c, n, sources, f, n.at(list, 3 + 2 * k))?;
         let childNir = asyncNirFunction(n, child);
+        var room = copyBytes(join.view())?;
+        appendText(mut room, ".f")?;
+        appendDecimal(mut room, k as u64)?;
         e.t("    ")?;
         appendAsyncName(c, mut e.buf, "ceeAI_", child)?;
-        e.t("(&")?;
-        e.b(join.view())?;
-        e.t(".f")?;
-        e.d(k as u64)?;
+        e.t("(")?;
+        appendRoomFrame(c, mut e.buf, child, room.view())?; // the child's frame in its room (ADR 0395)
         if (childNir != none() && c.hir.functions[child as usize].closureEnvironment != none()) {
             // An `async move` child's value is its environment, moved into the join (ADR 0074 §2.3).
             let byValue = !c.types.is(n.operandTypes[n.at(list, 3 + 2 * k) as usize], TypeKind.Reference);
@@ -1668,7 +1712,7 @@ fn emitJoin(
         e.b(join.view())?;
         e.t(".t")?;
         e.d(k as u64)?;
-        e.t(", &")?;
+        e.t(", ")?;
         e.b(join.view())?;
         e.t(".f")?;
         e.d(k as u64)?;

@@ -1,4 +1,4 @@
-# ADR 0372 — `R?` at `R = void`: a unit optional, so `KEY.with(f)` takes an `f` that returns nothing
+# ADR 0394 — `R?` at `R = void`: a unit optional, so `KEY.with(f)` takes an `f` that returns nothing
 
 - Status: **Accepted** by the owner, 2026-12-17 (as recommended, with the recommended answers), asked for by the
   Laravel for Rust port (CeeSafe/laravel, CEESAFE_GAPS.md).
@@ -71,11 +71,11 @@ discards any other optional a call returns.
 
 ## 5. Testing
 
-- run-pass `adr0372-unit-optional.cee`, natively and with `--interp`, with `--check-leaks`: `Some()`, `Some(f())`,
+- run-pass `adr0394-unit-optional.cee`, natively and with `--interp`, with `--check-leaks`: `Some()`, `Some(f())`,
   `null`, matching with `Some(v)`, `Some(_)` and `null`, `??` with a `void` fallback, `isSome`, `==` with `null`;
   a generic `fn find<R>(…) -> R?` at `R = void` and at `R = String`; `TaskLocal<u64>.with` of a closure with a block
   body, bound and unbound, plain and async (`await KEY.with(async (v) => { … })`).
-- check-fail `adr0372-unit-optional.cee`: `Some(3)` where a `void?` is expected (N0209), `Vector<void>` (N0226), a
+- check-fail `adr0394-unit-optional.cee`: `Some(3)` where a `void?` is expected (N0209), `Vector<void>` (N0226), a
   `Result<i32, void>` (N0226).
 - The C of the run-pass test holds no `void` member (tools' emit-c snapshot).
 - The contract suite, and the fixed point (the compiler uses no `void?`).

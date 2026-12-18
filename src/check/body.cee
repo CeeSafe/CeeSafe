@@ -203,7 +203,7 @@ fn checkExpressionStatement(c: borrow mut Checker, e: u32) -> Result<u32, AllocE
             if (isCoalesce && rightIsBlock) {
                 return checkCoalesceStatement(c, left, right, span);
             }
-            // `o ?? f();` with `o` a unit optional (ADR 0372): `f()` runs when `o` is null; the whole is `void`.
+            // `o ?? f();` with `o` a unit optional (ADR 0394): `f()` runs when `o` is null; the whole is `void`.
             unitCoalesce = isCoalesce;
             ok = isCoalesce;
         }

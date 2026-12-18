@@ -1815,7 +1815,7 @@ fn voidMisplaced(c: borrow Checker, t: u32, top: bool, depth: u32) -> bool {
     }
     let option = c.types.optionType(t);
     if (option != none()) {
-        // `void?` is a unit optional (ADR 0372); `void` deeper in the value is still misplaced.
+        // `void?` is a unit optional (ADR 0394); `void` deeper in the value is still misplaced.
         return !c.types.is(option, TypeKind.Void) && voidMisplaced(c, option, false, depth + 1);
     }
     let info = c.types.info(t);

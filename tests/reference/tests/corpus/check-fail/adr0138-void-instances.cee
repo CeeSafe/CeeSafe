@@ -1,5 +1,5 @@
 // ADR 0138 §7: an instance at `void` that puts `void` where type-system.md §2 allows none is refused at its call.
-// `f().ok()`, a `void?`, was one until ADR 0372 made that a unit optional (run-pass/adr0372-unit-optional.cee).
+// `f().ok()`, a `void?`, was one until ADR 0394 made that a unit optional (run-pass/adr0394-unit-optional.cee).
 fn wrap<T>(v: T) -> Result<T, u32> => Ok(v);
 
 fn unit() {}

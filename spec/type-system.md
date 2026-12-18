@@ -22,7 +22,7 @@ optionals and views §22, vectors and strings §23, raw pointers §27, function 
 
 `void` may appear only as a return type (writing `-> void` is the same as omitting the return type) and as the
 success type of a `Result` (`Result<void, E>`, whose value is `Ok()`) and of an optional (`void?`, a unit optional
-whose values are `Some()` and `null`, §15, ADR 0372); anywhere else it is N0226, and a `void` call
+whose values are `Some()` and `null`, §15, ADR 0394); anywhere else it is N0226, and a `void` call
 used as a value is N0224. A *never* expression is accepted wherever any type is expected.
 
 `never` (ADR 0074 §2.2) names the bottom type, and only as the return type of a function or of a struct's method: a
@@ -2081,12 +2081,12 @@ EnumDecl     = 'enum' Identifier TypeParams? '{' … '}'
     with a field of the type `void`, have no meaning: N0226 where the instance is used.
   - There is no value of `void`, so in an instance a type parameter that is `void` cannot be part of another type:
     an element (`Vector<T>`, `[T; N]`, `Slice<T>`), a referent (`borrow T`) or any other type argument but a
-    `Result`'s success type, an optional's value (`T?` is a unit optional, §15, ADR 0372), a generic enum's and a
+    `Result`'s success type, an optional's value (`T?` is a unit optional, §15, ADR 0394), a generic enum's and a
     thread's result (`Thread<void>`, §38.2, whose argument is what the body returns). In the instance's signature
     that is N0226 at the call; in its body, N0222 there, as any error of an instance's body.
   - A call of an instance whose signature, with `void` for a type parameter, has `void` where §2 allows none (a
     parameter, a `Result`'s error) is N0226 at the call (ADR 0138 §7). The instance is never compiled. (`r.ok()` on a
-    `Result<void, E>` is a `void?`, `Some()` for `Ok()`, ADR 0372.)
+    `Result<void, E>` is a `void?`, `Some()` for `Ok()`, ADR 0394.)
 - **An instantiation that does not check is an error at its use** (M15 S1). §20.3's checking
   covers every type argument; a `void` one's payloads are unit payloads (above). A scoped type argument
   the body cannot take is N0274 (§25.4). Otherwise the copy's errors are usually explained by an
@@ -2487,7 +2487,7 @@ fn main() {
 - `T?` (postfix `?` in a type) is an optional `T`, for any `T`. It is a built-in enum with
   two variants, in this order: `null` (no payload) and `Some(T)`. Everything in §15.1 applies:
   it is Copy iff `T` is, needs drop iff `T` does, and is scoped iff `T` is (`borrow T?`).
-- **A unit optional** (ADR 0372). `void?`, written or in an instance at `void` (`R?` with `R = void`), has no value
+- **A unit optional** (ADR 0394). `void?`, written or in an instance at `void` (`R?` with `R = void`), has no value
   slot: its `Some` is a unit variant (§20.4, ADR 0213 §2.1), and its values are `Some()` and `null`. `Some(e)` with
   any `void` `e` (a call of a `void` function, a unit local) evaluates `e` for its effects; any other type is N0209.
   `Some(v) => …` binds a unit local; `Some()`, `Some(_)` and `null` match as for any optional, and `o.isSome()`,
@@ -8536,7 +8536,7 @@ scope's children); N0334 (`Async.blocking`'s captures and result, and `spawnSend
 - **`KEY.with(f)`** calls `f` with a borrow of the innermost value bound to the key where it is called, and is
   `f`'s result as `R?`: null where none is bound. `f` may be an async closure (`await KEY.with(async (v) => …)`). The
   borrow lasts for `f`'s call: `f` cannot return it (N0245) or store it, or a view of it, where it outlives the call
-  (N0272). With an `f` that returns nothing, `R` is `void` and the result a unit optional (§15, ADR 0372): `Some()`
+  (N0272). With an `f` that returns nothing, `R` is `void` and the result a unit optional (§15, ADR 0394): `Some()`
   where a value was bound and `f` ran, null where none was; `KEY.with(f).isSome()` asks which, and a statement
   `KEY.with(f);` discards it. `KEY.get()`, for a `Copy` `T`, is a copy of the value, `T?`;
   `KEY.isSet()` is whether one is bound.

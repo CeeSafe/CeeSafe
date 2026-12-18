@@ -1,4 +1,4 @@
-// ADR 0372: `void?` is a unit optional, `Some()` or `null`, so generic code whose result is `R?` means the same at
+// ADR 0394: `void?` is a unit optional, `Some()` or `null`, so generic code whose result is `R?` means the same at
 // `R = void`: `TaskLocal<T>.with(f)` with an `f` that returns nothing, and a user's `find<R>`.
 static KEY: TaskLocal<u64> = TaskLocal<u64>.create();
 

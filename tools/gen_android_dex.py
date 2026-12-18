@@ -28,7 +28,7 @@ ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)),
 SOURCES = [os.path.join(ROOT, "runtime", "android", "org", "ceesafe", "window", name)
            for name in ("InputView.java", "Picker.java", "AccessView.java", "Bluetooth.java", "Printing.java",
                         "Secrets.java", "Notify.java",
-                        "Clip.java", "Push.java", "Photos.java", "Sharing.java", "Haptic.java", "AddressBook.java", "Audio.java", "Movie.java", "Scanner.java", "CallAudio.java", "CallNotice.java", "CallVideo.java", "Permits.java", "Under.java", "Film.java", "Accounts.java")]
+                        "Clip.java", "Push.java", "Photos.java", "Sharing.java", "Haptic.java", "AddressBook.java", "Audio.java", "Movie.java", "Scanner.java", "CallAudio.java", "CallNotice.java", "CallVideo.java", "Permits.java", "Under.java", "Film.java", "Accounts.java", "PdfPages.java")]
 TARGET = os.path.join(ROOT, "runtime", "hosted", "ceesafe_rt_window.c")
 BEGIN = "/* BEGIN android dex: written by tools/gen_android_dex.py from runtime/android; do not edit */\n"
 END = "/* END android dex */\n"

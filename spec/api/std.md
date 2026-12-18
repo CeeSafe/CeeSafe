@@ -254,6 +254,9 @@
 - [struct Permissions](#struct-permissions)
 - [struct AudioRecorder](#struct-audiorecorder)
 - [struct AudioPlayer](#struct-audioplayer)
+- [enum PdfError](#enum-pdferror)
+- [struct PdfPageSize](#struct-pdfpagesize)
+- [struct PdfDocument](#struct-pdfdocument)
 - [struct CallAudio](#struct-callaudio)
 - [struct SoundOutput](#struct-soundoutput)
 - [struct VideoSettings](#struct-videosettings)
@@ -11894,6 +11897,99 @@ public fn playing(borrow this) -> bool
 
 Whether it is playing now (false once it reaches the end).
 Safety: the runtime's player.
+
+## enum PdfError
+
+```ceesafe
+@derive(Equal, Debug)
+public enum PdfError {
+    Unsupported,
+    NotPdf,
+    NoPage,
+    TooLarge,
+    Failed,
+}
+```
+
+Why a PDF's page could not be had (ADR 0418).
+
+## struct PdfPageSize
+
+```ceesafe
+@derive(Equal, Debug)
+public struct PdfPageSize {
+    public width: f64;
+    public height: f64;
+}
+```
+
+A page's size in points (1/72 inch), as it is shown: its crop box, turned by its rotation.
+
+## struct PdfDocument
+
+```ceesafe
+@noncopy
+public struct PdfDocument {
+    drop { … }
+}
+```
+
+A PDF read by the system's own renderer, whose pages are drawn into pixels (ADR 0418): to show a report, a statement
+or any PDF in the app. Android: PdfRenderer; iOS and macOS: CoreGraphics; Windows: Windows.Data.Pdf. Linux, FreeBSD
+and the interpreter: `Unsupported`. It needs no window and may be used on any thread, one at a time: draw pages off
+the UI thread (`Async.blocking`), since a page takes tens of milliseconds. Closed at its drop.
+
+```
+let pdf = PdfDocument.open("report.pdf")?;
+let size = pdf.pageSize(0)?;                         // points
+let w: u32 = 1080;
+let h = truncate<u32>((size.height * 1080.0 / size.width).round());
+var pixels = Vector<u32>.withLength(w as usize * h as usize, 0)?;
+pdf.render(0, w, h, mut pixels.viewMut())?;          // 0xAABBGGRR, on white: Raster.imagePixelsMut takes them
+```
+
+### PdfDocument.open
+
+```ceesafe
+public fn open(path: StringView) -> Result<PdfDocument, PdfError>
+```
+
+The PDF at `path`. `NotPdf` when the system does not read it as one; `Unsupported` where there is no renderer.
+Safety: the runtime reads the path during the call; the document it gives is given back once (drop).
+
+### PdfDocument.pageCount
+
+```ceesafe
+public fn pageCount(borrow this) -> usize
+```
+
+How many pages it has.
+
+### PdfDocument.pageSize
+
+```ceesafe
+public fn pageSize(borrow this, index: usize) -> Result<PdfPageSize, PdfError>
+```
+
+Page `index`'s size (from 0), in points, as it is shown.
+Safety: the runtime's document; it writes the two sizes into `size`.
+
+### PdfDocument.render
+
+```ceesafe
+public fn render(
+    borrow this,
+    index: usize,
+    width: u32,
+    height: u32,
+    pixels: SliceMut<u32>,
+) -> Result<void, PdfError>
+```
+
+Draws page `index` scaled to fill `width` × `height` pixels on white into `pixels`, row by row from the top,
+each pixel 0xAABBGGRR (bytes R, G, B, A, alpha 255). `pixels` holds at least `width × height`; at most
+16 777 216 pixels a page.
+Safety: the runtime's document; it writes `width × height` pixels, which `pixels` holds (checked).
 
 ## struct CallAudio
 

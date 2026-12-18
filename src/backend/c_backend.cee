@@ -228,8 +228,15 @@ fn generateC(
         // Voice notes (`ceesafe_audio_*`, ADR 0272) are in the window runtime's file too: a program that only plays a
         // sound, with no window, did not link without them. So are the desktop's (`ceesafe_desktop_*`: its sound,
         // ADR 0282, and its control, ADR 0283), and a program's own sound output (`ceesafe_sound_output_*`, ADR 0302).
+        // A PDF's pages (`ceesafe_pdf_*`, ADR 0418), which need no window, are there too.
         if (containsBytes(mainText.view(), "ceesafe_window_") || containsBytes(mainText.view(), "ceesafe_audio_") ||
-            containsBytes(mainText.view(), "ceesafe_call_audio_") || containsBytes(mainText.view(), "ceesafe_calls_") ||
+            containsBytes(
+                mainText.view(),
+                "ceesafe_pdf_",
+            ) || containsBytes(
+            mainText.view(),
+            "ceesafe_call_audio_",
+        ) || containsBytes(mainText.view(), "ceesafe_calls_") ||
             containsBytes(
                 mainText.view(),
                 "ceesafe_call_video_",

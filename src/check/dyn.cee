@@ -528,6 +528,86 @@ fn coerceToDynFunction(
     return c.expr(HirExpr.Cast(e), expected, span.start, span.end);
 }
 
+/// `Box.create(move (…) => …)`'s `Result<Box<E, A>, AllocError>`, where `E` is a move literal's environment, as the
+/// expected `Result<Box<dyn fn…, A>, AllocError>` (CoerceBoxedClosureResult, §36.5): the expected type of the call
+/// gave the literal its type, so the call has the expected type, its box coerced as `Box.create(…)?` would coerce it.
+/// Lowered to the match it stands for: `match (e) { Ok(b) => Ok(b), Err(x) => Err(x) }`, `b` coerced in its arm. None
+/// if `e` is not such a value.
+fn coerceBoxedClosureResult(c: borrow mut Checker, e: u32, expected: u32, span: Span) -> Result<u32, AllocError> {
+    let t = c.typeOf(e);
+    if (!isResultType(c, t) || !isResultType(c, expected) || resultErr(c, t) != resultErr(c, expected)) {
+        return Ok(none());
+    }
+    let box = resultOk(c, t);
+    let dynBox = resultOk(c, expected);
+    if (!c.types.is(box, TypeKind.Box) || !c.types.isDynBox(dynBox) ||
+        c.types.info(c.types.info(dynBox).pointee).dynInterface != none()) {
+        return Ok(none());
+    }
+    let environment = c.types.info(box).pointee;
+    var literal = false;
+    for (m in c.moveBodies.view()) {
+        if (m.environment == environment) {
+            literal = true;
+        }
+    }
+    if (!literal) {
+        return Ok(none());
+    }
+    let boxName = c.intern("boxed")?;
+    let boxLocal = c.hir.addLocal(c.function, boxName, box, false, false, span.start, span.end)?;
+    let boxStart = truncate<u32>(c.hir.armBindings.length);
+    c.hir.armBindings.push(HirArmBinding { local: boxLocal, payloadIndex: 0 })?;
+    let read = c.expr(HirExpr.LocalRef(boxLocal), box, span.start, span.end)?;
+    let coerced = coerce(c, read, dynBox, span)?;
+    if (c.isBottom(coerced)) {
+        return Ok(coerced);
+    }
+    let made = enumValue(c, variantAt(c, expected, 0), coerced, expected, span)?;
+    let madeBody = yieldBlock(c, made, span)?;
+    c.hir.arms.push(HirArm {
+        kind: HirPatternKind.Variant,
+        variant: variantAt(c, t, 0),
+        value: intValue(0),
+        bindings: Range { start: boxStart, count: 1 },
+        body: madeBody,
+        start: span.start,
+        end: span.end,
+        listsPayloads: true,
+        pattern: none(),
+        guard: none(),
+    })?;
+    let okArm = truncate<u32>(c.hir.arms.length - 1);
+    let errorType = resultErr(c, t);
+    let errorName = c.intern("failure")?;
+    let errorLocal = c.hir.addLocal(c.function, errorName, errorType, false, false, span.start, span.end)?;
+    let errorStart = truncate<u32>(c.hir.armBindings.length);
+    c.hir.armBindings.push(HirArmBinding { local: errorLocal, payloadIndex: 0 })?;
+    let error = c.expr(HirExpr.LocalRef(errorLocal), errorType, span.start, span.end)?;
+    let failed = enumValue(c, variantAt(c, expected, 1), error, expected, span)?;
+    let failedBody = yieldBlock(c, failed, span)?;
+    c.hir.arms.push(HirArm {
+        kind: HirPatternKind.Variant,
+        variant: variantAt(c, t, 1),
+        value: intValue(0),
+        bindings: Range { start: errorStart, count: 1 },
+        body: failedBody,
+        start: span.start,
+        end: span.end,
+        listsPayloads: true,
+        pattern: none(),
+        guard: none(),
+    })?;
+    let errArm = truncate<u32>(c.hir.arms.length - 1);
+    let armIds = [okArm, errArm];
+    let arms = c.hir.list(armIds[..])?;
+    let choice = c.hir.addStmt(HirStmt.Match(e, arms, true, false), span.start, span.end)?;
+    let statements = [choice];
+    let list = c.hir.list(statements[..])?;
+    let block = c.hir.addStmt(HirStmt.Block(list), span.start, span.end)?;
+    return c.expr(HirExpr.StmtValue(block), expected, span.start, span.end);
+}
+
 /// Two dyn types that differ at most in `+ Send` (SameDyn, §38.4).
 fn sameDyn(c: borrow Checker, a: u32, b: u32) -> bool {
     let x = c.types.info(a);

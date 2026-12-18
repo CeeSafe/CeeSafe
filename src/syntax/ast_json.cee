@@ -683,8 +683,8 @@ struct AstJson {
                 this.node("integer", span.start, span.end)?;
                 let suffixText = intSuffixText(suffix);
                 var written = this.sourceText(span.start, span.end)?;
-                if (written.length >= suffixText.length()) {
-                    written.truncate(written.length - suffixText.length());
+                if (written.length >= suffixText.bytes().length) {
+                    written.truncate(written.length - suffixText.bytes().length);
                 }
                 this.key("text")?;
                 this.json.stringBytes(written.view())?;
@@ -942,7 +942,7 @@ struct AstJson {
     /// `"suffix": "u8"`, or null for none.
     fn suffix(borrow mut this, text: StringView) -> Result<void, AllocError> {
         this.key("suffix")?;
-        if (text.length() == 0) {
+        if (text.bytes().length == 0) {
             return this.json.nothing();
         }
         return this.json.string(text);

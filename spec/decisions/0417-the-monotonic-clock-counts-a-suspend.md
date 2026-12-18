@@ -4,7 +4,7 @@
   (below). Fixes a bug: no change to the language or to an API's shape.
 - It amends ADR 0055 §1's list of the clocks `Timer.now()` reads, and `Clock.monotonicNanos`' documentation
   (ADR 0075 §2.6), on Linux (Android with it) and Apple systems.
-- Scope: `ceesafe_async_now` (runtime/hosted/ceesafe_rt_async.c) and `ceesafe_clock_monotonic_nanos`
+- Scope: `ceesafe_async_now` (runtime/hosted/ceesafe_rt_async.c) and `ceesafe_clock_monotonic`
   (runtime/hosted/ceesafe_rt_io.c), and their documentation in lib/core, lib/std and spec/api.
 
 ## 1. Context
@@ -24,10 +24,10 @@ sleeps: Android phones suspend within seconds of the screen going off. Apple's `
 
 ## 2. Decision
 
-1. On Linux (Android included), `ceesafe_async_now` and `ceesafe_clock_monotonic_nanos` read `CLOCK_BOOTTIME`: the
+1. On Linux (Android included), `ceesafe_async_now` and `ceesafe_clock_monotonic` read `CLOCK_BOOTTIME`: the
    monotonic clock that also counts the time the system was suspended. It never jumps, as `CLOCK_MONOTONIC` does not;
    it is read through the vDSO as `CLOCK_MONOTONIC` is (Linux 5.6 on, every architecture).
-2. On Apple systems `ceesafe_clock_monotonic_nanos` reads `CLOCK_MONOTONIC_RAW`, which counts a sleep, as
+2. On Apple systems `ceesafe_clock_monotonic` reads `CLOCK_MONOTONIC_RAW`, which counts a sleep, as
    `Timer.now()`'s `CLOCK_MONOTONIC` does there. Windows' `QueryPerformanceCounter` already counts a sleep.
 3. So the two clocks agree everywhere: a duration measured with either includes the time the device slept, and a
    `Timer.sleep` or timeout that spans a suspend ends at the wake when its time has passed meanwhile.

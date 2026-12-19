@@ -1,0 +1,37 @@
+// A for loop with no variable (ADR 0421): `_` binds nothing, loops nest, and an iterator is still stepped.
+struct Countdown {
+    n: u32;
+}
+
+impl Countdown {
+    fn next(borrow mut this) -> u32? {
+        if (this.n == 0) {
+            return null;
+        }
+        this.n -= 1;
+        return Some(this.n);
+    }
+}
+
+fn main() {
+    var n = 0;
+    for (_ in 0..3) {
+        for (_ in 0..2) {
+            n += 1;
+        }
+    }
+    Console.writeLine(n);
+    var c = Countdown { n: 4 };
+    for (_ in c) {
+        n += 10;
+    }
+    Console.writeLine(n);
+    let names = ["a", "b", "c"];
+    for (_ in names) {
+        n += 100;
+    }
+    Console.writeLine(n);
+}
+// expect-stdout: 6
+// expect-stdout: 46
+// expect-stdout: 346

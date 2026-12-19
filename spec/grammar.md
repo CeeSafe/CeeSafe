@@ -276,7 +276,7 @@ Statement = Block
           | 'using' Identifier (':' Type)? '=' Expr ';'      (* M2c *)
           | 'defer' Statement                               (* M2c *)
           | MatchStmt                                       (* M2d; type-system.md §15.2 *)
-          | 'for' '(' Identifier 'in' Expr ('..' Expr)? ')' Block   (* M2d; type-system.md §16.4 *)
+          | 'for' '(' (Identifier | '_') 'in' Expr ('..' Expr)? ')' Block   (* M2d; type-system.md §16.4; '_': ADR 0421 *)
           | 'unsafe' Block                                  (* M8a; type-system.md §27.4 *)
           | Expr AssignOp Expr ';'        (* assignment: a statement, not an expression *)
           | Expr ';'

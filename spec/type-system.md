@@ -1350,6 +1350,9 @@ struct literal.
   place, instead of a copy (which could not be made: N0251). This is the rule of a `match` on a reference (§15.2). The
   borrow checker treats it as a shared borrow of that element for as long as `x` is used. While it lives, the
   sequence cannot be changed (§13.4, §23.1). A Copy element is still copied, as before.
+- **No variable** (ADR 0421). `for (_ in 0..n) { … }` runs its body once for each value or element, as with a name,
+  and binds none: `_` cannot be read, and two `_` loops may nest. An iterator's `next` is still called, and each
+  element is still read (and copied or borrowed) and destroyed as a named one would be.
 - `break` and `continue` behave as in `while`. `continue` proceeds to the next element.
 - **Iterators** (ADR 0074 §2.8). `for (x in e) { … }`, where `e`'s type is a struct, or a `borrow mut` of one, with a
   method `next(borrow mut this) -> T?` (its own or an impl's, with no other parameter and no type parameter), calls

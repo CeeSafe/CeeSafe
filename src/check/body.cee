@@ -968,7 +968,9 @@ fn checkFor(
         }
     }
     let id = c.front.ast.idents[variable as usize];
-    if (c.lookupLocal(id.symbol)? != none()) {
+    // `for (_ in …)` (ADR 0421): the loop's local has no name to read or to clash with, so `_` loops nest.
+    let unnamed = sameText(c.name(id.symbol), "_");
+    if (!unnamed && c.lookupLocal(id.symbol)? != none()) {
         var message = Vector<u8>.create();
         appendQuotedName(mut message, c, id.symbol)?;
         appendText(mut message, " is already declared in this function; locals cannot be shadowed")?;
@@ -977,7 +979,9 @@ fn checkFor(
     c.pushScope()?;
     let local = c.hir.addLocal(c.function, id.symbol, variableType, false, false, id.start, id.end)?;
     c.hir.locals[local as usize].declaredBy = 1; // a `for` variable
-    c.bind(id.symbol, local)?;
+    if (!unnamed) {
+        c.bind(id.symbol, local)?;
+    }
     c.loopDepth += 1;
     let checkedBody = checkBlock(c, body)?;
     c.loopDepth -= 1;
@@ -1113,7 +1117,9 @@ fn checkForIterator(
         }
     }
     let id = c.front.ast.idents[variable as usize];
-    if (c.lookupLocal(id.symbol)? != none()) {
+    // `for (_ in …)` (ADR 0421): the loop's local has no name to read or to clash with, so `_` loops nest.
+    let unnamed = sameText(c.name(id.symbol), "_");
+    if (!unnamed && c.lookupLocal(id.symbol)? != none()) {
         var message = Vector<u8>.create();
         appendQuotedName(mut message, c, id.symbol)?;
         appendText(mut message, " is already declared in this function; locals cannot be shadowed")?;
@@ -1122,7 +1128,9 @@ fn checkForIterator(
     c.pushScope()?;
     let local = c.hir.addLocal(c.function, id.symbol, variableType, false, false, id.start, id.end)?;
     c.hir.locals[local as usize].declaredBy = 1; // a `for` variable
-    c.bind(id.symbol, local)?;
+    if (!unnamed) {
+        c.bind(id.symbol, local)?;
+    }
     c.loopDepth += 1;
     let checkedBody = checkBlock(c, body)?;
     c.loopDepth -= 1;

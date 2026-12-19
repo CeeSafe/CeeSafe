@@ -90,7 +90,9 @@ r"""Package tests for system libraries in the manifest (ADR 0047), on a copy of 
     status. `check --jobs` is a usage error: check is one process. A dependency's failing test hides none of its
     dependents' own errors (all-tests); N0400 and N0401 in a dependency's own files are reported by `check --all`
     and fail it with `--deny-warnings`, but not by `check` in its dependant, cold or warm, and the dependency's
-    record counts them (all-lints).
+    record counts them (all-lints). Each package's tests are a program of their own: three packages' tests making one
+    impl over an interface's argument (ADR 0165) for three state types is no N0267, two in one package's tests is
+    one, at that package's (open-impls).
 25. Stale records are never used (ADR 0082 §2.7): a record of mid forged to say its functions have no effects is used
     while it holds (app's N0295 change), but not with another banner, after its package's sources change, after a
     dependency's interface changes, when it is writable by the group or others, when it is cut short, when it is a
@@ -674,6 +676,52 @@ def check_all_rounds(compiler, work, problems):
     want = [("app", "N0295"), ("l", "N0205"), ("r", "N0295")]
     if found != want or p.returncode != 1:
         problems.append(f"check --all: l's failing test hid its dependents' own errors: {found} ({p.returncode})")
+
+    # Each package's tests are a program of their own: base's, b's and app's each make base's impl over the
+    # interface's argument (ADR 0165) for their own state type, which is no N0267, while two state types in b's own
+    # tests still are, once, at b's (open-impls).
+    opened = os.path.join(work, "open-impls")
+    write(os.path.join(opened, "base", "ceesafe.toml"), manifest("base", "library"))
+    write(os.path.join(opened, "base", "src", "lib.cee"),
+          "public interface Filter<S> {\n    fn apply(borrow this, state: borrow S) -> u64;\n}\n\n"
+          "public struct Fixed {\n    public n: u64;\n}\n\n"
+          "impl<S> Filter<S> for Fixed {\n    fn apply(borrow this, state: borrow S) -> u64 {\n"
+          "        return this.n;\n    }\n}\n\n"
+          "public fn applied<S, F: Filter<S>>(f: borrow F, state: borrow S) -> u64 {\n"
+          "    return f.apply(state);\n}\n")
+
+    def state_test(name, field, prefix=""):
+        return (f"struct {name} {{\n    {field};\n}}\n\n@test\nfn fixed{name}() -> Result<void, TestFailure> {{\n"
+                f"    let s = {name} {{ {field.split(':')[0]}: 0 }};\n"
+                f"    if ({prefix}applied({prefix}Fixed {{ n: 2 }}, s) != 2) {{\n"
+                "        return Err(TestFailure.create(\"applied\"));\n    }\n    return Ok();\n}\n")
+    write(os.path.join(opened, "base", "tests", "t.cee"), state_test("St", "a: u64"))
+    write(os.path.join(opened, "b", "ceesafe.toml"), manifest("b", "library", ["base"]))
+    write(os.path.join(opened, "b", "src", "lib.cee"), "public fn three() -> u64 {\n    return 3;\n}\n")
+    write(os.path.join(opened, "b", "tests", "t.cee"), state_test("St", "b: u8", "base."))
+    write(os.path.join(opened, "app", "ceesafe.toml"), manifest("app", "executable", ["base", "b"]))
+    write(os.path.join(opened, "app", "src", "main.cee"), "fn main() {\n    Console.writeLine(b.three());\n}\n")
+    write(os.path.join(opened, "app", "tests", "t.cee"), state_test("Mine", "c: u32", "base."))
+    env = {"CEESAFE_HOME": os.path.join(work, "open-impls-home")}
+    app = os.path.join(opened, "app")
+    run([compiler, "fetch", "--offline"], app, env)
+
+    def all_codes(directory):
+        p = run([compiler, "check", "--all", "--diagnostics-format=json"], directory, env)
+        try:
+            document = json.loads(p.stdout)
+            return sorted((d.get("package", ""), d["code"]) for d in document["diagnostics"]), p.returncode
+        except (ValueError, KeyError) as e:
+            return f"no document ({e}): {p.stdout[:200]} {p.stderr[:200]}", p.returncode
+    for attempt in ("cold", "warm"):
+        found = all_codes(app)
+        if found != ([], 0):
+            problems.append(f"check --all ({attempt}): one package's tests' impl over an argument hid another's: "
+                            f"{found}")
+    write(os.path.join(opened, "b", "tests", "u.cee"), state_test("Other", "d: u16", "base."))
+    found = all_codes(app)
+    if found != ([("b", "N0267")], 1):
+        problems.append(f"check --all: two state types in b's own tests should be one N0267 at b's: {found}")
 
     lints = os.path.join(work, "all-lints")
     shutil.copytree(os.path.join(ROOT, "tests", "packages", "shadowing", "tls"), os.path.join(lints, "tls"))

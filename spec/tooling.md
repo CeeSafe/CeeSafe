@@ -558,7 +558,10 @@ source = "path+../geometry"
   errors or warnings, or as JSON a `packages` summary of the diagnostics by their package. Where errors stop the
   check before the effect checks, it checks again the packages none of whose closure has errors, so that each
   package's own errors are found as its own check would find them; a package's diagnostics are those of the last
-  round that checked it. No N0364 is added: the failing package's own diagnostics are in the report. It exits with 1
+  round that checked it. Each package's tests are a program of their own, which no other package's tests are part
+  of (an impl over an interface's arguments is made for one argument list in a program, ADR 0165): a package whose
+  tests had errors in a round that checked other packages' tests too is checked once more with its closure and its
+  own tests only, and its tests' diagnostics are that round's. No N0364 is added: the failing package's own diagnostics are in the report. It exits with 1
   if any package has an error. Its cost is about one `--whole-program` check (ADR 0082 §8.5).
 - `build`, `run`, `test` and `fix` check every package as one program and read no record: a record is a cache of a
   result `check` proved, and only `check` uses it (ADR 0082 §2.7, §8).

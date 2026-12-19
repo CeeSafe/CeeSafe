@@ -56,8 +56,10 @@ flag where a move happens on some paths only (§14.5). Nothing about the write n
   it back, reads the struct whole, writes into a wholly moved struct, and does the same inside a box. It is checked
   with `--check-leaks`: each `String` is destroyed once. Expected output 3, 2, 7, 1, 6, counted by hand.
 - `tests/reference/tests/corpus/check-fail/adr0422-write-beside-a-moved-field.cee`: a whole read after a partial
-  move (N0250), piecewise construction (N0212), a struct with a drop block (N0250), and a write into a moved box
-  (N0250).
+  move (N0250), piecewise construction (N0212), a struct with a drop block (N0250), a write into a moved box
+  (N0250), and a struct never assigned on one path and assigned then moved on the other (N0212). For that last case
+  the move checker keeps a bit of its own, "may never have been assigned", joined over paths: "may be uninitialised
+  and not moved" does not survive a join (found in review of PR #30).
 - **A reviewed change of expectation:** `check-fail/generic-moves.cee` line 19, `q.first = q.second;` while
   `q.first` is borrowed, expected N0250 and N0240. It now gets N0240 alone: moving `q.second` into `q.first` is this
   ADR's case 1. `check-fail/box-moves.cee`'s write after a whole move of a box keeps its N0250 (case 2.3).

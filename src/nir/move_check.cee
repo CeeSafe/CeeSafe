@@ -665,7 +665,8 @@ fn checkWrite(
             anyUninit = true;
             if (InitState.bit(state.maybeMoved, i)) {
                 moved = true;
-            } else {
+            }
+            if (InitState.bit(state.maybeNeverAssigned, i)) {
                 neverAssigned = true;
             }
             // The allocation of a box the write goes through: the box was moved, and its contents went with it.

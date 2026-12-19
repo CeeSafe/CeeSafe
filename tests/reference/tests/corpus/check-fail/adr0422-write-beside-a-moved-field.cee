@@ -14,6 +14,18 @@ struct Guard {
     }
 }
 
+fn eatView(v: View) {}
+
+fn joined(c: bool) {
+    var p: View;
+    if (c) {
+        p = View { name: String.from("a")!, title: String.from("b")! };
+        eatView(p);
+    }
+    // Never assigned on one path, moved on the other: p.title may never have been assigned (N0212).
+    p.name = String.from("x")!; // error[N0212]
+}
+
 struct One {
     s: String;
 }

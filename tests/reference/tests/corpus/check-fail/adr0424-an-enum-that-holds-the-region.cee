@@ -1,0 +1,26 @@
+// An enum that holds a value of the region, or gives it back from a function, does not lend it (ADR 0424): the view
+// can flow into what 'sink' refers to.
+struct Sink<region u> {
+    last: StringView<u>;
+}
+
+enum Note<region u> {
+    Text(StringView<u>),
+    Act(fn(borrow mut Sink<u>)),
+    Nothing,
+}
+
+fn put<region u>(n: Note<u>, sink: borrow mut Sink<u>) {
+    match (n) {
+        Note.Text(t) => { sink.last = t; }
+        Note.Act(f) => { f(mut sink); }
+        Note.Nothing => {}
+    }
+}
+
+fn frame<region u>(sink: borrow mut Sink<u>) {
+    let s = String.from("temp")!;
+    put(Note.Text(s.view()), mut sink); // error[N0272]
+}
+
+fn main() {}

@@ -759,6 +759,9 @@ fn resolveFlows(c: borrow mut Checker, f: u32, function: u32, owner: u32) -> Res
             match (c.front.ast.items[enumItem as usize].kind) {
                 ItemKind.Enum(_, enumTypes, enumRegions) => {
                     pushRegionNames(c, enumRegions, mut ownerRegions)?;
+                    for (r in 0..enumRegions.count) {
+                        ownerLends.push(lendsEnumRegion(c, enumItem, r, 0))?; // ADR 0424
+                    }
                     pushFlowTypeNames(c, enumTypes, mut ownerTypeParameters)?;
                     bounded.push(enumTypes)?;
                 }
@@ -1471,7 +1474,7 @@ fn collectFlowNames(
             let symbol = c.front.ast.idents[c.front.ast.at(name.parts, 0) as usize].symbol;
             let text = c.name(symbol);
             var regions: u32 = 0;
-            let lender = astStructNamed(c, name); // a struct may lend some of its regions (ADR 0357 §2.6)
+            // A struct or an enum may lend some of its regions (ADR 0357 §2.6, ADR 0424).
             match (c.item(symbol)) {
                 Entity.Struct(index) => { regions = itemRegionCount(c, c.structs[index as usize].item); }
                 Entity.Enum(index) => { regions = itemRegionCount(c, c.enums[index as usize].item); }
@@ -1488,7 +1491,7 @@ fn collectFlowNames(
                 if (hasRegions && k < regions) {
                     let r = singleName(c, argument);
                     if (isRegionName(c, argument) && !sameText(c.name(r), "static") &&
-                        !(lender != none() && lendsRegion(c, lender, k, 0))) {
+                        !typeLendsRegion(c, name, k, 0)) {
                         addName(names, regionFlowName(r))?;
                     }
                 } else {

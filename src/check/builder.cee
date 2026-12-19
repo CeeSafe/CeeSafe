@@ -342,6 +342,71 @@ fn lendsRegion(c: borrow Checker, k: u32, index: u32, depth: u32) -> bool {
     return true;
 }
 
+/// Whether the AST enum item `item` lends its region parameter number `index` (ADR 0424): every variant's payload
+/// names it only in the parameter types of function or closure types, or as a region that a struct or enum lends, as
+/// a struct's fields must (`lendsRegion`). A value of the enum then holds no loan under that region.
+fn lendsEnumRegion(c: borrow Checker, item: u32, index: u32, depth: u32) -> bool {
+    if (item == none() || depth > 8) {
+        return false;
+    }
+    match (c.front.ast.items[item as usize].kind) {
+        ItemKind.Enum(variants, _, regionParameters) => {
+            if (index >= regionParameters.count) {
+                return false;
+            }
+            let p = c.front.ast.typeParameters[c.front.ast.at(regionParameters, index) as usize];
+            let symbol = c.front.ast.idents[p.name as usize].symbol;
+            for (v in 0..variants.count) {
+                let variant = c.front.ast.variants[c.front.ast.at(variants, v) as usize];
+                for (t in 0..variant.payload.count) {
+                    if (namesRegionOutsideParameters(c, c.front.ast.at(variant.payload, t), symbol, depth)) {
+                        return false;
+                    }
+                }
+            }
+            return true;
+        }
+        _ => { return false; }
+    }
+}
+
+/// The AST enum item a type name names, or none.
+fn astEnumNamed(c: borrow Checker, name: QualifiedName) -> u32 {
+    if (name.parts.count != 1) {
+        return none();
+    }
+    let symbol = c.front.ast.idents[c.front.ast.at(name.parts, 0) as usize].symbol;
+    return match (c.item(symbol)) {
+        Entity.Enum(index) => c.enums[index as usize].item,
+        _ => none(),
+    };
+}
+
+/// Whether the struct or enum a type name names lends its region parameter number `index` (ADR 0357 §2.6, ADR 0424).
+fn typeLendsRegion(c: borrow Checker, name: QualifiedName, index: u32, depth: u32) -> bool {
+    let k = astStructNamed(c, name);
+    if (k != none()) {
+        return lendsRegion(c, k, index, depth);
+    }
+    return lendsEnumRegion(c, astEnumNamed(c, name), index, depth);
+}
+
+/// How many region parameters the struct or enum a type name names has.
+fn regionCountNamed(c: borrow Checker, name: QualifiedName) -> u32 {
+    let k = astStructNamed(c, name);
+    if (k != none()) {
+        return c.front.ast.structs[k as usize].regionParameters.count;
+    }
+    let e = astEnumNamed(c, name);
+    if (e == none()) {
+        return 0;
+    }
+    return match (c.front.ast.items[e as usize].kind) {
+        ItemKind.Enum(_, _, regionParameters) => regionParameters.count,
+        _ => 0,
+    };
+}
+
 /// The AST struct a type name names, or none.
 fn astStructNamed(c: borrow Checker, name: QualifiedName) -> u32 {
     if (name.parts.count != 1) {
@@ -389,11 +454,10 @@ fn namesRegionOutsideParameters(c: borrow Checker, typ: u32, symbol: u32, depth:
         TypeNode.Function(_, _, result, _) => { return namesRegionOutsideParameters(c, result, symbol, depth); }
         TypeNode.FunctionPointer(_, _, result, _) => { return namesRegionOutsideParameters(c, result, symbol, depth); }
         TypeNode.Generic(name, arguments) => {
-            let inner = astStructNamed(c, name);
-            let regions = if (inner == none()) 0 else c.front.ast.structs[inner as usize].regionParameters.count;
+            let regions = regionCountNamed(c, name);
             for (a in 0..arguments.count) {
                 let argument = c.front.ast.at(arguments, a);
-                if (a < regions && singleName(c, argument) == symbol && lendsRegion(c, inner, a, depth + 1)) {
+                if (a < regions && singleName(c, argument) == symbol && typeLendsRegion(c, name, a, depth + 1)) {
                     continue;
                 }
                 if (namesRegionOutsideParameters(c, argument, symbol, depth)) {

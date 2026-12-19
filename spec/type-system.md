@@ -3316,7 +3316,9 @@ Each parameter and the result of a function have **flow names**:
   environment's, under the closure reference's own region, and a call through a function type stores nothing between
   its arguments (§36.1). So a lent region is no flow name of a parameter, receiver or result of the struct's type, nor
   of `Self` in the struct's functions. A region named in a function type's result, or by a field anywhere else, is
-  not lent;
+  not lent. An enum lends a region in the same way, when every variant's payload names it only there (ADR 0424):
+  `enum Content<region r, region u> { Block(borrow mut(r) fn(borrow mut Ui<u>)), Empty }` lends `u`, and a struct
+  field of type `Content<r, u>` names `u` as a region that another type lends;
 - `Self` in a struct's or an enum's own function has the type's parameters and regions (less those it lends);
 - for what a `borrow dyn I<T>` or `borrow mut dyn I<T>` refers to: the names of `I`'s arguments, since it may be a
   scoped implementation (§37.2). An owned `dyn` value (`Box<dyn I<T>>`) and a `dyn I + Send` have none;

@@ -13,10 +13,17 @@ $repo = "CeeSafe/CeeSafe"
 $version = if ($env:CEESAFE_VERSION) { $env:CEESAFE_VERSION } else { "latest" }
 $root = if ($env:CEESAFE_INSTALL) { $env:CEESAFE_INSTALL } else { Join-Path $HOME ".ceesafe" }
 
-$arch = switch ([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture) {
-    "X64" { "x64" }
+# The machine's architecture, whatever the process's is. Windows PowerShell on a .NET Framework without
+# RuntimeInformation.OSArchitecture gets nothing from it, not an error; Windows' own variables stand in then:
+# PROCESSOR_ARCHITEW6432 in a 32-bit process on 64-bit Windows, PROCESSOR_ARCHITECTURE otherwise.
+$machine = try { "$([System.Runtime.InteropServices.RuntimeInformation]::OSArchitecture)" } catch { "" }
+if (-not $machine) {
+    $machine = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
+}
+$arch = switch ($machine) {
+    { $_ -in "X64", "AMD64" } { "x64" }
     "Arm64" { "arm64" }
-    default { throw "ceesafec install: no prebuilt ceesafec for $_" }
+    default { throw "ceesafec install: no prebuilt ceesafec for Windows on '$machine'; build from source (guide/installation.md)" }
 }
 $asset = "ceesafec-win-$arch.zip"
 

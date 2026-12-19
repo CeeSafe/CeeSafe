@@ -1991,6 +1991,21 @@ fn cLibraryShape(name: Slice<u8>) -> StringView? {
     if (sameText(name, "ceesafe_bluetooth_list")) {
         return "uuP:l"; // ADR 0177
     }
+    if (sameText(name, "ceesafe_pdf_open")) {
+        return "PsP:i"; // ADR 0418
+    }
+    if (sameText(name, "ceesafe_pdf_count")) {
+        return "l:l";
+    }
+    if (sameText(name, "ceesafe_pdf_size")) {
+        return "lsP:i";
+    }
+    if (sameText(name, "ceesafe_pdf_render")) {
+        return "lsuuPs:i";
+    }
+    if (sameText(name, "ceesafe_pdf_close")) {
+        return "l:-";
+    }
     if (sameText(name, "ceesafe_bluetooth_open")) {
         return "uPs:l";
     }
@@ -2909,6 +2924,21 @@ fn callC(
         // Bluetooth printers (ADR 0177): the interpreter has no radio, so listing and opening are
         // BluetoothError.Unsupported, and no link is ever made for the other calls to reach.
         return Ok(hostFailure(1));
+    }
+    if (sameText(n0, "ceesafe_pdf_open")) {
+        // PdfDocument.open (ADR 0418): the interpreter has no PDF renderer, so it is PdfError.Unsupported, and no
+        // document is ever made for the other calls to reach.
+        it.memory.storeBits(arguments[2].bits(0, 8)?, 0, 8)?;
+        return Ok(valueOf(0xFFFFFFFF, 4)); // -1 as an i32
+    }
+    if (sameText(n0, "ceesafe_pdf_count")) {
+        return Ok(valueOf(0, 8));
+    }
+    if (sameText(n0, "ceesafe_pdf_size") || sameText(n0, "ceesafe_pdf_render")) {
+        return Ok(valueOf(0xFFFFFFFF, 4)); // -1 as an i32: Unsupported
+    }
+    if (sameText(n0, "ceesafe_pdf_close")) {
+        return Ok(null);
     }
     if (sameText(n0, "ceesafe_window_open")) {
         // Window.open and openWith (type-system.md §26.13, ADR 0069, ADR 0137): the interpreter has no window system,

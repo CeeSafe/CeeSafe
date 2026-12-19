@@ -5659,6 +5659,26 @@ The proleptic Gregorian calendar of ISO 8601 and RFC 3339, years -9999 to 9999 (
   `compatible`). `FixedZone.utc()`, `FixedZone.of(seconds)` and `SystemZone.create()` (the zone `Clock.localOffset`
   reads; UTC in the interpreter) implement it; a tz database's zone is one more type that does.
 
+### 26.33 A PDF's pages (ADR 0418)
+
+- **`PdfDocument.open(path: StringView)`** is `Result<PdfDocument, PdfError>`: the PDF at `path`, read by the system's
+  own renderer. A `PdfDocument` is `@noncopy`; its drop closes it. It needs no window, and it may be used on any thread,
+  one call at a time: pages are drawn off the UI thread (`Async.blocking`).
+- **`pageCount()`** is the number of pages; **`pageSize(index)`** is `Result<PdfPageSize, PdfError>`, the page's
+  `width` and `height` in points (1/72 inch), as it is shown: its crop box, turned by its rotation.
+- **`render(index, width: u32, height: u32, pixels: SliceMut<u32>)`** is `Result<void, PdfError>`: the page scaled to
+  fill `width` × `height` pixels, on white, row by row from the top, each pixel `0xAABBGGRR` with alpha 255 (what
+  `Raster.imagePixelsMut` takes). The caller keeps the aspect ratio.
+- **Errors** (`PdfError`): `Unsupported` where there is no renderer (Linux, FreeBSD, `ceesafec run --interp`, a
+  freestanding build); `NotPdf` for a path that is not there or a file the system does not read as a PDF, a
+  password-protected one included; `NoPage` for an index past the last page; `TooLarge` for more than 16 777 216
+  pixels, a width or height of 0, or `pixels` shorter than `width × height`; `Failed` when the renderer failed.
+- **Systems**: macOS and iOS, CoreGraphics' `CGPDFDocument` drawn into an RGBA bitmap context over the caller's pixels,
+  loaded with dlopen; Android, `org.ceesafe.window.PdfPages` in the runtime's dex (`PdfRenderer` over a
+  `ParcelFileDescriptor`, into an `ARGB_8888` bitmap filled white, its thread attached to the VM for the call);
+  Windows, `Windows.Data.Pdf` (the renderer printing uses, ADR 0178 §6), COM set up for each call. The code is in the
+  window runtime's file, linked into a program that calls it.
+
 ## 27. Raw pointers and `unsafe` (M8a)
 
 The contract that unsafe code must keep, and what the compiler and the interpreter check, is in

@@ -1,7 +1,8 @@
 # ADR 0421 — `for (_ in …)`: a loop that names no variable
 
-- Status: **Accepted** by the owner, 2026-12-19 ("Yes, I accept ADRs 0420-0424"). Proposed the same day; implemented on branch `fix/ceeui-findings`. Found by CeeUI, which draws a drag
-  handle's three lines with `for (_ in 0..3)` and got N0100.
+- Status: **Accepted** by the owner, 2026-12-19 ("Yes, I accept ADRs 0420-0424"). Proposed the same day; **implemented**
+  in PR #30 and released in ceesafec 0.95.113. Found by CeeUI, which draws a drag handle's three lines with `for (_ in
+  0..3)` and got N0100.
 - Scope: the grammar (grammar.md, the `for` statement), type-system.md §16.4, the parser and the checker's `for`
   (`src/syntax/parser.cee`, `src/check/body.cee`), the guide's basics, two corpus tests.
 

@@ -1,7 +1,8 @@
 # ADR 0420 — A `mut` argument for an optional reference: messages that name real types, and no panic
 
-- Status: **Accepted** by the owner, 2026-12-19 ("Yes, I accept ADRs 0420-0424"). Proposed the same day; implemented on branch `fix/ceeui-findings`. Found by CeeUI (its
-  CEESAFE-FINDINGS R7) while adding `.onMove(mut moved)`.
+- Status: **Accepted** by the owner, 2026-12-19 ("Yes, I accept ADRs 0420-0424"). Proposed the same day; **implemented**
+  in PR #30 and released in ceesafec 0.95.113. Found by CeeUI (its CEESAFE-FINDINGS R7) while adding `.onMove(mut
+  moved)`.
 - Scope: the checker's argument check (`src/check/references.cee`, `optionalBorrowArgument`), one fix in
   tooling.md §fixes, one corpus test. No change to the language.
 

@@ -1,8 +1,9 @@
 # ADR 0424 — An enum lends a region as a struct does
 
-- Status: **Accepted** by the owner, 2026-12-19 ("Yes, I accept ADRs 0420-0424"). Proposed the same day; implemented on branch `fix/ceeui-findings`. Found by CeeUI (its
-  CEESAFE-FINDINGS R1): a view that keeps its content block in an enum (`Block(…)` or `Empty`) could not be drawn
-  into the `Ui` beside it, so CeeUI keeps such blocks in optional struct fields.
+- Status: **Accepted** by the owner, 2026-12-19 ("Yes, I accept ADRs 0420-0424"). Proposed the same day; **implemented**
+  in PR #30 and released in ceesafec 0.95.113. Found by CeeUI (its CEESAFE-FINDINGS R1): a view that keeps its content
+  block in an enum (`Block(…)` or `Empty`) could not be drawn into the `Ui` beside it, so CeeUI keeps such blocks in
+  optional struct fields.
 - Scope: type-system.md §25.6 (lent regions), `src/check/builder.cee` (`lendsEnumRegion`, `typeLendsRegion`) and
   `src/check/references.cee` (flow names of a parameter, and of `this` in an enum's `impl`), two corpus tests.
 

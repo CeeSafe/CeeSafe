@@ -1,8 +1,9 @@
 # ADR 0423 — A closure inside a closure captures the fields it names
 
-- Status: **Accepted** by the owner, 2026-12-19 ("Yes, I accept ADRs 0420-0424"). Proposed the same day; implemented on branch `fix/ceeui-findings`. Found by CeeUI (its
-  CEESAFE-FINDINGS R6): SwiftUI's presentations with a binding could not be written, so CeeUI keeps its sheets',
-  alerts', tab views' and navigation stacks' state in its `Ui`, by name.
+- Status: **Accepted** by the owner, 2026-12-19 ("Yes, I accept ADRs 0420-0424"). Proposed the same day; **implemented**
+  in PR #30 and released in ceesafec 0.95.113. Found by CeeUI (its CEESAFE-FINDINGS R6): SwiftUI's presentations with a
+  binding could not be written, so CeeUI keeps its sheets', alerts', tab views' and navigation stacks' state in its
+  `Ui`, by name.
 - Scope: type-system.md §36.2 (field-precise captures), the checker's capture walk (`src/check/closures.cee`,
   `fieldPrecise`'s `walkExpr`), the building of a closure's environment (`src/nir/nir_builder.cee`), three corpus
   tests. No new syntax.

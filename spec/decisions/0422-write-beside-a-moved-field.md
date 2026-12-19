@@ -1,8 +1,8 @@
 # ADR 0422 — Writing a field beside one that was moved out
 
-- Status: **Accepted** by the owner, 2026-12-19 ("Yes, I accept ADRs 0420-0424"). Proposed the same day; implemented on branch `fix/ceeui-findings`. Found by CeeUI (its
-  CEESAFE-FINDINGS R5): `Stack.draw` takes its layer closures out of its view, `let under = view.under;`, and then
-  could not set `view.look.elementId`.
+- Status: **Accepted** by the owner, 2026-12-19 ("Yes, I accept ADRs 0420-0424"). Proposed the same day; **implemented**
+  in PR #30 and released in ceesafec 0.95.113. Found by CeeUI (its CEESAFE-FINDINGS R5): `Stack.draw` takes its layer
+  closures out of its view, `let under = view.under;`, and then could not set `view.look.elementId`.
 - Scope: type-system.md §14.4, the move checker's write check (`src/nir/move_check.cee`, `checkWrite`), two corpus
   tests and one reviewed expectation. No change to destruction (§14.5).
 

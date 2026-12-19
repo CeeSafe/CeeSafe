@@ -1423,8 +1423,9 @@ fn packageCheckCommand(given: Options) -> i32 {
 /// check), the next checks again the packages none of whose closure had errors in its source files, so that each
 /// package's own errors are found as its own check would find them, and so on. Errors in a package's tests do not
 /// leave its dependents out: the next rounds check it without its tests, so that they hide neither its own later
-/// errors nor its dependents'. A package's diagnostics are those of the last round that checked it, and its tests'
-/// those of the last round that checked them.
+/// errors nor its dependents'. A package whose tests had errors in a round with other packages' tests is checked once
+/// more with its closure and its own tests only, since each package's tests are a program of their own. A package's
+/// diagnostics are those of the last round that checked it, and its tests' those of the last round that checked them.
 fn checkAllCommand(
     options: borrow Options,
     cache: borrow RecordCache,
@@ -1487,10 +1488,56 @@ fn checkAllCommand(
         }
         remaining = next;
     }
-    let status = reportAll(options, data, runs);
+    // A package's tests are a program of their own, which no other package's tests are part of: where a round that
+    // checked other packages' tests too found errors in a package's tests, they may come from the others' (ADR 0165:
+    // an impl made for one argument list in a program, two packages' tests asking for two). Each such package is
+    // checked again with its closure and its own tests only, as its own check would, and its tests' diagnostics are
+    // that round's.
+    let rounds = runs.length;
+    for (p in members.view()) {
+        var last = none64();
+        for (r in 0..rounds) {
+            if (runs[r].testsChecked[p]) {
+                last = r;
+            }
+        }
+        if (last == none64() || !runs[last].testFailed[p]) {
+            continue;
+        }
+        var shared = false;
+        for (q in 0..data.packages.length) {
+            if (q != p && runs[last].testsChecked[q]) {
+                shared = true;
+            }
+        }
+        if (!shared) {
+            continue;
+        }
+        var others = packageFlags(data, true)!;
+        others[p] = false;
+        let closure = packageClosure(data, p)!;
+        let run = checkPackageRun(
+            options,
+            data,
+            p,
+            closure,
+            records,
+            useRecord,
+            recordWanted,
+            false,
+            true,
+            others,
+            p != 0,
+        );
+        if (run.failure != 0) {
+            return run.failure;
+        }
+        runs.push(run)!;
+    }
+    let status = reportAll(options, data, runs, rounds);
     if (useCache) {
         flushStandardOutput();
-        for (k in 0..runs.length) {
+        for (k in 0..rounds) {
             makeRecords(options, cache, data, mut runs[k], false, mut records)!;
         }
     }
@@ -1517,8 +1564,13 @@ struct ReportedDiagnostic {
 /// `check --all`'s report (tooling.md §5.1): each package's diagnostics from the last round that checked it, sorted
 /// by package name, file and position, the same in both forms; as JSON one document with a `packages` summary of each
 /// package's errors and warnings, counted by the diagnostics' packages; as text, the diagnostics, then a line per
-/// package with any.
-fn reportAll(options: borrow Options, data: borrow WorkspaceData, runs: borrow Vector<PackageRun>) -> i32 {
+/// package with any. The rounds from `testRounds` on count for their package's tests only.
+fn reportAll(
+    options: borrow Options,
+    data: borrow WorkspaceData,
+    runs: borrow Vector<PackageRun>,
+    testRounds: usize,
+) -> i32 {
     var last = Vector<usize>.create();      // by package: the last round that checked it
     var lastTests = Vector<usize>.create(); // by package: the last round that checked its tests
     while (last.length < data.packages.length) {
@@ -1527,7 +1579,9 @@ fn reportAll(options: borrow Options, data: borrow WorkspaceData, runs: borrow V
     }
     for (r in 0..runs.length) {
         for (m in runs[r].members.view()) {
-            last[m] = r;
+            if (r < testRounds) {
+                last[m] = r;
+            }
             if (runs[r].testsChecked[m]) {
                 lastTests[m] = r;
             }

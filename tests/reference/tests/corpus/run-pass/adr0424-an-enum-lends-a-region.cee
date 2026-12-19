@@ -1,0 +1,52 @@
+// An enum lends a region as a struct does (ADR 0424): a block kept in a variant, behind a struct, holds no loan under
+// the region of what it is given, so a view made of it is drawn into a `borrow mut Ui<u>` beside it.
+struct Ui<region u> {
+    buf: SliceMut<u, u8>;
+}
+
+enum Content<region r, region u> {
+    Block(borrow mut(r) fn(borrow mut Ui<u>)),
+    Empty,
+}
+
+struct Stack<region r, region u> {
+    content: Content<r, u>;
+}
+
+fn stackOf<region r, region u>(body: borrow mut(r) fn(borrow mut Ui<u>)) -> Stack<r, u> =>
+    Stack { content: Content.Block(body) };
+
+fn emptyStack<region r, region u>() -> Stack<r, u> => Stack { content: Content.Empty };
+
+fn draw<region r, region u>(s: Stack<r, u>, ui: borrow mut Ui<u>) {
+    match (s.content) {
+        Content.Block(b) => { b(mut ui); }
+        Content.Empty => {}
+    }
+}
+
+impl<region r, region u> Content<r, u> {
+    fn into(this, ui: borrow mut Ui<u>) {
+        match (this) {
+            Content.Block(b) => { b(mut ui); }
+            Content.Empty => {}
+        }
+    }
+}
+
+fn frame<region u>(ui: borrow mut Ui<u>) -> i32 {
+    var n = 0;
+    draw(stackOf((x: borrow mut Ui<u>) => { n += 1; x.buf[0] = 7; }), mut ui);
+    draw(emptyStack(), mut ui);
+    Content.Block((x: borrow mut Ui<u>) => { n += 10; }).into(mut ui);
+    return n;
+}
+
+fn main() {
+    var bytes: [u8; 2] = [0, 0];
+    var ui = Ui { buf: borrow mut bytes[..] };
+    Console.writeLine(frame(mut ui));
+    Console.writeLine(bytes[0]);
+}
+// expect-stdout: 11
+// expect-stdout: 7

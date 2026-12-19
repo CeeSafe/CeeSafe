@@ -787,12 +787,16 @@ The analysis runs on NIR move paths (`intermediate-representation.md`):
   - A place that reads through a reference, into an element or into a string's text (`p.name`'s text in
     `Console.writeLine(p.name)`, `bag.items[0]`, `*h.count`) needs the longest field path it starts with (`p.name`,
     `bag.items`, `h.count`), not the whole of `p`: the other fields may have been moved (ADR 0114 §2.1).
-- Assigning a field `p.f` requires the rest of `p` to be initialised (no piecewise construction
-  of an uninitialised struct). Re-initialising a moved-out field is allowed.
+- Assigning a field `p.f` requires each other part of `p` to be initialised or moved out (no piecewise construction
+  of an uninitialised struct: a part that may never have been assigned is N0212). Re-initialising a moved-out field is
+  allowed, and so is writing a field beside one that was moved out (ADR 0422): `let n = v.name; v.look.id = 3;`.
+  `p` as a whole can be read again once every part is assigned.
   - If some enclosing struct of `p.f` has a `drop` block, that whole struct must be initialised,
     `f` included: such a struct is never partially moved (N0252), so a missing field means the
     whole value was moved. This also covers a struct whose only field is `f` (found by the
     mutation suite, M2d).
+  - If `p.f` is reached through a `Box` whose allocation was moved (`eat(b); b.s = …`), the contents went with
+    it: N0250 (ADR 0422 §2.2). A field moved out of a box that stays is the rule above.
 
 ### 14.5 Destruction (O4)
 - A value that needs drop is destroyed exactly once, at the first of these:
@@ -1350,6 +1354,9 @@ struct literal.
   place, instead of a copy (which could not be made: N0251). This is the rule of a `match` on a reference (§15.2). The
   borrow checker treats it as a shared borrow of that element for as long as `x` is used. While it lives, the
   sequence cannot be changed (§13.4, §23.1). A Copy element is still copied, as before.
+- **No variable** (ADR 0421). `for (_ in 0..n) { … }` runs its body once for each value or element, as with a name,
+  and binds none: `_` cannot be read, and two `_` loops may nest. An iterator's `next` is still called, and each
+  element is still read (and copied or borrowed) and destroyed as a named one would be.
 - `break` and `continue` behave as in `while`. `continue` proceeds to the next element.
 - **Iterators** (ADR 0074 §2.8). `for (x in e) { … }`, where `e`'s type is a struct, or a `borrow mut` of one, with a
   method `next(borrow mut this) -> T?` (its own or an impl's, with no other parameter and no type parameter), calls
@@ -3309,7 +3316,9 @@ Each parameter and the result of a function have **flow names**:
   environment's, under the closure reference's own region, and a call through a function type stores nothing between
   its arguments (§36.1). So a lent region is no flow name of a parameter, receiver or result of the struct's type, nor
   of `Self` in the struct's functions. A region named in a function type's result, or by a field anywhere else, is
-  not lent;
+  not lent. An enum lends a region in the same way, when every variant's payload names it only there (ADR 0424):
+  `enum Content<region r, region u> { Block(borrow mut(r) fn(borrow mut Ui<u>)), Empty }` lends `u`, and a struct
+  field of type `Content<r, u>` names `u` as a region that another type lends;
 - `Self` in a struct's or an enum's own function has the type's parameters and regions (less those it lends);
 - for what a `borrow dyn I<T>` or `borrow mut dyn I<T>` refers to: the names of `I`'s arguments, since it may be a
   scoped implementation (§37.2). An owned `dyn` value (`Box<dyn I<T>>`) and a `dyn I + Send` have none;
@@ -7229,8 +7238,11 @@ fn main() {
     `s` mutably, so the closure holds a mutable loan on the string while it is live;
   - **shared** otherwise.
   - **Field-precise** (M13 G5): a captured struct local that the body reaches only through its fields (`s.width`,
-    `s.items[s.next]`), never whole and not from a nested closure, is captured as one reference per field it names,
-    so the closure borrows those fields and the enclosing code may use the others. The mode (shared or mutable) is
+    `s.items[s.next]`), never whole, is captured as one reference per field it names, so the closure borrows those
+    fields and the enclosing code may use the others. A nested closure that captures the local field by field names
+    those fields in the closure around it, which captures them in turn and builds the inner environment from its own
+    (ADR 0423): `hold(mut app.shown) { twice { app.count += 1; } }` lends `app.count` and `app.shown`, not `app` twice.
+    A nested closure that captures the local whole makes it whole. The mode (shared or mutable) is
     still decided per local. A local behind a reference (`this`) is captured whole.
 - **Types.**
   - A literal that captures nothing is a plain function value, `fn(…) -> R` (§36.1).

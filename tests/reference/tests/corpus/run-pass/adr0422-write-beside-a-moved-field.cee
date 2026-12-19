@@ -1,0 +1,33 @@
+// A field written beside one moved out (ADR 0422): the struct keeps what it has, gets its moved field back, and is
+// whole again; a wholly moved struct takes fields back one by one, and so does a box's.
+// Each String is destroyed once.
+struct Look { id: u32; }
+struct View { name: String; title: String; look: Look; }
+
+fn take(s: String) -> usize => s.length;
+
+fn main() {
+    var v = View { name: String.from("ab")!, title: String.from("t")!, look: Look { id: 0 } };
+    let n = v.name;
+    v.look.id = 3;
+    v.title = String.from("new")!;
+    Console.writeLine(v.look.id);
+    Console.writeLine(take(n));
+    v.name = String.from("back")!;
+    let w = v;
+    Console.writeLine(w.name.length + w.title.length);
+    var u = View { name: String.from("x")!, title: String.from("y")!, look: Look { id: 1 } };
+    let all = u;
+    u.title = String.from("again")!;
+    Console.writeLine(all.look.id);
+    var boxed = Box.create(View { name: String.from("a")!, title: String.from("b")!, look: Look { id: 2 } })!;
+    let out = boxed.name;
+    boxed.title = String.from("bee")!;
+    boxed.name = String.from("ay")!;
+    Console.writeLine(boxed.name.length + boxed.title.length + out.length);
+}
+// expect-stdout: 3
+// expect-stdout: 2
+// expect-stdout: 7
+// expect-stdout: 1
+// expect-stdout: 6

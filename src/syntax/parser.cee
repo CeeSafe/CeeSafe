@@ -2028,7 +2028,8 @@ struct Parser {
                 }
                 let savedLiteral = this.noStructLiteral;
                 this.noStructLiteral = bare;
-                let variable = this.parseIdentifier()?;
+                // `for (_ in xs)` (ADR 0421): a loop that needs no variable names none; `_` is a name no one can read.
+                let variable = if (this.at(TokenKind.Underscore)) this.underscoreIdent()? else this.parseIdentifier()?;
                 if (this.at(TokenKind.OpenParen) || this.at(TokenKind.Dot)) {
                     this.errorFound(
                         expectedToken(),
@@ -2676,6 +2677,15 @@ struct Parser {
         TokenKind.OpenBracket => true,
         _ => false,
     };
+
+    /// `_` where a name is declared (a `for` variable, ADR 0421): an identifier whose name is `_`.
+    fn underscoreIdent(borrow mut this) -> Result<u32, AllocError> {
+        let underscore = this.advance();
+        let symbol = this.intern("_")?;
+        return this.front.ast.addIdent(
+            Ident { symbol: symbol, start: underscore.start, end: underscore.end, missing: false },
+        );
+    }
 
     fn parseLocalDecl(borrow mut this) -> Result<u32, AllocError> {
         let start = this.current().start;

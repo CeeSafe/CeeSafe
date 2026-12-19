@@ -1063,7 +1063,8 @@ struct EnvironmentRecord {
 // ---- FieldPrecise ----
 
 /// Field-precise captures (FieldPrecise, M13 G5, §36.2): a captured struct local that the body reaches only as `s.f`
-/// (never whole, and not from a nested closure) is captured as one reference per field it names. The walk visits
+/// (never whole), itself or through a nested closure that captures it field by field (ADR 0423), is captured as one
+/// reference per field it names. The walk visits
 /// the whole body, every form listed: a field it missed would be missing from the closure's environment.
 fn fieldPrecise(
     c: borrow mut Checker,
@@ -1272,8 +1273,15 @@ fn walkExpr(
         }
         HirExpr.Closure(_, captures) => {
             for (k in 0..captures.count) {
-                if (c.hir.captures[(captures.start + k) as usize].local == walk.local) {
-                    walk.whole = true; // passed on whole to an inner closure
+                let inner = c.hir.captures[(captures.start + k) as usize];
+                if (inner.local == walk.local) {
+                    // An inner closure that captures fields of it takes those fields from this one's (ADR 0423);
+                    // one that captures it whole needs it whole.
+                    if (inner.field != none() && inner.throughReference == walk.throughReference) {
+                        note(walk, inner.field)?;
+                    } else {
+                        walk.whole = true;
+                    }
                 }
             }
         }

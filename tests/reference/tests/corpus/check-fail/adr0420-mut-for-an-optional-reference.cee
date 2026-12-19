@@ -1,0 +1,26 @@
+// A `mut` argument for an optional reference parameter (ADR 0420): the messages name types that exist, and an
+// argument that is already the optional reference is passed without `mut`. The compiler used to stop on these.
+public struct Hold<region r> {
+    moved: (borrow mut(r) u32?)?;
+
+    public fn give(this, v: u32) {
+        match (this.moved) {
+            Some(m) => { put(mut m, v); } // error[N0249]
+            null => {}
+        }
+    }
+}
+
+fn put(m: borrow mut u32?, v: u32) {
+    m = Some(v); // error[N0211]
+}
+
+fn take(m: borrow mut u32?) {}
+
+fn main() {
+    var x: u32 = 1;
+    let m: (borrow mut u32)? = Some(borrow mut x);
+    take(mut m); // error[N0249]
+    var w = true;
+    take(mut w); // error[N0205]
+}

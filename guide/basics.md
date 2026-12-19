@@ -234,6 +234,7 @@ fn main() {
 ```
 
 `for (x in values)` walks an array, a slice or a vector (see [Collections](collections.md)).
+A loop that only repeats names no variable: `for (_ in 0..3) { … }` runs its body three times.
 
 ### `if` and `match` are expressions too
 

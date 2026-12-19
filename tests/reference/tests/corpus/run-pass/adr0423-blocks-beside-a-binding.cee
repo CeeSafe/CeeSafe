@@ -1,0 +1,27 @@
+// Two blocks of one call that reach different fields of one struct, one through a nested closure (ADR 0423), beside a
+// binding of a third: SwiftUI's `VStack { … }.sheet(isPresented: $app.showing) { Button("Save") { … } }`.
+struct App {
+    showing: bool;
+    items: i32;
+    saved: i32;
+}
+
+fn present(content: borrow mut fn(), shown: borrow mut bool, sheet: borrow mut fn()) {
+    content();
+    if (shown) {
+        sheet();
+    }
+}
+
+fn button(action: borrow mut fn()) {
+    action();
+}
+
+fn main() {
+    var app = App { showing: true, items: 0, saved: 0 };
+    present(() => { app.items += 1; }, mut app.showing, () => { button { app.saved += 1; } });
+    app.showing = false;
+    present(() => { app.items += 1; }, mut app.showing, () => { button { app.saved += 1; } });
+    Console.writeLine(app.items * 10 + app.saved);
+}
+// expect-stdout: 21

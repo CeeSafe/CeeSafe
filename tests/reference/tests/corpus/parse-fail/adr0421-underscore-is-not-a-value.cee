@@ -1,0 +1,6 @@
+// `_` in a for loop binds nothing (ADR 0421): it cannot be read.
+fn main() {
+    for (_ in 0..2) {
+        let k = _; // error[N0102]
+    }
+}

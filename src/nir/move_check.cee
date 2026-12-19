@@ -632,7 +632,9 @@ fn checkWrite(
     if (n.places[target as usize].projections.count == 0) {
         return Ok();
     }
-    // p.f = v needs the rest of p initialised: no piecewise construction (type-system.md §14.4).
+    // p.f = v needs each other part of p initialised or moved out: no piecewise construction of a value that was
+    // never assigned (type-system.md §14.4). A part moved out may stay so: the write is to a field that still holds a
+    // value, and a partially moved struct destroys only what it has (§14.5; ADR 0422).
     let written = pathFor(c, n, d, target);
     // A struct with a drop block is never partially moved (N0252), so an uninitialised leaf means the whole value is
     // gone: its fields cannot be written, even when the written field is the only one.
@@ -652,6 +654,8 @@ fn checkWrite(
     }
     var anyUninit = false;
     var moved = false;
+    var neverAssigned = false;
+    var boxGone = false;
     for (leaf in rootLeaves.view()) {
         if (containsU32(writtenLeaves, leaf)) {
             continue;
@@ -662,13 +666,27 @@ fn checkWrite(
             if (InitState.bit(state.maybeMoved, i)) {
                 moved = true;
             }
+            if (InitState.bit(state.maybeNeverAssigned, i)) {
+                neverAssigned = true;
+            }
+            // The allocation of a box the write goes through: the box was moved, and its contents went with it.
+            if (d.nodes[leaf as usize].isBoxAllocation && isMovePathAncestor(
+                d,
+                d.nodes[leaf as usize].parent,
+                written,
+            )) {
+                boxGone = true;
+            }
         }
     }
     if (!anyUninit) {
         return Ok();
     }
+    if (owner == none() && !neverAssigned && !boxGone) {
+        return Ok(); // the rest was moved out, not left unassigned, and the write's storage is still there (ADR 0422)
+    }
     var message = Vector<u8>.create();
-    if (moved) {
+    if (moved && (owner != none() || boxGone || !neverAssigned)) {
         appendText(mut message, "cannot assign to '")?;
         describeNirPlace(c, n, m, target, mut message)?;
         appendText(mut message, "': the rest of '")?;
@@ -677,10 +695,25 @@ fn checkWrite(
         let whole = d.roots[local as usize];
         return movedError(c, n, m, d, local, whole, span, message);
     }
-    appendText(mut message, "'")?;
+    // A field of a value that may never have been assigned (ADR 0422 §2.3): a struct is made whole, not a field at a time.
+    appendText(mut message, "cannot assign to '")?;
+    describeNirPlace(c, n, m, target, mut message)?;
+    appendText(mut message, "': '")?;
     nirLocalName(c, n, m, local, mut message)?;
-    appendText(mut message, "' is read here but may not have been assigned a value")?;
+    appendText(mut message, "' may not have been assigned a value; a struct is made whole, with a struct literal")?;
     return moveError(c, m, local, possiblyUnassigned(), span, message);
+}
+
+/// Whether move path `ancestor` is `node` or one of the paths `node` is inside.
+fn isMovePathAncestor(d: borrow MoveData, ancestor: u32, node: u32) -> bool {
+    var current = node;
+    while (current != none()) {
+        if (current == ancestor) {
+            return true;
+        }
+        current = d.nodes[current as usize].parent;
+    }
+    return false;
 }
 
 /// Operands are evaluated left to right; a place moved by an earlier operand is uninitialised for later ones.

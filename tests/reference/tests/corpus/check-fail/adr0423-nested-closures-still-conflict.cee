@@ -1,0 +1,23 @@
+// A nested closure that needs the whole struct, or the field that is lent beside it, still conflicts (ADR 0423).
+struct App {
+    shown: bool;
+    count: i32;
+}
+
+fn hold(shown: borrow mut bool, body: borrow mut fn()) {
+    body();
+}
+
+fn twice(body: borrow mut fn()) {
+    body();
+}
+
+fn reset(app: borrow mut App) {
+    app.count = 0;
+}
+
+fn main() {
+    var app = App { shown: false, count: 0 };
+    hold(mut app.shown) { twice { reset(mut app); } } // error[N0241] // error[N0241]
+    hold(mut app.shown) { twice { app.shown = true; } } // error[N0241] // error[N0241]
+}

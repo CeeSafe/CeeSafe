@@ -20,7 +20,7 @@
   slices, natively and under the sanitizers (tools/slice_check.py, ADR 0189),
   Bluetooth printers (tools/bluetooth_check.py, ADR 0177), the secret store (tools/secrets_check.py, ADR 0242), device keys (tools/device_key_check.py, ADR 0275),
   local notifications (tools/notify_check.py, ADR 0243), push tokens (tools/push_check.py, ADR 0244),
-  making a photo smaller (tools/image_check.py, ADR 0266),
+  making a photo smaller (tools/image_check.py, ADR 0266), a PDF's pages (tools/pdf_pages_check.py, ADR 0418),
   printing a PDF
   (tools/print_check.py, ADR 0178), C's allocations (tools/foreign_alloc_check.py), task frame
   stacks (tools/frame_stack_check.py), shallow frame types (tools/frame_rooms_check.py, ADR 0395), allocation counting (tools/alloc_counting_check.py), embedding in a C host
@@ -232,6 +232,7 @@ def main():
             ("push", py + [f"{HERE}/push_check.py", "--compiler", cee]),  # ADR 0244
             ("image", py + [f"{HERE}/image_check.py", "--compiler", cee]),  # ADR 0266
             ("print", py + [f"{HERE}/print_check.py", "--compiler", cee]),  # ADR 0178
+            ("pdf pages", py + [f"{HERE}/pdf_pages_check.py", "--ceesafec", cee]),  # ADR 0418
             ("window", py + [f"{HERE}/window_check.py", "--compiler", cee]),
             ("foreign alloc", py + [f"{HERE}/foreign_alloc_check.py", "--compiler", cee]),
             ("frame stacks", py + [f"{HERE}/frame_stack_check.py", "--compiler", cee]),

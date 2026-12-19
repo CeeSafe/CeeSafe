@@ -787,12 +787,16 @@ The analysis runs on NIR move paths (`intermediate-representation.md`):
   - A place that reads through a reference, into an element or into a string's text (`p.name`'s text in
     `Console.writeLine(p.name)`, `bag.items[0]`, `*h.count`) needs the longest field path it starts with (`p.name`,
     `bag.items`, `h.count`), not the whole of `p`: the other fields may have been moved (ADR 0114 §2.1).
-- Assigning a field `p.f` requires the rest of `p` to be initialised (no piecewise construction
-  of an uninitialised struct). Re-initialising a moved-out field is allowed.
+- Assigning a field `p.f` requires each other part of `p` to be initialised or moved out (no piecewise construction
+  of an uninitialised struct: a part that may never have been assigned is N0212). Re-initialising a moved-out field is
+  allowed, and so is writing a field beside one that was moved out (ADR 0422): `let n = v.name; v.look.id = 3;`.
+  `p` as a whole can be read again once every part is assigned.
   - If some enclosing struct of `p.f` has a `drop` block, that whole struct must be initialised,
     `f` included: such a struct is never partially moved (N0252), so a missing field means the
     whole value was moved. This also covers a struct whose only field is `f` (found by the
     mutation suite, M2d).
+  - If `p.f` is reached through a `Box` whose allocation was moved (`eat(b); b.s = …`), the contents went with
+    it: N0250 (ADR 0422 §2.2). A field moved out of a box that stays is the rule above.
 
 ### 14.5 Destruction (O4)
 - A value that needs drop is destroyed exactly once, at the first of these:

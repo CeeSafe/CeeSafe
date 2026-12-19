@@ -1,0 +1,36 @@
+// Writing beside a moved field (ADR 0422) does not make a struct whole, does not build one piece by piece, and does
+// not reach into a struct with a drop block or into a box that was moved.
+struct View {
+    name: String;
+    title: String;
+}
+
+struct Guard {
+    name: String;
+    count: u32;
+
+    drop {
+        Console.writeLine(this.count);
+    }
+}
+
+struct One {
+    s: String;
+}
+
+fn eat(b: Box<One>) {}
+
+fn main() {
+    var v = View { name: String.from("a")!, title: String.from("b")! };
+    let n = v.name;
+    v.title = String.from("c")!;
+    let w = v; // error[N0250]
+    var p: View;
+    p.name = String.from("x")!; // error[N0212]
+    var g = Guard { name: String.from("g")!, count: 1 };
+    let gone = g;
+    g.count = 2; // error[N0250]
+    var b = Box.create(One { s: String.from("a")! })!;
+    eat(b);
+    b.s = String.from("into a freed box")!; // error[N0250]
+}

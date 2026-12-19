@@ -16,7 +16,7 @@ fn moveOutOfBorrow<T>(p: borrow Pair<T>) -> T {
 fn borrowConflict<T>(p: Pair<T>) {
     var q = p;
     let r = borrow q.first;
-    q.first = q.second; // error[N0250] // error[N0240]
+    q.first = q.second; // error[N0240]
     let again = r;
 }
 

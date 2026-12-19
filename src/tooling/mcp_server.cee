@@ -1598,8 +1598,10 @@ fn testTool(server: borrow McpServer, doc: borrow JsonDoc, arguments: u32) -> Re
             points: 0,
             millis: 0,
         };
-        // The interpreter's own stop (exit status 70): a sandbox refusal, the budget spent, uninitialised memory.
-        let fault = run.status == 70 && !containsText(result.stderr.view(), "the interpreter runs no C code");
+        // The interpreter's own stop (exit status 70): a sandbox refusal, the budget spent, uninitialised memory; not
+        // a call of C or a read of C data, which only a native build has and classifyTestRun calls skipped.
+        let fault = run.status == 70 && !containsText(result.stderr.view(), "the interpreter runs no C code") &&
+            !containsText(result.stderr.view(), "which only a native build has");
         if (fault) {
             result.message = stderrTail(result.stderr.view(), 4, 2000);
         } else {

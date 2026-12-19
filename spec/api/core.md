@@ -341,7 +341,8 @@ Time for tasks: the monotonic clock in milliseconds.
 public fn now() -> u64
 ```
 
-Milliseconds on the monotonic clock, from an arbitrary start.
+Milliseconds on the monotonic clock, from an arbitrary start; the time the device was suspended counts
+(ADR 0417), so an idle limit or a timeout across a phone's sleep is the time that passed.
 Safety: ceesafe_async_now only reads the clock.
 
 ### Timer.sleep

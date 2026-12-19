@@ -146,7 +146,10 @@ fn main() {
 ```
 
 - The literal goes straight into `Box.create(…)` where a `Box<dyn fn…>` is expected; its parameter types come from
-  there.
+  there. Where the call's own `Result<Box<dyn fn…>, AllocError>` is expected, the call has that type, so a function
+  with an error type of its own handles running out of memory instead of stopping:
+  `let made: Result<Box<dyn fn(u64) -> u64>, AllocError> = Box.create(move (x) => x + n);`, then
+  `made.mapErr((e) => MyError.OutOfMemory)?`.
 - A captured variable is moved in, and cannot be used afterwards (a Copy one is copied). It cannot hold a borrow.
 - The body changes the closure's own copy of what it captured, and cannot move it out.
 - An async fn is a value of an `async fn(…) -> R` type, and an `async move` literal an owning async closure,

@@ -1091,6 +1091,13 @@ fn coerce(c: borrow mut Checker, e: u32, expected: u32, span: Span) -> Result<u3
             return Ok(converted);
         }
     }
+    if (isResultType(c, expected) && isResultType(c, t)) {
+        // `Box.create(move (…) => …)` where a `Result<Box<dyn fn…>, AllocError>` is expected (§36.5).
+        let converted = coerceBoxedClosureResult(c, e, expected, span)?;
+        if (converted != none()) {
+            return Ok(converted);
+        }
+    }
     if (c.types.isClosure(t)) {
         var message = Vector<u8>.create();
         appendText(mut message, "expected ")?;

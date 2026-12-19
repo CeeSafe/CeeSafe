@@ -1,0 +1,62 @@
+// A boxed closure as the `Result` that `Box.create` returns (type-system.md §36.5, §36.5a): what stays an error where
+// a `Result<Box<dyn fn…>, AllocError>` is expected. A literal that changes a capture is a `dyn mut fn` (N0299); a
+// capture that is not Send cannot be a `+ Send` closure (N0334); a box cannot hold a loan (N0332); an async literal is
+// not a sync closure, nor the reverse (N0205); the `Err` must be AllocError, as `Box.create` reports (N0205). A literal
+// whose call has no expected type is N0333: a `let` without a type, `match`, and the receiver of `.mapErr(…)` or
+// `.ok()`, whose expected types do not reach it.
+
+enum RouteError {
+    OutOfMemory,
+}
+
+fn changes() -> Result<Box<dyn fn() -> u32>, AllocError> {
+    var n: u32 = 0;
+    let made: Result<Box<dyn fn() -> u32>, AllocError> = Box.create(move () => { // error[N0299]
+        n += 1;
+        return n;
+    });
+    return made;
+}
+
+fn changesAsync(next: u32) -> Result<Box<dyn async fn() -> u32>, AllocError> {
+    var n = next;
+    return Box.create(async move () => { // error[N0299]
+        n += 1;
+        return n;
+    });
+}
+
+fn notSend(n: u64) -> Result<Box<dyn fn() -> bool + Send>, AllocError> {
+    let pointer = borrow n as *u64;
+    return Box.create(move () => pointer.isNull()); // error[N0334]
+}
+
+fn borrows(text: StringView) -> Result<Box<dyn async fn() -> usize>, AllocError> {
+    return Box.create(async move () => text.length); // error[N0332]
+}
+
+fn plain() -> Result<Box<dyn fn() -> u32>, AllocError> {
+    return Box.create(async move () => 1); // error[N0205]
+}
+
+fn notAsync() -> Result<Box<dyn async fn() -> u32>, AllocError> {
+    let made: Result<Box<dyn async fn() -> u32>, AllocError> = Box.create(move () => 1); // error[N0205]
+    return made;
+}
+
+fn otherError() -> Result<Box<dyn fn() -> u32>, RouteError> {
+    return Box.create(move () => 1); // error[N0205]
+}
+
+fn unexpected(extra: u32) -> Result<u32, RouteError> {
+    let untyped = Box.create(move (n: u32) => n + extra);                                              // error[N0333]
+    let mapped = Box.create(move () => extra).mapErr((e) => RouteError.OutOfMemory)?;                  // error[N0333]
+    let fallback = Box.create(async move () => extra).ok() ?? { return Err(RouteError.OutOfMemory); }; // error[N0333]
+    match (Box.create(move () => extra)) {                                                             // error[N0333]
+        Ok(_) => {}
+        Err(_) => {}
+    }
+    return Ok(extra);
+}
+
+fn main() {}

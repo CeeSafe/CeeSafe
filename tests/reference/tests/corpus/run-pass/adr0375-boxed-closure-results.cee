@@ -1,0 +1,158 @@
+// A boxed closure as the `Result` that `Box.create` returns (type-system.md §36.5, §36.5a): where a
+// `Result<Box<dyn fn…>, AllocError>` or `Result<Box<dyn async fn…>, AllocError>` is expected, as a `let`'s type, an
+// argument, a returned value or a field, the call has that type, so a function whose error type is not AllocError
+// reports running out of memory through `.mapErr(…)?`, `match` or `.ok() ?? …` instead of stopping with `!`. Sync and
+// async, `mut` and `+ Send`; in a generic function; a box that FailingAllocator cannot make reports
+// `Err`, and the captured value is dropped once whichever way the call ends.
+// Each expected line follows from the values the program builds.
+
+static DROPS: AtomicU32 = AtomicU32.constant(0);
+
+/// Counts its drops: each is captured by a closure, or is the value of a box that could not be made.
+struct Guard {
+    id: u32;
+
+    drop {
+        DROPS.fetchAdd(1);
+    }
+}
+
+enum RouteError {
+    OutOfMemory,
+    Missing,
+}
+
+struct Route {
+    handler: Result<Box<dyn async fn(u32) -> u32>, AllocError>;
+}
+
+/// The `let` with a type, then `.mapErr(…)?` in a function whose error type is RouteError.
+fn adder(extra: u32) -> Result<Box<dyn fn(u32) -> u32>, RouteError> {
+    let made: Result<Box<dyn fn(u32) -> u32>, AllocError> = Box.create(move (n) => n + extra);
+    let f = made.mapErr((e) => RouteError.OutOfMemory)?;
+    return Ok(f);
+}
+
+/// A `dyn mut fn`, matched.
+fn counter(start: u64) -> Result<Box<dyn mut fn() -> u64>, RouteError> {
+    var count = start;
+    let made: Result<Box<dyn mut fn() -> u64>, AllocError> = Box.create(move () => {
+        count += 1;
+        return count;
+    });
+    return match (made) {
+        Ok(f) => Ok(f),
+        Err(_) => Err(RouteError.OutOfMemory),
+    };
+}
+
+/// The returned value: an async closure.
+fn greeter(greeting: String) -> Result<Box<dyn async fn(u32) -> u32>, AllocError> {
+    return Box.create(async move (n) => {
+        let _ = await Timer.sleep(1);
+        return truncate<u32>(greeting.length) + n;
+    });
+}
+
+/// The argument.
+fn named(
+    made: Result<Box<dyn fn(u32) -> u32 + Send>, AllocError>,
+) -> Result<Box<dyn fn(u32) -> u32 + Send>, RouteError> {
+    return made.mapErr((e) => RouteError.OutOfMemory);
+}
+
+/// A `dyn async mut fn + Send`, through `.ok() ?? …`.
+fn ticker(step: u64) -> Result<Box<dyn async mut fn() -> u64 + Send>, RouteError> {
+    var total: u64 = 0;
+    let made: Result<Box<dyn async mut fn() -> u64 + Send>, AllocError> = Box.create(async move () => {
+        total += step;
+        return total;
+    });
+    let f = made.ok() ?? { return Err(RouteError.OutOfMemory); };
+    return Ok(f);
+}
+
+/// A generic function: each instance makes its own closure.
+fn keeper<T: Copy + Send>(value: T) -> Result<Box<dyn fn() -> T>, RouteError> {
+    let made: Result<Box<dyn fn() -> T>, AllocError> = Box.create(move () => value);
+    return made.mapErr((e) => RouteError.OutOfMemory);
+}
+
+/// From an allocator that fails: `Err`, and the guard the closure captured is dropped.
+fn failing(guard: Guard) -> Result<u32, RouteError> {
+    let made: Result<Box<dyn fn() -> u32, FailingAllocator>, AllocError> =
+        Box.createIn(FailingAllocator {}, move () => guard.id);
+    let f = made.mapErr((e) => RouteError.OutOfMemory)?;
+    return Ok(f());
+}
+
+/// The same allocator when it does not fail.
+fn succeeding(guard: Guard) -> Result<u32, RouteError> {
+    let made: Result<Box<dyn fn() -> u32, FailingAllocator>, AllocError> =
+        Box.createIn(FailingAllocator {}, move () => guard.id);
+    let f = made.mapErr((e) => RouteError.OutOfMemory)?;
+    return Ok(f());
+}
+
+async fn twice(route: borrow Route, next: borrow mut Box<dyn async mut fn() -> u64 + Send>) -> u64 {
+    var sum: u64 = 0;
+    match (borrow route.handler) {
+        Ok(h) => { sum += (await h(5)) as u64; }
+        Err(_) => {}
+    }
+    let _ = await next();
+    return sum + await next();
+}
+
+fn report(r: Result<u32, RouteError>) {
+    match (r) {
+        Ok(v) => { Console.writeLine(v); }
+        Err(RouteError.OutOfMemory) => { Console.writeLine("out of memory"); }
+        Err(RouteError.Missing) => { Console.writeLine("missing"); }
+    }
+}
+
+fn main() {
+    let Ok(add) = adder(40) else { return; };
+    Console.writeLine(add(2)); // 42
+
+    let Ok(made) = counter(10) else { return; };
+    var next = made;
+    next();
+    Console.writeLine(next()); // 12
+
+    let route = Route { handler: greeter(String.from("hello")!) };
+    let Ok(ticking) = ticker(7) else { return; };
+    var tick = ticking;
+    Console.writeLine(Async.run(twice(borrow route, mut tick))); // 10 + 14
+    let factor: u32 = 3;
+    let field = Route { handler: Box.create(async move (n) => n * factor) };
+    Console.writeLine(Async.run(twice(borrow field, mut tick))); // 15 + 28
+
+    let offset: u32 = 100;
+    let Ok(sent) = named(Box.create(move (n) => n + offset)) else { return; };
+    Console.writeLine(sent(1)); // 101
+
+    let Ok(k) = keeper(7u8) else { return; };
+    let Ok(w) = keeper(-3i64) else { return; };
+    Console.writeLine(k()); // 7
+    Console.writeLine(w()); // -3
+
+    FailingAllocator.failAfter(0);
+    report(failing(Guard { id: 1 })); // out of memory
+    Console.writeLine(DROPS.load());  // 1: the captured guard, dropped with the value that was not boxed
+    FailingAllocator.reset();
+    report(succeeding(Guard { id: 2 })); // 2
+    Console.writeLine(DROPS.load());     // 2: dropped with the closure
+}
+// expect-stdout: 42
+// expect-stdout: 12
+// expect-stdout: 24
+// expect-stdout: 43
+// expect-stdout: 101
+// expect-stdout: 7
+// expect-stdout: -3
+// expect-stdout: out of memory
+// expect-stdout: 1
+// expect-stdout: 2
+// expect-stdout: 2

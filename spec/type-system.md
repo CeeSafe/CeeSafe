@@ -1672,7 +1672,8 @@ fn main() -> i32 {
   - `Box.create(v)`: `Result<Box<T>, AllocError>`;
   - `Box.createIn(a, v)` with `a` a value of allocator type `A`: `Result<Box<T, A>, AllocError>`.
   `T` is the type of `v`. An expected type `Result<Box<X, _>, _>` provides the type hint for `v`
-  (so `Box.create(5)` can make a `Box<u8>`). `v` is moved into the call. If the allocation
+  (so `Box.create(5)` can make a `Box<u8>`); for a `dyn fn` or `dyn async fn` `X` and a `move` literal `v`, the call
+  has the expected type (§36.5). `v` is moved into the call. If the allocation
   fails, `v` is destroyed and the result is `Err(AllocError.OutOfMemory)`.
 - **Access through a box** works like access through a reference (§13.3), with the box's own
   mutability:
@@ -7451,6 +7452,16 @@ fn main() {
 - **Where.** A move literal may only be the value argument of `Box.create(…)` or `Box.createIn(a, …)` whose expected
   result is a `Box<dyn fn…, A>` or a `Box<dyn mut fn…, A>`. Its parameter and result types come from that type.
   Anywhere else it is **N0333** (its own type is unnamed; OD-9a).
+  - The call's expected type gives that box in two ways. Under `?` or `!` with an expected `Box<dyn fn…, A>` (§17.4),
+    the call is checked as a `Result<Box<dyn fn…, A>, AllocError>`, and `e?`'s or `e!`'s box coerces to it. Where the
+    call itself is expected to be a `Result<Box<dyn fn…, A>, AllocError>` (a `let`'s type, an argument, a returned
+    value, a field), the call **has that type**: `Ok` holds the box coerced to the `dyn fn` type, as `?` would give
+    it, and `Err` the AllocError. So a function whose error type is another reports running out of memory itself:
+    `let made: Result<Box<dyn fn(u32) -> u32>, AllocError> = Box.create(move (n) => n + extra);` and then
+    `made.mapErr((e) => RouteError.OutOfMemory)?`, a `match` or `made.ok() ?? …`.
+  - Only an expected type reaches the call: the receiver of a method (`Box.create(move …).mapErr(f)?`), a `match`'s
+    scrutinee and a `let` without a type have none, so the literal there is N0333. The `Err` type must be
+    AllocError, as `Box.create` reports (N0205 otherwise).
 - **Captures.** A move literal may not capture a scoped value (§19.1): a reference, a view, a slice, a closure, or a
   value with region parameters. That is **N0332**: the box would outlive the loan.
 - **Mutation.** A body that assigns to a capture, borrows it mutably or calls a mutating method on it changes the
@@ -7511,8 +7522,9 @@ fn main() {
   unsized: in a `Box<…, A>` (an **owning async closure**) or behind a reference. `dyn async` names only function
   types (N0100 otherwise).
 - **Literals.** `async move (x, …) => body` is accepted as the value argument of `Box.create(…)` or
-  `Box.createIn(a, …)` whose expected result is such a box, as a `move` literal is for `dyn fn` (§36.5); its parameter
-  and result types come from that type. A sync `move` literal where a `dyn async fn` box is expected, or an `async
+  `Box.createIn(a, …)` whose expected result is such a box, as a `move` literal is for `dyn fn` (§36.5), under `?` or
+  `!` or where the call is expected to be a `Result<Box<dyn async fn…, A>, AllocError>`, which it then is; its
+  parameter and result types come from that type. A sync `move` literal where a `dyn async fn` box is expected, or an `async
   move` literal where a `dyn fn` box is, is N0205; elsewhere an `async move` literal that is not a run-once child
   (§36.5) is **N0333**. It captures by move, may not capture a scoped value (**N0332**), and its body is an async
   body: it may await and forbids `sleep`.

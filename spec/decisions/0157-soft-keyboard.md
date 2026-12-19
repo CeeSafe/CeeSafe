@@ -5,6 +5,8 @@
   "Small Java class in runtime" (§2.4), over key events alone and over iOS first. Implemented on branch
   `adr/0157-soft-keyboard` (§5), with two changes from the proposal, both in §2.4: iOS's editor is a hidden
   `UITextField` rather than the runtime's own `UITextInput`, and Android's inset is 0 before Android 11.
+  **Amended** 2026-12-19 in §2.4 (PR #22): on Android a keyboard asked for while a dialog covered the window is
+  asked for again when the window has its focus back; released in ceesafec 0.95.111.
 - Scope: `lib/std/window.cee` (`Window.keyboardInset`, `WindowTextKind`, `Window.setTextInputKind`),
   `runtime/hosted/ceesafe_rt_window.c` (iOS, Android, the scripted window), a new `runtime/android/` (the Java
   source of one class and the generator of its embedded dex), type-system.md §26.13, `spec/api/std.md` (generated),

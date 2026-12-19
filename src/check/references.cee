@@ -520,12 +520,34 @@ fn optionalBorrowArgument(
         if (mutOperand == none()) {
             return coerce(c, value, parameterType, span);
         }
+        if (t == parameterType) {
+            // `mut m` where `m` is already the optional reference the parameter takes: it is passed as it is (ADR 0420).
+            var message = Vector<u8>.create();
+            appendText(mut message, "this argument is already a ")?;
+            appendQuotedType(mut message, c, parameterType)?;
+            appendText(mut message, ", the optional reference the parameter takes: pass it without 'mut'")?;
+            var title = Vector<u8>.create();
+            appendText(mut title, "remove 'mut'")?;
+            c.errorWithFix(
+                mutArgumentMismatch(),
+                span.start,
+                span.end,
+                message,
+                title,
+                span.start,
+                operandSpan.start,
+                Vector<u8>.create(),
+            )?;
+            return c.errorResult(span.start, span.end);
+        }
+        // The parameter is an optional, `(borrow mut T)?`: what `mut` may lend it is a `T` or a `T?` (ADR 0420; the
+        // message named the optional's pointee, which it has none of, and stopped the compiler).
         var message = Vector<u8>.create();
         appendText(mut message, "expected ")?;
         appendQuotedType(mut message, c, target)?;
-        appendText(mut message, " or ")?;
-        appendQuotedType(mut message, c, c.types.info(parameterType).pointee)?;
-        appendText(mut message, "?, found ")?;
+        appendText(mut message, " or '")?;
+        appendTypeText(mut message, c, c.typeName(target))?;
+        appendText(mut message, "?', found ")?;
         appendQuotedType(mut message, c, t)?;
         c.error(typeMismatch(), operandSpan.start, operandSpan.end, message)?;
         return c.errorResult(span.start, span.end);

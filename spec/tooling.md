@@ -783,6 +783,7 @@ diagnostic and introduces none at the edited place. The kinds:
 |---|---|---|
 | N0249 | an argument for a `borrow mut` parameter lacks `mut`, and is a place that can be borrowed mutably | insert `mut ` before the argument; if the place is a `let` local, also `let` → `var` at its declaration (one fix) |
 | N0249 | an argument for a shared parameter has `mut` | delete the `mut ` |
+| N0249 | an argument with `mut` is already the optional reference, `(borrow mut T)?`, that the parameter takes (ADR 0420) | delete the `mut ` |
 | N0290 | `Location.caller()` in the body of a function or method without `@tracksCaller` (not `main`, an export, an `extern` function or a drop block) | insert `@tracksCaller ` before the function's declaration (ADR 0389 §2.2) |
 | N0290 | an impl method lacks the `@tracksCaller` its interface method has | insert `@tracksCaller ` before the impl method's declaration (ADR 0389 §2.2) |
 | N0245 | a function with several reference parameters returns a view (`StringView`, `Slice<T>`, `SliceMut<T>`) and names no source; for a `SliceMut<T>` result, every reference parameter is mutable | insert `borrow(a, b) ` before the result type, naming every reference parameter (ADR 0377) |

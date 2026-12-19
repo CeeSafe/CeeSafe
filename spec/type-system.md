@@ -7236,8 +7236,11 @@ fn main() {
     `s` mutably, so the closure holds a mutable loan on the string while it is live;
   - **shared** otherwise.
   - **Field-precise** (M13 G5): a captured struct local that the body reaches only through its fields (`s.width`,
-    `s.items[s.next]`), never whole and not from a nested closure, is captured as one reference per field it names,
-    so the closure borrows those fields and the enclosing code may use the others. The mode (shared or mutable) is
+    `s.items[s.next]`), never whole, is captured as one reference per field it names, so the closure borrows those
+    fields and the enclosing code may use the others. A nested closure that captures the local field by field names
+    those fields in the closure around it, which captures them in turn and builds the inner environment from its own
+    (ADR 0423): `hold(mut app.shown) { twice { app.count += 1; } }` lends `app.count` and `app.shown`, not `app` twice.
+    A nested closure that captures the local whole makes it whole. The mode (shared or mutable) is
     still decided per local. A local behind a reference (`this`) is captured whole.
 - **Types.**
   - A literal that captures nothing is a plain function value, `fn(…) -> R` (§36.1).

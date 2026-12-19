@@ -1,0 +1,35 @@
+// A closure inside a closure captures the fields it names (ADR 0423): the outer block then lends only those fields,
+// so a binding of another field can be passed beside it, at any depth and through a reference.
+struct App {
+    shown: bool;
+    count: i32;
+    name: String;
+}
+
+fn hold(shown: borrow mut bool, body: borrow mut fn()) {
+    shown = !shown;
+    body();
+}
+
+fn twice(body: borrow mut fn()) {
+    body();
+    body();
+}
+
+fn viaReference(app: borrow mut App) {
+    hold(mut app.shown) { twice { app.count += 10; } }
+}
+
+fn main() {
+    var app = App { shown: false, count: 0, name: String.from("x")! };
+    hold(mut app.shown) { app.count += 1; }
+    hold(mut app.shown) { twice { app.count += 1; } }
+    hold(mut app.shown) { twice { twice { app.count += 100; } } }
+    viaReference(mut app);
+    Console.writeLine(app.count);
+    Console.writeLine(app.shown);
+    Console.writeLine(app.name.length);
+}
+// expect-stdout: 423
+// expect-stdout: false
+// expect-stdout: 1

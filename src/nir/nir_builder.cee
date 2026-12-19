@@ -2782,9 +2782,12 @@ fn lowerClosure(
             continue;
         }
         let reference = newTemp(b, fieldType)?;
+        // Inside a closure that captured this field itself (ADR 0423), the field is that closure's capture: the local
+        // is not there whole.
+        let outer = if (capture.field != none()) fieldCapture(b, capture.local, capture.field) else none();
         let base = hirLocalPlace(c, n, b, capture.local)?;
         let root = if (capture.throughReference) projectPlace(n, base, derefProjectionN())? else base;
-        let captured = if (capture.field != none()) projectPlace(
+        let captured = if (outer != none()) outer else if (capture.field != none()) projectPlace(
             n,
             root,
             fieldProjectionN(capture.field),

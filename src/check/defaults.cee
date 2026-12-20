@@ -10,9 +10,23 @@ fn defaultSlot() -> u32 => 0x80000000;
 
 /// A default made for one parameter of one function: an instance's are its own, its parameter types being its own.
 struct DefaultValue {
-    function: u32;  // Hir.functions
-    parameter: u32; // Ast.parameters
-    value: u32;     // the folded HIR value
+    function: u32;   // Hir.functions
+    parameter: u32;  // Ast.parameters
+    value: u32;      // the folded HIR value
+    reportedAt: u32; // the first of the diagnostics checking it gave, or none (forgetDefaultsSince)
+}
+
+/// Forgets the defaults whose diagnostics a speculative check drops (dropDiagnosticsSince): checked again, they are
+/// reported again, instead of their erroneous value being used without a word.
+fn forgetDefaultsSince(c: borrow mut Checker, mark: usize) -> Result<void, AllocError> {
+    var kept = Vector<DefaultValue>.create();
+    for (d in c.defaultValues.view()) {
+        if (d.reportedAt == none() || (d.reportedAt as usize) < mark) {
+            kept.push(d)?;
+        }
+    }
+    c.defaultValues = kept;
+    return Ok();
 }
 
 /// Where a function's defaults are written (§2.5): its own parameters, or, for an impl's method of an interface, the
@@ -144,14 +158,22 @@ fn defaultValueOf(c: borrow mut Checker, function: u32, parameter: u32, typ: u32
     c.function = none();
     c.loopDepth = 0;
     c.selfType = c.hir.functions[function as usize].owner;
+    // The declaration's type parameters and regions, not the caller's (`x: Maybe<T> = Maybe<T>.Nothing`).
+    let savedEnvironment = enterEnvironment(c, c.hir.functions[function as usize].environment)?;
+    let declaredIn = if (source.syntax != none()) source.syntax else c.hir.functions[function as usize].syntax;
+    let savedRegions = enterRegionScope(c, declaredIn, c.hir.functions[function as usize].owner)?;
     let savedConstant = c.inConstantInitializer;
     c.inConstantInitializer = true;
+    let before = c.front.diagnostics.items.length;
     let checked = checkExpr(c, valueSyntax, typ)?;
     c.inConstantInitializer = savedConstant;
     let value = match (c.hir.exprs[checked as usize]) {
         HirExpr.EnumValue(_, payload) => if (payload.count == 0) checked else fold(c, checked)?,
         _ => fold(c, checked)?,
     };
+    let reportedAt: u32 = if (c.front.diagnostics.items.length > before) truncate<u32>(before) else none();
+    let _ = swapRegions(c, savedRegions)?;
+    restoreEnvironment(c, savedEnvironment);
     c.setFile(savedFile);
     c.function = savedFunction;
     c.loopDepth = savedLoop;
@@ -164,7 +186,9 @@ fn defaultValueOf(c: borrow mut Checker, function: u32, parameter: u32, typ: u32
     for (s in hiddenStarts.view()) {
         c.scopeStarts.push(s)?;
     }
-    c.defaultValues.push(DefaultValue { function: function, parameter: parameter, value: value })?;
+    c.defaultValues.push(
+        DefaultValue { function: function, parameter: parameter, value: value, reportedAt: reportedAt },
+    )?;
     return Ok(value);
 }
 

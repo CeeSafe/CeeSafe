@@ -794,6 +794,10 @@ fn resolveFlows(c: borrow mut Checker, f: u32, function: u32, owner: u32) -> Res
         }
     }
     var selfRegions = Vector<u32>.create();
+    if (interfaceEntry != none()) {
+        // An explicit `Self` parameter or result has the interface's regions too (ADR 0427 §2.6).
+        pushRegionNames(c, interfaceRegions(c, interfaceEntry), mut selfRegions)?;
+    }
     if (interfaceEntry == none() && owner != none()) {
         // `Self` in a struct's or an enum's own function is the type with its parameters and regions (ADR 0086 §2.2).
         for (t in ownerTypeParameters.view()) {

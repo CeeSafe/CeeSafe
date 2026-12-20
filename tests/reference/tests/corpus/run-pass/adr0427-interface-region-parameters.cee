@@ -32,6 +32,26 @@ struct TextView<region r> {
     text: StringView<r>;
 }
 
+/// A supertrait that names the interface's region (PR #33's review).
+interface Labeled<region r>: Modified<r> {
+    fn label(borrow this) -> StringView<r>;
+}
+
+/// An explicit `Self` parameter has the interface's region for flows, as the receiver does (PR #33's review).
+interface Textual<region r> {
+    fn textOf(value: Self) -> StringView<r>;
+}
+
+impl<region r> Textual<r> for TextView<r> {
+    fn textOf(value: Self) -> StringView<r> => value.text;
+}
+
+impl<region r> Labeled<r> for TextView<r> {
+    fn label(borrow this) -> StringView<r> => this.text;
+}
+
+fn labelled<region r, V: Labeled<r>>(v: borrow V) -> StringView<r> => v.label();
+
 impl<region r> Modified<r> for TextView<r> {
     fn boxed<region u>(this) -> Stack<r, u> => Stack { label: this.text, pad: 0, width: 0 };
 }
@@ -56,9 +76,14 @@ fn main() {
     button.frame(64).show();
     card(TextView { text: "card" }).show();
     card(ButtonView { title: "press", tag: 2 }).show();
+    Console.writeLine(TextView.textOf(TextView { text: "self" }));
+    let again = TextView { text: words };
+    Console.writeLine(labelled(borrow again));
 }
 
 // expect-stdout: hello pad 8 width 0
 // expect-stdout: ok pad 1 width 64
 // expect-stdout: card pad 10 width 200
 // expect-stdout: press pad 12 width 200
+// expect-stdout: self
+// expect-stdout: hello

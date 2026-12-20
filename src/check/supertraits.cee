@@ -39,10 +39,12 @@ fn resolveSupertraits(c: borrow mut Checker) -> Result<void, AllocError> {
                 continue;
             }
             let savedEnvironment = enterEnvironment(c, environment)?;
+            let savedRegions = extendRegions(c, interfaceRegions(c, truncate<u32>(index)))?; // `B<region r>: A<r>` (ADR 0427)
             let savedSelf = c.selfType;
             c.selfType = none(); // a supertrait's arguments cannot name `Self`
             let bound = resolveInterface(c, syntax)?;
             c.selfType = savedSelf;
+            let _ = swapRegions(c, savedRegions)?;
             restoreEnvironment(c, savedEnvironment);
             if (bound != none()) {
                 resolved.push(bound)?;

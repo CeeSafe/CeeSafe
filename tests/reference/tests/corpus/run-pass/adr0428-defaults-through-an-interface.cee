@@ -21,6 +21,17 @@ fn padded<T: Padded>(v: T) -> u32 => v.padding();
 
 fn largest<T: Copy>(a: T, times: u32 = 2) -> u32 => times;
 
+enum Maybe<T> {
+    Nothing,
+    Just(T),
+}
+
+/// A default that names the function's type parameter: checked in the declaration's environment (PR #33's review).
+fn orNothing<T>(x: Maybe<T> = Maybe<T>.Nothing) -> bool => match (x) {
+    Maybe.Nothing => true,
+    Maybe.Just(_) => false,
+};
+
 enum Alignment {
     Center,
     Top,
@@ -61,6 +72,8 @@ fn main() {
     Console.writeLine(padded(card));
     Console.writeLine(largest(5u8));
     Console.writeLine(largest(5u8, 7));
+    Console.writeLine(orNothing<u8>());
+    Console.writeLine(orNothing(Maybe.Just(1u8)));
 
     var bytes = Vector<u8>.create();
     var frame = Frame { out: borrow mut bytes };
@@ -87,6 +100,8 @@ fn main() {
 // expect-stdout: 9
 // expect-stdout: 2
 // expect-stdout: 7
+// expect-stdout: true
+// expect-stdout: false
 // expect-stdout: 11
 // expect-stdout: ct
 // expect-stdout: 4

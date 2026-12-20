@@ -43,6 +43,7 @@ fn dropDiagnosticsSince(c: borrow mut Checker, mark: usize) {
     }
     forgetReportsSince(mut c.reportedPrivate, mark);
     forgetReportsSince(mut c.profileReports, mark);
+    let _ = forgetDefaultsSince(c, mark); // ADR 0428; out of memory keeps them, as an error already would stop
 }
 
 /// Forgets the uses reported at or after `mark`: the last ones, since uses are added as diagnostics are.

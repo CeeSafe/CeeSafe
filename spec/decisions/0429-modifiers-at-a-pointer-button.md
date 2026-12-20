@@ -1,12 +1,13 @@
 # ADR 0429 — The modifiers held at a pointer button
 
 - Status: **Accepted** by the owner, 2026-12-20 ("Yes, I accept ADRs 0425–0430 as recommended"): every question for
-  the owner answered as recommended. Proposed the same day. Found by CeeUI while adding lists with many rows chosen:
-  Shift-click (a range) and Command-click or Control-click (one more row) cannot be told from a plain click on the
-  desktop, because a pointer event carries no modifiers and a modifier key alone sends no event.
+  the owner answered as recommended. Proposed the same day; **implemented** on branch `adr-ceeui-gaps` (§6). Found by
+  CeeUI while adding lists with many rows chosen: Shift-click (a range) and Command-click or Control-click (one more
+  row) cannot be told from a plain click on the desktop, because a pointer event carries no modifiers and a modifier
+  key alone sends no event.
 - Scope: type-system.md §26.13 (`std/window`), lib/std `window.cee` (`Window.modifiers`, the decoding of event 5),
-  the hosted runtime's button events on each system (`runtime/hosted/ceesafe_rt_window.c`, Android's `Window`), one
-  corpus test through the scripted window.
+  the hosted runtime's button events on each system (`runtime/hosted/ceesafe_rt_window.c`), and
+  `tools/window_check.py`'s scripted events.
 
 ## 1. Context
 
@@ -61,3 +62,21 @@ fifth payload would break each of them.
 1. `Window.modifiers()` (recommended), or a fifth payload with the matches in CeeSafeApps updated in the same change?
 2. Include `PointerMoved` (a drag that changes with Alt held) in §2.1, or only buttons and the wheel (recommended for
    now)?
+
+## 6. As implemented (2026-12-20)
+
+- `Window.modifiers()` returns a field the window keeps, set by `nextEvent` from the third of a button's or a
+  wheel's four fields and from a key's fourth (`lib/std/window.cee`).
+- The runtime fills the third field at every button and wheel it queues: macOS from the event's `modifierFlags`
+  (`cee_mac_modifiers`), Windows from `cee_win32_modifiers` (the keys' state, as for keys), X11 from the event's
+  `state` (`cee_x_modifiers`), Wayland from the keyboard's last modifiers (`cee_wl_modifiers`). iOS's and Android's
+  touches give none.
+- The scripted window's `down`, `up`, `click` and `wheel` take one more number, the modifiers, from 0 to 15
+  (type-system.md §26.13); anything else is a malformed script.
+- Checked (2026-12-20): `python3 tools/window_check.py --compiler out/ceesafec`, 73 checks, 0 problems. Its traced
+  program prints `modifiers()` after each button and wheel, and the script has a Shift-click, an Alt wheel turn and a
+  Control-Command press; modifiers of 16 and of 1.5 are malformed scripts. The runtime compiles with no error or
+  warning (`-Wall -Wextra`) for macOS (cc), and for Windows and Linux (`zig cc -target x86_64-windows-gnu`,
+  `x86_64-linux-gnu`, `aarch64-linux-gnu`), as before the change.
+- Not run: a real window's Shift-click on each system (`window_check.py --display`, which needs a window server and
+  a person's session). That is for the owner's machines, as ADR 0207's checks were.

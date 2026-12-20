@@ -4168,6 +4168,11 @@ Diagnostics: none new.
     control characters are not reported as `Text`;
   - `Composition`: the input method's composition or its caret changed, or the composition ended (ADR 0141, below).
   - `RawKey(u32, down)`: a physical key, while raw keys are on (ADR 0296, below).
+- **Modifiers at a click** (ADR 0429). `w.modifiers()` is the `WindowModifiers` held at the last event `nextEvent`
+  handed out that carries them: a `PointerButton`, a `Wheel` or a `Key`; none before any. A modifier key pressed alone
+  is no event, so a program tells a Shift-click or a Command-click from a click by reading it while it handles the
+  `PointerButton`. macOS gives the event's `modifierFlags`, Windows the keys' state with the message, X11 the button
+  event's state, and Wayland the keyboard's last modifiers. A touch carries none.
 - **Keys.** `WindowKey` is one of:
   - `Tab`, `Enter`, `Escape`, `Backspace`, `Delete`, `Left`, `Right`, `Up`, `Down`, `Home`, `End`, `PageUp`,
     `PageDown` and `Space`;
@@ -4960,6 +4965,8 @@ Diagnostics: none new.
     - `down:B,X,Y` and `up:B,X,Y`, with B 0 to 2 for primary, secondary and middle;
     - `click:X,Y`: a primary down on FRAME and its up on FRAME+1;
     - `wheel:DX,DY`;
+    - each of these four may end with one more number, M, the modifiers held (ADR 0429): a whole number from 0 to 15,
+      1 Shift, 2 Control, 4 Alt and 8 Command added up, as `down:0,X,Y,1` for a Shift-press. None is 0;
     - `key:NAME` (down then up), `keydown:NAME` and `keyup:NAME`; NAME `back` is the system's Back (ADR 0233),
       which, when the program does not want it as the item is delivered, is `Closed` (its release nothing);
     - `type:TEXT`: one `Text` per character;

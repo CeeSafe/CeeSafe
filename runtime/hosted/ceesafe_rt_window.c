@@ -1912,6 +1912,11 @@ static int32_t cee_window_script_text(struct cee_window *w, const char *text, si
     return (int32_t)offset;
 }
 
+/* Whether a script's number is a set of modifiers (ADR 0429): a whole number from 0 to 15, the bits of CEE_MOD_*. */
+static int cee_window_script_modifiers(double m) {
+    return m >= 0.0 && m <= 15.0 && m == (double)(int32_t)m;
+}
+
 /* One "FRAME:WHAT[:ARGS]" item (type-system.md §26.13); 0 if it is malformed or memory ran out. */
 static int cee_window_script_item(struct cee_window *w, size_t *capacity, const char *s, size_t n) {
     size_t colon = 0;
@@ -1936,7 +1941,7 @@ static int cee_window_script_item(struct cee_window *w, size_t *capacity, const 
     }
     const char *args = what + name_length + (name_length < rest ? 1 : 0);
     size_t args_length = name_length < rest ? rest - name_length - 1 : 0;
-    double v[3];
+    double v[4];
 #define CEE_IS(text) (name_length == sizeof(text) - 1 && memcmp(what, text, sizeof(text) - 1) == 0)
     if (CEE_IS("move")) {
         if (cee_window_numbers(args, args_length, v, 3) != 2) {
@@ -1945,24 +1950,29 @@ static int cee_window_script_item(struct cee_window *w, size_t *capacity, const 
         return cee_window_script_add(w, capacity, frame, CEE_EVENT_MOVED, 0, 0, 0, 0, v[0], v[1]);
     }
     if (CEE_IS("down") || CEE_IS("up")) {
-        if (cee_window_numbers(args, args_length, v, 3) != 3 || v[0] < 0 || v[0] > 2) {
+        int count = cee_window_numbers(args, args_length, v, 4);
+        if ((count != 3 && count != 4) || v[0] < 0 || v[0] > 2 || (count == 4 && !cee_window_script_modifiers(v[3]))) {
             return 0;
         }
-        return cee_window_script_add(w, capacity, frame, CEE_EVENT_BUTTON, (int32_t)v[0], CEE_IS("down") ? 1 : 0, 0,
-                                     0, v[1], v[2]);
+        return cee_window_script_add(w, capacity, frame, CEE_EVENT_BUTTON, (int32_t)v[0], CEE_IS("down") ? 1 : 0,
+                                     count == 4 ? (int32_t)v[3] : 0, 0, v[1], v[2]);
     }
     if (CEE_IS("click")) {
-        if (cee_window_numbers(args, args_length, v, 3) != 2) {
+        int count = cee_window_numbers(args, args_length, v, 4);
+        if ((count != 2 && count != 3) || (count == 3 && !cee_window_script_modifiers(v[2]))) {
             return 0;
         }
-        return cee_window_script_add(w, capacity, frame, CEE_EVENT_BUTTON, 0, 1, 0, 0, v[0], v[1]) &&
-               cee_window_script_add(w, capacity, frame + 1u, CEE_EVENT_BUTTON, 0, 0, 0, 0, v[0], v[1]);
+        int32_t modifiers = count == 3 ? (int32_t)v[2] : 0;
+        return cee_window_script_add(w, capacity, frame, CEE_EVENT_BUTTON, 0, 1, modifiers, 0, v[0], v[1]) &&
+               cee_window_script_add(w, capacity, frame + 1u, CEE_EVENT_BUTTON, 0, 0, modifiers, 0, v[0], v[1]);
     }
     if (CEE_IS("wheel")) {
-        if (cee_window_numbers(args, args_length, v, 3) != 2) {
+        int count = cee_window_numbers(args, args_length, v, 4);
+        if ((count != 2 && count != 3) || (count == 3 && !cee_window_script_modifiers(v[2]))) {
             return 0;
         }
-        return cee_window_script_add(w, capacity, frame, CEE_EVENT_WHEEL, 0, 0, 0, 0, v[0], v[1]);
+        return cee_window_script_add(w, capacity, frame, CEE_EVENT_WHEEL, 0, 0, count == 3 ? (int32_t)v[2] : 0, 0,
+                                     v[0], v[1]);
     }
     if (CEE_IS("key") || CEE_IS("keydown") || CEE_IS("keyup")) {
         int32_t key = 0;
@@ -8187,7 +8197,8 @@ static int cee_mac_translate(struct cee_window *w, cee_id event) {
                 return 1; /* the system's */
             }
             if (!down || inside) {
-                cee_window_push(w, CEE_EVENT_BUTTON, button, down, 0, 0, x, y);
+                cee_window_push(w, CEE_EVENT_BUTTON, button, down,
+                                cee_mac_modifiers(cee_send_ulong(event, "modifierFlags")), 0, x, y);
             }
             if (down && inside && target != NULL) {
                 cee_mac_keep_mouse(m, event); /* ADR 0315 */
@@ -8231,7 +8242,8 @@ static int cee_mac_translate(struct cee_window *w, cee_id event) {
             dy /= 10.0;
         }
         if (dx != 0.0 || dy != 0.0) {
-            cee_window_push(w, CEE_EVENT_WHEEL, 0, 0, 0, 0, (float)dx, (float)dy);
+            cee_window_push(w, CEE_EVENT_WHEEL, 0, 0, cee_mac_modifiers(cee_send_ulong(event, "modifierFlags")), 0,
+                            (float)dx, (float)dy);
         }
         return 1;
     }
@@ -11623,7 +11635,7 @@ static LRESULT CALLBACK cee_win32_proc(HWND hwnd, UINT message, WPARAM wparam, L
             /* The program's button, not Windows' (which would draw a classic one): the press is the program's. */
             float px = 0.0f, py = 0.0f;
             cee_win32_client_point(hwnd, lparam, scale, &px, &py);
-            cee_window_push(w, CEE_EVENT_BUTTON, 0, message == WM_NCLBUTTONDOWN, 0, 0, px, py);
+            cee_window_push(w, CEE_EVENT_BUTTON, 0, message == WM_NCLBUTTONDOWN, cee_win32_modifiers(), 0, px, py);
             return 0;
         }
         break;
@@ -11676,14 +11688,16 @@ static LRESULT CALLBACK cee_win32_proc(HWND hwnd, UINT message, WPARAM wparam, L
         } else if (n->captured > 0 && --n->captured == 0) {
             ReleaseCapture();
         }
-        cee_window_push(w, CEE_EVENT_BUTTON, button, down, 0, 0, x, y);
+        cee_window_push(w, CEE_EVENT_BUTTON, button, down, cee_win32_modifiers(), 0, x, y);
         return 0;
     }
     case WM_MOUSEWHEEL:
-        cee_window_push(w, CEE_EVENT_WHEEL, 0, 0, 0, 0, 0.0f, (float)(short)HIWORD(wparam) / 120.0f);
+        cee_window_push(w, CEE_EVENT_WHEEL, 0, 0, cee_win32_modifiers(), 0, 0.0f,
+                        (float)(short)HIWORD(wparam) / 120.0f);
         return 0;
     case WM_MOUSEHWHEEL:
-        cee_window_push(w, CEE_EVENT_WHEEL, 0, 0, 0, 0, -(float)(short)HIWORD(wparam) / 120.0f, 0.0f);
+        cee_window_push(w, CEE_EVENT_WHEEL, 0, 0, cee_win32_modifiers(), 0, -(float)(short)HIWORD(wparam) / 120.0f,
+                        0.0f);
         return 0;
     case WM_KEYDOWN:
     case WM_SYSKEYDOWN:
@@ -23363,6 +23377,7 @@ static void cee_wl_pointer_motion(void *data, cee_wl_proxy *p, uint32_t time, ce
         cee_window_push(w, CEE_EVENT_MOVED, 0, 0, 0, 0, cee_wls.pointer_x, cee_wls.pointer_y);
     }
 }
+static int32_t cee_wl_modifiers(void);
 static void cee_wl_pointer_button(void *data, cee_wl_proxy *p, uint32_t serial, uint32_t time, uint32_t button,
                                   uint32_t state) {
     (void)data;
@@ -23377,8 +23392,8 @@ static void cee_wl_pointer_button(void *data, cee_wl_proxy *p, uint32_t serial, 
         return; /* the window's move, resize or menu: no press for the program */
     }
     if (b >= 0 && cee_wls.pointer_window != NULL) {
-        cee_window_push(cee_wls.pointer_window, CEE_EVENT_BUTTON, b, state == 1, 0, 0, cee_wls.pointer_x,
-                        cee_wls.pointer_y);
+        cee_window_push(cee_wls.pointer_window, CEE_EVENT_BUTTON, b, state == 1, cee_wl_modifiers(), 0,
+                        cee_wls.pointer_x, cee_wls.pointer_y);
     }
 }
 /* Scroll as WHEEL events in lines, one a notch (as X11's buttons 4 to 7 are): axis_value120 for a wheel, a touchpad's
@@ -23401,7 +23416,8 @@ static void cee_wl_pointer_frame(void *data, cee_wl_proxy *p) {
     (void)data;
     (void)p;
     if ((cee_wls.wheel_x != 0.0f || cee_wls.wheel_y != 0.0f) && cee_wls.pointer_window != NULL) {
-        cee_window_push(cee_wls.pointer_window, CEE_EVENT_WHEEL, 0, 0, 0, 0, -cee_wls.wheel_x, cee_wls.wheel_y);
+        cee_window_push(cee_wls.pointer_window, CEE_EVENT_WHEEL, 0, 0, cee_wl_modifiers(), 0, -cee_wls.wheel_x,
+                        cee_wls.wheel_y);
     }
     cee_wls.wheel_x = cee_wls.wheel_y = 0.0f;
     cee_wls.wheel_discrete = 0;
@@ -25666,14 +25682,14 @@ static void cee_native_pump(struct cee_window *w) {
             if (b >= 4 && b <= 7) {
                 if (e.type == 4) {
                     float dx = b == 6 ? -1.0f : b == 7 ? 1.0f : 0.0f, dy = b == 4 ? 1.0f : b == 5 ? -1.0f : 0.0f;
-                    cee_window_push(w, CEE_EVENT_WHEEL, 0, 0, 0, 0, dx, dy);
+                    cee_window_push(w, CEE_EVENT_WHEEL, 0, 0, cee_x_modifiers(e.input.state), 0, dx, dy);
                 }
             } else if (b >= 1 && b <= 3) {
                 if (e.type == 4 && cee_x_bar_press(w, &e.input)) {
                     break; /* the runtime's (ADR 0206) */
                 }
                 int32_t button = b == 1 ? 0 : b == 3 ? 1 : 2;
-                cee_window_push(w, CEE_EVENT_BUTTON, button, e.type == 4, 0, 0, x, y);
+                cee_window_push(w, CEE_EVENT_BUTTON, button, e.type == 4, cee_x_modifiers(e.input.state), 0, x, y);
             }
             break;
         }

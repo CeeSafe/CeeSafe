@@ -1,9 +1,9 @@
 # ADR 0426 — `String.truncate` and `String.popChar`
 
-- Status: **Accepted** by the owner, 2026-12-20 ("Yes, I accept ADRs 0425–0430 as recommended"): every question for
-  the owner answered as recommended. Proposed the same day; **implemented** on branch `adr-ceeui-gaps`. Raised by
-  CeeUI (its CEESAFE-FINDINGS R3): a text field that edits a `String` has no way to take one character off its end, so
-  backspace would rebuild the string from its prefix, an allocation for each key.
+- Status: **Accepted** by the owner, 2026-12-20 ("Yes, I accept ADRs 0425–0430 as recommended"): every question for the
+  owner answered as recommended. Proposed the same day; **implemented** in PR #33 and released in ceesafec 0.95.114.
+  Raised by CeeUI (its CEESAFE-FINDINGS R3): a text field that edits a `String` has no way to take one character off its
+  end, so backspace would rebuild the string from its prefix, an allocation for each key.
 - Scope: type-system.md §23.2 (members of `String<A>`), lib/core (the two methods, beside the formatting helpers of
   ADR 0087 §2.9), two corpus tests and the guide's strings page.
 

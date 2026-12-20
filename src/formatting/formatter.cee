@@ -532,8 +532,8 @@ fn fmtWalkItem(l: borrow mut FmtLayout, ast: borrow Ast, item: u32) -> Result<vo
         }
         ItemKind.Interface(methods, typeParameters) => {
             let name = identLast(l, ast, it.name);
-            fmtWalkTypeParameters(l, ast, name, emptyRange(), typeParameters)?;
             let parts = ast.partsOf(item);
+            fmtWalkTypeParameters(l, ast, name, parts.regions, typeParameters)?; // `interface I<region r>` (ADR 0427)
             for (k in 0..parts.supertraits.count) {
                 fmtWalkType(l, ast, ast.at(parts.supertraits, k))?; // ADR 0086 §2.6
             }

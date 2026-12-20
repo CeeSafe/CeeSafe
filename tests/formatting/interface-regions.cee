@@ -1,0 +1,15 @@
+// An interface's region parameters (ADR 0427) are written as a struct's: glued to its name, a space after each comma,
+// and its supertraits after the colon.
+struct Note<region r> {
+    text: StringView<r>;
+}
+interface Modified<region r>{
+    fn boxed<region u>(this) -> Note<r>;
+    fn padded<region u>(this, v: f32 = 4.0) -> Note<r> => this.boxed();
+}
+interface Labeled  < region r , T >: Modified<r> {
+    fn label(this, name: StringView<r>, value: T) -> Note<r> => this.boxed();
+}
+impl<region t> Modified<t> for Note<t> {
+    fn boxed<region u>(this) -> Note<t> => this;
+}

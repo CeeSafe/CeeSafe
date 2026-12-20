@@ -1,8 +1,10 @@
 # ADR 0430 — A `Dialog` access role: a modal container a screen reader stays in
 
-- Status: **Proposed**, 2026-12-20. Found by CeeUI while adding confirmation dialogs: its own `AccessRole.Dialog`
-  (code 20, a container) has no `WindowAccessRole` to become on the desktop, so `ceeui-desktop` gives it `Group`, and
-  a screen reader neither says "dialog" nor keeps its reading inside the sheet, alert or dialog while it is open.
+- Status: **Accepted** by the owner, 2026-12-20 ("Yes, I accept ADRs 0425–0430 as recommended"): every question for
+  the owner answered as recommended. Proposed the same day. Found by CeeUI while adding confirmation dialogs: its own
+  `AccessRole.Dialog` (code 20, a container) has no `WindowAccessRole` to become on the desktop, so `ceeui-desktop`
+  gives it `Group`, and a screen reader neither says "dialog" nor keeps its reading inside the sheet, alert or dialog
+  while it is open.
 - Scope: type-system.md §26.13 (`std/window`), lib/std `window.cee` (`WindowAccessRole.Dialog`, code 20), the hosted
   runtime's role tables on each system (`runtime/hosted/ceesafe_rt_window.c`, Android's `AccessView`), ADR 0207's
   list of containers; tested by hand with each system's screen reader, as ADR 0207 was.

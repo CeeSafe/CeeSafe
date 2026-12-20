@@ -1,8 +1,9 @@
 # ADR 0428 — Default values for parameters, and a trailing block after omitted ones
 
-- Status: **Proposed**, 2026-12-20. Raised by CeeUI (its CEESAFE-FINDINGS R4): with no default arguments, SwiftUI's
-  `.overlay(alignment: .top) { … }` and `.overlay { … }` cannot share a name, so CeeUI has `.overlayAt(a) { … }`
-  beside `.overlay { … }`, and `.backgroundViewAt(a) { … }` beside `.backgroundView { … }`.
+- Status: **Accepted** by the owner, 2026-12-20 ("Yes, I accept ADRs 0425–0430 as recommended"): every question for
+  the owner answered as recommended. Proposed the same day. Raised by CeeUI (its CEESAFE-FINDINGS R4): with no default
+  arguments, SwiftUI's `.overlay(alignment: .top) { … }` and `.overlay { … }` cannot share a name, so CeeUI has
+  `.overlayAt(a) { … }` beside `.overlay { … }`, and `.backgroundViewAt(a) { … }` beside `.backgroundView { … }`.
 - Scope: grammar.md (a parameter's `= expression`), type-system.md §8 (calls), ADR 0356 (trailing blocks), the
   checker's call matching, tooling.md (`doc` shows the defaults). No overloading.
 

@@ -1,8 +1,9 @@
 # ADR 0425 — A local's C name holds only what a C identifier may
 
-- Status: **Proposed**, 2026-12-20. Implemented on branch `adr-ceeui-gaps`, pending the owner's acceptance. Found by
-  CeeUI while writing its symbol tests: a test that drew `VStack { … }.leading();` without `@builder` passed
-  `ceesafec check` and then failed in the C compiler ("expected ')'").
+- Status: **Accepted** by the owner, 2026-12-20 ("Yes, I accept ADRs 0425–0430 as recommended"): every question for
+  the owner answered as recommended. Proposed the same day. Implemented on branch `adr-ceeui-gaps`. Found by CeeUI
+  while writing its symbol tests: a test that drew `VStack { … }.leading();` without `@builder` passed `ceesafec
+  check` and then failed in the C compiler ("expected ')'").
 - Scope: c-backend.md (local names), `src/backend/c_names.cee` (`appendLocalName`), one corpus test. No change to the
   language.
 

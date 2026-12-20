@@ -220,7 +220,7 @@ struct AstPrinter {
                 this.text(visibility)?;
                 this.text(" ")?;
                 this.name(ast, symbols, item.name)?;
-                this.typeParams(ast, symbols, emptyRange(), typeParameters)?;
+                this.typeParams(ast, symbols, ast.partsOf(id).regions, typeParameters)?; // regions: ADR 0427
                 this.close()?;
                 this.indent += 1;
                 for (k in 0..methods.count) {
@@ -291,6 +291,11 @@ struct AstPrinter {
             this.name(ast, symbols, p.name)?;
             this.text(" ")?;
             this.typeText(ast, symbols, p.typ)?;
+            if (p.defaultValue != none()) {
+                this.text(" (default ")?; // ADR 0428
+                this.expr(ast, symbols, p.defaultValue)?;
+                this.text(")")?;
+            }
             this.text(")")?;
         }
         if (f.variadicStart != none()) {

@@ -410,7 +410,7 @@ struct AstJson {
             ItemKind.Interface(methods, typeParameters) => {
                 let parts = ast.partsOf(id);
                 this.named(ast, symbols, item.name)?;
-                this.typeParameters(ast, symbols, typeParameters, emptyRange())?;
+                this.typeParameters(ast, symbols, typeParameters, parts.regions)?; // regions: ADR 0427
                 this.key("supertraits")?;
                 this.typeList(ast, symbols, parts.supertraits)?;
                 this.key("functions")?;
@@ -504,6 +504,8 @@ struct AstJson {
             this.named(ast, symbols, p.name)?;
             this.key("type")?;
             this.typeNode(ast, symbols, p.typ)?;
+            this.key("default")?;
+            this.optionalExpr(ast, symbols, p.defaultValue)?; // ADR 0428
             this.end()?;
         }
         this.json.endArray()?;

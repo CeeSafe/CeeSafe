@@ -1,0 +1,104 @@
+// ADR 0427: an interface with a region parameter, and interface methods with regions of their own. CeeUI's case in
+// small: views that show a `StringView<r>` are boxed into a `Stack<r, u>` by one required method, and the modifiers
+// are default methods written once; used on the concrete type and through a bound.
+
+struct Stack<region r, region u> {
+    label: StringView<r>;
+    pad: u32;
+    width: u32;
+
+    fn padding(this, v: u32) -> Stack<r, u> => Stack { label: this.label, pad: this.pad + v, width: this.width };
+
+    fn frame(this, width: u32) -> Stack<r, u> => Stack { label: this.label, pad: this.pad, width: width };
+
+    fn show(this) {
+        Console.write(this.label);
+        Console.write(" pad ");
+        Console.write(this.pad);
+        Console.write(" width ");
+        Console.writeLine(this.width);
+    }
+}
+
+interface Modified<region r> {
+    fn boxed<region u>(this) -> Stack<r, u>;
+
+    fn padding<region u>(this, v: u32) -> Stack<r, u> => this.boxed().padding(v);
+
+    fn frame<region u>(this, width: u32) -> Stack<r, u> => this.boxed().frame(width);
+}
+
+struct TextView<region r> {
+    text: StringView<r>;
+}
+
+/// A supertrait that names the interface's region (PR #33's review).
+interface Labeled<region r>: Modified<r> {
+    fn label(borrow this) -> StringView<r>;
+}
+
+/// An explicit `Self` parameter has the interface's region for flows, as the receiver does (PR #33's review).
+interface Textual<region r> {
+    fn textOf(value: Self) -> StringView<r>;
+}
+
+impl<region r> Textual<r> for TextView<r> {
+    fn textOf(value: Self) -> StringView<r> => value.text;
+}
+
+impl<region r> Labeled<r> for TextView<r> {
+    fn label(borrow this) -> StringView<r> => this.text;
+}
+
+fn labelled<region r, V: Labeled<r>>(v: borrow V) -> StringView<r> => v.label();
+
+/// A default method's own region named as the implementing struct's is: the inherited body keeps the interface's
+/// names (PR #33's review).
+interface Echo<region r> {
+    fn echoed<region u>(borrow this, x: StringView<u>) -> StringView<u> => x;
+}
+
+struct Note<region u> {
+    text: StringView<u>;
+}
+
+impl<region t> Echo<t> for Note<t> {}
+
+impl<region r> Modified<r> for TextView<r> {
+    fn boxed<region u>(this) -> Stack<r, u> => Stack { label: this.text, pad: 0, width: 0 };
+}
+
+struct ButtonView<region r> {
+    title: StringView<r>;
+    tag: u32;
+}
+
+impl<region r> Modified<r> for ButtonView<r> {
+    fn boxed<region u>(this) -> Stack<r, u> => Stack { label: this.title, pad: this.tag, width: 0 };
+}
+
+/// Any view, through a bound.
+fn card<region r, V: Modified<r>>(v: V) -> Stack<r, static> => v.padding(10).frame(200);
+
+fn main() {
+    let words = "hello";
+    let text = TextView { text: words };
+    text.padding(8).show();
+    let button = ButtonView { title: "ok", tag: 1 };
+    button.frame(64).show();
+    card(TextView { text: "card" }).show();
+    card(ButtonView { title: "press", tag: 2 }).show();
+    Console.writeLine(TextView.textOf(TextView { text: "self" }));
+    let again = TextView { text: words };
+    Console.writeLine(labelled(borrow again));
+    let note = Note { text: "note" };
+    Console.writeLine(note.echoed("echo"));
+}
+
+// expect-stdout: hello pad 8 width 0
+// expect-stdout: ok pad 1 width 64
+// expect-stdout: card pad 10 width 200
+// expect-stdout: press pad 12 width 200
+// expect-stdout: self
+// expect-stdout: hello
+// expect-stdout: echo

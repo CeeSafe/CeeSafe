@@ -290,6 +290,7 @@ struct Parameter {
     typ: u32;
     start: u32;
     end: u32;
+    defaultValue: u32; // `= value`, a constant a call may leave out (ADR 0428), or none
 }
 
 struct Function {
@@ -425,6 +426,7 @@ struct InterfaceParts {
     constants: Range;   // Ast.items
     types: Range;       // Ast.assocTypes
     supertraits: Range; // types
+    regions: Range;     // an interface's region parameters (Ast.typeParameters; ADR 0427), empty for an impl's
 }
 
 struct Ast {
@@ -471,7 +473,7 @@ struct Ast {
             }
         }
         let empty = Range { start: 0, count: 0 };
-        return InterfaceParts { item: item, constants: empty, types: empty, supertraits: empty };
+        return InterfaceParts { item: item, constants: empty, types: empty, supertraits: empty, regions: empty };
     }
 
     /// The type arguments written after member `member` (an identifier), or an empty range.

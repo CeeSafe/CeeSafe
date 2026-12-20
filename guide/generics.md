@@ -371,6 +371,11 @@ fn main() {
 - A struct with region parameters implements an interface with its regions named, `impl<region r> Body for
   RequestBody<r> { … }`, and is used through bounds; it does not convert to `dyn Body`, since a `dyn` value holds no
   loans.
+- An interface may have regions of its own, and its methods too: `interface Modified<region r> { fn boxed<region
+  u>(this) -> Stack<r, u>; fn padding<region u>(this, v: f32) -> Stack<r, u> => this.boxed().padding(v); }`. Each
+  view implements the one required method, `impl<region r> Modified<r> for TextView<r> { … }`, and takes the default
+  ones; a function takes any of them as `fn card<region r, V: Modified<r>>(v: V)`. Such an interface is used through
+  bounds only, never as `dyn`.
 - A block of a struct's or enum's own functions takes bounds in the same way: `impl<T: Copy> Pair<T> { fn
   first(borrow this) -> T => this.left; }` gives `first` to the pairs of a Copy type, where reading the field is a
   copy, and to no other. `Pair<String>` does not have it (N0268 where it is called), and the other functions of

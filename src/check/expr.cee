@@ -2037,8 +2037,13 @@ fn checkUserCallPrepared(
     }
     // A C variadic function takes its parameters and then any number of further arguments (ADR 0041 §3.3).
     let variadic = syntax.isExtern && syntax.variadicStart != none();
-    let arityWrong =
-        if (variadic) (arguments.count as usize) < parameterCount else arguments.count as usize != parameterCount;
+    // ADR 0428: parameters a call leaves out take their defaults; `slots` names each parameter's argument.
+    var slots = Vector<u32>.create();
+    // A C variadic function's left out are its parameters', as a call with fewer arguments passes no further ones.
+    let filled = (arguments.count as usize) < parameterCount &&
+        fillDefaults(c, function, arguments, parameterCount, mut slots)?;
+    let arityWrong = !filled &&
+        (if (variadic) (arguments.count as usize) < parameterCount else arguments.count as usize != parameterCount);
     let onlyTheBlock = !variadic && arguments.count as usize == parameterCount + 1 &&
         isTrailingBlock(c, c.front.ast.at(arguments, arguments.count - 1));
     if (arityWrong && !onlyTheBlock) {
@@ -2061,11 +2066,17 @@ fn checkUserCallPrepared(
         values.push(receiver)?;
     }
     var suspending = false;
-    for (k in 0..arguments.count) {
+    let positions: u32 = if (filled) truncate<u32>(parameterCount) else arguments.count;
+    for (k in 0..positions) {
         let parameterType =
             if ((k as usize) < parameterCount) c.hir.locals[c.hir.functions[function as usize].parameters[k as usize +
                 skip] as usize].typ else none();
-        let argument = c.front.ast.at(arguments, k);
+        let slot = if (filled) slots[k as usize] else k;
+        if ((slot & defaultSlot()) != 0) {
+            values.push(defaultValueOf(c, function, slot & ~defaultSlot(), parameterType)?)?;
+            continue;
+        }
+        let argument = c.front.ast.at(arguments, slot);
         if (k == preparedIndex) {
             let argumentSpan = c.front.ast.exprSpans[argument as usize];
             let lent =

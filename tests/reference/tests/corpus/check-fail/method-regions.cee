@@ -1,7 +1,7 @@
-// An interface's methods, and the methods that implement one, keep N0216: conformance compares the signatures
-// (ADR 0074 §2.4). A method's region may not reuse a name of its type's regions.
+// An interface's methods may declare regions of their own, and an impl's method declares as many, matched by position
+// (ADR 0427 §2.3; until then N0216). A method's region may not reuse a name of its type's regions.
 interface Named {
-    fn name<region a>(borrow this, other: borrow(a) Vector<u8>) -> Slice<a, u8>; // error[N0216]
+    fn name<region a>(borrow this, other: borrow(a) Vector<u8>) -> Slice<a, u8>;
 }
 
 interface Sized {
@@ -13,7 +13,7 @@ struct S {
 }
 
 impl Sized for S {
-    fn size<region a>(borrow this) -> usize => this.n; // error[N0216]
+    fn size<region a>(borrow this) -> usize => this.n; // error[N0267]
 }
 
 struct View<region r> {

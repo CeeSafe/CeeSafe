@@ -1,0 +1,11 @@
+// ADR 0426: a length inside a character's encoding would leave the string's bytes ill-formed, so `truncate` panics,
+// as `s[lo..hi]` panics there.
+
+fn main() {
+    var s = String.from("é")!;
+    s.truncate(2);
+    Console.writeLine(s.length);
+    s.truncate(1); // expect-library-panic: string truncated not on a character boundary
+    Console.writeLine(s.view());
+}
+// expect-stdout: 2

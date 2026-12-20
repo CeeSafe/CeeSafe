@@ -121,7 +121,14 @@ module.exports = grammar({
     parameters: ($) =>
       seq("(", commaSep(choice($.receiver, $.parameter, $.variadic_parameter)), optional(","), ")"),
     receiver: () => seq(optional(seq("borrow", optional("mut"))), "this"),
-    parameter: ($) => seq(field("name", $.identifier), ":", field("type", $._type)),
+    // `= value`: a default, which a call may leave out (ADR 0428).
+    parameter: ($) =>
+      seq(
+        field("name", $.identifier),
+        ":",
+        field("type", $._type),
+        optional(seq("=", field("default", $._expression))),
+      ),
     variadic_parameter: () => "...",
 
     type_parameters: ($) => seq("<", commaSep1($.type_parameter), optional(","), ">"),

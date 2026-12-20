@@ -350,6 +350,22 @@ flexible literal is typed as `u32`. Other mismatches are N0207.
 - A callee must be a package function, or one of the built-ins below (N0210 otherwise).
   Functions are not values in M1 (since M11 they are, §36.1). The argument count must match (N0209), and each argument is
   checked against its parameter type.
+- **Default values** (ADR 0428). A parameter may have one, `alignment: Alignment = Alignment.Center`, and a call may
+  then leave it out: a call with `k` arguments for `n` parameters gives the first `k`, and each later parameter takes
+  its default; a parameter left out that has none is N0209. With a trailing block (§36.2), the block is the last
+  parameter's argument and the arguments in parentheses are the first ones, so `s.overlay { … }` and
+  `s.overlay(Alignment.Top) { … }` both call `fn overlay(this, alignment: Alignment = Alignment.Center, content:
+  borrow mut fn())`.
+  - A default is a constant (§10) of the parameter's declared type: what a `const`'s value may be (literals,
+    constants, operators, casts, struct literals, arrays), or an enum variant without a payload. It is checked where
+    the function is declared, with no local in scope, so it cannot name another parameter or `this` (N0200), nor make
+    a call (N0217). A parameter whose type is a type parameter `T` takes no default: no constant has type `T`.
+  - Only from the end: after a parameter with a default, every parameter has one, except that the last may go
+    without when it takes a trailing block (a closure or function type); otherwise N0373.
+  - The call is an ordinary call with every argument: a default adds no hidden parameter, and a function's C
+    signature, its function type and a function value (§36.1) take every argument.
+  - An interface method's defaults are the interface's (§21): a call on the concrete type, through a bound or
+    through `dyn` uses them, and an impl's method writes none (N0373).
 - Built-ins:
   - `Console.write(x)` and `Console.writeLine(x)`: `x` is an integer, a float (§35.7), a `bool`, a `StringView`
     (§22.2) or a `String` place (§23.2), or a reference to one of them; a `$"…"` or any other value that implements
@@ -2243,6 +2259,13 @@ AssocTypeDecl = 'type' Identifier (':' Type ('+' Type)*)? ';'
 ImplDecl      = 'impl' TypeParams? Type 'for' Type '{' (FunctionDecl | ConstDecl | 'type' Identifier '=' Type ';')* '}'
 InherentImpl  = 'impl' TypeParams? Type '{' (FunctionDecl | ConstDecl)* '}'
 ```
+- **Region parameters** (ADR 0427). An interface may declare regions before its type parameters, as a struct does
+  (§25.1): `interface Modified<region r> { fn boxed<region u>(this) -> Stack<r, u>; … }`. Its methods' signatures
+  and default bodies name them; an impl gives them, `impl<region r> Modified<r> for TextView<r>`, and a bound names
+  them, `V: Modified<r>`, or leaves out all of them (§25.2). Regions are erased (§25.5), so a type implements
+  `Modified<a>` and `Modified<b>` with one impl, not two (N0267). An interface's method may declare regions of its
+  own, and an impl's method declares as many, matched by position (N0267 otherwise). Such an interface is used
+  through bounds: `dyn` of it is N0331 (§37.1).
 - **`impl S { … }`** (an inherent impl, ADR 0064 §1) adds methods and static functions to a struct `S`, as if they
   were written in its body: the same visibility, the same "no member named twice" rule (N0228), and generic methods
   (§20.1). It is written in the package that declares `S`. Its target names `S` with `S`'s own parameters, in order:
@@ -3031,6 +3054,10 @@ fn main() -> i32 {
     `line.add().text("status ").number(code).done()?`. A statement that starts such a chain and does not reach
     `done()` is warning N0408;
   - `s.clear()`, `s.length` (bytes), `s.capacity`;
+  - `s.truncate(length)` and `s.popChar()` (ADR 0426; lib/core's `ShortenText`, for a string of each allocator):
+    `truncate` keeps the first `length` bytes (all of them if there are no more) and panics with "string truncated
+    not on a character boundary" when `length` falls inside a character's encoding; `popChar` removes the last
+    character and returns it (`u32?`, null for an empty string). Neither allocates, and the capacity stays;
   - `s.view()`: the text as a `StringView`, a loan of `s`; a `String` argument for a `StringView`
     parameter is borrowed the same way;
   - read-only access as for a view: `s[i]` (`u8`), `s[lo..hi]` (a `StringView`, boundary-checked),
@@ -3233,8 +3260,9 @@ fn split<region r>(line: StringView<r>) -> Result<Vector<StringView<r>>, AllocEr
   literals); it outlives everything.
 - A method of a struct or of an inherent impl may also declare regions of its own (ADR 0074 §2.4), as a free function
   does: `fn first<region a>(borrow this, other: borrow(a) Vector<u8>) -> Slice<a, u8>`. Its region names may not
-  repeat the struct's or the impl's (N0202). An interface's methods, and the methods of an `impl` of an interface,
-  may not (N0216): conformance compares the signatures, which would have to match the region lists.
+  repeat the struct's or the impl's (N0202). An interface's methods may too, and an impl's method then declares as
+  many, matched by position (§21.1, ADR 0427; N0216 until then).
+- An interface may declare region parameters (§21.1, ADR 0427).
 - A region parameter may have **bounds**, other region parameters in scope: `fn pick<region a, region b: a>(…)`
   says that `b` outlives `a` (§25.8, ADR 0134).
 
@@ -3259,8 +3287,9 @@ parameters, an instance of a generic struct or enum with a scoped type argument,
 
 A struct or enum with region parameters implements an interface as `impl<region r> I for S<r> { … }` (ADR 0054): the
 impl's region names are in scope in its target and in its methods' signatures and bodies, as a struct's are in its own
-methods. Such an impl's methods do not declare regions of their own (N0216, §25.1); an inherent impl's may. Such a type satisfies bounds (`fn f<B: Body>(b: borrow mut B)`) and is used statically; it does not coerce to
-`dyn I` (§37.2).
+methods. Such an impl's methods declare regions of their own as the interface's methods do (§21.1, ADR 0427). Such a
+type satisfies bounds (`fn f<B: Body>(b: borrow mut B)`) and is used statically; it does not coerce to `dyn I`
+(§37.2).
 
 ### 25.4 Where scoped values may be stored
 - **Fields and payloads:** a struct field or enum payload may have a scoped type only if the
@@ -3302,8 +3331,9 @@ Each parameter and the result of a function have **flow names**:
   has the name `T` too, since an `S` gives a `T` that holds what it holds. So `fn drain<T, S: Source<T>>(s: S) -> T`
   has the flow result ← `s`;
 - for a method of an interface, whatever it is declared for (a bound's type parameter, `Self`, a `dyn` type, the
-  type that inherits a default): the receiver has the interface's type parameters and `Self`, as a struct's
-  method's receiver has the struct's, and `Self` in a parameter or the result has the interface's parameters
+  type that inherits a default): the receiver has the interface's type parameters, its regions (ADR 0427) and
+  `Self`, as a struct's method's receiver has the struct's (and under a bound `V: Modified<r>`, a parameter of type
+  `V` has the region `r`), and `Self` in a parameter or the result has the interface's parameters
   (ADR 0131). So `fn get(borrow this) -> T` in `interface Source<T>` has a deep result of `this` (below), and
   `fn put(borrow mut this, v: T)` the flow `this` ← `v`;
 - for a function type (`fn(StringView) -> U`, a `borrow fn`, a closure's type): the names of its result's type. A
@@ -3527,7 +3557,7 @@ N0272: `fn forward<region a, region b: a>(x: StringView<a>, y: StringView<b>) ->
   block's own bounds are held to the rule below (N0273), so none is written twice. A block is not conditional on
   a region bound, as it may be on a type bound (§21.1).
 - An impl of an interface (`impl<region r> I for S<r>`) writes no bound on its region parameters (N0216), and its
-  methods see none: their flows are their interface's (§21.1), and an interface has no regions (N0216, §25.1).
+  methods see none: their flows are their interface's (§21.1), and an interface's regions have no bounds.
 - A function type and a closure have no region parameters. A function with region parameters is no function value
   (N0298, §36.1), with a bound or without.
 
@@ -4164,6 +4194,11 @@ Diagnostics: none new.
     control characters are not reported as `Text`;
   - `Composition`: the input method's composition or its caret changed, or the composition ended (ADR 0141, below).
   - `RawKey(u32, down)`: a physical key, while raw keys are on (ADR 0296, below).
+- **Modifiers at a click** (ADR 0429). `w.modifiers()` is the `WindowModifiers` held at the last event `nextEvent`
+  handed out that carries them: a `PointerButton`, a `Wheel` or a `Key`; none before any. A modifier key pressed alone
+  is no event, so a program tells a Shift-click or a Command-click from a click by reading it while it handles the
+  `PointerButton`. macOS gives the event's `modifierFlags`, Windows the keys' state with the message, X11 the button
+  event's state, and Wayland the keyboard's last modifiers. A touch carries none.
 - **Keys.** `WindowKey` is one of:
   - `Tab`, `Enter`, `Escape`, `Backspace`, `Delete`, `Left`, `Right`, `Up`, `Down`, `Home`, `End`, `PageUp`,
     `PageDown` and `Space`;
@@ -4776,6 +4811,13 @@ Diagnostics: none new.
     of 6, in list, 6 items" and "row 4, in grid, 10001 rows, 4 columns"; a container that holds something is not
     focusable, pressed or under an exploring finger; a `Row` is as on iOS: one with a name is a button across the
     table's columns and what it holds is left out; one with no name that holds cells is a `ViewGroup`.
+  - **Dialogs** (ADR 0430). `WindowAccessRole.Dialog` is a container too: a dialog, sheet or alert over the window,
+    named by its title. While the list holds one, a screen reader stays in the last: the runtime keeps that dialog
+    and what it holds, at any depth, and gives the system nothing else of the list, so an element behind the dialog
+    is not read, found at a point or asked for (a request of it is not queued) until a list without it. The dialog
+    is then one of the window's own elements. On macOS it is a group with the subrole `AXDialog`; under UI
+    Automation the control type Window with `IsDialog`; under AT-SPI the role dialog with the state modal; on iOS a
+    semantic group with `accessibilityViewIsModal`; on Android a `ViewGroup`, which TalkBack does not name a dialog.
   - **`w.takeAccessAction() -> WindowAccessRequest?`** (`borrow mut`) is the oldest request not yet taken, or
     null; it never blocks. A `WindowAccessRequest` is `id: u64` and `action: WindowAccessAction` (`Press`, `Focus`,
     `Increment`, `Decrement`). A request is queued when something asks it of an element of the current list (not
@@ -4956,6 +4998,8 @@ Diagnostics: none new.
     - `down:B,X,Y` and `up:B,X,Y`, with B 0 to 2 for primary, secondary and middle;
     - `click:X,Y`: a primary down on FRAME and its up on FRAME+1;
     - `wheel:DX,DY`;
+    - each of these four may end with one more number, M, the modifiers held (ADR 0429): a whole number from 0 to 15,
+      1 Shift, 2 Control, 4 Alt and 8 Command added up, as `down:0,X,Y,1` for a Shift-press. None is 0;
     - `key:NAME` (down then up), `keydown:NAME` and `keyup:NAME`; NAME `back` is the system's Back (ADR 0233),
       which, when the program does not want it as the item is delivered, is `Closed` (its release nothing);
     - `type:TEXT`: one `Text` per character;
@@ -7424,7 +7468,7 @@ let parts = Chain.of(text.split(",")).map((p) => p.length).collect()?;
   itself and need `T: Copy` (a lent element, a number). On a chain of another type they are N0268.
 - **Not provided**: `copied()` (an impl cannot name
   `Chain<borrow T, I>`, N0267; `values()`, or `map((x) => *x)`); the adapters as default methods of `Iterator<T>`
-  (an interface method cannot declare a region, §25.1).
+  (an interface method could not declare a region until ADR 0427, §25.1).
 - **Cost.** A chain's closures are called through its stages' fields, which closure specialisation reaches when they
   are known where the chain is made (optimisations.md §5.1, ADR 0267): the calls are direct, and a chain whose
   closures are the work takes 1.2 times the loop in ADR 0267's measurement (3.3 times before it).
@@ -7659,8 +7703,8 @@ fn main() {
     type.
 - **Dyn-compatible interfaces** (amended by ADR 0086 §2.3). `dyn I` is **N0331**, naming the member, if a method of
   `I` takes `this` by value, has no receiver (a static function), has type or const parameters of its own (§20.5),
-  or names `Self` outside its receiver, or if `I` has an associated type or a constant, or requires `Copy`; and the
-  same for each of its supertraits (§21.1). Defaults do not matter: a default is in the table like any method. The
+  has region parameters of its own, or names `Self` outside its receiver, or if `I` has region parameters, an
+  associated type or a constant, or requires `Copy`; and the same for each of its supertraits (§21.1, ADR 0427). Defaults do not matter: a default is in the table like any method. The
   rule keeps `T = dyn I` sound (`dyn I` implements `I` for bounds, §37.2): generic code may call `T.create(…)`,
   which no table answers, and every member it lets through is a method with a reference receiver, which the table
   holds. A generic interface is checked once its type arguments are given. An async method does not make an

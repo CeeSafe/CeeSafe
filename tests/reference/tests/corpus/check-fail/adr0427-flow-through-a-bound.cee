@@ -1,0 +1,43 @@
+// ADR 0427 §2.6: a region parameter of an interface is a region of the bound type for flows, so a view of a local
+// returned through `V: Modified<r>` is refused as it is through the impl's method.
+
+struct Stack<region r, region u> {
+    label: StringView<r>;
+}
+
+interface Modified<region r> {
+    fn boxed<region u>(borrow this) -> Stack<r, u>;
+
+    fn padding<region u>(borrow this, v: u32) -> Stack<r, u> => this.boxed();
+}
+
+struct TextView<region r> {
+    text: StringView<r>;
+}
+
+impl<region r> Modified<r> for TextView<r> {
+    fn boxed<region u>(borrow this) -> Stack<r, u> => Stack { label: this.text };
+}
+
+fn card<region r, V: Modified<r>>(v: borrow V) -> Stack<r, static> => v.padding(10);
+
+fn throughBound() -> Stack<static, static> {
+    var s = String.create();
+    s.append("abc")!;
+    let t = TextView { text: s.view() };
+    return card(borrow t); // error[N0244]
+}
+
+fn throughImpl() -> Stack<static, static> {
+    var s = String.create();
+    s.append("abc")!;
+    let t = TextView { text: s.view() };
+    return t.padding(1); // error[N0244]
+}
+
+fn fromALiteral() -> Stack<static, static> {
+    let t = TextView { text: "literal" };
+    return card(borrow t);
+}
+
+fn main() {}

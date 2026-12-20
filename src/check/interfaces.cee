@@ -118,7 +118,9 @@ fn declareInterface(c: borrow mut Checker, item: u32) -> Result<void, AllocError
     ownItem(c, ident.symbol, Entity.Interface(index))?;
     var parameters = Vector<u32>.create();
     var pairs = Vector<EnvPair>.create();
+    let savedRegions = extendRegions(c, interfaceRegions(c, index))?; // bounds may name them (ADR 0427 §2.1)
     declareTypeParameters(c, typeParameters, mut parameters, mut pairs)?;
+    let _ = swapRegions(c, savedRegions)?;
     c.interfaces[index as usize].parameters = c.types.addList(parameters.view())?;
     let methods = interfaceMethods(c, index);
     for (k in 0..methods.count) {
@@ -129,20 +131,8 @@ fn declareInterface(c: borrow mut Checker, item: u32) -> Result<void, AllocError
         }
         c.interfaceOfMethod[method] = index;
     }
-    for (k in 0..methods.count) {
-        // A method without a receiver is a static function (ADR 0086 §2.3).
-        let f = c.front.ast.functions[c.front.ast.at(methods, k) as usize];
-        if (f.regionParameters.count > 0) {
-            // Conformance compares the signatures, which would have to match the region lists (ADR 0074 §2.4).
-            let first = c.front.ast.typeParameters[c.front.ast.at(f.regionParameters, 0) as usize];
-            var message = Vector<u8>.create();
-            appendText(
-                mut message,
-                "an interface's methods, and the methods that implement one, cannot declare region parameters of their own; use the type's regions (type-system.md §25.1)",
-            )?;
-            c.error(unsupported(), first.start, first.end, message)?;
-        }
-    }
+    // Its regions (ADR 0427 §2.1): distinct names, apart from its type parameters'.
+    checkRegionParameters(c, interfaceRegions(c, index), typeParameters)?;
     for (k in 0..methods.count) {
         let method = c.front.ast.at(methods, k);
         let attributes = c.front.ast.functions[method as usize].attributes;
@@ -201,6 +191,28 @@ fn resolveInterface(c: borrow mut Checker, syntax: u32) -> Result<u32, AllocErro
         return Ok(none());
     }
     let parameterCount = c.interfaces[entry as usize].parameters.count;
+    // Region arguments come first, checked and erased as a struct's (§25.2, §25.5; ADR 0427 §2.1); all of them may be
+    // left out.
+    let regionCount = interfaceRegions(c, entry).count;
+    var skipped: u32 = 0;
+    if (regionCount > 0 && arguments.count == regionCount + parameterCount) {
+        for (k in 0..regionCount) {
+            checkRegionArgument(c, c.front.ast.at(arguments, k))?;
+        }
+        skipped = regionCount;
+    } else if (regionCount == 0) {
+        for (k in 0..arguments.count) {
+            if (isRegionName(c, c.front.ast.at(arguments, k))) {
+                var message = Vector<u8>.create();
+                appendText(mut message, "interface ")?;
+                appendQuotedName(mut message, c, symbol)?;
+                appendText(mut message, " has no region parameters")?;
+                c.error(unknownRegion(), span.start, span.end, message)?;
+                return Ok(none());
+            }
+        }
+    }
+    arguments = Range { start: arguments.start + skipped, count: arguments.count - skipped };
     if (arguments.count != parameterCount) {
         var message = Vector<u8>.create();
         appendText(mut message, "interface ")?;
@@ -760,16 +772,8 @@ fn openMethodFor(
     var parameters = Vector<u32>.create();
     listTypes(c, template.parameters, mut parameters)?;
     var pairs = Vector<InferencePair>.create();
-    let declared = c.hir.functions[method.function as usize].parameters.length;
-    for (k in 0..arguments.count) {
-        // The first parameter is the receiver.
-        if ((k as usize) + 1 < declared) {
-            let local = c.hir.functions[method.function as usize].parameters[(k as usize) + 1];
-            pairs.push(
-                InferencePair { declared: c.hir.locals[local as usize].typ, value: c.front.ast.at(arguments, k) },
-            )?;
-        }
-    }
+    // The first parameter is the receiver; defaults left out are placed first (ADR 0428).
+    inferencePairs(c, method.function, 1, arguments, mut pairs)?;
     var text = Vector<u8>.create();
     appendBytes(mut text, c.name(name))?;
     var found = Vector<u32>.create();
@@ -890,23 +894,6 @@ fn listIsGeneric(c: borrow Checker, list: Range) -> bool {
     for (k in 0..list.count) {
         if (c.types.isGeneric(c.types.listAt(list, k))) {
             return true;
-        }
-    }
-    return false;
-}
-
-/// Is the function a method of an impl of an interface (ADR 0074 §2.4)?
-fn isInterfaceImplMethod(c: borrow Checker, f: u32) -> bool {
-    for (r in c.impls.view()) {
-        match (c.front.ast.items[r.item as usize].kind) {
-            ItemKind.Impl(_, _, functions, _, _) => {
-                for (k in 0..functions.count) {
-                    if (c.front.ast.at(functions, k) == f) {
-                        return true;
-                    }
-                }
-            }
-            _ => {}
         }
     }
     return false;
@@ -1161,10 +1148,16 @@ fn implementFor(
         implemented.push(id.symbol)?;
         var problem = Vector<u8>.create();
         let ownCount = c.front.ast.functions[signature as usize].typeParameters.count;
+        let ownRegions = c.front.ast.functions[signature as usize].regionParameters.count;
         if (ownCount != decl.typeParameters.count) {
             appendText(mut problem, "it must have ")?;
             appendDecimal(mut problem, ownCount as u64)?;
             appendText(mut problem, " type parameter(s) of its own")?;
+        } else if (ownRegions != decl.regionParameters.count) {
+            // Matched by position, as type parameters are (ADR 0427 §2.3).
+            appendText(mut problem, "it must have ")?;
+            appendDecimal(mut problem, ownRegions as u64)?;
+            appendText(mut problem, " region parameter(s) of its own, as the interface's method declares")?;
         } else {
             // The interface's signature names types in the interface's file, which may be another package's: it is
             // resolved there, as interfaceView and inheritDefault resolve it, and what it has wrong is reported there.
@@ -1489,9 +1482,12 @@ fn declareInterfaceDefaults(c: borrow mut Checker) -> Result<void, AllocError> {
             } else if (hasDefault(c, method)) {
                 declareFunctionIn(c, method, selfType, environment)?;
             } else if (generic) {
-                declareGenericMethod(c, method, selfType, environment, true)?;
+                // A signature has no body pass to check its defaults: they are checked before it (ADR 0428).
+                let signature = declareGenericMethod(c, method, selfType, environment, true)?;
+                c.signatureDefaults.push(signature)?;
             } else {
-                declareSignature(c, method, selfType, environment)?;
+                let signature = declareSignature(c, method, selfType, environment)?;
+                c.signatureDefaults.push(signature)?;
             }
         }
     }

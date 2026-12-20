@@ -237,7 +237,8 @@ Names (as implemented in M2a):
   unambiguous;
 - struct types: `ceeT_<name>`;
 - fields: `f_<name>`;
-- locals: `v_<name>_<id>` and `t_<id>`.
+- locals: `v_<name>_<id>` and `t_<id>`; a byte of the name that a C identifier may not hold is written `_` (a name
+  the compiler gives, which no source can write; ADR 0425).
 
 The prefixes keep the namespaces apart and avoid C keywords. Planned: package/namespace
 qualification, plus a stable hash of the type arguments for monomorphised instances (not .NET

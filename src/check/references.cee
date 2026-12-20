@@ -785,8 +785,19 @@ fn resolveFlows(c: borrow mut Checker, f: u32, function: u32, owner: u32) -> Res
         }
         ownerTypeParameters.push(c.selfSymbol)?;
         bounded.push(interfaceParameters)?;
+        // And the interface's regions, as a struct's method's receiver carries the struct's (ADR 0427 §2.6): so
+        // `fn boxed<region u>(this) -> Stack<r, u>` in `interface Modified<region r>` has the flow result ← this.
+        let interfaceRegionList = interfaceRegions(c, interfaceEntry);
+        pushRegionNames(c, interfaceRegionList, mut ownerRegions)?;
+        while (ownerLends.length < ownerRegions.length) {
+            ownerLends.push(false)?;
+        }
     }
     var selfRegions = Vector<u32>.create();
+    if (interfaceEntry != none()) {
+        // An explicit `Self` parameter or result has the interface's regions too (ADR 0427 §2.6).
+        pushRegionNames(c, interfaceRegions(c, interfaceEntry), mut selfRegions)?;
+    }
     if (interfaceEntry == none() && owner != none()) {
         // `Self` in a struct's or an enum's own function is the type with its parameters and regions (ADR 0086 §2.2).
         for (t in ownerTypeParameters.view()) {
@@ -1478,6 +1489,8 @@ fn collectFlowNames(
             match (c.item(symbol)) {
                 Entity.Struct(index) => { regions = itemRegionCount(c, c.structs[index as usize].item); }
                 Entity.Enum(index) => { regions = itemRegionCount(c, c.enums[index as usize].item); }
+                // A bound `V: Modified<r>`: a `V` holds what its region arguments name (ADR 0427 §2.6).
+                Entity.Interface(index) => { regions = interfaceRegions(c, index).count; }
                 _ => {
                     if (sameText(text, "StringView") || ((sameText(text, "Slice") || sameText(text, "SliceMut")) &&
                         arguments.count == 2)) {

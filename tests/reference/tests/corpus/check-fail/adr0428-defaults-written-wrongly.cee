@@ -1,0 +1,64 @@
+// ADR 0428 §2.1, §2.2, §2.5: a default only at the end (the last parameter may go without one when it takes a
+// trailing block), a constant naming no parameter, and none on an impl's method of an interface (N0373 or the
+// constant's own error).
+
+fn gap(a: u32 = 1, b: u32) {} // error[N0373]
+
+fn blockLast(a: u32 = 1, content: borrow mut fn()) {}
+
+fn namesAnother(a: u32, b: u32 = a) {} // error[N0200]
+
+fn calls(a: u32 = width()) {} // error[N0217]
+
+fn width() -> u32 => 3;
+
+/// A C function's defaults are checked though it has no body here (PR #33's review).
+extern "C" {
+    fn take(a: u32 = 1, b: u32); // error[N0373]
+
+    fn tone(level: u8 = "dark"); // error[N0205]
+}
+
+fn same<T>(x: T) -> T => x;
+
+/// The call infers `same`'s `T` first, a speculative check of `wrongDefault()`: its default's error, dropped there, is
+/// reported (PR #33's review).
+fn speculative() -> u32 => same(wrongDefault());
+
+fn wrongDefault(x: u32 = "wrong") -> u32 => x; // error[N0205]
+
+/// A default that calls its own function, or two that call each other, is reported, not checked forever (PR #33's
+/// review).
+fn selfish(x: u32 = selfish()) -> u32 => x; // error[N0217]
+
+fn ping(x: u32 = pong()) -> u32 => x; // error[N0217]
+
+fn pong(y: u32 = ping()) -> u32 => y; // error[N0217]
+
+interface Padded {
+    fn padding(this, by: u32 = 8) -> u32;
+}
+
+/// A signature's defaults are checked though it has no body (PR #33's review).
+interface Drawn {
+    fn draw(borrow this, width: u32 = 1, height: u32); // error[N0373]
+
+    fn shade(borrow this, level: u8 = "dark"); // error[N0205]
+}
+
+struct Tray {
+    depth: u32;
+}
+
+impl Padded for Tray {
+    fn padding(this, by: u32 = 4) -> u32 => this.depth + by; // error[N0373]
+}
+
+fn main() {
+    blockLast {}
+    gap(1, 2);
+    namesAnother(1);
+    calls();
+    let b = Tray { depth: 1 };
+    let _ = b.padding();
+}

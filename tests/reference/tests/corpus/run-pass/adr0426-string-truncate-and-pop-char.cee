@@ -1,0 +1,68 @@
+// ADR 0426: `s.truncate(length)` keeps the first `length` bytes and `s.popChar()` takes the last character off, in
+// place: no allocation, the capacity kept, the string UTF-8 after each. For a string of each allocator.
+
+fn show(s: borrow String) {
+    Console.write(s.view());
+    Console.write(" ");
+    Console.writeLine(s.length);
+}
+
+fn main() {
+    var s = String.withCapacity(32)!;
+    s.append("Hello")!;
+    let saved = s.length;
+    s.append(", world")!;
+    let capacity = s.capacity;
+    s.truncate(saved);
+    show(s);
+    Console.writeLine(s.capacity == capacity); // the buffer stays
+    s.truncate(100); // more than it holds: nothing changes
+    show(s);
+
+    // One character of each length: 1, 2, 3 and 4 bytes, taken off from the end.
+    var t = String.from("aé€😀")!;
+    while (true) {
+        match (t.popChar()) {
+            Some(c) => {
+                Console.write(c);
+                Console.write(" ");
+                show(t);
+            }
+            null => { break; }
+        }
+    }
+    Console.writeLine(t.popChar() == null); // empty: nothing to take
+
+    // Truncating at a boundary after a multi-byte character, and to nothing.
+    var u = String.from("née")!;
+    u.truncate(3);
+    show(u);
+    u.truncate(0);
+    show(u);
+    u.append("again")!;
+    show(u);
+
+    // The other allocators.
+    var f = String<FailingAllocator>.create();
+    Console.writeLine(f.popChar() == null);
+    f.truncate(0);
+    Console.writeLine(f.length);
+    var secret = String<SecretHeap>.from("pin1")!;
+    secret.popChar();
+    Console.writeLine(secret.view());
+}
+
+// expect-stdout: Hello 5
+// expect-stdout: true
+// expect-stdout: Hello 5
+// expect-stdout: 128512 aé€ 6
+// expect-stdout: 8364 aé 3
+// expect-stdout: 233 a 1
+// expect-stdout: 97  0
+// expect-stdout: true
+// expect-stdout: né 3
+// expect-stdout:  0
+// expect-stdout: again 5
+// expect-stdout: true
+// expect-stdout: 0
+// expect-stdout: pin

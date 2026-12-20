@@ -1,0 +1,41 @@
+// ADR 0427 §2.2, §2.3, §2.5: one impl of an interface with regions for a type, whatever the region arguments
+// (N0267); an impl's method declares as many regions of its own as the interface's (N0267); no `dyn` of an interface
+// with regions, nor of one whose method has regions of its own (N0331).
+
+struct Stack<region r, region u> {
+    label: StringView<r>;
+}
+
+interface Modified<region r> {
+    fn boxed<region u>(borrow this) -> Stack<r, u>;
+}
+
+struct TextView<region r> {
+    text: StringView<r>;
+}
+
+impl<region r> Modified<r> for TextView<r> {
+    fn boxed<region u>(borrow this) -> Stack<r, u> => Stack { label: this.text };
+}
+
+impl<region r> Modified<static> for TextView<r> { // error[N0267]
+    fn boxed<region u>(borrow this) -> Stack<static, u> => Stack { label: "x" };
+}
+
+struct Plain<region r> {
+    text: StringView<r>;
+}
+
+impl<region r> Modified<r> for Plain<r> {
+    fn boxed(borrow this) -> Stack<r, static> => Stack { label: this.text }; // error[N0267]
+}
+
+interface Lender {
+    fn lend<region u>(borrow this) -> Stack<u, u>;
+}
+
+fn withRegions(d: borrow dyn Modified) {} // error[N0331]
+
+fn methodRegions(d: borrow dyn Lender) {} // error[N0331]
+
+fn main() {}

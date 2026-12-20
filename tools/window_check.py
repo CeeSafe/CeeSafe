@@ -2,8 +2,8 @@
 """Checks of lib/std's Window (type-system.md §26.13, ADR 0069) that the corpus cannot make, since a corpus program
 that opened a window would open one on the developer's screen:
 
-1. with CEESAFE_WINDOW_SCRIPT, a program that prints every event it gets, frame by frame, and presents a pattern of
-   each frame's size and number: its output must equal the trace this script computes from the same script by the
+1. with CEESAFE_WINDOW_SCRIPT, a program that prints every event it gets, frame by frame (a button's and a wheel's
+   with `modifiers()` read as it is handed out, ADR 0429), and presents a pattern of each frame's size and number: its output must equal the trace this script computes from the same script by the
    grammar of §26.13 (click's up on the next frame, key's down then up, one Text per character, a resize or focus
    only when it changes something, delivery at the frame after the n-th present), and CEESAFE_WINDOW_DUMP must hold
    the last frame, byte for byte;
@@ -74,7 +74,8 @@ that opened a window would open one on the developer's screen:
    an app event ends a waitEvent of 20 s; an unknown app event is a malformed script. With --display, a real desktop
    window has none.
 15. accessibility (ADR 0164): a scripted window's `access` items come from takeAccessAction in order when the list
-   given to setAccessNodes has the element, and not when it has not; an id of 0 or an unknown action is a malformed
+   given to setAccessNodes has the element, and not when it has not (nor, while the list holds a Dialog, when the
+   element is outside the last one, ADR 0430); an id of 0 or an unknown action is a malformed
    script; an id given twice and a label outside the text are panics;
    a text field's selection is its node's caret and anchor; accessActive is false. With --display on
    macOS, AppKit reports each of the eleven roles back with its name, value, state and frame, an action performed
@@ -134,8 +135,11 @@ fn key(k: WindowKey) {
 
 fn bit(b: bool) -> u32 => if (b) 1 else 0;
 
+/// The modifiers as the runtime codes them: 1 Shift, 2 Control, 4 Alt, 8 Command.
+fn mask(m: WindowModifiers) -> u32 => bit(m.shift) + 2 * bit(m.control) + 4 * bit(m.alt) + 8 * bit(m.command);
+
 /// Prints one event; true for Closed.
-fn show(e: WindowEvent) -> bool {
+fn show(e: WindowEvent, held: WindowModifiers) -> bool {
     match (e) {
         WindowEvent.Closed => { Console.writeLine("closed"); return true; }
         WindowEvent.Resized(s) => { Console.write("resized "); Console.write(s.width); Console.write(" "); Console.writeLine(s.height); }
@@ -149,9 +153,18 @@ fn show(e: WindowEvent) -> bool {
             Console.write(" ");
             Console.write(x);
             Console.write(" ");
-            Console.writeLine(y);
+            Console.write(y);
+            Console.write(" ");
+            Console.writeLine(mask(held));
         }
-        WindowEvent.Wheel(dx, dy) => { Console.write("wheel "); Console.write(dx); Console.write(" "); Console.writeLine(dy); }
+        WindowEvent.Wheel(dx, dy) => {
+            Console.write("wheel ");
+            Console.write(dx);
+            Console.write(" ");
+            Console.write(dy);
+            Console.write(" ");
+            Console.writeLine(mask(held));
+        }
         WindowEvent.Key(k, down, repeat, m) => {
             Console.write("key ");
             key(k);
@@ -183,7 +196,8 @@ fn main() -> i32 {
         var closed = false;
         loop {
             match (window.nextEvent()) {
-                Some(e) => { if (show(e)) { closed = true; } }
+                // Read after nextEvent: the modifiers of the event just handed out (ADR 0429).
+                Some(e) => { if (show(e, window.modifiers())) { closed = true; } }
                 null => { break; }
             }
         }
@@ -2482,6 +2496,41 @@ fn main() -> i32 {
         window.setAccessNodes(pair[..], "x".bytes());
         return 0;
     }
+    if (Process.argument(1) == Some("dialog")) {
+        // ADR 0430: while a Dialog is in the list, a reader stays in it: a request of an element behind it is dropped,
+        // as one of an element not in the list is. The list without it, given after frame 2, is read whole again. A
+        // background group and its child come between the dialog's own elements (700, 701), the dialog first, so the
+        // filter must not take 701 for the dialog's once the kept elements are moved down over 700.
+        let text = "SaveDeleteOKCancel";
+        let open = [
+            held(600, WindowAccessRole.Dialog, 0, [4, 6], none, none),
+            held(700, WindowAccessRole.Group, 0, [0, 4], none, none),
+            held(601, WindowAccessRole.Button, 600, [10, 2], none, none),
+            held(701, WindowAccessRole.Button, 700, [0, 4], none, none),
+            held(602, WindowAccessRole.Button, 600, [12, 6], none, none),
+            held(2, WindowAccessRole.Button, 0, [0, 4], none, none),
+        ];
+        let closed = [held(2, WindowAccessRole.Button, 0, [0, 4], none, none)];
+        window.setAccessNodes(open[..], text.bytes());
+        for (frame in 0..5) {
+            loop {
+                match (window.nextEvent()) {
+                    Some(_) => {}
+                    null => { break; }
+                }
+            }
+            take(mut window);
+            match (window.present(pixels[..], 320, 240)) {
+                Ok() => {}
+                Err(_) => { Console.writeLine("present failed"); return 1; }
+            }
+            if (frame == 2) {
+                window.setAccessNodes(closed[..], text.bytes());
+            }
+            window.waitFrame();
+        }
+        return 0;
+    }
     if (Process.argument(1) == Some("tree")) {
         tree(mut window);
         // "hold": the window stays about six seconds, for another process to ask the system (Windows' check).
@@ -2648,6 +2697,11 @@ ACCESS_SCRIPT = ("1:access:2,press;1:access:6,increment;2:access:5,focus;2:acces
                  "3:access:9,press;5:close")
 ACCESS_EXPECTED = ["active false", "asked 2 press", "asked 6 increment", "asked 5 focus", "asked 6 decrement",
                    "asked 9 press"]
+# ADR 0430: with the dialog open (frames 1 and 2) Save, behind it, is not asked for, and its buttons are; closed (frame
+# 3), Save is again, and the dialog's buttons are gone.
+ACCESS_DIALOG_SCRIPT = ("1:access:2,press;1:access:701,press;1:access:601,press;2:access:602,focus;2:access:2,focus;"
+                        "3:access:2,press;3:access:601,press;5:close")
+ACCESS_DIALOG_EXPECTED = ["asked 601 press", "asked 602 focus", "asked 2 press"]
 
 
 # A resize that comes inside the program's wait with no event behind it (another program's: an accessibility
@@ -3952,8 +4006,8 @@ fn main() -> i32 {
 
 # Every kind of item, a click across frames, a resize that changes nothing, focus that changes nothing, a scale that
 # changes nothing and one that does (Resized at the same size, ADR 0137), non-ASCII text, and a close that ends the run.
-SCRIPT = ("0:move:10,20;0:click:5,6;1:key:a;1:keydown:f5;1:keyup:f5;1:type:Hé✓;2:wheel:0,-1;2:wheel:1.5,0;"
-          "3:down:1,7,8;3:up:2,9,10;4:resize:40,30;4:resize:32,24;4:scale:1;5:focus:1;5:focus:0;5:scale:2;5:scale:2;"
+SCRIPT = ("0:move:10,20;0:click:5,6,1;1:key:a;1:keydown:f5;1:keyup:f5;1:type:Hé✓;2:wheel:0,-1,4;2:wheel:1.5,0;"
+          "3:down:1,7,8,10;3:up:2,9,10;4:resize:40,30;4:resize:32,24;4:scale:1;5:focus:1;5:focus:0;5:scale:2;5:scale:2;"
           "5:key:tab;6:key:enter;"
           "6:key:pagedown;6:key:f12;6:key:Z;7:type:ok;8:close;9:move:1,1")
 
@@ -3989,12 +4043,15 @@ def expected(script, width, height):
             events.append((frame, order, f"move {number(nums[0])} {number(nums[1])}"))
         elif what in ("down", "up"):
             down = 1 if what == "down" else 0
-            events.append((frame, order, f"button {int(nums[0])} {down} {number(nums[1])} {number(nums[2])}"))
+            held = int(nums[3]) if len(nums) == 4 else 0  # ADR 0429: the modifiers, last
+            events.append((frame, order, f"button {int(nums[0])} {down} {number(nums[1])} {number(nums[2])} {held}"))
         elif what == "click":
-            events.append((frame, order, f"button 0 1 {number(nums[0])} {number(nums[1])}"))
-            events.append((frame + 1, order, f"button 0 0 {number(nums[0])} {number(nums[1])}"))
+            held = int(nums[2]) if len(nums) == 3 else 0
+            events.append((frame, order, f"button 0 1 {number(nums[0])} {number(nums[1])} {held}"))
+            events.append((frame + 1, order, f"button 0 0 {number(nums[0])} {number(nums[1])} {held}"))
         elif what == "wheel":
-            events.append((frame, order, f"wheel {number(nums[0])} {number(nums[1])}"))
+            held = int(nums[2]) if len(nums) == 3 else 0
+            events.append((frame, order, f"wheel {number(nums[0])} {number(nums[1])} {held}"))
         elif what in ("key", "keydown", "keyup"):
             name = key_name(args)
             if what != "keyup":
@@ -4378,13 +4435,17 @@ def main():
             problems.append("text input and the clipboard: expected\n  " + "\n  ".join(want) + "\ngot (status "
                             f"{r.returncode})\n  " + "\n  ".join(got) + "\n" + r.stderr)
         malformed = {}
-        for name, item in (("inside", "0:compose:1:é"), ("nocaret", "0:compose:かな")):
+        for name, item in (("inside", "0:compose:1:é"), ("nocaret", "0:compose:かな"), ("held16", "0:click:1,2,16"),
+                           ("heldhalf", "0:down:0,1,2,1.5")):
             malformed[name] = os.path.join(work, name + ".txt")
             with open(malformed[name], "w", encoding="utf-8") as f:
                 f.write(item)
         text_cases = [
             ("a caret inside a character", [errors], {"CEESAFE_WINDOW_SCRIPT": malformed["inside"]}, "4"),
             ("a compose without a caret", [errors], {"CEESAFE_WINDOW_SCRIPT": malformed["nocaret"]}, "4"),
+            # ADR 0429: modifiers are a whole number from 0 to 15.
+            ("modifiers past 15", [errors], {"CEESAFE_WINDOW_SCRIPT": malformed["held16"]}, "4"),
+            ("modifiers not whole", [errors], {"CEESAFE_WINDOW_SCRIPT": malformed["heldhalf"]}, "4"),
             ("text input in the interpreter", [compiler, "run", "--interp", text_source],
              {"CEESAFE_WINDOW_SCRIPT": text_script}, "open failed"),
         ]
@@ -4564,12 +4625,13 @@ def main():
         access = build_package(compiler, ACCESS, ACCESS_C, work, "window_check_access")
         access_scripts = {}
         for name, content in (("trace", ACCESS_SCRIPT), ("zero", "1:access:0,press"), ("jump", "1:access:2,jump"),
-                              ("none", "1:close")):
+                              ("none", "1:close"), ("dialog", ACCESS_DIALOG_SCRIPT)):
             access_scripts[name] = os.path.join(work, "access-" + name + ".txt")
             with open(access_scripts[name], "w", encoding="utf-8") as f:
                 f.write(content)
         access_cases = [
             ("a screen reader's requests", [access], "trace", ACCESS_EXPECTED, 0),
+            ("a dialog keeps a reader in it", [access, "dialog"], "dialog", ACCESS_DIALOG_EXPECTED, 0),
             ("a request of element 0", [errors], "zero", ["4"], 0),
             ("a request of an unknown action", [errors], "jump", ["4"], 0),
         ]

@@ -1,0 +1,175 @@
+// ADR 0428 §2.5: an interface method's defaults are the interface's; a call on the concrete type, through a bound
+// or through `dyn` uses them. Also a generic function's default, a method generic in a region with a trailing block
+// after an omitted parameter (CeeUI's `.overlay { … }`), and a method with a string default.
+
+interface Padded {
+    fn padding(borrow this, by: u32 = 8) -> u32;
+
+    /// A default method with a default: an impl inherits both (PR #33's review).
+    fn margin(borrow this, by: u32 = 3) -> u32 => this.padding(by * 2);
+}
+
+struct Card {
+    depth: u32;
+}
+
+impl Padded for Card {
+    fn padding(borrow this, by: u32) -> u32 => this.depth + by;
+}
+
+fn padded<T: Padded>(v: T) -> u32 => v.padding();
+
+fn largest<T: Copy>(a: T, times: u32 = 2) -> u32 => times;
+
+enum Maybe<T> {
+    Nothing,
+    Just(T),
+}
+
+/// A default that names the function's type parameter: checked in the declaration's environment (PR #33's review).
+fn orNothing<T>(x: Maybe<T> = Maybe<T>.Nothing) -> bool => match (x) {
+    Maybe.Nothing => true,
+    Maybe.Just(_) => false,
+};
+
+/// An interface's default that names its type parameter, taken by an impl for `u8` (PR #33's review).
+interface Optional<T> {
+    fn empty(borrow this, x: Maybe<T> = Maybe<T>.Nothing) -> bool;
+}
+
+/// A generic interface method's default, taken by an instance of the impl's method (PR #33's review).
+interface Repeat {
+    fn repeat<T>(borrow this, value: T, times: u32 = 2) -> u32;
+}
+
+impl Repeat for Card {
+    fn repeat<T>(borrow this, value: T, times: u32) -> u32 => times;
+}
+
+/// A generic interface method's default that names its own type parameter, which the impl's method names otherwise
+/// (PR #33's review).
+interface Emptied {
+    fn emptied<T>(borrow this, value: T, x: Maybe<T> = Maybe<T>.Nothing) -> bool;
+}
+
+impl Emptied for Card {
+    fn emptied<U>(borrow this, value: U, x: Maybe<U>) -> bool => match (x) {
+        Maybe.Nothing => true,
+        Maybe.Just(_) => false,
+    };
+}
+
+/// A generic function with a trailing block after a default (PR #33's review). Its type argument is written: a
+/// block's result does not take part in inference, with or without defaults.
+fn build<T: Send>(padding: u32 = 0, body: borrow mut fn() -> T) -> T => body();
+
+/// A struct's own method with a default, which an empty impl adopts (ADR 0349): it keeps its default (PR #33's
+/// review).
+interface Valued {
+    fn value(borrow this, n: u32) -> u32;
+}
+
+struct Plain {
+    base: u32;
+
+    fn value(borrow this, n: u32 = 8) -> u32 => this.base + n;
+}
+
+impl Valued for Plain {}
+
+impl Optional<u8> for Card {
+    fn empty(borrow this, x: Maybe<u8>) -> bool => match (x) {
+        Maybe.Nothing => true,
+        Maybe.Just(_) => false,
+    };
+}
+
+enum Alignment {
+    Center,
+    Top,
+}
+
+struct Frame<region f> {
+    out: borrow mut(f) Vector<u8>;
+}
+
+struct Stack<region r> {
+    name: StringView<r>;
+
+    fn overlay<region f>(
+        this,
+        frame: borrow mut Frame<f>,
+        alignment: Alignment = Alignment.Center,
+        content: borrow mut fn(),
+    ) {
+        frame.out.push(match (alignment) {
+            Alignment.Center => 'c',
+            Alignment.Top => 't',
+        })!;
+        content();
+    }
+
+    fn named(this, suffix: StringView = "!") -> u32 => truncate<u32>(this.name.length + suffix.length);
+}
+
+fn main() {
+    let card = Card { depth: 1 };
+    Console.writeLine(card.padding());
+    Console.writeLine(card.padding(2));
+    Console.writeLine(card.margin());
+    Console.writeLine(card.margin(1));
+    Console.writeLine(card.empty());
+    Console.writeLine(card.repeat(1u8));
+    Console.writeLine(card.repeat(1u8, 5));
+    Console.writeLine(card.emptied(1u8));
+    Console.writeLine(Plain { base: 1 }.value());
+    let built = build<u32> {
+        return 7u32;
+    };
+    Console.writeLine(built);
+    let d: borrow dyn Padded = borrow card;
+    Console.writeLine(d.padding());
+    Console.writeLine(d.padding(4));
+    Console.writeLine(padded(card));
+    Console.writeLine(largest(5u8));
+    Console.writeLine(largest(5u8, 7));
+    Console.writeLine(orNothing<u8>());
+    Console.writeLine(orNothing(Maybe.Just(1u8)));
+
+    var bytes = Vector<u8>.create();
+    var frame = Frame { out: borrow mut bytes };
+    let stack = Stack { name: "top" };
+    var blocks: u32 = 0;
+    stack.overlay(mut frame) {
+        blocks += 1;
+    }
+    stack.overlay(mut frame, Alignment.Top) {
+        blocks += 10;
+    }
+    Console.writeLine(blocks);
+    Console.writeLine(StringView.fromUtf8(bytes.view()) ?? "?");
+    Console.writeLine(stack.named());
+    Console.writeLine(stack.named("??"));
+}
+
+// expect-stdout: 9
+// expect-stdout: 3
+// expect-stdout: 7
+// expect-stdout: 3
+// expect-stdout: true
+// expect-stdout: 2
+// expect-stdout: 5
+// expect-stdout: true
+// expect-stdout: 9
+// expect-stdout: 7
+// expect-stdout: 9
+// expect-stdout: 5
+// expect-stdout: 9
+// expect-stdout: 2
+// expect-stdout: 7
+// expect-stdout: true
+// expect-stdout: false
+// expect-stdout: 11
+// expect-stdout: ct
+// expect-stdout: 4
+// expect-stdout: 5

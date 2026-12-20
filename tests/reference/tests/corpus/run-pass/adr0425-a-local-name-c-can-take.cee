@@ -1,0 +1,46 @@
+// ADR 0425: a local's C name holds only what a C identifier may. Outside a builder body, a trailing block given for a
+// builder parameter has a parameter no source can name (ADR 0357 §2.3), and its statements are still drawn into it.
+// That name reached C as the local `v_builder target_1`, which no C compiler takes; each byte a C identifier may not
+// hold is now written `_`.
+
+@builder(draw)
+struct Frame {
+    lines: u32;
+}
+
+struct Mark {
+    n: u32;
+
+    fn draw(this, f: borrow mut Frame) {
+        f.lines += this.n;
+    }
+}
+
+fn mark(n: u32) -> Mark => Mark { n: n };
+
+struct Group<region r> {
+    content: borrow mut(r) fn(borrow mut Frame);
+
+    fn draw(this, f: borrow mut Frame) {
+        (this.content)(mut f);
+    }
+}
+
+fn group<region r>(content: borrow mut(r) @builder fn(borrow mut Frame)) -> Group<r> => Group { content: content };
+
+/// Not a builder body: the group is drawn by a call, and its block's statements are drawn into the block's parameter.
+fn plain(f: borrow mut Frame) {
+    group {
+        mark(1);
+        mark(10);
+    }
+        .draw(mut f);
+}
+
+fn main() {
+    var f = Frame { lines: 0 };
+    plain(mut f);
+    Console.writeLine(f.lines);
+}
+
+// expect-stdout: 11

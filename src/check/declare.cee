@@ -220,6 +220,9 @@ fn checkProgramWith(
         implTemplates: Vector<ImplTemplate>.create(),
         implMethods: Vector<ImplMethod>.create(),
         boundCalls: Vector<BoundCall>.create(),
+        defaultValues: Vector<DefaultValue>.create(),
+        defaultsInProgress: Vector<u64>.create(),
+        signatureDefaults: Vector<u32>.create(),
         sharedNames: 0,
         boundMethods: Vector<BoundMethod>.create(),
         implConstants: Vector<ImplConstant>.create(),
@@ -459,6 +462,17 @@ fn checkProgramWith(
     checkStaticInitializers(mut c)?;  // before the bodies, so the instances its calls make are checked with them
     resolveRecordedFunctions(mut c)?; // ADR 0082 §2.7
 
+    // The defaults of an interface signature and of a C function, which no body is checked with (ADR 0428), once
+    // every type is complete.
+    for (k in 0..c.signatureDefaults.length) {
+        let signature = c.signatureDefaults[k];
+        checkParameterDefaults(mut c, signature)?;
+    }
+    for (k in 0..c.hir.functions.length) {
+        if (c.front.ast.functions[c.hir.functions[k].syntax as usize].isExtern) {
+            checkParameterDefaults(mut c, truncate<u32>(k))?;
+        }
+    }
     // The body pass: every function in creation order, the libraries' included.
     var f: usize = 0;
     while (f < c.hir.functions.length) {
@@ -696,7 +710,9 @@ fn declare(c: borrow mut Checker, item: u32) -> Result<void, AllocError> {
                 // Checked once with opaque type parameters; instantiated on use (§20).
                 var parameters = Vector<u32>.create();
                 var pairs = Vector<EnvPair>.create();
+                let savedRegions = extendRegions(c, decl.regionParameters)?;
                 declareTypeParameters(c, decl.typeParameters, mut parameters, mut pairs)?;
+                let _ = swapRegions(c, savedRegions)?;
                 let env = storeEnvironment(c, pairs.view())?;
                 let list = c.types.addList(parameters.view())?;
                 let generic = declareFunctionIn(c, f, none(), env)?;
@@ -859,18 +875,7 @@ fn declareFunctionIn(c: borrow mut Checker, f: u32, owner: u32, environment: Ran
 
 fn declareFunctionCore(c: borrow mut Checker, f: u32, owner: u32, environment: Range) -> Result<u32, AllocError> {
     let decl = c.front.ast.functions[f as usize];
-    // A struct's or an inherent impl's method may declare regions of its own (ADR 0074 §2.4); an interface's method,
-    // and one that implements an interface, may not: conformance compares the signatures.
-    // The interface's own methods are reported where it is declared.
-    if (owner != none() && decl.regionParameters.count > 0 && c.registerNext && isInterfaceImplMethod(c, f)) {
-        let first = c.front.ast.typeParameters[c.front.ast.at(decl.regionParameters, 0) as usize];
-        var message = Vector<u8>.create();
-        appendText(
-            mut message,
-            "an interface's methods, and the methods that implement one, cannot declare region parameters of their own; use the type's regions (type-system.md §25.1)",
-        )?;
-        c.error(unsupported(), first.start, first.end, message)?;
-    }
+    // Any method may declare regions of its own (ADR 0074 §2.4), an interface's and an impl's too (ADR 0427 §2.3).
     checkRegionParameters(c, decl.regionParameters, decl.typeParameters)?;
     checkRegionBounds(c, decl.regionParameters, true)?;
     if (owner != none()) {

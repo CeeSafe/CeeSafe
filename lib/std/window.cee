@@ -375,7 +375,8 @@ public enum WindowButton {
     Middle,
 }
 
-/// The modifier keys held during a key event. `command` is ⌘ on macOS and the Windows key elsewhere.
+/// The modifier keys held during a key event, and at a click or a wheel's turn (`Window.modifiers`, ADR 0429).
+/// `command` is ⌘ on macOS and the Windows key elsewhere.
 public struct WindowModifiers {
     public shift: bool;
     public control: bool;
@@ -594,6 +595,10 @@ public enum WindowAccessRole {
     Cell,
     /// The title of a table's column, in its first row.
     ColumnHeader,
+    /// A dialog, sheet or alert over the window (ADR 0430): a container whose elements give it as their `parent`, named
+    /// by its title. While the list holds one, a screen reader stays in the last: the elements outside it are not
+    /// read, found at a point or asked for until a list without it.
+    Dialog,
 }
 
 /// An element of a window as a screen reader is told of it (§26.13, ADR 0164): `Window.setAccessNodes`.
@@ -684,6 +689,8 @@ public struct WindowWaker {
 /// thread only.
 public struct Window {
     raw: *mut void;
+    /// The modifiers of the last button, wheel or key event handed out (ADR 0429).
+    held: WindowModifiers;
 
     /// Opens a resizable window of `width` × `height` points titled `title`, which shows the frames given to
     /// `present`: `openWith(title, width, height, WindowSurface.Frames)`.
@@ -736,7 +743,7 @@ public struct Window {
         if (raw.isNull()) {
             return Err(Window.errorOf(error));
         }
-        return Ok(Window { raw: raw });
+        return Ok(Window { raw: raw, held: Window.modifiersOf(0) });
     }
 
     /// The system's handles for this window (ADR 0137), valid until it is dropped. A program may draw through them
@@ -762,6 +769,11 @@ public struct Window {
         };
     }
 
+    /// The modifier keys held at the last event `nextEvent` handed out that carries them, a `PointerButton`, a
+    /// `Wheel` or a `Key` (ADR 0429); none before any. Read while handling a click, it tells a Shift-click or a
+    /// Command-click from a click: a modifier key pressed alone is no event, and a pointer event carries none.
+    public fn modifiers(borrow this) -> WindowModifiers => this.held;
+
     /// The next pending event, or null; it never blocks.
     /// Safety: the runtime writes four fields and two coordinates, the sizes of the arrays it is given.
     public fn nextEvent(borrow mut this) -> WindowEvent? {
@@ -774,6 +786,11 @@ public struct Window {
         ) };
         let x = position[0];
         let y = position[1];
+        if (kind == 5 || kind == 6) {
+            this.held = Window.modifiersOf(fields[2]);
+        } else if (kind == 7) {
+            this.held = Window.modifiersOf(fields[3]);
+        }
         return match (kind) {
             1 => WindowEvent.Closed,
             2 => WindowEvent.Resized(WindowSize { width: truncate<u32>(fields[0]), height: truncate<u32>(fields[1]) }),
@@ -962,6 +979,7 @@ public struct Window {
                 WindowAccessRole.Row => 17,
                 WindowAccessRole.Cell => 18,
                 WindowAccessRole.ColumnHeader => 19,
+                WindowAccessRole.Dialog => 20,
             };
             // Fourteen words a node, as the runtime reads them.
             let words = [

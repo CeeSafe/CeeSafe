@@ -112,7 +112,9 @@ fn declareStruct(c: borrow mut Checker, item: u32) -> Result<void, AllocError> {
     var pairs = Vector<EnvPair>.create();
     if (s.typeParameters.count > 0) {
         // The generic version: its own type parameters as arguments (§20.3).
+        let savedRegions = extendRegions(c, s.regionParameters)?; // bounds may name the regions (ADR 0427 §2.1)
         declareTypeParameters(c, s.typeParameters, mut parameters, mut pairs)?;
+        let _ = swapRegions(c, savedRegions)?;
         var generic = Vector<u8>.create();
         appendInstanceName(mut generic, c, name.view(), parameters.view())?;
         name = generic;
@@ -155,7 +157,9 @@ fn declareEnum(c: borrow mut Checker, item: u32) -> Result<void, AllocError> {
     var typeParameters = Vector<u32>.create();
     var pairs = Vector<EnvPair>.create();
     if (parameters.count > 0) {
+        let savedRegions = extendRegions(c, regions)?; // bounds may name the regions (ADR 0427 §2.1)
         declareTypeParameters(c, parameters, mut typeParameters, mut pairs)?;
+        let _ = swapRegions(c, savedRegions)?;
         var generic = Vector<u8>.create();
         appendInstanceName(mut generic, c, name.view(), typeParameters.view())?;
         name = generic;
@@ -463,7 +467,9 @@ fn resolveStructPart(c: borrow mut Checker, index: u32, fields: bool, functions:
             for (e in 0..entry.environment.count) {
                 all.push(c.envPairs[(entry.environment.start + e) as usize])?;
             }
+            let savedMethodRegions = enterRegionScope(c, f, entry.typ)?; // bounds may name regions (ADR 0427 §2.1)
             declareTypeParameters(c, ownTypeParameters, mut parameters, mut all)?;
+            let _ = swapRegions(c, savedMethodRegions)?;
             let env = storeEnvironment(c, all.view())?;
             let list = c.types.addList(parameters.view())?;
             c.genericMethod = true;

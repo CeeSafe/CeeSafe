@@ -1,7 +1,8 @@
 # ADR 0427 — Interfaces with region parameters, and interface methods with regions of their own
 
 - Status: **Accepted** by the owner, 2026-12-20 ("Yes, I accept ADRs 0425–0430 as recommended"): every question for
-  the owner answered as recommended. Proposed the same day. Raised by CeeUI (its CEESAFE-FINDINGS R2): its 13 views
+  the owner answered as recommended. Proposed the same day; **implemented** on branch `adr-ceeui-gaps` (§6). Raised
+  by CeeUI (its CEESAFE-FINDINGS R2): its 13 views
   that are not containers each carry one-line copies of 37 modifiers, about 820 generated lines, because no interface
   can give them the modifiers once. ADR 0086 gave interfaces default methods; the limit is regions, not defaults.
 - Scope: type-system.md §21.1–§21.2 (interfaces, impls, bounds), §25 (regions), §37.1 (dyn compatibility),
@@ -79,10 +80,10 @@ Boxed; fn padding(this, p: u32) -> Boxed { … } }` printed 8), so this is the w
 
 ## 4. Consequences
 
-- Proposed tests: `run-pass/adr0427-interface-region-parameters.cee` (CeeUI's case in small: a view with a region, a
-  required `boxed` and two default modifiers, used through the impl and through a bound);
-  `check-fail/adr0427-two-impls-of-one-interface.cee` (§2.2); `check-fail/adr0427-no-dyn-with-regions.cee` (§2.5);
-  a corpus test that a flow through a bound is refused as it would be through the impl (§2.6).
+- Tests (run, §6): `run-pass/adr0427-interface-region-parameters.cee` (CeeUI's case in small: two views with a
+  region, a required `boxed` and two default modifiers, used through the impl and through a bound);
+  `check-fail/adr0427-interface-regions-refused.cee` (§2.2, §2.3's count, both halves of §2.5);
+  `check-fail/adr0427-flow-through-a-bound.cee` (§2.6, beside the same flow through the impl).
 - CeeUI could replace the 820 generated lines with 13 impls of one method each, and remove
   `tools/gen_view_modifiers.py`.
 
@@ -93,3 +94,28 @@ Boxed; fn padding(this, p: u32) -> Boxed { … } }` printed 8), so this is the w
    apart?
 3. `dyn` (§2.5): refuse such interfaces (recommended), or allow `dyn` when only the interface, and no method, has
    region parameters?
+
+## 6. As implemented (2026-12-20)
+
+- **§2.1.** The parser keeps an interface's region parameters apart from its type parameters (`InterfaceParts.regions`;
+  `regionParameters` of an `interface` node in `--dump-ast=json`, which tooling.md §13 already listed). They are in
+  scope in its methods' signatures and default bodies (`regionScope`), and in the bounds of its type parameters. A
+  reference `I<r, T>` checks the region arguments and erases them, as a struct's (`resolveInterface`); all of them
+  may be left out. A bound's own regions are in scope where it is written: the bounds of a generic function's,
+  method's, struct's, enum's and interface's type parameters may name that declaration's regions
+  (`fn card<region r, V: Modified<r>>`), which they could not before.
+- **§2.2** needed no code: regions are erased, so a second impl for other region arguments is the duplicate impl it
+  always was (N0267, "already implements").
+- **§2.3.** The two N0216 refusals are gone. An impl's method with another number of region parameters of its own is
+  N0267, beside the rule for type parameters. `check-fail/method-regions.cee` now expects that N0267 instead of two
+  N0216s, and `parse-fail/region-on-interface.cee`, which pinned the old refusal, is removed: the run-pass test
+  covers the opposite.
+- **§2.5** is N0331 (the dyn-compatibility diagnostic, §37.1), not N0268 as §2.5 said: "it has the region parameter
+  'r', …" for an interface with regions (checked first, with its supertraits), "has region parameters of its own"
+  for a method.
+- **§2.6.** An interface method's receiver carries the interface's regions as flow names, as a struct's method's
+  carries the struct's (`resolveFlows`), and a bound `V: Modified<r>` gives a `V` the name `r`
+  (`collectFlowNames`). So the impl's `boxed`, whose result is derived from `this`, conforms, and a view of a local
+  returned through a bound is N0244, as through the impl.
+- Checked (2026-12-20): the three tests natively, interpreted and with `--check-leaks`; the whole corpus;
+  `fmt --check`; `tools/ast_json_check.py`.

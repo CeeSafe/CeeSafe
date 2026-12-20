@@ -24,6 +24,11 @@ fn regionScope(c: borrow Checker, f: u32, owner: u32, out: borrow mut Vector<u32
     let decl = c.front.ast.functions[f as usize];
     pushRegionNames(c, decl.regionParameters, out)?;
     pushRegionNames(c, implRegionsOf(c, f), out)?; // a method of `impl<region r> …` names the impl's (ADR 0054)
+    // An interface's method, required or default, names the interface's (ADR 0427 §2.1).
+    let interfaceEntry = if ((f as usize) < c.interfaceOfMethod.length) c.interfaceOfMethod[f as usize] else none();
+    if (interfaceEntry != none()) {
+        pushRegionNames(c, interfaceRegions(c, interfaceEntry), out)?;
+    }
     if (owner != none()) {
         let definition = c.types.info(owner).structDef;
         if (definition != none()) {
@@ -47,6 +52,24 @@ fn regionScope(c: borrow Checker, f: u32, owner: u32, out: borrow mut Vector<u32
         }
     }
     return Ok();
+}
+
+/// Adds a declaration's region parameters to those in scope, returning the old ones (for swapRegions): its type
+/// parameters' bounds may name them, `fn card<region r, V: Modified<r>>` (ADR 0427 §2.1).
+fn extendRegions(c: borrow mut Checker, regions: Range) -> Result<Vector<u32>, AllocError> {
+    var scope = Vector<u32>.create();
+    for (r in c.regions.view()) {
+        scope.push(r)?;
+    }
+    pushRegionNames(c, regions, mut scope)?;
+    return swapRegions(c, scope);
+}
+
+/// The regions a function's signature names (regionScope) in scope, returning the old ones (for swapRegions).
+fn enterRegionScope(c: borrow mut Checker, f: u32, owner: u32) -> Result<Vector<u32>, AllocError> {
+    var scope = Vector<u32>.create();
+    regionScope(c, f, owner, mut scope)?;
+    return swapRegions(c, scope);
 }
 
 /// Replaces the regions in scope, returning (a copy of) the old ones.

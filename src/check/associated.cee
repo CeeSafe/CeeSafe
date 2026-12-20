@@ -35,6 +35,9 @@ struct PendingAssocBound {
 fn interfaceParts(c: borrow Checker, entry: u32) -> InterfaceParts =>
     c.front.ast.partsOf(c.interfaces[entry as usize].item);
 
+/// An interface's region parameters (ADR 0427 §2.1), in Ast.typeParameters.
+fn interfaceRegions(c: borrow Checker, entry: u32) -> Range => interfaceParts(c, entry).regions;
+
 fn constantName(c: borrow Checker, item: u32) -> u32 =>
     c.front.ast.idents[c.front.ast.items[item as usize].name as usize].symbol;
 

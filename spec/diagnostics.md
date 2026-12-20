@@ -286,8 +286,8 @@ Generic code (M6a) reuses codes:
 - a duplicate or shadowing type parameter is N0201;
 - an interface method's type parameters are compared with its impl's by number and position (N0267, ADR 0086
   §2.3);
-- an interface's method, or a method of an `impl` of an interface, with region parameters of its own is N0216 (ADR
-  0074 §2.4);
+- an impl's method that declares another number of region parameters of its own than its interface's method is
+  N0267 (ADR 0427 §2.3; until then any region parameter of an interface's method, or of an impl's, was N0216);
 - a bound on a region parameter of an `impl` of an interface is N0216 (type-system.md §25.8, ADR 0134); a bound
   on any other region parameter that is not a region parameter in scope is N0273, and a type parameter bounded by
   a region is N0204;

@@ -194,6 +194,20 @@ fn resolveDynType(
 /// name `Self` outside its receiver; generic code may also read `T.NAME`, call `T.create(…)` or name `T.Item` with
 /// `T = dyn I`, which no table answers, or copy a `T: Copy`. Defaults do not matter.
 fn dynBlocker(c: borrow mut Checker, bound: u32, reason: borrow mut Vector<u8>) -> Result<u32, AllocError> {
+    // An interface with region parameters (ADR 0427 §2.5): used through bounds only, as a type with regions is.
+    var withSupers = Vector<u32>.create();
+    boundWithSupers(c, bound, mut withSupers)?;
+    for (b in withSupers.view()) {
+        let regions = interfaceRegions(c, c.types.bounds[b as usize].interfaceEntry);
+        if (regions.count > 0) {
+            let p = c.front.ast.typeParameters[c.front.ast.at(regions, 0) as usize];
+            let name = c.front.ast.idents[p.name as usize].symbol;
+            appendText(reason, "it has the region parameter ")?;
+            appendQuotedName(reason, c, name)?;
+            appendText(reason, ", and an interface with regions is used through bounds only (ADR 0427 §2.5)")?;
+            return Ok(name);
+        }
+    }
     var members = Vector<DynMember>.create();
     dynMembers(c, bound, mut members)?;
     for (member in members.view()) {
@@ -203,6 +217,8 @@ fn dynBlocker(c: borrow mut Checker, bound: u32, reason: borrow mut Vector<u8>) 
             else if (receiverIndex(m.receiver) == 0) " is a static function, which has no value to find a table in"
             else if (m.typeParameters.count >
                 0) " has type or const parameters of its own, and a table holds one function per method"
+            else if (m.regionParameters.count >
+                0) " has region parameters of its own, and a table holds one function per method (ADR 0427 §2.5)"
             else if (signatureNamesSelf(
                 c,
                 m,

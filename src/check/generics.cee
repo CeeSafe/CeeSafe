@@ -1117,7 +1117,9 @@ fn declareGenericMethod(
     }
     let saved = enterEnvironment(c, ownerEnvironment)?;
     let ownSyntax = c.front.ast.functions[f as usize].typeParameters;
+    let savedRegions = enterRegionScope(c, f, owner)?; // its bounds may name its regions (ADR 0427 §2.1)
     declareTypeParameters(c, ownSyntax, mut parameters, mut pairs)?;
+    let _ = swapRegions(c, savedRegions)?;
     restoreEnvironment(c, saved);
     let env = storeEnvironment(c, pairs.view())?;
     let list = c.types.addList(parameters.view())?;

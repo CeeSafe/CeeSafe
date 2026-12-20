@@ -2259,6 +2259,13 @@ AssocTypeDecl = 'type' Identifier (':' Type ('+' Type)*)? ';'
 ImplDecl      = 'impl' TypeParams? Type 'for' Type '{' (FunctionDecl | ConstDecl | 'type' Identifier '=' Type ';')* '}'
 InherentImpl  = 'impl' TypeParams? Type '{' (FunctionDecl | ConstDecl)* '}'
 ```
+- **Region parameters** (ADR 0427). An interface may declare regions before its type parameters, as a struct does
+  (§25.1): `interface Modified<region r> { fn boxed<region u>(this) -> Stack<r, u>; … }`. Its methods' signatures
+  and default bodies name them; an impl gives them, `impl<region r> Modified<r> for TextView<r>`, and a bound names
+  them, `V: Modified<r>`, or leaves out all of them (§25.2). Regions are erased (§25.5), so a type implements
+  `Modified<a>` and `Modified<b>` with one impl, not two (N0267). An interface's method may declare regions of its
+  own, and an impl's method declares as many, matched by position (N0267 otherwise). Such an interface is used
+  through bounds: `dyn` of it is N0331 (§37.1).
 - **`impl S { … }`** (an inherent impl, ADR 0064 §1) adds methods and static functions to a struct `S`, as if they
   were written in its body: the same visibility, the same "no member named twice" rule (N0228), and generic methods
   (§20.1). It is written in the package that declares `S`. Its target names `S` with `S`'s own parameters, in order:
@@ -3253,8 +3260,9 @@ fn split<region r>(line: StringView<r>) -> Result<Vector<StringView<r>>, AllocEr
   literals); it outlives everything.
 - A method of a struct or of an inherent impl may also declare regions of its own (ADR 0074 §2.4), as a free function
   does: `fn first<region a>(borrow this, other: borrow(a) Vector<u8>) -> Slice<a, u8>`. Its region names may not
-  repeat the struct's or the impl's (N0202). An interface's methods, and the methods of an `impl` of an interface,
-  may not (N0216): conformance compares the signatures, which would have to match the region lists.
+  repeat the struct's or the impl's (N0202). An interface's methods may too, and an impl's method then declares as
+  many, matched by position (§21.1, ADR 0427; N0216 until then).
+- An interface may declare region parameters (§21.1, ADR 0427).
 - A region parameter may have **bounds**, other region parameters in scope: `fn pick<region a, region b: a>(…)`
   says that `b` outlives `a` (§25.8, ADR 0134).
 
@@ -3279,8 +3287,9 @@ parameters, an instance of a generic struct or enum with a scoped type argument,
 
 A struct or enum with region parameters implements an interface as `impl<region r> I for S<r> { … }` (ADR 0054): the
 impl's region names are in scope in its target and in its methods' signatures and bodies, as a struct's are in its own
-methods. Such an impl's methods do not declare regions of their own (N0216, §25.1); an inherent impl's may. Such a type satisfies bounds (`fn f<B: Body>(b: borrow mut B)`) and is used statically; it does not coerce to
-`dyn I` (§37.2).
+methods. Such an impl's methods declare regions of their own as the interface's methods do (§21.1, ADR 0427). Such a
+type satisfies bounds (`fn f<B: Body>(b: borrow mut B)`) and is used statically; it does not coerce to `dyn I`
+(§37.2).
 
 ### 25.4 Where scoped values may be stored
 - **Fields and payloads:** a struct field or enum payload may have a scoped type only if the
@@ -3322,8 +3331,9 @@ Each parameter and the result of a function have **flow names**:
   has the name `T` too, since an `S` gives a `T` that holds what it holds. So `fn drain<T, S: Source<T>>(s: S) -> T`
   has the flow result ← `s`;
 - for a method of an interface, whatever it is declared for (a bound's type parameter, `Self`, a `dyn` type, the
-  type that inherits a default): the receiver has the interface's type parameters and `Self`, as a struct's
-  method's receiver has the struct's, and `Self` in a parameter or the result has the interface's parameters
+  type that inherits a default): the receiver has the interface's type parameters, its regions (ADR 0427) and
+  `Self`, as a struct's method's receiver has the struct's (and under a bound `V: Modified<r>`, a parameter of type
+  `V` has the region `r`), and `Self` in a parameter or the result has the interface's parameters
   (ADR 0131). So `fn get(borrow this) -> T` in `interface Source<T>` has a deep result of `this` (below), and
   `fn put(borrow mut this, v: T)` the flow `this` ← `v`;
 - for a function type (`fn(StringView) -> U`, a `borrow fn`, a closure's type): the names of its result's type. A
@@ -3547,7 +3557,7 @@ N0272: `fn forward<region a, region b: a>(x: StringView<a>, y: StringView<b>) ->
   block's own bounds are held to the rule below (N0273), so none is written twice. A block is not conditional on
   a region bound, as it may be on a type bound (§21.1).
 - An impl of an interface (`impl<region r> I for S<r>`) writes no bound on its region parameters (N0216), and its
-  methods see none: their flows are their interface's (§21.1), and an interface has no regions (N0216, §25.1).
+  methods see none: their flows are their interface's (§21.1), and an interface's regions have no bounds.
 - A function type and a closure have no region parameters. A function with region parameters is no function value
   (N0298, §36.1), with a bound or without.
 
@@ -7458,7 +7468,7 @@ let parts = Chain.of(text.split(",")).map((p) => p.length).collect()?;
   itself and need `T: Copy` (a lent element, a number). On a chain of another type they are N0268.
 - **Not provided**: `copied()` (an impl cannot name
   `Chain<borrow T, I>`, N0267; `values()`, or `map((x) => *x)`); the adapters as default methods of `Iterator<T>`
-  (an interface method cannot declare a region, §25.1).
+  (an interface method could not declare a region until ADR 0427, §25.1).
 - **Cost.** A chain's closures are called through its stages' fields, which closure specialisation reaches when they
   are known where the chain is made (optimisations.md §5.1, ADR 0267): the calls are direct, and a chain whose
   closures are the work takes 1.2 times the loop in ADR 0267's measurement (3.3 times before it).
@@ -7693,8 +7703,8 @@ fn main() {
     type.
 - **Dyn-compatible interfaces** (amended by ADR 0086 §2.3). `dyn I` is **N0331**, naming the member, if a method of
   `I` takes `this` by value, has no receiver (a static function), has type or const parameters of its own (§20.5),
-  or names `Self` outside its receiver, or if `I` has an associated type or a constant, or requires `Copy`; and the
-  same for each of its supertraits (§21.1). Defaults do not matter: a default is in the table like any method. The
+  has region parameters of its own, or names `Self` outside its receiver, or if `I` has region parameters, an
+  associated type or a constant, or requires `Copy`; and the same for each of its supertraits (§21.1, ADR 0427). Defaults do not matter: a default is in the table like any method. The
   rule keeps `T = dyn I` sound (`dyn I` implements `I` for bounds, §37.2): generic code may call `T.create(…)`,
   which no table answers, and every member it lets through is a method with a reference receiver, which the table
   holds. A generic interface is checked once its type arguments are given. An async method does not make an

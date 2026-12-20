@@ -1254,29 +1254,32 @@ struct Parser {
         }
         this.parsingSignatures = false;
         this.expect(TokenKind.CloseBrace)?;
+        // Region parameters first, as a struct's (ADR 0427 §2.1); kept apart from the type parameters.
         var typeParameterList = Vector<u32>.create();
+        var regionList = Vector<u32>.create();
         for (k in 0..typeParameters.count) {
             let p = this.front.ast.at(typeParameters, k);
-            let parameter = this.front.ast.typeParameters[p as usize];
-            if (parameter.isRegion) {
-                this.error(
-                    unsupported(),
-                    parameter.start,
-                    parameter.end,
-                    textMessage("interfaces cannot have region parameters")?,
-                )?;
+            if (this.front.ast.typeParameters[p as usize].isRegion) {
+                regionList.push(p)?;
             } else {
                 typeParameterList.push(p)?;
             }
         }
         let methodRange = this.list(methods)?;
         let typeRange = this.list(typeParameterList)?;
+        let regionRange = this.list(regionList)?;
         let item = this.addItem(ItemKind.Interface(methodRange, typeRange), visibility, name, start)?;
         let constantRange = this.list(constants)?;
         let assocRange = this.list(types)?;
         let superRange = this.list(supertraits)?;
         this.front.ast.interfaceParts.push(
-            InterfaceParts { item: item, constants: constantRange, types: assocRange, supertraits: superRange },
+            InterfaceParts {
+                item: item,
+                constants: constantRange,
+                types: assocRange,
+                supertraits: superRange,
+                regions: regionRange,
+            },
         )?;
         return Ok(item);
     }
@@ -1357,7 +1360,13 @@ struct Parser {
         let constantRange = this.list(constants)?;
         let assocRange = this.list(types)?;
         this.front.ast.interfaceParts.push(
-            InterfaceParts { item: item, constants: constantRange, types: assocRange, supertraits: emptyRange() },
+            InterfaceParts {
+                item: item,
+                constants: constantRange,
+                types: assocRange,
+                supertraits: emptyRange(),
+                regions: emptyRange(),
+            },
         )?;
         return Ok(item);
     }

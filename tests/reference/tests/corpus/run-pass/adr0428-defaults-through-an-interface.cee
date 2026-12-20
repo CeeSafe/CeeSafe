@@ -4,6 +4,9 @@
 
 interface Padded {
     fn padding(borrow this, by: u32 = 8) -> u32;
+
+    /// A default method with a default: an impl inherits both (PR #33's review).
+    fn margin(borrow this, by: u32 = 3) -> u32 => this.padding(by * 2);
 }
 
 struct Card {
@@ -50,6 +53,8 @@ fn main() {
     let card = Card { depth: 1 };
     Console.writeLine(card.padding());
     Console.writeLine(card.padding(2));
+    Console.writeLine(card.margin());
+    Console.writeLine(card.margin(1));
     let d: borrow dyn Padded = borrow card;
     Console.writeLine(d.padding());
     Console.writeLine(d.padding(4));
@@ -74,6 +79,8 @@ fn main() {
 }
 
 // expect-stdout: 9
+// expect-stdout: 3
+// expect-stdout: 7
 // expect-stdout: 3
 // expect-stdout: 9
 // expect-stdout: 5

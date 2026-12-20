@@ -170,18 +170,27 @@ fn defaultValueOf(c: borrow mut Checker, function: u32, parameter: u32, typ: u32
 
 /// A function's defaults, as it is declared (§2.1, §2.2, §2.5): each one a constant of its parameter's type, none
 /// before a parameter without one but the last when it takes a block, and none on an impl's method of an interface.
+/// An interface's method is checked once, in the interface's own version (declareInterfaceDefaults, for a signature
+/// too), not again in each type that inherits its body.
 fn checkParameterDefaults(c: borrow mut Checker, function: u32) -> Result<void, AllocError> {
     let syntax = c.hir.functions[function as usize].syntax;
     let parameters = c.front.ast.functions[syntax as usize].parameters;
     if (!hasDefaults(c, parameters)) {
         return Ok();
     }
+    let interfaceEntry =
+        if ((syntax as usize) < c.interfaceOfMethod.length) c.interfaceOfMethod[syntax as usize] else none();
+    if (interfaceEntry != none() &&
+        c.hir.functions[function as usize].owner != c.interfaces[interfaceEntry as usize].selfType) {
+        return Ok(); // an inherited default method: its defaults are the interface's, checked there
+    }
     let savedFile = c.file;
     {
         let fileToSet = c.hir.functions[function as usize].file;
         c.setFile(fileToSet);
     }
-    let implemented = implementedInterface(c, function) != none();
+    // Written in an impl of an interface (not the interface's own method, which an inherited body shares).
+    let implemented = interfaceEntry == none() && implementedInterface(c, function) != none();
     let lead = c.hir.functions[function as usize].parameters.length - parameters.count as usize;
     var seen = false;
     for (k in 0..parameters.count) {

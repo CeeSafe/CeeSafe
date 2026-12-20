@@ -62,7 +62,12 @@ state on Linux; a pane title and a modal node on Android; `role="dialog"` and `a
 1. Accept `Dialog` as one role (recommended), or `Dialog` and `Alert`?
 2. Modal by role (§2.2, recommended), or a separate `modal` mark that a `Dialog` may lack?
 
-## 6. As implemented (2026-12-20)
+## 6. As implemented
+
+- The modal filter keeps a node when it is the Dialog or its container was kept, read from the indices already
+  moved, not by walking containers upwards over nodes the filter has moved down (found in PR #33's review: a
+  background child between the dialog's own was kept). `tools/window_check.py`'s dialog case has that order.
+ (2026-12-20)
 
 - `WindowAccessRole.Dialog` is code 20 (`lib/std/window.cee`); the runtime's `CEE_ACCESS_ROLES` is 21 and
   `CEE_ACCESS_CONTAINER` takes in 20.

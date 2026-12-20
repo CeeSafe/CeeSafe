@@ -36730,13 +36730,14 @@ static uint32_t cee_access_modal(struct cee_access_node *nodes, uint32_t count, 
     if (dialog == CEE_ACCESS_TOP) {
         return count;
     }
+    /* A node is kept when it is the Dialog or its container was kept. Its container comes before it, so that is
+       known from `map` when the node is reached; the nodes are not walked upwards, since the ones before have been
+       moved down over others already. */
     uint32_t kept = 0;
     for (uint32_t k = 0; k < count; k++) {
-        uint32_t a = k;
-        while (a != CEE_ACCESS_TOP && a != dialog) {
-            a = nodes[a].up; /* a container's index is below its child's, so this ends */
-        }
-        if (a != dialog) {
+        uint32_t up = nodes[k].up;
+        int inside = k == dialog || (k > dialog && up != CEE_ACCESS_TOP && map[up] != CEE_ACCESS_TOP);
+        if (!inside) {
             map[k] = CEE_ACCESS_TOP;
             continue;
         }

@@ -16,6 +16,13 @@ interface Padded {
     fn padding(this, by: u32 = 8) -> u32;
 }
 
+/// A signature's defaults are checked though it has no body (PR #33's review).
+interface Drawn {
+    fn draw(borrow this, width: u32 = 1, height: u32); // error[N0373]
+
+    fn shade(borrow this, level: u8 = "dark"); // error[N0205]
+}
+
 struct Tray {
     depth: u32;
 }

@@ -2498,13 +2498,17 @@ fn main() -> i32 {
     }
     if (Process.argument(1) == Some("dialog")) {
         // ADR 0430: while a Dialog is in the list, a reader stays in it: a request of an element behind it is dropped,
-        // as one of an element not in the list is. The list without it, given after frame 2, is read whole again.
+        // as one of an element not in the list is. The list without it, given after frame 2, is read whole again. A
+        // background group and its child come between the dialog's own elements (700, 701), the dialog first, so the
+        // filter must not take 701 for the dialog's once the kept elements are moved down over 700.
         let text = "SaveDeleteOKCancel";
         let open = [
-            held(2, WindowAccessRole.Button, 0, [0, 4], none, none),
             held(600, WindowAccessRole.Dialog, 0, [4, 6], none, none),
+            held(700, WindowAccessRole.Group, 0, [0, 4], none, none),
             held(601, WindowAccessRole.Button, 600, [10, 2], none, none),
+            held(701, WindowAccessRole.Button, 700, [0, 4], none, none),
             held(602, WindowAccessRole.Button, 600, [12, 6], none, none),
+            held(2, WindowAccessRole.Button, 0, [0, 4], none, none),
         ];
         let closed = [held(2, WindowAccessRole.Button, 0, [0, 4], none, none)];
         window.setAccessNodes(open[..], text.bytes());
@@ -2695,8 +2699,8 @@ ACCESS_EXPECTED = ["active false", "asked 2 press", "asked 6 increment", "asked 
                    "asked 9 press"]
 # ADR 0430: with the dialog open (frames 1 and 2) Save, behind it, is not asked for, and its buttons are; closed (frame
 # 3), Save is again, and the dialog's buttons are gone.
-ACCESS_DIALOG_SCRIPT = ("1:access:2,press;1:access:601,press;2:access:602,focus;2:access:2,focus;3:access:2,press;"
-                        "3:access:601,press;5:close")
+ACCESS_DIALOG_SCRIPT = ("1:access:2,press;1:access:701,press;1:access:601,press;2:access:602,focus;2:access:2,focus;"
+                        "3:access:2,press;3:access:601,press;5:close")
 ACCESS_DIALOG_EXPECTED = ["asked 601 press", "asked 602 focus", "asked 2 press"]
 
 

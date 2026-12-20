@@ -1490,9 +1490,11 @@ fn declareInterfaceDefaults(c: borrow mut Checker) -> Result<void, AllocError> {
             } else if (hasDefault(c, method)) {
                 declareFunctionIn(c, method, selfType, environment)?;
             } else if (generic) {
-                declareGenericMethod(c, method, selfType, environment, true)?;
+                let signature = declareGenericMethod(c, method, selfType, environment, true)?;
+                checkParameterDefaults(c, signature)?; // a signature has no body pass to check them (ADR 0428)
             } else {
-                declareSignature(c, method, selfType, environment)?;
+                let signature = declareSignature(c, method, selfType, environment)?;
+                checkParameterDefaults(c, signature)?;
             }
         }
     }

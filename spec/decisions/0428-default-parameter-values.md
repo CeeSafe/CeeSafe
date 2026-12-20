@@ -90,7 +90,9 @@ gives.
 - **§2.4.** The default is checked once for each function (each instance of a generic one), in the declaring file,
   with the caller's locals set aside, and folded to a literal as a constant is; each call uses that literal. The C
   signature and function types are unchanged.
-- **§2.5.** An impl's method without defaults takes those of its interface's method of that name.
+- **§2.5.** An impl's method without defaults takes those of its interface's method of that name. An interface
+  method's defaults are checked once, where the interface is declared, a signature's too; a type that inherits a
+  default method with defaults is not refused for them (both found in PR #33's review).
 - **§2.6.** `ceesafec doc` and the language server's hover show a signature as written, so the defaults with it; the
   formatter keeps `=` as written. The syntax tree has the default: `(default …)` in `--dump-ast`, and `default` on a
   `parameter` node in `--dump-ast=json` (tooling.md §13, a member added within version 1).

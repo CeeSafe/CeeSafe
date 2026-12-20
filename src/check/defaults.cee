@@ -273,10 +273,10 @@ fn defaultEnvironment(c: borrow mut Checker, function: u32, source: DefaultSourc
     if (!found) {
         return Ok(functionEnvironment);
     }
+    // The interface's names first, as the default is written with them: its parameters as the implementation gives
+    // them, and the interface method's own type parameters as this instance's arguments, by position, however the
+    // impl's method names them (`empty<T>` implemented as `empty<U>`), as expectedSignature maps them.
     var pairs = Vector<EnvPair>.create();
-    for (k in 0..functionEnvironment.count) {
-        pairs.push(c.envPairs[(functionEnvironment.start + k) as usize])?;
-    }
     var types = Vector<u32>.create();
     listTypes(c, arguments, mut types)?;
     let interfaceParameters = match (c.front.ast.items[c.interfaces[entry as usize].item as usize].kind) {
@@ -284,6 +284,26 @@ fn defaultEnvironment(c: borrow mut Checker, function: u32, source: DefaultSourc
         _ => emptyRange(),
     };
     zipEnvironment(c, interfaceParameters, types.view(), mut pairs)?;
+    let methodParameters = c.front.ast.functions[source.syntax as usize].typeParameters;
+    var instanceArguments = Vector<u32>.create();
+    listTypes(c, c.hir.functions[function as usize].typeArguments, mut instanceArguments)?;
+    if (methodParameters.count > 0 && instanceArguments.length >= methodParameters.count as usize) {
+        let first = instanceArguments.length - methodParameters.count as usize; // the method's own are the last
+        zipEnvironment(c, methodParameters, instanceArguments.view()[first..], mut pairs)?;
+    }
+    let named = pairs.length;
+    for (k in 0..functionEnvironment.count) {
+        let pair = c.envPairs[(functionEnvironment.start + k) as usize];
+        var taken = false;
+        for (j in 0..named) {
+            if (pairs[j].symbol == pair.symbol) {
+                taken = true;
+            }
+        }
+        if (!taken) {
+            pairs.push(pair)?;
+        }
+    }
     return storeEnvironment(c, pairs.view());
 }
 

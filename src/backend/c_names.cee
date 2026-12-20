@@ -669,7 +669,9 @@ fn appendCFunctionName(c: borrow Checker, out: borrow mut Vector<u8>, function: 
     return appendMangledArguments(c, out, f.typeArguments);
 }
 
-/// A local's C name (LocalName): `v_<name>_<id>`, or `t_<id>` for a temporary.
+/// A local's C name (LocalName): `v_<name>_<id>`, or `t_<id>` for a temporary. A byte of the name that a C
+/// identifier may not hold is written `_`: a name the compiler gives that no source can write, as a trailing builder
+/// block's parameter outside a builder body (ADR 0357 §2.3), has one. The `_<id>` keeps the names apart.
 fn appendLocalName(
     c: borrow Checker,
     out: borrow mut Vector<u8>,
@@ -681,7 +683,10 @@ fn appendLocalName(
         appendText(out, "t_")?;
     } else {
         appendText(out, "v_")?;
-        appendBytes(out, c.name(name))?;
+        for (b in c.name(name)) {
+            let usable = (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_';
+            out.push(if (usable) b else '_')?;
+        }
         out.push('_')?;
     }
     return appendDecimal(out, local as u64);

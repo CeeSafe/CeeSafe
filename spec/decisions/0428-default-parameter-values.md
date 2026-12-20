@@ -92,7 +92,9 @@ gives.
   signature and function types are unchanged.
 - **§2.5.** An impl's method without defaults takes those of its interface's method of that name. An interface
   method's defaults are checked once, where the interface is declared, a signature's too; a type that inherits a
-  default method with defaults is not refused for them (both found in PR #33's review).
+  default method with defaults is not refused for them (both found in PR #33's review). A struct's own method that
+  an empty impl adopts (ADR 0349) is the struct's: it keeps its own defaults, may write them, and takes none of the
+  interfaces'.
 - **Generic calls.** Type inference pairs the arguments as the call does, a trailing block with the last
   parameter, and an instance of a generic impl method takes its interface's defaults. A trailing block's result
   takes no part in inference, as before this ADR: `build { return 7u32; }` for `fn build<T>(padding: u32 = 0,

@@ -45,12 +45,34 @@ fn hasDefaults(c: borrow Checker, parameters: Range) -> bool {
     return false;
 }
 
+/// Is the AST function written in an `impl I for T { … }` block?
+fn writtenInInterfaceImpl(c: borrow Checker, syntax: u32) -> bool {
+    for (r in c.impls.view()) {
+        match (c.front.ast.items[r.item as usize].kind) {
+            ItemKind.Impl(_, _, functions, _, _) => {
+                for (k in 0..functions.count) {
+                    if (c.front.ast.at(functions, k) == syntax) {
+                        return true;
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    return false;
+}
+
 /// The interface an impl's method implements, or none (an inherent method's, a plain function's). An instance of a
-/// generic method is its generic version's, which is the one the impl registered.
+/// generic method is its generic version's, which is the one the impl registered. A struct's own method that an empty
+/// impl adopts (ADR 0349) is none: it keeps its own defaults, whichever interfaces adopt it (PR #33's review).
 fn implementedInterface(c: borrow Checker, function: u32) -> u32 {
-    for (m in c.implMethods.view()) {
-        if (m.function == function && m.interfaceEntry != none()) {
-            return m.interfaceEntry;
+    let syntax = c.hir.functions[function as usize].syntax;
+    let ofInterface = (syntax as usize) < c.interfaceOfMethod.length && c.interfaceOfMethod[syntax as usize] != none();
+    if (ofInterface || writtenInInterfaceImpl(c, syntax)) {
+        for (m in c.implMethods.view()) {
+            if (m.function == function && m.interfaceEntry != none()) {
+                return m.interfaceEntry;
+            }
         }
     }
     let entry = c.hir.functions[function as usize].genericEntry;

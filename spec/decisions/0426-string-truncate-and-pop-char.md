@@ -1,8 +1,9 @@
 # ADR 0426 — `String.truncate` and `String.popChar`
 
-- Status: **Proposed**, 2026-12-20. Raised by CeeUI (its CEESAFE-FINDINGS R3): a text field that edits a `String`
-  has no way to take one character off its end, so backspace would rebuild the string from its prefix, an allocation
-  for each key.
+- Status: **Accepted** by the owner, 2026-12-20 ("Yes, I accept ADRs 0425–0430 as recommended"): every question for
+  the owner answered as recommended. Proposed the same day; **implemented** on branch `adr-ceeui-gaps`. Raised by
+  CeeUI (its CEESAFE-FINDINGS R3): a text field that edits a `String` has no way to take one character off its end, so
+  backspace would rebuild the string from its prefix, an allocation for each key.
 - Scope: type-system.md §23.2 (members of `String<A>`), lib/core (the two methods, beside the formatting helpers of
   ADR 0087 §2.9), two corpus tests and the guide's strings page.
 
@@ -53,9 +54,14 @@ program's `String` fields cannot.
 
 ## 4. Consequences
 
-- `run-pass/adr0426-string-truncate-and-pop-char.cee` (proposed): `truncate` to a saved length; `popChar` over ASCII,
-  a two-byte, a three-byte and a four-byte scalar; `popChar` of an empty string; the capacity unchanged.
-- `run-fail/adr0426-truncate-inside-a-character.cee` (proposed): `"é".truncate(1)` panics with the message above.
+- `run-pass/adr0426-string-truncate-and-pop-char.cee`: `truncate` to a saved length and past the end, the capacity
+  kept; `popChar` over a four-, three-, two- and one-byte character, then of an empty string; a string of
+  `FailingAllocator` and one of `SecretHeap`. `run-fail/adr0426-truncate-inside-a-character.cee`: `truncate(1)` of
+  `"é"` panics with the message above, reported at lib/core's line (ADR 0389 §4 leaves panics at the caller's
+  line to a later change). Both pass natively, in the interpreter and with `--check-leaks` (2026-12-20).
+- The methods are lib/core's `ShortenText`, implemented for `String`, `String<FailingAllocator>` and
+  `String<SecretHeap>` (an impl over every `String<A>` is N0263), over the libraries' `releaseBuffer` and
+  `adoptBuffer`: the same buffer is given back with a shorter length.
 - CeeUI can offer a `TextField` that edits a program's `String` with no allocation per key.
 
 ## 5. Questions for the owner

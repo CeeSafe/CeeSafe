@@ -301,6 +301,7 @@ header
 | `t.appendHex(n, minWidth, upper)`, `t.appendOctal(n)`, `t.appendFixed(f, digits)`, `t.appendPadded(view, width, align, fill)` | `Result<void, AllocError>`: Rust's `{:08x}`, `{:o}`, `{:.3}`, `{:>8}` (also on a `Vector<u8>`, and as `VectorBytes.appendHex(mut v, …)`) |
 | `t.appendAscii(b)` | `Result<void, AllocError>`: the ASCII character whose byte is `b`; panics for a byte of 128 or more, which is part of a character, not one (ADR 0391 §2.3). A `String` has no `appendByte`: it holds UTF-8; a `ByteString` or `Vector<u8>` takes any byte |
 | `t.appendChar(c)`, `t.appendUtf8(bytes)` | `Result<bool, AllocError>`: a character (`c: u32`) in UTF-8, or bytes that are UTF-8 (checked once, not copied first); `false`, appending nothing, otherwise (also on a `Vector<u8>`) |
+| `t.truncate(length)`, `t.popChar()` | shorter in place, with no allocation: the first `length` bytes (a panic inside a character), or the last character taken off and returned (`u32?`, null when empty) |
 | `t.view()`, `t.clear()`, `t.length`, `t.capacity` | a `StringView` borrowed from `t`; … |
 | `s.indexOf(t)`, `s.lastIndexOf(t)`, `s.indexOfByte(b)` | `usize?` |
 | `s.contains(t)`, `s.startsWith(t)`, `s.endsWith(t)`, `s.equalsIgnoreAsciiCase(t)` | `bool` |

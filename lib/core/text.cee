@@ -315,6 +315,133 @@ public struct StringCopying {
     }
 }
 
+/// `s.truncate(length)` and `s.popChar()` (ADR 0426, type-system.md §23.2): a string made shorter in place, with no
+/// allocation, its capacity kept. Implemented for a string of each allocator.
+public interface ShortenText {
+    /// Keeps the first `length` bytes, all of them if there are no more. Panics when `length` falls inside a
+    /// character's encoding, which would leave the string's bytes ill-formed, as `s[lo..hi]` panics there.
+    fn truncate(borrow mut this, length: usize);
+    /// Removes the last character and gives it, or null for an empty string: `appendChar` undone.
+    fn popChar(borrow mut this) -> u32?;
+}
+
+/// The UTF-8 arithmetic of `ShortenText`, over a string's bytes, which are always well-formed.
+struct TextCut {
+    /// Whether `at` starts a character: the end, or a byte that is not a continuation byte (`0b10xxxxxx`).
+    fn atBoundary(bytes: Slice<u8>, at: usize) -> bool => at >= bytes.length || (bytes[at] & 0xC0) != 0x80;
+
+    /// Where the last character of non-empty `bytes` starts.
+    fn lastStart(bytes: Slice<u8>) -> usize {
+        var start = bytes.length - 1;
+        while (start > 0 && (bytes[start] & 0xC0) == 0x80) {
+            start -= 1;
+        }
+        return start;
+    }
+
+    /// The scalar value encoded by `bytes`, one whole character.
+    fn decode(bytes: Slice<u8>) -> u32 {
+        let lead = bytes[0] as u32;
+        if (lead < 0x80) {
+            return lead;
+        }
+        var c: u32 = 0;
+        var count: usize = 0;
+        if (lead < 0xE0) {
+            c = lead & 0x1F;
+            count = 1;
+        } else if (lead < 0xF0) {
+            c = lead & 0x0F;
+            count = 2;
+        } else {
+            c = lead & 0x07;
+            count = 3;
+        }
+        for (k in 1..count + 1) {
+            c = (c << 6) | ((bytes[k] as u32) & 0x3F);
+        }
+        return c;
+    }
+}
+
+impl ShortenText for String {
+    fn truncate(borrow mut this, length: usize) {
+        if (length >= this.length) {
+            return;
+        }
+        if (!TextCut.atBoundary(this.bytes(), length)) {
+            panic("string truncated not on a character boundary");
+        }
+        // A shorter length over the same buffer: nothing is freed, and the capacity stays.
+        let capacity = this.capacity;
+        let address = this.bytes().ptr as usize;
+        this.releaseBuffer(false);
+        this.adoptBuffer(address as *mut u8, length, capacity, false);
+    }
+
+    fn popChar(borrow mut this) -> u32? {
+        if (this.length == 0) {
+            return null;
+        }
+        let start = TextCut.lastStart(this.bytes());
+        let c = TextCut.decode(this.bytes()[start..]);
+        this.truncate(start);
+        return Some(c);
+    }
+}
+
+impl ShortenText for String<FailingAllocator> {
+    fn truncate(borrow mut this, length: usize) {
+        if (length >= this.length) {
+            return;
+        }
+        if (!TextCut.atBoundary(this.bytes(), length)) {
+            panic("string truncated not on a character boundary");
+        }
+        // A shorter length over the same buffer: nothing is freed, and the capacity stays.
+        let capacity = this.capacity;
+        let address = this.bytes().ptr as usize;
+        this.releaseBuffer(false);
+        this.adoptBuffer(address as *mut u8, length, capacity, false);
+    }
+
+    fn popChar(borrow mut this) -> u32? {
+        if (this.length == 0) {
+            return null;
+        }
+        let start = TextCut.lastStart(this.bytes());
+        let c = TextCut.decode(this.bytes()[start..]);
+        this.truncate(start);
+        return Some(c);
+    }
+}
+
+impl ShortenText for String<SecretHeap> {
+    fn truncate(borrow mut this, length: usize) {
+        if (length >= this.length) {
+            return;
+        }
+        if (!TextCut.atBoundary(this.bytes(), length)) {
+            panic("string truncated not on a character boundary");
+        }
+        // A shorter length over the same buffer: nothing is freed, and the capacity stays.
+        let capacity = this.capacity;
+        let address = this.bytes().ptr as usize;
+        this.releaseBuffer(false);
+        this.adoptBuffer(address as *mut u8, length, capacity, false);
+    }
+
+    fn popChar(borrow mut this) -> u32? {
+        if (this.length == 0) {
+            return null;
+        }
+        let start = TextCut.lastStart(this.bytes());
+        let c = TextCut.decode(this.bytes()[start..]);
+        this.truncate(start);
+        return Some(c);
+    }
+}
+
 /// `s.intoBytes()` and `String.fromUtf8(v)` (ADR 0236, type-system.md §23.2): a string and a byte vector of one
 /// allocator become each other with no copy, the buffer, its length and its capacity moving as they are. They are
 /// written over the libraries' `releaseBuffer` and `adoptBuffer` (as `VectorRaw` is), with the block kept in the

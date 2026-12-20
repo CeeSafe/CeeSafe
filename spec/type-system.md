@@ -3031,6 +3031,10 @@ fn main() -> i32 {
     `line.add().text("status ").number(code).done()?`. A statement that starts such a chain and does not reach
     `done()` is warning N0408;
   - `s.clear()`, `s.length` (bytes), `s.capacity`;
+  - `s.truncate(length)` and `s.popChar()` (ADR 0426; lib/core's `ShortenText`, for a string of each allocator):
+    `truncate` keeps the first `length` bytes (all of them if there are no more) and panics with "string truncated
+    not on a character boundary" when `length` falls inside a character's encoding; `popChar` removes the last
+    character and returns it (`u32?`, null for an empty string). Neither allocates, and the capacity stays;
   - `s.view()`: the text as a `StringView`, a loan of `s`; a `String` argument for a `StringView`
     parameter is borrowed the same way;
   - read-only access as for a view: `s[i]` (`u8`), `s[lo..hi]` (a `StringView`, boundary-checked),

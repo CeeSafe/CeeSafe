@@ -595,6 +595,10 @@ public enum WindowAccessRole {
     Cell,
     /// The title of a table's column, in its first row.
     ColumnHeader,
+    /// A dialog, sheet or alert over the window (ADR 0430): a container whose elements give it as their `parent`, named
+    /// by its title. While the list holds one, a screen reader stays in the last: the elements outside it are not
+    /// read, found at a point or asked for until a list without it.
+    Dialog,
 }
 
 /// An element of a window as a screen reader is told of it (§26.13, ADR 0164): `Window.setAccessNodes`.
@@ -975,6 +979,7 @@ public struct Window {
                 WindowAccessRole.Row => 17,
                 WindowAccessRole.Cell => 18,
                 WindowAccessRole.ColumnHeader => 19,
+                WindowAccessRole.Dialog => 20,
             };
             // Fourteen words a node, as the runtime reads them.
             let words = [

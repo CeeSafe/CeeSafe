@@ -74,7 +74,8 @@ that opened a window would open one on the developer's screen:
    an app event ends a waitEvent of 20 s; an unknown app event is a malformed script. With --display, a real desktop
    window has none.
 15. accessibility (ADR 0164): a scripted window's `access` items come from takeAccessAction in order when the list
-   given to setAccessNodes has the element, and not when it has not; an id of 0 or an unknown action is a malformed
+   given to setAccessNodes has the element, and not when it has not (nor, while the list holds a Dialog, when the
+   element is outside the last one, ADR 0430); an id of 0 or an unknown action is a malformed
    script; an id given twice and a label outside the text are panics;
    a text field's selection is its node's caret and anchor; accessActive is false. With --display on
    macOS, AppKit reports each of the eleven roles back with its name, value, state and frame, an action performed
@@ -2495,6 +2496,37 @@ fn main() -> i32 {
         window.setAccessNodes(pair[..], "x".bytes());
         return 0;
     }
+    if (Process.argument(1) == Some("dialog")) {
+        // ADR 0430: while a Dialog is in the list, a reader stays in it: a request of an element behind it is dropped,
+        // as one of an element not in the list is. The list without it, given after frame 2, is read whole again.
+        let text = "SaveDeleteOKCancel";
+        let open = [
+            held(2, WindowAccessRole.Button, 0, [0, 4], none, none),
+            held(600, WindowAccessRole.Dialog, 0, [4, 6], none, none),
+            held(601, WindowAccessRole.Button, 600, [10, 2], none, none),
+            held(602, WindowAccessRole.Button, 600, [12, 6], none, none),
+        ];
+        let closed = [held(2, WindowAccessRole.Button, 0, [0, 4], none, none)];
+        window.setAccessNodes(open[..], text.bytes());
+        for (frame in 0..5) {
+            loop {
+                match (window.nextEvent()) {
+                    Some(_) => {}
+                    null => { break; }
+                }
+            }
+            take(mut window);
+            match (window.present(pixels[..], 320, 240)) {
+                Ok() => {}
+                Err(_) => { Console.writeLine("present failed"); return 1; }
+            }
+            if (frame == 2) {
+                window.setAccessNodes(closed[..], text.bytes());
+            }
+            window.waitFrame();
+        }
+        return 0;
+    }
     if (Process.argument(1) == Some("tree")) {
         tree(mut window);
         // "hold": the window stays about six seconds, for another process to ask the system (Windows' check).
@@ -2661,6 +2693,11 @@ ACCESS_SCRIPT = ("1:access:2,press;1:access:6,increment;2:access:5,focus;2:acces
                  "3:access:9,press;5:close")
 ACCESS_EXPECTED = ["active false", "asked 2 press", "asked 6 increment", "asked 5 focus", "asked 6 decrement",
                    "asked 9 press"]
+# ADR 0430: with the dialog open (frames 1 and 2) Save, behind it, is not asked for, and its buttons are; closed (frame
+# 3), Save is again, and the dialog's buttons are gone.
+ACCESS_DIALOG_SCRIPT = ("1:access:2,press;1:access:601,press;2:access:602,focus;2:access:2,focus;3:access:2,press;"
+                        "3:access:601,press;5:close")
+ACCESS_DIALOG_EXPECTED = ["asked 601 press", "asked 602 focus", "asked 2 press"]
 
 
 # A resize that comes inside the program's wait with no event behind it (another program's: an accessibility
@@ -4584,12 +4621,13 @@ def main():
         access = build_package(compiler, ACCESS, ACCESS_C, work, "window_check_access")
         access_scripts = {}
         for name, content in (("trace", ACCESS_SCRIPT), ("zero", "1:access:0,press"), ("jump", "1:access:2,jump"),
-                              ("none", "1:close")):
+                              ("none", "1:close"), ("dialog", ACCESS_DIALOG_SCRIPT)):
             access_scripts[name] = os.path.join(work, "access-" + name + ".txt")
             with open(access_scripts[name], "w", encoding="utf-8") as f:
                 f.write(content)
         access_cases = [
             ("a screen reader's requests", [access], "trace", ACCESS_EXPECTED, 0),
+            ("a dialog keeps a reader in it", [access, "dialog"], "dialog", ACCESS_DIALOG_EXPECTED, 0),
             ("a request of element 0", [errors], "zero", ["4"], 0),
             ("a request of an unknown action", [errors], "jump", ["4"], 0),
         ]

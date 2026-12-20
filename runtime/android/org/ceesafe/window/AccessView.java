@@ -43,6 +43,7 @@ public final class AccessView extends View {
     private static final int ROW = 17;
     private static final int CELL = 18;
     private static final int COLUMN_HEADER = 19;
+    private static final int DIALOG = 20;
 
     /** What each role is to TalkBack: the widget whose name it says. */
     private static final String[] CLASSES = {
@@ -66,6 +67,8 @@ public final class AccessView extends View {
         "android.widget.Button",      // a row read whole (one that holds cells is a ViewGroup)
         "android.widget.TextView",    // a cell that holds nothing (one that holds something is a ViewGroup)
         "android.widget.Button",      // a column header
+        "android.view.ViewGroup",     // a dialog (ADR 0430): TalkBack names no dialog widget; the runtime gives
+                                      // nothing behind it, so TalkBack stays in it
     };
 
     // WindowAccessNode's flags.
@@ -263,9 +266,14 @@ public final class AccessView extends View {
         send(event);
     }
 
+    /** Whether a role is a container's (ADR 0207, and ADR 0430's dialog). */
+    private static boolean container(int role) {
+        return (role >= GROUP && role <= CELL) || role == DIALOG;
+    }
+
     /** Whether element k is a container that holds something: TalkBack moves through what it holds, not to it. */
     private boolean holds(int k) {
-        return roles[k] >= GROUP && roles[k] <= CELL && held[k].length > 0;
+        return container(roles[k]) && held[k].length > 0;
     }
 
     /** The widget element k is to TalkBack. A row or a cell that holds something is a group of what it holds. */
@@ -275,8 +283,7 @@ public final class AccessView extends View {
 
     /** Whether element k is read as text: it is not pressed. */
     private boolean plain(int k) {
-        return roles[k] == TEXT || roles[k] == IMAGE || (roles[k] >= GROUP && roles[k] <= CELL && roles[k] != ROW)
-            || holds(k);
+        return roles[k] == TEXT || roles[k] == IMAGE || (container(roles[k]) && roles[k] != ROW) || holds(k);
     }
 
     @Override

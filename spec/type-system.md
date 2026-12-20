@@ -4785,6 +4785,13 @@ Diagnostics: none new.
     of 6, in list, 6 items" and "row 4, in grid, 10001 rows, 4 columns"; a container that holds something is not
     focusable, pressed or under an exploring finger; a `Row` is as on iOS: one with a name is a button across the
     table's columns and what it holds is left out; one with no name that holds cells is a `ViewGroup`.
+  - **Dialogs** (ADR 0430). `WindowAccessRole.Dialog` is a container too: a dialog, sheet or alert over the window,
+    named by its title. While the list holds one, a screen reader stays in the last: the runtime keeps that dialog
+    and what it holds, at any depth, and gives the system nothing else of the list, so an element behind the dialog
+    is not read, found at a point or asked for (a request of it is not queued) until a list without it. The dialog
+    is then one of the window's own elements. On macOS it is a group with the subrole `AXDialog`; under UI
+    Automation the control type Window with `IsDialog`; under AT-SPI the role dialog with the state modal; on iOS a
+    semantic group with `accessibilityViewIsModal`; on Android a `ViewGroup`, which TalkBack does not name a dialog.
   - **`w.takeAccessAction() -> WindowAccessRequest?`** (`borrow mut`) is the oldest request not yet taken, or
     null; it never blocks. A `WindowAccessRequest` is `id: u64` and `action: WindowAccessAction` (`Press`, `Focus`,
     `Increment`, `Decrement`). A request is queued when something asks it of an element of the current list (not

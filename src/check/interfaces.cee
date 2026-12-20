@@ -772,16 +772,8 @@ fn openMethodFor(
     var parameters = Vector<u32>.create();
     listTypes(c, template.parameters, mut parameters)?;
     var pairs = Vector<InferencePair>.create();
-    let declared = c.hir.functions[method.function as usize].parameters.length;
-    for (k in 0..arguments.count) {
-        // The first parameter is the receiver.
-        if ((k as usize) + 1 < declared) {
-            let local = c.hir.functions[method.function as usize].parameters[(k as usize) + 1];
-            pairs.push(
-                InferencePair { declared: c.hir.locals[local as usize].typ, value: c.front.ast.at(arguments, k) },
-            )?;
-        }
-    }
+    // The first parameter is the receiver; defaults left out are placed first (ADR 0428).
+    inferencePairs(c, method.function, 1, arguments, mut pairs)?;
     var text = Vector<u8>.create();
     appendBytes(mut text, c.name(name))?;
     var found = Vector<u32>.create();

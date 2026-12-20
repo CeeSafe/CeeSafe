@@ -37,6 +37,19 @@ interface Optional<T> {
     fn empty(borrow this, x: Maybe<T> = Maybe<T>.Nothing) -> bool;
 }
 
+/// A generic interface method's default, taken by an instance of the impl's method (PR #33's review).
+interface Repeat {
+    fn repeat<T>(borrow this, value: T, times: u32 = 2) -> u32;
+}
+
+impl Repeat for Card {
+    fn repeat<T>(borrow this, value: T, times: u32) -> u32 => times;
+}
+
+/// A generic function with a trailing block after a default (PR #33's review). Its type argument is written: a
+/// block's result does not take part in inference, with or without defaults.
+fn build<T: Send>(padding: u32 = 0, body: borrow mut fn() -> T) -> T => body();
+
 impl Optional<u8> for Card {
     fn empty(borrow this, x: Maybe<u8>) -> bool => match (x) {
         Maybe.Nothing => true,
@@ -79,6 +92,12 @@ fn main() {
     Console.writeLine(card.margin());
     Console.writeLine(card.margin(1));
     Console.writeLine(card.empty());
+    Console.writeLine(card.repeat(1u8));
+    Console.writeLine(card.repeat(1u8, 5));
+    let built = build<u32> {
+        return 7u32;
+    };
+    Console.writeLine(built);
     let d: borrow dyn Padded = borrow card;
     Console.writeLine(d.padding());
     Console.writeLine(d.padding(4));
@@ -109,6 +128,9 @@ fn main() {
 // expect-stdout: 7
 // expect-stdout: 3
 // expect-stdout: true
+// expect-stdout: 2
+// expect-stdout: 5
+// expect-stdout: 7
 // expect-stdout: 9
 // expect-stdout: 5
 // expect-stdout: 9

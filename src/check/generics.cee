@@ -1574,15 +1574,7 @@ fn checkGenericCall(
     var parameterTypes = Vector<u32>.create();
     listTypes(c, entry.parameters, mut parameterTypes)?;
     var pairs = Vector<InferencePair>.create();
-    let genericParameters = c.hir.functions[entry.generic as usize].parameters.length;
-    for (k in 0..arguments.count) {
-        if ((k as usize) < genericParameters) {
-            let local = c.hir.functions[entry.generic as usize].parameters[k as usize];
-            pairs.push(
-                InferencePair { declared: c.hir.locals[local as usize].typ, value: c.front.ast.at(arguments, k) },
-            )?;
-        }
-    }
+    inferencePairs(c, entry.generic, 0, arguments, mut pairs)?; // defaults left out placed first (ADR 0428)
     var text = Vector<u8>.create();
     appendBytes(mut text, c.name(nameSymbol))?;
     var found = Vector<u32>.create();
@@ -1697,15 +1689,7 @@ fn instantiateMethod(
     listTypes(c, entry.parameters, mut parameterTypes)?;
     var pairs = Vector<InferencePair>.create();
     let declared = c.hir.functions[entry.generic as usize].parameters.length;
-    for (k in 0..arguments.count) {
-        let index = (k as usize) + skip;
-        if (index < declared) {
-            let local = c.hir.functions[entry.generic as usize].parameters[index];
-            pairs.push(
-                InferencePair { declared: c.hir.locals[local as usize].typ, value: c.front.ast.at(arguments, k) },
-            )?;
-        }
-    }
+    inferencePairs(c, entry.generic, skip, arguments, mut pairs)?; // defaults left out placed first (ADR 0428)
     var text = Vector<u8>.create();
     appendBytes(mut text, c.name(nameSymbol))?;
     var found = Vector<u32>.create();
@@ -1823,15 +1807,7 @@ fn inferredStaticOwner(
     var parameterTypes = Vector<u32>.create();
     listTypes(c, c.types.structs[definition as usize].typeArguments, mut parameterTypes)?;
     var pairs = Vector<InferencePair>.create();
-    let declared = c.hir.functions[function as usize].parameters.length;
-    for (k in 0..arguments.count) {
-        if ((k as usize) < declared) {
-            let local = c.hir.functions[function as usize].parameters[k as usize];
-            pairs.push(
-                InferencePair { declared: c.hir.locals[local as usize].typ, value: c.front.ast.at(arguments, k) },
-            )?;
-        }
-    }
+    inferencePairs(c, function, 0, arguments, mut pairs)?; // defaults left out placed first (ADR 0428)
     var text = Vector<u8>.create();
     appendBytes(mut text, c.name(nameSymbol))?;
     var found = Vector<u32>.create();
@@ -1876,15 +1852,7 @@ fn inferredEnumOwner(
     var parameterTypes = Vector<u32>.create();
     listTypes(c, c.types.enums[definition as usize].typeArguments, mut parameterTypes)?;
     var pairs = Vector<InferencePair>.create();
-    let declared = c.hir.functions[function as usize].parameters.length;
-    for (k in 0..arguments.count) {
-        if ((k as usize) < declared) {
-            let local = c.hir.functions[function as usize].parameters[k as usize];
-            pairs.push(
-                InferencePair { declared: c.hir.locals[local as usize].typ, value: c.front.ast.at(arguments, k) },
-            )?;
-        }
-    }
+    inferencePairs(c, function, 0, arguments, mut pairs)?; // defaults left out placed first (ADR 0428)
     var text = Vector<u8>.create();
     appendBytes(mut text, c.name(nameSymbol))?;
     var found = Vector<u32>.create();

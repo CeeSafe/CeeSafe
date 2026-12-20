@@ -45,14 +45,58 @@ fn hasDefaults(c: borrow Checker, parameters: Range) -> bool {
     return false;
 }
 
-/// The interface an impl's method implements, or none (an inherent method's, a plain function's).
+/// The interface an impl's method implements, or none (an inherent method's, a plain function's). An instance of a
+/// generic method is its generic version's, which is the one the impl registered.
 fn implementedInterface(c: borrow Checker, function: u32) -> u32 {
     for (m in c.implMethods.view()) {
         if (m.function == function && m.interfaceEntry != none()) {
             return m.interfaceEntry;
         }
     }
+    let entry = c.hir.functions[function as usize].genericEntry;
+    if (entry != none() && c.genericFunctions[entry as usize].generic != function) {
+        return implementedInterface(c, c.genericFunctions[entry as usize].generic);
+    }
     return none();
+}
+
+/// The pairs generic inference reads (typeArgumentsFor) for a call of `function` with `arguments`, its first `skip`
+/// parameters given otherwise (a receiver): each argument with its parameter's type. A call that leaves out defaults
+/// pairs them as fillDefaults places them, a trailing block with the last parameter; a default says nothing.
+fn inferencePairs(
+    c: borrow mut Checker,
+    function: u32,
+    skip: usize,
+    arguments: Range,
+    out: borrow mut Vector<InferencePair>,
+) -> Result<void, AllocError> {
+    let declared = c.hir.functions[function as usize].parameters.length;
+    let count = if (declared > skip) declared - skip else 0;
+    var slots = Vector<u32>.create();
+    let filled = (arguments.count as usize) < count && fillDefaults(c, function, arguments, count, mut slots)?;
+    if (filled) {
+        for (p in 0..count) {
+            let slot = slots[p];
+            if ((slot & defaultSlot()) != 0) {
+                continue;
+            }
+            let local = c.hir.functions[function as usize].parameters[p + skip];
+            out.push(
+                InferencePair { declared: c.hir.locals[local as usize].typ, value: c.front.ast.at(arguments, slot) },
+            )?;
+        }
+        return Ok();
+    }
+    for (k in 0..arguments.count) {
+        let index = (k as usize) + skip;
+        if (index < declared) {
+            let local = c.hir.functions[function as usize].parameters[index];
+            out.push(
+                InferencePair { declared: c.hir.locals[local as usize].typ, value: c.front.ast.at(arguments, k) },
+            )?;
+        }
+    }
+    return Ok();
 }
 
 fn defaultSource(c: borrow Checker, function: u32) -> DefaultSource {

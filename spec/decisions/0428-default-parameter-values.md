@@ -93,6 +93,10 @@ gives.
 - **§2.5.** An impl's method without defaults takes those of its interface's method of that name. An interface
   method's defaults are checked once, where the interface is declared, a signature's too; a type that inherits a
   default method with defaults is not refused for them (both found in PR #33's review).
+- **Generic calls.** Type inference pairs the arguments as the call does, a trailing block with the last
+  parameter, and an instance of a generic impl method takes its interface's defaults. A trailing block's result
+  takes no part in inference, as before this ADR: `build { return 7u32; }` for `fn build<T>(padding: u32 = 0,
+  body: borrow mut fn() -> T) -> T` is written `build<u32> { … }`, as `run<u32> { … }` is without a default.
 - **§2.6.** `ceesafec doc` and the language server's hover show a signature as written, so the defaults with it; the
   formatter keeps `=` as written. The syntax tree has the default: `(default …)` in `--dump-ast`, and `default` on a
   `parameter` node in `--dump-ast=json` (tooling.md §13, a member added within version 1).

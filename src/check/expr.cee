@@ -2039,7 +2039,8 @@ fn checkUserCallPrepared(
     let variadic = syntax.isExtern && syntax.variadicStart != none();
     // ADR 0428: parameters a call leaves out take their defaults; `slots` names each parameter's argument.
     var slots = Vector<u32>.create();
-    let filled = !variadic && (arguments.count as usize) < parameterCount &&
+    // A C variadic function's left out are its parameters', as a call with fewer arguments passes no further ones.
+    let filled = (arguments.count as usize) < parameterCount &&
         fillDefaults(c, function, arguments, parameterCount, mut slots)?;
     let arityWrong = !filled &&
         (if (variadic) (arguments.count as usize) < parameterCount else arguments.count as usize != parameterCount);

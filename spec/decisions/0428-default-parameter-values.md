@@ -95,6 +95,9 @@ gives.
   default method with defaults is not refused for them (both found in PR #33's review). A struct's own method that
   an empty impl adopts (ADR 0349) is the struct's: it keeps its own defaults, may write them, and takes none of the
   interfaces'.
+- **C variadic functions.** A call with fewer arguments than a variadic C function's parameters takes their
+  defaults and passes no further arguments, `va_sum()` for `fn va_sum(count: i32 = 0, ...)`; one with more passes
+  them as further arguments, as before.
 - **Generic calls.** Type inference pairs the arguments as the call does, a trailing block with the last
   parameter, and an instance of a generic impl method takes its interface's defaults. A trailing block's result
   takes no part in inference, as before this ADR: `build { return 7u32; }` for `fn build<T>(padding: u32 = 0,

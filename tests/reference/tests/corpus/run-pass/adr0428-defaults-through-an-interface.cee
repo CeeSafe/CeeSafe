@@ -1,0 +1,86 @@
+// ADR 0428 §2.5: an interface method's defaults are the interface's; a call on the concrete type, through a bound
+// or through `dyn` uses them. Also a generic function's default, a method generic in a region with a trailing block
+// after an omitted parameter (CeeUI's `.overlay { … }`), and a method with a string default.
+
+interface Padded {
+    fn padding(borrow this, by: u32 = 8) -> u32;
+}
+
+struct Card {
+    depth: u32;
+}
+
+impl Padded for Card {
+    fn padding(borrow this, by: u32) -> u32 => this.depth + by;
+}
+
+fn padded<T: Padded>(v: T) -> u32 => v.padding();
+
+fn largest<T: Copy>(a: T, times: u32 = 2) -> u32 => times;
+
+enum Alignment {
+    Center,
+    Top,
+}
+
+struct Frame<region f> {
+    out: borrow mut(f) Vector<u8>;
+}
+
+struct Stack<region r> {
+    name: StringView<r>;
+
+    fn overlay<region f>(
+        this,
+        frame: borrow mut Frame<f>,
+        alignment: Alignment = Alignment.Center,
+        content: borrow mut fn(),
+    ) {
+        frame.out.push(match (alignment) {
+            Alignment.Center => 'c',
+            Alignment.Top => 't',
+        })!;
+        content();
+    }
+
+    fn named(this, suffix: StringView = "!") -> u32 => truncate<u32>(this.name.length + suffix.length);
+}
+
+fn main() {
+    let card = Card { depth: 1 };
+    Console.writeLine(card.padding());
+    Console.writeLine(card.padding(2));
+    let d: borrow dyn Padded = borrow card;
+    Console.writeLine(d.padding());
+    Console.writeLine(d.padding(4));
+    Console.writeLine(padded(card));
+    Console.writeLine(largest(5u8));
+    Console.writeLine(largest(5u8, 7));
+
+    var bytes = Vector<u8>.create();
+    var frame = Frame { out: borrow mut bytes };
+    let stack = Stack { name: "top" };
+    var blocks: u32 = 0;
+    stack.overlay(mut frame) {
+        blocks += 1;
+    }
+    stack.overlay(mut frame, Alignment.Top) {
+        blocks += 10;
+    }
+    Console.writeLine(blocks);
+    Console.writeLine(StringView.fromUtf8(bytes.view()) ?? "?");
+    Console.writeLine(stack.named());
+    Console.writeLine(stack.named("??"));
+}
+
+// expect-stdout: 9
+// expect-stdout: 3
+// expect-stdout: 9
+// expect-stdout: 5
+// expect-stdout: 9
+// expect-stdout: 2
+// expect-stdout: 7
+// expect-stdout: 11
+// expect-stdout: ct
+// expect-stdout: 4
+// expect-stdout: 5

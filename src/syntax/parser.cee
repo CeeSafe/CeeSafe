@@ -860,11 +860,14 @@ struct Parser {
             }
             this.expect(TokenKind.Colon)?;
             let typ = this.parseType()?;
+            // `= value`: a default, which a call may leave out (ADR 0428).
+            let defaultValue = if (this.eat(TokenKind.Equals)) this.parseExpr()? else none();
             this.front.ast.parameters.push(Parameter {
                 name: paramName,
                 typ: typ,
                 start: paramStart,
                 end: this.endFrom(paramStart),
+                defaultValue: defaultValue,
             })?;
             parameters.push(truncate<u32>(this.front.ast.parameters.length - 1))?;
             if (!this.eat(TokenKind.Comma)) {

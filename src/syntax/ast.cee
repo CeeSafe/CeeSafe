@@ -290,6 +290,7 @@ struct Parameter {
     typ: u32;
     start: u32;
     end: u32;
+    defaultValue: u32; // `= value`, a constant a call may leave out (ADR 0428), or none
 }
 
 struct Function {

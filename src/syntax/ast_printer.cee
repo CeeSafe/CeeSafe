@@ -291,6 +291,11 @@ struct AstPrinter {
             this.name(ast, symbols, p.name)?;
             this.text(" ")?;
             this.typeText(ast, symbols, p.typ)?;
+            if (p.defaultValue != none()) {
+                this.text(" (default ")?; // ADR 0428
+                this.expr(ast, symbols, p.defaultValue)?;
+                this.text(")")?;
+            }
             this.text(")")?;
         }
         if (f.variadicStart != none()) {

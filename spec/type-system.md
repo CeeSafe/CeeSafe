@@ -350,6 +350,22 @@ flexible literal is typed as `u32`. Other mismatches are N0207.
 - A callee must be a package function, or one of the built-ins below (N0210 otherwise).
   Functions are not values in M1 (since M11 they are, §36.1). The argument count must match (N0209), and each argument is
   checked against its parameter type.
+- **Default values** (ADR 0428). A parameter may have one, `alignment: Alignment = Alignment.Center`, and a call may
+  then leave it out: a call with `k` arguments for `n` parameters gives the first `k`, and each later parameter takes
+  its default; a parameter left out that has none is N0209. With a trailing block (§36.2), the block is the last
+  parameter's argument and the arguments in parentheses are the first ones, so `s.overlay { … }` and
+  `s.overlay(Alignment.Top) { … }` both call `fn overlay(this, alignment: Alignment = Alignment.Center, content:
+  borrow mut fn())`.
+  - A default is a constant (§10) of the parameter's declared type: what a `const`'s value may be (literals,
+    constants, operators, casts, struct literals, arrays), or an enum variant without a payload. It is checked where
+    the function is declared, with no local in scope, so it cannot name another parameter or `this` (N0200), nor make
+    a call (N0217). A parameter whose type is a type parameter `T` takes no default: no constant has type `T`.
+  - Only from the end: after a parameter with a default, every parameter has one, except that the last may go
+    without when it takes a trailing block (a closure or function type); otherwise N0373.
+  - The call is an ordinary call with every argument: a default adds no hidden parameter, and a function's C
+    signature, its function type and a function value (§36.1) take every argument.
+  - An interface method's defaults are the interface's (§21): a call on the concrete type, through a bound or
+    through `dyn` uses them, and an impl's method writes none (N0373).
 - Built-ins:
   - `Console.write(x)` and `Console.writeLine(x)`: `x` is an integer, a float (§35.7), a `bool`, a `StringView`
     (§22.2) or a `String` place (§23.2), or a reference to one of them; a `$"…"` or any other value that implements

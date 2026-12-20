@@ -504,6 +504,8 @@ struct AstJson {
             this.named(ast, symbols, p.name)?;
             this.key("type")?;
             this.typeNode(ast, symbols, p.typ)?;
+            this.key("default")?;
+            this.optionalExpr(ast, symbols, p.defaultValue)?; // ADR 0428
             this.end()?;
         }
         this.json.endArray()?;

@@ -1573,7 +1573,7 @@ form is not specified and may change in any release; tools read this one.
 | `import` | `name` (string, `a.b.c`), `public` (bool) |
 | `function` | `doc`, `attributes`, `visibility`, `name`, `nameSpan`, `async` (bool), `unsafe` (bool), `extern` (bool), `typeParameters`, `regionParameters`, `receiver` (a `receiver` or null), `parameters`, `variadic` (bool), `returnType` (type or null), `body` (`block` statement or null), `expressionBody` (expression or null) |
 | `receiver` | `mode` (`"value"`, `"borrow"` or `"borrowMut"`) |
-| `parameter` | `name`, `nameSpan`, `type` |
+| `parameter` | `name`, `nameSpan`, `type`, `default` (its default value, an expression, or null; ADR 0428) |
 | `extern` | `doc`, `attributes`, `visibility`, `abi` (string), `functions`, `items` |
 | `struct` | `doc`, `attributes`, `visibility`, `name`, `nameSpan`, `form` (`"struct"`, `"cStruct"` or `"cUnion"`), `opaque` (bool), `typeParameters`, `regionParameters`, `fields`, `functions`, `constants` (`const` items), `drop` (a `drop` or null) |
 | `field` | `doc`, `attributes`, `visibility`, `name`, `nameSpan`, `type`, `inUnion` (bool) |

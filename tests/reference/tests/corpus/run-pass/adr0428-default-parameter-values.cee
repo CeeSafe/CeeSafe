@@ -1,0 +1,84 @@
+// ADR 0428: a parameter may have a default, a constant: a call leaves out parameters from the end that have one, and
+// a trailing block is then the last parameter's argument. The default is checked where it is declared, with no local
+// of the caller in scope, and the call is an ordinary one with every argument.
+
+const STEP: u32 = 4;
+
+enum Alignment {
+    Center,
+    Top,
+    Bottom,
+}
+
+fn alignmentName(a: Alignment) -> StringView => match (a) {
+    Alignment.Center => "center",
+    Alignment.Top => "top",
+    Alignment.Bottom => "bottom",
+};
+
+/// Each kind of constant: a literal, a constant, an expression of both, an enum variant, a string, a bool.
+fn describe(
+    n: u32,
+    step: u32 = STEP,
+    scale: u32 = STEP * 2 + 1,
+    align: Alignment = Alignment.Center,
+    label: StringView = "plain",
+    loud: bool = false,
+) {
+    Console.write(n);
+    Console.write(" ");
+    Console.write(step);
+    Console.write(" ");
+    Console.write(scale);
+    Console.write(" ");
+    Console.write(alignmentName(align));
+    Console.write(" ");
+    Console.write(label);
+    Console.writeLine(if (loud) " !" else "");
+}
+
+struct Stack {
+    depth: u32;
+
+    /// SwiftUI's `overlay(alignment: .center) { … }`: the block is last, the alignment before it may be left out.
+    fn overlay(this, alignment: Alignment = Alignment.Center, content: borrow mut fn()) {
+        Console.write("overlay ");
+        Console.writeLine(alignmentName(alignment));
+        content();
+    }
+
+    fn padding(this, by: u32 = 8) -> u32 => this.depth + by;
+}
+
+fn main() {
+    let step = 100; // a local of the caller with a default's name: the default does not see it
+    describe(1);
+    describe(2, 3);
+    describe(3, 3, 5);
+    describe(4, 3, 5, Alignment.Top);
+    describe(5, 3, 5, Alignment.Bottom, "named", true);
+    Console.writeLine(step);
+
+    let s = Stack { depth: 7 };
+    s.overlay {
+        Console.writeLine("block");
+    }
+    s.overlay(Alignment.Top) {
+        Console.writeLine("block again");
+    }
+    Console.writeLine(s.padding());
+    Console.writeLine(s.padding(1));
+}
+
+// expect-stdout: 1 4 9 center plain
+// expect-stdout: 2 3 9 center plain
+// expect-stdout: 3 3 5 center plain
+// expect-stdout: 4 3 5 top plain
+// expect-stdout: 5 3 5 bottom named !
+// expect-stdout: 100
+// expect-stdout: overlay center
+// expect-stdout: block
+// expect-stdout: overlay top
+// expect-stdout: block again
+// expect-stdout: 15
+// expect-stdout: 8

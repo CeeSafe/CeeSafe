@@ -712,7 +712,11 @@ fn fmtWalkFunction(l: borrow mut FmtLayout, ast: borrow Ast, f: u32, inInterface
         }
     }
     for (k in 0..function.parameters.count) {
-        fmtWalkType(l, ast, ast.parameters[ast.at(function.parameters, k) as usize].typ)?;
+        let parameter = ast.at(function.parameters, k);
+        fmtWalkType(l, ast, ast.parameters[parameter as usize].typ)?;
+        if (ast.parameters[parameter as usize].defaultValue != none()) {
+            fmtWalkExpr(l, ast, ast.parameters[parameter as usize].defaultValue)?; // ADR 0428
+        }
     }
     if (function.returnType != none()) {
         fmtWalkType(l, ast, function.returnType)?;

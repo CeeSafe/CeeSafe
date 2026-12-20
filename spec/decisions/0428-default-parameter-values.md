@@ -1,7 +1,8 @@
 # ADR 0428 — Default values for parameters, and a trailing block after omitted ones
 
 - Status: **Accepted** by the owner, 2026-12-20 ("Yes, I accept ADRs 0425–0430 as recommended"): every question for
-  the owner answered as recommended. Proposed the same day. Raised by CeeUI (its CEESAFE-FINDINGS R4): with no default
+  the owner answered as recommended. Proposed the same day; **implemented** on branch `adr-ceeui-gaps`, with §2.1's
+  constants narrowed to what §10 folds (§6). Raised by CeeUI (its CEESAFE-FINDINGS R4): with no default
   arguments, SwiftUI's `.overlay(alignment: .top) { … }` and `.overlay { … }` cannot share a name, so CeeUI has
   `.overlayAt(a) { … }` beside `.overlay { … }`, and `.backgroundViewAt(a) { … }` beside `.backgroundView { … }`.
 - Scope: grammar.md (a parameter's `= expression`), type-system.md §8 (calls), ADR 0356 (trailing blocks), the
@@ -61,9 +62,9 @@ gives.
 
 ## 4. Consequences
 
-- Proposed tests: `run-pass/adr0428-default-parameter-values.cee` (a default of each kind of constant; leaving out
-  one and two; with a trailing block; through a bound); `check-fail/adr0428-default-not-at-the-end.cee`;
-  `check-fail/adr0428-default-names-a-parameter.cee`; `check-fail/adr0428-impl-repeats-a-default.cee`.
+- Tests (run, §6): `run-pass/adr0428-default-parameter-values.cee`, `run-pass/adr0428-defaults-through-an-interface.cee`
+  and `check-fail/adr0428-defaults-written-wrongly.cee`, which holds the three proposed check-fail cases (not at the
+  end, naming a parameter, an impl repeating a default) and a default that calls.
 - CeeUI can fold `overlayAt` into `overlay` and the other pairs likewise.
 
 ## 5. Questions for the owner
@@ -72,3 +73,26 @@ gives.
 2. The trailing-block exception (§2.2): a block's parameter may follow defaulted ones (recommended); without it, the
    feature does not reach CeeUI's case.
 3. The new diagnostics take the next free numbers when implemented.
+
+## 6. As implemented (2026-12-20)
+
+- **§2.1, narrowed.** A default is what a `const`'s value may be, as §10 folds it (literals, constants, operators,
+  casts, struct literals, arrays), and also an enum variant without a payload, which CeeUI's `Alignment.Center`
+  needs. §10 has no `@constant` calls: a call in a default is N0217, as in a `const`. A default that names a
+  parameter is N0200 (the name is not in scope), not a diagnostic of its own. A parameter of a type parameter `T`
+  takes no default: it is checked against `T` itself, and no constant has that type (N0205).
+- **§2.2 and §2.5** are N0373: a parameter without a default after one with a default (the last may go without when
+  its type is a closure or function), and a default on an impl's method of an interface.
+- **§2.3.** `checkUserCallPrepared` (src/check/expr.cee), the call path of functions, methods, instances of generic
+  functions and methods, calls through a bound and through `dyn`, fills the parameters a call leaves out
+  (src/check/defaults.cee `fillDefaults`): the arguments in parentheses are the first ones, a trailing block the
+  last parameter's.
+- **§2.4.** The default is checked once for each function (each instance of a generic one), in the declaring file,
+  with the caller's locals set aside, and folded to a literal as a constant is; each call uses that literal. The C
+  signature and function types are unchanged.
+- **§2.5.** An impl's method without defaults takes those of its interface's method of that name.
+- **§2.6.** `ceesafec doc` and the language server's hover show a signature as written, so the defaults with it; the
+  formatter keeps `=` as written. The syntax tree has the default: `(default …)` in `--dump-ast`, and `default` on a
+  `parameter` node in `--dump-ast=json` (tooling.md §13, a member added within version 1).
+- Checked (2026-12-20): the three tests natively, interpreted and with `--check-leaks`; the whole corpus;
+  `fmt --check` of the tree; `tools/ast_json_check.py`.

@@ -3,6 +3,7 @@
 // CheckExpressionStatement) and the missing-return analysis (Semantics/FlowAnalysis.cs), for what S1a supports.
 
 fn checkFunctionBody(c: borrow mut Checker, function: u32) -> Result<void, AllocError> {
+    checkParameterDefaults(c, function)?; // ADR 0428
     {
         let fileToSet = c.hir.functions[function as usize].file;
         c.setFile(fileToSet);

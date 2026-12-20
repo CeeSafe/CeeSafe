@@ -1,0 +1,218 @@
+// Parameters with defaults (ADR 0428; type-system.md §8.1): `alignment: Alignment = Alignment.Center`. A call may
+// leave out parameters from the end that have one, and a trailing block is then the last parameter's argument. A
+// default is a constant: checked against the parameter's type where it is declared, with no local in scope, as a
+// constant's value is, and folded (§10); an enum variant without a payload is one too. Each call uses the value.
+
+fn defaultWritten() -> u32 => 373;
+
+/// The marker of a default in a call's slots (fillDefaults): the rest is the AST parameter.
+fn defaultSlot() -> u32 => 0x80000000;
+
+/// A default made for one parameter of one function: an instance's are its own, its parameter types being its own.
+struct DefaultValue {
+    function: u32;  // Hir.functions
+    parameter: u32; // Ast.parameters
+    value: u32;     // the folded HIR value
+}
+
+/// Where a function's defaults are written (§2.5): its own parameters, or, for an impl's method of an interface, the
+/// interface's method of that name. The AST function and its file; `syntax` none when there are none.
+struct DefaultSource {
+    syntax: u32;
+    file: u32;
+}
+
+fn hasDefaults(c: borrow Checker, parameters: Range) -> bool {
+    for (k in 0..parameters.count) {
+        if (c.front.ast.parameters[c.front.ast.at(parameters, k) as usize].defaultValue != none()) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/// The interface an impl's method implements, or none (an inherent method's, a plain function's).
+fn implementedInterface(c: borrow Checker, function: u32) -> u32 {
+    for (m in c.implMethods.view()) {
+        if (m.function == function && m.interfaceEntry != none()) {
+            return m.interfaceEntry;
+        }
+    }
+    return none();
+}
+
+fn defaultSource(c: borrow Checker, function: u32) -> DefaultSource {
+    let syntax = c.hir.functions[function as usize].syntax;
+    let file = c.hir.functions[function as usize].file;
+    if (hasDefaults(c, c.front.ast.functions[syntax as usize].parameters)) {
+        return DefaultSource { syntax: syntax, file: file };
+    }
+    let entry = implementedInterface(c, function);
+    if (entry != none()) {
+        let methods = match (c.front.ast.items[c.interfaces[entry as usize].item as usize].kind) {
+            ItemKind.Interface(methods, _) => methods,
+            _ => Range { start: 0, count: 0 },
+        };
+        let name = c.front.ast.idents[c.front.ast.functions[syntax as usize].name as usize].symbol;
+        for (k in 0..methods.count) {
+            let method = c.front.ast.at(methods, k);
+            if (c.front.ast.idents[c.front.ast.functions[method as usize].name as usize].symbol == name &&
+                hasDefaults(c, c.front.ast.functions[method as usize].parameters)) {
+                return DefaultSource { syntax: method, file: c.interfaces[entry as usize].file };
+            }
+        }
+    }
+    return DefaultSource { syntax: none(), file: none() };
+}
+
+/// Whether a parameter of type `t` can take a trailing block (ADR 0356): a closure or a function.
+fn takesBlock(c: borrow Checker, t: u32) -> bool => c.types.isClosure(t) || c.types.is(t, TypeKind.Function);
+
+/// For a call of `function` with fewer arguments than its `parameterCount` parameters: each parameter's argument in
+/// `slots`, its index among the arguments or `defaultSlot() | p` for AST parameter `p`'s default, and true; false
+/// when a parameter left out has no default. A trailing block is the last parameter's argument (§2.3).
+fn fillDefaults(
+    c: borrow mut Checker,
+    function: u32,
+    arguments: Range,
+    parameterCount: usize,
+    slots: borrow mut Vector<u32>,
+) -> Result<bool, AllocError> {
+    let source = defaultSource(c, function);
+    if (source.syntax == none()) {
+        return Ok(false);
+    }
+    let parameters = c.front.ast.functions[source.syntax as usize].parameters;
+    if ((parameters.count as usize) > parameterCount) {
+        return Ok(false);
+    }
+    // The AST lists no receiver: a method called as `T.m(x, …)` is given it as its first argument.
+    let lead = parameterCount - parameters.count as usize;
+    let given = arguments.count as usize;
+    let block = given > 0 && isTrailingBlock(c, c.front.ast.at(arguments, arguments.count - 1));
+    let positional = if (block) given - 1 else given;
+    for (p in 0..parameterCount) {
+        if (p < positional) {
+            slots.push(truncate<u32>(p))?;
+            continue;
+        }
+        if (block && p + 1 == parameterCount) {
+            slots.push(truncate<u32>(given - 1))?;
+            continue;
+        }
+        if (p < lead) {
+            return Ok(false);
+        }
+        let parameter = c.front.ast.at(parameters, truncate<u32>(p - lead));
+        if (c.front.ast.parameters[parameter as usize].defaultValue == none()) {
+            return Ok(false);
+        }
+        slots.push(defaultSlot() | parameter)?;
+    }
+    return Ok(true);
+}
+
+/// The value of AST parameter `parameter`'s default for `function`, of type `typ`: checked and folded once, where it
+/// is declared, with no local in scope.
+fn defaultValueOf(c: borrow mut Checker, function: u32, parameter: u32, typ: u32) -> Result<u32, AllocError> {
+    for (d in c.defaultValues.view()) {
+        if (d.function == function && d.parameter == parameter) {
+            return Ok(d.value);
+        }
+    }
+    let source = defaultSource(c, function);
+    let valueSyntax = c.front.ast.parameters[parameter as usize].defaultValue;
+    let savedFile = c.file;
+    let savedFunction = c.function;
+    let savedLoop = c.loopDepth;
+    let savedSelf = c.selfType;
+    // The caller's locals are set aside: a default names none (§2.1).
+    var hidden = Vector<ScopeEntry>.create();
+    for (e in c.scopes.view()) {
+        hidden.push(e)?;
+    }
+    var hiddenStarts = Vector<usize>.create();
+    for (s in c.scopeStarts.view()) {
+        hiddenStarts.push(s)?;
+    }
+    c.scopes.truncate(0);
+    c.scopeStarts.truncate(0);
+    {
+        let fileToSet = if (source.file != none()) source.file else c.hir.functions[function as usize].file;
+        c.setFile(fileToSet);
+    }
+    c.function = none();
+    c.loopDepth = 0;
+    c.selfType = c.hir.functions[function as usize].owner;
+    let savedConstant = c.inConstantInitializer;
+    c.inConstantInitializer = true;
+    let checked = checkExpr(c, valueSyntax, typ)?;
+    c.inConstantInitializer = savedConstant;
+    let value = match (c.hir.exprs[checked as usize]) {
+        HirExpr.EnumValue(_, payload) => if (payload.count == 0) checked else fold(c, checked)?,
+        _ => fold(c, checked)?,
+    };
+    c.setFile(savedFile);
+    c.function = savedFunction;
+    c.loopDepth = savedLoop;
+    c.selfType = savedSelf;
+    c.scopes.truncate(0);
+    c.scopeStarts.truncate(0);
+    for (e in hidden.view()) {
+        c.scopes.push(e)?;
+    }
+    for (s in hiddenStarts.view()) {
+        c.scopeStarts.push(s)?;
+    }
+    c.defaultValues.push(DefaultValue { function: function, parameter: parameter, value: value })?;
+    return Ok(value);
+}
+
+/// A function's defaults, as it is declared (§2.1, §2.2, §2.5): each one a constant of its parameter's type, none
+/// before a parameter without one but the last when it takes a block, and none on an impl's method of an interface.
+fn checkParameterDefaults(c: borrow mut Checker, function: u32) -> Result<void, AllocError> {
+    let syntax = c.hir.functions[function as usize].syntax;
+    let parameters = c.front.ast.functions[syntax as usize].parameters;
+    if (!hasDefaults(c, parameters)) {
+        return Ok();
+    }
+    let savedFile = c.file;
+    {
+        let fileToSet = c.hir.functions[function as usize].file;
+        c.setFile(fileToSet);
+    }
+    let implemented = implementedInterface(c, function) != none();
+    let lead = c.hir.functions[function as usize].parameters.length - parameters.count as usize;
+    var seen = false;
+    for (k in 0..parameters.count) {
+        let p = c.front.ast.at(parameters, k);
+        let parameter = c.front.ast.parameters[p as usize];
+        let local = c.hir.functions[function as usize].parameters[k as usize + lead];
+        let typ = c.hir.locals[local as usize].typ;
+        if (parameter.defaultValue != none()) {
+            seen = true;
+            if (implemented) {
+                let span = c.front.ast.exprSpans[parameter.defaultValue as usize];
+                var message = Vector<u8>.create();
+                appendText(
+                    mut message,
+                    "an impl's method takes its interface's defaults and writes none: write this default on the interface's method (ADR 0428 §2.5)",
+                )?;
+                c.error(defaultWritten(), span.start, span.end, message)?;
+                continue;
+            }
+            let _ = defaultValueOf(c, function, p, typ)?;
+            continue;
+        }
+        if (seen && !(k + 1 == parameters.count && takesBlock(c, typ))) {
+            var message = Vector<u8>.create();
+            appendText(
+                mut message,
+                "this parameter has no default, but one before it has: a call leaves out parameters from the end, so give it a default or put it first (only the last may go without one, when it takes a trailing block; ADR 0428 §2.2)",
+            )?;
+            c.error(defaultWritten(), parameter.start, parameter.end, message)?;
+        }
+    }
+    c.setFile(savedFile);
+    return Ok();
+}

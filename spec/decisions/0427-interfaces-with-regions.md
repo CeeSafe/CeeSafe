@@ -119,3 +119,6 @@ Boxed; fn padding(this, p: u32) -> Boxed { … } }` printed 8), so this is the w
   returned through a bound is N0244, as through the impl.
 - Checked (2026-12-20): the three tests natively, interpreted and with `--check-leaks`; the whole corpus;
   `fmt --check`; `tools/ast_json_check.py`.
+- **The formatter** (found by CeeUI, after 0.95.114): `ceesafec fmt` passed an interface's region parameters over,
+  so they were spaced as loose tokens, `interface Modified < region r > {`. It writes them as a struct's now,
+  `interface Modified<region r> {`; tests/formatting/interface-regions is the snapshot.

@@ -210,12 +210,12 @@ fn defaultValueOf(c: borrow mut Checker, function: u32, parameter: u32, typ: u32
 /// interface's (an impl's method, or a body it inherits), the interface's parameters as the implementation gives them,
 /// as the signature check maps them (implementFor).
 fn defaultEnvironment(c: borrow mut Checker, function: u32, source: DefaultSource) -> Result<Range, AllocError> {
-    let own = c.hir.functions[function as usize].environment;
+    let functionEnvironment = c.hir.functions[function as usize].environment;
     let entry = implementedInterface(c, function);
     if (entry == none() || source.syntax == none() ||
         (source.syntax as usize) >= c.interfaceOfMethod.length ||
         c.interfaceOfMethod[source.syntax as usize] != entry) {
-        return Ok(own);
+        return Ok(functionEnvironment);
     }
     let owner = c.hir.functions[function as usize].owner;
     var arguments = emptyRange();
@@ -227,11 +227,11 @@ fn defaultEnvironment(c: borrow mut Checker, function: u32, source: DefaultSourc
         }
     }
     if (!found) {
-        return Ok(own);
+        return Ok(functionEnvironment);
     }
     var pairs = Vector<EnvPair>.create();
-    for (k in 0..own.count) {
-        pairs.push(c.envPairs[(own.start + k) as usize])?;
+    for (k in 0..functionEnvironment.count) {
+        pairs.push(c.envPairs[(functionEnvironment.start + k) as usize])?;
     }
     var types = Vector<u32>.create();
     listTypes(c, arguments, mut types)?;

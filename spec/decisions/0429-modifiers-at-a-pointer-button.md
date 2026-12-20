@@ -1,10 +1,10 @@
 # ADR 0429 — The modifiers held at a pointer button
 
-- Status: **Accepted** by the owner, 2026-12-20 ("Yes, I accept ADRs 0425–0430 as recommended"): every question for
-  the owner answered as recommended. Proposed the same day; **implemented** on branch `adr-ceeui-gaps` (§6). Found by
-  CeeUI while adding lists with many rows chosen: Shift-click (a range) and Command-click or Control-click (one more
-  row) cannot be told from a plain click on the desktop, because a pointer event carries no modifiers and a modifier
-  key alone sends no event.
+- Status: **Accepted** by the owner, 2026-12-20 ("Yes, I accept ADRs 0425–0430 as recommended"): every question for the
+  owner answered as recommended. Proposed the same day; **implemented** in PR #33 and released in ceesafec 0.95.114
+  (§6). Found by CeeUI while adding lists with many rows chosen: Shift-click (a range) and Command-click or
+  Control-click (one more row) cannot be told from a plain click on the desktop, because a pointer event carries no
+  modifiers and a modifier key alone sends no event.
 - Scope: type-system.md §26.13 (`std/window`), lib/std `window.cee` (`Window.modifiers`, the decoding of event 5),
   the hosted runtime's button events on each system (`runtime/hosted/ceesafe_rt_window.c`), and
   `tools/window_check.py`'s scripted events.

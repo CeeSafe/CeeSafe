@@ -1,10 +1,10 @@
 # ADR 0427 — Interfaces with region parameters, and interface methods with regions of their own
 
-- Status: **Accepted** by the owner, 2026-12-20 ("Yes, I accept ADRs 0425–0430 as recommended"): every question for
-  the owner answered as recommended. Proposed the same day; **implemented** on branch `adr-ceeui-gaps` (§6). Raised
-  by CeeUI (its CEESAFE-FINDINGS R2): its 13 views
-  that are not containers each carry one-line copies of 37 modifiers, about 820 generated lines, because no interface
-  can give them the modifiers once. ADR 0086 gave interfaces default methods; the limit is regions, not defaults.
+- Status: **Accepted** by the owner, 2026-12-20 ("Yes, I accept ADRs 0425–0430 as recommended"): every question for the
+  owner answered as recommended. Proposed the same day; **implemented** in PR #33 and released in ceesafec 0.95.114
+  (§6). Raised by CeeUI (its CEESAFE-FINDINGS R2): its 13 views that are not containers each carry one-line copies of 37
+  modifiers, about 820 generated lines, because no interface can give them the modifiers once. ADR 0086 gave interfaces
+  default methods; the limit is regions, not defaults.
 - Scope: type-system.md §21.1–§21.2 (interfaces, impls, bounds), §25 (regions), §37.1 (dyn compatibility),
   `src/check` (interface declarations, impl matching, method lookup through an impl), the guide's interfaces page.
   The largest of the proposals from CeeUI's findings: an owner's choice, and a release of its own if accepted.

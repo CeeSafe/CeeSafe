@@ -462,10 +462,16 @@ fn checkProgramWith(
     checkStaticInitializers(mut c)?;  // before the bodies, so the instances its calls make are checked with them
     resolveRecordedFunctions(mut c)?; // ADR 0082 §2.7
 
-    // An interface signature's defaults, which no body is checked with (ADR 0428), once every type is complete.
+    // The defaults of an interface signature and of a C function, which no body is checked with (ADR 0428), once
+    // every type is complete.
     for (k in 0..c.signatureDefaults.length) {
         let signature = c.signatureDefaults[k];
         checkParameterDefaults(mut c, signature)?;
+    }
+    for (k in 0..c.hir.functions.length) {
+        if (c.front.ast.functions[c.hir.functions[k].syntax as usize].isExtern) {
+            checkParameterDefaults(mut c, truncate<u32>(k))?;
+        }
     }
     // The body pass: every function in creation order, the libraries' included.
     var f: usize = 0;

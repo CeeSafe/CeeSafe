@@ -12,6 +12,13 @@ fn calls(a: u32 = width()) {} // error[N0217]
 
 fn width() -> u32 => 3;
 
+/// A C function's defaults are checked though it has no body here (PR #33's review).
+extern "C" {
+    fn take(a: u32 = 1, b: u32); // error[N0373]
+
+    fn tone(level: u8 = "dark"); // error[N0205]
+}
+
 fn same<T>(x: T) -> T => x;
 
 /// The call infers `same`'s `T` first, a speculative check of `wrongDefault()`: its default's error, dropped there, is

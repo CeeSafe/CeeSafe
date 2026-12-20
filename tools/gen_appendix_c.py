@@ -483,6 +483,10 @@ TABLES.append(table(
          OOM + " (`put`)"),
         ("`t.view() -> StringView`", "The text of a string as a view that borrows the string.", NO),
         ("`t.clear()`", "Empties a string. The capacity stays.", NO),
+        ("`t.truncate(length: usize)`, `t.popChar() -> u32?`",
+         "Makes a string shorter in place (ADR 0426): `truncate` keeps its first `length` bytes, and panics if that "
+         "would cut a character in two; `popChar` takes off the last character and returns its code point, or null "
+         "for an empty string. The capacity stays.", NO),
         ("`t.sameAs(other: borrow String) -> bool`, `t.hash(h: borrow mut Hasher)`, "
          "`t.compareKey(other: borrow String) -> i32`",
          "The methods of a string as a key: of a `HashMap` (`HashKey`: the same text, and its bytes fed to the "

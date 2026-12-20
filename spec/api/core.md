@@ -119,6 +119,7 @@
 - [struct TextSearch](#struct-textsearch)
 - [struct ByteSearch](#struct-bytesearch)
 - [struct StringCopying](#struct-stringcopying)
+- [interface ShortenText](#interface-shortentext)
 - [struct StringBytes](#struct-stringbytes)
 - [interface TextView](#interface-textview)
 - [interface TextBuffer](#interface-textbuffer)
@@ -6202,6 +6203,18 @@ public fn fromSecret(text: StringView) -> Result<String<SecretHeap>, AllocError>
 ```
 
 `from` for a string of `SecretHeap`.
+
+## interface ShortenText
+
+```ceesafe
+public interface ShortenText {
+    fn truncate(borrow mut this, length: usize);
+    fn popChar(borrow mut this) -> u32?;
+}
+```
+
+`s.truncate(length)` and `s.popChar()` (ADR 0426, type-system.md §23.2): a string made shorter in place, with no
+allocation, its capacity kept. Implemented for a string of each allocator.
 
 ## struct StringBytes
 

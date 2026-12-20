@@ -209,7 +209,7 @@ FunctionDecl = 'unsafe'? 'async'? 'fn' Identifier TypeParams? '(' ParamList? ')'
                                             (* 'unsafe': M8a; 'async': L1, type-system.md §40, ADR 0031 *)
 ParamList    = (Receiver | Param) (',' Param)* ','?
 Receiver     = ('borrow' 'mut'?)? 'this'   (* M2a: by value; M2b: reference receivers *)
-Param        = Identifier ':' Type
+Param        = Identifier ':' Type ('=' Expr)?   (* a default: ADR 0428, type-system.md §8 *)
 ```
 
 [Functions](./ch03-03-functions) teaches the declaration, and [Methods](./ch05-03-methods) the receiver `this`.

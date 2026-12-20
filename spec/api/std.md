@@ -10160,7 +10160,8 @@ public struct WindowModifiers {
 }
 ```
 
-The modifier keys held during a key event. `command` is ⌘ on macOS and the Windows key elsewhere.
+The modifier keys held during a key event, and at a click or a wheel's turn (`Window.modifiers`, ADR 0429).
+`command` is ⌘ on macOS and the Windows key elsewhere.
 
 ## enum WindowKey
 
@@ -10394,6 +10395,7 @@ public enum WindowAccessRole {
     Row,
     Cell,
     ColumnHeader,
+    Dialog,
 }
 ```
 
@@ -10575,6 +10577,16 @@ The system's handles for this window (ADR 0137), valid until it is dropped. A pr
 and add layers or child surfaces, but must not close, release or re-parent the window, or replace its delegate
 or window procedure.
 Safety: the runtime writes the two handles, as integers.
+
+### Window.modifiers
+
+```ceesafe
+public fn modifiers(borrow this) -> WindowModifiers
+```
+
+The modifier keys held at the last event `nextEvent` handed out that carries them, a `PointerButton`, a
+`Wheel` or a `Key` (ADR 0429); none before any. Read while handling a click, it tells a Shift-click or a
+Command-click from a click: a modifier key pressed alone is no event, and a pointer event carries none.
 
 ### Window.nextEvent
 

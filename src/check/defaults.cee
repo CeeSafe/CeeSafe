@@ -136,6 +136,17 @@ fn defaultValueOf(c: borrow mut Checker, function: u32, parameter: u32, typ: u32
     }
     let source = defaultSource(c, function);
     let valueSyntax = c.front.ast.parameters[parameter as usize].defaultValue;
+    // A default that leaves out its own parameter's argument (`x: u32 = f()` in `f`), or another's that leaves out
+    // its own, comes here again: the inner one is an error value, and the call is reported as no constant (N0217)
+    // where the outer one is folded.
+    let key = (function as u64) << 32 | parameter as u64;
+    for (k in c.defaultsInProgress.view()) {
+        if (k == key) {
+            let span = c.front.ast.exprSpans[valueSyntax as usize];
+            return c.errorResult(span.start, span.end);
+        }
+    }
+    c.defaultsInProgress.push(key)?;
     let savedFile = c.file;
     let savedFunction = c.function;
     let savedLoop = c.loopDepth;
@@ -158,8 +169,10 @@ fn defaultValueOf(c: borrow mut Checker, function: u32, parameter: u32, typ: u32
     c.function = none();
     c.loopDepth = 0;
     c.selfType = c.hir.functions[function as usize].owner;
-    // The declaration's type parameters and regions, not the caller's (`x: Maybe<T> = Maybe<T>.Nothing`).
-    let savedEnvironment = enterEnvironment(c, c.hir.functions[function as usize].environment)?;
+    // The declaration's type parameters and regions, not the caller's (`x: Maybe<T> = Maybe<T>.Nothing`); for an
+    // interface's default taken by an impl's method, the interface's parameters as that impl gives them.
+    let environment = defaultEnvironment(c, function, source)?;
+    let savedEnvironment = enterEnvironment(c, environment)?;
     let declaredIn = if (source.syntax != none()) source.syntax else c.hir.functions[function as usize].syntax;
     let savedRegions = enterRegionScope(c, declaredIn, c.hir.functions[function as usize].owner)?;
     let savedConstant = c.inConstantInitializer;
@@ -189,7 +202,45 @@ fn defaultValueOf(c: borrow mut Checker, function: u32, parameter: u32, typ: u32
     c.defaultValues.push(
         DefaultValue { function: function, parameter: parameter, value: value, reportedAt: reportedAt },
     )?;
+    let _ = c.defaultsInProgress.pop();
     return Ok(value);
+}
+
+/// The type environment a default of `function` is checked in: the function's own, and when the default is its
+/// interface's (an impl's method, or a body it inherits), the interface's parameters as the implementation gives them,
+/// as the signature check maps them (implementFor).
+fn defaultEnvironment(c: borrow mut Checker, function: u32, source: DefaultSource) -> Result<Range, AllocError> {
+    let own = c.hir.functions[function as usize].environment;
+    let entry = implementedInterface(c, function);
+    if (entry == none() || source.syntax == none() ||
+        (source.syntax as usize) >= c.interfaceOfMethod.length ||
+        c.interfaceOfMethod[source.syntax as usize] != entry) {
+        return Ok(own);
+    }
+    let owner = c.hir.functions[function as usize].owner;
+    var arguments = emptyRange();
+    var found = false;
+    for (i in c.implementations.view()) {
+        if (i.typ == owner && i.interfaceEntry == entry) {
+            arguments = i.arguments;
+            found = true;
+        }
+    }
+    if (!found) {
+        return Ok(own);
+    }
+    var pairs = Vector<EnvPair>.create();
+    for (k in 0..own.count) {
+        pairs.push(c.envPairs[(own.start + k) as usize])?;
+    }
+    var types = Vector<u32>.create();
+    listTypes(c, arguments, mut types)?;
+    let interfaceParameters = match (c.front.ast.items[c.interfaces[entry as usize].item as usize].kind) {
+        ItemKind.Interface(_, t) => t,
+        _ => emptyRange(),
+    };
+    zipEnvironment(c, interfaceParameters, types.view(), mut pairs)?;
+    return storeEnvironment(c, pairs.view());
 }
 
 /// A function's defaults, as it is declared (§2.1, §2.2, §2.5): each one a constant of its parameter's type, none

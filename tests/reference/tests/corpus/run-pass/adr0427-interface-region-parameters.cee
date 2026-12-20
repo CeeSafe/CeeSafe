@@ -52,6 +52,18 @@ impl<region r> Labeled<r> for TextView<r> {
 
 fn labelled<region r, V: Labeled<r>>(v: borrow V) -> StringView<r> => v.label();
 
+/// A default method's own region named as the implementing struct's is: the inherited body keeps the interface's
+/// names (PR #33's review).
+interface Echo<region r> {
+    fn echoed<region u>(borrow this, x: StringView<u>) -> StringView<u> => x;
+}
+
+struct Note<region u> {
+    text: StringView<u>;
+}
+
+impl<region t> Echo<t> for Note<t> {}
+
 impl<region r> Modified<r> for TextView<r> {
     fn boxed<region u>(this) -> Stack<r, u> => Stack { label: this.text, pad: 0, width: 0 };
 }
@@ -79,6 +91,8 @@ fn main() {
     Console.writeLine(TextView.textOf(TextView { text: "self" }));
     let again = TextView { text: words };
     Console.writeLine(labelled(borrow again));
+    let note = Note { text: "note" };
+    Console.writeLine(note.echoed("echo"));
 }
 
 // expect-stdout: hello pad 8 width 0
@@ -87,3 +101,4 @@ fn main() {
 // expect-stdout: press pad 12 width 200
 // expect-stdout: self
 // expect-stdout: hello
+// expect-stdout: echo

@@ -417,6 +417,10 @@ impl ShortenText for String<FailingAllocator> {
 }
 
 impl ShortenText for String<SecretHeap> {
+    /// As the other strings' `truncate`, and the bytes given up are wiped first: a `SecretHeap` string's live buffer
+    /// holds no bytes it no longer has (type-system.md §42.2), as its `clear` and a secret vector's `truncate` do.
+    /// Safety: `length < this.length` here, so `[length, this.length)` is inside the string's bytes, and the slice
+    /// made over it lives only for the wipe, before the buffer is adopted again.
     fn truncate(borrow mut this, length: usize) {
         if (length >= this.length) {
             return;
@@ -426,9 +430,11 @@ impl ShortenText for String<SecretHeap> {
         }
         // A shorter length over the same buffer: nothing is freed, and the capacity stays.
         let capacity = this.capacity;
-        let address = this.bytes().ptr as usize;
+        let start = this.bytes().ptr as *mut u8;
+        let given = unsafe { SliceMut.fromRaw(start.add(length), this.length - length) };
+        Secret.wipe(mut given);
         this.releaseBuffer(false);
-        this.adoptBuffer(address as *mut u8, length, capacity, false);
+        this.adoptBuffer(start, length, capacity, false);
     }
 
     fn popChar(borrow mut this) -> u32? {

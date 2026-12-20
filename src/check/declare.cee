@@ -221,6 +221,8 @@ fn checkProgramWith(
         implMethods: Vector<ImplMethod>.create(),
         boundCalls: Vector<BoundCall>.create(),
         defaultValues: Vector<DefaultValue>.create(),
+        defaultsInProgress: Vector<u64>.create(),
+        signatureDefaults: Vector<u32>.create(),
         sharedNames: 0,
         boundMethods: Vector<BoundMethod>.create(),
         implConstants: Vector<ImplConstant>.create(),
@@ -460,6 +462,11 @@ fn checkProgramWith(
     checkStaticInitializers(mut c)?;  // before the bodies, so the instances its calls make are checked with them
     resolveRecordedFunctions(mut c)?; // ADR 0082 §2.7
 
+    // An interface signature's defaults, which no body is checked with (ADR 0428), once every type is complete.
+    for (k in 0..c.signatureDefaults.length) {
+        let signature = c.signatureDefaults[k];
+        checkParameterDefaults(mut c, signature)?;
+    }
     // The body pass: every function in creation order, the libraries' included.
     var f: usize = 0;
     while (f < c.hir.functions.length) {

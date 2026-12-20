@@ -24,10 +24,11 @@ fn regionScope(c: borrow Checker, f: u32, owner: u32, out: borrow mut Vector<u32
     let decl = c.front.ast.functions[f as usize];
     pushRegionNames(c, decl.regionParameters, out)?;
     pushRegionNames(c, implRegionsOf(c, f), out)?; // a method of `impl<region r> …` names the impl's (ADR 0054)
-    // An interface's method, required or default, names the interface's (ADR 0427 §2.1).
+    // An interface's method, required or default, names the interface's (ADR 0427 §2.1), and only those: a body
+    // inherited by `Text<u>` keeps the interface's names, which may be the same as the struct's.
     let interfaceEntry = if ((f as usize) < c.interfaceOfMethod.length) c.interfaceOfMethod[f as usize] else none();
     if (interfaceEntry != none()) {
-        pushRegionNames(c, interfaceRegions(c, interfaceEntry), out)?;
+        return pushRegionNames(c, interfaceRegions(c, interfaceEntry), out);
     }
     if (owner != none()) {
         let definition = c.types.info(owner).structDef;

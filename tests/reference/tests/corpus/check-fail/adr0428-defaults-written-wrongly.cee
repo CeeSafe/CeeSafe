@@ -20,6 +20,14 @@ fn speculative() -> u32 => same(wrongDefault());
 
 fn wrongDefault(x: u32 = "wrong") -> u32 => x; // error[N0205]
 
+/// A default that calls its own function, or two that call each other, is reported, not checked forever (PR #33's
+/// review).
+fn selfish(x: u32 = selfish()) -> u32 => x; // error[N0217]
+
+fn ping(x: u32 = pong()) -> u32 => x; // error[N0217]
+
+fn pong(y: u32 = ping()) -> u32 => y; // error[N0217]
+
 interface Padded {
     fn padding(this, by: u32 = 8) -> u32;
 }

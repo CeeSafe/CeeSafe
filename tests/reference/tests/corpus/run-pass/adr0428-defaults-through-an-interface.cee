@@ -32,6 +32,18 @@ fn orNothing<T>(x: Maybe<T> = Maybe<T>.Nothing) -> bool => match (x) {
     Maybe.Just(_) => false,
 };
 
+/// An interface's default that names its type parameter, taken by an impl for `u8` (PR #33's review).
+interface Optional<T> {
+    fn empty(borrow this, x: Maybe<T> = Maybe<T>.Nothing) -> bool;
+}
+
+impl Optional<u8> for Card {
+    fn empty(borrow this, x: Maybe<u8>) -> bool => match (x) {
+        Maybe.Nothing => true,
+        Maybe.Just(_) => false,
+    };
+}
+
 enum Alignment {
     Center,
     Top,
@@ -66,6 +78,7 @@ fn main() {
     Console.writeLine(card.padding(2));
     Console.writeLine(card.margin());
     Console.writeLine(card.margin(1));
+    Console.writeLine(card.empty());
     let d: borrow dyn Padded = borrow card;
     Console.writeLine(d.padding());
     Console.writeLine(d.padding(4));
@@ -95,6 +108,7 @@ fn main() {
 // expect-stdout: 3
 // expect-stdout: 7
 // expect-stdout: 3
+// expect-stdout: true
 // expect-stdout: 9
 // expect-stdout: 5
 // expect-stdout: 9

@@ -179,6 +179,8 @@ struct Checker {
     implMethods: Vector<ImplMethod>;
     boundCalls: Vector<BoundCall>;       // ADR 0229 §2.2
     defaultValues: Vector<DefaultValue>; // parameters' defaults, made once each (ADR 0428)
+    defaultsInProgress: Vector<u64>;     // the defaults being checked, function << 32 | parameter (ADR 0428)
+    signatureDefaults: Vector<u32>;      // interface signatures, whose defaults the body pass checks first (ADR 0428)
     sharedNames: u32;                    // impl methods whose name another interface gives their type too (ADR 0229)
     boundMethods: Vector<BoundMethod>;
     implConstants: Vector<ImplConstant>;                   // ADR 0086 §2.4

@@ -62,7 +62,8 @@ Status: Milestone 0 proposal. Applies from M1. CosmoOS-specific flags are covere
   applied to a parameter whose callers pass constants, for a single value, and compiled the function it is passed to
   for that value only (gcc 15.2 and a 16 snapshot, x86-64; gcc 13 and 14 are right).
   `tests/c-compilers/gcc-ipa-bit-cp-max.c` (valid C11) fails the same way. CeeDocker's wait for a database lock,
-  `busyTimeout.max(0)`, was 0 for every caller (issue 39). Constants (`-fipa-cp`) and value ranges (`-fipa-vrp`)
+  `busyTimeout.max(0)`, was 0 for every caller (issue 39). It is GCC's PR 128092, fixed in gcc 17 and not yet in 15
+  or 16 (2026-12-21). Constants (`-fipa-cp`) and value ranges (`-fipa-vrp`)
   still pass between functions.
 - **No devirtualization analysis under gcc.** `rt.h` turns `-fdevirtualize` off with `#pragma GCC optimize` for gcc
   (not clang). The pass is for C++'s virtual calls, which C has none of, so it finds nothing to do; but at `-O2` its

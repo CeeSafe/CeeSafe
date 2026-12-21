@@ -60,8 +60,9 @@ typedef uint32_t cee_usize;
    takes a signed maximum or minimum with a constant on the way (`x.max(0)`) for one that always gives the same result:
    with the callers passing 0 and 30000, the function after the `max` was compiled for 0 only, without a word (gcc 15.2
    and a 16 snapshot, x86-64; 13 and 14 are right; tests/c-compilers/gcc-ipa-bit-cp-max.c, and
-   tests/corpus/run-pass/max-of-constant-arguments.cee is the shape in CeeSafe). The value ranges (-fipa-vrp) and the
-   constants (-fipa-cp) are right and stay on. */
+   tests/corpus/run-pass/max-of-constant-arguments.cee is the shape in CeeSafe). It is GCC's PR 128092, fixed in 17
+   (r17-7401) and, on 2026-12-21, in no release of 15 or 16; early 17 snapshots have it, so the version is not bounded
+   above. The value ranges (-fipa-vrp) and the constants (-fipa-cp) are right and stay on. */
 #if defined(__GNUC__) && !defined(__clang__) && __GNUC__ >= 15
 #pragma GCC optimize("no-ipa-bit-cp")
 #endif

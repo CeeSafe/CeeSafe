@@ -57,6 +57,13 @@ Status: Milestone 0 proposal. Applies from M1. CosmoOS-specific flags are covere
 - **No CRC recognition under gcc 15.** `rt.h` turns `-foptimize-crc` off with `#pragma GCC optimize` for gcc 15 and
   later (not clang): on at `-O2`, the pass compiled a bit-at-a-time CRC loop, as the backend writes it, to a
   function with no code (gcc 15.2 and 15.3, x86-64), and a program has no way to see that coming.
+- **No known-bits propagation between functions under gcc 15.** `rt.h` turns `-fipa-bit-cp` off with `#pragma GCC
+  optimize` for gcc 15 and later (not clang): on at `-O2`, it took a signed maximum or minimum with a constant,
+  applied to a parameter whose callers pass constants, for a single value, and compiled the function it is passed to
+  for that value only (gcc 15.2 and a 16 snapshot, x86-64; gcc 13 and 14 are right).
+  `tests/c-compilers/gcc-ipa-bit-cp-max.c` (valid C11) fails the same way. CeeDocker's wait for a database lock,
+  `busyTimeout.max(0)`, was 0 for every caller (issue 39). Constants (`-fipa-cp`) and value ranges (`-fipa-vrp`)
+  still pass between functions.
 - **No devirtualization analysis under gcc.** `rt.h` turns `-fdevirtualize` off with `#pragma GCC optimize` for gcc
   (not clang). The pass is for C++'s virtual calls, which C has none of, so it finds nothing to do; but at `-O2` its
   analysis walks the type of each pointer argument field by field along every path. Before ADR 0395 an async

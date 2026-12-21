@@ -1,0 +1,28 @@
+// A parameter raised to a minimum on its way to another function, where every caller passes a constant. gcc 15 at -O2
+// took the `max` for always 0 (-fipa-bit-cp) and compiled the functions after it for 0 only; the runtime's header
+// turns that pass off. A wait in CeeSafe/sqlite, `openWaiting(path, busyTimeout.max(0))`, gave up at once (issue 39).
+@outOfLine
+fn record(limits: borrow mut Vector<i64>, limit: i64) {
+    limits.push(limit)!;
+}
+
+@outOfLine
+fn wait(limits: borrow mut Vector<i64>, limit: i64) {
+    record(limits, limit);
+}
+
+@outOfLine
+fn atLeastZero(limits: borrow mut Vector<i64>, limit: i64) {
+    wait(limits, limit.max(0));
+}
+
+fn main() {
+    var limits = Vector<i64>.create();
+    if (Process.argument(1) is Some(_)) {
+        atLeastZero(mut limits, 0);
+    } else {
+        atLeastZero(mut limits, 30000);
+    }
+    Console.writeLine(limits[0]);
+}
+// expect-stdout: 30000

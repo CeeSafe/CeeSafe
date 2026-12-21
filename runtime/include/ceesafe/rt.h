@@ -56,6 +56,16 @@ typedef uint32_t cee_usize;
 #pragma GCC optimize("no-optimize-crc")
 #endif
 
+/* gcc 15's -fipa-bit-cp, on at -O2, works out which bits of a parameter are always zero from its callers' constants, and
+   takes a signed maximum or minimum with a constant on the way (`x.max(0)`) for one that always gives the same result:
+   with the callers passing 0 and 30000, the function after the `max` was compiled for 0 only, without a word (gcc 15.2
+   and a 16 snapshot, x86-64; 13 and 14 are right; tests/c-compilers/gcc-ipa-bit-cp-max.c, and
+   tests/corpus/run-pass/max-of-constant-arguments.cee is the shape in CeeSafe). The value ranges (-fipa-vrp) and the
+   constants (-fipa-cp) are right and stay on. */
+#if defined(__GNUC__) && !defined(__clang__) && __GNUC__ >= 15
+#pragma GCC optimize("no-ipa-bit-cp")
+#endif
+
 /* gcc's -fdevirtualize, on at -O2, is for C++'s virtual calls, which C has none of; but its IPA analysis asks of each
    pointer argument whether its type contains a polymorphic type, walking the type's fields without remembering what it
    has seen. An async function's frame holds the frames of the functions it awaits, by value, so that walk is as long

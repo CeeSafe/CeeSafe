@@ -1,0 +1,76 @@
+name: gcc15
+
+# The corpus's programs built with gcc 15 at -O2, Ubuntu 26.04's default. Twice gcc 15 has compiled valid C that
+# ceesafec writes to a program that does something else, without a word (-foptimize-crc, and -fipa-bit-cp in issue 39;
+# spec/c-backend.md §1.1), and the other workflows' runners have gcc 14 at the newest. ceesafec builds itself with
+# gcc 15 as well, and must still write the C it writes when gcc 14 built it. Like linux32.yml it runs on release tags
+# and by hand (Actions, "Run workflow"), and does not hold a release back; a pull request runs it only when it changes
+# this file.
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths: [".github/workflows/gcc15.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: gcc15-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # The release stage 0 (bootstrap/reference.md): every workflow builds the tree from the same released ceesafec.
+  STAGE1_TAG: v0.95.10
+  STAGE1_ASSET: ceesafec-linux-x64.tar.gz
+
+jobs:
+  tests:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - name: gcc 15 and gcc 14
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-14 gcc-15
+          gcc-14 --version | head -1
+          gcc-15 --version | head -1
+      - name: Whether this gcc still has the fault of issue 39
+        run: |
+          # Plain C without rt.h's workaround, so this only reports: when it is right on every gcc from 15 on, the
+          # workaround can go.
+          gcc-15 -std=c11 -O2 tests/c-compilers/gcc-ipa-bit-cp-max.c -o max
+          if ./max; then
+            echo "::notice::this gcc 15 compiles tests/c-compilers/gcc-ipa-bit-cp-max.c rightly"
+          else
+            echo "this gcc 15 has the fault: 0 where 30000 is right; rt.h turns the pass off"
+          fi
+      - name: ceesafec from the tree, by gcc 15
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download "$STAGE1_TAG" -R "$GITHUB_REPOSITORY" -p "$STAGE1_ASSET" -p SHA256SUMS -D stage1
+          (cd stage1 && grep -F " $STAGE1_ASSET" SHA256SUMS | sha256sum -c -)
+          tar -xzf "stage1/$STAGE1_ASSET" -C stage1
+          # gcc 14 for this one: the stage 0's runtime has not the workaround, so gcc 15 could miscompile it.
+          stage1/ceesafec build --cc gcc-14 -o out/first
+          out/first build --cc gcc-15 -o out/ceesafec
+          out/ceesafec --version
+      - name: The compiler gcc 15 built writes the same C
+        run: |
+          out/first build --emit c -o c-first
+          out/ceesafec build --emit c -o c-gcc15
+          diff -rq c-first c-gcc15 && echo "the same C"
+      - name: The corpus, built by gcc 15
+        run: |
+          status=0
+          for family in run-pass run-fail; do
+            echo "== $family"
+            python3 tools/run_corpus.py --compiler out/ceesafec --corpus tests/reference/tests/corpus \
+              --family "$family" --cc gcc-15 --check-leaks --jobs 4 > corpus.log 2>&1 || status=1
+            grep -E '^ *FAIL' corpus.log | head -60 || true
+            tail -25 corpus.log
+          done
+          exit $status

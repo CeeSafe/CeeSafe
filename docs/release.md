@@ -72,7 +72,7 @@ One C seed for every platform, so every binary is built from the same C and chec
    it includes the fixed point). Then build the commit as the workflow's seed job does, from the release stage 0:
    `sh tools/bootstrap_release.sh <ceesafec 0.95.10> HEAD <dir>/ceesafec`. Stage 0 builds the tree directly, so the
    compiler's own sources may use only what 0.95.10 accepts (0.94.5 until 2026-11-25, 0.78.1 until 2026-11-23; before
-   2026-11-20 the chain ended in 0.8.0). Every workflow that builds the tree (`checks.yml`, `windows.yml`, `freebsd.yml`, `linux32.yml`) starts
+   2026-11-20 the chain ended in 0.8.0). Every workflow that builds the tree (`checks.yml`, `windows.yml`, `freebsd.yml`, `linux32.yml`, `gcc15.yml`) starts
    from the same release. A newer feature in `src/` (0.18.0's first tag: a two-phase
    `mut` argument, from 0.17.0) builds with `out/ceesafec` but fails the seed.
    The contract suite does this build too, as its `release chain` step, when it has the stage 0

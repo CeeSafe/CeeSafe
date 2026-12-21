@@ -43,7 +43,7 @@
 - The hosted runtime compiling for CosmoOS, x86-64 and AArch64, against the checkout $COSMOOS names
   (integrations/cosmoos/rt_check.py; ADR 0330 §2.4; skipped without one).
 - The release's chain (tools/bootstrap_release.sh; docs/release.md): HEAD's committed sources built from the
-  release's stage 0, ceesafec 0.95.10, which builds the tree directly, so a construct newer than it in the compiler's own sources
+  release's stage 0, ceesafec 0.95.117, which builds the tree directly, so a construct newer than it in the compiler's own sources
   fails here and not at a release. Skipped without a stage 0 (--release-stage0, $CEESAFE_RELEASE_STAGE0 or
   ~/.cache/ceesafe/stage0/ceesafec).
 - The command line (tools/cli_check.py; tooling.md §4.4 and §12): usage errors' status, the help texts, which command
@@ -117,7 +117,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--ceesafec", required=True)
     parser.add_argument("--release-stage0", default=os.environ.get("CEESAFE_RELEASE_STAGE0"),
-                        help="the release's stage 0, ceesafec 0.95.10 (bootstrap/reference.md), for the release chain "
+                        help="the release's stage 0, ceesafec 0.95.117 (bootstrap/reference.md), for the release chain "
                              "step; default: $CEESAFE_RELEASE_STAGE0, else ~/.cache/ceesafe/stage0/ceesafec")
     args = parser.parse_args()
     stage0 = os.path.abspath(os.path.expanduser(args.release_stage0 or "~/.cache/ceesafe/stage0/ceesafec"))
@@ -268,7 +268,7 @@ def main():
             # ADR 0330 §2.4: the hosted runtime still compiles for CosmoOS, against the checkout $COSMOOS names.
             ("cosmoos rt", py + [os.path.join(ROOT, "integrations", "cosmoos", "rt_check.py"),
                                  "--cosmoos", os.environ.get("COSMOOS", "")]),
-            # The release's seed job builds HEAD from the stage 0 (0.95.10): the compiler's own sources may use only
+            # The release's seed job builds HEAD from the stage 0 (0.95.117): the compiler's own sources may use only
             # what it accepts (docs/release.md, step 2). Committed sources only.
             ("release chain", ["sh", f"{HERE}/bootstrap_release.sh", stage0, "HEAD",
                                os.path.join(work, "chain", "ceesafec")]),
@@ -280,7 +280,7 @@ def main():
                 continue
             if name == "release chain" and (platform.system() == "Windows" or not os.path.isfile(stage0)):
                 why = ("the chain is a shell script" if platform.system() == "Windows" else
-                       f"no stage 0 at {stage0}: give --release-stage0 <ceesafec 0.95.10> (bootstrap/reference.md)")
+                       f"no stage 0 at {stage0}: give --release-stage0 <ceesafec 0.95.117> (bootstrap/reference.md)")
                 print(f"{name:14} skip {why}")
                 sys.stdout.flush()
                 continue

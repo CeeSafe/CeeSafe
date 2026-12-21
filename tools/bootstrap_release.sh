@@ -23,8 +23,14 @@ OUTPUT=${3:-out/ceesafec}
 version=$("$STAGE0" --version)
 CHAIN_FLAGS=""
 case "$version" in
+"ceesafec 0.95.117")
+    # The release's stage 0 since 2026-12-21, for every workflow (the owner: "use the latest release version 0.95.117"):
+    # it builds the tree at once, so the compiler's sources may use what 0.95.117 accepts, and its runtime has the
+    # workarounds for gcc 15 (spec/c-backend.md §1.1), so that gcc may build it.
+    CHAIN=""
+    ;;
 "ceesafec 0.95.10")
-    # The release's stage 0 since 2026-11-25, for every workflow (the owner: "Move stage 0 to 0.95.9 or later"): it
+    # The release's stage 0 from 2026-11-25 to 2026-12-21 (the owner: "Move stage 0 to 0.95.9 or later"): it
     # builds the tree at once, so the compiler's sources may use what 0.95.10 accepts, its runtime's math functions
     # among them (ADR 0248).
     CHAIN=""

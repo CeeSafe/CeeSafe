@@ -22,7 +22,7 @@ concurrency:
 
 env:
   # The release stage 0 (bootstrap/reference.md): every workflow builds the tree from the same released ceesafec.
-  STAGE1_TAG: v0.95.10
+  STAGE1_TAG: v0.95.117
   STAGE1_ASSET: ceesafec-linux-x64.tar.gz
 
 jobs:
@@ -54,7 +54,7 @@ jobs:
           gh release download "$STAGE1_TAG" -R "$GITHUB_REPOSITORY" -p "$STAGE1_ASSET" -p SHA256SUMS -D stage1
           (cd stage1 && grep -F " $STAGE1_ASSET" SHA256SUMS | sha256sum -c -)
           tar -xzf "stage1/$STAGE1_ASSET" -C stage1
-          # gcc 14 for this one: the stage 0's runtime has not the workaround, so gcc 15 could miscompile it.
+          # gcc 14 for this one: the next step compares the C it writes with the C of the compiler gcc 15 builds.
           stage1/ceesafec build --cc gcc-14 -o out/first
           out/first build --cc gcc-15 -o out/ceesafec
           out/ceesafec --version

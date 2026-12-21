@@ -52,42 +52,86 @@ fn awaitEdges(n: borrow NirProgram, out: borrow mut Vector<AwaitEdge>) -> Result
     return Ok();
 }
 
-/// Whether `target` is reachable from `from` along the await edges.
-/// A call through `dyn I` (ADR 0036 §3.5) reaches every impl its table may hold.
-fn awaitReaches(
-    c: borrow Checker,
-    edges: borrow Vector<AwaitEdge>,
-    from: u32,
-    target: u32,
-) -> Result<bool, AllocError> {
-    var seen = Vector<u32>.create();
-    var work = Vector<u32>.create();
-    work.push(from)?;
-    loop {
-        match (work.pop()) {
-            Some(f) => {
-                if (f == target) {
-                    return Ok(true);
+/// By HIR function, what it reaches in one step along the await edges. A call through `dyn I` (ADR 0036 §3.5) reaches
+/// every impl its table may hold.
+fn awaitSuccessors(c: borrow Checker, edges: borrow Vector<AwaitEdge>) -> Result<Vector<Vector<u32>>, AllocError> {
+    var successors = Vector<Vector<u32>>.create();
+    for (k in 0..c.hir.functions.length) {
+        successors.push(Vector<u32>.create())?;
+    }
+    for (edge in edges.view()) {
+        successors[edge.caller as usize].push(edge.callee)?;
+    }
+    for (k in 0..c.hir.functions.length) {
+        let f = truncate<u32>(k);
+        if (isDynAsync(c, f)) {
+            let impls = dynAsyncImpls(c, f)?;
+            for (m in impls.view()) {
+                successors[k].push(m)?;
+            }
+        }
+    }
+    return Ok(successors);
+}
+
+/// By HIR function, its strongly connected component in the await graph (Tarjan's algorithm, with its own stack). The
+/// callee of an await reaches its caller again iff the two are in one component; a walk of the graph for each await
+/// took longer than the rest of the check in a large async program.
+fn awaitComponents(successors: borrow Vector<Vector<u32>>) -> Result<Vector<u32>, AllocError> {
+    var order = Vector<u32>.create(); // when each function was reached, from 1; 0 for not yet
+    var low = Vector<u32>.create();   // the earliest function it reaches in the component being found
+    var components = Vector<u32>.create();
+    var next = Vector<usize>.create(); // the successor to look at next
+    for (k in 0..successors.length) {
+        order.push(0)?;
+        low.push(0)?;
+        components.push(none())?;
+        next.push(0)?;
+    }
+    var reached = 0u32;
+    var path = Vector<u32>.create();
+    var open = Vector<u32>.create(); // reached, and in no component yet
+    for (root in 0..successors.length) {
+        if (order[root] != 0) {
+            continue;
+        }
+        path.push(truncate<u32>(root))?;
+        while (path.length > 0) {
+            let f = path[path.length - 1] as usize;
+            if (order[f] == 0) {
+                reached += 1;
+                order[f] = reached;
+                low[f] = reached;
+                open.push(truncate<u32>(f))?;
+            }
+            if (next[f] < successors[f].length) {
+                let g = successors[f][next[f]] as usize;
+                next[f] += 1;
+                if (order[g] == 0) {
+                    path.push(truncate<u32>(g))?;
+                } else if (components[g] == none()) {
+                    low[f] = low[f].min(order[g]);
                 }
-                if (containsU32(seen, f)) {
-                    continue;
-                }
-                seen.push(f)?;
-                if (isDynAsync(c, f)) {
-                    let impls = dynAsyncImpls(c, f)?;
-                    for (m in impls.view()) {
-                        work.push(m)?;
-                    }
-                }
-                for (edge in edges.view()) {
-                    if (edge.caller == f) {
-                        work.push(edge.callee)?;
+                continue;
+            }
+            path.truncate(path.length - 1);
+            if (path.length > 0) {
+                let caller = path[path.length - 1] as usize;
+                low[caller] = low[caller].min(low[f]);
+            }
+            if (low[f] == order[f]) {
+                loop {
+                    let g = open[open.length - 1] as usize;
+                    open.truncate(open.length - 1);
+                    components[g] = truncate<u32>(f);
+                    if (g == f) {
+                        break;
                     }
                 }
             }
-            null => { return Ok(false); }
         }
     }
+    return Ok(components);
 }
 
 /// Is an await embedded (ADR 0387 §2.2): made by an async instance, whose frame holds its callee's, or made by an async
@@ -107,7 +151,7 @@ fn isEmbeddedAwait(c: borrow Checker, edge: borrow AwaitEdge) -> bool {
     return false;
 }
 
-/// awaitReaches along embedded awaits only (and through `dyn` tables): a cycle of them is a frame that contains itself
+/// Whether `target` is reachable from `from` along embedded awaits only (and through `dyn` tables): a cycle of them is a frame that contains itself
 /// whatever is stacked (ADR 0387 §2.2).
 fn embeddedReaches(
     c: borrow Checker,
@@ -148,9 +192,10 @@ fn embeddedReaches(
 fn checkCoroutines(c: borrow mut Checker, n: borrow mut NirProgram) -> Result<void, AllocError> {
     var edges = Vector<AwaitEdge>.create();
     awaitEdges(n, mut edges)?;
+    let components = awaitComponents(awaitSuccessors(c, edges)?)?;
     for (edge in edges.view()) {
         // An await on a cycle: its callee reaches its caller again.
-        if (!awaitReaches(c, edges, edge.callee, edge.caller)?) {
+        if (components[edge.callee as usize] != components[edge.caller as usize]) {
             continue;
         }
         let isAwaitCall = match (n.rvalues[edge.rvalue as usize]) {

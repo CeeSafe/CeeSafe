@@ -343,6 +343,7 @@ fn checkProgramWith(
         implementationsOf: Map<Word, Vector<u32>>.create(),
         templatesOf: Map<Word, Vector<u32>>.create(),
         structInstances: Map<Word, Vector<u32>>.create(),
+        functionInstances: Map<Word, Vector<u32>>.create(),
         enumInstances: Map<Word, Vector<u32>>.create(),
         memberOwner: none(),
         inSignature: false,

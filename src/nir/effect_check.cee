@@ -88,6 +88,7 @@ struct Effects {
     dropEffects: Vector<DropEffect>;   // by type
     round: u32;
     holdsAtomic: Vector<u32>; // by type: 0 unknown, 1 no (or being computed), 2 yes
+    holdsGuard: Vector<u32>;  // by type: 0 unknown, 1 no, 2 yes (localHoldsCellGuard)
     origins: Vector<Origins>; // by NIR function
     current: u32;             // the NIR function being looked at, or none
     reported: Vector<EffectReport>;
@@ -1711,7 +1712,7 @@ fn checkFunctionEffects(
     var anyGuard = false;
     if (isAsyncFunction(c, source) && !c.hir.functions[source as usize].library) {
         for (k in 0..localCount) {
-            let holds = holdsCellGuard(c, n.functions[function as usize].locals[k].typ, 0);
+            let holds = localHoldsCellGuard(c, e, n.functions[function as usize].locals[k].typ)?;
             guards.push(holds)?;
             if (holds) {
                 anyGuard = true;
@@ -1814,6 +1815,7 @@ fn checkEffects(c: borrow mut Checker, n: borrow NirProgram) -> Result<void, All
         dropEffects: Vector<DropEffect>.create(),
         round: 0,
         holdsAtomic: Vector<u32>.create(),
+        holdsGuard: Vector<u32>.create(),
         origins: Vector<Origins>.create(),
         current: none(),
         reported: Vector<EffectReport>.create(),
@@ -1898,6 +1900,16 @@ fn allocatorOperations(
 }
 
 // ---- RefCell guards live across a suspension (ADR 0084 §2.6) ----
+
+/// holdsCellGuard for a local of this type, looked into once for each type: a walk of a large type meets the types in
+/// it again along every path, and an async function's locals are of few types.
+fn localHoldsCellGuard(c: borrow Checker, e: borrow mut Effects, typ: u32) -> Result<bool, AllocError> {
+    growTo(mut e.holdsGuard, c.types.types.length, 0)?;
+    if (e.holdsGuard[typ as usize] == 0) {
+        e.holdsGuard[typ as usize] = if (holdsCellGuard(c, typ, 0)) 2 else 1;
+    }
+    return Ok(e.holdsGuard[typ as usize] == 2);
+}
 
 /// Does a value of this type hold a lib/core `CellRef` or `CellRefMut` (a RefCell guard, type-system.md §41.3): the
 /// guard itself, or a struct (a closure's environment included), enum, optional, array, box, vector or slot map holding

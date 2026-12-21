@@ -302,6 +302,7 @@ struct Checker {
     implementationsOf: Map<Word, Vector<u32>>; // c.implementations by interface entry, in order
     templatesOf: Map<Word, Vector<u32>>;       // c.implTemplates by their target's declaration, in order
     structInstances: Map<Word, Vector<u32>>;   // c.structs' instances by template, in order
+    functionInstances: Map<Word, Vector<u32>>; // c.hir.functions' generic instances, by functionInstanceKey
     enumInstances: Map<Word, Vector<u32>>;     // c.enums' instances by template, in order
     // Instances whose functions wait for a use (type-system.md §20.4, src/check/lazy_instances.cee).
     memberOwner: u32;                 // the instance whose members' types are being resolved, or none

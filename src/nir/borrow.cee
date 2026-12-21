@@ -722,12 +722,8 @@ fn closureOfEnvironment(c: borrow Checker, n: borrow NirProgram, b: borrow Borro
     if (definition == none() || !c.types.structs[definition as usize].isClosureEnvironment) {
         return none();
     }
-    for (k in 0..c.hir.functions.length) {
-        if (c.hir.functions[k].closureEnvironment == t) {
-            return truncate<u32>(k);
-        }
-    }
-    return none();
+    let function = c.types.structs[definition as usize].closureFunction;
+    return if (function != none() && c.hir.functions[function as usize].closureEnvironment == t) function else none();
 }
 
 /// A closure's body, checked: the captures through which it stores what its environment holds (HirFunction.

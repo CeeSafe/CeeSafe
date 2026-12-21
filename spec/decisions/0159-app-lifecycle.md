@@ -128,6 +128,12 @@ let folder = Directory.appData("claywind-chat")!;                   // kept from
 - **Android**: `onStop`, `onStart` and `onLowMemory`. `onStop` waits, 5 ms at a time and two seconds at most, for
   the program to take `Background` and poll or wait again; only for a program that has called `nextAppEvent`, and
   not while the program waits in a file dialog, whose picker is what stopped the activity (ADR 0158).
+  - **Found on a phone and fixed (2026-12-22)**: `onStart` comes before the system makes the activity's window
+    again, and `Foreground` was queued at `onStart`. A program draws at `Foreground`; that frame was presented with
+    no window and shown nowhere, and nothing told the program when the window came, so an app that had nothing new
+    to draw came back black. `Foreground` now waits for `onNativeWindowCreated` when `onStart` finds no window.
+    On a Moto G35 (Android 15), a CeeUI app left with Home and opened again came back black 6 times of 8 before,
+    and none of 16 after.
   - `onLowMemory` is the one memory call a NativeActivity gives without Java. The levels of `onTrimMemory`, which
     come more often, would need the runtime's Java class and are not given.
 - **`Directory.appData`**: `ceesafe_host_app_data` (`runtime/hosted/ceesafe_rt_io.c`), which makes the folder and

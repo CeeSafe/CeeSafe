@@ -13682,9 +13682,10 @@ static struct {
 
 /* The app's life (ADR 0159), under cee_android's lock: whether the activity is stopped (off the screen), whether the
    program asks for app events at all (only then is onStop held for it), and whether it has saved since the last
-   stop. */
+   stop. `returning`: the activity started again and its new window is not there yet; FOREGROUND is told when it is. */
 static struct {
     int background;
+    int returning;
     int listening;
     int saved;
     /* What the activity was told since the program last took it, in order (WindowAppEvent's numbers): a stop and a
@@ -19403,6 +19404,7 @@ static void cee_android_stop(ANativeActivity *activity) {
     (void)activity;
     pthread_mutex_lock(&cee_android.lock);
     cee_android_life.background = 1;
+    cee_android_life.returning = 0;
     cee_android_life.saved = 0;
     cee_android_told(CEE_APP_BACKGROUND);
     /* Not while the program waits in a file dialog, whose picker is what covers the activity (ADR 0158). */
@@ -19421,7 +19423,14 @@ static void cee_android_start(ANativeActivity *activity) {
     (void)activity;
     pthread_mutex_lock(&cee_android.lock);
     cee_android_life.background = 0;
-    cee_android_told(CEE_APP_FOREGROUND);
+    /* The system makes the activity's window again after this. A program draws at FOREGROUND, and a frame presented
+       before the window is there is shown nowhere: the screen stayed black until the program next had something new
+       to draw. So FOREGROUND waits for the window (cee_android_window_created). */
+    if (cee_android.window != NULL) {
+        cee_android_told(CEE_APP_FOREGROUND);
+    } else {
+        cee_android_life.returning = 1;
+    }
     pthread_mutex_unlock(&cee_android.lock);
     cee_android_wake_program();
 }
@@ -19444,6 +19453,10 @@ static void cee_android_window_created(ANativeActivity *activity, ANativeWindow 
     cee_android_read_insets(activity);
     pthread_mutex_lock(&cee_android.lock);
     cee_android.window = window;
+    if (cee_android_life.returning) {
+        cee_android_life.returning = 0;
+        cee_android_told(CEE_APP_FOREGROUND); /* the program has a window to draw in (cee_android_start) */
+    }
     pthread_mutex_unlock(&cee_android.lock);
     cee_android_wake_program();
 }

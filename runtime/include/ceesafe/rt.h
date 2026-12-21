@@ -723,8 +723,8 @@ static inline uint64_t cee_carrying_mul_add_u64(uint64_t x, uint64_t y, uint64_t
 #endif
 
 /* U32x4 and U64x2 (ADR 0333): 128-bit vectors of four u32 or two u64 lanes. GCC and clang have vector_size, whose
-   operators work lane by lane and compile to SSE2 or NEON; elsewhere a struct of lanes, with loops the compiler may
-   vectorise. Rotations and shifts take the amount modulo the lane's width. */
+   operators work lane by lane and compile to SSE2 or NEON; elsewhere a struct of lanes, aligned to 16 as the
+   vectors are, with loops the compiler may vectorise. Rotations and shifts take the amount modulo the lane's width. */
 #if defined(__GNUC__) || defined(__clang__)
 typedef uint32_t ceesafe_u32x4 __attribute__((vector_size(16)));
 typedef uint64_t ceesafe_u64x2 __attribute__((vector_size(16)));
@@ -750,8 +750,8 @@ typedef uint64_t ceesafe_u64x2 __attribute__((vector_size(16)));
         return (a >> k) | (a << ((T)(0 - k) & (W - 1)));                                                                \
     }
 #else
-typedef struct { uint32_t l[4]; } ceesafe_u32x4;
-typedef struct { uint64_t l[2]; } ceesafe_u64x2;
+typedef struct { _Alignas(16) uint32_t l[4]; } ceesafe_u32x4;
+typedef struct { _Alignas(16) uint64_t l[2]; } ceesafe_u64x2;
 #define CEE_LANES_MAP(V, N, EXPR) { V r; unsigned i; for (i = 0; i < N; i++) { r.l[i] = (EXPR); } return r; }
 #define CEE_LANES(V, T, N, W)                                                                                         \
     static inline V V##_of(const T *e) CEE_LANES_MAP(V, N, e[i])                                                       \

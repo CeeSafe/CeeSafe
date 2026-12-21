@@ -1,0 +1,24 @@
+// `U32x4` and `U64x2` (ADR 0333, type-system.md §6): `fromBits` and `toBits` against `CU8x16.bytes()`.
+
+fn main() {
+    var bytes: [u8; 16] = [0; 16];
+    for (i in 0..16) {
+        bytes[i] = truncate<u8>(i * 17 + 3);
+    }
+    let bits = CU8x16.of(bytes);
+    let w = U32x4.fromBits(bits).lanes();
+    let q = U64x2.fromBits(bits).lanes();
+    Console.writeLine(w[0] == 0x3625_1403 && w[3] == 0x02F1_E0CF);
+    Console.writeLine(q[1] == 0x02F1_E0CF_BEAD_9C8B);
+    let back = U32x4.fromBits(bits).toBits().bytes();
+    let back64 = U64x2.fromBits(bits).toBits().bytes();
+    var same = true;
+    for (i in 0..16) {
+        same = same && back[i] == bytes[i] && back64[i] == bytes[i];
+    }
+    Console.writeLine(same);
+}
+
+// expect-stdout: true
+// expect-stdout: true
+// expect-stdout: true

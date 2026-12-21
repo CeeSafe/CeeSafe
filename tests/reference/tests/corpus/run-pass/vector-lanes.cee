@@ -1,7 +1,8 @@
 // `U32x4` and `U64x2` (ADR 0333, type-system.md §6): every operation against the integer methods lane by lane, on
 // corner lanes (0, 1, the maximum, the top bit alone) and random ones, with every rotation and shift amount from 0
-// to past twice the width; `fromBits` and `toBits` against `CU8x16.bytes()`; constant vectors; a struct and an array
-// of vectors; ChaCha20's quarter round on four blocks, whose expected lanes were computed in Python.
+// to past twice the width; constant vectors; a struct and an array of vectors; ChaCha20's quarter round on four
+// blocks, whose expected lanes were computed in Python. MSVC builds it too (windows.yml), so `fromBits` and `toBits`,
+// whose `CU8x16` it refuses (ADR 0308), are in vector-bits.cee.
 
 fn next(state: borrow mut u64) -> u64 {
     var x = *state;
@@ -140,23 +141,6 @@ fn main() {
     }
     Console.writeLine(wrong);
 
-    var bytes: [u8; 16] = [0; 16];
-    for (i in 0..16) {
-        bytes[i] = truncate<u8>(i * 17 + 3);
-    }
-    let bits = CU8x16.of(bytes);
-    let w = U32x4.fromBits(bits).lanes();
-    let q = U64x2.fromBits(bits).lanes();
-    Console.writeLine(w[0] == 0x3625_1403 && w[3] == 0x02F1_E0CF);
-    Console.writeLine(q[1] == 0x02F1_E0CF_BEAD_9C8B);
-    let back = U32x4.fromBits(bits).toBits().bytes();
-    let back64 = U64x2.fromBits(bits).toBits().bytes();
-    var same = true;
-    for (i in 0..16) {
-        same = same && back[i] == bytes[i] && back64[i] == bytes[i];
-    }
-    Console.writeLine(same);
-
     Console.writeLine(ONES.wrappingAdd(ONES).lanes()[3]);
     Console.writeLine(MIXED.lanes()[0]);
     Console.writeLine(MIXED.lanes()[1]);
@@ -210,9 +194,6 @@ fn main() {
 }
 
 // expect-stdout: 0
-// expect-stdout: true
-// expect-stdout: true
-// expect-stdout: true
 // expect-stdout: 2
 // expect-stdout: 249
 // expect-stdout: 252

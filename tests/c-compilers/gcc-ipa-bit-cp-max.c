@@ -4,8 +4,9 @@
  * `inner`. This run takes the call with 30000, so it must print 30000. GCC 15.2 and a GCC 16 snapshot (20260322),
  * x86-64, print 0 at -O2, -O3 and -Os: -fipa-bit-cp takes every bit of `middle`'s parameter for zero, though the value
  * ranges in the same dump (-fdump-ipa-cp-details) are right. -O1 and -fno-ipa-bit-cp print 30000, and so do GCC 13.4
- * and 14.3. rt.h turns the pass off (spec/c-backend.md 1.1): when this prints 30000 under plain -O2 on every GCC from
- * 15 on that ceesafec supports, the workaround can go.
+ * and 14.3. It is GCC's PR 128092 (https://gcc.gnu.org/bugzilla/show_bug.cgi?id=128092), fixed in 17 by r17-7401 and
+ * not yet in 15 or 16 (2026-12-21). rt.h turns the pass off (spec/c-backend.md 1.1): when this prints 30000 under
+ * plain -O2 on every GCC from 15 on that ceesafec supports, the workaround can go.
  *
  *   gcc -std=c11 -O2 gcc-ipa-bit-cp-max.c && ./a.out
  */

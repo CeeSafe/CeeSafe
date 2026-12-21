@@ -1035,6 +1035,35 @@ fn finishLateTypes(c: borrow mut Checker) -> Result<void, AllocError> {
     return Ok();
 }
 
+/// Where `functionInstances` keeps the instances of generic function `g` with `arguments`. Two instances may share a
+/// key, so what is found there is compared.
+fn functionInstanceKey(g: u32, arguments: Slice<u32>) -> Word {
+    var hash = g as u64;
+    for (a in arguments) {
+        hash = (hash ^ (a as u64)).wrappingMul(0x9E3779B97F4A7C15);
+        hash = hash ^ (hash >> 32);
+    }
+    return Word { value: hash };
+}
+
+/// The instance of generic function `g` with `arguments`, or none. The first in c.hir.functions, where one made while
+/// the same one was being declared left two. (A scan of every function was quadratic in the instances.)
+fn knownFunctionInstance(c: borrow Checker, g: u32, arguments: Slice<u32>) -> u32 {
+    var first = none();
+    match (c.functionInstances.get(functionInstanceKey(g, arguments))) {
+        Some(list) => {
+            for (k in list.view()) {
+                let f = borrow c.hir.functions[k as usize];
+                if (k < first && f.genericEntry == g && sameTypes(c, f.typeArguments, arguments)) {
+                    first = k;
+                }
+            }
+        }
+        null => {}
+    }
+    return first;
+}
+
 /// The instantiation of a generic function with `arguments` (InstantiateFunction, §20.4); none after N0266.
 fn instantiateFunction(c: borrow mut Checker, g: u32, arguments: Slice<u32>, span: Span) -> Result<u32, AllocError> {
     let entry = c.genericFunctions[g as usize];
@@ -1044,11 +1073,9 @@ fn instantiateFunction(c: borrow mut Checker, g: u32, arguments: Slice<u32>, spa
     var parameterTypes = Vector<u32>.create();
     listTypes(c, entry.parameters, mut parameterTypes)?;
     checkBounds(c, parameterTypes.view(), arguments, span)?;
-    for (k in 0..c.hir.functions.length) {
-        let f = borrow c.hir.functions[k];
-        if (f.genericEntry == g && sameTypes(c, f.typeArguments, arguments)) {
-            return Ok(truncate<u32>(k));
-        }
+    let known = knownFunctionInstance(c, g, arguments);
+    if (known != none()) {
+        return Ok(known);
     }
     let decl = c.front.ast.functions[entry.syntax as usize];
     let symbol = c.front.ast.idents[decl.name as usize].symbol;
@@ -1098,6 +1125,7 @@ fn instantiateFunction(c: borrow mut Checker, g: u32, arguments: Slice<u32>, spa
     c.hir.functions[instance as usize].siteStart = span.start;
     c.hir.functions[instance as usize].siteEnd = span.end;
     c.hir.functions[instance as usize].genericEntry = g;
+    addInstanceAt(mut c.functionInstances, functionInstanceKey(g, arguments), instance)?;
     return Ok(instance);
 }
 
@@ -1767,8 +1795,10 @@ fn instancesOf(map: borrow Map<Word, Vector<u32>>, template: u32) -> Result<Vect
     return Ok(out);
 }
 
-fn addInstance(map: borrow mut Map<Word, Vector<u32>>, template: u32, index: u32) -> Result<void, AllocError> {
-    let key = Word { value: template as u64 };
+fn addInstance(map: borrow mut Map<Word, Vector<u32>>, template: u32, index: u32) -> Result<void, AllocError> =>
+    addInstanceAt(map, Word { value: template as u64 }, index);
+
+fn addInstanceAt(map: borrow mut Map<Word, Vector<u32>>, key: Word, index: u32) -> Result<void, AllocError> {
     match (map.getMut(key)) {
         Some(list) => {
             list.push(index)?;

@@ -589,7 +589,7 @@ fn specialisedClosures(
     bindings: borrow Vector<u64>,
 ) -> Result<Vector<u32>, AllocError> {
     var s = Specialiser {
-        originals: Vector<u32>.create(),
+        originals: Vector<u32>.create(), // empty: no callee is specialised
         variants: Vector<PendingVariant>.create(),
         work: 0,
         counts: Vector<u32>.create(),
@@ -598,10 +598,6 @@ fn specialisedClosures(
         unstable: Vector<bool>.create(), // every field unstable: no field facts
         returns: Vector<ReturnFacts>.create(),
     };
-    for (k in 0..c.hir.functions.length) {
-        s.originals.push(none())?;
-        s.counts.push(0)?;
-    }
     s.paths.push(Vector<u32>.create())?;
     let none0 = Vector<NirFunction>.create();
     let analysis = closureAnalysis(c, n, mut s, none0, function, bindings)?;
@@ -734,7 +730,8 @@ fn callBindings(
     arguments: Range,
 ) -> Result<Vector<u64>, AllocError> {
     var bindings = Vector<u64>.create();
-    if (s.originals[callee as usize] == none() || c.hir.functions[callee as usize].isDynMethod) {
+    if ((callee as usize) >= s.originals.length ||
+        s.originals[callee as usize] == none() || c.hir.functions[callee as usize].isDynMethod) {
         return Ok(bindings);
     }
     let parameters = borrow original[s.originals[callee as usize] as usize].locals;

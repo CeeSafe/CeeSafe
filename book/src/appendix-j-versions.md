@@ -25,10 +25,11 @@ A package can state the oldest compiler it builds with, as `ceesafec = ">=0.42.0
 compiler then refuses it with a message that names the version it needs.
 [Dependencies and the lock file](./ch07-04-dependencies) covers that line.
 
-## Releases 0.25.0 to 0.95.115
+## Releases 0.25.0 to 0.95.116
 
 | Release | Date | Added | Sections |
 |---|---|---|---|
+| 0.95.116 | 2026-12-21 | Only a fix. With MSVC's `cl`, a program with an array or a struct of `U32x4` or `U64x2` values builds: the C type had the alignment of one lane instead of 16, and `cl` stopped with C2338, `ceesafec layout` (ADR 0333 §2.3). gcc and clang were not affected. Found by CeeDocker. | — |
 | 0.95.115 | 2026-12-20 | `ceesafec fmt` writes an interface's region parameters as a struct's, `interface Modified<region r> {`, where 0.95.114 spaced them as loose tokens (ADR 0427 §6). Found by CeeUI, whose views take their modifiers from such an interface. | — |
 | 0.95.114 | 2026-12-20 | Six changes asked for by CeeUI. A parameter may have a default value, `fn overlay(alignment: Alignment = Alignment.Center, content: …)`, a constant that a call leaving it out passes, through an interface's method too (ADR 0428, N0373). An interface may take region parameters, `interface Modified<region r>`, so a view's modifiers can be one default method each rather than a copy in every view (ADR 0427). `String.truncate` and `String.popChar`, wiping what they give up in a `String<SecretHeap>` (ADR 0426). A local's C name holds only what a C identifier may, so `VStack { … }.leading();` without `@builder`, which passed `ceesafec check`, now compiles in C too (ADR 0425). `window.modifiers()` gives the modifiers held at a pointer button or wheel event, for Shift-click and Command-click (ADR 0429). `WindowAccessRole.Dialog` is a modal container a screen reader stays in (ADR 0430). | — |
 | 0.95.113 | 2026-12-19 | Five fixes found by CeeUI. A `for` loop that only repeats names no variable, `for (_ in 0..3)` (ADR 0421). A field may be written beside one that was moved out, `let n = v.name; v.look.id = 3;` (ADR 0422). A closure inside a closure captures the fields it names, so `hold(mut app.shown) { twice { app.count += 1; } }` checks (ADR 0423). An enum lends a region as a struct does, so a block kept in an enum variant is drawn into the `Ui` beside it (ADR 0424). `mut` on an argument that is already a `(borrow mut T)?` is N0249, with its fix, where ceesafec stopped (ADR 0420). | — |

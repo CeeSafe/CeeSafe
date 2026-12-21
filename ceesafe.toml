@@ -2,6 +2,9 @@
 name = "ceesafe"
 version = "0.1.0"
 kind = "executable"
+# No test directory of @test functions (the default is "tests"): tests/ holds the corpus and fixtures, many of them
+# wrong on purpose, which tools/run_corpus.py and the contract suite run.
+tests = []
 
 [dependencies]
 

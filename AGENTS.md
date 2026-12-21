@@ -96,7 +96,8 @@ compiler built from the tree (`ceesafec` is not on `PATH` here).
 ## Building ceesafec
 
 - Sources are `.cee` files under `src/`, the manifest is `ceesafe.toml`: `out/ceesafec check`,
-  `out/ceesafec build -o out/ceesafec`.
+  `out/ceesafec build -o out/ceesafec`. `check` covers `src/` only and must report no errors: `tests/` holds the corpus
+  and fixtures, many of them wrong on purpose, so `ceesafe.toml` names no test directory (`tests = []`).
 - From a fresh checkout, get a first ceesafec with `tools/bootstrap_release.sh STAGE0`, where STAGE0 is a released
   ceesafec (`bootstrap/reference.md`, "Release stage 0"; Decision 0009). Keep a known good `out/ceesafec` before
   changing the compiler, so a broken build can be rebuilt by the previous one.

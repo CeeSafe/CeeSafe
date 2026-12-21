@@ -180,7 +180,7 @@ depends on a lane's value to choose what to do, on any target. They are fit for 
   Apple clang, gcc 12 and clang 14.
 - **Deviations:** none from §2. The MSVC branch is compiled only with GCC and clang forced onto it; MSVC itself (the
   Windows VM) is not built. §5's evidence rerun in ceetls waits for the release.
-- **Corrected 2026-12-21, on MSVC:** the struct of lanes lacked §2.3's alignment to 16, so `cl` refused every program
+- **Corrected 2026-12-21, on MSVC (released in 0.95.116):** the struct of lanes lacked §2.3's alignment to 16, so `cl` refused every program
   with an array or a struct of vectors (C2338, `ceesafec layout: alignof([U32x4; 16])`), ceetls's ChaCha20 among them;
   CeeDocker found it. The struct's lanes now have `_Alignas(16)`. The forced branch had not shown it, as its programs were
   C ones without the layout assertions. `run-pass/vector-lanes.cee` is built with `cl` by windows.yml; its

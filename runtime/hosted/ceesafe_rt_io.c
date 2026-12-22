@@ -237,12 +237,20 @@ static ssize_t cee_cosmo_pwrite(int fd, const void *bytes, size_t length, off_t 
 }
 #define pread cee_cosmo_pread
 #define pwrite cee_cosmo_pwrite
-/* No truncate at all (CosmoOS has no such system call): a file's length is set by writing it. */
+/* A file's length (ADR 0432 §2.6): CosmoOS's ftruncate where its headers have the call (SYS_ftruncate, 122), and
+   EOPNOTSUPP on a kernel from before it, or built against headers from before it: there a file's length is set by
+   writing it. */
 static int cee_cosmo_ftruncate(int fd, off_t length) {
+#if defined(SYS_ftruncate)
+    int r = (ftruncate)(fd, length);
+    if (r != 0 && errno == ENOSYS) errno = EOPNOTSUPP;
+    return r;
+#else
     (void)fd;
     (void)length;
     errno = EOPNOTSUPP;
     return -1;
+#endif
 }
 #define ftruncate cee_cosmo_ftruncate
 #else
@@ -5645,29 +5653,133 @@ void ceesafe_host_map_fence(void) {
  * on Windows) or ends it (`kill` 1: SIGKILL; TerminateProcess). The caller never signals a child whose exit it has.
  * ceesafe_host_child_forget ends the caller's hold: with `ended` 0 the child may still run, and POSIX keeps its id to
  * reap it at a later start or poll of any child, so it is no zombie for the parent's life; Windows closes the handle.
- * CosmoOS has none of these: EOPNOTSUPP. */
-#if defined(COSMO_AF_INET) || defined(CEE_COSMOOS)
-int64_t ceesafe_host_child_start(void const *arguments, uint64_t count, uint32_t streams, uint64_t *handle) {
-    (void)arguments; (void)count; (void)streams; (void)handle;
-    return -(int64_t)EOPNOTSUPP;
+ * CosmoOS (ADR 0432): all but the handover and a child's own environment. */
+#if !defined(_WIN32)
+#include <signal.h>
+/* The children whose ChildProcess was dropped while they ran: reaped when they have ended, at a later start or poll.
+   A spin lock (ceesafe_atomic_*): the list is short and each hold is a few loads. More than it holds are left to the
+   system, which takes a process's zombies when the process ends. */
+#define CEE_FORGOTTEN_CHILDREN 256u
+static uint32_t cee_forgotten_lock;
+static pid_t cee_forgotten[CEE_FORGOTTEN_CHILDREN];
+static uint32_t cee_forgotten_count;
+
+static void cee_forgotten_reap(pid_t add) {
+    while (ceesafe_atomic_cas_u32(&cee_forgotten_lock, 0u, 1u) != 0u) {
+    }
+    uint32_t kept = 0;
+    for (uint32_t i = 0; i < cee_forgotten_count; i++) {
+        int status = 0;
+        pid_t waited = waitpid(cee_forgotten[i], &status, WNOHANG);
+        if (waited == 0) cee_forgotten[kept++] = cee_forgotten[i]; /* it still runs */
+    }
+    cee_forgotten_count = kept;
+    if (add > 0 && cee_forgotten_count < CEE_FORGOTTEN_CHILDREN) cee_forgotten[cee_forgotten_count++] = add;
+    ceesafe_atomic_store_u32(&cee_forgotten_lock, 0u);
 }
+
+#endif
+
+#if defined(COSMO_AF_INET) || defined(CEE_COSMOOS)
+/* CosmoOS (ADR 0432). A child is given exactly the handles it is told of (its libc's spawn.h), so nothing of the
+   parent's is inherited but the three streams: no close-on-exec is needed, and a pipe's other end is the parent's
+   alone. Nothing is handed over (ADR 0173) and a child's environment is its parent's (spawnvp takes none, as
+   Process.run there: ADR 0258 §2.5): EOPNOTSUPP for either. A write to a pipe nobody reads is EPIPE: the kernel
+   raises no signal for it. */
 int64_t ceesafe_host_child_start_with(void const *arguments, uint64_t count, uint32_t streams, const uint64_t *handles,
                                     const uint8_t *kinds, uint32_t handed, void const *environment_texts,
                                     uint8_t const *environment_kinds, uint64_t changes, uint32_t clear,
                                     uint64_t *handle, uint64_t *pipes) {
-    (void)arguments; (void)count; (void)streams; (void)handles; (void)kinds; (void)handed; (void)handle;
-    (void)environment_texts; (void)environment_kinds; (void)changes; (void)clear; (void)pipes;
-    return -(int64_t)EOPNOTSUPP;
+    (void)handles; (void)kinds; (void)environment_texts; (void)environment_kinds;
+    const cee_str *texts = (const cee_str *)arguments;
+    if (count == 0u || count > 4097u || handle == NULL) return -(int64_t)EINVAL;
+    if (handed != 0u || changes != 0u || clear != 0u) return -(int64_t)EOPNOTSUPP;
+    cee_forgotten_reap(0);
+    char **argv = (char **)ceesafe_alloc((size_t)(count + 1u) * sizeof(char *), CEE_ALLOC_SYSTEM);
+    if (argv == NULL) return -(int64_t)ENOMEM;
+    int32_t error = 0;
+    uint64_t made = 0;
+    for (; made < count; made++) {
+        argv[made] = ceesafe_c_string(texts[made], &error);
+        if (argv[made] == NULL) break;
+    }
+    /* For each stream: the child's handle (`given`), and the two this process closes or keeps. */
+    int piped[3][2] = {{-1, -1}, {-1, -1}, {-1, -1}};
+    int nothing[3] = {-1, -1, -1};
+    struct spawn_handle map[3];
+    for (int which = 0; error == 0 && which < 3; which++) {
+        uint32_t kind = (streams >> (2 * which)) & 3u;
+        int given = which;
+        if (kind == 1u) {
+            nothing[which] = open("/dev/null", which == 0 ? O_RDONLY : O_WRONLY);
+            if (nothing[which] < 0) error = errno;
+            given = nothing[which];
+        } else if (kind == 2u) {
+            if (pipes == NULL || pipe(piped[which]) != 0) error = pipes == NULL ? EINVAL : errno;
+            given = which == 0 ? piped[0][0] : piped[which][1];
+        } else if (kind != 0u) {
+            error = EINVAL;
+        }
+        map[which].child = which;
+        map[which].parent = given;
+        map[which].rights = 0u;
+        map[which].pad = 0u;
+    }
+    int64_t result;
+    if (error != 0) {
+        result = -(int64_t)error;
+    } else {
+        argv[count] = NULL;
+        (void)fflush(stdout);
+        pid_t pid = spawnvp(argv[0], (const char *const *)argv, map, 3);
+        if (pid < 0) {
+            result = -(int64_t)errno;
+        } else {
+            *handle = (uint64_t)pid;
+            result = (int64_t)pid;
+        }
+    }
+    /* The child has its ends now (or never will): this process keeps its own only when the child started. */
+    for (int which = 0; which < 3; which++) {
+        if (nothing[which] >= 0) (void)close(nothing[which]);
+        if (piped[which][0] < 0) {
+            if (pipes != NULL) pipes[which] = UINT64_MAX;
+            continue;
+        }
+        int child_end = which == 0 ? piped[0][0] : piped[which][1];
+        int parent_end = which == 0 ? piped[0][1] : piped[which][0];
+        (void)close(child_end);
+        if (result < 0) {
+            (void)close(parent_end);
+            pipes[which] = UINT64_MAX;
+        } else {
+            pipes[which] = (uint64_t)parent_end;
+        }
+    }
+    for (uint64_t i = 0; i < made; i++) ceesafe_free(argv[i], CEE_ALLOC_SYSTEM);
+    ceesafe_free(argv, CEE_ALLOC_SYSTEM);
+    return result;
+}
+int64_t ceesafe_host_child_start(void const *arguments, uint64_t count, uint32_t streams, uint64_t *handle) {
+    return ceesafe_host_child_start_with(arguments, count, streams, NULL, NULL, 0u, NULL, NULL, 0u, 0u, handle, NULL);
 }
 int64_t ceesafe_host_pipe_read(uint64_t end, uint8_t *buffer, uint64_t capacity) {
-    (void)end; (void)buffer; (void)capacity;
-    return -(int64_t)EOPNOTSUPP;
+    size_t asked = capacity > (uint64_t)0x40000000u ? (size_t)0x40000000u : (size_t)capacity;
+    ssize_t got;
+    do {
+        got = read((int)end, buffer, asked);
+    } while (got < 0 && errno == EINTR);
+    return got < 0 ? -(int64_t)errno : (int64_t)got;
 }
 int64_t ceesafe_host_pipe_write(uint64_t end, uint8_t const *bytes, uint64_t length) {
-    (void)end; (void)bytes; (void)length;
-    return -(int64_t)EOPNOTSUPP;
+    size_t asked = length > (uint64_t)0x40000000u ? (size_t)0x40000000u : (size_t)length;
+    ssize_t put;
+    do {
+        put = write((int)end, bytes, asked);
+    } while (put < 0 && errno == EINTR);
+    return put < 0 ? -(int64_t)errno : (int64_t)put;
 }
-void ceesafe_host_pipe_close(uint64_t end) { (void)end; }
+void ceesafe_host_pipe_close(uint64_t end) { (void)close((int)end); }
 int64_t ceesafe_host_handover_hold(uint32_t kind, uint64_t handle) { (void)kind; (void)handle; return -(int64_t)EOPNOTSUPP; }
 void ceesafe_host_handover_release(uint32_t kind, uint64_t held) { (void)kind; (void)held; }
 int64_t ceesafe_host_handover_shutdown(uint64_t held) { (void)held; return -(int64_t)EOPNOTSUPP; }
@@ -5676,11 +5788,69 @@ int64_t ceesafe_host_inherited_take(uint32_t place, uint32_t kind, uint64_t *out
     (void)place; (void)kind; (void)out;
     return -(int64_t)ENOENT;
 }
-int64_t ceesafe_host_child_poll(uint64_t handle, uint32_t wait) { (void)handle; (void)wait; return -(int64_t)EOPNOTSUPP; }
-int64_t ceesafe_host_child_signal(uint64_t handle, uint32_t kill_it) { (void)handle; (void)kill_it; return -(int64_t)EOPNOTSUPP; }
-void ceesafe_host_child_forget(uint64_t handle, uint32_t ended) { (void)handle; (void)ended; }
-int64_t ceesafe_host_pid(void) { return 0; }
-int64_t ceesafe_host_executable(uint8_t *buffer, uint64_t capacity) { (void)buffer; (void)capacity; return -(int64_t)EOPNOTSUPP; }
+/* An ended child's status is its exit status below 128, and 128 + the signal that ended it from there (CosmoOS's
+   sys/wait.h): an exit status of 128 or more is not told from a signal. */
+int64_t ceesafe_host_child_poll(uint64_t handle, uint32_t wait) {
+    cee_forgotten_reap(0);
+    int status = 0;
+    pid_t waited;
+    do {
+        waited = waitpid((pid_t)handle, &status, wait != 0u ? 0 : WNOHANG);
+    } while (waited < 0 && errno == EINTR);
+    if (waited < 0) return -(int64_t)errno;
+    if (waited == 0) return 0;
+    if (WIFEXITED(status)) return (int64_t)(((uint64_t)1u << 32) | (uint64_t)(uint32_t)WEXITSTATUS(status));
+    return (int64_t)(((uint64_t)2u << 32) | (uint64_t)(uint32_t)WTERMSIG(status));
+}
+int64_t ceesafe_host_child_signal(uint64_t handle, uint32_t kill_it) {
+    return kill((pid_t)handle, kill_it != 0u ? SIGKILL : SIGTERM) == 0 ? 0 : -(int64_t)errno;
+}
+void ceesafe_host_child_forget(uint64_t handle, uint32_t ended) {
+    if (ended == 0u) cee_forgotten_reap((pid_t)handle);
+}
+int64_t ceesafe_host_pid(void) { return (int64_t)getpid(); }
+
+/* `text` into `buffer`: its length, or ENAMETOOLONG. */
+static int64_t cee_cosmo_path_out(const char *text, uint8_t *buffer, uint64_t capacity) {
+    uint64_t n = (uint64_t)strlen(text);
+    if (n > capacity) return -(int64_t)ENAMETOOLONG;
+    memcpy(buffer, text, (size_t)n);
+    return (int64_t)n;
+}
+/* CosmoOS names no process's program (no /proc/self/exe): it is found as the system found it, from the first
+   argument. A path is taken as it is, under the directory the process is in now when it is relative; a bare name is
+   looked for on PATH. So the answer is right while the program has not changed its directory before asking with a
+   relative first argument, and links in it are not followed (ADR 0432 §2.4). */
+int64_t ceesafe_host_executable(uint8_t *buffer, uint64_t capacity) {
+    if (ceesafe_atomic_load_u32(&ceesafe_argc) == 0u) return -(int64_t)ENOENT;
+    const char *name = (const char *)ceesafe_argv[0];
+    char found[4096];
+    if (name[0] == '/') return cee_cosmo_path_out(name, buffer, capacity);
+    if (name[0] == '\0') return -(int64_t)ENOENT;
+    if (strchr(name, '/') != NULL) {
+        if (getcwd(found, sizeof found) == NULL) return -(int64_t)errno;
+        size_t at = strlen(found);
+        if (at + 1u + strlen(name) + 1u > sizeof found) return -(int64_t)ENAMETOOLONG;
+        if (at == 0u || found[at - 1u] != '/') found[at++] = '/';
+        memcpy(found + at, name, strlen(name) + 1u);
+        return cee_cosmo_path_out(found, buffer, capacity);
+    }
+    const char *path = getenv("PATH");
+    if (path == NULL || path[0] == '\0') path = "/bin:/usr/bin";
+    while (*path != '\0') {
+        const char *end = strchr(path, ':');
+        size_t length = end != NULL ? (size_t)(end - path) : strlen(path);
+        if (length != 0u && length + 1u + strlen(name) + 1u <= sizeof found) {
+            memcpy(found, path, length);
+            found[length] = '/';
+            memcpy(found + length + 1u, name, strlen(name) + 1u);
+            if (access(found, X_OK) == 0) return cee_cosmo_path_out(found, buffer, capacity);
+        }
+        path += length;
+        if (*path == ':') path++;
+    }
+    return -(int64_t)ENOENT;
+}
 int64_t ceesafe_host_name(uint8_t *buffer, uint64_t capacity) { (void)buffer; (void)capacity; return -(int64_t)EOPNOTSUPP; }
 #elif defined(_WIN32)
 /* ---- What a child is handed, Windows (ADR 0173; the POSIX half below says what each function does) ----
@@ -6132,35 +6302,12 @@ int64_t ceesafe_host_name(uint8_t *buffer, uint64_t capacity) {
     return (int64_t)n;
 }
 #else
-#include <signal.h>
 #include <sys/utsname.h> /* uname, for the host name (ADR 0347) */
 #if defined(__APPLE__)
 #include <mach-o/dyld.h>
 #elif defined(__FreeBSD__)
 #include <sys/sysctl.h>
 #endif
-
-/* The children whose ChildProcess was dropped while they ran: reaped when they have ended, at a later start or poll.
-   A spin lock (ceesafe_atomic_*): the list is short and each hold is a few loads. More than it holds are left to the
-   system, which takes a process's zombies when the process ends. */
-#define CEE_FORGOTTEN_CHILDREN 256u
-static uint32_t cee_forgotten_lock;
-static pid_t cee_forgotten[CEE_FORGOTTEN_CHILDREN];
-static uint32_t cee_forgotten_count;
-
-static void cee_forgotten_reap(pid_t add) {
-    while (ceesafe_atomic_cas_u32(&cee_forgotten_lock, 0u, 1u) != 0u) {
-    }
-    uint32_t kept = 0;
-    for (uint32_t i = 0; i < cee_forgotten_count; i++) {
-        int status = 0;
-        pid_t waited = waitpid(cee_forgotten[i], &status, WNOHANG);
-        if (waited == 0) cee_forgotten[kept++] = cee_forgotten[i]; /* it still runs */
-    }
-    cee_forgotten_count = kept;
-    if (add > 0 && cee_forgotten_count < CEE_FORGOTTEN_CHILDREN) cee_forgotten[cee_forgotten_count++] = add;
-    ceesafe_atomic_store_u32(&cee_forgotten_lock, 0u);
-}
 
 /* ---- What a child is handed (ADR 0173; type-system.md §26.18) ----
  * The parent lists up to CEE_HANDOVER_PLACES descriptors, each with its kind (1 a TCP listener, 2 a UDP socket,
@@ -9606,10 +9753,11 @@ int64_t ceesafe_async_vsock_name(int32_t fd, uint32_t peer, uint32_t *cid, uint3
 }
 #endif
 
-/* ---- Unix domain sockets (ADR 0298): AF_UNIX stream sockets for tasks, named by a path. POSIX; on Windows and
-   CosmoOS every call fails with EAFNOSUPPORT (IoError.Unsupported) for now (ADR 0298 §6). Accept, read, write,
+/* ---- Unix domain sockets (ADR 0298): AF_UNIX stream sockets for tasks, named by a path. POSIX, and CosmoOS
+   for the stream sockets (ADR 0432: the datagram sockets are EAFNOSUPPORT there); on Windows
+   every call fails with EAFNOSUPPORT (IoError.Unsupported) for now (ADR 0298 §6). Accept, read, write,
    shutdown, close and the connection check are TCP's own calls on the descriptor, which never look at its family. ---- */
-#if !defined(_WIN32) && !defined(CEE_COSMOOS)
+#if !defined(_WIN32)
 #include <sys/un.h>
 
 /* `path` (`length` bytes, no terminator) as a sockaddr_un, its size in `size`: 0, or EINVAL for an empty path, one
@@ -9633,6 +9781,15 @@ static int cee_unix_address(struct sockaddr_un *a, const uint8_t *path, uint64_t
 static int cee_unix_socket(void) {
     int fd = socket(AF_UNIX, SOCK_STREAM, 0);
     if (fd < 0) return -1;
+#if defined(CEE_COSMOOS) /* no fcntl; a child has only the handles it is given; no SIGPIPE is raised */
+    if (!cee_nonblocking(fd)) {
+        int failed = errno;
+        (void)ceesafe_fd_close(fd);
+        errno = failed;
+        return -1;
+    }
+    return fd;
+#else
     int flags = fcntl(fd, F_GETFL, 0);
     if (flags < 0 || fcntl(fd, F_SETFL, flags | O_NONBLOCK) != 0 || fcntl(fd, F_SETFD, FD_CLOEXEC) != 0) {
         int failed = errno;
@@ -9645,6 +9802,7 @@ static int cee_unix_socket(void) {
     (void)setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof one);
 #endif
     return fd;
+#endif
 }
 
 /* A socket bound to `path` and listening (`backlog`, 0: SOMAXCONN): the descriptor, or a negated errno (EADDRINUSE
@@ -9692,7 +9850,7 @@ int64_t ceesafe_async_unix_connect(const uint8_t *path, uint64_t length) {
 /* The effective user id of the process at the other end of `fd`, when it connected: 0 with `*user` written, or a
    negated errno. */
 int64_t ceesafe_async_unix_peer_user(int32_t fd, uint32_t *user) {
-#if defined(__linux__)
+#if defined(__linux__) || defined(CEE_COSMOOS) /* CosmoOS has Linux's SO_PEERCRED and ucred */
     struct ucred c;
     socklen_t size = (socklen_t)sizeof c;
     if (getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &c, &size) < 0) return -(int64_t)errno;
@@ -9717,6 +9875,7 @@ int64_t ceesafe_async_unix_unlink(const uint8_t *path, uint64_t length) {
     return 0;
 }
 
+#if !defined(CEE_COSMOOS)
 /* ---- Unix datagram sockets (ADR 0347): AF_UNIX SOCK_DGRAM, a datagram sent whole or not at all. Sending on a
    connected one is ceesafe_async_send's call; these make, connect, send to a path and receive. ---- */
 
@@ -9790,6 +9949,38 @@ int64_t ceesafe_async_unix_recv(int32_t fd, uint8_t *buffer, uint64_t length, ui
     *truncated = (m.msg_flags & MSG_TRUNC) != 0 ? 1u : 0u;
     return (int64_t)n;
 }
+#else
+int64_t ceesafe_async_unix_datagram(const uint8_t *path, uint64_t length) {
+    (void)path;
+    (void)length;
+    return -(int64_t)EAFNOSUPPORT;
+}
+
+int64_t ceesafe_async_unix_datagram_connect(int32_t fd, const uint8_t *path, uint64_t length) {
+    (void)fd;
+    (void)path;
+    (void)length;
+    return -(int64_t)EAFNOSUPPORT;
+}
+
+int64_t ceesafe_async_unix_send_to(int32_t fd, const uint8_t *bytes, uint64_t length, const uint8_t *path,
+                                   uint64_t path_length) {
+    (void)fd;
+    (void)bytes;
+    (void)length;
+    (void)path;
+    (void)path_length;
+    return -(int64_t)EAFNOSUPPORT;
+}
+
+int64_t ceesafe_async_unix_recv(int32_t fd, uint8_t *buffer, uint64_t length, uint32_t *truncated) {
+    (void)fd;
+    (void)buffer;
+    (void)length;
+    *truncated = 0u;
+    return -(int64_t)EAFNOSUPPORT;
+}
+#endif
 #else
 int64_t ceesafe_async_unix_listen(const uint8_t *path, uint64_t length, uint32_t backlog) {
     (void)path;

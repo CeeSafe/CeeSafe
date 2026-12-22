@@ -5673,7 +5673,9 @@ void ceesafe_chan_unpark(void *channel, void *wait) {
  * so the child gets back what the signals did before (a request ends it), a pipe of its own when it subscribes, and
  * may subscribe for itself. The parent's ProcessSignals value, copied into the child with the rest, is dead there:
  * unsubscribing names the channel, so dropping it in the child ends nothing.
- * CosmoOS has no signals: a subscription is EOPNOTSUPP there. Hosted only. */
+ * CosmoOS (ADR 0432) is as POSIX, with what it lacks left out: no process is made by fork there, and a pipe's end
+ * cannot be made non-blocking, so the thread reads the pipe a byte at a time and a handler writes only when it set the
+ * first bit since the thread last took them: the pipe never fills. Hosted only. */
 #if !defined(CEE_FREESTANDING)
 #define CEE_SIGNAL_INTERRUPT 1u
 #define CEE_SIGNAL_TERMINATE 2u
@@ -5684,7 +5686,6 @@ void ceesafe_chan_unpark(void *channel, void *wait) {
 #define CEE_SIGNAL_USER2 5u      /* SIGUSR2 */
 #define CEE_SIGNAL_USER2_BIT 16u
 
-#if !defined(CEE_COSMOOS)
 static uint32_t cee_signal_lock; /* a spin lock (ceesafe_atomic_*): the subscription's start and end, and a send */
 static void *cee_signal_channel; /* the subscription's channel, with a count of its own; NULL when there is none */
 
@@ -5705,16 +5706,8 @@ static void cee_signal_send(void *channel, uint32_t which) {
         ceesafe_chan_end_send(channel);
     }
 }
-#endif
 
-#if defined(CEE_COSMOOS)
-int64_t ceesafe_signal_subscribe(void *channel) {
-    (void)channel;
-    return -(int64_t)EOPNOTSUPP;
-}
-
-void ceesafe_signal_unsubscribe(void *channel) { (void)channel; }
-#elif defined(_WIN32)
+#if defined(_WIN32)
 static BOOL WINAPI cee_signal_handler(DWORD kind) {
     /* Ctrl+Break is a request to terminate (ADR 0173 §9): it is the one event a process can send to another's
        group, so it is what ChildProcess.terminate sends, and what stands for SIGTERM on Windows. */
@@ -5767,6 +5760,7 @@ static cee_thread *cee_signal_thread;
 /* The signals a subscription takes, and what each did before it (cee_signal_before[i] for cee_signal_numbers[i]). */
 static const int cee_signal_numbers[5] = {SIGINT, SIGTERM, SIGHUP, SIGUSR1, SIGUSR2};
 static struct sigaction cee_signal_before[5];
+#if !defined(CEE_COSMOOS)
 static bool cee_signal_fork_watched;          /* cee_signal_forked is registered (once, under the lock) */
 
 /* In the child of a fork (pthread_atfork), on its one thread. The subscription's thread did not come with it, and
@@ -5790,6 +5784,7 @@ static void cee_signal_forked(void) {
     ceesafe_atomic_store_u32(&cee_signal_pending, 0u);
     ceesafe_atomic_store_u32(&cee_signal_lock, 0u);
 }
+#endif
 
 /* Async-signal-safe: an atomic or, and write(2), with errno kept. */
 static void cee_signal_handler(int number) {
@@ -5800,26 +5795,43 @@ static void cee_signal_handler(int number) {
                    : number == SIGUSR1 ? CEE_SIGNAL_USER1_BIT
                    : number == SIGUSR2 ? CEE_SIGNAL_USER2_BIT
                                        : CEE_SIGNAL_TERMINATE;
+#if defined(CEE_COSMOOS)
+    /* The write blocks when the pipe is full: only the first bit since the thread took them wakes it. */
+    if (ceesafe_atomic_or_u32(&cee_signal_pending, bit) == 0u && write(cee_signal_pipe[1], &byte, 1) < 0) {
+        /* the pipe is gone with the process */
+    }
+#else
     (void)ceesafe_atomic_or_u32(&cee_signal_pending, bit);
     if (write(cee_signal_pipe[1], &byte, 1) < 0) {
         /* a full pipe holds a wake already */
     }
+#endif
     errno = saved;
 }
 
+#if !defined(CEE_COSMOOS)
 /* Empties the pipe (its reading end does not block). */
 static void cee_signal_drain(void) {
     uint8_t bytes[64];
     while (read(cee_signal_pipe[0], bytes, sizeof bytes) > 0) {
     }
 }
+#endif
 
 static void *cee_signal_watch(void *arg) {
     void *channel = arg;
     for (;;) {
+#if defined(CEE_COSMOOS)
+        /* One byte for each wake; a byte whose bits an earlier turn took wakes for nothing. */
+        uint8_t byte = 0;
+        ssize_t got = read(cee_signal_pipe[0], &byte, 1);
+        if (got < 0 && errno == EINTR) continue;
+        if (got <= 0) break;
+#else
         struct pollfd wait = {cee_signal_pipe[0], POLLIN, 0};
         if (poll(&wait, 1, -1) < 0 && errno != EINTR) break;
         cee_signal_drain();
+#endif
         /* The bits are taken after the pipe is emptied: a handler sets its bit before it writes, so every byte
            read here has its bit taken here, and a later one wakes the next wait. */
         uint32_t bits = ceesafe_atomic_swap_u32(&cee_signal_pending, 0u);
@@ -5839,10 +5851,12 @@ int64_t ceesafe_signal_subscribe(void *channel) {
         cee_signal_leave();
         return -(int64_t)EEXIST;
     }
+#if !defined(CEE_COSMOOS)
     if (!cee_signal_fork_watched) {
         /* If it cannot be registered, a forked child keeps the handlers and never hears: as before this was here. */
         cee_signal_fork_watched = pthread_atfork(NULL, NULL, cee_signal_forked) == 0;
     }
+#endif
     if (cee_signal_pipe[0] < 0) {
         int made[2];
         if (pipe(made) < 0) {
@@ -5850,6 +5864,7 @@ int64_t ceesafe_signal_subscribe(void *channel) {
             cee_signal_leave();
             return failed;
         }
+#if !defined(CEE_COSMOOS) /* CosmoOS: a child has only the handles it is given, and the ends block */
         (void)fcntl(made[0], F_SETFD, FD_CLOEXEC);
         (void)fcntl(made[1], F_SETFD, FD_CLOEXEC);
         if (fcntl(made[0], F_SETFL, O_NONBLOCK) < 0 || fcntl(made[1], F_SETFL, O_NONBLOCK) < 0) {
@@ -5859,11 +5874,14 @@ int64_t ceesafe_signal_subscribe(void *channel) {
             cee_signal_leave();
             return failed;
         }
+#endif
         cee_signal_pipe[0] = made[0];
         cee_signal_pipe[1] = made[1];
     }
     /* What an earlier subscription's last handler may have left. */
+#if !defined(CEE_COSMOOS)
     cee_signal_drain();
+#endif
     ceesafe_atomic_store_u32(&cee_signal_pending, 0u);
     ceesafe_atomic_store_u32(&cee_signal_stop, 0u);
     cee_signal_thread = ceesafe_thread_start(cee_signal_watch, channel);

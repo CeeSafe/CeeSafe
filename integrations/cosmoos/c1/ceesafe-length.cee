@@ -1,0 +1,35 @@
+// ADR 0432 §2.6 in a CosmoOS guest whose kernel has SYS_ftruncate: `File.setLength` grows a file with zeros, cuts it,
+// and does not bring cut bytes back. On /tmp, a ramfs. `Unsupported` is a line of its own, and a failure.
+fn work(path: StringView) -> Result<void, IoError> {
+    var f = File.openOrCreate(path)?;
+    f.writeAt("0123456789".bytes(), 0)?;
+    f.setLength(100000)?;
+    Console.writeLine(f.length()?);
+    var buffer = [0xEEu8; 4];
+    let n = f.readAt(mut buffer[..], 99998)?;
+    Console.writeLine(
+        if (n == 2 && buffer[0] == 0 && buffer[1] == 0) "grown: zeros to the end" else "grown: wrong bytes",
+    );
+    f.setLength(5)?;
+    Console.writeLine(f.length()?);
+    f.setLength(10)?;
+    let m = f.readAt(mut buffer[..], 3)?;
+    Console.writeLine(
+        if (m == 4 && buffer[0] == '3' && buffer[1] == '4' && buffer[2] == 0 && buffer[3] == 0) "cut bytes stay gone"
+            else "cut bytes came back",
+    );
+    return Ok();
+}
+
+fn main() {
+    let path = "/tmp/ceesafe-length.tmp";
+    match (work(path)) {
+        Ok() => {}
+        Err(e) => { Console.writeLine(e.message()); }
+    }
+    let _ = File.remove(path);
+}
+// expect-stdout: 100000
+// expect-stdout: grown: zeros to the end
+// expect-stdout: 5
+// expect-stdout: cut bytes stay gone

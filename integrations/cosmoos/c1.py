@@ -46,8 +46,11 @@ CORPUS_DIR = CEESAFE_ROOT / "tests" / "reference" / "tests" / "corpus"  # CeeSaf
 # A program that uses async sockets (lib/std/async.cee), which CosmoOS userland does not have (ADR 0040).
 SOCKETS = re.compile(r"\bAsyncTcp|\bAsyncUdp|\bAsyncSockets\b")
 # Programs that ask for what CosmoOS does not have, not run there: async-udp wants a datagram's local address and the mark
-# of a truncated one (ADR 0371 §2); async-udp-plain covers the rest.
-UNSUPPORTED = {"async-udp"}
+# of a truncated one (ADR 0371 §2); async-udp-plain covers the rest. tcp-listener-shutdown waits for an accept that
+# `listener.shutdown()` ends, which CosmoOS cannot do (EOPNOTSUPP; profiles.md §2.2): it would wait for ever.
+UNSUPPORTED = {"async-udp", "tcp-listener-shutdown"}
+# A corpus program's directives that the host's runner serves and this one does not.
+NEEDS = re.compile(r"^// (option|stdin|env|test|small)\b", re.MULTILINE)
 # The compiler under test: $CEESAFEC, else the tree's out/ceesafec (built by tools/bootstrap_release.sh or by itself).
 CEESAFEC = Path(os.environ.get("CEESAFEC", CEESAFE_ROOT / "out" / "ceesafec")).resolve()
 PROMPT = b"\ncosmo$ "
@@ -229,7 +232,7 @@ def make_image(cosmo, work, elves, extra=(), cmdline_extra=None):
     return image
 
 
-def boot(cosmo, work, image, programs, timeout):
+def boot(cosmo, work, image, programs, timeout, after=()):
     serial_log = work / "serial.log"
     # qemu-run.sh makes the scratch disks only when they are missing (scripts/qemu-run.sh), and CosmoOS's selftests
     # expect them zeroed ("an unformatted disk is refused"): every boot starts with fresh ones.
@@ -237,7 +240,7 @@ def boot(cosmo, work, image, programs, timeout):
         (work / disk).unlink(missing_ok=True)
     env = dict(os.environ, QEMU_ARCH=cosmo.arch, QEMU_TESTDISK=str(work / "testdisk.img"),
                QEMU_RMDISK=str(work / "rmdisk.img"), QEMU_VCON=str(work / "vcon.log"))
-    commands = [p.guest_name for p in programs] + ["exit 0"]
+    commands = [p.guest_name for p in programs] + list(after) + ["exit 0"]
     with open(serial_log, "wb") as out:
         proc = subprocess.Popen([cosmo.root / "scripts" / "qemu-run.sh", image], stdin=subprocess.PIPE,
                                 stdout=out, stderr=subprocess.STDOUT, env=env, cwd=work)
@@ -267,6 +270,46 @@ def guest_output(serial, name):
     start += len(f"\ncosmo$ {name}\n")
     end = text.find("\ncosmo$ ", start)
     return text[start:end if end >= 0 else len(text)].split("\n")
+
+
+def child_check():
+    """tools/child_check.py, for its program and what the program writes."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("child_check", CEESAFE_ROOT / "tools" / "child_check.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def check_children(serial):
+    """What tools/child_check.py checks on a host, of the program's run in the guest: the parent's lines, its
+    children's (they share the console), and every status the kernel reports. The last child is dropped while it
+    runs and ends after its parent: the shell's next prompt comes first, so it is looked for in the whole log."""
+    expected = child_check()
+    lines = guest_output(serial, "cee-kids")
+    if lines is None:
+        return ["never ran"]
+    statuses = []
+    output = []
+    for line in lines:
+        exited = re.match(r"\[ INFO\] process: pid \d+ 'cee-kids' exited with status (\d+)", line)
+        if exited:
+            statuses.append(int(exited.group(1)))
+        elif not (line.startswith("[ INFO]") or line.startswith("sh: ") or line == ""):
+            output.append(line)
+    failures = []
+    parent = [l for l in output if not l.startswith("child ")]
+    children = [l for l in output if l.startswith("child ") and l != "child sleeping"]
+    if parent != expected.EXPECTED_PARENT:
+        failures.append(f"the parent wrote {parent!r}, expected {expected.EXPECTED_PARENT!r}")
+    if children != expected.EXPECTED_CHILDREN:
+        failures.append(f"the children wrote {children!r}, expected {expected.EXPECTED_CHILDREN!r}")
+    # exits 7; listens 0; sleeps killed (128 + 9); echoes 2; exits 7; the run's echoes 0; then the parent, 0.
+    if statuses != [7, 0, 137, 2, 7, 0, 0]:
+        failures.append(f"the kernel reported the statuses {statuses!r}")
+    if len(re.findall(r"'cee-kids' exited with status 3\b", serial)) != 1:
+        failures.append("the child that was dropped did not end by itself with status 3")
+    return failures
 
 
 def check_corpus(serial, programs):
@@ -311,6 +354,11 @@ def main():
                         help="also build and run the corpus's run-pass and run-fail in the guest")
     parser.add_argument("--sockets", action="store_true",
                         help="with --corpus, the programs with async sockets too: a CosmoOS with SYS_poll (ADR 0353)")
+    parser.add_argument("--children", action="store_true",
+                        help="also run tools/child_check.py's program, which starts itself as its children, and "
+                             "ceesafe-unix, for Unix sockets and signals (ADR 0432)")
+    parser.add_argument("--length", action="store_true",
+                        help="also run ceesafe-length: File.setLength, on a CosmoOS that has SYS_ftruncate (ADR 0432 §2.6)")
     parser.add_argument("--only", metavar="REGEX", help="with --corpus, only the programs whose names match")
     args = parser.parse_args()
 
@@ -346,19 +394,35 @@ def main():
                 if source.stem in UNSUPPORTED:
                     log(f"not run, unsupported on CosmoOS: {kind}/{source.name}")
                     continue
-                if not args.sockets and SOCKETS.search(source.read_text(encoding="utf-8")):
+                text = source.read_text(encoding="utf-8")
+                needs = NEEDS.search(text)
+                if needs or source.stem.startswith("float-libm"):
+                    # What this run does not give a program: a build option, input, an environment; or libm,
+                    # which CosmoOS's libc does not have.
+                    log(f"not run, needs {'libm' if not needs else needs.group(1)}: {kind}/{source.name}")
+                    continue
+                if not args.sockets and SOCKETS.search(text):
                     skipped.append(f"{kind}/{source.name}")
                     continue
                 programs.append(Program(f"cee-{source.stem}", CORPUS_DIR, f"{kind}/{source.name}"))
         if skipped:
             log(f"skipped, async sockets (ENOSYS in CosmoOS userland): {len(skipped)}: {' '.join(skipped)}")
 
+    if args.children:
+        (work / "cee-kids.cee").write_text(child_check().PARENT, encoding="utf-8")
+        programs.append(Program("cee-kids", work, "cee-kids.cee"))
+        programs.append(Program("ceesafe-unix", C1_DIR, "ceesafe-unix.cee"))
+
+    if args.length:
+        programs.append(Program("ceesafe-length", C1_DIR, "ceesafe-length.cee"))
+
     elves = [build_program(cosmo, program, work, cc, cflags, ld, ldflags) for program in programs]
     for elf in elves:
         check_elf(elf, prefix)
 
     image = make_image(cosmo, work, elves)
-    serial, qemu_status = boot(cosmo, work, image, programs, args.timeout)
+    # The child that cee-kids leaves running ends three seconds after it started: the guest stays up for it.
+    serial, qemu_status = boot(cosmo, work, image, programs, args.timeout, ["sleep 5"] if args.children else [])
 
     checks = {
         "ceesafe-hello printed CEETEST: PASS": "CEETEST: PASS" in serial,
@@ -367,12 +431,17 @@ def main():
         "ceesafe-panic printed before panicking": "CEEPANIC: before" in serial,
         "ceesafe-panic reported overflow with location": re.search(r"ceesafe panic: integer overflow at \S*ceesafe-panic\.cee:5:23", serial) is not None,
     }
-    corpus = [p for p in programs if p.base == CORPUS_DIR or p.guest_name == "ceesafe-udp"]
+    corpus = [p for p in programs if p.base == CORPUS_DIR or p.guest_name in ("ceesafe-udp", "ceesafe-unix", "ceesafe-length")]
     if corpus:
         failures = check_corpus(serial, corpus)
         for failure in failures:
             log(f"corpus: {failure}")
         checks[f"run corpus in the guest ({len(corpus)} programs)"] = not failures
+    if args.children:
+        for failure in check_children(serial):
+            log(f"children: {failure}")
+            checks["a program and its children (tools/child_check.py's)"] = False
+        checks.setdefault("a program and its children (tools/child_check.py's)", True)
     # isa-debug-exit / semihosting: CosmoOS exits QEMU with 33 on a clean shutdown, 35 on failure.
     checks["CosmoOS shut down cleanly (QEMU exit status 33)"] = qemu_status == 33
     status_after = git_status(root)

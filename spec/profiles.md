@@ -87,7 +87,7 @@ allowed or not, and the list below is normative.
 - **Since C3** (ADR 0330): what the runtime gained later and CosmoOS's libc cannot serve is, on CosmoOS, the same
   meaning by its own means (file types from `st_type`, times from `st_mtime_ns`, `O_CLOEXEC` omitted because no
   descriptor is inherited implicitly), an exact emulation (positional reads and writes by `lseek`, exact because
-  `readAt` and `writeAt` borrow the `File` exclusively), or `IoError.Unsupported`: a file's length, file locks, free
+  `readAt` and `writeAt` borrow the `File` exclusively), or `IoError.Unsupported`: a file's length (but on a CosmoOS with `SYS_ftruncate`: ADR 0432 §2.6), file locks, free
   space, the link-safe file-system operations of ADR 0299, setting the clock, peeking at a socket.
 - **Children, signals and Unix sockets** (ADR 0432): `Process.spawn` and what it gives (`poll`, `wait`, `terminate`,
   `kill`, piped streams) over `spawnvp`, `pipe`, `waitpid` and `kill`; `Process.id`; `Process.executable`, from the

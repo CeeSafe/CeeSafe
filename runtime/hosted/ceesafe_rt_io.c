@@ -237,12 +237,20 @@ static ssize_t cee_cosmo_pwrite(int fd, const void *bytes, size_t length, off_t 
 }
 #define pread cee_cosmo_pread
 #define pwrite cee_cosmo_pwrite
-/* No truncate at all (CosmoOS has no such system call): a file's length is set by writing it. */
+/* A file's length (ADR 0432 §2.6): CosmoOS's ftruncate where its headers have the call (SYS_ftruncate, 122), and
+   EOPNOTSUPP on a kernel from before it, or built against headers from before it: there a file's length is set by
+   writing it. */
 static int cee_cosmo_ftruncate(int fd, off_t length) {
+#if defined(SYS_ftruncate)
+    int r = (ftruncate)(fd, length);
+    if (r != 0 && errno == ENOSYS) errno = EOPNOTSUPP;
+    return r;
+#else
     (void)fd;
     (void)length;
     errno = EOPNOTSUPP;
     return -1;
+#endif
 }
 #define ftruncate cee_cosmo_ftruncate
 #else

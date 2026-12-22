@@ -7,7 +7,7 @@
 - Scope: the CosmoOS branches of `runtime/hosted/ceesafe_rt_io.c` (the `ceesafe_host_child_*` and
   `ceesafe_host_pipe_*` functions, `ceesafe_host_pid`, `ceesafe_host_executable`, `ceesafe_async_unix_listen`,
   `_connect`, `_peer_user`, `_unlink`) and of `runtime/hosted/ceesafe_rt_async.c` (`ceesafe_signal_subscribe`,
-  `_unsubscribe`); `spec/profiles.md` §2.2; `integrations/cosmoos/c1.py --children`. No change to the language, the
+  `_unsubscribe`) and `cee_cosmo_ftruncate`; `spec/profiles.md` §2.2; `integrations/cosmoos/c1.py --children`. No change to the language, the
   checker, the emitter or the library's API, nor on any other host.
 
 ## 1. Context
@@ -71,6 +71,13 @@ differences from other hosts follow, and both are accepted:
 (`cee_nonblocking`, ADR 0353). `peerUserId` is `SO_PEERCRED`, which CosmoOS has in Linux's shape. Accept, read, write,
 shutdown and close are TCP's calls, which ADR 0353 made work.
 
+### 2.6 A file's length
+
+`File.setLength` was `Unsupported` because CosmoOS had no call for it (ADR 0330). CosmoOS gains `SYS_ftruncate`
+(122) and its libc `ftruncate` (its backlog VFS-12, proposed with this decision). Where the headers a program is built
+against have the call, `setLength` is that `ftruncate`: what a file grows by reads as zeros and takes no room. Built
+against older headers, or run on an older kernel (`ENOSYS`), it is `Unsupported`, as before.
+
 ## 3. Alternatives
 
 - **`spawnve` with an environment and a `PATH` search of the runtime's own.** It would give a child its own
@@ -97,6 +104,9 @@ In a CosmoOS guest under QEMU (x86-64, CosmoOS `6a3db9a5`), 2026-12-22:
   '^(async|process|adr0298|adr0347|adr0319|thread|channel|file|io-|net|tcp|udp|socket|mutex)'`, 105 programs): the
   13 that fail are the 13 that fail with 0.95.118, for what CosmoOS lacks (file maps and locks, `sendFile`, name
   lookup, the host's addresses), and `process-signals`, which failed there, passes.
+- `c1.py --arch x86_64 --cosmoos <a checkout with SYS_ftruncate> --children --length`: `c1/ceesafe-length.cee` grows
+  a file to 100,000 bytes of zeros, cuts it to 5 and grows it again without the cut bytes coming back. Against
+  CosmoOS's main, which has no such call, the same program is not run.
 - `integrations/cosmoos/rt_check.py`: the runtime compiles with CosmoOS's flags for x86-64 and AArch64.
 
 `c1.py --corpus` without `--only` no longer builds on main: the corpus has programs that need libm or a window, which

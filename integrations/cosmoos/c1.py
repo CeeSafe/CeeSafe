@@ -357,6 +357,8 @@ def main():
     parser.add_argument("--children", action="store_true",
                         help="also run tools/child_check.py's program, which starts itself as its children, and "
                              "ceesafe-unix, for Unix sockets and signals (ADR 0432)")
+    parser.add_argument("--length", action="store_true",
+                        help="also run ceesafe-length: File.setLength, on a CosmoOS that has SYS_ftruncate (ADR 0432 §2.6)")
     parser.add_argument("--only", metavar="REGEX", help="with --corpus, only the programs whose names match")
     args = parser.parse_args()
 
@@ -411,6 +413,9 @@ def main():
         programs.append(Program("cee-kids", work, "cee-kids.cee"))
         programs.append(Program("ceesafe-unix", C1_DIR, "ceesafe-unix.cee"))
 
+    if args.length:
+        programs.append(Program("ceesafe-length", C1_DIR, "ceesafe-length.cee"))
+
     elves = [build_program(cosmo, program, work, cc, cflags, ld, ldflags) for program in programs]
     for elf in elves:
         check_elf(elf, prefix)
@@ -426,7 +431,7 @@ def main():
         "ceesafe-panic printed before panicking": "CEEPANIC: before" in serial,
         "ceesafe-panic reported overflow with location": re.search(r"ceesafe panic: integer overflow at \S*ceesafe-panic\.cee:5:23", serial) is not None,
     }
-    corpus = [p for p in programs if p.base == CORPUS_DIR or p.guest_name in ("ceesafe-udp", "ceesafe-unix")]
+    corpus = [p for p in programs if p.base == CORPUS_DIR or p.guest_name in ("ceesafe-udp", "ceesafe-unix", "ceesafe-length")]
     if corpus:
         failures = check_corpus(serial, corpus)
         for failure in failures:

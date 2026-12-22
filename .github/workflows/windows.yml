@@ -141,6 +141,10 @@ jobs:
         env:
           CC: cl
         run: python tools/file_lock_check.py --compiler seed/ceesafec.exe
+      - name: Commands with nothing to work on, whose search for ceesafe.toml ends at the drive's root (tooling.md §4.4)
+        if: always()
+        shell: bash
+        run: python tools/cli_check.py --compiler seed/ceesafec.exe
       - name: Child processes (ADR 0169)
         if: always()
         shell: bash

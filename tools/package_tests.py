@@ -236,11 +236,13 @@ r"""Package tests for system libraries in the manifest (ADR 0047), on a copy of 
     second; a taken patch naming no package of the build is no error; `patches` on a test dependency, on a [patch]
     entry and not a boolean are N0321; a changed patch in a is N0324 until `fetch`. By git: a's patch path inside its
     checkout resolves, and one leaving it is N0322.
+53. leftover-checkout: `fetch` over an interrupted one's checkout removes it, and not what a link in it leads to.
 
 usage: python3 tools/package_tests.py --compiler out/ceesafec
 """
 
 import argparse
+import hashlib
 import itertools
 import json
 import os
@@ -1365,6 +1367,40 @@ def git_subdirectories(compiler, work, problems):
     if p.returncode != 0 or q.stdout.strip() != "3" or 'dir = "tally"' not in lock:
         problems.append(f"git dir: a registry package in a subdirectory: {p.stderr[:300]!r} {q.stdout!r} "
                         f"{q.stderr[:300]!r} {lock!r}")
+
+
+def leftover_checkout(compiler, work, problems):
+    """What an interrupted fetch leaves in the package cache is removed, and not what a link in it leads to."""
+    base = os.path.realpath(os.path.join(work, "leftover-checkout"))
+    git = ["git", "-c", "user.name=test", "-c", "user.email=test@localhost"]
+    env = {"CEESAFE_HOME": os.path.join(base, "home")}
+    kept, dep, app = (os.path.join(base, name) for name in ("kept", "dep", "app"))
+    for path, text in ((os.path.join(kept, "file"), "mine"),
+                       (os.path.join(dep, "ceesafe.toml"), '[package]\nname = "dep"\nkind = "library"\n'),
+                       (os.path.join(dep, "src", "lib.cee"), "public fn one() -> i32 => 1;\n"),
+                       (os.path.join(app, "src", "main.cee"), "fn main() {}\n")):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        open(path, "w").write(text)
+    for argv in (["init", "-q"], ["add", "-A"], ["commit", "-qm", "one"]):
+        run(git + argv, dep)
+    commit = run(["git", "rev-parse", "HEAD"], dep).stdout.strip()
+    url = dep.replace("\\", "/")
+    open(os.path.join(app, "ceesafe.toml"), "w").write(
+        f'[package]\nname = "app"\n\n[dependencies]\ndep = {{ git = "{url}", rev = "{commit}" }}\n')
+    checkout = os.path.join(base, "home", "git", "checkouts", hashlib.sha256(url.encode()).hexdigest()[:16], commit)
+    link = os.path.join(checkout + ".partial", "link")
+    os.makedirs(checkout + ".partial")
+    if WINDOWS:
+        run(["cmd", "/c", "mklink", "/J", link, kept], base)
+    else:
+        os.symlink(kept, link)
+    if not os.path.exists(os.path.join(link, "file")):
+        problems.append("leftover checkout: the test made no link")
+    p = run([compiler, "fetch"], app, env)
+    if p.returncode != 0 or not os.path.isdir(checkout) or os.path.exists(checkout + ".partial"):
+        problems.append(f"leftover checkout: fetch over it: {p.returncode} {p.stderr[:300]}")
+    if not os.path.exists(os.path.join(kept, "file")):
+        problems.append("leftover checkout: removing it removed the files its link leads to")
 
 
 def dependency_patch(compiler, work, problems):
@@ -3267,6 +3303,7 @@ def main():
         windowed_executables(compiler, work, problems)
         manifest_targets(compiler, work, problems)
         git_subdirectories(compiler, work, problems)
+        leftover_checkout(compiler, work, problems)
         dependency_patch(compiler, work, problems)
         taken_patches(compiler, work, problems)
         manifest_frameworks(compiler, work, problems)

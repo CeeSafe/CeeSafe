@@ -341,7 +341,7 @@ Packages (N0320–N0329 and N0335; `tooling.md` §4, ADR 0013):
 | N0322 | A dependency's directory or manifest is missing, a git package's `dir` or path dependency leads out of its checkout, or its name differs from its key | `geometry = { path = "../geo" }` with no `../geo/ceesafe.toml` |
 | N0323 | A git dependency cannot be fetched or resolved, or is absent with `--offline` | an unknown tag |
 | N0324 | The lock file is missing or does not match the manifest | a dependency added without `ceesafec fetch` |
-| N0325 | A git checkout's manifest and sources do not match the lock's hash | a file edited in the cache |
+| N0325 | A git checkout's files do not match the lock's `hash` or `files` (`tooling.md` §4.3) | a file edited in the cache |
 | N0326 | One package name reached through two different sources (the root's `[patch]` chooses one) | two paths to two `geometry` packages |
 | N0327 | A dependency cycle | `a` depends on `b`, `b` on `a` |
 | N0328 | An invalid version, version requirement, or index entry (`tooling.md` §4.6) | `shapes = "1.x"` |

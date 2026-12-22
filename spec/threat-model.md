@@ -30,7 +30,7 @@ For a safe program, built by a correct toolchain (§3) for a supported target:
 | No read of uninitialised memory and no type-confused access | `ownership.md` §0, O3 |
 | No data race: two threads write the same memory only through a mutex or an atomic | `ownership.md` T1 to T4, `type-system.md` §38 |
 | No operation whose effects (`sleep`, `alloc`, `suspend`) its context or `@effects` bound forbids | `type-system.md` §32.4 |
-| A dependency fetched from git is the text its lock names (SHA-256 of manifest and sources; N0325) | `tooling.md` §4.3 |
+| A dependency fetched from git is the text its lock names (SHA-256 of manifest and sources, and of every file; N0325) | `tooling.md` §4.3 |
 
 Conditions that are not memory errors have a defined result instead of undefined behaviour (`ownership.md` §0):
 
@@ -139,9 +139,12 @@ passes.
   (`type-system.md` §32.4).
 - **Deadlock** is possible in safe code (`type-system.md` §32.4).
 - **A path dependency has no hash** (`tooling.md` §4.3): it is whatever is in the directory when the build runs.
-- **The lock's hash does not cover all of a dependency's C** (`tooling.md` §4.3, ADR 0434 §1.5): it is of the manifest,
-  the `.cee` sources and the files `c` names. A header they include, a `.c` file another includes, or a library in the
-  checkout, changed in the package cache after it was fetched, is not noticed (N0325).
+- **A lock written before ADR 0435 does not cover all of a dependency's C** (`tooling.md` §4.3): its `hash` is of the
+  manifest, the `.cee` sources and the files `c` names. A header they include, a `.c` file another includes, or a
+  library in the checkout, changed in the package cache after it was fetched, is noticed (N0325) only through `files`,
+  which `ceesafec fetch` adds.
+- **`ceesafec fetch` trusts the package cache**: it writes the lock's hashes of a git dependency from the checkout that
+  is there. A file changed in the cache before the fetch is locked as it is.
 - **A C flag the build adds** (`--cflag`, `tooling.md`) goes to the C compiler as given. One that breaks the rules
   the generated C is written for (`c-backend.md` §1), `-ffast-math` for one, is accepted without a word.
 

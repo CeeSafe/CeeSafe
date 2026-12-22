@@ -7,7 +7,10 @@ enum ReadError {
 }
 
 /// The whole file as bytes.
-fn readFile(path: StringView) -> Result<Vector<u8>, ReadError> {
+fn readFile(path: StringView) -> Result<Vector<u8>, ReadError> => readPath(OsStringView.fromText(path));
+
+/// `readFile` of a path whose name may not be UTF-8.
+fn readPath(path: OsStringView) -> Result<Vector<u8>, ReadError> {
     var file = match (File.open(path)) {
         Ok(f) => f,
         Err(e) => { return Err(ReadError.Io(e)); }

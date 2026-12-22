@@ -24,7 +24,7 @@ struct Workspace {
     solution: Vector<LockEntry>;         // with fetch: the chosen version of each registry package
     hasUpdate: bool;                     // --update: choose these registry packages (all if empty) afresh
     update: Vector<Vector<u8>>;
-    resolvedHashes: Vector<LockEntry>; // with fetch: git packages' hashes, set once every checkout is known
+    resolvedHashes: Vector<LockEntry>; // with fetch: the packages' hashes, set once every checkout is known
     git: GitCache;
     taken: Vector<TakenPatch>; // the patches the root takes from its dependencies (ADR 0392)
 
@@ -843,6 +843,8 @@ fn locate(
                     entry.directory = copyBytes(spec.dir.view())?;
                     entry.hasHash = e.hasHash;
                     entry.hash = copyBytes(e.hash.view())?;
+                    entry.hasFiles = e.hasFiles;
+                    entry.files = copyBytes(e.files.view())?;
                     return Ok(entry);
                 }
             }
@@ -881,6 +883,7 @@ fn loadDependency(
     report: borrow mut PackageReport,
 ) -> Result<Manifest?, AllocError> {
     var directory = Vector<u8>.create();
+    var checkoutRoot = Vector<u8>.create(); // of a git or registry package
     if (spec.hasPath) {
         let base = w.dependentDirectory(dependent)?;
         directory = joinPath(base.view(), spec.path.view())?;
@@ -906,6 +909,7 @@ fn loadDependency(
             }
         };
         directory = joinPath(checkout.view(), entry.directory.view())?;
+        checkoutRoot = copyBytes(checkout.view())?;
         if (entry.hasDirectory) {
             // A directory of the checkout (ADR 0152): it holds the manifest, and lies inside the checkout.
             let manifestPath = joinPath(directory.view(), manifestName().bytes())?;
@@ -1016,7 +1020,56 @@ fn loadDependency(
             return Ok(null);
         }
     }
+    if (checkoutRoot.length > 0 && !checkFiles(w, dependent, spec, entry, manifest, checkoutRoot.view(), report)?) {
+        return Ok(null);
+    }
     return Ok(manifest);
+}
+
+/// The hash of every file (ADR 0435), after `hash`: with an entry that has it, false after N0325 if the checkout's is
+/// another; with `fetch` and an entry without it, taken from the checkout for the lock. A lock without it says nothing.
+fn checkFiles(
+    w: borrow mut Workspace,
+    dependent: u32,
+    spec: borrow DependencySpec,
+    entry: borrow LockEntry,
+    manifest: borrow Manifest,
+    checkout: Slice<u8>,
+    report: borrow mut PackageReport,
+) -> Result<bool, AllocError> {
+    if (!w.fetch && !entry.hasFiles) {
+        return Ok(true);
+    }
+    let found = filesHash(manifest, checkout)?;
+    if (found.problem.length == 0) {
+        if (!entry.hasFiles) {
+            var recorded = newLockEntry(spec.name.view(), "".bytes())?;
+            recorded.hasFiles = true;
+            recorded.files = found.hash;
+            w.resolvedHashes.push(recorded)?;
+            return Ok(true);
+        }
+        if (sameBytes(found.hash.view(), entry.files.view())) {
+            return Ok(true);
+        }
+    }
+    var m = Words.create();
+    m.t("the checkout of '")?;
+    m.b(spec.name.view())?;
+    if (found.problem.length > 0) {
+        m.t("' has no hash of its files: ")?;
+        m.b(found.problem.view())?;
+    } else {
+        m.t(if (w.fetch) "' does not match 'files' in the index" else "' does not match 'files' in ceesafe.lock")?;
+        m.t(
+            ": a file other than its CeeSafe sources and the C files its manifest names was changed, added or removed",
+        )?;
+    }
+    m.t("; delete '")?;
+    m.b(checkout)?;
+    m.t("' and the next command fetches it again")?;
+    w.error(report, 325, dependent, spec, m.out)?;
+    return Ok(false);
 }
 
 /// N0327 for a cycle among dependencies (one through the root is reported as it is reached).
@@ -1030,12 +1083,18 @@ fn checkCycles(w: borrow mut Workspace, report: borrow mut PackageReport) -> Res
             return Ok();
         }
     }
-    // With fetch, the git entries get their hashes now that every checkout is known.
+    // With fetch, the entries get the hashes made from their checkouts now that every one is known.
     for (h in w.resolvedHashes.view()) {
         match (w.findResolved(h.name.view())) {
             Some(k) => {
-                w.resolved[k].entry.hasHash = true;
-                w.resolved[k].entry.hash = copyBytes(h.hash.view())?;
+                if (h.hasHash) {
+                    w.resolved[k].entry.hasHash = true;
+                    w.resolved[k].entry.hash = copyBytes(h.hash.view())?;
+                }
+                if (h.hasFiles) {
+                    w.resolved[k].entry.hasFiles = true;
+                    w.resolved[k].entry.files = copyBytes(h.files.view())?;
+                }
             }
             null => {}
         }

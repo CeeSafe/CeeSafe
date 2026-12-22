@@ -461,6 +461,7 @@ name = "lz4"
 source = "git+https://example.org/lz4-cee.git"
 commit = "3f2a9c0d…"         # the full commit id
 hash = "sha256:…"            # of the checkout's manifest and sources
+files = "sha256:…"           # of every file of the package (ADR 0435)
 
 [[package]]
 name = "widgets"
@@ -468,6 +469,7 @@ source = "git+https://example.org/ui.git"
 commit = "9e8d7c6b…"
 dir = "widgets"              # the package's directory in the checkout (ADR 0152); none at the root
 hash = "sha256:…"            # of its manifest and sources, by their paths in its directory
+files = "sha256:…"
 
 [[package]]
 name = "geometry"
@@ -476,7 +478,7 @@ source = "path+../geometry"
 
 - A git or registry package not at its checkout's root has `dir`, its directory in normal form (§4.1); an entry
   without `dir` is at the root. A path dependency of a git package is locked as the git package it is: `git+` its
-  repository, the dependent's `commit`, its `dir` and its `hash`. A git dependency whose `dir` differs from the
+  repository, the dependent's `commit`, its `dir` and its hashes. A git dependency whose `dir` differs from the
   lock's is N0324, as one whose repository or `rev` does.
 
 - `ceesafec fetch` resolves every dependency, fetching git repositories and resolving tags and branches (`git
@@ -491,8 +493,18 @@ source = "path+../geometry"
   `ceesafec fetch`, name the index in the dependency (`index = "…"`), or run `ceesafec fetch` to resolve from the
   command's index.
 - A path dependency has no hash: it is code being worked on beside the package.
-- The hash is SHA-256 over, for the manifest and each source file in ordinal order, the path relative to the package
-  root, a zero byte, the file's bytes and a zero byte.
+- `hash` is SHA-256 over, for the manifest, each `.cee` source and each file of `c` in ordinal order, the path relative
+  to the package root, a zero byte, the file's bytes and a zero byte.
+- `files` (ADR 0435) is SHA-256 over, for every file of the package in ordinal order of its path relative to the
+  package root (with `/`), the path, a zero byte, the file's length in decimal, a zero byte and its bytes. The files
+  are all those under the package's directory, at any depth; and all those that lie elsewhere in the checkout under
+  a directory of `include-dirs`, `lib-dirs` (of `[package]` and of every `[target.OS]`, whatever the system) or
+  `[embed] roots`, or that `c` names. `.git` is left out. A symbolic link counts as a file that holds its target's
+  text and is not followed; on Windows git makes a checkout's links as such files. An absolute path or a `$NAME` is the
+  machine's and not the package's.
+- A checkout whose `files` differs from the lock's is N0325 too, which names the checkout's directory: deleted, it is
+  fetched again. So is a checkout that holds what no commit can (a pipe, a socket), or a file that cannot be read. A
+  lock entry without `files`, written before ADR 0435, is checked by `hash` alone; `ceesafec fetch` adds the field.
 
 ### 4.4 Commands
 
@@ -574,8 +586,8 @@ source = "path+../geometry"
 
 `embed` and `embedText` (`type-system.md` §10.1) make a program depend on files that are not sources. Every command
 that checks a package reads them afresh, so a file changed after `check` is what `build` compiles, and the language
-server sees a change at its next check. Within one compilation each file is read once, by its real path. Neither the
-lock's hash (§4.3), which covers a package's manifest and sources, nor `fetch` looks at embedded files.
+server sees a change at its next check. Within one compilation each file is read once, by its real path. The lock's
+`files` (§4.3) covers those of a git or registry package; those of the root and of a path dependency have no hash.
 
 **Interface records** (ADR 0082 §2.7, §8.5) are what `check` keeps of a package between runs, in
 `$CEESAFE_HOME/cache/records/<package>-<key>.rec`:
@@ -626,7 +638,7 @@ same sources at different paths give the same C, byte for byte (tools/package_te
 | N0322 | A dependency's directory or manifest is missing, a git package's `dir` or path dependency leads out of its checkout (ADR 0152), or a dependency is named differently from its key |
 | N0323 | A git dependency cannot be fetched or resolved, or is needed with `--offline` and absent |
 | N0324 | The lock file is missing or does not match the manifest: run `ceesafec fetch` |
-| N0325 | A git checkout's manifest and sources do not match the lock's hash |
+| N0325 | A git checkout's files do not match the lock's `hash` or `files` |
 | N0326 | One package name reached through two different sources |
 | N0327 | A dependency cycle |
 | N0328 | An invalid version, version requirement, or index entry |
@@ -655,6 +667,7 @@ repository, by default `https://github.com/CeeSafe/CeeSafe-index`, or `$CEESAFE_
   commit = "3f2a9c0d…"                      # a full commit id
   dir = "geometry"                          # optional: the package's directory in the commit (ADR 0152)
   hash = "sha256:…"                         # of the commit's manifest and sources (§4.3)
+  files = "sha256:…"                        # of every file of the package (§4.3); none in an entry from before ADR 0435
   dependencies = { shapes = "2.1" }         # its registry requirements, as its ceesafe.toml writes them
   yanked = false                            # optional; a yanked version is never chosen for a new resolution
   ```
@@ -677,10 +690,10 @@ index's entries:
 - If no choice satisfies every requirement, N0329 shows the requirements on the package that could not be chosen,
   and where each came from:
   `no version of 'shapes' satisfies ^2.1 (from geometry 1.4.0) and ^1.0 (from plot 0.3.0)`.
-- Each chosen version's commit is checked out as for a git dependency (§4.2). Its hash must be the index's (N0325),
+- Each chosen version's commit is checked out as for a git dependency (§4.2). Its `hash`, and its `files` when the entry has it, must be the index's (N0325),
   and its manifest's name and version must be the entry's (N0328).
 - The lock records each as `source = "registry+<index>"` with `version`, `repository` (the git URL), `commit`,
-  `dir` when the entry has one, and `hash`. Other commands use the lock: an entry whose version no longer satisfies the manifest's requirement is
+  `dir` when the entry has one, `hash` and `files` (made from the commit when the entry has none). Other commands use the lock: an entry whose version no longer satisfies the manifest's requirement is
   N0324.
 
 ### 4.8 Publishing
@@ -696,13 +709,14 @@ A package that fails a check is N0335, at what is wrong where the manifest has i
 `[package]` without a version, the dependency that is not a registry one; otherwise at the manifest's start.
 
 It then prints the index entry for the version: the remote's URL, the commit, the package's directory in the
-repository when it is not at the top (`dir`, from `git rev-parse --show-prefix`; ADR 0152), the hash and the
-requirements. To
+repository when it is not at the top (`dir`, from `git rev-parse --show-prefix`; ADR 0152), the hashes and the
+requirements. The hashes are of a checkout of the commit, made in a temporary directory and removed, so what git ignores
+in the working tree is not in them. To
 publish, add that entry to `packages/<name>.toml` in the index by pull request. The index's continuous integration
 runs `ceesafec index-check`, which checks every new entry:
 - the commit exists;
 - its manifest, at the entry's `dir`, has the entry's name and version;
-- its hash and dependencies are the entry's;
+- its `hash`, its `files` when the entry has it, and its dependencies are the entry's;
 - the version is newer than every earlier entry.
 
 Each failure is reported at the entry's `[[version]]` line in `index:packages/<name>.toml`.

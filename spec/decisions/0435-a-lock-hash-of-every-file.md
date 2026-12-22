@@ -1,6 +1,7 @@
 # ADR 0435 — A lock hash of every file of a package
 
-- Status: **Proposed**, 2026-12-22. Nothing here is implemented. §6 has the questions for the owner.
+- Status: **Accepted** by the owner, 2026-12-22 ("I accept ADR 0435 as recommended."), and implemented the same day, §7:
+  every question of §6 answered as recommended. Proposed the same day.
 - Scope: `ceesafe.lock` and the index's entries (tooling.md §4.3, §4.6 to §4.8), `packageHash` and its callers
   (`src/packages/`), threat-model.md §4.3. No change to the language.
 
@@ -104,3 +105,29 @@ stage 0; CRLF text files on Windows. The expected hash comes from a few lines of
    `ceesafec audit` could name such packages later.
 4. **Require `files` of new index entries** once a release writes it? *Recommended:* yes, as a change to the index's own
    checks, made after that release.
+
+## 7. As implemented (2026-12-22)
+
+`filesHash` (`src/packages/files_hash.cee`), checked by `checkFiles` (`src/packages/resolve.cee`) after `hash`. What §2
+did not say, or says otherwise:
+
+1. **`[embed] roots` count too.** A package may embed from a directory of its checkout outside its own (§4.1); §2.2 left
+   those out, though §1.1 lists embedded files among what is missed. The files under them are covered.
+2. **`publish` hashes the commit, not the working tree.** The tree also holds what git ignores (`out/`) or does not know,
+   and every user's checkout would differ from its hash. Both hashes are now made from a checkout of the commit in a
+   temporary directory, made as `fetch` makes one. For `hash` this changes nothing but on Windows, where a working tree
+   with CRLF lines gave a hash no checkout has.
+3. **Links on Windows.** Whether git makes them there depends on the machine's rights. Checkouts are now made with
+   `core.symlinks=false` on Windows, so a link is a file with its target's text on every machine, and hashes as the link
+   does elsewhere. A C file that includes a header through a link in the checkout does not build on Windows; that was so
+   already without those rights. A checkout made before, with real links, is N0325 until it is deleted.
+4. **What no commit holds** (a pipe, a device) and what cannot be read is N0325, not passed over. So is a file another
+   program leaves in a checkout, such as Finder's `.DS_Store`.
+5. **N0325 names the checkout to delete**, which is then fetched again. It does not propose `ceesafec fetch`, which would
+   lock the changed files.
+6. **`index-check`** compares `files` where an entry has it. Requiring it of new entries is left for the index (§2.4), after
+   a release writes it.
+7. **Found on the way:** removing what an interrupted fetch left of a checkout followed its symbolic links, and deleted the
+   files of a directory outside the cache that one led to. Links are now removed themselves (`removeTree`).
+
+Tests: `tools/package_tests.py`, `every_file_hashed` (§5's list; the expected hash is Python's) and `leftover_checkout`.

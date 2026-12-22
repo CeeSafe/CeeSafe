@@ -30,6 +30,76 @@ fn readFile(path: StringView) -> Result<Vector<u8>, ReadError> {
     return Ok(bytes);
 }
 
+/// What a path names itself: a symbolic link is a link, wherever it leads.
+enum EntryKind {
+    Missing,
+    File,
+    Directory,
+    Link,
+    Other,
+}
+
+/// What `path` names, a symbolic link not followed. Windows has no File.linkStatus yet (ADR 0299 §2.6): there a
+/// directory whose real path is not its name in its parent's (a link, a junction) is a link, and a link to a file is
+/// the file.
+fn entryKind(path: Slice<u8>) -> EntryKind {
+    let place = OsStringView.fromBytes(path);
+    match (File.linkStatus(place)) {
+        Ok(status) => {
+            return match (status.kind) {
+                FileKind.File => EntryKind.File,
+                FileKind.Directory => EntryKind.Directory,
+                FileKind.SymbolicLink => EntryKind.Link,
+                _ => EntryKind.Other,
+            };
+        }
+        Err(IoError.NotFound) => { return EntryKind.Missing; }
+        Err(IoError.Unsupported) => {}
+        Err(_) => { return EntryKind.Other; }
+    }
+    return match (File.kind(place)) {
+        Ok(kind) => match (kind) {
+            Some(PathKind.File) => EntryKind.File,
+            Some(PathKind.Directory) => match (leadsElsewhere(path)) {
+                Ok(elsewhere) => if (elsewhere) EntryKind.Link else EntryKind.Directory,
+                Err(_) => EntryKind.Link,
+            },
+            Some(_) => EntryKind.Other,
+            null => EntryKind.Missing,
+        },
+        Err(_) => EntryKind.Other,
+    };
+}
+
+/// Whether the real path of `path` (with `/` separators) is another than its last name in the real path of its
+/// parent, letter case apart; true also when either cannot be resolved, so that what is not known is not entered.
+fn leadsElsewhere(path: Slice<u8>) -> Result<bool, AllocError> {
+    var end = path.length;
+    while (end > 0 && path[end - 1] != '/') {
+        end -= 1;
+    }
+    let parent = if (end == 0) realPath(".".bytes())? else realPath(path[..end])?;
+    let real = realPath(path)?;
+    if (parent == null || real == null) {
+        return Ok(true);
+    }
+    var expected = parent!;
+    if (expected.length == 0 || expected[expected.length - 1] != '/') {
+        expected.push('/')?;
+    }
+    appendBytes(mut expected, path[end..])?;
+    let found = real!;
+    if (found.length != expected.length) {
+        return Ok(true);
+    }
+    for (k in 0..found.length) {
+        if (asciiLower(found[k]) != asciiLower(expected[k])) {
+            return Ok(true);
+        }
+    }
+    return Ok(false);
+}
+
 /// Writes `bytes` to the file at `path`, created or truncated.
 fn writeFile(path: StringView, bytes: Slice<u8>) -> Result<void, IoError> {
     var file = File.create(path)?;

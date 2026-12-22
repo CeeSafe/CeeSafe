@@ -67,3 +67,16 @@ then all the typed text, so within one read the typed text always came after the
 - Checked (2026-12-22): `python3 tools/window_check.py --compiler out/ceesafec`, 75 checks, 0 problems. Its new case
   scripts a letter, a finger down, a letter, the finger up and a letter in one frame, and reads the events at 1, 3
   and 5 and the touches at 2 and 4.
+- Checked on a phone (2026-12-22): a Moto G35 (Android 15) with its own soft keyboard, and a CeeUI test app of two
+  text fields whose frames take 1.5 s, so that everything typed lands in one read. Taps were injected without waiting
+  for the app (`InputManager.injectInputEvent` in its asynchronous mode, from a small class run with `app_process`;
+  the `input` command waits for the app after each tap and cannot do this). With the first field focused: `ab`, a
+  tap on the second field, `cd` gave `ab` and `cd`; `ab`, tap 2, `cd`, tap 1, `ef` gave `abef` and `cd`; tap 2, `ab`
+  gave nothing and `ab`; `a`, tap 2, `b`, tap 1, `c`, tap 2, `d` gave `ac` and `bd`. Twelve runs, taps 150, 90 and
+  50 ms apart, all as typed. The same app built with CeeUI 0.2.4 and ceesafec 0.95.118 put every letter in the first
+  field in each of four runs.
+- Checked in the iOS simulator (iPhone 17 Pro, iOS 27): the same app, with a library inserted into it that types
+  into the runtime's text field and calls the view's touch methods in one burst. The four cases above, and one with
+  a Backspace after the tap, were as typed; with CeeUI 0.2.4 none was.
+- Not run: iOS on a device (the simulator's touches did not come through the system's own delivery), and other
+  Android versions and keyboards.

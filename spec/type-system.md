@@ -3734,8 +3734,8 @@ ADR 0221's; one that names the first twenty-three does not cover `SymbolicLink`:
   - A range may lie past the end of the file. `length` 0, or a range that ends past 2^63 - 1, is `InvalidInput`.
     POSIX needs a file open for reading for a shared lock and for writing for an exclusive one (`BadDescriptor`).
   - They are the system's record locks, so other programs see them: POSIX `fcntl` locks, which SQLite takes, and
-    `LockFileEx` on Windows. Where the system has open-file-description locks (Linux, macOS), a lock belongs to the
-    `File`: two `File`s of one program conflict as two processes do, and a `File`'s own lock over a range is replaced
+    `LockFileEx` on Windows. Where the system has open-file-description locks (Linux, macOS), or locks of its own with
+    their rules (CosmoOS: ADR 0433), a lock belongs to the `File`: two `File`s of one program conflict as two processes do, and a `File`'s own lock over a range is replaced
     (converted, or split by an unlock). Elsewhere (FreeBSD and the other BSDs) it belongs to the process: a program's
     `File`s do not conflict, and closing any of them releases the process's locks on the file. On Windows a lock
     never converts or splits, and is mandatory for other handles' reads and writes of its bytes. Portable use: lock a

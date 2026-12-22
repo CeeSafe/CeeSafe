@@ -1,0 +1,244 @@
+# CeeSafe Assurance Roadmap: what to take from Rattle
+
+Written 2026-12-22 against `main` at `e7e36233` (ceesafec 0.95.117), and tracked from `d5f4099b` (0.95.118), with
+Phase 0's state brought up to date. The ideas come from
+[anthropics/rattle](https://github.com/anthropics/rattle) (a research preview, Apache-2.0, x86-64 Linux only), read at
+its `README.md`, `rattle/README.md`, `rattle/docs/GUIDE.md` and `rattle/docs/THREAT_MODEL.md`. Its compiler source was
+not read and it was not built. Only ideas are taken: no Rattle code is copied (CeeSafe is GPL-2.0-only with a runtime
+exception; a licence check comes first if that ever changes).
+
+Every item follows AGENTS.md: an ADR in `spec/decisions/` (`main` ends at 0430; open pull requests 48 and 50 hold
+0431 and 0432 on 2026-12-22, so take the next free number, and check open branches and worktrees first), then the
+spec, the compiler, the libraries, the corpus, the guide, the fixed point. Nothing here is accepted: each ADR is the
+owner's to accept. Sizes are estimates, not measurements.
+
+## Overview
+
+| Phase | What | Rattle's form | Language change | Size |
+|---|---|---|---|---|
+| 0 | A threat model: **the page and the count are done**, `ceesafec audit` is open | `docs/THREAT_MODEL.md` | none | days |
+| 1 | Code that cannot panic | `#[never_panics]` | one attribute | 1 to 2 weeks |
+| 2 | Contracts, executable first | `requires { }`, `ensures { }`, invariants | new clauses | 3 to 5 weeks, in four steps |
+| 3 | Linear types | linear unless `Drop` | one attribute | 2 to 3 weeks |
+| 4 | Smaller items | named impls, open goals, incremental checks | mixed | each its own ADR |
+
+What CeeSafe keeps that Rattle does not have: seven platforms through C, an interpreter, checked overflow and bounds
+at run time, a package manager. What Rattle has that this roadmap does not chase: machine-checked proofs.
+
+## Phase 0: a threat model
+
+**State, 2026-12-22.** Items 1 and 2 are done (pull request 49, ROADMAP §10): `spec/threat-model.md`, and
+`tools/trust_count.py` as the contract suite's `trust count` step. The guide links to the page from its unsafe
+chapter and has no page of its own, so that there is one text to keep right. Item 3 is open: a recommendation
+follows it.
+
+**Why first.** It changes no code, and every later phase needs its vocabulary: "what does a clean `check` guarantee,
+and what is trusted". December's two gcc 15 miscompiles (`-foptimize-crc`, `-fipa-bit-cp`) are exactly what such a
+page should have named in advance.
+
+1. Write `spec/threat-model.md` (and a short guide page), in Rattle's three parts:
+   - **What a checked build guarantees**: no use after free, no data race through safe code, bounds and overflow
+     trap, effects and contexts hold (type-system.md §32.4). State what it does not: logic errors, termination,
+     stack overflow, timing.
+   - **What is trusted**: the checker and borrow checker (`src/check`, `src/nir`), the C backend, the C compiler and
+     linker, the runtime (`runtime/`), `lib/`'s `unsafe` blocks, every `extern` prototype and its `@effects` (R-2),
+     C adapters, the release stage 0 and the seed (Decision 0009), GitHub's runners and the signing keys.
+   - **Known holes**: an honest list, each with its ROADMAP row or issue.
+2. Add a count that keeps it honest: a tool (in the contract suite) that lists the `unsafe` blocks and `extern`
+   declarations of `lib/` and `runtime/` adapters, so the page's numbers cannot go stale.
+3. Decide whether packages get the same summary: `ceesafec audit` that prints a package's `unsafe`, `extern`, C
+   files and `@threadSafe` claims, dependencies included. Rattle prints its axioms on every verified build; this is
+   CeeSafe's equivalent.
+
+**Gate:** `spec_check` passes with the page linked; the count tool runs in the contract suite. Met by items 1 and 2.
+
+### Item 3: the recommendation (not accepted)
+
+**Yes, and in the compiler**: a command, `ceesafec audit`, specified by an ADR in `spec/decisions/` and a section of
+`tooling.md`, as `test` and `cbind` are. It is the compiler's behaviour, so it is an ADR and not a project decision.
+
+Why in the compiler and not a tool beside it:
+- A user has `ceesafec` and nothing else: `tools/*.py` is this repository's and is not installed.
+- The compiler already has what the count needs: the parser, the manifest, the lock, the checkouts under
+  `$CEESAFE_HOME`. A tool beside it would do each a second time and drift. `tools/trust_count.py` reads text with
+  patterns, which is enough for one repository with one style and not for any package.
+- The MCP server gets it as a tool (`ceesafe_audit`), so an agent that adds a dependency can read what it brings.
+
+What it prints, for the root package and each package of the lock, in the lock's order:
+- where the package comes from: a git commit whose hash matched, or a path, which has no hash (`tooling.md` §4.3);
+- `trusted = true`, its C files (`c`), the libraries it links (`links`), each target's table named;
+- `unsafe { }` blocks, `unsafe fn`, the C functions it declares and how many state `@effects`, `@threadSafe` types;
+- one last line for the toolchain: lib/ and the runtime, with the page that counts them.
+
+`--list` gives each site as `file:line` with its `Safety:` line, for the reviewer who reads them. There is a JSON
+form. The counts are of the text: a generic function counts once however often it is instantiated. Test directories
+are not counted, since a build does not link them.
+
+Two things it should not do:
+- **Print on every build**, as Rattle does. A build here is quiet, and a line of numbers on each one is read once.
+- **Judge.** No score and no threshold: it counts and lists, and the reviewer decides.
+
+A second step, worth more than the first: `ceesafec audit --check FILE` compares the summary with one the package
+commits and fails when they differ. A dependency's update that adds `unsafe` or a C file is then a reviewed edit of
+that file, as a change to lib/ is a reviewed edit of the threat model's table. With it `tools/trust_count.py` can
+take its numbers for lib/ from the compiler.
+
+Size: days, not weeks. A walk of syntax trees that exist, the manifest's keys, `tooling.md`, a `cli_check` case,
+the MCP tool, a guide paragraph.
+
+## Phase 1: code that cannot panic
+
+**Why.** A panic aborts the process (OD-5). Servers feel it most: Laravel's findings list "a panic stops the whole
+worker", httpserver isolates requests at a measured cost (its S3 and S17). A caller-side guarantee is cheaper than
+isolation where it can be had.
+
+**What exists.** The effect checker infers `sleep`, `alloc` and `suspend` over the package, explains the chain to the
+operation (N0295), and already carries an internal fourth fact, `write`, that no list names
+(`src/nir/effect_check.cee`, ADR 0087 §2.5). Panic is a fifth fact on the same machinery.
+
+**Design questions for the ADR.**
+1. **Spelling.** `@effects()` today means "none of sleep, alloc, suspend". Making `panic` a listed effect would break
+   every `@effects()` function that indexes a slice. Recommended: a separate bound, `@neverPanics`, on a function,
+   a method signature in an interface, or a function type; no change to `@effects`.
+2. **What panics.** `!`, `panic`, `assert`, an index or slice out of bounds, checked arithmetic, division by zero,
+   `truncate` forms that trap, a `RefCell` borrow, `never`-typed library calls, allocation under
+   `out-of-memory = "panic"`, an `extern` or `dyn` call without the bound.
+3. **What does not count.** The rule must be the specification's, not the optimiser's: an index the *checker* can
+   show in bounds by a stated rule (a `for (i in 0..v.length)` index, a constant index into an array) does not count;
+   one that only the C compiler happens to remove does.
+4. **Not covered.** Stack overflow and the kernel's out-of-memory kill, as Rattle also says of itself.
+
+**Work.**
+- Spec §32 and N-codes (one for the bound, the chain explanation reused); `debugAssert` stays off in release and so
+  does not count there (say so).
+- Library: non-panicking forms where they are missing (`checkedAdd` and `wrappingAdd` exist; an element access that
+  gives an optional instead of a trap was not found for `Vector` and `Slice` on 2026-12-22, so it is likely new),
+  and `@neverPanics` on lib/core's functions that qualify, checked by the compiler.
+- Interface records carry the fact across packages (ADR 0082 §2.7).
+- Guide page with the patterns: `?` instead of `!`, `get` instead of `[]`, wrapping or checked arithmetic.
+
+**Gate:** corpus `check-fail` cases for each panicking operation and `check-pass` for each exempt one; lib/core and
+lib/std annotated; one real handler (httpserver's static file handler or CeeSafeLibs' json parser) carries the bound.
+
+## Phase 2: contracts, executable first
+
+**Why.** Rattle's contracts are propositions a prover discharges. CeeSafe has no prover and should not grow one. But
+most of the value arrives earlier: a contract that is written down, shown in the documentation, and checked while
+tests run.
+
+**What exists.** `debugAssert` already requires a condition free of writes (N0360). `@tracksCaller` gives a callee
+its caller's location (ADR 0389). The interpreter runs any package's tests.
+
+### 2a. `requires` and `ensures` clauses
+
+```ceesafe
+public fn at(borrow this, index: usize) -> borrow(this) T
+    requires (index < this.length)
+    ensures (result == this.items[index])
+{ … }
+```
+
+- Conditions are ordinary `bool` expressions, checked like `debugAssert`'s: no writes, no `alloc`, no `sleep`.
+  `result` names the returned value; `old(e)` is `e` evaluated at entry (Copy values only in the first version).
+- **When they run:** always in the interpreter and in `ceesafec test`; in `build` under a manifest key
+  (`contracts = "on" | "requires" | "off"`), default `requires` in debug builds and `off` with `--release`. A failed
+  `requires` panics at the **caller's** location, a failed `ensures` at the function's.
+- They are part of the signature: an interface method's clauses bind every `impl` (an impl may not add a `requires`),
+  `ceesafec doc` and the MCP `ceesafe_api` tool print them, and the interface record carries them.
+- Phase 1 interaction: a compiled-in contract check is a panic; decide whether `@neverPanics` code may call a
+  function with a `requires` (recommended: yes only where 2c proves it).
+
+### 2b. Type invariants
+
+`invariant (this.length <= this.capacity);` in a struct. Checked where a contract-checking build can observe a
+change: at the end of a constructor (a struct literal outside the struct's file is already impossible for private
+fields) and at the end of each method that takes `borrow mut this`. Rattle's "model" of a type (the mathematical
+value a contract sees) is not taken; a plain method serves.
+
+### 2c. Static use, without a prover
+
+In order of cost:
+1. A `requires` whose arguments are constants at a call is evaluated by the constant evaluator: a false one is a
+   compile error, not a run-time trap.
+2. A callee may assume its `requires`: feed the facts to the existing bounds and overflow check elision
+   (optimisations.md), so `at` above has no second bounds check. This is Rattle's "operators need proofs" turned
+   round: the proof obligation becomes one check at the boundary.
+3. A caller's own `requires`, loop ranges and preceding comparisons discharge a callee's `requires` by the same
+   simple range facts; what cannot be shown stays a run-time check. No SMT solver.
+
+### 2d. A spike, not a commitment: checking the generated C
+
+Rattle carries proofs to machine code; CeeSafe ends at C. One cheap experiment: emit the clauses as assertions in
+the C and run a bounded model checker (CBMC) over one small library (a ring buffer, the json tokenizer). Record what
+it finds and what it costs; decide then. No release depends on it.
+
+**Gate:** corpus families for the clauses (parse, check-fail, run-pass, run-fail with the caller's location), the
+formatter, the tree-sitter grammar, `ceesafec doc`; lib/core's `Vector`, `Slice` and `String` carry contracts; the
+contract suite runs lib's tests with contracts on.
+
+## Phase 3: linear types
+
+**Why.** Rattle's values must be consumed exactly once unless the type opts into `Drop`. CeeSafe's default is right
+for CeeSafe (values drop), but some values must not be silently dropped: a database transaction, a file being
+written durably, a half-built request, a guard whose release can fail. Today the only tools are a `drop` block,
+which cannot return an error and cannot do blocking work in async code (Laravel's findings: "no async drop"), and
+N0402, a warning for an unused `Result`.
+
+**Design.** `@linear` on a struct or enum:
+- A value of the type must be moved out on every path: passed by value to a function, returned, or taken apart by a
+  pattern that names every field. Going out of scope, `let _ =`, and an early `?` return while one is live are
+  errors, with a message naming the functions that consume the type.
+- A `@linear` type has no `drop` block. A struct or enum that holds one is itself `@linear` (inferred, and said in
+  the error).
+- **Generics:** type parameters stay droppable by default; a `@linear` type is a type argument only where the
+  parameter says so (`T: Linear`, or `?Drop` in Rattle's sense; the ADR picks the spelling). First version: allow
+  `T?`, `Result<T, E>`, `Box<T>` and tuples, nothing else.
+- **Panics:** abort runs no drops (OD-5), so a panic leaks a linear value as it leaks everything; say so.
+- **Async:** a linear value live across an `await` is cancelled with its task. Either forbid that outside
+  `Async.shield`, or accept and document it; the ADR decides. This is the hard question of the phase.
+
+**Where it lands.** Drop elaboration (`elaborateDrops`, `src/nir`) already knows every point where a value would be
+dropped: a drop of a `@linear` type becomes the error. The move checker's paths give the message its "moved here, not
+there".
+
+**Gate:** corpus cases per rule; sqlite's `Transaction` (commit or rollback, never neither) and one lib/std type
+(`File`'s durable writer, if the owner agrees) converted as proof of use.
+
+## Phase 4: smaller items, each independent
+
+1. **Named impls** (`impl Ordered for Point as ByX`). Would ease two recorded gaps: one impl of a generic interface
+   per type (N0228) and the orphan rule (N0267). Touches impl lookup, coherence and `dyn` tables: an ADR of its own,
+   after ADR 0229's qualified calls (`I.m(x)`), which already name an interface at a call.
+2. **"What is known" in diagnostics.** Rattle prints the facts in scope at an open goal. For CeeSafe: a borrow or
+   move error that already lists the conflicting loan could also show the path (which branch, which iteration);
+   Phase 2c's failures must show which fact was missing. Tooling only.
+3. **Incremental checking.** Rattle aims at under 100 ms from edit to binary. After 0.95.118's fixes Laravel's check
+   is about half a minute; the next step is not another search removed but reuse: per-file or per-function results
+   keyed by content, starting with the interface records that already exist across packages (ADR 0082). Then
+   `ceesafec check --watch`. Measure first (the owner's `OPTIMIZATION_AND_DX_ROADMAP.md`, not in the repository on 2026-12-22, has a
+   method in its Phase 2).
+
+## Not taken
+
+| Rattle feature | Why not |
+|---|---|
+| AnTT, the proof assistant, and handwritten proofs | Larger than CeeSafe itself; a second language for every user |
+| The verified backend and the x86 and Linux model | CeeSafe compiles through C for seven platforms; the theorems cover one |
+| `#[total]` (termination, deadlock freedom by lock levels) | Needs measures and a prover; lock levels could return later as a lint |
+| Operators that need proofs instead of run-time checks | CeeSafe keeps the trap; Phase 2c removes checks only where a stated rule shows them dead |
+| Optional monomorphization | A real compile-time and size idea, but a backend redesign; out of scope here |
+| The Rust dialect | CeeSafe is not a Rust dialect |
+
+## Suggested order
+
+Phase 0, then Phase 1, then 2a and 2b together, then Phase 3, then 2c; 2d and Phase 4 whenever there is a free
+week. Phases 1 and 3 do not depend on Phase 2 and can be swapped. One release per phase, each with its ROADMAP §10
+row and the usual gate: contract suite, fixed point, the five branch workflows.
+
+## Open questions for the owner
+
+1. Is `@neverPanics` the spelling, or should `panic` join `@effects` with a migration of existing `@effects()`?
+2. Should release builds keep `requires` checks on by default (safer) or off (Phase 2a's proposal, faster)?
+3. For `@linear` values across an `await`: forbid, or accept cancellation as a leak?
+4. Does `ceesafec audit` (Phase 0, item 3) belong in the compiler, or as a tool beside it? Recommended: the compiler
+   (Phase 0, "Item 3: the recommendation").

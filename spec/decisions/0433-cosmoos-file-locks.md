@@ -1,6 +1,6 @@
 # ADR 0433 — File locks on CosmoOS
 
-- Status: **Proposed**, 2026-12-22.
+- Status: **Accepted**, 2026-12-22.
 - Raised by CeeVM (`~/dev/CeeSafeApps/CeeVM`, `research/FLEET-PLAN.md`, F4): its host agent, its catalogue of virtual
   machines, every running machine and the fleet's center hold a lock on a file, so that two programs never work on
   one machine and a program that died holds nothing. On CosmoOS `f.lock`, `f.tryLock`, `f.testLock` and `f.unlock`
@@ -13,7 +13,7 @@
 ## 1. Context
 
 ADR 0330 made file locks `Unsupported` on CosmoOS: it has no `fcntl` locks, and a lock that does not exclude is worse
-than none. CosmoOS gains a call of its own, `SYS_file_lock` (123; its backlog VFS-13, proposed with this decision:
+than none. CosmoOS gains a call of its own, `SYS_file_lock` (123; its backlog VFS-13, merged with this decision:
 CosmoOS #612): advisory locks on ranges of a regular file's bytes, shared or exclusive, owned by the open file. That
 is what `FileLocks` asks of a POSIX system that has open-file-description locks (ADR 0220), so nothing has to be
 emulated.
@@ -67,7 +67,7 @@ As on Linux with open-file-description locks, since the kernel's rules are those
 
 ## 4. Testing
 
-In a CosmoOS guest under QEMU (x86-64, CosmoOS's `file-locks` branch, its #612), 2026-12-22:
+In a CosmoOS guest under QEMU (x86-64, CosmoOS's `file-locks` branch, its #612, since merged), 2026-12-22:
 
 - `integrations/cosmoos/c1.py --arch x86_64 --cosmoos <that checkout> --corpus --only '^file-lock' --locks`:
   - `c1/ceesafe-locks.cee`: two `File`s of one program conflict; `testLock` names `Exclusive` and `Shared` and does

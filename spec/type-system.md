@@ -4082,7 +4082,7 @@ Diagnostics: none new.
     two. It is written in CeeSafe; it allocates nothing.
   - In the interpreter it follows `fill`'s fixed sequence, one 64-bit word a draw: the same numbers every run.
 
-### 26.13 Native windows (ADR 0069, ADR 0137, ADR 0141, ADR 0142, ADR 0145, ADR 0146, ADR 0150, ADR 0154, ADR 0155, ADR 0156, ADR 0157, ADR 0158, ADR 0159, ADR 0178, ADR 0315, ADR 0320, ADR 0321)
+### 26.13 Native windows (ADR 0069, ADR 0137, ADR 0141, ADR 0142, ADR 0145, ADR 0146, ADR 0150, ADR 0154, ADR 0155, ADR 0156, ADR 0157, ADR 0158, ADR 0159, ADR 0178, ADR 0315, ADR 0320, ADR 0321, ADR 0431)
 - **`Window.open(title, width, height)`** (lib/std; `width`, `height: u32` in points) is `Result<Window,
   WindowError>`. It is `Window.openWith(title, width, height, WindowSurface.Frames)`.
   - **The window.** It is titled, resizable and visible, and on top of the program's other windows. macOS keeps at
@@ -4642,6 +4642,11 @@ Diagnostics: none new.
     `Ended` or `Cancelled`. `id` is the runtime's number for the finger, from 1, never reused in the window's life;
     `x`, `y` are points from the content's top left; `time` is nanoseconds on the system's clock of input events, of
     which only differences between one window's touches mean anything.
+  - **`w.eventOrder()`** and **`w.touchOrder()`** (`borrow`, ADR 0431) are `u64`: the place of the event `nextEvent`
+    last returned, and of the touch `nextTouch` last returned, among all the window's events and touches, counted
+    from 1 in the order they came; 0 before the first. A program that reads both queues, a frame at a time, puts
+    them back in one order by these numbers, so that a tap between two typed letters stays between them. On Android,
+    what the input method typed takes its place among the touches by the time it came.
   - **Promises.** Each finger gives one `Began`, then a `Moved` for each change of its place (a move reported with the
     lift comes first, as a `Moved` at the lift's place), then exactly one `Ended` or `Cancelled`. Fingers that are
     down are `Cancelled` at their last place when the system cancels them, the window loses focus, `Closed` is

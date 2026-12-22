@@ -235,6 +235,8 @@ extern "C" {
         time: *mut u64,
     ) -> i32;
     @effects()
+    fn ceesafe_window_input_order(window: *mut void, touch: i32) -> u64;
+    @effects()
     fn ceesafe_window_safe_area(window: *mut void, insets: *mut f32);
     @effects()
     fn ceesafe_window_keyboard_inset(window: *mut void, inset: *mut f32);
@@ -1508,6 +1510,18 @@ public struct Window {
         };
         return WindowTouch { id: id, phase: which, x: position[0], y: position[1], time: time };
     }
+
+    /// The place of the event `nextEvent` last returned among all this window's events and touches, counted from 1 in
+    /// the order they came (ADR 0431); 0 before the first event. With `touchOrder`, a program that reads both puts
+    /// what was typed and what was touched back in one order: the smaller number came first.
+    /// Safety: the runtime reads the number it keeps for the window.
+    public fn eventOrder(borrow this) -> u64 => unsafe { ceesafe_window_input_order(this.raw, 0) };
+
+    /// The place of the touch `nextTouch` last returned among all this window's events and touches (ADR 0431), as
+    /// `eventOrder` is for an event; 0 before the first touch. A move that took a queued move's place when the queue
+    /// was full keeps that move's number.
+    /// Safety: the runtime reads the number it keeps for the window.
+    public fn touchOrder(borrow this) -> u64 => unsafe { ceesafe_window_input_order(this.raw, 1) };
 
     /// Appends the clipboard's text to `out`; false when the clipboard holds no text, its text is not valid UTF-8, or
     /// memory ran out (ADR 0141).

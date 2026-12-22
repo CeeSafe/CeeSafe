@@ -55,7 +55,8 @@ that opened a window would open one on the developer's screen:
    turned on, the pointer's finger lifts it, and every finger gets the runtime's numbers from 1, never reused, its
    moves only for a change of place, a move before an end that moved, and an end: Ended, or Cancelled when the script
    cancels it, focus is lost, touches are turned off or the window closes; a full queue merges a finger's moves, then
-   drops the oldest move, then the oldest whole finger; a touch ends a waitEvent and a waitAny of 20 s; a touch
+   drops the oldest move, then the oldest whole finger; a touch ends a waitEvent and a waitAny of 20 s; letters
+   typed around a tap in one frame each have their place among the events and touches (ADR 0431); a touch
    without its place, its number or a known phase is a malformed script, and the interpreter answers Unsupported.
    With --display, a real desktop window has no touches (setTouches is false).
 11. the safe area (ADR 0156): a scripted window's safe area is zero until its script gives one; a new one shows in
@@ -1717,6 +1718,47 @@ fn waits(a: borrow mut Window) -> i32 {
     return 0;
 }
 
+/// Frame 1's typed letters and touches, each with its place among them all (ADR 0431): the events first, then the
+/// touches, as a program reads them.
+fn order(window: borrow mut Window) -> i32 {
+    Console.write("before ");
+    Console.write(window.eventOrder());
+    Console.write(" ");
+    Console.writeLine(window.touchOrder());
+    let _ = window.setTouches(true);
+    let pixels = [0u32; 1200];
+    window.present(pixels[..], 40, 30)!; // the script's frame 1 is next
+    loop {
+        match (window.nextEvent()) {
+            Some(e) => {
+                match (e) {
+                    WindowEvent.Text(c) => { Console.write("text "); Console.write(c); }
+                    _ => { Console.write("other"); }
+                }
+                Console.write(" at ");
+                Console.writeLine(window.eventOrder());
+            }
+            null => { break; }
+        }
+    }
+    loop {
+        match (window.nextTouch()) {
+            Some(t) => {
+                Console.write("touch ");
+                Console.write(phaseName(t.phase));
+                Console.write(" at ");
+                Console.writeLine(window.touchOrder());
+            }
+            null => { break; }
+        }
+    }
+    Console.write("after ");
+    Console.write(window.eventOrder());
+    Console.write(" ");
+    Console.writeLine(window.touchOrder());
+    return 0;
+}
+
 fn main() -> i32 {
     let mode = match (Process.argument(1)) {
         Some(m) => m,
@@ -1736,6 +1778,9 @@ fn main() -> i32 {
     }
     if (mode == "wait") {
         return waits(mut a);
+    }
+    if (mode == "order") {
+        return order(mut a);
     }
     return trace(mut a);
 }
@@ -2886,6 +2931,10 @@ TOUCH_FULL_SCRIPT = (";".join(["1:touch:1,began,0,0"] + [f"1:touch:1,moved,{k},0
 TOUCH_FULL_EXPECTED = ["frame 0: 0 began, 0 moved, 0 ended, 0 cancelled",
                        "frame 1: 1 began, 254 moved, 1 ended, 0 cancelled, moves from 2 to 300, ids 1 to 1",
                        "frame 2: 128 began, 0 moved, 128 ended, 0 cancelled, ids 74 to 201"]
+# Letters typed around a tap, in one frame (ADR 0431): each event and touch has its place among them all.
+TOUCH_ORDER_SCRIPT = "1:type:a;1:touch:1,began,5,5;1:type:b;1:touch:1,ended,5,5;1:type:c"
+TOUCH_ORDER = ["before 0 0", "text 97 at 1", "text 98 at 3", "text 99 at 5", "touch began at 2", "touch ended at 4",
+               "after 5 4"]
 TOUCH_WAIT = ["ends waitEvent ok", "touch 1 began 2 3 1", "then waitEvent waits ok", "ends waitAny ok",
               "touch 1 began 2 3 1", "then waitAny waits ok"]
 
@@ -4533,6 +4582,7 @@ def main():
         touch_source, touch = build(compiler, TOUCH, work, "window_check_touch")
         touch_scripts = {}
         for name, content in (("trace", TOUCH_SCRIPT), ("full", TOUCH_FULL_SCRIPT), ("wait", "1:touch:1,began,2,3"),
+                              ("order", TOUCH_ORDER_SCRIPT),
                               ("noplace", "0:touch:1,began,2"), ("noid", "0:touch:,began,1,2"),
                               ("lifted", "0:touch:1,lifted,1,2"), ("nophase", "0:touch:1")):
             touch_scripts[name] = os.path.join(work, "touch-" + name + ".txt")
@@ -4542,6 +4592,7 @@ def main():
             ("touches", [touch], "trace", TOUCH_EXPECTED, 0),
             ("a full queue of touches", [touch, "full"], "full", TOUCH_FULL_EXPECTED, 0),
             ("a touch ends a wait", [touch, "wait"], "wait", TOUCH_WAIT, 0),
+            ("a tap's place among typed letters", [touch, "order"], "order", TOUCH_ORDER, 0),
             ("touches in the interpreter", [compiler, "run", "--interp", touch_source], "trace", ["open failed"], 1),
             ("a touch without its place", [errors], "noplace", ["4"], 0),
             ("a touch without its number", [errors], "noid", ["4"], 0),

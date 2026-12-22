@@ -184,7 +184,7 @@ fn summaryOf(number: u32) -> StringView => match (number) {
         "A dependency's directory or manifest is missing, a git package's `dir` or path dependency leads out of its checkout, or its name differs from its key",
     323 => "A git dependency cannot be fetched or resolved, or is absent with `--offline`",
     324 => "The lock file is missing or does not match the manifest",
-    325 => "A git checkout's manifest and sources do not match the lock's hash",
+    325 => "A git checkout's files do not match the lock's `hash` or `files` (`tooling.md` §4.3)",
     326 => "One package name reached through two different sources (the root's `[patch]` chooses one)",
     327 => "A dependency cycle",
     328 => "An invalid version, version requirement, or index entry (`tooling.md` §4.6)",

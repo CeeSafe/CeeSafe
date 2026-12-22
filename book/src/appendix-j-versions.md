@@ -25,10 +25,11 @@ A package can state the oldest compiler it builds with, as `ceesafec = ">=0.42.0
 compiler then refuses it with a message that names the version it needs.
 [Dependencies and the lock file](./ch07-04-dependencies) covers that line.
 
-## Releases 0.25.0 to 0.95.118
+## Releases 0.25.0 to 0.95.119
 
 | Release | Date | Added | Sections |
 |---|---|---|---|
+| 0.95.119 | 2026-12-22 | `Window.eventOrder` and `Window.touchOrder` give the place of the last event and the last touch in one count, so a program that reads both can put typed text and touches back in the order they came (ADR 0431). Asked for by CeeUI, where a letter typed after a tap on another field, in one slow frame, went to the field before. On Android, an app opened again from the background no longer comes back with a black screen: `Foreground` waits until the activity's window is there. | — |
 | 0.95.118 | 2026-12-22 | Only speed. `ceesafec check` and `build` are faster on large packages with many generic functions, closures and async functions: a large package that took about five minutes to check takes about half a minute. The C that ceesafec writes is the same. | — |
 | 0.95.117 | 2026-12-21 | Only a fix. Built with gcc 15 or later at `-O2`, a program could run with 0 in place of a parameter's value: gcc took `x.max(0)`, where every caller of the function passes a constant, for always 0. The runtime's header now turns off the gcc pass that did it, `-fipa-bit-cp`. Found by CeeDocker, whose wait for a locked database gave up at once. | — |
 | 0.95.116 | 2026-12-21 | Only a fix. With MSVC's `cl`, a program with an array or a struct of `U32x4` or `U64x2` values builds: the C type had the alignment of one lane instead of 16, and `cl` stopped with C2338, `ceesafec layout` (ADR 0333 §2.3). gcc and clang were not affected. Found by CeeDocker. | — |

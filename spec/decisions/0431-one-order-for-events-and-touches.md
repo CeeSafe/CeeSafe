@@ -78,5 +78,11 @@ then all the typed text, so within one read the typed text always came after the
 - Checked in the iOS simulator (iPhone 17 Pro, iOS 27): the same app, with a library inserted into it that types
   into the runtime's text field and calls the view's touch methods in one burst. The four cases above, and one with
   a Backspace after the tap, were as typed; with CeeUI 0.2.4 none was.
-- Not run: iOS on a device (the simulator's touches did not come through the system's own delivery), and other
-  Android versions and keyboards.
+- Checked on an iPhone (2026-12-22): an iPhone 14 Plus (iOS 27.2.1), the same app with frames of 3 s and the same
+  library inside it. The four cases were as typed (`ab` and `cd`; `abef` and `cd`; nothing and `ab`; `ac` and `bd`);
+  with CeeUI 0.2.4 and ceesafec 0.95.118 every letter went to the first field. One run began after the app had lost
+  the focus (the phone's cable was plugged in then) and so lost its first letter; run again, it was as typed. Typed
+  by hand on the phone's keyboard (the owner), `ab`, a tap on the second field and `cd` gave `ab` and `cd`, each
+  letter in a frame of its own.
+- Not run: fingers fast enough to put a tap and letters in one frame on an iPhone (the library's touches call the
+  view's methods, and do not come through the system's own delivery), and other Android versions and keyboards.

@@ -1722,7 +1722,8 @@ runtime every program trusts (`threat-model.md` §3.1).
 - A directory's `$NAME` is printed as written and never looked up, so an unset one is no error here (§4.1), and the
   report is the same on every machine.
 - `--list` adds the C files' paths and each place, by the path a `Location` gives (§4.4.2) and its line: what it is,
-  and for `unsafe` the first line of the `Safety:` text of the function or `drop` block it is in, if it has one (N0283 requires it of every function with a body).
+  and for `unsafe` the first line of the `Safety:` text of the function or `drop` block it is in, if it has one
+  (N0283 requires it).
 
 **What it does not see:** what a C file includes, what is in a linked library, the flags of one build (`--cflag`,
 `--ld`), and whether a `Safety:` text or an `@effects` is true.

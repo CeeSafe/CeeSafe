@@ -5827,8 +5827,8 @@ expression, evaluated once.
   interface methods may be too (§30.1), and an `impl` must match (N0267).
 - Everything lexically inside an unsafe block, an unsafe expression or the body of an `unsafe fn`
   is in an unsafe context, including deferred statements. A nested `unsafe` is allowed.
-- **The Safety rule** (U2): an `unsafe fn`, and every function whose body contains an `unsafe`
-  block or expression, must carry a doc comment (grammar §1.2) with a line that starts with
+- **The Safety rule** (U2): an `unsafe fn`, an interface's method without a body included, and every
+  function whose body contains an `unsafe` block or expression, must carry a doc comment (grammar §1.2) with a line that starts with
   `Safety:`. It states the contract: what callers must guarantee (for an `unsafe fn`) or why the
   unsafe operations inside are sound (for a safe function). Without one, N0283.
 - Safe code is checked exactly as before. An unsafe context only *permits* the operations of §27.3;

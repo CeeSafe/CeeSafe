@@ -197,6 +197,6 @@ adds a dependency can then say what it brings. Like the server's other tools it 
 - **Changes from §4:** the tests are a tool of their own, `tools/audit_check.py` (contract step `audit`), in place of
   cases in `tools/package_tests.py` and `tools/mcp_package_check.py`: they share one fixture. It imports
   `trust_count.py`'s count of each library, so that comparison is there and not in the `trust count` step.
-- **Found on the way:** N0283 is checked where a function's body is, so an `unsafe fn` of an interface, which has none,
-  may lack a `Safety:` line though type-system.md §27.4 asks one of every `unsafe fn`. `Allocator.deallocate`
-  (`lib/core/alloc.cee`) has the word in the middle of a line. Not changed here.
+- **Found on the way:** N0283 was checked where a function's body is, so an `unsafe fn` of an interface, which has none,
+  could lack a `Safety:` line though type-system.md §27.4 asks one of every `unsafe fn`. `Allocator.deallocate`
+  (`lib/core/alloc.cee`) had the word in the middle of a line. Both are fixed with this command.

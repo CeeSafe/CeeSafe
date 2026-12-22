@@ -148,10 +148,9 @@ def libraries(c):
                              ("externBlocks", "extern blocks"), ("cFunctions", "extern functions"),
                              ("cFunctionsWithEffects", "with @effects"), ("threadSafeTypes", "@threadSafe")):
             c.same(f"lib/{name}: {ours}", got[ours], want[theirs])
-        # N0283 requires a `Safety:` line of every function with a body. Allocator.deallocate is an interface's method,
-        # which the check does not reach, and its comment has the word in the middle of a line.
+        # N0283 requires a `Safety:` line of each.
         bare = [s["name"] for s in got["sites"] if s["kind"].startswith("unsafe") and not s["safety"]]
-        c.same(f"lib/{name}: unsafe code without a Safety: text", bare, ["deallocate"] if name == "core" else [])
+        c.same(f"lib/{name}: unsafe code without a Safety: text", bare, [])
 
 
 def make(base, url):

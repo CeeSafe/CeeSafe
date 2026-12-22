@@ -3,7 +3,8 @@
 Safe CeeSafe cannot express everything a systems program needs: talking to hardware, calling C, implementing an
 allocator. For those there is `unsafe`, kept small and visible. The contract unsafe code must keep is in
 [Unsafe code](../spec/unsafe.md), and the C boundary in the type system's
-[C interoperability](../spec/type-system.md#_28-c-interoperability-m8b) section.
+[C interoperability](../spec/type-system.md#_28-c-interoperability-m8b) section. What a program with no `unsafe`
+and no C of its own is guaranteed, and what that guarantee trusts, is in the [threat model](../spec/threat-model.md).
 
 ## Raw pointers
 

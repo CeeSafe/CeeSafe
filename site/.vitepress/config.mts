@@ -85,6 +85,7 @@ const reference = [
       { text: "References and the borrow checker", link: "/reference/lifetimes" },
       { text: "Memory model", link: "/reference/memory-model" },
       { text: "Unsafe code", link: "/reference/unsafe" },
+      { text: "Threat model", link: "/reference/threat-model" },
       { text: "C backend", link: "/reference/c-backend" },
       { text: "Optimisations", link: "/reference/optimisations" },
       { text: "Profiles", link: "/reference/profiles" },

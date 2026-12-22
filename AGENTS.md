@@ -128,6 +128,9 @@ python3 benchmarks/run.py                                                # CeeSa
 python3 tools/gen_runtime.py                                             # regenerate src/library/runtime.cee from runtime/
 python3 tools/gen_library.py                                             # regenerate src/library/sources.cee from lib/
 python3 tools/gen_docs.py                                                # regenerate src/library/documents.cee
+python3 tools/trust_count.py --write                                     # after a change to lib/'s unsafe, extern "C" or
+                                                                        # @threadSafe, or to runtime/'s files: the count in
+                                                                        # spec/threat-model.md §3.1 (then gen_docs.py)
 ```
 
 Generated files say so in their first line; edit the generator, never the output. Expected values in `tests/support`

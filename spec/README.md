@@ -28,7 +28,8 @@ Normative, in order of authority after the ADRs:
 
 Descriptive: [`architecture.md`](architecture.md) (how `ceesafec` is built),
 [`intermediate-representation.md`](intermediate-representation.md) (the AST, HIR and NIR as implemented) and
-[`testing.md`](testing.md) (how CeeSafe is tested).
+[`testing.md`](testing.md) (how CeeSafe is tested). [`threat-model.md`](threat-model.md) says what a checked build
+guarantees, what it trusts and where it is known to be weaker.
 
 The [guide](../guide/introduction.md) teaches the language; every example in it is compiled by `tools/guide_check.py`.
 Both are published at [ceesafe.github.io/CeeSafe](https://ceesafe.github.io/CeeSafe/) (the repository's `site/`).

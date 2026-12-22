@@ -241,7 +241,8 @@ r"""Package tests for system libraries in the manifest (ADR 0047), on a copy of 
     of the repository that is not the package's is not; a lock without `files` is accepted, and `fetch` adds it;
     `publish` hashes the commit and not what git ignores beside it; an index entry with, without and with a wrong
     `files`.
-53. leftover-checkout: `fetch` over an interrupted one's checkout removes it, and not what a link in it leads to.
+53. leftover-checkout: `fetch` over an interrupted one's checkout removes it, and not what a link in it leads to;
+    `fetch` and `build` leave nothing in the temporary directory.
 
 usage: python3 tools/package_tests.py --compiler out/ceesafec
 """
@@ -1401,9 +1402,18 @@ def leftover_checkout(compiler, work, problems):
         os.symlink(kept, link)
     if not os.path.exists(os.path.join(link, "file")):
         problems.append("leftover checkout: the test made no link")
+    # With a temporary directory of its own, which must be empty again: on Windows each git runs through files in one,
+    # and a build has its C and objects there.
+    temporary = os.path.join(base, "temporary")
+    os.makedirs(temporary)
+    env.update({"TEMP": temporary, "TMP": temporary, "TMPDIR": temporary})
     p = run([compiler, "fetch"], app, env)
     if p.returncode != 0 or not os.path.isdir(checkout) or os.path.exists(checkout + ".partial"):
         problems.append(f"leftover checkout: fetch over it: {p.returncode} {p.stderr[:300]}")
+    p = run([compiler, "build"], app, env)
+    if p.returncode != 0 or os.listdir(temporary):
+        problems.append(f"leftover checkout: build: {p.returncode} {p.stderr[-300:]}; "
+                        f"left in the temporary directory: {os.listdir(temporary)[:5]}")
     if not os.path.exists(os.path.join(kept, "file")):
         problems.append("leftover checkout: removing it removed the files its link leads to")
 
@@ -1581,7 +1591,11 @@ def every_file_hashed(compiler, work, problems):
     write(os.path.join(package, "out", "built"), "ignored")
     write(os.path.join(package, "c", "untracked.h"), "untracked")
     write(os.path.join(repository, "include", "untracked.h"), "untracked")
-    p = run([compiler, "publish"], package, env)
+    temporary = os.path.join(base, "temporary")
+    os.makedirs(temporary)
+    p = run([compiler, "publish"], package, {**env, "TEMP": temporary, "TMP": temporary, "TMPDIR": temporary})
+    if os.listdir(temporary):
+        problems.append(f"files: publish left in the temporary directory: {os.listdir(temporary)[:5]}")
     if p.returncode != 0 or field(p.stdout, "files") != [want] or field(p.stdout, "hash") != field(fetched, "hash"):
         problems.append(f"files: publish: {p.returncode} {p.stdout[:500]} {p.stderr[:300]}, not {want}")
         return

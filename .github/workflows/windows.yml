@@ -149,6 +149,10 @@ jobs:
         if: always()
         shell: bash
         run: python tools/audit_check.py --compiler seed/ceesafec.exe
+      - name: The language server finds a document's package from its URI, a drive's path (tooling.md §2.1)
+        if: always()
+        shell: bash
+        run: python tools/lsp_sync_check.py --compiler seed/ceesafec.exe
       - name: Child processes (ADR 0169)
         if: always()
         shell: bash

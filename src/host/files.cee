@@ -74,15 +74,22 @@ fn entryKind(path: Slice<u8>) -> EntryKind {
     };
 }
 
-/// Whether the real path of `path` (with `/` separators) is another than its last name in the real path of its
-/// parent, letter case apart; true also when either cannot be resolved, so that what is not known is not entered.
-fn leadsElsewhere(path: Slice<u8>) -> Result<bool, AllocError> {
+/// Whether the real path of `written`, a Windows path, is another than its last name in the real path of its parent,
+/// letter case apart; true also when either cannot be resolved, so that what is not known is not entered. Either
+/// separator may be in it: the system gives its temporary directory with `\`.
+fn leadsElsewhere(written: Slice<u8>) -> Result<bool, AllocError> {
+    var path = copyBytes(written)?;
+    for (k in 0..path.length) {
+        if (path[k] == '\\') {
+            path[k] = '/';
+        }
+    }
     var end = path.length;
     while (end > 0 && path[end - 1] != '/') {
         end -= 1;
     }
     let parent = if (end == 0) realPath(".".bytes())? else realPath(path[..end])?;
-    let real = realPath(path)?;
+    let real = realPath(path.view())?;
     if (parent == null || real == null) {
         return Ok(true);
     }

@@ -11103,6 +11103,28 @@ does. A window keeps at most 256 touches not taken: when full, a finger's newest
 one, or else the oldest move goes, or else the oldest finger whose whole life is queued goes.
 Safety: the runtime writes the touch's fields.
 
+### Window.eventOrder
+
+```ceesafe
+public fn eventOrder(borrow this) -> u64
+```
+
+The place of the event `nextEvent` last returned among all this window's events and touches, counted from 1 in
+the order they came (ADR 0431); 0 before the first event. With `touchOrder`, a program that reads both puts
+what was typed and what was touched back in one order: the smaller number came first.
+Safety: the runtime reads the number it keeps for the window.
+
+### Window.touchOrder
+
+```ceesafe
+public fn touchOrder(borrow this) -> u64
+```
+
+The place of the touch `nextTouch` last returned among all this window's events and touches (ADR 0431), as
+`eventOrder` is for an event; 0 before the first touch. A move that took a queued move's place when the queue
+was full keeps that move's number.
+Safety: the runtime reads the number it keeps for the window.
+
 ### Window.clipboardText
 
 ```ceesafe

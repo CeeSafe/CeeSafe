@@ -19,6 +19,7 @@ Sanitizer results are supporting evidence, never proof of the language's safety.
 | Debugging | `tools/debugger_check.py` | a `-g` build under lldb or gdb with `editors/debug`'s commands (`tooling.md` §3) |
 | CosmoOS (C1–C9, K3) | `integrations/cosmoos/c*.py`, `k3.py` | ceesafec's C under CosmoOS's own flags, host tests, fuzz targets and module loader rules, and in its QEMU boots; CosmoOS's tree is only read |
 | Same C on another host | `tools/host_c_check.py` | ceesafec built on Windows (MSVC, clang) emits the same C as on macOS and Linux |
+| Trusted code, counted | `tools/trust_count.py --check` | the count of the libraries' `unsafe` blocks, `extern "C"` declarations and `@threadSafe` types, and of the runtime's C and Java, in `threat-model.md` §3.1 is the tree's |
 | Specification (§4) | `tools/spec_check.py`, `tools/guide_check.py` | every diagnostic code is explained; the guide's examples do what the pages say; links resolve |
 | Frame reports (L1 A3) | `tools/run_corpus.py`, family `frames` | `--explain-frames` against its `.frames` snapshot; every build asserts each frame's size in C. `large-values` is the report of sync functions' large values (ADR 0163 §2.1) |
 | Interpreter agreement (L1 A1) | `tools/run_corpus.py --interp` | every run-pass and run-fail program run with `ceesafec run --interp` meets the same expectations (output, exit, panic, leak check) as its C build |

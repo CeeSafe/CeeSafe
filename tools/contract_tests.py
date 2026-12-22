@@ -245,6 +245,7 @@ def main():
             ("astjson", py + [f"{HERE}/ast_json_check.py", "--compiler", cee]),  # ADR 0393
             ("calendar", py + [f"{HERE}/calendar_differential.py", "--compiler", cee]),  # ADR 0390
             ("unused code", py + [f"{HERE}/unused_code_check.py", "--ceesafec", cee]),
+            ("trust count", py + [f"{HERE}/trust_count.py", "--check"]),  # spec/threat-model.md §3.1
             ("fix paths", py + [f"{HERE}/fix_paths_check.py", "--compiler", cee]),
             ("collections", py + [f"{HERE}/collection_properties.py", "--compiler", cee, "--sweep"]),
             ("freestanding", py + [f"{HERE}/freestanding_check.py", "--compiler", cee, "--corpus", corpus]),

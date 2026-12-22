@@ -1,6 +1,6 @@
 # ADR 0432 — Child processes, signals and Unix sockets on CosmoOS
 
-- Status: **Proposed**, 2026-12-22.
+- Status: **Accepted**, 2026-12-22.
 - Raised by CeeVM (`~/dev/CeeSafeApps/CeeVM`, `research/FLEET-PLAN.md`, F4): its host agent starts a launcher for each
   virtual machine, the launcher starts and watches the engine, both stop when they are asked to, and they talk over
   Unix sockets. On CosmoOS every one of those calls answered `Unsupported`.
@@ -74,7 +74,7 @@ shutdown and close are TCP's calls, which ADR 0353 made work.
 ### 2.6 A file's length
 
 `File.setLength` was `Unsupported` because CosmoOS had no call for it (ADR 0330). CosmoOS gains `SYS_ftruncate`
-(122) and its libc `ftruncate` (its backlog VFS-12, proposed with this decision). Where the headers a program is built
+(122) and its libc `ftruncate` (its backlog VFS-12, merged with this decision: CosmoOS #610). Where the headers a program is built
 against have the call, `setLength` is that `ftruncate`: what a file grows by reads as zeros and takes no room. Built
 against older headers, or run on an older kernel (`ENOSYS`), it is `Unsupported`, as before.
 

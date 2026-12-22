@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""`ceesafec audit` and the MCP server's ceesafe_audit (ADR 0433; spec/tooling.md §14).
+"""`ceesafec audit` and the MCP server's ceesafe_audit (ADR 0434; spec/tooling.md §14).
 
 1. Libraries: `audit --format json` on the files of lib/core, lib/kernel and lib/std gives the numbers
    tools/trust_count.py finds in the text by patterns: two counts made in different ways.
@@ -249,7 +249,7 @@ def packages(c, work):
            ({"kind": "path", "location": "../near", "directory": None, "commit": None, "hash": None}, True, 1,
             [{"table": None, "field": "links", "values": ["z"]}], [("threadSafe", "near/src/lib.cee", "Handle")]))
 
-    # The text. The layout is ADR 0433 §2.1's.
+    # The text. The layout is ADR 0434 §2.1's.
     p = c.run(app, "audit")
     c.same("audit", p.stdout.split("ceesafec ")[0], f"""app 1.2.0 (this package)
   unsafe: 4 blocks, 1 unsafe fn

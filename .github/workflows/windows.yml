@@ -145,7 +145,7 @@ jobs:
         if: always()
         shell: bash
         run: python tools/cli_check.py --compiler seed/ceesafec.exe
-      - name: The trusted code a package brings (ADR 0433)
+      - name: The trusted code a package brings (ADR 0434)
         if: always()
         shell: bash
         run: python tools/audit_check.py --compiler seed/ceesafec.exe

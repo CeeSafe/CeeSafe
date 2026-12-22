@@ -44,7 +44,7 @@ fn appendUsage(out: borrow mut Vector<u8>) -> Result<void, AllocError> {
     )?;
     appendText(
         out,
-        "  audit    list the trusted code the package and its dependencies bring: unsafe, extern \"C\", C files,\n           linked libraries, trusted = true (ADR 0433). Not a search for known vulnerabilities.\n           --list each place, --format text|json, --write <file> a summary to commit,\n           --check <file> exit 1 if it is no longer that\n",
+        "  audit    list the trusted code the package and its dependencies bring: unsafe, extern \"C\", C files,\n           linked libraries, trusted = true (ADR 0434). Not a search for known vulnerabilities.\n           --list each place, --format text|json, --write <file> a summary to commit,\n           --check <file> exit 1 if it is no longer that\n",
     )?;
     appendText(out, "  fmt      rewrite the files (or the .cee files under a directory) in the canonical style\n")?;
     appendText(out, "           (formatting.md); --check lists the files that would change, --stdout prints one\n")?;

@@ -29,7 +29,7 @@ at run time, a package manager. What Rattle has that this roadmap does not chase
 
 **State, 2026-12-22.** Items 1 and 2 are done (pull request 49, ROADMAP §10): `spec/threat-model.md`, and
 `tools/trust_count.py` as the contract suite's `trust count` step. The guide links to the page from its unsafe
-chapter and has no page of its own, so that there is one text to keep right. Item 3 is ADR 0433, accepted and
+chapter and has no page of its own, so that there is one text to keep right. Item 3 is ADR 0434, accepted and
 implemented the same day: `ceesafec audit`, tooling.md §14.
 
 **Why first.** It changes no code, and every later phase needs its vocabulary: "what does a clean `check` guarantee,
@@ -52,7 +52,7 @@ page should have named in advance.
 
 **Gate:** `spec_check` passes with the page linked; the count tool runs in the contract suite. Met by items 1 and 2.
 
-### Item 3: the recommendation (accepted as ADR 0433, which departs from it in §2.8)
+### Item 3: the recommendation (accepted as ADR 0434, which departs from it in §2.8)
 
 **Yes, and in the compiler**: a command, `ceesafec audit`, specified by an ADR in `spec/decisions/` and a section of
 `tooling.md`, as `test` and `cbind` are. It is the compiler's behaviour, so it is an ADR and not a project decision.
@@ -241,4 +241,4 @@ row and the usual gate: contract suite, fixed point, the five branch workflows.
 2. Should release builds keep `requires` checks on by default (safer) or off (Phase 2a's proposal, faster)?
 3. For `@linear` values across an `await`: forbid, or accept cancellation as a leak?
 4. Does `ceesafec audit` (Phase 0, item 3) belong in the compiler, or as a tool beside it? **Answered, 2026-12-22**: the
-   compiler (ADR 0433).
+   compiler (ADR 0434).

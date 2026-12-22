@@ -1,4 +1,4 @@
-// `ceesafec audit` (ADR 0433, tooling.md §14): the trusted code a package and its dependencies bring. It counts and
+// `ceesafec audit` (ADR 0434, tooling.md §14): the trusted code a package and its dependencies bring. It counts and
 // lists what the checker takes on trust, from the syntax trees and the manifests, and judges none of it.
 
 fn siteUnsafeBlock() -> u32 => 0;
@@ -493,7 +493,7 @@ fn sourceRest(entry: borrow LockEntry) -> borrow(entry) Slice<u8> {
     return if (entry.source.length >= skip) entry.source.view()[skip..] else entry.source.view();
 }
 
-/// The package's name, version and source. The committed file has no version and no commit (ADR 0433 §2.5).
+/// The package's name, version and source. The committed file has no version and no commit (ADR 0434 §2.5).
 fn appendHeading(out: borrow mut Vector<u8>, p: borrow AuditPackage, committed: bool) -> Result<void, AllocError> {
     if (p.name.length == 0) {
         return appendText(mut out, "the files given\n");
@@ -567,7 +567,7 @@ fn appendAuditSite(out: borrow mut Vector<u8>, s: borrow AuditSite) -> Result<vo
     return Ok();
 }
 
-/// One package's lines (ADR 0433 §2.1). `list` adds each site; `committed` is the form `--write` writes.
+/// One package's lines (ADR 0434 §2.1). `list` adds each site; `committed` is the form `--write` writes.
 fn appendPackage(
     out: borrow mut Vector<u8>,
     p: borrow AuditPackage,
@@ -653,7 +653,7 @@ fn auditText(audit: borrow Audit, list: bool) -> Result<Vector<u8>, AllocError> 
     return Ok(out);
 }
 
-/// The file a package commits (ADR 0433 §2.5): it changes when trusted code does, not with a version or a commit.
+/// The file a package commits (ADR 0434 §2.5): it changes when trusted code does, not with a version or a commit.
 fn auditCommitted(audit: borrow Audit) -> Result<Vector<u8>, AllocError> {
     var out = copyBytes(
         "# The trusted code of this package and its dependencies, written by ceesafec audit --write. Commit it.\n".bytes(),

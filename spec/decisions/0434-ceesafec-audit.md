@@ -1,6 +1,6 @@
-# ADR 0433 — `ceesafec audit`: the trusted code a package and its dependencies bring
+# ADR 0434 — `ceesafec audit`: the trusted code a package and its dependencies bring
 
-- Status: **Accepted** by the owner, 2026-12-22, and implemented the same day, §7 ("I accept ADR 0433 as recommended"): every question of §6 answered as
+- Status: **Accepted** by the owner, 2026-12-22, and implemented the same day, §7 ("I accept ADR 0434 as recommended"): every question of §6 answered as
   recommended. Proposed the same day, asked for by `ASSURANCE_ROADMAP.md` (Phase 0, item 3), whose recommendation this
   works out; §2.8 says where it departs from it.
 - Scope: a new command (`src/main.cee`, a new file under `src/tooling/`), a manifest reading that keeps every system's
@@ -197,6 +197,8 @@ adds a dependency can then say what it brings. Like the server's other tools it 
 - **Changes from §4:** the tests are a tool of their own, `tools/audit_check.py` (contract step `audit`), in place of
   cases in `tools/package_tests.py` and `tools/mcp_package_check.py`: they share one fixture. It imports
   `trust_count.py`'s count of each library, so that comparison is there and not in the `trust count` step.
+- **Its number:** accepted as ADR 0433 on 2026-12-22 and renumbered before it was merged: main had taken 0433 for file
+  locks on CosmoOS.
 - **Found on the way:** N0283 was checked where a function's body is, so an `unsafe fn` of an interface, which has none,
   could lack a `Safety:` line though type-system.md §27.4 asks one of every `unsafe fn`. `Allocator.deallocate`
   (`lib/core/alloc.cee`) had the word in the middle of a line. Both are fixed with this command.

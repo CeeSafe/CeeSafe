@@ -909,7 +909,7 @@ nothing else for them.
 | `ceesafe_test` | `filter` (as `test --filter`), `maxSteps` and `maxOutputBytes` per test (defaults as `ceesafe_run`'s) | the root package's `@test` functions (with `package`, its test directories too), each in a fresh sandboxed interpreter in the order of their names (ADR 0240): `version`, `tests` (each `name`, `outcome`, `steps` the statements it ran, `message`, `stdout`, `stderr`, `truncated`), `passed`, `failed`, `skipped`, as `ceesafec test --interp --format json` gives them. An outcome is one of §10.2's, or `fault`: the interpreter stopped the test (a sandbox refusal, the step budget spent, uninitialised memory), with the end of its standard error as the message; so a test that would time out is a `fault`, and none crashes. Not compiled: `outcome: "not-compiled"` and the diagnostics. A `filter` no name contains is a tool error |
 | `ceesafe_doc` | `missing` (default false) | `markdown`: the page `ceesafec doc` writes for the root package's public items (§1.2), titled with the package's name, or for `files`/`paths` the first file's; with `missing`, `missing`: each public item without a doc comment as `path`, `line`, `kind`, `name` (§1.3). A file that does not parse is a tool error with its diagnostics |
 | `ceesafe_parse` | | the document of `ceesafec parse --dump-ast=json` (§13, ADR 0393) for the root package's files (with `package`) or the files given: `version`, `files` (each `file`, `package`, `role` and its `tree`, or `null` if it does not parse), `diagnostics` |
-| `ceesafe_audit` | | the document of `ceesafec audit --format json` (§14.3, ADR 0433) for the package and its lock's packages (with `package`), or for the files given as one package: the trusted code each one brings. A `$NAME` of a manifest need not be set. A file that does not parse is a tool error with its diagnostics |
+| `ceesafe_audit` | | the document of `ceesafec audit --format json` (§14.3, ADR 0434) for the package and its lock's packages (with `package`), or for the files given as one package: the trusted code each one brings. A `$NAME` of a manifest need not be set. A file that does not parse is a tool error with its diagnostics |
 
 `ceesafe_run` runs the program in the interpreter (`run --interp`) **sandboxed**:
 - files, sockets and processes are refused (a fault that names the refusal);
@@ -1683,7 +1683,7 @@ form is not specified and may change in any release; tools read this one.
 | `arrayType` | `element`, `length` (expression) |
 | `constantType` | `value` (expression): a const argument written as a value |
 
-## 14. Trusted code: `ceesafec audit` (ADR 0433)
+## 14. Trusted code: `ceesafec audit` (ADR 0434)
 
 ```text
 ceesafec audit [--offline] [--list | --format text|json] [file.cee...]

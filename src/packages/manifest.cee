@@ -5,7 +5,7 @@
 struct PackageReport {
     sources: Vector<SourceText>;
     diagnostics: Diagnostics;
-    asWritten: bool; // `audit` (ADR 0433 §2.2): a directory's $NAME is not looked up, so an unset one is no error
+    asWritten: bool; // `audit` (ADR 0434 §2.2): a directory's $NAME is not looked up, so an unset one is no error
 
     fn create() -> PackageReport =>
         PackageReport { sources: Vector<SourceText>.create(), diagnostics: Diagnostics.create(), asWritten: false };
@@ -182,7 +182,7 @@ fn packageKindText(kind: u32) -> StringView => match (kind) {
 };
 
 /// What a manifest gives the link or the C compiler, as it is written: `links`, `lib-dirs`, `include-dirs` or
-/// `frameworks`, of [package] (an empty table) or of a [target.OS] table, whichever system the build is for (ADR 0433
+/// `frameworks`, of [package] (an empty table) or of a [target.OS] table, whichever system the build is for (ADR 0434
 /// §2.2). `manifest.links` and its neighbours hold what applies to this build, resolved.
 struct WrittenField {
     table: Vector<u8>; // `target.macos`; empty for [package]
@@ -221,7 +221,7 @@ struct Manifest {
     tests: Vector<Vector<u8>>;                // test directories (ADR 0049): sources for `check` and `test` only
     embedRoots: Vector<Vector<u8>>;           // [embed] roots (ADR 0087 §2.8): the directory, `/`, the root as written
     patches: Vector<DependencySpec>;          // [patch] (ADR 0174): a package's source for the whole build, the root's only
-    written: Vector<WrittenField>;            // every table's links, directories and frameworks as written (ADR 0433)
+    written: Vector<WrittenField>;            // every table's links, directories and frameworks as written (ADR 0434)
     testDependencies: Vector<DependencySpec>; // [test-dependencies] (ADR 0342): for the tests only, the root's only
 }
 

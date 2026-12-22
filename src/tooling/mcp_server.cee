@@ -1680,7 +1680,7 @@ fn parseTool(server: borrow McpServer, doc: borrow JsonDoc, arguments: u32) -> R
     return toolResult(json, false);
 }
 
-/// `ceesafec audit --format json`'s document (ADR 0433, tooling.md §14.3), never fetching.
+/// `ceesafec audit --format json`'s document (ADR 0434, tooling.md §14.3), never fetching.
 fn auditTool(server: borrow McpServer, doc: borrow JsonDoc, arguments: u32) -> Result<ToolResult, McpFailure> {
     var audit = Audit.create();
     match (optionalString(doc, arguments, "package")?) {

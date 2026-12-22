@@ -139,7 +139,7 @@ passes.
   (`type-system.md` §32.4).
 - **Deadlock** is possible in safe code (`type-system.md` §32.4).
 - **A path dependency has no hash** (`tooling.md` §4.3): it is whatever is in the directory when the build runs.
-- **The lock's hash does not cover all of a dependency's C** (`tooling.md` §4.3, ADR 0433 §1.5): it is of the manifest,
+- **The lock's hash does not cover all of a dependency's C** (`tooling.md` §4.3, ADR 0434 §1.5): it is of the manifest,
   the `.cee` sources and the files `c` names. A header they include, a `.c` file another includes, or a library in the
   checkout, changed in the package cache after it was fetched, is not noticed (N0325).
 - **A C flag the build adds** (`--cflag`, `tooling.md`) goes to the C compiler as given. One that breaks the rules

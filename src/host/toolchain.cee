@@ -1300,34 +1300,33 @@ fn processId() -> u64 {
     return truncate<u64>(id);
 }
 
-/// Removes a directory and everything under it, ignoring what cannot be removed.
+/// Removes a directory and everything under it, ignoring what cannot be removed. A symbolic link in it is removed
+/// itself, and what it leads to is left: a checkout holds whatever links its repository does.
 fn removeTree(path: Slice<u8>) {
-    let text = match (StringView.fromUtf8(path)) {
-        Some(t) => t,
-        null => { return; }
-    };
-    match (File.kind(text)) {
-        Ok(kind) => {
-            match (kind) {
-                Some(PathKind.Directory) => {
-                    match (Directory.list(text)) {
-                        Ok(names) => {
-                            for (name in names.view()) {
-                                match (joinPath(path, name.view().bytes())) {
-                                    Ok(child) => { removeTree(child.view()); }
-                                    Err(_) => {}
-                                }
-                            }
+    let place = OsStringView.fromBytes(path);
+    match (entryKind(path)) {
+        EntryKind.Missing => {}
+        EntryKind.Directory => {
+            match (Directory.listOs(place)) {
+                Ok(names) => {
+                    for (name in names.view()) {
+                        match (joinPath(path, name.bytes())) {
+                            Ok(child) => { removeTree(child.view()); }
+                            Err(_) => {}
                         }
-                        Err(_) => {}
                     }
-                    let removed = Directory.remove(text);
                 }
-                Some(_) => { let removed = File.remove(text); }
-                null => {}
+                Err(_) => {}
+            }
+            let _ = Directory.remove(place);
+        }
+        EntryKind.Link => {
+            // Windows removes a link to a directory as a directory; the directory it leads to stays.
+            if (File.remove(place).isErr()) {
+                let _ = Directory.remove(place);
             }
         }
-        Err(_) => {}
+        _ => { let _ = File.remove(place); }
     }
 }
 

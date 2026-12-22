@@ -252,7 +252,8 @@ fn offsetOfPosition(source: borrow SourceText, line: i64, character: i64) -> u32
 
 // ---- Documents ----
 
-/// The path a document's diagnostics name: the file's path for a file URI, else the URI (Uri.LocalPath).
+/// The path a document's diagnostics name: the file's path for a file URI, else the URI (Uri.LocalPath). On Windows the
+/// `/` before a drive is the URI's and not the path's: `file:///C:/x` is `C:/x`, as `file:///c%3A/x` is `c:/x`.
 fn pathOfUri(uri: Slice<u8>) -> Vector<u8> {
     if (uri.length >= 7 && sameText(uri[0..7], "file://")) {
         // file://host/path: the host is dropped.
@@ -273,6 +274,9 @@ fn pathOfUri(uri: Slice<u8>) -> Vector<u8> {
                 out.push(rest[k])!;
                 k += 1;
             }
+        }
+        if (hostIsWindows() && out.length > 1 && out[0] == '/' && hasDrive(out[1..])) {
+            return copyBytes(out[1..])!;
         }
         return out;
     }

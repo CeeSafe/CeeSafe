@@ -905,7 +905,7 @@ public struct AsyncUnixListener {
 A Unix domain socket listener for tasks (ADR 0298): a stream socket bound to a path in the file system, which a
 client connects to by that path; connecting needs write permission on the file, so a socket in a folder only its
 user can enter is private to that user. `accept` parks the task until a client connects. The drop closes the socket
-and removes its file. macOS, Linux and the BSDs; on Windows, CosmoOS and in the interpreter `bind` is
+and removes its file. macOS, Linux, the BSDs and CosmoOS; on Windows and in the interpreter `bind` is
 `IoError.Unsupported`.
 
 ### AsyncUnixListener.bind
@@ -6034,7 +6034,7 @@ public struct FileLocks
 ```
 
 Advisory locks on byte ranges of an open file (ADR 0220): POSIX `fcntl` record locks, the ones SQLite and other
-programs take, owned by the open `File` where the system has open-file-description locks (Linux, macOS), else by
+programs take, owned by the open `File` where the system has open-file-description locks (Linux, macOS, CosmoOS), else by
 the process; `LockFileEx` on Windows. `f.lock(kind, start, length)`, `f.tryLock(…)`, `f.testLock(…)` and
 `f.unlock(start, length)` are the checker's names for FileLocks.lock(f, …) and the rest. Dropping the `File`
 releases its locks. Portable use: lock a range the `File` does not hold, and unlock exactly a range it locked

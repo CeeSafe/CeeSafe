@@ -1,0 +1,87 @@
+// ADR 0433 in a CosmoOS guest whose kernel has SYS_file_lock: a lock is the File's, so two Files of one program
+// conflict; testLock names the kind in the way and does not count the File's own; an unlock inside a lock cuts it; a
+// conversion that meets another File's lock changes nothing; a File's access decides which locks it may take; a
+// dropped File holds nothing. The corpus's file-locks, file-lock-test and file-lock-rules run beside it (c1.py
+// --locks); a lock waited for is file-locks's. On /tmp, a ramfs. `Unsupported` is a line of its own, and a failure.
+
+fn name(lock: FileLock?) -> StringView => match (lock) {
+    Some(FileLock.Shared) => "Shared",
+    Some(FileLock.Exclusive) => "Exclusive",
+    null => "null",
+};
+
+/// A File that takes the first byte and is dropped with it.
+fn held(path: StringView) -> Result<bool, IoError> {
+    let c = File.openReadWrite(path)?;
+    return c.tryLock(FileLock.Exclusive, 0, 1);
+}
+
+fn work(path: StringView) -> Result<void, IoError> {
+    let a = File.createReadWrite(path)?;
+    let b = File.openReadWrite(path)?;
+    // Another File of the same program is another holder.
+    a.lock(FileLock.Exclusive, 0, 10)?;
+    Console.writeLine(b.tryLock(FileLock.Shared, 9, 1)?);
+    Console.writeLine(name(b.testLock(FileLock.Shared, 0, 1)?));
+    Console.writeLine(b.tryLock(FileLock.Exclusive, 10, 5)?);
+    Console.writeLine(name(a.testLock(FileLock.Exclusive, 0, 10)?));
+    // An unlock inside a lock cuts it in two.
+    a.unlock(3, 4)?;
+    Console.writeLine(b.tryLock(FileLock.Shared, 3, 4)?);
+    Console.writeLine(name(b.testLock(FileLock.Exclusive, 2, 1)?));
+    Console.writeLine(name(b.testLock(FileLock.Exclusive, 7, 1)?));
+    Console.writeLine(name(a.testLock(FileLock.Exclusive, 3, 4)?));
+    Console.writeLine(name(a.testLock(FileLock.Shared, 3, 4)?));
+    // A conversion that meets b's shared lock changes nothing: a still holds its two parts, and nothing between.
+    Console.writeLine(a.tryLock(FileLock.Exclusive, 0, 10)?);
+    Console.writeLine(name(b.testLock(FileLock.Shared, 0, 1)?));
+    Console.writeLine(name(b.testLock(FileLock.Exclusive, 5, 1)?));
+    // A conversion that meets nothing: a's exclusive bytes made shared, which b may then share.
+    a.lock(FileLock.Shared, 0, 3)?;
+    Console.writeLine(b.tryLock(FileLock.Shared, 0, 3)?);
+    Console.writeLine(name(b.testLock(FileLock.Exclusive, 0, 3)?));
+    b.unlock(0, 15)?;
+    a.unlock(0, 10)?;
+    Console.writeLine(name(b.testLock(FileLock.Exclusive, 0, 100)?));
+    // A File open for reading shares, and may not exclude.
+    let r = File.open(path)?;
+    Console.writeLine(r.tryLock(FileLock.Shared, 0, 1)?);
+    match (r.tryLock(FileLock.Exclusive, 1, 1)) {
+        Ok(_) => { Console.writeLine("a reader locked exclusively"); }
+        Err(IoError.BadDescriptor) => { Console.writeLine("BadDescriptor"); }
+        Err(e) => { Console.writeLine(e.message()); }
+    }
+    r.unlock(0, 1)?;
+    // A dropped File holds nothing.
+    Console.writeLine(held(path)?);
+    Console.writeLine(a.tryLock(FileLock.Exclusive, 0, 1)?);
+    return Ok();
+}
+
+fn main() {
+    let path = "/tmp/ceesafe-locks.tmp";
+    match (work(path)) {
+        Ok() => {}
+        Err(e) => { Console.writeLine(e.message()); }
+    }
+    let _ = File.remove(path);
+}
+// expect-stdout: false
+// expect-stdout: Exclusive
+// expect-stdout: true
+// expect-stdout: null
+// expect-stdout: true
+// expect-stdout: Exclusive
+// expect-stdout: Exclusive
+// expect-stdout: Shared
+// expect-stdout: null
+// expect-stdout: false
+// expect-stdout: Exclusive
+// expect-stdout: null
+// expect-stdout: true
+// expect-stdout: Shared
+// expect-stdout: null
+// expect-stdout: true
+// expect-stdout: BadDescriptor
+// expect-stdout: true
+// expect-stdout: true

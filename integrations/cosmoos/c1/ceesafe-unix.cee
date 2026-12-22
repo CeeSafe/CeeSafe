@@ -1,0 +1,105 @@
+// ADR 0432 in a CosmoOS guest: Unix stream sockets and a signal subscription that are really there. The corpus's
+// adr0298-unix-sockets and process-signals pass on a host without them too (they say what a native run says), so
+// this one has no such way out: `Unsupported` is a line of its own, and a failure.
+fn say(out: borrow mut Vector<u8>, line: StringView) {
+    let a = out.extend(line.bytes());
+    let b = out.push('\n');
+}
+
+fn exists(path: StringView) -> bool => match (File.kind(path)) {
+    Ok(Some(_)) => true,
+    _ => false,
+};
+
+async fn sockets(path: StringView, out: borrow mut Vector<u8>) -> Result<void, AsyncError> {
+    {
+        let listener = match (AsyncUnixListener.bind(path)) {
+            Ok(listener) => listener,
+            Err(e) => {
+                say(mut out, "bind:");
+                say(mut out, e.message());
+                return Ok();
+            }
+        };
+        let made = await Async.blocking(() => exists(path));
+        say(mut out, if (made) "unix: bound, its file is there" else "unix: no file?");
+        match (AsyncUnixListener.bind(path)) {
+            Ok(_) => { say(mut out, "unix: second bind made?"); }
+            Err(IoError.AddressInUse) => { say(mut out, "unix: second bind AddressInUse"); }
+            Err(e) => { say(mut out, e.message()); }
+        }
+        let client = await AsyncUnixStream.connect(path)?;
+        let server = await listener.accept()?;
+        var buffer = [0u8; 16];
+        await client.write("ping".bytes())?;
+        let got = await server.read(mut buffer[..])?;
+        let ping = got == 4 && buffer[0..4] == "ping".bytes();
+        await server.write("pong".bytes())?;
+        let back = await client.read(mut buffer[..])?;
+        let pong = back == 4 && buffer[0..4] == "pong".bytes();
+        say(mut out, if (ping && pong) "unix: ping, pong" else "unix: wrong bytes");
+        match (client.shutdownWrite()) {
+            Ok() => {}
+            Err(e) => { return Err(AsyncError.Io(e)); }
+        }
+        let end = await server.read(mut buffer[..])?;
+        say(mut out, if (end == 0) "unix: end of stream" else "unix: bytes after the end?");
+        match (server.peerUserId()) {
+            Ok(u) => {
+                let same = match (client.peerUserId()) {
+                    Ok(v) => u == v,
+                    Err(_) => false,
+                };
+                say(mut out, if (same) "unix: the peer's user from both ends" else "unix: users differ?");
+            }
+            Err(e) => {
+                say(mut out, "peer user:");
+                say(mut out, e.message());
+            }
+        }
+    }
+    let gone = !(await Async.blocking(() => exists(path)));
+    say(mut out, if (gone) "unix: dropped, the file is gone" else "unix: the file stays?");
+    match (await AsyncUnixStream.connect(path)) {
+        Ok(_) => { say(mut out, "unix: connected to nothing?"); }
+        Err(AsyncError.Io(IoError.NotFound)) => { say(mut out, "unix: no file NotFound"); }
+        Err(AsyncError.Io(e)) => { say(mut out, e.message()); }
+        Err(_) => { say(mut out, "unix: another error"); }
+    }
+    return Ok();
+}
+
+fn main() {
+    match (ProcessSignals.subscribe()) {
+        Ok(signals) => {
+            Console.writeLine(
+                if (signals.poll().isNull()) "signals: subscribed, none yet" else "signals: one already?",
+            );
+            Console.writeLine(if (ProcessSignals.subscribe().isErr()) "signals: one subscription" else "signals: two?");
+        }
+        Err(e) => {
+            Console.write("signals: ");
+            Console.writeLine(e.message());
+        }
+    }
+    Console.writeLine(
+        if (ProcessSignals.subscribe().isOk()) "signals: again after the drop" else "signals: not again?",
+    );
+    var out = Vector<u8>.create();
+    match (Async.run(sockets("/tmp/ceesafe-unix.sock", mut out))) {
+        Ok() => {}
+        Err(AsyncError.Io(e)) => { say(mut out, e.message()); }
+        Err(_) => { say(mut out, "failed"); }
+    }
+    Console.write(StringView.fromUtf8(out.view()) ?? "");
+}
+// expect-stdout: signals: subscribed, none yet
+// expect-stdout: signals: one subscription
+// expect-stdout: signals: again after the drop
+// expect-stdout: unix: bound, its file is there
+// expect-stdout: unix: second bind AddressInUse
+// expect-stdout: unix: ping, pong
+// expect-stdout: unix: end of stream
+// expect-stdout: unix: the peer's user from both ends
+// expect-stdout: unix: dropped, the file is gone
+// expect-stdout: unix: no file NotFound

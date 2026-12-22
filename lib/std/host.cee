@@ -2280,7 +2280,7 @@ public enum FileLock {
 }
 
 /// Advisory locks on byte ranges of an open file (ADR 0220): POSIX `fcntl` record locks, the ones SQLite and other
-/// programs take, owned by the open `File` where the system has open-file-description locks (Linux, macOS), else by
+/// programs take, owned by the open `File` where the system has open-file-description locks (Linux, macOS, CosmoOS), else by
 /// the process; `LockFileEx` on Windows. `f.lock(kind, start, length)`, `f.tryLock(…)`, `f.testLock(…)` and
 /// `f.unlock(start, length)` are the checker's names for FileLocks.lock(f, …) and the rest. Dropping the `File`
 /// releases its locks. Portable use: lock a range the `File` does not hold, and unlock exactly a range it locked

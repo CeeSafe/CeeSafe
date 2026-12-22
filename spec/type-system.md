@@ -3734,8 +3734,8 @@ ADR 0221's; one that names the first twenty-three does not cover `SymbolicLink`:
   - A range may lie past the end of the file. `length` 0, or a range that ends past 2^63 - 1, is `InvalidInput`.
     POSIX needs a file open for reading for a shared lock and for writing for an exclusive one (`BadDescriptor`).
   - They are the system's record locks, so other programs see them: POSIX `fcntl` locks, which SQLite takes, and
-    `LockFileEx` on Windows. Where the system has open-file-description locks (Linux, macOS), a lock belongs to the
-    `File`: two `File`s of one program conflict as two processes do, and a `File`'s own lock over a range is replaced
+    `LockFileEx` on Windows. Where the system has open-file-description locks (Linux, macOS), or locks of its own with
+    their rules (CosmoOS: ADR 0433), a lock belongs to the `File`: two `File`s of one program conflict as two processes do, and a `File`'s own lock over a range is replaced
     (converted, or split by an unlock). Elsewhere (FreeBSD and the other BSDs) it belongs to the process: a program's
     `File`s do not conflict, and closing any of them releases the process's locks on the file. On Windows a lock
     never converts or splits, and is mandatory for other handles' reads and writes of its bytes. Portable use: lock a
@@ -5079,7 +5079,7 @@ Diagnostics: none new.
   subscription is destroyed, such a request ends the process at once, as the system's default does.
 - `ProcessSignals.subscribe()`: `Result<ProcessSignals, IoError>`, the process's subscription, a move type that
   needs drop. There is one at a time: `Err(IoError.AlreadyExists)` while another lives; `Err(IoError.Unsupported)`
-  where the system has no such requests (CosmoOS, the interpreter's sandbox). It is `Send` and `Share`: threads and
+  where the system has no such requests (the interpreter's sandbox). It is `Send` and `Share`: threads and
   tasks use it by reference.
 - **A process made by `fork`** (C's, through `extern "C"`; lib/std starts none that way) has no subscription,
   whatever its parent had (since 0.65.1): a request ends it as it would have before, and it may subscribe for itself.
@@ -5158,8 +5158,11 @@ Diagnostics: none new.
   `Result<OsString, IoError>`, the same in the system's encoding.
 - **What the child shares** is what the system gives any new program: the environment, the working directory and
   the streams above. There is no `fork`: a child is a program started, not a copy of the parent.
-- **Where.** Hosted only. CosmoOS, and the interpreter, which runs one program and starts none: `spawn` and
-  `executable` are `IoError.Unsupported`, and `Process.id()` is 0.
+- **Where.** Hosted only. The interpreter, which runs one program and starts none: `spawn` and
+  `executable` are `IoError.Unsupported`, and `Process.id()` is 0. CosmoOS (ADR 0432): as POSIX, with three
+  differences. A child that exits with a status of 128 or more is reported as ended by a signal, the system's own
+  answer; `executable` is worked out from the program's first argument and `PATH`, without following links, since the
+  system names no process's program; and a child's own environment is `Unsupported` (§26.5).
 
 ### 26.17 Named shared memory (ADR 0172)
 - `SharedMemory.create(name, bytes)` (lib/std): `Result<SharedMemory, IoError>`. Makes memory of `bytes` rounded up
@@ -8496,8 +8499,8 @@ empty.
   the system's `sun_path` takes with its terminator (103 bytes on macOS and the BSDs, 107 on Linux) is
   `InvalidInput`; Linux's abstract names are not offered. The socket file gets the process's umask: a socket private
   to its user goes in a folder only that user can enter.
-- macOS, Linux and the BSDs. Every call is `IoError.Unsupported` on Windows and CosmoOS (ADR 0298 §6) and in the
-  interpreter.
+- macOS, Linux, the BSDs and CosmoOS (ADR 0432). Every call is `IoError.Unsupported` on Windows (ADR 0298 §6) and
+  in the interpreter.
 - **Datagram sockets** (ADR 0347): `AsyncUnixDatagram`, `AF_UNIX` `SOCK_DGRAM`, as the system logger's `/dev/log`
   (Linux) and `/var/run/syslog` (macOS) are. `AsyncUnixDatagram.unbound()`, `bind(path)` and `connect(path)` are
   `Result<AsyncUnixDatagram, IoError>`, not async (a datagram connect does not wait); `path()` is the bound path, or

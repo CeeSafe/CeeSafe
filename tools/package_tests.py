@@ -236,7 +236,8 @@ r"""Package tests for system libraries in the manifest (ADR 0047), on a copy of 
     second; a taken patch naming no package of the build is no error; `patches` on a test dependency, on a [patch]
     entry and not a boolean are N0321; a changed patch in a is N0324 until `fetch`. By git: a's patch path inside its
     checkout resolves, and one leaving it is N0322.
-53. leftover-checkout: `fetch` over an interrupted one's checkout removes it, and not what a link in it leads to.
+53. leftover-checkout: `fetch` over an interrupted one's checkout removes it, and not what a link in it leads to;
+    `fetch` and `build` leave nothing in the temporary directory.
 
 usage: python3 tools/package_tests.py --compiler out/ceesafec
 """
@@ -1396,9 +1397,18 @@ def leftover_checkout(compiler, work, problems):
         os.symlink(kept, link)
     if not os.path.exists(os.path.join(link, "file")):
         problems.append("leftover checkout: the test made no link")
+    # With a temporary directory of its own, which must be empty again: on Windows each git runs through files in one,
+    # and a build has its C and objects there.
+    temporary = os.path.join(base, "temporary")
+    os.makedirs(temporary)
+    env.update({"TEMP": temporary, "TMP": temporary, "TMPDIR": temporary})
     p = run([compiler, "fetch"], app, env)
     if p.returncode != 0 or not os.path.isdir(checkout) or os.path.exists(checkout + ".partial"):
         problems.append(f"leftover checkout: fetch over it: {p.returncode} {p.stderr[:300]}")
+    p = run([compiler, "build"], app, env)
+    if p.returncode != 0 or os.listdir(temporary):
+        problems.append(f"leftover checkout: build: {p.returncode} {p.stderr[-300:]}; "
+                        f"left in the temporary directory: {os.listdir(temporary)[:5]}")
     if not os.path.exists(os.path.join(kept, "file")):
         problems.append("leftover checkout: removing it removed the files its link leads to")
 

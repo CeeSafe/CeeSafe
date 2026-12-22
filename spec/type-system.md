@@ -3698,8 +3698,8 @@ ADR 0221's; one that names the first twenty-three does not cover `SymbolicLink`:
   (macOS `clonefile` on APFS; Linux `ioctl(FICLONE)` on btrfs, XFS, bcachefs), with `from`'s permissions;
   `Unsupported` where the file system cannot clone or `to` is on another volume, nothing left at `to`.
   `File.copy(from, to)` is `Result<u64, IoError>`, the bytes copied: a clone where it can, else the data copied in
-  the kernel (`fcopyfile`, `copy_file_range`), else read and written; its permissions a created file's; on failure
-  nothing left at `to`. For both, `to` must not exist (`AlreadyExists`) and `from` must be a regular file, a symbolic
+  the kernel (`fcopyfile`, `copy_file_range`), else read and written (on CosmoOS always, a sparse file's holes
+  written as zeros: ADR 0437); its permissions a created file's; on failure nothing left at `to`. For both, `to` must not exist (`AlreadyExists`) and `from` must be a regular file, a symbolic
   link not followed (`InvalidInput`). Windows, FreeBSD and the interpreter: `Unsupported`.
 - `File.openAppend(path)` (ADR 0077): write-only, created if missing, every write at the end (`O_APPEND`).
 - `File.modified(path)` (ADR 0077, lib/std): `Result<UnixTime, IoError>`, the last modification time.
@@ -7978,7 +7978,7 @@ fn main() {
 - Threads, `Arc` and `Mutex` are in the **hosted profile**: hosts with pthreads or Win32 threads, and CosmoOS
   userland over `cosmo_thread_*` and `cosmo_mutex_*` (`profiles.md`). In a freestanding build their names are
   N0293. The kernel uses lib/kernel's locks (ADR 0025). The atomics and their orderings are in `lib/core`, in every
-  profile (ADR 0026).
+  profile (ADR 0026). A thread's stack is at least 512 KiB on every host (c-backend.md §4.3, ADR 0436).
 - `lib/std/` is the hosted library: compiled into hosted packages only. Like `lib/core` (§29.2), a package may shadow
   its names, and only what a program uses is emitted.
 

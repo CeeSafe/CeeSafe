@@ -906,6 +906,15 @@ Windows runner), and a program of builders over a 5.7 KB struct doubled in size 
 - A hot path that passes a large value by value loses the C compiler's choice to inline it; a `borrow` is the
   remedy.
 
+## 4.3 A thread's stack (ADR 0436)
+
+A thread the runtime starts for a program's code (`Thread.spawn`, `Thread.both`, `Thread.service`, and the threads
+of `Async.blocking` and `Async.runWorkers`) has a stack of at least 512 KiB. Where the system gives a thread that or more of its own accord (macOS and iOS
+512 KiB, Windows and Android 1 MiB, FreeBSD 2 MiB, glibc 8 MiB), the runtime asks for nothing; where it gives less
+(CosmoOS 64 KiB, musl 128 KiB), the runtime asks for 512 KiB: `cosmo_thread_start`'s size, or
+`pthread_attr_setstacksize`. The main thread's stack is the system's and the linker's (§1.1), and a program cannot
+choose a thread's.
+
 ## 5. UB avoidance checklist (enforced by construction + tests)
 
 | Hazard | Strategy |

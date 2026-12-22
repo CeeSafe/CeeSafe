@@ -1,0 +1,97 @@
+// ADR 0437 in a CosmoOS guest: `File.copy` reads and writes there. A file of 3 MiB and 123 bytes (three whole blocks
+// of the copy and a part) is copied on /tmp, a ramfs; the copy has its length and its bytes; a second copy onto it is
+// refused and leaves it; a directory and a missing file are refused; a thread copies too (ADR 0436: its stack).
+// `Unsupported` is a line of its own, and a failure. `File.clone` stays `Unsupported`.
+const SIZE: usize = 3145851;
+
+fn pattern(k: usize) -> u8 => truncate<u8>((k * 7 + k / 4096) & 0xFF);
+
+fn same(path: StringView) -> Result<bool, IoError> {
+    let file = File.open(path)?;
+    if (file.length()? != SIZE as u64) {
+        return Ok(false);
+    }
+    var bytes = Vector<u8>.create();
+    bytes.resize(SIZE, 0)!;
+    var done: usize = 0;
+    while (done < SIZE) {
+        let n = file.readAt(mut bytes.viewMut()[done..], done as u64)?;
+        if (n == 0) {
+            return Ok(false);
+        }
+        done += n;
+    }
+    for (k in 0..SIZE) {
+        if (bytes[k] != pattern(k)) {
+            return Ok(false);
+        }
+    }
+    return Ok(true);
+}
+
+fn name(e: IoError) -> StringView => match (e) {
+    IoError.AlreadyExists => "AlreadyExists",
+    IoError.InvalidInput => "InvalidInput",
+    IoError.NotFound => "NotFound",
+    IoError.Unsupported => "Unsupported",
+    _ => "another error",
+};
+
+fn work(from: StringView, to: StringView, third: StringView) -> Result<void, IoError> {
+    var bytes = Vector<u8>.create();
+    for (k in 0..SIZE) {
+        bytes.push(pattern(k))!;
+    }
+    {
+        let file = File.create(from)?;
+        file.writeAt(bytes.view(), 0)?;
+    }
+    Console.writeLine(File.copy(from, to)?);
+    Console.writeLine(if (same(to)?) "the copy has the bytes" else "the copy differs");
+    match (File.copy(from, to)) {
+        Ok(_) => { Console.writeLine("a second copy replaced the first"); }
+        Err(e) => { Console.writeLine(name(e)); }
+    }
+    Console.writeLine(if (same(to)?) "and the copy is as it was" else "and the copy changed");
+    match (File.copy("/tmp", third)) {
+        Ok(_) => { Console.writeLine("a directory was copied"); }
+        Err(e) => { Console.writeLine(name(e)); }
+    }
+    match (File.copy("/tmp/ceesafe-copy.none", third)) {
+        Ok(_) => { Console.writeLine("a missing file was copied"); }
+        Err(e) => { Console.writeLine(name(e)); }
+    }
+    Console.writeLine(if (File.open(third).isOk()) "a refused copy left a file" else "a refused copy leaves nothing");
+    match (File.clone(from, third)) {
+        Ok(_) => { Console.writeLine("cloned"); }
+        Err(e) => { Console.writeLine(name(e)); }
+    }
+    let _ = File.remove(third); // where the file system clones (not on CosmoOS)
+    let other = Thread.spawn(move () => File.copy("/tmp/ceesafe-copy.a", "/tmp/ceesafe-copy.c"))!;
+    Console.writeLine(other.join()?);
+    Console.writeLine(if (same(third)?) "a thread's copy has the bytes" else "a thread's copy differs");
+    return Ok();
+}
+
+fn main() {
+    let from = "/tmp/ceesafe-copy.a";
+    let to = "/tmp/ceesafe-copy.b";
+    let third = "/tmp/ceesafe-copy.c";
+    match (work(from, to, third)) {
+        Ok() => {}
+        Err(e) => { Console.writeLine(e.message()); }
+    }
+    let _ = File.remove(from);
+    let _ = File.remove(to);
+    let _ = File.remove(third);
+}
+// expect-stdout: 3145851
+// expect-stdout: the copy has the bytes
+// expect-stdout: AlreadyExists
+// expect-stdout: and the copy is as it was
+// expect-stdout: InvalidInput
+// expect-stdout: NotFound
+// expect-stdout: a refused copy leaves nothing
+// expect-stdout: Unsupported
+// expect-stdout: 3145851
+// expect-stdout: a thread's copy has the bytes

@@ -148,6 +148,7 @@ passes.
 ## 5. Using this page
 
 - A reviewer of a package reads its `unsafe` blocks, its `extern "C"` declarations, its `.c` files and whether its
-  manifest says `trusted = true`: those are the package's additions to §3.
+  manifest says `trusted = true`: those are the package's additions to §3. `ceesafec audit` lists them, for the package
+  and for each package of its lock (`tooling.md` §14).
 - A report of a program that is checked, has no `unsafe` or C of its own, and still shows one of §2's memory
   errors is a fault in something §3 lists. It is fixed there, and if it cannot be fixed at once it is listed in §4.

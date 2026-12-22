@@ -1,0 +1,1007 @@
+// `ceesafec audit` (ADR 0433, tooling.md §14): the trusted code a package and its dependencies bring. It counts and
+// lists what the checker takes on trust, from the syntax trees and the manifests, and judges none of it.
+
+fn siteUnsafeBlock() -> u32 => 0;
+fn siteUnsafeFunction() -> u32 => 1;
+fn siteCFunction() -> u32 => 2;
+fn siteCStatic() -> u32 => 3;
+fn siteThreadSafe() -> u32 => 4;
+
+/// One place that is trusted.
+struct AuditSite {
+    kind: u32;
+    file: Vector<u8>; // as a Location names it (ADR 0389): from the package's root, a dependency's after its name
+    line: usize;
+    start: u32;
+    name: Vector<u8>;   // the item's; for a block, the function it is in, or `drop`, or empty
+    safety: Vector<u8>; // the `Safety:` text (N0283), its lines separated by '\n'; empty for none
+    effects: bool;      // a C function that states `@effects`
+}
+
+/// One package's trusted code.
+struct AuditPackage {
+    name: Vector<u8>; // empty when files were given
+    hasVersion: bool;
+    version: Vector<u8>;
+    isRoot: bool;
+    entry: LockEntry; // where it comes from; empty for the root
+    trusted: bool;
+    files: usize;
+    externBlocks: usize;
+    headers: Vector<Vector<u8>>;
+    cFiles: Vector<Vector<u8>>;
+    written: Vector<WrittenField>;
+    sites: Vector<AuditSite>;
+
+    fn count(borrow this, kind: u32) -> usize {
+        var n: usize = 0;
+        for (s in this.sites.view()) {
+            if (s.kind == kind) {
+                n += 1;
+            }
+        }
+        return n;
+    }
+
+    fn withEffects(borrow this) -> usize {
+        var n: usize = 0;
+        for (s in this.sites.view()) {
+            if (s.kind == siteCFunction() && s.effects) {
+                n += 1;
+            }
+        }
+        return n;
+    }
+}
+
+/// An audit: the packages, root first, then in the lock's order; or why there is none. A partial count would read as a
+/// whole one, so a file that does not parse leaves only the diagnostics.
+struct Audit {
+    packages: Vector<AuditPackage>;
+    sources: Vector<SourceText>;
+    front: Frontend;
+    problem: Vector<u8>; // a file that cannot be read, or a package without sources; empty for none
+
+    fn create() -> Audit =>
+        Audit {
+            packages: Vector<AuditPackage>.create(),
+            sources: Vector<SourceText>.create(),
+            front: Frontend.create(),
+            problem: Vector<u8>.create(),
+        };
+
+    fn failed(borrow this) -> bool => this.problem.length > 0 || this.front.diagnostics.hasErrors();
+}
+
+/// A source to count: its name in the listing, the path diagnostics give it, and its text.
+struct AuditFile {
+    path: Vector<u8>;
+    shown: Vector<u8>;
+    text: Vector<u8>;
+}
+
+fn quotedProblem(before: StringView, path: Slice<u8>, after: StringView) -> Result<Vector<u8>, AllocError> {
+    var message = copyBytes(before.bytes())?;
+    appendBytes(mut message, path)?;
+    appendText(mut message, after)?;
+    return Ok(message);
+}
+
+/// The package of the manifest in `directory` and those of its lock, without tests. `replaced` texts, by their path on
+/// disk, stand for the files' own (the MCP server's overlay). Null after reporting to `report`.
+fn auditPackage(
+    directory: Slice<u8>,
+    offline: bool,
+    report: borrow mut PackageReport,
+    replaced: borrow Vector<AuditFile>,
+) -> Result<Audit?, AllocError> {
+    report.asWritten = true;
+    let noUpdate = Vector<Vector<u8>>.create();
+    let workspace = match (resolveWorkspace(directory, report, false, offline, false, noUpdate, false)?) {
+        Some(w) => w,
+        null => { return Ok(null); }
+    };
+    // The root, then the lock's order, which is the same on every machine.
+    var order = Vector<u32>.create();
+    order.push(none())?;
+    for (entry in workspace.locked.view()) {
+        match (workspace.findResolved(entry.name.view())) {
+            Some(p) => { order.push(truncate<u32>(p))?; }
+            null => {} // a test dependency's
+        }
+    }
+    var audit = Audit.create();
+    for (p in order.view()) {
+        let manifest = workspace.dependentManifest(p);
+        let isRoot = p == none();
+        let entry = if (isRoot) newLockEntry(manifest.name.view(), "".bytes())?
+            else copyLockEntry(workspace.resolved[p as usize].entry)?;
+        var package = newAuditPackage(manifest.name.view(), isRoot, entry)?;
+        package.hasVersion = manifest.hasVersion;
+        package.version = copyBytes(manifest.version.view())?;
+        package.trusted = manifest.trusted;
+        for (w in manifest.written.view()) {
+            var values = Vector<Vector<u8>>.create();
+            for (v in w.values.view()) {
+                values.push(copyBytes(v.view())?)?;
+            }
+            package.written.push(
+                WrittenField { table: copyBytes(w.table.view())?, key: copyBytes(w.key.view())?, values: values },
+            )?;
+        }
+        for (c in manifest.cFiles.view()) {
+            let path = joinPath(manifest.directory.view(), c.view())?;
+            if (!fileExists(path.view())) {
+                audit.problem = quotedProblem("cannot read '", path.view(), "', a C file of the manifest")?;
+                return Ok(Some(audit));
+            }
+            package.cFiles.push(copyBytes(c.view())?)?;
+        }
+        var paths = Vector<Vector<u8>>.create();
+        manifestSourceFiles(manifest, mut paths)?;
+        if (paths.length == 0 && isRoot) {
+            var message = quotedProblem("package '", manifest.name.view(), "' has no .cee files under ")?;
+            for (k in 0..manifest.sources.length) {
+                if (k > 0) {
+                    appendText(mut message, ", ")?;
+                }
+                appendBytes(mut message, manifest.sources[k].view())?;
+            }
+            audit.problem = message;
+            return Ok(Some(audit));
+        }
+        for (r in replaced.view()) {
+            var known = !isRoot;
+            for (path in paths.view()) {
+                known = known || sameBytes(r.path.view(), path.view());
+            }
+            if (!known) {
+                audit.problem = quotedProblem("'", r.shown.view(), "' is not a source of the package")?;
+                return Ok(Some(audit));
+            }
+        }
+        for (path in paths.view()) {
+            var name = Vector<u8>.create();
+            if (!isRoot) {
+                appendBytes(mut name, manifest.name.view())?;
+                name.push('/')?;
+            }
+            appendBytes(mut name, relativePath(manifest.directory.view(), path.view())?.view())?;
+            var text = Vector<u8>.create();
+            var found = false;
+            for (r in replaced.view()) {
+                if (isRoot && sameBytes(r.path.view(), path.view())) {
+                    text = copyBytes(r.text.view())?;
+                    found = true;
+                }
+            }
+            if (!found) {
+                match (readFile(StringView.fromUtf8(path.view())!)) {
+                    Ok(bytes) => { text = bytes; }
+                    Err(_) => {
+                        audit.problem = quotedProblem("cannot read '", path.view(), "'")?;
+                        return Ok(Some(audit));
+                    }
+                }
+            }
+            let file = AuditFile {
+                path: name,
+                shown: sourcePath(StringView.fromUtf8(path.view())!),
+                text: text,
+            };
+            audit = auditFile(audit, mut package, file)?;
+        }
+        audit.packages.push(package)?;
+    }
+    return Ok(Some(audit));
+}
+
+/// Files given alone, as one package with no manifest.
+fn auditFiles(files: Vector<AuditFile>) -> Result<Audit, AllocError> {
+    var audit = Audit.create();
+    var package = newAuditPackage("".bytes(), true, newLockEntry("".bytes(), "".bytes())?)?;
+    for (f in files.view()) {
+        let file = AuditFile {
+            path: copyBytes(f.path.view())?,
+            shown: copyBytes(f.shown.view())?,
+            text: copyBytes(f.text.view())?,
+        };
+        audit = auditFile(audit, mut package, file)?;
+    }
+    audit.packages.push(package)?;
+    return Ok(audit);
+}
+
+fn newAuditPackage(name: Slice<u8>, isRoot: bool, entry: LockEntry) -> Result<AuditPackage, AllocError> => Ok(
+    AuditPackage {
+        name: copyBytes(name)?,
+        hasVersion: false,
+        version: Vector<u8>.create(),
+        isRoot: isRoot,
+        entry: entry,
+        trusted: false,
+        files: 0,
+        externBlocks: 0,
+        headers: Vector<Vector<u8>>.create(),
+        cFiles: Vector<Vector<u8>>.create(),
+        written: Vector<WrittenField>.create(),
+        sites: Vector<AuditSite>.create(),
+    },
+);
+
+/// Parses a file and adds its sites to `package`. The tree's tables are read directly, from where this file's rows
+/// start: every `unsafe` is a row of them, wherever it is nested.
+fn auditFile(before: Audit, package: borrow mut AuditPackage, file: AuditFile) -> Result<Audit, AllocError> {
+    var audit = before;
+    var source = SourceText.create(file.path.view(), file.text.view())?;
+    source.openPath = copyBytes(file.shown.view())?;
+    audit.sources.push(source)?;
+    let index = truncate<u32>(audit.sources.length - 1);
+    let exprs = audit.front.ast.exprs.length;
+    let stmts = audit.front.ast.stmts.length;
+    let functions = audit.front.ast.functions.length;
+    let items = audit.front.ast.items.length;
+    let structs = audit.front.ast.structs.length;
+    let lexed = lex(
+        audit.sources[index as usize].text.view(),
+        index,
+        mut audit.front.symbols,
+        mut audit.front.diagnostics,
+    )?;
+    audit.front = parseFile(index, lexed, audit.front)?;
+    package.files += 1;
+    if (audit.front.diagnostics.hasErrors()) {
+        return Ok(audit);
+    }
+    let ast = borrow audit.front.ast;
+    let symbols = borrow audit.front.symbols;
+    let text = borrow audit.sources[index as usize];
+    var found = Vector<AuditSite>.create();
+    for (e in exprs..ast.exprs.length) {
+        match (ast.exprs[e]) {
+            ExprNode.Unsafe(_) => {
+                found.push(blockSite(ast, symbols, functions, structs, ast.exprSpans[e].start)?)?;
+            }
+            _ => {}
+        }
+    }
+    for (s in stmts..ast.stmts.length) {
+        match (ast.stmts[s]) {
+            StmtNode.Unsafe(_) => {
+                found.push(blockSite(ast, symbols, functions, structs, ast.stmtSpans[s].start)?)?;
+            }
+            _ => {}
+        }
+    }
+    for (k in functions..ast.functions.length) {
+        let f = ast.functions[k];
+        if (!f.isExtern && !f.isUnsafe) {
+            continue;
+        }
+        var site = newSite(if (f.isExtern) siteCFunction() else siteUnsafeFunction(), nameStart(ast, f.name, f.start));
+        site.name = copyBytes(auditName(ast, symbols, f.name))?;
+        if (f.hasDoc) {
+            site.safety = safetyText(ast.textOf(f.doc))?;
+        }
+        site.effects = f.isExtern && hasAttribute(ast, symbols, f.attributes, "effects");
+        found.push(site)?;
+    }
+    for (k in items..ast.items.length) {
+        let item = ast.items[k];
+        if (hasAttribute(ast, symbols, item.attributes, "threadSafe")) {
+            var site = newSite(siteThreadSafe(), nameStart(ast, item.name, item.start));
+            site.name = copyBytes(auditName(ast, symbols, item.name))?;
+            found.push(site)?;
+        }
+        match (item.kind) {
+            ItemKind.Extern(_, _, inner) => {
+                package.externBlocks += 1;
+                keepHeaders(ast, symbols, item.attributes, mut package.headers)?;
+                for (n in 0..inner.count) {
+                    let declared = ast.items[ast.at(inner, n) as usize];
+                    match (declared.kind) {
+                        ItemKind.Static(_, _, _) => {
+                            var site = newSite(siteCStatic(), nameStart(ast, declared.name, declared.start));
+                            site.name = copyBytes(auditName(ast, symbols, declared.name))?;
+                            found.push(site)?;
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    // By their place in the file.
+    for (i in 1..found.length) {
+        var j = i;
+        while (j > 0 && found[j].start < found[j - 1].start) {
+            found.swap(j, j - 1);
+            j -= 1;
+        }
+    }
+    for (site in found.view()) {
+        package.sites.push(
+            AuditSite {
+                kind: site.kind,
+                file: copyBytes(file.path.view())?,
+                line: text.lineIndex(site.start as usize) + 1,
+                start: site.start,
+                name: copyBytes(site.name.view())?,
+                safety: copyBytes(site.safety.view())?,
+                effects: site.effects,
+            },
+        )?;
+    }
+    return Ok(audit);
+}
+
+fn newSite(kind: u32, start: u32) -> AuditSite =>
+    AuditSite {
+        kind: kind,
+        file: Vector<u8>.create(),
+        line: 0,
+        start: start,
+        name: Vector<u8>.create(),
+        safety: Vector<u8>.create(),
+        effects: false,
+    };
+
+/// Where an item's name is, which is the line a reader looks for; its start if it has none.
+fn nameStart(ast: borrow Ast, ident: u32, start: u32) -> u32 =>
+    if (ident == none()) start else ast.idents[ident as usize].start;
+
+fn auditName(ast: borrow Ast, symbols: borrow Interner, ident: u32) -> borrow(symbols) Slice<u8> =>
+    if (ident == none()) "".bytes() else symbols.name(Symbol { id: ast.idents[ident as usize].symbol });
+
+fn hasAttribute(ast: borrow Ast, symbols: borrow Interner, attributes: Range, name: StringView) -> bool {
+    for (k in 0..attributes.count) {
+        let a = ast.attributes[ast.at(attributes, k) as usize];
+        if (sameText(auditName(ast, symbols, a.name), name)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/// The names an extern block's `@header("a.h", …)` gives, each once.
+fn keepHeaders(
+    ast: borrow Ast,
+    symbols: borrow Interner,
+    attributes: Range,
+    headers: borrow mut Vector<Vector<u8>>,
+) -> Result<void, AllocError> {
+    for (k in 0..attributes.count) {
+        let a = ast.attributes[ast.at(attributes, k) as usize];
+        if (!sameText(auditName(ast, symbols, a.name), "header")) {
+            continue;
+        }
+        for (n in 0..a.arguments.count) {
+            match (ast.exprs[ast.at(a.arguments, n) as usize]) {
+                ExprNode.StringLiteral(range) => {
+                    let name = ast.textOf(range);
+                    var seen = false;
+                    for (h in headers.view()) {
+                        seen = seen || sameBytes(h.view(), name);
+                    }
+                    if (!seen) {
+                        headers.push(copyBytes(name)?)?;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    return Ok();
+}
+
+/// An `unsafe` block's site, with the name and `Safety:` text of the function or `drop` block it is in: the innermost
+/// of this file's (rows from `functions` and `structs`) that holds `start`.
+fn blockSite(
+    ast: borrow Ast,
+    symbols: borrow Interner,
+    functions: usize,
+    structs: usize,
+    start: u32,
+) -> Result<AuditSite, AllocError> {
+    var site = newSite(siteUnsafeBlock(), start);
+    var from: u32 = 0;
+    var held = false;
+    for (k in functions..ast.functions.length) {
+        let f = ast.functions[k];
+        if (f.start <= start && start < f.end && (!held || f.start >= from)) {
+            held = true;
+            from = f.start;
+            site.name = copyBytes(auditName(ast, symbols, f.name))?;
+            site.safety = if (f.hasDoc) safetyText(ast.textOf(f.doc))? else Vector<u8>.create();
+        }
+    }
+    for (k in structs..ast.structs.length) {
+        let s = ast.structs[k];
+        if (s.dropBlock == none()) {
+            continue;
+        }
+        if (s.dropStart <= start && start < ast.stmtSpans[s.dropBlock as usize].end) {
+            site.name = copyBytes("drop".bytes())?;
+            site.safety = if (s.hasDropDoc) safetyText(ast.textOf(s.dropDoc))? else Vector<u8>.create();
+        }
+    }
+    return Ok(site);
+}
+
+/// A doc comment's text from its `Safety:` line, without that word, to the next empty line or the end.
+fn safetyText(doc: Slice<u8>) -> Result<Vector<u8>, AllocError> {
+    var out = Vector<u8>.create();
+    var inside = false;
+    var start: usize = 0;
+    for (k in 0..doc.length + 1) {
+        if (k < doc.length && doc[k] != '\n') {
+            continue;
+        }
+        var line = doc[start..k];
+        start = k + 1;
+        if (!inside) {
+            if (line.length < 7 || !sameText(line[..7], "Safety:")) {
+                continue;
+            }
+            inside = true;
+            line = line[7..];
+            while (line.length > 0 && line[0] == ' ') {
+                line = line[1..];
+            }
+            appendBytes(mut out, line)?;
+            continue;
+        }
+        if (line.length == 0) {
+            break;
+        }
+        if (out.length > 0) {
+            out.push('\n')?;
+        }
+        appendBytes(mut out, line)?;
+    }
+    return Ok(out);
+}
+
+// ---- The text ----
+
+/// `3 blocks`, `1 block`.
+fn appendCount(out: borrow mut Vector<u8>, n: usize, one: StringView, many: StringView) -> Result<void, AllocError> {
+    appendDecimal(mut out, n as u64)?;
+    out.push(' ')?;
+    return appendText(mut out, if (n == 1) one else many);
+}
+
+fn appendNames(out: borrow mut Vector<u8>, values: borrow Vector<Vector<u8>>) -> Result<void, AllocError> {
+    for (k in 0..values.length) {
+        if (k > 0) {
+            appendText(mut out, ", ")?;
+        }
+        appendBytes(mut out, values[k].view())?;
+    }
+    return Ok();
+}
+
+/// A lock entry's source without its kind: `git+https://…` is kind `git`, and the rest.
+fn sourceKind(entry: borrow LockEntry) -> StringView =>
+    if (startsWithBytes(entry.source.view(), "git+".bytes())) "git"
+        else if (startsWithBytes(entry.source.view(), "registry+".bytes())) "registry"
+        else "path";
+
+fn sourceRest(entry: borrow LockEntry) -> borrow(entry) Slice<u8> {
+    let skip = sourceKind(entry).length + 1;
+    return if (entry.source.length >= skip) entry.source.view()[skip..] else entry.source.view();
+}
+
+/// The package's name, version and source. The committed file has no version and no commit (ADR 0433 §2.5).
+fn appendHeading(out: borrow mut Vector<u8>, p: borrow AuditPackage, committed: bool) -> Result<void, AllocError> {
+    if (p.name.length == 0) {
+        return appendText(mut out, "the files given\n");
+    }
+    appendBytes(mut out, p.name.view())?;
+    if (p.hasVersion && !committed) {
+        out.push(' ')?;
+        appendBytes(mut out, p.version.view())?;
+    }
+    if (p.isRoot) {
+        return appendText(mut out, " (this package)\n");
+    }
+    appendText(mut out, " (")?;
+    let kind = sourceKind(p.entry);
+    appendText(mut out, kind)?;
+    out.push(' ')?;
+    appendBytes(mut out, sourceRest(p.entry))?;
+    if (kind == "path") {
+        return appendText(mut out, ", no hash)\n");
+    }
+    if (p.entry.hasDirectory) {
+        appendText(mut out, ", in ")?;
+        appendBytes(mut out, p.entry.directory.view())?;
+    }
+    if (p.entry.hasCommit && !committed) {
+        appendText(mut out, ", commit ")?;
+        appendBytes(mut out, p.entry.commit.view())?;
+    }
+    return appendText(mut out, ")\n");
+}
+
+/// The first line of a text.
+fn firstLine(text: Slice<u8>) -> Slice<u8> {
+    for (k in 0..text.length) {
+        if (text[k] == '\n') {
+            return text[..k];
+        }
+    }
+    return text;
+}
+
+fn appendAuditSite(out: borrow mut Vector<u8>, s: borrow AuditSite) -> Result<void, AllocError> {
+    appendText(mut out, "    ")?;
+    appendBytes(mut out, s.file.view())?;
+    out.push(':')?;
+    appendDecimal(mut out, s.line as u64)?;
+    appendText(mut out, ": ")?;
+    if (s.kind == siteUnsafeBlock()) {
+        appendText(mut out, "unsafe block")?;
+        if (s.name.length > 0) {
+            appendText(mut out, " in ")?;
+        }
+    } else {
+        appendText(
+            mut out,
+            if (s.kind == siteUnsafeFunction()) "unsafe fn "
+                else if (s.kind == siteCFunction()) "C function "
+                else if (s.kind == siteCStatic()) "C static "
+                else "@threadSafe ",
+        )?;
+    }
+    appendBytes(mut out, s.name.view())?;
+    if (s.effects) {
+        appendText(mut out, ", states @effects")?;
+    }
+    if (s.safety.length > 0) {
+        appendText(mut out, "; Safety: ")?;
+        appendBytes(mut out, firstLine(s.safety.view()))?;
+    }
+    out.push('\n')?;
+    return Ok();
+}
+
+/// One package's lines (ADR 0433 §2.1). `list` adds each site; `committed` is the form `--write` writes.
+fn appendPackage(
+    out: borrow mut Vector<u8>,
+    p: borrow AuditPackage,
+    list: bool,
+    committed: bool,
+) -> Result<void, AllocError> {
+    appendHeading(mut out, p, committed)?;
+    let before = out.length;
+    let threadSafe = p.count(siteThreadSafe());
+    if (p.trusted || threadSafe > 0) {
+        appendText(mut out, if (p.trusted) "  trusted = true: " else "  not trusted: ")?;
+        appendCount(mut out, threadSafe, "@threadSafe type\n", "@threadSafe types\n")?;
+    }
+    let blocks = p.count(siteUnsafeBlock());
+    let unsafeFunctions = p.count(siteUnsafeFunction());
+    if (blocks + unsafeFunctions > 0) {
+        appendText(mut out, "  unsafe: ")?;
+        appendCount(mut out, blocks, "block, ", "blocks, ")?;
+        appendDecimal(mut out, unsafeFunctions as u64)?;
+        appendText(mut out, " unsafe fn\n")?;
+    }
+    if (p.externBlocks > 0) {
+        appendText(mut out, "  C declarations: ")?;
+        appendCount(mut out, p.count(siteCFunction()), "function in ", "functions in ")?;
+        appendCount(mut out, p.externBlocks, "block, ", "blocks, ")?;
+        appendDecimal(mut out, p.withEffects() as u64)?;
+        appendText(mut out, " state @effects")?;
+        let statics = p.count(siteCStatic());
+        if (statics > 0) {
+            appendText(mut out, ", ")?;
+            appendCount(mut out, statics, "static", "statics")?;
+        }
+        out.push('\n')?;
+    }
+    if (p.headers.length > 0) {
+        appendText(mut out, "  C headers: ")?;
+        appendNames(mut out, p.headers)?;
+        out.push('\n')?;
+    }
+    if (p.cFiles.length > 0) {
+        appendText(mut out, "  C files: ")?;
+        appendDecimal(mut out, p.cFiles.length as u64)?;
+        out.push('\n')?;
+        if (list || committed) {
+            for (c in p.cFiles.view()) {
+                appendText(mut out, "    ")?;
+                appendBytes(mut out, c.view())?;
+                out.push('\n')?;
+            }
+        }
+    }
+    for (w in p.written.view()) {
+        appendText(mut out, "  ")?;
+        if (w.table.length > 0) {
+            out.push('[')?;
+            appendBytes(mut out, w.table.view())?;
+            appendText(mut out, "] ")?;
+        }
+        appendBytes(mut out, w.key.view())?;
+        appendText(mut out, ": ")?;
+        appendNames(mut out, w.values)?;
+        out.push('\n')?;
+    }
+    if (out.length == before) {
+        return appendText(mut out, "  no trusted code of its own\n");
+    }
+    if (list) {
+        for (s in p.sites.view()) {
+            appendAuditSite(mut out, s)?;
+        }
+    }
+    return Ok();
+}
+
+fn auditText(audit: borrow Audit, list: bool) -> Result<Vector<u8>, AllocError> {
+    var out = Vector<u8>.create();
+    for (p in audit.packages.view()) {
+        appendPackage(mut out, p, list, false)?;
+        out.push('\n')?;
+    }
+    appendText(mut out, compilerBanner())?;
+    appendText(mut out, ": the libraries and the runtime are trusted too (spec/threat-model.md §3.1)\n")?;
+    return Ok(out);
+}
+
+/// The file a package commits (ADR 0433 §2.5): it changes when trusted code does, not with a version or a commit.
+fn auditCommitted(audit: borrow Audit) -> Result<Vector<u8>, AllocError> {
+    var out = copyBytes(
+        "# The trusted code of this package and its dependencies, written by ceesafec audit --write. Commit it.\n".bytes(),
+    )?;
+    for (p in audit.packages.view()) {
+        out.push('\n')?;
+        appendPackage(mut out, p, false, true)?;
+    }
+    return Ok(out);
+}
+
+// ---- JSON (tooling.md §14.3) ----
+
+fn writeStrings(
+    json: borrow mut JsonWriter,
+    name: StringView,
+    values: borrow Vector<Vector<u8>>,
+) -> Result<void, AllocError> {
+    json.name(name)?;
+    json.startArray()?;
+    for (v in values.view()) {
+        json.stringBytes(v.view())?;
+    }
+    return json.endArray();
+}
+
+/// A string, or null when it is not `given`.
+fn writeOptional(
+    json: borrow mut JsonWriter,
+    name: StringView,
+    given: bool,
+    value: Slice<u8>,
+) -> Result<void, AllocError> {
+    json.name(name)?;
+    return if (given) json.stringBytes(value) else json.nothing();
+}
+
+fn writeCount(json: borrow mut JsonWriter, name: StringView, n: usize) -> Result<void, AllocError> {
+    json.name(name)?;
+    return json.number(truncate<i64>(n));
+}
+
+fn siteKindName(kind: u32) -> StringView => match (kind) {
+    0 => "unsafeBlock",
+    1 => "unsafeFunction",
+    2 => "cFunction",
+    3 => "cStatic",
+    _ => "threadSafe",
+};
+
+fn auditJson(audit: borrow Audit) -> Result<JsonWriter, AllocError> {
+    var json = JsonWriter.create();
+    json.startObject()?;
+    json.name("version")?;
+    json.number(1)?;
+    json.name("ceesafec")?;
+    json.string(compilerBanner())?;
+    json.name("packages")?;
+    json.startArray()?;
+    for (p in audit.packages.view()) {
+        json.startObject()?;
+        writeOptional(mut json, "name", p.name.length > 0, p.name.view())?;
+        writeOptional(mut json, "version", p.hasVersion, p.version.view())?;
+        json.name("source")?;
+        if (p.isRoot) {
+            json.nothing()?;
+        } else {
+            json.startObject()?;
+            json.name("kind")?;
+            json.string(sourceKind(p.entry))?;
+            json.name("location")?;
+            json.stringBytes(sourceRest(p.entry))?;
+            writeOptional(mut json, "directory", p.entry.hasDirectory, p.entry.directory.view())?;
+            writeOptional(mut json, "commit", p.entry.hasCommit, p.entry.commit.view())?;
+            writeOptional(mut json, "hash", p.entry.hasHash, p.entry.hash.view())?;
+            json.endObject()?;
+        }
+        writeCount(mut json, "files", p.files)?;
+        json.name("trusted")?;
+        json.boolean(p.trusted)?;
+        writeCount(mut json, "threadSafeTypes", p.count(siteThreadSafe()))?;
+        writeCount(mut json, "unsafeBlocks", p.count(siteUnsafeBlock()))?;
+        writeCount(mut json, "unsafeFunctions", p.count(siteUnsafeFunction()))?;
+        writeCount(mut json, "externBlocks", p.externBlocks)?;
+        writeCount(mut json, "cFunctions", p.count(siteCFunction()))?;
+        writeCount(mut json, "cFunctionsWithEffects", p.withEffects())?;
+        writeCount(mut json, "cStatics", p.count(siteCStatic()))?;
+        writeStrings(mut json, "headers", p.headers)?;
+        writeStrings(mut json, "cFiles", p.cFiles)?;
+        json.name("manifest")?;
+        json.startArray()?;
+        for (w in p.written.view()) {
+            json.startObject()?;
+            writeOptional(mut json, "table", w.table.length > 0, w.table.view())?;
+            json.name("field")?;
+            json.stringBytes(w.key.view())?;
+            writeStrings(mut json, "values", w.values)?;
+            json.endObject()?;
+        }
+        json.endArray()?;
+        json.name("sites")?;
+        json.startArray()?;
+        for (s in p.sites.view()) {
+            json.startObject()?;
+            json.name("kind")?;
+            json.string(siteKindName(s.kind))?;
+            json.name("file")?;
+            json.stringBytes(s.file.view())?;
+            writeCount(mut json, "line", s.line)?;
+            writeOptional(mut json, "name", s.name.length > 0, s.name.view())?;
+            if (s.kind == siteCFunction()) {
+                json.name("effects")?;
+                json.boolean(s.effects)?;
+            }
+            if (s.kind == siteUnsafeBlock() || s.kind == siteUnsafeFunction()) {
+                writeOptional(mut json, "safety", s.safety.length > 0, s.safety.view())?;
+            }
+            json.endObject()?;
+        }
+        json.endArray()?;
+        json.endObject()?;
+    }
+    json.endArray()?;
+    json.endObject()?;
+    return Ok(json);
+}
+
+// ---- The command ----
+
+/// A text's lines without their ends; a carriage return before one is dropped (a checkout with CRLF).
+fn auditLines(text: Slice<u8>) -> Result<Vector<Vector<u8>>, AllocError> {
+    var lines = Vector<Vector<u8>>.create();
+    var start: usize = 0;
+    for (k in 0..text.length + 1) {
+        if (k < text.length && text[k] != '\n') {
+            continue;
+        }
+        var end = k;
+        if (end > start && text[end - 1] == '\r') {
+            end -= 1;
+        }
+        if (k < text.length || end > start) {
+            lines.push(copyBytes(text[start..end])?)?;
+        }
+        start = k + 1;
+    }
+    return Ok(lines);
+}
+
+/// The package heading a line is under: the last line at or before `k` that starts at the margin.
+fn headingOf(lines: borrow Vector<Vector<u8>>, k: usize) -> usize {
+    var at = k;
+    while (at > 0 && (lines[at].length == 0 || lines[at][0] == ' ')) {
+        at -= 1;
+    }
+    return at;
+}
+
+/// The lines that differ, `-` the file's and `+` the audit's, each group under its package's heading; empty when they
+/// are the same. Lines are matched by a longest common subsequence.
+fn auditDifference(have: borrow Vector<Vector<u8>>, want: borrow Vector<Vector<u8>>) -> Result<Vector<u8>, AllocError> {
+    let columns = want.length + 1;
+    var common = Vector<u32>.create(); // [i, j]: the longest common subsequence of have[i..] and want[j..]
+    for (k in 0..(have.length + 1) * columns) {
+        common.push(0)?;
+    }
+    var i = have.length;
+    while (i > 0) {
+        i -= 1;
+        var j = want.length;
+        while (j > 0) {
+            j -= 1;
+            common[i * columns + j] = if (sameBytes(
+                have[i].view(),
+                want[j].view(),
+            )) common[(i + 1) * columns + j + 1] + 1
+                else if (common[(i + 1) * columns + j] >= common[i * columns + j + 1]) common[(i + 1) * columns + j]
+                else common[i * columns + j + 1];
+        }
+    }
+    var out = Vector<u8>.create();
+    var shown = Vector<u8>.create();
+    var a: usize = 0;
+    var b: usize = 0;
+    while (a < have.length || b < want.length) {
+        if (a < have.length && b < want.length && sameBytes(have[a].view(), want[b].view())) {
+            a += 1;
+            b += 1;
+            continue;
+        }
+        let removed = b == want.length ||
+            (a < have.length && common[(a + 1) * columns + b] >= common[a * columns + b + 1]);
+        let line = if (removed) have[a].view() else want[b].view();
+        let heading = if (removed) have[headingOf(have, a)].view() else want[headingOf(want, b)].view();
+        if (line.length > 0) {
+            if (line[0] == ' ' && !sameBytes(shown.view(), heading)) {
+                appendText(mut out, "  ")?;
+                appendBytes(mut out, heading)?;
+                out.push('\n')?;
+            }
+            shown = copyBytes(heading)?;
+            appendText(mut out, if (removed) "- " else "+ ")?;
+            appendBytes(mut out, line)?;
+            out.push('\n')?;
+        }
+        if (removed) {
+            a += 1;
+        } else {
+            b += 1;
+        }
+    }
+    return Ok(out);
+}
+
+/// `ceesafec audit [--list | --format json | --write FILE | --check FILE] [--offline] [file.cee...]`.
+fn auditCommand(arguments: borrow Vector<Vector<u8>>, jsonDiagnostics: bool) -> i32 {
+    var list = false;
+    var json = false;
+    var write = false;
+    var check = false;
+    var offline = false;
+    var file = Vector<u8>.create();
+    var paths = Vector<Vector<u8>>.create();
+    var i: usize = 0;
+    while (i < arguments.length) {
+        let a = arguments[i].view();
+        if (sameText(a, "--write") || sameText(a, "--check") || sameText(a, "--format")) {
+            if (i + 1 >= arguments.length) {
+                return fail(StringView.fromUtf8(quotedProblem("", a, " needs a value")!.view())!);
+            }
+            let value = arguments[i + 1].view();
+            i += 1;
+            if (sameText(a, "--format")) {
+                if (!sameText(value, "json") && !sameText(value, "text")) {
+                    return fail(
+                        StringView.fromUtf8(
+                            quotedProblem("audit --format is 'text' or 'json', not '", value, "'")!.view(),
+                        )!,
+                    );
+                }
+                json = sameText(value, "json");
+            } else {
+                if (write || check) {
+                    return fail("audit takes one of --write and --check, once");
+                }
+                write = sameText(a, "--write");
+                check = !write;
+                file = copyBytes(value)!;
+            }
+        } else if (sameText(a, "--list")) {
+            list = true;
+        } else if (sameText(a, "--offline")) {
+            offline = true;
+        } else if (a.length > 0 && a[0] == '-') {
+            return fail(StringView.fromUtf8(quotedProblem("unknown audit option '", a, "'")!.view())!);
+        } else {
+            paths.push(copyBytes(a)!)!;
+        }
+        i += 1;
+    }
+    if ((write || check) && (list || json)) {
+        return fail("audit --write and --check have one form: not with --list or --format json");
+    }
+    if (list && json) {
+        return fail("audit --format json lists every site: not with --list");
+    }
+    var audit = Audit.create();
+    if (paths.length > 0) {
+        let named = requireNamedSources(paths);
+        if (named != 0) {
+            return named;
+        }
+        var names = Vector<Vector<u8>>.create();
+        namedSourceFiles(paths, mut names)!;
+        var files = Vector<AuditFile>.create();
+        for (n in names.view()) {
+            let path = StringView.fromUtf8(n.view())!;
+            let text = match (readFile(path)) {
+                Ok(bytes) => bytes,
+                Err(_) => { return fail(StringView.fromUtf8(quotedProblem("cannot read '", n.view(), "'")!.view())!); }
+            };
+            files.push(AuditFile { path: sourcePath(path), shown: sourcePath(path), text: text })!;
+        }
+        audit = auditFiles(files)!;
+    } else {
+        let directory = match (currentManifestDirectory()) {
+            Some(d) => d,
+            null => { return fail("no CeeSafe input files, and no ceesafe.toml here or above"); }
+        };
+        var packageReport = PackageReport.create();
+        let made = auditPackage(directory.view(), offline, mut packageReport, Vector<AuditFile>.create())!;
+        if (packageReport.count() > 0) {
+            reportPackage(jsonDiagnostics, packageReport);
+        }
+        match (made) {
+            Some(a) => { audit = a; }
+            null => { return 1; }
+        }
+    }
+    if (audit.problem.length > 0) {
+        return fail(StringView.fromUtf8(audit.problem.view())!);
+    }
+    if (audit.failed()) {
+        return report(jsonDiagnostics, audit.front.diagnostics, audit.sources);
+    }
+    if (json) {
+        let document = auditJson(audit)!;
+        Console.writeBytes(document.out.view());
+        Console.writeLine("");
+        return 0;
+    }
+    if (!write && !check) {
+        Console.writeBytes(auditText(audit, list)!.view());
+        return 0;
+    }
+    let path = StringView.fromUtf8(file.view())!;
+    let want = auditCommitted(audit)!;
+    if (write) {
+        match (writeFile(path, want.view())) {
+            Ok() => { return 0; }
+            Err(_) => { return auditFileProblem("cannot write '", file.view()); }
+        }
+    }
+    let have = match (readFile(path)) {
+        Ok(bytes) => bytes,
+        Err(_) => { return auditFileProblem("cannot read '", file.view()); }
+    };
+    let difference = auditDifference(auditLines(have.view())!, auditLines(want.view())!)!;
+    if (difference.length == 0) {
+        return 0;
+    }
+    var message = quotedProblem(
+        "ceesafec: the trusted code is not what '",
+        file.view(),
+        "' says (- the file, + now):\n",
+    )!;
+    appendBytes(mut message, difference.view())!;
+    appendText(mut message, "Review what is new, then run: ceesafec audit --write ")!;
+    appendBytes(mut message, file.view())!;
+    message.push('\n')!;
+    Console.writeError(StringView.fromUtf8(message.view())!);
+    return 1;
+}
+
+/// A file of the environment's, not a wrong command line: its message alone, and status 2 (tooling.md §4.4).
+fn auditFileProblem(before: StringView, path: Slice<u8>) -> i32 {
+    var message = copyBytes("ceesafec: ".bytes())!;
+    appendBytes(mut message, quotedProblem(before, path, "'\n")!.view())!;
+    Console.writeError(StringView.fromUtf8(message.view())!);
+    return 2;
+}

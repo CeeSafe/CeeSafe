@@ -615,7 +615,7 @@ fn diagnosticsSchema(json: borrow mut JsonWriter) {
     json.endObject()!;
 }
 
-fn mcpToolCount() -> usize => 13;
+fn mcpToolCount() -> usize => 14;
 
 fn toolName(k: usize) -> StringView => match (k) {
     0 => "ceesafe_check",
@@ -630,7 +630,8 @@ fn toolName(k: usize) -> StringView => match (k) {
     9 => "ceesafe_api",
     10 => "ceesafe_test",
     11 => "ceesafe_doc",
-    _ => "ceesafe_parse",
+    12 => "ceesafe_parse",
+    _ => "ceesafe_audit",
 };
 
 fn toolTitle(k: usize) -> StringView => match (k) {
@@ -646,7 +647,8 @@ fn toolTitle(k: usize) -> StringView => match (k) {
     9 => "Look up a library or built-in name",
     10 => "Run a package's tests",
     11 => "Document a package's public items",
-    _ => "Parse CeeSafe into its syntax tree",
+    12 => "Parse CeeSafe into its syntax tree",
+    _ => "List the trusted code of a package",
 };
 
 fn toolDescription(k: usize) -> StringView => match (k) {
@@ -669,8 +671,10 @@ fn toolDescription(k: usize) -> StringView => match (k) {
         "Run the package's @test functions in the sandboxed interpreter, each with its own step budget: no files, sockets, processes or C. Returns each test's outcome, message and output, as ceesafec test --format json does. Tests that read files or call C, and the sweeps, need ceesafec test in a shell.",
     11 =>
         "The Markdown page ceesafec doc writes for the package's public items, or with missing the public items without a doc comment.",
-    _ =>
+    12 =>
         "The syntax tree of each file as JSON, with positions and doc comments, as ceesafec parse --dump-ast=json writes it (tooling.md §13): for code generators and other tools that read CeeSafe source.",
+    _ =>
+        "The trusted code a package and each of its locked dependencies bring, which the compiler does not check: unsafe blocks and functions with their Safety: text, extern C declarations, C files, linked libraries, trusted = true. Counts and places, no judgement; not a search for known vulnerabilities (ceesafec audit).",
 };
 
 fn writeInputSchema(json: borrow mut JsonWriter, k: usize) {
@@ -741,7 +745,7 @@ fn writeInputSchema(json: borrow mut JsonWriter, k: usize) {
         json.name("maxOutputBytes")!;
         typeSchema(json, "integer", "bytes of each test's output to keep (default 65536)");
         schemaEnd(json, "");
-    } else if (k == 12) {
+    } else if (k == 12 || k == 13) {
         sourceProperties(json);
         schemaEnd(json, "");
     } else if (k == 11) {
@@ -874,6 +878,19 @@ fn writeOutputSchema(json: borrow mut JsonWriter, k: usize) {
         objectSchema(json);
         arrayEnd(json, "the diagnostics, as ceesafe_check gives them");
         schemaEnd(json, "version files diagnostics");
+    } else if (k == 13) {
+        json.name("version")!;
+        typeSchema(json, "integer", "1");
+        json.name("ceesafec")!;
+        typeSchema(json, "string", "the compiler, whose libraries and runtime are trusted too");
+        json.name("packages")!;
+        arrayStart(json);
+        objectSchema(json);
+        arrayEnd(
+            json,
+            "the root package, then each of its lock: name, version, source, the counts, headers, cFiles, manifest and sites (tooling.md §14.3)",
+        );
+        schemaEnd(json, "version ceesafec packages");
     } else if (k == 9) {
         json.name("results")!;
         arrayStart(json);
@@ -1001,7 +1018,8 @@ fn runMcpTool(
         9 => apiTool(doc, arguments),
         10 => testTool(server, doc, arguments),
         11 => docTool(server, doc, arguments),
-        _ => parseTool(server, doc, arguments),
+        12 => parseTool(server, doc, arguments),
+        _ => auditTool(server, doc, arguments),
     };
 }
 
@@ -1660,6 +1678,83 @@ fn parseTool(server: borrow McpServer, doc: borrow JsonDoc, arguments: u32) -> R
     var json = JsonWriter.create();
     json.raw(trees.json.view())!;
     return toolResult(json, false);
+}
+
+/// `ceesafec audit --format json`'s document (ADR 0433, tooling.md §14.3), never fetching.
+fn auditTool(server: borrow McpServer, doc: borrow JsonDoc, arguments: u32) -> Result<ToolResult, McpFailure> {
+    var audit = Audit.create();
+    match (optionalString(doc, arguments, "package")?) {
+        Some(directory) => {
+            // sourcesOf would replace each $NAME of a manifest, which an audit does not (§14.1): the package is read
+            // here, and sourcesOf's checks of the arguments beside it are made again.
+            if (doc.kind(doc.member(arguments, "paths")) != jsonNull()) {
+                return Err(invalidParams(copyBytes("give 'package' or 'paths', not both".bytes())!));
+            }
+            if (doc.kind(doc.member(arguments, "profile")) != jsonNull() ||
+                doc.kind(doc.member(arguments, "noFloat")) != jsonNull()) {
+                return Err(
+                    invalidParams(
+                        copyBytes("with 'package', the profile and no-float are the manifest's: give neither".bytes())!,
+                    ),
+                );
+            }
+            let start = serverPath(server, directory.view());
+            let home = match (findManifestDirectory(start.view())!) {
+                Some(d) => d,
+                null => { return Err(toolFailure(textOf("no ceesafe.toml in '", directory.view(), "' or above it"))); }
+            };
+            var replaced = Vector<AuditFile>.create();
+            let given = doc.member(arguments, "files");
+            if (doc.kind(given) == jsonArray()) {
+                for (k in 0..doc.childCount(given)) {
+                    let file = doc.child(given, k);
+                    if (doc.kind(file) != jsonObject()) {
+                        continue;
+                    }
+                    let path = requiredString(doc, file, "path")?;
+                    let text = requiredString(doc, file, "text")?;
+                    replaced.push(AuditFile { path: serverPath(server, path.view()), shown: path, text: text })!;
+                }
+            }
+            var report = PackageReport.create();
+            match (auditPackage(home.view(), true, mut report, replaced)!) {
+                Some(a) => { audit = a; }
+                null => {
+                    var message = textOf("the package in '", directory.view(), "' does not resolve");
+                    if (report.diagnostics.items.length > 0) {
+                        appendText(mut message, ": ")!;
+                        appendBytes(mut message, report.diagnostics.items[0].message.view())!;
+                    }
+                    return Err(toolFailure(message));
+                }
+            }
+        }
+        null => {
+            let sources = sourcesOf(server, doc, arguments)?;
+            var files = Vector<AuditFile>.create();
+            for (f in sources.files.view()) {
+                files.push(
+                    AuditFile {
+                        path: copyBytes(f.path.view())!,
+                        shown: copyBytes(f.path.view())!,
+                        text: copyBytes(f.text.view())!,
+                    },
+                )!;
+            }
+            audit = auditFiles(files)!;
+        }
+    }
+    if (audit.problem.length > 0) {
+        return Err(toolFailure(copyBytes(audit.problem.view())!));
+    }
+    if (audit.failed()) {
+        var message = Vector<u8>.create();
+        for (d in audit.front.diagnostics.items.view()) {
+            renderAny(mut message, d, audit.sources)!;
+        }
+        return Err(toolFailure(message));
+    }
+    return toolResult(auditJson(audit)!, false);
 }
 
 fn docTool(server: borrow McpServer, doc: borrow JsonDoc, arguments: u32) -> Result<ToolResult, McpFailure> {

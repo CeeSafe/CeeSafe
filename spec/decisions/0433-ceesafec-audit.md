@@ -1,6 +1,6 @@
 # ADR 0433 — `ceesafec audit`: the trusted code a package and its dependencies bring
 
-- Status: **Accepted** by the owner, 2026-12-22 ("I accept ADR 0433 as recommended"): every question of §6 answered as
+- Status: **Accepted** by the owner, 2026-12-22, and implemented the same day, §7 ("I accept ADR 0433 as recommended"): every question of §6 answered as
   recommended. Proposed the same day, asked for by `ASSURANCE_ROADMAP.md` (Phase 0, item 3), whose recommendation this
   works out; §2.8 says where it departs from it.
 - Scope: a new command (`src/main.cee`, a new file under `src/tooling/`), a manifest reading that keeps every system's
@@ -184,3 +184,19 @@ adds a dependency can then say what it brings. Like the server's other tools it 
 4. **The hash's limit** (§1.5): record it in threat-model.md now and decide on a fix separately? Recommended: **yes**.
 
 **Answers (the owner, 2026-12-22):** 1. `audit`; 2. both together; 3. counts only; 4. yes: threat-model.md §4.3.
+
+## 7. As implemented (2026-12-22)
+
+- `src/tooling/audit.cee`, specified in tooling.md §14; `ceesafe_audit` in `src/tooling/mcp_server.cee`. The manifest
+  reader keeps each table's fields as written (`WrittenField`), and `PackageReport.asWritten` makes an unset `$NAME` no
+  error for `audit` alone.
+- The tree is not walked: the parser keeps every expression, statement, function and item in tables, so a scan of a
+  file's rows finds each `unsafe` wherever it is nested.
+- **Changes from §2:** a report line `C headers` for the names `@header` gives (§2.2 put them with the declarations);
+  `--check` reads CRLF as LF, for a checkout that converts line ends; file arguments may be directories, as for `fmt`.
+- **Changes from §4:** the tests are a tool of their own, `tools/audit_check.py` (contract step `audit`), in place of
+  cases in `tools/package_tests.py` and `tools/mcp_package_check.py`: they share one fixture. It imports
+  `trust_count.py`'s count of each library, so that comparison is there and not in the `trust count` step.
+- **Found on the way:** N0283 is checked where a function's body is, so an `unsafe fn` of an interface, which has none,
+  may lack a `Safety:` line though type-system.md §27.4 asks one of every `unsafe fn`. `Allocator.deallocate`
+  (`lib/core/alloc.cee`) has the word in the middle of a line. Not changed here.

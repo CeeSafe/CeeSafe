@@ -99,7 +99,8 @@ def nothing_to_work_on(compiler, work, problems):
     write(os.path.join(missing, "ceesafe.toml"), '[package]\nname = "cmissing"\nc = ["src/missing.c"]\n')
     write(os.path.join(missing, "src", "main.cee"), "fn main() {\n}\n")
     file_commands = ["parse", "check", "check --all", "check --package x", "check --whole-program", "build",
-                     "run --interp", "test", "test --list", "fix", "fmt", "fmt --check", "doc", "doc --missing"]
+                     "run --interp", "test", "test --list", "fix", "fmt", "fmt --check", "doc", "doc --missing",
+                     "audit"]
     cases = []
     if manifest_above(os.path.realpath(empty)):
         problems.append(f"a ceesafe.toml lies above the temporary directory {empty}: the first case cannot be run")

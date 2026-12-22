@@ -87,6 +87,9 @@ class Session:
 
 
 def uri(path):
+    """The file's URI; for a Windows path as VS Code writes one, `file:///c%3A/…`."""
+    if os.name == "nt":
+        return "file:///" + path[0].lower() + "%3A" + path[2:].replace("\\", "/")
     return "file://" + path
 
 

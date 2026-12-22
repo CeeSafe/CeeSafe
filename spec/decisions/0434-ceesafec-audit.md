@@ -1,7 +1,7 @@
 # ADR 0434 — `ceesafec audit`: the trusted code a package and its dependencies bring
 
-- Status: **Accepted** by the owner, 2026-12-22, and implemented the same day, §7 ("I accept ADR 0434 as recommended"): every question of §6 answered as
-  recommended. Proposed the same day, asked for by `ASSURANCE_ROADMAP.md` (Phase 0, item 3), whose recommendation this
+- Status: **Accepted** by the owner, 2026-12-22 ("I accept ADR 0433 as recommended", its number then), and implemented the
+  same day, §7: every question of §6 answered as recommended. Proposed the same day, asked for by `ASSURANCE_ROADMAP.md` (Phase 0, item 3), whose recommendation this
   works out; §2.8 says where it departs from it.
 - Scope: a new command (`src/main.cee`, a new file under `src/tooling/`), a manifest reading that keeps every system's
   `[target.OS]` table (`src/packages/manifest.cee`), tooling.md (a new §14; §4.4, §6.3, §12.1), threat-model.md §3 and

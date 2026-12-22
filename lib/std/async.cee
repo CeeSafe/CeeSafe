@@ -1018,7 +1018,7 @@ public struct AsyncVsockStream {
 /// A Unix domain socket listener for tasks (ADR 0298): a stream socket bound to a path in the file system, which a
 /// client connects to by that path; connecting needs write permission on the file, so a socket in a folder only its
 /// user can enter is private to that user. `accept` parks the task until a client connects. The drop closes the socket
-/// and removes its file. macOS, Linux and the BSDs; on Windows, CosmoOS and in the interpreter `bind` is
+/// and removes its file. macOS, Linux, the BSDs and CosmoOS; on Windows and in the interpreter `bind` is
 /// `IoError.Unsupported`.
 @noncopy
 public struct AsyncUnixListener {

@@ -4279,12 +4279,22 @@ int64_t ceesafe_host_file_kind(void const *file) {
     return cee_fd_kind(*(const int32_t *)file);
 }
 
+#if defined(CEE_COSMOOS)
+/* ADR 0433: CosmoOS's SYS_file_lock(handle, op, start, length), called by its number so that older CosmoOS headers
+   build the runtime. `op` is 0 to unlock, 1 for a shared lock, 2 for an exclusive one, as `kind` is here; with 4 the
+   call waits, with 8 it only answers what kind of lock is in the way. */
+#define CEE_COSMO_FILE_LOCK 123
+#define CEE_COSMO_LOCK_WAIT 4u
+#define CEE_COSMO_LOCK_TEST 8u
+#endif
+
 /* `f.lock`, `f.tryLock` and `f.unlock` (ADR 0220): an advisory lock on bytes start .. start + length - 1, which
    lib/std has checked (length > 0, the end within 2^63 - 1). 0 done, 1 a conflict met without waiting, or a negated
    errno. POSIX: an open-file-description lock where the kernel has one, so the lock is the File's and conflicts with
    the program's other Files; on EINVAL (a kernel without them) a process-associated fcntl lock, which is what other
    processes see either way (SQLite's own locks are of this kind). Windows: LockFileEx and UnlockFileEx on the
    descriptor's handle; a lock there never converts, and an unlock names exactly a range that was locked.
+   CosmoOS: its own call, SYS_file_lock, whose locks are the open file's too (ADR 0433).
    CEESAFE_LOCK_RULES (ADR 0256) checks the call against the portable rules first: cee_lock_rules_begin below. */
 static int64_t cee_host_lock(int fd, uint32_t kind, uint32_t wait, uint64_t start, uint64_t length) {
 #ifdef _WIN32
@@ -4306,13 +4316,14 @@ static int64_t cee_host_lock(int fd, uint32_t kind, uint32_t wait, uint64_t star
     DWORD code = GetLastError();
     if (!wait && (code == ERROR_LOCK_VIOLATION || code == ERROR_IO_PENDING)) return 1;
     return -(int64_t)cee_win_errno(code);
-#elif defined(CEE_COSMOOS) /* no fcntl locks: a lock that does not exclude would be worse (ADR 0330 §2.2) */
-    (void)fd;
-    (void)kind;
-    (void)wait;
-    (void)start;
-    (void)length;
-    return -(int64_t)EOPNOTSUPP;
+#elif defined(CEE_COSMOOS)
+    /* ADR 0433: CosmoOS's SYS_file_lock, locks owned by the open file as F_OFD_SETLK's are. A kernel from before the
+       call answers ENOSYS: Unsupported there, as before, since a lock that does not exclude would be worse than none
+       (ADR 0330 §2.2). */
+    long rc = cosmo_syscall4(CEE_COSMO_FILE_LOCK, fd, kind | (wait ? CEE_COSMO_LOCK_WAIT : 0u), start, length);
+    if (rc == 0) return 0;
+    if (!wait && rc == -(long)EAGAIN) return 1;
+    return rc == -(long)ENOSYS ? -(int64_t)EOPNOTSUPP : (int64_t)rc;
 #else
     struct flock lock;
     memset(&lock, 0, sizeof lock);
@@ -4599,12 +4610,10 @@ int64_t ceesafe_host_file_test_lock(void const *file, uint32_t kind, uint64_t st
         if (pass == 1 || kind != 2u) return 2; /* a shared try failed: an exclusive lock is held */
     }
     return 2;
-#elif defined(CEE_COSMOOS) /* no fcntl locks: a lock that does not exclude would be worse (ADR 0330 §2.2) */
-    (void)fd;
-    (void)kind;
-    (void)start;
-    (void)length;
-    return -(int64_t)EOPNOTSUPP;
+#elif defined(CEE_COSMOOS)
+    /* ADR 0433: the kernel's answer is this function's: 0, or the kind of another open file's lock in the way. */
+    long rc = cosmo_syscall4(CEE_COSMO_FILE_LOCK, fd, kind | CEE_COSMO_LOCK_TEST, start, length);
+    return rc == -(long)ENOSYS ? -(int64_t)EOPNOTSUPP : (int64_t)rc;
 #else
     struct flock lock;
     memset(&lock, 0, sizeof lock);

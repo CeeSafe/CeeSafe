@@ -25,10 +25,11 @@ A package can state the oldest compiler it builds with, as `ceesafec = ">=0.42.0
 compiler then refuses it with a message that names the version it needs.
 [Dependencies and the lock file](./ch07-04-dependencies) covers that line.
 
-## Releases 0.25.0 to 0.95.119
+## Releases 0.25.0 to 0.95.120
 
 | Release | Date | Added | Sections |
 |---|---|---|---|
+| 0.95.120 | 2026-12-22 | A program for CosmoOS can start and stop other programs, be told of signals, find its own path, talk over Unix stream sockets and set a file's length: `Process.spawn` with pipes and `wait`, `terminate` and `kill`; `ProcessSignals`; `Process.executable` and `Process.id`; `AsyncUnixListener` and `AsyncUnixStream` with `peerUserId`; `File.setLength` (ADR 0432). It can lock a file, whole or a range of bytes: `File.lock`, `tryLock`, `unlock` and `testLock`, with the rules of Linux's open-file-description locks (ADR 0433). Each needs a CosmoOS that has the call; on an older one it is `Unsupported`, as before. Still `Unsupported` there: a child's own environment, handing a child a listener or a socket, Unix datagram sockets and the host's name. Asked for by CeeVM, whose host agent starts, watches and stops a launcher for each virtual machine. | — |
 | 0.95.119 | 2026-12-22 | `Window.eventOrder` and `Window.touchOrder` give the place of the last event and the last touch in one count, so a program that reads both can put typed text and touches back in the order they came (ADR 0431). Asked for by CeeUI, where a letter typed after a tap on another field, in one slow frame, went to the field before. On Android, an app opened again from the background no longer comes back with a black screen: `Foreground` waits until the activity's window is there. | — |
 | 0.95.118 | 2026-12-22 | Only speed. `ceesafec check` and `build` are faster on large packages with many generic functions, closures and async functions: a large package that took about five minutes to check takes about half a minute. The C that ceesafec writes is the same. | — |
 | 0.95.117 | 2026-12-21 | Only a fix. Built with gcc 15 or later at `-O2`, a program could run with 0 in place of a parameter's value: gcc took `x.max(0)`, where every caller of the function passes a constant, for always 0. The runtime's header now turns off the gcc pass that did it, `-fipa-bit-cp`. Found by CeeDocker, whose wait for a locked database gave up at once. | — |

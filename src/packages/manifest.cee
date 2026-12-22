@@ -235,14 +235,15 @@ fn hasManifest(directory: Slice<u8>) -> Result<bool, AllocError> {
     return Ok(fileExists(path.view()));
 }
 
-/// The nearest directory, from `start` up, that holds a manifest (Manifest.FindDirectory).
+/// The nearest directory, from `start` up, that holds a manifest (Manifest.FindDirectory). The search ends at the root:
+/// `/`, or a Windows drive's `X:/`, whose `..` is itself.
 fn findManifestDirectory(start: Slice<u8>) -> Result<Vector<u8>?, AllocError> {
     var directory = joinPath(start, ".".bytes())?;
     loop {
         if (hasManifest(directory.view())?) {
             return Ok(directory);
         }
-        if (directory.length <= 1) {
+        if (directory.length <= rootLength(directory.view())) {
             return Ok(null);
         }
         directory = joinPath(directory.view(), "..".bytes())?;

@@ -315,6 +315,7 @@ struct cee_window_event {
     int32_t kind;
     int32_t fields[4];
     float x, y;
+    uint64_t order; /* its place among the window's events and touches (ADR 0431) */
 };
 
 /* A changed part of a frame, in the image's pixels (lib/std's WindowBox). */
@@ -346,6 +347,7 @@ struct cee_window_touch {
     int32_t phase;
     float x, y;
     uint64_t time;
+    uint64_t order; /* its place among the window's events and touches (ADR 0431) */
 };
 
 /* A finger that is down (ADR 0155): the system's key for it (a UITouch's address, an Android pointer id + 1, a script's
@@ -473,6 +475,9 @@ struct cee_window {
     int external; /* WindowSurface.External: the program draws the content, the runtime never does (ADR 0137) */
     struct cee_window_event queue[CEE_WINDOW_QUEUE];
     unsigned head, count;
+    /* One count of the events and touches queued, in the order they came, and the number of the event and of the
+       touch last handed out (ADR 0431): a program that reads both queues puts them back in one order by it. */
+    uint64_t inputs, event_order, touch_order;
     uint32_t width, height; /* points */
     float scale;
     int32_t cursor;
@@ -677,6 +682,7 @@ int32_t ceesafe_window_drag_end(void *window, uint64_t *drag);
 int32_t ceesafe_window_set_touches(void *window, int32_t on);
 int32_t ceesafe_window_set_back(void *window, int32_t on);
 int32_t ceesafe_window_touch(void *window, uint32_t *id, int32_t *phase, float *position, uint64_t *time);
+uint64_t ceesafe_window_input_order(void *window, int32_t touch);
 void ceesafe_window_safe_area(void *window, float *insets);
 void ceesafe_window_keyboard_inset(void *window, float *inset);
 void ceesafe_window_set_text_kind(void *window, int32_t kind);
@@ -734,6 +740,7 @@ static struct cee_window_event *cee_window_push(struct cee_window *w, int32_t ki
     e->fields[3] = d;
     e->x = x;
     e->y = y;
+    e->order = ++w->inputs;
     w->count++;
     return e;
 }
@@ -986,6 +993,7 @@ static void cee_touch_queue(struct cee_window *w, uint32_t id, int32_t phase, fl
     t->x = x;
     t->y = y;
     t->time = time;
+    t->order = ++w->inputs;
     w->touch_count++;
 }
 
@@ -18685,12 +18693,20 @@ static void cee_android_read_insets(ANativeActivity *activity) {
 /* ---- Text input (ADR 0157), on the activity's thread ---- */
 
 /* What the input method typed, queued for the program: a record of a type, a length and the bytes. */
+/* What the input method typed waits for the program's thread as records: a type (0 committed text, 1 the composition,
+   2 a key), the length in two bytes, and the time it came on the monotonic clock, which is the clock of the input
+   events' times, so the program's thread puts each among the touches where it came (ADR 0431). */
+#define CEE_ANDROID_TYPED_HEAD 11u
+
 static void cee_android_typed(int type, const char *bytes, size_t length) {
     if (length > 65535u) {
         length = 0; /* no input method sends such a text at once */
     }
     pthread_mutex_lock(&cee_android.lock);
-    size_t needed = cee_android.typed_length + 3u + length;
+    size_t needed = cee_android.typed_length + CEE_ANDROID_TYPED_HEAD + length;
+    struct timespec now = {0, 0};
+    (void)clock_gettime(CLOCK_MONOTONIC, &now); /* the clock of the input events' times (ADR 0431) */
+    uint64_t time = (uint64_t)now.tv_sec * 1000000000u + (uint64_t)now.tv_nsec;
     if (needed > cee_android.typed_capacity) {
         size_t next = cee_android.typed_capacity < 256u ? 256u : cee_android.typed_capacity;
         while (next < needed) {
@@ -18707,8 +18723,9 @@ static void cee_android_typed(int type, const char *bytes, size_t length) {
         at[0] = (char)type;
         at[1] = (char)(length & 0xffu);
         at[2] = (char)(length >> 8);
+        memcpy(at + 3, &time, sizeof time);
         if (length > 0) {
-            memcpy(at + 3, bytes, length);
+            memcpy(at + CEE_ANDROID_TYPED_HEAD, bytes, length);
         }
         cee_android.typed_length = needed;
     }
@@ -20133,6 +20150,34 @@ static int cee_android_event(struct cee_window *w, AInputEvent *event) {
 
 /* Takes what the activity recorded (the queue to attach or detach, focus, the end), then the input events, then the
    window's scale, size and safe area. */
+/* Queues what the input method typed up to the time `until` (ADR 0157): committed text, the composition, Backspace and
+   Enter, from the record at `at`; the place of the first record left. */
+static size_t cee_android_typed_until(struct cee_window *w, const char *typed, size_t typed_length, size_t at,
+                                      uint64_t until) {
+    while (at + CEE_ANDROID_TYPED_HEAD <= typed_length) {
+        int type = typed[at];
+        size_t length = (size_t)(unsigned char)typed[at + 1] | ((size_t)(unsigned char)typed[at + 2] << 8);
+        uint64_t time;
+        memcpy(&time, typed + at + 3, sizeof time);
+        const char *bytes = typed + at + CEE_ANDROID_TYPED_HEAD;
+        if (at + CEE_ANDROID_TYPED_HEAD + length > typed_length) {
+            return typed_length;
+        }
+        if (time > until) {
+            break;
+        }
+        if (type == 0) {
+            cee_window_commit(w, bytes, length);
+        } else if (type == 1) {
+            cee_window_compose(w, bytes, length, length);
+        } else if (length == 1) {
+            cee_window_key_tap(w, bytes[0] == 1 ? CEE_KEY_ENTER : CEE_KEY_BACKSPACE);
+        }
+        at += CEE_ANDROID_TYPED_HEAD + length;
+    }
+    return at;
+}
+
 static void cee_native_pump(struct cee_window *w) {
     (void)ALooper_pollOnce(0, NULL, NULL, NULL); /* the looper's own wake, taken without waiting */
     pthread_mutex_lock(&cee_android.lock);
@@ -20165,6 +20210,7 @@ static void cee_native_pump(struct cee_window *w) {
     cee_android.typed = NULL; /* taken: the activity's thread starts a new queue */
     cee_android.typed_length = 0;
     cee_android.typed_capacity = 0;
+    size_t typed_at = 0;
     cee_android.destroyed = 0;
     /* The queue is read under the lock: the activity's thread detaches and disposes of it under the same lock. */
     AInputQueue *queue = cee_android.attached;
@@ -20174,6 +20220,10 @@ static void cee_native_pump(struct cee_window *w) {
             if (AInputQueue_preDispatchEvent(queue, event)) {
                 continue;
             }
+            /* What was typed before this event comes before it (ADR 0431). */
+            int64_t at = AInputEvent_getType(event) == AINPUT_EVENT_TYPE_MOTION ? AMotionEvent_getEventTime(event)
+                                                                                : AKeyEvent_getEventTime(event);
+            typed_at = cee_android_typed_until(w, typed, typed_length, typed_at, at > 0 ? (uint64_t)at : 0u);
             AInputQueue_finishEvent(queue, event, cee_android_event(w, event));
         }
     }
@@ -20192,23 +20242,7 @@ static void cee_native_pump(struct cee_window *w) {
     if (access_active) {
         w->access_active = 1;
     }
-    /* What the input method typed (ADR 0157): committed text, the composition, Backspace and Enter. */
-    for (size_t at = 0; at + 3u <= typed_length;) {
-        int type = typed[at];
-        size_t length = (size_t)(unsigned char)typed[at + 1] | ((size_t)(unsigned char)typed[at + 2] << 8);
-        const char *bytes = typed + at + 3;
-        if (at + 3u + length > typed_length) {
-            break;
-        }
-        if (type == 0) {
-            cee_window_commit(w, bytes, length);
-        } else if (type == 1) {
-            cee_window_compose(w, bytes, length, length);
-        } else if (length == 1) {
-            cee_window_key_tap(w, bytes[0] == 1 ? CEE_KEY_ENTER : CEE_KEY_BACKSPACE);
-        }
-        at += 3u + length;
-    }
+    (void)cee_android_typed_until(w, typed, typed_length, typed_at, UINT64_MAX); /* what was typed after them */
     ceesafe_platform_free(typed);
     if (focused != w->focused) {
         cee_window_focus(w, focused);
@@ -26662,6 +26696,7 @@ int32_t ceesafe_window_poll(void *window, int32_t *fields, float *position) {
         w->head = (w->head + 1u) % CEE_WINDOW_QUEUE;
         w->count--;
     } while (e.kind == CEE_EVENT_DROPPED); /* a key the input method took back (ADR 0141) */
+    w->event_order = e.order;
     if (e.kind == CEE_EVENT_COMPOSITION) {
         cee_window_show_composition(w); /* the program's copy changes only here (ADR 0141) */
     }
@@ -36638,7 +36673,15 @@ int32_t ceesafe_window_touch(void *window, uint32_t *id, int32_t *phase, float *
     position[0] = t.x;
     position[1] = t.y;
     *time = t.time;
+    w->touch_order = t.order;
     return 1;
+}
+
+/* The place of the event ceesafe_window_poll last gave, or with `touch` of the touch ceesafe_window_touch last gave,
+   among all the window's events and touches, counted from 1 in the order they came; 0 before the first (ADR 0431). */
+uint64_t ceesafe_window_input_order(void *window, int32_t touch) {
+    struct cee_window *w = (struct cee_window *)window;
+    return touch ? w->touch_order : w->event_order;
 }
 
 /* ---- Accessibility (ADR 0164) ------------------------------------------------------------------------------------ */

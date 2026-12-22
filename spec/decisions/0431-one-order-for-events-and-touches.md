@@ -1,0 +1,69 @@
+# ADR 0431 — One order for a window's events and touches
+
+- Status: **Proposed** 2026-12-22 and **implemented** on branch `feat/window-input-order`, after the owner's "Go ahead"
+  to the proposal (number every touch and every window event from one counter per window, and let a program read the
+  number). Not released. Found by CeeUI: on a phone, a tap made between two typed letters in one slow frame cannot be
+  placed among them, so the letters after the tap can go to the field that had the focus before it.
+- Scope: type-system.md §26.13 (`std/window`), lib/std `window.cee` (`Window.eventOrder`, `Window.touchOrder`), the
+  hosted runtime's two queues and Android's typed text (`runtime/hosted/ceesafe_rt_window.c`), and
+  `tools/window_check.py`.
+
+## 1. Context
+
+A window has two queues (ADR 0155): events (`nextEvent`: keys, typed text, the pointer) and touches (`nextTouch`).
+Each is in order, but nothing says which of an event and a touch came first. A program that draws a frame at a time
+reads all of one and then all of the other. With a letter, a tap on another field and a second letter in one frame, it
+cannot tell whether the tap was before the letters, between them or after.
+
+CeeUI's web host has one stream from the page and keeps the order (CeeUI 0.2.4). Its phone hosts cannot.
+
+On Android there is a second cause. Touches come through the activity's input queue, and what the input method typed
+comes from the activity's thread into a buffer of its own. The program's thread took all the input queue's events and
+then all the typed text, so within one read the typed text always came after the touches.
+
+## 2. Decision
+
+1. **One counter per window.** Every event and every touch gets the next number, from 1, as it is queued.
+2. **`window.eventOrder()`** (`borrow this`) → `u64`: the number of the event `nextEvent` last returned; 0 before the
+   first. **`window.touchOrder()`** → `u64`: the same for the touch `nextTouch` last returned.
+3. **`WindowEvent` and `WindowTouch` are unchanged**, as in ADR 0429: no match and no struct literal breaks.
+4. **A full touch queue** (ADR 0155): a move that takes a queued move's place keeps that move's number, so the
+   numbers a queue hands out always rise.
+5. **Android:** each record of typed text carries the time it came, on the monotonic clock, which is the clock of the
+   input events' times. The program's thread queues what was typed up to an input event's time before that event,
+   and the rest after the last.
+
+## 3. Options not taken
+
+- **A field on `WindowTouch` and a payload on each `WindowEvent`.** Regular, but it breaks every match on an event
+  and every `WindowTouch` literal in CeeSafeApps.
+- **Touches as events** (one queue). ADR 0155 kept them apart so that no `WindowEvent` variant is added and a
+  program that does not follow fingers pays nothing; that still holds.
+- **Times alone.** A touch has a time, but an event has none on most systems, and the clocks of a key and a touch are
+  not the same one everywhere.
+
+## 4. Consequences
+
+- A program merges the two queues by the numbers: the smaller came first. A program that reads neither number is
+  unchanged.
+- On Android the place of typed text is by the time the input method committed it, which is a little after the key
+  was touched on the keyboard. A tap on the window that follows a key by less than the input method takes to commit
+  can still come before that key's letter. The input method is another process, and its key's own time does not
+  reach the app.
+- iOS queues both from the main thread as they come, so the counter alone is enough there.
+- CeeUI's phone hosts can put touches and events through the one order its web host uses.
+
+## 5. Questions for the owner
+
+1. The names `eventOrder` and `touchOrder` (recommended), or others?
+
+## 6. As implemented (2026-12-22)
+
+- `cee_window_push` and `cee_touch_queue` number what they queue from the window's `inputs`;
+  `ceesafe_window_poll` and `ceesafe_window_touch` keep the number of what they hand out;
+  `ceesafe_window_input_order(window, touch)` reads it.
+- Android: `cee_android_typed` writes the time after each record's type and length, and `cee_native_pump` calls
+  `cee_android_typed_until` before each input event and once after the last.
+- Checked (2026-12-22): `python3 tools/window_check.py --compiler out/ceesafec`, 75 checks, 0 problems. Its new case
+  scripts a letter, a finger down, a letter, the finger up and a letter in one frame, and reads the events at 1, 3
+  and 5 and the touches at 2 and 4.

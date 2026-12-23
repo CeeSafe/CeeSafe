@@ -1,0 +1,169 @@
+// The hash of every file of a git or registry package (ADR 0435, tooling.md §4.3): the lock's and the index's `files`,
+// beside `hash`, which is of the manifest, the CeeSafe sources and the C files the manifest names only.
+
+/// The hash, or in `problem` why there is none: a file that cannot be read, or something no commit holds.
+struct FilesHash {
+    hash: Vector<u8>;
+    problem: Vector<u8>;
+}
+
+/// A file the hash covers: its path from the package's directory, by which the files are ordered, and where it is.
+struct CoveredFile {
+    relative: Vector<u8>;
+    path: Vector<u8>;
+    link: bool;
+}
+
+/// `sha256:` and the SHA-256, over each file in ordinal order of its path from the package's directory, of the path, a
+/// zero byte, the length in decimal, a zero byte and the bytes. The files are the package's directory's, at any depth,
+/// and, where they lie elsewhere in `checkout`, those of the `include-dirs`, `lib-dirs` and `[embed] roots` of the
+/// manifest, whatever the system they are for, and its `c`. A symbolic link counts as a file holding its target's text,
+/// which is how git keeps one and what a checkout without links has. `.git` is left out.
+fn filesHash(manifest: borrow Manifest, checkout: Slice<u8>) -> Result<FilesHash, AllocError> {
+    var files = Vector<CoveredFile>.create();
+    var problem = Vector<u8>.create();
+    let directory = manifest.directory.view();
+    coverDirectory(directory, mut files, mut problem)?;
+    for (w in manifest.written.view()) {
+        if (sameText(w.key.view(), "include-dirs") || sameText(w.key.view(), "lib-dirs")) {
+            for (v in w.values.view()) {
+                coverOutside(directory, checkout, v.view(), mut files, mut problem)?;
+            }
+        }
+    }
+    for (c in manifest.cFiles.view()) {
+        coverOutside(directory, checkout, c.view(), mut files, mut problem)?;
+    }
+    for (r in manifest.embedRoots.view()) {
+        // Kept as the directory, `/` and the root as written.
+        if (r.length > directory.length && sameBytes(r[..directory.length], directory)) {
+            coverOutside(directory, checkout, r[(directory.length + 1)..], mut files, mut problem)?;
+        }
+    }
+    for (k in 0..files.length) {
+        let below = pathBelow(files[k].path.view(), directory)?;
+        files[k].relative = if (below.length > 0) below else relativePath(directory, files[k].path.view())?;
+    }
+    files.sortBy((a, b) => compareBytes(a.relative.view(), b.relative.view()));
+    var sha = Sha256.create();
+    for (k in 0..files.length) {
+        if (problem.length > 0) {
+            break;
+        }
+        // Two directories may cover one file.
+        if (k > 0 && sameBytes(files[k].relative.view(), files[k - 1].relative.view())) {
+            continue;
+        }
+        if (!appendCovered(mut sha, files[k])?) {
+            problem = message2("'", files[k].relative.view(), "' cannot be read")?;
+        }
+    }
+    var out = copyBytes("sha256:".bytes())?;
+    appendHexDigest(mut out, sha.finish())?;
+    return Ok(FilesHash { hash: out, problem: problem });
+}
+
+/// Adds every file under `directory`. A link is added itself, so nothing is walked twice and no cycle is entered.
+fn coverDirectory(
+    directory: Slice<u8>,
+    files: borrow mut Vector<CoveredFile>,
+    problem: borrow mut Vector<u8>,
+) -> Result<void, AllocError> {
+    let names = match (Directory.listOs(OsStringView.fromBytes(directory))) {
+        Ok(n) => n,
+        Err(IoError.OutOfMemory) => { return Err(AllocError.OutOfMemory); }
+        Err(_) => {
+            problem = message2("the directory '", directory, "' cannot be read")?;
+            return Ok();
+        }
+    };
+    for (name in names.view()) {
+        if (!sameText(name.bytes(), ".git")) {
+            var path = copyBytes(directory)?;
+            if (path.length == 0 || path[path.length - 1] != '/') {
+                path.push('/')?;
+            }
+            appendBytes(mut path, name.bytes())?;
+            coverPath(path, files, problem)?;
+        }
+    }
+    return Ok();
+}
+
+fn coverPath(
+    path: Vector<u8>,
+    files: borrow mut Vector<CoveredFile>,
+    problem: borrow mut Vector<u8>,
+) -> Result<void, AllocError> {
+    match (entryKind(path.view())) {
+        EntryKind.Directory => { coverDirectory(path.view(), files, problem)?; }
+        EntryKind.File => { files.push(CoveredFile { relative: Vector<u8>.create(), path: path, link: false })?; }
+        EntryKind.Link => { files.push(CoveredFile { relative: Vector<u8>.create(), path: path, link: true })?; }
+        _ => { problem = message2("'", path.view(), "' is not a regular file, a directory or a link")?; }
+    }
+    return Ok();
+}
+
+/// Adds what `written`, a path of the manifest, names outside the package's directory and inside the checkout. The
+/// machine's own paths (absolute, or by a `$NAME`) are not the package's, and one that is missing adds nothing. Where
+/// a directory on the way is a link, the link is added and not followed.
+fn coverOutside(
+    directory: Slice<u8>,
+    checkout: Slice<u8>,
+    written: Slice<u8>,
+    files: borrow mut Vector<CoveredFile>,
+    problem: borrow mut Vector<u8>,
+) -> Result<void, AllocError> {
+    if (written.length == 0 || written[0] == '$' || written[0] == '\\' || isRooted(written)) {
+        return Ok();
+    }
+    let full = joinPath(directory, written)?;
+    if (realPathWithin(full.view(), directory) || !realPathWithin(full.view(), checkout)) {
+        return Ok();
+    }
+    let below = pathBelow(full.view(), checkout)?;
+    if (below.length == 0) {
+        return coverDirectory(checkout, files, problem);
+    }
+    for (k in 0..below.length) {
+        if (below[k] == '/') {
+            let above = joinPath(checkout, below[..k])?;
+            match (entryKind(above.view())) {
+                EntryKind.Directory => {}
+                EntryKind.Missing => { return Ok(); }
+                _ => { return coverPath(above, files, problem); }
+            }
+        }
+    }
+    return match (entryKind(full.view())) {
+        EntryKind.Missing => Ok(),
+        _ => coverPath(full, files, problem),
+    };
+}
+
+/// Adds one file to the hash: false if it cannot be read.
+fn appendCovered(sha: borrow mut Sha256, file: borrow CoveredFile) -> Result<bool, AllocError> {
+    let place = OsStringView.fromBytes(file.path.view());
+    var bytes = Vector<u8>.create();
+    if (file.link) {
+        match (File.readSymbolicLink(place)) {
+            Ok(target) => { bytes = target.intoBytes(); }
+            Err(_) => { return Ok(false); }
+        }
+    } else {
+        match (readPath(place)) {
+            Ok(b) => { bytes = b; }
+            Err(ReadError.Memory) => { return Err(AllocError.OutOfMemory); }
+            Err(_) => { return Ok(false); }
+        }
+    }
+    let zero = [0u8];
+    sha.append(file.relative.view());
+    sha.append(zero[..]);
+    var length = Vector<u8>.create();
+    appendDecimal(mut length, bytes.length as u64)?;
+    sha.append(length.view());
+    sha.append(zero[..]);
+    sha.append(bytes.view());
+    return Ok(true);
+}

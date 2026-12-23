@@ -80,15 +80,17 @@ version = "0.1.0"
 git = "https://example.org/tally.git"
 commit = "d8a1d78f22942c26b768061e63b6fe44a15de642"
 hash = "sha256:bd78a12152473abe80b12dcfafbcd007665696e1b9e5cdcf0b1b8c5a37fc8de2"
+files = "sha256:f66d6d3ccdcb805e3f6b9d9740e62b7b568a1a7ae5719857a072c44244da5a99"
 ceesafec: add this entry to packages/<name>.toml in the index, by pull request (tooling.md §4.8)
 ```
 
-The first five lines are the entry, on standard output. The last line is a note on standard error, so sending
+The first six lines are the entry, on standard output. The last line is a note on standard error, so sending
 standard output to a file gives the entry alone.
 
 - `git` is the URL of the remote that the commit was pushed to.
 - `commit` is the commit you are on. That commit is the version, for ever.
-- `hash` is the SHA-256 of the manifest and the source files, the same hash a lock file records.
+- `hash` is the SHA-256 of the manifest and the source files, and `files` is that of every file of the commit's
+  package. They are the same hashes a lock file records.
 - A library with dependencies has one more line, `dependencies = { tally = "0.1" }`, with the requirements as its
   manifest writes them.
 
@@ -102,7 +104,7 @@ remote. Anything else is `N0335`.
 
 To publish, add the entry to the end of `packages/tally.toml` in the index and open a pull request. The index's
 own checks run `ceesafec index-check`, which checks every entry: the commit exists, its manifest has the entry's
-name and version, its hash and dependencies are the entry's, and the version is newer than every entry before it.
+name and version, its hashes and dependencies are the entry's, and the version is newer than every entry before it.
 
 ```text
 ceesafec: 1 index entry checked

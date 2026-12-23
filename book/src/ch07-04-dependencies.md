@@ -105,12 +105,14 @@ name = "tally"
 source = "git+https://example.org/tally.git"
 commit = "fbc1c20d789f21595ab36c0d71229a81e7124450"
 hash = "sha256:bd78a12152473abe80b12dcfafbcd007665696e1b9e5cdcf0b1b8c5a37fc8de2"
+files = "sha256:f66d6d3ccdcb805e3f6b9d9740e62b7b568a1a7ae5719857a072c44244da5a99"
 ```
 
 - `commit` is the commit that the tag named when `fetch` ran. Builds use that commit from then on. If the tag or
   the branch moves later, nothing changes until you run `fetch` again.
-- `hash` is a SHA-256 of the library's manifest and source files. Every command checks the files against it, so
-  code that changed behind the lock file is an error (`N0325`), not a surprise.
+- `hash` is a SHA-256 of the library's manifest and source files, and `files` is one of every file it has, such as a C
+  header. Every command checks the files against both, so code that changed behind the lock file is an error
+  (`N0325`), not a surprise. A lock file from an older `ceesafec` has no `files`, and `fetch` adds it.
 
 The repositories and the checked-out commits are kept in a cache in your home directory, `~/.ceesafe`, or in the
 directory the environment variable `CEESAFE_HOME` names. Nothing from a dependency runs during a fetch or a build:
@@ -141,7 +143,7 @@ tally = "0.1"
 `fetch` looks the name up in a package **index**, which is a git repository that lists the published versions of
 each library. The default index is `https://github.com/CeeSafe/CeeSafe-index`, and the environment variable
 `CEESAFE_INDEX` names another. `fetch` chooses the newest version that satisfies every requirement on the library,
-and the lock file records the version, its repository, its commit and its hash.
+and the lock file records the version, its repository, its commit and its hashes.
 
 A second `fetch` keeps a locked version while it still satisfies the manifest, even when a newer one has been
 published. `ceesafec fetch --update` chooses the newest again for every library, and `ceesafec fetch --update tally`
@@ -262,7 +264,7 @@ dependencies live in one cache for all your packages, and nothing of theirs runs
   package in a directory of the repository), or by a version requirement looked up in the registry's index.
 - The key is the library's own name (`N0322` if not).
 - `ceesafec fetch` writes `ceesafe.lock`; every other command only reads it, and a missing or stale one is `N0324`.
-- For a git or registry dependency the lock file pins a commit and a hash of the files.
+- For a git or registry dependency the lock file pins a commit and hashes of the files.
 - `fetch --update` moves registry dependencies to their newest versions that fit.
 - `--offline` uses only the disk and the cache (`N0323` if something is not there).
 - `ceesafec = ">=…"` in `[package]` says which compilers can build the package (`N0321` if yours cannot).

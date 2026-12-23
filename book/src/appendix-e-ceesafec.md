@@ -492,7 +492,7 @@ unknown key is `N0321`. Taught in [7.1](./ch07-01-package-and-manifest), [7.4](.
 | File or directory | Written by | What it is |
 |---|---|---|
 | `ceesafe.toml` | `new`; then you | The manifest. Every command that works on a package reads it. |
-| `ceesafe.lock` | `fetch` | The resolved dependencies: for each a `[[package]]` with `name` and `source` (`path+…`, `git+…` or `registry+…`), and for git and registry packages `commit` and `hash`, with `version` and `repository` for a registry package. Every other command reads it and reports `N0324` when it is missing or does not match the manifest. Commit it with `ceesafe.toml`. A package without dependencies needs none. |
+| `ceesafe.lock` | `fetch` | The resolved dependencies: for each a `[[package]]` with `name` and `source` (`path+…`, `git+…` or `registry+…`), and for git and registry packages `commit`, `hash` and `files`, with `version` and `repository` for a registry package. Every other command reads it and reports `N0324` when it is missing or does not match the manifest. Commit it with `ceesafe.toml`. A package without dependencies needs none. |
 | `src/`, or the directories of `sources` | you; `fmt` and `fix` rewrite them | The package's `.cee` files. |
 | `tests/`, or the directories of `tests` | you; `fmt` and `fix` rewrite them | The test files, read by `check` and `test`. |
 | `out/` | `build`, `test` | Everything `ceesafec` builds in a package. It is not committed: `new` writes a `.gitignore` with `out/`. |

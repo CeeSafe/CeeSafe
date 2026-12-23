@@ -50,6 +50,7 @@ fn indexEntryText(
     commit: Slice<u8>,
     dir: Slice<u8>,
     hash: Slice<u8>,
+    files: Slice<u8>,
     dependencies: borrow Vector<DependencySpec>,
 ) -> Result<Vector<u8>, AllocError> {
     var text = copyBytes("[[version]]\n".bytes())?;
@@ -60,6 +61,7 @@ fn indexEntryText(
         appendLockLine(mut text, "dir", dir)?;
     }
     appendLockLine(mut text, "hash", hash)?;
+    appendLockLine(mut text, "files", files)?;
     var order = Vector<usize>.create();
     for (k in 0..dependencies.length) {
         order.push(k)?;
@@ -218,17 +220,99 @@ fn publishCheck(
             return Ok(null);
         }
     }
-    let hash = packageHash(manifest)?;
+    let hashes = match (commitHashes(manifest, commit.view(), packageDir.view(), report)?) {
+        Some(h) => h,
+        null => { return Ok(null); }
+    };
     return Ok(
         indexEntryText(
             manifest.version.view(),
             url.view(),
             commit.view(),
             packageDir.view(),
-            hash.view(),
+            hashes.hash.view(),
+            hashes.files.view(),
             manifest.dependencies,
         )?,
     );
+}
+
+struct CommitHashes {
+    hash: Vector<u8>;
+    files: Vector<u8>;
+}
+
+/// The commit's `hash` and `files`, or null after N0335. They are of a checkout made as `fetch` makes one, in a
+/// temporary directory: the working tree also holds what the commit does not (`out/`, whatever git ignores), and on
+/// Windows its lines may end in CRLF.
+fn commitHashes(
+    manifest: borrow Manifest,
+    commit: Slice<u8>,
+    packageDir: Slice<u8>,
+    report: borrow mut PackageReport,
+) -> Result<CommitHashes?, AllocError> {
+    let temporary = match (Directory.temporary()) {
+        Ok(d) => slashedPath(d.view().bytes())?,
+        Err(_) => {
+            publishRefuse(
+                report,
+                manifest,
+                0,
+                0,
+                copyBytes("cannot make a temporary directory to check the commit out in".bytes())?,
+            )?;
+            return Ok(null);
+        }
+    };
+    let made = hashesOfCheckout(manifest, commit, packageDir, temporary.view(), report);
+    removeTree(temporary.view());
+    return made;
+}
+
+fn hashesOfCheckout(
+    manifest: borrow Manifest,
+    commit: Slice<u8>,
+    packageDir: Slice<u8>,
+    temporary: Slice<u8>,
+    report: borrow mut PackageReport,
+) -> Result<CommitHashes?, AllocError> {
+    var git = GitCache.create()?;
+    let checkout = joinPath(temporary, "checkout".bytes())?;
+    var made = false;
+    match (gitIn(manifest.directory.view(), words("rev-parse", "--show-toplevel", "", "", 2)?, "".bytes())?) {
+        Some(top) => {
+            // The clone borrows the repository's objects (--shared) and copies none.
+            var clone = words("clone", "--quiet", "--no-checkout", "--shared", 4)?;
+            clone.push(copyBytes(top.view())?)?;
+            clone.push(copyBytes(checkout.view())?)?;
+            var take = words("-c", "advice.detachedHead=false", "checkout", "--quiet", 4)?;
+            take.push(copyBytes(commit)?)?;
+            made = git.run("".bytes(), clone)? != null && git.run(checkout.view(), take)? != null;
+        }
+        null => {}
+    }
+    if (!made) {
+        let why = message2("cannot check out the commit to hash its files: ", git.lastError.view(), "")?;
+        publishRefuse(report, manifest, 0, 0, why)?;
+        return Ok(null);
+    }
+    let directory = joinPath(checkout.view(), packageDir)?;
+    let committed = match (loadManifest(directory.view(), report, manifestName().bytes())?) {
+        Some(m) => m,
+        null => { return Ok(null); }
+    };
+    let files = filesHash(committed, checkout.view())?;
+    if (files.problem.length > 0) {
+        publishRefuse(
+            report,
+            manifest,
+            0,
+            0,
+            message2("the commit's files have no hash: ", files.problem.view(), "")?,
+        )?;
+        return Ok(null);
+    }
+    return Ok(Some(CommitHashes { hash: packageHash(committed)?, files: files.hash }));
 }
 
 /// The checks of an index's continuous integration over the index in `directory` (Publishing.CheckIndex): each
@@ -369,6 +453,20 @@ fn checkIndex(directory: Slice<u8>, report: borrow mut PackageReport, offline: b
                 m.b(hash.view())?;
                 m.t(", not the entry's")?;
                 report.error(328, source, entry.start, entry.end, m.out)?;
+            }
+            if (entry.files.length > 0) {
+                let found = filesHash(manifest, checkout.view())?;
+                if (found.problem.length > 0 || !sameBytes(found.hash.view(), entry.files.view())) {
+                    var m = Words.create();
+                    m.t("'")?;
+                    m.b(name)?;
+                    m.t("' ")?;
+                    m.b(versionText.view())?;
+                    m.t(": the commit's files hash is ")?;
+                    m.b(if (found.problem.length > 0) found.problem.view() else found.hash.view())?;
+                    m.t(", not the entry's")?;
+                    report.error(328, source, entry.start, entry.end, m.out)?;
+                }
             }
             // The manifest's registry dependencies, by name, against the entry's.
             var local = false;

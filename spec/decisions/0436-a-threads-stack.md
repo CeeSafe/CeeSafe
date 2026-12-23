@@ -1,6 +1,6 @@
 # ADR 0436 — A thread's stack is at least 512 KiB
 
-- Status: **Proposed**, 2026-12-22.
+- Status: **Accepted**, 2026-12-23 (proposed 2026-12-22).
 - Raised by CeeVM (`~/dev/CeeSafeApps/CeeVM`, `research/FLEET-PLAN.md`, F4): its host agent on CosmoOS ended with a
   fault (a write to an address with nothing mapped) whenever one of its threads made a virtual machine, and again at
   each restart, when a thread took the work up. The same program runs on macOS.

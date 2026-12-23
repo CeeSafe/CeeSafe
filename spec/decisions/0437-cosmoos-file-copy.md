@@ -1,6 +1,6 @@
 # ADR 0437 — `File.copy` on CosmoOS
 
-- Status: **Proposed**, 2026-12-22.
+- Status: **Accepted**, 2026-12-23 (proposed 2026-12-22).
 - Raised by CeeVM (`~/dev/CeeSafeApps/CeeVM`, `research/FLEET-PLAN.md`, F4): a virtual machine made from a template
   gets a copy of the template's disk (`File.clone`, and `File.copy` where that is `Unsupported`). On a CosmoOS host
   both were `Unsupported`, so no machine could be made from a template there.

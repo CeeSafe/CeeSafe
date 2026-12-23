@@ -504,6 +504,7 @@ source = "path+../geometry"
 - `ceesafec fetch [--offline] [--update [name]]` resolves and writes `ceesafe.lock` (§4.7).
 - `ceesafec publish` checks that the package can be published and prints its index entry (§4.8).
 - `ceesafec test` runs the package's `@test` functions (§10).
+- `ceesafec audit` lists the trusted code the package and its dependencies bring (§14).
 - `ceesafec <command> --help` (or `-h`), before any `--`, prints the usage text of `ceesafec --help` and exits with
   status 0; `ceesafec test --help` prints `test`'s own (§10.2). A usage error (status 2) prints its message and then
   the usage text on standard error. A failure of the environment, not of the command line, prints its message
@@ -908,6 +909,7 @@ nothing else for them.
 | `ceesafe_test` | `filter` (as `test --filter`), `maxSteps` and `maxOutputBytes` per test (defaults as `ceesafe_run`'s) | the root package's `@test` functions (with `package`, its test directories too), each in a fresh sandboxed interpreter in the order of their names (ADR 0240): `version`, `tests` (each `name`, `outcome`, `steps` the statements it ran, `message`, `stdout`, `stderr`, `truncated`), `passed`, `failed`, `skipped`, as `ceesafec test --interp --format json` gives them. An outcome is one of §10.2's, or `fault`: the interpreter stopped the test (a sandbox refusal, the step budget spent, uninitialised memory), with the end of its standard error as the message; so a test that would time out is a `fault`, and none crashes. Not compiled: `outcome: "not-compiled"` and the diagnostics. A `filter` no name contains is a tool error |
 | `ceesafe_doc` | `missing` (default false) | `markdown`: the page `ceesafec doc` writes for the root package's public items (§1.2), titled with the package's name, or for `files`/`paths` the first file's; with `missing`, `missing`: each public item without a doc comment as `path`, `line`, `kind`, `name` (§1.3). A file that does not parse is a tool error with its diagnostics |
 | `ceesafe_parse` | | the document of `ceesafec parse --dump-ast=json` (§13, ADR 0393) for the root package's files (with `package`) or the files given: `version`, `files` (each `file`, `package`, `role` and its `tree`, or `null` if it does not parse), `diagnostics` |
+| `ceesafe_audit` | | the document of `ceesafec audit --format json` (§14.3, ADR 0434) for the package and its lock's packages (with `package`), or for the files given as one package: the trusted code each one brings. A `$NAME` of a manifest need not be set. A file that does not parse is a tool error with its diagnostics |
 
 `ceesafe_run` runs the program in the interpreter (`run --interp`) **sandboxed**:
 - files, sockets and processes are refused (a fault that names the refusal);
@@ -1492,7 +1494,7 @@ for it.
 
 `--help` and `-h`, before any `--`, are every command's (§4.4). The other commands read their own options and
 answer any other with a usage error: `fmt` (`--check`, `--stdout`), `doc` (§1), `fetch` (§4.7), `index-check`
-(§4.8), `new` and `agents` (§7), `explain` and `publish` (none), `cbind` (§11.1).
+(§4.8), `new` and `agents` (§7), `explain` and `publish` (none), `cbind` (§11.1), `audit` (§14).
 
 ### 12.2 Internal options
 
@@ -1680,3 +1682,83 @@ form is not specified and may change in any release; tools read this one.
 | `optionalType` | `inner` |
 | `arrayType` | `element`, `length` (expression) |
 | `constantType` | `value` (expression): a const argument written as a value |
+
+## 14. Trusted code: `ceesafec audit` (ADR 0434)
+
+```text
+ceesafec audit [--offline] [--list | --format text|json] [file.cee...]
+ceesafec audit [--offline] --write FILE
+ceesafec audit [--offline] --check FILE
+```
+
+`audit` lists what the checker takes on trust in a package and in every package of its lock that a build links: the
+additions they make to `threat-model.md` §3. It counts and lists, and judges nothing. It is not a search for known
+vulnerabilities. No other command prints any of it.
+
+Packages are resolved as `check` resolves them (§4.4), without the root's test dependencies: a locked commit that is
+missing is fetched, unless `--offline`. Nothing is type-checked, so a package with errors in its types can be audited.
+With file arguments (or directories, as `fmt` takes them) those files are one package without a manifest.
+
+### 14.1 What is listed
+
+The root package, then the packages in the lock's order. Each has a heading with its name, its version and its source
+(`this package`; a git repository or a registry's index, with the directory and the commit; or a path, `no hash`:
+§4.3), and a line for each of these it has:
+
+| Line | What it counts |
+|---|---|
+| `trusted = true` | the package's `@threadSafe` types (ADR 0025). `not trusted` if it has such types without the field, which `check` rejects (N0290) |
+| `unsafe` | `unsafe { }` blocks, as statements and as expressions, a nested one too; and `unsafe fn`, methods and interface methods among them |
+| `C declarations` | the functions its `extern "C"` blocks declare, the blocks, how many functions state `@effects`, and the statics. `@effects` on a C function is a claim nothing checks; one without it is taken to have `sleep` and `alloc` (type-system.md §32.1) |
+| `C headers` | the names its `@header`s give |
+| `C files` | the files the manifest's `c` names, which are compiled into the program |
+| `links`, `lib-dirs`, `include-dirs`, `frameworks` | as the manifest writes them, of `[package]` and of every `[target.OS]` table, whichever system `ceesafec` runs on |
+
+A package with none has the line `no trusted code of its own`. A last line names `ceesafec`, whose libraries and
+runtime every program trusts (`threat-model.md` §3.1).
+
+- The counts are of the text: a generic function counts once, and code that no program calls counts.
+- Test directories are left out, and the root's `[test-dependencies]`: a build links neither.
+- A directory's `$NAME` is printed as written and never looked up, so an unset one is no error here (§4.1), and the
+  report is the same on every machine.
+- `--list` adds the C files' paths and each place, by the path a `Location` gives (§4.4.2) and its line: what it is,
+  and for `unsafe` the first line of the `Safety:` text of the function or `drop` block it is in, if it has one
+  (N0283 requires it).
+
+**What it does not see:** what a C file includes, what is in a linked library, the flags of one build (`--cflag`,
+`--ld`), and whether a `Safety:` text or an `@effects` is true.
+
+### 14.2 The committed file
+
+`--write FILE` writes the report as a file for the package to commit (`ceesafe.audit`, by convention). `--check FILE`
+exits 1 when the file is not what `--write` would write now, and prints the lines that differ under their package's
+heading, `-` for the file's and `+` for today's. A dependency's update that adds an `unsafe` block or a C file is then
+a reviewed edit of that file.
+
+- It has no versions, no commits and no line for `ceesafec`, so that it changes only when trusted code does. It has the
+  C files' paths, since one file in place of another leaves the number as it was. CRLF line ends are read as LF.
+- **Equal counts are not equal code.** An update that rewrites the inside of an `unsafe` block or of a C file passes. A
+  check that fails says there is something new to read; one that passes does not say there is nothing.
+
+### 14.3 `--format json`
+
+One object: `version` (1), `ceesafec` (as `--version` prints it) and `packages`, in §14.1's order. Members may be added
+within a version; one is removed or changed only in a new version. A package has:
+
+| Member | Value |
+|---|---|
+| `name`, `version` | strings, or null (`name` for files given alone) |
+| `source` | null for the root; else `kind` (`"path"`, `"git"` or `"registry"`), `location` (the path, repository or index), and `directory`, `commit` and `hash`, each a string or null |
+| `files` | the number of `.cee` files read |
+| `trusted` | bool |
+| `threadSafeTypes`, `unsafeBlocks`, `unsafeFunctions`, `externBlocks`, `cFunctions`, `cFunctionsWithEffects`, `cStatics` | numbers |
+| `headers`, `cFiles` | strings |
+| `manifest` | objects with `table` (`"target.macos"`, or null for `[package]`), `field` and `values` |
+| `sites` | objects with `kind` (`"unsafeBlock"`, `"unsafeFunction"`, `"cFunction"`, `"cStatic"` or `"threadSafe"`), `file`, `line` (from 1) and `name` (for a block, its function's, or `drop`; or null). `unsafe` ones have `safety`, the whole text after `Safety:` (or null); `cFunction` has `effects`, whether it states them |
+
+### 14.4 Exit statuses
+
+0; 1 for diagnostics (a manifest or lock that does not resolve, a file that does not parse), when no report is printed,
+and for a `--check` that differs; 2 for a usage error and for a file that cannot be read or written, as in §4.4.
+`--write` and `--check` exclude each other, `--list` and `--format json`. `--diagnostics-format=json` is for the
+diagnostics (§5.1). `tools/audit_check.py`, in the contract suite, holds the command to this section.

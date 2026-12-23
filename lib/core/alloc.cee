@@ -12,7 +12,8 @@ public interface Allocator {
     /// A block of at least `layout.size` bytes aligned to `layout.align`, or Err; never a null Ok.
     fn allocate(borrow this, layout: Layout) -> Result<*mut u8, AllocError>;
 
-    /// Returns a block. Safety: `p` came from `allocate` of this allocator type with the same layout,
-    /// and is returned once.
+    /// Returns a block.
+    ///
+    /// Safety: `p` came from `allocate` of this allocator type with the same layout, and is returned once.
     unsafe fn deallocate(borrow this, p: *mut u8, layout: Layout);
 }

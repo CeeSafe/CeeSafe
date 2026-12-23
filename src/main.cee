@@ -5,7 +5,7 @@ fn appendUsage(out: borrow mut Vector<u8>) -> Result<void, AllocError> {
     appendText(out, "\n")?;
     appendText(
         out,
-        "Without files, parse, check, build, run, fix, doc and fmt use the package of the nearest ceesafe.toml\n",
+        "Without files, parse, check, build, run, fix, doc, fmt and audit use the package of the nearest ceesafe.toml\n",
     )?;
     appendText(out, "(tooling.md §4); --offline uses only what is already fetched.\n")?;
     appendText(out, "\n")?;
@@ -41,6 +41,10 @@ fn appendUsage(out: borrow mut Vector<u8>) -> Result<void, AllocError> {
     appendText(
         out,
         "  test     run the package's @test functions, each as its own process (ADR 0049): --filter <text>, --list,\n           --interp, --jobs <n>, --timeout <seconds>, --sweep alloc|cancel, --sweep-strict, --show-output,\n           --format text|json;\n           ceesafec test --help lists them\n",
+    )?;
+    appendText(
+        out,
+        "  audit    list the trusted code the package and its dependencies bring: unsafe, extern \"C\", C files,\n           linked libraries, trusted = true (ADR 0434). Not a search for known vulnerabilities.\n           --list each place, --format text|json, --write <file> a summary to commit,\n           --check <file> exit 1 if it is no longer that\n",
     )?;
     appendText(out, "  fmt      rewrite the files (or the .cee files under a directory) in the canonical style\n")?;
     appendText(out, "           (formatting.md); --check lists the files that would change, --stdout prints one\n")?;
@@ -336,7 +340,7 @@ fn phaseOf(command: StringView) -> StringView? {
     }
     if (command == "run" || command == "fmt" || command == "new" || command == "agents" || command == "fetch" ||
         command == "publish" || command == "index-check" || command == "lsp" || command == "mcp" || command == "fix" ||
-        command == "explain" || command == "doc" || command == "test") {
+        command == "explain" || command == "doc" || command == "test" || command == "audit") {
         return "P8";
     }
     return null;
@@ -2095,6 +2099,15 @@ fn main() -> i32 {
             return status;
         }
         return docCommand(arguments, json);
+    }
+    if (command == "audit") {
+        var arguments = Vector<Vector<u8>>.create();
+        var json = false;
+        let status = plainArguments(mut arguments, mut json);
+        if (status != 0) {
+            return status;
+        }
+        return auditCommand(arguments, json);
     }
     if (command == "lsp") {
         return lspCommand();

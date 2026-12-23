@@ -139,12 +139,16 @@ passes.
   (`type-system.md` §32.4).
 - **Deadlock** is possible in safe code (`type-system.md` §32.4).
 - **A path dependency has no hash** (`tooling.md` §4.3): it is whatever is in the directory when the build runs.
+- **The lock's hash does not cover all of a dependency's C** (`tooling.md` §4.3, ADR 0434 §1.5): it is of the manifest,
+  the `.cee` sources and the files `c` names. A header they include, a `.c` file another includes, or a library in the
+  checkout, changed in the package cache after it was fetched, is not noticed (N0325).
 - **A C flag the build adds** (`--cflag`, `tooling.md`) goes to the C compiler as given. One that breaks the rules
   the generated C is written for (`c-backend.md` §1), `-ffast-math` for one, is accepted without a word.
 
 ## 5. Using this page
 
 - A reviewer of a package reads its `unsafe` blocks, its `extern "C"` declarations, its `.c` files and whether its
-  manifest says `trusted = true`: those are the package's additions to §3.
+  manifest says `trusted = true`: those are the package's additions to §3. `ceesafec audit` lists them, for the package
+  and for each package of its lock (`tooling.md` §14).
 - A report of a program that is checked, has no `unsafe` or C of its own, and still shows one of §2's memory
   errors is a fault in something §3 lists. It is fixed there, and if it cannot be fixed at once it is listed in §4.

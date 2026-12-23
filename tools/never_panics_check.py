@@ -32,6 +32,7 @@ EXEMPT: dict[str, str] = {
 # Programs that must be refused as any other, but not at the line the panic names, each with its reason.
 ELSEWHERE: dict[str, str] = {
     "adr0440-ensures.cee": "the line is an `ensures`, which does not count (§44.4); the function's sums are refused",
+    "adr0440-interface-adopted.cee": "the line is an interface's `ensures`; the impl that adopts the sum is refused",
     "adr0440-requires-value.cee": "the line is where the value was made (§44.3); the calls are refused",
 }
 

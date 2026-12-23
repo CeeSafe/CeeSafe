@@ -1869,6 +1869,7 @@ fn checkEffects(c: borrow mut Checker, n: borrow NirProgram) -> Result<void, All
         let function = e.functions[k];
         checkFunctionEffects(c, n, mut e, function)?;
     }
+    checkAdoptedEffects(c, e)?;
     checkDebugAsserts(c, n, mut e)?; // N0360 (ADR 0087 §2.5)
     return Ok();
 }

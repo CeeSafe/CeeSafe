@@ -1,0 +1,99 @@
+// What an interface's method declares holds for a type's own method that an impl adopts (ADR 0349 §2.1; type-system.md
+// §37.3): its `@effects(…)` list (N0295) and its `@neverPanics` (N0374). An impl's own method takes both when it is
+// declared; an adopted one is the type's, maybe another package's, and right by itself, so the impl is what is wrong.
+
+/// `'impl Gauge for Dial' takes the type's own method 'read', and the interface's is `, which the caller completes.
+fn appendAdoption(
+    c: borrow Checker,
+    a: AdoptedMethod,
+    message: borrow mut Vector<u8>,
+) -> Result<void, AllocError> {
+    appendText(message, "'impl ")?;
+    boundText(message, c, a.bound)?;
+    appendText(message, " for ")?;
+    appendBytes(message, c.typeName(a.typ))?;
+    appendText(message, "' takes the type's own method ")?;
+    appendQuotedName(message, c, c.hir.functions[a.function as usize].name)?;
+    return appendText(message, ", and the interface's is ");
+}
+
+/// Whether `function` is one an impl adopts, or an instance of a generic one.
+fn isAdopted(c: borrow Checker, function: u32) -> bool {
+    for (a in c.adopted.view()) {
+        if (isVersionOf(c, function, a.function)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/// Is `function` the function `of`, or an instance of it, a generic method?
+fn isVersionOf(c: borrow Checker, function: u32, of: u32) -> bool {
+    if (function == of) {
+        return true;
+    }
+    let entry = c.hir.functions[function as usize].genericEntry;
+    return entry != none() && c.genericFunctions[entry as usize].generic == of;
+}
+
+/// N0295 at the impl for each adopted method that does what the interface's list does not allow.
+fn checkAdoptedEffects(c: borrow mut Checker, e: borrow Effects) -> Result<void, AllocError> {
+    for (k in 0..c.adopted.length) {
+        let a = c.adopted[k];
+        let attributes = effectAttributesOf(c, a.method);
+        if (attributes == none() || c.effectAttributes[attributes as usize].declared == none()) {
+            continue;
+        }
+        let allowed = c.effectAttributes[attributes as usize].declared;
+        for (f in 0..c.hir.functions.length) {
+            let function = truncate<u32>(f);
+            if (!isVersionOf(c, function, a.function) || functionIsGeneric(c, function)) {
+                continue;
+            }
+            let forbidden = effectsAsValue(c, e, function) & (maskEffects() ^ allowed);
+            if (forbidden == 0) {
+                continue;
+            }
+            let effect = if ((forbidden & sleepEffect()) != 0) sleepEffect()
+                else if ((forbidden & allocEffect()) != 0) allocEffect()
+                else suspendEffect();
+            var message = Vector<u8>.create();
+            appendAdoption(c, a, mut message)?;
+            appendText(mut message, "@effects(")?;
+            appendEffectNames(mut message, allowed)?;
+            appendText(
+                mut message,
+                if (effect == sleepEffect()) "), but this one may sleep: it "
+                    else if (effect == allocEffect()) "), but this one may allocate: it "
+                    else "), but this one may suspend: it ",
+            )?;
+            explainOp(c, e, effectOp(0, opCall(), none(), function, function), effect, mut message)?;
+            c.front.diagnostics.error(effectViolation(), a.file, a.span.start, a.span.end, message)?;
+            break;
+        }
+    }
+    return Ok();
+}
+
+/// Each adopted method whose interface's has `@neverPanics`, as something held to it, reported at the impl.
+fn adoptedRoots(c: borrow Checker, roots: borrow mut Vector<PanicRoot>) -> Result<void, AllocError> {
+    for (k in 0..c.adopted.length) {
+        let a = c.adopted[k];
+        let library = c.fileIsLibrary[a.file as usize];
+        if (!declaredNeverPanics(c, a.method) || (library && !c.libraryBounds)) {
+            continue;
+        }
+        roots.push(PanicRoot {
+            function: a.function,
+            package: if (library) none() - 1 else c.filePackage[a.file as usize],
+            edges: false,
+            target: a.function,
+            typ: none(),
+            adoption: truncate<u32>(k),
+            file: a.file,
+            span: a.span,
+            node: none(),
+        })?;
+    }
+    return Ok();
+}

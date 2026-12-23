@@ -27,5 +27,5 @@ Read strictly, a program that uses a `HashMap` was a combined work under the GPL
 ## Who holds the copyright
 
 Every commit to `lib/std` is under the owner's name or Claude's. `host.cee` and `sync.cee` began as the
-files of the language CeeSafe forked from (Decision 0008), with the exception's SPDX line already in them. The exception
-is given by the copyright holders, so for that text it rests on whoever holds the earlier project's copyright.
+files of the language CeeSafe forked from (Decision 0008), with the exception's SPDX line already in them. The owner
+holds the copyright in that earlier project too (the owner, 2026-12-23), so the grant covers those two files as well.

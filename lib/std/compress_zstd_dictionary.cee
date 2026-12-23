@@ -6,6 +6,7 @@
 // best: near copies of one document want long pieces of it, short records many short ones. The encoder is compress_zstd_encoder.cee's and the decoder compress_zstd.cee's, each
 // run with the dictionary's bytes before the input's or the output's. What would cost most at each small frame is
 // done once: the dictionary keeps its match finder's tables filled, and a `ZstdWorkspace` keeps every buffer.
+// Parts follow Zstandard, Copyright (c) Meta Platforms, Inc. and affiliates, altered: COPYING.THIRD-PARTY has its notice.
 
 /// The magic number of a dictionary in zstd's own format (RFC 8878 §5), with entropy tables: not handled.
 fn zstdDictionaryMagic() -> u32 => 0xEC30A437;

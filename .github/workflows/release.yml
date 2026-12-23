@@ -137,7 +137,7 @@ jobs:
           exe="$seed/ceesafec"; [ -f "$exe.exe" ] && exe="$exe.exe"
           "$exe" --version | tr -d '\r' | grep -Fx "ceesafec ${{ needs.version.outputs.version }}"
           "$exe" build --emit c -o c
-          diff -r -x ceesafe_link.txt -x README.md -x COPYING -x COPYING.RUNTIME -x 'ceesafec*' -x '*.obj' -x '*.o' c "$seed"
+          diff -r -x ceesafe_link.txt -x README.md -x COPYING -x COPYING.RUNTIME -x COPYING.THIRD-PARTY -x 'ceesafec*' -x '*.obj' -x '*.o' c "$seed"
 
   build:
     needs: [version, seed]
@@ -319,11 +319,11 @@ jobs:
           echo '{"jsonrpc":"2.0","id":1,"method":"ping"}' | run mcp | grep -F '"result":{}'
       - name: Package
         run: |
-          cp COPYING COPYING.RUNTIME stage/
+          cp COPYING COPYING.RUNTIME COPYING.THIRD-PARTY stage/
           mkdir -p dist
           case "${{ matrix.rid }}" in
-            win-*) (cd stage && 7z a -tzip -bso0 "../dist/ceesafec-${{ matrix.rid }}.zip" ceesafec.exe COPYING COPYING.RUNTIME) ;;
-            *) tar -czf "dist/ceesafec-${{ matrix.rid }}.tar.gz" -C stage ceesafec COPYING COPYING.RUNTIME ;;
+            win-*) (cd stage && 7z a -tzip -bso0 "../dist/ceesafec-${{ matrix.rid }}.zip" ceesafec.exe COPYING COPYING.RUNTIME COPYING.THIRD-PARTY) ;;
+            *) tar -czf "dist/ceesafec-${{ matrix.rid }}.tar.gz" -C stage ceesafec COPYING COPYING.RUNTIME COPYING.THIRD-PARTY ;;
           esac
       - uses: actions/upload-artifact@v4
         with:
@@ -391,9 +391,9 @@ jobs:
             test "$(CEESAFE_WINDOW_SCRIPT=window-script.txt CEESAFE_WINDOW_DUMP=window-frame.bin ./window-native)" = 4
             head -1 window-frame.bin | grep -Fx "ceesafe-window 8 6"
             echo '{"jsonrpc":"2.0","id":1,"method":"ping"}' | stage/ceesafec mcp | grep -F '"result":{}'
-            cp COPYING COPYING.RUNTIME stage/
+            cp COPYING COPYING.RUNTIME COPYING.THIRD-PARTY stage/
             mkdir -p dist
-            tar -czf dist/ceesafec-freebsd-x64.tar.gz -C stage ceesafec COPYING COPYING.RUNTIME
+            tar -czf dist/ceesafec-freebsd-x64.tar.gz -C stage ceesafec COPYING COPYING.RUNTIME COPYING.THIRD-PARTY
       - uses: actions/upload-artifact@v4
         with:
           name: ceesafec-freebsd-x64

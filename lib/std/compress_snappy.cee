@@ -5,6 +5,7 @@
 // allocating, and writes every element into that space with its bounds checked; a copy whose offset is 8 or more moves
 // eight bytes at a time. Encoding is libsnappy's: fragments of 64 KiB, a hash table of four bytes with up to 2^14
 // entries, a skip that grows past data with no matches, and copies extended eight bytes at a time.
+// Parts follow snappy, Copyright 2011, Google Inc., altered: COPYING.THIRD-PARTY has its notice.
 
 /// The most bytes an element writes per byte of it, with a margin: a 3-byte copy writes at most 64 bytes.
 fn snappyMaxRatio() -> u64 => 22;

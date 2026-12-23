@@ -85,6 +85,9 @@ cp "$work/unpacked/ceesafec" "$root/bin/ceesafec.new"
 chmod 755 "$root/bin/ceesafec.new"
 mv "$root/bin/ceesafec.new" "$root/bin/ceesafec" # replaces a running ceesafec safely
 cp "$work/unpacked/COPYING" "$work/unpacked/COPYING.RUNTIME" "$root/"
+if [ -f "$work/unpacked/COPYING.THIRD-PARTY" ]; then # releases after 0.95.120
+    cp "$work/unpacked/COPYING.THIRD-PARTY" "$root/"
+fi
 
 echo "ceesafec install: installed $("$root/bin/ceesafec" --version) in $root/bin"
 case ":$PATH:" in

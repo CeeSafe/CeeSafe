@@ -6,6 +6,7 @@
 // section (raw, RLE, or Huffman-coded in one or four streams) and a sequences section (each field coded with the
 // predefined FSE table, an RLE one or a table described in the block, whichever is cheaper), or raw or RLE if that is
 // smaller. Repeat offsets are used where a sequence's offset is one of the three the decoder holds.
+// Parts follow Zstandard, Copyright (c) Meta Platforms, Inc. and affiliates, altered: COPYING.THIRD-PARTY has its notice.
 
 fn zencBlockMax() -> usize => 131072;
 /// The most sequences a block of `size` bytes can hold: every match is at least 4 bytes long.

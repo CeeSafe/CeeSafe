@@ -191,4 +191,5 @@ runtime, specification, libraries and tests are its own. Its releases are built 
 CeeSafe is licensed under the GNU General Public License, version 2 only ([COPYING](COPYING)). The runtime and the
 library code that `ceesafec` puts into every program it compiles carry an exception
 ([COPYING.RUNTIME](COPYING.RUNTIME)), so compiling a program with CeeSafe does not by itself place that program under
-the GPL.
+the GPL. The compression code in `lib/std` follows zlib, miniz, snappy and Zstandard in parts: a program that contains
+it ships their notices ([COPYING.THIRD-PARTY](COPYING.THIRD-PARTY)).

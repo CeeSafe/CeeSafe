@@ -9,6 +9,7 @@
 // a `ZstdDecoder` decodes into a ring of the window and one block, allocated at `create`, and copies out to the
 // caller's slices. Skippable frames are skipped. The encoder is compress_zstd_encoder.cee (phase 4); frames made with a
 // dictionary are compress_zstd_dictionary.cee's (ADR 0359), which decodes them here with the dictionary before the frame.
+// Parts follow Zstandard, Copyright (c) Meta Platforms, Inc. and affiliates, altered: COPYING.THIRD-PARTY has its notice.
 
 fn zstdMagic() -> u32 => 0xFD2FB528;
 /// The largest a block's content may be (RFC 8878 §3.1.1.2.4), or the window if that is smaller.

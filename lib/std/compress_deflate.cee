@@ -6,6 +6,9 @@
 // cut anywhere, so a decoder can stop and resume between any two bytes. Encoding is zlib's: a hash of three bytes,
 // greedy matching with one probe at levels 1 to 3, hash chains and lazy matching at 4 to 9, and blocks stored, fixed
 // or dynamic, whichever is smallest, with codes limited to 15 bits (7 for the code length code).
+// Parts follow zlib, (C) 1995-2022 Jean-loup Gailly and Mark Adler, and miniz, Copyright 2013-2014 RAD Game Tools and
+// Valve Software, Copyright 2010-2014 Rich Geldreich and Tenacious Software LLC, altered: COPYING.THIRD-PARTY has their
+// notices.
 
 /// Why compressed bytes did not decode.
 public enum DecodeError {

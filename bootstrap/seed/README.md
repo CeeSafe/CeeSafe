@@ -30,9 +30,10 @@ sources: in a checkout of the tag `v@VERSION@`,
 /path/to/ceesafec build --emit c -o c && diff -r c /path/to/this/directory
 ```
 
-shows only `README.md`, `COPYING` and `COPYING.RUNTIME`, which the seed adds.
+shows only `README.md`, `COPYING`, `COPYING.RUNTIME` and `COPYING.THIRD-PARTY`, which the seed adds.
 
 ## Licence
 
 The compiler is GPL-2.0-only (`COPYING`). The runtime and the library code (`lib/core`, `lib/std`) it puts into the
-programs it compiles carry the Classpath exception (`COPYING.RUNTIME`).
+programs it compiles carry the Classpath exception (`COPYING.RUNTIME`). Parts of `lib/std`
+follow other projects' code, whose notices are in `COPYING.THIRD-PARTY`.

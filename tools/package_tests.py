@@ -236,6 +236,11 @@ r"""Package tests for system libraries in the manifest (ADR 0047), on a copy of 
     second; a taken patch naming no package of the build is no error; `patches` on a test dependency, on a [patch]
     entry and not a boolean are N0321; a changed patch in a is N0324 until `fetch`. By git: a's patch path inside its
     checkout resolves, and one leaving it is N0322.
+52. files-hash (ADR 0435, tooling.md §4.3): the lock's `files` is what Python makes of the checkout; a changed, added,
+    removed or renamed file of any kind, in the package's directory or in one its manifest names, is N0325, and a file
+    of the repository that is not the package's is not; a lock without `files` is accepted, and `fetch` adds it;
+    `publish` hashes the commit and not what git ignores beside it; an index entry with, without and with a wrong
+    `files`.
 53. leftover-checkout: `fetch` over an interrupted one's checkout removes it, and not what a link in it leads to;
     `fetch` and `build` leave nothing in the temporary directory.
 
@@ -1411,6 +1416,215 @@ def leftover_checkout(compiler, work, problems):
                         f"left in the temporary directory: {os.listdir(temporary)[:5]}")
     if not os.path.exists(os.path.join(kept, "file")):
         problems.append("leftover checkout: removing it removed the files its link leads to")
+
+
+def files_hash(directory, checkout, outside=()):
+    """tooling.md §4.3's `files`, made here: of every file under `directory`, and of `outside` in the checkout."""
+    found = set()
+    for top in (directory, *outside):
+        if os.path.isfile(top) or os.path.islink(top):
+            found.add(top)
+        for at, directories, files in os.walk(top):
+            directories[:] = [d for d in directories if d != ".git"]
+            found.update(os.path.join(at, name) for name in files if name != ".git")
+            found.update(os.path.join(at, name) for name in directories if os.path.islink(os.path.join(at, name)))
+    digest = hashlib.sha256()
+    for path in sorted(found, key=lambda p: os.path.relpath(p, directory).replace("\\", "/").encode()):
+        data = os.readlink(path).encode() if os.path.islink(path) else open(path, "rb").read()
+        name = os.path.relpath(path, directory).replace("\\", "/").encode()
+        digest.update(name + b"\0" + str(len(data)).encode() + b"\0" + data)
+    return "sha256:" + digest.hexdigest()
+
+
+def every_file_hashed(compiler, work, problems):
+    """The lock's and the index's `files` (ADR 0435): a changed, added or removed file of any kind is N0325, a lock
+    without `files` stays good, and `publish` hashes the commit and not the working tree."""
+    base = os.path.realpath(os.path.join(work, "files-hash"))
+    git = ["git", "-c", "user.name=test", "-c", "user.email=test@localhost", "-c", "core.autocrlf=false"]
+    repository, remote, app = (os.path.join(base, name) for name in ("repository", "remote.git", "app"))
+    home = os.path.join(base, "home")
+    env = {"CEESAFE_HOME": home}
+
+    def write(path, text):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8", newline="\n") as f:
+            f.write(text)
+
+    def field(text, name):
+        return re.findall(rf'^{name} = "([^"]*)"$', text, re.M)
+
+    package = os.path.join(repository, "dep")
+    write(os.path.join(package, "ceesafe.toml"),
+          '[package]\nname = "dep"\nversion = "0.1.0"\nkind = "library"\nc = ["c/a.c", "../shared/one.c"]\n'
+          'include-dirs = ["c", "../include"]\n\n[embed]\nroots = ["../assets"]\n\n'
+          '[target.linux]\nlib-dirs = ["../lib-linux"]\n\n[target.windows]\nlib-dirs = ["../lib-windows"]\n')
+    write(os.path.join(package, "src", "lib.cee"),
+          'extern "C" {\n    fn dep_value() -> i32;\n}\n\npublic const WORD: StringView = '
+          'embedText("../../assets/word.txt");\n\n/// Safety: C returns a number.\n'
+          'public fn value() -> i32 => unsafe { dep_value() };\n')
+    write(os.path.join(package, "c", "a.c"),
+          '#include "value.h"\n#include "outer.h"\n#include "part.c"\nint dep_one(void);\n'
+          'int dep_value(void) { return VALUE + OUTER + part() + dep_one() - 1; }\n')
+    write(os.path.join(package, "c", "value.h"), "#define VALUE 1\n")
+    write(os.path.join(package, "c", "part.c"), "static int part(void) { return 0; }\n")
+    write(os.path.join(package, "Read me é.txt"), "crlf\r\n")
+    write(os.path.join(repository, "shared", "one.c"), "int dep_one(void) { return 1; }\n")
+    write(os.path.join(repository, "shared", "two.c"), "not of the package\n")
+    write(os.path.join(repository, "include", "outer.h"), "#define OUTER 0\n")
+    write(os.path.join(repository, "assets", "word.txt"), "word")
+    write(os.path.join(repository, "lib-linux", "libx.a"), "x")
+    write(os.path.join(repository, "lib-windows", "x.lib"), "y")
+    write(os.path.join(repository, ".gitignore"), "out/\n")
+    if not WINDOWS:
+        os.symlink("value.h", os.path.join(package, "c", "link.h"))
+        os.symlink("../../shared", os.path.join(package, "c", "linked"))
+    os.makedirs(remote)
+    run(["git", "init", "-q", "--bare"], remote)
+    for argv in (["init", "-q"], ["remote", "add", "origin", remote], ["add", "-A"], ["commit", "-qm", "one"],
+                 ["push", "-q", "origin", "HEAD:main"], ["fetch", "-q", "origin"]):
+        run(git + argv, repository)
+    url = remote.replace("\\", "/")
+
+    def application(directory, dependency):
+        write(os.path.join(directory, "ceesafe.toml"), '[package]\nname = "app"\n\n[dependencies]\n' + dependency)
+        write(os.path.join(directory, "src", "main.cee"),
+              "fn main() {\n    Console.writeLine(dep.value());\n    Console.writeLine(dep.WORD);\n}\n")
+        return directory
+
+    def outside(checkout):
+        return [os.path.join(checkout, *p) for p in
+                (("shared", "one.c"), ("include",), ("assets",), ("lib-linux",), ("lib-windows",))]
+
+    application(app, f'dep = {{ git = "{url}", branch = "main", dir = "dep" }}\n')
+    lock = os.path.join(app, "ceesafe.lock")
+    p = run([compiler, "fetch"], app, env)
+    if p.returncode != 0:
+        problems.append(f"files: fetch: {p.returncode} {p.stderr[:400]}")
+        return
+    fetched = open(lock, encoding="utf-8").read()
+    commit = field(fetched, "commit")[0]
+    found = [top for top, _, _ in os.walk(os.path.join(home, "git", "checkouts")) if os.path.basename(top) == commit]
+    checkout = found[0]
+    want = files_hash(os.path.join(checkout, "dep"), checkout, outside(checkout))
+    if field(fetched, "files") != [want]:
+        problems.append(f"files: the lock has {field(fetched, 'files')}, and Python makes {want}")
+    p = run([compiler, "build", "--offline"], app, env)
+    exe = os.path.join(app, "out", "app.exe" if WINDOWS else "app")
+    if p.returncode != 0 or run([exe], app).stdout.split() != ["1", "word"]:
+        problems.append(f"files: build: {p.returncode} {p.stderr[-400:]}")
+
+    def refused(what, code=1, *command):
+        p = run([compiler, *(command or ("check", "--offline"))], app, env)
+        got = re.findall(r"error\[(N[0-9]{4})\]", p.stderr)
+        if p.returncode != code or got != (["N0325"] if code else []):
+            problems.append(f"files: {what}: {p.returncode} {got} {p.stderr[:300]}")
+        return p.stderr
+
+    def changed(what, path, new, code=1):
+        """`path` of the checkout with other bytes, or removed (None); then as it was."""
+        path = os.path.join(checkout, *path.split("/"))
+        old = open(path, "rb").read() if os.path.exists(path) else None
+        if new is None:
+            os.remove(path)
+        else:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            open(path, "wb").write(new)
+        said = refused(what, code)
+        if old is None:
+            os.remove(path)
+        else:
+            open(path, "wb").write(old)
+        return said
+
+    changed("an included header", "dep/c/value.h", b"#define VALUE 41\n")
+    said = changed("an included C file", "dep/c/part.c", b"static int part(void) { return 7; }\n")
+    if checkout.replace("\\", "/") not in said.replace("\\", "/"):
+        problems.append(f"files: N0325 does not name the checkout to delete: {said[:400]}")
+    changed("a C file the manifest names", "dep/c/a.c", b"int dep_value(void) { return 99; }\n")
+    changed("a CeeSafe source", "dep/src/lib.cee", b"public fn value() -> i32 => 5;\n")
+    changed("a file nothing names", "dep/Read me é.txt", b"crlf\n")
+    changed("an added header", "dep/c/stdio.h", b"")
+    changed("a removed file", "dep/c/value.h", None)
+    changed("a file in a new directory", "dep/new/x", b"")
+    changed("a header outside the package's directory", "include/outer.h", b"#define OUTER 2\n")
+    changed("an embedded file outside it", "assets/word.txt", b"other")
+    changed("a C file outside it", "shared/one.c", b"int dep_one(void) { return 3; }\n")
+    changed("another system's library", "lib-linux/libx.a", b"z")
+    changed("another system's library", "lib-windows/x.lib", b"z")
+    changed("a file of the repository, not of the package", "shared/two.c", b"z", 0)
+    a = os.path.join(checkout, "lib-linux", "libx.a")
+    os.rename(a, a + "2")
+    refused("a renamed file")
+    os.rename(a + "2", a)
+    if not WINDOWS:
+        link = os.path.join(checkout, "dep", "c", "link.h")
+        os.remove(link)
+        os.symlink("part.c", link)
+        refused("a link that leads elsewhere")
+        os.remove(link)
+        os.symlink("value.h", link)
+        fifo = os.path.join(checkout, "dep", "c", "pipe")
+        os.mkfifo(fifo)
+        refused("a pipe")
+        os.remove(fifo)
+        if os.getuid() != 0:
+            os.chmod(a, 0)
+            refused("a file that cannot be read")
+            os.chmod(a, 0o644)
+    refused("the checkout as it was", 0)
+
+    # A lock without `files`: accepted as it is, and `fetch` adds the field.
+    without = re.sub(r"(?m)^files = .*\n", "", fetched)
+    write(lock, without)
+    refused("a lock without files", 0)
+    changed("a lock without files does not see a header", "dep/c/value.h", b"#define VALUE 41\n", 0)
+    p = run([compiler, "fetch", "--offline"], app, env)
+    if p.returncode != 0 or open(lock, encoding="utf-8").read() != fetched:
+        problems.append(f"files: fetch did not add the field: {p.returncode} {p.stderr[:300]}")
+    # Deleting what N0325 names repairs it.
+    open(os.path.join(checkout, "dep", "c", "value.h"), "w").write("#define VALUE 41\n")
+    refused("a header changed for good")
+    shutil.rmtree(checkout, onerror=lambda f, path, _: (os.chmod(path, 0o700), f(path)))
+    refused("the checkout made again", 0)
+
+    # publish: the commit's files, with files git ignores or does not know in the working tree.
+    write(os.path.join(package, "out", "built"), "ignored")
+    write(os.path.join(package, "c", "untracked.h"), "untracked")
+    write(os.path.join(repository, "include", "untracked.h"), "untracked")
+    temporary = os.path.join(base, "temporary")
+    os.makedirs(temporary)
+    p = run([compiler, "publish"], package, {**env, "TEMP": temporary, "TMP": temporary, "TMPDIR": temporary})
+    if os.listdir(temporary):
+        problems.append(f"files: publish left in the temporary directory: {os.listdir(temporary)[:5]}")
+    if p.returncode != 0 or field(p.stdout, "files") != [want] or field(p.stdout, "hash") != field(fetched, "hash"):
+        problems.append(f"files: publish: {p.returncode} {p.stdout[:500]} {p.stderr[:300]}, not {want}")
+        return
+    index = os.path.join(base, "index")
+    entry = p.stdout
+
+    def publish(text):
+        write(os.path.join(index, "packages", "dep.toml"), text)
+        for argv in (["init", "-q"], ["add", "-A"], ["commit", "-qm", "entry"]):
+            run(git + argv, index)
+
+    user = application(os.path.join(base, "user"), 'dep = "0.1"\n')
+    env["CEESAFE_INDEX"] = index
+    wrong = re.sub(r"(?m)^files = .*$", 'files = "sha256:' + "0" * 64 + '"', entry)
+    for name, text, check, fetch in (("without files", re.sub(r"(?m)^files = .*\n", "", entry), [], []),
+                                     ("with files", entry, [], []),
+                                     ("with other files", wrong, ["N0328"], ["N0325"]),
+                                     ("with files of another shape", re.sub(r'(?m)^files = .*$', "files = true", entry),
+                                      ["N0328"], ["N0328"])):
+        publish(text)
+        for argv, directory, codes in ((["index-check", "."], index, check), (["fetch", "--update"], user, fetch)):
+            p = run([compiler, *argv], directory, env)
+            got = re.findall(r"error\[(N[0-9]{4})\]", p.stderr)
+            if got != codes or (p.returncode != 0) != bool(codes):
+                problems.append(f"files: {argv[0]}, an entry {name}: {p.returncode} {got} {p.stderr[:300]}")
+        if not fetch:
+            text = open(os.path.join(user, "ceesafe.lock"), encoding="utf-8").read()
+            if field(text, "files") != [want]:
+                problems.append(f"files: the lock from an entry {name}: {field(text, 'files')}")
 
 
 def dependency_patch(compiler, work, problems):
@@ -3313,6 +3527,7 @@ def main():
         windowed_executables(compiler, work, problems)
         manifest_targets(compiler, work, problems)
         git_subdirectories(compiler, work, problems)
+        every_file_hashed(compiler, work, problems)
         leftover_checkout(compiler, work, problems)
         dependency_patch(compiler, work, problems)
         taken_patches(compiler, work, problems)

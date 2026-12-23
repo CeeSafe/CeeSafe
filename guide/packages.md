@@ -249,8 +249,9 @@ commit and a SHA-256 of its files. Commit it with `ceesafe.toml`, so that every 
 
 - A `tag` or `branch` is resolved to a commit by `ceesafec fetch` and stays that commit until the next fetch, even if the
   branch moves.
-- Every build checks each git dependency's files against the lock's hash, so a checkout changed behind your back is
-  an error.
+- Every build checks each git dependency's files against the lock's hashes, so a checkout changed behind your back is
+  an error. `hash` is of its manifest and sources, `files` of every file, C headers and libraries included. A lock
+  written before ceesafec had `files` still works; the next `ceesafec fetch` adds it.
 - Git repositories and checkouts are cached in `~/.ceesafe` (or `$CEESAFE_HOME`). `--offline` builds never touch the network.
 - Nothing runs during a fetch or a build except `git` and the C compiler: packages have no build scripts.
 - Two path or git dependencies that need the same package must agree on its source and commit.
@@ -267,7 +268,7 @@ json = { version = "0.9", index = "https://example.org/my-index.git" }
 ```
 
 `ceesafec fetch` chooses the newest version of each package that satisfies every requirement on it, and records its
-commit and hash in `ceesafe.lock`, so builds stay pinned until the next fetch. A version already locked is kept while it
+commit and hashes in `ceesafe.lock`, so builds stay pinned until the next fetch. A version already locked is kept while it
 still fits; `ceesafec fetch --update` (or `--update shapes`) chooses afresh. When no choice works, the error says which
 requirements clash and where each came from.
 

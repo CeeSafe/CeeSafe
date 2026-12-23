@@ -13,6 +13,8 @@ struct LockEntry {
     directory: Vector<u8>; // `dir`, in normal form (checkoutDirectory); empty at the root
     hasHash: bool;
     hash: Vector<u8>;
+    hasFiles: bool; // `files`, of every file (ADR 0435); a lock written before it has none
+    files: Vector<u8>;
     hasVersion: bool;
     version: Vector<u8>;
     hasRepository: bool;
@@ -29,6 +31,8 @@ fn newLockEntry(name: Slice<u8>, source: Slice<u8>) -> Result<LockEntry, AllocEr
         directory: Vector<u8>.create(),
         hasHash: false,
         hash: Vector<u8>.create(),
+        hasFiles: false,
+        files: Vector<u8>.create(),
         hasVersion: false,
         version: Vector<u8>.create(),
         hasRepository: false,
@@ -46,6 +50,8 @@ fn copyLockEntry(e: borrow LockEntry) -> Result<LockEntry, AllocError> => Ok(
         directory: copyBytes(e.directory.view())?,
         hasHash: e.hasHash,
         hash: copyBytes(e.hash.view())?,
+        hasFiles: e.hasFiles,
+        files: copyBytes(e.files.view())?,
         hasVersion: e.hasVersion,
         version: copyBytes(e.version.view())?,
         hasRepository: e.hasRepository,
@@ -273,6 +279,7 @@ fn readLock(file: u32, report: borrow mut PackageReport) -> Result<Vector<LockEn
             entry.directory = normal;
         }
         tableText(t, "hash", mut entry.hasHash, mut entry.hash)?;
+        tableText(t, "files", mut entry.hasFiles, mut entry.files)?;
         tableText(t, "version", mut entry.hasVersion, mut entry.version)?;
         tableText(t, "repository", mut entry.hasRepository, mut entry.repository)?;
         // A name written twice keeps its last entry, in its first place (a dictionary's assignment).
@@ -331,6 +338,9 @@ fn writeLockText(entries: borrow Vector<LockEntry>) -> Result<Vector<u8>, AllocE
         if (e.hasHash) {
             appendLockLine(mut text, "hash", e.hash.view())?;
         }
+        if (e.hasFiles) {
+            appendLockLine(mut text, "files", e.files.view())?;
+        }
     }
     return Ok(text);
 }
@@ -361,6 +371,12 @@ struct GitCache {
         all.push(copyBytes("core.autocrlf=false".bytes())?)?;
         all.push(copyBytes("-c".bytes())?)?;
         all.push(copyBytes("core.eol=lf".bytes())?)?;
+        if (hostIsWindows()) {
+            // Links as files holding their target's text, which git otherwise does only where the user may not make
+            // links: every Windows machine then has the same checkout, and the lock's `files` (ADR 0435) is of it.
+            all.push(copyBytes("-c".bytes())?)?;
+            all.push(copyBytes("core.symlinks=false".bytes())?)?;
+        }
         if (directory.length > 0) {
             all.push(copyBytes("-C".bytes())?)?;
             all.push(copyBytes(directory)?)?;

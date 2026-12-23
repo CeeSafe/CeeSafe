@@ -9,6 +9,7 @@ struct IndexEntry {
     commit: Vector<u8>;
     dir: Vector<u8>; // the package's directory in the commit, in normal form (ADR 0152); empty at the root
     hash: Vector<u8>;
+    files: Vector<u8>; // of every file (ADR 0435); empty in an entry published before it
     dependencyNames: Vector<Vector<u8>>;
     dependencyRequirements: Vector<Vector<u8>>;
     yanked: bool;
@@ -95,6 +96,10 @@ fn loadIndexPackage(
             Some(h) => startsWithText(t.entries[h].value.text.view(), "sha256:"),
             null => false,
         };
+        valid = valid && match (t.find("files")) {
+            Some(f) => t.entries[f].value.isString() && startsWithText(t.entries[f].value.text.view(), "sha256:"),
+            null => true,
+        };
         var dependencyNames = Vector<Vector<u8>>.create();
         var dependencyRequirements = Vector<Vector<u8>>.create();
         match (t.find("dependencies")) {
@@ -138,7 +143,7 @@ fn loadIndexPackage(
                 t.start,
                 t.end,
                 copyBytes(
-                    "an index entry needs 'version' (MAJOR.MINOR.PATCH), 'git', 'commit' (a full commit id), 'hash' (sha256:…), and valid 'dependencies'".bytes(),
+                    "an index entry needs 'version' (MAJOR.MINOR.PATCH), 'git', 'commit' (a full commit id), 'hash' (sha256:…), 'files' (sha256:…) if it is given, and valid 'dependencies'".bytes(),
                 )?,
             )?;
             package.valid = false;
@@ -162,6 +167,10 @@ fn loadIndexPackage(
             }
             null => {}
         }
+        let files = match (textCopy(t, "files")?) {
+            Some(written) => written,
+            null => Vector<u8>.create(),
+        };
         var yanked = false;
         match (t.find("yanked")) {
             Some(k) => { yanked = t.entries[k].value.isBool() && t.entries[k].value.flag; }
@@ -175,6 +184,7 @@ fn loadIndexPackage(
                 commit: textCopy(t, "commit")?!,
                 dir: dir,
                 hash: textCopy(t, "hash")?!,
+                files: files,
                 dependencyNames: dependencyNames,
                 dependencyRequirements: dependencyRequirements,
                 yanked: yanked,
@@ -280,6 +290,7 @@ fn copyIndexEntry(e: borrow IndexEntry) -> Result<IndexEntry, AllocError> {
             commit: copyBytes(e.commit.view())?,
             dir: copyBytes(e.dir.view())?,
             hash: copyBytes(e.hash.view())?,
+            files: copyBytes(e.files.view())?,
             dependencyNames: names,
             dependencyRequirements: requirements,
             yanked: e.yanked,
@@ -547,6 +558,8 @@ fn solve(w: borrow mut Workspace, report: borrow mut PackageReport) -> Result<bo
             entry.directory = copyBytes(chosen.dir.view())?;
             entry.hasHash = true;
             entry.hash = copyBytes(chosen.hash.view())?;
+            entry.hasFiles = chosen.files.length > 0;
+            entry.files = copyBytes(chosen.files.view())?;
             entry.hasVersion = true;
             chosen.version.appendTo(mut entry.version)?;
             entry.hasRepository = true;

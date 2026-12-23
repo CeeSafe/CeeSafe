@@ -3,6 +3,8 @@
 // `?` before the first `return`, whose error converts by `@from`; `return Ok(…)` and `return Err(…)` after it; a
 // race's and an all's children; the children of a scope and of a task set, whose type is the scope's. Each moves a
 // local it captured. The log has one digit per event: each value's name when it is dropped.
+// Where the order rests on two sleeps begun one after the other, they are 1 and 40 ms: with 1 and 2 ms, a pause of 1 ms
+// between their starts turned the order round.
 
 static LOG: AtomicU64 = AtomicU64.constant(0);
 
@@ -90,7 +92,7 @@ async fn joins() -> Result<void, AsyncError> {
     let g = noisy(7);
     await Async.all(async move () => {
         let moved = f;
-        await plain(moved, 2)?;
+        await plain(moved, 40)?;
         return Ok();
     }, async move () => {
         await plain(g, 1)?;
@@ -105,7 +107,7 @@ async fn children() -> Result<void, AsyncError> {
     await Async.scope(AsyncError.Cancelled, (s) => {
         s.spawn(async move () => {
             let moved = h;
-            await plain(moved, 2)?;
+            await plain(moved, 40)?;
             return Ok();
         });
         s.spawn(async move () => {

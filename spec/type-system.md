@@ -6028,24 +6028,23 @@ There is no arithmetic, comparison or lane access (N0207), no `as` to or from it
 `CU8x16` (N0205): `CU8x16.of` makes one. The interpreter holds it as its 16 bytes.
 
 `CLong` and `CULong` (ADR 0080 §3.5) are C's `long` and `unsigned long`: integer types of their own, of the target's
-width, spelled `long` and `unsigned long` in C. The width is 32 bits on Windows (LLP64), the target of a hosted build
-when ceesafec runs there (ADR 0069), and 64 bits on every other target (LP64), freestanding ones included. It is part
+width, spelled `long` and `unsigned long` in C. The width is 32 bits in a hosted build for Windows (LLP64) and 64 bits
+on every other 64-bit target (LP64), freestanding ones included, but for UEFI (below). A hosted build is for the system
+`--target` names, or without it the one ceesafec runs on (ADR 0438). The width is part
 of the layouts ceesafec computes and asserts, so `[CULong; 3]` is 12 bytes on Windows and 24 elsewhere. A generated C
 file that uses one asserts `sizeof(long)`, so C generated for one target and compiled for another whose `long` is
 another width fails to compile.
 
-**The width is decided where `check` or `build` runs, not by the C compiler.** `--target` names the system (ADR 0171)
-but not `long`'s width, and
-`check` runs no C compiler, so the width is the rule above applied to the host: the target C compiler's `long` only
-when the C is compiled for the host's own kind of system (hosted Windows, or anything else LP64). Two consequences:
-- **A program's validity can depend on the host.** `n as CLong`, with `n` an `i64`, is accepted on macOS and Linux
-  and is N0208 on Windows, where `as` would lose information; a `@repr(C)` struct with a `CLong` field has another
+**The width is the target system's, not the C compiler's.** `check` runs no C compiler, and `--target` chooses none
+(`--cc` and `--cflag` do), so the width is the rule above, whichever machine ceesafec runs on. Consequences:
+- **A program's validity can depend on its target.** `n as CLong`, with `n` an `i64`, is accepted for macOS and Linux
+  and is N0208 for Windows, where `as` would lose information; a `@repr(C)` struct with a `CLong` field has another
   size and layout there. Code meant for both converts with `truncate<CLong>` or `checkedTruncate<CLong>` (or from
-  `i32`), and a struct's layout is that of the system it is checked on.
-- **C generated on one kind of host and compiled for the other fails to compile**, at the `_Static_assert(sizeof(long)
+  `i32`), and `check --target windows` checks it for Windows on any machine.
+- **C generated for one kind of system and compiled for the other fails to compile**, at the `_Static_assert(sizeof(long)
   == …)` every C file that uses `CLong` or `CULong` carries ("C's long is not the width of CeeSafe's CLong on this
-  target"): never a program that runs with the wrong width. Cross-compiling generated C between Windows and an LP64
-  system is not supported for such programs.
+  target"): never a program that runs with the wrong width. To make C for Windows on another system, give `--target
+  windows`, and to make C for another system on Windows, that system's name.
 - **A freestanding build is LP64 on every host, unless it is for UEFI** (ADR 0327): with `--target uefi`, which only
   `--profile freestanding` takes, it is LLP64 (`CLong` and `CULong` are 32 bits; pointers, `isize` and `usize` 64),
   as a UEFI application's C is (`x86_64-unknown-windows`, `aarch64-unknown-windows`). C generated for one model and

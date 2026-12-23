@@ -720,7 +720,7 @@ fn readOptions(options: borrow mut Options) -> i32 {
             a += 1;
         } else if (arg == "--target") {
             // The system the build is for (ADR 0171 §3.2): the manifests' [target.NAME] tables are chosen by it
-            // (manifestTarget reads it from the command line). It names the system and nothing else.
+            // (manifestTarget reads it from the command line), and C's `long` is that system's (targetFor; ADR 0438).
             let name = match (Process.argument(a)) {
                 Some(v) => v,
                 null => { return fail("option '--target' needs a value"); }

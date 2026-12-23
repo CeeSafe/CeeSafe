@@ -65,7 +65,8 @@ so no item is named by them (N0100). The other keywords stay reserved.
 
 `requires` and `ensures` (ADR 0440) are **contextual** too: each begins a clause only between a function's result type
 (or its parameters) and its body, where `(` follows it. `result` and `old` are no keywords at all: they have a meaning
-in an `ensures` (type-system.md §44.2). Everywhere else all four are identifiers.
+in an `ensures` (type-system.md §44.2). `invariant` begins a member of a struct where `(` follows it, as a field's name
+has a `:` there. Everywhere else all five are identifiers.
 
 `class` (ADR 0195 §2.3) is **contextual** too: at the start of an item, followed by an identifier (`class Foo { … }`),
 it is N0101 "CeeSafe has no classes: declare a 'struct' (behind 'Box' for a value with identity; language-spec.md
@@ -231,9 +232,10 @@ Receiver     = ('borrow' 'mut'?)? 'this'   (* M2a: by value; M2b: reference rece
 Param        = Identifier ':' Type ('=' Expr)?   (* a default: ADR 0428, type-system.md §8 *)
 
 StructDecl   = 'struct' Identifier TypeParams? '{' Member* '}'          (* M2a; TypeParams M6a *)
-Member       = Visibility? FieldDecl | Attribute* Visibility? FunctionDecl | Attribute* DropBlock   (* method attributes: C7a, type-system.md §32; a drop block's: `@neverPanics`, §32.6 *)
+Member       = Visibility? FieldDecl | Attribute* Visibility? FunctionDecl | Attribute* DropBlock | Invariant   (* method attributes: C7a, type-system.md §32; a drop block's: `@neverPanics`, §32.6 *)
              | Visibility? ConstDecl                                (* ADR 0074 §2.7: an associated constant, type-system.md §10 *)
 DropBlock    = 'drop' Block                (* M2c *)
+Invariant    = 'invariant' '(' Expr (',' Expr)? ')' ';'   (* ADR 0440; type-system.md §44.6 *)
 FieldDecl    = Identifier ':' Type ';'
 FunctionBody = Block | '=>' Expr ';'
 

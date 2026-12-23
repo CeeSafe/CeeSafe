@@ -434,6 +434,9 @@ fn resolveStructPart(c: borrow mut Checker, index: u32, fields: bool, functions:
         let dropFunction = declareFunctionIn(c, syntax, entry.typ, entry.environment)?;
         c.types.structs[definition as usize].dropFunction = dropFunction;
     }
+    if (fields) {
+        declareInvariants(c, s.invariants, definition, entry.typ, entry.environment)?;
+    }
     let functionCount = if (functions) s.functions.count else 0;
     for (k in 0..functionCount) {
         let f = c.front.ast.at(s.functions, k);

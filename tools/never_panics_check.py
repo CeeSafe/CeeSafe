@@ -28,11 +28,14 @@ MAIN = re.compile(r"^(?:public )?(?:async )?fn main\(")
 PANIC = re.compile(r"// expect-panic")
 EXEMPT: dict[str, str] = {
     "debug-assert-failed.cee": "a debugAssert, which a release build leaves out",
+    "adr0440-invariant-result.cee": "an invariant, which a release build leaves out (§44.6); nothing else in it panics",
 }
 # Programs that must be refused as any other, but not at the line the panic names, each with its reason.
 ELSEWHERE: dict[str, str] = {
     "adr0440-ensures.cee": "the line is an `ensures`, which does not count (§44.4); the function's sums are refused",
     "adr0440-interface-adopted.cee": "the line is an interface's `ensures`; the impl that adopts the sum is refused",
+    "adr0440-invariant-dyn.cee": "the line is the method that breaks an invariant (§44.6); its sum is refused",
+    "adr0440-invariant-method.cee": "the line is the method that breaks an invariant (§44.6); its sum is refused",
     "adr0440-requires-value.cee": "the line is where the value was made (§44.3); the calls are refused",
 }
 

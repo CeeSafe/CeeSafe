@@ -1008,6 +1008,10 @@
           "named": true
         },
         {
+          "type": "invariant",
+          "named": true
+        },
+        {
           "type": "union_item",
           "named": true
         }
@@ -1852,6 +1856,32 @@
           "named": true
         }
       ]
+    }
+  },
+  {
+    "type": "invariant",
+    "named": true,
+    "fields": {
+      "condition": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "_expression",
+            "named": true
+          }
+        ]
+      },
+      "message": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "_expression",
+            "named": true
+          }
+        ]
+      }
     }
   },
   {
@@ -3361,6 +3391,10 @@
   },
   {
     "type": "internal",
+    "named": false
+  },
+  {
+    "type": "invariant",
     "named": false
   },
   {

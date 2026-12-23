@@ -200,3 +200,19 @@ type-system.md §44.5 is the rule.
    A release build does not look at a clause for a type, which it does not run either.
 3. **An adopted method** (ADR 0349) called on a value checks only its own clauses. §2.3 does not say; its interface's
    would hold for one caller and not for another only by which file has the empty impl.
+
+## 10. Step 2 as built: invariants
+
+type-system.md §44.6 is the rule.
+
+1. **A function of its own computes each.** It takes `borrow this` and is declared with the struct's drop block, so a
+   method's parameters hide nothing in the condition, and what is wrong with it is reported once. Each function that is
+   held to it calls it where its `ensures` are checked.
+2. **The panic names the function that broke it**, at that function's name, and shows the condition. A place in the
+   invariant would not say who is at fault.
+3. **An optional or a `Result` of the struct is checked too.** §2.4 says "a value of its type"; most functions that make
+   one here allocate and return a `Result`, so without that the rule would miss them.
+4. **A method that returns a loan that can write is not checked.** The loan keeps `this` from being read, and the caller
+   may change it after the return.
+5. **An invariant cannot call what it is checked after**, a function that returns the struct: N0375, where the check
+   would call itself until the stack ends. One reached through another function is not found.

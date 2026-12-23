@@ -221,9 +221,10 @@ Param        = Identifier ':' Type ('=' Expr)?   (* a default: ADR 0428, type-sy
 
 ```text
 StructDecl   = 'struct' Identifier TypeParams? '{' Member* '}'          (* M2a; TypeParams M6a *)
-Member       = Visibility? FieldDecl | Attribute* Visibility? FunctionDecl | Attribute* DropBlock   (* method attributes: C7a, type-system.md §32; a drop block's: `@neverPanics`, §32.6 *)
+Member       = Visibility? FieldDecl | Attribute* Visibility? FunctionDecl | Attribute* DropBlock | Invariant   (* method attributes: C7a, type-system.md §32; a drop block's: `@neverPanics`, §32.6 *)
              | Visibility? ConstDecl                                (* ADR 0074 §2.7: an associated constant, type-system.md §10 *)
 DropBlock    = 'drop' Block                (* M2c *)
+Invariant    = 'invariant' '(' Expr (',' Expr)? ')' ';'   (* ADR 0440; type-system.md §44.6 *)
 FieldDecl    = Identifier ':' Type ';'
 FunctionBody = Block | '=>' Expr ';'
 ```

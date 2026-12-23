@@ -73,7 +73,7 @@
           "name": "storage.modifier.ceesafe",
           "match": "\\b(borrow|drop|internal|move|mut|own|private|public|static|unsafe)\\b"
         },
-        { "name": "keyword.declaration.ceesafe", "match": "^\\s*(requires|ensures)\\b(?=\\s*\\()" },
+        { "name": "keyword.declaration.ceesafe", "match": "^\\s*(requires|ensures|invariant)\\b(?=\\s*\\()" },
         { "name": "keyword.operator.cast.ceesafe", "match": "\\b(as)\\b" },
         { "name": "constant.language.ceesafe", "match": "\\b(true|false|null)\\b" },
         { "name": "variable.language.ceesafe", "match": "\\b(this|Self)\\b" }

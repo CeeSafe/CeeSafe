@@ -56,7 +56,8 @@ block may start an `else` on a new line (§3.4).
 
 A function's `requires` and `ensures` (type-system.md §44) each have a line of their own, one level in from the
 function, whatever fits. After them a block body's `{` begins a line at the function's level, and an expression body's
-`=>` begins one at the clauses' level, with the expression after it.
+`=>` begins one at the clauses' level, with the expression after it. A struct's `invariant` is a member like a field, on a
+line of its own.
 
 A one-line form is kept only if it fits in 120 columns and holds no line comment; otherwise it is broken, as if the
 author had written it across lines.

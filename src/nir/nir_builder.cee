@@ -169,6 +169,26 @@ fn buildNirFunction(c: borrow mut Checker, n: borrow mut NirProgram, f: u32) -> 
         let isVoid = c.types.is(c.hir.functions[f as usize].returnType, TypeKind.Void);
         terminate(n, mut b, if (isVoid) NirTerminator.Return(none()) else NirTerminator.Unreachable)?;
     }
+    if (isInvariant(c, f)) {
+        // The whole body is a condition, which may change nothing (N0360; ADR 0440 §2.4).
+        let locals = truncate<u32>(c.hir.functions[f as usize].locals.length);
+        let start = c.hir.stmtSpans[body as usize];
+        n.debugAsserts.push(
+            NirDebugAssert {
+                function: truncate<u32>(n.functions.length),
+                firstBlock: 0,
+                endBlock: truncate<u32>(b.blocks.length),
+                firstTemp: locals,
+                endTemp: truncate<u32>(b.locals.length),
+                firstLocal: parameterCount,
+                endLocal: locals,
+                hirLocals: locals,
+                file: b.file,
+                span: start,
+                kind: AssertionKind.Condition,
+            },
+        )?;
+    }
     return finishFunction(f, b, parameterCount);
 }
 

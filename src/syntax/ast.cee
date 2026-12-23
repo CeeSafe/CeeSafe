@@ -293,7 +293,8 @@ struct Parameter {
     defaultValue: u32; // `= value`, a constant a call may leave out (ADR 0428), or none
 }
 
-/// `requires (condition, "message")` or `ensures (…)` after a function's result type (ADR 0440 §2.1).
+/// `requires (condition, "message")` or `ensures (…)` after a function's result type (ADR 0440 §2.1), or a struct's
+/// `invariant (…);` (§2.4), whose `isEnsures` is true.
 struct Clause {
     isEnsures: bool;
     condition: u32;
@@ -373,6 +374,7 @@ struct Struct {
     fields: Range;         // fields
     functions: Range;      // functions
     constants: Range;      // `const` items of its body (ADR 0074 §2.7), not in the unit's items
+    invariants: Range;     // clauses (ADR 0440 §2.4)
     dropBlock: u32;        // a block statement, or none
     dropStart: u32;        // where the `drop` keyword starts (the DropBlock's span)
     dropAttributes: Range; // `@neverPanics drop { … }` (ADR 0439 §2.3)

@@ -1,0 +1,28 @@
+// option: debug-assertions
+// An impl's method is held to the struct's invariant too, also through `dyn` and in a generic struct's instance.
+interface Counter {
+    fn count(borrow mut this);
+}
+
+struct Pair<T> {
+    value: T;
+    times: u32;
+
+    invariant (this.times < 2);
+}
+
+impl<T> Counter for Pair<T> {
+    fn count(borrow mut this) { // expect-panic: 'Pair<bool>.count' breaks invariant (this.times < 2)
+        this.times += 1;
+    }
+}
+
+fn twice(counter: borrow mut dyn Counter) {
+    counter.count();
+    counter.count();
+}
+
+fn main() {
+    var pair = Pair { value: true, times: 0 };
+    twice(mut pair);
+}

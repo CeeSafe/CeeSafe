@@ -737,10 +737,7 @@ fn fmtWalkFunction(l: borrow mut FmtLayout, ast: borrow Ast, f: u32, inInterface
         let first = l.first(clause.start);
         let last = l.last(clause.end);
         l.addBroken(first, last)?;
-        fmtWalkExpr(l, ast, clause.condition)?;
-        if (clause.message != none()) {
-            fmtWalkExpr(l, ast, clause.message)?;
-        }
+        fmtWalkClause(l, ast, clause)?;
     }
     if (function.clauses.count > 0 && function.body != none()) {
         let brace = stmtFirst(l, ast, function.body);
@@ -761,6 +758,11 @@ fn fmtWalkFunction(l: borrow mut FmtLayout, ast: borrow Ast, f: u32, inInterface
         fmtWalkExpr(l, ast, function.expressionBody)?;
     }
     return Ok();
+}
+
+fn fmtWalkClause(l: borrow mut FmtLayout, ast: borrow Ast, clause: Clause) -> Result<void, AllocError> {
+    fmtWalkExpr(l, ast, clause.condition)?;
+    return if (clause.message != none()) fmtWalkExpr(l, ast, clause.message) else Ok();
 }
 
 fn fmtWalkStruct(l: borrow mut FmtLayout, ast: borrow Ast, nameIdent: u32, s: u32) -> Result<void, AllocError> {
@@ -814,6 +816,13 @@ fn fmtWalkStruct(l: borrow mut FmtLayout, ast: borrow Ast, nameIdent: u32, s: u3
         kinds.push(4)?;
         ids.push(constant)?;
     }
+    for (k in 0..structure.invariants.count) {
+        let clause = ast.at(structure.invariants, k); // ADR 0440
+        firsts.push(l.first(ast.clauses[clause as usize].start))?;
+        lasts.push(l.last(ast.clauses[clause as usize].end) + 1)?; // its semicolon
+        kinds.push(5)?;
+        ids.push(clause)?;
+    }
     if (structure.dropBlock != none()) {
         firsts.push(firstWithAttributes(l, ast, structure.dropStart, structure.dropAttributes))?;
         lasts.push(stmtLast(l, ast, structure.dropBlock))?;
@@ -851,6 +860,8 @@ fn fmtWalkStruct(l: borrow mut FmtLayout, ast: borrow Ast, nameIdent: u32, s: u3
             fmtWalkFunction(l, ast, ids[k], false)?;
         } else if (kinds[k] == 4) {
             fmtWalkItem(l, ast, ids[k])?;
+        } else if (kinds[k] == 5) {
+            fmtWalkClause(l, ast, ast.clauses[ids[k] as usize])?;
         } else {
             fmtWalkAttributes(l, ast, structure.dropAttributes)?;
             fmtWalkBlock(l, ast, ids[k])?;

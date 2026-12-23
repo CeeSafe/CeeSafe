@@ -59,6 +59,9 @@ fn warnStringBracesOf(c: borrow mut Checker, package: u32) -> Result<void, Alloc
                     let st = c.front.ast.structs[s as usize];
                     braceFunctions(c, mut scope, file, st.functions)?;
                     braceConstants(c, mut scope, file, st.constants)?;
+                    scope.hasThis = true;
+                    braceClauses(c, mut scope, file, st.invariants)?;
+                    scope.hasThis = false;
                     if (st.dropBlock != none()) {
                         scope.hasThis = true;
                         braceStmt(c, mut scope, file, st.dropBlock)?;
@@ -135,6 +138,22 @@ fn braceConstants(
     return Ok();
 }
 
+fn braceClauses(
+    c: borrow mut Checker,
+    scope: borrow mut BraceScope,
+    file: u32,
+    clauses: Range,
+) -> Result<void, AllocError> {
+    for (k in 0..clauses.count) {
+        let clause = c.front.ast.clauses[c.front.ast.at(clauses, k) as usize]; // ADR 0440
+        braceExpr(c, scope, file, clause.condition)?;
+        if (clause.message != none()) {
+            braceExpr(c, scope, file, clause.message)?;
+        }
+    }
+    return Ok();
+}
+
 fn braceFunction(c: borrow mut Checker, scope: borrow mut BraceScope, file: u32, f: u32) -> Result<void, AllocError> {
     let function = c.front.ast.functions[f as usize];
     if (function.isExtern) {
@@ -150,13 +169,7 @@ fn braceFunction(c: borrow mut Checker, scope: borrow mut BraceScope, file: u32,
         let p = c.front.ast.parameters[c.front.ast.at(function.parameters, k) as usize];
         scope.names.push(c.front.ast.idents[p.name as usize].symbol)?;
     }
-    for (k in 0..function.clauses.count) {
-        let clause = c.front.ast.clauses[c.front.ast.at(function.clauses, k) as usize]; // ADR 0440
-        braceExpr(c, scope, file, clause.condition)?;
-        if (clause.message != none()) {
-            braceExpr(c, scope, file, clause.message)?;
-        }
-    }
+    braceClauses(c, scope, file, function.clauses)?;
     if (function.body != none()) {
         braceStmt(c, scope, file, function.body)?;
     }

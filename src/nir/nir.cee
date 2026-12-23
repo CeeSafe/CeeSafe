@@ -153,6 +153,16 @@ fn isRequiresKind(kind: AssertionKind) -> bool => match (kind) {
     _ => false,
 };
 
+fn isInvariantKind(kind: AssertionKind) -> bool => match (kind) {
+    AssertionKind.Invariant => true,
+    _ => false,
+};
+
+fn isConditionKind(kind: AssertionKind) -> bool => match (kind) {
+    AssertionKind.Condition => true,
+    _ => false,
+};
+
 fn assertionMacro(kind: AssertionKind) -> StringView =>
     if (isRequiresKind(kind)) requiresMacro() else debugAssertMacro();
 

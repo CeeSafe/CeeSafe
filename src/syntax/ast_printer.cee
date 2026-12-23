@@ -139,6 +139,18 @@ struct AstPrinter {
                 for (k in 0..s.constants.count) {
                     this.printItem(ast, symbols, ast.at(s.constants, k))?;
                 }
+                for (k in 0..s.invariants.count) {
+                    let clause = ast.clauses[ast.at(s.invariants, k) as usize]; // ADR 0440
+                    this.open()?;
+                    this.text("(invariant ")?;
+                    this.expr(ast, symbols, clause.condition)?;
+                    if (clause.message != none()) {
+                        this.text(" ")?;
+                        this.expr(ast, symbols, clause.message)?;
+                    }
+                    this.text(")")?;
+                    this.close()?;
+                }
                 if (s.dropBlock != none()) {
                     this.line("(drop")?;
                     this.indent += 1;

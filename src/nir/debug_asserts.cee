@@ -195,6 +195,8 @@ fn appendDebugAssertStart(kind: AssertionKind, message: borrow mut Vector<u8>) -
                 "'debugAssert' must not change what exists before it, since release builds leave it out (ADR 0087 §2.5): this ",
             AssertionKind.Requires =>
                 "a 'requires' must not change anything, since a build may leave it out (type-system.md §44.1): this ",
+            AssertionKind.Condition =>
+                "an 'invariant' must not change anything, since a build may leave it out (type-system.md §44.1): this ",
             _ => "an 'ensures' must not change anything, since a build may leave it out (type-system.md §44.1): this ",
         },
     );
@@ -251,7 +253,7 @@ fn checkDebugAssertMoves(c: borrow mut Checker, n: borrow NirProgram, only: u32)
     for (index in 0..n.debugAsserts.length) {
         let d = n.debugAsserts[index];
         let function = d.function;
-        if (function != only) {
+        if (function != only || isInvariantKind(d.kind)) {
             continue;
         }
         var message = Vector<u8>.create();
@@ -302,8 +304,8 @@ fn checkDebugAsserts(c: borrow mut Checker, n: borrow NirProgram, e: borrow mut 
     for (index in 0..n.debugAsserts.length) {
         let d = n.debugAsserts[index];
         let function = d.function;
-        if ((function as usize) >= n.functions.length) {
-            continue;
+        if ((function as usize) >= n.functions.length || isInvariantKind(d.kind)) {
+            continue; // what an invariant does is looked at in its own function
         }
         let generic = functionIsGeneric(c, n.functions[function as usize].source);
         if ((generic && !checksAtInterface(c, n, function)) || reportedChange(c, d)) {
@@ -352,6 +354,9 @@ fn checkDebugAsserts(c: borrow mut Checker, n: borrow NirProgram, e: borrow mut 
                 let terminator = n.functions[function as usize].blocks[position].terminator;
                 match (n.terminators[terminator as usize]) {
                     NirTerminator.Return(_) => {
+                        if (isConditionKind(d.kind)) {
+                            continue; // the function's own end
+                        }
                         appendDebugAssertStart(d.kind, mut message)?;
                         appendText(mut message, "leaves the function ('?' or 'return')")?;
                     }

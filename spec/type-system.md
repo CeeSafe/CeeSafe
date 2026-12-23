@@ -9385,7 +9385,7 @@ Diagnostics: N0411 (an `impl Any` in a program), N0412 (`typeId` of a type that 
 in a wrong place, `Location.caller()` outside a `@tracksCaller` function, an impl and its interface method that
 disagree on it), N0298 (`functionName` of a value).
 
-## 44. Contracts: `requires` and `ensures` (ADR 0440)
+## 44. Contracts: `requires`, `ensures` and `invariant` (ADR 0440)
 
 A function says what must hold when it is called and what holds when it returns, in its signature, where a caller, the
 documentation and the tools read it. Tests check it. **No clause is ever trusted for memory safety**: a build that
@@ -9476,6 +9476,42 @@ struct Ring {
 - **A parameter that the method takes by value** is the impl's: an `ensures` cannot name it (N0250), and `old` can.
 - **An impl's method** may have an `ensures` of its own, checked first. It has no `requires` (§44.1).
 - **A default** with clauses is a function like any other, and so is the copy of it that an impl inherits.
+
+### 44.6 Invariants
+
+```ceesafe
+struct Queue {
+    items: Vector<u32>;
+    head: usize;
+
+    invariant (this.head <= this.items.length);
+
+    fn create() -> Queue => Queue { items: Vector<u32>.create(), head: 0 };
+
+    fn skip(borrow mut this) {
+        this.head += 1;
+    }
+}
+```
+
+- **`invariant (c);`** and **`invariant (c, "text");`** are members of a struct, any number of them. `c` is a `bool` that
+  sees `this`, as in a method that takes `borrow this`, and what the struct's file has, private members among them. It
+  sees nothing of the functions it is checked in. It has no visibility (N0107) and no attributes (N0290).
+- **It is checked where a function of the struct returns**, with what `ensures` it has and after them (§44.3): of `this`
+  in a method that takes `borrow mut this`, and of a result that is the struct, an optional of it or a `Result` whose `Ok`
+  is one. The functions of the struct are those in its body and in every `impl` for it, an interface's among them. If it
+  is false the program panics at the function's name: `'Queue.skip' breaks invariant (this.head <= this.items.length) at
+  src/main.cee:10:8`.
+- **It is not checked** in a drop block, in a `@constant` function, for a value made by a struct literal elsewhere, or for
+  a field assigned outside the struct's functions: the next function of the struct that returns sees that. Nor in a
+  method whose result can still write to `this` (a `borrow mut T`, or a type with a region other than a shared borrow):
+  the caller has yet to do that.
+- **A method called from another** is checked like any other. So one that breaks an invariant for a while does it in one
+  body, or through functions that take the fields.
+- **It changes nothing** (§44.1, N0360), and it cannot call a function of its struct that returns the struct, whose check
+  would call it again (**N0375**).
+- **When**: with every `ensures` (§44.3), so in no release build. It does not count for `@neverPanics`, as `debugAssert` does
+  not (§32.6).
 
 Diagnostics: N0375 (a clause in a wrong place or of a wrong form), N0360 (one that changes something), N0374 (a call of
 a function with a `requires` in a `@neverPanics` one).

@@ -188,7 +188,7 @@ choice once, `#define CEE_DEBUG_ASSERTIONS 1` (or `0`), in a program that has a 
 `#if CEE_DEBUG_ASSERTIONS` block.
 
 A function's `requires` and `ensures` (type-system.md §44, ADR 0440) are checked where debug assertions are, by the
-same two options. An `ensures` is in an `#if CEE_DEBUG_ASSERTIONS` block too; a `requires` has a macro of its own,
+same two options, and so is a struct's `invariant`. An `ensures` or an invariant's check is in an `#if CEE_DEBUG_ASSERTIONS` block too; a `requires` has a macro of its own,
 `CEE_CHECK_REQUIRES`, since `contracts = "requires"` (§4.1) turns it on in a build without debug assertions.
 
 | | lldb | gdb |
@@ -1597,11 +1597,11 @@ form is not specified and may change in any release; tools read this one.
 | `unit` | `namespace` (string or null), `imports`, `items` |
 | `import` | `name` (string, `a.b.c`), `public` (bool) |
 | `function` | `doc`, `attributes`, `visibility`, `name`, `nameSpan`, `async` (bool), `unsafe` (bool), `extern` (bool), `typeParameters`, `regionParameters`, `receiver` (a `receiver` or null), `parameters`, `variadic` (bool), `returnType` (type or null), `clauses` (`requires` and `ensures`), `body` (`block` statement or null), `expressionBody` (expression or null) |
-| `requires`, `ensures` | `condition` (expression), `message` (expression or null) |
+| `requires`, `ensures`, `invariant` | `condition` (expression), `message` (expression or null) |
 | `receiver` | `mode` (`"value"`, `"borrow"` or `"borrowMut"`) |
 | `parameter` | `name`, `nameSpan`, `type`, `default` (its default value, an expression, or null; ADR 0428) |
 | `extern` | `doc`, `attributes`, `visibility`, `abi` (string), `functions`, `items` |
-| `struct` | `doc`, `attributes`, `visibility`, `name`, `nameSpan`, `form` (`"struct"`, `"cStruct"` or `"cUnion"`), `opaque` (bool), `typeParameters`, `regionParameters`, `fields`, `functions`, `constants` (`const` items), `drop` (a `drop` or null) |
+| `struct` | `doc`, `attributes`, `visibility`, `name`, `nameSpan`, `form` (`"struct"`, `"cStruct"` or `"cUnion"`), `opaque` (bool), `typeParameters`, `regionParameters`, `fields`, `functions`, `constants` (`const` items), `invariants` (`invariant`), `drop` (a `drop` or null) |
 | `field` | `doc`, `attributes`, `visibility`, `name`, `nameSpan`, `type`, `inUnion` (bool) |
 | `drop` | `doc`, `attributes`, `body` (`block`) |
 | `enum` | `doc`, `attributes`, `visibility`, `name`, `nameSpan`, `typeParameters`, `regionParameters`, `variants` |

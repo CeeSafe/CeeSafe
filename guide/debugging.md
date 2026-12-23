@@ -154,6 +154,37 @@ A `requires` that fails is the caller's mistake, so the panic names the call. `a
 ceesafe panic: 'Account.take' requires (amount <= this.cents): more than there is at src/main.cee:17:16
 ```
 
+A struct says with `invariant` what holds for each of its values between calls:
+
+```ceesafe
+struct Percent {
+    private value: u32;
+
+    invariant (this.value <= 100);
+
+    fn of(value: u32) -> Percent => Percent { value: value };
+
+    fn add(borrow mut this, more: u32) {
+        this.value += more;
+    }
+}
+
+fn main() {
+    var share = Percent.of(60);
+    share.add(30);
+    Console.writeLine(share.value);
+}
+```
+
+```text
+90
+```
+
+It is checked where a method with `borrow mut this` returns and where a function of the struct returns one, so a method may
+break it on the way. The panic names the method: a second `share.add(30)` gives `'Percent.add' breaks invariant
+(this.value <= 100)`. Put an invariant on private fields: when other code assigns a field, nothing is checked until the
+next method returns.
+
 A release build checks none of this. `contracts = "requires"` in the `[package]` of the program's `ceesafe.toml` makes it
 check each `requires`, those of its dependencies too. A clause is never a reason to leave out a bounds check: a wrong
 call that no build checks still stops at the index. What the program must be sure of in every build, it asks

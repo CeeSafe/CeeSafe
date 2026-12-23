@@ -1,0 +1,156 @@
+// option: debug-assertions
+// Invariants (type-system.md §44.6): checked where a method with `borrow mut this` returns and where a function of the
+// struct returns one, by itself, in an optional or in a `Result`. This program keeps each of them.
+const LIMIT: usize = 4;
+
+struct Ring {
+    items: Vector<u32>;
+    head: usize;
+
+    /// The head is in the items, or at their end.
+    invariant (this.head <= this.items.length);
+
+    invariant (this.items.length <= LIMIT, "a ring is small");
+
+    fn create() -> Ring => Ring { items: Vector<u32>.create(), head: 0 };
+
+    fn filled(count: u32) -> Result<Ring, AllocError> {
+        var ring = Ring.create();
+        for (k in 0..count) {
+            ring.push(k)?;
+        }
+        return Ok(ring);
+    }
+
+    fn some(count: u32) -> Self? => if (count == 0) null else Some(Ring.create());
+
+    fn push(borrow mut this, value: u32) -> Result<void, AllocError> => this.items.push(value);
+
+    /// `LIMIT` is a parameter here, and the constant in the invariant.
+    fn skip(borrow mut this, LIMIT: usize) {
+        this.head += LIMIT;
+    }
+
+    /// What it returns can still write, so nothing of `this` is read.
+    fn first(borrow mut this) -> borrow mut u32 => borrow mut this.items[this.head];
+
+    fn next(borrow mut this) -> u32? {
+        if (this.head == this.items.length) {
+            return null;
+        }
+        this.head += 1;
+        return Some(this.items[this.head - 1]);
+    }
+
+    /// It breaks the invariant for a while, in one body.
+    fn reset(borrow mut this) {
+        this.head = LIMIT + 1;
+        this.items.clear();
+        this.head = 0;
+    }
+
+    fn length(borrow this) -> usize => this.items.length - this.head;
+}
+
+interface Counter {
+    fn count(borrow mut this) -> u32;
+}
+
+struct Pair<T> {
+    value: T;
+    times: u32;
+
+    invariant (this.times < 10);
+
+    fn of(value: T) -> Pair<T> => Pair { value: value, times: 0 };
+
+    /// Another instance: that one's invariant.
+    fn with<U>(borrow this, value: U) -> Pair<U> => Pair { value: value, times: this.times };
+}
+
+impl<T> Pair<T> {
+    fn again(borrow mut this) {
+        this.times += 1;
+    }
+}
+
+impl<T> Counter for Pair<T> {
+    fn count(borrow mut this) -> u32 {
+        this.times += 1;
+        return this.times;
+    }
+}
+
+struct Words<region r> {
+    text: StringView<r>;
+    at: usize;
+
+    invariant (this.at <= this.text.length);
+
+    fn over(text: StringView<r>) -> Words<r> => Words { text: text, at: 0 };
+
+    fn next(borrow mut this) -> StringView<r>? {
+        let start = this.at;
+        while (this.at < this.text.length && this.text.byteAt(this.at) != 32u8) {
+            this.at += 1;
+        }
+        let word = this.text[start..this.at];
+        if (this.at < this.text.length) {
+            this.at += 1;
+        }
+        return if (word.length == 0) null else Some(word);
+    }
+}
+
+struct Level {
+    value: u32;
+
+    invariant (this.value <= 100);
+
+    /// `@neverPanics` does not count an invariant, as it does not count `debugAssert`.
+    @neverPanics
+    fn set(borrow mut this, value: u32) {
+        this.value = if (value > 100) 100 else value;
+    }
+
+    async fn raise(borrow mut this) -> u32 {
+        this.set(this.value.wrappingAdd(5));
+        return this.value;
+    }
+}
+
+fn main() {
+    var ring = Ring.filled(3)!;
+    ring.skip(2);
+    let first = ring.first();
+    *first = 7;
+    Console.writeLine(ring.length());
+    let taken = ring.next() ?? 0;
+    let after = ring.next() ?? 0;
+    Console.writeLine($"{taken} {after}");
+    ring.reset();
+    Console.writeLine(Ring.some(1).isSome());
+
+    var pair = Pair.of(true);
+    pair.again();
+    let counter: borrow mut dyn Counter = borrow mut pair;
+    let times = counter.count();
+    let other = pair.with("x");
+    Console.writeLine($"{times} {other.times} {other.value}");
+
+    var words = Words.over("ab c");
+    while (words.next() is Some(word)) {
+        Console.writeLine(word);
+    }
+
+    var level = Level { value: 0 };
+    level.set(400);
+    Console.writeLine(Async.run(level.raise()));
+}
+// expect-stdout: 1
+// expect-stdout: 7 0
+// expect-stdout: true
+// expect-stdout: 2 2 x
+// expect-stdout: ab
+// expect-stdout: c
+// expect-stdout: 100

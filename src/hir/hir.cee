@@ -319,12 +319,14 @@ struct HirCfg {
 }
 
 /// What a conditional check is: a `debugAssert`, or one of a contract's (ADR 0440). `Old` sets the local of an
-/// `old(…)`.
+/// `old(…)`. `Invariant` checks one where a function returns; `Condition` is the body of the function that computes it.
 enum AssertionKind {
     Debug,
     Requires,
     Ensures,
     Old,
+    Invariant,
+    Condition,
 }
 
 /// `debugAssert(…)` (ADR 0087 §2.5): its BuiltinCall and the function's locals its arguments declare, ids

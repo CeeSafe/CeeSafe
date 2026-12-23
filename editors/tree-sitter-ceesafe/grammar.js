@@ -203,6 +203,7 @@ module.exports = grammar({
             $.const_item,
             $.associated_type,
             $.union_item,
+            $.invariant,
           ),
         ),
         "}",
@@ -218,10 +219,21 @@ module.exports = grammar({
         // member, so the field's name takes them by name.
         field(
           "name",
-          choice($.identifier, alias(choice("import", "public", "internal", "private", "drop"), $.identifier)),
+          choice($.identifier, alias(choice("import", "public", "internal", "private", "drop", "invariant"), $.identifier)),
         ),
         ":",
         field("type", $._type),
+        ";",
+      ),
+
+    // `invariant (…);` (ADR 0440): a word that is a name everywhere else, a field's among them.
+    invariant: ($) =>
+      seq(
+        "invariant",
+        "(",
+        field("condition", $._expression),
+        optional(seq(",", field("message", $._expression))),
+        ")",
         ";",
       ),
 

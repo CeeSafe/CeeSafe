@@ -932,25 +932,28 @@ struct Parser {
             if (!isEnsures && !this.nameIs(this.current(), "requires")) {
                 break;
             }
-            let start = this.current().start;
-            this.advance();
-            this.expect(TokenKind.OpenParen)?;
-            let condition = this.parseExpr()?;
-            let message = if (this.eat(TokenKind.Comma) && !this.at(TokenKind.CloseParen)) this.parseExpr()?
-                else none();
-            this.expect(TokenKind.CloseParen)?;
-            this.front.ast.clauses.push(
-                Clause {
-                    isEnsures: isEnsures,
-                    condition: condition,
-                    message: message,
-                    start: start,
-                    end: this.endFrom(start),
-                },
-            )?;
-            clauses.push(truncate<u32>(this.front.ast.clauses.length - 1))?;
+            clauses.push(this.parseClause(isEnsures)?)?;
         }
         return this.list(clauses);
+    }
+
+    /// At the word a clause begins with: the clause, an index of Ast.clauses.
+    fn parseClause(borrow mut this, isEnsures: bool) -> Result<u32, AllocError> {
+        let start = this.advance().start;
+        this.expect(TokenKind.OpenParen)?;
+        let condition = this.parseExpr()?;
+        let message = if (this.eat(TokenKind.Comma) && !this.at(TokenKind.CloseParen)) this.parseExpr()? else none();
+        this.expect(TokenKind.CloseParen)?;
+        this.front.ast.clauses.push(
+            Clause {
+                isEnsures: isEnsures,
+                condition: condition,
+                message: message,
+                start: start,
+                end: this.endFrom(start),
+            },
+        )?;
+        return Ok(truncate<u32>(this.front.ast.clauses.length - 1));
     }
 
     fn parseVisibility(borrow mut this) -> Visibility {
@@ -1080,6 +1083,7 @@ struct Parser {
                 fields: emptyRange(),
                 functions: emptyRange(),
                 constants: emptyRange(),
+                invariants: emptyRange(),
                 dropBlock: none(),
                 dropStart: 0,
                 dropAttributes: emptyRange(),
@@ -1095,6 +1099,7 @@ struct Parser {
         var fields = Vector<u32>.create();
         var functions = Vector<u32>.create();
         var constants = Vector<u32>.create();
+        var invariants = Vector<u32>.create();
         var dropBlock = none();
         var dropStartAt: u32 = 0;
         var dropAttributes = emptyRange();
@@ -1105,6 +1110,7 @@ struct Parser {
                 fields: emptyRange(),
                 functions: emptyRange(),
                 constants: emptyRange(),
+                invariants: emptyRange(),
                 dropBlock: none(),
                 dropStart: 0,
                 dropAttributes: emptyRange(),
@@ -1127,6 +1133,7 @@ struct Parser {
                 fields: fieldRange,
                 functions: emptyRange(),
                 constants: emptyRange(),
+                invariants: emptyRange(),
                 dropBlock: none(),
                 dropStart: 0,
                 dropAttributes: emptyRange(),
@@ -1192,6 +1199,19 @@ struct Parser {
                     function.doc = memberDoc.text;
                 }
                 functions.push(f)?;
+            } else if (!imported && this.at(TokenKind.Identifier) && this.nameIs(this.current(), "invariant") &&
+                this.peekIs(1, TokenKind.OpenParen)) {
+                // `invariant (condition, "message");` (ADR 0440 §2.4): a field's name has a colon after it.
+                if (this.current().start != memberStart && memberAttributes.count == 0) {
+                    this.error(
+                        expectedMember(),
+                        memberStart,
+                        this.current().start,
+                        textMessage("an 'invariant' has no visibility: nothing outside the struct names it")?,
+                    )?;
+                }
+                invariants.push(this.parseClause(true)?)?;
+                this.expect(TokenKind.Semicolon)?;
             } else if (imported && this.atUnion(TokenKind.OpenBrace)) {
                 // An anonymous union member of an imported struct (ADR 0041 §3.2).
                 this.advance();
@@ -1231,10 +1251,12 @@ struct Parser {
         let fieldRange = this.list(fields)?;
         let functionRange = this.list(functions)?;
         let constantRange = this.list(constants)?;
+        let invariantRange = this.list(invariants)?;
         return this.addStruct(visibility, name, start, Struct {
             fields: fieldRange,
             functions: functionRange,
             constants: constantRange,
+            invariants: invariantRange,
             dropBlock: dropBlock,
             dropStart: dropStartAt,
             dropAttributes: dropAttributes,

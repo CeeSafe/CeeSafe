@@ -49,6 +49,8 @@ try {
     New-Item -ItemType Directory -Force -Path $bin | Out-Null
     Copy-Item (Join-Path $work "unpacked\ceesafec.exe") (Join-Path $bin "ceesafec.exe") -Force
     Copy-Item (Join-Path $work "unpacked\COPYING"), (Join-Path $work "unpacked\COPYING.RUNTIME") $root -Force
+    $notices = Join-Path $work "unpacked\COPYING.THIRD-PARTY" # releases after 0.95.120
+    if (Test-Path $notices) { Copy-Item $notices $root -Force }
 
     $installed = & (Join-Path $bin "ceesafec.exe") --version
     Write-Host "ceesafec install: installed $installed in $bin"

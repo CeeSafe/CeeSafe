@@ -23,6 +23,9 @@ TextMate grammar (editors/vscode/syntaxes), the Tree-sitter grammar (editors/tre
 (editors/zed). Everything else in this repository (the compiler, its tools and tests, the rest of the editor support,
 the specification and the documentation) is GPL-2.0-only without the exception.
 
+Parts of lib/std's compression code follow zlib, miniz, snappy and Zstandard, whose notices are in COPYING.THIRD-PARTY.
+Their terms apply to those parts besides this exception.
+
 -----------------------------------------------------------------------------------------------------------
 
 Linking this library statically or dynamically with other modules is making a combined work based on this

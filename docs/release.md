@@ -53,12 +53,12 @@ One C seed for every platform, so every binary is built from the same C and chec
 
 | Archive | Built on | Contents |
 |---|---|---|
-| `ceesafec-linux-x64.tar.gz`, `ceesafec-linux-arm64.tar.gz` | Ubuntu 22.04 (glibc 2.35) | `ceesafec`, `COPYING`, `COPYING.RUNTIME` |
+| `ceesafec-linux-x64.tar.gz`, `ceesafec-linux-arm64.tar.gz` | Ubuntu 22.04 (glibc 2.35) | `ceesafec`, `COPYING`, `COPYING.RUNTIME`, `COPYING.THIRD-PARTY` |
 | `ceesafec-osx-arm64.tar.gz`, `ceesafec-osx-x64.tar.gz` | macOS (arm64), signed and notarized | the same |
-| `ceesafec-win-x64.zip`, `ceesafec-win-arm64.zip` | Windows | `ceesafec.exe`, `COPYING`, `COPYING.RUNTIME` |
-| `ceesafec-freebsd-x64.tar.gz` | FreeBSD 14.4 (x86_64), in a VM | `ceesafec`, `COPYING`, `COPYING.RUNTIME` |
+| `ceesafec-win-x64.zip`, `ceesafec-win-arm64.zip` | Windows | `ceesafec.exe`, `COPYING`, `COPYING.RUNTIME`, `COPYING.THIRD-PARTY` |
+| `ceesafec-freebsd-x64.tar.gz` | FreeBSD 14.4 (x86_64), in a VM | `ceesafec`, `COPYING`, `COPYING.RUNTIME`, `COPYING.THIRD-PARTY` |
 | `ceesafe-language-<version>.vsix` | Ubuntu | the VS Code extension (`guide/editors.md`) |
-| `ceesafec-<version>-seed.tar.gz` | Ubuntu, checked on all three systems | ceesafec's C and runtime, `README.md` (how to build it with `cc` or `cl` alone), `COPYING`, `COPYING.RUNTIME` |
+| `ceesafec-<version>-seed.tar.gz` | Ubuntu, checked on all three systems | ceesafec's C and runtime, `README.md` (how to build it with `cc` or `cl` alone), `COPYING`, `COPYING.RUNTIME`, `COPYING.THIRD-PARTY` |
 
 ## Making a release
 

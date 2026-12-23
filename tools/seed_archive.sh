@@ -15,7 +15,7 @@ trap 'rm -rf "$work"' EXIT
 mkdir -p "$work/$name" "$out"
 cp -R "$seed"/. "$work/$name/"
 sed "s/@VERSION@/$version/g" "$root/bootstrap/seed/README.md" > "$work/$name/README.md"
-cp "$root/COPYING" "$root/COPYING.RUNTIME" "$work/$name/"
+cp "$root/COPYING" "$root/COPYING.RUNTIME" "$root/COPYING.THIRD-PARTY" "$work/$name/"
 # Reproducible: sorted names, fixed owner and times (GNU tar). On macOS, bsdtar without extended attributes or
 # AppleDouble files.
 export COPYFILE_DISABLE=1

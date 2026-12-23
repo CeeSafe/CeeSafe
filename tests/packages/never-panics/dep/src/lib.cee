@@ -75,3 +75,40 @@ public struct Slots<T> {
         Console.writeLine(this.share());
     }
 }
+
+/// What `serve` measures a line with.
+public interface Codec {
+    @neverPanics
+    fn size(borrow this, n: u32) -> u32;
+}
+
+public struct Route {
+    public handle: @neverPanics fn(u32) -> u32;
+}
+
+@neverPanics
+public fn serve(route: borrow Route, codec: borrow dyn Codec, n: u32) -> u32 => route.handle(codec.size(n));
+
+public interface Measured {
+    @neverPanics
+    fn measure(borrow this) -> u32;
+}
+
+/// Its `measure` may do what `T`'s `rank` may: each package that makes one is told of its own.
+public struct Holder<T: Ranked> {
+    public value: T;
+}
+
+impl<T: Ranked> Measured for Holder<T> {
+    fn measure(borrow this) -> u32 => this.value.rank();
+}
+
+@neverPanics
+public fn measured(m: borrow dyn Measured) -> u32 => m.measure();
+
+/// `==` on it is the compiler's code, so nothing here promises for it.
+@derive(Equal)
+public struct Point {
+    public x: u32;
+    public label: u32?;
+}

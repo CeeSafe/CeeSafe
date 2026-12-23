@@ -242,6 +242,7 @@ For logs and hashing; `==` is the comparison.
 
 ```ceesafe
 public interface Any {
+    @neverPanics
     fn typeId(borrow this) -> TypeId;
 }
 ```
@@ -264,6 +265,7 @@ gives the value as a `T` only when they are equal.
 ### Downcast.is
 
 ```ceesafe
+@neverPanics
 public fn is<T: Any>(value: borrow dyn Any) -> bool
 ```
 
@@ -272,6 +274,7 @@ Whether `value` is a `T`.
 ### Downcast.to
 
 ```ceesafe
+@neverPanics
 public fn to<T: Any>(value: borrow dyn Any) -> borrow T?
 ```
 
@@ -282,6 +285,7 @@ share an id, so when it is `T`'s the value at its address is a `T`, lent for as 
 ### Downcast.toMut
 
 ```ceesafe
+@neverPanics
 public fn toMut<T: Any>(value: borrow mut dyn Any) -> borrow mut T?
 ```
 
@@ -291,6 +295,7 @@ Safety: as `to`; the loan is `value`'s, which is exclusive.
 ### Downcast.box
 
 ```ceesafe
+@neverPanics
 public fn box<T: Any>(value: Box<dyn Any>) -> Result<Box<T>, Box<dyn Any>>
 ```
 
@@ -301,6 +306,7 @@ allocator is `SystemHeap`'s), so its address is one `Box.fromRaw` may take back 
 ### Downcast.boxSend
 
 ```ceesafe
+@neverPanics
 public fn boxSend<T: Any + Send>(value: Box<dyn Any + Send>) -> Result<Box<T>, Box<dyn Any + Send>>
 ```
 
@@ -310,6 +316,7 @@ Safety: as `box`.
 ### Downcast.boxShared
 
 ```ceesafe
+@neverPanics
 public fn boxShared<T: Any + Send + Share>(
     value: Box<dyn Any + Send + Share>,
 ) -> Result<Box<T>, Box<dyn Any + Send + Share>>

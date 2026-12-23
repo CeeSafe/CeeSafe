@@ -327,7 +327,30 @@ A function of your own package needs no attribute to be called. One of another p
 its author can promise that it stays so. In the library, searching and splitting text, `HashMap`, sorting, and reading and
 writing numbers have it; `RefCell.read`, `Mutex.lock` and `Vector.remove`, which panic by what they document, have not.
 The [API pages](../spec/api/core.md) show it on each function. `Console.writeLine($"…")` and `String.format` work too, if
-what they show does. The iterator chains (`filter`, `map`) cannot be used in such a function yet.
+what they show does. The iterator chains (`filter`, `map`) do not: they call a closure they keep, which may panic. Write a
+`for` loop there.
+
+A function you are given, or a method behind `dyn`, may do anything, so a call of it may panic too. Put the attribute on
+its type, and every value of the type is checked where it is made:
+
+```ceesafe
+struct Route {
+    handle: @neverPanics fn(u32) -> u32;
+}
+
+interface Codec {
+    @neverPanics
+    fn size(borrow this, bytes: Slice<u8>) -> usize;
+}
+
+@neverPanics
+fn serve(route: borrow Route, codec: borrow dyn Codec, line: Slice<u8>) -> u32 {
+    return if (codec.size(line) > 64) 0 else route.handle(1);
+}
+```
+
+`Route { handle: (n) => n + 1 }` is then N0374 at the `+`, and so is an operation that may panic in an `impl` of `Codec`. A
+`@neverPanics fn(u32) -> u32` can be given where an `fn(u32) -> u32` is wanted, not the other way round.
 
 Where you know that an operation cannot fail and the compiler cannot see it, `@neverPanics(trusted)` says so. The body is
 then not checked, callers rely on it, and a `Never panics:` line must give the reason:

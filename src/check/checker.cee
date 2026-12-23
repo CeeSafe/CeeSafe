@@ -205,6 +205,8 @@ struct Checker {
     effectAttributes: Vector<EffectAttributes>;      // `@effects`/`@context` by declaration (_effectAttributes)
     effectsOfAttributes: Vector<EffectsOfAttribute>; // `@effectsOf` by declaration
     neverPanicsFunctions: Vector<bool>;              // by Ast.functions: declared `@neverPanics` (ADR 0439)
+    instancePlaces: Vector<InstancePlace>;           // where each struct and enum instance was first written
+    neverPanicsByInterface: Vector<u32>;             // Ast.functions of impls whose interface's method has it (§37.3)
     neverPanicsClaims: Vector<u32>;                  // Ast.functions declared `@neverPanics(trusted)` (ADR 0439 §2.5)
     isolatedSpawns: Vector<u32>;                     // the HIR SetSpawn expressions of isolated children (ADR 0175)
     constantFunctions: Vector<u32>;                  // Ast.functions declared `@constant`
@@ -581,9 +583,8 @@ struct Checker {
         isAsync: bool,
         span: Span,
     ) -> Result<u32, AllocError> {
-        let listed = functionTypeEffects(this, attributes)?;
         // An `async fn(…)` without a list suspends and allocates (ADR 0375 §2.1).
-        let effects = if (isAsync && attributes.count == 0) asyncEffects() else listed;
+        let effects = functionTypeEffects(this, attributes, if (isAsync) asyncEffects() else allEffects())?;
         var types = Vector<u32>.create();
         var bottom = false;
         for (k in 0..parameters.count) {
@@ -767,7 +768,7 @@ struct Checker {
                     return Ok(pointer);
                 }
                 // An effect list on a C function pointer type (ADR 0181): read as on a function type (§36.3).
-                let effects = functionTypeEffects(this, attributes)?;
+                let effects = functionTypeEffects(this, attributes, allEffects())?;
                 let info = this.types.info(pointer);
                 var types = Vector<u32>.create();
                 for (k in 0..info.parameters.count) {

@@ -406,7 +406,7 @@ fn retypeTrackedValue(c: borrow mut Checker, e: u32, expected: u32) -> bool {
         return false;
     }
     c.hir.exprTypes[e as usize] = expected;
-    c.hir.functions[f as usize].declaredEffects = boundOf(c, expected);
+    boundBy(c, f, expected);
     return true;
 }
 

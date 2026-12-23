@@ -330,6 +330,18 @@ fn parseDerived(front: Frontend, file: u32, text: Vector<u8>, start: u32, end: u
     return parseFile(file, lexed, f);
 }
 
+/// Whether `@derive` wrote `function` (parseDerived). Then its author had nothing to promise, whatever the package, and it
+/// is looked into: it calls what its fields' types have. Every token of such code is at the derive's name.
+fn isDerived(c: borrow Checker, function: u32) -> bool {
+    let f = borrow c.hir.functions[function as usize];
+    if (f.syntax == none() || f.implInterface == none()) {
+        return false;
+    }
+    let decl = c.front.ast.functions[f.syntax as usize];
+    let name = c.front.ast.idents[decl.name as usize];
+    return decl.start == name.start && name.end > name.start;
+}
+
 /// `impl<region r, T: B + Extra> Interface<S<r, T>> for S<r, T> {`, with `extra` (an interface named after `: `, whose
 /// argument is the parameter) added to each type parameter's bounds, unless empty.
 fn appendImplHeader(

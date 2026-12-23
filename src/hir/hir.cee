@@ -252,10 +252,13 @@ struct HirFunction {
     callFile: u32; // a method of a struct or enum instance: where it is first called, or none (§20.4)
     callStart: u32;
     callEnd: u32;
-    registered: bool;                 // false for a signature only (an interface method's): not in the reference's _functions
-    closureCaptures: Range;           // a closure's captures (Hir.captures), once its environment is finished
-    declaredEffects: u32;             // `@effects(…)` bits, or none (type-system.md §32.2)
-    neverPanics: bool;                // `@neverPanics` (§32.6, ADR 0439)
+    registered: bool;       // false for a signature only (an interface method's): not in the reference's _functions
+    closureCaptures: Range; // a closure's captures (Hir.captures), once its environment is finished
+    declaredEffects: u32;   // `@effects(…)` bits, or none (type-system.md §32.2)
+    neverPanics: bool;      // `@neverPanics` (§32.6, ADR 0439)
+    /// It has that from its place and not from its own declaration: a closure given where the type has it, or a method
+    /// whose interface's has (ADR 0439 §2.6). Such code is reached by callers that do not know it.
+    neverPanicsByType: bool;
     context: u32;                     // `@context`: 0 none, 1 atomic, 2 irq (§32.3)
     effectsOfParameters: Vector<u32>; // the parameters `@effectsOf(…)` names, by index (§32.5)
     exported: bool;                   // `@export`: exportName is its C symbol (§28.4)
@@ -524,6 +527,7 @@ struct HirProgram {
             closureCaptures: Range { start: 0, count: 0 },
             declaredEffects: 0xFFFFFFFF,
             neverPanics: false,
+            neverPanicsByType: false,
             context: 0,
             effectsOfParameters: Vector<u32>.create(),
             exported: false,

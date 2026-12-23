@@ -10,6 +10,13 @@ fn scopedTypeArgument() -> u32 => 274;
 fn notSend() -> u32 => 334;
 fn cellOfLoans() -> u32 => 351;
 
+/// Where the instance `typ` of a generic struct or enum was first written.
+struct InstancePlace {
+    typ: u32;
+    file: u32;
+    span: Span;
+}
+
 /// A type parameter's name and what it stands for: itself in a generic version, a type in an instance.
 struct EnvPair {
     symbol: u32;
@@ -912,6 +919,7 @@ fn instantiateStruct(
     appendInstanceName(mut name, c, text.view(), arguments)?;
     let hasRegions = c.types.structs[definition as usize].hasRegionParameters;
     let typ = c.types.createStruct(name.view(), entry.item, entry.file, hasRegions)?;
+    c.instancePlaces.push(InstancePlace { typ: typ, file: c.file, span: span })?;
     let instanceDefinition = c.types.info(typ).structDef;
     let list = c.types.addList(arguments)?;
     c.types.structs[instanceDefinition as usize].typeArguments = list;
@@ -984,6 +992,7 @@ fn instantiateEnum(c: borrow mut Checker, template: u32, arguments: Slice<u32>, 
     appendInstanceName(mut name, c, text.view(), arguments)?;
     let hasRegions = c.types.enums[definition as usize].hasRegionParameters;
     let typ = c.types.createEnum(name.view(), entry.item, entry.file, hasRegions)?;
+    c.instancePlaces.push(InstancePlace { typ: typ, file: c.file, span: span })?;
     let instanceDefinition = c.types.info(typ).enumDef;
     let list = c.types.addList(arguments)?;
     c.types.enums[instanceDefinition as usize].typeArguments = list;

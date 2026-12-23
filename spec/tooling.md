@@ -544,8 +544,8 @@ source = "path+../geometry"
 - `ceesafec check` in a package (ADR 0082 §2.7, §8.5) is one check of that package, its tests included, and of every
   package it depends on. A dependency whose **interface record** (§4.4.1) is valid is parsed and its declarations
   resolved, but its bodies are checked again only where a dependent compiles or reads them (generic code, async
-  functions, functions with a closure or function parameter or `@effectsOf`, `@constant` functions); every other
-  body's effects come from the record. Any other dependency is checked in full in the same check: one without a
+  functions, functions with a closure or function parameter or `@effectsOf`, `@constant` functions, what `@derive`
+  writes); every other body's effects come from the record. Any other dependency is checked in full in the same check: one without a
   record, one whose record is opaque, and one with errors, which is never taken from a record.
   - **Never slower, never weaker than `--whole-program`.** `check --whole-program` checks every package in full as one
     program (ADR 0013 D4) and reads no record. Plain `check` does no more work than it: where there is no usable cache

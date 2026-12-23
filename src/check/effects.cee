@@ -156,19 +156,39 @@ fn effectList(c: borrow mut Checker, attribute: u32) -> Result<u32, AllocError> 
 
 /// A callable type's effect list as a declared bound (BoundOf): none for the default, every effect.
 fn boundOf(c: borrow Checker, callable: u32) -> u32 {
-    let effects = c.types.info(callable).effects;
+    let effects = c.types.info(callable).effects & maskEffects();
     return if (effects == allEffects()) none() else effects;
 }
 
-/// The effect list of a function type's attributes (ResolveFunctionType's loop), or allEffects without one.
-fn functionTypeEffects(c: borrow mut Checker, attributes: Range) -> Result<u32, AllocError> {
+/// Holds `function` to what its callable type says of a call: its effect list, and `@neverPanics` (§36.3).
+fn boundBy(c: borrow mut Checker, function: u32, callable: u32) {
+    c.hir.functions[function as usize].declaredEffects = boundOf(c, callable);
+    if ((c.types.info(callable).effects & neverPanicsFlag()) != 0) {
+        c.hir.functions[function as usize].neverPanics = true;
+        c.hir.functions[function as usize].neverPanicsByType = true;
+    }
+}
+
+/// The effect list of a function type's attributes (ResolveFunctionType's loop), or `usual` without one; and
+/// neverPanicsFlag() for `@neverPanics`.
+fn functionTypeEffects(c: borrow mut Checker, attributes: Range, usual: u32) -> Result<u32, AllocError> {
     var known = Vector<u32>.create();
-    let words = "effects builder";
+    let words = "effects builder neverPanics";
     knownAttributes(c, attributes, "a function type", words, mut known)?;
     let builderAllowed = c.builderTypeAllowed;
     c.builderTypeAllowed = false; // not a function type inside this one
-    var effects = allEffects();
+    var effects = usual;
+    var flag: u32 = 0;
     for (attribute in known.view()) {
+        if (sameText(attributeName(c, attribute), "neverPanics")) {
+            flag = neverPanicsFlag();
+            bareNeverPanics(
+                c,
+                attribute,
+                "a function type's '@neverPanics' takes no arguments: every value is held to it",
+            )?;
+            continue;
+        }
         if (sameText(attributeName(c, attribute), "builder")) {
             // ADR 0357 §2.1: only a parameter's function type, where a closure literal is written for it.
             let a = c.front.ast.attributes[attribute as usize];
@@ -183,7 +203,19 @@ fn functionTypeEffects(c: borrow mut Checker, attributes: Range) -> Result<u32, 
         }
         effects = effectList(c, attribute)?;
     }
-    return Ok(effects);
+    return Ok(effects | flag);
+}
+
+/// N0290, saying `what`, for a `@neverPanics` with arguments where a claim has no body to be about.
+fn bareNeverPanics(c: borrow mut Checker, attribute: u32, what: StringView) -> Result<void, AllocError> {
+    let a = c.front.ast.attributes[attribute as usize];
+    if (!a.hasParentheses) {
+        return Ok();
+    }
+    var message = Vector<u8>.create();
+    appendText(mut message, what)?;
+    appendText(mut message, " (type-system.md §32.6)")?;
+    return c.error(invalidAttribute(), a.start, a.end, message);
 }
 
 /// `@effects`, `@context`, `@constant` and `@effectsOf` of a function declaration (ReadEffectAttributes).
@@ -196,13 +228,16 @@ fn readEffectAttributes(c: borrow mut Checker, f: u32, attributes: Slice<u32>) -
         if (sameText(name, "effects")) {
             declared = effectList(c, attribute)?;
         } else if (sameText(name, "neverPanics")) {
-            if (a.hasParentheses) {
+            if (isInterfaceDeclaration(c, f)) {
+                bareNeverPanics(
+                    c,
+                    attribute,
+                    "an interface method's '@neverPanics' takes no arguments: it holds every impl to it",
+                )?;
+            } else if (a.hasParentheses) {
                 readNeverPanicsClaim(c, f, attribute)?;
             }
-            while (c.neverPanicsFunctions.length <= f as usize) {
-                c.neverPanicsFunctions.push(false)?;
-            }
-            c.neverPanicsFunctions[f as usize] = true;
+            declareNeverPanics(c, f)?;
         } else if (sameText(name, "constant")) {
             if (a.hasParentheses) {
                 var message = Vector<u8>.create();
@@ -312,6 +347,18 @@ fn readDropAttributes(c: borrow mut Checker, f: u32) -> Result<void, AllocError>
     return readEffectAttributes(c, f, known.view());
 }
 
+fn declareNeverPanics(c: borrow mut Checker, f: u32) -> Result<void, AllocError> {
+    while (c.neverPanicsFunctions.length <= f as usize) {
+        c.neverPanicsFunctions.push(false)?;
+    }
+    c.neverPanicsFunctions[f as usize] = true;
+    return Ok();
+}
+
+/// Whether the declaration `syntax` is an interface's own method.
+fn isInterfaceDeclaration(c: borrow Checker, syntax: u32) -> bool =>
+    (syntax as usize) < c.interfaceOfMethod.length && c.interfaceOfMethod[syntax as usize] != none();
+
 /// Whether the declaration `syntax` has `@neverPanics` (ADR 0439 §2.1).
 fn declaredNeverPanics(c: borrow Checker, syntax: u32) -> bool =>
     (syntax as usize) < c.neverPanicsFunctions.length && c.neverPanicsFunctions[syntax as usize];
@@ -352,6 +399,13 @@ fn effectAttributesOf(c: borrow Checker, f: u32) -> u32 {
 /// An interface method's effect list bounds every impl of it (InheritEffects, §37.3): an impl method without its own
 /// list takes the interface's, and one with a wider list is N0295.
 fn inheritEffects(c: borrow mut Checker, signature: u32, function: u32) -> Result<void, AllocError> {
+    if (declaredNeverPanics(c, signature)) {
+        // The interface's `@neverPanics` (§37.3): the impl's method is held to it, whether it says so or not.
+        declareNeverPanics(c, function)?;
+        if (!containsU32(c.neverPanicsByInterface, function)) {
+            c.neverPanicsByInterface.push(function)?;
+        }
+    }
     let bound = effectAttributesOf(c, signature);
     if (bound == none() || c.effectAttributes[bound as usize].declared == none()) {
         return Ok();
@@ -896,7 +950,11 @@ fn finishFunctionFacts(c: borrow mut Checker) -> Result<void, AllocError> {
             c.hir.functions[f].context = c.effectAttributes[attributes as usize].context;
         }
         c.hir.functions[f].isConstant = containsU32(c.constantFunctions, syntax);
-        c.hir.functions[f].neverPanics = declaredNeverPanics(c, syntax);
+        if (declaredNeverPanics(c, syntax)) {
+            c.hir.functions[f].neverPanics = true;
+            c.hir.functions[f].neverPanicsByType = isInterfaceDeclaration(c, syntax) ||
+                containsU32(c.neverPanicsByInterface, syntax);
+        }
         for (k in 0..c.effectsOfAttributes.length) {
             if (c.effectsOfAttributes[k].syntax == syntax) {
                 let attribute = c.effectsOfAttributes[k].attribute;

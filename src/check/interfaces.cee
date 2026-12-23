@@ -136,7 +136,7 @@ fn declareInterface(c: borrow mut Checker, item: u32) -> Result<void, AllocError
     for (k in 0..methods.count) {
         let method = c.front.ast.at(methods, k);
         let attributes = c.front.ast.functions[method as usize].attributes;
-        let words = "effects tracksCaller";
+        let words = "effects tracksCaller neverPanics";
         var known = Vector<u32>.create();
         knownAttributes(c, attributes, "an interface method", words, mut known)?;
         readEffectAttributes(c, method, known.view())?;    // §37.3

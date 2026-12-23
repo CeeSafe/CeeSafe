@@ -88,10 +88,10 @@ the MCP tool, a guide paragraph.
 
 ## Phase 1: code that cannot panic
 
-**State, 2026-12-23.** ADR 0439, accepted. Steps 1 and 2 are built: the attribute, `get` on slices, the trusted claim
-with its place in `ceesafec audit`, and the marks on lib/core and lib/std (type-system.md §32.6). Left: function types and
-interface methods (step 3), the guide's page (step 4; guide/errors.md has a first version), and a real handler that
-carries the bound.
+**State, 2026-12-23.** ADR 0439, accepted. Steps 1 to 3 are built: the attribute, `get` on slices, the trusted claim
+with its place in `ceesafec audit`, the marks on lib/core and lib/std (type-system.md §32.6), and function types and
+interface methods (§36.3, §37.3). Left: the guide's page (step 4; guide/errors.md has a first version), and a real
+handler that carries the bound.
 
 **Why.** A panic aborts the process (OD-5). Servers feel it most: Laravel's findings list "a panic stops the whole
 worker", httpserver isolates requests at a measured cost (its S3 and S17). A caller-side guarantee is cheaper than

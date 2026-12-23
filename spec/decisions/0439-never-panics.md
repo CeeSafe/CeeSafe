@@ -1,7 +1,8 @@
 # ADR 0439 — `@neverPanics`: a function the compiler shows cannot panic
 
 - Status: **Accepted as recommended**, 2026-12-23 (the owner: "I accept ADR 0439 as recommended"): §8's five
-  recommendations are the decisions. Phase 1 of `ASSURANCE_ROADMAP.md`. Built in §5's order; step 1 is §9, step 2 §10.
+  recommendations are the decisions. Phase 1 of `ASSURANCE_ROADMAP.md`. Built in §5's order; step 1 is §9, step 2 §10,
+  step 3 §11.
 - Scope: type-system.md §32 (a new §32.6), §16 (`get` on slices), §28.1 (the attribute), §36.3 and §37.3 (function
   types and interface methods); optimisations.md §2 and §3, whose rules decide what counts; diagnostics.md (one new
   code); profiles.md §3.1, whose `@noPanic` this replaces; tooling.md §14 (`ceesafec audit`); threat-model.md §3; the
@@ -266,7 +267,7 @@ What building it settled, or changed in the text above:
 6. **The oracle of §6 is stronger**: 52 of the 71 `run-fail` programs it covers name the line that panics. With the attribute on
    the function that holds that line, N0374 must be on that line (`tools/never_panics_check.py`). The one program left out stops in a
    `debugAssert`.
-7. **Interface methods** refuse the attribute (N0290) until step 3. An `impl`'s method may have it.
+7. **Interface methods** refused the attribute (N0290) until step 3 (§11). An `impl`'s method may have it.
 
 ## 10. Step 2 as built
 
@@ -302,7 +303,33 @@ lib/std: 1,049 functions, methods and `drop` blocks that the compiler checks, 10
    | `BufferedReader`, `AsyncBufferedReader`, `Streams.copy` | a `Reader` may say it read more than it was asked to |
    | `IoParts.totalLength`, `writeAllVectored`, `sendMsg` | on a 32-bit target the sum of the parts can overflow |
    | compression, AES, ChaCha20-Poly1305, PBKDF2 | not read closely enough to claim |
-   | the iterator chains (`filter`, `map`, `any`, `fold`), a `$"…"` given to a function of the program's own (one written to `Console` or `String.format` qualifies), `TextView`'s defaults, `Any` | they call through a field, `dyn` or an interface's method: step 3 |
+   | the iterator chains (`filter`, `map`, `any`, `fold`), a `$"…"` given to a function of the program's own (one written to `Console` or `String.format` qualifies), `TextView`'s defaults | they call through a field, `dyn` or an interface's method, which a program may give (§11, 6) |
    | the files for devices and desktops (`usb`, `window`, `bluetooth`, `notifications` and the rest) | not looked at |
 
    Adding the attribute later breaks nobody; taking it away does.
+
+## 11. Step 3 as built
+
+`@neverPanics` before `fn` in a function type and on an interface's method (type-system.md §36.3, §37.3).
+
+1. **It is part of the type, beside the effects and not among them.** A type without it is what it was: the same type,
+   the same name in a message and in C. So nothing changes in a program that does not write it.
+2. **What is held to it, and where.** A closure literal in its body; an impl's method and an interface's default in
+   theirs; a named function where it is given, as a call of it there would be.
+3. **An instance is looked at too.** Without a type, what a type argument brings is found by the caller, who knows which
+   function it calls (§2.4). Through a type nobody does. So an instance that is held to the bound by a type is looked at by
+   itself, for what its type arguments bring, and reported where the program made it. That place is never in the
+   library, whose findings are not shown: then it is the declaration of the type argument.
+4. **`@effectsOf`** leaves what a parameter does to the caller (§2.3), and a caller through a type does not know. A
+   function with such a parameter can be given as a type that has the bound only if the parameter's type has it too.
+5. **Faults of steps 1 and 2 found here and fixed**, with cases; no release has them. Two let a panic past the bound: a
+   generic function called with `dyn I` as its type argument hid the call through `dyn`, and one whose type argument
+   takes the method from its interface's default hid what that default does. One refused what is safe: `==` on a type
+   with `@derive(Equal)` that has an optional field, or that another package declares. What `@derive` writes is now
+   looked into in every package, and its own `!`, which is after a null test, does not count. An interface record
+   (tooling.md §4.4.1) therefore leaves those bodies to the check of whoever depends on the package.
+6. **The library.** `Any.typeId` has it, and with it `Downcast`: only lib/core implements `Any` (N0411). No other
+   interface of the library has it, since a program's own `Reader`, `Display`, `Iterator` or `TextView` may panic today.
+   The iterator chains keep a closure of a type without it, and stay without the attribute.
+7. **`dyn fn` types do not convert**, with the bound to without it, as they do not between effect lists (§36.3). §2.6 says a
+   type converts to the same one without it; that holds for `fn` and for `borrow fn`.

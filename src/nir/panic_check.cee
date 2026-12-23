@@ -50,7 +50,8 @@ fn mayDropOther() -> u32 => 24;   // another package's drop block without the at
 fn mayStart() -> u32 => 25;       // a thread or task whose code is not known here
 fn mayReceiveEnum() -> u32 => 26; // an enum value from C
 fn mayBorrowCell() -> u32 => 27;
-fn callsFunction() -> u32 => 40; // these lead on, to `next`
+fn mayBreakRequires() -> u32 => 28; // a call of a function with a `requires` (ADR 0440 §2.5)
+fn callsFunction() -> u32 => 40;    // these lead on, to `next`
 fn dropsValue() -> u32 => 41;
 fn runsClosure() -> u32 => 42;
 
@@ -674,6 +675,11 @@ fn callPanics(
         }
         return Ok();
     }
+    if (!edgesOnly && functionRequires(c, callee)) {
+        // In every build, checked there or not: what is accepted does not depend on it.
+        out.push(panicOp(mayBreakRequires(), none(), callee, none(), span))?;
+        return Ok();
+    }
     if (f.isDynMethod) {
         // In an instance too, if a type argument is what makes it `dyn`: a `dyn fn` is called as itself alone.
         let fromArgument = edgesOnly && c.types.info(f.owner).dynInterface != none() && !isSameCall(
@@ -1191,6 +1197,11 @@ fn appendPanicOp(c: borrow Checker, op: borrow PanicOp, out: borrow mut Vector<u
                 else if (kind == mayCallOther()) ", of another package, which is not declared @neverPanics"
                 else "",
         );
+    }
+    if (kind == mayBreakRequires()) {
+        appendText(out, "calls ")?;
+        appendDescribedFunction(c, op.function, out)?;
+        return appendText(out, ", whose 'requires' is not shown to hold here (type-system.md §44.4)");
     }
     if (kind == runsClosure()) {
         appendText(out, "runs the closure ")?;

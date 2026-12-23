@@ -187,10 +187,16 @@ fn statementFinding(
     return found;
 }
 
-fn appendDebugAssertStart(message: borrow mut Vector<u8>) -> Result<void, AllocError> =>
+fn appendDebugAssertStart(kind: AssertionKind, message: borrow mut Vector<u8>) -> Result<void, AllocError> =>
     appendText(
         message,
-        "'debugAssert' must not change what exists before it, since release builds leave it out (ADR 0087 §2.5): this ",
+        match (kind) {
+            AssertionKind.Debug =>
+                "'debugAssert' must not change what exists before it, since release builds leave it out (ADR 0087 §2.5): this ",
+            AssertionKind.Requires =>
+                "a 'requires' must not change anything, since a build may leave it out (type-system.md §44.1): this ",
+            _ => "an 'ensures' must not change anything, since a build may leave it out (type-system.md §44.1): this ",
+        },
     );
 
 fn reportDebugAssert(
@@ -214,9 +220,10 @@ fn appendFinding(
     n: borrow NirProgram,
     function: u32,
     found: DebugFinding,
+    kind: AssertionKind,
     message: borrow mut Vector<u8>,
 ) -> Result<void, AllocError> {
-    appendDebugAssertStart(message)?;
+    appendDebugAssertStart(kind, message)?;
     appendText(
         message,
         if (found.what == 1) "assigns "
@@ -230,7 +237,11 @@ fn appendFinding(
     } else {
         appendText(message, "a value")?;
     }
-    return appendText(message, ", which exists before the call");
+    let isDebug = match (kind) {
+        AssertionKind.Debug => true,
+        _ => false,
+    };
+    return appendText(message, if (isDebug) ", which exists before the call" else ", which is not the clause's own");
 }
 
 /// N0360 for each `debugAssert` of NIR function `only` that moves a place declared before it, when the move checker
@@ -255,7 +266,7 @@ fn checkDebugAssertMoves(c: borrow mut Checker, n: borrow NirProgram, only: u32)
                 let s = n.functions[function as usize].blocks[position].statements[i];
                 let found = statementFinding(c, n, d, n.functions[function as usize].locals, s);
                 if (found.what == 3) {
-                    appendFinding(c, n, function, found, mut message)?;
+                    appendFinding(c, n, function, found, d.kind, mut message)?;
                     break;
                 }
             }
@@ -292,7 +303,7 @@ fn checkDebugAsserts(c: borrow mut Checker, n: borrow NirProgram, e: borrow mut 
                 let s = n.functions[function as usize].blocks[position].statements[i];
                 let found = statementFinding(c, n, d, n.functions[function as usize].locals, s);
                 if (found.what != 0) {
-                    appendFinding(c, n, function, found, mut message)?;
+                    appendFinding(c, n, function, found, d.kind, mut message)?;
                     break;
                 }
                 var ops = Vector<EffectOp>.create();
@@ -300,7 +311,7 @@ fn checkDebugAsserts(c: borrow mut Checker, n: borrow NirProgram, e: borrow mut 
                 writeOperations(c, n, e, s, mut ops)?;
                 for (op in ops.view()) {
                     if ((op.effects & writeEffect()) != 0) {
-                        appendDebugAssertStart(mut message)?;
+                        appendDebugAssertStart(d.kind, mut message)?;
                         explainOp(c, e, op, writeEffect(), mut message)?;
                         break;
                     }
@@ -313,11 +324,11 @@ fn checkDebugAsserts(c: borrow mut Checker, n: borrow NirProgram, e: borrow mut 
                 let terminator = n.functions[function as usize].blocks[position].terminator;
                 match (n.terminators[terminator as usize]) {
                     NirTerminator.Return(_) => {
-                        appendDebugAssertStart(mut message)?;
+                        appendDebugAssertStart(d.kind, mut message)?;
                         appendText(mut message, "leaves the function ('?' or 'return')")?;
                     }
                     NirTerminator.Exit(_) => {
-                        appendDebugAssertStart(mut message)?;
+                        appendDebugAssertStart(d.kind, mut message)?;
                         appendText(mut message, "exits the process")?;
                     }
                     _ => {}
@@ -328,7 +339,7 @@ fn checkDebugAsserts(c: borrow mut Checker, n: borrow NirProgram, e: borrow mut 
                 // `continue` would change the control flow when release builds leave it out.
                 for (target in n.functions[function as usize].blocks[position].successors.view()) {
                     if (target + 1 != d.firstBlock && (target < d.firstBlock || target >= d.endBlock)) {
-                        appendDebugAssertStart(mut message)?;
+                        appendDebugAssertStart(d.kind, mut message)?;
                         appendText(mut message, "leaves the assertion ('break' or 'continue')")?;
                         break;
                     }

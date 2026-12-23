@@ -139,10 +139,22 @@ struct NirDebugAssert {
     hirLocals: u32;
     file: u32;
     span: Span;
+    kind: AssertionKind; // a `debugAssert`, or a contract's clause (ADR 0440)
 }
 
-/// The C macro under which `debugAssert` is compiled (ADR 0087 §2.5).
+/// The C macro under which `debugAssert` is compiled (ADR 0087 §2.5), and `ensures` with it (ADR 0440 §2.2).
 fn debugAssertMacro() -> StringView => "CEE_DEBUG_ASSERTIONS";
+
+/// The C macro under which `requires` is compiled (ADR 0440 §2.2): also in a build whose manifest asks for it.
+fn requiresMacro() -> StringView => "CEE_CHECK_REQUIRES";
+
+fn isRequiresKind(kind: AssertionKind) -> bool => match (kind) {
+    AssertionKind.Requires => true,
+    _ => false,
+};
+
+fn assertionMacro(kind: AssertionKind) -> StringView =>
+    if (isRequiresKind(kind)) requiresMacro() else debugAssertMacro();
 
 struct NirProgram {
     functions: Vector<NirFunction>;

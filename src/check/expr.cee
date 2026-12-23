@@ -1352,6 +1352,9 @@ fn synthCall(
     span: Span,
 ) -> Result<u32, AllocError> {
     let calleeSpan = c.front.ast.exprSpans[callee as usize];
+    if (isOldCall(c, callee)) {
+        return checkOld(c, arguments, expected, span); // ADR 0440 §2.1
+    }
     if (isFormatCall(c, callee, arguments)?) {
         return checkFormat(c, callee, arguments, span); // ADR 0350
     }

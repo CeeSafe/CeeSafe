@@ -324,6 +324,7 @@ struct Checker {
     anyTemplate: u32;                 // lib/core's `impl<T> Any for T` (c.implTemplates), or none before it is read
     /// The calls of `@tracksCaller` functions (ADR 0389 §2.2), each given its location once the bodies are checked.
     callSites: Vector<CallSite>;
+    clause: ClauseContext; // the contract's clause being checked (ADR 0440)
     /// `functionName(f)` is reading its argument (ADR 0389 §2.3): a function is named, not made a value.
     namingFunction: bool;
     /// The functions that stand for a `@tracksCaller` function named as a value (trackedFunctionValue).

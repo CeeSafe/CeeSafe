@@ -6,7 +6,8 @@ and the corpus runner proves it by running them. So with `@neverPanics` written 
 N0374 must name that line; and with it on `main`, the program must be refused. The script writes the attribute and
 asks. It has no list of what panics, so a way to panic that the check forgets shows here.
 
-EXEMPT names the programs that stop in a way §32.6 says the attribute does not cover, each with its reason.
+EXEMPT names the programs that stop in a way §32.6 says the attribute does not cover, each with its reason; ELSEWHERE
+those whose panic names another line than the operation that is refused.
 
     python3 tools/never_panics_check.py --compiler out/ceesafec
 """
@@ -27,6 +28,11 @@ MAIN = re.compile(r"^(?:public )?(?:async )?fn main\(")
 PANIC = re.compile(r"// expect-panic")
 EXEMPT: dict[str, str] = {
     "debug-assert-failed.cee": "a debugAssert, which a release build leaves out",
+}
+# Programs that must be refused as any other, but not at the line the panic names, each with its reason.
+ELSEWHERE: dict[str, str] = {
+    "adr0440-ensures.cee": "the line is an `ensures`, which does not count (§44.4); the function's sums are refused",
+    "adr0440-requires-value.cee": "the line is where the value was made (§44.3); the calls are refused",
 }
 
 
@@ -66,6 +72,10 @@ def ask(compiler: str, path: pathlib.Path, folder: str) -> tuple[str, bool, str]
             if holder < 0:
                 return path.name, False, f"no function holds line {panic + 1}"
             covered, codes = lines_refused(compiler, path.name, lines, holder, folder)
+            if path.name in ELSEWHERE:
+                if codes != {"N0374"} or panic in covered:
+                    return path.name, False, f"not refused elsewhere than line {panic + 1}: {sorted(codes)}"
+                continue
             if (panic not in covered) != exempt:
                 return path.name, True, (f"line {panic + 1} panics; with @neverPanics on the function at line "
                                          f"{holder + 1}, N0374 is at {sorted(i + 1 for i in covered)} ({sorted(codes)})")

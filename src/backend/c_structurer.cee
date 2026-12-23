@@ -1011,6 +1011,7 @@ fn printTree(
         } else if (node.kind == nodeIf() && isCfgText(s.texts[node.text as usize].view())) {
             // `if (cfg("X"))` (ADR 0080 §3.3): only the builds where X holds compile the then-part.
             mapTo(e, c, n, sources, node.start, node.end);
+            endPendingLabel(e)?;
             e.t("#if ")?;
             let condition = s.texts[node.text as usize].view();
             appendCfgTest(mut e.buf, condition[1..])?;

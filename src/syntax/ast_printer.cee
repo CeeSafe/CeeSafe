@@ -307,6 +307,16 @@ struct AstPrinter {
             this.typeText(ast, symbols, f.returnType)?;
             this.text(")")?;
         }
+        for (k in 0..f.clauses.count) {
+            let clause = ast.clauses[ast.at(f.clauses, k) as usize]; // ADR 0440
+            this.text(if (clause.isEnsures) " (ensures " else " (requires ")?;
+            this.expr(ast, symbols, clause.condition)?;
+            if (clause.message != none()) {
+                this.text(" ")?;
+                this.expr(ast, symbols, clause.message)?;
+            }
+            this.text(")")?;
+        }
         this.close()?;
         this.indent += 1;
         if (f.body != none()) {

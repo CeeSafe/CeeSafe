@@ -1,0 +1,11 @@
+// An `ensures` is checked when the function returns: a parameter the body has moved is gone (type-system.md §44.2).
+fn count(v: Vector<u32>) -> usize
+    ensures (v.length == result) // error[N0250]
+{
+    let w = v;
+    return w.length;
+}
+
+fn main() {
+    let n = count(Vector<u32>.create());
+}

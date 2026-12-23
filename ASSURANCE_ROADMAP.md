@@ -127,7 +127,7 @@ lib/std annotated; one real handler (httpserver's static file handler or CeeSafe
 
 ## Phase 2: contracts, executable first
 
-**State, 2026-12-24.** ADR 0440, accepted, decides 2a, 2b and 2c; nothing is built yet. It differs from 2c's second point: a
+**State, 2026-12-24.** ADR 0440, accepted, decides 2a, 2b and 2c; its step 1 is built (`requires`, `ensures`, `old`: type-system.md §44). It differs from 2c's second point: a
 function's own `requires` may remove its bounds check only in a build that checks the `requires`, since a wrong call
 would otherwise read out of bounds.
 

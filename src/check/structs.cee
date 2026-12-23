@@ -416,6 +416,7 @@ fn resolveStructPart(c: borrow mut Checker, index: u32, fields: bool, functions:
             returnType: none(),
             body: s.dropBlock,
             expressionBody: none(),
+            clauses: emptyRange(),
             typeParameters: emptyRange(),
             regionParameters: emptyRange(),
             isUnsafe: false,

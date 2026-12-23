@@ -1689,6 +1689,12 @@ fn compileFiles(
         // `--out-of-memory` is the root package's setting, or the files' given alone (ADR 0261 §2.1).
         packages[0].outOfMemoryPanic = options.outOfMemory == 2;
     }
+    if (packages.length > 0) {
+        // Each `requires` is checked where `debugAssert` is, and in any build the root's manifest asks for it in;
+        // `--no-debug-assertions` turns it off everywhere (ADR 0440 §2.2).
+        let debugging = options.debugAssertions == 1 || options.debug || options.testing || options.running;
+        packages[0].checksRequires = options.debugAssertions != 2 && (debugging || packages[0].checksRequires);
+    }
     if (options.running) {
         // The interpreter runs hosted code with floats (Program.Run's compilation).
         options.freestanding = false;

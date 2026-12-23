@@ -40,6 +40,7 @@ struct FmtContinuation {
     priority: u32;
     authorBroken: bool;
     broken: bool;
+    always: bool;   // broken whatever fits and whatever the author wrote: a function's clause (ADR 0440)
     elseChain: u32; // the `if` expression chain whose `else`s break together (an index into `elseChains`), or none
 }
 
@@ -186,6 +187,14 @@ struct FmtLayout {
         return Ok();
     }
 
+    /// Tokens `first` to `last` on lines of their own, one level in, whatever fits: a function's clause (ADR 0440).
+    fn addBroken(borrow mut this, first: u32, last: u32) -> Result<void, AllocError> {
+        this.addContinuation(first, true, last, priorityFunctionBody())?;
+        let index = this.continuations.length - 1;
+        this.continuations[index].always = true;
+        return Ok();
+    }
+
     fn addContinuation(
         borrow mut this,
         token: u32,
@@ -202,6 +211,7 @@ struct FmtLayout {
                 authorBroken: false,
                 broken: false,
                 elseChain: none(),
+                always: false,
             },
         )?;
         return Ok();
@@ -721,12 +731,33 @@ fn fmtWalkFunction(l: borrow mut FmtLayout, ast: borrow Ast, f: u32, inInterface
     if (function.returnType != none()) {
         fmtWalkType(l, ast, function.returnType)?;
     }
+    // Each clause has a line of its own, one level in, and the body then begins a line (ADR 0440).
+    for (k in 0..function.clauses.count) {
+        let clause = ast.clauses[ast.at(function.clauses, k) as usize];
+        let first = l.first(clause.start);
+        let last = l.last(clause.end);
+        l.addBroken(first, last)?;
+        fmtWalkExpr(l, ast, clause.condition)?;
+        if (clause.message != none()) {
+            fmtWalkExpr(l, ast, clause.message)?;
+        }
+    }
+    if (function.clauses.count > 0 && function.body != none()) {
+        let brace = stmtFirst(l, ast, function.body);
+        l.keptBreaks.push(brace)?;
+    } else if (function.clauses.count > 0 && function.expressionBody != none()) {
+        let arrow = exprFirst(l, ast, function.expressionBody) - 1;
+        let last = exprLast(l, ast, function.expressionBody);
+        l.addBroken(arrow, last)?;
+    }
     if (function.body != none()) {
         fmtWalkBlock(l, ast, function.body)?;
     } else if (function.expressionBody != none()) {
-        let first = exprFirst(l, ast, function.expressionBody);
-        let last = exprLast(l, ast, function.expressionBody);
-        l.addContinuation(first - 1, false, last, priorityFunctionBody())?;
+        if (function.clauses.count == 0) {
+            let first = exprFirst(l, ast, function.expressionBody);
+            let last = exprLast(l, ast, function.expressionBody);
+            l.addContinuation(first - 1, false, last, priorityFunctionBody())?;
+        }
         fmtWalkExpr(l, ast, function.expressionBody)?;
     }
     return Ok();
@@ -2256,7 +2287,7 @@ fn layOut(
         let token = l.continuations[k].token as i64;
         let broken = l.newlineBetween(token, token + 1) || l.newlineBetween(token - 1, token);
         l.continuations[k].authorBroken = broken;
-        l.continuations[k].broken = broken;
+        l.continuations[k].broken = broken || l.continuations[k].always;
     }
     loop {
         let lines = renderLines(mut l)?;

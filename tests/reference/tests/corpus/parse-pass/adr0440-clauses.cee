@@ -1,0 +1,9 @@
+// `requires` and `ensures` after the result type (ADR 0440); elsewhere, and as names, both are identifiers.
+fn half(n: u32) -> u32
+    requires (n > 0, "positive")
+    ensures (result < n)
+    => n / 2;
+
+fn requires(ensures: u32) -> u32 {
+    return ensures;
+}

@@ -1,0 +1,72 @@
+// option: debug-assertions
+// `requires` and `ensures` (ADR 0440, type-system.md §44) that hold, checked in both the build and the interpreter: on
+// methods and functions, with `result` and `old`, at a `return`, a `?` and the end of a body, on an optional's pattern.
+// The two words, `result` and `old` stay ordinary names everywhere else.
+struct Ring {
+    items: Vector<u32>;
+    head: usize;
+
+    public fn length(borrow this) -> usize => this.items.length;
+
+    /// The element `at` places after the first.
+    fn at(borrow this, at: usize) -> u32
+        requires (at < this.length(), "past the last element")
+        ensures (result == this.items[(this.head + at) % this.items.length])
+    {
+        return this.items[(this.head + at) % this.items.length];
+    }
+
+    fn add(borrow mut this, value: u32)
+        ensures (this.length() == old(this.length()) + 1)
+        ensures (this.items[this.length() - 1] == value)
+    {
+        this.items.push(value)!;
+    }
+}
+
+fn first(v: Slice<u32>) -> borrow u32
+    requires (v.length > 0)
+    ensures (*result == v[0])
+    => borrow v[0];
+
+fn parse(n: u32) -> Result<u32, u32>
+    ensures (result.isOk() == (n < 10))
+{
+    let m = check(n)?;
+    return Ok(m);
+}
+
+fn check(n: u32) -> Result<u32, u32> => if (n < 10) Ok(n) else Err(n);
+
+fn make(n: usize) -> Vector<u32>
+    requires (n < 100)
+    ensures (result.length == n)
+{
+    var v = Vector<u32>.create();
+    for (i in 0..n) {
+        v.push(7)!;
+    }
+    return v;
+}
+
+fn count<T>(v: Slice<T>) -> usize
+    requires (v.length > 0)
+    ensures (result == v.length)
+    => v.length;
+
+fn requires(ensures: u32) -> u32 => ensures;
+
+fn main() {
+    var r = Ring { items: Vector<u32>.create(), head: 0 };
+    r.add(4);
+    r.add(5);
+    let a = r.at(1);
+    let v = make(3);
+    let b = *first(v.view());
+    let c = parse(3).isOk();
+    let d = parse(30).isOk();
+    let result = requires(9);
+    let old = count(v.view()) + count([true, false][..]);
+    Console.writeLine($"{a} {b} {c} {d} {result} {old}");
+}
+// expect-stdout: 5 7 true false 9 5

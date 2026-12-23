@@ -205,8 +205,9 @@ Visibility = 'public' | 'internal' | 'private'
 ### Functions
 
 ```text
-FunctionDecl = 'unsafe'? 'async'? 'fn' Identifier TypeParams? '(' ParamList? ')' ('->' Type)? FunctionBody
+FunctionDecl = 'unsafe'? 'async'? 'fn' Identifier TypeParams? '(' ParamList? ')' ('->' Type)? Clause* FunctionBody
                                             (* 'unsafe': M8a; 'async': L1, type-system.md §40, ADR 0031 *)
+Clause       = ('requires' | 'ensures') '(' Expr (',' Expr)? ')'   (* ADR 0440; type-system.md §44 *)
 ParamList    = (Receiver | Param) (',' Param)* ','?
 Receiver     = ('borrow' 'mut'?)? 'this'   (* M2a: by value; M2b: reference receivers *)
 Param        = Identifier ':' Type ('=' Expr)?   (* a default: ADR 0428, type-system.md §8 *)

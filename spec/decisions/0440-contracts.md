@@ -165,3 +165,22 @@ Each step can be released. The spike of 2d, a model checker over the generated C
 6. **First, two gaps of ADR 0439 §12?** The length of a field is not tracked, and text has no `range`. The first
    decides how much §2.5, 2 can show, since a method's condition is nearly always about `this`. *Recommended:* yes,
    both, as a small ADR of their own before step 3.
+
+## 8. Step 1 as built
+
+`requires` and `ensures` on functions and methods, `result` and `old`, the caller's place, and the manifest's key.
+type-system.md §44 is the rule. What the proposal left open, or said otherwise:
+
+1. **`old` is kept after the `requires` are checked**, so that `old(this.items[at])` may rely on them. It sees the
+   parameters alone.
+2. **An async function checks its `requires` when its task starts.** §2.2 says "when it is called and not when it is
+   first awaited". A call runs nothing until it is awaited, run or spawned, and is no value that could be kept
+   (type-system.md §40.1), so the two are one moment.
+3. **The message is a string literal**, since it is part of the signature.
+4. **`@neverPanics`**: of §2.5's second point, the refusal is built, and what the facts show is step 3's. Until then
+   each call of a function with a `requires` is refused there. No library function has one yet, so nobody loses a call.
+5. **§2.5's third point holds by construction**: a clause is checked in blocks of its own that a build leaves out, so
+   nothing after them learns from it. The test for it is `run-fail/adr0440-off-index.cee`.
+6. **`@test` and `@constant` functions** take no clause either.
+7. **Found on the way**: with `-g`, two `debugAssert`s in a row in an async function gave C that did not compile, since
+   a label shared a line with `#if`. Fixed (`run-pass/debug-assert-async.cee`).

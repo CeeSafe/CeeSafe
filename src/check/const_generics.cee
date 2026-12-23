@@ -200,6 +200,7 @@ fn constAccessor(c: borrow mut Checker, typ: u32, symbol: u32, span: Span) -> Re
         returnType: none(),
         body: none(),
         expressionBody: none(),
+        clauses: emptyRange(),
         typeParameters: emptyRange(),
         regionParameters: emptyRange(),
         isUnsafe: false,

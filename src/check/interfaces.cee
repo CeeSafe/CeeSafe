@@ -1111,6 +1111,7 @@ fn implementFor(
             inheritEffects(c, signature, f)?;
             checkTracksCaller(c, f, known.view(), true)?; // ADR 0389 §2.2
             checkImplTracksCaller(c, signature, f)?;
+            checkImplClauses(c, f)?;
         }
         if (c.types.is(forType, TypeKind.Integer) && integerMethod(c.name(id.symbol)) != none()) {
             var message = Vector<u8>.create();

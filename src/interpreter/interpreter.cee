@@ -1106,9 +1106,10 @@ fn runActivations(
             NirTerminator.Branch(condition, thenBlock, elseBlock) => {
                 let value = operand(it, c, n, mut stack[top].frame, condition)?;
                 var taken = if (value.bits(0, 1)? != 0) thenBlock else elseBlock;
+                let guard = n.functions[f as usize].blocks[block as usize].branchCfg.view();
                 if (!it.options.debugAssertions &&
-                    sameText(n.functions[f as usize].blocks[block as usize].branchCfg.view(), debugAssertMacro())) {
-                    taken = elseBlock; // `debugAssert` with debug assertions off (ADR 0087 §2.5)
+                    (sameText(guard, debugAssertMacro()) || sameText(guard, requiresMacro()))) {
+                    taken = elseBlock; // `debugAssert` or a clause with debug assertions off (ADR 0087 §2.5, ADR 0440)
                 }
                 match (hostTargetHolds(n.functions[f as usize].blocks[block as usize].branchCfg.view())) {
                     // A target condition (ADR 0179) is the host's: the interpreter runs the program here.

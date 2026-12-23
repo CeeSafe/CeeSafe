@@ -63,6 +63,10 @@ function, field, parameter, local or loop variable (`schema.drop("users")`, `que
 `column.using(e)`, `let own = 1;`). After `struct`, `enum`, `interface`, `type` and `namespace` they stay keywords,
 so no item is named by them (N0100). The other keywords stay reserved.
 
+`requires` and `ensures` (ADR 0440) are **contextual** too: each begins a clause only between a function's result type
+(or its parameters) and its body, where `(` follows it. `result` and `old` are no keywords at all: they have a meaning
+in an `ensures` (type-system.md §44.2). Everywhere else all four are identifiers.
+
 `class` (ADR 0195 §2.3) is **contextual** too: at the start of an item, followed by an identifier (`class Foo { … }`),
 it is N0101 "CeeSafe has no classes: declare a 'struct' (behind 'Box' for a value with identity; language-spec.md
 Ex4)"; everywhere else it is an identifier, so `class: StorageClass` is a field and `class` a parameter or local.
@@ -219,8 +223,9 @@ EnumDecl   = 'enum' Identifier TypeParams? '{' (Variant (',' Variant)* ','?)? '}
 Variant    = ('@' 'from')? Identifier ('(' Type (',' Type)* ','? ')')?   (* `@from`: ADR 0075 §2.3 *)
 Visibility = 'public' | 'internal' | 'private'
 
-FunctionDecl = 'unsafe'? 'async'? 'fn' Identifier TypeParams? '(' ParamList? ')' ('->' Type)? FunctionBody
+FunctionDecl = 'unsafe'? 'async'? 'fn' Identifier TypeParams? '(' ParamList? ')' ('->' Type)? Clause* FunctionBody
                                             (* 'unsafe': M8a; 'async': L1, type-system.md §40, ADR 0031 *)
+Clause       = ('requires' | 'ensures') '(' Expr (',' Expr)? ')'   (* ADR 0440; type-system.md §44 *)
 ParamList    = (Receiver | Param) (',' Param)* ','?
 Receiver     = ('borrow' 'mut'?)? 'this'   (* M2a: by value; M2b: reference receivers *)
 Param        = Identifier ':' Type ('=' Expr)?   (* a default: ADR 0428, type-system.md §8 *)

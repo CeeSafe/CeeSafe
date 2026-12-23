@@ -363,6 +363,7 @@ fn checkProgramWith(
         typeIds: Vector<TypeIdEntry>.create(),
         anyTemplate: none(),
         callSites: Vector<CallSite>.create(),
+        clause: noClause(),
         namingFunction: false,
         trackedValues: Vector<u32>.create(),
     };
@@ -978,8 +979,12 @@ fn declareFunctionCore(c: borrow mut Checker, f: u32, owner: u32, environment: R
         let local = c.hir.addLocal(function, id.symbol, t, false, true, id.start, id.end)?;
         c.hir.functions[function as usize].parameters.push(local)?;
     }
+    checkClausePlace(c, f, owner != none(), !c.registerNext)?;
     if (!decl.isExtern && hasAttributeNamed(c, decl.attributes, "tracksCaller")) {
         declareCallerParameter(c, function)?; // ADR 0389 §2.2
+        c.hir.functions[function as usize].passesCaller = true;
+    } else if (!decl.isExtern && c.registerNext && locatesRequires(c) && hasRequires(c, f)) {
+        declareCallerParameter(c, function)?; // ADR 0440 §2.2
     }
     resolveFlows(c, f, function, owner)?;
     return Ok(function);

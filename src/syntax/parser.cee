@@ -877,6 +877,7 @@ struct Parser {
         this.expect(TokenKind.CloseParen)?;
 
         let returnType = if (this.eat(TokenKind.Arrow)) this.parseResultType()? else none();
+        let clauses = this.parseClauses()?;
 
         var body = none();
         var expressionBody = none();
@@ -904,6 +905,7 @@ struct Parser {
             receiverEnd: receiverEnd,
             parameters: parameterRange,
             returnType: returnType,
+            clauses: clauses,
             body: body,
             expressionBody: expressionBody,
             typeParameters: split.types,
@@ -919,6 +921,36 @@ struct Parser {
             end: this.endFrom(start),
         })?;
         return Ok(truncate<u32>(this.front.ast.functions.length - 1));
+    }
+
+    /// `requires (…)` and `ensures (…)` between a function's result type and its body (ADR 0440 §2.1). Both words are
+    /// contextual: they are keywords here alone, where nothing else can stand.
+    fn parseClauses(borrow mut this) -> Result<Range, AllocError> {
+        var clauses = Vector<u32>.create();
+        while (this.at(TokenKind.Identifier) && this.peekIs(1, TokenKind.OpenParen)) {
+            let isEnsures = this.nameIs(this.current(), "ensures");
+            if (!isEnsures && !this.nameIs(this.current(), "requires")) {
+                break;
+            }
+            let start = this.current().start;
+            this.advance();
+            this.expect(TokenKind.OpenParen)?;
+            let condition = this.parseExpr()?;
+            let message = if (this.eat(TokenKind.Comma) && !this.at(TokenKind.CloseParen)) this.parseExpr()?
+                else none();
+            this.expect(TokenKind.CloseParen)?;
+            this.front.ast.clauses.push(
+                Clause {
+                    isEnsures: isEnsures,
+                    condition: condition,
+                    message: message,
+                    start: start,
+                    end: this.endFrom(start),
+                },
+            )?;
+            clauses.push(truncate<u32>(this.front.ast.clauses.length - 1))?;
+        }
+        return this.list(clauses);
     }
 
     fn parseVisibility(borrow mut this) -> Visibility {

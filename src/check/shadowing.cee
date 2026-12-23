@@ -87,6 +87,11 @@ fn shadowFunction(
         let p = front.ast.parameters[front.ast.at(function.parameters, k) as usize];
         shadowBind(front, dependencies, scope, p.name)?;
     }
+    for (k in 0..function.clauses.count) {
+        let clause = front.ast.clauses[front.ast.at(function.clauses, k) as usize]; // ADR 0440
+        shadowExpr(front, dependencies, scope, clause.condition)?;
+        shadowExpr(front, dependencies, scope, clause.message)?;
+    }
     shadowStmt(front, dependencies, scope, function.body)?;
     shadowExpr(front, dependencies, scope, function.expressionBody)?;
     scope.names.truncate(mark);

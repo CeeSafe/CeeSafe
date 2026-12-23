@@ -573,6 +573,7 @@ fn boundConstant(c: borrow mut Checker, typ: u32, name: u32, span: Span) -> Resu
         returnType: none(),
         body: none(),
         expressionBody: none(),
+        clauses: emptyRange(),
         typeParameters: emptyRange(),
         regionParameters: emptyRange(),
         isUnsafe: false,

@@ -1,0 +1,30 @@
+// A `@neverPanics` function calls one with a `requires` only where it is shown to hold (type-system.md §44.4), and what
+// it requires itself does not count, nor what it ensures.
+fn half(n: u32) -> u32
+    requires (n % 2 == 0)
+    => n / 2;
+
+@neverPanics
+fn quarter(n: u32) -> u32 => half(n); // error[N0374]
+
+fn between(n: u32) -> u32 => half(n);
+
+@neverPanics
+fn far(n: u32) -> u32 => between(n); // error[N0374]
+
+@neverPanics
+fn safe(n: u32) -> u32
+    requires (n > 0)
+    ensures (result == n)
+    => n;
+
+@neverPanics
+fn through(f: borrow @neverPanics fn(u32) -> u32) -> u32 => f(1);
+
+fn main() {
+    let a = quarter(4);
+    let b = through(half);           // error[N0374]
+    let c = through((n) => half(n)); // error[N0374]
+    let d = safe(1);
+    let e = far(1);
+}

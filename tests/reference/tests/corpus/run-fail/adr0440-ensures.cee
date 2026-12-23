@@ -1,0 +1,34 @@
+// option: debug-assertions
+// An `ensures` that fails is the function's fault, and names the clause; the local is not dropped before the check.
+struct Noisy {
+    n: u32;
+
+    drop {
+        Console.writeLine("dropped");
+    }
+}
+
+struct Counter {
+    n: u32;
+
+    fn add(borrow mut this, by: u32) -> Result<u32, u32>
+        ensures (this.n == old(this.n) + by) // expect-panic: 'Counter.add' ensures (this.n == old(this.n) + by)
+    {
+        let noisy = Noisy { n: by };
+        this.n += by;
+        let k = refuse(by)?;
+        this.n += k;
+        return Ok(this.n);
+    }
+}
+
+fn refuse(by: u32) -> Result<u32, u32> => if (by > 5) Err(by) else Ok(by);
+
+fn main() {
+    var c = Counter { n: 0 };
+    let a = c.add(9); // left by `?`: the condition holds
+    Console.writeLine("one");
+    let b = c.add(2);
+}
+// expect-stdout: dropped
+// expect-stdout: one

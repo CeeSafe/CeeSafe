@@ -143,6 +143,7 @@ fn copyPackageInfo(p: borrow PackageInfo) -> Result<PackageInfo, AllocError> {
             name: copyBytes(p.name.view())?,
             dependencies: dependencies,
             trusted: p.trusted,
+            checksRequires: p.checksRequires,
             outOfMemoryPanic: p.outOfMemoryPanic,
             library: p.library,
             directory: copyBytes(p.directory.view())?,

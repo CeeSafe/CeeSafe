@@ -114,6 +114,51 @@ main.cee:4:5: error[N0360]: 'debugAssert' must not change what exists before it,
 Here, `let last = queue.pop(); debugAssert(last != null);` pops in every build. `assert` is always evaluated, so it
 has no such rule.
 
+## Contracts
+
+What must hold when a function is called, and what holds when it returns, can stand in its signature. `requires` and
+`ensures` are checked where `debugAssert` is, may change nothing either, and cost a release build nothing:
+
+```ceesafe
+struct Account {
+    cents: u64;
+
+    fn take(borrow mut this, amount: u64) -> u64
+        requires (amount <= this.cents, "more than there is")
+        ensures (this.cents + amount == old(this.cents))
+        ensures (result == this.cents)
+    {
+        this.cents -= amount;
+        return this.cents;
+    }
+}
+
+fn main() {
+    var account = Account { cents: 500 };
+    let left = account.take(120);
+    Console.writeLine(left);
+}
+```
+
+```text
+380
+```
+
+In an `ensures`, `result` is what the function returns, and `old(…)` is a value as it was at the call. It is checked at
+every way out, a `?` among them. `ceesafec doc` shows the clauses with the signature, and a caller can test a `requires`
+before the call: it may name only what the caller can.
+
+A `requires` that fails is the caller's mistake, so the panic names the call. `account.take(900)` on line 17 gives:
+
+```text
+ceesafe panic: 'Account.take' requires (amount <= this.cents): more than there is at src/main.cee:17:16
+```
+
+A release build checks none of this. `contracts = "requires"` in the `[package]` of the program's `ceesafe.toml` makes it
+check each `requires`, those of its dependencies too. A clause is never a reason to leave out a bounds check: a wrong
+call that no build checks still stops at the index. What the program must be sure of in every build, it asks
+with `if` or `assert`.
+
 ## When the program panics
 
 A failed check prints the reason and the CeeSafe location, and exits with status 134. Under a debugger, a breakpoint on

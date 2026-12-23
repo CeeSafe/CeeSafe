@@ -36,7 +36,9 @@ fn checkFunctionBody(c: borrow mut Checker, function: u32) -> Result<void, Alloc
         }
     }
     let syntax = c.front.ast.functions[c.hir.functions[function as usize].syntax as usize];
-    enterBuilderFunction(c, function)?; // a `@builder` function's target (ADR 0357 §2.1)
+    var clauses = Vector<u32>.create();
+    checkClauses(c, function, mut clauses)?; // ADR 0440
+    enterBuilderFunction(c, function)?;      // a `@builder` function's target (ADR 0357 §2.1)
     var body = none();
     if (syntax.body != none()) {
         body = checkBlock(c, syntax.body)?;
@@ -55,6 +57,12 @@ fn checkFunctionBody(c: borrow mut Checker, function: u32) -> Result<void, Alloc
         let list = [statement];
         let statements = c.hir.list(list[..])?;
         body = c.hir.addStmt(HirStmt.Block(statements), span.start, span.end)?;
+    }
+    if (clauses.length > 0) {
+        let span = c.hir.stmtSpans[body as usize];
+        clauses.push(body)?;
+        let list = c.hir.list(clauses.view())?;
+        body = c.hir.addStmt(HirStmt.Block(list), span.start, span.end)?;
     }
     c.hir.functions[function as usize].body = body;
     setBuilderState(c, noBuilder());

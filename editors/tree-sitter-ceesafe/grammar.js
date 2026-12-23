@@ -115,7 +115,17 @@ module.exports = grammar({
         optional(field("type_parameters", $.type_parameters)),
         field("parameters", $.parameters),
         optional(seq("->", field("return_type", $._type))),
+        repeat($.contract_clause),
         choice(field("body", $.block), seq("=>", field("body", $._expression), ";"), ";"),
+      ),
+    // `requires (…)` and `ensures (…)` (ADR 0440): words that are names everywhere else.
+    contract_clause: ($) =>
+      seq(
+        field("kind", choice("requires", "ensures")),
+        "(",
+        field("condition", $._expression),
+        optional(seq(",", field("message", $._expression))),
+        ")",
       ),
 
     parameters: ($) =>

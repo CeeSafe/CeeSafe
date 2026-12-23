@@ -6809,7 +6809,7 @@ fn digit(b: u8) -> u32? {
   | `as` to an integer that is narrower on a 32-bit target (ADR 0192) | the value's bounds fit |
   | `truncate` of a float to an integer (§35.5); `abs` of a signed integer | never |
   | `e!` (§17, §22), and the implicit one of `out-of-memory = "panic"` (ADR 0261) | never; the unwrap inside `o ?? x` and `o == p` is after its own test and does not count |
-  | `panic(…)`, `assert(…)` | never. `debugAssert` does not count: release builds leave it out |
+  | `panic(…)`, `assert(…)` | never. `debugAssert` does not count: release builds leave it out. Nor does the function's own `requires` or `ensures` (§44.4) |
   | a scratch frame (§19.6), a vector's `setLength`, a `RefCell`'s borrow that is checked at the call (§41.3) | never |
   | an enum value from C (§28.5): the result of a C function, a parameter of an `@export` or `@callback` function | never |
   | `Async.run`, `Async.runWorkers` (§40.4), which stop a program whose every task is parked | never |
@@ -6827,6 +6827,7 @@ fn digit(b: u8) -> u32? {
   - A call through a closure or function value may panic, unless its type has `@neverPanics` (§36.3), it is a literal
     known there, or it is the function's own `@effectsOf` parameter (§32.5), whose calls are its caller's. One through
     `dyn` may panic unless the interface's method has the attribute (§37.3).
+  - A call of a function with a `requires` (§44) may panic, in every build, checked there or not (§44.4).
   - What `@derive` writes (§28.1) is looked into in every package, like a function of the caller's own: it has no author
     who could promise anything, and it calls what its fields' types have.
 - **Generic functions** are held to their own operations, once, in the generic version. What one does through a type
@@ -9380,3 +9381,84 @@ fn main() {
 Diagnostics: N0411 (an `impl Any` in a program), N0412 (`typeId` of a type that holds loans); N0290 (`@tracksCaller`
 in a wrong place, `Location.caller()` outside a `@tracksCaller` function, an impl and its interface method that
 disagree on it), N0298 (`functionName` of a value).
+
+## 44. Contracts: `requires` and `ensures` (ADR 0440)
+
+A function says what must hold when it is called and what holds when it returns, in its signature, where a caller, the
+documentation and the tools read it. Tests check it. **No clause is ever trusted for memory safety**: a build that
+does not check a clause keeps every check it had.
+
+```ceesafe
+struct Ring {
+    items: Vector<u32>;
+
+    fn length(borrow this) -> usize => this.items.length;
+
+    /// The element `at` places after the first.
+    fn at(borrow this, at: usize) -> u32
+        requires (at < this.length(), "past the last element")
+        ensures (result == this.items[at])
+    {
+        return this.items[at];
+    }
+
+    fn add(borrow mut this, value: u32)
+        ensures (this.length() == old(this.length()) + 1)
+    {
+        this.items.push(value)!;
+    }
+}
+```
+
+### 44.1 Clauses
+
+- **`requires (c)`** and **`ensures (c)`** stand between a function's result type (or its parameters) and its body, any
+  number of each, every `requires` first (**N0375**). `c` is a `bool`. **`requires (c, "text")`** adds a message, a
+  string literal, which a failure shows after the condition.
+- **Where.** On a function or a method, `async` ones among them. Not on a function of an `extern "C"` block, an
+  `@export`, `@callback`, `@test` or `@constant` function or `main`, whose caller or body knows no clause; nor yet on an
+  interface's method. An impl's method may have an `ensures` but not a `requires`: a caller through the interface could
+  not know it. Each is **N0375**.
+- **A condition changes nothing.** It is held to what `debugAssert`'s arguments are (§8, **N0360**): it may read,
+  allocate, and change its own locals.
+- **What it names.** An `ensures` sees what the function's body does before its first statement. A `requires` names only
+  what a caller may, so that a caller can test it first: on a public function of a public type, public items, methods
+  and fields; on one the whole package sees, nothing that is private to its file; on a private one, anything. Else it
+  is **N0375** at the name.
+
+### 44.2 `result` and `old`
+
+- In an `ensures`, **`result`** is the value the function returns, a local that cannot be assigned or moved. A function
+  that returns nothing has none (N0200). A parameter of that name is N0375.
+- **`old(e)`**, in an `ensures` and not in a closure there, is `e` as it was when the function was called, after its
+  `requires` were checked. It sees the parameters, and neither `result` nor what the clause itself binds (N0200). Its
+  type must be Copy and hold no loans (N0375): keep what the condition compares.
+- The parameters are what they are when the function returns. One the body has moved is gone (N0250), and a `borrow mut`
+  one holds what the body left there.
+
+### 44.3 When they are checked
+
+- **`ceesafec test`, the interpreter and `build -g`** check every clause; `--no-debug-assertions` turns that off, and
+  `--debug-assertions` turns it on in any build. A `build` without either checks none, unless the root package's manifest
+  says `contracts = "requires"` (tooling.md §4.1): then it checks each `requires`, in every package.
+- **A `requires`** is checked when the function is called, after the arguments are evaluated, in the order written. If it
+  is false the program panics **at the call**: `'Ring.at' requires (at < this.length()): past the last element at
+  src/main.cee:12:9`. The function gets that place as a `@tracksCaller` one does (§43.5), by a hidden parameter that only
+  a build that checks has. So a function with a `requires` named as a value reports where the value was made. The call
+  is the one written, also in a function with a `requires` of its own; a `@tracksCaller` function passes its caller's on.
+- **An `ensures`** is checked wherever the function returns, by `return`, by `?` or at its end: after the result is made,
+  and before what the function owns is dropped and its deferred statements run. If it is false the program panics at
+  the clause.
+- **An `async fn`** checks its `requires` when its task starts. A call of one runs nothing before that, and is a task that
+  can be neither stored nor passed on (§40.1), so nothing comes between the two.
+
+### 44.4 `@neverPanics`
+
+- In a `@neverPanics` function (§32.6) a call of one with a `requires` is **N0374**: nothing shows yet that the condition
+  holds. That is so in every build, checked or not, so that the build does not decide what is accepted. A function with
+  a `requires`, given where a type has the bound, is N0374 too.
+- The function's own clauses do not count, as `debugAssert` does not. The promise then reads: it does not panic if what
+  it requires holds. (Its `requires` shows nothing in its body yet; ADR 0440 §2.5 is that step.)
+
+Diagnostics: N0375 (a clause in a wrong place or of a wrong form), N0360 (one that changes something), N0374 (a call of
+a function with a `requires` in a `@neverPanics` one).

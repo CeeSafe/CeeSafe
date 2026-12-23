@@ -1,0 +1,11 @@
+// option: debug-assertions
+// A function with a `requires`, named as a value: the caller is where the value was made (ADR 0389 §2.2).
+fn half(n: u32) -> u32
+    requires (n % 2 == 0)
+    => n / 2;
+
+fn main() {
+    let a = half(4);
+    let f = half; // expect-panic: 'half' requires (n % 2 == 0)
+    let b = f(3);
+}

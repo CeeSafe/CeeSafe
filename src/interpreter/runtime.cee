@@ -1005,7 +1005,7 @@ fn builtin(
     if (b == bfAssert()) {
         return Ok(null); // the assertion held (ADR 0075 §2.8)
     }
-    if (b == bfPanic()) {
+    if (b == bfPanic() || b == bfPanicAt()) {
         let op = n.at(arguments, 0);
         var message = Vector<u8>.create();
         match (n.operands[op as usize]) {
@@ -1015,7 +1015,16 @@ fn builtin(
                 message = bytesOf(it, value)?;
             }
         }
-        let location = rvalueLocation(it, c, n, frame, r);
+        var location = rvalueLocation(it, c, n, frame, r);
+        if (b == bfPanicAt()) {
+            // At the caller: a `Location`, whose text, line and column are laid out in that order (ADR 0440 §2.2).
+            let place = argument(it, c, n, mut frame, arguments, 1)?;
+            location = bytesOf(it, place)?;
+            location.push(':')!;
+            appendDecimal(mut location, place.bits(16, 4)?)!;
+            location.push(':')!;
+            appendDecimal(mut location, place.bits(20, 4)?)!;
+        }
         return Err(Stop { kind: 1, message: message, location: location, hasLocation: true, code: 0 });
     }
     if (b == bfSwap()) {

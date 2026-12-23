@@ -54,7 +54,7 @@
 [
   "as" "async" "await" "borrow" "break" "const" "continue" "defer" "drop" "dyn" "else" "enum" "extern" "fn" "for"
   "if" "impl" "import" "in" "interface" "internal" "is" "let" "loop" "match" "move" "mut" "namespace" "private"
-  "public" "region" "return" "static" "struct" "type" "union" "unsafe" "using" "var" "while"
+  "ensures" "public" "region" "requires" "return" "static" "struct" "type" "union" "unsafe" "using" "var" "while"
 ] @keyword
 
 [

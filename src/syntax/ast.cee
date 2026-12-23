@@ -293,6 +293,15 @@ struct Parameter {
     defaultValue: u32; // `= value`, a constant a call may leave out (ADR 0428), or none
 }
 
+/// `requires (condition, "message")` or `ensures (…)` after a function's result type (ADR 0440 §2.1).
+struct Clause {
+    isEnsures: bool;
+    condition: u32;
+    message: u32; // an expression, or none
+    start: u32;
+    end: u32;
+}
+
 struct Function {
     visibility: Visibility;
     name: u32;
@@ -301,6 +310,7 @@ struct Function {
     receiverEnd: u32;
     parameters: Range;   // parameters
     returnType: u32;     // or none
+    clauses: Range;      // of Ast.clauses, by index: `requires` and `ensures`, as written (ADR 0440)
     body: u32;           // a block statement, or none
     expressionBody: u32; // or none
     typeParameters: Range;
@@ -456,6 +466,7 @@ struct Ast {
     attributes: Vector<Attribute>;
     typeParameters: Vector<TypeParameter>;
     parameters: Vector<Parameter>;
+    clauses: Vector<Clause>;
     functions: Vector<Function>;
     fields: Vector<Field>;
     variants: Vector<Variant>;
@@ -511,6 +522,7 @@ struct Ast {
         attributes: Vector<Attribute>.create(),
         typeParameters: Vector<TypeParameter>.create(),
         parameters: Vector<Parameter>.create(),
+        clauses: Vector<Clause>.create(),
         functions: Vector<Function>.create(),
         fields: Vector<Field>.create(),
         variants: Vector<Variant>.create(),

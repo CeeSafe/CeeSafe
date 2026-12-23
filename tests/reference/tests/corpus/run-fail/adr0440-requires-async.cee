@@ -1,0 +1,17 @@
+// option: debug-assertions
+// An async function's `requires` is checked when the task starts, before its first `await`, and names the call.
+async fn wait(n: u32) -> u32
+    requires (n > 0, "a positive count")
+{
+    let _ = await Timer.sleep(1);
+    return n + 1;
+}
+
+async fn both() -> u32 {
+    let a = await wait(1);
+    return a + await wait(0); // expect-panic: 'wait' requires (n > 0): a positive count
+}
+
+fn main() {
+    let x = Async.run(both());
+}

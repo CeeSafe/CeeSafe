@@ -513,6 +513,18 @@ struct AstJson {
         this.flag("variadic", f.variadicStart != none())?;
         this.key("returnType")?;
         this.optionalType(ast, symbols, f.returnType)?;
+        this.key("clauses")?; // ADR 0440
+        this.json.startArray()?;
+        for (k in 0..f.clauses.count) {
+            let clause = ast.clauses[ast.at(f.clauses, k) as usize];
+            this.node(if (clause.isEnsures) "ensures" else "requires", clause.start, clause.end)?;
+            this.key("condition")?;
+            this.expr(ast, symbols, clause.condition)?;
+            this.key("message")?;
+            this.optionalExpr(ast, symbols, clause.message)?;
+            this.end()?;
+        }
+        this.json.endArray()?;
         this.key("body")?;
         this.optionalStmt(ast, symbols, f.body)?;
         this.key("expressionBody")?;

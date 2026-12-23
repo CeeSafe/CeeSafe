@@ -150,6 +150,13 @@ fn braceFunction(c: borrow mut Checker, scope: borrow mut BraceScope, file: u32,
         let p = c.front.ast.parameters[c.front.ast.at(function.parameters, k) as usize];
         scope.names.push(c.front.ast.idents[p.name as usize].symbol)?;
     }
+    for (k in 0..function.clauses.count) {
+        let clause = c.front.ast.clauses[c.front.ast.at(function.clauses, k) as usize]; // ADR 0440
+        braceExpr(c, scope, file, clause.condition)?;
+        if (clause.message != none()) {
+            braceExpr(c, scope, file, clause.message)?;
+        }
+    }
     if (function.body != none()) {
         braceStmt(c, scope, file, function.body)?;
     }

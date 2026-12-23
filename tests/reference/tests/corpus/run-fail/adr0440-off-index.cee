@@ -1,0 +1,13 @@
+// option: no-debug-assertions
+// With the checks off a wrong call still cannot read out of bounds (type-system.md §44.3): the function's own check
+// stays, since no clause is trusted for memory safety.
+fn at(items: Slice<u32>, index: usize) -> u32
+    requires (index < items.length)
+{
+    return items[index]; // expect-panic: index out of bounds
+}
+
+fn main() {
+    let items = [1u32, 2, 3];
+    let a = at(items[..], 3);
+}

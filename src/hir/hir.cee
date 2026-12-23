@@ -266,6 +266,9 @@ struct HirFunction {
     /// `@tracksCaller` (ADR 0389 §2.2): callerLocal is its hidden parameter, the location of the call that invoked
     /// it, made with the declared parameters and listed among them once every body is checked (passCallerLocations).
     tracksCaller: bool;
+    /// It has the attribute: `Location.caller()` reads the location, and a tracked function it calls is given it. A
+    /// function with a `requires` has the parameter too, in a build that checks (ADR 0440 §2.2), and not this.
+    passesCaller: bool;
     callerLocal: u32;  // or none
     exportName: Range; // Hir.text
     /// `@cfg("NAME")` (ADR 0043): the C macro whose builds have the exported symbol; count 0 when every build has it.
@@ -312,13 +315,28 @@ struct HirCfg {
     text: Range;
 }
 
+/// What a conditional check is: a `debugAssert`, or one of a contract's (ADR 0440). `Old` sets the local of an
+/// `old(…)`.
+enum AssertionKind {
+    Debug,
+    Requires,
+    Ensures,
+    Old,
+}
+
 /// `debugAssert(…)` (ADR 0087 §2.5): its BuiltinCall and the function's locals its arguments declare, ids
-/// [firstLocal, endLocal); every other local, and every parameter, existed before the call.
+/// [firstLocal, endLocal); every other local, and every parameter, existed before the call. A contract's clause
+/// (ADR 0440) is one too.
 struct HirDebugAssert {
     expr: u32;
     firstLocal: u32;
     endLocal: u32;
+    kind: AssertionKind;
+    local: u32; // an `ensures`: the local that holds the result, or none; an `old`: the local it sets
 }
+
+/// The name of the local an `old(…)` sets, which no identifier has.
+fn oldLocalName() -> StringView => "0old";
 
 struct HirStatic {
     name: u32;
@@ -533,6 +551,7 @@ struct HirProgram {
             exported: false,
             usesCallerAddress: false,
             tracksCaller: false,
+            passesCaller: false,
             callerLocal: 0xFFFFFFFF,
             exportName: Range { start: 0, count: 0 },
             cfgName: Range { start: 0, count: 0 },

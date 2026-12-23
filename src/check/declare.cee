@@ -195,6 +195,7 @@ fn checkProgramWith(
         interfaces: Vector<InterfaceEntry>.create(),
         impls: Vector<ImplRef>.create(),
         implsReady: false,
+        adopted: Vector<AdoptedMethod>.create(),
         adoptions: Vector<Adoption>.create(),
         registerNext: true,
         genericMethod: false,

@@ -82,8 +82,9 @@ struct PanicRoot {
     package: u32;
     edges: bool;
     target: u32;
-    typ: u32;  // with `target`: the type it is given as
-    file: u32; // where to report it, or none for each operation's own place in `function`
+    typ: u32;      // with `target`: the type it is given as, or none for an adopted method
+    adoption: u32; // the adopted method (Checker.adopted) that `target` is, or none
+    file: u32;     // where to report it, or none for each operation's own place in `function`
     span: Span;
     node: u32;
 }
@@ -250,6 +251,7 @@ fn checkNeverPanics(c: borrow mut Checker, n: borrow NirProgram) -> Result<void,
         }
     }
     namedRoots(c, n, mut roots)?;
+    adoptedRoots(c, mut roots)?;
     if (roots.length == 0) {
         return Ok(); // the common case: nothing asks, nothing is analysed
     }
@@ -328,6 +330,7 @@ fn panicRoot(c: borrow Checker, function: u32, instance: bool) -> PanicRoot {
         edges: instance,
         target: none(),
         typ: none(),
+        adoption: none(),
         file: file,
         span: span,
         node: none(),
@@ -756,15 +759,15 @@ fn isSameCall(c: borrow Checker, n: borrow NirProgram, p: borrow PanicCheck, at:
     return false;
 }
 
-/// Whether `function` is what a type gives an interface: its impl's method, or the interface's own default. For an
-/// instance (a generic method's, an async one's) what it is made from says so.
+/// Whether `function` is what a type gives an interface: its impl's method, its own that an impl adopts, or the
+/// interface's own default. For an instance (a generic method's, an async one's) what it is made from says so.
 fn isInterfaceMethod(c: borrow Checker, function: u32) -> bool {
     var at = function;
     if (c.hir.functions[at as usize].asyncInstanceOf != none()) {
         at = c.hir.functions[at as usize].asyncInstanceOf;
     }
     let f = borrow c.hir.functions[at as usize];
-    if (f.implInterface != none() || f.inheritedDefault) {
+    if (f.implInterface != none() || f.inheritedDefault || isAdopted(c, at)) {
         return true;
     }
     let generic = if (f.genericEntry != none()) c.genericFunctions[f.genericEntry as usize].generic else none();
@@ -1132,7 +1135,10 @@ fn reportPanics(
         }
         reported.push(op.span.start)?;
         var message = Vector<u8>.create();
-        if (root.target != none()) {
+        if (root.adoption != none()) {
+            appendAdoption(c, c.adopted[root.adoption as usize], mut message)?;
+            appendText(mut message, "@neverPanics")?;
+        } else if (root.target != none()) {
             appendDescribedFunction(c, root.target, mut message)?;
             appendText(mut message, " is used as a ")?;
             appendQuotedType(mut message, c, root.typ)?;

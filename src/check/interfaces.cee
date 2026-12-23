@@ -1227,6 +1227,17 @@ struct Adoption {
     file: u32;  // the impl's
 }
 
+/// A type's own method that an impl adopts, as adopted: it is held to the effects and the `@neverPanics` of the
+/// interface's method by the checks that know what it does (adopted_bounds.cee; type-system.md §37.3).
+struct AdoptedMethod {
+    function: u32; // Hir.functions
+    method: u32;   // the interface's method (an Ast.functions index)
+    bound: u32;
+    typ: u32;
+    file: u32; // the impl's
+    span: Span;
+}
+
 /// Does the struct `forType` have a method of its own named `name` that an impl leaving it out adopts (ADR 0349
 /// §2.1)? Then the adoption is recorded and true; its signature is compared with the interface's once the struct's
 /// members are declared: by checkAdoptions for the program's impls, at once for an instance's.
@@ -1346,6 +1357,14 @@ fn checkAdoption(c: borrow mut Checker, a: Adoption) -> Result<void, AllocError>
         let declared = interfaceView(c, a.interfaceEntry, a.method, adopted)?;
         keepInterfaceFlows(c, declared, adopted)?;
     }
+    c.adopted.push(AdoptedMethod {
+        function: adopted,
+        method: a.method,
+        bound: a.bound,
+        typ: a.typ,
+        file: a.file,
+        span: a.span,
+    })?;
     return c.implMethods.push(
         ImplMethod { typ: a.typ, name: a.name, function: adopted, interfaceEntry: a.interfaceEntry },
     );

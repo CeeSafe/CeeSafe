@@ -7885,6 +7885,9 @@ fn main() {
   panic is N0374 there. An impl's method may claim it (`@neverPanics(trusted)`). A call through `dyn I` cannot panic then,
   and may without it. For a generic impl, and a default an impl takes, what the type arguments bring is looked at in
   every instance, whose error is where the program made it.
+- **A type's own method that an impl adopts** (§21.1) is held to the interface's effect list and to its `@neverPanics` as
+  an impl's method is, by what it does: it need not declare them. What breaks one is reported at the impl (**N0295**,
+  **N0374**).
 - **Drop.** Dropping a `Box<dyn I, A>` destroys its value with `T`'s drop glue, then frees it with `A`.
 
 ### 37.4 Representation (c-backend.md §2)

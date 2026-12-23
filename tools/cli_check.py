@@ -15,13 +15,18 @@
 5. `ceesafec doc NAME` (§1.5): a type, a member and a bare member name print their entries of the embedded reference
    with status 0; an unknown name prints `no entry` and a suggestion on standard error with status 1; a `.cee` name
    that is not there is still a file that cannot be read (status 2).
+6. C's `long` (ADR 0438; type-system.md §28.3): for each system `--target` names and for none, the generated C asserts
+   that system's width for `CLong`, and `i64 as CLong` is N0208 where it is 32 bits and accepted where it is 64. The
+   width is clang's own for the system's triple, or the system's documented model where there is no clang.
 
 usage: python3 tools/cli_check.py --compiler out/ceesafec
 """
 
 import argparse
 import os
+import platform
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -269,6 +274,53 @@ def doc_names(compiler, work, problems):
     return len(cases)
 
 
+LONG = """extern "C" { fn labs(n: CLong) -> CLong; }
+/// Safety: `labs` takes any number but the least.
+fn main() { let n = unsafe { labs(-3) }; if (n != 3) { Console.writeLine("wrong"); } }
+"""
+NARROW = "fn main() { let n: i64 = 5; let c = n as CLong; if (c as i64 != n) { Console.writeLine(\"wrong\"); } }\n"
+# --target's name: clang's triple, and the bytes of `long` in the system's documented model (LLP64 or LP64).
+LONGS = {"windows": ("x86_64-pc-windows-msvc", 4), "linux": ("x86_64-unknown-linux-gnu", 8),
+         "macos": ("x86_64-apple-macosx11", 8), "freebsd": ("x86_64-unknown-freebsd", 8),
+         "android": ("x86_64-linux-android25", 8), "ios": ("arm64-apple-ios15", 8)}
+
+
+def long_width(name, work, problems):
+    """The bytes of C's `long` for a system: what clang says, which must be the documented model, or the model."""
+    triple, model = LONGS[name]
+    clang = shutil.which("clang")
+    p = run([clang, f"--target={triple}", "-dM", "-E", "-x", "c", "-"], work) if clang else None
+    said = re.search(r"__SIZEOF_LONG__ (\d+)", p.stdout) if p else None
+    if said and int(said[1]) != model:
+        problems.append(f"C's long: clang says {said[1]} bytes for {triple}, the model {model}")
+    return int(said[1]) if said else model
+
+
+def target_long(compiler, work, problems):
+    write(os.path.join(work, "long.cee"), LONG)
+    write(os.path.join(work, "narrow.cee"), NARROW)
+    host = {"Windows": "windows", "Linux": "linux", "Darwin": "macos", "FreeBSD": "freebsd"}[platform.system()]
+    for name in [None] + sorted(LONGS):
+        width = long_width(name or host, work, problems)
+        option = ["--target", name] if name else []
+        said = " ".join(option) or "no --target"
+        out = os.path.join(work, "c-" + (name or "host"))
+        p = run([compiler, "build"] + option + ["--emit", "c", "-o", out, "long.cee"], work)
+        found = set()
+        for file in os.listdir(out) if p.returncode == 0 else []:
+            if file.endswith(".c") and not file.startswith("ceesafe_rt"):
+                with open(os.path.join(out, file), encoding="utf-8") as f:
+                    found |= set(re.findall(r"_Static_assert\(sizeof\(long\) == (\d+)", f.read()))
+        if found != {str(width)}:
+            problems.append(f"C's long, {said}: the C asserts {sorted(found)}, expected {width}: {p.stderr[:200]}")
+        p = run([compiler, "check"] + option + ["narrow.cee"], work)
+        refused = p.returncode != 0 and "N0208" in p.stdout + p.stderr
+        if refused != (width == 4) or (p.returncode != 0) != refused:
+            problems.append(f"C's long, {said}: `i64 as CLong` {'refused' if p.returncode else 'accepted'}, "
+                            f"with a long of {width} bytes: {(p.stdout + p.stderr)[:200]}")
+    return len(LONGS) + 1
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--compiler", required=True)
@@ -284,9 +336,10 @@ def main():
         rows = option_table(compiler, matrix, spec, problems)
         attempts = allocation_variables(compiler, work, problems)
         names = doc_names(compiler, work, problems)
+        longs = target_long(compiler, os.path.join(work, "long"), problems)
     print(f"cli_check: {cases} commands with nothing to work on, {options} options against the help texts, "
           f"{rows} against tooling.md §12.1, {attempts} failed attempts built and interpreted, "
-          f"{names} doc names; {len(problems)} problems")
+          f"{names} doc names, C's long for {longs} targets; {len(problems)} problems")
     for problem in problems:
         print("  FAIL " + problem)
     sys.exit(1 if problems else 0)

@@ -57,7 +57,7 @@ and the same rules (ADR 0047 §3.1 to §3.4): names and directories are literal,
 - without `--target`, it is the host's, as today: no existing build changes;
 - any other NAME is an error that lists the six.
 
-`--target` names the system and nothing else. It does not choose a C compiler, a sysroot or an architecture: `--cc`
+`--target` names the system and nothing else. (Since ADR 0438, C's `long` is that system's too.) It does not choose a C compiler, a sysroot or an architecture: `--cc`
 and `--cflag` still do, as ADR 0154 has it. It is not recorded in `ceesafe.lock`, and it does not change a package's
 hash (the manifest's text does, and that is unchanged).
 

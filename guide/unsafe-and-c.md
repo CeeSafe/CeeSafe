@@ -587,7 +587,8 @@ async fn readSome(pipe: Pipe, self: *mut void, buffer: *mut u8, length: u32) -> 
 
 `CChar` is C's `char` by value as well as behind a pointer (`b as CChar`, `c as u8`), `CLong` and `CULong` are C's
 `long` and `unsigned long`, an imported struct's member may be an array of pointers, and `AtomicU8` is a byte member C
-changes atomically.
+changes atomically. `CLong` is 32 bits for Windows and 64 on the other 64-bit systems. `--target windows` gives Windows'
+width on any machine, so `ceesafec check --target windows` finds the conversions that lose bits there.
 
 `CU8x16` is a C vector of 16 bytes, which C APIs use for a SIMD register: Hypervisor.framework's
 `hv_simd_fp_uchar16_t`, NEON's `uint8x16_t`. It is passed by value (in a SIMD register) and through pointers, and may

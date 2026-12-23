@@ -354,3 +354,11 @@ What it showed, for later decisions:
 2. **Text has no `range`** (type-system.md §16.5 has it for slices and vectors): a checked `s[a..b]` of a `StringView`
    that gives null off a character boundary. Without it the parser needs its one claim.
 3. **`get` on a slice lends the element**, so `s.get(i) ?? 0` does not type-check where text's `get` does.
+
+### 12.1 Found later: adopted methods
+
+A type's own method that an impl adopts (ADR 0349) was not held to the interface's `@neverPanics`, so a call through `dyn` or
+a bound could panic in a function that may not; and one reached through a generic function's type argument was taken for
+that function's own call. `never_panics_check` found the first when a program of ADR 0440 came to the corpus. The effect
+list had the same gap since ADR 0349 (0.95.90): an `@effects()` method of an interface could sleep. `adopted_bounds.cee` checks
+both at the impl (`check-fail/adr0349-adopted-bounds.cee`). A program that relied on it is now refused.

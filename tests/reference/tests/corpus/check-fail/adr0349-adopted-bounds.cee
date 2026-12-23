@@ -1,0 +1,74 @@
+// A type's own method that an impl adopts is held to what the interface's method declares (type-system.md §37.3): a call
+// through the interface counts on it. The error is at the impl.
+interface Gauge {
+    @effects()
+    fn read(borrow this) -> u32;
+}
+
+interface Meter {
+    @neverPanics
+    fn sum(borrow this, more: u32) -> u32;
+}
+
+interface Plain {
+    fn sum(borrow this, more: u32) -> u32;
+}
+
+struct Dial {
+    base: u32;
+
+    fn read(borrow this) -> u32 {
+        Console.writeLine("read");
+        return this.base;
+    }
+
+    fn sum(borrow this, more: u32) -> u32 => this.base + more;
+}
+
+impl Gauge for Dial {} // error[N0295]
+
+impl Meter for Dial {} // error[N0374]
+
+impl Plain for Dial {}
+
+/// Both of its methods keep the bounds, and say nothing of them.
+struct Fixed {
+    base: u32;
+
+    fn read(borrow this) -> u32 => this.base;
+
+    fn sum(borrow this, more: u32) -> u32 => this.base.wrappingAdd(more);
+}
+
+impl Gauge for Fixed {}
+
+impl Meter for Fixed {}
+
+impl Plain for Fixed {}
+
+/// One for each type it is made for.
+struct Held<T> {
+    value: T;
+
+    fn read(borrow this) -> u32 {
+        let copy = String.from("held")!;
+        return truncate<u32>(copy.length);
+    }
+}
+
+impl<T> Gauge for Held<T> {} // error[N0295]
+
+/// What a generic function calls through its bound is its type argument's, adopted or not.
+@neverPanics
+fn total<P: Plain>(p: borrow P) -> u32 => p.sum(1);
+
+@neverPanics
+fn wrong(d: borrow Dial) -> u32 => total(d); // error[N0374]
+
+@neverPanics
+fn right(f: borrow Fixed) -> u32 => total(f);
+
+fn main() {
+    let held = Held { value: 1u8 };
+    Console.writeLine(held.read());
+}

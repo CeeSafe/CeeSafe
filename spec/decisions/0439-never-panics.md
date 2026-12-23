@@ -2,7 +2,7 @@
 
 - Status: **Accepted as recommended**, 2026-12-23 (the owner: "I accept ADR 0439 as recommended"): §8's five
   recommendations are the decisions. Phase 1 of `ASSURANCE_ROADMAP.md`. Built in §5's order; step 1 is §9, step 2 §10,
-  step 3 §11.
+  step 3 §11, step 4 and the gate §12.
 - Scope: type-system.md §32 (a new §32.6), §16 (`get` on slices), §28.1 (the attribute), §36.3 and §37.3 (function
   types and interface methods); optimisations.md §2 and §3, whose rules decide what counts; diagnostics.md (one new
   code); profiles.md §3.1, whose `@noPanic` this replaces; tooling.md §14 (`ceesafec audit`); threat-model.md §3; the
@@ -333,3 +333,24 @@ lib/std: 1,049 functions, methods and `drop` blocks that the compiler checks, 10
    The iterator chains keep a closure of a type without it, and stay without the attribute.
 7. **`dyn fn` types do not convert**, with the bound to without it, as they do not between effect lists (§36.3). §2.6 says a
    type converts to the same one without it; that holds for `fn` and for `borrow fn`.
+
+## 12. Step 4 and the gate
+
+The guide's text is a section of guide/errors.md, not a page of its own: it is about what a function does with an error
+it did not expect, and it names what to write instead, how to give a type the bound, how to claim, and §2.7's list.
+
+Phase 1's gate asks for a real handler that carries the bound. `Json.parse` of the package json (CeeSafeLibs) does in a copy,
+with the bound on `parse` and `parseWith`, 154 lines added and 107 taken away in three files, and one claim: cutting the
+text between two positions the parser was at. Its 48 tests pass, the JSONTestSuite among them; on 120,339 inputs made by changing those, the old
+and the new parser print the same, the place of every error too, and take the same time on a file of 2.7 MB. The copy is
+not pushed: the package can only use the attribute once a release has it.
+
+What it showed, for later decisions:
+
+1. **A field's length is not tracked** (optimisations.md §2.3). `if (at < this.slots.length) this.slots[at]` is N0374 in a
+   method, and so is `for (i in 0..this.v.length) this.v[i]`; with the vector's view in a local both are accepted. It is
+   what a method meets first. A rule for the length of a field behind a shared borrow would also remove those checks
+   from every program.
+2. **Text has no `range`** (type-system.md §16.5 has it for slices and vectors): a checked `s[a..b]` of a `StringView`
+   that gives null off a character boundary. Without it the parser needs its one claim.
+3. **`get` on a slice lends the element**, so `s.get(i) ?? 0` does not type-check where text's `get` does.

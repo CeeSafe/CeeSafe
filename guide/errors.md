@@ -294,10 +294,6 @@ fn main() -> i32 {
 No such file or directory
 ```
 
-## Next
-
-[Memory and allocation](memory.md).
-
 ## Functions that cannot panic
 
 A panic ends the whole program. Where that must not happen, say so, and the compiler checks it:
@@ -322,6 +318,27 @@ chain of calls that leads to it. What to write instead:
 | `a + b` | `a.checkedAdd(b)`, an optional; `a.wrappingAdd(b)`; `a + b` where a test bounds both |
 | `a / b` | `a / b` after `if (b > 0)` |
 | `r!` | `r?`, `o ?? fallback`, `match` |
+
+The compiler follows the lengths of locals, not of fields. For a vector in a field, take its view first; a slice's `get`
+lends the element, so read it through `*`:
+
+```ceesafe
+struct Table {
+    slots: Vector<u64>;
+
+    @neverPanics
+    fn slot(borrow this, at: usize) -> u64 {
+        let slots = this.slots.view();
+        return if (at < slots.length) slots[at] else 0;
+    }
+
+    @neverPanics
+    fn first(borrow this) -> u64 => match (this.slots.get(0)) {
+        Some(slot) => *slot,
+        null => 0,
+    };
+}
+```
 
 A function of your own package needs no attribute to be called. One of another package, the library's too, needs it: only
 its author can promise that it stays so. In the library, searching and splitting text, `HashMap`, sorting, and reading and
@@ -363,5 +380,16 @@ fn letter(n: usize) -> u8 => "ABCDEFGHIJKLMNOP"[n & 15];
 ```
 
 Nothing becomes unsafe by it: if the reason is wrong, the program panics as it would have. `ceesafec audit` lists these
-claims, your dependencies' too. The attribute does not cover running out of stack, or the system ending the program
-([type-system.md](../spec/type-system.md) §32.6).
+claims, your dependencies' too.
+
+What the attribute does not cover ([type-system.md](../spec/type-system.md) §32.6):
+
+- running out of stack, and the system ending the program for want of memory;
+- a stop of the runtime's own, as when an executor has no memory for a task;
+- a panic of a thread the function did not start: it ends the whole program;
+- a claim, or an attribute on a C function, that is wrong;
+- that the function returns at all, or returns the right value.
+
+## Next
+
+[Memory and allocation](memory.md).

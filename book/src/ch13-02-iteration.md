@@ -370,7 +370,7 @@ fn main() {
 ```
 
 ```text
-main.cee:2:27: error[N0200]: 'Slice<i32>' has no method 'map'; it has 'copyFrom', 'fill', 'copyWithin', 'swap', 'sortBy', 'sortStableBy', 'forEach', 'any', 'all', 'partitionPoint', 'splitAt', 'splitAtMut', 'iter' and 'values'; 'map' is a chain's: start one with 'iter()', which lends the elements, or 'values()', which copies them (ADR 0264): 's.iter().map(…)'
+main.cee:2:27: error[N0200]: 'Slice<i32>' has no method 'map'; it has 'copyFrom', 'fill', 'copyWithin', 'swap', 'sortBy', 'sortStableBy', 'forEach', 'any', 'all', 'partitionPoint', 'splitAt', 'splitAtMut', 'get', 'getMut', 'range', 'iter' and 'values'; 'map' is a chain's: start one with 'iter()', which lends the elements, or 'values()', which copies them (ADR 0264): 's.iter().map(…)'
   |
 2 |     let total = [1, 2, 3].map((x) => x * 2).filter((x) => x > 2).sum();
   |                           ^^^

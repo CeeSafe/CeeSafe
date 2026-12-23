@@ -99,11 +99,7 @@ struct CEmitter {
         usedStatics: Vector<bool>.create(),
         usedVariants: Vector<u64>.create(),
         placements: Vector<FunctionPlacement>.create(),
-        checks: CheckResults {
-            removed: Vector<bool>.create(),
-            noOverflow: Vector<bool>.create(),
-            ascii: Vector<bool>.create(),
-        },
+        checks: noCheckResults(false),
         bce: false,
         oce: false,
         usedTypes: Vector<bool>.create(),

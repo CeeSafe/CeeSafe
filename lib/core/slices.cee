@@ -36,6 +36,37 @@ public struct SliceSplitting<region r, T> {
     }
 }
 
+/// Elements and parts of a slice that may not be there, as optionals (type-system.md §16.5, ADR 0439 §2.5): `s.get(i)`
+/// is `SliceAccess<T>.get(s, i)`. The struct's region ties what they give to the slice; it is never made.
+public struct SliceAccess<region r, T> {
+    /// The element at `i`, or null past the end.
+    @neverPanics
+    public fn get(s: Slice<r, T>, i: usize) -> (borrow(r) T)? {
+        if (i < s.length) {
+            return Some(borrow s[i]);
+        }
+        return null;
+    }
+
+    /// As get, to change the element in place.
+    @neverPanics
+    public fn getMut(s: SliceMut<r, T>, i: usize) -> (borrow mut(r) T)? {
+        if (i < s.length) {
+            return Some(borrow mut s[i]);
+        }
+        return null;
+    }
+
+    /// The elements from `low` to before `high`, or null if that is not a range inside the slice.
+    @neverPanics
+    public fn range(s: Slice<r, T>, low: usize, high: usize) -> Slice<r, T>? {
+        if (low <= high && high <= s.length) {
+            return Some(s[low..high]);
+        }
+        return null;
+    }
+}
+
 /// The algorithms over a slice of `T`, as static functions: the struct has no fields and is never made.
 public struct SliceAlgorithms<T> {
     /// Orders `s` so that `cmp` of each element and the next is at most zero, for a consistent `cmp`. Not stable.

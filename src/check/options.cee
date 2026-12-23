@@ -1032,6 +1032,9 @@ fn coalesce(
             leftSpan.start,
             leftSpan.end,
         )?;
+        if (result != option) {
+            c.testedUnwraps.put(Word { value: present as u64 }, Word { value: 0 })?;
+        }
         presentBlock = yieldBlock(c, present, leftSpan)?;
     }
     let choice = c.hir.addStmt(HirStmt.If(test, fallback, presentBlock), span.start, span.end)?;
@@ -1369,6 +1372,7 @@ fn comparedValue(
     let payload = c.types.optionType(option);
     let read = c.expr(HirExpr.LocalRef(local), option, span.start, span.end)?;
     let unwrapped = c.expr(HirExpr.Unwrap(read), payload, span.start, span.end)?;
+    c.testedUnwraps.put(Word { value: unwrapped as u64 }, Word { value: 0 })?;
     if (!isBorrowOfValue(c, payload)) {
         return Ok(unwrapped);
     }

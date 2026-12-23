@@ -784,7 +784,7 @@ fn fmtWalkStruct(l: borrow mut FmtLayout, ast: borrow Ast, nameIdent: u32, s: u3
         ids.push(constant)?;
     }
     if (structure.dropBlock != none()) {
-        firsts.push(l.first(structure.dropStart))?;
+        firsts.push(firstWithAttributes(l, ast, structure.dropStart, structure.dropAttributes))?;
         lasts.push(stmtLast(l, ast, structure.dropBlock))?;
         kinds.push(2)?;
         ids.push(structure.dropBlock)?;
@@ -821,6 +821,7 @@ fn fmtWalkStruct(l: borrow mut FmtLayout, ast: borrow Ast, nameIdent: u32, s: u3
         } else if (kinds[k] == 4) {
             fmtWalkItem(l, ast, ids[k])?;
         } else {
+            fmtWalkAttributes(l, ast, structure.dropAttributes)?;
             fmtWalkBlock(l, ast, ids[k])?;
         }
     }

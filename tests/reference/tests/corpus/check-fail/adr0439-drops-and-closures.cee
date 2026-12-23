@@ -1,0 +1,112 @@
+// ADR 0439 §2.3, type-system.md §32.6: a `@neverPanics` function answers for the destructors it runs, through every type
+// that can hold a value, and for the closures and tasks it hands to something else that runs them.
+
+struct Bad {
+    n: u32;
+
+    drop {
+        Console.writeLine(100 / this.n);
+    }
+}
+
+enum Failure {
+    Late,
+    OutOfMemory,
+}
+
+@neverPanics
+fn inPoolBox(b: PoolBox<Bad>) {} // error[N0374]
+
+@neverPanics
+fn inSlotMap(b: SlotMap<Bad>) {} // error[N0374]
+
+@neverPanics
+fn inStableVector(b: StableVector<Bad>) {} // error[N0374]
+
+@neverPanics
+fn inOptional(b: Bad?) {} // error[N0374]
+
+@neverPanics
+fn inArray(b: [Bad; 2]) {} // error[N0374]
+
+@neverPanics
+fn inBoxes(b: Vector<Box<Bad>>) {} // error[N0374]
+
+@neverPanics
+fn inThread(b: Thread<Bad>) {} // error[N0374]
+
+@neverPanics
+fn inArc(b: Arc<Bad>) {} // error[N0374]
+
+@neverPanics
+fn whole<T>(b: T) {}
+
+@neverPanics
+fn viaWhole() {
+    whole(Bad { n: 0 }); // error[N0374]
+}
+
+fn inner<T>(b: Vector<T>) {}
+
+@neverPanics
+fn outer<T>(b: Vector<T>) {
+    inner(b);
+}
+
+@neverPanics
+fn viaOuter(b: Vector<Bad>) {
+    outer(b); // error[N0374]
+}
+
+@neverPanics
+fn replaced(v: borrow mut Bad) {
+    v = Bad { n: 1 }; // error[N0374]
+}
+
+@neverPanics
+fn popped(v: borrow mut Vector<Bad>) {
+    v.pop(); // error[N0374]
+}
+
+@neverPanics
+fn cleared(v: borrow mut Vector<Bad>) {
+    v.clear(); // error[N0374]
+}
+
+// ---- Closures that something else runs ----
+
+@neverPanics
+fn array(k: u32) -> [u32; 4] {
+    let a: [u32; 4] = arrayFrom((i) => 100 / k); // error[N0374]
+    return a;
+}
+
+@neverPanics
+fn service(k: u32) -> Result<void, SpawnError> {
+    Thread.service("x", move () => { Console.writeLine(100 / k); })?; // error[N0374]
+    return Ok();
+}
+
+@neverPanics
+fn both(k: u32) {
+    Thread.both(() => { Console.writeLine(100 / k); }, () => { Console.writeLine(2); }); // error[N0374]
+}
+
+@neverPanics
+async fn blocking(k: u32) -> u32 {
+    return await Async.blocking(() => 100 / k); // error[N0374]
+}
+
+@neverPanics
+async fn scope(k: u32) -> Result<void, Failure> {
+    var total = 0u32;
+    await Async.scope(Failure.OutOfMemory, (s) => {
+        s.spawn(async () => { // error[N0374]
+            total = 100 / k;
+            return Ok();
+        });
+    })?;
+    return Ok();
+}
+
+fn main() {}

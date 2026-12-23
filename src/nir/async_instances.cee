@@ -112,6 +112,7 @@ fn asyncInstanceOf(
         g.context = o.context;
         // Its own effects include the awaits of its argument (§32.5 counts them as the argument's).
         g.declaredEffects = if (o.declaredEffects == none()) none() else o.declaredEffects | suspendEffect();
+        g.neverPanics = o.neverPanics;
         g.usesCallerAddress = o.usesCallerAddress;
         g.siteFile = siteFile;
         g.siteStart = siteSpan.start;
@@ -193,6 +194,7 @@ struct HirFunctionFacts {
     environment: Range;
     context: u32;
     declaredEffects: u32;
+    neverPanics: bool;
     usesCallerAddress: bool;
 }
 
@@ -215,6 +217,7 @@ fn copyHirFunctionFacts(c: borrow Checker, function: u32) -> Result<HirFunctionF
         environment: f.environment,
         context: f.context,
         declaredEffects: f.declaredEffects,
+        neverPanics: f.neverPanics,
         usesCallerAddress: f.usesCallerAddress,
     });
 }

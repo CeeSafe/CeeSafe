@@ -424,11 +424,12 @@ fn resolveStructPart(c: borrow mut Checker, index: u32, fields: bool, functions:
             doc: s.dropDoc,
             isExtern: false,
             variadicStart: none(),
-            attributes: emptyRange(),
+            attributes: s.dropAttributes,
             start: dropSpan.start,
             end: dropSpan.end,
         })?;
         let syntax = truncate<u32>(c.front.ast.functions.length - 1);
+        readDropAttributes(c, syntax)?;
         let dropFunction = declareFunctionIn(c, syntax, entry.typ, entry.environment)?;
         c.types.structs[definition as usize].dropFunction = dropFunction;
     }

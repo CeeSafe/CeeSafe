@@ -1523,6 +1523,12 @@ names below then become library items with the same meaning.
   that do not overlap, so both may be written at once, at a split known only at run time. Both panic ("slice range
   out of bounds") if `mid` is past the end; the panic names lib/core's line, not the caller's. The halves borrow `s`
   for as long as either lives. They are lib/core code (`SliceSplitting<T>`, `lib/core/slices.cee`).
+- **Elements that may not be there** (ADR 0439 §2.5): `s.get(i)` is a `(borrow T)?`, the element at `i` or `null` past
+  the end; `d.getMut(i)`, on a `SliceMut<T>`, an array that is a mutable place or a vector, a `(borrow mut T)?`; and
+  `s.range(low, high)` a `Slice<T>?`, `s[low..high]` or `null` unless `low ≤ high ≤ s.length`. None panics. They are
+  lib/core code (`SliceAccess<T>`). A vector has them as its elements' slice does. On a `StringView` or `String`,
+  `v.get(i)` is a `u8?`, the byte at `i`. As with every built-in method, a plain call means these where a program's own
+  interface gives a vector or slice a method of the same name (§37); a qualified call names that one.
 
 ### 17.1 Types
 - `Result<T, E>` is a built-in enum with two variants, in this order: `Ok` with payload `T`, and
@@ -5894,6 +5900,7 @@ An item may be preceded by attributes `@name` or `@name(arguments)` (grammar §2
 | `@repr(u8)` … `@repr(i64)` | a non-generic enum without payloads | passed to and from C as that integer type, §28.5 |
 | `@effects(…)` | a function, method or `extern` function | the effects it may have (§32.2) |
 | `@effectsOf(p, …)` | a function or method | its effects at a call include those of the closure or function passed for each named parameter (§32.5) |
+| `@neverPanics` | a function, method, `drop` block or `extern` function | nothing it does may panic; on an `extern` function a trusted declaration (§32.6, ADR 0439) |
 | `@from` | a variant of an enum, with exactly one payload | `?` converts an error of the payload's type into this variant (ADR 0075; §17.4) |
 | `@into` | a method `fn m(this) -> F` of a struct or of an enum's `impl` block, one per type | `?` converts an error of the method's type into `F` by calling it (ADR 0128; §17.4) |
 | `@context(atomic)`, `@context(irq)` | a function or method; `atomic` also a struct | a context that forbids effects (§32.3) |
@@ -6774,6 +6781,64 @@ fn underLock(values: Slice<i32>, limit: i32) -> i32 {
   - `f` sees only values, so lib/core's functions work as they are: `await v.forEach(async (x) => …)`,
     `await v.retain(async (x) => …)`, `await s.sortBy(async (a, b) => …)` (its introsort is iterative, so its
     instance's frame has a size).
+
+### 32.6 Functions that cannot panic: `@neverPanics` (ADR 0439)
+```ceesafe
+@neverPanics
+fn digit(b: u8) -> u32? {
+    if (b < 48 || b > 57) {
+        return null;
+    }
+    return (b - 48) as u32;    // cannot overflow: b is at least 48 here
+}
+```
+- **The bound.** `@neverPanics` on a function, a method or a `drop` block says that no operation in its body, and nothing
+  it calls or drops, may panic. An operation that may is N0374, reported there, with the chain of calls and a note at
+  the operation it ends in. The attribute takes no arguments, removes no check and changes nothing at run time. It is
+  separate from `@effects`, and `@effects()` says nothing about panics.
+- **What may panic**, and when it does not count:
+
+  | Operation | Does not count when |
+  |---|---|
+  | an index `a[i]` (§16.3), and those `swap`, `insert`, `remove` and `swapRemove` check | optimisations.md §2 shows `i < length` |
+  | a slice `a[lo..hi]` (§16.3) | the same facts show `lo ≤ hi ≤ length`; of text (§23.1), its ends must be boundaries too, by optimisations.md §2.9 |
+  | `copyFrom` (§16.5) | the same facts show the lengths equal |
+  | integer `+`, `-`, `*` and negation (§6) | optimisations.md §3 shows that it cannot overflow |
+  | integer `/` and `%` | the divisor's lower bound (optimisations.md §3.2) is at least 1, or it is a constant other than 0 and −1 |
+  | `<<` and `>>` | the amount's bounds lie from 0 to below the width |
+  | `as` to an integer that is narrower on a 32-bit target (ADR 0192) | the value's bounds fit |
+  | `truncate` of a float to an integer (§35.5); `abs` of a signed integer | never |
+  | `e!` (§17, §22), and the implicit one of `out-of-memory = "panic"` (ADR 0261) | never; the unwrap inside `o ?? x` and `o == p` is after its own test and does not count |
+  | `panic(…)`, `assert(…)` | never. `debugAssert` does not count: release builds leave it out |
+  | a scratch frame (§19.6), a vector's `setLength`, a `RefCell`'s borrow that is checked at the call (§41.3) | never |
+  | an enum value from C (§28.5): the result of a C function, a parameter of an `@export` or `@callback` function | never |
+  | `Async.run`, `Async.runWorkers` (§40.4), which stop a program whose every task is parked | never |
+
+- **The rules decide, not the optimiser.** What the facts show is what optimisations.md says they show, on the
+  function as it was checked. `--no-bce`, `--no-oce`, `-g` and the C compiler change nothing. Those rules are thereby
+  part of which programs are accepted: a rule may be added, and taking one away is a change to the language.
+- **Calls.**
+  - A function of the same package is looked into, as effects are inferred: it needs no attribute.
+  - Another package's function, the library's among them, may panic unless it is declared `@neverPanics`. So may the
+    `drop` block of another package's type. That is stricter than effects: a promise is its author's to give, and an
+    index added to a function that promised nothing breaks nobody.
+  - A C function may panic, through a callback, unless its declaration has the attribute, which is trusted as
+    `@effects` is (R-2). A call through a C function pointer may panic.
+  - A call through a closure or function value, or through `dyn`, may panic, unless the closure is a literal known
+    there or the function's own `@effectsOf` parameter (§32.5), whose calls are its caller's.
+- **Generic functions** are held to their own operations, once, in the generic version. What one does through a type
+  parameter, a method of its bound or dropping a `T`, belongs to the instantiation: for a type argument whose method
+  may panic, the error is at the `@neverPanics` caller, and the chain names the method. A `drop` block that a generic
+  function of another package runs is looked at there too.
+- **Threads and tasks.** The closure given to `Thread.spawn`, `both` and `service`, `Async.blocking`, a scope, a set,
+  `race`, `all` and `timeout` counts as called where it is handed over: its panic ends the same process. A child of
+  `spawnIsolated` does not count (§40.10). The bound of an async function covers its body and what it awaits.
+- **What it does not cover.** A `@neverPanics` function can still be ended by a stack overflow or by the system for
+  want of memory; by a stop of the runtime's own (an executor with no memory for its bookkeeping or a frame, a host's
+  allocator that breaks its contract); by its caller's `runBound` (§40.11); by a panic of a thread it did not start;
+  and by a wrong `@neverPanics` on a C function. Nor does it say that the function returns, or returns the right value.
+- **What it costs.** Nothing where the attribute is not used: the analysis runs for the functions that have it and for
+  what they reach.
 
 ## 33. C state embedded by value (C7b; ADR 0009 §2)
 

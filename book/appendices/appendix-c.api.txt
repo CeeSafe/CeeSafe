@@ -132,6 +132,7 @@ TextSearch	public struct TextSearch<region r>
 TextSearch.contains	public fn contains(s: StringView<r>, needle: StringView) -> bool
 TextSearch.endsWith	public fn endsWith(s: StringView<r>, suffix: StringView) -> bool
 TextSearch.equalsIgnoreAsciiCase	public fn equalsIgnoreAsciiCase(s: StringView<r>, other: StringView) -> bool
+TextSearch.get	@neverPanics public fn get(s: StringView<r>, i: usize) -> u8?
 TextSearch.indexOf	public fn indexOf(s: StringView<r>, needle: StringView) -> usize?
 TextSearch.indexOfByte	public fn indexOfByte(s: StringView<r>, b: u8) -> usize?
 TextSearch.lastIndexOf	public fn lastIndexOf(s: StringView<r>, needle: StringView) -> usize?

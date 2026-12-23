@@ -1,0 +1,168 @@
+// ADR 0439, type-system.md §32.6: what a `@neverPanics` function may not do, one function for each row of the table and
+// each kind of call. The error is at the operation in the bounded function; where a callee holds it, the message has the
+// chain of calls and a note at its end.
+
+struct Divides {
+    n: u32;
+
+    drop {
+        Console.writeLine(100 / this.n);
+    }
+}
+
+struct Bounded {
+    n: u32;
+
+    @neverPanics
+    drop {
+        Console.writeLine(100 / this.n); // error[N0374]
+    }
+}
+
+interface Keyed {
+    fn key(borrow this) -> u32;
+}
+
+struct Adds {
+    x: u32;
+}
+
+impl Keyed for Adds {
+    fn key(borrow this) -> u32 => this.x + 1;
+}
+
+extern "C" {
+    @effects()
+    fn abs(n: i32) -> i32;
+}
+
+// ---- Its own operations ----
+
+@neverPanics
+fn index(s: Slice<u8>, i: usize) -> u8 => s[i]; // error[N0374]
+
+@neverPanics
+fn offByOne(s: Slice<u8>, i: usize) -> u8 => if (i <= s.length) s[i] else 0u8; // error[N0374]
+
+@neverPanics
+fn slice(s: Slice<u8>, i: usize) -> usize => s[i..].length; // error[N0374]
+
+@neverPanics
+fn cut(s: StringView) -> StringView => if (s.length > 3) s[1..3] else s; // error[N0374]
+
+@neverPanics
+fn copy(d: SliceMut<u8>, s: Slice<u8>) {
+    d.copyFrom(s); // error[N0374]
+}
+
+@neverPanics
+fn add(a: u32) -> u32 => a + 1; // error[N0374]
+
+@neverPanics
+fn negate(a: i32) -> i32 => -a; // error[N0374]
+
+@neverPanics
+fn divide(a: i32, b: i32) -> i32 => if (b != 0) a / b else 0; // error[N0374]
+
+@neverPanics
+fn remainder(a: u32, b: u32) -> u32 => a % b; // error[N0374]
+
+@neverPanics
+fn shift(a: u32, n: u32) -> u32 => if (n <= 32) a << n else 0u32; // error[N0374]
+
+@neverPanics
+fn fromFloat(x: f64) -> i32 => truncate<i32>(x); // error[N0374]
+
+@neverPanics
+fn magnitude(x: i32) -> i32 => x.abs(); // error[N0374]
+
+@neverPanics
+fn unwrap(x: u32?) -> u32 => x!; // error[N0374]
+
+@neverPanics
+fn unwrapResult() -> Box<u32> => Box.create(3u32)!; // error[N0374]
+
+@neverPanics
+fn asserts(x: u32) {
+    assert(x > 3); // error[N0374]
+}
+
+@neverPanics
+fn panics() -> u32 {
+    panic("no"); // error[N0374]
+}
+
+// ---- What it calls ----
+
+fn third(s: Slice<u8>) -> u8 => s[3];
+
+fn through(s: Slice<u8>) -> u8 => third(s);
+
+@neverPanics
+fn chain(s: Slice<u8>) -> u8 => through(s); // error[N0374]
+
+/// Safety: `abs` reads its argument alone.
+@neverPanics
+fn inC(n: i32) -> i32 => unsafe { abs(n) }; // error[N0374]
+
+// The library is another package: a function of it needs the attribute.
+@neverPanics
+fn trimmed(s: StringView) -> StringView => s.trim(); // error[N0374]
+
+@neverPanics
+fn throughDyn(k: borrow dyn Keyed) -> u32 => k.key(); // error[N0374]
+
+@neverPanics
+fn stored(f: borrow fn(u32) -> void) {
+    f(1); // error[N0374]
+}
+
+@neverPanics
+@effectsOf(f)
+fn each(s: Slice<u32>, f: borrow fn(u32) -> void) {
+    for (x in s) {
+        f(x);
+    }
+}
+
+@neverPanics
+fn literal(s: Slice<u32>, k: u32) {
+    each(s, (x) => Console.writeLine(x + k)); // error[N0374]
+}
+
+// A generic function is held to its own operations; a call of it, to what its type arguments bring.
+@neverPanics
+fn keyOf<T: Keyed>(v: borrow T) -> u32 => v.key();
+
+@neverPanics
+fn genericOwn<T: Keyed>(v: Slice<T>) -> u32 => v[1].key(); // error[N0374]
+
+@neverPanics
+fn useKey(a: borrow Adds) -> u32 => keyOf(a); // error[N0374]
+
+// ---- What it destroys, and what it starts ----
+
+@neverPanics
+fn drops(n: u32) {
+    let d = Divides { n: n };
+} // error[N0374]
+
+@neverPanics
+fn dropsUnknown(k: Box<dyn Keyed>) {} // error[N0374]
+
+@neverPanics
+fn starts(n: u32) -> Result<void, SpawnError> {
+    let t = Thread.spawn(move () => { Console.writeLine(100 / n); })?; // error[N0374]
+    t.join();
+    return Ok();
+}
+
+async fn child(n: u32) -> u32 => 7 / n;
+
+@neverPanics
+async fn waits(n: u32) -> u32 => await child(n); // error[N0374]
+
+@neverPanics
+fn runs() -> u32 => Async.run(child(3)); // error[N0374]
+
+fn main() {}

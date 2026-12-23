@@ -255,6 +255,7 @@ struct HirFunction {
     registered: bool;                 // false for a signature only (an interface method's): not in the reference's _functions
     closureCaptures: Range;           // a closure's captures (Hir.captures), once its environment is finished
     declaredEffects: u32;             // `@effects(…)` bits, or none (type-system.md §32.2)
+    neverPanics: bool;                // `@neverPanics` (§32.6, ADR 0439)
     context: u32;                     // `@context`: 0 none, 1 atomic, 2 irq (§32.3)
     effectsOfParameters: Vector<u32>; // the parameters `@effectsOf(…)` names, by index (§32.5)
     exported: bool;                   // `@export`: exportName is its C symbol (§28.4)
@@ -522,6 +523,7 @@ struct HirProgram {
             registered: registered,
             closureCaptures: Range { start: 0, count: 0 },
             declaredEffects: 0xFFFFFFFF,
+            neverPanics: false,
             context: 0,
             effectsOfParameters: Vector<u32>.create(),
             exported: false,

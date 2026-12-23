@@ -3475,6 +3475,9 @@ fn lowerRvalueCore(
             if (containsU32(c.sendSpawns, e)) {
                 n.rvalueTasks[start as usize] = taskSend(); // `set.spawnSend(…)` (ADR 0053, ADR 0038)
             }
+            if (containsU32(c.isolatedSpawns, e)) {
+                n.isolatedStarts.push(start)?;
+            }
             return Ok(start);
         }
         HirExpr.BuiltinCall(function, arguments) => { return lowerBuiltinCall(c, n, b, e, function, arguments); }
@@ -4916,6 +4919,9 @@ fn lowerResultAccess(
         let kind = if (isOption) NirPanicKind.UnwrapNull else if (implicit) NirPanicKind.OutOfMemory
             else NirPanicKind.Unwrap;
         terminate(n, b, NirTerminator.Panic(kind))?;
+        if (c.testedUnwraps.get(borrow Word { value: e as u64 }) != null) {
+            n.testedPanics.push(truncate<u32>(n.terminators.length - 1))?;
+        }
     }
     b.current = okBlock;
     b.span = exprSpan(c, e);

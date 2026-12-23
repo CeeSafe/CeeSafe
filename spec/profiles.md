@@ -121,8 +121,8 @@ profile runtime.
   `KernelHeap` strings).
 - No panicking allocation. Panics in general are **discouraged**: the kernel
   profile lint `kernel-panic-sites` reports every panic site (bounds, overflow,
-  unwrap). `@noPanic` on a function makes any remaining panic site a compile
-  error. That is the kernel analogue of Goose's `checkfree` (goose.md §9.9).
+  unwrap). `@neverPanics` on a function makes any remaining panic site a compile
+  error (type-system.md §32.6). That is the kernel analogue of Goose's `checkfree` (goose.md §9.9).
 - Context effects enforced (`kernel-memory-and-lifetimes.md` §6).
 - Two sub-modes: `--kernel-link=builtin` (internal APIs allowed, KQ-5) and
   `--kernel-link=module` (exported symbols only; generates `COSMO_MODULE`

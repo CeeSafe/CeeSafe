@@ -214,6 +214,13 @@ struct ByteScan {
 
 /// The methods of a `StringView` that search it (ADR 0071 §2.4), as static functions: the struct is never made.
 public struct TextSearch<region r> {
+    /// The byte at `i`, or null past the end (ADR 0439 §2.5).
+    @neverPanics
+    public fn get(s: StringView<r>, i: usize) -> u8? {
+        let bytes = s.bytes();
+        return if (i < bytes.length) Some(bytes[i]) else null;
+    }
+
     public fn indexOf(s: StringView<r>, needle: StringView) -> usize? => ByteScan.indexOf(s.bytes(), needle.bytes());
 
     public fn lastIndexOf(s: StringView<r>, needle: StringView) -> usize? =>

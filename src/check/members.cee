@@ -463,7 +463,8 @@ fn checkMethodCallVia(
                     name,
                     "forEach",
                 ) || sameText(name, "partitionPoint") || sameText(name, "any") || sameText(name, "all") ||
-                    sameText(name, "splitAt") || isChainStart(name));
+                    sameText(name, "splitAt") || sameText(name, "get") || sameText(name, "range") ||
+                    isChainStart(name));
                 let slice = synthSlice(c, sliced, low, high, mutable, targetSpan)?;
                 return checkSliceMethod(c, member, arguments, slice, targetSpan, span);
             }
@@ -564,7 +565,7 @@ fn checkMethodCallVia(
         let name = c.name(memberIdent.symbol);
         let mutable = isByteWriter(name) || sameText(name, "copyFrom") || sameText(name, "fill") ||
             sameText(name, "swap") || sameText(name, "sortBy") || sameText(name, "sortStableBy") ||
-            sameText(name, "splitAtMut") ||
+            sameText(name, "splitAtMut") || sameText(name, "getMut") ||
             sameText(name, "copyWithin");
         let slice = sliceOfChecked(c, receiver, targetSpan, none(), none(), mutable, targetSpan)?;
         if (c.isBottom(slice)) {
@@ -1089,7 +1090,8 @@ fn isSliceMethodName(name: Slice<u8>) -> bool =>
         name,
         "partitionPoint",
     ) || sameText(name, "any") || sameText(name, "all") || sameText(name, "splitAt") ||
-        sameText(name, "splitAtMut") || sameText(name, "copyWithin") || isByteWriter(name) || isChainStart(name);
+        sameText(name, "splitAtMut") || sameText(name, "copyWithin") || isElementAccess(name) || isByteWriter(name) ||
+        isChainStart(name);
 
 /// `s.iter()` and `s.values()`: a chain of a slice's elements, lent or copied (ADR 0264).
 fn isChainStart(name: Slice<u8>) -> bool => sameText(name, "iter") || sameText(name, "values");

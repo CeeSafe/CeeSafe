@@ -1807,8 +1807,8 @@ fn checkFunctionEffects(
     return Ok();
 }
 
-/// EffectChecker.Check: inference over every compiled function, then each one checked.
-fn checkEffects(c: borrow mut Checker, n: borrow NirProgram) -> Result<void, AllocError> {
+/// An effect checker's state before anything is inferred, for the functions of `n`.
+fn newEffects(c: borrow Checker, n: borrow NirProgram) -> Result<Effects, AllocError> {
     var e = Effects {
         functions: Vector<u32>.create(),
         inferred: Vector<InferredEffects>.create(),
@@ -1835,6 +1835,12 @@ fn checkEffects(c: borrow mut Checker, n: borrow NirProgram) -> Result<void, All
             },
         )?;
     }
+    return Ok(e);
+}
+
+/// EffectChecker.Check: inference over every compiled function, then each one checked.
+fn checkEffects(c: borrow mut Checker, n: borrow NirProgram) -> Result<void, AllocError> {
+    var e = newEffects(c, n)?;
     for (k in 0..c.hir.functions.length) {
         e.inferred.push(
             InferredEffects {

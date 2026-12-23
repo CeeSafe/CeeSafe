@@ -27,7 +27,7 @@ fn libraryFunction(
 }
 
 /// `s.swap(i, j)`, and the slice methods written in lib/core (CheckSliceAlgorithm): `sortBy`, `forEach`, `any`, `all`, `partitionPoint`
-/// (SliceAlgorithms<T>; `sortStableBy` too, ADR 0225), `splitAt`, `splitAtMut` (SliceSplitting<r, T>), `copyWithin` (SliceCopying<T: Copy>). `slice` is the receiver, already borrowed.
+/// (SliceAlgorithms<T>; `sortStableBy` too, ADR 0225), `splitAt`, `splitAtMut` (SliceSplitting<r, T>), `get`, `getMut`, `range` (SliceAccess<r, T>), `copyWithin` (SliceCopying<T: Copy>). `slice` is the receiver, already borrowed.
 fn checkSliceAlgorithm(
     c: borrow mut Checker,
     member: u32,
@@ -51,11 +51,15 @@ fn checkSliceAlgorithm(
         text,
         "sortBy",
     ) || sameText(text, "sortStableBy") || sameText(text, "swap") || sameText(text, "splitAtMut") ||
-        sameText(text, "copyWithin")) && !mutable) {
+        sameText(text, "copyWithin") || sameText(text, "getMut")) && !mutable) {
         var message = Vector<u8>.create();
         appendText(mut message, "'")?;
         appendBytes(mut message, text)?;
-        appendText(mut message, "' moves elements of the slice, which is a ")?;
+        appendText(
+            mut message,
+            if (sameText(text, "getMut")) "' lends an element to be changed, and the slice is a "
+                else "' moves elements of the slice, which is a ",
+        )?;
         appendQuotedType(mut message, c, sliceType)?;
         appendText(mut message, "; it needs a 'SliceMut<")?;
         appendBytes(mut message, c.typeName(element))?;
@@ -89,7 +93,8 @@ fn checkSliceAlgorithm(
     if (!sameText(
         text,
         "sortBy",
-    ) && !sameText(text, "sortStableBy") && !sameText(text, "splitAtMut") && !sameText(text, "copyWithin") && mutable) {
+    ) && !sameText(text, "sortStableBy") && !sameText(text, "splitAtMut") && !sameText(text, "copyWithin") &&
+        !sameText(text, "getMut") && mutable) {
         let shared = c.types.sliceOf(element, false)?;
         receiver = coerce(c, slice, shared, targetSpan)?;
     }
@@ -108,10 +113,13 @@ fn checkSliceAlgorithm(
     ) || sameText(
         text,
         "splitAtMut",
-    )) "SliceSplitting" else (if (sameText(text, "copyWithin")) "SliceCopying" else (if (sameText(
+    )) "SliceSplitting" else (if (isElementAccess(text)) "SliceAccess" else (if (sameText(
+        text,
+        "copyWithin",
+    )) "SliceCopying" else (if (sameText(
         text,
         "iter",
-    )) "SliceIteration" else (if (sameText(text, "values")) "SliceValueIteration" else "SliceAlgorithms")));
+    )) "SliceIteration" else (if (sameText(text, "values")) "SliceValueIteration" else "SliceAlgorithms"))));
     let elements = [element];
     let function = libraryFunction(c, holder, elements[..], ident.symbol, span)?;
     if (function == none()) {

@@ -605,7 +605,7 @@ fn checkVectorMethod(
     var textBytes = Vector<u8>.create();
     appendBytes(mut textBytes, c.name(ident.symbol))?;
     let text = textBytes.view();
-    if (isString && (isSearchMethod(text) || isParseMethod(text))) {
+    if (isString && (isSearchMethod(text) || isParseMethod(text) || isTextAccess(text))) {
         // A string's text, as a view (ADR 0071 §2.4).
         let s = c.spanOf(vector);
         let elements = c.expr(HirExpr.Deref(vector), c.types.info(typ).pointee, s.start, s.end)?;
@@ -697,7 +697,7 @@ fn checkVectorMethod(
             text,
             "all",
         ) || sameText(text, "splitAt") || sameText(text, "splitAtMut") || sameText(text, "retain") ||
-        sameText(text, "copyWithin") || isChainStart(text))) {
+        sameText(text, "copyWithin") || isElementAccess(text) || isChainStart(text))) {
         if (sameText(text, "retain")) {
             return checkVectorRetain(c, member, arguments, vector, targetSpan, span);
         }
@@ -705,7 +705,7 @@ fn checkVectorMethod(
         let s = c.spanOf(vector);
         let elements = c.expr(HirExpr.Deref(vector), pointee, s.start, s.end)?;
         let mutable = sameText(text, "swap") || sameText(text, "sortBy") || sameText(text, "sortStableBy") ||
-            sameText(text, "splitAtMut") || sameText(text, "copyWithin");
+            sameText(text, "splitAtMut") || sameText(text, "copyWithin") || sameText(text, "getMut");
         let slice = borrowReceiver(c, elements, mutable, targetSpan)?;
         return checkSliceAlgorithm(c, member, arguments, slice, targetSpan, span);
     }
@@ -808,14 +808,14 @@ fn vectorMethodArity(isString: bool, text: Slice<u8>) -> i32 {
         text,
         "partitionPoint",
     ) || sameText(text, "any") || sameText(text, "all") || sameText(text, "splitAt") ||
-        sameText(text, "splitAtMut")) {
+        sameText(text, "splitAtMut") || sameText(text, "get") || sameText(text, "getMut")) {
         return 1;
     }
     if (sameText(text, "pop") || sameText(text, "clear") || sameText(text, "view") || sameText(text, "viewMut") ||
         sameText(text, "drain") || isChainStart(text)) {
         return 0;
     }
-    if (sameText(text, "swap")) {
+    if (sameText(text, "swap") || sameText(text, "range")) {
         return 2;
     }
     if (sameText(text, "copyWithin")) {
@@ -849,7 +849,7 @@ fn checkViewMethod(
     span: Span,
 ) -> Result<u32, AllocError> {
     let ident = c.front.ast.idents[member as usize];
-    if (isBytesTextMethod(c.name(ident.symbol))) {
+    if (isBytesTextMethod(c.name(ident.symbol)) || isTextAccess(c.name(ident.symbol))) {
         return checkBytesTextMethod(c, member, arguments, view, true, span, span); // ADR 0071
     }
     if (!sameText(c.name(ident.symbol), "bytes")) {
@@ -896,7 +896,7 @@ fn checkSliceMethod(
         "forEach",
     ) || sameText(text, "partitionPoint") || sameText(text, "any") || sameText(text, "all") ||
         sameText(text, "swap") || sameText(text, "splitAt") || sameText(text, "splitAtMut") ||
-        sameText(text, "copyWithin") || isChainStart(text)) {
+        sameText(text, "copyWithin") || isElementAccess(text) || isChainStart(text)) {
         return checkSliceAlgorithm(c, member, arguments, slice, targetSpan, span);
     }
     if (isBytesTextMethod(text)) {

@@ -157,6 +157,7 @@ fn analyzeProgram(c: borrow mut Checker) -> Result<NirProgram, AllocError> {
         makeAsyncInstances(c, mut n)?;
         // Context effects need the drops explicit (type-system.md §32).
         checkEffects(c, n)?;
+        checkNeverPanics(c, n)?;    // `@neverPanics` (type-system.md §32.6)
         checkCoroutines(c, mut n)?; // recursion through `await`: stacked awaits (ADR 0056), N0343 where none can be
     }
     if (!c.front.diagnostics.hasErrors()) {

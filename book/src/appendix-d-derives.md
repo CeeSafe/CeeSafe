@@ -187,6 +187,7 @@ code. The others change how one declaration is checked or compiled.
 | `@align(n)` | a struct that is not generic | Gives the struct an alignment of at least `n` bytes. | [20.5](./ch20-05-derives-and-macros#the-other-attributes) |
 | `@effects(…)` | a function, a method, a function of an `extern "C"` block | States the effects the function may have: `sleep`, `alloc`, `suspend`, or none with `@effects()`. | [22.2](./ch22-02-kernel-code) |
 | `@effectsOf(p, …)` | a function or method with closure or function parameters | Says that the function's effects at a call include those of the closure passed for each named parameter. | `type-system.md` §32.5 |
+| `@neverPanics` | a function, a method, a `drop` block or a function of an `extern` block | Says that nothing the function does may panic. The compiler checks it, and trusts it for a function of C. |
 | `@builder(m)`, `@builder` | a struct (`@builder(m)`); a function, a method, or a parameter's function type (`@builder`) | Makes the struct a builder's target, drawn into with its method `m`; makes a body, or the block given for a parameter, a builder body that draws each statement's value. | `type-system.md` §36.6 |
 | `@context(atomic)`, `@context(irq)` | a function or method; `atomic` also a struct | Puts the code in a context that forbids some effects, such as sleeping. | [22.2](./ch22-02-kernel-code) |
 | `@constant` | a function or method whose body is one expression; a function of an `extern "C"` block | Lets the function be called in the initialiser of a static. | [22.2](./ch22-02-kernel-code) |

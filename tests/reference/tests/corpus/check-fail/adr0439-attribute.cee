@@ -1,0 +1,27 @@
+// ADR 0439, type-system.md §32.6: where `@neverPanics` may stand. It takes no arguments and is given once; it is for a
+// function, a method, a `drop` block or a C function. An interface's method cannot have it yet (step 3 of the ADR), and a
+// `drop` block has no other attribute.
+
+struct Holds {
+    n: u32;
+
+    @effects() // error[N0290]
+    drop {}
+}
+
+interface NotYet {
+    @neverPanics // error[N0290]
+    fn m(borrow this);
+}
+
+@neverPanics // error[N0290]
+struct Data {}
+
+@neverPanics(always) // error[N0290]
+fn withArgument() {}
+
+@neverPanics
+@neverPanics // error[N0290]
+fn twice() {}
+
+fn main() {}

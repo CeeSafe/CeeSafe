@@ -1593,7 +1593,7 @@ form is not specified and may change in any release; tools read this one.
 | `extern` | `doc`, `attributes`, `visibility`, `abi` (string), `functions`, `items` |
 | `struct` | `doc`, `attributes`, `visibility`, `name`, `nameSpan`, `form` (`"struct"`, `"cStruct"` or `"cUnion"`), `opaque` (bool), `typeParameters`, `regionParameters`, `fields`, `functions`, `constants` (`const` items), `drop` (a `drop` or null) |
 | `field` | `doc`, `attributes`, `visibility`, `name`, `nameSpan`, `type`, `inUnion` (bool) |
-| `drop` | `doc`, `body` (`block`) |
+| `drop` | `doc`, `attributes`, `body` (`block`) |
 | `enum` | `doc`, `attributes`, `visibility`, `name`, `nameSpan`, `typeParameters`, `regionParameters`, `variants` |
 | `variant` | `doc`, `name`, `nameSpan`, `from` (bool, `@from`), `payload` (types) |
 | `interface` | `doc`, `attributes`, `visibility`, `name`, `nameSpan`, `typeParameters`, `regionParameters`, `supertraits` (types), `functions`, `constants`, `associatedTypes` |

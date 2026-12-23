@@ -477,7 +477,7 @@ fn declareExternBlock(c: borrow mut Checker, item: u32) -> Result<void, AllocErr
         let f = c.front.ast.at(functions, k);
         let decl = c.front.ast.functions[f as usize];
         var fnKnown = Vector<u32>.create();
-        knownAttributes(c, decl.attributes, "a C function", "effects constant cname cfg", mut fnKnown)?;
+        knownAttributes(c, decl.attributes, "a C function", "effects constant cname cfg neverPanics", mut fnKnown)?;
         readEffectAttributes(c, f, fnKnown.view())?;
         var problem: u32 = 0;
         if (decl.body != none() || decl.expressionBody != none()) {

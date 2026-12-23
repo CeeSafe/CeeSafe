@@ -63,7 +63,7 @@ fn isAttributeWord(name: Slice<u8>) -> bool =>
             "align",
         ) || sameText(name, "noncopy") || sameText(name, "placed") || sameText(name, "callback") ||
         sameText(name, "cfg") || sameText(name, "test") || sameText(name, "derive") || sameText(name, "into") ||
-        sameText(name, "builder") || sameText(name, "tracksCaller");
+        sameText(name, "builder") || sameText(name, "tracksCaller") || sameText(name, "neverPanics");
 
 /// Reports repeated attributes and unknown ones (N0290), and returns those named in `known` (KnownAttributes).
 fn knownAttributes(
@@ -195,6 +195,16 @@ fn readEffectAttributes(c: borrow mut Checker, f: u32, attributes: Slice<u32>) -
         let name = attributeName(c, attribute);
         if (sameText(name, "effects")) {
             declared = effectList(c, attribute)?;
+        } else if (sameText(name, "neverPanics")) {
+            if (a.hasParentheses) {
+                var message = Vector<u8>.create();
+                appendText(mut message, "'@neverPanics' takes no arguments (type-system.md §32.6)")?;
+                c.error(invalidAttribute(), a.start, a.end, message)?;
+            }
+            while (c.neverPanicsFunctions.length <= f as usize) {
+                c.neverPanicsFunctions.push(false)?;
+            }
+            c.neverPanicsFunctions[f as usize] = true;
         } else if (sameText(name, "constant")) {
             if (a.hasParentheses) {
                 var message = Vector<u8>.create();
@@ -256,6 +266,21 @@ fn readEffectAttributes(c: borrow mut Checker, f: u32, attributes: Slice<u32>) -
     }
     return Ok();
 }
+
+/// The attributes of a drop block, whose function has the syntax `f`: `@neverPanics` alone (ADR 0439 §2.3).
+fn readDropAttributes(c: borrow mut Checker, f: u32) -> Result<void, AllocError> {
+    let attributes = c.front.ast.functions[f as usize].attributes;
+    if (attributes.count == 0) {
+        return Ok();
+    }
+    var known = Vector<u32>.create();
+    knownAttributes(c, attributes, "a drop block", "neverPanics", mut known)?;
+    return readEffectAttributes(c, f, known.view());
+}
+
+/// Whether the declaration `syntax` has `@neverPanics` (ADR 0439 §2.1).
+fn declaredNeverPanics(c: borrow Checker, syntax: u32) -> bool =>
+    (syntax as usize) < c.neverPanicsFunctions.length && c.neverPanicsFunctions[syntax as usize];
 
 fn setEffectsOf(c: borrow mut Checker, f: u32, attribute: u32) -> Result<void, AllocError> {
     for (k in 0..c.effectsOfAttributes.length) {
@@ -392,7 +417,8 @@ fn checkNoPollAttribute(c: borrow mut Checker, known: Slice<u32>) -> Result<void
 }
 
 fn processFunctionAttributesOf(c: borrow mut Checker, f: u32) -> Result<void, AllocError> {
-    let words = "export effects effectsOf context callback constant cfg test noPoll outOfLine builder tracksCaller";
+    let words =
+        "export effects effectsOf context callback constant cfg test noPoll outOfLine builder tracksCaller neverPanics";
     var known = Vector<u32>.create();
     let attributes = c.front.ast.functions[f as usize].attributes;
     knownAttributes(c, attributes, "a function", words, mut known)?;
@@ -621,7 +647,8 @@ fn processMethodAttributes(c: borrow mut Checker, s: u32) -> Result<void, AllocE
             let fileToSet = methodFileOf(c, member, savedFile);
             c.setFile(fileToSet);
         }
-        let words = "effects effectsOf context placed constant test into noPoll outOfLine builder tracksCaller";
+        let words =
+            "effects effectsOf context placed constant test into noPoll outOfLine builder tracksCaller neverPanics";
         var known = Vector<u32>.create();
         let attributes = c.front.ast.functions[member as usize].attributes;
         knownAttributes(c, attributes, "a method", words, mut known)?;
@@ -832,6 +859,7 @@ fn finishFunctionFacts(c: borrow mut Checker) -> Result<void, AllocError> {
             c.hir.functions[f].context = c.effectAttributes[attributes as usize].context;
         }
         c.hir.functions[f].isConstant = containsU32(c.constantFunctions, syntax);
+        c.hir.functions[f].neverPanics = declaredNeverPanics(c, syntax);
         for (k in 0..c.effectsOfAttributes.length) {
             if (c.effectsOfAttributes[k].syntax == syntax) {
                 let attribute = c.effectsOfAttributes[k].attribute;

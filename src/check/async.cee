@@ -818,6 +818,9 @@ fn checkSetSpawn(
         )?;
     }
     let code = c.expr(HirExpr.SetSpawn(record, admitted, closure), u32Type, span.start, span.end)?;
+    if (isolated) {
+        c.isolatedSpawns.push(code)?; // its panic ends it alone (ADR 0175; ADR 0439 §2.3)
+    }
     if (send) {
         c.sendSpawns.push(code)?; // another worker may run it (ADR 0038)
     }

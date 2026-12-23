@@ -1263,9 +1263,20 @@ fn settingsOf(doc: borrow JsonDoc, arguments: u32) -> Result<McpSettings, McpFai
     return Ok(McpSettings { freestanding: freestanding, noFloat: noFloat, kernel: false });
 }
 
-fn compileSources(sources: borrow McpSources) -> Compiled => compileInMemory(
+/// `copyPackages` for a program that the interpreter then runs: each `requires` is checked, whatever the manifest says,
+/// so its functions get the caller's place (ADR 0440 §2.2), as `run --interp` and `test` have it.
+fn copyPackagesToRun(packages: borrow Vector<PackageInfo>) -> Vector<PackageInfo> {
+    var out = copyPackages(packages);
+    out[0].checksRequires = true; // the root's; files given alone have one too (`alonePackages`)
+    return out;
+}
+
+fn compileSources(sources: borrow McpSources) -> Compiled =>
+    compileSourcesWith(sources, copyPackages(sources.packages));
+
+fn compileSourcesWith(sources: borrow McpSources, packages: Vector<PackageInfo>) -> Compiled => compileInMemory(
     sources.files,
-    copyPackages(sources.packages),
+    packages,
     sources.settings.freestanding,
     sources.settings.noFloat,
     sources.settings.kernel,
@@ -1429,7 +1440,7 @@ fn runProgramTool(server: borrow McpServer, doc: borrow JsonDoc, arguments: u32)
     let outputBytes = mcpInteger(doc, arguments, "maxOutputBytes", mcpDefaultOutputBytes())?;
     let sources = sourcesOf(server, doc, arguments)?;
     let settings = sources.settings;
-    var compiled = compileSources(sources);
+    var compiled = compileSourcesWith(sources, copyPackagesToRun(sources.packages));
     var cFiles = Vector<CFile>.create();
     if (!generateCompiled(mut compiled, true, settings.freestanding, mut cFiles)) {
         var json = JsonWriter.create();
@@ -1560,7 +1571,7 @@ fn testTool(server: borrow McpServer, doc: borrow JsonDoc, arguments: u32) -> Re
     )!;
     var compiled = compileInMemoryFrom(
         sources.files,
-        copyPackages(sources.packages),
+        copyPackagesToRun(sources.packages),
         settings.freestanding,
         settings.noFloat,
         settings.kernel,

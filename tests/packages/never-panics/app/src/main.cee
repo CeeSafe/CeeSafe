@@ -1,0 +1,51 @@
+// ADR 0439: dep declares some of its functions and drop blocks `@neverPanics`; the lines marked N0374 use what it does not,
+// or bring a type whose method may panic (tools/package_tests.py, 54).
+import dep;
+
+@neverPanics
+fn good(b: u8) -> u32 => dep.digit(b) ?? 0u32;
+
+@neverPanics
+fn unmarked(b: u8) -> u8 => dep.plain(b); // N0374
+
+@neverPanics
+fn keeps(c: dep.Closes) {}
+
+@neverPanics
+fn unknownDrop(c: dep.Silent) {} // N0374
+
+struct Safe {
+    n: u32;
+}
+
+impl dep.Ranked for Safe {
+    fn rank(borrow this) -> u32 => this.n;
+}
+
+struct Risky {
+    n: u32;
+}
+
+impl dep.Ranked for Risky {
+    fn rank(borrow this) -> u32 => 100 / this.n;
+}
+
+@neverPanics
+fn ranks(s: Slice<Safe>) -> u32 => dep.firstRank(s);
+
+@neverPanics
+fn mayDivide(s: Slice<Risky>) -> u32 => dep.firstRank(s); // N0374
+
+@neverPanics
+fn within(v: borrow Safe) -> u32 => dep.rankWithin(v);
+
+@neverPanics
+fn mayDivideWithin(v: borrow Risky) -> u32 => dep.rankWithin(v); // N0374
+
+fn main() {
+    if (dep.firstOf([7u32][..]) is Some(v)) {
+        Console.writeLine(*v);
+    }
+    Console.writeLine(good(50));
+    keeps(dep.closes(3));
+}

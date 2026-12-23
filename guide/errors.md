@@ -297,3 +297,32 @@ No such file or directory
 ## Next
 
 [Memory and allocation](memory.md).
+
+## Functions that cannot panic
+
+A panic ends the whole program. Where that must not happen, say so, and the compiler checks it:
+
+```ceesafe
+@neverPanics
+fn port(line: Slice<u8>, at: usize) -> u32 {
+    if (line.get(at) is Some(b)) {
+        return *b as u32;
+    }
+    return 0;
+}
+```
+
+`@neverPanics` holds for everything the function does and calls. An operation that may panic is an error, N0374, with the
+chain of calls that leads to it. What to write instead:
+
+| May panic | Cannot |
+|---|---|
+| `values[i]` | `values.get(i)`, an optional; `values[i]` after `if (i < values.length)`; `for (v in values)` |
+| `values[a..b]` | `values.range(a, b)`, an optional |
+| `a + b` | `a.checkedAdd(b)`, an optional; `a.wrappingAdd(b)`; `a + b` where a test bounds both |
+| `a / b` | `a / b` after `if (b > 0)` |
+| `r!` | `r?`, `o ?? fallback`, `match` |
+
+A function of your own package needs no attribute to be called. One of another package, the library's too, needs it: only
+its author can promise that it stays so. Much of the library does not have it yet. The attribute does not cover running
+out of stack, or the system ending the program ([type-system.md](../spec/type-system.md) §32.6).

@@ -512,7 +512,7 @@ the loop is `for (name in names) { copy.push(name.clone()!)!; }`.
 ::: details Coming from Rust
 `Vector<T>` is `Vec<T>`. `push` returns a `Result`, where Rust aborts on a failed allocation, and so does `clone`,
 which exists only for Copy elements: there is no `Clone` trait for an element to implement. `v[i]` panics out of
-range as in Rust; there is no `v.get(i)` that returns an optional. `length` and `capacity` are fields, not methods.
+range as in Rust, and `v.get(i)` returns an optional. `length` and `capacity` are fields, not methods.
 `for (x in v)` borrows the vector and does not consume it.
 :::
 

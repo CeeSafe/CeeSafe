@@ -1104,7 +1104,7 @@ fn implementFor(
         }
         if (first) {
             // Per declaration: an instance of a generic impl shares its generic version's (ADR 0054).
-            let words = "effects context tracksCaller";
+            let words = "effects context tracksCaller neverPanics";
             var known = Vector<u32>.create();
             knownAttributes(c, decl.attributes, "a method", words, mut known)?;
             readEffectAttributes(c, f, known.view())?;

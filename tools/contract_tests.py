@@ -31,7 +31,8 @@
 - CeeSafe's specification and guide (tools/spec_check.py, tools/guide_check.py), the book (tools/book_check.py,
   Decision 0011), the debugger scripts, the MCP server's name lookup (tools/mcp_api_check.py) and its
   package source (tools/mcp_package_check.py), `ceesafec audit` (tools/audit_check.py, ADR 0434), its tests and documentation tools (tools/mcp_test_check.py), and each
-  kind of fix of tooling.md §5.2 (tools/fix_kinds_check.py).
+  kind of fix of tooling.md §5.2 (tools/fix_kinds_check.py), and `@neverPanics` against the programs that panic
+  (tools/never_panics_check.py, ADR 0439).
 - `extern "C"` blocks generated from C headers, by `ceesafec cbind` and by its oracle tools/cbind.py
   (tools/cbind_check.py; ADR 0095, ADR 0127), and a binding of the system's zlib written afresh, built and run against
   Python's zlib (tools/cbind_zlib_check.py; skipped without clang or zlib.h).
@@ -262,6 +263,7 @@ def main():
             ("mcp package", py + [f"{HERE}/mcp_package_check.py", "--compiler", cee]),
             ("mcp test", py + [f"{HERE}/mcp_test_check.py", "--compiler", cee]),
             ("fix kinds", py + [f"{HERE}/fix_kinds_check.py", "--compiler", cee]),
+            ("never panics", py + [f"{HERE}/never_panics_check.py", "--compiler", cee]),
             ("cbind", py + [f"{HERE}/cbind_check.py", "--ceesafec", cee]),
             ("cbind zlib", py + [f"{HERE}/cbind_zlib_check.py", "--ceesafec", cee]),
             ("signing", py + [f"{HERE}/signing_check.py", "--ceesafec", cee]),

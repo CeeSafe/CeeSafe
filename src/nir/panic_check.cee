@@ -1,0 +1,943 @@
+// `@neverPanics` (type-system.md §32.6, ADR 0439): each function that has it is held to it, N0374 at the operation that
+// may panic, with the chain of calls that leads there. Runs on NIR after drop elaboration and the async instances, as
+// the effect checker does, and shares its knowledge of closures (`originsOf`) and drops.
+//
+// Nothing here is inferred for a package that does not ask: the functions looked at are those with the attribute and
+// what they reach. A function of the same package needs no attribute to be called. Another package's, the library's
+// among them, may panic unless it has one, so that a promise is its author's to give (§32.6).
+//
+// Generic code. A generic function is checked once, in its generic version: its own operations, whatever its type
+// arguments. What it does through a type parameter (an interface's method, dropping a `T`) belongs to the
+// instantiation, so a call of a function that has the attribute looks through its instance with `edgesOnly`: its own
+// operations are taken as shown, and only the calls and drops are followed.
+
+fn panicViolation() -> u32 => 374;
+
+// What may panic: PanicOp.kind.
+fn mayIndex() -> u32 => 0;
+fn maySlice() -> u32 => 1;
+fn mayCut() -> u32 => 2;    // a text slice inside a character
+fn mayDiffer() -> u32 => 3; // slices of two lengths
+fn mayOverflow() -> u32 => 4;
+fn mayDivide() -> u32 => 5;
+fn mayShift() -> u32 => 6;
+fn mayConvertFloat() -> u32 => 7;
+fn mayNarrow() -> u32 => 8;
+fn mayUnwrap() -> u32 => 9; // `!` of an Err
+fn mayUnwrapNull() -> u32 => 10;
+fn mayRunOut() -> u32 => 11; // `out-of-memory = "panic"`
+fn mayAssert() -> u32 => 12;
+fn mayPanic() -> u32 => 13;
+fn mayScratch() -> u32 => 14;
+fn maySetLength() -> u32 => 15;
+fn mayAbs() -> u32 => 16;
+fn mayRunTasks() -> u32 => 17;
+fn mayCallC() -> u32 => 18; // a C function without the attribute
+fn mayCallPointer() -> u32 => 19;
+fn mayCallDyn() -> u32 => 20;
+fn mayCallClosure() -> u32 => 21; // through a closure or function value of type `typ`
+fn mayCallOther() -> u32 => 22;   // another package's function without the attribute
+fn mayDropUnknown() -> u32 => 23; // a `dyn` value or an owning closure
+fn mayDropOther() -> u32 => 24;   // another package's drop block without the attribute
+fn mayStart() -> u32 => 25;       // a thread or task whose code is not known here
+fn mayReceiveEnum() -> u32 => 26; // an enum value from C
+fn mayBorrowCell() -> u32 => 27;
+fn callsFunction() -> u32 => 40; // these lead on, to `next`
+fn dropsValue() -> u32 => 41;
+fn runsClosure() -> u32 => 42;
+
+/// One operation that may panic, or a call or drop of something that may: `next` is the PanicNode it leads to.
+struct PanicOp {
+    kind: u32;
+    typ: u32;      // the type the message names, or none
+    function: u32; // the function the message names, or none
+    next: u32;     // PanicCheck.nodes, or none
+    span: Span;
+}
+
+/// A function as one package's check sees it: whole, or its calls and drops alone (`edgesOnly`, for an instance of a
+/// function that has the attribute).
+struct PanicNode {
+    function: u32; // the HIR function
+    nir: u32;      // the NIR function
+    edgesOnly: bool;
+    ops: Vector<PanicOp>;
+    distance: u32; // the steps to an operation that may panic, or none: it cannot
+    witness: u32;  // the operation the shortest way starts with
+}
+
+/// What dropping a value of a type runs.
+struct DropParts {
+    known: bool;
+    functions: Vector<u32>; // drop blocks and allocators' methods
+    unknown: u32;           // a `dyn` or closure type among its parts, whose drop is not known here, or none
+}
+
+struct PanicCheck {
+    package: u32;            // the package whose functions are inferred, by panicPackage
+    nirOf: Vector<u32>;      // by HIR function: its NIR function, or none
+    versionOf: Vector<u32>;  // by Ast.functions: the NIR function of the declaration's own version, not an instance's
+    wholeNodes: Vector<u32>; // by HIR function: its node, or none
+    edgeNodes: Vector<u32>;  // by HIR function: its `edgesOnly` node, or none
+    nodes: Vector<PanicNode>;
+    checks: CheckResults;
+    analysed: Vector<bool>; // by NIR function: its checks are in `checks`
+    drops: Vector<DropParts>;
+}
+
+/// The package a function belongs to for `@neverPanics`: the library is one of its own.
+fn panicPackage(c: borrow Checker, function: u32) -> u32 {
+    let file = c.hir.functions[function as usize].file;
+    if (file == none() || (file as usize) >= c.fileIsLibrary.length) {
+        return none() - 2; // generated code: never the package that is checked, never one it may trust
+    }
+    if (c.fileIsLibrary[file as usize]) {
+        return none() - 1;
+    }
+    return c.filePackage[file as usize];
+}
+
+/// Whether `function` is held to its `@neverPanics` in this check: each package's own functions where their bodies
+/// are checked, once for a generic one; the library's where `--library-diagnostics` asks (ADR 0439 §3).
+fn isHeldToNeverPanics(c: borrow Checker, function: u32) -> bool {
+    let f = borrow c.hir.functions[function as usize];
+    return f.neverPanics && !isExternFunction(c, function) && !functionIsInstantiation(c, function) &&
+        f.asyncInstanceOf == none() && (!f.library || c.libraryBounds);
+}
+
+fn checkNeverPanics(c: borrow mut Checker, n: borrow NirProgram) -> Result<void, AllocError> {
+    var roots = Vector<u32>.create();
+    for (function in n.functions.view()) {
+        if (isHeldToNeverPanics(c, function.source)) {
+            roots.push(function.source)?;
+        }
+    }
+    if (roots.length == 0) {
+        return Ok(); // the common case: nothing asks, nothing is analysed
+    }
+    var e = newEffects(c, n)?;
+    var p = PanicCheck {
+        package: none(),
+        nirOf: Vector<u32>.create(),
+        versionOf: Vector<u32>.create(),
+        wholeNodes: Vector<u32>.create(),
+        edgeNodes: Vector<u32>.create(),
+        nodes: Vector<PanicNode>.create(),
+        checks: noCheckResults(true),
+        analysed: Vector<bool>.create(),
+        drops: Vector<DropParts>.create(),
+    };
+    growTo(mut p.nirOf, c.hir.functions.length, none())?;
+    growTo(mut p.versionOf, c.front.ast.functions.length, none())?;
+    growTo(mut p.analysed, n.functions.length, false)?;
+    for (k in 0..n.functions.length) {
+        let source = n.functions[k].source;
+        let syntax = c.hir.functions[source as usize].syntax;
+        p.nirOf[source as usize] = truncate<u32>(k);
+        if (syntax != none() && !functionIsInstantiation(c, source) &&
+            c.hir.functions[source as usize].asyncInstanceOf == none()) {
+            p.versionOf[syntax as usize] = truncate<u32>(k);
+        }
+    }
+    var packages = Vector<u32>.create();
+    for (root in roots.view()) {
+        let package = panicPackage(c, root);
+        if (!containsU32(packages, package)) {
+            packages.push(package)?;
+        }
+    }
+    for (package in packages.view()) {
+        p.package = package;
+        p.nodes.clear();
+        p.wholeNodes.clear();
+        p.edgeNodes.clear();
+        growTo(mut p.wholeNodes, c.hir.functions.length, none())?;
+        growTo(mut p.edgeNodes, c.hir.functions.length, none())?;
+        for (root in roots.view()) {
+            if (panicPackage(c, root) == package) {
+                let _ = panicNode(c, n, mut p, root, false)?;
+            }
+        }
+        var at: usize = 0;
+        while (at < p.nodes.length) {
+            let ops = nodeOperations(c, n, mut e, mut p, at)?; // may add nodes
+            p.nodes[at].ops = ops;
+            at += 1;
+        }
+        measurePanics(mut p);
+        for (root in roots.view()) {
+            if (panicPackage(c, root) == package) {
+                reportPanics(c, n, p, p.wholeNodes[root as usize])?;
+            }
+        }
+    }
+    return Ok();
+}
+
+/// The node of `function`, made if it is new; none if its body is not in this check.
+fn panicNode(
+    c: borrow Checker,
+    n: borrow NirProgram,
+    p: borrow mut PanicCheck,
+    function: u32,
+    edgesOnly: bool,
+) -> Result<u32, AllocError> {
+    let known = if (edgesOnly) p.edgeNodes[function as usize] else p.wholeNodes[function as usize];
+    if (known != none()) {
+        return Ok(known);
+    }
+    var nir = p.nirOf[function as usize];
+    if (nir == none()) {
+        // An instance that has no body of its own here: its declaration's version does the same.
+        let syntax = c.hir.functions[function as usize].syntax;
+        nir = if (syntax == none()) none() else p.versionOf[syntax as usize];
+    }
+    if (nir == none()) {
+        return Ok(none());
+    }
+    let node = truncate<u32>(p.nodes.length);
+    p.nodes.push(PanicNode {
+        function: function,
+        nir: nir,
+        edgesOnly: edgesOnly,
+        ops: Vector<PanicOp>.create(),
+        distance: none(),
+        witness: none(),
+    })?;
+    if (edgesOnly) {
+        p.edgeNodes[function as usize] = node;
+    } else {
+        p.wholeNodes[function as usize] = node;
+    }
+    return Ok(node);
+}
+
+fn panicOp(kind: u32, typ: u32, function: u32, next: u32, span: Span) -> PanicOp =>
+    PanicOp { kind: kind, typ: typ, function: function, next: next, span: span };
+
+/// Every operation of a node that may panic or leads to one that may (§32.6's table).
+fn nodeOperations(
+    c: borrow Checker,
+    n: borrow NirProgram,
+    e: borrow mut Effects,
+    p: borrow mut PanicCheck,
+    at: usize,
+) -> Result<Vector<PanicOp>, AllocError> {
+    let k = p.nodes[at].nir;
+    let edgesOnly = p.nodes[at].edgesOnly;
+    e.current = k;
+    originsOf(c, n, e, k)?;
+    if (!edgesOnly && !p.analysed[k as usize]) {
+        analyzeFunctionChecks(c, n, k, mut p.checks)?;
+        asciiBoundaries(c, n, k, mut p.checks)?;
+        p.analysed[k as usize] = true;
+    }
+    var out = Vector<PanicOp>.create();
+    if (!edgesOnly) {
+        enumsFromC(c, p.nodes[at].function, mut out)?;
+    }
+    for (block in n.functions[k as usize].blocks.view()) {
+        if (inDebugAssert(n, k, block.id)) {
+            continue; // a release build leaves it out (§32.6)
+        }
+        for (s in block.statements.view()) {
+            statementPanics(c, n, e, p, at, s, mut out)?;
+        }
+        if (block.terminator == none() || edgesOnly) {
+            continue;
+        }
+        match (n.terminators[block.terminator as usize]) {
+            NirTerminator.Panic(reason) => {
+                if (containsU32(n.testedPanics, block.terminator)) {
+                    continue; // `o ?? x`'s own unwrap, after its null test
+                }
+                let kind = match (reason) {
+                    NirPanicKind.Unwrap => mayUnwrap(),
+                    NirPanicKind.UnwrapNull => mayUnwrapNull(),
+                    NirPanicKind.OutOfMemory => mayRunOut(),
+                };
+                out.push(panicOp(kind, none(), none(), none(), n.terminatorSpans[block.terminator as usize]))?;
+            }
+            _ => {}
+        }
+    }
+    return Ok(out);
+}
+
+/// Whether block `block` of NIR function `k` belongs to a `debugAssert`.
+fn inDebugAssert(n: borrow NirProgram, k: u32, block: u32) -> bool {
+    for (d in n.debugAsserts.view()) {
+        if (d.function == k && block >= d.firstBlock && block < d.endBlock) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/// An `@export` or `@callback` function that takes an enum checks the value C gives before its body runs (§28.5).
+fn enumsFromC(c: borrow Checker, function: u32, out: borrow mut Vector<PanicOp>) -> Result<void, AllocError> {
+    let f = borrow c.hir.functions[function as usize];
+    if (!f.exported && !f.isCallback) {
+        return Ok();
+    }
+    for (parameter in f.parameters.view()) {
+        let typ = c.hir.locals[parameter as usize].typ;
+        if (isEnumFromC(c, typ)) {
+            let ident = c.front.ast.idents[c.front.ast.functions[f.syntax as usize].name as usize];
+            out.push(panicOp(mayReceiveEnum(), typ, none(), none(), Span { start: ident.start, end: ident.end }))?;
+        }
+    }
+    return Ok();
+}
+
+fn isEnumFromC(c: borrow Checker, typ: u32) -> bool =>
+    typ != none() && c.types.is(typ, TypeKind.Enum) && c.types.enums[c.types.info(typ).enumDef as usize].repr != none();
+
+fn statementPanics(
+    c: borrow Checker,
+    n: borrow NirProgram,
+    e: borrow Effects,
+    p: borrow mut PanicCheck,
+    at: usize,
+    s: u32,
+    out: borrow mut Vector<PanicOp>,
+) -> Result<void, AllocError> {
+    let edgesOnly = p.nodes[at].edgesOnly;
+    let span = n.statementSpans[s as usize];
+    let locals = borrow n.functions[e.current as usize].locals;
+    var rvalue: u32 = none();
+    match (n.statements[s as usize]) {
+        NirStatement.Assign(_, value) => { rvalue = value; }
+        NirStatement.Eval(value) => { rvalue = value; }
+        NirStatement.BoundsCheck(_, _) => {
+            if (!edgesOnly && !inSet(p.checks.removed, s)) {
+                out.push(panicOp(mayIndex(), none(), none(), none(), span))?;
+            }
+        }
+        NirStatement.RangeCheck(_, _, _, text) => {
+            if (!edgesOnly && !inSet(p.checks.heldStatements, s)) {
+                out.push(panicOp(maySlice(), none(), none(), none(), span))?;
+            } else if (!edgesOnly && text != none() && !inSet(p.checks.ascii, s)) {
+                out.push(panicOp(mayCut(), none(), none(), none(), span))?;
+            }
+        }
+        NirStatement.LengthCheck(_, _) => {
+            if (!edgesOnly && !inSet(p.checks.heldStatements, s)) {
+                out.push(panicOp(mayDiffer(), none(), none(), none(), span))?;
+            }
+        }
+        NirStatement.Drop(place, _) => { dropPanics(c, n, p, at, nirPlaceType(c, n, locals, place), span, out)?; }
+        NirStatement.BoxFree(place, _) => {
+            let deallocate = allocatorMethod(c, nirPlaceType(c, n, locals, place), true);
+            if (deallocate != none()) {
+                callPanics(c, n, p, at, deallocate, span, out)?;
+            }
+        }
+        _ => {}
+    }
+    if (rvalue == none()) {
+        return Ok();
+    }
+    if (!edgesOnly) {
+        ownPanics(c, n, p, rvalue, span, out)?;
+    }
+    match (n.rvalues[rvalue as usize]) {
+        NirRvalue.Call(callee, arguments) => {
+            if (n.rvalueTasks[rvalue as usize] == taskRun() && !edgesOnly) {
+                out.push(panicOp(mayRunTasks(), none(), none(), none(), span))?;
+            }
+            callPanics(c, n, p, at, callee, span, out)?;
+            closurePanics(c, n, e, p, at, callee, arguments, span, out)?;
+        }
+        NirRvalue.Builtin(function, arguments) => {
+            builtinPanics(c, n, e, p, at, rvalue, function, arguments, span, out)?;
+        }
+        _ => {}
+    }
+    return Ok();
+}
+
+/// The operators and conversions: what they panic on, unless the rules show it cannot happen.
+fn ownPanics(
+    c: borrow Checker,
+    n: borrow NirProgram,
+    p: borrow PanicCheck,
+    rvalue: u32,
+    span: Span,
+    out: borrow mut Vector<PanicOp>,
+) -> Result<void, AllocError> {
+    var kind = none();
+    if (isOverflowChecked(c, n, rvalue)) {
+        if (!inSet(p.checks.noOverflow, rvalue)) {
+            kind = mayOverflow();
+        }
+    } else {
+        match (n.rvalues[rvalue as usize]) {
+            NirRvalue.Binary(op, _, _) => {
+                if (c.types.is(n.rvalueTypes[rvalue as usize], TypeKind.Integer) &&
+                    !inSet(p.checks.heldRvalues, rvalue)) {
+                    match (op) {
+                        BinaryOp.Divide | BinaryOp.Remainder => { kind = mayDivide(); }
+                        BinaryOp.ShiftLeft | BinaryOp.ShiftRight => { kind = mayShift(); }
+                        _ => {}
+                    }
+                }
+            }
+            NirRvalue.Cast(from) => {
+                if (c.types.narrowsOnTarget(n.operandTypes[from as usize], n.rvalueTypes[rvalue as usize]) &&
+                    !inSet(p.checks.heldRvalues, rvalue)) {
+                    kind = mayNarrow();
+                }
+            }
+            NirRvalue.FloatToInt(_, how) => {
+                match (how) {
+                    FloatToIntKind.Panic => { kind = mayConvertFloat(); }
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+    }
+    if (kind != none()) {
+        out.push(panicOp(kind, none(), none(), none(), span))?;
+    }
+    return Ok();
+}
+
+/// A call of `callee`, but for the closures it is given: nothing if it cannot panic, else what to say, or the node to
+/// follow.
+fn callPanics(
+    c: borrow Checker,
+    n: borrow NirProgram,
+    p: borrow mut PanicCheck,
+    at: usize,
+    callee: u32,
+    span: Span,
+    out: borrow mut Vector<PanicOp>,
+) -> Result<void, AllocError> {
+    let edgesOnly = p.nodes[at].edgesOnly;
+    let f = borrow c.hir.functions[callee as usize];
+    if (isExternFunction(c, callee)) {
+        if (edgesOnly) {
+            return Ok(); // the author's own call, which the check of its declaration saw
+        }
+        if (!f.neverPanics) {
+            out.push(panicOp(mayCallC(), none(), callee, none(), span))?;
+        } else if (isEnumFromC(c, f.returnType)) {
+            out.push(panicOp(mayReceiveEnum(), f.returnType, none(), none(), span))?;
+        }
+        return Ok();
+    }
+    if (f.isDynMethod) {
+        if (!edgesOnly) {
+            out.push(panicOp(mayCallDyn(), none(), callee, none(), span))?;
+        }
+        return Ok();
+    }
+    if (!f.registered) {
+        return Ok(); // an interface's method through a type parameter: each instantiation's own
+    }
+    if (f.neverPanics) {
+        // Shown where it is declared; what an instance adds comes through its type arguments, or its async closure.
+        if (functionIsInstantiation(c, callee) || functionIsGeneric(c, callee) || f.asyncInstanceOf != none()) {
+            let next = panicNode(c, n, p, callee, true)?;
+            if (next != none()) {
+                out.push(panicOp(callsFunction(), none(), callee, next, span))?;
+            }
+        }
+        return Ok();
+    }
+    let package = panicPackage(c, callee);
+    var next = none();
+    if (package == p.package) {
+        next = panicNode(c, n, p, callee, false)?;
+    } else if (edgesOnly && package == panicPackage(c, p.nodes[at].function) && isOwnCall(c, n, p, at, callee)) {
+        next = panicNode(c, n, p, callee, true)?;
+        if (next == none()) {
+            return Ok(); // a function of the author's that is not generic: seen by the check of the declaration
+        }
+    }
+    let kind = if (next == none()) mayCallOther() else callsFunction();
+    return out.push(panicOp(kind, none(), callee, next, span));
+}
+
+/// Whether the call of `callee` in an `edgesOnly` node is written there, rather than reached through a type argument:
+/// the declaration's own version calls the same declaration, where a call through a type parameter is the
+/// interface's.
+fn isOwnCall(c: borrow Checker, n: borrow NirProgram, p: borrow PanicCheck, at: usize, callee: u32) -> bool {
+    if (c.hir.functions[callee as usize].isClosure) {
+        return true;
+    }
+    let syntax = c.hir.functions[p.nodes[at].function as usize].syntax;
+    let version = if (syntax == none()) none() else p.versionOf[syntax as usize];
+    if (version == none()) {
+        return false;
+    }
+    let wanted = c.hir.functions[callee as usize].syntax;
+    for (block in n.functions[version as usize].blocks.view()) {
+        for (s in block.statements.view()) {
+            let called = calleeOf(n, s);
+            if (called != none() && c.hir.functions[called as usize].syntax == wanted) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+/// The closures a call gives to the callee's `@effectsOf` parameters (§32.5): a known literal's body, nothing for the
+/// function's own such parameter passed on, else unknown code.
+fn closurePanics(
+    c: borrow Checker,
+    n: borrow NirProgram,
+    e: borrow Effects,
+    p: borrow mut PanicCheck,
+    at: usize,
+    callee: u32,
+    arguments: Range,
+    span: Span,
+    out: borrow mut Vector<PanicOp>,
+) -> Result<void, AllocError> {
+    for (index in c.hir.functions[callee as usize].effectsOfParameters.view()) {
+        if (index < arguments.count) {
+            throughClosure(c, n, e, p, at, n.at(arguments, index), callsFunction(), span, out)?;
+        }
+    }
+    return Ok();
+}
+
+/// The code an operand of closure or function type holds, run here or by a thread or task it is handed to.
+fn throughClosure(
+    c: borrow Checker,
+    n: borrow NirProgram,
+    e: borrow Effects,
+    p: borrow mut PanicCheck,
+    at: usize,
+    operand: u32,
+    kind: u32,
+    span: Span,
+    out: borrow mut Vector<PanicOp>,
+) -> Result<void, AllocError> {
+    if (originOwn(n, e, operand)) {
+        return Ok(); // the caller's
+    }
+    let literal = originLiteral(n, e, operand);
+    if (literal != none()) {
+        return bodyPanics(c, n, p, at, literal, span, out);
+    }
+    if (!p.nodes[at].edgesOnly) {
+        let unknown = if (kind == callsFunction()) mayCallClosure() else kind;
+        out.push(panicOp(unknown, n.operandTypes[operand as usize], none(), none(), span))?;
+    }
+    return Ok();
+}
+
+/// A closure's body, as code of the function it is written in.
+fn bodyPanics(
+    c: borrow Checker,
+    n: borrow NirProgram,
+    p: borrow mut PanicCheck,
+    at: usize,
+    body: u32,
+    span: Span,
+    out: borrow mut Vector<PanicOp>,
+) -> Result<void, AllocError> {
+    if (body == none()) {
+        if (!p.nodes[at].edgesOnly) {
+            out.push(panicOp(mayStart(), none(), none(), none(), span))?;
+        }
+        return Ok();
+    }
+    let edgesOnly = p.nodes[at].edgesOnly && panicPackage(c, body) != p.package;
+    let next = panicNode(c, n, p, body, edgesOnly)?;
+    let kind = if (next == none()) mayCallOther() else runsClosure();
+    return out.push(panicOp(kind, none(), body, next, span));
+}
+
+/// What a Panic says it is: a failed `assert`, a RefCell already borrowed, or the program's own `panic`.
+fn panicKind(n: borrow NirProgram, arguments: Range) -> u32 {
+    if (arguments.count > 0) {
+        match (n.operands[n.at(arguments, 0) as usize]) {
+            NirOperand.String(text) => {
+                if (sameText(n.textOf(text), "assertion failed")) {
+                    return mayAssert();
+                }
+                if (sameText(n.textOf(text), "cell already borrowed")) {
+                    return mayBorrowCell();
+                }
+            }
+            _ => {}
+        }
+    }
+    return mayPanic();
+}
+
+/// The built-in operations that panic, run code or destroy values.
+fn builtinPanics(
+    c: borrow Checker,
+    n: borrow NirProgram,
+    e: borrow Effects,
+    p: borrow mut PanicCheck,
+    at: usize,
+    rvalue: u32,
+    function: u32,
+    arguments: Range,
+    span: Span,
+    out: borrow mut Vector<PanicOp>,
+) -> Result<void, AllocError> {
+    let own =
+        if (function == bfPanic()) panicKind(n, arguments) // `assert`'s failure too; Assert itself does nothing
+            else if (function == bfScratchEnter()) mayScratch()
+            else if (function == bfVectorSetLength()) maySetLength()
+            else if (function == bfIntAbs()) mayAbs()
+            else if (function == bfAsyncRunWorkers()) mayRunTasks()
+            else if (function == bfCallPointer()) mayCallPointer()
+            else none();
+    if (own != none()) {
+        if (!p.nodes[at].edgesOnly) {
+            out.push(panicOp(own, none(), none(), none(), span))?;
+        }
+        return Ok();
+    }
+    if (function == bfCallClosure() || function == bfCallFunction()) {
+        return throughClosure(c, n, e, p, at, n.at(arguments, 0), callsFunction(), span, out);
+    }
+    if (function == bfThreadSpawn() || function == bfThreadSpawnBoxed() || function == bfThreadBoth() ||
+        function == bfThreadService()) {
+        // A panic on a thread this function starts ends the process as its own would.
+        let started = if (function == bfThreadBoth()) arguments.count else 1u32; // a service's second is its name
+        for (k in 0..started) {
+            let operand = n.at(arguments, k);
+            let environment = c.types.info(n.operandTypes[operand as usize]).structDef;
+            if (environment != none() && c.types.structs[environment as usize].closureFunction != none()) {
+                bodyPanics(c, n, p, at, c.types.structs[environment as usize].closureFunction, span, out)?;
+            } else {
+                throughClosure(c, n, e, p, at, operand, mayStart(), span, out)?;
+            }
+        }
+        return Ok();
+    }
+    if (function == bfAsyncBlocking()) {
+        return bodyPanics(c, n, p, at, constOperandValue(n, n.at(arguments, 1)), span, out);
+    }
+    if (function == bfAsyncSpawn()) {
+        bodyPanics(c, n, p, at, constOperandValue(n, n.at(arguments, 1)), span, out)?;
+        if (arguments.count > 3) {
+            allocatorPanics(c, n, p, at, constOperandValue(n, n.at(arguments, 3)), span, out)?;
+        }
+        return Ok();
+    }
+    if (function == bfAsyncSetSpawn()) {
+        if (containsU32(n.isolatedStarts, rvalue)) {
+            return Ok(); // its panic ends it alone (§40.10)
+        }
+        return bodyPanics(c, n, p, at, constOperandValue(n, n.at(arguments, 0)), span, out);
+    }
+    if (function == bfAsyncJoin()) {
+        bodyPanics(c, n, p, at, constOperandValue(n, n.at(arguments, 2)), span, out)?;
+        if (constOperandValue(n, n.at(arguments, 1)) != 2) { // a race's or an all's second child; a timeout has a time
+            bodyPanics(c, n, p, at, constOperandValue(n, n.at(arguments, 4)), span, out)?;
+        }
+        return Ok();
+    }
+    if (function == bfAsyncBoxed()) {
+        let callee = constOperandValue(n, n.at(arguments, 1));
+        let rest = Range { start: arguments.start + 2, count: arguments.count - 2 };
+        callPanics(c, n, p, at, callee, span, out)?;
+        closurePanics(c, n, e, p, at, callee, rest, span, out)?;
+        return allocatorPanics(c, n, p, at, constOperandValue(n, n.at(arguments, 0)), span, out);
+    }
+    if (function == bfBoxCreate()) {
+        let typ = n.rvalueTypes[rvalue as usize];
+        let box = if (c.types.is(typ, TypeKind.Enum)) c.types.enums[c.types.info(typ).enumDef as usize].resultOk
+            else none();
+        if (box == none()) {
+            return Ok();
+        }
+        let allocate = allocatorMethod(c, box, false);
+        if (allocate != none()) {
+            callPanics(c, n, p, at, allocate, span, out)?;
+        }
+        var placed = Vector<u32>.create();
+        placedMethods(c, c.types.info(box).pointee, mut placed)?;
+        for (method in placed.view()) {
+            callPanics(c, n, p, at, method, span, out)?;
+        }
+        return Ok();
+    }
+    if (function == bfVectorClear() || function == bfVectorTruncate()) {
+        let receiver = n.operandTypes[n.at(arguments, 0) as usize];
+        let element = c.types.info(c.types.info(c.types.info(receiver).pointee).pointee).element;
+        return dropPanics(c, n, p, at, element, span, out);
+    }
+    return Ok();
+}
+
+/// Taking a task's frame from `allocator` and giving it back (§30): a user allocator's methods; the heap's never panic.
+fn allocatorPanics(
+    c: borrow Checker,
+    n: borrow NirProgram,
+    p: borrow mut PanicCheck,
+    at: usize,
+    allocator: u32,
+    span: Span,
+    out: borrow mut Vector<PanicOp>,
+) -> Result<void, AllocError> {
+    let s = if (allocator == none()) none() else c.types.info(allocator).structDef;
+    if (s == none()) {
+        return Ok();
+    }
+    for (method in [c.types.structs[s as usize].allocateMethod, c.types.structs[s as usize].deallocateMethod]) {
+        if (method != none()) {
+            callPanics(c, n, p, at, method, span, out)?;
+        }
+    }
+    return Ok();
+}
+
+/// Destroying a value of `typ`: the drop blocks it runs, each as a call. In an `edgesOnly` node another package's drop
+/// block needs the attribute whoever's type it is: a generic version has no drops of its own to be checked by.
+fn dropPanics(
+    c: borrow Checker,
+    n: borrow NirProgram,
+    p: borrow mut PanicCheck,
+    at: usize,
+    typ: u32,
+    span: Span,
+    out: borrow mut Vector<PanicOp>,
+) -> Result<void, AllocError> {
+    dropParts(c, p, typ)?;
+    let count = p.drops[typ as usize].functions.length;
+    for (k in 0..count) {
+        let function = p.drops[typ as usize].functions[k];
+        let f = borrow c.hir.functions[function as usize];
+        if (f.neverPanics) {
+            if (functionIsInstantiation(c, function) || functionIsGeneric(c, function)) {
+                let next = panicNode(c, n, p, function, true)?;
+                if (next != none()) {
+                    out.push(panicOp(dropsValue(), typ, function, next, span))?;
+                }
+            }
+            continue;
+        }
+        let next = if (panicPackage(c, function) == p.package) panicNode(c, n, p, function, false)? else none();
+        let kind = if (next == none()) mayDropOther() else dropsValue();
+        out.push(panicOp(kind, typ, function, next, span))?;
+    }
+    let unknown = p.drops[typ as usize].unknown;
+    if (unknown != none()) {
+        out.push(panicOp(mayDropUnknown(), unknown, none(), none(), span))?;
+    }
+    return Ok();
+}
+
+/// Fills p.drops[typ]: the drop blocks and allocators' methods that destroying a `typ` runs, through its parts.
+fn dropParts(c: borrow Checker, p: borrow mut PanicCheck, typ: u32) -> Result<void, AllocError> {
+    while (p.drops.length < c.types.types.length) {
+        p.drops.push(DropParts { known: false, functions: Vector<u32>.create(), unknown: none() })?;
+    }
+    if (p.drops[typ as usize].known) {
+        return Ok();
+    }
+    var parts = DropParts { known: true, functions: Vector<u32>.create(), unknown: none() };
+    var seen = Vector<u32>.create();
+    seen.push(typ)?;
+    var at: usize = 0;
+    while (at < seen.length) {
+        let t = seen[at];
+        at += 1;
+        if (!c.types.needsDrop(t)) {
+            continue;
+        }
+        let info = c.types.info(t);
+        var inner = Vector<u32>.create();
+        if (c.types.is(t, TypeKind.Struct)) {
+            let definition = borrow c.types.structs[info.structDef as usize];
+            addOnce(mut parts.functions, definition.dropFunction)?;
+            for (field in definition.fields.view()) {
+                inner.push(c.types.fields[field as usize].typ)?;
+            }
+        } else if (c.types.is(t, TypeKind.Enum)) {
+            for (variant in c.types.enums[info.enumDef as usize].variants.view()) {
+                for (field in c.types.variants[variant as usize].payload.view()) {
+                    inner.push(c.types.fields[field as usize].typ)?;
+                }
+            }
+        } else if (c.types.is(t, TypeKind.Box)) {
+            addOnce(mut parts.functions, allocatorMethod(c, t, true))?;
+            if (c.types.is(info.pointee, TypeKind.Dyn) || c.types.is(info.pointee, TypeKind.Closure) ||
+                c.types.is(info.pointee, TypeKind.Function)) {
+                parts.unknown = t; // whatever the value behind it holds
+            } else {
+                inner.push(info.pointee)?;
+            }
+        } else if (c.types.is(t, TypeKind.Array) || c.types.is(t, TypeKind.StableVector) ||
+            c.types.is(t, TypeKind.SlotMap) || c.types.is(t, TypeKind.Vector) || c.types.is(t, TypeKind.Thread)) {
+            let element = if (info.element != none()) info.element
+                else if (info.pointee != none()) c.types.info(info.pointee).element
+                else none();
+            inner.push(element)?;
+        }
+        for (part in inner.view()) {
+            addOnce(mut seen, part)?;
+        }
+    }
+    p.drops[typ as usize] = parts;
+    return Ok();
+}
+
+fn addOnce(values: borrow mut Vector<u32>, value: u32) -> Result<void, AllocError> {
+    if (value != none() && !containsU32(values, value)) {
+        values.push(value)?;
+    }
+    return Ok();
+}
+
+/// Each node's distance to an operation that may panic, and the operation the shortest way starts with, the first in
+/// the function's order among equals: relaxed until nothing changes, so no order of the functions shows in a message.
+fn measurePanics(p: borrow mut PanicCheck) {
+    var changed = true;
+    while (changed) {
+        changed = false;
+        for (k in 0..p.nodes.length) {
+            for (i in 0..p.nodes[k].ops.length) {
+                let next = p.nodes[k].ops[i].next;
+                let rest = if (next == none()) 0 else p.nodes[next as usize].distance;
+                if (rest != none() && rest + 1 < p.nodes[k].distance) {
+                    p.nodes[k].distance = rest + 1;
+                    changed = true;
+                }
+            }
+        }
+    }
+    for (k in 0..p.nodes.length) {
+        for (i in 0..p.nodes[k].ops.length) {
+            let next = p.nodes[k].ops[i].next;
+            let rest = if (next == none()) 0 else p.nodes[next as usize].distance;
+            if (rest != none() && rest + 1 == p.nodes[k].distance && p.nodes[k].witness == none()) {
+                p.nodes[k].witness = truncate<u32>(i);
+            }
+        }
+    }
+}
+
+/// N0374 at each operation of the bounded function that may panic, with the chain and a note at its end.
+fn reportPanics(
+    c: borrow mut Checker,
+    n: borrow NirProgram,
+    p: borrow PanicCheck,
+    node: u32,
+) -> Result<void, AllocError> {
+    let function = p.nodes[node as usize].function;
+    let file = c.hir.functions[function as usize].file;
+    var reported = Vector<u32>.create(); // the places, so one operation that is several checks is one error
+    for (op in p.nodes[node as usize].ops.view()) {
+        if ((op.next != none() && p.nodes[op.next as usize].distance == none()) || containsU32(
+            reported,
+            op.span.start,
+        )) {
+            continue;
+        }
+        reported.push(op.span.start)?;
+        var message = Vector<u8>.create();
+        appendDescribedFunction(c, function, mut message)?;
+        appendText(mut message, " is @neverPanics, but this may panic: it ")?;
+        appendPanicOp(c, op, mut message)?;
+        var last = op;
+        var at = node;
+        var depth: u32 = 0;
+        while (last.next != none()) {
+            at = last.next;
+            last = p.nodes[at as usize].ops[p.nodes[at as usize].witness as usize];
+            if (depth < maxEffectChain()) {
+                appendText(mut message, ", which ")?;
+                appendPanicOp(c, last, mut message)?;
+            } else if (depth == maxEffectChain()) {
+                appendText(mut message, ", …")?;
+            }
+            depth += 1;
+        }
+        var notes = Vector<DiagnosticNote>.create();
+        let endFile = c.hir.functions[p.nodes[at as usize].function as usize].file;
+        if (at != node && endFile != none()) {
+            notes.push(DiagnosticNote {
+                file: endFile,
+                start: last.span.start,
+                end: last.span.end,
+                message: copyBytes("this may panic".bytes())?,
+            })?;
+        }
+        c.front.diagnostics.errorWithNotes(panicViolation(), file, op.span.start, op.span.end, message, notes)?;
+    }
+    return Ok();
+}
+
+/// What an operation does, after "it" or "which", with what to write instead where there is one answer.
+fn appendPanicOp(c: borrow Checker, op: borrow PanicOp, out: borrow mut Vector<u8>) -> Result<void, AllocError> {
+    let kind = op.kind;
+    if (kind == callsFunction() || kind == mayCallC() || kind == mayCallDyn() || kind == mayCallOther()) {
+        appendText(out, "calls ")?;
+        appendDescribedFunction(c, op.function, out)?;
+        return appendText(
+            out,
+            if (kind == mayCallC()) ", a C function that is not declared @neverPanics"
+                else if (kind == mayCallDyn()) " through 'dyn', whose implementation is not known here"
+                else if (kind == mayCallOther()) ", of another package, which is not declared @neverPanics"
+                else "",
+        );
+    }
+    if (kind == runsClosure()) {
+        appendText(out, "runs the closure ")?;
+        return appendClosurePlace(c, out, op.function);
+    }
+    if (kind == dropsValue() || kind == mayDropOther() || kind == mayDropUnknown()) {
+        appendText(out, "drops a ")?;
+        appendQuotedType(out, c, op.typ)?;
+        if (kind == mayDropUnknown()) {
+            return appendText(out, ", and what it holds is not known here");
+        }
+        appendText(out, ", which runs ")?;
+        appendDescribedFunction(c, op.function, out)?;
+        return appendText(
+            out,
+            if (kind == mayDropOther()) ", of another package, which is not declared @neverPanics" else "",
+        );
+    }
+    if (kind == mayCallClosure()) {
+        appendText(out, "calls through a ")?;
+        appendQuotedType(out, c, op.typ)?;
+        return appendText(out, ", whose code is not known here");
+    }
+    if (kind == mayReceiveEnum()) {
+        appendText(out, "takes a ")?;
+        appendQuotedType(out, c, op.typ)?;
+        return appendText(out, " from C, which may be no variant of it (type-system.md §28.5)");
+    }
+    return appendText(
+        out,
+        match (kind) {
+            0 => "indexes, and the index is not shown to be in range ('get' gives an optional)",
+            1 => "slices, and the range is not shown to be inside ('range' gives an optional)",
+            2 => "slices text, and the ends are not shown to be between characters",
+            3 => "copies between slices whose lengths are not shown to be equal",
+            4 => "does arithmetic that is not shown to stay in range ('checkedAdd' and its like give an optional)",
+            5 => "divides, and the divisor is not shown to be at least 1",
+            6 => "shifts by an amount that is not shown to be below the width",
+            7 => "truncates a float, which may not fit ('checkedTruncate' gives an optional)",
+            8 => "converts to a narrower integer of this 32-bit target, and the value is not shown to fit",
+            9 => "unwraps a Result with '!', which may be an Err",
+            10 => "unwraps an optional with '!', which may be null",
+            11 => "allocates where running out of memory panics (tooling.md §4.1)",
+            12 => "asserts",
+            13 => "panics",
+            27 =>
+                "borrows a cell, which panics when it is borrowed already ('tryRead' and 'tryWrite' give an optional)",
+            14 => "enters a scratch frame, which panics when one is active",
+            15 => "sets a vector's length, which panics past its capacity",
+            16 => "takes 'abs', which panics at the type's minimum ('unsignedAbs' does not)",
+            17 => "runs tasks, which panics when every task is parked with nothing to wake it (type-system.md §40.4)",
+            19 => "calls through a C function pointer, whose code is not known here",
+            _ => "starts a thread or task whose code is not known here",
+        },
+    );
+}

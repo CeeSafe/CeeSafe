@@ -274,6 +274,8 @@ fn summaryOf(number: u32) -> StringView => match (number) {
         "A statement of a builder body whose value cannot be drawn into the body's target (ADR 0357 §2.2; `type-system.md` §36.6): its type has no method `m(this, …: borrow mut T…)` for the target's `@builder(m)`, or that method returns a value. Keep a value without drawing it with `let _ = …;`",
     373 =>
         "A parameter's default written wrongly (ADR 0428; `type-system.md` §8): a parameter without one after a parameter that has one (only the last may go without, when it takes a trailing block), or a default on an impl's method of an interface, whose defaults are the interface's",
+    374 =>
+        "An operation that may panic in a `@neverPanics` function (`type-system.md` §32.6, ADR 0439): one the function performs itself, as an index the compiler cannot show to be in range, a checked `+` that may overflow or `!`, or a call of something that may, with the chain of calls. Use `get`, `??`, `?`, `checkedAdd` or a test before the operation; a function of another package, or of C, needs `@neverPanics` of its own",
     400 =>
         "A string literal's text has `{name}`, `name` bound where the literal stands (a local, a parameter, `this`, a constant or a static): a plain literal is printed as written. An interpolated string, `$\"x = {x}\"`, shows the value (`grammar.md` §1.6, ADR 0352); `\\{` means the brace and does not warn",
     401 =>

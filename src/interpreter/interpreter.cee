@@ -2254,11 +2254,7 @@ fn newInterp(
             decisions: Vector<PlacementDecision>.create(),
         },
         hasChecks: false,
-        checks: CheckResults {
-            removed: Vector<bool>.create(),
-            noOverflow: Vector<bool>.create(),
-            ascii: Vector<bool>.create(),
-        },
+        checks: noCheckResults(false),
         stdout: Vector<u8>.create(),
         stdinHeld: Vector<u8>.create(),
         stdinAt: 0,

@@ -360,11 +360,12 @@ enum ItemKind {
 }
 
 struct Struct {
-    fields: Range;    // fields
-    functions: Range; // functions
-    constants: Range; // `const` items of its body (ADR 0074 §2.7), not in the unit's items
-    dropBlock: u32;   // a block statement, or none
-    dropStart: u32;   // where the `drop` keyword starts (the DropBlock's span)
+    fields: Range;         // fields
+    functions: Range;      // functions
+    constants: Range;      // `const` items of its body (ADR 0074 §2.7), not in the unit's items
+    dropBlock: u32;        // a block statement, or none
+    dropStart: u32;        // where the `drop` keyword starts (the DropBlock's span)
+    dropAttributes: Range; // `@neverPanics drop { … }` (ADR 0439 §2.3)
     hasDropDoc: bool;
     dropDoc: Range;
     isImported: bool;

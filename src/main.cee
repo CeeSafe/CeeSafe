@@ -1820,7 +1820,9 @@ fn compileFiles(
         paths.push(copyBytes(sources[i].path.view())!)!;
         diskPaths.push(copyBytes(sources[i].diskPath.view())!)!;
     }
-    var checker = checkProgram(
+    var records = emptyRecordInput();
+    records.libraryBounds = options.libraryDiagnostics; // the library's own `@neverPanics` (ADR 0439 §3)
+    var checker = checkProgramWith(
         front,
         fileIsLibrary,
         texts,
@@ -1831,6 +1833,7 @@ fn compileFiles(
         packages,
         filePackage,
         copyBytes(options.entryName.view())!,
+        records,
     )!;
     if (!options.libraryDiagnostics) {
         // The reference's libraries check cleanly: what is reported in them here is a porting gap (docs/p3-plan.md S5).

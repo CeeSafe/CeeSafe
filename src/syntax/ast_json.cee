@@ -385,6 +385,7 @@ struct AstJson {
                     } else {
                         this.json.nothing()?;
                     }
+                    this.attributes(ast, symbols, s.dropAttributes)?;
                     this.key("body")?;
                     this.stmt(ast, symbols, s.dropBlock)?;
                     this.end()?;

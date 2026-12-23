@@ -102,6 +102,7 @@
 - [struct SliceHalves](#struct-slicehalves)
 - [struct SliceHalvesMut](#struct-slicehalvesmut)
 - [struct SliceSplitting](#struct-slicesplitting)
+- [struct SliceAccess](#struct-sliceaccess)
 - [struct SliceAlgorithms](#struct-slicealgorithms)
 - [struct SliceCopying](#struct-slicecopying)
 - [struct VectorDrain](#struct-vectordrain)
@@ -5511,6 +5512,42 @@ As splitAt, for a mutable slice: two mutable slices that do not overlap.
 Safety: slicing `s[mid..]` checks `mid` against the length (it panics past the end), so `[0, mid)` and
 `[mid, length)` are inside `s` and disjoint, and each is lent for as long as `s` is.
 
+## struct SliceAccess
+
+```ceesafe
+public struct SliceAccess<region r, T>
+```
+
+Elements and parts of a slice that may not be there, as optionals (type-system.md §16.5, ADR 0439 §2.5): `s.get(i)`
+is `SliceAccess<T>.get(s, i)`. The struct's region ties what they give to the slice; it is never made.
+
+### SliceAccess.get
+
+```ceesafe
+@neverPanics
+public fn get(s: Slice<r, T>, i: usize) -> (borrow(r) T)?
+```
+
+The element at `i`, or null past the end.
+
+### SliceAccess.getMut
+
+```ceesafe
+@neverPanics
+public fn getMut(s: SliceMut<r, T>, i: usize) -> (borrow mut(r) T)?
+```
+
+As get, to change the element in place.
+
+### SliceAccess.range
+
+```ceesafe
+@neverPanics
+public fn range(s: Slice<r, T>, low: usize, high: usize) -> Slice<r, T>?
+```
+
+The elements from `low` to before `high`, or null if that is not a range inside the slice.
+
 ## struct SliceAlgorithms
 
 ```ceesafe
@@ -6014,6 +6051,15 @@ public struct TextSearch<region r>
 ```
 
 The methods of a `StringView` that search it (ADR 0071 §2.4), as static functions: the struct is never made.
+
+### TextSearch.get
+
+```ceesafe
+@neverPanics
+public fn get(s: StringView<r>, i: usize) -> u8?
+```
+
+The byte at `i`, or null past the end (ADR 0439 §2.5).
 
 ### TextSearch.indexOf
 

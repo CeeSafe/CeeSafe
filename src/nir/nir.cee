@@ -166,6 +166,8 @@ struct NirProgram {
     terminatorSpans: Vector<Span>;
     cases: Vector<NirCase>;
     debugAsserts: Vector<NirDebugAssert>; // ADR 0087 §2.5
+    testedPanics: Vector<u32>;            // the Panic terminators of unwraps the lowering tested first (§32.6)
+    isolatedStarts: Vector<u32>;          // the Builtin(AsyncSetSpawn) rvalues of isolated children (ADR 0175)
     /// The temporaries that temporary forwarding took out (optimisations.md §6, ADR 0162): (function << 32) | local,
     /// in order. They are still in their functions' `locals`, mentioned nowhere, and are declared nowhere in the C.
     forwarded: Vector<u64>;
@@ -194,6 +196,8 @@ struct NirProgram {
         terminatorSpans: Vector<Span>.create(),
         cases: Vector<NirCase>.create(),
         debugAsserts: Vector<NirDebugAssert>.create(),
+        testedPanics: Vector<u32>.create(),
+        isolatedStarts: Vector<u32>.create(),
         forwarded: Vector<u64>.create(),
         elidedFills: Vector<bool>.create(),
     };

@@ -1050,6 +1050,7 @@ struct Parser {
                 constants: emptyRange(),
                 dropBlock: none(),
                 dropStart: 0,
+                dropAttributes: emptyRange(),
                 hasDropDoc: false,
                 dropDoc: emptyRange(),
                 isImported: true,
@@ -1064,6 +1065,7 @@ struct Parser {
         var constants = Vector<u32>.create();
         var dropBlock = none();
         var dropStartAt: u32 = 0;
+        var dropAttributes = emptyRange();
         var dropDoc = noDoc();
         if (!this.at(TokenKind.OpenBrace)) {
             this.expect(TokenKind.OpenBrace)?;
@@ -1073,6 +1075,7 @@ struct Parser {
                 constants: emptyRange(),
                 dropBlock: none(),
                 dropStart: 0,
+                dropAttributes: emptyRange(),
                 hasDropDoc: false,
                 dropDoc: emptyRange(),
                 isImported: false,
@@ -1094,6 +1097,7 @@ struct Parser {
                 constants: emptyRange(),
                 dropBlock: none(),
                 dropStart: 0,
+                dropAttributes: emptyRange(),
                 hasDropDoc: false,
                 dropDoc: emptyRange(),
                 isImported: true,
@@ -1115,14 +1119,17 @@ struct Parser {
                 (isVisibilityKeyword(this.current().kind) &&
                     (this.peekIs(1, TokenKind.FnKeyword) || this.peekIs(1, TokenKind.UnsafeKeyword) ||
                         this.peekIs(1, TokenKind.AsyncKeyword)));
-            if (memberAttributes.count > 0 && !methodAhead && !(imported && this.at(TokenKind.Identifier))) {
+            if (memberAttributes.count > 0 && !methodAhead && !this.at(TokenKind.DropKeyword) &&
+                !(imported && this.at(TokenKind.Identifier))) {
                 // @cname on an imported struct's field is allowed (type-system.md §31.1).
                 let first = this.front.ast.attributes[this.front.ast.at(memberAttributes, 0) as usize];
                 this.error(
                     invalidAttribute(),
                     first.start,
                     first.end,
-                    textMessage("attributes in a struct apply only to its methods (type-system.md §28.1)")?,
+                    textMessage(
+                        "attributes in a struct apply only to its methods and its drop block (type-system.md §28.1)",
+                    )?,
                 )?;
             }
             let memberVisibility = this.parseVisibility();
@@ -1139,6 +1146,7 @@ struct Parser {
                 } else {
                     dropBlock = body;
                     dropStartAt = dropStart;
+                    dropAttributes = memberAttributes;
                     dropDoc = docOr(memberDoc, this.docAt(startPos)?);
                 }
             } else if (this.at(TokenKind.ConstKeyword) && !imported) {
@@ -1197,6 +1205,7 @@ struct Parser {
             constants: constantRange,
             dropBlock: dropBlock,
             dropStart: dropStartAt,
+            dropAttributes: dropAttributes,
             hasDropDoc: dropDoc.found,
             dropDoc: dropDoc.text,
             isImported: imported,

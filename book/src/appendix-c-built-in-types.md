@@ -163,6 +163,9 @@ A slice borrows a run of elements of an array, a vector or another slice: `Slice
 | `s.length` | The number of elements a slice borrows, a `usize`. | No | [4.3](./ch04-03-slices-and-views) |
 | `s[i]` | Element `i` of a slice, to read, or to assign through a `SliceMut<T>`. | Panics `index out of bounds` when `i` is not below the length | [4.3](./ch04-03-slices-and-views) |
 | `s[lo..hi]`, `s[lo..]`, `s[..hi]`, `s[..]` | A slice of part of a slice. | Panics `slice range out of bounds` unless `lo <= hi <= s.length` | [4.3](./ch04-03-slices-and-views) |
+| `s.get(i: usize) -> (borrow T)?` | Element `i` of a slice, an array or a vector, lent, or `null` when `i` is not below the length. | No | [8.1](./ch08-01-vectors) |
+| `d.getMut(i: usize) -> (borrow mut T)?` | As `get`, to change the element in place. | No | – |
+| `s.range(low: usize, high: usize) -> Slice<T>?` | The elements from `low` to before `high`, or `null` unless `low <= high <= s.length`. | No | – |
 | `[]` | The empty slice, where a `Slice<T>` or a `SliceMut<T>` is expected. | No | – |
 | `s == t`, `s != t` | Whether two slices have the same length and equal elements. The elements are integers, `bool` or an enum without payloads. | No | – |
 | `for (x in s) { }` | Runs the body once for each element of a slice: `x` is a copy of a Copy element, and a borrow of any other. | No | [4.3](./ch04-03-slices-and-views) |
@@ -210,6 +213,7 @@ A `StringView` borrows UTF-8 text and cannot change it. A string literal is one.
 | `s[i]` | Byte `i` of a text, a `u8`. | Panics `index out of bounds` when `i` is not below the length | [8.2](./ch08-02-strings) |
 | `s[lo..hi]`, `s[lo..]`, `s[..hi]`, `s[..]` | A `StringView` of part of a text, by byte indexes. | Panics `slice range out of bounds` for a bad range, and `string slice not on a character boundary` when a bound is inside a character | [4.3](./ch04-03-slices-and-views), [8.2](./ch08-02-strings) |
 | `s.bytes() -> Slice<u8>` | The bytes of a text as a slice. | No | [8.2](./ch08-02-strings) |
+| `s.get(i: usize) -> u8?` | The byte at `i` of a text, or `null` past the end. | No | – |
 | `s.toString() -> Result<String, AllocError>` | A new string with a copy of the text: `Display`'s `toString` (ADR 0391), which every displayable type has. | `Err(AllocError.OutOfMemory)` when the allocation fails | – |
 | `s == t`, `s != t` | Whether two texts have the same bytes. | No | [8.2](./ch08-02-strings) |
 | `StringView.fromUtf8(bytes: Slice<u8>) -> StringView?` | The text that the bytes are. Nothing is copied: the view borrows the bytes. | `null` when the bytes are not valid UTF-8 | [12.2](./ch12-02-reading-a-file) |

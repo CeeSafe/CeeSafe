@@ -1,0 +1,255 @@
+// ADR 0439, type-system.md §32.6: what a `@neverPanics` function may do, the exempt form of each row of the table; and
+// `get`, `getMut` and `range` (§16.5), at and past the ends.
+
+struct Tells {
+    n: u32;
+
+    @neverPanics
+    drop {
+        Console.writeLine(this.n);
+    }
+}
+
+struct Inferred {
+    n: u32;
+
+    drop {
+        Console.writeLine(this.n);
+    }
+}
+
+interface Keyed {
+    fn key(borrow this) -> u32;
+}
+
+struct Masks {
+    x: u32;
+}
+
+impl Keyed for Masks {
+    fn key(borrow this) -> u32 => this.x & 7;
+}
+
+extern "C" {
+    @neverPanics
+    @effects()
+    fn abs(n: i32) -> i32;
+}
+
+@neverPanics
+fn digit(b: u8) -> u32? {
+    if (b < 48 || b > 57) {
+        return null;
+    }
+    return (b - 48) as u32;
+}
+
+@neverPanics
+fn first(s: Slice<u8>) -> u8 => if (s.length > 0) s[0] else 0u8;
+
+@neverPanics
+fn mix(s: Slice<u8>) -> u8 {
+    var x = 0u8;
+    for (i in 0..s.length) {
+        x = x ^ s[i];
+    }
+    return x;
+}
+
+@neverPanics
+fn part(s: Slice<u8>, low: usize, high: usize) -> usize {
+    if (low <= high && high <= s.length) {
+        return s[low..high].length;
+    }
+    return 0;
+}
+
+@neverPanics
+fn copy(d: SliceMut<u8>, s: Slice<u8>) -> bool {
+    if (d.length != s.length) {
+        return false;
+    }
+    d.copyFrom(s);
+    return true;
+}
+
+@neverPanics
+fn share(a: u32, b: u32) -> u32 => if (b > 0) a / b else 0u32;
+
+@neverPanics
+fn byConstant(a: i32) -> i32 => a % 10;
+
+@neverPanics
+fn bit(n: u32) -> u32 => if (n < 32) 1u32 << n else 0u32;
+
+@neverPanics
+fn next(n: u32) -> u32 {
+    debugAssert(n > 3); // left out of a release build, so it does not count
+    return n.checkedAdd(1) ?? 0u32;
+}
+
+@neverPanics
+fn same(a: u32?, b: u32?) -> bool => a == b;
+
+@neverPanics
+fn keyOf<T: Keyed>(v: borrow T) -> u32 => v.key();
+
+@neverPanics
+fn useKey(a: borrow Masks) -> u32 => keyOf(a);
+
+@neverPanics
+fn grow(v: borrow mut Vector<u32>, x: u32) -> Result<void, AllocError> {
+    v.push(x)?;
+    return Ok();
+}
+
+@neverPanics
+fn drops(n: u32) {
+    let a = Tells { n: n };
+    let b = Inferred { n: 9 };
+}
+
+/// Safety: `abs` reads its argument alone.
+@neverPanics
+fn inC(n: i32) -> i32 => unsafe { abs(n) };
+
+@neverPanics
+@effectsOf(f)
+fn each(s: Slice<u32>, f: borrow fn(u32) -> void) {
+    for (x in s) {
+        f(x);
+    }
+}
+
+@neverPanics
+fn show(s: Slice<u32>) {
+    each(s, (x) => Console.writeLine(x));
+}
+
+// Not to be confused with ending: it says nothing about that.
+@neverPanics
+fn down(n: u32) -> u32 => if (n == 0) 0u32 else down(n - 1);
+
+@neverPanics
+fn starts() -> Result<void, SpawnError> {
+    let t = Thread.spawn(move () => { Console.writeLine("thread"); })?;
+    t.join();
+    return Ok();
+}
+
+struct Pair {
+    x: i32;
+}
+
+@neverPanics
+fn access(v: borrow mut Vector<i32>) -> i32 {
+    if (v.getMut(1) is Some(e)) {
+        *e = 9;
+    }
+    if (v.get(1) is Some(e)) {
+        return *e;
+    }
+    return 0;
+}
+
+fn main() {
+    Console.writeLine(digit(50) ?? 99u32);
+    Console.writeLine(digit(47) ?? 99u32);
+    Console.writeLine(first("a".bytes()));
+    Console.writeLine(mix([1u8, 2, 4][..]));
+    Console.writeLine(part("hello".bytes(), 1, 4));
+    Console.writeLine(part("hello".bytes(), 4, 1));
+    var target = [0u8; 2];
+    Console.writeLine(copy(mut target[..], [5u8, 6][..]));
+    Console.writeLine(copy(mut target[..], [5u8][..]));
+    Console.writeLine(share(9, 2) + share(9, 0));
+    Console.writeLine(byConstant(-13));
+    Console.writeLine(bit(31));
+    Console.writeLine(bit(32));
+    Console.writeLine(next(4));
+    Console.writeLine(same(Some(3), Some(3)));
+    Console.writeLine(same(Some(3), null));
+    Console.writeLine(useKey(borrow Masks { x: 9 }));
+    drops(3);
+    Console.writeLine(inC(-3));
+    show([1u32, 2][..]);
+    Console.writeLine(down(5));
+    starts()!;
+
+    var v = Vector<i32>.create();
+    v.push(4)!;
+    Console.writeLine(access(mut v));
+    v.push(5)!;
+    Console.writeLine(access(mut v));
+    var grown = Vector<u32>.create();
+    grow(mut grown, 1)!;
+    Console.writeLine(grown.length);
+
+    // The ends, on an array, a slice, a vector, a `String` and a `StringView`.
+    let a = [1u8, 2, 3];
+    let s = a[..];
+    Console.writeLine(a.get(2) != null);
+    Console.writeLine(s.get(3) == null);
+    Console.writeLine(s.get(18446744073709551615) == null);
+    if (s.range(1, 3) is Some(r)) {
+        Console.writeLine(r[0]);
+    }
+    if (s.range(3, 3) is Some(r)) {
+        Console.writeLine(r.length);
+    }
+    Console.writeLine(s.range(2, 1) == null);
+    Console.writeLine(s.range(0, 4) == null);
+    Console.writeLine(s.range(4, 4) == null);
+    Console.writeLine(v.range(0, 2) != null);
+    let text = "héj";
+    Console.writeLine(text.get(1) ?? 0u8);
+    Console.writeLine(text.get(4) == null);
+    let owned = String.from("ab")!;
+    Console.writeLine(owned.get(1) ?? 0u8);
+    let empty = "";
+    Console.writeLine(empty.get(0) == null);
+    let pairs = [Pair { x: 3 }];
+    if (pairs.get(0) is Some(p)) {
+        Console.writeLine(p.x);
+    }
+}
+// expect-stdout: 2
+// expect-stdout: 99
+// expect-stdout: 97
+// expect-stdout: 7
+// expect-stdout: 3
+// expect-stdout: 0
+// expect-stdout: true
+// expect-stdout: false
+// expect-stdout: 4
+// expect-stdout: -3
+// expect-stdout: 2147483648
+// expect-stdout: 0
+// expect-stdout: 5
+// expect-stdout: true
+// expect-stdout: false
+// expect-stdout: 1
+// expect-stdout: 9
+// expect-stdout: 3
+// expect-stdout: 3
+// expect-stdout: 1
+// expect-stdout: 2
+// expect-stdout: 0
+// expect-stdout: thread
+// expect-stdout: 0
+// expect-stdout: 9
+// expect-stdout: 1
+// expect-stdout: true
+// expect-stdout: true
+// expect-stdout: true
+// expect-stdout: 2
+// expect-stdout: 0
+// expect-stdout: true
+// expect-stdout: true
+// expect-stdout: true
+// expect-stdout: true
+// expect-stdout: 195
+// expect-stdout: true
+// expect-stdout: 98
+// expect-stdout: true
+// expect-stdout: 3

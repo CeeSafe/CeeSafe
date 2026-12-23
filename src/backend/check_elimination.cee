@@ -309,7 +309,22 @@ struct CheckResults {
     removed: Vector<bool>;    // by statement: a BoundsCheck that cannot fail
     noOverflow: Vector<bool>; // by rvalue: a checked + - * or negation that cannot overflow
     ascii: Vector<bool>;      // by statement: a RangeCheck of ASCII text, whose boundary check is not needed
+    /// For `@neverPanics` (type-system.md §32.6, ADR 0439) alone, which asks more than the C leaves out: `every` asks
+    /// also whether a range or length check, a division, a shift and a narrowing conversion cannot fail.
+    every: bool;
+    heldStatements: Vector<bool>; // by statement: a RangeCheck (but for its boundaries) or LengthCheck that holds
+    heldRvalues: Vector<bool>;    // by rvalue: a division, remainder, shift or narrowing Cast that cannot panic
 }
+
+fn noCheckResults(every: bool) -> CheckResults =>
+    CheckResults {
+        removed: Vector<bool>.create(),
+        noOverflow: Vector<bool>.create(),
+        ascii: Vector<bool>.create(),
+        every: every,
+        heldStatements: Vector<bool>.create(),
+        heldRvalues: Vector<bool>.create(),
+    };
 
 fn markSet(set: borrow mut Vector<bool>, k: u32) -> Result<void, AllocError> {
     while (set.length <= k as usize) {
@@ -338,11 +353,7 @@ fn isOverflowChecked(c: borrow Checker, n: borrow NirProgram, r: u32) -> bool {
 }
 
 fn analyzeChecks(c: borrow Checker, n: borrow NirProgram) -> Result<CheckResults, AllocError> {
-    var results = CheckResults {
-        removed: Vector<bool>.create(),
-        noOverflow: Vector<bool>.create(),
-        ascii: Vector<bool>.create(),
-    };
+    var results = noCheckResults(false);
     for (k in 0..n.functions.length) {
         if (functionIsGeneric(c, n.functions[k].source)) {
             continue;
@@ -999,6 +1010,9 @@ fn transferFact(
             if (record && isOverflowChecked(c, n, r) && cannotOverflow(c, n, context, r, state)?) {
                 markSet(mut results.noOverflow, r)?;
             }
+            if (record && results.every && operandHolds(c, n, context, r, state)?) {
+                markSet(mut results.heldRvalues, r)?;
+            }
             assignFacts(c, n, context, target, r, state)?;
         }
         NirStatement.BoundsCheck(index, length) => {
@@ -1020,6 +1034,9 @@ fn transferFact(
         NirStatement.RangeCheck(low, high, length, _) => {
             let lo = termOf(c, n, context, low);
             let hi = termOf(c, n, context, high);
+            if (record && results.every && provesOrder(context, state, lo, hi, termOf(c, n, context, length), false)?) {
+                markSet(mut results.heldStatements, s)?;
+            }
             if (isTerm(lo) && isTerm(hi)) {
                 addFact(state, compareFact(relationAtMost(), lo, hi))?;
             }
@@ -1031,6 +1048,9 @@ fn transferFact(
         NirStatement.LengthCheck(left, right) => {
             let l = termOf(c, n, context, left);
             let rt = termOf(c, n, context, right);
+            if (record && results.every && provesOrder(context, state, l, rt, l, true)?) {
+                markSet(mut results.heldStatements, s)?;
+            }
             if (isTerm(l) && isTerm(rt)) {
                 addFact(state, compareFact(relationEqual(), l, rt))?;
             }
@@ -1722,6 +1742,93 @@ fn provesBelow(
     queried.push(l)?;
     let closure = buildClosure(context, facts, queried)?;
     return Ok(closureBelow(closure, i, l));
+}
+
+/// Whether `a ≤ b` and `b ≤ d` follow from the facts (type-system.md §32.6): a range check's `low ≤ high ≤ length`,
+/// or, with `d` the same term as `a`, that two lengths are equal (`equal`, by §2.4's classes).
+fn provesOrder(
+    context: borrow CheckContext,
+    facts: borrow Vector<Fact>,
+    a: Term,
+    b: Term,
+    d: Term,
+    equal: bool,
+) -> Result<bool, AllocError> {
+    if (!isTerm(a) || !isTerm(b) || !isTerm(d) || !withinBudget(facts)) {
+        return Ok(false);
+    }
+    if (equal && sameTerm(a, b)) {
+        return Ok(true);
+    }
+    var queried = Vector<Term>.create();
+    queried.push(a)?;
+    queried.push(b)?;
+    queried.push(d)?;
+    let closure = buildClosure(context, facts, queried)?;
+    return Ok(closureAtMost(closure, a, b) && closureAtMost(closure, b, d));
+}
+
+/// Whether a division, remainder, shift or narrowing conversion cannot panic (type-system.md §32.6): the divisor is at
+/// least 1 or a constant other than 0 and −1, the amount is from 0 to below the width, the value fits the target's.
+fn operandHolds(
+    c: borrow Checker,
+    n: borrow NirProgram,
+    context: borrow CheckContext,
+    r: u32,
+    state: borrow Vector<Fact>,
+) -> Result<bool, AllocError> {
+    var operand = none();
+    var min = wideOfI64(1); // a divisor's
+    var max = wideMax();
+    var divides = false;
+    match (n.rvalues[r as usize]) {
+        NirRvalue.Binary(op, left, right) => {
+            if (!c.types.is(n.rvalueTypes[r as usize], TypeKind.Integer)) {
+                return Ok(false);
+            }
+            match (op) {
+                BinaryOp.Divide | BinaryOp.Remainder => { divides = true; }
+                BinaryOp.ShiftLeft | BinaryOp.ShiftRight => {
+                    min = wideZero();
+                    max = wideOfI64(c.types.info(n.operandTypes[left as usize]).bits as i64 - 1);
+                }
+                _ => { return Ok(false); }
+            }
+            operand = right;
+        }
+        NirRvalue.Cast(from) => {
+            let to = n.rvalueTypes[r as usize];
+            if (!c.types.is(to, TypeKind.Integer) || !c.types.narrowsOnTarget(n.operandTypes[from as usize], to)) {
+                return Ok(false);
+            }
+            let range = integerRangeOf(c, to);
+            min = range.min;
+            max = range.max;
+            operand = from;
+        }
+        _ => { return Ok(false); }
+    }
+    match (n.operands[operand as usize]) {
+        NirOperand.Const(v) => {
+            let value = wideOfIntValue(v);
+            if (divides) {
+                return Ok(!wideEqual(value, wideZero()) && !wideEqual(value, wideNegate(wideOfI64(1))));
+            }
+            return Ok(wideAtMost(min, value) && wideAtMost(value, max));
+        }
+        _ => {}
+    }
+    if (!withinBudget(state)) {
+        return Ok(false);
+    }
+    let term = termOf(c, n, context, operand);
+    var queried = Vector<Term>.create();
+    if (isTerm(term)) {
+        queried.push(term)?;
+    }
+    let closure = buildClosure(context, state, queried)?;
+    let bounds = operandBounds(c, context, closure, term, n.operandTypes[operand as usize]);
+    return Ok(wideAtMost(min, bounds.min) && wideAtMost(bounds.max, max));
 }
 
 /// Whether a checked + - * or negation stays in its type's range (CannotOverflow, §3.3).

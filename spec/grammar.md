@@ -226,7 +226,7 @@ Receiver     = ('borrow' 'mut'?)? 'this'   (* M2a: by value; M2b: reference rece
 Param        = Identifier ':' Type ('=' Expr)?   (* a default: ADR 0428, type-system.md §8 *)
 
 StructDecl   = 'struct' Identifier TypeParams? '{' Member* '}'          (* M2a; TypeParams M6a *)
-Member       = Visibility? FieldDecl | Attribute* Visibility? FunctionDecl | DropBlock   (* method attributes: C7a, type-system.md §32 *)
+Member       = Visibility? FieldDecl | Attribute* Visibility? FunctionDecl | Attribute* DropBlock   (* method attributes: C7a, type-system.md §32; a drop block's: `@neverPanics`, §32.6 *)
              | Visibility? ConstDecl                                (* ADR 0074 §2.7: an associated constant, type-system.md §10 *)
 DropBlock    = 'drop' Block                (* M2c *)
 FieldDecl    = Identifier ':' Type ';'

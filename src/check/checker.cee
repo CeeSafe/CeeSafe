@@ -204,6 +204,8 @@ struct Checker {
     letKeywords: Vector<LetKeyword>;
     effectAttributes: Vector<EffectAttributes>;      // `@effects`/`@context` by declaration (_effectAttributes)
     effectsOfAttributes: Vector<EffectsOfAttribute>; // `@effectsOf` by declaration
+    neverPanicsFunctions: Vector<bool>;              // by Ast.functions: declared `@neverPanics` (ADR 0439)
+    isolatedSpawns: Vector<u32>;                     // the HIR SetSpawn expressions of isolated children (ADR 0175)
     constantFunctions: Vector<u32>;                  // Ast.functions declared `@constant`
     callbacks: Vector<u32>;                          // Ast.functions declared `@callback`
     testFunctions: Vector<u32>;                      // HIR functions declared `@test` (ADR 0049), in declaration order
@@ -251,6 +253,7 @@ struct Checker {
     lastOutOfMemoryResult: u32;          // a `let` without a type notes its local in unwrappedLocals by them
     unwrappedLocals: Map<Word, Word>;    // such a local: its `Result` type << 32 | the end of its name (ADR 0261 §2.2)
     outOfMemoryUnwraps: Map<Word, Word>; // the unwraps ADR 0261 adds: they panic with "out of memory"
+    testedUnwraps: Map<Word, Word>;      // the unwraps of `??` and `==`, after their own null test: they cannot panic
     tryConversions: Map<Word, Word>;     // a `?`: its `@from` variant (ADR 0075 §2.3) or, with bit 32, its `@into` method (ADR 0128)
     packageSymbols: Map<Word, Word>;     // the names packages declare: a library item of one gets a C name of its own
     uncheckedLibrary: Vector<bool>;      // by HIR function: a library function with an error, left out of the NIR checks
@@ -275,6 +278,7 @@ struct Checker {
     recordedPackages: Vector<bool>;        // by package in this check: its record is made here
     qualifyRoot: bool;                     // name the root's items as a dependent does (qualifiedName)
     lintAll: bool;                         // N0400 and N0401 for every package's own files (check --all)
+    libraryBounds: bool;                   // --library-diagnostics: the library's own `@neverPanics` too (ADR 0439 §3)
     builderTargets: Vector<BuilderTarget>; // structs marked `@builder(m)` (ADR 0357 §2.1)
     builderClosures: Vector<u32>;          // closure literals given for a `@builder` parameter (ADR 0357 §2.1)
     builderTarget: u32;                    // in a builder body: its target's name (a symbol), else none

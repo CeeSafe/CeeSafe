@@ -38,7 +38,7 @@ fn viewImplCall(c: borrow Checker, typ: u32, name: u32, general: bool, start: u3
     }
     let text = c.name(name);
     if (c.types.isStringView(typ)) {
-        return !(sameText(text, "bytes") || isBytesTextMethod(text));
+        return !(sameText(text, "bytes") || isBytesTextMethod(text) || isTextAccess(text));
     }
     let bytes = c.types.info(c.types.info(typ).pointee).element == c.types.u8;
     return !(isSliceMethodName(text) || (bytes && isBytesTextMethod(text)));

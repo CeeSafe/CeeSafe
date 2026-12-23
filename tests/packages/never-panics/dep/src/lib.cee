@@ -1,0 +1,48 @@
+/// The digit's value.
+@neverPanics
+public fn digit(b: u8) -> u32? => if (b >= 48 && b <= 57) Some((b - 48) as u32) else null;
+
+/// Safe too, and promises nothing.
+public fn plain(b: u8) -> u8 => b;
+
+public struct Closes {
+    n: u32;
+
+    @neverPanics
+    drop {
+        Console.writeLine(this.n);
+    }
+}
+
+public struct Silent {
+    n: u32;
+
+    drop {}
+}
+
+public fn closes(n: u32) -> Closes => Closes { n: n };
+
+public fn silent(n: u32) -> Silent => Silent { n: n };
+
+/// The first element.
+@neverPanics
+public fn firstOf<T>(s: Slice<T>) -> (borrow T)? => s.get(0);
+
+public interface Ranked {
+    fn rank(borrow this) -> u32;
+}
+
+/// The first element's rank: what `rank` may do is its caller's to know.
+@neverPanics
+public fn firstRank<T: Ranked>(s: Slice<T>) -> u32 {
+    if (s.get(0) is Some(v)) {
+        return v.rank();
+    }
+    return 0;
+}
+
+fn rankOf<T: Ranked>(v: borrow T) -> u32 => v.rank();
+
+/// As `firstRank`, through another generic function of this package, which needs no attribute.
+@neverPanics
+public fn rankWithin<T: Ranked>(v: borrow T) -> u32 => rankOf(v);

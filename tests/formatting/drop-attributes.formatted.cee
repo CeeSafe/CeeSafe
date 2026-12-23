@@ -1,0 +1,10 @@
+// A drop block's attribute (ADR 0439) stands as a method's does: on its line or on the one before, as written.
+struct Above {
+    n: u32;
+    @neverPanics
+    drop {
+        Console.writeLine(this.n);
+    }
+}
+
+struct Beside { n: u32; @neverPanics drop {} }

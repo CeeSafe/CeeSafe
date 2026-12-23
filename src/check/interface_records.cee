@@ -35,6 +35,7 @@ struct RecordInput {
     recordedPackages: Vector<bool>;       // by package in this check: make its record (its effects and chains)
     qualifyRoot: bool;                    // name the root's items as its dependents do (a dependency's check)
     lintAll: bool;                        // N0400 and N0401 for every package's own files, not the root's alone
+    libraryBounds: bool;                  // hold the library's own functions to their `@neverPanics` (ADR 0439 §3)
 }
 
 fn emptyRecordInput() -> RecordInput => RecordInput {
@@ -46,6 +47,7 @@ fn emptyRecordInput() -> RecordInput => RecordInput {
     recordedPackages: Vector<bool>.create(),
     qualifyRoot: false,
     lintAll: false,
+    libraryBounds: false,
 };
 
 fn emptyChain() -> RecordedChain =>

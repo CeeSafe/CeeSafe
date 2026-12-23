@@ -18,6 +18,12 @@ that the optimisation changes nothing a program can observe. Results are in `mil
   with it both on and off.
 - Its output is deterministic, like the rest of the compiler.
 
+**The rules of §2 and §3 also decide what is accepted** (ADR 0439): a `@neverPanics` function may index or add only
+where they show that the check cannot fail (type-system.md §32.6). There the same facts answer more questions than §2.1
+and §3.1 remove checks for: whether a range is inside its slice, two lengths are equal, a divisor is at least 1, a
+shift's amount is below the width, a conversion fits a 32-bit target. The C keeps those checks. Adding a rule lets more
+programs pass; taking one away, or lowering §2.5's budget, rejects some, and is a change to the language.
+
 ## 2. Bounds-check elimination (M9c)
 
 ### 2.1 What is removed

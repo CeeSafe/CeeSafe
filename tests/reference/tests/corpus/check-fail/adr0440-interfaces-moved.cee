@@ -1,0 +1,13 @@
+// A parameter that an interface's method takes by value is its impl's: it is gone when the method returns, so an `ensures`
+// cannot name it. `old` keeps what it had (ADR 0440 §2.3).
+interface Shelf {
+    fn count(borrow this) -> usize;
+
+    fn add(borrow mut this, text: String)
+        ensures (text.length > 0); // error[N0250]
+
+    fn put(borrow mut this, text: String)
+        ensures (this.count() >= old(text.length));
+}
+
+fn main() {}

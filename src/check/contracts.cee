@@ -46,10 +46,197 @@ fn hasRequires(c: borrow Checker, syntax: u32) -> bool {
     return false;
 }
 
-/// Whether function `f` (HIR) has a `requires`.
+/// Whether function `f` (HIR) has a `requires`, its own or, for an impl's method, its interface's.
 fn functionRequires(c: borrow Checker, f: u32) -> bool {
     let syntax = c.hir.functions[f as usize].syntax;
-    return !c.hir.functions[f as usize].isClosure && syntax != none() && hasRequires(c, syntax);
+    if (c.hir.functions[f as usize].isClosure || syntax == none()) {
+        return false;
+    }
+    if (hasRequires(c, syntax)) {
+        return true;
+    }
+    let entry = implementedInterface(c, f);
+    let signature =
+        if (entry == none()) none() else interfaceMethod(c, entry, c.hir.functions[f as usize].name);
+    return signature != none() && hasRequires(c, signature);
+}
+
+// ---- interfaces (§44.5) ----
+//
+// The clauses of an interface's method hold for every impl. In a build that checks clauses, each type that implements
+// the interface gets a shell of the method: declared from the interface's signature, as an inherited default is, with
+// the clauses and a body that calls the impl's method, `return this.m(a, mut b);`. What a call through the interface or
+// on a value finds is the shell. The body is checked once more at the interface, with `Self` opaque, in every build:
+// what a clause has wrong is reported there. A build that checks no clause has no shell for a type.
+
+struct ShellBody {
+    method: u32; // Ast.functions
+    body: u32;   // a block statement
+}
+
+/// Whether the interface method `method` has clauses, and so shells where an impl gives it. An impl that inherits its
+/// default needs none: the default's own copy checks them.
+fn hasClauses(c: borrow Checker, method: u32) -> bool => c.front.ast.functions[method as usize].clauses.count > 0;
+
+/// The shell's body for the interface method `method`: a call of the method of its name, with its own parameters.
+fn shellBody(c: borrow mut Checker, method: u32) -> Result<u32, AllocError> {
+    for (s in c.shellBodies.view()) {
+        if (s.method == method) {
+            return Ok(s.body);
+        }
+    }
+    let f = c.front.ast.functions[method as usize];
+    let id = c.front.ast.idents[f.name as usize]; // everything in it is at the method's name
+    var values = Vector<u32>.create();
+    for (k in 0..f.parameters.count) {
+        let p = c.front.ast.parameters[c.front.ast.at(f.parameters, k) as usize];
+        var value = c.front.ast.addExpr(ExprNode.Name(p.name, emptyRange()), id.start, id.end)?;
+        let isMut = match (c.front.ast.types[p.typ as usize]) {
+            TypeNode.Reference(m, _, _, _) => m,
+            _ => false,
+        };
+        if (isMut) {
+            value = c.front.ast.addExpr(ExprNode.MutArg(value), id.start, id.end)?;
+        }
+        values.push(value)?;
+    }
+    let arguments = c.front.ast.list(values)?;
+    let member = c.front.ast.addIdent(id)?;
+    if (f.typeParameters.count > 0) {
+        var own = Vector<u32>.create();
+        for (k in 0..f.typeParameters.count) {
+            let parameter = c.front.ast.typeParameters[c.front.ast.at(f.typeParameters, k) as usize];
+            var parts = Vector<u32>.create();
+            parts.push(parameter.name)?;
+            let name = QualifiedName { parts: c.front.ast.list(parts)?, start: id.start, end: id.end };
+            own.push(c.front.ast.addType(TypeNode.Named(name), id.start, id.end)?)?;
+        }
+        let list = c.front.ast.list(own)?;
+        c.front.ast.memberTypeArguments.push(MemberTypeArguments { member: member, arguments: list })?;
+    }
+    var receiver = none();
+    if (f.receiver == ReceiverKind.None) {
+        let selfName = c.front.ast.addIdent(
+            Ident { symbol: c.selfSymbol, start: id.start, end: id.end, missing: false },
+        )?;
+        receiver = c.front.ast.addExpr(ExprNode.Name(selfName, emptyRange()), id.start, id.end)?;
+    } else {
+        receiver = c.front.ast.addExpr(ExprNode.This, id.start, id.end)?;
+    }
+    let callee = c.front.ast.addExpr(ExprNode.Member(receiver, member), id.start, id.end)?;
+    var call = c.front.ast.addExpr(ExprNode.Call(callee, arguments), id.start, id.end)?;
+    if (f.isAsync) {
+        call = c.front.ast.addExpr(ExprNode.Await(call), id.start, id.end)?;
+    }
+    let statement = c.front.ast.addStmt(
+        if (f.returnType == none()) StmtNode.Expression(call) else StmtNode.Return(call),
+        id.start,
+        id.end,
+    )?;
+    var statements = Vector<u32>.create();
+    statements.push(statement)?;
+    let list = c.front.ast.list(statements)?;
+    let body = c.front.ast.addStmt(StmtNode.Block(list), id.start, id.end)?;
+    c.shellBodies.push(ShellBody { method: method, body: body })?;
+    return Ok(body);
+}
+
+/// The impl's method that shell `function` calls, or none for a function that is no shell. An instance of a generic
+/// method's shell calls the instance of the impl's for the same types.
+fn shellTarget(c: borrow mut Checker, function: u32) -> Result<u32, AllocError> {
+    let own = c.hir.functions[function as usize].shellOf;
+    if (own != none()) {
+        return Ok(own);
+    }
+    let entry = c.hir.functions[function as usize].genericEntry;
+    let generic = if (entry == none()) none() else c.genericFunctions[entry as usize].generic;
+    if (generic == none() || generic == function || c.hir.functions[generic as usize].shellOf == none()) {
+        return Ok(none());
+    }
+    let target = c.hir.functions[generic as usize].shellOf;
+    let template = c.hir.functions[target as usize].methodTemplate;
+    var arguments = Vector<u32>.create();
+    listTypes(c, c.hir.functions[function as usize].typeArguments, mut arguments)?;
+    let id =
+        c.front.ast.idents[c.front.ast.functions[c.hir.functions[function as usize].syntax as usize].name as usize];
+    return instantiateFunction(c, template, arguments.view(), Span { start: id.start, end: id.end });
+}
+
+/// A shell's body, checked: the call in it finds the method by its name, which is the shell itself, and is made a call
+/// of the impl's method.
+fn checkShellBody(c: borrow mut Checker, function: u32) -> Result<u32, AllocError> {
+    let block = shellBody(c, c.hir.functions[function as usize].syntax)?;
+    let mark = c.hir.exprs.length;
+    let body = checkBlock(c, block)?;
+    let target = shellTarget(c, function)?;
+    if (target != none()) {
+        for (e in mark..c.hir.exprs.length) {
+            match (c.hir.exprs[e]) {
+                HirExpr.Call(callee, arguments) => {
+                    if (callee == function) {
+                        c.hir.exprs[e] = HirExpr.Call(target, arguments);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    return Ok(body);
+}
+
+/// The shell of interface method `method` for `forType`, whose impl's method, or the type's own that the impl adopts, is
+/// `target`. `environment` is the interface's type parameters for this impl, `span` the interface in the impl.
+fn declareShell(
+    c: borrow mut Checker,
+    method: u32,
+    forType: u32,
+    environment: Range,
+    target: u32,
+    interfaceEntry: u32,
+    span: Span,
+) -> Result<u32, AllocError> {
+    let savedFile = c.file;
+    {
+        let fileToSet = c.interfaces[interfaceEntry as usize].file;
+        c.setFile(fileToSet);
+    }
+    let function = if (c.front.ast.functions[method as usize].typeParameters.count > 0) declareGenericMethod(
+        c,
+        method,
+        forType,
+        environment,
+        false,
+    )? else declareFunctionIn(c, method, forType, environment)?;
+    c.setFile(savedFile);
+    let only = [forType];
+    let list = c.types.addList(only[..])?;
+    let f = borrow mut c.hir.functions[function as usize];
+    f.inheritedDefault = true; // its generic version, at the interface, reports
+    f.typeArguments = list;
+    f.siteFile = savedFile;
+    f.siteStart = span.start;
+    f.siteEnd = span.end;
+    f.implInterface = interfaceEntry;
+    f.shellOf = target;
+    return Ok(function);
+}
+
+/// The shell through which `own`, a function of `typ` itself, answers the interface that a bound gave the call at
+/// `start` in its generic version (ADR 0349, ADR 0229 §2.2); or `own`.
+fn ownOrShell(c: borrow Checker, typ: u32, own: u32, start: u32) -> u32 {
+    if (!locatesRequires(c)) {
+        return own;
+    }
+    let entry = recordedInterface(c, c.file, start);
+    if (entry == none()) {
+        return own;
+    }
+    for (m in c.implMethods.view()) {
+        if (m.typ == typ && m.interfaceEntry == entry && c.hir.functions[m.function as usize].shellOf == own) {
+            return m.function;
+        }
+    }
+    return own;
 }
 
 /// Whether this build checks a `requires`, and so passes the caller's location to a function that has one.
@@ -67,8 +254,8 @@ fn clauseError(c: borrow mut Checker, start: u32, end: u32, message: Vector<u8>)
 }
 
 /// N0375 for a clause where none may stand (§44.1): on a function that C calls or defines, on one the program or the
-/// tests start, on a `@constant` function, which runs at compile time, and on an interface's method.
-fn checkClausePlace(c: borrow mut Checker, f: u32, isMethod: bool, isSignature: bool) -> Result<void, AllocError> {
+/// tests start, and on a `@constant` function, which runs at compile time.
+fn checkClausePlace(c: borrow mut Checker, f: u32, isMethod: bool) -> Result<void, AllocError> {
     let decl = c.front.ast.functions[f as usize];
     if (decl.clauses.count == 0) {
         return Ok();
@@ -77,8 +264,6 @@ fn checkClausePlace(c: borrow mut Checker, f: u32, isMethod: bool, isSignature: 
     var why: StringView = "";
     if (decl.isExtern) {
         why = "a C function's body is C, which checks no clause";
-    } else if (isSignature) {
-        why = "an interface's method has none yet (ADR 0440, step 2)";
     } else if (hasAttributeNamed(c, decl.attributes, "export")) {
         why = "an exported function is called from C, which knows no clause; check the condition in its body";
     } else if (hasAttributeNamed(c, decl.attributes, "callback")) {
@@ -141,6 +326,11 @@ fn visibilityReach(v: Visibility) -> u32 => match (v) {
 /// How far a function is seen: no further than the struct or enum it belongs to.
 fn functionReach(c: borrow Checker, function: u32) -> u32 {
     let f = borrow c.hir.functions[function as usize];
+    if ((f.syntax as usize) < c.interfaceOfMethod.length && c.interfaceOfMethod[f.syntax as usize] != none()) {
+        // An interface's method is seen where the interface is, whichever type has it.
+        let entry = c.interfaceOfMethod[f.syntax as usize];
+        return visibilityReach(c.front.ast.items[c.interfaces[entry as usize].item as usize].visibility);
+    }
     var reach = visibilityReach(c.front.ast.functions[f.syntax as usize].visibility);
     if (f.owner != none()) {
         var item = none();

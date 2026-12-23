@@ -197,7 +197,7 @@ InterfaceDecl = 'interface' Identifier TypeParams? (':' Type ('+' Type)*)? '{' (
                                             (* M6b; §21; supertraits: ADR 0086 §2.6 *)
 InterfaceConst = 'const' Identifier ':' Type ('=' Expr)? ';'   (* ADR 0086 §2.4: the value is a default *)
 AssocTypeDecl = 'type' Identifier (':' Type ('+' Type)*)? ';'   (* ADR 0086 §2.5 *)
-MethodSig  = Attribute* 'fn' Identifier TypeParams? '(' ParamList? ')' ('->' Type)? (';' | FunctionBody)
+MethodSig  = Attribute* 'fn' Identifier TypeParams? '(' ParamList? ')' ('->' Type)? Clause* (';' | FunctionBody)
                                             (* attributes: M13 G2, `@effects`, `@neverPanics`, §37.3; a FunctionBody is a default, ADR 0086 §2.1 *)
 ImplDecl   = 'impl' TypeParams? Type 'for' Type '{' (Attribute* 'public'? FunctionDecl | ConstDecl | AssocTypeDef)* '}'
                                             (* M6b; §21; TypeParams: ADR 0054; attributes C7a; ConstDecl and

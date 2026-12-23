@@ -361,6 +361,9 @@ fn checkStaticCall(
     completeMembers(c, typ, span)?; // an instance whose functions waited for a use (lazy_instances.cee)
     let definition = c.types.info(typ).structDef;
     var function = findStructFunction(c, definition, memberIdent.symbol);
+    if (function != none()) {
+        function = ownOrShell(c, typ, function, memberIdent.start);
+    }
     var fromImpl = false;
     if (function == none()) {
         // An impl's static function (ADR 0086 §2.3), of one interface or chosen among several (ADR 0229 §2.2).

@@ -42,6 +42,8 @@ fn checkFunctionBody(c: borrow mut Checker, function: u32) -> Result<void, Alloc
     var body = none();
     if (syntax.body != none()) {
         body = checkBlock(c, syntax.body)?;
+    } else if (syntax.expressionBody == none()) {
+        body = checkShellBody(c, function)?; // an interface's method with clauses (ADR 0440 §2.3)
     } else {
         let e = syntax.expressionBody;
         let span = c.front.ast.exprSpans[e as usize];

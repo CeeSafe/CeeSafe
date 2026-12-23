@@ -1176,6 +1176,16 @@ fn implementFor(
                 let declared = interfaceView(c, interfaceEntry, signature, hir)?;
                 keepInterfaceFlows(c, declared, hir)?;
             }
+            if (problem.length == 0 && hasClauses(c, signature) && locatesRequires(c)) {
+                let at = c.front.ast.typeSpans[interfaceSyntax as usize];
+                let shell = declareShell(c, signature, forType, environment, hir, interfaceEntry, at)?;
+                for (m in 0..c.implMethods.length) {
+                    if (c.implMethods[m].function == hir && c.implMethods[m].interfaceEntry == interfaceEntry) {
+                        c.implMethods[m].function = shell; // what a call finds
+                        c.hir.functions[shell as usize].sharedName = c.hir.functions[hir as usize].sharedName;
+                    }
+                }
+            }
         }
         if (problem.length > 0) {
             var message = Vector<u8>.create();
@@ -1379,8 +1389,17 @@ fn checkAdoption(c: borrow mut Checker, a: Adoption) -> Result<void, AllocError>
         let declared = interfaceView(c, a.interfaceEntry, a.method, adopted)?;
         keepInterfaceFlows(c, declared, adopted)?;
     }
+    let found = if (hasClauses(c, a.method) && locatesRequires(c)) declareShell(
+        c,
+        a.method,
+        a.typ,
+        a.environment,
+        adopted,
+        a.interfaceEntry,
+        a.span,
+    )? else adopted;
     return c.implMethods.push(
-        ImplMethod { typ: a.typ, name: a.name, function: adopted, interfaceEntry: a.interfaceEntry },
+        ImplMethod { typ: a.typ, name: a.name, function: found, interfaceEntry: a.interfaceEntry },
     );
 }
 
@@ -1510,12 +1529,14 @@ fn declareInterfaceDefaults(c: borrow mut Checker) -> Result<void, AllocError> {
         for (k in 0..methods.count) {
             let method = c.front.ast.at(methods, k);
             let generic = c.front.ast.functions[method as usize].typeParameters.count > 0;
-            if (!hasDefault(c, method)) {
+            // With clauses it has a body to check as a default has: its shell's (ADR 0440 §2.3).
+            let hasBody = hasDefault(c, method) || hasClauses(c, method);
+            if (!hasBody) {
                 requireSafetyComment(c, method, false)?; // with a default, its body's check asks it
             }
-            if (hasDefault(c, method) && generic) {
+            if (hasBody && generic) {
                 declareGenericMethod(c, method, selfType, environment, false)?;
-            } else if (hasDefault(c, method)) {
+            } else if (hasBody) {
                 declareFunctionIn(c, method, selfType, environment)?;
             } else if (generic) {
                 // A signature has no body pass to check its defaults: they are checked before it (ADR 0428).
@@ -1748,7 +1769,7 @@ fn findMethodVia(c: borrow mut Checker, typ: u32, name: u32, span: Span, via: u3
         let ownBound = findStructFunction(c, definition, name);
         if (ownBound != none()) {
             checkMethodVisible(c, ownBound, span)?;
-            return Ok(ownBound);
+            return Ok(ownOrShell(c, typ, ownBound, span.start));
         }
     }
     // Several interfaces may give the type a method of the name (ADR 0229 §2.2).

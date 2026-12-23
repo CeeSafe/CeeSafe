@@ -278,16 +278,41 @@ fn checkDebugAssertMoves(c: borrow mut Checker, n: borrow NirProgram, only: u32)
     return Ok();
 }
 
+/// Whether NIR function `function` is an interface's method as the interface has it, `Self` opaque, with clauses to look
+/// at there (ADR 0440 §2.3): what one changes itself is reported there, implemented or not. What it calls through
+/// `Self` is known where a type implements the interface.
+fn checksAtInterface(c: borrow Checker, n: borrow NirProgram, function: u32) -> bool {
+    let syntax = c.hir.functions[n.functions[function as usize].source as usize].syntax;
+    return syntax != none() && (syntax as usize) < c.interfaceOfMethod.length &&
+        c.interfaceOfMethod[syntax as usize] != none();
+}
+
+/// Whether N0360 is reported at `d` already: at the interface, before a type's own version of the method.
+fn reportedChange(c: borrow Checker, d: NirDebugAssert) -> bool {
+    for (x in c.front.diagnostics.items.view()) {
+        if (x.code == debugAssertWrites() && x.file == d.file && x.start == d.span.start) {
+            return true;
+        }
+    }
+    return false;
+}
+
 /// N0360 for each `debugAssert` of a compiled function: its first refused operation.
 fn checkDebugAsserts(c: borrow mut Checker, n: borrow NirProgram, e: borrow mut Effects) -> Result<void, AllocError> {
     for (index in 0..n.debugAsserts.length) {
         let d = n.debugAsserts[index];
         let function = d.function;
-        if ((function as usize) >= n.functions.length || functionIsGeneric(c, n.functions[function as usize].source)) {
+        if ((function as usize) >= n.functions.length) {
+            continue;
+        }
+        let generic = functionIsGeneric(c, n.functions[function as usize].source);
+        if ((generic && !checksAtInterface(c, n, function)) || reportedChange(c, d)) {
             continue; // generic code is checked in its instances
         }
-        e.current = function;
-        originsOf(c, n, e, function)?;
+        if (!generic) {
+            e.current = function;
+            originsOf(c, n, e, function)?;
+        }
         var message = Vector<u8>.create();
         let blockCount = n.functions[function as usize].blocks.length;
         for (position in 0..blockCount) {
@@ -305,6 +330,9 @@ fn checkDebugAsserts(c: borrow mut Checker, n: borrow NirProgram, e: borrow mut 
                 if (found.what != 0) {
                     appendFinding(c, n, function, found, d.kind, mut message)?;
                     break;
+                }
+                if (generic) {
+                    continue;
                 }
                 var ops = Vector<EffectOp>.create();
                 statementOperations(c, n, e, s, mut ops)?;

@@ -286,6 +286,9 @@ struct HirFunction {
     /// names the interface (c-backend.md §2.1).
     implInterface: u32;
     sharedName: bool;
+    /// A shell (ADR 0440 §2.3): an interface's method with clauses, for one type that implements it, whose body calls
+    /// `shellOf`, the impl's method. The generic version's of a generic method; none for every other function.
+    shellOf: u32;
     /// A closure: the captures (by index) through which its body stores what the others hold (ADR 0131), known once
     /// its body is borrow-checked, which is before the function it is written in.
     captureStores: Vector<u32>;
@@ -561,6 +564,7 @@ struct HirProgram {
             repeatsGeneric: false,
             keepsInterfaceFlows: false,
             implInterface: 0xFFFFFFFF,
+            shellOf: 0xFFFFFFFF,
             sharedName: false,
             captureStores: Vector<u32>.create(),
             captureStoreSources: Vector<u64>.create(),

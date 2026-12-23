@@ -1,0 +1,56 @@
+// What an interface's clauses may do (ADR 0440 §2.3): change nothing. What one changes itself is reported at the
+// interface, with no impl anywhere; what it calls through `Self`, for a type whose method does it. A `@neverPanics`
+// function may call the method of an impl no more than the interface's.
+interface Shelf {
+    fn count(borrow this) -> usize;
+
+    fn empty(borrow mut this)
+        requires (this.drain()) // error[N0360]
+        ensures (this.count() == 0);
+
+    fn drain(borrow mut this) -> bool;
+}
+
+struct Number {
+    n: u32;
+}
+
+interface Even {
+    fn half(borrow this) -> u32
+        requires (this.whole() % 2 == 0);
+
+    fn whole(borrow this) -> u32;
+}
+
+impl Even for Number {
+    fn half(borrow this) -> u32 => this.n / 2;
+
+    fn whole(borrow this) -> u32 => this.n;
+}
+
+@neverPanics
+fn direct(b: borrow Number) -> u32 => b.half(); // error[N0374]
+
+@neverPanics
+fn bound<T: Even>(b: borrow T) -> u32 => b.half(); // error[N0374]
+
+@neverPanics
+fn through(b: borrow dyn Even) -> u32 => b.half(); // error[N0374]
+
+interface Loud {
+    fn act(borrow this)
+        requires (this.ready()); // error[N0360]
+
+    fn ready(borrow this) -> bool;
+}
+
+impl Loud for Number {
+    fn act(borrow this) {}
+
+    fn ready(borrow this) -> bool {
+        Console.writeLine("asked");
+        return true;
+    }
+}
+
+fn main() {}

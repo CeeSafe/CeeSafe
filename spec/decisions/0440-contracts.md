@@ -187,3 +187,16 @@ type-system.md §44 is the rule. What the proposal left open, or said otherwise:
 8. **A type's own method that an impl adopts** (ADR 0349) may not have a `requires` either: N0375 at the impl. The same
    gap was there for `@tracksCaller` (ADR 0389): through `dyn`, such a method gave C that did not compile, and line 0 in
    the interpreter. It is N0290 at the impl now (`check-fail/adr0389-adopted.cee`).
+
+## 9. Step 2 as built: interfaces
+
+type-system.md §44.5 is the rule.
+
+1. **A shell checks them.** A failure's place is in the file of the function that fails, so the interface's clauses are not
+   copied into the impl's method. Each type that implements the interface gets a function of its own for such a method,
+   declared from the interface's signature as an inherited default is, whose body calls the impl's method. A call finds
+   the shell. Only builds that check have shells: a release build's C is what it was without the clauses.
+2. **`check` works as a build that checks**, and so do the editor and the MCP tools: a clause is looked at for each type.
+   A release build does not look at a clause for a type, which it does not run either.
+3. **An adopted method** (ADR 0349) called on a value checks only its own clauses. §2.3 does not say; its interface's
+   would hold for one caller and not for another only by which file has the empty impl.

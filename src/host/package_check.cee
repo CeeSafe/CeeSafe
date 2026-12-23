@@ -638,6 +638,7 @@ fn checkPackageRun(
             input.recording = true;
         }
     }
+    packages[0].checksRequires = true; // as `check` of files (ADR 0440 §2.3)
     var sources = Vector<SourceText>.create();
     var fileIsLibrary = Vector<bool>.create();
     var filePackage = Vector<u32>.create();

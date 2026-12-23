@@ -9416,8 +9416,8 @@ struct Ring {
   number of each, every `requires` first (**N0375**). `c` is a `bool`. **`requires (c, "text")`** adds a message, a
   string literal, which a failure shows after the condition.
 - **Where.** On a function or a method, `async` ones among them. Not on a function of an `extern "C"` block, an
-  `@export`, `@callback`, `@test` or `@constant` function or `main`, whose caller or body knows no clause; nor yet on an
-  interface's method. An impl's method, or a type's own that an impl adopts (§21.1), may have an `ensures` but not a
+  `@export`, `@callback`, `@test` or `@constant` function or `main`, whose caller or body knows no clause. An
+  interface's method may have them (§44.5). An impl's method, or a type's own that an impl adopts (§21.1), may have an `ensures` but not a
   `requires`: a caller through the interface could not know it. Each is **N0375**.
 - **A condition changes nothing.** It is held to what `debugAssert`'s arguments are (§8, **N0360**): it may read,
   allocate, and change its own locals.
@@ -9459,6 +9459,20 @@ struct Ring {
   a `requires`, given where a type has the bound, is N0374 too.
 - The function's own clauses do not count, as `debugAssert` does not. The promise then reads: it does not panic if what
   it requires holds. (Its `requires` shows nothing in its body yet; ADR 0440 §2.5 is that step.)
+
+### 44.5 Interfaces
+
+- **The clauses of an interface's method hold for every impl**, and are checked for a call through a bound, through
+  `dyn`, by `I.m(x)` or on a value of the type. The impl's method is what runs between them; the parameters have the
+  names that the interface gives them.
+- **A type's own method that an impl adopts** (§21.1) is the interface's method for a call through the interface. A call
+  of it on a value is a call of the type's method, and checks only that one's clauses.
+- **They are checked once at the interface**, implemented or not, as a default is: with `Self` opaque, they may name what
+  the interface and its supertraits have. A condition that calls a method of `Self` is held to §44.1's rule for each type
+  too, at the clause: the impl's method may write where another's does not (N0360).
+- **A parameter that the method takes by value** is the impl's: an `ensures` cannot name it (N0250), and `old` can.
+- **An impl's method** may have an `ensures` of its own, checked first. It has no `requires` (§44.1).
+- **A default** with clauses is a function like any other, and so is the copy of it that an impl inherits.
 
 Diagnostics: N0375 (a clause in a wrong place or of a wrong form), N0360 (one that changes something), N0374 (a call of
 a function with a `requires` in a `@neverPanics` one).

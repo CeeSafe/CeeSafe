@@ -244,8 +244,9 @@ r"""Package tests for system libraries in the manifest (ADR 0047), on a copy of 
 53. leftover-checkout: `fetch` over an interrupted one's checkout removes it, and not what a link in it leads to;
     `fetch` and `build` leave nothing in the temporary directory.
 54. never-panics (ADR 0439): the lines of app marked N0374 are the errors of `check`, cold, with dep's record and with
-    `--whole-program`: a call of dep's function and a drop of its struct that do not declare the bound, and a call of
-    its generic functions that do, with a type of app's whose method divides. dep itself has none.
+    `--whole-program`: a call of dep's function and a drop of its struct that do not declare the bound, a call of its
+    generic functions that do, with a type of app's whose method divides, and the same of dep's two claims, whose own
+    helpers have no attribute. dep itself has none.
 
 usage: python3 tools/package_tests.py --compiler out/ceesafec
 """
@@ -2337,7 +2338,7 @@ def never_panics(compiler, work, problems):
             found = [(d["code"], d["start"]["line"]) for d in json.loads(p.stdout)["diagnostics"]]
         except ValueError:
             found = p.stdout[-300:] + p.stderr[-300:]
-        if len(expected) != 4 or found != expected:
+        if len(expected) != 6 or found != expected:
             problems.append(f"never-panics: check, {how}: {found}, not {expected}")
     p = run([compiler, "check"], os.path.join(base, "dep"))
     if p.returncode != 0:

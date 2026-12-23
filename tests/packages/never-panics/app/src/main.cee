@@ -42,10 +42,33 @@ fn within(v: borrow Safe) -> u32 => dep.rankWithin(v);
 @neverPanics
 fn mayDivideWithin(v: borrow Risky) -> u32 => dep.rankWithin(v); // N0374
 
+// dep's claims: they hold for dep's own code, and not for what a type of this package brings.
+@neverPanics
+fn round(s: Slice<Safe>) -> u32 => dep.rankRound(s, 5);
+
+@neverPanics
+fn mayDivideRound(s: Slice<Risky>) -> u32 => dep.rankRound(s, 5); // N0374
+
+@neverPanics
+fn frees(s: dep.Slots<u32>) {}
+
+struct Loud {
+    n: u32;
+
+    drop {
+        Console.writeLine(100 / this.n);
+    }
+}
+
+@neverPanics
+fn freesLoud(s: dep.Slots<Loud>) {} // N0374
+
 fn main() {
     if (dep.firstOf([7u32][..]) is Some(v)) {
         Console.writeLine(*v);
     }
     Console.writeLine(good(50));
     keeps(dep.closes(3));
+    Console.writeLine(round([Safe { n: 4 }, Safe { n: 9 }][..]));
+    frees(dep.Slots<u32>.create());
 }

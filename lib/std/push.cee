@@ -262,13 +262,12 @@ public struct CloudFolder {
     /// Where the file at `path` in a container's folder is, asking for it when it is not here: called again until it
     /// is `Here` or `Sent`, and then read. Null for a path that is in no container, or where there is no iCloud.
     /// Safety: the runtime reads the path during the call only.
-    public fn fetch(path: StringView) -> CloudState? => match (unsafe {
-        ceesafe_cloud_fetch(path.ptr, path.length as u64)
-    }) {
-        0 => Some(CloudState.Missing),
-        1 => Some(CloudState.Coming),
-        2 => Some(CloudState.Here),
-        3 => Some(CloudState.Sent),
-        _ => null,
-    };
+    public fn fetch(path: StringView) -> CloudState? =>
+        match (unsafe { ceesafe_cloud_fetch(path.ptr, path.length as u64) }) {
+            0 => Some(CloudState.Missing),
+            1 => Some(CloudState.Coming),
+            2 => Some(CloudState.Here),
+            3 => Some(CloudState.Sent),
+            _ => null,
+        };
 }

@@ -4,18 +4,31 @@
 
 extern "C" {
     @effects()
+    @neverPanics
     fn ceesafe_interface_index(name: *u8, length: u64) -> u32;
     @effects()
+    @neverPanics
     fn ceesafe_dns_start(host: *u8, length: u64, port: u16) -> *mut void;
     @effects()
+    @neverPanics
     fn ceesafe_dns_poll(lookup: *mut void) -> i32;
     @effects()
+    @neverPanics
     fn ceesafe_dns_count(lookup: *mut void) -> u32;
     @effects()
-    fn ceesafe_dns_address(lookup: *mut void, index: u32, bytes: *mut u8, family: *mut u32, scope: *mut u32);
+    @neverPanics
+    fn ceesafe_dns_address(
+        lookup: *mut void,
+        index: u32,
+        bytes: *mut u8,
+        family: *mut u32,
+        scope: *mut u32,
+    );
     @effects()
+    @neverPanics
     fn ceesafe_dns_end(lookup: *mut void);
     @effects(alloc)
+    @neverPanics
     fn ceesafe_net_addresses(out: *mut u8, capacity: u64) -> i64;
 }
 
@@ -41,26 +54,31 @@ public interface SocketEndpoint {
 }
 
 impl SocketEndpoint for SocketAddress {
+    @neverPanics
     fn port(borrow this) -> u16 => match (this) {
         SocketAddress.V4(_, p) => p,
         SocketAddress.V6(_, p, _) => p,
     };
 
+    @neverPanics
     fn withPort(borrow this, p: u16) -> SocketAddress => match (this) {
         SocketAddress.V4(a, _) => SocketAddress.V4(a, p),
         SocketAddress.V6(a, _, s) => SocketAddress.V6(a, p, s),
     };
 
+    @neverPanics
     fn isLoopback(borrow this) -> bool => match (this) {
         SocketAddress.V4(a, _) => a[0] == 127,
         SocketAddress.V6(a, _, _) => SocketAddresses.allZero(a[..15]) && a[15] == 1,
     };
 
+    @neverPanics
     fn isUnspecified(borrow this) -> bool => match (this) {
         SocketAddress.V4(a, _) => SocketAddresses.allZero(a[..]),
         SocketAddress.V6(a, _, _) => SocketAddresses.allZero(a[..]),
     };
 
+    @neverPanics
     fn write(borrow this, w: borrow mut TextWriter) {
         match (this) {
             SocketAddress.V4(a, p) => {
@@ -87,6 +105,9 @@ impl SocketEndpoint for SocketAddress {
 public struct SocketAddresses {
     /// `a.b.c.d:port`, `[v6]:port` or `[v6%zone]:port`, where the zone is a number or an interface's name; null if
     /// the text is not one.
+    /// Never panics: `close` and `colon` are the indexes of bytes that are there, and so is the byte after `close`; a
+    /// port has at most five digits.
+    @neverPanics(trusted)
     public fn parse(text: StringView) -> SocketAddress? {
         let b = text.bytes();
         if (b.length > 0 && b[0] == 91) {
@@ -127,6 +148,7 @@ public struct SocketAddresses {
 
     /// An address without a port (`127.0.0.1`, `::1`, `fe80::1%2`, `fe80::1%en0`) and `port`; null if the text is not
     /// one.
+    @neverPanics
     public fn parseIp(text: StringView, port: u16) -> SocketAddress? {
         let b = text.bytes();
         var v4 = [0u8; 4];
@@ -136,12 +158,16 @@ public struct SocketAddresses {
         return SocketAddresses.parseV6Zoned(b, port);
     }
 
+    @neverPanics
     public fn v4Any(port: u16) -> SocketAddress => SocketAddress.V4([0u8; 4], port);
 
+    @neverPanics
     public fn v6Any(port: u16) -> SocketAddress => SocketAddress.V6([0u8; 16], port, 0);
 
+    @neverPanics
     public fn v4Loopback(port: u16) -> SocketAddress => SocketAddress.V4([127u8, 0, 0, 1], port);
 
+    @neverPanics
     public fn v6Loopback(port: u16) -> SocketAddress {
         var a = [0u8; 16];
         a[15] = 1;
@@ -173,6 +199,9 @@ public struct SocketAddresses {
     }
 
     /// Dotted IPv4: four decimal parts of 1 to 3 digits without leading zeros, each at most 255.
+    /// Never panics: `i` counts bytes that are there, a part has at most three digits, and they are the bytes before
+    /// `i`.
+    @neverPanics(trusted)
     fn parseV4(b: Slice<u8>, out: borrow mut [u8; 4]) -> bool {
         var i: usize = 0;
         for (part in 0..4usize) {
@@ -282,6 +311,11 @@ public struct SocketAddresses {
 
     /// IPv6 with an optional `%zone`: a number, or an interface's name the runtime knows.
     /// Safety: the runtime reads the name during the call only.
+    ///
+    /// Never panics: `end` is at most the length and `zone` starts after a byte that is there; at most eight groups are
+    /// read, of at most five digits each, two of them for a dotted IPv4, and a zone's number stops growing before it
+    /// passes 2^33.
+    @neverPanics(trusted)
     fn parseV6Zoned(b: Slice<u8>, port: u16) -> SocketAddress? {
         var end = b.length;
         for (i in 0..b.length) {
@@ -328,6 +362,8 @@ public struct SocketAddresses {
 
     /// RFC 5952 §4: lowercase hex without leading zeros, the longest run of two or more zero groups (the first of
     /// equal runs) as `::`; an IPv4-mapped address (::ffff:0:0/96) with its last 32 bits dotted (§5).
+    /// Never panics: `g` and `k` are below 8 where a group is read, and a run of zero groups ends at the eighth.
+    @neverPanics(trusted)
     fn writeV6(w: borrow mut TextWriter, a: [u8; 16]) {
         if (SocketAddresses.allZero(a[..10]) && a[10] == 255 && a[11] == 255) {
             w.text("::ffff:");
@@ -388,6 +424,7 @@ public struct ListenOptions {
     /// IPV6_V6ONLY for an IPv6 address: false (dual stack) also accepts IPv4 peers, reported as V4.
     public v6Only: bool;
 
+    @neverPanics
     public fn defaults() -> ListenOptions =>
         ListenOptions { backlog: 0, reuseAddress: true, reusePort: false, v6Only: false };
 
@@ -411,14 +448,17 @@ public struct IoParts<region r> {
     private n: u32;
 
     /// One part.
+    @neverPanics
     public fn of(part: Slice<r, u8>) -> IoParts<r> {
-        let e = part[0..0];
+        let e: Slice<r, u8> = "".bytes();
         return IoParts { p0: part, p1: e, p2: e, p3: e, p4: e, p5: e, p6: e, p7: e, n: 1 };
     }
 
     /// These parts and `part` after them, or null when there are eight already.
+    @neverPanics
     public fn then(this, part: Slice<r, u8>) -> IoParts<r>? {
-        if (this.n >= 8) {
+        let n = this.n;
+        if (n >= 8) {
             return null;
         }
         return Some(IoParts {
@@ -430,18 +470,19 @@ public struct IoParts<region r> {
             p5: if (this.n == 5) part else this.p5,
             p6: if (this.n == 6) part else this.p6,
             p7: if (this.n == 7) part else this.p7,
-            n: this.n + 1,
+            n: n + 1,
         });
     }
 
     /// How many parts (0 to 8; 0 only from `after`).
+    @neverPanics
     public fn count(borrow this) -> u32 => this.n;
 
     /// Part `i` (from 0); empty past the last.
+    @neverPanics
     public fn part(this, i: u32) -> Slice<r, u8> {
         if (i >= this.n) {
-            let first = this.p0;
-            return first[0..0];
+            return "".bytes();
         }
         return match (i) {
             0 => this.p0,
@@ -571,6 +612,8 @@ public struct IoParts<region r> {
 
     /// The bytes after the first `skip`, as parts: whole parts dropped, the part where byte `skip` falls cut. Empty
     /// (no parts) from `totalLength()` on. What a write loop sends after a partial send.
+    /// Never panics: `left` is below the length of part `k` where it cuts it, or 0, and `k` is at most the eight parts.
+    @neverPanics(trusted)
     public fn after(this, skip: usize) -> IoParts<r> {
         var k: u32 = 0;
         var left = skip;
@@ -606,6 +649,7 @@ public struct IoList<region r> {
     private anchor: Slice<r, u8>;
 
     /// An empty list. It allocates on its first `push`.
+    @neverPanics
     public fn create() -> IoList<r> {
         let none: Slice<r, u8> = "".bytes();
         return IoList { words: Vector<u64>.create(), anchor: none };
@@ -613,6 +657,7 @@ public struct IoList<region r> {
 
     /// Adds `part` after the others.
     @effects(alloc)
+    @neverPanics
     public fn push(borrow mut this, part: Slice<r, u8>) -> Result<void, AllocError> {
         this.words.push(part.ptr as usize as u64)?;
         match (this.words.push(part.length as u64)) {
@@ -626,6 +671,7 @@ public struct IoList<region r> {
 
     /// Adds every part of `parts` after the others.
     @effects(alloc)
+    @neverPanics
     public fn pushParts(borrow mut this, parts: IoParts<r>) -> Result<void, AllocError> {
         for (i in 0..parts.count()) {
             this.push(parts.part(i))?;
@@ -634,11 +680,15 @@ public struct IoList<region r> {
     }
 
     /// How many parts.
+    @neverPanics
     public fn count(borrow this) -> u32 => truncate<u32>(this.words.length / 2);
 
     /// Part `i` (from 0); empty past the last.
     /// Safety: the address and length are a part's, pushed as a `Slice<r, u8>`; the region keeps its buffer borrowed,
     /// so the bytes are still there and unchanged.
+    ///
+    /// Never panics: `at` is twice a u32, and both words are there: that is compared first.
+    @neverPanics(trusted)
     public fn part(borrow this, i: u32) -> Slice<r, u8> {
         let at = (i as usize) * 2;
         if (at + 1 >= this.words.length) {
@@ -665,6 +715,7 @@ public struct IoList<region r> {
     }
 
     /// Removes every part; the list keeps its capacity.
+    @neverPanics
     public fn clear(borrow mut this) {
         this.words.clear();
     }
@@ -689,6 +740,7 @@ public struct UdpOptions {
     /// IP_PKTINFO / IPV6_RECVPKTINFO: recvMsg reports the local address each datagram arrived at.
     public receiveLocal: bool;
 
+    @neverPanics
     public fn defaults() -> UdpOptions => UdpOptions {
         reuseAddress: false,
         reusePort: false,
@@ -764,6 +816,7 @@ public struct AsyncDns {
     /// reserved `.invalid` ones).
     /// Safety: the runtime copies the name during the start; the lookup's record is the runtime's, ended once by
     /// `DnsLookup`'s drop, so no path leaves it or ends it twice.
+    @neverPanics
     public async fn resolve(host: StringView, port: u16) -> Result<Vector<SocketAddress>, AsyncError> {
         var out = Vector<SocketAddress>.create();
         match (SocketAddresses.parseIp(host, port)) {
@@ -834,6 +887,7 @@ struct DnsLookup {
     raw: *mut void;
 
     /// Safety: the record is this lookup's, and ended only here.
+    @neverPanics
     drop {
         unsafe { ceesafe_dns_end(this.raw); }
     }

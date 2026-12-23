@@ -1,7 +1,7 @@
 # ADR 0439 — `@neverPanics`: a function the compiler shows cannot panic
 
 - Status: **Accepted as recommended**, 2026-12-23 (the owner: "I accept ADR 0439 as recommended"): §8's five
-  recommendations are the decisions. Phase 1 of `ASSURANCE_ROADMAP.md`. Built in §5's order; step 1 is §9.
+  recommendations are the decisions. Phase 1 of `ASSURANCE_ROADMAP.md`. Built in §5's order; step 1 is §9, step 2 §10.
 - Scope: type-system.md §32 (a new §32.6), §16 (`get` on slices), §28.1 (the attribute), §36.3 and §37.3 (function
   types and interface methods); optimisations.md §2 and §3, whose rules decide what counts; diagnostics.md (one new
   code); profiles.md §3.1, whose `@noPanic` this replaces; tooling.md §14 (`ceesafec audit`); threat-model.md §3; the
@@ -267,3 +267,42 @@ What building it settled, or changed in the text above:
    the function that holds that line, N0374 must be on that line (`tools/never_panics_check.py`). The one program left out stops in a
    `debugAssert`.
 7. **Interface methods** refuse the attribute (N0290) until step 3. An `impl`'s method may have it.
+
+## 10. Step 2 as built
+
+`@neverPanics(trusted)`, its place in `ceesafec audit` and `tools/trust_count.py`, and the attribute on lib/core and
+lib/std: 1,049 functions, methods and `drop` blocks that the compiler checks, 105 claims, and 275 C functions.
+
+1. **Code first, a claim last (§2.5).** Reading what each claim would have to be true for found calls that did panic
+   although nothing said so. They were changed, not claimed: a radix of 0 or 1 in a `FormatSpec`, which divided by zero,
+   and one above 36; a float's width other than 32 or 64; counts of characters above 2^32 in padding; `parseF64` with
+   more than 2^31 zeros before its digits. No hole or literal a program writes gave the first two. Elsewhere, a few
+   functions were written so that the rules can follow them (`Hasher`, `OsString`, `VectorBytes.push…`), without a claim.
+2. **A claim is on the smallest function whose reason is local.** The public function above it has the plain attribute,
+   which the compiler checks. Its text is what a reviewer reads; `ceesafec audit --list lib/core/*.cee` prints all.
+3. **A claim covers the functions of its package that it calls** (type-system.md §32.6). Only an interface's method can
+   come through a type argument, so any other call in a claimed or declared generic function is its author's. Step 1
+   took a library function's call of a helper without the attribute, seen from another package, for one of another's:
+   dropping a `MutexGuard` was N0374.
+4. **A check made at the call is one operation, not two.** `v.insert`, `v.remove`, `v.swapRemove` and a `RefCell`'s
+   `read`, `write`, `replace` and `take` are checked where they are called (ADR 0075, ADR 0084); step 1 reported the
+   call as well.
+5. **C functions.** `tools/runtime_panics_check.py` reads the runtime's C and fails if a function lib/ declares
+   `@neverPanics` reaches a panic, a stop of the process or a call through a pointer. It is part of the contract suite.
+   Nine functions have such a way and no attribute: eight of `HostMapping`'s, which check their range, and the poisoned
+   lock's panic. So have those of `Secrets`, which call the system through pointers, and `ceesafe_signal_subscribe`,
+   which starts a thread.
+6. **Without the attribute**, so that a `@neverPanics` function cannot call them:
+
+   | What | Why |
+   |---|---|
+   | `ByteOrder`'s reads and writes at an offset, `splitAt`, `copyWithin`, `v.remove`, `RefCell.read`, `Mutex.lock`, `HashMap.keyAt` and their like | they panic by what they document |
+   | `Date` and `DateTime` arithmetic, and what shows or parses them; `UnixTime` with an offset | a sum may pass the type's range |
+   | `OrderedMap.put` and `remove` | a `compareKey` that contradicts itself can lead them past a leaf |
+   | `BufferedReader`, `AsyncBufferedReader`, `Streams.copy` | a `Reader` may say it read more than it was asked to |
+   | `IoParts.totalLength`, `writeAllVectored`, `sendMsg` | on a 32-bit target the sum of the parts can overflow |
+   | compression, AES, ChaCha20-Poly1305, PBKDF2 | not read closely enough to claim |
+   | the iterator chains (`filter`, `map`, `any`, `fold`), a `$"…"` given to a function of the program's own (one written to `Console` or `String.format` qualifies), `TextView`'s defaults, `Any` | they call through a field, `dyn` or an interface's method: step 3 |
+   | the files for devices and desktops (`usb`, `window`, `bluetooth`, `notifications` and the rest) | not looked at |
+
+   Adding the attribute later breaks nobody; taking it away does.

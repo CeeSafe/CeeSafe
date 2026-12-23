@@ -10,6 +10,9 @@
 // arguments. What it does through a type parameter (an interface's method, dropping a `T`) belongs to the
 // instantiation, so a call of a function that has the attribute looks through its instance with `edgesOnly`: its own
 // operations are taken as shown, and only the calls and drops are followed.
+//
+// A claim, `@neverPanics(trusted)` (ADR 0439 §2.5), is not held to anything. Its callers take it as shown in the same
+// way, so what its type arguments bring is still looked at.
 
 fn panicViolation() -> u32 => 374;
 
@@ -101,7 +104,10 @@ fn panicPackage(c: borrow Checker, function: u32) -> u32 {
 /// are checked, once for a generic one; the library's where `--library-diagnostics` asks (ADR 0439 §3).
 fn isHeldToNeverPanics(c: borrow Checker, function: u32) -> bool {
     let f = borrow c.hir.functions[function as usize];
-    return f.neverPanics && !isExternFunction(c, function) && !functionIsInstantiation(c, function) &&
+    return f.neverPanics && !claimsNeverPanics(
+        c,
+        f.syntax,
+    ) && !isExternFunction(c, function) && !functionIsInstantiation(c, function) &&
         f.asyncInstanceOf == none() && (!f.library || c.libraryBounds);
 }
 
@@ -437,7 +443,11 @@ fn callPanics(
     if (!f.registered) {
         return Ok(); // an interface's method through a type parameter: each instantiation's own
     }
-    if (f.neverPanics) {
+    // One whose check is made at the call, an operation of its own here, adds no other (`v.remove(at)`, `cell.read()`).
+    let caller = p.nodes[at].function;
+    let checkedHere = !edgesOnly &&
+        (vectorEditingCheck(c, caller, callee) != 0 || cellAccessCheck(c, caller, callee) != 0);
+    if (f.neverPanics || checkedHere) {
         // Shown where it is declared; what an instance adds comes through its type arguments, or its async closure.
         if (functionIsInstantiation(c, callee) || functionIsGeneric(c, callee) || f.asyncInstanceOf != none()) {
             let next = panicNode(c, n, p, callee, true)?;
@@ -447,25 +457,29 @@ fn callPanics(
         }
         return Ok();
     }
-    let package = panicPackage(c, callee);
     var next = none();
-    if (package == p.package) {
-        next = panicNode(c, n, p, callee, false)?;
-    } else if (edgesOnly && package == panicPackage(c, p.nodes[at].function) && isOwnCall(c, n, p, at, callee)) {
+    if (edgesOnly && isOwnCall(c, n, p, at, callee)) {
+        // Seen by the check of the declaration, or claimed by it: what the type arguments bring is left.
         next = panicNode(c, n, p, callee, true)?;
         if (next == none()) {
-            return Ok(); // a function of the author's that is not generic: seen by the check of the declaration
+            return Ok();
         }
+    } else if (panicPackage(c, callee) == p.package) {
+        next = panicNode(c, n, p, callee, false)?;
     }
     let kind = if (next == none()) mayCallOther() else callsFunction();
     return out.push(panicOp(kind, none(), callee, next, span));
 }
 
-/// Whether the call of `callee` in an `edgesOnly` node is written there, rather than reached through a type argument:
-/// the declaration's own version calls the same declaration, where a call through a type parameter is the
-/// interface's.
+/// Whether the call of `callee` in an `edgesOnly` node is written there, rather than reached through a type argument.
+/// Only an interface's method can be reached through one. For one of those the declaration's own version decides, if it
+/// is in this check: it calls the same declaration, where a call through a type parameter is the interface's. Without it
+/// the call counts as the type argument's.
 fn isOwnCall(c: borrow Checker, n: borrow NirProgram, p: borrow PanicCheck, at: usize, callee: u32) -> bool {
     if (c.hir.functions[callee as usize].isClosure) {
+        return true;
+    }
+    if (!isInterfaceMethod(c, callee)) {
         return true;
     }
     let syntax = c.hir.functions[p.nodes[at].function as usize].syntax;
@@ -483,6 +497,21 @@ fn isOwnCall(c: borrow Checker, n: borrow NirProgram, p: borrow PanicCheck, at: 
         }
     }
     return false;
+}
+
+/// Whether `function` is what a type gives an interface: its impl's method, or the interface's own default. For an
+/// instance (a generic method's, an async one's) what it is made from says so.
+fn isInterfaceMethod(c: borrow Checker, function: u32) -> bool {
+    var at = function;
+    if (c.hir.functions[at as usize].asyncInstanceOf != none()) {
+        at = c.hir.functions[at as usize].asyncInstanceOf;
+    }
+    let f = borrow c.hir.functions[at as usize];
+    if (f.implInterface != none() || f.inheritedDefault) {
+        return true;
+    }
+    let generic = if (f.genericEntry != none()) c.genericFunctions[f.genericEntry as usize].generic else none();
+    return generic != none() && c.hir.functions[generic as usize].implInterface != none();
 }
 
 /// The closures a call gives to the callee's `@effectsOf` parameters (§32.5): a known literal's body, nothing for the
@@ -548,8 +577,7 @@ fn bodyPanics(
         }
         return Ok();
     }
-    let edgesOnly = p.nodes[at].edgesOnly && panicPackage(c, body) != p.package;
-    let next = panicNode(c, n, p, body, edgesOnly)?;
+    let next = panicNode(c, n, p, body, p.nodes[at].edgesOnly)?; // written in the function, so shown with it
     let kind = if (next == none()) mayCallOther() else runsClosure();
     return out.push(panicOp(kind, none(), body, next, span));
 }

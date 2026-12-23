@@ -698,8 +698,10 @@ public struct MacVirtualMachine {
         if (count == 0 || count > 4096) {
             return Err(IoError.InvalidInput);
         }
-        let r = unsafe { ceesafe_vz_offer_drag(this.handle, kind, bytes.view().ptr, bytes.length as u64,
-            truncate<u32>(count)) };
+        let r = unsafe { ceesafe_vz_offer_drag(
+            this.handle, kind, bytes.view().ptr, bytes.length as u64,
+            truncate<u32>(count),
+        ) };
         return if (r < 0) Err(HostServices.hostError(r)) else Ok();
     }
 
@@ -716,8 +718,10 @@ public struct MacVirtualMachine {
         var buffer = Vector<u8>.create();
         var fields = [0u64; 4];
         loop {
-            let r = unsafe { ceesafe_vz_next_promise(this.handle, borrow mut fields[0] as *mut u64,
-                buffer.viewMut().ptr, buffer.length as u64) };
+            let r = unsafe { ceesafe_vz_next_promise(
+                this.handle, borrow mut fields[0] as *mut u64,
+                buffer.viewMut().ptr, buffer.length as u64,
+            ) };
             if (r <= 0) {
                 return null;
             }
@@ -732,8 +736,10 @@ public struct MacVirtualMachine {
                 Some(path) => {
                     match (String.from(path)) {
                         Ok(copy) => {
-                            return WindowPromise { id: fields[0], drag: fields[1], index: truncate<u32>(fields[2]),
-                                path: copy, folder: fields[3] != 0 };
+                            return WindowPromise {
+                                id: fields[0], drag: fields[1], index: truncate<u32>(fields[2]),
+                                path: copy, folder: fields[3] != 0,
+                            };
                         }
                         Err(_) => {}
                     }
@@ -843,7 +849,13 @@ public struct MacVirtualMachine {
     /// (`StorageFull` past it), until it reads them.
     /// Safety: the runtime reads the bytes during the call only.
     public fn writePort(borrow this, name: StringView, bytes: Slice<u8>) -> Result<void, IoError> {
-        let r = unsafe { ceesafe_vz_port_write(this.handle, name.ptr, name.length as u64, bytes.ptr, bytes.length as u64) };
+        let r = unsafe { ceesafe_vz_port_write(
+            this.handle,
+            name.ptr,
+            name.length as u64,
+            bytes.ptr,
+            bytes.length as u64,
+        ) };
         return if (r < 0) Err(HostServices.hostError(r)) else Ok();
     }
 

@@ -8,12 +8,14 @@ public struct Volatile<T: Copy> {
     value: T;
 
     /// Safety: `this.value` is a live, aligned `T` (it is a field), and the read is a single volatile access.
+    @neverPanics
     public fn read(borrow this) -> T {
         let p = borrow this.value as *T;
         return unsafe { p.readVolatile() };
     }
 
     /// Safety: as `read`; `borrow mut this` makes the write exclusive.
+    @neverPanics
     public fn write(borrow mut this, v: T) {
         let p = borrow mut this.value as *mut T;
         unsafe { p.writeVolatile(v); }
@@ -27,14 +29,18 @@ public struct MmioPtr<T> {
     base: *mut T;
 
     /// Safety: `address` is mapped, aligned for `T`, and no other `MmioPtr` or reference aliases the registers.
+    @neverPanics
     public unsafe fn at(address: usize) -> MmioPtr<T> => MmioPtr<T> { base: address as *mut T };
 
     /// Safety: `at`'s contract makes `base` a live `T` reached only through this value; the result borrows `this`.
+    @neverPanics
     public fn get(borrow this) -> borrow T => unsafe { Ptr.toBorrow(this.base) };
 
     /// Safety: as `get`; `borrow mut this` makes the access exclusive.
+    @neverPanics
     public fn getMut(borrow mut this) -> borrow mut T => unsafe { Ptr.toBorrowMut(this.base) };
 
     /// The address of the registers, as given to `at`.
+    @neverPanics
     public fn address(borrow this) -> usize => this.base as usize;
 }

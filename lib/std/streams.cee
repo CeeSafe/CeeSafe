@@ -7,6 +7,7 @@
 public struct StandardInput {}
 
 impl Reader for StandardInput {
+    @neverPanics
     fn read(borrow mut this, into: SliceMut<u8>) -> Result<usize, IoError> => Console.read(mut into);
 }
 
@@ -15,11 +16,13 @@ impl Reader for StandardInput {
 public struct StandardOutput {}
 
 impl Writer for StandardOutput {
+    @neverPanics
     fn write(borrow mut this, bytes: Slice<u8>) -> Result<void, IoError> {
         Console.writeBytes(bytes);
         return Ok();
     }
 
+    @neverPanics
     fn flush(borrow mut this) -> Result<void, IoError> {
         Console.flush();
         return Ok();
@@ -31,6 +34,7 @@ impl Writer for StandardOutput {
 public struct StandardError {}
 
 impl Writer for StandardError {
+    @neverPanics
     fn write(borrow mut this, bytes: Slice<u8>) -> Result<void, IoError> {
         HostServices.writeErrorBytes(bytes);
         return Ok();
@@ -41,18 +45,22 @@ impl Writer for StandardError {
 // of the same name, which a direct call on the type still names.
 
 impl Reader for File {
+    @neverPanics
     fn read(borrow mut this, into: SliceMut<u8>) -> Result<usize, IoError> => this.read(mut into);
 }
 
 impl Writer for File {
+    @neverPanics
     fn write(borrow mut this, bytes: Slice<u8>) -> Result<void, IoError> => this.write(bytes);
 }
 
 impl Reader for TcpStream {
+    @neverPanics
     fn read(borrow mut this, into: SliceMut<u8>) -> Result<usize, IoError> => this.read(mut into);
 }
 
 impl Writer for TcpStream {
+    @neverPanics
     fn write(borrow mut this, bytes: Slice<u8>) -> Result<void, IoError> => this.write(bytes);
 }
 
@@ -68,16 +76,20 @@ public struct ConsoleText {
     private error: bool;
 
     /// Standard output.
+    @neverPanics
     public fn output() -> ConsoleText => ConsoleText { error: false };
 
     /// Standard error.
+    @neverPanics
     public fn errors() -> ConsoleText => ConsoleText { error: true };
 
     /// The end of one `format`: nothing is held.
+    @neverPanics
     public fn end(this) {}
 }
 
 impl TextSink for ConsoleText {
+    @neverPanics
     fn put(borrow mut this, text: StringView) {
         if (this.error) {
             Console.writeError(text);

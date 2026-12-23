@@ -1722,8 +1722,9 @@ The root package, then the packages in the lock's order. Each has a heading with
 | Line | What it counts |
 |---|---|
 | `trusted = true` | the package's `@threadSafe` types (ADR 0025). `not trusted` if it has such types without the field, which `check` rejects (N0290) |
+| `@neverPanics(trusted)` | the functions, methods and `drop` blocks that claim not to panic, which nothing checks (type-system.md §32.6) |
 | `unsafe` | `unsafe { }` blocks, as statements and as expressions, a nested one too; and `unsafe fn`, methods and interface methods among them |
-| `C declarations` | the functions its `extern "C"` blocks declare, the blocks, how many functions state `@effects`, and the statics. `@effects` on a C function is a claim nothing checks; one without it is taken to have `sleep` and `alloc` (type-system.md §32.1) |
+| `C declarations` | the functions its `extern "C"` blocks declare, the blocks, how many functions state `@effects`, how many `@neverPanics` (if any does), and the statics. Both on a C function are claims nothing checks; one without the first is taken to have `sleep` and `alloc` (type-system.md §32.1), and one without the second to panic (§32.6) |
 | `C headers` | the names its `@header`s give |
 | `C files` | the files the manifest's `c` names, which are compiled into the program |
 | `links`, `lib-dirs`, `include-dirs`, `frameworks` | as the manifest writes them, of `[package]` and of every `[target.OS]` table, whichever system `ceesafec` runs on |
@@ -1736,11 +1737,11 @@ runtime every program trusts (`threat-model.md` §3.1).
 - A directory's `$NAME` is printed as written and never looked up, so an unset one is no error here (§4.1), and the
   report is the same on every machine.
 - `--list` adds the C files' paths and each place, by the path a `Location` gives (§4.4.2) and its line: what it is,
-  and for `unsafe` the first line of the `Safety:` text of the function or `drop` block it is in, if it has one
-  (N0283 requires it).
+  and for `unsafe` the first line of the `Safety:` text of the function or `drop` block it is in, if it has one, and
+  for a claim the first line of its `Never panics:` text (N0283 requires both).
 
 **What it does not see:** what a C file includes, what is in a linked library, the flags of one build (`--cflag`,
-`--ld`), and whether a `Safety:` text or an `@effects` is true.
+`--ld`), and whether a `Safety:` or `Never panics:` text, an `@effects` or a C function's `@neverPanics` is true.
 
 ### 14.2 The committed file
 
@@ -1765,10 +1766,10 @@ within a version; one is removed or changed only in a new version. A package has
 | `source` | null for the root; else `kind` (`"path"`, `"git"` or `"registry"`), `location` (the path, repository or index), and `directory`, `commit` and `hash`, each a string or null |
 | `files` | the number of `.cee` files read |
 | `trusted` | bool |
-| `threadSafeTypes`, `unsafeBlocks`, `unsafeFunctions`, `externBlocks`, `cFunctions`, `cFunctionsWithEffects`, `cStatics` | numbers |
+| `threadSafeTypes`, `unsafeBlocks`, `unsafeFunctions`, `externBlocks`, `cFunctions`, `cFunctionsWithEffects`, `cStatics`, `neverPanicsClaims`, `cFunctionsWithNeverPanics` | numbers |
 | `headers`, `cFiles` | strings |
 | `manifest` | objects with `table` (`"target.macos"`, or null for `[package]`), `field` and `values` |
-| `sites` | objects with `kind` (`"unsafeBlock"`, `"unsafeFunction"`, `"cFunction"`, `"cStatic"` or `"threadSafe"`), `file`, `line` (from 1) and `name` (for a block, its function's, or `drop`; or null). `unsafe` ones have `safety`, the whole text after `Safety:` (or null); `cFunction` has `effects`, whether it states them |
+| `sites` | objects with `kind` (`"unsafeBlock"`, `"unsafeFunction"`, `"cFunction"`, `"cStatic"`, `"threadSafe"` or `"neverPanics"`, a claim), `file`, `line` (from 1) and `name` (for a block, its function's, or `drop`; or null). `unsafe` ones have `safety`, the whole text after `Safety:` (or null); `neverPanics` has `reason`, the text after `Never panics:`. `cFunction` has `effects` and `neverPanics`, whether it states them |
 
 ### 14.4 Exit statuses
 

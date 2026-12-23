@@ -197,9 +197,7 @@ fn readEffectAttributes(c: borrow mut Checker, f: u32, attributes: Slice<u32>) -
             declared = effectList(c, attribute)?;
         } else if (sameText(name, "neverPanics")) {
             if (a.hasParentheses) {
-                var message = Vector<u8>.create();
-                appendText(mut message, "'@neverPanics' takes no arguments (type-system.md §32.6)")?;
-                c.error(invalidAttribute(), a.start, a.end, message)?;
+                readNeverPanicsClaim(c, f, attribute)?;
             }
             while (c.neverPanicsFunctions.length <= f as usize) {
                 c.neverPanicsFunctions.push(false)?;
@@ -267,6 +265,42 @@ fn readEffectAttributes(c: borrow mut Checker, f: u32, attributes: Slice<u32>) -
     return Ok();
 }
 
+/// `@neverPanics(trusted)` on the function `f`: a claim, whose doc comment must say why it is true (N0283; ADR 0439
+/// §2.5). A C function's `@neverPanics` is one without saying so.
+fn readNeverPanicsClaim(c: borrow mut Checker, f: u32, attribute: u32) -> Result<void, AllocError> {
+    let a = c.front.ast.attributes[attribute as usize];
+    let syntax = c.front.ast.functions[f as usize];
+    var trusted = false;
+    if (a.arguments.count == 1) {
+        match (c.front.ast.exprs[c.front.ast.at(a.arguments, 0) as usize]) {
+            ExprNode.Name(n, _) => { trusted = sameText(c.name(c.front.ast.idents[n as usize].symbol), "trusted"); }
+            _ => {}
+        }
+    }
+    if (!trusted || syntax.isExtern) {
+        var message = Vector<u8>.create();
+        appendText(
+            mut message,
+            if (syntax.isExtern) "a C function's '@neverPanics' takes no arguments: it is always trusted (type-system.md §32.6)"
+                else "'@neverPanics' takes no argument but 'trusted': '@neverPanics', '@neverPanics(trusted)' (type-system.md §32.6)",
+        )?;
+        return c.error(invalidAttribute(), a.start, a.end, message);
+    }
+    if (!containsU32(c.neverPanicsClaims, f)) {
+        c.neverPanicsClaims.push(f)?;
+    }
+    let doc = if (syntax.hasDoc) c.front.ast.textOf(syntax.doc) else c.front.ast.textOf(emptyRange());
+    if (!hasLineStarting(doc, "Never panics:")) {
+        var message = Vector<u8>.create();
+        appendText(
+            mut message,
+            "'@neverPanics(trusted)' needs a '/// Never panics:' doc comment saying why no operation here can panic (type-system.md §32.6)",
+        )?;
+        c.error(missingSafetyComment(), a.start, a.end, message)?;
+    }
+    return Ok();
+}
+
 /// The attributes of a drop block, whose function has the syntax `f`: `@neverPanics` alone (ADR 0439 §2.3).
 fn readDropAttributes(c: borrow mut Checker, f: u32) -> Result<void, AllocError> {
     let attributes = c.front.ast.functions[f as usize].attributes;
@@ -281,6 +315,9 @@ fn readDropAttributes(c: borrow mut Checker, f: u32) -> Result<void, AllocError>
 /// Whether the declaration `syntax` has `@neverPanics` (ADR 0439 §2.1).
 fn declaredNeverPanics(c: borrow Checker, syntax: u32) -> bool =>
     (syntax as usize) < c.neverPanicsFunctions.length && c.neverPanicsFunctions[syntax as usize];
+
+/// Whether that is a claim, whose body is not held to it (ADR 0439 §2.5).
+fn claimsNeverPanics(c: borrow Checker, syntax: u32) -> bool => containsU32(c.neverPanicsClaims, syntax);
 
 fn setEffectsOf(c: borrow mut Checker, f: u32, attribute: u32) -> Result<void, AllocError> {
     for (k in 0..c.effectsOfAttributes.length) {

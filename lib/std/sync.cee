@@ -4,28 +4,38 @@
 
 extern "C" {
     @effects(alloc)
+    @neverPanics
     fn ceesafe_mutex_create() -> *mut void;
     @effects(sleep)
+    @neverPanics
     fn ceesafe_mutex_lock(m: *mut void);
     @effects()
+    @neverPanics
     fn ceesafe_mutex_try_lock(m: *mut void) -> bool;
     @effects()
+    @neverPanics
     fn ceesafe_mutex_unlock(m: *mut void);
     @effects()
     fn ceesafe_async_lock_held(kind: u32, lock: *mut void, flag: *mut u32);
     @effects()
+    @neverPanics
     fn ceesafe_async_lock_released(lock: *mut void);
     @effects()
     fn ceesafe_panic_poisoned();
     @effects()
+    @neverPanics
     fn ceesafe_mutex_destroy(m: *mut void);
     @effects(sleep)
+    @neverPanics
     fn ceesafe_mutex_once_lock();
     @effects()
+    @neverPanics
     fn ceesafe_mutex_once_unlock();
     @effects(sleep)
+    @neverPanics
     fn ceesafe_thread_sleep(ms: u64);
     @effects()
+    @neverPanics
     fn ceesafe_thread_cpu_count() -> u32;
 }
 
@@ -35,6 +45,7 @@ public struct ThreadServices {
     /// `Thread.sleep(ms)`: the calling thread waits at least `ms` milliseconds; 0 returns at once. It blocks the
     /// thread, so an async function cannot call it (its effect is `sleep`): a task waits with `Timer.sleep(ms)`.
     /// Safety: the runtime only waits.
+    @neverPanics
     public fn sleep(ms: u64) {
         unsafe { ceesafe_thread_sleep(ms); }
     }
@@ -43,6 +54,7 @@ public struct ThreadServices {
     /// affinity mask (so `taskset` and a container's cpuset count, a CPU-time quota does not), elsewhere the online
     /// ones. Asked of the system each time; it never waits. The interpreter runs one thread at a time and answers 1.
     /// Safety: the runtime only reads the system's count.
+    @neverPanics
     public fn cpuCount() -> u32 => unsafe { ceesafe_thread_cpu_count() };
 }
 
@@ -58,6 +70,7 @@ public struct Mutex<T: Send> {
 
     /// A mutex holding `data`; its platform lock is allocated.
     /// Safety: a null lock is reported, never stored.
+    @neverPanics
     public fn create(data: T) -> Result<Mutex<T>, AllocError> {
         let raw = unsafe { ceesafe_mutex_create() };
         if (raw.isNull()) {
@@ -76,6 +89,7 @@ public struct Mutex<T: Send> {
     /// `static TABLE: Mutex<Vector<u64>> = Mutex<Vector<u64>>.constant(Vector<u64>.empty());`. Its platform lock is
     /// allocated at its first use, where running out of memory panics: `create` reports it instead.
     @constant
+    @neverPanics
     public fn constant(data: T) -> Mutex<T> =>
         Mutex { raw: AtomicUSize.constant(0), data: RawCell<T>.constant(data), poisoned: AtomicU32.constant(0) };
 
@@ -160,6 +174,7 @@ public struct Mutex<T: Send> {
     }
 
     /// Safety: no guard is live once the mutex can be dropped, so the lock is free.
+    @neverPanics
     drop {
         let have = this.raw.load();
         if (have != 0) {
@@ -174,17 +189,23 @@ public struct MutexGuard<region r, T: Send> {
 
     /// Safety: the guard holds the lock, so no other thread reaches the cell's contents, and the loan ends before the
     /// guard's drop (a RawCell's contents may change while the mutex is shared, §41.1).
+    @neverPanics
     public fn data(borrow mut this) -> borrow mut T => unsafe { Ptr.toBorrowMut(this.lock.data.pointer()) };
 
     /// Whether an isolated task that held the lock trapped, and nothing has healed it since (ADR 0175 §2.6).
+    @neverPanics
     public fn poisoned(borrow this) -> bool => this.lock.poisoned.load() != 0;
 
     /// Clears the mark: the data is whole again.
+    @neverPanics
     public fn heal(borrow this) {
         this.lock.poisoned.store(0);
     }
 
     /// Safety: the guard took the lock in Mutex.lock and releases it once.
+    ///
+    /// Never panics: the guard holds the lock, so it was made, and `lockHandle` finds it.
+    @neverPanics(trusted)
     drop {
         unsafe {
             ceesafe_async_lock_released(this.lock.lockHandle());
@@ -205,6 +226,7 @@ public struct Arc<T: Share> {
     private inner: *mut ArcInner<T>;
 
     /// Safety: the pointer comes from Box.intoRaw and is given back once, by the last owner's drop.
+    @neverPanics
     public fn create(value: T) -> Result<Arc<T>, AllocError> {
         let boxed = Box.create(ArcInner { count: AtomicU64.create(1), value: value })?;
         return Ok(Arc { inner: Box.intoRaw(boxed) });
@@ -212,6 +234,7 @@ public struct Arc<T: Share> {
 
     /// Another owner of the same value.
     /// Safety: this owner keeps the value alive while the count is raised.
+    @neverPanics
     public fn clone(borrow this) -> Arc<T> {
         this.shared().count.fetchAdd(1);
         return Arc { inner: this.inner };
@@ -219,6 +242,7 @@ public struct Arc<T: Share> {
 
     /// The shared value, for as long as this owner is borrowed.
     /// Safety: the value lives while any owner does; T is Share, so shared references to it may cross threads.
+    @neverPanics
     public fn get(borrow this) -> borrow T => borrow this.shared().value;
 
     /// The value, to change in place, when this is its only owner (ADR 0224); null while another owner exists, which
@@ -226,6 +250,7 @@ public struct Arc<T: Share> {
     /// Safety: a count of one is this owner alone. No other owner can appear while it is borrowed exclusively, since
     /// only an owner makes another (`clone`, through a borrow of it), and Arc has no weak references. The load is
     /// sequentially consistent, so it is ordered after every earlier owner's drop, as the last owner's drop is.
+    @neverPanics
     public fn getMut(borrow mut this) -> (borrow mut T)? {
         if (this.shared().count.load() != 1) {
             return null;
@@ -238,6 +263,7 @@ public struct Arc<T: Share> {
     fn shared(borrow this) -> borrow ArcInner<T> => unsafe { Ptr.toBorrow(this.inner as *ArcInner<T>) };
 
     /// Safety: only the owner that brings the count from one to zero gives the box back.
+    @neverPanics
     drop {
         if (this.shared().count.fetchSub(1) == 1) {
             let last: Box<ArcInner<T>> = unsafe { Box.fromRaw(this.inner) };
@@ -262,14 +288,17 @@ public struct OnceLock<T: Send + Share> {
     private raw: RawCell<T?>;
 
     /// An empty cell.
+    @neverPanics
     public fn create() -> OnceLock<T> => OnceLock { state: AtomicU8.create(0), raw: RawCell<T?>.create(null) };
 
     /// An empty cell, as a static initialiser (type-system.md §39.4): `static CONFIG: OnceLock<Config> =
     /// OnceLock<Config>.constant();`, filled once with `getOrInit` or `tryInit`.
     @constant
+    @neverPanics
     public fn constant() -> OnceLock<T> => OnceLock { state: AtomicU8.constant(0), raw: RawCell<T?>.constant(null) };
 
     /// The value, or null while the cell is empty.
+    @neverPanics
     public fn get(borrow this) -> borrow T? {
         if (this.state.load() != 2) {
             return null;
@@ -340,6 +369,7 @@ public struct OnceLock<T: Send + Share> {
 
     /// Stores `value` in an empty cell. A cell that is full, or whose initialiser is running, gives the value back.
     /// Safety: as getOrInit.
+    @neverPanics
     public fn set(borrow this, value: T) -> Result<void, T> {
         unsafe { ceesafe_mutex_once_lock(); }
         if (this.state.load() != 0) {
@@ -353,10 +383,12 @@ public struct OnceLock<T: Send + Share> {
     }
 
     /// The value, for as long as the cell is borrowed exclusively; null while the cell is empty.
+    @neverPanics
     public fn getMut(borrow mut this) -> (borrow mut T)? => this.raw.getMut().asBorrowMut();
 
     /// The value, leaving the cell empty: no reference to it can be live while the cell is borrowed exclusively.
     /// Safety: the contents are read out and null written in their place, so they have one owner.
+    @neverPanics
     public fn take(borrow mut this) -> T? {
         let p = this.raw.pointer();
         let old = unsafe { p.read() };
@@ -366,6 +398,7 @@ public struct OnceLock<T: Send + Share> {
     }
 
     /// The value, the cell consumed.
+    @neverPanics
     public fn intoInner(this) -> T? => this.raw.intoInner();
 
     /// The contents as a shared reference.

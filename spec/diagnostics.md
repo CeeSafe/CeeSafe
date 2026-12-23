@@ -234,7 +234,7 @@ N0271 is unassigned: destroying a value that holds loans while their referents a
 | N0280 | An unsafe operation outside an unsafe context: a read, write or arithmetic through a raw pointer, `Ptr.toBorrow`/`toBorrowMut`, `Slice.fromRaw`/`SliceMut.fromRaw`, `Box.fromRaw`, `Vector.fromRaw`, `Vector.intoForeign`, `Vector.fromForeign` or `v.setLength(n)` (§23.3), a call to an `unsafe fn`, or a use of a `static mut` (U1, type-system.md §39.3) | `let v = p.read();` in a safe function |
 | N0281 | An invalid raw-pointer pointee: a reference, slice, `StringView` or other scoped type, or `never` (a type parameter is allowed since M8d; a scoped argument for it is N0274) | `*borrow i32`, `*Slice<u8>` |
 | N0282 | A pointer operation that the pointer or its pointee does not allow: reading or writing a non-Copy type, writing through a `*T`, `toBorrowMut` or `SliceMut.fromRaw` from a `*T`, any access through `*void` | `p.write(1)` with `p: *i32`; `q.read()` with `q: *void` |
-| N0283 | An `unsafe fn`, or a function containing `unsafe`, without a doc comment with a `Safety:` line (U2) | `unsafe fn f() {}` with no `/// Safety: …` above it |
+| N0283 | An `unsafe fn`, or a function containing `unsafe`, without a doc comment with a `Safety:` line (U2); a `@neverPanics(trusted)` function, method or `drop` block without one with a `Never panics:` line (ADR 0439, `type-system.md` §32.6) | `unsafe fn f() {}` with no `/// Safety: …` above it; `@neverPanics(trusted) fn f() {}` with no `/// Never panics: …` above it |
 
 ### C interoperability and profiles (N0290–N0299; `type-system.md` §28, M8b; `profiles.md` §4, M8c)
 

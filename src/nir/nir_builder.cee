@@ -3513,11 +3513,11 @@ fn lowerCall(
     if (size > 0) {
         operands[0] = checkByteRange(c, n, b, operands[0], operands[1], size, span)?;
     }
-    let editing = vectorEditingCheck(c, b, callee);
+    let editing = vectorEditingCheck(c, b.function, callee);
     if (editing > 0) {
         operands[0] = checkVectorIndex(c, n, b, operands[0], operands[1], editing == 2, span)?;
     }
-    let access = cellAccessCheck(c, b, callee);
+    let access = cellAccessCheck(c, b.function, callee);
     if (access > 0) {
         operands[0] = checkCellAccess(c, n, b, operands[0], access == 1, span)?;
     }
@@ -3799,11 +3799,11 @@ fn lowerArrayFrom(
 /// A call of lib/core's VectorEditing from a program's own code (ADR 0075 §2.12): 2 for `insert` (`at <= length`),
 /// 1 for `remove` and `swapRemove` (`at < length`), else 0. The check is at the call, so a panic names the program's
 /// line.
-fn vectorEditingCheck(c: borrow Checker, b: borrow Lowering, callee: u32) -> u32 {
+fn vectorEditingCheck(c: borrow Checker, caller: u32, callee: u32) -> u32 {
     let f = borrow c.hir.functions[callee as usize];
     let owner = if (f.owner == none()) "".bytes() else c.typeName(f.owner);
     if (owner.length < 13 || !sameText(owner[0..13], "VectorEditing") ||
-        c.hir.functions[b.function as usize].library) {
+        c.hir.functions[caller as usize].library) {
         return 0;
     }
     let name = c.name(f.name);
@@ -3814,9 +3814,9 @@ fn vectorEditingCheck(c: borrow Checker, b: borrow Lowering, callee: u32) -> u32
 /// (type-system.md §41.3, ADR 0084 §2.4): 1 for `read`, which fails while the cell is written, 2 for the others,
 /// which fail while any guard is live, else 0. The check is at the call, so the panic names the program's line; the
 /// library's own check then passes.
-fn cellAccessCheck(c: borrow Checker, b: borrow Lowering, callee: u32) -> u32 {
+fn cellAccessCheck(c: borrow Checker, caller: u32, callee: u32) -> u32 {
     let f = borrow c.hir.functions[callee as usize];
-    if (f.owner == none() || !f.library || c.hir.functions[b.function as usize].library) {
+    if (f.owner == none() || !f.library || c.hir.functions[caller as usize].library) {
         return 0;
     }
     let owner = c.typeName(f.owner);

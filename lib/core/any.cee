@@ -13,6 +13,7 @@ public struct TypeId {
 
     /// The id as a number: the same for a type in every build of the program, and different for each of its types.
     /// For logs and hashing; `==` is the comparison.
+    @neverPanics
     public fn bits(this) -> u64 => this.value;
 }
 
@@ -27,6 +28,7 @@ public interface Any {
 }
 
 impl<T> Any for T {
+    @neverPanics
     fn typeId(borrow this) -> TypeId => typeId<T>();
 }
 

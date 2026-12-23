@@ -324,5 +324,21 @@ chain of calls that leads to it. What to write instead:
 | `r!` | `r?`, `o ?? fallback`, `match` |
 
 A function of your own package needs no attribute to be called. One of another package, the library's too, needs it: only
-its author can promise that it stays so. Much of the library does not have it yet. The attribute does not cover running
-out of stack, or the system ending the program ([type-system.md](../spec/type-system.md) §32.6).
+its author can promise that it stays so. In the library, searching and splitting text, `HashMap`, sorting, and reading and
+writing numbers have it; `RefCell.read`, `Mutex.lock` and `Vector.remove`, which panic by what they document, have not.
+The [API pages](../spec/api/core.md) show it on each function. `Console.writeLine($"…")` and `String.format` work too, if
+what they show does. The iterator chains (`filter`, `map`) cannot be used in such a function yet.
+
+Where you know that an operation cannot fail and the compiler cannot see it, `@neverPanics(trusted)` says so. The body is
+then not checked, callers rely on it, and a `Never panics:` line must give the reason:
+
+```ceesafe
+/// The letter for `n`, from A to P.
+/// Never panics: a number masked by 15 is below 16, the length of the text.
+@neverPanics(trusted)
+fn letter(n: usize) -> u8 => "ABCDEFGHIJKLMNOP"[n & 15];
+```
+
+Nothing becomes unsafe by it: if the reason is wrong, the program panics as it would have. `ceesafec audit` lists these
+claims, your dependencies' too. The attribute does not cover running out of stack, or the system ending the program
+([type-system.md](../spec/type-system.md) §32.6).

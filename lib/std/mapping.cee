@@ -2,16 +2,22 @@
 
 extern "C" {
     @effects(sleep)
+    @neverPanics
     fn ceesafe_host_map_file(file: *void, offset: u64, length: u64, out: *mut u64) -> i64;
     @effects()
+    @neverPanics
     fn ceesafe_host_map_unmap(base: u64, length: u64, handle: u64);
     @effects(sleep)
+    @neverPanics
     fn ceesafe_host_map_sync(base: u64, length: u64) -> i64;
     @effects()
+    @neverPanics
     fn ceesafe_host_map_read(address: u64, at: u64, into: *mut u8, length: u64);
     @effects()
+    @neverPanics
     fn ceesafe_host_map_write(address: u64, at: u64, bytes: *u8, length: u64);
     @effects(sleep)
+    @neverPanics
     fn ceesafe_host_map_file_read_only(file: *void, offset: u64, length: u64, out: *mut u64) -> i64;
     @effects()
     fn ceesafe_host_map_load16(address: u64, at: u64, order: i32) -> u16;
@@ -22,12 +28,16 @@ extern "C" {
     @effects()
     fn ceesafe_host_map_add16(address: u64, at: u64, value: u16, order: i32) -> u16;
     @effects()
+    @neverPanics
     fn ceesafe_host_map_load32(address: u64, at: u64, order: i32) -> u32;
     @effects()
+    @neverPanics
     fn ceesafe_host_map_store32(address: u64, at: u64, value: u32, order: i32);
     @effects()
+    @neverPanics
     fn ceesafe_host_map_cas32(address: u64, at: u64, expected: u32, desired: u32, order: i32) -> u32;
     @effects()
+    @neverPanics
     fn ceesafe_host_map_add32(address: u64, at: u64, value: u32, order: i32) -> u32;
     @effects()
     fn ceesafe_host_map_load64(address: u64, at: u64, order: i32) -> u64;
@@ -38,6 +48,7 @@ extern "C" {
     @effects()
     fn ceesafe_host_map_add64(address: u64, at: u64, value: u64, order: i32) -> u64;
     @effects()
+    @neverPanics
     fn ceesafe_host_map_fence();
 }
 
@@ -111,6 +122,7 @@ public struct SharedMapping {
     /// writing; a shorter file is first extended with zero bytes (never shortened). `InvalidInput` for `length` 0 or a
     /// range that ends past 2^63 - 1; `BadDescriptor` for a file not open for reading and writing.
     /// Safety: the runtime reads the file's descriptor during the call, and writes the four words of `out`.
+    @neverPanics
     public fn mapShared(file: borrow File, offset: u64, length: usize) -> Result<SharedMapping, IoError> {
         let limit: u64 = 0x7FFFFFFFFFFFFFFF;
         let bytes = length as u64;
@@ -267,6 +279,7 @@ public struct SharedMapping {
     /// A sequentially consistent fence (SQLite's unixShmBarrier): every copy and atomic before it is ordered before
     /// every one after it.
     /// Safety: the runtime only orders memory.
+    @neverPanics
     public fn fence() {
         unsafe { ceesafe_host_map_fence(); }
     }
@@ -274,6 +287,7 @@ public struct SharedMapping {
     /// Writes the region's changed pages to the file and waits for them (`msync`); on Windows `FlushViewOfFile`, after
     /// which `f.syncAll()` makes the file durable. A change is the file's without it; `sync` is for durability.
     /// Safety: the runtime is given what it mapped.
+    @neverPanics
     public fn sync(borrow this) -> Result<void, IoError> {
         let status = unsafe { ceesafe_host_map_sync(this.base, this.extent) };
         if (status < 0) {
@@ -323,6 +337,7 @@ public struct SharedMapping {
 
     /// Unmaps the region.
     /// Safety: the start, length and handle are what the runtime gave, given back once.
+    @neverPanics
     drop {
         unsafe { ceesafe_host_map_unmap(this.base, this.extent, this.handle); }
     }
@@ -331,9 +346,11 @@ public struct SharedMapping {
 /// `SharedMapping`'s reads (ADR 0254), the methods it shares with `ReadOnlyMapping`.
 impl MappedRead for SharedMapping {
     /// Its length in bytes.
+    @neverPanics
     fn length(borrow this) -> usize => this.size;
 
     /// Where it starts in the file.
+    @neverPanics
     fn offset(borrow this) -> u64 => this.start;
 
     /// Copies `into.length` bytes from byte `at` of the region into `into`. While another process writes the same
@@ -396,6 +413,7 @@ public struct ReadOnlyMapping {
     /// reading (`BadDescriptor` for one open only for writing). `InvalidInput` for `length` 0 or a range that ends
     /// past 2^63 - 1.
     /// Safety: the runtime reads the file's descriptor during the call, and writes the four words of `out`.
+    @neverPanics
     public fn mapSharedReadOnly(file: borrow File, offset: u64, length: usize) -> Result<ReadOnlyMapping, IoError> {
         let limit: u64 = 0x7FFFFFFFFFFFFFFF;
         let bytes = length as u64;
@@ -441,6 +459,7 @@ public struct ReadOnlyMapping {
 
     /// Unmaps the region.
     /// Safety: the start, length and handle are what the runtime gave, given back once.
+    @neverPanics
     drop {
         unsafe { ceesafe_host_map_unmap(this.base, this.extent, this.handle); }
     }
@@ -449,9 +468,11 @@ public struct ReadOnlyMapping {
 /// `ReadOnlyMapping`'s reads (ADR 0254), the methods it shares with `SharedMapping`.
 impl MappedRead for ReadOnlyMapping {
     /// Its length in bytes.
+    @neverPanics
     fn length(borrow this) -> usize => this.size;
 
     /// Where it starts in the file.
+    @neverPanics
     fn offset(borrow this) -> u64 => this.start;
 
     /// Copies `into.length` bytes from byte `at` of the region into `into`, as SharedMapping.readAt. Panics if the

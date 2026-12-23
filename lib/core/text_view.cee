@@ -320,10 +320,12 @@ struct TextScan {
 }
 
 impl TextView for StringView {
+    @neverPanics
     fn bytes(this) -> Slice<u8> => this.bytes();
 
     fn slice(this, start: usize, end: usize) -> StringView => this[start..end];
 
+    @neverPanics
     fn isCharBoundary(this, at: usize) -> bool {
         let b = this.bytes();
         if (at == 0 || at == b.length) {
@@ -334,12 +336,14 @@ impl TextView for StringView {
 }
 
 impl TextView for Slice<u8> {
+    @neverPanics
     fn bytes(this) -> Slice<u8> => this;
 
     fn slice(this, start: usize, end: usize) -> Slice<u8> => this[start..end];
 }
 
 impl TextBuffer for String {
+    @neverPanics
     fn append<N: TextView>(borrow mut this, text: N) -> Result<bool, AllocError> {
         match (StringView.fromUtf8(text.bytes())) {
             Some(valid) => {
@@ -350,11 +354,14 @@ impl TextBuffer for String {
         }
     }
 
+    @neverPanics
     fn appendLossy<N: TextView>(borrow mut this, text: N) -> Result<void, AllocError> =>
         ByteStringView.fromBytes(text.bytes()).appendLossyTo(this);
 
+    @neverPanics
     fn bytes(borrow this) -> Slice<u8> => this.bytes();
 
+    @neverPanics
     fn clear(borrow mut this) {
         this.clear();
     }

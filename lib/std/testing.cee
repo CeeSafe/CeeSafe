@@ -2,12 +2,16 @@
 
 extern "C" {
     @effects()
+    @neverPanics
     fn ceesafe_test_begin(failAllocAt: u64, cancelAt: u64);
     @effects()
+    @neverPanics
     fn ceesafe_thread_watchdog(ms: u64);
     @effects()
+    @neverPanics
     fn ceesafe_scan_begin();
     @effects()
+    @neverPanics
     fn ceesafe_freed_holds(p: *u8, n: u64) -> u32;
 }
 
@@ -18,6 +22,7 @@ public struct Testing {
     /// Whether a block freed since the scan began holds the bytes of `pattern`, anywhere in it; `false` while the scan
     /// is off. An empty pattern is found in any kept block.
     /// Safety: the runtime reads the pattern's length of bytes, during the call only.
+    @neverPanics
     public fn freedHolds(pattern: Slice<u8>) -> bool =>
         unsafe { ceesafe_freed_holds(pattern.ptr, pattern.length as u64) } != 0;
 }
@@ -28,6 +33,7 @@ public struct TestFailure {
     public message: Vector<u8>;
 
     /// A failure with `message`. If the message cannot be allocated, the failure has an empty one: it still fails.
+    @neverPanics
     public fn create(message: StringView) -> TestFailure {
         var bytes = Vector<u8>.create();
         for (b in message.bytes()) {
@@ -56,6 +62,7 @@ public struct TestFailure {
 /// `?`. The comparisons are typed: CeeSafe has no equality interface yet for a generic one.
 public struct Check {
     /// `condition` holds; `what` says what it is.
+    @neverPanics
     public fn isTrue(condition: bool, what: StringView) -> Result<void, TestFailure> {
         if (condition) {
             return Ok();
@@ -68,6 +75,7 @@ public struct Check {
     }
 
     /// `condition` does not hold.
+    @neverPanics
     public fn isFalse(condition: bool, what: StringView) -> Result<void, TestFailure> {
         if (!condition) {
             return Ok();
@@ -80,6 +88,7 @@ public struct Check {
     }
 
     /// `actual` is `expected`.
+    @neverPanics
     public fn equalU64(expected: u64, actual: u64) -> Result<void, TestFailure> {
         if (expected == actual) {
             return Ok();
@@ -94,6 +103,7 @@ public struct Check {
     }
 
     /// `actual` is `expected`.
+    @neverPanics
     public fn equalI64(expected: i64, actual: i64) -> Result<void, TestFailure> {
         if (expected == actual) {
             return Ok();
@@ -108,6 +118,7 @@ public struct Check {
     }
 
     /// `actual` is the text `expected`.
+    @neverPanics
     public fn equalText(expected: StringView, actual: StringView) -> Result<void, TestFailure> {
         if (expected == actual) {
             return Ok();
@@ -125,6 +136,7 @@ public struct Check {
     /// `actual` is the text `expected`, each of any kind of text (a `StringView`, a `ByteStringView`, bytes; ADR 0260
     /// §2.7), compared by their bytes. A failure shows both, as `equalText` does; text that is not UTF-8 has each of
     /// its bytes past ASCII written `\xHH`.
+    @neverPanics
     public fn equalTextOf<E: TextView, A: TextView>(expected: E, actual: A) -> Result<void, TestFailure> {
         if (expected.bytes() == actual.bytes()) {
             return Ok();
@@ -156,6 +168,7 @@ public struct Check {
     }
 
     /// `actual` has the bytes of `expected`; else where they first differ.
+    @neverPanics
     public fn equalBytes(expected: Slice<u8>, actual: Slice<u8>) -> Result<void, TestFailure> {
         var at: usize = 0;
         while (at < expected.length && at < actual.length && expected[at] == actual[at]) {
@@ -191,6 +204,7 @@ public struct Check {
     }
 
     /// A failure with `message`, always.
+    @neverPanics
     public fn fail(message: StringView) -> Result<void, TestFailure> => Err(TestFailure.create(message));
 }
 
@@ -198,6 +212,7 @@ public struct Check {
 /// `CheckResult<u32, ParseError>.isOk(borrow parsed, "the line parses")?`.
 public struct CheckResult<T, E> {
     /// `r` is `Ok`.
+    @neverPanics
     public fn isOk(r: borrow Result<T, E>, what: StringView) -> Result<void, TestFailure> {
         let failed = match (r) {
             Err(_) => true,
@@ -214,6 +229,7 @@ public struct CheckResult<T, E> {
     }
 
     /// `r` is `Err`.
+    @neverPanics
     public fn isErr(r: borrow Result<T, E>, what: StringView) -> Result<void, TestFailure> {
         let failed = match (r) {
             Err(_) => true,
@@ -236,6 +252,7 @@ public struct TestRun {
     /// and `1` after them for `--scan-freed` (ADR 0197 §4.3), turn the runtime's reports and hooks on and arm the
     /// timeout.
     /// Safety: the runtime only records the numbers, and the watchdog only waits and ends the process.
+    @neverPanics
     public fn begin() {
         let failAt = TestRun.number(3);
         let cancelAt = TestRun.number(4);
@@ -267,12 +284,14 @@ public struct TestRun {
     }
 
     /// The test passed: its line, and the exit status 0.
+    @neverPanics
     public fn passed() -> i32 {
         Console.writeErrorLine("ceesafe-test 1 passed");
         return 0;
     }
 
     /// The test failed with `message`: its lines, and the exit status 1.
+    @neverPanics
     public fn failed(message: Slice<u8>) -> i32 {
         Console.writeErrorLine("ceesafe-test 1 failed");
         match (StringView.fromUtf8(message)) {
@@ -284,9 +303,11 @@ public struct TestRun {
     }
 
     /// The same with a fixed message.
+    @neverPanics
     public fn failedWith(message: StringView) -> i32 => TestRun.failed(message.bytes());
 
     /// No test has the name the runner asked for.
+    @neverPanics
     public fn unknown() -> i32 {
         Console.writeErrorLine("ceesafe-test 1 unknown");
         return 2;

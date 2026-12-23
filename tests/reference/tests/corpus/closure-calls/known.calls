@@ -2,49 +2,49 @@ closure-calls/known.cee:7: in twice: indirect: the closure is not known here
 closure-calls/known.cee:8: in twice: indirect: the closure is not known here
 closure-calls/known.cee:15: in apply: indirect: the closure is not known here
 closure-calls/known.cee:40: in main: indirect: the closure is not known here
-lib/core/slices.cee:86: in SliceAlgorithms<i32>.sortBy#1: direct call to the closure at closure-calls/known.cee:26
-lib/core/slices.cee:87: in SliceAlgorithms<i32>.sortBy#1: direct call to the closure at closure-calls/known.cee:26
-lib/core/slices.cee:99: in SliceAlgorithms<i32>.sortBy#1: direct call to the closure at closure-calls/known.cee:26
-lib/core/slices.cee:86: in SliceAlgorithms<i32>.sortBy#2: direct call to the closure at closure-calls/known.cee:28
-lib/core/slices.cee:87: in SliceAlgorithms<i32>.sortBy#2: direct call to the closure at closure-calls/known.cee:28
-lib/core/slices.cee:99: in SliceAlgorithms<i32>.sortBy#2: direct call to the closure at closure-calls/known.cee:28
+lib/core/slices.cee:90: in SliceAlgorithms<i32>.sortBy#1: direct call to the closure at closure-calls/known.cee:26
+lib/core/slices.cee:91: in SliceAlgorithms<i32>.sortBy#1: direct call to the closure at closure-calls/known.cee:26
+lib/core/slices.cee:103: in SliceAlgorithms<i32>.sortBy#1: direct call to the closure at closure-calls/known.cee:26
+lib/core/slices.cee:90: in SliceAlgorithms<i32>.sortBy#2: direct call to the closure at closure-calls/known.cee:28
+lib/core/slices.cee:91: in SliceAlgorithms<i32>.sortBy#2: direct call to the closure at closure-calls/known.cee:28
+lib/core/slices.cee:103: in SliceAlgorithms<i32>.sortBy#2: direct call to the closure at closure-calls/known.cee:28
 closure-calls/known.cee:15: in apply#1: direct call to the closure at closure-calls/known.cee:31
 closure-calls/known.cee:15: in apply#2: direct call to the closure at closure-calls/known.cee:32
 closure-calls/known.cee:15: in apply#3: direct call to the closure at closure-calls/known.cee:33
 closure-calls/known.cee:7: in twice#1: direct call to the closure at closure-calls/known.cee:44
 closure-calls/known.cee:8: in twice#1: direct call to the closure at closure-calls/known.cee:44
-lib/core/slices.cee:138: in SliceAlgorithms<i32>.introsort#1: direct call to the closure at closure-calls/known.cee:26
-lib/core/slices.cee:138: in SliceAlgorithms<i32>.introsort#2: direct call to the closure at closure-calls/known.cee:28
+lib/core/slices.cee:142: in SliceAlgorithms<i32>.introsort#1: direct call to the closure at closure-calls/known.cee:26
+lib/core/slices.cee:142: in SliceAlgorithms<i32>.introsort#2: direct call to the closure at closure-calls/known.cee:28
 closure-calls/known.cee:7: in twice#2: direct call to the closure at closure-calls/known.cee:31
 closure-calls/known.cee:8: in twice#2: direct call to the closure at closure-calls/known.cee:31
 closure-calls/known.cee:7: in twice#3: direct call to the closure at closure-calls/known.cee:32
 closure-calls/known.cee:8: in twice#3: direct call to the closure at closure-calls/known.cee:32
 closure-calls/known.cee:7: in twice#4: direct call to the closure at closure-calls/known.cee:33
 closure-calls/known.cee:8: in twice#4: direct call to the closure at closure-calls/known.cee:33
-lib/core/slices.cee:216: in SliceAlgorithms<i32>.insertion#1: direct call to the closure at closure-calls/known.cee:26
-lib/core/slices.cee:173: in SliceAlgorithms<i32>.pivot#1: direct call to the closure at closure-calls/known.cee:26
-lib/core/slices.cee:174: in SliceAlgorithms<i32>.pivot#1: direct call to the closure at closure-calls/known.cee:26
-lib/core/slices.cee:176: in SliceAlgorithms<i32>.pivot#1: direct call to the closure at closure-calls/known.cee:26
-lib/core/slices.cee:203: in SliceAlgorithms<i32>.partitionEqual#1: direct call to the closure at closure-calls/known.cee:26
-lib/core/slices.cee:189: in SliceAlgorithms<i32>.partition#1: direct call to the closure at closure-calls/known.cee:26
-lib/core/slices.cee:216: in SliceAlgorithms<i32>.insertion#2: direct call to the closure at closure-calls/known.cee:28
-lib/core/slices.cee:173: in SliceAlgorithms<i32>.pivot#2: direct call to the closure at closure-calls/known.cee:28
-lib/core/slices.cee:174: in SliceAlgorithms<i32>.pivot#2: direct call to the closure at closure-calls/known.cee:28
-lib/core/slices.cee:176: in SliceAlgorithms<i32>.pivot#2: direct call to the closure at closure-calls/known.cee:28
-lib/core/slices.cee:203: in SliceAlgorithms<i32>.partitionEqual#2: direct call to the closure at closure-calls/known.cee:28
-lib/core/slices.cee:189: in SliceAlgorithms<i32>.partition#2: direct call to the closure at closure-calls/known.cee:28
-lib/core/slices.cee:246: in SliceAlgorithms<i32>.siftDown#1: direct call to the closure at closure-calls/known.cee:26
-lib/core/slices.cee:249: in SliceAlgorithms<i32>.siftDown#1: direct call to the closure at closure-calls/known.cee:26
-lib/core/slices.cee:246: in SliceAlgorithms<i32>.siftDown#2: direct call to the closure at closure-calls/known.cee:28
-lib/core/slices.cee:249: in SliceAlgorithms<i32>.siftDown#2: direct call to the closure at closure-calls/known.cee:28
+lib/core/slices.cee:220: in SliceAlgorithms<i32>.insertion#1: direct call to the closure at closure-calls/known.cee:26
+lib/core/slices.cee:177: in SliceAlgorithms<i32>.pivot#1: direct call to the closure at closure-calls/known.cee:26
+lib/core/slices.cee:178: in SliceAlgorithms<i32>.pivot#1: direct call to the closure at closure-calls/known.cee:26
+lib/core/slices.cee:180: in SliceAlgorithms<i32>.pivot#1: direct call to the closure at closure-calls/known.cee:26
+lib/core/slices.cee:207: in SliceAlgorithms<i32>.partitionEqual#1: direct call to the closure at closure-calls/known.cee:26
+lib/core/slices.cee:193: in SliceAlgorithms<i32>.partition#1: direct call to the closure at closure-calls/known.cee:26
+lib/core/slices.cee:220: in SliceAlgorithms<i32>.insertion#2: direct call to the closure at closure-calls/known.cee:28
+lib/core/slices.cee:177: in SliceAlgorithms<i32>.pivot#2: direct call to the closure at closure-calls/known.cee:28
+lib/core/slices.cee:178: in SliceAlgorithms<i32>.pivot#2: direct call to the closure at closure-calls/known.cee:28
+lib/core/slices.cee:180: in SliceAlgorithms<i32>.pivot#2: direct call to the closure at closure-calls/known.cee:28
+lib/core/slices.cee:207: in SliceAlgorithms<i32>.partitionEqual#2: direct call to the closure at closure-calls/known.cee:28
+lib/core/slices.cee:193: in SliceAlgorithms<i32>.partition#2: direct call to the closure at closure-calls/known.cee:28
+lib/core/slices.cee:250: in SliceAlgorithms<i32>.siftDown#1: direct call to the closure at closure-calls/known.cee:26
+lib/core/slices.cee:253: in SliceAlgorithms<i32>.siftDown#1: direct call to the closure at closure-calls/known.cee:26
+lib/core/slices.cee:250: in SliceAlgorithms<i32>.siftDown#2: direct call to the closure at closure-calls/known.cee:28
+lib/core/slices.cee:253: in SliceAlgorithms<i32>.siftDown#2: direct call to the closure at closure-calls/known.cee:28
 variant SliceAlgorithms<i32>.sortBy#1: parameter 1 = the closure at closure-calls/known.cee:26
 variant SliceAlgorithms<i32>.sortBy#2: parameter 1 = the closure at closure-calls/known.cee:28
 variant apply#1: parameter 0 = the closure at closure-calls/known.cee:31
 variant apply#2: parameter 0 = the closure at closure-calls/known.cee:32
 variant apply#3: parameter 0 = the closure at closure-calls/known.cee:33
 variant twice#1: parameter 0 = the closure at closure-calls/known.cee:44
-variant TextOut.over#1: parameter 0 = the closure at lib/core/display.cee:656
-variant TextOut.over#2: parameter 0 = the closure at lib/core/display.cee:642
+variant TextOut.over#1: parameter 0 = the closure at lib/core/display.cee:709
+variant TextOut.over#2: parameter 0 = the closure at lib/core/display.cee:695
 variant SliceAlgorithms<i32>.introsort#1: parameter 4 = the closure at closure-calls/known.cee:26
 variant SliceAlgorithms<i32>.introsort#2: parameter 4 = the closure at closure-calls/known.cee:28
 variant twice#2: parameter 0 = the closure at closure-calls/known.cee:31

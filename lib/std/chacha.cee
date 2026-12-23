@@ -8,8 +8,10 @@
 
 extern "C" {
     @effects()
+    @neverPanics
     fn ceesafe_chacha20poly1305_available() -> u32;
     @effects()
+    @neverPanics
     fn ceesafe_chacha20poly1305_seal(
         key: *u8,
         nonce: *u8,
@@ -20,6 +22,7 @@ extern "C" {
         tag: *mut u8,
     );
     @effects()
+    @neverPanics
     fn ceesafe_chacha20poly1305_open(
         key: *u8,
         nonce: *u8,
@@ -49,6 +52,7 @@ public struct ChaCha20Poly1305 {
     /// A cipher for `key`; null unless the key is 32 bytes.
     /// Safety: `ceesafe_chacha20poly1305_available` reads nothing of the program's and only answers whether the
     /// runtime has its eight-block code on this machine.
+    @neverPanics
     public fn create(key: Slice<u8>) -> ChaCha20Poly1305? {
         if (key.length != 32) { return null; }
         var c = ChaCha20Poly1305 { key: [0u8; 32], hardware: false };
@@ -124,6 +128,7 @@ public struct ChaCha20Poly1305 {
         return true;
     }
 
+    @neverPanics
     drop {
         Secret.wipe(mut this.key);
     }

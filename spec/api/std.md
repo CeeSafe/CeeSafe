@@ -283,6 +283,7 @@ Console output for tasks: in order with Console's, and never blocking the thread
 ### AsyncConsole.write
 
 ```ceesafe
+@neverPanics
 public async fn write(text: StringView) -> Result<void, AsyncError>
 ```
 
@@ -291,6 +292,7 @@ Writes `text` to standard output.
 ### AsyncConsole.writeLine
 
 ```ceesafe
+@neverPanics
 public async fn writeLine(text: StringView) -> Result<void, AsyncError>
 ```
 
@@ -299,6 +301,7 @@ Writes `text` and a newline to standard output.
 ### AsyncConsole.writeError
 
 ```ceesafe
+@neverPanics
 public async fn writeError(text: StringView) -> Result<void, AsyncError>
 ```
 
@@ -307,6 +310,7 @@ Writes `text` to standard error.
 ### AsyncConsole.writeErrorLine
 
 ```ceesafe
+@neverPanics
 public async fn writeErrorLine(text: StringView) -> Result<void, AsyncError>
 ```
 
@@ -315,6 +319,7 @@ Writes `text` and a newline to standard error (ADR 0365 §2.4).
 ### AsyncConsole.output
 
 ```ceesafe
+@neverPanics
 public fn output() -> AsyncStandardOutput
 ```
 
@@ -339,6 +344,7 @@ POSIX hosts only: on Windows, whose executor waits for sockets only, both return
 ### AsyncFd.readable
 
 ```ceesafe
+@neverPanics
 public async fn readable(fd: i32) -> Result<void, AsyncError>
 ```
 
@@ -349,6 +355,7 @@ Safety: the runtime only records the descriptor for the executor's wait.
 ### AsyncFd.writable
 
 ```ceesafe
+@neverPanics
 public async fn writable(fd: i32) -> Result<void, AsyncError>
 ```
 
@@ -358,6 +365,7 @@ Safety: as `readable`.
 ### AsyncFd.closing
 
 ```ceesafe
+@neverPanics
 public fn closing(fd: i32)
 ```
 
@@ -379,6 +387,7 @@ non-blocking; the drop closes it. `stopAccepting` closes it sooner, through a sh
 ### AsyncTcpListener.bind
 
 ```ceesafe
+@neverPanics
 public fn bind(address: StringView, port: u16) -> Result<AsyncTcpListener, IoError>
 ```
 
@@ -389,6 +398,7 @@ Safety: the runtime reads the address only during the call.
 ### AsyncTcpListener.bindWith
 
 ```ceesafe
+@neverPanics
 public fn bindWith(address: SocketAddress, options: ListenOptions) -> Result<AsyncTcpListener, IoError>
 ```
 
@@ -398,6 +408,7 @@ Safety: the runtime reads the address only during the call.
 ### AsyncTcpListener.localAddress
 
 ```ceesafe
+@neverPanics
 public fn localAddress(borrow this) -> Result<SocketAddress, IoError>
 ```
 
@@ -406,6 +417,7 @@ The address it listens on.
 ### AsyncTcpListener.port
 
 ```ceesafe
+@neverPanics
 public fn port(borrow this) -> Result<u16, IoError>
 ```
 
@@ -415,6 +427,7 @@ Safety: the descriptor is this listener's.
 ### AsyncTcpListener.accept
 
 ```ceesafe
+@neverPanics
 public async fn accept(borrow this) -> Result<AsyncTcpStream, AsyncError>
 ```
 
@@ -425,6 +438,7 @@ Safety: the descriptor is this listener's; a new one becomes the stream's.
 ### AsyncTcpListener.stopAccepting
 
 ```ceesafe
+@neverPanics
 public fn stopAccepting(borrow this) -> Result<void, IoError>
 ```
 
@@ -464,6 +478,7 @@ socket is closed when the stream and every closer of it are dropped.
 ### StreamCloser.shutdown
 
 ```ceesafe
+@neverPanics
 public fn shutdown(borrow this) -> Result<void, IoError>
 ```
 
@@ -473,6 +488,7 @@ Safety: the hold is the runtime's, alive until this value's drop.
 ### StreamCloser.closeCrashed
 
 ```ceesafe
+@neverPanics
 public unsafe fn closeCrashed(borrow this, crash: borrow TaskCrash) -> Result<bool, IoError>
 ```
 
@@ -498,6 +514,7 @@ socket is non-blocking; the drop closes it.
 ### AsyncTcpStream.closer
 
 ```ceesafe
+@neverPanics
 public fn closer(borrow this) -> Result<StreamCloser, IoError>
 ```
 
@@ -508,6 +525,7 @@ Safety: the runtime duplicates the socket's descriptor, or says why not, and rea
 ### AsyncTcpStream.connect
 
 ```ceesafe
+@neverPanics
 public async fn connect(address: StringView, port: u16) -> Result<AsyncTcpStream, AsyncError>
 ```
 
@@ -519,6 +537,7 @@ error closes it.
 ### AsyncTcpStream.connectTo
 
 ```ceesafe
+@neverPanics
 public async fn connectTo(address: SocketAddress) -> Result<AsyncTcpStream, AsyncError>
 ```
 
@@ -528,6 +547,7 @@ Safety: the runtime reads the address only during each step; the descriptor beco
 ### AsyncTcpStream.setNoDelay
 
 ```ceesafe
+@neverPanics
 public fn setNoDelay(borrow this, on: bool) -> Result<void, IoError>
 ```
 
@@ -536,6 +556,7 @@ TCP_NODELAY: send small writes at once instead of gathering them (Nagle's algori
 ### AsyncTcpStream.setKeepAlive
 
 ```ceesafe
+@neverPanics
 public fn setKeepAlive(borrow this, idleSeconds: u32?) -> Result<void, IoError>
 ```
 
@@ -544,6 +565,7 @@ SO_KEEPALIVE: probe an idle connection, after `idleSeconds` of quiet (0: the sys
 ### AsyncTcpStream.setSendBuffer
 
 ```ceesafe
+@neverPanics
 public fn setSendBuffer(borrow this, bytes: u32) -> Result<void, IoError>
 ```
 
@@ -552,6 +574,7 @@ SO_SNDBUF: the kernel's send buffer, in bytes (it may round the size, and Linux 
 ### AsyncTcpStream.setRecvBuffer
 
 ```ceesafe
+@neverPanics
 public fn setRecvBuffer(borrow this, bytes: u32) -> Result<void, IoError>
 ```
 
@@ -560,6 +583,7 @@ SO_RCVBUF: the kernel's receive buffer, in bytes (as setSendBuffer).
 ### AsyncTcpStream.setLinger
 
 ```ceesafe
+@neverPanics
 public fn setLinger(borrow this, seconds: u32?) -> Result<void, IoError>
 ```
 
@@ -569,6 +593,7 @@ null restores the default (the close returns at once and the kernel sends the re
 ### AsyncTcpStream.peerAddress
 
 ```ceesafe
+@neverPanics
 public fn peerAddress(borrow this) -> Result<SocketAddress, IoError>
 ```
 
@@ -577,6 +602,7 @@ The peer's address (an IPv4 peer of a dual-stack listener as V4).
 ### AsyncTcpStream.localAddress
 
 ```ceesafe
+@neverPanics
 public fn localAddress(borrow this) -> Result<SocketAddress, IoError>
 ```
 
@@ -585,6 +611,7 @@ This end's address.
 ### AsyncTcpStream.shutdownRead
 
 ```ceesafe
+@neverPanics
 public fn shutdownRead(borrow this) -> Result<void, IoError>
 ```
 
@@ -594,6 +621,7 @@ Safety: the descriptor is this stream's.
 ### AsyncTcpStream.peekNow
 
 ```ceesafe
+@neverPanics
 public fn peekNow(borrow this, into: SliceMut<u8>) -> Result<usize?, IoError>
 ```
 
@@ -606,6 +634,7 @@ before deciding how to read. `into` must not be empty (`InvalidInput`).
 ### AsyncTcpStream.peek
 
 ```ceesafe
+@neverPanics
 public async fn peek(borrow this, into: SliceMut<u8>) -> Result<usize, AsyncError>
 ```
 
@@ -619,6 +648,7 @@ Safety: the runtime writes at most the buffer's length, during each step only.
 ### AsyncTcpStream.read
 
 ```ceesafe
+@neverPanics
 public async fn read(borrow this, buffer: SliceMut<u8>) -> Result<usize, AsyncError>
 ```
 
@@ -628,15 +658,19 @@ Safety: the runtime writes at most the buffer's length, during the call only.
 ### AsyncTcpStream.write
 
 ```ceesafe
+@neverPanics(trusted)
 public async fn write(borrow this, bytes: Slice<u8>) -> Result<void, AsyncError>
 ```
 
 Writes every byte; the task parks whenever the socket cannot take more.
 Safety: the runtime reads at most the slice's length, during the call only.
 
+Never panics: each step takes at most the bytes it is given, so `done` is at most the length.
+
 ### AsyncTcpStream.writeVectored
 
 ```ceesafe
+@neverPanics
 public async fn writeVectored(borrow this, parts: borrow IoParts) -> Result<usize, AsyncError>
 ```
 
@@ -654,6 +688,7 @@ Sends every byte of `parts`, in as many steps as the socket needs.
 ### AsyncTcpStream.writeList
 
 ```ceesafe
+@neverPanics
 public async fn writeList(borrow this, parts: borrow IoList, skip: usize) -> Result<usize, AsyncError>
 ```
 
@@ -672,6 +707,7 @@ Sends every byte of `parts`, in as many steps as the socket needs.
 ### AsyncTcpStream.sendFile
 
 ```ceesafe
+@neverPanics
 public async fn sendFile(borrow this, file: borrow File, offset: u64, length: u64) -> Result<u64, AsyncError>
 ```
 
@@ -694,6 +730,7 @@ result is `Io(InvalidInput)`, with the bytes before its end sent.
 ### AsyncTcpStream.shutdownWrite
 
 ```ceesafe
+@neverPanics
 public fn shutdownWrite(borrow this) -> Result<void, IoError>
 ```
 
@@ -703,6 +740,7 @@ Safety: the descriptor is this stream's.
 ### AsyncTcpStream.finish
 
 ```ceesafe
+@neverPanics
 async fn finish(borrow this) -> Result<void, AsyncError>
 ```
 
@@ -724,6 +762,7 @@ one below 1024 needs `CAP_NET_BIND_SERVICE`.
 ### VsockAddress.of
 
 ```ceesafe
+@neverPanics
 public fn of(cid: u32, port: u32) -> VsockAddress
 ```
 
@@ -732,6 +771,7 @@ public fn of(cid: u32, port: u32) -> VsockAddress
 ### VsockAddress.host
 
 ```ceesafe
+@neverPanics
 public fn host(port: u32) -> VsockAddress
 ```
 
@@ -740,6 +780,7 @@ public fn host(port: u32) -> VsockAddress
 ### VsockAddress.local
 
 ```ceesafe
+@neverPanics
 public fn local(port: u32) -> VsockAddress
 ```
 
@@ -748,6 +789,7 @@ public fn local(port: u32) -> VsockAddress
 ### VsockAddress.any
 
 ```ceesafe
+@neverPanics
 public fn any(port: u32) -> VsockAddress
 ```
 
@@ -756,6 +798,7 @@ public fn any(port: u32) -> VsockAddress
 ### VsockAddress.anyPort
 
 ```ceesafe
+@neverPanics
 public fn anyPort() -> u32
 ```
 
@@ -777,6 +820,7 @@ drop closes it.
 ### AsyncVsockListener.bind
 
 ```ceesafe
+@neverPanics
 public fn bind(port: u32) -> Result<AsyncVsockListener, IoError>
 ```
 
@@ -785,6 +829,7 @@ Listens on `port` of any CID (`VsockAddress.anyPort()`: a port the system choose
 ### AsyncVsockListener.bindTo
 
 ```ceesafe
+@neverPanics
 public fn bindTo(address: VsockAddress, backlog: u32) -> Result<AsyncVsockListener, IoError>
 ```
 
@@ -794,6 +839,7 @@ Safety: the runtime takes integers only; the descriptor becomes the listener's a
 ### AsyncVsockListener.localAddress
 
 ```ceesafe
+@neverPanics
 public fn localAddress(borrow this) -> Result<VsockAddress, IoError>
 ```
 
@@ -802,6 +848,7 @@ The address it listens on (its port, if the system chose it).
 ### AsyncVsockListener.accept
 
 ```ceesafe
+@neverPanics
 public async fn accept(borrow this) -> Result<AsyncVsockStream, AsyncError>
 ```
 
@@ -824,6 +871,7 @@ closes it.
 ### AsyncVsockStream.connect
 
 ```ceesafe
+@neverPanics
 public async fn connect(address: VsockAddress) -> Result<AsyncVsockStream, AsyncError>
 ```
 
@@ -834,6 +882,7 @@ Safety: the runtime takes integers only; the descriptor becomes the stream's at 
 ### AsyncVsockStream.localAddress
 
 ```ceesafe
+@neverPanics
 public fn localAddress(borrow this) -> Result<VsockAddress, IoError>
 ```
 
@@ -842,6 +891,7 @@ This end's address.
 ### AsyncVsockStream.peerAddress
 
 ```ceesafe
+@neverPanics
 public fn peerAddress(borrow this) -> Result<VsockAddress, IoError>
 ```
 
@@ -850,6 +900,7 @@ The other end's address.
 ### AsyncVsockStream.read
 
 ```ceesafe
+@neverPanics
 public async fn read(borrow this, buffer: SliceMut<u8>) -> Result<usize, AsyncError>
 ```
 
@@ -859,15 +910,19 @@ Safety: the runtime writes at most the buffer's length, during the call only.
 ### AsyncVsockStream.write
 
 ```ceesafe
+@neverPanics(trusted)
 public async fn write(borrow this, bytes: Slice<u8>) -> Result<void, AsyncError>
 ```
 
 Writes every byte; the task parks whenever the socket cannot take more.
 Safety: the runtime reads at most the slice's length, during the call only.
 
+Never panics: each step takes at most the bytes it is given, so `done` is at most the length.
+
 ### AsyncVsockStream.shutdownRead
 
 ```ceesafe
+@neverPanics
 public fn shutdownRead(borrow this) -> Result<void, IoError>
 ```
 
@@ -877,6 +932,7 @@ Safety: the descriptor is this stream's.
 ### AsyncVsockStream.shutdownWrite
 
 ```ceesafe
+@neverPanics
 public fn shutdownWrite(borrow this) -> Result<void, IoError>
 ```
 
@@ -886,6 +942,7 @@ Safety: the descriptor is this stream's.
 ### AsyncVsockStream.finish
 
 ```ceesafe
+@neverPanics
 async fn finish(borrow this) -> Result<void, AsyncError>
 ```
 
@@ -911,6 +968,7 @@ and removes its file. macOS, Linux, the BSDs and CosmoOS; on Windows and in the 
 ### AsyncUnixListener.bind
 
 ```ceesafe
+@neverPanics
 public fn bind(path: StringView) -> Result<AsyncUnixListener, IoError>
 ```
 
@@ -921,6 +979,7 @@ allows (103 bytes on macOS and the BSDs, 107 on Linux) is `InvalidInput`.
 ### AsyncUnixListener.bindWith
 
 ```ceesafe
+@neverPanics
 public fn bindWith(path: StringView, backlog: u32) -> Result<AsyncUnixListener, IoError>
 ```
 
@@ -930,6 +989,7 @@ Safety: the runtime reads the path's bytes during the call only; the descriptor 
 ### AsyncUnixListener.path
 
 ```ceesafe
+@neverPanics
 public fn path(borrow this) -> StringView
 ```
 
@@ -938,6 +998,7 @@ The path it listens on.
 ### AsyncUnixListener.accept
 
 ```ceesafe
+@neverPanics
 public async fn accept(borrow this) -> Result<AsyncUnixStream, AsyncError>
 ```
 
@@ -959,6 +1020,7 @@ drop closes it. macOS, Linux and the BSDs; elsewhere `connect` is `IoError.Unsup
 ### AsyncUnixStream.connect
 
 ```ceesafe
+@neverPanics
 public async fn connect(path: StringView) -> Result<AsyncUnixStream, AsyncError>
 ```
 
@@ -969,6 +1031,7 @@ Safety: the runtime reads the path's bytes during each call only; the descriptor
 ### AsyncUnixStream.peerUserId
 
 ```ceesafe
+@neverPanics
 public fn peerUserId(borrow this) -> Result<u32, IoError>
 ```
 
@@ -979,6 +1042,7 @@ Safety: the runtime writes the local during the call only.
 ### AsyncUnixStream.read
 
 ```ceesafe
+@neverPanics
 public async fn read(borrow this, buffer: SliceMut<u8>) -> Result<usize, AsyncError>
 ```
 
@@ -988,15 +1052,19 @@ Safety: the runtime writes at most the buffer's length, during the call only.
 ### AsyncUnixStream.write
 
 ```ceesafe
+@neverPanics(trusted)
 public async fn write(borrow this, bytes: Slice<u8>) -> Result<void, AsyncError>
 ```
 
 Writes every byte; the task parks whenever the socket cannot take more.
 Safety: the runtime reads at most the slice's length, during the call only.
 
+Never panics: each step takes at most the bytes it is given, so `done` is at most the length.
+
 ### AsyncUnixStream.shutdownRead
 
 ```ceesafe
+@neverPanics
 public fn shutdownRead(borrow this) -> Result<void, IoError>
 ```
 
@@ -1006,6 +1074,7 @@ Safety: the descriptor is this stream's.
 ### AsyncUnixStream.shutdownWrite
 
 ```ceesafe
+@neverPanics
 public fn shutdownWrite(borrow this) -> Result<void, IoError>
 ```
 
@@ -1015,6 +1084,7 @@ Safety: the descriptor is this stream's.
 ### AsyncUnixStream.finish
 
 ```ceesafe
+@neverPanics
 async fn finish(borrow this) -> Result<void, AsyncError>
 ```
 
@@ -1040,6 +1110,7 @@ the BSDs; on Windows, CosmoOS and in the interpreter every call is `IoError.Unsu
 ### AsyncUnixDatagram.unbound
 
 ```ceesafe
+@neverPanics
 public fn unbound() -> Result<AsyncUnixDatagram, IoError>
 ```
 
@@ -1048,6 +1119,7 @@ A socket bound to no path: it sends with `sendTo`, and can receive nothing that 
 ### AsyncUnixDatagram.bind
 
 ```ceesafe
+@neverPanics
 public fn bind(path: StringView) -> Result<AsyncUnixDatagram, IoError>
 ```
 
@@ -1058,6 +1130,7 @@ allows (103 bytes on macOS and the BSDs, 107 on Linux) is `InvalidInput`.
 ### AsyncUnixDatagram.connect
 
 ```ceesafe
+@neverPanics
 public fn connect(path: StringView) -> Result<AsyncUnixDatagram, IoError>
 ```
 
@@ -1070,6 +1143,7 @@ Safety: the runtime reads the path's bytes during the call only.
 ### AsyncUnixDatagram.path
 
 ```ceesafe
+@neverPanics
 public fn path(borrow this) -> StringView?
 ```
 
@@ -1078,6 +1152,7 @@ The path it is bound to, or null for a socket of `unbound` or `connect`.
 ### AsyncUnixDatagram.send
 
 ```ceesafe
+@neverPanics
 public async fn send(borrow this, bytes: Slice<u8>) -> Result<void, AsyncError>
 ```
 
@@ -1090,6 +1165,7 @@ Safety: the runtime reads at most the slice's length, during the call only.
 ### AsyncUnixDatagram.sendTo
 
 ```ceesafe
+@neverPanics
 public async fn sendTo(borrow this, bytes: Slice<u8>, path: StringView) -> Result<void, AsyncError>
 ```
 
@@ -1100,6 +1176,7 @@ Safety: the runtime reads the slice and the path's bytes during each call only.
 ### AsyncUnixDatagram.recv
 
 ```ceesafe
+@neverPanics
 public async fn recv(borrow this, buffer: SliceMut<u8>) -> Result<UnixReceived, AsyncError>
 ```
 
@@ -1133,6 +1210,7 @@ local address, ECN bits and segments that QUIC needs.
 ### AsyncUdpSocket.bind
 
 ```ceesafe
+@neverPanics
 public fn bind(address: SocketAddress, options: UdpOptions) -> Result<AsyncUdpSocket, IoError>
 ```
 
@@ -1143,6 +1221,7 @@ error closes it.
 ### AsyncUdpSocket.localAddress
 
 ```ceesafe
+@neverPanics
 public fn localAddress(borrow this) -> Result<SocketAddress, IoError>
 ```
 
@@ -1151,6 +1230,7 @@ The address it is bound to.
 ### AsyncUdpSocket.sendTo
 
 ```ceesafe
+@neverPanics
 public async fn sendTo(borrow this, bytes: Slice<u8>, to: SocketAddress) -> Result<void, AsyncError>
 ```
 
@@ -1160,6 +1240,7 @@ Sends `bytes` as one datagram to `to`: whole, or not at all (a datagram too long
 ### AsyncUdpSocket.recvFrom
 
 ```ceesafe
+@neverPanics
 public async fn recvFrom(borrow this, buffer: SliceMut<u8>) -> Result<Datagram, AsyncError>
 ```
 
@@ -1179,6 +1260,7 @@ is the bytes of those before it; if the first fails, its error.
 ### AsyncUdpSocket.recvMsg
 
 ```ceesafe
+@neverPanics
 public async fn recvMsg(borrow this, buffer: SliceMut<u8>) -> Result<UdpReceived, AsyncError>
 ```
 
@@ -1200,6 +1282,7 @@ refuses this user.
 ### AsyncPingSocket.openV4
 
 ```ceesafe
+@neverPanics
 public fn openV4() -> Result<AsyncPingSocket, IoError>
 ```
 
@@ -1208,6 +1291,7 @@ An ICMP (IPv4) echo socket.
 ### AsyncPingSocket.openV6
 
 ```ceesafe
+@neverPanics
 public fn openV6() -> Result<AsyncPingSocket, IoError>
 ```
 
@@ -1216,6 +1300,7 @@ An ICMPv6 echo socket.
 ### AsyncPingSocket.identifier
 
 ```ceesafe
+@neverPanics
 public fn identifier(borrow this) -> u16?
 ```
 
@@ -1258,12 +1343,14 @@ the async types, which own their descriptors.
 ### AsyncSockets.wouldBlock
 
 ```ceesafe
+@neverPanics
 public fn wouldBlock() -> i64
 ```
 
 ### AsyncSockets.listen
 
 ```ceesafe
+@neverPanics
 public fn listen(address: StringView, port: u16) -> i64
 ```
 
@@ -1272,6 +1359,7 @@ Safety: the runtime reads the address during the call only.
 ### AsyncSockets.port
 
 ```ceesafe
+@neverPanics
 public fn port(fd: i32) -> i64
 ```
 
@@ -1280,6 +1368,7 @@ Safety: on a descriptor the runtime only asks the kernel.
 ### AsyncSockets.accept
 
 ```ceesafe
+@neverPanics
 public fn accept(fd: i32) -> i64
 ```
 
@@ -1288,6 +1377,7 @@ Safety: as port.
 ### AsyncSockets.connect
 
 ```ceesafe
+@neverPanics
 public fn connect(address: StringView, port: u16) -> i64
 ```
 
@@ -1296,6 +1386,7 @@ Safety: as listen.
 ### AsyncSockets.connected
 
 ```ceesafe
+@neverPanics
 public fn connected(fd: i32) -> i64
 ```
 
@@ -1304,6 +1395,7 @@ Safety: as port.
 ### AsyncSockets.read
 
 ```ceesafe
+@neverPanics
 public fn read(fd: i32, buffer: SliceMut<u8>) -> i64
 ```
 
@@ -1312,6 +1404,7 @@ Safety: the runtime writes at most the buffer's length, during the call only.
 ### AsyncSockets.peek
 
 ```ceesafe
+@neverPanics
 public fn peek(fd: i32, buffer: SliceMut<u8>) -> i64
 ```
 
@@ -1322,6 +1415,7 @@ Safety: the runtime writes at most the buffer's length, during the call only.
 ### AsyncSockets.send
 
 ```ceesafe
+@neverPanics
 public fn send(fd: i32, bytes: Slice<u8>) -> i64
 ```
 
@@ -1330,6 +1424,7 @@ Safety: the runtime reads at most the slice's length, during the call only.
 ### AsyncSockets.shutdownWrite
 
 ```ceesafe
+@neverPanics
 public fn shutdownWrite(fd: i32) -> i64
 ```
 
@@ -1338,6 +1433,7 @@ Safety: as port.
 ### AsyncSockets.listenAt
 
 ```ceesafe
+@neverPanics
 public fn listenAt(family: u32, bytes: Slice<u8>, port: u16, scope: u32, backlog: u32, flags: u32) -> i64
 ```
 
@@ -1348,6 +1444,7 @@ Safety: the runtime reads the 16 bytes during the call only (checked: fewer is -
 ### AsyncSockets.connectAt
 
 ```ceesafe
+@neverPanics
 public fn connectAt(family: u32, bytes: Slice<u8>, port: u16, scope: u32) -> i64
 ```
 
@@ -1357,6 +1454,7 @@ Safety: as listenAt.
 ### AsyncSockets.name
 
 ```ceesafe
+@neverPanics
 public fn name(fd: i32, peer: u32, bytes: SliceMut<u8>, scope: borrow mut u32) -> i64
 ```
 
@@ -1367,6 +1465,7 @@ Safety: the runtime writes 16 bytes (checked) and the scope during the call only
 ### AsyncSockets.setOption
 
 ```ceesafe
+@neverPanics
 public fn setOption(fd: i32, option: u32, value: i64) -> i64
 ```
 
@@ -1376,6 +1475,7 @@ Safety: as port.
 ### AsyncSockets.shutdownRead
 
 ```ceesafe
+@neverPanics
 public fn shutdownRead(fd: i32) -> i64
 ```
 
@@ -1384,6 +1484,7 @@ Safety: as port.
 ### AsyncSockets.sendList
 
 ```ceesafe
+@neverPanics
 public async fn sendList(fd: i32, parts: borrow IoList, skip: usize) -> Result<usize, AsyncError>
 ```
 
@@ -1395,6 +1496,7 @@ Safety: the parts stay borrowed until the operation completes, and its record is
 ### AsyncSockets.sendVectored
 
 ```ceesafe
+@neverPanics
 public async fn sendVectored(fd: i32, parts: borrow IoParts) -> Result<usize, AsyncError>
 ```
 
@@ -1405,6 +1507,7 @@ Safety: the parts stay borrowed until the operation completes, and its record is
 ### AsyncSockets.udpBind
 
 ```ceesafe
+@neverPanics
 public fn udpBind(
     family: u32,
     bytes: Slice<u8>,
@@ -1423,6 +1526,7 @@ Safety: the runtime reads the 16 address bytes during the call only.
 ### AsyncSockets.udpSend
 
 ```ceesafe
+@neverPanics
 public fn udpSend(
     fd: i32,
     data: Slice<u8>,
@@ -1441,6 +1545,7 @@ Safety: the runtime reads the data and the 16 address bytes during the call only
 ### AsyncSockets.udpRecv
 
 ```ceesafe
+@neverPanics
 public fn udpRecv(
     fd: i32,
     buffer: SliceMut<u8>,
@@ -1457,6 +1562,7 @@ Safety: the runtime writes at most the buffer's length and 16 address bytes, dur
 ### AsyncSockets.interfaceIndex
 
 ```ceesafe
+@neverPanics
 public fn interfaceIndex(name: Slice<u8>) -> u32
 ```
 
@@ -1466,6 +1572,7 @@ Safety: the runtime reads the name during the call only.
 ### AsyncSockets.close
 
 ```ceesafe
+@neverPanics
 public fn close(fd: i32)
 ```
 
@@ -1474,6 +1581,7 @@ Safety: as port.
 ### AsyncSockets.poll
 
 ```ceesafe
+@neverPanics
 public fn poll(fds: Slice<i32>, events: Slice<u32>, ready: SliceMut<u32>, timeout: i64) -> i64
 ```
 
@@ -1493,6 +1601,7 @@ operation runs on a worker thread (Async.blocking) while the task waits.
 ### AsyncFiles.open
 
 ```ceesafe
+@neverPanics
 public async fn open(path: StringView) -> Result<File, AsyncError>
 ```
 
@@ -1501,6 +1610,7 @@ Opens `path` for reading.
 ### AsyncFiles.openRegular
 
 ```ceesafe
+@neverPanics
 public async fn openRegular(path: StringView) -> Result<File, AsyncError>
 ```
 
@@ -1510,6 +1620,7 @@ directory, `InvalidInput` for anything else that is not a regular file.
 ### AsyncFiles.modified
 
 ```ceesafe
+@neverPanics
 public async fn modified(file: borrow mut File) -> Result<UnixTime, AsyncError>
 ```
 
@@ -1518,6 +1629,7 @@ The open file's last modification time, read from the file (ADR 0078 §3).
 ### AsyncFiles.kind
 
 ```ceesafe
+@neverPanics
 public async fn kind(file: borrow mut File) -> Result<PathKind, AsyncError>
 ```
 
@@ -1526,6 +1638,7 @@ What the open file is, read from the file (ADR 0078 §3).
 ### AsyncFiles.create
 
 ```ceesafe
+@neverPanics
 public async fn create(path: StringView) -> Result<File, AsyncError>
 ```
 
@@ -1534,6 +1647,7 @@ Creates or truncates `path` for writing.
 ### AsyncFiles.read
 
 ```ceesafe
+@neverPanics
 public async fn read(file: borrow mut File, buffer: SliceMut<u8>) -> Result<usize, AsyncError>
 ```
 
@@ -1542,6 +1656,7 @@ Reads into `buffer`: the count, 0 at the end of the file.
 ### AsyncFiles.write
 
 ```ceesafe
+@neverPanics
 public async fn write(file: borrow mut File, bytes: Slice<u8>) -> Result<void, AsyncError>
 ```
 
@@ -1550,6 +1665,7 @@ Writes every byte.
 ### AsyncFiles.openReadWrite
 
 ```ceesafe
+@neverPanics
 public async fn openReadWrite(path: StringView) -> Result<File, AsyncError>
 ```
 
@@ -1558,6 +1674,7 @@ Opens an existing `path` for reading and writing (ADR 0075 §2.1).
 ### AsyncFiles.openOrCreate
 
 ```ceesafe
+@neverPanics
 public async fn openOrCreate(path: StringView) -> Result<File, AsyncError>
 ```
 
@@ -1566,6 +1683,7 @@ Opens `path` for reading and writing, creating it if missing; never truncates (A
 ### AsyncFiles.createNew
 
 ```ceesafe
+@neverPanics
 public async fn createNew(path: StringView) -> Result<File, AsyncError>
 ```
 
@@ -1574,6 +1692,7 @@ Creates `path` for reading and writing; `AlreadyExists` if it exists (ADR 0075 �
 ### AsyncFiles.readAt
 
 ```ceesafe
+@neverPanics
 public async fn readAt(file: borrow mut File, buffer: SliceMut<u8>, offset: u64) -> Result<usize, AsyncError>
 ```
 
@@ -1582,6 +1701,7 @@ One read at `offset` into `buffer`: the count, 0 at or past the end (ADR 0075 §
 ### AsyncFiles.length
 
 ```ceesafe
+@neverPanics
 public async fn length(file: borrow mut File) -> Result<u64, AsyncError>
 ```
 
@@ -1590,6 +1710,7 @@ The file's length in bytes (ADR 0075 §2.1).
 ### AsyncFiles.writeAt
 
 ```ceesafe
+@neverPanics
 public async fn writeAt(file: borrow mut File, bytes: Slice<u8>, offset: u64) -> Result<void, AsyncError>
 ```
 
@@ -1598,6 +1719,7 @@ Writes every byte at `offset` (ADR 0075 §2.1).
 ### AsyncFiles.syncData
 
 ```ceesafe
+@neverPanics
 public async fn syncData(file: borrow mut File) -> Result<void, AsyncError>
 ```
 
@@ -1606,6 +1728,7 @@ Makes the data, and the metadata needed to read it, durable (ADR 0075 §2.1). Af
 ### AsyncFiles.syncDataOrdered
 
 ```ceesafe
+@neverPanics
 public async fn syncDataOrdered(file: borrow mut File) -> Result<void, AsyncError>
 ```
 
@@ -1615,6 +1738,7 @@ ordered against a power loss.
 ### AsyncFiles.syncAll
 
 ```ceesafe
+@neverPanics
 public async fn syncAll(file: borrow mut File) -> Result<void, AsyncError>
 ```
 
@@ -1623,6 +1747,7 @@ public async fn syncAll(file: borrow mut File) -> Result<void, AsyncError>
 ### AsyncFiles.setLength
 
 ```ceesafe
+@neverPanics
 public async fn setLength(file: borrow mut File, length: u64) -> Result<void, AsyncError>
 ```
 
@@ -1631,6 +1756,7 @@ Truncates or zero-extends the file to `length` bytes (ADR 0075 §2.1).
 ### AsyncFiles.rename
 
 ```ceesafe
+@neverPanics
 public async fn rename(from: StringView, to: StringView) -> Result<void, AsyncError>
 ```
 
@@ -1639,6 +1765,7 @@ Renames `from` to `to`, atomically replacing it (ADR 0075 §2.1).
 ### AsyncFiles.syncDirectory
 
 ```ceesafe
+@neverPanics
 public async fn syncDirectory(path: StringView) -> Result<void, AsyncError>
 ```
 
@@ -1647,6 +1774,7 @@ Makes a directory's entries durable (ADR 0075 §2.1).
 ### AsyncFiles.readBytes
 
 ```ceesafe
+@neverPanics
 public async fn readBytes(path: StringView) -> Result<Vector<u8>, AsyncError>
 ```
 
@@ -1658,6 +1786,7 @@ may never end is refused, not waited for. A failed allocation is `Io(OutOfMemory
 ### AsyncFiles.readText
 
 ```ceesafe
+@neverPanics
 public async fn readText(path: StringView) -> Result<String, AsyncError>
 ```
 
@@ -1667,6 +1796,7 @@ UTF-8. The string takes the bytes' buffer.
 ### AsyncFiles.writeBytes
 
 ```ceesafe
+@neverPanics
 public async fn writeBytes(path: StringView, bytes: Slice<u8>) -> Result<void, AsyncError>
 ```
 
@@ -1677,6 +1807,7 @@ written by this call. It is not atomic for readers: write another name, then `re
 ### AsyncFiles.writeText
 
 ```ceesafe
+@neverPanics
 public async fn writeText(path: StringView, text: StringView) -> Result<void, AsyncError>
 ```
 
@@ -1685,6 +1816,7 @@ public async fn writeText(path: StringView, text: StringView) -> Result<void, As
 ### AsyncFiles.appendBytes
 
 ```ceesafe
+@neverPanics
 public async fn appendBytes(path: StringView, bytes: Slice<u8>) -> Result<void, AsyncError>
 ```
 
@@ -1694,6 +1826,7 @@ Appends every byte of `bytes` to `path`, created if missing (`File.openAppend`: 
 ### AsyncFiles.appendText
 
 ```ceesafe
+@neverPanics
 public async fn appendText(path: StringView, text: StringView) -> Result<void, AsyncError>
 ```
 
@@ -1702,6 +1835,7 @@ public async fn appendText(path: StringView, text: StringView) -> Result<void, A
 ### AsyncFiles.exists
 
 ```ceesafe
+@neverPanics
 public async fn exists(path: StringView) -> Result<bool, AsyncError>
 ```
 
@@ -1710,6 +1844,7 @@ Whether anything is at `path`, following symbolic links (`File.kind`; ADR 0365 �
 ### AsyncFiles.pathKind
 
 ```ceesafe
+@neverPanics
 public async fn pathKind(path: StringView) -> Result<PathKind?, AsyncError>
 ```
 
@@ -1718,6 +1853,7 @@ What is at `path`, following symbolic links, or null if nothing is (`File.kind`;
 ### AsyncFiles.pathModified
 
 ```ceesafe
+@neverPanics
 public async fn pathModified(path: StringView) -> Result<UnixTime, AsyncError>
 ```
 
@@ -1726,6 +1862,7 @@ The last modification time of the file at `path` (`File.modified`; ADR 0365 §2.
 ### AsyncFiles.status
 
 ```ceesafe
+@neverPanics
 public async fn status(path: StringView) -> Result<FileStatus, AsyncError>
 ```
 
@@ -1735,6 +1872,7 @@ The status of what is at `path`, following symbolic links (`File.status`, type-s
 ### AsyncFiles.list
 
 ```ceesafe
+@neverPanics
 public async fn list(path: StringView) -> Result<Vector<String>, AsyncError>
 ```
 
@@ -1743,6 +1881,7 @@ The names in the directory `path`, sorted by byte value (`Directory.list`; ADR 0
 ### AsyncFiles.remove
 
 ```ceesafe
+@neverPanics
 public async fn remove(path: StringView) -> Result<void, AsyncError>
 ```
 
@@ -1751,6 +1890,7 @@ Removes the file at `path` (`File.remove`; ADR 0365 §2.3).
 ### AsyncFiles.createDirectory
 
 ```ceesafe
+@neverPanics
 public async fn createDirectory(path: StringView) -> Result<void, AsyncError>
 ```
 
@@ -1759,6 +1899,7 @@ Makes the directory `path` (`Directory.create`; ADR 0365 §2.3).
 ### AsyncFiles.removeDirectory
 
 ```ceesafe
+@neverPanics
 public async fn removeDirectory(path: StringView) -> Result<void, AsyncError>
 ```
 
@@ -1823,6 +1964,7 @@ with `AsyncConsole.write`.
 ### AsyncStandardOutput.write
 
 ```ceesafe
+@neverPanics
 async fn write(borrow this, bytes: Slice<u8>) -> Result<void, AsyncError>
 ```
 
@@ -1993,6 +2135,7 @@ themselves is not counted. Hosted only; under `ceesafec run --interp` it holds n
 ### Budget.enter
 
 ```ceesafe
+@neverPanics
 public fn enter(bytes: usize) -> Result<Budget, AllocError>
 ```
 
@@ -2003,6 +2146,7 @@ Safety: the runtime gives a record or null, and the record is given back once, i
 ### Budget.held
 
 ```ceesafe
+@neverPanics
 public fn held() -> usize?
 ```
 
@@ -2012,6 +2156,7 @@ Safety: the runtime only reads the thread's current budget.
 ### Budget.limit
 
 ```ceesafe
+@neverPanics
 public fn limit() -> usize?
 ```
 
@@ -2031,6 +2176,7 @@ socket, a pipe, standard input); a slice is in memory already, and `SliceReader`
 ### BufferedReader.over
 
 ```ceesafe
+@neverPanics
 public fn over(reader: R, capacity: usize) -> Result<BufferedReader<R>, AllocError>
 ```
 
@@ -2039,6 +2185,7 @@ A reader over `reader` holding at most `capacity` bytes (at least 1); the buffer
 ### BufferedReader.inner
 
 ```ceesafe
+@neverPanics
 public fn inner(borrow mut this) -> borrow mut R
 ```
 
@@ -2094,6 +2241,7 @@ program that must know calls `flush` first.
 ### BufferedWriter.over
 
 ```ceesafe
+@neverPanics
 public fn over(writer: W, capacity: usize) -> Result<BufferedWriter<W>, AllocError>
 ```
 
@@ -2102,6 +2250,7 @@ A writer over `writer` holding at most `capacity` bytes (at least 1); the buffer
 ### BufferedWriter.inner
 
 ```ceesafe
+@neverPanics
 public fn inner(borrow mut this) -> borrow mut W
 ```
 
@@ -2110,6 +2259,7 @@ The writer underneath. Bytes still buffered have not reached it: `flush` first.
 ### BufferedWriter.buffered
 
 ```ceesafe
+@neverPanics
 public fn buffered(borrow this) -> Slice<u8>
 ```
 
@@ -2118,12 +2268,16 @@ The bytes held and not yet written.
 ### BufferedWriter.write
 
 ```ceesafe
+@neverPanics(trusted)
 fn write(borrow mut this, bytes: Slice<u8>) -> Result<void, IoError>
 ```
+
+Never panics: the lengths of two runs of bytes in memory are below usize's maximum together.
 
 ### BufferedWriter.flush
 
 ```ceesafe
+@neverPanics
 fn flush(borrow mut this) -> Result<void, IoError>
 ```
 
@@ -2142,6 +2296,7 @@ the buffer (ADR 0349 §2.5, amendment). `R` is held by value: an unscoped type, 
 ### AsyncBufferedReader.over
 
 ```ceesafe
+@neverPanics
 public fn over(reader: R, capacity: usize) -> Result<AsyncBufferedReader<R>, AllocError>
 ```
 
@@ -2150,6 +2305,7 @@ A reader over `reader` holding at most `capacity` bytes (at least 1); the buffer
 ### AsyncBufferedReader.inner
 
 ```ceesafe
+@neverPanics
 public fn inner(borrow mut this) -> borrow mut R
 ```
 
@@ -2203,6 +2359,7 @@ in a debug build and loses them in a release one.
 ### AsyncBufferedWriter.over
 
 ```ceesafe
+@neverPanics
 public fn over(writer: W, capacity: usize) -> Result<AsyncBufferedWriter<W>, AllocError>
 ```
 
@@ -2211,6 +2368,7 @@ A writer over `writer` holding at most `capacity` bytes (at least 1); the buffer
 ### AsyncBufferedWriter.inner
 
 ```ceesafe
+@neverPanics
 public fn inner(borrow mut this) -> borrow mut W
 ```
 
@@ -2219,6 +2377,7 @@ The writer underneath. Bytes still buffered have not reached it: `flush` first.
 ### AsyncBufferedWriter.buffered
 
 ```ceesafe
+@neverPanics
 public fn buffered(borrow this) -> Slice<u8>
 ```
 
@@ -2227,14 +2386,17 @@ The bytes held and not yet written.
 ### AsyncBufferedWriter.write
 
 ```ceesafe
+@neverPanics(trusted)
 public async fn write(borrow mut this, bytes: Slice<u8>) -> Result<void, AsyncError>
 ```
 
 As `AsyncWriter.write`: every byte, or an error; small writes are held until the buffer is full.
+Never panics: the lengths of two runs of bytes in memory are below usize's maximum together.
 
 ### AsyncBufferedWriter.flush
 
 ```ceesafe
+@neverPanics
 public async fn flush(borrow mut this) -> Result<void, AsyncError>
 ```
 
@@ -2243,6 +2405,7 @@ Writes what is held to `W`.
 ### AsyncBufferedWriter.finish
 
 ```ceesafe
+@neverPanics
 public async fn finish(borrow mut this) -> Result<void, AsyncError>
 ```
 
@@ -2267,6 +2430,7 @@ key, or a key made for one message; `Random.fill` gives keys. The key is wiped w
 ### ChaCha20Poly1305.create
 
 ```ceesafe
+@neverPanics
 public fn create(key: Slice<u8>) -> ChaCha20Poly1305?
 ```
 
@@ -2317,6 +2481,7 @@ Why `sendAsync` gave a value back: the channel is closed, or the task was cancel
 
 ```ceesafe
 @into
+@neverPanics
 public fn reason(this) -> AsyncError
 ```
 
@@ -2350,6 +2515,7 @@ Safety: the runtime's channel is reference counted; this handle holds one count 
 ### Channel.clone
 
 ```ceesafe
+@neverPanics
 public fn clone(borrow this) -> Channel<T>
 ```
 
@@ -2359,6 +2525,7 @@ Safety: it takes a count of the runtime's channel, given back by its drop.
 ### Channel.close
 
 ```ceesafe
+@neverPanics
 public fn close(borrow this)
 ```
 
@@ -2368,6 +2535,7 @@ Safety: the runtime's channel is alive while this handle is.
 ### Channel.isClosed
 
 ```ceesafe
+@neverPanics
 public fn isClosed(borrow this) -> bool
 ```
 
@@ -2378,6 +2546,7 @@ Safety: as `close`.
 ### Channel.send
 
 ```ceesafe
+@neverPanics
 public fn send(borrow this, value: T) -> Result<void, T>
 ```
 
@@ -2387,6 +2556,7 @@ Safety: a slot from begin_send is the channel's, under its lock until end_send, 
 ### Channel.trySend
 
 ```ceesafe
+@neverPanics
 public fn trySend(borrow this, value: T) -> Result<void, T>
 ```
 
@@ -2397,6 +2567,7 @@ Safety: as `send`.
 ### Channel.tryRecv
 
 ```ceesafe
+@neverPanics
 public fn tryRecv(borrow this) -> T?
 ```
 
@@ -2407,6 +2578,7 @@ Safety: as `recv`.
 ### Channel.recv
 
 ```ceesafe
+@neverPanics
 public fn recv(borrow this) -> T?
 ```
 
@@ -2416,6 +2588,7 @@ Safety: a slot from begin_recv is the channel's, under its lock until end_recv, 
 ### Channel.recvTimeout
 
 ```ceesafe
+@neverPanics
 public fn recvTimeout(borrow this, ms: u64) -> Result<T?, AsyncError>
 ```
 
@@ -2428,6 +2601,7 @@ Safety: as `recv`; ceesafe_async_deadline only reads the clock.
 ### Channel.sendAsync
 
 ```ceesafe
+@neverPanics
 public async fn sendAsync(borrow this, value: T) -> Result<void, SendError<T>>
 ```
 
@@ -2439,6 +2613,7 @@ Safety: as `send`; the wait node is in this task's frame and leaves the queue be
 ### Channel.recvAsync
 
 ```ceesafe
+@neverPanics
 public async fn recvAsync(borrow this) -> Result<T?, AsyncError>
 ```
 
@@ -2499,6 +2674,7 @@ Holding an AsyncMutex: `data()` lends the protected value; dropping the guard un
 ### AsyncMutexGuard.data
 
 ```ceesafe
+@neverPanics
 public fn data(borrow mut this) -> borrow mut T
 ```
 
@@ -2508,6 +2684,7 @@ guard's drop.
 ### AsyncMutexGuard.poisoned
 
 ```ceesafe
+@neverPanics
 public fn poisoned(borrow this) -> bool
 ```
 
@@ -2516,6 +2693,7 @@ Whether an isolated task that held the lock trapped, and nothing has healed it s
 ### AsyncMutexGuard.heal
 
 ```ceesafe
+@neverPanics
 public fn heal(borrow this)
 ```
 
@@ -2534,6 +2712,7 @@ of the S3 `x-amz-checksum-crc32` header, gzip, zip and PNG, and zlib's `crc32`. 
 ### Crc32.create
 
 ```ceesafe
+@neverPanics
 public fn create() -> Crc32
 ```
 
@@ -2542,6 +2721,7 @@ A checksum of no bytes yet.
 ### Crc32.update
 
 ```ceesafe
+@neverPanics(trusted)
 public fn update(borrow mut this, bytes: Slice<u8>)
 ```
 
@@ -2550,9 +2730,13 @@ carry-less multiply folding on x86-64; ADR 0194 §2.3), as many bytes as that pa
 for the rest, eight at a time through the slicing tables, then one at a time.
 Safety: the runtime reads at most the slice's length, during the call only, and keeps no pointer.
 
+Never panics: `i` counts bytes that are there, at least 8 where two words are read, and each index into the
+tables' 2,048 values is a byte plus at most 7·256.
+
 ### Crc32.finish
 
 ```ceesafe
+@neverPanics
 public fn finish(borrow this) -> u32
 ```
 
@@ -2561,6 +2745,7 @@ The checksum of the bytes fed so far. It does not change the state: more bytes m
 ### Crc32.of
 
 ```ceesafe
+@neverPanics
 public fn of(bytes: Slice<u8>) -> u32
 ```
 
@@ -2578,6 +2763,7 @@ iSCSI, ext4, Btrfs and the S3 `x-amz-checksum-crc32c` header. `Crc32c.of("123456
 ### Crc32c.create
 
 ```ceesafe
+@neverPanics
 public fn create() -> Crc32c
 ```
 
@@ -2586,6 +2772,7 @@ A checksum of no bytes yet.
 ### Crc32c.update
 
 ```ceesafe
+@neverPanics(trusted)
 public fn update(borrow mut this, bytes: Slice<u8>)
 ```
 
@@ -2593,9 +2780,13 @@ Feeds `bytes`: through the CPU's CRC-32C instruction where it has one (SSE4.2 on
 AArch64; ADR 0089), else eight at a time through the slicing tables, then the rest one at a time.
 Safety: the runtime reads at most the slice's length, during the call only, and keeps no pointer.
 
+Never panics: `i` counts bytes that are there, at least 8 where two words are read, and each index into the
+tables' 2,048 values is a byte plus at most 7·256.
+
 ### Crc32c.finish
 
 ```ceesafe
+@neverPanics
 public fn finish(borrow this) -> u32
 ```
 
@@ -2604,6 +2795,7 @@ The checksum of the bytes fed so far. It does not change the state: more bytes m
 ### Crc32c.of
 
 ```ceesafe
+@neverPanics
 public fn of(bytes: Slice<u8>) -> u32
 ```
 
@@ -2621,6 +2813,7 @@ S3 `x-amz-checksum-crc64nvme` header. `Crc64Nvme.of("123456789".bytes())` is 0xA
 ### Crc64Nvme.create
 
 ```ceesafe
+@neverPanics
 public fn create() -> Crc64Nvme
 ```
 
@@ -2629,14 +2822,18 @@ A checksum of no bytes yet.
 ### Crc64Nvme.update
 
 ```ceesafe
+@neverPanics(trusted)
 public fn update(borrow mut this, bytes: Slice<u8>)
 ```
 
 Feeds `bytes`: eight at a time through the slicing tables, then the rest one at a time.
+Never panics: `i` counts bytes that are there, at least 8 where a word is read, and each index into the tables'
+2,048 values is a byte plus at most 7·256.
 
 ### Crc64Nvme.finish
 
 ```ceesafe
+@neverPanics
 public fn finish(borrow this) -> u64
 ```
 
@@ -2645,6 +2842,7 @@ The checksum of the bytes fed so far. It does not change the state: more bytes m
 ### Crc64Nvme.of
 
 ```ceesafe
+@neverPanics
 public fn of(bytes: Slice<u8>) -> u64
 ```
 
@@ -2663,6 +2861,7 @@ here for the zlib format (ADR 0196).
 ### Adler32.create
 
 ```ceesafe
+@neverPanics
 public fn create() -> Adler32
 ```
 
@@ -2672,15 +2871,19 @@ A checksum of no bytes yet (1).
 
 ```ceesafe
 @effects()
+@neverPanics(trusted)
 public fn update(borrow mut this, bytes: Slice<u8>)
 ```
 
 Feeds `bytes`: in runs of 5,552, the most for which neither sum can pass 2^32 before it is reduced, eight
 bytes at a time and then the rest one at a time.
+Never panics: `i` counts bytes that are there, and 5,552 bytes are the most for which neither sum passes 2^32
+(RFC 1950's bound).
 
 ### Adler32.finish
 
 ```ceesafe
+@neverPanics
 public fn finish(borrow this) -> u32
 ```
 
@@ -2689,6 +2892,7 @@ The checksum of the bytes fed so far. It does not change the state: more bytes m
 ### Adler32.of
 
 ```ceesafe
+@neverPanics
 public fn of(bytes: Slice<u8>) -> u32
 ```
 
@@ -2707,6 +2911,7 @@ not a cryptographic hash: anyone can make collisions, so it detects accidents on
 ### Xxh64.create
 
 ```ceesafe
+@neverPanics
 public fn create(seed: u64) -> Xxh64
 ```
 
@@ -2716,23 +2921,29 @@ A hash of no bytes yet, with `seed`.
 
 ```ceesafe
 @effects()
+@neverPanics(trusted)
 public fn update(borrow mut this, bytes: Slice<u8>)
 ```
 
 Feeds `bytes`: 32 at a time, the rest kept for the next call or `finish`.
+Never panics: `used` is below 32, so what is copied after it fits the buffer, and a stripe is read where 32
+bytes are.
 
 ### Xxh64.finish
 
 ```ceesafe
 @effects()
+@neverPanics(trusted)
 public fn finish(borrow this) -> u64
 ```
 
 The hash of the bytes fed so far. It does not change the state: more bytes may be fed after it.
+Never panics: `used` is below 32, and `i` counts bytes that are there, as many as each read takes.
 
 ### Xxh64.of
 
 ```ceesafe
+@neverPanics
 public fn of(bytes: Slice<u8>, seed: u64) -> u64
 ```
 
@@ -2751,6 +2962,7 @@ only, which detect accidental corruption. For anything else use Sha256 or HmacSh
 ### Md5.create
 
 ```ceesafe
+@neverPanics
 public fn create() -> Md5
 ```
 
@@ -2759,22 +2971,27 @@ A digest of no bytes yet.
 ### Md5.update
 
 ```ceesafe
+@neverPanics(trusted)
 public fn update(borrow mut this, bytes: Slice<u8>)
 ```
 
 Feeds `bytes`. Whole blocks are compressed straight from `bytes`; only a partial block is copied.
+Never panics: `used` is below 64: it goes back to 0 when it would be 64; and a block is read where 64 bytes are.
 
 ### Md5.finish
 
 ```ceesafe
+@neverPanics(trusted)
 public fn finish(borrow this) -> [u8; 16]
 ```
 
 The digest of the bytes fed so far. It does not change the state: more bytes may be fed after it.
+Never panics: `used` is below 64, so the padding is at most 72 bytes.
 
 ### Md5.of
 
 ```ceesafe
+@neverPanics
 public fn of(bytes: Slice<u8>) -> [u8; 16]
 ```
 
@@ -2794,6 +3011,7 @@ else use Sha256, or HmacSha256 for a code under a key.
 ### Sha1.create
 
 ```ceesafe
+@neverPanics
 public fn create() -> Sha1
 ```
 
@@ -2802,22 +3020,27 @@ A digest of no bytes yet.
 ### Sha1.update
 
 ```ceesafe
+@neverPanics(trusted)
 public fn update(borrow mut this, bytes: Slice<u8>)
 ```
 
 Feeds `bytes`. Whole blocks are compressed straight from `bytes`; only a partial block is copied.
+Never panics: `used` is below 64: it goes back to 0 when it would be 64; and a block is read where 64 bytes are.
 
 ### Sha1.finish
 
 ```ceesafe
+@neverPanics(trusted)
 public fn finish(borrow this) -> [u8; 20]
 ```
 
 The digest of the bytes fed so far. It does not change the state: more bytes may be fed after it.
+Never panics: `used` is below 64, so the padding is at most 72 bytes.
 
 ### Sha1.of
 
 ```ceesafe
+@neverPanics
 public fn of(bytes: Slice<u8>) -> [u8; 20]
 ```
 
@@ -2834,6 +3057,7 @@ SHA-256 (FIPS 180-4): a 32-byte digest.
 ### Sha256.create
 
 ```ceesafe
+@neverPanics
 public fn create() -> Sha256
 ```
 
@@ -2842,16 +3066,20 @@ A digest of no bytes yet.
 ### Sha256.update
 
 ```ceesafe
+@neverPanics(trusted)
 public fn update(borrow mut this, bytes: Slice<u8>)
 ```
 
 Feeds `bytes`. Whole blocks are compressed straight from `bytes`, all of them in one call where the CPU has
 SHA-256 instructions (the SHA extensions on x86-64, the SHA2 extension on AArch64; ADR 0337); a partial block is
 copied whole, not byte by byte (ADR 0346).
+Never panics: `used` is below 64, so what is copied after it fits the block, and `whole` counts the blocks that
+are there after `k`.
 
 ### Sha256.finish
 
 ```ceesafe
+@neverPanics
 public fn finish(borrow this) -> [u8; 32]
 ```
 
@@ -2860,6 +3088,7 @@ The digest of the bytes fed so far. It does not change the state: more bytes may
 ### Sha256.of
 
 ```ceesafe
+@neverPanics
 public fn of(bytes: Slice<u8>) -> [u8; 32]
 ```
 
@@ -2880,14 +3109,17 @@ early exit, where an attacker can time the comparison.
 ### HmacSha256.create
 
 ```ceesafe
+@neverPanics(trusted)
 public fn create(key: Slice<u8>) -> HmacSha256
 ```
 
 A code under `key` of no bytes yet.
+Never panics: a key copied as it is has at most 64 bytes, and a longer one's digest 32.
 
 ### HmacSha256.clone
 
 ```ceesafe
+@neverPanics
 public fn clone(borrow this) -> HmacSha256
 ```
 
@@ -2897,6 +3129,7 @@ its drop wipes its key (ADR 0194 §2.1).
 ### HmacSha256.update
 
 ```ceesafe
+@neverPanics
 public fn update(borrow mut this, bytes: Slice<u8>)
 ```
 
@@ -2905,6 +3138,7 @@ Feeds `bytes` of the message.
 ### HmacSha256.finish
 
 ```ceesafe
+@neverPanics
 public fn finish(borrow this) -> [u8; 32]
 ```
 
@@ -2913,6 +3147,7 @@ The code of the bytes fed so far. It does not change the state: more bytes may b
 ### HmacSha256.of
 
 ```ceesafe
+@neverPanics
 public fn of(key: Slice<u8>, bytes: Slice<u8>) -> [u8; 32]
 ```
 
@@ -3215,6 +3450,7 @@ PKCS#7 padding for 16-byte blocks (ADR 0354; RFC 5652 §6.3), as CBC uses it.
 ### Pkcs7.pad
 
 ```ceesafe
+@neverPanics
 public fn pad(data: borrow mut Vector<u8>) -> Result<void, AllocError>
 ```
 
@@ -3241,6 +3477,7 @@ Comparisons for secrets.
 ### ConstantTime.equal
 
 ```ceesafe
+@neverPanics
 public fn equal(a: Slice<u8>, b: Slice<u8>) -> bool
 ```
 
@@ -3251,6 +3488,7 @@ guess was right. Slices of different lengths are different.
 ### ConstantTime.isZero
 
 ```ceesafe
+@neverPanics
 public fn isZero(x: u64) -> u64
 ```
 
@@ -3260,6 +3498,7 @@ the C compiler cannot turn it into a branch.
 ### ConstantTime.select
 
 ```ceesafe
+@neverPanics
 public fn select(choice: u64, a: u64, b: u64) -> u64
 ```
 
@@ -3269,6 +3508,7 @@ public fn select(choice: u64, a: u64, b: u64) -> u64
 ### ConstantTime.selectU32
 
 ```ceesafe
+@neverPanics
 public fn selectU32(choice: u32, a: u32, b: u32) -> u32
 ```
 
@@ -3277,6 +3517,7 @@ public fn selectU32(choice: u32, a: u32, b: u32) -> u32
 ### ConstantTime.selectU8
 
 ```ceesafe
+@neverPanics
 public fn selectU8(choice: u8, a: u8, b: u8) -> u8
 ```
 
@@ -3314,6 +3555,7 @@ collisions at without the key.
 ### Hasher.create
 
 ```ceesafe
+@neverPanics
 public fn create(k0: u64, k1: u64) -> Hasher
 ```
 
@@ -3322,15 +3564,18 @@ A hasher keyed by `k0` and `k1`.
 ### Hasher.bytes
 
 ```ceesafe
+@neverPanics(trusted)
 public fn bytes(borrow mut this, data: Slice<u8>)
 ```
 
 Feeds `data`. While nothing is pending, whole eight-byte words are compressed as they are read (the same
 message blocks, little-endian, as byte by byte).
+Never panics: `k` counts bytes that are there, and `pending` is below 8: it goes back to 0 when it would be 8.
 
 ### Hasher.u64
 
 ```ceesafe
+@neverPanics
 public fn u64(borrow mut this, value: u64)
 ```
 
@@ -3339,6 +3584,7 @@ Feeds `value`'s eight bytes, little-endian. With nothing pending they are one me
 ### Hasher.finish
 
 ```ceesafe
+@neverPanics
 public fn finish(borrow this) -> u64
 ```
 
@@ -3347,6 +3593,7 @@ The hash of what was fed.
 ## fn deriveHash
 
 ```ceesafe
+@neverPanics
 public fn deriveHash<K: HashKey<K>>(key: borrow K, h: borrow mut Hasher)
 ```
 
@@ -3366,6 +3613,7 @@ as it was.
 ### HashMap.create
 
 ```ceesafe
+@neverPanics
 public fn create() -> HashMap<K, V>
 ```
 
@@ -3375,6 +3623,7 @@ Safety: the runtime writes two words into the array, which outlives the call.
 ### HashMap.withSeed
 
 ```ceesafe
+@neverPanics
 public fn withSeed(k0: u64, k1: u64) -> HashMap<K, V>
 ```
 
@@ -3383,6 +3632,7 @@ An empty map keyed by `k0` and `k1`: for tests, and for keys no one chooses agai
 ### HashMap.length
 
 ```ceesafe
+@neverPanics
 public fn length(borrow this) -> usize
 ```
 
@@ -3391,22 +3641,27 @@ How many entries.
 ### HashMap.get
 
 ```ceesafe
+@neverPanics(trusted)
 public fn get(borrow this, key: borrow K) -> borrow(this) V?
 ```
 
 The value of `key`, if it is there.
+Never panics: `probe` gives a slot that holds an entry, and there are as many values as keys.
 
 ### HashMap.getMut
 
 ```ceesafe
+@neverPanics(trusted)
 public fn getMut(borrow mut this, key: borrow K) -> borrow mut(this) V?
 ```
 
 The same, to change it.
+Never panics: `probe` gives a slot that holds an entry, and there are as many values as keys.
 
 ### HashMap.contains
 
 ```ceesafe
+@neverPanics
 public fn contains(borrow this, key: borrow K) -> bool
 ```
 
@@ -3431,23 +3686,30 @@ The value of entry `i` (0 ≤ i < length).
 ### HashMap.put
 
 ```ceesafe
+@neverPanics(trusted)
 public fn put(borrow mut this, key: K, value: V) -> Result<V?, AllocError>
 ```
 
 Puts `value` at `key`: the old value if the key was there, else null. A failure leaves the map as it was. A map
 holds at most 2^32 − 1 entries (a slot's entry field); one more is OutOfMemory.
+Never panics: as for `probe`, whose slots hold entries; a quarter of the table stays empty, so `empty` and
+`place` find a slot, and an entry's index is below 2^32.
 
 ### HashMap.remove
 
 ```ceesafe
+@neverPanics(trusted)
 public fn remove(borrow mut this, key: borrow K) -> V?
 ```
 
 Takes `key` out: its value, or null. The last entry moves into its place (ADR 0052 §2).
+Never panics: as for `probe`; the entry taken out is there, so there is a last one, and the last one's slot is
+in the table, which the search for it goes round.
 
 ### HashMap.clear
 
 ```ceesafe
+@neverPanics
 public fn clear(borrow mut this)
 ```
 
@@ -3856,6 +4118,7 @@ The content is pieces of the samples as they are: it is as secret as they are.
 ### ZstdDictionary.bytes
 
 ```ceesafe
+@neverPanics
 public fn bytes(borrow this) -> Slice<u8>
 ```
 
@@ -4211,6 +4474,7 @@ public struct TextAppend<region r>
 ### TextAppend.add
 
 ```ceesafe
+@neverPanics
 public fn add(out: borrow mut(r) String) -> TextAppender<r>
 ```
 
@@ -4227,6 +4491,7 @@ appender, so one `done()` at the end reports it; what earlier steps appended sta
 ### TextAppender.text
 
 ```ceesafe
+@neverPanics
 public fn text(borrow mut this, s: StringView) -> borrow mut TextAppender
 ```
 
@@ -4235,6 +4500,7 @@ public fn text(borrow mut this, s: StringView) -> borrow mut TextAppender
 ### TextAppender.char
 
 ```ceesafe
+@neverPanics
 public fn char(borrow mut this, c: u32) -> borrow mut TextAppender
 ```
 
@@ -4244,6 +4510,7 @@ not a failure.
 ### TextAppender.number
 
 ```ceesafe
+@neverPanics
 public fn number(borrow mut this, n: u64) -> borrow mut TextAppender
 ```
 
@@ -4252,6 +4519,7 @@ public fn number(borrow mut this, n: u64) -> borrow mut TextAppender
 ### TextAppender.decimal
 
 ```ceesafe
+@neverPanics
 public fn decimal(borrow mut this, n: u64) -> borrow mut TextAppender
 ```
 
@@ -4260,6 +4528,7 @@ public fn decimal(borrow mut this, n: u64) -> borrow mut TextAppender
 ### TextAppender.signed
 
 ```ceesafe
+@neverPanics
 public fn signed(borrow mut this, n: i64) -> borrow mut TextAppender
 ```
 
@@ -4268,6 +4537,7 @@ public fn signed(borrow mut this, n: i64) -> borrow mut TextAppender
 ### TextAppender.hex
 
 ```ceesafe
+@neverPanics
 public fn hex(borrow mut this, value: u64, minWidth: u32, upper: bool) -> borrow mut TextAppender
 ```
 
@@ -4290,6 +4560,7 @@ public fn padded(
 ### TextAppender.fixed
 
 ```ceesafe
+@neverPanics
 public fn fixed(borrow mut this, value: f64, digits: u32) -> borrow mut TextAppender
 ```
 
@@ -4298,6 +4569,7 @@ public fn fixed(borrow mut this, value: f64, digits: u32) -> borrow mut TextAppe
 ### TextAppender.done
 
 ```ceesafe
+@neverPanics
 public fn done(borrow mut this) -> Result<void, AllocError>
 ```
 
@@ -4314,6 +4586,7 @@ public struct ByteAppend<region r>
 ### ByteAppend.add
 
 ```ceesafe
+@neverPanics
 public fn add(out: borrow mut(r) Vector<u8>) -> ByteAppender<r>
 ```
 
@@ -4329,6 +4602,7 @@ returns the appender, a failed allocation marks it, and `done()` reports it.
 ### ByteAppender.text
 
 ```ceesafe
+@neverPanics
 public fn text(borrow mut this, s: StringView) -> borrow mut ByteAppender
 ```
 
@@ -4337,6 +4611,7 @@ The bytes of `s`.
 ### ByteAppender.char
 
 ```ceesafe
+@neverPanics
 public fn char(borrow mut this, c: u32) -> borrow mut ByteAppender
 ```
 
@@ -4346,6 +4621,7 @@ not a failure.
 ### ByteAppender.number
 
 ```ceesafe
+@neverPanics
 public fn number(borrow mut this, n: u64) -> borrow mut ByteAppender
 ```
 
@@ -4354,6 +4630,7 @@ public fn number(borrow mut this, n: u64) -> borrow mut ByteAppender
 ### ByteAppender.decimal
 
 ```ceesafe
+@neverPanics
 public fn decimal(borrow mut this, n: u64) -> borrow mut ByteAppender
 ```
 
@@ -4362,6 +4639,7 @@ public fn decimal(borrow mut this, n: u64) -> borrow mut ByteAppender
 ### ByteAppender.signed
 
 ```ceesafe
+@neverPanics
 public fn signed(borrow mut this, n: i64) -> borrow mut ByteAppender
 ```
 
@@ -4370,6 +4648,7 @@ public fn signed(borrow mut this, n: i64) -> borrow mut ByteAppender
 ### ByteAppender.hex
 
 ```ceesafe
+@neverPanics
 public fn hex(borrow mut this, value: u64, minWidth: u32, upper: bool) -> borrow mut ByteAppender
 ```
 
@@ -4392,6 +4671,7 @@ public fn padded(
 ### ByteAppender.fixed
 
 ```ceesafe
+@neverPanics
 public fn fixed(borrow mut this, value: f64, digits: u32) -> borrow mut ByteAppender
 ```
 
@@ -4400,6 +4680,7 @@ public fn fixed(borrow mut this, value: f64, digits: u32) -> borrow mut ByteAppe
 ### ByteAppender.done
 
 ```ceesafe
+@neverPanics
 public fn done(borrow mut this) -> Result<void, AllocError>
 ```
 
@@ -4469,6 +4750,7 @@ How a path operation treats symbolic links on the way (ADR 0299 §2.4).
 ### PathOptions.of
 
 ```ceesafe
+@neverPanics
 public fn of() -> PathOptions
 ```
 
@@ -4477,6 +4759,7 @@ Links followed as the operation's own rules say.
 ### PathOptions.noSymbolicLinks
 
 ```ceesafe
+@neverPanics
 public fn noSymbolicLinks(this) -> PathOptions
 ```
 
@@ -4494,6 +4777,7 @@ How `File.openWith` opens (ADR 0299 §2.3): `OpenOptions.of().read()`, `.write()
 ### OpenOptions.of
 
 ```ceesafe
+@neverPanics
 public fn of() -> OpenOptions
 ```
 
@@ -4502,18 +4786,21 @@ No access yet: add `read()`, `write()` or `append()`.
 ### OpenOptions.read
 
 ```ceesafe
+@neverPanics
 public fn read(this) -> OpenOptions
 ```
 
 ### OpenOptions.write
 
 ```ceesafe
+@neverPanics
 public fn write(this) -> OpenOptions
 ```
 
 ### OpenOptions.append
 
 ```ceesafe
+@neverPanics
 public fn append(this) -> OpenOptions
 ```
 
@@ -4522,6 +4809,7 @@ Each write goes to the file's end.
 ### OpenOptions.truncate
 
 ```ceesafe
+@neverPanics
 public fn truncate(this) -> OpenOptions
 ```
 
@@ -4530,6 +4818,7 @@ An existing file is emptied.
 ### OpenOptions.create
 
 ```ceesafe
+@neverPanics
 public fn create(this, mode: u32) -> OpenOptions
 ```
 
@@ -4538,6 +4827,7 @@ A missing file is made, with `mode` (less the process's umask).
 ### OpenOptions.exclusive
 
 ```ceesafe
+@neverPanics
 public fn exclusive(this) -> OpenOptions
 ```
 
@@ -4546,6 +4836,7 @@ With `create`: `AlreadyExists` when the file is there.
 ### OpenOptions.noFollow
 
 ```ceesafe
+@neverPanics
 public fn noFollow(this) -> OpenOptions
 ```
 
@@ -4554,6 +4845,7 @@ A symbolic link as the last name is refused (`IoError.SymbolicLink`).
 ### OpenOptions.noSymbolicLinks
 
 ```ceesafe
+@neverPanics
 public fn noSymbolicLinks(this) -> OpenOptions
 ```
 
@@ -4562,6 +4854,7 @@ A symbolic link anywhere in the path is refused (`IoError.SymbolicLink`); `Unsup
 ### OpenOptions.directory
 
 ```ceesafe
+@neverPanics
 public fn directory(this) -> OpenOptions
 ```
 
@@ -4675,6 +4968,7 @@ streams. At most 16 places.
 ### Handover.create
 
 ```ceesafe
+@neverPanics
 public fn create() -> Handover
 ```
 
@@ -4683,6 +4977,7 @@ A handover of nothing.
 ### Handover.length
 
 ```ceesafe
+@neverPanics
 public fn length(borrow this) -> u32
 ```
 
@@ -4691,6 +4986,7 @@ How many places it has.
 ### Handover.listener
 
 ```ceesafe
+@neverPanics
 public fn listener(borrow mut this, listener: borrow AsyncTcpListener) -> Result<u32, IoError>
 ```
 
@@ -4700,6 +4996,7 @@ Lists a TCP listener: its place. `InvalidInput` past 16 places, or for a listene
 ### Handover.datagrams
 
 ```ceesafe
+@neverPanics
 public fn datagrams(borrow mut this, socket: borrow AsyncUdpSocket) -> Result<u32, IoError>
 ```
 
@@ -4708,6 +5005,7 @@ Lists a UDP socket: its place. `InvalidInput` past 16 places.
 ### Handover.memory
 
 ```ceesafe
+@neverPanics
 public fn memory(borrow mut this, memory: borrow SharedMemory) -> Result<u32, IoError>
 ```
 
@@ -4734,6 +5032,7 @@ it.
 ### Inherited.count
 
 ```ceesafe
+@neverPanics
 public fn count(borrow this) -> u32
 ```
 
@@ -4742,6 +5041,7 @@ How many places there are.
 ### Inherited.kind
 
 ```ceesafe
+@neverPanics
 public fn kind(borrow this, place: u32) -> InheritedKind?
 ```
 
@@ -4751,6 +5051,7 @@ Safety: the runtime writes at most the 16 bytes of `kinds`.
 ### Inherited.listener
 
 ```ceesafe
+@neverPanics
 public fn listener(borrow mut this, place: u32) -> Result<AsyncTcpListener, IoError>
 ```
 
@@ -4759,6 +5060,7 @@ Takes the TCP listener at `place`.
 ### Inherited.datagrams
 
 ```ceesafe
+@neverPanics
 public fn datagrams(borrow mut this, place: u32) -> Result<AsyncUdpSocket, IoError>
 ```
 
@@ -4767,6 +5069,7 @@ Takes the UDP socket at `place`.
 ### Inherited.memory
 
 ```ceesafe
+@neverPanics
 public fn memory(borrow mut this, place: u32) -> Result<SharedMemory, IoError>
 ```
 
@@ -4795,6 +5098,7 @@ let status = Process.runWith("sqlite3", arguments, options)?;
 ### ChildOptions.inherit
 
 ```ceesafe
+@neverPanics
 public fn inherit() -> ChildOptions
 ```
 
@@ -4803,6 +5107,7 @@ The parent's three streams.
 ### ChildOptions.quiet
 
 ```ceesafe
+@neverPanics
 public fn quiet() -> ChildOptions
 ```
 
@@ -4811,6 +5116,7 @@ No input and no output: the null device for all three.
 ### ChildOptions.streams
 
 ```ceesafe
+@neverPanics
 public fn streams(input: ChildStream, output: ChildStream, error: ChildStream) -> ChildOptions
 ```
 
@@ -4819,6 +5125,7 @@ The three streams, each its own, and the parent's environment (ADR 0258: a liter
 ### ChildOptions.setEnvironment
 
 ```ceesafe
+@neverPanics
 public fn setEnvironment(borrow mut this, name: OsStringView, value: OsStringView) -> Result<void, AllocError>
 ```
 
@@ -4828,6 +5135,7 @@ parent gave it. The name is checked when a child starts: empty, with `=` or a ze
 ### ChildOptions.removeEnvironment
 
 ```ceesafe
+@neverPanics
 public fn removeEnvironment(borrow mut this, name: OsStringView) -> Result<void, AllocError>
 ```
 
@@ -4836,6 +5144,7 @@ The child does not have `name`.
 ### ChildOptions.clearEnvironment
 
 ```ceesafe
+@neverPanics
 public fn clearEnvironment(borrow mut this)
 ```
 
@@ -4868,6 +5177,7 @@ ADR 0169). Dropping it neither ends the child nor waits for it: a program that w
 ### ChildProcess.takeInput
 
 ```ceesafe
+@neverPanics
 public fn takeInput(borrow mut this) -> ChildInput?
 ```
 
@@ -4876,6 +5186,7 @@ The child's standard input, when it is piped (ADR 0280): once; null after, or wh
 ### ChildProcess.takeOutput
 
 ```ceesafe
+@neverPanics
 public fn takeOutput(borrow mut this) -> ChildOutput?
 ```
 
@@ -4884,6 +5195,7 @@ The child's standard output, when it is piped: once; null after, or when it is n
 ### ChildProcess.takeErrors
 
 ```ceesafe
+@neverPanics
 public fn takeErrors(borrow mut this) -> ChildOutput?
 ```
 
@@ -4892,6 +5204,7 @@ The child's standard error, when it is piped: once; null after, or when it is no
 ### ChildProcess.id
 
 ```ceesafe
+@neverPanics
 public fn id(borrow this) -> u64
 ```
 
@@ -4900,6 +5213,7 @@ The system's id of the process.
 ### ChildProcess.poll
 
 ```ceesafe
+@neverPanics
 public fn poll(borrow mut this) -> Result<ChildExit?, IoError>
 ```
 
@@ -4909,6 +5223,7 @@ Safety: the handle is the one the runtime gave for this child, which this value 
 ### ChildProcess.wait
 
 ```ceesafe
+@neverPanics
 public fn wait(borrow mut this) -> Result<ChildExit, IoError>
 ```
 
@@ -4918,6 +5233,7 @@ Safety: as `poll`.
 ### ChildProcess.terminate
 
 ```ceesafe
+@neverPanics
 public fn terminate(borrow this) -> Result<void, IoError>
 ```
 
@@ -4929,6 +5245,7 @@ process is not.
 ### ChildProcess.kill
 
 ```ceesafe
+@neverPanics
 public fn kill(borrow this) -> Result<void, IoError>
 ```
 
@@ -4951,12 +5268,15 @@ code writes through `Async.blocking`.
 ### ChildInput.write
 
 ```ceesafe
+@neverPanics(trusted)
 public fn write(borrow mut this, bytes: Slice<u8>) -> Result<void, IoError>
 ```
 
 Writes all of `bytes`, waiting while the pipe is full. `BrokenPipe` once the child no longer reads (it closed
 its input, or ended); no signal is raised.
 Safety: the runtime reads at most the slice's length.
+
+Never panics: each step takes at most the bytes it is given, so `at` is at most the length.
 
 Implements `Writer`.
 
@@ -4975,6 +5295,7 @@ Reading waits for the child to write: async code reads through `Async.blocking`.
 ### ChildOutput.read
 
 ```ceesafe
+@neverPanics
 public fn read(borrow mut this, into: SliceMut<u8>) -> Result<usize, IoError>
 ```
 
@@ -4995,6 +5316,7 @@ The environment the program started with (type-system.md §26.9).
 ### Environment.hostName
 
 ```ceesafe
+@neverPanics
 public fn hostName() -> Result<String, IoError>
 ```
 
@@ -5006,6 +5328,7 @@ Safety: the runtime writes at most the buffer's 4096 bytes, during the call only
 ### Environment.variable
 
 ```ceesafe
+@neverPanics
 public fn variable(name: StringView) -> StringView<static>?
 ```
 
@@ -5018,6 +5341,7 @@ breaks this, as it does in C.
 ### Environment.variableOs
 
 ```ceesafe
+@neverPanics
 public fn variableOs(name: OsStringView) -> OsStringView<static>?
 ```
 
@@ -5029,6 +5353,7 @@ Safety: as `variable`; on Windows the runtime's copy of the environment, made on
 ### Environment.setVariable
 
 ```ceesafe
+@neverPanics
 public fn setVariable(name: OsStringView, value: OsStringView) -> Result<void, IoError>
 ```
 
@@ -5047,6 +5372,7 @@ Safety: the runtime copies both texts, reading at most their lengths, and frees 
 ### Environment.removeVariable
 
 ```ceesafe
+@neverPanics
 public fn removeVariable(name: OsStringView) -> Result<void, IoError>
 ```
 
@@ -5058,6 +5384,7 @@ Safety: the runtime reads at most the name's length, and frees nothing a view ma
 ### Environment.variables
 
 ```ceesafe
+@neverPanics
 public fn variables() -> Result<EnvironmentVariables<static>, IoError>
 ```
 
@@ -5075,6 +5402,7 @@ for (v in Environment.variables()?) {
 ### Environment.variablesOs
 
 ```ceesafe
+@neverPanics
 public fn variablesOs() -> Result<EnvironmentVariablesOs<static>, IoError>
 ```
 
@@ -5115,10 +5443,13 @@ The variables of the environment as text, as they were when listed (`Environment
 ### EnvironmentVariables.next
 
 ```ceesafe
+@neverPanics(trusted)
 fn next(borrow mut this) -> EnvironmentVariable<r>?
 ```
 
 The next variable whose name and value are UTF-8, or null after the last.
+Never panics: `position` is below the length where it is read, and both texts are there where they are
+unwrapped.
 
 Implements `Iterator<EnvironmentVariable<r>>`.
 
@@ -5134,10 +5465,12 @@ The variables of the environment in the system's encoding, as they were when lis
 ### EnvironmentVariablesOs.next
 
 ```ceesafe
+@neverPanics(trusted)
 fn next(borrow mut this) -> EnvironmentVariableOs<r>?
 ```
 
 The next variable, or null after the last.
+Never panics: `position` is below the length where it is read.
 
 Implements `Iterator<EnvironmentVariableOs<r>>`.
 
@@ -5164,6 +5497,7 @@ Limits the system puts on the process (type-system.md §26.12, ADR 0104). Hosted
 ### ProcessLimits.openFiles
 
 ```ceesafe
+@neverPanics
 public fn openFiles() -> Result<OpenFileLimit, IoError>
 ```
 
@@ -5174,6 +5508,7 @@ Safety: the runtime writes the two values during the call only.
 ### ProcessLimits.raiseOpenFiles
 
 ```ceesafe
+@neverPanics
 public fn raiseOpenFiles(to: u64) -> Result<u64, IoError>
 ```
 
@@ -5194,6 +5529,7 @@ How the system backs the process's memory (type-system.md §26.25, ADR 0284). Ho
 ### ProcessMemory.disableTransparentHugePages
 
 ```ceesafe
+@neverPanics
 public fn disableTransparentHugePages() -> Result<bool, IoError>
 ```
 
@@ -5250,6 +5586,7 @@ is this value's drop.
 ### ProcessSignals.poll
 
 ```ceesafe
+@neverPanics
 public fn poll(borrow this) -> ProcessSignal?
 ```
 
@@ -5259,6 +5596,7 @@ it.
 ### ProcessSignals.wait
 
 ```ceesafe
+@neverPanics
 public fn wait(borrow this) -> ProcessSignal
 ```
 
@@ -5267,6 +5605,7 @@ Waits for a request, blocking the thread. In async code use `waitAsync` (N0295).
 ### ProcessSignals.waitAsync
 
 ```ceesafe
+@neverPanics
 public async fn waitAsync(borrow this) -> Result<ProcessSignal, AsyncError>
 ```
 
@@ -5295,6 +5634,7 @@ public struct Directory
 ### Directory.createWith
 
 ```ceesafe
+@neverPanics
 public fn createWith(path: OsStringView, mode: u32) -> Result<void, IoError>
 ```
 
@@ -5304,6 +5644,7 @@ Safety: the runtime reads the path's bytes during the call only.
 ### Directory.createWithOptions
 
 ```ceesafe
+@neverPanics
 public fn createWithOptions(path: OsStringView, mode: u32, options: PathOptions) -> Result<void, IoError>
 ```
 
@@ -5314,6 +5655,7 @@ most the buffers' lengths.
 ### Directory.removeWith
 
 ```ceesafe
+@neverPanics
 public fn removeWith(path: OsStringView, options: PathOptions) -> Result<void, IoError>
 ```
 
@@ -5350,6 +5692,7 @@ Safety: the runtime reads the path's bytes and writes the 64 bytes of the buffer
 ### Directory.create
 
 ```ceesafe
+@neverPanics
 public fn create(path: OsStringView) -> Result<void, IoError>
 ```
 
@@ -5359,6 +5702,7 @@ Safety: the runtime reads the path's bytes during the call only.
 ### Directory.remove
 
 ```ceesafe
+@neverPanics
 public fn remove(path: OsStringView) -> Result<void, IoError>
 ```
 
@@ -5368,6 +5712,7 @@ Safety: the runtime reads the path's bytes during the call only.
 ### Directory.space
 
 ```ceesafe
+@neverPanics
 public fn space(path: OsStringView) -> Result<VolumeSpace, IoError>
 ```
 
@@ -5380,6 +5725,7 @@ Safety: the runtime reads the path's bytes and writes the three values during th
 ### Directory.sync
 
 ```ceesafe
+@neverPanics
 public fn sync(path: OsStringView) -> Result<void, IoError>
 ```
 
@@ -5391,6 +5737,7 @@ Safety: the runtime reads the path's bytes during the call only.
 ### Directory.list
 
 ```ceesafe
+@neverPanics
 public fn list(path: OsStringView) -> Result<Vector<String>, IoError>
 ```
 
@@ -5402,6 +5749,7 @@ reuses the runtime's buffer.
 ### Directory.listOs
 
 ```ceesafe
+@neverPanics
 public fn listOs(path: OsStringView) -> Result<Vector<OsString>, IoError>
 ```
 
@@ -5412,6 +5760,7 @@ reuses the runtime's buffer.
 ### Directory.temporary
 
 ```ceesafe
+@neverPanics
 public fn temporary() -> Result<String, IoError>
 ```
 
@@ -5422,6 +5771,7 @@ Safety: the runtime writes at most the buffer's length.
 ### Directory.appData
 
 ```ceesafe
+@neverPanics
 public fn appData(name: OsStringView) -> Result<String, IoError>
 ```
 
@@ -5435,6 +5785,7 @@ Safety: the runtime reads the name's bytes during the call only, and writes at m
 ### Directory.current
 
 ```ceesafe
+@neverPanics
 public fn current() -> Result<String, IoError>
 ```
 
@@ -5444,6 +5795,7 @@ Safety: the runtime writes at most the buffer's length.
 ### Directory.currentOs
 
 ```ceesafe
+@neverPanics
 public fn currentOs() -> Result<OsString, IoError>
 ```
 
@@ -5461,6 +5813,7 @@ The functions behind `Process.capture` and `File.kind`.
 ### HostServices.capture
 
 ```ceesafe
+@neverPanics
 public fn capture(
     program: OsStringView,
     arguments: borrow Vector<StringView>,
@@ -5476,6 +5829,7 @@ before this returns, so a program that writes much to both cannot block (ADR 002
 ### HostServices.captureOs
 
 ```ceesafe
+@neverPanics
 public fn captureOs(
     program: OsStringView,
     arguments: borrow Vector<OsStringView>,
@@ -5488,6 +5842,7 @@ public fn captureOs(
 ### HostServices.captureWith
 
 ```ceesafe
+@neverPanics
 public fn captureWith(
     program: OsStringView,
     arguments: borrow Vector<StringView>,
@@ -5502,6 +5857,7 @@ environment `options` gives. The streams are capture's own: the options' are not
 ### HostServices.captureWithOs
 
 ```ceesafe
+@neverPanics
 public fn captureWithOs(
     program: OsStringView,
     arguments: borrow Vector<OsStringView>,
@@ -5515,6 +5871,7 @@ public fn captureWithOs(
 ### HostServices.runWith
 
 ```ceesafe
+@neverPanics
 public fn runWith(
     program: OsStringView,
     arguments: borrow Vector<StringView>,
@@ -5528,6 +5885,7 @@ environment. It waits, and returns the exit status, or 128 plus the signal that 
 ### HostServices.runWithOs
 
 ```ceesafe
+@neverPanics
 public fn runWithOs(
     program: OsStringView,
     arguments: borrow Vector<OsStringView>,
@@ -5540,6 +5898,7 @@ public fn runWithOs(
 ### HostServices.spawn
 
 ```ceesafe
+@neverPanics
 public fn spawn(
     program: OsStringView,
     arguments: borrow Vector<StringView>,
@@ -5554,6 +5913,7 @@ environment and the streams `options` gives.
 ### HostServices.spawnOs
 
 ```ceesafe
+@neverPanics
 public fn spawnOs(
     program: OsStringView,
     arguments: borrow Vector<OsStringView>,
@@ -5566,6 +5926,7 @@ public fn spawnOs(
 ### HostServices.spawnWith
 
 ```ceesafe
+@neverPanics
 public fn spawnWith(
     program: OsStringView,
     arguments: borrow Vector<StringView>,
@@ -5580,6 +5941,7 @@ the child has what `handover` lists, which `Process.inherited()` gives it.
 ### HostServices.spawnWithOs
 
 ```ceesafe
+@neverPanics
 public fn spawnWithOs(
     program: OsStringView,
     arguments: borrow Vector<OsStringView>,
@@ -5593,6 +5955,7 @@ public fn spawnWithOs(
 ### HostServices.inherited
 
 ```ceesafe
+@neverPanics
 public fn inherited() -> Inherited
 ```
 
@@ -5602,6 +5965,7 @@ Safety: the runtime writes at most the 16 bytes of `kinds`.
 ### HostServices.id
 
 ```ceesafe
+@neverPanics
 public fn id() -> u64
 ```
 
@@ -5611,6 +5975,7 @@ Safety: the runtime only asks the system.
 ### HostServices.executable
 
 ```ceesafe
+@neverPanics
 public fn executable() -> Result<String, IoError>
 ```
 
@@ -5620,6 +5985,7 @@ Safety: the runtime writes at most the buffer's 4096 bytes.
 ### HostServices.executableOs
 
 ```ceesafe
+@neverPanics
 public fn executableOs() -> Result<OsString, IoError>
 ```
 
@@ -5629,6 +5995,7 @@ Safety: as `executable`.
 ### HostServices.argumentOs
 
 ```ceesafe
+@neverPanics
 public fn argumentOs(index: usize) -> OsStringView<static>?
 ```
 
@@ -5638,6 +6005,7 @@ Safety: the runtime gives a view of the argument it keeps for the process's life
 ### HostServices.kind
 
 ```ceesafe
+@neverPanics
 public fn kind(path: OsStringView) -> Result<PathKind?, IoError>
 ```
 
@@ -5647,6 +6015,7 @@ Safety: the runtime reads the path's bytes during the call only.
 ### HostServices.flush
 
 ```ceesafe
+@neverPanics
 public fn flush()
 ```
 
@@ -5657,6 +6026,7 @@ Safety: the runtime only flushes the C library's standard output.
 ### HostServices.input
 
 ```ceesafe
+@neverPanics
 public fn input() -> StandardInput
 ```
 
@@ -5665,6 +6035,7 @@ public fn input() -> StandardInput
 ### HostServices.output
 
 ```ceesafe
+@neverPanics
 public fn output() -> StandardOutput
 ```
 
@@ -5673,6 +6044,7 @@ public fn output() -> StandardOutput
 ### HostServices.error
 
 ```ceesafe
+@neverPanics
 public fn error() -> StandardError
 ```
 
@@ -5681,6 +6053,7 @@ public fn error() -> StandardError
 ### HostServices.writeErrorBytes
 
 ```ceesafe
+@neverPanics
 public fn writeErrorBytes(bytes: Slice<u8>)
 ```
 
@@ -5690,6 +6063,7 @@ Safety: the runtime reads at most the slice's length, during the call only.
 ### HostServices.isTerminal
 
 ```ceesafe
+@neverPanics
 public fn isTerminal(stream: ConsoleStream) -> bool
 ```
 
@@ -5701,6 +6075,7 @@ Safety: the runtime only asks the system.
 ### HostServices.readLine
 
 ```ceesafe
+@neverPanics(trusted)
 public fn readLine(line: borrow mut String) -> Result<bool, IoError>
 ```
 
@@ -5714,9 +6089,13 @@ Standard input is read a block at a time; `Console.read` takes what a `readLine`
 the two can be mixed.
 Safety: the runtime writes at most the chunk's length, during the call only.
 
+Never panics: the runtime gives at most the 4,096 bytes it is asked for, and `count` is not 0 where the last one
+is read.
+
 ### HostServices.modified
 
 ```ceesafe
+@neverPanics
 public fn modified(path: OsStringView) -> Result<UnixTime, IoError>
 ```
 
@@ -5727,6 +6106,7 @@ Safety: the runtime reads the path's bytes and writes the two values during the 
 ### HostServices.setPermissions
 
 ```ceesafe
+@neverPanics
 public fn setPermissions(path: OsStringView, mode: u32) -> Result<void, IoError>
 ```
 
@@ -5739,6 +6119,7 @@ Safety: the runtime reads the path's bytes during the call only.
 ### HostServices.rename
 
 ```ceesafe
+@neverPanics
 public fn rename(from: OsStringView, to: OsStringView) -> Result<void, IoError>
 ```
 
@@ -5750,6 +6131,7 @@ Safety: the runtime reads both paths' bytes during the call only.
 ### HostServices.link
 
 ```ceesafe
+@neverPanics
 public fn link(existing: StringView, new: StringView) -> Result<void, IoError>
 ```
 
@@ -5764,6 +6146,7 @@ Safety: the runtime reads both paths' bytes during the call only.
 ### HostServices.clone
 
 ```ceesafe
+@neverPanics
 public fn clone(from: StringView, to: StringView) -> Result<void, IoError>
 ```
 
@@ -5777,6 +6160,7 @@ Safety: the runtime reads both paths' bytes during the call only.
 ### HostServices.copy
 
 ```ceesafe
+@neverPanics
 public fn copy(from: StringView, to: StringView) -> Result<u64, IoError>
 ```
 
@@ -5789,6 +6173,7 @@ Safety: the runtime reads both paths' bytes and writes the count during the call
 ### HostServices.status
 
 ```ceesafe
+@neverPanics
 public fn status(path: OsStringView) -> Result<FileStatus, IoError>
 ```
 
@@ -5798,6 +6183,7 @@ Safety: the runtime reads the path's bytes and writes the 136 bytes of the buffe
 ### HostServices.linkStatus
 
 ```ceesafe
+@neverPanics
 public fn linkStatus(path: OsStringView) -> Result<FileStatus, IoError>
 ```
 
@@ -5806,6 +6192,7 @@ public fn linkStatus(path: OsStringView) -> Result<FileStatus, IoError>
 ### HostServices.statusWith
 
 ```ceesafe
+@neverPanics
 public fn statusWith(path: OsStringView, options: PathOptions) -> Result<FileStatus, IoError>
 ```
 
@@ -5815,6 +6202,7 @@ included: a link there is `SymbolicLink` (ADR 0299 §2.4).
 ### HostServices.linkStatusWith
 
 ```ceesafe
+@neverPanics
 public fn linkStatusWith(path: OsStringView, options: PathOptions) -> Result<FileStatus, IoError>
 ```
 
@@ -5823,6 +6211,7 @@ public fn linkStatusWith(path: OsStringView, options: PathOptions) -> Result<Fil
 ### HostServices.createSymbolicLink
 
 ```ceesafe
+@neverPanics
 public fn createSymbolicLink(target: OsStringView, path: OsStringView) -> Result<void, IoError>
 ```
 
@@ -5832,6 +6221,7 @@ Safety: the runtime reads both texts' bytes during the call only.
 ### HostServices.createSymbolicLinkWith
 
 ```ceesafe
+@neverPanics
 public fn createSymbolicLinkWith(
     target: OsStringView,
     path: OsStringView,
@@ -5846,6 +6236,7 @@ most the buffers' lengths.
 ### HostServices.readSymbolicLink
 
 ```ceesafe
+@neverPanics
 public fn readSymbolicLink(path: OsStringView) -> Result<OsString, IoError>
 ```
 
@@ -5854,6 +6245,7 @@ public fn readSymbolicLink(path: OsStringView) -> Result<OsString, IoError>
 ### HostServices.readSymbolicLinkWith
 
 ```ceesafe
+@neverPanics
 public fn readSymbolicLinkWith(path: OsStringView, options: PathOptions) -> Result<OsString, IoError>
 ```
 
@@ -5863,6 +6255,7 @@ Safety: the runtime writes at most the vector's length and says the length it ne
 ### HostServices.setOwner
 
 ```ceesafe
+@neverPanics
 public fn setOwner(path: OsStringView, user: u32?, group: u32?, follow: bool) -> Result<void, IoError>
 ```
 
@@ -5872,6 +6265,7 @@ changes a link itself (`lchown`). The system decides who may (`PermissionDenied`
 ### HostServices.setOwnerWith
 
 ```ceesafe
+@neverPanics
 public fn setOwnerWith(
     path: OsStringView,
     user: u32?,
@@ -5885,6 +6279,7 @@ public fn setOwnerWith(
 ### HostServices.setTimes
 
 ```ceesafe
+@neverPanics
 public fn setTimes(
     path: OsStringView,
     accessed: FileTime,
@@ -5900,6 +6295,7 @@ most the buffers' lengths.
 ### HostServices.setTimesWith
 
 ```ceesafe
+@neverPanics
 public fn setTimesWith(
     path: OsStringView,
     accessed: FileTime,
@@ -5913,6 +6309,7 @@ public fn setTimesWith(
 ### HostServices.setLinkPermissions
 
 ```ceesafe
+@neverPanics
 public fn setLinkPermissions(path: OsStringView, mode: u32) -> Result<void, IoError>
 ```
 
@@ -5922,6 +6319,7 @@ Linux changes none: `Unsupported` for a link there.
 ### HostServices.setLinkPermissionsWith
 
 ```ceesafe
+@neverPanics
 public fn setLinkPermissionsWith(path: OsStringView, mode: u32, options: PathOptions) -> Result<void, IoError>
 ```
 
@@ -5932,6 +6330,7 @@ most the buffers' lengths.
 ### HostServices.removeWith
 
 ```ceesafe
+@neverPanics
 public fn removeWith(path: OsStringView, options: PathOptions) -> Result<void, IoError>
 ```
 
@@ -5942,6 +6341,7 @@ most the buffers' lengths.
 ### HostServices.renameWith
 
 ```ceesafe
+@neverPanics
 public fn renameWith(from: OsStringView, to: OsStringView, options: PathOptions) -> Result<void, IoError>
 ```
 
@@ -5952,6 +6352,7 @@ most the buffers' lengths.
 ### HostServices.linkWith
 
 ```ceesafe
+@neverPanics
 public fn linkWith(existing: OsStringView, new: OsStringView, options: PathOptions) -> Result<void, IoError>
 ```
 
@@ -5963,6 +6364,7 @@ most the buffers' lengths.
 ### HostServices.openWith
 
 ```ceesafe
+@neverPanics
 public fn openWith(path: OsStringView, options: OpenOptions) -> Result<File, IoError>
 ```
 
@@ -5981,6 +6383,7 @@ checker's names for FileMetadata.modified(f) and FileMetadata.kind(f).
 ### FileMetadata.modified
 
 ```ceesafe
+@neverPanics
 public fn modified(file: borrow File) -> Result<UnixTime, IoError>
 ```
 
@@ -5991,6 +6394,7 @@ Safety: the runtime reads the file's descriptor and writes the two values during
 ### FileMetadata.kind
 
 ```ceesafe
+@neverPanics
 public fn kind(file: borrow File) -> Result<PathKind, IoError>
 ```
 
@@ -6001,6 +6405,7 @@ Safety: the runtime reads the file's descriptor during the call only.
 ### FileMetadata.status
 
 ```ceesafe
+@neverPanics
 public fn status(file: borrow File) -> Result<FileStatus, IoError>
 ```
 
@@ -6010,6 +6415,7 @@ Safety: the runtime reads the file's descriptor and writes the 136 bytes of the 
 ### FileMetadata.setTimes
 
 ```ceesafe
+@neverPanics
 public fn setTimes(file: borrow File, accessed: FileTime, modified: FileTime) -> Result<void, IoError>
 ```
 
@@ -6115,10 +6521,12 @@ A time zone's abbreviation (ADR 0351): at most 15 bytes of printable ASCII, a va
 ### ZoneName.view
 
 ```ceesafe
+@neverPanics(trusted)
 public fn view(borrow this) -> StringView
 ```
 
 The abbreviation, `EST` or `+03`.
+Never panics: `length` is at most 15: `Clock.localZoneName` and `ofOffset`, which make the names, write no more.
 
 ### ZoneName.ofOffset
 
@@ -6154,6 +6562,7 @@ The milliseconds since 1970, rounded toward minus infinity (the nanoseconds are 
 ### UnixTime.compare
 
 ```ceesafe
+@neverPanics
 public fn compare(borrow this, other: UnixTime) -> i32
 ```
 
@@ -6279,6 +6688,7 @@ A zone whose offset never changes: UTC, or `+03:00` (ADR 0390 §2.6).
 ### FixedZone.utc
 
 ```ceesafe
+@neverPanics
 public fn utc() -> FixedZone
 ```
 
@@ -6287,6 +6697,7 @@ UTC, offset 0.
 ### FixedZone.of
 
 ```ceesafe
+@neverPanics
 public fn of(seconds: i32) -> FixedZone?
 ```
 
@@ -6295,6 +6706,7 @@ public fn of(seconds: i32) -> FixedZone?
 ### FixedZone.offsetSeconds
 
 ```ceesafe
+@neverPanics
 public fn offsetSeconds(borrow this) -> i32
 ```
 
@@ -6303,6 +6715,7 @@ Its offset, in seconds east of UTC.
 ### FixedZone.offsetAt
 
 ```ceesafe
+@neverPanics
 fn offsetAt(borrow this, at: UnixTime) -> i32
 ```
 
@@ -6325,6 +6738,7 @@ The system's time zone, as `Clock.localOffset` reads it (ADR 0390 §2.6): UTC in
 ### SystemZone.create
 
 ```ceesafe
+@neverPanics
 public fn create() -> SystemZone
 ```
 
@@ -6333,6 +6747,7 @@ The system's zone.
 ### SystemZone.offsetAt
 
 ```ceesafe
+@neverPanics
 fn offsetAt(borrow this, at: UnixTime) -> i32
 ```
 
@@ -6351,6 +6766,7 @@ clock, so its runs stay reproducible.
 ### Clock.now
 
 ```ceesafe
+@neverPanics
 public fn now() -> UnixTime
 ```
 
@@ -6384,6 +6800,7 @@ Now at the system's local offset (ADR 0390 §2.5). Panics as `utcNow`.
 ### Clock.set
 
 ```ceesafe
+@neverPanics
 public fn set(at: UnixTime) -> Result<void, IoError>
 ```
 
@@ -6397,6 +6814,7 @@ Safety: the runtime takes the two values alone.
 ### Clock.localOffset
 
 ```ceesafe
+@neverPanics
 public fn localOffset(at: UnixTime) -> i32
 ```
 
@@ -6421,6 +6839,7 @@ Safety: the runtime writes at most `room` bytes to the name's own array and only
 ### Clock.monotonicNanos
 
 ```ceesafe
+@neverPanics
 public fn monotonicNanos() -> u64
 ```
 
@@ -6445,6 +6864,7 @@ its runs stay reproducible: its bytes are not secret.
 ### Random.fill
 
 ```ceesafe
+@neverPanics
 public fn fill(into: SliceMut<u8>) -> Result<void, IoError>
 ```
 
@@ -6456,6 +6876,7 @@ Safety: the runtime writes at most the slice's length, during the call only.
 ### Random.below
 
 ```ceesafe
+@neverPanics
 public fn below(n: u64) -> Result<u64, IoError>
 ```
 
@@ -6485,6 +6906,7 @@ public struct Isolation
 ### Isolation.report
 
 ```ceesafe
+@neverPanics
 public fn report() -> IsolationReport
 ```
 
@@ -6494,6 +6916,7 @@ Safety: the runtime writes the two words of `out`.
 ### Isolation.watch
 
 ```ceesafe
+@neverPanics
 public fn watch<E: Copy>(set: borrow TaskSet<E>, crashes: borrow Channel<TaskCrash>) -> bool
 ```
 
@@ -6505,6 +6928,7 @@ Safety: the runtime takes a count of the channel, which it gives back when the s
 ### Isolation.given
 
 ```ceesafe
+@neverPanics
 public fn given(task: u64, bytes: u64)
 ```
 
@@ -7350,6 +7774,7 @@ atomic against another process.
 ### SharedMapping.mapShared
 
 ```ceesafe
+@neverPanics
 public fn mapShared(file: borrow File, offset: u64, length: usize) -> Result<SharedMapping, IoError>
 ```
 
@@ -7480,6 +7905,7 @@ Safety: as load32.
 ### SharedMapping.fence
 
 ```ceesafe
+@neverPanics
 public fn fence()
 ```
 
@@ -7490,6 +7916,7 @@ Safety: the runtime only orders memory.
 ### SharedMapping.sync
 
 ```ceesafe
+@neverPanics
 public fn sync(borrow this) -> Result<void, IoError>
 ```
 
@@ -7500,6 +7927,7 @@ Safety: the runtime is given what it mapped.
 ### SharedMapping.length
 
 ```ceesafe
+@neverPanics
 fn length(borrow this) -> usize
 ```
 
@@ -7508,6 +7936,7 @@ Its length in bytes.
 ### SharedMapping.offset
 
 ```ceesafe
+@neverPanics
 fn offset(borrow this) -> u64
 ```
 
@@ -7577,6 +8006,7 @@ the new end, as for `SharedMapping`. Under `ceesafec run --interp` it is modelle
 ### ReadOnlyMapping.mapSharedReadOnly
 
 ```ceesafe
+@neverPanics
 public fn mapSharedReadOnly(file: borrow File, offset: u64, length: usize) -> Result<ReadOnlyMapping, IoError>
 ```
 
@@ -7589,6 +8019,7 @@ Safety: the runtime reads the file's descriptor during the call, and writes the 
 ### ReadOnlyMapping.length
 
 ```ceesafe
+@neverPanics
 fn length(borrow this) -> usize
 ```
 
@@ -7597,6 +8028,7 @@ Its length in bytes.
 ### ReadOnlyMapping.offset
 
 ```ceesafe
+@neverPanics
 fn offset(borrow this) -> u64
 ```
 
@@ -7692,30 +8124,35 @@ An IPv4 or IPv6 endpoint: the address bytes in network order and the port; an IP
 ### SocketAddress.port
 
 ```ceesafe
+@neverPanics
 fn port(borrow this) -> u16
 ```
 
 ### SocketAddress.withPort
 
 ```ceesafe
+@neverPanics
 fn withPort(borrow this, p: u16) -> SocketAddress
 ```
 
 ### SocketAddress.isLoopback
 
 ```ceesafe
+@neverPanics
 fn isLoopback(borrow this) -> bool
 ```
 
 ### SocketAddress.isUnspecified
 
 ```ceesafe
+@neverPanics
 fn isUnspecified(borrow this) -> bool
 ```
 
 ### SocketAddress.write
 
 ```ceesafe
+@neverPanics
 fn write(borrow this, w: borrow mut TextWriter)
 ```
 
@@ -7747,15 +8184,19 @@ type-system.md §15.1, so they are here.)
 ### SocketAddresses.parse
 
 ```ceesafe
+@neverPanics(trusted)
 public fn parse(text: StringView) -> SocketAddress?
 ```
 
 `a.b.c.d:port`, `[v6]:port` or `[v6%zone]:port`, where the zone is a number or an interface's name; null if
 the text is not one.
+Never panics: `close` and `colon` are the indexes of bytes that are there, and so is the byte after `close`; a
+port has at most five digits.
 
 ### SocketAddresses.parseIp
 
 ```ceesafe
+@neverPanics
 public fn parseIp(text: StringView, port: u16) -> SocketAddress?
 ```
 
@@ -7765,24 +8206,28 @@ one.
 ### SocketAddresses.v4Any
 
 ```ceesafe
+@neverPanics
 public fn v4Any(port: u16) -> SocketAddress
 ```
 
 ### SocketAddresses.v6Any
 
 ```ceesafe
+@neverPanics
 public fn v6Any(port: u16) -> SocketAddress
 ```
 
 ### SocketAddresses.v4Loopback
 
 ```ceesafe
+@neverPanics
 public fn v4Loopback(port: u16) -> SocketAddress
 ```
 
 ### SocketAddresses.v6Loopback
 
 ```ceesafe
+@neverPanics
 public fn v6Loopback(port: u16) -> SocketAddress
 ```
 
@@ -7803,6 +8248,7 @@ the runtime always did), no port sharing, and dual stack for an IPv6 address.
 ### ListenOptions.defaults
 
 ```ceesafe
+@neverPanics
 public fn defaults() -> ListenOptions
 ```
 
@@ -7819,6 +8265,7 @@ an array element: `IoParts.of(head).then(body)`. Empty parts are allowed and sen
 ### IoParts.of
 
 ```ceesafe
+@neverPanics
 public fn of(part: Slice<r, u8>) -> IoParts<r>
 ```
 
@@ -7827,6 +8274,7 @@ One part.
 ### IoParts.then
 
 ```ceesafe
+@neverPanics
 public fn then(this, part: Slice<r, u8>) -> IoParts<r>?
 ```
 
@@ -7835,6 +8283,7 @@ These parts and `part` after them, or null when there are eight already.
 ### IoParts.count
 
 ```ceesafe
+@neverPanics
 public fn count(borrow this) -> u32
 ```
 
@@ -7843,6 +8292,7 @@ How many parts (0 to 8; 0 only from `after`).
 ### IoParts.part
 
 ```ceesafe
+@neverPanics
 public fn part(this, i: u32) -> Slice<r, u8>
 ```
 
@@ -7859,11 +8309,13 @@ The number of bytes in every part.
 ### IoParts.after
 
 ```ceesafe
+@neverPanics(trusted)
 public fn after(this, skip: usize) -> IoParts<r>
 ```
 
 The bytes after the first `skip`, as parts: whole parts dropped, the part where byte `skip` falls cut. Empty
 (no parts) from `totalLength()` on. What a write loop sends after a partial send.
+Never panics: `left` is below the length of part `k` where it cuts it, or 0, and `k` is at most the eight parts.
 
 ## struct IoList
 
@@ -7879,6 +8331,7 @@ nothing. `AsyncTcpStream.writeList` sends it; one step gives the kernel at most 
 ### IoList.create
 
 ```ceesafe
+@neverPanics
 public fn create() -> IoList<r>
 ```
 
@@ -7888,6 +8341,7 @@ An empty list. It allocates on its first `push`.
 
 ```ceesafe
 @effects(alloc)
+@neverPanics
 public fn push(borrow mut this, part: Slice<r, u8>) -> Result<void, AllocError>
 ```
 
@@ -7897,6 +8351,7 @@ Adds `part` after the others.
 
 ```ceesafe
 @effects(alloc)
+@neverPanics
 public fn pushParts(borrow mut this, parts: IoParts<r>) -> Result<void, AllocError>
 ```
 
@@ -7905,6 +8360,7 @@ Adds every part of `parts` after the others.
 ### IoList.count
 
 ```ceesafe
+@neverPanics
 public fn count(borrow this) -> u32
 ```
 
@@ -7913,12 +8369,15 @@ How many parts.
 ### IoList.part
 
 ```ceesafe
+@neverPanics(trusted)
 public fn part(borrow this, i: u32) -> Slice<r, u8>
 ```
 
 Part `i` (from 0); empty past the last.
 Safety: the address and length are a part's, pushed as a `Slice<r, u8>`; the region keeps its buffer borrowed,
 so the bytes are still there and unchanged.
+
+Never panics: `at` is twice a u32, and both words are there: that is compared first.
 
 ### IoList.totalLength
 
@@ -7931,6 +8390,7 @@ The number of bytes in every part.
 ### IoList.clear
 
 ```ceesafe
+@neverPanics
 public fn clear(borrow mut this)
 ```
 
@@ -7956,6 +8416,7 @@ an IPv6 address.
 ### UdpOptions.defaults
 
 ```ceesafe
+@neverPanics
 public fn defaults() -> UdpOptions
 ```
 
@@ -8027,6 +8488,7 @@ Name resolution for tasks (ADR 0048).
 ### AsyncDns.resolve
 
 ```ceesafe
+@neverPanics
 public async fn resolve(host: StringView, port: u16) -> Result<Vector<SocketAddress>, AsyncError>
 ```
 
@@ -8166,6 +8628,7 @@ and consistent: `a.compareKey(b)` is negative, zero or positive as `b.compareKey
 ## fn deriveCompare
 
 ```ceesafe
+@neverPanics
 public fn deriveCompare<K: OrderKey<K>>(a: borrow K, b: borrow K) -> i32
 ```
 
@@ -8198,6 +8661,7 @@ allocates; a failed `put` leaves the map as it was.
 ### OrderedMap.create
 
 ```ceesafe
+@neverPanics
 public fn create() -> OrderedMap<K, V>
 ```
 
@@ -8206,6 +8670,7 @@ An empty map. It allocates nothing until the first put.
 ### OrderedMap.length
 
 ```ceesafe
+@neverPanics
 public fn length(borrow this) -> usize
 ```
 
@@ -8214,6 +8679,7 @@ How many entries.
 ### OrderedMap.isEmpty
 
 ```ceesafe
+@neverPanics
 public fn isEmpty(borrow this) -> bool
 ```
 
@@ -8222,22 +8688,27 @@ Whether there are none.
 ### OrderedMap.get
 
 ```ceesafe
+@neverPanics(trusted)
 public fn get(borrow this, key: borrow K) -> borrow(this) V?
 ```
 
 The value of `key`, if it is there.
+Never panics: `find` gives the place of an entry that is there.
 
 ### OrderedMap.getMut
 
 ```ceesafe
+@neverPanics(trusted)
 public fn getMut(borrow mut this, key: borrow K) -> borrow mut(this) V?
 ```
 
 The same, to change it. Changing a value does not change the map's version.
+Never panics: `find` gives the place of an entry that is there.
 
 ### OrderedMap.contains
 
 ```ceesafe
+@neverPanics
 public fn contains(borrow this, key: borrow K) -> bool
 ```
 
@@ -8264,6 +8735,7 @@ sibling or else merging (CLRS's B-TREE-DELETE), so the tree stays balanced. Noth
 ### OrderedMap.clear
 
 ```ceesafe
+@neverPanics
 public fn clear(borrow mut this)
 ```
 
@@ -8272,34 +8744,43 @@ Takes every entry out and frees the nodes.
 ### OrderedMap.first
 
 ```ceesafe
+@neverPanics(trusted)
 public fn first(borrow this) -> OrderedCursor?
 ```
 
 The least entry, or null if the map is empty.
+Never panics: the map has an entry, so its root is there, and a node that is not a leaf has a child.
 
 ### OrderedMap.last
 
 ```ceesafe
+@neverPanics(trusted)
 public fn last(borrow this) -> OrderedCursor?
 ```
 
 The greatest entry, or null if the map is empty.
+Never panics: the map has an entry, so its root is there; a node that is not a leaf has a child, and a leaf of a
+map that is not empty has a key.
 
 ### OrderedMap.seek
 
 ```ceesafe
+@neverPanics(trusted)
 public fn seek(borrow this, key: borrow K) -> OrderedCursor?
 ```
 
 The first entry whose key is not before `key`, or null if there is none.
+Never panics: as for `find`.
 
 ### OrderedMap.seekAfter
 
 ```ceesafe
+@neverPanics(trusted)
 public fn seekAfter(borrow this, key: borrow K) -> OrderedCursor?
 ```
 
 The first entry whose key comes after `key`, or null if there is none.
+Never panics: as for `find`: `upperBound` too gives at most the number of keys.
 
 ### OrderedMap.next
 
@@ -8662,6 +9143,7 @@ files in that folder instead, natively on every system, for tests. Under `ceesaf
 ### Secrets.valueLimit
 
 ```ceesafe
+@neverPanics
 public fn valueLimit() -> usize
 ```
 
@@ -8844,6 +9326,7 @@ program picks one that is its own, with `Process.id()` in it. Hosted, on Linux, 
 ### SharedMemory.create
 
 ```ceesafe
+@neverPanics
 public fn create(name: StringView, bytes: usize) -> Result<SharedMemory, IoError>
 ```
 
@@ -8853,6 +9336,7 @@ Makes memory of at least `bytes` bytes, zeroed, under `name`. `AlreadyExists` if
 ### SharedMemory.anonymous
 
 ```ceesafe
+@neverPanics
 public fn anonymous(bytes: usize) -> Result<SharedMemory, IoError>
 ```
 
@@ -8863,6 +9347,7 @@ Safety: the runtime writes the three words of `out`.
 ### SharedMemory.open
 
 ```ceesafe
+@neverPanics
 public fn open(name: StringView) -> Result<SharedMemory, IoError>
 ```
 
@@ -8871,6 +9356,7 @@ Maps the memory made under `name`, all of it. `NotFound` if there is none.
 ### SharedMemory.remove
 
 ```ceesafe
+@neverPanics
 public fn remove(name: StringView) -> Result<void, IoError>
 ```
 
@@ -8881,6 +9367,7 @@ Safety: the runtime reads the name during the call.
 ### SharedMemory.length
 
 ```ceesafe
+@neverPanics
 public fn length(borrow this) -> usize
 ```
 
@@ -8889,6 +9376,7 @@ Its size in bytes: what `create` was asked for, rounded up to the system's pages
 ### SharedMemory.words
 
 ```ceesafe
+@neverPanics
 public fn words(borrow this) -> usize
 ```
 
@@ -8907,6 +9395,7 @@ a page) and is only ever read and written as an atomic through this function.
 ### SharedMemory.address
 
 ```ceesafe
+@neverPanics
 public fn address(borrow this) -> *mut u8
 ```
 
@@ -8925,6 +9414,7 @@ input as `Console.read` does.
 ### StandardInput.read
 
 ```ceesafe
+@neverPanics
 fn read(borrow mut this, into: SliceMut<u8>) -> Result<usize, IoError>
 ```
 
@@ -8942,12 +9432,14 @@ its order with `Console.write`, and `flush` is `Console.flush()`.
 ### StandardOutput.write
 
 ```ceesafe
+@neverPanics
 fn write(borrow mut this, bytes: Slice<u8>) -> Result<void, IoError>
 ```
 
 ### StandardOutput.flush
 
 ```ceesafe
+@neverPanics
 fn flush(borrow mut this) -> Result<void, IoError>
 ```
 
@@ -8965,6 +9457,7 @@ Standard error as a `Writer`: `Console.error()`. It holds nothing, so any number
 ### StandardError.write
 
 ```ceesafe
+@neverPanics
 fn write(borrow mut this, bytes: Slice<u8>) -> Result<void, IoError>
 ```
 
@@ -8982,6 +9475,7 @@ error for `formatError` and `formatErrorLine`, written as `Console.write` and `C
 ### ConsoleText.output
 
 ```ceesafe
+@neverPanics
 public fn output() -> ConsoleText
 ```
 
@@ -8990,6 +9484,7 @@ Standard output.
 ### ConsoleText.errors
 
 ```ceesafe
+@neverPanics
 public fn errors() -> ConsoleText
 ```
 
@@ -8998,6 +9493,7 @@ Standard error.
 ### ConsoleText.end
 
 ```ceesafe
+@neverPanics
 public fn end(this)
 ```
 
@@ -9006,6 +9502,7 @@ The end of one `format`: nothing is held.
 ### ConsoleText.put
 
 ```ceesafe
+@neverPanics
 fn put(borrow mut this, text: StringView)
 ```
 
@@ -9023,6 +9520,7 @@ ThreadServices.sleep(ms), as `Console.flush()` is HostServices.flush().
 ### ThreadServices.sleep
 
 ```ceesafe
+@neverPanics
 public fn sleep(ms: u64)
 ```
 
@@ -9033,6 +9531,7 @@ Safety: the runtime only waits.
 ### ThreadServices.cpuCount
 
 ```ceesafe
+@neverPanics
 public fn cpuCount() -> u32
 ```
 
@@ -9056,6 +9555,7 @@ Mutual exclusion: the data is reached only through a guard, which one thread hol
 ### Mutex.create
 
 ```ceesafe
+@neverPanics
 public fn create(data: T) -> Result<Mutex<T>, AllocError>
 ```
 
@@ -9066,6 +9566,7 @@ Safety: a null lock is reported, never stored.
 
 ```ceesafe
 @constant
+@neverPanics
 public fn constant(data: T) -> Mutex<T>
 ```
 
@@ -9126,6 +9627,7 @@ Holding a Mutex: `data()` lends the protected value; dropping the guard unlocks.
 ### MutexGuard.data
 
 ```ceesafe
+@neverPanics
 public fn data(borrow mut this) -> borrow mut T
 ```
 
@@ -9135,6 +9637,7 @@ guard's drop (a RawCell's contents may change while the mutex is shared, §41.1)
 ### MutexGuard.poisoned
 
 ```ceesafe
+@neverPanics
 public fn poisoned(borrow this) -> bool
 ```
 
@@ -9143,6 +9646,7 @@ Whether an isolated task that held the lock trapped, and nothing has healed it s
 ### MutexGuard.heal
 
 ```ceesafe
+@neverPanics
 public fn heal(borrow this)
 ```
 
@@ -9163,6 +9667,7 @@ Shared ownership across threads: each clone is an owner, and the last owner's dr
 ### Arc.create
 
 ```ceesafe
+@neverPanics
 public fn create(value: T) -> Result<Arc<T>, AllocError>
 ```
 
@@ -9171,6 +9676,7 @@ Safety: the pointer comes from Box.intoRaw and is given back once, by the last o
 ### Arc.clone
 
 ```ceesafe
+@neverPanics
 public fn clone(borrow this) -> Arc<T>
 ```
 
@@ -9180,6 +9686,7 @@ Safety: this owner keeps the value alive while the count is raised.
 ### Arc.get
 
 ```ceesafe
+@neverPanics
 public fn get(borrow this) -> borrow T
 ```
 
@@ -9189,6 +9696,7 @@ Safety: the value lives while any owner does; T is Share, so shared references t
 ### Arc.getMut
 
 ```ceesafe
+@neverPanics
 public fn getMut(borrow mut this) -> (borrow mut T)?
 ```
 
@@ -9225,6 +9733,7 @@ The state is one byte: 0 empty, 1 the initialiser is running, 2 full.
 ### OnceLock.create
 
 ```ceesafe
+@neverPanics
 public fn create() -> OnceLock<T>
 ```
 
@@ -9234,6 +9743,7 @@ An empty cell.
 
 ```ceesafe
 @constant
+@neverPanics
 public fn constant() -> OnceLock<T>
 ```
 
@@ -9243,6 +9753,7 @@ OnceLock<Config>.constant();`, filled once with `getOrInit` or `tryInit`.
 ### OnceLock.get
 
 ```ceesafe
+@neverPanics
 public fn get(borrow this) -> borrow T?
 ```
 
@@ -9275,6 +9786,7 @@ Safety: as getOrInit.
 ### OnceLock.set
 
 ```ceesafe
+@neverPanics
 public fn set(borrow this, value: T) -> Result<void, T>
 ```
 
@@ -9284,6 +9796,7 @@ Safety: as getOrInit.
 ### OnceLock.getMut
 
 ```ceesafe
+@neverPanics
 public fn getMut(borrow mut this) -> (borrow mut T)?
 ```
 
@@ -9292,6 +9805,7 @@ The value, for as long as the cell is borrowed exclusively; null while the cell 
 ### OnceLock.take
 
 ```ceesafe
+@neverPanics
 public fn take(borrow mut this) -> T?
 ```
 
@@ -9301,6 +9815,7 @@ Safety: the contents are read out and null written in their place, so they have 
 ### OnceLock.intoInner
 
 ```ceesafe
+@neverPanics
 public fn intoInner(this) -> T?
 ```
 
@@ -9345,6 +9860,7 @@ A body that is a block and returns `Ok()` names the result type, which its `retu
 
 ```ceesafe
 @constant
+@neverPanics
 public fn create() -> TaskLocal<T>
 ```
 
@@ -9354,6 +9870,7 @@ A key, in a static's initialiser too: `static USER: TaskLocal<User> = TaskLocal<
 
 ```ceesafe
 @effectsOf(body)
+@neverPanics
 public fn scope<R>(borrow this, value: T, body: borrow mut fn() -> R) -> R
 ```
 
@@ -9366,6 +9883,7 @@ is restored to what it was before it does, so nothing reaches them afterwards.
 
 ```ceesafe
 @effectsOf(f)
+@neverPanics
 public fn with<R>(borrow this, f: borrow mut fn(borrow T) -> R) -> R?
 ```
 
@@ -9379,6 +9897,7 @@ bound it returns only after everything that can reach the list.
 ### TaskLocal.isSet
 
 ```ceesafe
+@neverPanics
 public fn isSet(borrow this) -> bool
 ```
 
@@ -9387,6 +9906,7 @@ Whether a value is bound to this key here.
 ### TaskLocal.get
 
 ```ceesafe
+@neverPanics
 public fn get(borrow this) -> T?
 ```
 
@@ -9405,6 +9925,7 @@ free. A test then asks whether a secret was left behind.
 ### Testing.freedHolds
 
 ```ceesafe
+@neverPanics
 public fn freedHolds(pattern: Slice<u8>) -> bool
 ```
 
@@ -9426,6 +9947,7 @@ shows it with the test's name.
 ### TestFailure.create
 
 ```ceesafe
+@neverPanics
 public fn create(message: StringView) -> TestFailure
 ```
 
@@ -9443,6 +9965,7 @@ The checks of a test (ADR 0049 §3.2): each is `Ok` when it holds, and otherwise
 ### Check.isTrue
 
 ```ceesafe
+@neverPanics
 public fn isTrue(condition: bool, what: StringView) -> Result<void, TestFailure>
 ```
 
@@ -9451,6 +9974,7 @@ public fn isTrue(condition: bool, what: StringView) -> Result<void, TestFailure>
 ### Check.isFalse
 
 ```ceesafe
+@neverPanics
 public fn isFalse(condition: bool, what: StringView) -> Result<void, TestFailure>
 ```
 
@@ -9459,6 +9983,7 @@ public fn isFalse(condition: bool, what: StringView) -> Result<void, TestFailure
 ### Check.equalU64
 
 ```ceesafe
+@neverPanics
 public fn equalU64(expected: u64, actual: u64) -> Result<void, TestFailure>
 ```
 
@@ -9467,6 +9992,7 @@ public fn equalU64(expected: u64, actual: u64) -> Result<void, TestFailure>
 ### Check.equalI64
 
 ```ceesafe
+@neverPanics
 public fn equalI64(expected: i64, actual: i64) -> Result<void, TestFailure>
 ```
 
@@ -9475,6 +10001,7 @@ public fn equalI64(expected: i64, actual: i64) -> Result<void, TestFailure>
 ### Check.equalText
 
 ```ceesafe
+@neverPanics
 public fn equalText(expected: StringView, actual: StringView) -> Result<void, TestFailure>
 ```
 
@@ -9483,6 +10010,7 @@ public fn equalText(expected: StringView, actual: StringView) -> Result<void, Te
 ### Check.equalTextOf
 
 ```ceesafe
+@neverPanics
 public fn equalTextOf<E: TextView, A: TextView>(expected: E, actual: A) -> Result<void, TestFailure>
 ```
 
@@ -9493,6 +10021,7 @@ its bytes past ASCII written `\xHH`.
 ### Check.equalBytes
 
 ```ceesafe
+@neverPanics
 public fn equalBytes(expected: Slice<u8>, actual: Slice<u8>) -> Result<void, TestFailure>
 ```
 
@@ -9501,6 +10030,7 @@ public fn equalBytes(expected: Slice<u8>, actual: Slice<u8>) -> Result<void, Tes
 ### Check.fail
 
 ```ceesafe
+@neverPanics
 public fn fail(message: StringView) -> Result<void, TestFailure>
 ```
 
@@ -9518,6 +10048,7 @@ The checks of a `Result` (ADR 0049 §3.2), a generic struct's since a method dec
 ### CheckResult.isOk
 
 ```ceesafe
+@neverPanics
 public fn isOk(r: borrow Result<T, E>, what: StringView) -> Result<void, TestFailure>
 ```
 
@@ -9526,6 +10057,7 @@ public fn isOk(r: borrow Result<T, E>, what: StringView) -> Result<void, TestFai
 ### CheckResult.isErr
 
 ```ceesafe
+@neverPanics
 public fn isErr(r: borrow Result<T, E>, what: StringView) -> Result<void, TestFailure>
 ```
 
@@ -9542,6 +10074,7 @@ The generated harness's side of the runner protocol, version 1 (ADR 0049 §3.4).
 ### TestRun.begin
 
 ```ceesafe
+@neverPanics
 public fn begin()
 ```
 
@@ -9553,6 +10086,7 @@ Safety: the runtime only records the numbers, and the watchdog only waits and en
 ### TestRun.passed
 
 ```ceesafe
+@neverPanics
 public fn passed() -> i32
 ```
 
@@ -9561,6 +10095,7 @@ The test passed: its line, and the exit status 0.
 ### TestRun.failed
 
 ```ceesafe
+@neverPanics
 public fn failed(message: Slice<u8>) -> i32
 ```
 
@@ -9569,6 +10104,7 @@ The test failed with `message`: its lines, and the exit status 1.
 ### TestRun.failedWith
 
 ```ceesafe
+@neverPanics
 public fn failedWith(message: StringView) -> i32
 ```
 
@@ -9577,6 +10113,7 @@ The same with a fixed message.
 ### TestRun.unknown
 
 ```ceesafe
+@neverPanics
 public fn unknown() -> i32
 ```
 

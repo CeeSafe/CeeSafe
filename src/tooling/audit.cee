@@ -6,6 +6,7 @@ fn siteUnsafeFunction() -> u32 => 1;
 fn siteCFunction() -> u32 => 2;
 fn siteCStatic() -> u32 => 3;
 fn siteThreadSafe() -> u32 => 4;
+fn siteNeverPanics() -> u32 => 5; // `@neverPanics(trusted)` (ADR 0439 §2.5)
 
 /// One place that is trusted.
 struct AuditSite {
@@ -14,8 +15,9 @@ struct AuditSite {
     line: usize;
     start: u32;
     name: Vector<u8>;   // the item's; for a block, the function it is in, or `drop`, or empty
-    safety: Vector<u8>; // the `Safety:` text (N0283), its lines separated by '\n'; empty for none
+    safety: Vector<u8>; // the `Safety:` text, a claim's `Never panics:` one (N0283), its lines separated by '\n'; empty for none
     effects: bool;      // a C function that states `@effects`
+    neverPanics: bool;  // a C function that states `@neverPanics`
 }
 
 /// One package's trusted code.
@@ -47,6 +49,16 @@ struct AuditPackage {
         var n: usize = 0;
         for (s in this.sites.view()) {
             if (s.kind == siteCFunction() && s.effects) {
+                n += 1;
+            }
+        }
+        return n;
+    }
+
+    fn withNeverPanics(borrow this) -> usize {
+        var n: usize = 0;
+        for (s in this.sites.view()) {
+            if (s.neverPanics) {
                 n += 1;
             }
         }
@@ -275,16 +287,36 @@ fn auditFile(before: Audit, package: borrow mut AuditPackage, file: AuditFile) -
     }
     for (k in functions..ast.functions.length) {
         let f = ast.functions[k];
+        if (!f.isExtern && hasAttributeWord(ast, symbols, f.attributes, "neverPanics", "trusted")) {
+            var claim = newSite(siteNeverPanics(), nameStart(ast, f.name, f.start));
+            claim.name = copyBytes(auditName(ast, symbols, f.name))?;
+            if (f.hasDoc) {
+                claim.safety = safetyText(ast.textOf(f.doc), "Never panics:")?;
+            }
+            found.push(claim)?;
+        }
         if (!f.isExtern && !f.isUnsafe) {
             continue;
         }
         var site = newSite(if (f.isExtern) siteCFunction() else siteUnsafeFunction(), nameStart(ast, f.name, f.start));
         site.name = copyBytes(auditName(ast, symbols, f.name))?;
         if (f.hasDoc) {
-            site.safety = safetyText(ast.textOf(f.doc))?;
+            site.safety = safetyText(ast.textOf(f.doc), "Safety:")?;
         }
         site.effects = f.isExtern && hasAttribute(ast, symbols, f.attributes, "effects");
+        site.neverPanics = f.isExtern && hasAttribute(ast, symbols, f.attributes, "neverPanics");
         found.push(site)?;
+    }
+    for (k in structs..ast.structs.length) {
+        let s = ast.structs[k];
+        if (s.dropBlock != none() && hasAttributeWord(ast, symbols, s.dropAttributes, "neverPanics", "trusted")) {
+            var claim = newSite(siteNeverPanics(), s.dropStart);
+            claim.name = copyBytes("drop".bytes())?;
+            if (s.hasDropDoc) {
+                claim.safety = safetyText(ast.textOf(s.dropDoc), "Never panics:")?;
+            }
+            found.push(claim)?;
+        }
     }
     for (k in items..ast.items.length) {
         let item = ast.items[k];
@@ -330,6 +362,7 @@ fn auditFile(before: Audit, package: borrow mut AuditPackage, file: AuditFile) -
                 name: copyBytes(site.name.view())?,
                 safety: copyBytes(site.safety.view())?,
                 effects: site.effects,
+                neverPanics: site.neverPanics,
             },
         )?;
     }
@@ -345,6 +378,7 @@ fn newSite(kind: u32, start: u32) -> AuditSite =>
         name: Vector<u8>.create(),
         safety: Vector<u8>.create(),
         effects: false,
+        neverPanics: false,
     };
 
 /// Where an item's name is, which is the line a reader looks for; its start if it has none.
@@ -359,6 +393,26 @@ fn hasAttribute(ast: borrow Ast, symbols: borrow Interner, attributes: Range, na
         let a = ast.attributes[ast.at(attributes, k) as usize];
         if (sameText(auditName(ast, symbols, a.name), name)) {
             return true;
+        }
+    }
+    return false;
+}
+
+/// Whether the attribute `name` is there with the one argument `word`, a name.
+fn hasAttributeWord(
+    ast: borrow Ast,
+    symbols: borrow Interner,
+    attributes: Range,
+    name: StringView,
+    word: StringView,
+) -> bool {
+    for (k in 0..attributes.count) {
+        let a = ast.attributes[ast.at(attributes, k) as usize];
+        if (sameText(auditName(ast, symbols, a.name), name) && a.arguments.count == 1) {
+            match (ast.exprs[ast.at(a.arguments, 0) as usize]) {
+                ExprNode.Name(n, _) => { return sameText(auditName(ast, symbols, n), word); }
+                _ => {}
+            }
         }
     }
     return false;
@@ -413,7 +467,7 @@ fn blockSite(
             held = true;
             from = f.start;
             site.name = copyBytes(auditName(ast, symbols, f.name))?;
-            site.safety = if (f.hasDoc) safetyText(ast.textOf(f.doc))? else Vector<u8>.create();
+            site.safety = if (f.hasDoc) safetyText(ast.textOf(f.doc), "Safety:")? else Vector<u8>.create();
         }
     }
     for (k in structs..ast.structs.length) {
@@ -423,14 +477,14 @@ fn blockSite(
         }
         if (s.dropStart <= start && start < ast.stmtSpans[s.dropBlock as usize].end) {
             site.name = copyBytes("drop".bytes())?;
-            site.safety = if (s.hasDropDoc) safetyText(ast.textOf(s.dropDoc))? else Vector<u8>.create();
+            site.safety = if (s.hasDropDoc) safetyText(ast.textOf(s.dropDoc), "Safety:")? else Vector<u8>.create();
         }
     }
     return Ok(site);
 }
 
-/// A doc comment's text from its `Safety:` line, without that word, to the next empty line or the end.
-fn safetyText(doc: Slice<u8>) -> Result<Vector<u8>, AllocError> {
+/// A doc comment's text from the line that starts with `word`, without the word, to the next empty line or the end.
+fn safetyText(doc: Slice<u8>, word: StringView) -> Result<Vector<u8>, AllocError> {
     var out = Vector<u8>.create();
     var inside = false;
     var start: usize = 0;
@@ -441,11 +495,11 @@ fn safetyText(doc: Slice<u8>) -> Result<Vector<u8>, AllocError> {
         var line = doc[start..k];
         start = k + 1;
         if (!inside) {
-            if (line.length < 7 || !sameText(line[..7], "Safety:")) {
+            if (line.length < word.length || !sameText(line[..word.length], word)) {
                 continue;
             }
             inside = true;
-            line = line[7..];
+            line = line[word.length..];
             while (line.length > 0 && line[0] == ' ') {
                 line = line[1..];
             }
@@ -552,6 +606,7 @@ fn appendAuditSite(out: borrow mut Vector<u8>, s: borrow AuditSite) -> Result<vo
             if (s.kind == siteUnsafeFunction()) "unsafe fn "
                 else if (s.kind == siteCFunction()) "C function "
                 else if (s.kind == siteCStatic()) "C static "
+                else if (s.kind == siteNeverPanics()) "@neverPanics(trusted) "
                 else "@threadSafe ",
         )?;
     }
@@ -559,8 +614,11 @@ fn appendAuditSite(out: borrow mut Vector<u8>, s: borrow AuditSite) -> Result<vo
     if (s.effects) {
         appendText(mut out, ", states @effects")?;
     }
+    if (s.neverPanics) {
+        appendText(mut out, ", states @neverPanics")?;
+    }
     if (s.safety.length > 0) {
-        appendText(mut out, "; Safety: ")?;
+        appendText(mut out, if (s.kind == siteNeverPanics()) "; Never panics: " else "; Safety: ")?;
         appendBytes(mut out, firstLine(s.safety.view()))?;
     }
     out.push('\n')?;
@@ -589,12 +647,23 @@ fn appendPackage(
         appendDecimal(mut out, unsafeFunctions as u64)?;
         appendText(mut out, " unsafe fn\n")?;
     }
+    let claims = p.count(siteNeverPanics());
+    if (claims > 0) {
+        appendText(mut out, "  @neverPanics(trusted): ")?;
+        appendCount(mut out, claims, "claim\n", "claims\n")?;
+    }
     if (p.externBlocks > 0) {
         appendText(mut out, "  C declarations: ")?;
         appendCount(mut out, p.count(siteCFunction()), "function in ", "functions in ")?;
         appendCount(mut out, p.externBlocks, "block, ", "blocks, ")?;
         appendDecimal(mut out, p.withEffects() as u64)?;
         appendText(mut out, " state @effects")?;
+        let neverPanics = p.withNeverPanics(); // named only where there are any, as statics are
+        if (neverPanics > 0) {
+            appendText(mut out, ", ")?;
+            appendDecimal(mut out, neverPanics as u64)?;
+            appendText(mut out, " state @neverPanics")?;
+        }
         let statics = p.count(siteCStatic());
         if (statics > 0) {
             appendText(mut out, ", ")?;
@@ -701,6 +770,7 @@ fn siteKindName(kind: u32) -> StringView => match (kind) {
     1 => "unsafeFunction",
     2 => "cFunction",
     3 => "cStatic",
+    5 => "neverPanics",
     _ => "threadSafe",
 };
 
@@ -737,9 +807,11 @@ fn auditJson(audit: borrow Audit) -> Result<JsonWriter, AllocError> {
         writeCount(mut json, "threadSafeTypes", p.count(siteThreadSafe()))?;
         writeCount(mut json, "unsafeBlocks", p.count(siteUnsafeBlock()))?;
         writeCount(mut json, "unsafeFunctions", p.count(siteUnsafeFunction()))?;
+        writeCount(mut json, "neverPanicsClaims", p.count(siteNeverPanics()))?;
         writeCount(mut json, "externBlocks", p.externBlocks)?;
         writeCount(mut json, "cFunctions", p.count(siteCFunction()))?;
         writeCount(mut json, "cFunctionsWithEffects", p.withEffects())?;
+        writeCount(mut json, "cFunctionsWithNeverPanics", p.withNeverPanics())?;
         writeCount(mut json, "cStatics", p.count(siteCStatic()))?;
         writeStrings(mut json, "headers", p.headers)?;
         writeStrings(mut json, "cFiles", p.cFiles)?;
@@ -767,9 +839,14 @@ fn auditJson(audit: borrow Audit) -> Result<JsonWriter, AllocError> {
             if (s.kind == siteCFunction()) {
                 json.name("effects")?;
                 json.boolean(s.effects)?;
+                json.name("neverPanics")?;
+                json.boolean(s.neverPanics)?;
             }
             if (s.kind == siteUnsafeBlock() || s.kind == siteUnsafeFunction()) {
                 writeOptional(mut json, "safety", s.safety.length > 0, s.safety.view())?;
+            }
+            if (s.kind == siteNeverPanics()) {
+                writeOptional(mut json, "reason", s.safety.length > 0, s.safety.view())?;
             }
             json.endObject()?;
         }

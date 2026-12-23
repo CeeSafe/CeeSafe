@@ -1,0 +1,53 @@
+// ADR 0439 §5, step 2, type-system.md §32.6: the library's functions in a `@neverPanics` one. What a key type, a
+// comparison or a task's body does is the caller's; a function that panics by what it documents has no attribute.
+
+@derive(Equal)
+struct Ratio {
+    over: u32;
+}
+
+impl HashKey<Ratio> for Ratio {
+    fn hash(borrow this, h: borrow mut Hasher) {
+        h.u64(100 / this.over as u64);
+    }
+    fn sameAs(borrow this, other: borrow Ratio) -> bool => this.over == other.over;
+}
+
+@neverPanics
+fn lookUp(m: borrow HashMap<Ratio, u32>, k: borrow Ratio) -> bool => m.get(k) != null; // error[N0374]
+
+@neverPanics
+fn sorts(v: SliceMut<u32>) {
+    v.sortBy((a, b) => if (100 / *a < 100 / *b) -1 else 1); // error[N0374]
+}
+
+@neverPanics
+fn removes(v: borrow mut Vector<u32>) {
+    let _ = v.remove(0); // error[N0374]
+}
+
+@neverPanics
+fn locks(m: borrow Mutex<u32>) -> u32 {
+    var g = m.lock(); // error[N0374]
+    return *g.data();
+}
+
+@neverPanics
+fn borrows(c: borrow RefCell<u32>) -> u32 {
+    let r = c.read(); // error[N0374]
+    return *r.data();
+}
+
+@neverPanics
+fn orders(m: borrow mut OrderedMap<u32, u32>) -> bool => m.put(1, 2).isErr(); // error[N0374]
+
+enum Failed {
+    late,
+}
+
+async fn child(n: u32) -> Result<u32, Failed> => Ok(7 / n);
+
+@neverPanics
+async fn limited(n: u32) -> bool => (await Async.timeout(5, Failed.late, async () => await child(n))).isOk(); // error[N0374]
+
+fn main() {}

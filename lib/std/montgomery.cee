@@ -7,10 +7,13 @@
 
 extern "C" {
     @effects()
+    @neverPanics
     fn ceesafe_montgomery_available() -> u32;
     @effects()
+    @neverPanics
     fn ceesafe_montgomery_multiply(out: *mut u64, a: *u64, b: *u64, m: *u64, m0: u64, n: u64);
     @effects()
+    @neverPanics
     fn ceesafe_montgomery_square(out: *mut u64, a: *u64, m: *u64, m0: u64, n: u64);
 }
 

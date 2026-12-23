@@ -5900,7 +5900,7 @@ An item may be preceded by attributes `@name` or `@name(arguments)` (grammar §2
 | `@repr(u8)` … `@repr(i64)` | a non-generic enum without payloads | passed to and from C as that integer type, §28.5 |
 | `@effects(…)` | a function, method or `extern` function | the effects it may have (§32.2) |
 | `@effectsOf(p, …)` | a function or method | its effects at a call include those of the closure or function passed for each named parameter (§32.5) |
-| `@neverPanics` | a function, method, `drop` block or `extern` function | nothing it does may panic; on an `extern` function a trusted declaration (§32.6, ADR 0439) |
+| `@neverPanics` | a function, method, `drop` block or `extern` function | nothing it does may panic; on an `extern` function a trusted declaration, and `@neverPanics(trusted)` a trusted claim about a body (§32.6, ADR 0439) |
 | `@from` | a variant of an enum, with exactly one payload | `?` converts an error of the payload's type into this variant (ADR 0075; §17.4) |
 | `@into` | a method `fn m(this) -> F` of a struct or of an enum's `impl` block, one per type | `?` converts an error of the method's type into `F` by calling it (ADR 0128; §17.4) |
 | `@context(atomic)`, `@context(irq)` | a function or method; `atomic` also a struct | a context that forbids effects (§32.3) |
@@ -6794,8 +6794,8 @@ fn digit(b: u8) -> u32? {
 ```
 - **The bound.** `@neverPanics` on a function, a method or a `drop` block says that no operation in its body, and nothing
   it calls or drops, may panic. An operation that may is N0374, reported there, with the chain of calls and a note at
-  the operation it ends in. The attribute takes no arguments, removes no check and changes nothing at run time. It is
-  separate from `@effects`, and `@effects()` says nothing about panics.
+  the operation it ends in. The attribute removes no check and changes nothing at run time. Its one argument is
+  `trusted`, below. It is separate from `@effects`, and `@effects()` says nothing about panics.
 - **What may panic**, and when it does not count:
 
   | Operation | Does not count when |
@@ -6830,13 +6830,41 @@ fn digit(b: u8) -> u32? {
   parameter, a method of its bound or dropping a `T`, belongs to the instantiation: for a type argument whose method
   may panic, the error is at the `@neverPanics` caller, and the chain names the method. A `drop` block that a generic
   function of another package runs is looked at there too.
+- **A claim: `@neverPanics(trusted)`.** For a body whose reason the rules cannot follow, as a hash masked to its table's
+  length:
+
+  ```ceesafe
+  struct Ring {
+      slots: Vector<u32>;    // 16, set in `create` and nowhere else
+
+      /// The slot of `hash`.
+      /// Never panics: `slots` has 16 elements, and a number masked by 15 is below 16.
+      @neverPanics(trusted)
+      fn slot(borrow this, hash: usize) -> u32 => this.slots[hash & 15];
+  }
+  ```
+
+  - Its body is not held to the bound, and callers take the function as one that cannot panic. That goes for the
+    functions of its package that it calls; one that is called from elsewhere too is looked into there.
+  - What it does through a type parameter or its own `@effectsOf` parameter is still its caller's, as above: a claim
+    speaks for the function's own code, whatever the type argument.
+  - Its doc comment has a line that starts with `Never panics:` and gives the reason (N0283). The text goes on to the
+    next empty line.
+  - It stands on a function, a method or a `drop` block of any package. On a C function it is N0290: the plain
+    attribute is trusted there already.
+  - It costs no memory safety: every check stays, and a wrong claim panics where the program would have.
+  - `ceesafec audit` counts claims and lists each with its reason (tooling.md §14.1).
+- **The library.** The functions of lib/core and lib/std whose panic is not part of what they document have the
+  attribute, checked by the compiler or claimed; their API pages show it. One that has not may panic. Those that call
+  a function value through a field, as the iterator chains do and a `$"…"` kept as a value, and an interface's own
+  methods cannot have it yet.
 - **Threads and tasks.** The closure given to `Thread.spawn`, `both` and `service`, `Async.blocking`, a scope, a set,
   `race`, `all` and `timeout` counts as called where it is handed over: its panic ends the same process. A child of
   `spawnIsolated` does not count (§40.10). The bound of an async function covers its body and what it awaits.
 - **What it does not cover.** A `@neverPanics` function can still be ended by a stack overflow or by the system for
   want of memory; by a stop of the runtime's own (an executor with no memory for its bookkeeping or a frame, a host's
   allocator that breaks its contract); by its caller's `runBound` (§40.11); by a panic of a thread it did not start;
-  and by a wrong `@neverPanics` on a C function. Nor does it say that the function returns, or returns the right value.
+  and by a wrong `@neverPanics(trusted)`, or a wrong `@neverPanics` on a C function. Nor does it say that the function returns, or returns the right value.
 - **What it costs.** Nothing where the attribute is not used: the analysis runs for the functions that have it and for
   what they reach.
 

@@ -76,6 +76,16 @@ ENV = re.compile(r"// env: ([A-Za-z_][A-Za-z0-9_]*)=(.*)$")
 INTERP_TIMEOUT = re.compile(r"// interp-timeout: ([0-9]+)$")
 
 
+def first_difference(expected, actual):
+    """Where two outputs that differ first do, in one line: a step of the contract suite prints only the start."""
+    a, b = expected.splitlines(), actual.replace("\r\n", "\n").splitlines()
+    for n in range(max(len(a), len(b))):
+        x, y = (repr(t[n][:80]) if n < len(t) else "no line" for t in (a, b))
+        if a[n:n + 1] != b[n:n + 1]:
+            return f"first at line {n + 1}: expected {x}, got {y}"
+    return "only in the last line's ending"
+
+
 def interp_timeout_of(text):
     """The file's `// interp-timeout:` seconds, or None without one."""
     for line in lines_of(text):
@@ -351,9 +361,13 @@ def run_test(runner, family, path, work):
                                   interp_timeout_of(text)) if interp
                    else runner.execute(exe, given, variables))
             outcomes.append(run)
+            if run.status == "timeout":  # its output was not kept, so there is nothing to compare
+                problems.append(f"the run was stopped at its time limit, after {run.seconds:.0f} s")
+                return problems, None, outcomes
             stdout, exit_code, panic, panic_line = expectations(text)
             if run.stdout.replace("\r\n", "\n") != stdout:
-                problems.append(f"stdout differs:\n--- expected\n{stdout}--- actual\n{run.stdout}")
+                problems.append(f"stdout differs, {first_difference(stdout, run.stdout)}:\n"
+                                f"--- expected\n{stdout}--- actual\n{run.stdout}")
             if runner.args.check_leaks:
                 m = re.search(re.escape("ceesafe alloc: ") + r"attempts=\d+ live=(\d+)", run.stderr)
                 # A panic skips destructors (run-fail), and Process.exit ends the program before main returns, which

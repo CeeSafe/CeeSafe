@@ -54,7 +54,7 @@
   instants from a fixed seed, in UTC, fixed offsets and three zones that change their clocks; skipped without GNU `date`.
 - `fix` and `fmt` write each file where they read it (tools/fix_paths_check.py; tooling.md §4.4 and §5.3): absolute
   and relative paths, symbolic links and packages, run from another directory.
-Each step's last line is printed.
+Each step's last line is printed, and for a step that fails, the programs that failed and why.
 
 usage: python3 tools/contract_tests.py --ceesafec PATH
 """
@@ -74,6 +74,30 @@ ROOT = os.path.normpath(os.path.join(HERE, ".."))
 
 # GCC 12 -O2 -Werror rejects this program's C (-Wuninitialized in an enum constructor; ROADMAP §P5).
 KNOWN_GCC_RUN_FAILURES = {"run-pass/nested-patterns.cee"}
+
+
+# Seconds one build or run of a corpus program may take in the suite: run_corpus.py's 60 are too few on a loaded
+# machine (on a four-core Xeon D with two runners of eight jobs, programs that take 20 s alone went past them), and a
+# program stopped there looks like one that is wrong. A program that hangs is still found, later.
+CORPUS_TIMEOUT = 600
+
+
+def failure_lines(lines, programs=20, reasons=6):
+    """The FAIL lines of a step's output, each with the first of the indented lines after it, which say why."""
+    found, left, count = [], 0, 0
+    for line in lines:
+        if line.startswith("FAIL "):
+            count += 1
+            if count > programs:
+                break
+            found.append(f"    {line[:300]}")
+            left = reasons
+        elif line.startswith("    ") and left:
+            found.append(f"    {line[:300]}")
+            left -= 1
+        else:
+            left = 0
+    return found
 
 
 def is_gcc():
@@ -125,7 +149,7 @@ def main():
     corpus = os.path.join(ROOT, "tests", "reference", "tests", "corpus")
     support = sorted(glob.glob(os.path.join(ROOT, "src", "support", "*.cee")))
     py = [sys.executable, "-B"]
-    run_corpus = py + [f"{HERE}/run_corpus.py", "--compiler", cee]
+    run_corpus = py + [f"{HERE}/run_corpus.py", "--compiler", cee, "--timeout", str(CORPUS_TIMEOUT)]
     run_families = ["--family", "run-pass", "--family", "run-fail", "--family", "ffi"]
     failed = 0
     with tempfile.TemporaryDirectory(prefix="ceesafe-contract-") as work:
@@ -322,8 +346,8 @@ def main():
                 summary += f" (GCC: {', '.join(sorted(failures))}, recorded)"
             print(f"{name:14} {'ok  ' if ok else 'FAIL'} {summary}")
             if not ok:
-                for line in [line for line in lines if line.startswith("FAIL ")][:20]:
-                    print(f"    {line[:300]}")
+                for line in failure_lines(lines):
+                    print(line)
             sys.stdout.flush()
             failed += not ok
     return 1 if failed else 0

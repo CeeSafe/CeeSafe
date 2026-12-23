@@ -1,7 +1,7 @@
 # ADR 0440 — Contracts: `requires`, `ensures` and invariants, checked while tests run
 
-- Status: **Proposed**, 2026-12-24, by the owner's direction ("Continue adopting Rattle"). Phase 2 of
-  `ASSURANCE_ROADMAP.md`, its parts 2a, 2b and 2c. Nothing is implemented. Six questions for the owner are in §7.
+- Status: **Accepted as recommended**, 2026-12-24 (the owner: "I accept ADR 0440 as recommended"): §7's six
+  recommendations are the decisions. Phase 2 of `ASSURANCE_ROADMAP.md`, its parts 2a, 2b and 2c. Built in §5's order.
 - Scope: grammar.md (clauses on functions and structs), type-system.md (a new §44; §32.6, §37.3), optimisations.md §2
   and §3, tooling.md §3 and §4.1 (when checks run; a manifest key), diagnostics.md, the interface records, `ceesafec
   doc` and the MCP tools, the formatter and the tree-sitter grammar. A program without a clause does what it did.

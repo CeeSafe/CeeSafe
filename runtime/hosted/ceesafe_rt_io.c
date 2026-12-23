@@ -4084,6 +4084,31 @@ int64_t ceesafe_host_fs_copy(uint8_t const *from, uint64_t fromLength, uint8_t c
         }
         free(block);
     }
+#elif defined(CEE_COSMOOS)
+    /* CosmoOS has no clone and no copy in its kernel (ADR 0437): read and written, a mebibyte at a time. */
+    {
+        char *block = (char *)malloc(1u << 20);
+        status = block == NULL ? -(int64_t)ENOMEM : 0;
+        while (status == 0) {
+            ssize_t n = read(in, block, 1u << 20);
+            if (n == 0) break;
+            if (n < 0) {
+                if (errno == EINTR) continue;
+                status = -(int64_t)errno;
+                break;
+            }
+            for (ssize_t done = 0; done < n;) {
+                ssize_t w = write(out, block + done, (size_t)(n - done));
+                if (w < 0 && errno == EINTR) continue;
+                if (w <= 0) {
+                    status = -(int64_t)(w < 0 ? errno : EIO);
+                    break;
+                }
+                done += w;
+            }
+        }
+        free(block);
+    }
 #endif
     close(in);
     if (out >= 0 && close(out) != 0 && status == 0) status = -(int64_t)errno;

@@ -26,6 +26,28 @@
 #include <unistd.h>
 #endif
 
+/* A thread's stack (ADR 0436; c-backend.md §4.3): at least this, where the system's own default is less. CosmoOS
+   gives a thread 64 KiB and musl 128 KiB; lib/std's own HostServices.readAll has a buffer of 64 KiB in its frame.
+   macOS gives 512 KiB, Windows 1 MiB, and glibc, FreeBSD and Android as much or more. */
+#define CEE_THREAD_STACK ((size_t)512u * 1024u)
+
+#if !defined(CEE_COSMOOS) && !defined(_WIN32)
+/* pthread_create with that stack. The system's own attributes when they already give it, and when they cannot be
+   read or changed: the thread then starts as the system starts any. */
+static int cee_pthread_create(pthread_t *thread, void *(*entry)(void *), void *arg) {
+    pthread_attr_t attributes;
+    if (pthread_attr_init(&attributes) != 0) {
+        return pthread_create(thread, NULL, entry, arg);
+    }
+    size_t given = 0;
+    int raised = pthread_attr_getstacksize(&attributes, &given) == 0 && given < CEE_THREAD_STACK &&
+                 pthread_attr_setstacksize(&attributes, CEE_THREAD_STACK) == 0;
+    int result = pthread_create(thread, raised ? &attributes : NULL, entry, arg);
+    (void)pthread_attr_destroy(&attributes);
+    return result;
+}
+#endif
+
 struct cee_thread {
 #if defined(CEE_COSMOOS)
     cosmo_thread_t thread;
@@ -64,7 +86,7 @@ cee_thread *ceesafe_thread_start(void *(*body)(void *), void *arg) {
     t->arg = arg;
     t->finished = 0u;
 #if defined(CEE_COSMOOS)
-    if (cosmo_thread_start(&t->thread, cee_thread_entry, t, 0) != 0) {
+    if (cosmo_thread_start(&t->thread, cee_thread_entry, t, CEE_THREAD_STACK) != 0) {
         ceesafe_free(t, CEE_ALLOC_SYSTEM);
         return NULL;
     }
@@ -75,7 +97,7 @@ cee_thread *ceesafe_thread_start(void *(*body)(void *), void *arg) {
         return NULL;
     }
 #else
-    if (pthread_create(&t->thread, NULL, cee_thread_entry, t) != 0) {
+    if (cee_pthread_create(&t->thread, cee_thread_entry, t) != 0) {
         ceesafe_free(t, CEE_ALLOC_SYSTEM);
         return NULL;
     }
@@ -189,7 +211,7 @@ int ceesafe_thread_service(void *(*body)(void *), void *arg, const uint8_t *name
     s->name[n] = 0;
 #if defined(CEE_COSMOOS)
     cosmo_thread_t thread; /* CosmoOS has no detach: the handle is not kept, and the thread ends with the process */
-    if (cosmo_thread_start(&thread, cee_service_entry, s, 0) != 0) {
+    if (cosmo_thread_start(&thread, cee_service_entry, s, CEE_THREAD_STACK) != 0) {
         ceesafe_free(s, CEE_ALLOC_SYSTEM);
         return 0;
     }
@@ -202,7 +224,7 @@ int ceesafe_thread_service(void *(*body)(void *), void *arg, const uint8_t *name
     (void)CloseHandle(handle);
 #else
     pthread_t thread;
-    if (pthread_create(&thread, NULL, cee_service_entry, s) != 0) {
+    if (cee_pthread_create(&thread, cee_service_entry, s) != 0) {
         ceesafe_free(s, CEE_ALLOC_SYSTEM);
         return 0;
     }

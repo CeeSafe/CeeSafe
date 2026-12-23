@@ -1761,7 +1761,7 @@ public struct HostServices {
     /// `File.copy(from, to)` (ADR 0303): `to` gets the bytes of the regular file `from`: a clone where the file system
     /// can, else copied in the kernel (`fcopyfile`, `copy_file_range`), else read and written; the bytes copied (the
     /// file's length). `to` must not exist (`AlreadyExists`); its permissions are a created file's; on failure nothing
-    /// is left at `to`. Windows: `Unsupported` for now.
+    /// is left at `to`. Windows: `Unsupported` for now. CosmoOS: read and written, holes as zeros (ADR 0437).
     /// Safety: the runtime reads both paths' bytes and writes the count during the call only.
     public fn copy(from: StringView, to: StringView) -> Result<u64, IoError> {
         var copied: u64 = 0;

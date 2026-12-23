@@ -1,0 +1,41 @@
+// A thread's stack (c-backend.md §4.3, ADR 0436): a thread the runtime starts has at least 512 KiB of it, whatever
+// the system gives a thread of its own accord (CosmoOS 64 KiB, musl 128 KiB). Each thread here keeps 200 KiB by
+// value in one frame, written and then read out of order so that the array is really there. Up to 0.95.120 a thread
+// had the system's default, which this program's frames are three times of on CosmoOS.
+
+const SIZE: usize = 204800; // 800 times 256
+
+fn work(seed: usize) -> u64 {
+    var block = [0u8; SIZE];
+    for (i in 0..SIZE) {
+        block[i] = truncate<u8>(i + seed);
+    }
+    // Every byte once, in another order (7919 is prime, and SIZE has no factor of it).
+    var sum: u64 = 0;
+    for (i in 0..SIZE) {
+        sum += block[(i * 7919) % SIZE] as u64;
+    }
+    return sum;
+}
+
+fn main() {
+    // Each value from 0 to 255 is there 800 times, whatever the seed: 800 * 32640.
+    let spawned = Thread.spawn(move () => work(3))!;
+    Console.writeLine(spawned.join());
+    var a: u64 = 0;
+    var b: u64 = 0;
+    Thread.both(() => { a = work(5); }, () => { b = work(7); });
+    Console.writeLine(a);
+    Console.writeLine(b);
+    // A thread started by a thread.
+    let outer = Thread.spawn(move () => {
+        let inner = Thread.spawn(move () => work(11))!;
+        return inner.join() + work(13);
+    })!;
+    Console.writeLine(outer.join());
+}
+
+// expect-stdout: 26112000
+// expect-stdout: 26112000
+// expect-stdout: 26112000
+// expect-stdout: 52224000

@@ -225,7 +225,8 @@ module.exports = grammar({
         ";",
       ),
 
-    drop_block: ($) => seq("drop", $.block),
+    // Its one attribute is `@neverPanics` (ADR 0439).
+    drop_block: ($) => seq(repeat($.attribute), "drop", $.block),
 
     associated_type: ($) =>
       seq(

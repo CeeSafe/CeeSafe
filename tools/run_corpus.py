@@ -351,6 +351,9 @@ def run_test(runner, family, path, work):
                                   interp_timeout_of(text)) if interp
                    else runner.execute(exe, given, variables))
             outcomes.append(run)
+            if run.status == "timeout":  # its output was not kept, so there is nothing to compare
+                problems.append(f"the run was stopped at its time limit, after {run.seconds:.0f} s")
+                return problems, None, outcomes
             stdout, exit_code, panic, panic_line = expectations(text)
             if run.stdout.replace("\r\n", "\n") != stdout:
                 problems.append(f"stdout differs:\n--- expected\n{stdout}--- actual\n{run.stdout}")

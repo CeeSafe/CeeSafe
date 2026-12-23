@@ -123,7 +123,9 @@ command with nothing to work on is a usage error with status 2; every option the
 `ceesafec --help` or `ceesafec test --help`, or is one of §12.2's internal options, and none of those is in a
 help text; the table of §12.1 names, for each option, exactly the commands that accept it; and with
 `CEESAFE_FAIL_ALLOC_AT=k` a program run with `run --interp` gives what its build gives for every k, the compiler
-never panicking, in `check` and `build` too, while `CEESAFE_ALLOC_REPORT=1` gives the program's report first.
+never panicking, in `check` and `build` too, while `CEESAFE_ALLOC_REPORT=1` gives the program's report first. It also checks C's
+`long` for every hosted `--target` (ADR 0438): the width the generated C asserts for `CLong` is clang's for that
+system, and `i64 as CLong` is N0208 exactly where it is 32 bits.
 
 `tools/scan_freed_check.py` runs `ceesafec test --scan-freed` (ADR 0197 §4.3) on `tests/packages/scan-freed`,
 natively and with `--interp`: a test for each guarantee of ADR 0197 §3 finds no SecretHeap secret in a freed block,

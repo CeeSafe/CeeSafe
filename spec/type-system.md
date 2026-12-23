@@ -9370,7 +9370,7 @@ fn main() {
   closure that calls one passes the location of that call. An interface method may carry `@tracksCaller`: a call of
   it, directly, through `dyn` or through a bound, passes the call's location, and every impl must carry it too
   (**N0290**, with a fix). An impl method may carry it only if its interface method does (**N0290**): a call through
-  the interface would pass none.
+  the interface would pass none. A type's own method that an impl adopts (§21.1) is held to both, at the impl.
 - **Async.** An `async fn` may carry it: the location is an argument of the task like any other.
 - **`functionName(f)`**, where `f` is a function's name written at the call — a function of the package (`prune`), a
   dependency's (`httpserver.serve`), a generic function (`identity`, or `identity<i32>`) or a struct's or enum's
@@ -9417,8 +9417,8 @@ struct Ring {
   string literal, which a failure shows after the condition.
 - **Where.** On a function or a method, `async` ones among them. Not on a function of an `extern "C"` block, an
   `@export`, `@callback`, `@test` or `@constant` function or `main`, whose caller or body knows no clause; nor yet on an
-  interface's method. An impl's method may have an `ensures` but not a `requires`: a caller through the interface could
-  not know it. Each is **N0375**.
+  interface's method. An impl's method, or a type's own that an impl adopts (§21.1), may have an `ensures` but not a
+  `requires`: a caller through the interface could not know it. Each is **N0375**.
 - **A condition changes nothing.** It is held to what `debugAssert`'s arguments are (§8, **N0360**): it may read,
   allocate, and change its own locals.
 - **What it names.** An `ensures` sees what the function's body does before its first statement. A `requires` names only

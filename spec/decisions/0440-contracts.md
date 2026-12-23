@@ -184,3 +184,6 @@ type-system.md §44 is the rule. What the proposal left open, or said otherwise:
 6. **`@test` and `@constant` functions** take no clause either.
 7. **Found on the way**: with `-g`, two `debugAssert`s in a row in an async function gave C that did not compile, since
    a label shared a line with `#if`. Fixed (`run-pass/debug-assert-async.cee`).
+8. **A type's own method that an impl adopts** (ADR 0349) may not have a `requires` either: N0375 at the impl. The same
+   gap was there for `@tracksCaller` (ADR 0389): through `dyn`, such a method gave C that did not compile, and line 0 in
+   the interpreter. It is N0290 at the impl now (`check-fail/adr0389-adopted.cee`).

@@ -1292,6 +1292,37 @@ fn checkAdoptions(c: borrow mut Checker) -> Result<void, AllocError> {
     return Ok();
 }
 
+/// checkImplTracksCaller and checkImplClauses for a type's own method that an impl adopts, reported at the impl: the
+/// method may be another package's, and is right by itself (ADR 0349 §2.1, ADR 0389 §2.2, type-system.md §44.1).
+fn checkAdoptedCaller(c: borrow mut Checker, a: Adoption, method: u32) -> Result<void, AllocError> {
+    let mine = hasAttributeNamed(c, c.front.ast.functions[method as usize].attributes, "tracksCaller");
+    let theirs = hasAttributeNamed(c, c.front.ast.functions[a.method as usize].attributes, "tracksCaller");
+    let requires = hasRequires(c, method);
+    if (mine == theirs && !requires) {
+        return Ok();
+    }
+    var message = Vector<u8>.create();
+    appendText(mut message, "'impl ")?;
+    boundText(mut message, c, a.bound)?;
+    appendText(mut message, " for ")?;
+    appendBytes(mut message, c.typeName(a.typ))?;
+    appendText(mut message, "' takes the type's own method ")?;
+    appendQuotedName(mut message, c, a.name)?;
+    if (mine != theirs) {
+        appendText(
+            mut message,
+            if (theirs) ", which needs '@tracksCaller' as the interface's method has it: a call through the interface passes the caller's location (ADR 0389 §2.2)"
+                else ", which has '@tracksCaller', but the interface's method has not: a call through the interface would pass no location (ADR 0389 §2.2)",
+        )?;
+        return c.error(invalidAttribute(), a.span.start, a.span.end, message);
+    }
+    appendText(
+        mut message,
+        ", which has a 'requires': a caller through the interface knows only the interface's method, so it could not keep it (type-system.md §44.1)",
+    )?;
+    return c.error(invalidClause(), a.span.start, a.span.end, message);
+}
+
 /// The struct's own method is the impl's when its signature is the interface's: recorded for bounds, `dyn` tables and
 /// qualified calls, with the interface's flows (ADR 0131) as an impl's method has them; otherwise N0267.
 fn checkAdoption(c: borrow mut Checker, a: Adoption) -> Result<void, AllocError> {
@@ -1344,6 +1375,7 @@ fn checkAdoption(c: borrow mut Checker, a: Adoption) -> Result<void, AllocError>
         return Ok();
     }
     if (a.first) {
+        checkAdoptedCaller(c, a, adoptedSyntax)?;
         let declared = interfaceView(c, a.interfaceEntry, a.method, adopted)?;
         keepInterfaceFlows(c, declared, adopted)?;
     }

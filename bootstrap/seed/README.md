@@ -34,5 +34,5 @@ shows only `README.md`, `COPYING` and `COPYING.RUNTIME`, which the seed adds.
 
 ## Licence
 
-The compiler is GPL-2.0-only (`COPYING`). The runtime it puts into every program carries the Classpath exception
-(`COPYING.RUNTIME`).
+The compiler is GPL-2.0-only (`COPYING`). The runtime and the library code (`lib/core`, `lib/std`) it puts into the
+programs it compiles carry the Classpath exception (`COPYING.RUNTIME`).

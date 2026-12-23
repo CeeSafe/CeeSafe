@@ -38,6 +38,35 @@ fn hasSafetyComment(text: Slice<u8>) -> bool {
     return false;
 }
 
+/// N0283 for the function `declaration` of the syntax, if it is `unsafe` or its body `usedUnsafe`, and its doc comment has
+/// no `Safety:` line (§27.4). An interface's method without a default has no body, and is held to it as well.
+fn requireSafetyComment(c: borrow mut Checker, declaration: u32, usedUnsafe: bool) -> Result<void, AllocError> {
+    let syntax = c.front.ast.functions[declaration as usize];
+    let doc = if (syntax.hasDoc) c.front.ast.textOf(syntax.doc) else c.front.ast.textOf(emptyRange());
+    if ((!syntax.isUnsafe && !usedUnsafe) || hasSafetyComment(doc)) {
+        return Ok();
+    }
+    let id = c.front.ast.idents[syntax.name as usize];
+    var message = Vector<u8>.create();
+    if (syntax.isUnsafe) {
+        appendText(mut message, "unsafe function ")?;
+        appendQuotedName(mut message, c, id.symbol)?;
+        appendText(
+            mut message,
+            " needs a '/// Safety:' doc comment stating what callers must guarantee (type-system.md §27.4)",
+        )?;
+    } else {
+        appendText(mut message, "function ")?;
+        appendQuotedName(mut message, c, id.symbol)?;
+        appendText(
+            mut message,
+            " uses 'unsafe' and needs a '/// Safety:' doc comment saying why it is sound (type-system.md §27.4)",
+        )?;
+    }
+    c.error(missingSafetyComment(), id.start, id.end, message)?;
+    return Ok();
+}
+
 /// The pointer conversions of type-system.md §27.2 (CheckPointerCast); all of them are safe.
 fn checkPointerCast(c: borrow mut Checker, operand: u32, target: u32, span: Span) -> Result<u32, AllocError> {
     let from = c.typeOf(operand);

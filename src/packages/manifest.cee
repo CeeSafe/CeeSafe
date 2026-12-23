@@ -5,9 +5,18 @@
 struct PackageReport {
     sources: Vector<SourceText>;
     diagnostics: Diagnostics;
+    asWritten: bool; // `audit` (ADR 0434 §2.2): a directory's $NAME is not looked up, so an unset one is no error
 
     fn create() -> PackageReport =>
-        PackageReport { sources: Vector<SourceText>.create(), diagnostics: Diagnostics.create() };
+        PackageReport { sources: Vector<SourceText>.create(), diagnostics: Diagnostics.create(), asWritten: false };
+
+    /// An empty report for a trial reading, which reads manifests as this one does.
+    fn another(borrow this) -> PackageReport =>
+        PackageReport {
+            sources: Vector<SourceText>.create(),
+            diagnostics: Diagnostics.create(),
+            asWritten: this.asWritten,
+        };
 
     fn add(borrow mut this, path: Slice<u8>, text: Slice<u8>) -> Result<u32, AllocError> {
         this.sources.push(SourceText.create(path, text)?)?;
@@ -172,6 +181,15 @@ fn packageKindText(kind: u32) -> StringView => match (kind) {
     _ => "executable",
 };
 
+/// What a manifest gives the link or the C compiler, as it is written: `links`, `lib-dirs`, `include-dirs` or
+/// `frameworks`, of [package] (an empty table) or of a [target.OS] table, whichever system the build is for (ADR 0434
+/// §2.2). `manifest.links` and its neighbours hold what applies to this build, resolved.
+struct WrittenField {
+    table: Vector<u8>; // `target.macos`; empty for [package]
+    key: Vector<u8>;
+    values: Vector<Vector<u8>>;
+}
+
 struct Manifest {
     file: u32;             // the manifest's text in the report
     directory: Vector<u8>; // absolute
@@ -203,6 +221,7 @@ struct Manifest {
     tests: Vector<Vector<u8>>;                // test directories (ADR 0049): sources for `check` and `test` only
     embedRoots: Vector<Vector<u8>>;           // [embed] roots (ADR 0087 §2.8): the directory, `/`, the root as written
     patches: Vector<DependencySpec>;          // [patch] (ADR 0174): a package's source for the whole build, the root's only
+    written: Vector<WrittenField>;            // every table's links, directories and frameworks as written (ADR 0434)
     testDependencies: Vector<DependencySpec>; // [test-dependencies] (ADR 0342): for the tests only, the root's only
 }
 
@@ -405,6 +424,7 @@ fn parseManifest(file: u32, directory: Vector<u8>, report: borrow mut PackageRep
         tests: Vector<Vector<u8>>.create(),
         embedRoots: Vector<Vector<u8>>.create(),
         patches: Vector<DependencySpec>.create(),
+        written: Vector<WrittenField>.create(),
         testDependencies: Vector<DependencySpec>.create(),
     };
     manifest.tests.push(copyBytes("tests".bytes())?)?;
@@ -516,6 +536,7 @@ fn parseManifest(file: u32, directory: Vector<u8>, report: borrow mut PackageRep
             )?;
         } else if (isNativeField(key)) {
             valid = readNativeField(mut manifest, file, key, v, true, report)?;
+            keepWritten(mut manifest, "".bytes(), key, v)?;
         } else if (sameText(key, "c")) {
             valid = v.isArray();
             if (valid) {
@@ -658,6 +679,9 @@ fn parseManifest(file: u32, directory: Vector<u8>, report: borrow mut PackageRep
         let apple = sameText(t.name[7..], "macos") || sameText(t.name[7..], "ios");
         for (e in t.entries.view()) {
             let key = e.key.view();
+            if (isNativeField(key) || (apple && sameText(key, "frameworks"))) {
+                keepWritten(mut manifest, t.name.view(), key, borrow e.value)?;
+            }
             if (sameText(key, "frameworks")) {
                 if (!apple) {
                     var message = copyBytes("'frameworks' is for [target.macos] and [target.ios], not [".bytes())?;
@@ -997,6 +1021,23 @@ fn readFrameworks(manifest: borrow mut Manifest, v: borrow TomlValue, apply: boo
     return Ok(true);
 }
 
+/// Keeps a field's array of strings as it is written (WrittenField); its shape is checked where it is read.
+fn keepWritten(
+    manifest: borrow mut Manifest,
+    table: Slice<u8>,
+    key: Slice<u8>,
+    v: borrow TomlValue,
+) -> Result<void, AllocError> {
+    var values = Vector<Vector<u8>>.create();
+    for (s in v.strings.view()) {
+        values.push(copyBytes(s.view())?)?;
+    }
+    if (values.length > 0) {
+        manifest.written.push(WrittenField { table: copyBytes(table)?, key: copyBytes(key)?, values: values })?;
+    }
+    return Ok();
+}
+
 /// Reads `links`, `lib-dirs` or `include-dirs` (ADR 0047 §3.1): false if its shape is wrong. With `apply`, the entries
 /// are added to the manifest, each directory's leading `$NAME` or `${NAME}` replaced by the variable's value (an unset
 /// one is reported here) and made absolute; without, they are only checked.
@@ -1035,6 +1076,9 @@ fn readNativeField(
             null => {
                 if (unset.length == 0) {
                     return Ok(false);
+                }
+                if (report.asWritten) {
+                    continue;
                 }
                 unsetVariable(report, file, v, key, unset.view())?;
                 return Ok(true); // reported
@@ -1126,7 +1170,9 @@ fn readEntitlements(
             if (unset.length == 0) {
                 return Ok(false);
             }
-            unsetVariable(report, file, v, "entitlements".bytes(), unset.view())?;
+            if (!report.asWritten) {
+                unsetVariable(report, file, v, "entitlements".bytes(), unset.view())?;
+            }
         }
     }
     return Ok(true);

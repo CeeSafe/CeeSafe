@@ -30,7 +30,7 @@
   properties, the freestanding checks;
 - CeeSafe's specification and guide (tools/spec_check.py, tools/guide_check.py), the book (tools/book_check.py,
   Decision 0011), the debugger scripts, the MCP server's name lookup (tools/mcp_api_check.py) and its
-  package source (tools/mcp_package_check.py), its tests and documentation tools (tools/mcp_test_check.py), and each
+  package source (tools/mcp_package_check.py), `ceesafec audit` (tools/audit_check.py, ADR 0434), its tests and documentation tools (tools/mcp_test_check.py), and each
   kind of fix of tooling.md §5.2 (tools/fix_kinds_check.py).
 - `extern "C"` blocks generated from C headers, by `ceesafec cbind` and by its oracle tools/cbind.py
   (tools/cbind_check.py; ADR 0095, ADR 0127), and a binding of the system's zlib written afresh, built and run against
@@ -246,6 +246,7 @@ def main():
             ("calendar", py + [f"{HERE}/calendar_differential.py", "--compiler", cee]),  # ADR 0390
             ("unused code", py + [f"{HERE}/unused_code_check.py", "--ceesafec", cee]),
             ("trust count", py + [f"{HERE}/trust_count.py", "--check"]),  # spec/threat-model.md §3.1
+            ("audit", py + [f"{HERE}/audit_check.py", "--compiler", cee]),  # ADR 0434
             ("fix paths", py + [f"{HERE}/fix_paths_check.py", "--compiler", cee]),
             ("collections", py + [f"{HERE}/collection_properties.py", "--compiler", cee, "--sweep"]),
             ("freestanding", py + [f"{HERE}/freestanding_check.py", "--compiler", cee, "--corpus", corpus]),

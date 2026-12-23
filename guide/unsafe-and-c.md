@@ -804,6 +804,33 @@ for a less-aligned one it is given, since a small `Vec<u8>`'s block may be align
 16)` does. A CeeSafe panic aborts the process, so nothing unwinds past a taken vector
 ([ADR 0090](../spec/decisions/0090-buffers-that-cross-a-c-boundary.md)).
 
+## What a dependency brings
+
+`ceesafec audit` lists the code the compiler takes on trust, in the package and in each package of its lock:
+
+```text
+tls 0.1.0 (this package)
+  unsafe: 60 blocks, 47 unsafe fn
+  C declarations: 67 functions in 1 block, 67 state @effects
+  links: ssl, crypto
+  [target.macos] lib-dirs: /opt/homebrew/opt/openssl@3/lib
+```
+
+`--list` adds each place with its `Safety:` line. A package without `unsafe` may still compile C files into the
+program, so read the `C files` line too. `state @effects` counts claims: a C function without `@effects` is taken to
+allocate and to sleep, and one with it is believed.
+
+To see what an update brings, commit the summary and check it in CI:
+
+```sh
+ceesafec audit --write ceesafe.audit    # commit ceesafe.audit
+ceesafec audit --check ceesafe.audit    # exit 1, with the lines that differ, when it is out of date
+```
+
+The summary holds counts. An update that rewrites the inside of an `unsafe` block or of a C file leaves it as it was,
+so a check that passes does not say that there is nothing new to read. `audit` does not look for known
+vulnerabilities, as `cargo audit` and `npm audit` do ([tooling](../spec/tooling.md) §14).
+
 ## Next
 
 [Kernel code](kernel.md).

@@ -229,14 +229,14 @@ fn resolveWorkspace(
     // a round takes what it was given; then the build is resolved once more with them, and its messages are the
     // command's. A root that takes none is resolved once, as before.
     var taken = Vector<TakenPatch>.create();
-    var probe = PackageReport.create();
+    var probe = report.another();
     let takes = match (loadManifest(directory, mut probe, "".bytes())?) {
         Some(m) => rootTakesPatches(m),
         null => false,
     };
     if (takes) {
         for (round in 0..8u32) {
-            var scratch = PackageReport.create();
+            var scratch = report.another();
             let given = copyTaken(taken)?;
             match (resolveRound(directory, mut scratch, fetch, offline, hasUpdate, update, withTests, given, false)?) {
                 Some(w) => {

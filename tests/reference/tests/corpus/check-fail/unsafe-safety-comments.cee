@@ -37,7 +37,17 @@ struct Device {
 }
 
 interface Reader {
-    unsafe fn readOne(borrow this) -> u8; // allowed since C5 (type-system.md §30.1)
+    unsafe fn readOne(borrow this) -> u8; // error[N0283]
+
+    /// Returns a byte. Safety: in the middle of a line, this starts none.
+    unsafe fn midLine(borrow this) -> u8; // error[N0283]
+
+    unsafe fn generic<T>(borrow this, value: T) -> u8; // error[N0283]
+
+    unsafe fn withDefault(borrow this) -> u8 => 1; // error[N0283]
+
+    /// Safety: callers hold the device (unsafe methods are allowed since C5, type-system.md §30.1).
+    unsafe fn readTwo(borrow this) -> u8;
 }
 
 interface Plain {

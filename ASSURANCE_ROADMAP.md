@@ -16,7 +16,7 @@ owner's to accept. Sizes are estimates, not measurements.
 
 | Phase | What | Rattle's form | Language change | Size |
 |---|---|---|---|---|
-| 0 | A threat model: **the page and the count are done**, `ceesafec audit` is open | `docs/THREAT_MODEL.md` | none | days |
+| 0 | A threat model: **done**: the page, the count, `ceesafec audit` | `docs/THREAT_MODEL.md` | none | days |
 | 1 | Code that cannot panic | `#[never_panics]` | one attribute | 1 to 2 weeks |
 | 2 | Contracts, executable first | `requires { }`, `ensures { }`, invariants | new clauses | 3 to 5 weeks, in four steps |
 | 3 | Linear types | linear unless `Drop` | one attribute | 2 to 3 weeks |
@@ -29,8 +29,8 @@ at run time, a package manager. What Rattle has that this roadmap does not chase
 
 **State, 2026-12-22.** Items 1 and 2 are done (pull request 49, ROADMAP §10): `spec/threat-model.md`, and
 `tools/trust_count.py` as the contract suite's `trust count` step. The guide links to the page from its unsafe
-chapter and has no page of its own, so that there is one text to keep right. Item 3 is open: a recommendation
-follows it.
+chapter and has no page of its own, so that there is one text to keep right. Item 3 is ADR 0434, accepted and
+implemented the same day: `ceesafec audit`, tooling.md §14.
 
 **Why first.** It changes no code, and every later phase needs its vocabulary: "what does a clean `check` guarantee,
 and what is trusted". December's two gcc 15 miscompiles (`-foptimize-crc`, `-fipa-bit-cp`) are exactly what such a
@@ -52,7 +52,7 @@ page should have named in advance.
 
 **Gate:** `spec_check` passes with the page linked; the count tool runs in the contract suite. Met by items 1 and 2.
 
-### Item 3: the recommendation (not accepted)
+### Item 3: the recommendation (accepted as ADR 0434, which departs from it in §2.8)
 
 **Yes, and in the compiler**: a command, `ceesafec audit`, specified by an ADR in `spec/decisions/` and a section of
 `tooling.md`, as `test` and `cbind` are. It is the compiler's behaviour, so it is an ADR and not a project decision.
@@ -240,5 +240,5 @@ row and the usual gate: contract suite, fixed point, the five branch workflows.
 1. Is `@neverPanics` the spelling, or should `panic` join `@effects` with a migration of existing `@effects()`?
 2. Should release builds keep `requires` checks on by default (safer) or off (Phase 2a's proposal, faster)?
 3. For `@linear` values across an `await`: forbid, or accept cancellation as a leak?
-4. Does `ceesafec audit` (Phase 0, item 3) belong in the compiler, or as a tool beside it? Recommended: the compiler
-   (Phase 0, "Item 3: the recommendation").
+4. Does `ceesafec audit` (Phase 0, item 3) belong in the compiler, or as a tool beside it? **Answered, 2026-12-22**: the
+   compiler (ADR 0434).

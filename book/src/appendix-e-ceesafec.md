@@ -43,6 +43,7 @@ ceesafec <command> [options] <file.cee>... [<file.c>...] [-- <program arguments>
 | `ceesafec index-check` | Checks the entries of a package index against their commits. It is for an index's own automated checks. | [14.2](./ch14-02-publishing) |
 | `ceesafec doc` | Writes a Markdown page of the public items and their documentation comments. | [3.4](./ch03-04-comments), [14.2](./ch14-02-publishing) |
 | `ceesafec cbind` | Writes an `extern "C"` block for a C header, from clang's syntax tree. | [20.2](./ch20-02-calling-c) |
+| `ceesafec audit` | Lists the trusted code the package and its dependencies bring: `unsafe`, C, linked libraries. | this appendix |
 | `ceesafec parse` | Lexes and parses the files and reports syntax errors only. | this appendix |
 | `ceesafec agents` | Writes or refreshes the package's instruction files for AI coding agents. | this appendix |
 | `ceesafec lsp` | Serves the Language Server Protocol on standard input and output, for an editor. | this appendix |
@@ -287,6 +288,21 @@ command. Taught in [3.4](./ch03-04-comments) and [14.2](./ch14-02-publishing).
 | `-o` | `<file>` | Writes the page to the file. | standard output |
 | `--title` | `<text>` | Sets the page's title, its first heading. | the first file's name without `.cee`; in a package, the package's name |
 | `--missing` | none | Writes no page. Prints a line `path:line: kind name` for each public item without a documentation comment, and exits with status 1 if there is one. | off |
+
+## `ceesafec audit`
+
+`ceesafec audit [options] [file or directory...]` lists what the compiler takes on trust in the package and in each
+package of its lock: `unsafe` blocks and functions, C declarations, C files, linked libraries and `trusted = true`.
+It counts and lists, and does not judge; it is not a search for known vulnerabilities. The code does not have to
+type-check, but a syntax error stops the command.
+
+| Option | Argument | What it does | Default |
+|---|---|---|---|
+| `--list` | none | Adds each place, with the first line of its `Safety:` text. | off |
+| `--format` | `text` or `json` | Prints the report as text, or as one JSON document with every place. | `text` |
+| `--write` | `<file>` | Writes a summary for the package to commit, without versions and commits. | off |
+| `--check` | `<file>` | Exits with status 1, and prints the lines that differ, if the file is no longer the summary. | off |
+| `--offline` | none | Fetches nothing: a locked package that is missing is an error. | off |
 
 ## `ceesafec cbind`
 

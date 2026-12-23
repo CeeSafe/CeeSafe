@@ -35,6 +35,7 @@ def tables():
     """{kind: [members]} from tooling.md §13."""
     text = open(os.path.join(ROOT, "spec", "tooling.md"), encoding="utf-8").read()
     section = text[text.index("## 13. The syntax tree as JSON"):]
+    section = section[:section.find("\n## ")]  # the sections after it have tables of their own; -1 drops a last newline
     kinds = {}
     for line in section.splitlines():
         if not line.startswith("| `"):

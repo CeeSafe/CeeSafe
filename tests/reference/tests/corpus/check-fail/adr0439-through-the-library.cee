@@ -1,0 +1,52 @@
+// ADR 0439 §2.3, type-system.md §32.6: a library function that has the attribute, or claims it, brings what its type
+// arguments do: a key's `hash`, written, derived or a generic type's; a `display`; a value's `drop`.
+
+@derive(Equal)
+struct Ratio { over: u32; }
+impl HashKey<Ratio> for Ratio {
+    fn hash(borrow this, h: borrow mut Hasher) { h.u64(100 / this.over as u64); }
+    fn sameAs(borrow this, other: borrow Ratio) -> bool => this.over == other.over;
+}
+@derive(Equal, HashKey)
+struct Outer { r: Ratio; n: u32; }
+struct Pair<T> { a: T; }
+impl<T: HashKey<T>> HashKey<Pair<T>> for Pair<T> {
+    fn hash(borrow this, h: borrow mut Hasher) { this.a.hash(h); }
+    fn sameAs(borrow this, other: borrow Pair<T>) -> bool => this.a.sameAs(borrow other.a);
+}
+@neverPanics
+fn derivedKey(m: borrow HashMap<Outer, u32>, k: borrow Outer) -> bool => m.get(k) != null; // error[N0374]
+@neverPanics
+fn genericKey(m: borrow HashMap<Pair<Ratio>, u32>, k: borrow Pair<Ratio>) -> bool => m.get(k) != null; // error[N0374]
+struct Bad { n: u32; }
+impl Bad { fn inner(borrow this) -> u32 => 100 / this.n; }
+impl HashKey<Bad> for Bad {
+    fn hash(borrow this, h: borrow mut Hasher) { h.u64(this.inner() as u64); }
+    fn sameAs(borrow this, other: borrow Bad) -> bool => true;
+}
+@neverPanics
+fn ownHelper(m: borrow HashMap<Bad, u32>, k: borrow Bad) -> bool => m.get(k) != null; // error[N0374]
+@neverPanics
+fn helperInAKey(m: borrow HashMap<Pair<Bad>, u32>, k: borrow Pair<Bad>) -> bool => m.get(k) != null; // error[N0374]
+struct Shown { n: u32; }
+impl Display for Shown {
+    fn display<S: TextSink>(borrow this, out: borrow mut S, spec: FormatSpec) { (100 / this.n).display(out, spec); }
+}
+@neverPanics
+fn formats(s: borrow Shown) -> Result<String, AllocError> => String.format("{}", s); // error[N0374]
+@neverPanics
+fn writes(s: borrow Shown) { Console.writeLine($"{s}"); } // error[N0374]
+@neverPanics
+fn toText(s: borrow Shown) -> Result<String, AllocError> => s.toString(); // error[N0374]
+@neverPanics
+fn clearsVector(v: borrow mut Vector<Loud>) { v.clear(); } // error[N0374]
+struct Loud { n: u32; drop { Console.writeLine(100 / this.n); } }
+@neverPanics
+fn clearsMap(m: borrow mut HashMap<u32, Loud>) { m.clear(); } // error[N0374]
+@neverPanics
+fn removes(m: borrow mut HashMap<u32, Loud>) { let _ = m.remove(borrow 3u32); } // error[N0374]
+@neverPanics
+fn dropsMap(m: HashMap<u32, Loud>) {} // error[N0374]
+@neverPanics
+fn puts(m: borrow mut HashMap<u32, Loud>, l: Loud) -> bool => m.put(3, l).isOk(); // error[N0374]
+fn main() {}

@@ -11,17 +11,17 @@ The exception applies to:
 
   - the C runtime: ceesafe/rt.h and the ceesafe_rt_*.c files, which ceesafec embeds (src/library/runtime.cee) and
     writes next to every program's generated C;
-  - the CeeSafe core library, lib/core (embedded in src/library/sources.cee, its sources in tests/reference/lib/core/),
-    compiled into every package;
+  - the CeeSafe core library, lib/core, and the CeeSafe standard library, lib/std (every file in those two directories,
+    also as embedded in src/library/sources.cee), compiled into the programs and packages that use them;
   - the C code ceesafec writes as its output (generated main.c, ceesafe_exports.h and the like), to the extent that it
     contains code from ceesafec itself rather than from the program being compiled.
 
 In those files, "this library" in the exception means the files listed above. Their SPDX identifier is
-GPL-2.0-only WITH Classpath-exception-2.0. Three parts of the editor support are under the MIT licence instead, each
-with its own LICENSE file, so that other editors and tools can bundle them: the TextMate grammar
-(editors/vscode/syntaxes), the Tree-sitter grammar (editors/tree-sitter-ceesafe) and the Zed extension (editors/zed).
-Everything else in this repository (the compiler, its tools and tests, the rest of the editor support, the
-specification and the documentation) is GPL-2.0-only without the exception.
+GPL-2.0-only WITH Classpath-exception-2.0, also where a file does not say so itself. Three parts of the editor support
+are under the MIT licence instead, each with its own LICENSE file, so that other editors and tools can bundle them: the
+TextMate grammar (editors/vscode/syntaxes), the Tree-sitter grammar (editors/tree-sitter-ceesafe) and the Zed extension
+(editors/zed). Everything else in this repository (the compiler, its tools and tests, the rest of the editor support,
+the specification and the documentation) is GPL-2.0-only without the exception.
 
 -----------------------------------------------------------------------------------------------------------
 

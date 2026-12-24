@@ -102,8 +102,13 @@ fn panicPackage(c: borrow Checker, function: u32) -> u32 {
 fn isHeldToNeverPanics(c: borrow Checker, function: u32) -> bool {
     let f = borrow c.hir.functions[function as usize];
     return f.neverPanics && !isExternFunction(c, function) && !functionIsInstantiation(c, function) &&
-        f.asyncInstanceOf == none() && (!f.library || c.libraryBounds);
+        f.asyncInstanceOf == none() && (!f.library || c.libraryBounds) && !comesFromRecord(c, f.file);
 }
+
+/// Whether the file's package came from its interface record. It was checked when that was made, from every body it has:
+/// the record has only some of them, so a check here would miss what a generic function calls.
+fn comesFromRecord(c: borrow Checker, file: u32) -> bool =>
+    file != none() && (file as usize) < c.fileFromRecord.length && c.fileFromRecord[file as usize];
 
 fn checkNeverPanics(c: borrow mut Checker, n: borrow NirProgram) -> Result<void, AllocError> {
     var roots = Vector<u32>.create();

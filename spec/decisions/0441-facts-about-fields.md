@@ -1,6 +1,6 @@
 # ADR 0441 — Facts about fields and calls, and a checked range of text
 
-- Status: **Proposed**, 2026-12-24. ADR 0440 §7, 6 asked for it before step 3 of that ADR (accepted 2026-12-24).
+- Status: **Accepted** by the owner, 2026-12-24, as recommended in §7. ADR 0440 §7, 6 asked for it before step 3 of that ADR (accepted 2026-12-24).
 - Scope: optimisations.md §2 and §3 (terms and where facts end), type-system.md §16.5 and §22.2 (`range` on text), §32.6
   (what `@neverPanics` accepts), diagnostics.md (N0374's hints). A program that is accepted today stays accepted, and
   prints what it did: only checks that cannot fail go.

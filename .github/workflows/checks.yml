@@ -9,10 +9,9 @@ name: checks
 #   tools/guide_check.py  every example of the guide
 #   tools/spec_check.py   the specification, its links, the diagnostics' explanations, the API pages
 #
-# The site builds (docs.yml) do not compile a listing. The owner (2026-11-14) runs this on release tags only, not on
-# pull requests or pushes to main: it reports on the release's commit beside release.yml and does not hold the
-# release back. Run it on a branch from the Actions page ("Run workflow") before merging a change to the book or the
-# compiler. The whole contract suite (tools/contract_tests.py) is run before a release (docs/release.md), not here.
+# The site builds (docs.yml) do not compile a listing. This reports on the release's commit beside release.yml and does
+# not hold the release back; on a pull request, tests.yml runs the same three checks (since 2026-12-23). The whole
+# contract suite (tools/contract_tests.py) is run before a release (docs/release.md), not here.
 on:
   push:
     tags: ["v*"]

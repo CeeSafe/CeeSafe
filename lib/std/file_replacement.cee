@@ -1,0 +1,133 @@
+// A file replaced whole or not at all (ADR 0443 §4; type-system.md §26.34). Hosted only.
+
+/// A new content for the file at a path, written beside it and put in its place at once, so that a reader, a crash and a
+/// power cut see the old file or the new one and never a part of it.
+///
+/// It is `@linear` (type-system.md §14.8): every way out of the code that has one ends it with `commit` or `discard`.
+/// Until then the content is in a file of its own in the same directory. A crash before the end leaves that file, whose
+/// name starts with `.ceesafe-` and ends with `.tmp`.
+@linear
+public struct FileReplacement {
+    private handle: File;
+    private temporary: OsString;
+    private target: OsString;
+    private directory: OsString;
+
+    /// Starts a replacement of the file at `path`, which need not exist; its directory must. The new file has a created
+    /// file's permissions, not those of the file it replaces: `File.setPermissions(r.temporaryPath(), mode)` before the
+    /// first `write` gives it others. A symbolic link at `path` is itself replaced. `InvalidInput` for a path that names
+    /// no file: an empty one, or one that ends with a separator.
+    public fn create(path: OsStringView) -> Result<FileReplacement, IoError> {
+        let bytes = path.bytes();
+        let start = FileReplacement.nameStart(bytes);
+        if (start == bytes.length) {
+            return Err(IoError.InvalidInput);
+        }
+        let target = FileReplacement.named(OsString.copyOf(bytes))?;
+        let place: Slice<u8> = if (start == 0) ".".bytes() else bytes[..start];
+        let directory = FileReplacement.named(OsString.copyOf(place))?;
+        // Another program's name, or one that a crash left, is met with another draw.
+        for (_ in 0..100) {
+            let temporary = FileReplacement.named(FileReplacement.temporaryName(bytes[..start]))?;
+            match (File.createNew(temporary.view())) {
+                Ok(handle) => {
+                    return Ok(FileReplacement {
+                        handle: handle,
+                        temporary: temporary,
+                        target: target,
+                        directory: directory,
+                    });
+                }
+                Err(e) => {
+                    if (!(e is IoError.AlreadyExists)) {
+                        return Err(e);
+                    }
+                }
+            }
+        }
+        return Err(IoError.AlreadyExists);
+    }
+
+    /// Writes every byte of `bytes` after what was written before.
+    public fn write(borrow mut this, bytes: Slice<u8>) -> Result<void, IoError> => this.handle.write(bytes);
+
+    /// The new file, to write it in another way: `r.file().writeAt(…)`.
+    public fn file(borrow mut this) -> borrow mut File => borrow mut this.handle;
+
+    /// The path of the new file until `commit`.
+    public fn temporaryPath(borrow this) -> OsStringView => this.temporary.view();
+
+    /// Makes the new file durable and gives it the path, in place of the file there; then makes that durable.
+    ///
+    /// After an error of the first two steps, the sync and the rename, the old file is as it was and the new one is
+    /// removed. After an error of the last, the sync of the directory, the new file is at the path, and a power cut may
+    /// still bring the old one back.
+    public fn commit(this) -> Result<void, IoError> {
+        let FileReplacement { handle, temporary, target, directory } = this;
+        let synced = FileReplacement.syncAndClose(handle);
+        let renamed = if (synced is Ok(_)) File.rename(temporary.view(), target.view()) else synced;
+        if (renamed is Err(e)) {
+            let _ = File.remove(temporary.view());
+            return Err(e);
+        }
+        return Directory.sync(directory.view());
+    }
+
+    /// Removes the new file; the file at the path stays as it was. An error of the removal is ignored: what is left is
+    /// the file that a crash leaves.
+    public fn discard(this) {
+        let FileReplacement { handle, temporary, target: _, directory: _ } = this;
+        FileReplacement.close(handle);
+        let _ = File.remove(temporary.view());
+    }
+
+    fn named(name: Result<OsString, AllocError>) -> Result<OsString, IoError> => match (name) {
+        Ok(n) => Ok(n),
+        Err(_) => Err(IoError.OutOfMemory),
+    };
+
+    // Windows renames and removes an open file only while everybody shares it so: it is closed first.
+    fn syncAndClose(file: File) -> Result<void, IoError> => file.syncAll();
+
+    fn close(file: File) {}
+
+    /// Where the path's last name starts: after the last `/`, and on Windows after a later `\` or a drive's `:`.
+    fn nameStart(path: Slice<u8>) -> usize {
+        let slash = FileReplacement.afterLast(path, "/".bytes());
+        let other = FileReplacement.afterLast(path, "\\:".bytes());
+        return if (other > slash && FileReplacement.onWindows()) other else slash;
+    }
+
+    fn afterLast(path: Slice<u8>, separators: Slice<u8>) -> usize {
+        var k = path.length;
+        while (k > 0) {
+            for (s in separators) {
+                if (path[k - 1] == s) {
+                    return k;
+                }
+            }
+            k -= 1;
+        }
+        return 0;
+    }
+
+    /// Only there is `\` a separator, and the working directory's path starts with a drive or two `\`, never with `/`.
+    fn onWindows() -> bool => match (Directory.current()) {
+        Ok(path) => !path.startsWith("/"),
+        Err(_) => false,
+    };
+
+    fn temporaryName(directory: Slice<u8>) -> Result<OsString, AllocError> {
+        var drawn = [0u8; 8];
+        let _ = Random.fill(mut drawn[..]); // without a source the names repeat, and `create` meets that
+        var name = OsString.copyOf(directory)?;
+        name.appendBytes(".ceesafe-".bytes())?;
+        let digits = "0123456789abcdef".bytes();
+        for (b in drawn) {
+            name.appendByte(digits[(b >> 4) as usize])?;
+            name.appendByte(digits[(b & 15) as usize])?;
+        }
+        name.appendBytes(".tmp".bytes())?;
+        return Ok(name);
+    }
+}

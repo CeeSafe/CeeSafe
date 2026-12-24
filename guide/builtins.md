@@ -169,6 +169,7 @@ name that is not UTF-8.
 | `f.length()`, `f.setLength(n)` | `u64`; truncate or zero-extend |
 | `f.punchHole(offset, length)` | the range reads as zeros, its blocks given back where the system can (ADR 0313) |
 | `File.rename(from, to)`, `Directory.sync(path)` | atomic replace; make a directory's entries durable |
+| `FileReplacement.create(path)`, `r.write(bytes)`, then `r.commit()` or `r.discard()` | the file at a path replaced whole and durably, or not at all; it is [`@linear`](ownership.md#values-that-must-be-ended-linear), so one of the two ends it on every way out |
 | `File.link(existing, new)` | a second name (a hard link) for a file; `AlreadyExists` if `new` exists (ADR 0255) |
 | `Directory.space(path)` | the volume's `total`, `free` and `available` bytes (ADR 0077) |
 | `Console.flush()` | write standard output's buffer now, so it survives a kill |

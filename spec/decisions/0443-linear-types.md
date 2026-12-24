@@ -106,7 +106,7 @@ type is **not a type argument** (N0378), except of what the compiler itself take
   to make one;
 - `Box<T>`, made by `Box.create` and moved out of; and tuples.
 
-Each is linear when its argument is. `Vector<T>`, `Arc<T>`, `Mutex<T>`, a function of lib/core such as `mapError` or
+Each is linear when its argument is. `Vector<T>`, `Arc<T>`, `Mutex<T>`, a function of lib/core such as `mapErr` or
 `replace`, and `Box<dyn I>` of a linear type are refused in this version. A bound that lets a parameter be linear
 (`T: Linear`, a promise that the body never drops a `T`) can come later without breaking anything; I would rather see
 first which functions people miss.
@@ -199,3 +199,19 @@ once; `ceesafec fix` for the missing attribute; the tests of `FileReplacement`, 
 3. **No linear type arguments in this version** but for optionals, results, `Box` and tuples? *Recommended:* yes.
 4. **`FileReplacement` as lib/std's first linear type**, and `Transaction` as a new type in sqlite? *Recommended:* yes to
    both.
+
+## 9. As built (2026-12-24)
+
+- The section is type-system.md §14.8 (§14.7 is `defer`).
+- "Initialised" was not enough for §2.2: a `Result` that is `Err` is initialised and holds nothing to end. The check
+  keeps, beside the init states, which parts may hold a linear value; a value made as a variant without one and a test of
+  the variant clear it. It follows `match`, `is`, `isOk()`, `isSome()`, `?`, `??`, `let … else` and `for`, negated ones
+  too, and a test in a `bool` only up to an `if` that stands right after it.
+- Of a value without a name, a temporary or a pattern's `_`, the error is where the value is made. The message has the
+  ending functions in its one line, not in a note, and leaves the help to the guide.
+- A field is not moved out of a `@linear` struct by itself (N0252), as of a struct with a `drop` block: a value with a
+  part gone could be ended by no function.
+- A linear type does not inherit an interface's default body that takes `this` by value: that body is generic code (§2.4).
+- `FileReplacement` also has `file()` and `temporaryPath()`.
+- `tools/linear_fuzz.py` tests the rule from outside: random programs, each accepted one run with a counting `drop` block
+  in the place of `@linear`.

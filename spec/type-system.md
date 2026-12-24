@@ -5798,6 +5798,27 @@ The proleptic Gregorian calendar of ISO 8601 and RFC 3339, years -9999 to 9999 (
   Windows, `Windows.Data.Pdf` (the renderer printing uses, ADR 0178 §6), COM set up for each call. The code is in the
   window runtime's file, linked into a program that calls it.
 
+### 26.34 A file replaced whole: `FileReplacement` (ADR 0443)
+
+lib/std's `FileReplacement` writes a new content for the file at a path beside it and puts it in its place at once: a
+reader, a crash and a power cut see the old file or the new one, never a part of it. It is `@linear` (§14.8): every
+way out of the code that has one ends it with `commit` or `discard`. Hosted only; its calls may sleep, so a task makes
+the whole replacement in one `Async.blocking`.
+
+- `FileReplacement.create(path)`: `Result<FileReplacement, IoError>`. It opens a new file in the path's directory, named
+  `.ceesafe-`, sixteen random hexadecimal digits and `.tmp`. The path need not exist; its directory must. A path without a
+  last name (empty, or ending with a separator) is `InvalidInput`.
+- `r.write(bytes)`: `Result<void, IoError>`, every byte after what was written before. `r.file()`: `borrow mut File`, the
+  new file, to write it in another way. `r.temporaryPath()`: `OsStringView`, its path until `commit`.
+- `r.commit()`: `Result<void, IoError>`. It syncs the file (`File.syncAll`), closes it, renames it over the path
+  (`File.rename`) and syncs the directory (`Directory.sync`). After an error of the sync or the rename the old file is as
+  it was and the new one is removed; after an error of the last step the new file is at the path, and a power cut may
+  still bring the old one back.
+- `r.discard()` removes the new file, and the file at the path stays as it was.
+- The new file has a created file's permissions (§26.3), not those of the file it replaces;
+  `File.setPermissions(r.temporaryPath(), mode)` before the first `write` gives it others. A symbolic link at the path
+  is itself replaced. A crash before the end leaves the new file under its own name.
+
 ## 27. Raw pointers and `unsafe` (M8a)
 
 The contract that unsafe code must keep, and what the compiler and the interpreter check, is in

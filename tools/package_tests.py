@@ -253,10 +253,12 @@ r"""Package tests for system libraries in the manifest (ADR 0047), on a copy of 
     plain build checks neither, nor one with the key and `--no-debug-assertions`, nor one where only dep has the key.
     Another value of the key is N0321. The second check, with dep's record, finds what the first did.
 
-usage: python3 tools/package_tests.py --compiler out/ceesafec
+usage: python3 tools/package_tests.py --compiler out/ceesafec [--jobs N] [--times] [--only CHECK]
 """
 
 import argparse
+import concurrent.futures
+import contextlib
 import hashlib
 import itertools
 import json
@@ -267,6 +269,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.normpath(os.path.join(HERE, ".."))
@@ -279,6 +282,25 @@ def run(argv, cwd, env=None):
     if env:
         e.update(env)
     return subprocess.run(argv, cwd=cwd, env=e, capture_output=True, text=True)
+
+
+@contextlib.contextmanager
+def checkouts_in(work):
+    """git's checkouts are made in `work`, not in the user's ~/.ceesafe."""
+    before = os.environ.get("CEESAFE_HOME")
+    os.environ["CEESAFE_HOME"] = os.path.join(work, "home")
+    try:
+        yield
+    finally:
+        if before is None:
+            del os.environ["CEESAFE_HOME"]
+        else:
+            os.environ["CEESAFE_HOME"] = before
+
+
+def position(d):
+    """The file and line of a diagnostic or a note in the compiler's JSON."""
+    return (d.get("file", "").replace("\\", "/"), d.get("start", {}).get("line"))
 
 
 def build_library(work):
@@ -2572,14 +2594,9 @@ def test_dependencies(compiler, work, problems):
             problems.append("test-dependencies: user's lock should not record lib's test dependency")
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--compiler", required=True)
-    args = parser.parse_args()
-    compiler = os.path.abspath(args.compiler)
-    problems = []
-    with tempfile.TemporaryDirectory(prefix="ceesafe-packages-") as work:
-        os.environ["CEESAFE_HOME"] = os.path.join(work, "home")  # git checkouts here, not in the user's ~/.ceesafe
+def system_libraries_and_dependencies(compiler, work, problems):
+    """Checks 1 to 15."""
+    with checkouts_in(work):
         for name in ("native-links", "native-errors"):
             shutil.copytree(os.path.join(ROOT, "tests", "packages", name), os.path.join(work, name))
         lib = build_library(work)
@@ -2820,33 +2837,30 @@ def main():
             except (ValueError, KeyError):
                 return p.returncode, [{"unparsed": p.stdout[:300] + p.stderr[:300]}]
 
-        def where(d):
-            return (d.get("file", "").replace("\\", "/"), d.get("start", {}).get("line"))
-
         hint = "use `sys.strlen`, which package 'sys' declares; remove this declaration"
         status, found = n0201s(os.path.join(c_names, "owned"))
         notes = found[0].get("notes", []) if len(found) == 1 else []
-        if (status != 1 or len(found) != 1 or where(found[0]) != ("src/main.cee", 4)
+        if (status != 1 or len(found) != 1 or position(found[0]) != ("src/main.cee", 4)
                 or not found[0]["message"].endswith(hint) or len(found[0].get("fixes", [])) != 1
-                or [(where(n), n["message"]) for n in notes] != [(("../sys/src/lib.cee", 3), "package 'sys' declares it here")]):
+                or [(position(n), n["message"]) for n in notes] != [(("../sys/src/lib.cee", 3), "package 'sys' declares it here")]):
             problems.append(f"c-names/owned: expected N0201 at src/main.cee:4 with sys's note, hint and fix: "
                             f"{status} {found}")
         status, found = n0201s(os.path.join(c_names, "hidden"))
-        if (status != 1 or len(found) != 1 or where(found[0]) != ("src/main.cee", 4) or found[0].get("fixes")
+        if (status != 1 or len(found) != 1 or position(found[0]) != ("src/main.cee", 4) or found[0].get("fixes")
                 or "make its declaration `public` in package 'sys', then use `sys.abs`" not in found[0]["message"]
-                or [where(n) for n in found[0].get("notes", [])] != [("../sys/src/lib.cee", 5)]):
+                or [position(n) for n in found[0].get("notes", [])] != [("../sys/src/lib.cee", 5)]):
             problems.append(f"c-names/hidden: expected N0201 at src/main.cee:4 with the hint to make sys's abs "
                             f"public: {status} {found}")
         status, found = n0201s(os.path.join(c_names, "two-files"))
-        if (status != 1 or len(found) != 1 or where(found[0]) != ("src/main.cee", 5)
-                or [where(n) for n in found[0].get("notes", [])] != [("src/a.cee", 3)]):
+        if (status != 1 or len(found) != 1 or position(found[0]) != ("src/main.cee", 5)
+                or [position(n) for n in found[0].get("notes", [])] != [("src/a.cee", 3)]):
             problems.append(f"c-names/two-files: expected N0201 at src/main.cee:5, the later file, with a note at "
                             f"src/a.cee:3: {status} {found}")
         fix = os.path.join(c_names, "fix")
         status, found = n0201s(fix, "fix")
         with open(os.path.join(fix, "src", "main.cee")) as f:
             fixed = f.read()
-        if (status != 1 or sorted(where(d) for d in found) != [("src/main.cee", 5), ("src/main.cee", 8),
+        if (status != 1 or sorted(position(d) for d in found) != [("src/main.cee", 5), ("src/main.cee", 8),
                                                                 ("src/main.cee", 10)]
                 or "fn strlen(" in fixed or "Identical to sys's" in fixed or "with its doc comment" in fixed
                 or "// c" in fixed or "strcmp" in fixed or "extern \"C\" {  }" in fixed
@@ -2862,7 +2876,7 @@ def main():
                 f.write('[package]\nname = "app"\nversion = "0.1.0"\n\n[dependencies]\n'
                         + "".join(f'{n} = {{ path = "../{n}" }}\n' for n in names))
             status, found = n0201s(order)
-            got = sorted((where(d), [where(n) for n in d.get("notes", [])]) for d in found)
+            got = sorted((position(d), [position(n) for n in d.get("notes", [])]) for d in found)
             want = [(("../mm/src/lib.cee", 3), [("../cc/src/lib.cee", 3)]),
                     (("../zz/src/lib.cee", 3), [("../cc/src/lib.cee", 3)])]
             if status != 1 or got != want:
@@ -2885,6 +2899,10 @@ def main():
             if out != expected:
                 problems.append(f"c-names/run: the program printed {out!r}")
 
+
+def units_that_never_merge(compiler, work, problems):
+    """Check 16."""
+    with checkouts_in(work):
         # 16. Units that never merge, and parallel C compiles (ADR 0082 §2.1, §2.5).
         same = os.path.join(work, "same-names")
         shutil.copytree(os.path.join(ROOT, "tests", "packages", "same-names"), same)
@@ -3061,6 +3079,12 @@ def main():
                 found = []
             if p.returncode != 1 or found != [("N0363", "src/util.cee", "app")]:
                 problems.append(f"same-names: expected N0363 at src/util.cee: {p.returncode} {found} {p.stderr[:300]}")
+
+
+def documentation_and_embeds(compiler, work, problems):
+    """Checks 17 to 22."""
+    with checkouts_in(work):
+        git = ["git", "-c", "user.name=test", "-c", "user.email=test@localhost"]
 
         # 17. An interface's associated types and constants in `ceesafec doc`.
         docs = os.path.join(work, "doc-interface")
@@ -3409,6 +3433,10 @@ def main():
             if want not in answered:
                 problems.append(f"hover: {line}:{character} should show {want}: {answered[:300]!r}")
 
+
+def c_names_and_private_items(compiler, work, problems):
+    """Checks 27 to 31."""
+    with checkouts_in(work):
         # 27. A dependency's @repr types keep their declared C names (type-system.md §28.5; ADR 0081 §8).
         repr = os.path.join(work, "repr-dep")
         shutil.copytree(os.path.join(ROOT, "tests", "packages", "repr-dep"), repr)
@@ -3496,7 +3524,7 @@ def main():
             found = [d for d in json.loads(p.stdout)["diagnostics"] if d["code"] == "N0201"]
         except (ValueError, KeyError):
             found = [{"unparsed": p.stdout[:300] + p.stderr[:300]}]
-        got = sorted((where(d), [where(n) for n in d.get("notes", [])]) for d in found)
+        got = sorted((position(d), [position(n) for n in d.get("notes", [])]) for d in found)
         want = [(("../rival/src/lib.cee", 5), [("../geo/src/lib.cee", 6)]),
                 (("../rival/src/lib.cee", 10), [("../geo/src/lib.cee", 31)]),
                 (("src/main.cee", 5), [("../geo/src/lib.cee", 13)])]
@@ -3594,39 +3622,60 @@ def main():
             problems.append(f"private-items: without the marked lines the program should print 31 and 11: "
                             f"{p.returncode} {p.stdout!r} {p.stderr[-300:]}")
 
-        impl_bounds_order(compiler, work, problems)
-        region_bounds(compiler, work, problems)
-        qualified_literals(compiler, work, problems)
-        import_name_uses(compiler, work, problems)
-        reexports(compiler, work, problems)
-        impl_statics(compiler, work, problems)
-        impl_order(compiler, work, problems)
-        interface_scope(compiler, work, problems)
-        driver_messages(compiler, work, problems)
-        header_include_dirs(compiler, work, problems)
-        # The interface records' cache (ADR 0082) reads fstat's layout, known for Linux and macOS only: on FreeBSD
-        # no record is made and every check is the full one (ADR 0149 §2.3), so there is nothing to check.
-        freebsd = sys.platform.startswith("freebsd")
-        if not freebsd:
-            interface_records(compiler, work, problems)
-        check_all_rounds(compiler, work, problems)
-        windowed_executables(compiler, work, problems)
-        manifest_targets(compiler, work, problems)
-        git_subdirectories(compiler, work, problems)
-        every_file_hashed(compiler, work, problems)
-        leftover_checkout(compiler, work, problems)
-        dependency_patch(compiler, work, problems)
-        taken_patches(compiler, work, problems)
-        manifest_frameworks(compiler, work, problems)
-        library_build_default(compiler, work, problems)
-        polls_from_manifest(compiler, work, problems)
-        file_private_names(compiler, work, problems)
-        test_scope(compiler, work, problems)
-        caller_locations(compiler, work, problems)
-        never_panics(compiler, work, problems)
-        contracts(compiler, work, problems)
-        test_dependencies(compiler, work, problems)
-        out_of_memory_setting(compiler, work, problems)
+
+# Each needs nothing of another's: main runs each in a process and a directory of its own.
+CHECKS = [
+    system_libraries_and_dependencies, units_that_never_merge, documentation_and_embeds, c_names_and_private_items,
+    impl_bounds_order, region_bounds, qualified_literals, import_name_uses, reexports, impl_statics, impl_order,
+    interface_scope, driver_messages, header_include_dirs, interface_records, check_all_rounds,
+    windowed_executables, manifest_targets, git_subdirectories, every_file_hashed, leftover_checkout,
+    dependency_patch, taken_patches, manifest_frameworks, library_build_default, polls_from_manifest,
+    file_private_names, test_scope, caller_locations, never_panics, contracts, test_dependencies, out_of_memory_setting,
+]
+
+
+def run_check(compiler, name):
+    """Runs the check `name` in this process, in a directory of its own, and prints its problems as JSON."""
+    problems = []
+    with tempfile.TemporaryDirectory(prefix="ceesafe-packages-") as work, checkouts_in(work):
+        next(check for check in CHECKS if check.__name__ == name)(compiler, work, problems)
+    print(json.dumps(problems))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--compiler", required=True)
+    parser.add_argument("--jobs", type=int, default=os.cpu_count() or 4, help="how many checks run at once")
+    parser.add_argument("--only", choices=[check.__name__ for check in CHECKS], help="run one check, here")
+    parser.add_argument("--times", action="store_true", help="print the seconds each check took")
+    args = parser.parse_args()
+    compiler = os.path.abspath(args.compiler)
+    if args.only:
+        run_check(compiler, args.only)
+        return
+    # The interface records' cache (ADR 0082) reads fstat's layout, known for Linux and macOS only: on FreeBSD
+    # no record is made and every check is the full one (ADR 0149 §2.3), so there is nothing to check.
+    freebsd = sys.platform.startswith("freebsd")
+    names = [check.__name__ for check in CHECKS if not (freebsd and check is interface_records)]
+
+    def one(name):
+        start = time.monotonic()
+        p = subprocess.run([sys.executable, "-B", os.path.abspath(__file__), "--compiler", compiler, "--only", name],
+                           capture_output=True, text=True)
+        try:
+            found = json.loads(p.stdout.splitlines()[-1]) if p.returncode == 0 else None
+        except (ValueError, IndexError):
+            found = None
+        if found is None:
+            found = [f"{name} stopped with status {p.returncode}: {(p.stdout + p.stderr).strip()[-1500:]}"]
+        return name, found, time.monotonic() - start
+
+    problems = []
+    with concurrent.futures.ThreadPoolExecutor(max_workers=args.jobs) as pool:
+        for name, found, seconds in pool.map(one, names):
+            problems += found
+            if args.times:
+                print(f"{seconds:7.1f} s  {name}")
 
     skipped = " (interface records skipped: FreeBSD keeps none)" if freebsd else ""
     print(f"package_tests: 46 checks; {len(problems)} problems{skipped}")

@@ -29,6 +29,14 @@ Sanitizer results are supporting evidence, never proof of the language's safety.
 | Cancellation sweep (L1 A2b) | `tools/cancel_sweep.py` | every async run-pass program, built with ASan+UBSan, run once per suspension point *k* with `CEESAFE_CANCEL_AT=k`; each run exits cleanly with `live=0` and no sanitizer report |
 
 `tools/contract_tests.py --ceesafec PATH` runs all of these but CosmoOS and the host check, against one ceesafec.
+`--steps "NAME,NAME"` runs only the steps named, and `--shard K/N` gives its `corpus` step the K-th of N parts of the
+corpus (`tools/run_corpus.py --shard`), each file in exactly one part.
+
+On a pull request, `.github/workflows/tests.yml` builds ceesafec from the merged tree with the release's stage 0 and
+runs these steps on Linux x64, on several machines at once: the corpus with leak checks, the package and test-command
+tests, the compiler's tools, `@neverPanics`, the specification, the guide and the book. The sanitizers, the sweeps, the
+mutation suite, the fixed point, the other builds of the corpus and the other systems are not in it: the whole suite
+runs before a release.
 
 `tools/package_tests.py --compiler PATH` (in the contract suite) builds packages that link a C static library it makes,
 through two levels of dependency, and checks the link file, an unset variable, the locked hash and N0321 (ADR 0047).

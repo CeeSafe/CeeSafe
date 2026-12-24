@@ -1527,7 +1527,8 @@ names below then become library items with the same meaning.
   the end; `d.getMut(i)`, on a `SliceMut<T>`, an array that is a mutable place or a vector, a `(borrow mut T)?`; and
   `s.range(low, high)` a `Slice<T>?`, `s[low..high]` or `null` unless `low ≤ high ≤ s.length`. None panics. They are
   lib/core code (`SliceAccess<T>`). A vector has them as its elements' slice does. On a `StringView` or `String`,
-  `v.get(i)` is a `u8?`, the byte at `i`. As with every built-in method, a plain call means these where a program's own
+  `v.get(i)` is a `u8?`, the byte at `i`, and `v.range(low, high)` a `StringView?` (ADR 0441 §2.4): `v[low..high]`, or
+  `null` unless `low ≤ high ≤ v.length` and neither end is inside a character. As with every built-in method, a plain call means these where a program's own
   interface gives a vector or slice a method of the same name (§37); a qualified call names that one.
 
 ### 17.1 Types
@@ -2675,7 +2676,7 @@ fn main() {
   - `s[lo..hi]` (any bound may be omitted) is a `StringView` of bytes `lo` up to `hi`. Besides the
     range check of §16.3, both bounds must fall on character boundaries (not inside a UTF-8
     multi-byte sequence). Otherwise it **panics** with "string slice not on a character
-    boundary";
+    boundary". `s.range(lo, hi)` is the same as an optional, `null` where this panics (§16.5);
   - `==` and `!=` compare the bytes; so do they between a `String` and a `StringView`, in either order and with a
     string literal (`name == "abc"`, `"abc" == name`), reading the string's text as `name.view()` does (ADR 0251
     §2.6);

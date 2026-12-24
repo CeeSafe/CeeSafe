@@ -186,6 +186,9 @@ struct ByteScan {
     fn endsWith(s: Slice<u8>, suffix: Slice<u8>) -> bool =>
         suffix.length <= s.length && ByteScan.matchesAt(s, s.length - suffix.length, suffix);
 
+    /// Whether a character of the UTF-8 text `s` starts at `at`, or the text ends there: the byte is no continuation.
+    fn startsCharacter(s: Slice<u8>, at: usize) -> bool => at >= s.length || s[at] < 0x80 || s[at] >= 0xC0;
+
     /// `b` with `A`–`Z` made `a`–`z`.
     fn lowerAscii(b: u8) -> u8 => if (b >= 'A' && b <= 'Z') b + 32 else b;
 
@@ -230,6 +233,19 @@ public struct TextSearch<region r> {
     public fn get(s: StringView<r>, i: usize) -> u8? {
         let bytes = s.bytes();
         return if (i < bytes.length) Some(bytes[i]) else null;
+    }
+
+    /// The text from byte `low` to before `high`, or null if that is not a range inside the text or an end is inside a
+    /// character (ADR 0441 §2.4).
+    /// Never panics: `low` is at most `high`, `high` at most the length, and both are on character boundaries.
+    @neverPanics(trusted)
+    public fn range(s: StringView<r>, low: usize, high: usize) -> StringView<r>? {
+        let bytes = s.bytes();
+        if (low > high || high > bytes.length || !ByteScan.startsCharacter(bytes, low) ||
+            !ByteScan.startsCharacter(bytes, high)) {
+            return null;
+        }
+        return Some(s[low..high]);
     }
 
     @neverPanics

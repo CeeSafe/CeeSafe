@@ -1241,7 +1241,7 @@ fn appendPanicOp(c: borrow Checker, op: borrow PanicOp, out: borrow mut Vector<u
         match (kind) {
             0 => "indexes, and the index is not shown to be in range ('get' gives an optional)",
             1 => "slices, and the range is not shown to be inside ('range' gives an optional)",
-            2 => "slices text, and the ends are not shown to be between characters",
+            2 => "slices text, and the ends are not shown to be between characters ('range' gives an optional)",
             3 => "copies between slices whose lengths are not shown to be equal",
             4 => "does arithmetic that is not shown to stay in range ('checkedAdd' and its like give an optional)",
             5 => "divides, and the divisor is not shown to be at least 1",

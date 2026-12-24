@@ -314,7 +314,7 @@ chain of calls that leads to it. What to write instead:
 | May panic | Cannot |
 |---|---|
 | `values[i]` | `values.get(i)`, an optional; `values[i]` after `if (i < values.length)`; `for (v in values)` |
-| `values[a..b]` | `values.range(a, b)`, an optional |
+| `values[a..b]`, `text[a..b]` | `values.range(a, b)`, `text.range(a, b)`, an optional |
 | `a + b` | `a.checkedAdd(b)`, an optional; `a.wrappingAdd(b)`; `a + b` where a test bounds both |
 | `a / b` | `a / b` after `if (b > 0)` |
 | `r!` | `r?`, `o ?? fallback`, `match` |

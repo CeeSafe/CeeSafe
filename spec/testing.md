@@ -31,9 +31,10 @@ Sanitizer results are supporting evidence, never proof of the language's safety.
 `--steps "NAME,NAME"` runs only the steps named, and `--shard K/N` gives its `corpus` step the K-th of N parts of the
 corpus (`tools/run_corpus.py --shard`), each file in exactly one part.
 
-On a pull request, `.github/workflows/tests.yml` builds ceesafec from the merged tree with the release's stage 0 and
-runs these steps on Linux x64, on several machines at once: the corpus with leak checks, the package and test-command
-tests, the compiler's tools, `@neverPanics`, the specification, the guide and the book. The sanitizers, the sweeps, the
+On a pull request and on every push to `main`, `.github/workflows/tests.yml` builds ceesafec from the merged tree with
+the release's stage 0 and runs these steps on Linux x64, on several machines at once: the corpus with leak checks, the package and test-command
+tests, the compiler's tools, `@neverPanics`, the specification, the guide and the book; and, beside the suite, the
+editors' grammar (tooling.md §2.5). The sanitizers, the sweeps, the
 mutation suite, the fixed point, the other builds of the corpus and the other systems are not in it: the whole suite
 runs before a release.
 

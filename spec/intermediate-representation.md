@@ -133,9 +133,10 @@ closure's environment, which in C is a field of the awaiting frame.
 Lowering rules (HIR → NIR, `NirBuilder`):
 
 - **Evaluation order is explicit.** Operands are evaluated left to right into operands or
-  temporaries. If the right operand of a binary operator (or a later argument) contains a call,
-  an earlier operand that reads a local is first copied into a temporary. This keeps
-  left-to-right semantics when calls can mutate state (M2+).
+  temporaries. If the right operand of a binary operator (or a later argument) contains a call, or an `if`, `match`
+  or block as a value that does more than choose between values (it assigns, loops, leaves, calls or ends a value with a
+  drop), an earlier operand that reads a local is first copied into a temporary. This keeps
+  left-to-right semantics when what comes later can mutate state (M2+).
 - `&&` and `||` become branches into a boolean temporary. The right operand is evaluated
   only when needed.
 - `x op= e` becomes `x = Binary(op, x, e)`; the same applies with a place such as `p.a.b`.

@@ -1,0 +1,14 @@
+// The index of an element that is written is checked again after a value whose block may shorten the vector
+// (type-system.md §23.1), as after a call.
+fn put(v: borrow mut Vector<u64>, i: usize, cut: bool) {
+    v[i] = if (cut) { v = Vector<u64>.create(); 7 } else 8; // expect-panic: index out of bounds
+}
+
+fn main() {
+    var v = Vector<u64>.create();
+    for (k in 0..4u64) {
+        v.push(k)!;
+    }
+    put(mut v, 3, false);
+    put(mut v, 3, true);
+}

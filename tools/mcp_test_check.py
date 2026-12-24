@@ -39,7 +39,7 @@ fn adds() {
 }
 """
 
-# `half(three)` is at 9:23 and `half(5)` at 14:12, by hand.
+# `half(three)` is at 9:23 and `half(five)` at 15:12, by hand. `half(5)` would be N0376: the constant breaks the clause.
 CONTRACT = """\
 fn half(n: u32) -> u32
     requires (n % 2 == 0, "an even number")
@@ -54,7 +54,8 @@ fn main() {
 
 @test
 fn halves() {
-    assert(half(5) == 2);
+    let five = 5u32;
+    assert(half(five) == 2);
 }
 """
 
@@ -224,8 +225,8 @@ def main():
             problems.append(f"ceesafe_run: {ran.get('outcome')} {ran.get('stderr')!r}, without {clause + '9:23'!r}")
         tested, _ = content(replies[8])
         messages = [t.get("message") for t in tested.get("tests", [])]
-        if messages != [clause + "14:12"]:
-            problems.append(f"ceesafe_test: {messages}, not {[clause + '14:12']}")
+        if messages != [clause + "15:12"]:
+            problems.append(f"ceesafe_test: {messages}, not {[clause + '15:12']}")
     finally:
         shutil.rmtree(work, ignore_errors=True)
     for p in problems:

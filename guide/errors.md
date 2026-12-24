@@ -319,18 +319,15 @@ chain of calls that leads to it. What to write instead:
 | `a / b` | `a / b` after `if (b > 0)` |
 | `r!` | `r?`, `o ?? fallback`, `match` |
 
-The compiler follows the lengths of locals, not of fields. For a vector in a field, take its view first; a slice's `get`
-lends the element, so read it through `*`:
+A test counts for a local and for a field, until something may change it: an assignment, or a call that takes `borrow mut`
+of it or of the value that holds it. A slice's `get` lends the element, so read it through `*`:
 
 ```ceesafe
 struct Table {
     slots: Vector<u64>;
 
     @neverPanics
-    fn slot(borrow this, at: usize) -> u64 {
-        let slots = this.slots.view();
-        return if (at < slots.length) slots[at] else 0;
-    }
+    fn slot(borrow this, at: usize) -> u64 => if (at < this.slots.length) this.slots[at] else 0;
 
     @neverPanics
     fn first(borrow this) -> u64 => match (this.slots.get(0)) {

@@ -6517,6 +6517,17 @@ public fn get(s: StringView<r>, i: usize) -> u8?
 
 The byte at `i`, or null past the end (ADR 0439 §2.5).
 
+### TextSearch.range
+
+```ceesafe
+@neverPanics(trusted)
+public fn range(s: StringView<r>, low: usize, high: usize) -> StringView<r>?
+```
+
+The text from byte `low` to before `high`, or null if that is not a range inside the text or an end is inside a
+character (ADR 0441 §2.4).
+Never panics: `low` is at most `high`, `high` at most the length, and both are on character boundaries.
+
 ### TextSearch.indexOf
 
 ```ceesafe

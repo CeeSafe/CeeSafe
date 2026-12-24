@@ -1,0 +1,63 @@
+// ADR 0441 §2.1: where what a test showed of a field ends, a `@neverPanics` function may not index by it.
+
+struct Ring {
+    items: Vector<u32>;
+    head: usize;
+    seen: Cell<usize>;
+
+    @neverPanics
+    fn written(borrow mut this, to: usize) -> u32 {
+        if (this.head < this.items.length) {
+            this.head = to;
+            return this.items[this.head]; // error[N0374]
+        }
+        return 0;
+    }
+
+    @neverPanics
+    fn called(borrow mut this, at: usize) -> u32 {
+        if (at < this.items.length) {
+            this.empty();
+            return this.items[at]; // error[N0374]
+        }
+        return 0;
+    }
+
+    @neverPanics
+    fn replaced(borrow mut this, at: usize) -> u32 {
+        if (at < this.items.length) {
+            this.items = Vector<u32>.create();
+            return this.items[at]; // error[N0374]
+        }
+        return 0;
+    }
+
+    @neverPanics
+    fn closed(borrow mut this, to: usize) -> u32 {
+        if (this.head < this.items.length) {
+            let step = () => { this.head = to; };
+            step();
+            return this.items[this.head]; // error[N0374]
+        }
+        return 0;
+    }
+
+    @neverPanics
+    fn inCell(borrow this) -> u32 {
+        if (this.seen.get() < this.items.length) {
+            return this.items[this.seen.get()]; // error[N0374]
+        }
+        return 0;
+    }
+
+    @neverPanics
+    fn empty(borrow mut this) { this.items.clear(); }
+}
+
+@neverPanics
+fn other(a: borrow Ring, b: borrow Ring, at: usize) -> u32 {
+    if (at < a.items.length) {
+        return b.items[at]; // error[N0374]
+    }
+    return 0;
+}

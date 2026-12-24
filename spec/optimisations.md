@@ -38,9 +38,9 @@ The NIR itself is not changed.
 
 ### 2.2 Terms and facts
 A **term** is an integer the analysis can name at a program point:
-- the current value of a tracked local (§2.3);
+- the current value of a tracked local or path (§2.3);
 - an integer constant;
-- the length of a tracked slice, string view, vector or string local.
+- the length of a tracked slice, string view, vector or string, in a local or at a path.
 
 A **fact** relates two terms: `a = b`, `a ≤ b`, `a < b`, `a ≠ b` (ADR 0100). Terms are mathematical integers and
 facts are integer relations. That is sound because CeeSafe's arithmetic is checked: `+`, `-`, `*` panic rather than wrap (§6), and `as`
@@ -57,9 +57,7 @@ own storage: `borrow mut i`, or `push`, `pop`, `clear` and `append`, which take 
 loan is live, every other use of the local is rejected (B1–B2), so no new fact about it can be made. After the loan,
 nothing may write the local through a pointer made from it (U2, ADR 0010). A shared loan cannot change it. A cell
 (`RawCell`, `Cell`, `RefCell`, type-system.md §41) is a struct, so never a tracked local, and nothing inside one is a
-fact: its contents change through shared loans. So facts
-
-about a local end at each mutable `Ref` or `Slice` of a place rooted at it without a dereference, and a value or
+fact: its contents change through shared loans. So facts about a local end at each mutable `Ref` or `Slice` of a place rooted at it without a dereference, and a value or
 length read after that is a new fact.
 
 A tracked local's facts end at:
@@ -69,6 +67,26 @@ A tracked local's facts end at:
 - its `StorageDead`.
 
 A local that is moved out is uninitialised until it is assigned again, and that assignment ends its facts.
+
+**Paths** (ADR 0441 §2.1). A path is a local followed by fields, `s.f.g`; where the local is a reference, the path begins at
+what it lends, `this.f.g`, and may have no field: a vector that `v: borrow Vector<T>` lends. A path of one of the types
+above is tracked as a local of that type is. It goes through no index, payload, box or second reference, and through no
+struct whose contents may change behind a shared reference or outside CeeSafe: a `RawCell`, a `@threadSafe` type,
+`Volatile`, a C union, a struct imported from C.
+
+Two paths **overlap** if one begins with the other. A path's facts end at:
+- an assignment to a place that overlaps it, and a mutable `Ref` or `Slice` of one: of the path, of a struct above it, of
+  all that the reference lends (`&mut (*this)`, as for a `borrow mut this` method);
+- the end of its local, and whatever ends the local's own facts;
+- the mutable reference it begins with being handed on whole.
+
+A place that goes on past its fields, to an element, a payload or through a second reference, overlaps no path: writing
+`this.v[i]` leaves the length of `this.v`. That holds because a write reaches the memory of a path only through a place
+rooted at the same local, or through a mutable loan made from one, whose making ended the facts, and while that loan is
+live the path cannot be read (B1–B2). Behind a shared reference nothing writes at all while the reference is used. A fact
+that outlives its reference is about a value nothing reads again. ADR 0010 is assumed of `unsafe` code, as in §2.6.
+
+Where an equal term is to stand for one that ends, one that is no path is taken first: a path's facts end sooner.
 
 A fact that ends with a local but also holds of a term known to be equal to it is kept, rewritten to that term.
 So `t = length(s); m = t - 1; StorageDead(t)` still knows `m < len(s)`.
@@ -188,6 +206,10 @@ the number of facts, cubically, and a long straight-line function adds one at ea
 facts any proof needs in the repository's programs, benchmarks and libraries, or in CosmoOS's CeeSafe sources, is 44
 (measured 2026-10-30). Their generated C was byte-identical with and without the budget.
 
+**Paths never cost a proof** (ADR 0441). In a function with paths where a state passes the budget, or that reaches no
+fixpoint, the analysis runs a second time without paths, and a check goes that either run shows; for `@neverPanics`
+(type-system.md §32.6) it always runs both. So what was removed or accepted without paths still is.
+
 ### 2.6 Unsafe code
 The rule of ADR 0010 is the only assumption about `unsafe` code. The unsafe code in this repository (`lib/core`,
 `integrations/cosmoos/**`, `tests/corpus/**`, `programs/`, `benchmarks/`) was audited for writes through a pointer
@@ -214,6 +236,14 @@ misses: a midpoint of `(lo + hi) / 2`, an upper end that may pass the length, a 
 past its bound, an amount subtracted that may be 0, a product, a slice of part of the slice.
 `resized.cee` has the loops over a vector after `resize` and their near misses: a `pop` after it, a result that was
 not tested, the length of another vector, a resize through a named borrow.
+
+`fields.cee` (ADR 0441) has the tests, loops and cursors over fields and their near misses: an assignment to the field, to a
+struct above it and to the whole; a method that takes `borrow mut this`; a loan of the field; a closure; a cell; another
+field, another value, the next pass's reference.
+- **`tools/facts_fuzz.py`** (ADR 0441 §5) writes programs that test an index or a number, change or do not change what the
+  test was about, and use it. Each use stands behind a guard the compiler cannot see through, so the program goes on where
+  the check would have failed and says so; a check that was removed and whose guard refused is a wrong removal.
+  Three compilers, each with one of the rules above taken out, were found within four programs (2026-12-24).
 
 Stable vectors (`type-system.md` §24.2) are not tracked: their length grows through a shared borrow.
 

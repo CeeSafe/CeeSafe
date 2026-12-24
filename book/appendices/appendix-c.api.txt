@@ -136,6 +136,7 @@ TextSearch.get	@neverPanics public fn get(s: StringView<r>, i: usize) -> u8?
 TextSearch.indexOf	@neverPanics public fn indexOf(s: StringView<r>, needle: StringView) -> usize?
 TextSearch.indexOfByte	@neverPanics public fn indexOfByte(s: StringView<r>, b: u8) -> usize?
 TextSearch.lastIndexOf	@neverPanics public fn lastIndexOf(s: StringView<r>, needle: StringView) -> usize?
+TextSearch.range	@neverPanics(trusted) public fn range(s: StringView<r>, low: usize, high: usize) -> StringView<r>?
 TextSearch.split	@neverPanics public fn split(s: StringView<r>, separator: StringView<r>) -> TextSplit<r>
 TextSearch.splitOnce	@neverPanics(trusted) public fn splitOnce(s: StringView<r>, separator: StringView) -> TextHalves<r>?
 TextSearch.startsWith	@neverPanics public fn startsWith(s: StringView<r>, prefix: StringView) -> bool

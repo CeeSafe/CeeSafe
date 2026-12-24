@@ -378,6 +378,8 @@ TABLES.append(table(
          ["ch04-03", "ch08-02"]),
         ("`s.bytes() -> Slice<u8>`", "The bytes of a text as a slice.", NO),
         ("`s.get(i: usize) -> u8?`", "The byte at `i` of a text, or `null` past the end.", NO),
+        ("`s.range(low: usize, high: usize) -> StringView?`", "The text from byte `low` to before `high`.",
+         "`null` unless `low <= high <= s.length`, or when an end is inside a character"),
         ("`s.toString() -> Result<String, AllocError>`",
          "A new string with a copy of the text: `Display`'s `toString` (ADR 0391), which every displayable type has.",
          OOM),

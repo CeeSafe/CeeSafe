@@ -3715,6 +3715,131 @@ int wmain(int argc, wchar_t **wargv) {
 """
 
 
+# Keys that a person holds while the focus moves to another window and back (X11 with --display): each `Key` event as
+# `KEY DOWN REPEAT`, until Escape.
+KEYS = r"""
+fn bit(b: bool) -> i32 => if (b) 1 else 0;
+
+fn main() {
+    var w = Window.open("window_check keys", 300, 200)!;
+    match (w.nativeHandle()) {
+        WindowHandle.Xlib(_, xid) => {
+            Console.writeLine(xid);
+            Console.flush(); // the checker waits for it
+        }
+        _ => { Console.writeLine("not X11"); return; }
+    }
+    let start = Timer.now();
+    while (Timer.now() - start < 60000) {
+        w.waitEvent(100);
+        while (w.nextEvent() is Some(e)) {
+            match (e) {
+                WindowEvent.Key(key, down, repeat, _) => {
+                    match (key) {
+                        WindowKey.Escape => { return; }
+                        WindowKey.Character(c) => {
+                            let d = bit(down);
+                            let r = bit(repeat);
+                            Console.writeLine($"{c} {d} {r}");
+                        }
+                        _ => {}
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    Console.writeLine("no Escape");
+}
+"""
+
+# The person: XTEST's keys, and the focus given to the program's window or to one of this helper's.
+X11_KEYS = r"""
+#include <X11/Xlib.h>
+#include <X11/keysym.h>
+#include <dlfcn.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <unistd.h>
+
+static Display *display;
+static int (*fake)(Display *, unsigned int, int, unsigned long);
+
+static void key(KeySym sym, int down) {
+    fake(display, XKeysymToKeycode(display, sym), down, 0);
+}
+
+static void focus(Window w) {
+    XSetInputFocus(display, w, RevertToParent, CurrentTime);
+    XSync(display, False);
+}
+
+int main(int argc, char **argv) {
+    display = XOpenDisplay(NULL);
+    void *xtst = dlopen("libXtst.so.6", RTLD_NOW);
+    if (argc < 2 || display == NULL || xtst == NULL) {
+        printf("%s\n", display == NULL ? "no display" : "no XTEST");
+        return 3;
+    }
+    fake = (int (*)(Display *, unsigned int, int, unsigned long))dlsym(xtst, "XTestFakeKeyEvent");
+    Window target = (Window)strtoul(argv[1], NULL, 0);
+    Window other = XCreateSimpleWindow(display, DefaultRootWindow(display), 400, 0, 50, 50, 0, 0, 0);
+    XMapWindow(display, other);
+    XWindowAttributes a = {0};
+    for (int k = 0; k < 100 && a.map_state != IsViewable; k++) {
+        usleep(20000);
+        XGetWindowAttributes(display, other, &a);
+    }
+    XAutoRepeatOff(display);
+    focus(target);
+    key(XK_a, 1); /* down and up here */
+    key(XK_a, 0);
+    key(XK_a, 1); /* down here, up in the other window, and down again here: no repeat */
+    focus(other);
+    key(XK_a, 0);
+    focus(target);
+    key(XK_a, 1);
+    key(XK_a, 0);
+    XAutoRepeatOn(display);
+    focus(other);
+    key(XK_b, 1); /* down in the other window and still held here: only repeats */
+    focus(target);
+    XSync(display, False);
+    sleep(2);
+    key(XK_b, 0);
+    key(XK_Escape, 1);
+    key(XK_Escape, 0);
+    XSync(display, False);
+    return 0;
+}
+"""
+KEYS_EXPECTED = ["97 1 0", "97 0 0", "97 1 0", "97 1 0", "97 0 0", "98 1 1", "98 0 0"]
+
+
+def x11_keys(exe, work, helper):
+    """A key let go in another window is not held any more, and one pressed there is (§39.6 `Key`). A list of
+    problems."""
+    p = subprocess.Popen([exe], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, cwd=work)
+    try:
+        window = p.stdout.readline().strip()
+        r = subprocess.run([helper, window], capture_output=True, text=True, timeout=60)
+        if r.returncode == 3:
+            print(f"window_check: keys across windows not checked: {r.stdout.strip()}")
+            return []
+        out, _ = p.communicate(timeout=90)
+    except subprocess.TimeoutExpired:
+        return ["keys across windows: no answer in time"]
+    finally:
+        p.kill()
+    got = []
+    for line in out.splitlines():
+        if not (got and got[-1] == line and line.endswith(" 1 1")):  # any number of repeats
+            got.append(line)
+    if p.returncode != 0 or got != KEYS_EXPECTED:
+        return [f"keys across windows: expected {KEYS_EXPECTED!r}, got {got!r} (status {p.returncode})"]
+    return []
+
+
 def real_drop(exe, work, helper):
     """ADR 0150 with a real window (--display) and a person's drags made by `helper` (macOS: the system's mouse events
     and a dragging session; Windows: SendInput and an OLE DoDragDrop; X11: an XDND source): a drag of text is refused (no drag, no drop, and the source told so);
@@ -4971,6 +5096,15 @@ def main():
                 problems.append(f"a real window's drops: building the drag source failed:\n{r.stderr}")
             elif not WAYLAND:  # drops on Wayland are ADR 0205's step 2; this source speaks X11's XDND
                 problems.extend(real_drop(drop, work, helper + (".exe" if windows else "")))
+            if sys.platform.startswith(("linux", "freebsd")) and not WAYLAND:
+                checks += 1
+                _, keys = build(compiler, KEYS, work, "keys")
+                helper = os.path.join(work, "xkeys")
+                with open(helper + ".c", "w", encoding="utf-8") as f:
+                    f.write(X11_KEYS)
+                r = subprocess.run([cc, "-o", helper, helper + ".c", "-lX11", "-ldl"], capture_output=True, text=True)
+                problems.extend([f"building the key helper failed:\n{r.stderr}"] if r.returncode != 0 else
+                                x11_keys(keys, work, helper))
             _, display = build(compiler, DISPLAY, work, "display")
             r = run([display], {}, work)
             checks += 1

@@ -1,0 +1,20 @@
+// Through a shared reference to the holder a `borrow mut` field may be lent on for the struct's region: the result then
+// keeps the holder lent too, so that the list cannot change while it is read (type-system.md §25.6).
+struct Holder<region r> {
+    list: borrow mut(r) Vector<u64>;
+}
+
+struct Reader<region r, region h> {
+    holder: borrow(h) Holder<r>;
+
+    fn list(borrow this) -> borrow(r) Vector<u64> => this.holder.list;
+}
+
+fn main() {
+    var numbers = Vector<u64>.create();
+    var holder = Holder { list: borrow mut numbers };
+    let reader = Reader { holder: borrow holder };
+    let list = reader.list();
+    holder.list.clear(); // error[N0241]
+    Console.writeLine(list.length);
+}

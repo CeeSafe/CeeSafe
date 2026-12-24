@@ -3402,8 +3402,11 @@ parameter without `static`. A function's **flows** are then:
   loan of `i` itself:
   - **callee:** a deep result may carry what the referent holds (a copy of a view field, a slice of one, a borrow
     through a reference stored in it), but not a loan of the referent's own storage, a place reached through `i`
-    without passing another reference (`this.buf[0..2]` for a `buf: [u8; 4]`), nor `i` itself: N0245. Such a
-    function names `i`'s own region instead (`-> Slice<u8>`, elided);
+    without passing a shared reference on the way (`this.buf[0..2]` for a `buf: [u8; 4]`), nor `i` itself: N0245. A
+    `borrow mut` or `SliceMut` stored in the referent is no such reference: what it refers to may be reborrowed only
+    for as long as the place that holds it is lent, so `fn peek(borrow this) -> borrow(r) T => this.list` for a
+    `list: borrow mut(r) T` is N0245 (else `list` could be changed through `i` while the result reads it). Such a
+    function names `i`'s own region instead (`-> Slice<u8>`, `-> borrow T`, elided);
   - **caller:** for a deep result, an argument `borrow p` contributes `p`'s loans (what `p` holds), not the new loan
     of `p`; a reference parameter passed on contributes what it refers to. So `let t = lexer.token();
     lexer.skipSpace();` is accepted, and `t` is tied to the text the lexer views. An argument that holds the

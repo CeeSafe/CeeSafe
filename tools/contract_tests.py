@@ -58,7 +58,10 @@
   and relative paths, symbolic links and packages, run from another directory.
 Each step's last line is printed, and for a step that fails, the programs that failed and why.
 
-usage: python3 tools/contract_tests.py --ceesafec PATH
+usage: python3 tools/contract_tests.py --ceesafec PATH [--steps "NAME,NAME..."] [--shard K/N]
+
+--steps runs only the steps named, as they are printed; --shard gives the step `corpus` one of N parts of the corpus.
+The pull requests' workflow (.github/workflows/tests.yml) divides its steps among machines with them.
 """
 
 import argparse
@@ -145,6 +148,8 @@ def main():
     parser.add_argument("--release-stage0", default=os.environ.get("CEESAFE_RELEASE_STAGE0"),
                         help="the release's stage 0, ceesafec 0.95.117 (bootstrap/reference.md), for the release chain "
                              "step; default: $CEESAFE_RELEASE_STAGE0, else ~/.cache/ceesafe/stage0/ceesafec")
+    parser.add_argument("--steps", help="only these steps, by the names the suite prints, separated by commas")
+    parser.add_argument("--shard", metavar="K/N", help="the step `corpus` runs the K-th of N parts of the corpus")
     args = parser.parse_args()
     stage0 = os.path.abspath(os.path.expanduser(args.release_stage0 or "~/.cache/ceesafe/stage0/ceesafec"))
     cee = os.path.abspath(os.path.expanduser(args.ceesafec))
@@ -162,7 +167,8 @@ def main():
         steps = [
             ("fixed point", py + [f"{HERE}/fixed_point.py", "--stage0", cee, "--work", os.path.join(work, "fp"),
                                   "--manifest", os.path.join(work, "fixed-point.json")]),
-            ("corpus", run_corpus + ["--corpus", corpus, "--check-leaks"]),
+            ("corpus", run_corpus + ["--corpus", corpus, "--check-leaks"]
+             + (["--shard", args.shard] if args.shard else [])),
             # An imported C enum whose integer is unsigned (`enum color: u32`), built and run (POSIX).
             ("unsigned enum", run_corpus + ["--corpus", unsigned_enum_corpus(work), "--family", "ffi",
                                             "--cflag=-Werror"]),
@@ -303,6 +309,12 @@ def main():
             ("release chain", ["sh", f"{HERE}/bootstrap_release.sh", stage0, "HEAD",
                                os.path.join(work, "chain", "ceesafec")]),
         ]
+        if args.steps is not None:
+            wanted = [name.strip() for name in args.steps.split(",")]
+            unknown = [name for name in wanted if name not in {step for step, _ in steps}]
+            if unknown:
+                parser.error(f"no step named {', '.join(map(repr, unknown))}")
+            steps = [step for step in steps if step[0] in wanted]
         for name, argv in steps:
             if name == "reactor uring" and platform.system() != "Linux":
                 print(f"{name:14} skip io_uring is Linux's (ADR 0035)")

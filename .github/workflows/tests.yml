@@ -1,0 +1,120 @@
+name: tests
+
+# The tests of a pull request: ceesafec is built from the pull request merged into its base, and the contract suite's
+# steps that take minutes run against it (tools/contract_tests.py --steps; spec/testing.md §1), divided among machines
+# that work at the same time. A pull request is ready when `all tests` passes.
+#
+# Not here, because they take too long or need another machine: the sanitizer runs (`run asan`, `run tsan`), the
+# allocation-failure and cancellation sweeps, the mutation suite, the interpreter and `-Werror` runs of the corpus, the
+# fixed point, the checks of devices and hosts, and macOS, Windows, FreeBSD, 32-bit Linux and gcc 15 (windows.yml,
+# freebsd.yml, linux32.yml, gcc15.yml, on a release's tag). The whole suite runs before a release (docs/release.md).
+#
+# It runs code from pull requests, forks' too: it has read access only and no secrets.
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true # a new push to the pull request makes the run of the last one pointless
+
+env:
+  # The release stage 0 (bootstrap/reference.md): every workflow builds the tree from the same released ceesafec, so
+  # that a construct it does not accept in the compiler's own sources fails here and not at a release.
+  STAGE0_TAG: v0.95.117
+  STAGE0_ASSET: ceesafec-linux-x64.tar.gz
+  STAGE0_SHA256: 7943d0f3d6ac72cb76778e475cf361053301cc391b969fe1f5c8f40951c5debb # v0.95.117's SHA256SUMS
+
+jobs:
+  compiler:
+    name: ceesafec from the tree
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: The release stage 0
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for try in 1 2 3 4 5; do
+            gh release download "$STAGE0_TAG" -R "$GITHUB_REPOSITORY" -p "$STAGE0_ASSET" -O stage0.tar.gz --clobber && break
+            [ "$try" = 5 ] && exit 1
+            echo "the stage 0: download failed (try $try), retrying in 30 s"; sleep 30
+          done
+          echo "$STAGE0_SHA256  stage0.tar.gz" | sha256sum -c -
+          mkdir -p stage0 out && tar -xzf stage0.tar.gz -C stage0
+      - name: ceesafec, by the stage 0
+        run: stage0/ceesafec build -o out/first
+      - name: ceesafec, by itself # what a release would ship
+        run: |
+          out/first build -o out/ceesafec
+          out/ceesafec --version
+          tar -czf ceesafec.tar.gz -C out ceesafec # an artifact does not keep a file's mode
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ceesafec
+          path: ceesafec.tar.gz
+          retention-days: 3
+
+  tests:
+    name: ${{ matrix.name }}
+    needs: compiler
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false # every failure of a pull request in one run
+      matrix:
+        include:
+          - { name: corpus 1 of 5, steps: corpus, shard: 1/5 }
+          - { name: corpus 2 of 5, steps: corpus, shard: 2/5 }
+          - { name: corpus 3 of 5, steps: corpus, shard: 3/5 }
+          - { name: corpus 4 of 5, steps: corpus, shard: 4/5 }
+          - { name: corpus 5 of 5, steps: corpus, shard: 5/5 }
+          - { name: packages, steps: packages }
+          - name: tools
+            steps: "library,trust count,audit,fmt snapshots,astjson,habit messages,fix paths,fix kinds,cli,mcp api,mcp package,mcp test,lsp sync,const statics,unused code,never panics,tests"
+          - { name: specification and guide, steps: "spec,guide" }
+          - { name: book, steps: book }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: ${{ matrix.name == 'book' && '0' || '1' }} # Appendix J is compared with the tags
+      - uses: actions/setup-node@v4
+        if: matrix.name == 'book'
+        with:
+          node-version: 22 # tools/book_check.py reads book/toc.mjs with node
+      - uses: actions/download-artifact@v4
+        with:
+          name: ceesafec
+      - name: The compiler
+        run: |
+          mkdir -p out && tar -xzf ceesafec.tar.gz -C out && rm ceesafec.tar.gz
+          out/ceesafec --version
+      - name: The sources check and are formatted
+        if: matrix.name == 'tools'
+        run: |
+          out/ceesafec check
+          out/ceesafec fmt --check
+      - name: The suite's steps
+        env:
+          STEPS: ${{ matrix.steps }}
+          SHARD: ${{ matrix.shard }}
+        run: python3 tools/contract_tests.py --ceesafec out/ceesafec --steps "$STEPS" ${SHARD:+--shard "$SHARD"}
+
+  all:
+    name: all tests
+    needs: [compiler, tests]
+    if: always() # a job that is skipped because another failed would count as passed
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Every job passed
+        env:
+          COMPILER: ${{ needs.compiler.result }}
+          TESTS: ${{ needs.tests.result }}
+        run: |
+          echo "compiler: $COMPILER, tests: $TESTS"
+          [ "$COMPILER" = success ] && [ "$TESTS" = success ]

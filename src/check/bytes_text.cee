@@ -124,7 +124,9 @@ fn checkBytesTextMethod(
             ident.symbol,
             span,
         )?;
-        if (isText && function != none() && arguments.count == 1 && !sameText(text, "indexOfByte") &&
+        // `trim`, `trimStart` and `trimEnd` take nothing: an argument of theirs is one too many, told below.
+        let takesNeedle = function != none() && c.hir.functions[function as usize].parameters.length == 2;
+        if (isText && takesNeedle && arguments.count == 1 && !sameText(text, "indexOfByte") &&
             !isTextAccess(text) &&
             !isStringLiteral(c, c.front.ast.at(arguments, 0))) {
             // A needle of any `TextView` (ADR 0253 §2.8): a `StringView` takes the built-in search, as before; a
@@ -148,7 +150,7 @@ fn checkBytesTextMethod(
             let values = [shared, checked];
             return libraryCall(c, function, values[..], span);
         }
-        if (!isText && function != none() && arguments.count == 1 && !sameText(text, "indexOfByte")) {
+        if (!isText && takesNeedle && arguments.count == 1 && !sameText(text, "indexOfByte")) {
             // `bytes.startsWith("/api")`: a string literal is its bytes there (ADR 0237 §2.3)
             let needleSyntax = c.front.ast.at(arguments, 0);
             if (isStringLiteral(c, needleSyntax)) {

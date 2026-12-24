@@ -189,6 +189,9 @@ contract suite runs lib's tests with contracts on.
 
 ## Phase 3: linear types
 
+**State, 2026-12-24.** ADR 0443, proposed: `@linear`. It answers the hard question below otherwise than this page expected: a
+cancelled task is not destroyed where it waits, so a value held across an `await` is not lost.
+
 **Why.** Rattle's values must be consumed exactly once unless the type opts into `Drop`. CeeSafe's default is right
 for CeeSafe (values drop), but some values must not be silently dropped: a database transaction, a file being
 written durably, a half-built request, a guard whose release can fail. Today the only tools are a `drop` block,

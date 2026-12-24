@@ -184,6 +184,7 @@ code. The others change how one declaration is checked or compiled.
 | `@ctype("cname")` | a struct, union or enum of an `extern "C"` block | Gives the type's spelling in C, for a typedef, instead of `struct name`. | `type-system.md` §31.1 |
 | `@cvalue("expression")` | a constant of an `extern "C"` block | Names the C constant expression whose value the constant states, which the C compiler then checks. | `type-system.md` §28.2 |
 | `@noncopy` | a struct | Makes the struct a move type even when every field is Copy. | [20.5](./ch20-05-derives-and-macros#the-other-attributes) |
+| `@linear` | a struct | Values of the struct are never dropped: every way out of the code that owns one gives it to a function that takes it by value, or the program does not compile. | not in the chapters |
 | `@align(n)` | a struct that is not generic | Gives the struct an alignment of at least `n` bytes. | [20.5](./ch20-05-derives-and-macros#the-other-attributes) |
 | `@effects(…)` | a function, a method, a function of an `extern "C"` block | States the effects the function may have: `sleep`, `alloc`, `suspend`, or none with `@effects()`. | [22.2](./ch22-02-kernel-code) |
 | `@effectsOf(p, …)` | a function or method with closure or function parameters | Says that the function's effects at a call include those of the closure passed for each named parameter. | `type-system.md` §32.5 |

@@ -87,7 +87,7 @@ live the path cannot be read (B1–B2). Behind a shared reference nothing writes
 that outlives its reference is about a value nothing reads again. ADR 0010 is assumed of `unsafe` code, as in §2.6.
 
 **Calls** (ADR 0441 §2.2). `f(a, b)` gives the same each time while nothing it reads has changed, so a call of type integer or
-`bool` is a term, if the function makes it twice, where:
+`bool` is a term (a `bool` for `@neverPanics` alone, since it shows no index), if the function makes it twice, where:
 - each argument is a constant, a tracked local or path of a Copy type, a shared borrow of one, a length, or such a call;
 - `f` only reads: it has no `borrow mut` parameter and consumes none, drops, writes, exits and allocates nothing, reads no
   `static mut`, nothing in a cell, an atomic, a lock, a `StableVector` or an arena (all change behind shared references),

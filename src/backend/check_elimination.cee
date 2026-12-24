@@ -213,8 +213,10 @@ fn okImpliesFact(local: u32, then: Fact) -> Fact {
 fn impliedFact(f: Fact) -> Fact =>
     Fact { kind: f.inner, local: 0, when: false, inner: 0, relation: f.relation, op: f.op, x: f.x, a: f.a, b: f.b };
 
-fn sameFact(f: Fact, g: Fact) -> bool {
-    if (f.kind != g.kind) {
+/// Compared most of all the work here, and most often of two that differ at once: so by reference, and first what tells
+/// two apart. A part that its kind does not use is the same in each fact of the kind.
+fn sameFact(f: borrow Fact, g: borrow Fact) -> bool {
+    if (f.kind != g.kind || f.local != g.local || f.a.value.lo != g.a.value.lo || f.b.value.lo != g.b.value.lo) {
         return false;
     }
     if (f.kind == factKnown()) {
@@ -235,7 +237,7 @@ fn sameFact(f: Fact, g: Fact) -> bool {
     return f.op == g.op && sameTerm(f.x, g.x) && sameTerm(f.a, g.a) && sameTerm(f.b, g.b);
 }
 
-fn factMentions(f: Fact, local: u32) -> bool {
+fn factMentions(f: borrow Fact, local: u32) -> bool {
     if (f.kind == factKnown()) {
         return f.local == local;
     }
@@ -254,9 +256,9 @@ fn factMentions(f: Fact, local: u32) -> bool {
     return termMentions(f.x, local) || termMentions(f.a, local) || termMentions(f.b, local);
 }
 
-fn hasFact(set: borrow Vector<Fact>, f: Fact) -> bool {
-    for (g in set.view()) {
-        if (sameFact(f, g)) {
+fn hasFact(set: borrow Vector<Fact>, f: borrow Fact) -> bool {
+    for (k in 0..set.length) {
+        if (sameFact(f, set[k])) {
             return true;
         }
     }
@@ -938,7 +940,7 @@ fn analyzeFunctionChecks(
         context.firstPath.push(none())?;
     }
     findPaths(c, n, mut context)?;
-    findCalls(c, n, mut context, mut results.calls)?;
+    findCalls(c, n, mut context, mut results.calls, results.every)?;
     let complete = analyzeWith(c, n, context, results)?;
     if (context.paths.length > 0 && (!complete || results.every)) {
         // Facts about paths took the room of a proof that needs none, or might have: what holds without them holds (§2.5).
@@ -1364,6 +1366,13 @@ fn killFacts(
     state: borrow mut Vector<Fact>,
     local: u32,
 ) -> Result<void, AllocError> {
+    var first: usize = 0;
+    while (first < state.length && !factMentions(state[first], local)) {
+        first += 1;
+    }
+    if (first == state.length) {
+        return Ok(); // the common case
+    }
     var dying = Vector<Fact>.create();
     var living = Vector<Fact>.create();
     for (f in state.view()) {
@@ -1372,9 +1381,6 @@ fn killFacts(
         } else {
             living.push(f)?;
         }
-    }
-    if (dying.length == 0) {
-        return Ok();
     }
     var derived = Vector<Fact>.create();
     derivedFacts(n, context, state, dying, local, mut derived)?;

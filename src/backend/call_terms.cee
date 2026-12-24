@@ -199,6 +199,9 @@ fn lentType(c: borrow Checker, t: u32) -> u32 =>
 /// What reading a value of type `t`, or in one, is: of a cell, an atomic, a lock or a `Volatile`, a `StableVector` or an
 /// arena, all of which change behind shared references; of a union or a struct of C's, which C code may write.
 fn typeReads(c: borrow Checker, t: u32) -> u8 {
+    if (t == none()) {
+        return readsOther(); // what no one type says
+    }
     match (c.types.info(t).kind) {
         TypeKind.StableVector | TypeKind.Region | TypeKind.Resource | TypeKind.Thread => { return readsShared(); }
         TypeKind.Struct => {}
@@ -271,6 +274,9 @@ struct CallTerm {
     copies: Range; // CheckContext.copies: what must hold where the call is
 }
 
+fn callTermBefore(a: borrow CallTerm, b: borrow CallTerm) -> i32 =>
+    if (a.rvalue < b.rvalue) -1 else if (a.rvalue > b.rvalue) 1 else 0;
+
 /// A temporary that an argument was put in, and the term it was made from: the call stands for its term only while the
 /// facts say that the two are equal, since an argument evaluated later may have changed what the first was read from.
 struct ArgumentCopy {
@@ -278,15 +284,18 @@ struct ArgumentCopy {
     term: Term;
 }
 
-/// Finds what each call of the function stands for (ADR 0441 §2.2).
+/// Finds what each call of the function stands for (ADR 0441 §2.2). One that gives a `bool` shows no index and no number to
+/// be in range, so only `@neverPanics` asks for it (`every`): what it would add to the facts costs a compile time.
 fn findCalls(
     c: borrow Checker,
     n: borrow NirProgram,
     context: borrow mut CheckContext,
     calls: borrow mut CallTable,
+    every: bool,
 ) -> Result<void, AllocError> {
     let function = borrow n.functions[context.function as usize];
     let single = singleAssignments(n, context.function)?;
+    let mentioned = truncate<u32>(context.paths.length);
     for (block in function.blocks.view()) {
         for (s in block.statements.view()) {
             match (n.statements[s as usize]) {
@@ -294,7 +303,7 @@ fn findCalls(
                     match (n.rvalues[r as usize]) {
                         NirRvalue.Call(_, _) => {
                             let t = n.rvalueTypes[r as usize];
-                            if (!c.types.is(t, TypeKind.Integer) && !c.types.is(t, TypeKind.Bool)) {
+                            if (!c.types.is(t, TypeKind.Integer) && !(every && c.types.is(t, TypeKind.Bool))) {
                                 continue;
                             }
                             let start = truncate<u32>(context.copies.length);
@@ -313,18 +322,22 @@ fn findCalls(
             }
         }
     }
-    return keepRepeatedCalls(context);
+    keepRepeatedCalls(context, mentioned)?;
+    // In the order of their rvalues, so that callFacts finds one by halving.
+    context.callTerms.sortBy(callTermBefore);
+    return Ok();
 }
 
-/// Leaves out each call that is a term of its own and that the function makes once: a fact about it could say nothing of
-/// another. The arguments of one that stays, stay.
-fn keepRepeatedCalls(context: borrow mut CheckContext) -> Result<void, AllocError> {
-    var seen = Vector<u32>.create(); // by path or call: how often it is made, 2 for more
+/// Leaves out each call whose term nothing else in the function names: one that is a term of its own and is made once, and
+/// one that is a path which only it reads. A fact about it could say nothing of anything else. The calls that are
+/// arguments of one that stays, stay. `mentioned` is how many paths the function names itself.
+fn keepRepeatedCalls(context: borrow mut CheckContext, mentioned: u32) -> Result<void, AllocError> {
+    var seen = Vector<u32>.create(); // by path or call: how often a call is it, 2 for more
     growTo(mut seen, context.paths.length, 0u32)?;
     for (call in context.callTerms.view()) {
-        let k = ownCall(context, call.term);
+        let k = pathIndex(context, call.term);
         if (k != none()) {
-            seen[k as usize] += 1;
+            seen[k as usize] += if (k < mentioned) 2 else 1;
         }
     }
     var last = context.calls.length;
@@ -334,7 +347,7 @@ fn keepRepeatedCalls(context: borrow mut CheckContext) -> Result<void, AllocErro
         if (seen[k as usize] >= 2) {
             let arguments = context.paths[k as usize].arguments;
             for (i in 0..arguments.count) {
-                let of = ownCall(context, context.callArguments[(arguments.start + i) as usize]);
+                let of = pathIndex(context, context.callArguments[(arguments.start + i) as usize]);
                 if (of != none()) {
                     seen[of as usize] = 2;
                 }
@@ -350,23 +363,45 @@ fn keepRepeatedCalls(context: borrow mut CheckContext) -> Result<void, AllocErro
     context.calls = live;
     var kept = Vector<CallTerm>.create();
     for (call in context.callTerms.view()) {
-        let k = ownCall(context, call.term);
+        let k = pathIndex(context, call.term);
         if (k == none() || seen[k as usize] >= 2) {
             kept.push(call)?;
         }
     }
     context.callTerms = kept;
+    if (context.callTerms.length == 0) {
+        // Every path that was made here is unused: a function that has no other is analysed once, not twice (§2.5).
+        for (k in 0..context.firstPath.length) {
+            while (context.firstPath[k] != none() && context.firstPath[k] >= context.localCount + mentioned) {
+                context.firstPath[k] = pathOf(context, context.firstPath[k]).next;
+            }
+        }
+        context.paths.truncate(mentioned as usize);
+        return Ok();
+    }
+    // A path that was made for what is left out has no facts to end.
+    for (k in mentioned..truncate<u32>(context.paths.length)) {
+        let path = context.paths[k as usize];
+        if (path.callee != none() || seen[k as usize] >= 2) {
+            continue;
+        }
+        let id = context.localCount + k;
+        if (context.firstPath[path.root as usize] == id) {
+            context.firstPath[path.root as usize] = path.next;
+            continue;
+        }
+        var before = context.firstPath[path.root as usize];
+        while (pathOf(context, before).next != id) {
+            before = pathOf(context, before).next;
+        }
+        context.paths[(before - context.localCount) as usize].next = path.next;
+    }
     return Ok();
 }
 
-/// The index in CheckContext.paths of the call that the term is, or none if it is a local, a path, a length or a constant.
-fn ownCall(context: borrow CheckContext, t: Term) -> u32 {
-    if (t.kind != termLocal() || !isPathId(context, truncate<u32>(t.value.lo))) {
-        return none();
-    }
-    let id = truncate<u32>(t.value.lo);
-    return if (pathOf(context, id).callee != none()) id - context.localCount else none();
-}
+/// The index in CheckContext.paths of the path or call that the term is, or whose length it is; none for another.
+fn pathIndex(context: borrow CheckContext, t: Term) -> u32 =>
+    if (isPathTerm(context, t)) truncate<u32>(t.value.lo) - context.localCount else none();
 
 /// By local, the rvalue of a temporary's one assignment; none for a local that is assigned more or less than once, in
 /// part, or lent to be changed, and for one the program names.
@@ -796,23 +831,28 @@ fn callFacts(
     state: borrow Vector<Fact>,
     facts: borrow mut Vector<Fact>,
 ) -> Result<void, AllocError> {
-    var of = noTerm();
-    for (call in context.callTerms.view()) {
-        if (call.rvalue != r) {
-            continue;
-        }
-        of = call.term;
-        for (k in 0..call.copies.count) {
-            let copy = context.copies[(call.copies.start + k) as usize];
-            let temporary = localTerm(copy.temporary);
-            if (!hasFact(state, compareFact(relationEqual(), temporary, copy.term)) &&
-                !hasFact(state, compareFact(relationEqual(), copy.term, temporary))) {
-                return Ok();
-            }
+    var low: usize = 0;
+    var high = context.callTerms.length;
+    while (low < high) {
+        let middle = low + (high - low) / 2;
+        if (context.callTerms[middle].rvalue < r) {
+            low = middle + 1;
+        } else {
+            high = middle;
         }
     }
-    if (!isTerm(of)) {
+    if (low >= context.callTerms.length || context.callTerms[low].rvalue != r) {
         return Ok();
+    }
+    let call = context.callTerms[low];
+    let of = call.term;
+    for (k in 0..call.copies.count) {
+        let copy = context.copies[(call.copies.start + k) as usize];
+        let temporary = localTerm(copy.temporary);
+        if (!hasFact(state, compareFact(relationEqual(), temporary, copy.term)) &&
+            !hasFact(state, compareFact(relationEqual(), copy.term, temporary))) {
+            return Ok();
+        }
     }
     if (c.types.is(context.types[x as usize], TypeKind.Integer)) {
         return facts.push(compareFact(relationEqual(), localTerm(x), of));
@@ -833,8 +873,13 @@ fn callFacts(
 
 /// Whether the fact names a call that an assignment to `target` ends: `n = f(n)` says nothing of the new `f(n)`.
 fn endsCallOf(c: borrow Checker, n: borrow NirProgram, context: borrow CheckContext, f: Fact, target: u32) -> bool {
-    for (call in context.calls.view()) {
-        if (factMentions(f, call) && placeEndsCall(c, n, context, call, target)) {
+    if (context.calls.length == 0) {
+        return false;
+    }
+    for (t in [f.x, f.a, f.b]) {
+        let k = pathIndex(context, t);
+        if (k != none() && context.paths[k as usize].callee != none() &&
+            placeEndsCall(c, n, context, context.localCount + k, target)) {
             return true;
         }
     }

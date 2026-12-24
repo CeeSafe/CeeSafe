@@ -172,7 +172,8 @@ Where the work found more than §2 says, 2026-12-24:
    written for it had its check removed wrongly.
 4. **An element ends a call's facts**, and not a path's: `this.items[0] = 1` leaves the length of `this.items`, but a
    function that counts elements may give another number.
-5. **A call made once in a function is no term**: it could show nothing.
+5. **A call made once in a function is no term**: it could show nothing. **A call that gives a `bool`** is one for
+   `@neverPanics` alone, since it shows no index.
 6. **A second run without paths and calls**, where the first passes the budget of facts, so that nothing that was shown
    before is lost (optimisations.md §2.5).
 7. **`a == b` of two temporaries** now counts for the paths and calls that they equal, as `a < b` did.
@@ -180,6 +181,12 @@ Where the work found more than §2 says, 2026-12-24:
    `requires` is checked again by its dependents, so that `check` answers the same with records and without.
 9. `check-fail/adr0439-interfaces.cee` was edited: its divisor was a function that returns 4, which is now shown not to be
    zero. It is a field there now, and the constant is an accepted case in `run-pass/adr0441-calls.cee`.
+
+**What it cost** (§3), in processor instructions of `ceesafec build --emit c` on ceesafec, which do not depend on what else
+the machine does, 2026-12-24: 182.5 billion before this ADR, 177.7 with paths, 191.3 with calls, 177.1 at the end. ceesafec
+writes its codes as functions (`fn bfPanic() -> u32 => 119`), so that a chain of `==` became hundreds of facts, as it would
+with literals. Facts are now compared by reference, and a local that no fact names ends without a copy of them; the C is the
+same byte for byte. Of ceesafec's 11,625 index checks 3,930 go; before this ADR 1,401 did.
 
 **Tests against mistakes**: `tools/facts_fuzz.py` writes programs that test, change and index, and compares each removed check
 with a guard that the compiler cannot see through. Six compilers with a planted mistake each, and the draft of item 3, were

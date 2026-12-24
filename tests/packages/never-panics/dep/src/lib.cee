@@ -32,6 +32,12 @@ public interface Ranked {
     fn rank(borrow this) -> u32;
 }
 
+/// Private and unmarked: only this package's check sees that `middleOf` may call it, and a record has no body of it.
+fn halfOf(n: usize) -> usize => n / 2;
+
+@neverPanics
+public fn middleOf<T>(s: Slice<T>) -> usize => halfOf(s.length);
+
 /// The first element's rank: what `rank` may do is its caller's to know.
 @neverPanics
 public fn firstRank<T: Ranked>(s: Slice<T>) -> u32 {

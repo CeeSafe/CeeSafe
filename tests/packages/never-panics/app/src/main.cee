@@ -92,6 +92,9 @@ fn types() -> u32 {
     return dep.serve(good, Even {}, 7) + dep.serve(bad, Rough {}, 7) + dep.measured(safe) + dep.measured(risky);
 }
 
+@neverPanics
+fn middle(b: Slice<u8>) -> usize => dep.middleOf(b);
+
 fn main() {
     if (dep.firstOf([7u32][..]) is Some(v)) {
         Console.writeLine(*v);

@@ -7835,7 +7835,9 @@ fn main() {
   type.
   - `borrow T` → `borrow dyn I`, and `borrow mut T` → `borrow mut dyn I` (or `borrow dyn I`). A `borrow mut T`
     variable or field converts through a reborrow, as every use of a `borrow mut` does (§13.3): it stays usable
-    after the reborrow ends, and is frozen while it lives (B4);
+    after the reborrow ends, and is frozen while it lives (B4). Where `borrow dyn I` is expected, that reborrow is a
+    shared one, of a `borrow mut dyn I` too: a field `f: borrow mut(r) dyn I` can be lent so behind a `borrow this`,
+    and its methods that take `borrow this` called;
   - `Box<T, A>` → `Box<dyn I, A>`: a move of the box, with no new allocation. The allocator type must be the same.
 - `T` must implement `I` (§21.1), else **N0268**, as for an unsatisfied bound.
 - **Scoped `T` behind a reference** (ADR 0064 §3.2, OD-10a). A type with region parameters that implements `I`

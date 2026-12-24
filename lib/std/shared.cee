@@ -2,10 +2,13 @@
 
 extern "C" {
     @effects()
+    @neverPanics
     fn ceesafe_host_shared_map(name: *u8, nameLength: u64, bytes: u64, create: u32, out: *mut u64) -> i64;
     @effects()
+    @neverPanics
     fn ceesafe_host_shared_unmap(address: u64, length: u64, handle: u64);
     @effects()
+    @neverPanics
     fn ceesafe_host_shared_remove(name: *u8, nameLength: u64) -> i64;
 }
 
@@ -55,6 +58,9 @@ public struct SharedMemory {
     }
 
     /// Safety: the runtime reads the name during the call and writes the three words of `out`.
+    ///
+    /// Never panics: `named` takes a name of at most 30 bytes, the length of `made`.
+    @neverPanics(trusted)
     fn map(name: StringView, bytes: usize, create: bool) -> Result<SharedMemory, IoError> {
         if (!SharedMemory.named(name) || (create && bytes == 0)) {
             return Err(IoError.InvalidInput);
@@ -89,12 +95,14 @@ public struct SharedMemory {
 
     /// Makes memory of at least `bytes` bytes, zeroed, under `name`. `AlreadyExists` if the name is taken;
     /// `InvalidInput` for a name that is not one, or for no bytes.
+    @neverPanics
     public fn create(name: StringView, bytes: usize) -> Result<SharedMemory, IoError> =>
         SharedMemory.map(name, bytes, true);
 
     /// Memory of at least `bytes` bytes, zeroed, with no name: for a child to be handed (`Handover.memory`, ADR
     /// 0173), which is the only way another process reaches it. `InvalidInput` for no bytes.
     /// Safety: the runtime writes the three words of `out`.
+    @neverPanics
     public fn anonymous(bytes: usize) -> Result<SharedMemory, IoError> {
         if (bytes == 0) {
             return Err(IoError.InvalidInput);
@@ -120,11 +128,13 @@ public struct SharedMemory {
     };
 
     /// Maps the memory made under `name`, all of it. `NotFound` if there is none.
+    @neverPanics
     public fn open(name: StringView) -> Result<SharedMemory, IoError> => SharedMemory.map(name, 0, false);
 
     /// Removes a name, for one a process that was killed left behind; the memory goes when the last process that
     /// maps it lets go. `NotFound` if there is no such name, and always on Windows, where none is ever left.
     /// Safety: the runtime reads the name during the call.
+    @neverPanics
     public fn remove(name: StringView) -> Result<void, IoError> {
         if (!SharedMemory.named(name)) {
             return Err(IoError.InvalidInput);
@@ -137,9 +147,11 @@ public struct SharedMemory {
     }
 
     /// Its size in bytes: what `create` was asked for, rounded up to the system's pages.
+    @neverPanics
     public fn length(borrow this) -> usize => this.size;
 
     /// How many 64-bit words it holds.
+    @neverPanics
     public fn words(borrow this) -> usize => this.size / 8;
 
     /// Word `index`, as an atomic. Panics if `index >= words()`.
@@ -154,10 +166,12 @@ public struct SharedMemory {
 
     /// The mapping's address, for code with a layout and a protocol of its own. Reading or writing through it is
     /// `unsafe`: another process may write the same bytes at any moment.
+    @neverPanics
     public fn address(borrow this) -> *mut u8 => this.base as *mut u8;
 
     /// Unmaps the memory; the value `create` returned also removes the name.
     /// Safety: the address, length and handle are what the runtime gave, given back once.
+    @neverPanics
     drop {
         unsafe { ceesafe_host_shared_unmap(this.base as u64, this.size as u64, this.handle); }
         if (this.madeLength != 0) {

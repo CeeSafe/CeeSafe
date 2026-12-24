@@ -5900,7 +5900,7 @@ An item may be preceded by attributes `@name` or `@name(arguments)` (grammar §2
 | `@repr(u8)` … `@repr(i64)` | a non-generic enum without payloads | passed to and from C as that integer type, §28.5 |
 | `@effects(…)` | a function, method or `extern` function | the effects it may have (§32.2) |
 | `@effectsOf(p, …)` | a function or method | its effects at a call include those of the closure or function passed for each named parameter (§32.5) |
-| `@neverPanics` | a function, method, `drop` block or `extern` function | nothing it does may panic; on an `extern` function a trusted declaration (§32.6, ADR 0439) |
+| `@neverPanics` | a function, method, `drop` block, `extern` function, interface method or function type | nothing it does may panic; on an `extern` function a trusted declaration, and `@neverPanics(trusted)` a trusted claim about a body (§32.6, ADR 0439); on an interface method it holds every impl (§37.3), on a function type every value (§36.3) |
 | `@from` | a variant of an enum, with exactly one payload | `?` converts an error of the payload's type into this variant (ADR 0075; §17.4) |
 | `@into` | a method `fn m(this) -> F` of a struct or of an enum's `impl` block, one per type | `?` converts an error of the method's type into `F` by calling it (ADR 0128; §17.4) |
 | `@context(atomic)`, `@context(irq)` | a function or method; `atomic` also a struct | a context that forbids effects (§32.3) |
@@ -6794,8 +6794,8 @@ fn digit(b: u8) -> u32? {
 ```
 - **The bound.** `@neverPanics` on a function, a method or a `drop` block says that no operation in its body, and nothing
   it calls or drops, may panic. An operation that may is N0374, reported there, with the chain of calls and a note at
-  the operation it ends in. The attribute takes no arguments, removes no check and changes nothing at run time. It is
-  separate from `@effects`, and `@effects()` says nothing about panics.
+  the operation it ends in. The attribute removes no check and changes nothing at run time. Its one argument is
+  `trusted`, below. It is separate from `@effects`, and `@effects()` says nothing about panics.
 - **What may panic**, and when it does not count:
 
   | Operation | Does not count when |
@@ -6824,19 +6824,51 @@ fn digit(b: u8) -> u32? {
     index added to a function that promised nothing breaks nobody.
   - A C function may panic, through a callback, unless its declaration has the attribute, which is trusted as
     `@effects` is (R-2). A call through a C function pointer may panic.
-  - A call through a closure or function value, or through `dyn`, may panic, unless the closure is a literal known
-    there or the function's own `@effectsOf` parameter (§32.5), whose calls are its caller's.
+  - A call through a closure or function value may panic, unless its type has `@neverPanics` (§36.3), it is a literal
+    known there, or it is the function's own `@effectsOf` parameter (§32.5), whose calls are its caller's. One through
+    `dyn` may panic unless the interface's method has the attribute (§37.3).
+  - What `@derive` writes (§28.1) is looked into in every package, like a function of the caller's own: it has no author
+    who could promise anything, and it calls what its fields' types have.
 - **Generic functions** are held to their own operations, once, in the generic version. What one does through a type
   parameter, a method of its bound or dropping a `T`, belongs to the instantiation: for a type argument whose method
-  may panic, the error is at the `@neverPanics` caller, and the chain names the method. A `drop` block that a generic
+  may panic, the error is at the `@neverPanics` caller, and the chain names the method. The same holds for a method the
+  type argument takes from its interface's default, and for a type argument that is `dyn I`. A `drop` block that a generic
   function of another package runs is looked at there too.
+- **A claim: `@neverPanics(trusted)`.** For a body whose reason the rules cannot follow, as a hash masked to its table's
+  length:
+
+  ```ceesafe
+  struct Ring {
+      slots: Vector<u32>;    // 16, set in `create` and nowhere else
+
+      /// The slot of `hash`.
+      /// Never panics: `slots` has 16 elements, and a number masked by 15 is below 16.
+      @neverPanics(trusted)
+      fn slot(borrow this, hash: usize) -> u32 => this.slots[hash & 15];
+  }
+  ```
+
+  - Its body is not held to the bound, and callers take the function as one that cannot panic. That goes for the
+    functions of its package that it calls; one that is called from elsewhere too is looked into there.
+  - What it does through a type parameter or its own `@effectsOf` parameter is still its caller's, as above: a claim
+    speaks for the function's own code, whatever the type argument.
+  - Its doc comment has a line that starts with `Never panics:` and gives the reason (N0283). The text goes on to the
+    next empty line.
+  - It stands on a function, a method or a `drop` block of any package. On a C function it is N0290: the plain
+    attribute is trusted there already.
+  - It costs no memory safety: every check stays, and a wrong claim panics where the program would have.
+  - `ceesafec audit` counts claims and lists each with its reason (tooling.md §14.1).
+- **The library.** The functions of lib/core and lib/std whose panic is not part of what they document have the
+  attribute, checked by the compiler or claimed; their API pages show it. One that has not may panic. Of its interfaces
+  only `Any` has it: on one that a program may implement it would refuse programs that are correct today. So what calls
+  through a field of a plain function type, as the iterator chains do and a `$"…"` kept as a value, may panic.
 - **Threads and tasks.** The closure given to `Thread.spawn`, `both` and `service`, `Async.blocking`, a scope, a set,
   `race`, `all` and `timeout` counts as called where it is handed over: its panic ends the same process. A child of
   `spawnIsolated` does not count (§40.10). The bound of an async function covers its body and what it awaits.
 - **What it does not cover.** A `@neverPanics` function can still be ended by a stack overflow or by the system for
   want of memory; by a stop of the runtime's own (an executor with no memory for its bookkeeping or a frame, a host's
   allocator that breaks its contract); by its caller's `runBound` (§40.11); by a panic of a thread it did not start;
-  and by a wrong `@neverPanics` on a C function. Nor does it say that the function returns, or returns the right value.
+  and by a wrong `@neverPanics(trusted)`, or a wrong `@neverPanics` on a C function. Nor does it say that the function returns, or returns the right value.
 - **What it costs.** Nothing where the attribute is not used: the analysis runs for the functions that have it and for
   what they reach.
 
@@ -7415,7 +7447,7 @@ fn demo(lock: *mut spinlock_t, values: Slice<i32>) {
 ```
 - **Syntax** (grammar.md §2): `@effects(e, …)` written immediately before `fn` in a function type, with each `e`
   `sleep`, `alloc` or `suspend` as in §32.2: `@effects() fn(i32) -> bool`, and for closures `borrow @effects() fn(i32)` and
-  `borrow mut @effects(alloc) fn(i32)`. No other attribute is allowed there (N0290), and only `fn` or
+  `borrow mut @effects(alloc) fn(i32)`. Only `@neverPanics`, below, may stand beside it (N0290), and only `fn` or
   `extern "C" fn` may follow it (a syntax error otherwise): a C function pointer type's list is §29.5's (ADR 0181).
 - **The type.** The effect list is part of a function or closure type: `@effects() fn(i32)` and `fn(i32)` are different
   types. A type without a list may have `sleep` and `alloc`, so `fn(i32)` is the same type as
@@ -7436,8 +7468,21 @@ fn demo(lock: *mut spinlock_t, values: Slice<i32>) {
 - **Inference does not narrow types.** A named function or closure literal with no expected type gets the type
   without a list, whatever its effects: `let f = isEven;` is a `fn(i32) -> bool`, which cannot be passed where an
   `@effects() fn(i32) -> bool` is expected. Write the type (`let f: @effects() fn(i32) -> bool = isEven;`).
-- **C.** The list changes nothing in C: the typedefs of two types that differ only in their lists name the same C
-  type, so a conversion between them needs no cast.
+- **`@neverPanics`** (§32.6, ADR 0439 §2.6) before `fn`, beside a list or without one, says that no call through a value
+  of the type may panic: `@neverPanics fn(u32) -> u32`, `borrow @neverPanics @effects() fn(u8)`,
+  `Box<dyn @neverPanics fn()>`, `@neverPanics extern "C" fn(i32) -> i32`. It is part of the type as a list is, and it is no
+  effect: `@effects()` says nothing about panics, and a type without `@neverPanics` may panic.
+  - A **named function** given where such a type is expected is held to it there (N0374), as a call of it in a
+    `@neverPanics` function would be. One whose `@effectsOf` parameter has a type without `@neverPanics` may panic: a caller
+    through the type does not know what the function calls.
+  - A **closure literal** given there is held to it in its body (N0374).
+  - Any other value converts from the type with `@neverPanics` to the same type without it, never the reverse (N0299),
+    where lists convert. Two `dyn fn` types convert neither way, as with lists: write a closure that calls the value.
+  - In generic code each of the two is looked at again in every instance, for what its type arguments bring. The error
+    is where the program made the instance.
+  - It takes no arguments (N0290): a value is held to it, or it has a claim of its own (`@neverPanics(trusted) fn f`).
+- **C.** The list changes nothing in C, nor does `@neverPanics`: the typedefs of two types that differ only in them name
+  the same C type, so a conversion between them needs no cast.
 
 ### 36.4 Library methods taking closures (G8c; ADR 0012 §3.9)
 ```ceesafe
@@ -7835,6 +7880,14 @@ fn main() {
   `dyn I` has the effects of `I`'s list, or `sleep` and `alloc` without one, as for a closure without a list (§36.3);
   an async method without one has `suspend` and `alloc`, since an async body cannot sleep (ADR 0036).
   A call on a generic `T: I` is unchanged: it has the effects of the instantiated method (§21.2).
+- **`@neverPanics`** (§32.6, ADR 0439 §2.6). An interface method may have it, without arguments (N0290). It then holds
+  every `impl`'s method of that name, which need not repeat it, and the method's default: an operation of one that may
+  panic is N0374 there. An impl's method may claim it (`@neverPanics(trusted)`). A call through `dyn I` cannot panic then,
+  and may without it. For a generic impl, and a default an impl takes, what the type arguments bring is looked at in
+  every instance, whose error is where the program made it.
+- **A type's own method that an impl adopts** (§21.1) is held to the interface's effect list and to its `@neverPanics` as
+  an impl's method is, by what it does: it need not declare them. What breaks one is reported at the impl (**N0295**,
+  **N0374**).
 - **Drop.** Dropping a `Box<dyn I, A>` destroys its value with `T`'s drop glue, then frees it with `A`.
 
 ### 37.4 Representation (c-backend.md §2)

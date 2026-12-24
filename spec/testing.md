@@ -19,7 +19,8 @@ Sanitizer results are supporting evidence, never proof of the language's safety.
 | Debugging | `tools/debugger_check.py` | a `-g` build under lldb or gdb with `editors/debug`'s commands (`tooling.md` §3) |
 | CosmoOS (C1–C9, K3) | `integrations/cosmoos/c*.py`, `k3.py` | ceesafec's C under CosmoOS's own flags, host tests, fuzz targets and module loader rules, and in its QEMU boots; CosmoOS's tree is only read |
 | Same C on another host | `tools/host_c_check.py` | ceesafec built on Windows (MSVC, clang) emits the same C as on macOS and Linux |
-| Trusted code, counted | `tools/trust_count.py --check` | the count of the libraries' `unsafe` blocks, `extern "C"` declarations and `@threadSafe` types, and of the runtime's C and Java, in `threat-model.md` §3.1 is the tree's |
+| Trusted code, counted | `tools/trust_count.py --check` | the count of the libraries' `unsafe` blocks, `extern "C"` declarations, `@threadSafe` types and `@neverPanics(trusted)` claims, and of the runtime's C and Java, in `threat-model.md` §3.1 is the tree's |
+| The runtime's panics (ADR 0439) | `tools/runtime_panics_check.py` | no C function that `lib/` declares `@neverPanics` reaches a panic, a stop of the process or a call through a pointer in `runtime/`, read as text, in every `#if` branch |
 | Trusted code, listed | `tools/audit_check.py` | `ceesafec audit` and `ceesafe_audit` (`tooling.md` §14): the libraries' counts against `trust_count.py`'s, a package with a path and a git dependency against counts written by hand, `--check`, the exit statuses |
 | Specification (§4) | `tools/spec_check.py`, `tools/guide_check.py` | every diagnostic code is explained; the guide's examples do what the pages say; links resolve |
 | Frame reports (L1 A3) | `tools/run_corpus.py`, family `frames` | `--explain-frames` against its `.frames` snapshot; every build asserts each frame's size in C. `large-values` is the report of sync functions' large values (ADR 0163 §2.1) |

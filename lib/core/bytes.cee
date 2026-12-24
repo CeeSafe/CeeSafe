@@ -214,6 +214,52 @@ public struct ByteOrder {
     public fn writeI64LE(s: SliceMut<u8>, at: usize, x: i64) {
         ByteOrder.writeU64LE(s, at, truncate<u64>(x));
     }
+
+    /// The 1 byte of `x`, big-endian.
+    fn bytesU8BE(x: u8) -> [u8; 1] => [x];
+
+    /// The 1 byte of `x`, little-endian.
+    fn bytesU8LE(x: u8) -> [u8; 1] => [x];
+
+    /// The 2 bytes of `x`, big-endian.
+    fn bytesU16BE(x: u16) -> [u8; 2] => [truncate<u8>(x >> 8), truncate<u8>(x)];
+
+    /// The 2 bytes of `x`, little-endian.
+    fn bytesU16LE(x: u16) -> [u8; 2] => [truncate<u8>(x), truncate<u8>(x >> 8)];
+
+    /// The 4 bytes of `x`, big-endian.
+    fn bytesU32BE(x: u32) -> [u8; 4] =>
+        [truncate<u8>(x >> 24), truncate<u8>(x >> 16), truncate<u8>(x >> 8), truncate<u8>(x)];
+
+    /// The 4 bytes of `x`, little-endian.
+    fn bytesU32LE(x: u32) -> [u8; 4] =>
+        [truncate<u8>(x), truncate<u8>(x >> 8), truncate<u8>(x >> 16), truncate<u8>(x >> 24)];
+
+    /// The 8 bytes of `x`, big-endian.
+    fn bytesU64BE(x: u64) -> [u8; 8] =>
+        [
+            truncate<u8>(x >> 56),
+            truncate<u8>(x >> 48),
+            truncate<u8>(x >> 40),
+            truncate<u8>(x >> 32),
+            truncate<u8>(x >> 24),
+            truncate<u8>(x >> 16),
+            truncate<u8>(x >> 8),
+            truncate<u8>(x),
+        ];
+
+    /// The 8 bytes of `x`, little-endian.
+    fn bytesU64LE(x: u64) -> [u8; 8] =>
+        [
+            truncate<u8>(x),
+            truncate<u8>(x >> 8),
+            truncate<u8>(x >> 16),
+            truncate<u8>(x >> 24),
+            truncate<u8>(x >> 32),
+            truncate<u8>(x >> 40),
+            truncate<u8>(x >> 48),
+            truncate<u8>(x >> 56),
+        ];
 }
 
 /// Appending integers to a byte vector in a byte order: `v.pushBE(x)` and `v.pushLE(x)` (ADR 0071 §2.2). Each is one
@@ -222,277 +268,304 @@ public struct ByteOrder {
 /// `…Secret` functions are the latter two's.
 public struct VectorBytes {
     /// Appends `x` as 1 byte, big-endian.
+    @neverPanics
     public fn pushU8BE(v: borrow mut Vector<u8>, x: u8) -> Result<void, AllocError> {
-        var bytes = [0u8; 1];
-        ByteOrder.writeU8BE(mut bytes[..], 0, x);
+        let bytes = ByteOrder.bytesU8BE(x);
         return v.extend(bytes[..]);
     }
 
     /// Appends `x` as 1 byte, big-endian, in two's complement.
+    @neverPanics
     public fn pushI8BE(v: borrow mut Vector<u8>, x: i8) -> Result<void, AllocError> =>
         VectorBytes.pushU8BE(v, truncate<u8>(x));
 
     /// Appends `x` as 1 byte, little-endian.
+    @neverPanics
     public fn pushU8LE(v: borrow mut Vector<u8>, x: u8) -> Result<void, AllocError> {
-        var bytes = [0u8; 1];
-        ByteOrder.writeU8LE(mut bytes[..], 0, x);
+        let bytes = ByteOrder.bytesU8LE(x);
         return v.extend(bytes[..]);
     }
 
     /// Appends `x` as 1 byte, little-endian, in two's complement.
+    @neverPanics
     public fn pushI8LE(v: borrow mut Vector<u8>, x: i8) -> Result<void, AllocError> =>
         VectorBytes.pushU8LE(v, truncate<u8>(x));
 
     /// Appends `x` as 2 bytes, big-endian.
+    @neverPanics
     public fn pushU16BE(v: borrow mut Vector<u8>, x: u16) -> Result<void, AllocError> {
-        var bytes = [0u8; 2];
-        ByteOrder.writeU16BE(mut bytes[..], 0, x);
+        let bytes = ByteOrder.bytesU16BE(x);
         return v.extend(bytes[..]);
     }
 
     /// Appends `x` as 2 bytes, big-endian, in two's complement.
+    @neverPanics
     public fn pushI16BE(v: borrow mut Vector<u8>, x: i16) -> Result<void, AllocError> =>
         VectorBytes.pushU16BE(v, truncate<u16>(x));
 
     /// Appends `x` as 2 bytes, little-endian.
+    @neverPanics
     public fn pushU16LE(v: borrow mut Vector<u8>, x: u16) -> Result<void, AllocError> {
-        var bytes = [0u8; 2];
-        ByteOrder.writeU16LE(mut bytes[..], 0, x);
+        let bytes = ByteOrder.bytesU16LE(x);
         return v.extend(bytes[..]);
     }
 
     /// Appends `x` as 2 bytes, little-endian, in two's complement.
+    @neverPanics
     public fn pushI16LE(v: borrow mut Vector<u8>, x: i16) -> Result<void, AllocError> =>
         VectorBytes.pushU16LE(v, truncate<u16>(x));
 
     /// Appends `x` as 4 bytes, big-endian.
+    @neverPanics
     public fn pushU32BE(v: borrow mut Vector<u8>, x: u32) -> Result<void, AllocError> {
-        var bytes = [0u8; 4];
-        ByteOrder.writeU32BE(mut bytes[..], 0, x);
+        let bytes = ByteOrder.bytesU32BE(x);
         return v.extend(bytes[..]);
     }
 
     /// Appends `x` as 4 bytes, big-endian, in two's complement.
+    @neverPanics
     public fn pushI32BE(v: borrow mut Vector<u8>, x: i32) -> Result<void, AllocError> =>
         VectorBytes.pushU32BE(v, truncate<u32>(x));
 
     /// Appends `x` as 4 bytes, little-endian.
+    @neverPanics
     public fn pushU32LE(v: borrow mut Vector<u8>, x: u32) -> Result<void, AllocError> {
-        var bytes = [0u8; 4];
-        ByteOrder.writeU32LE(mut bytes[..], 0, x);
+        let bytes = ByteOrder.bytesU32LE(x);
         return v.extend(bytes[..]);
     }
 
     /// Appends `x` as 4 bytes, little-endian, in two's complement.
+    @neverPanics
     public fn pushI32LE(v: borrow mut Vector<u8>, x: i32) -> Result<void, AllocError> =>
         VectorBytes.pushU32LE(v, truncate<u32>(x));
 
     /// Appends `x` as 8 bytes, big-endian.
+    @neverPanics
     public fn pushU64BE(v: borrow mut Vector<u8>, x: u64) -> Result<void, AllocError> {
-        var bytes = [0u8; 8];
-        ByteOrder.writeU64BE(mut bytes[..], 0, x);
+        let bytes = ByteOrder.bytesU64BE(x);
         return v.extend(bytes[..]);
     }
 
     /// Appends `x` as 8 bytes, big-endian, in two's complement.
+    @neverPanics
     public fn pushI64BE(v: borrow mut Vector<u8>, x: i64) -> Result<void, AllocError> =>
         VectorBytes.pushU64BE(v, truncate<u64>(x));
 
     /// Appends `x` as 8 bytes, little-endian.
+    @neverPanics
     public fn pushU64LE(v: borrow mut Vector<u8>, x: u64) -> Result<void, AllocError> {
-        var bytes = [0u8; 8];
-        ByteOrder.writeU64LE(mut bytes[..], 0, x);
+        let bytes = ByteOrder.bytesU64LE(x);
         return v.extend(bytes[..]);
     }
 
     /// Appends `x` as 8 bytes, little-endian, in two's complement.
+    @neverPanics
     public fn pushI64LE(v: borrow mut Vector<u8>, x: i64) -> Result<void, AllocError> =>
         VectorBytes.pushU64LE(v, truncate<u64>(x));
 
     /// Appends `x` as 1 byte, big-endian.
+    @neverPanics
     public fn pushU8BEFailing(v: borrow mut Vector<u8, FailingAllocator>, x: u8) -> Result<void, AllocError> {
-        var bytes = [0u8; 1];
-        ByteOrder.writeU8BE(mut bytes[..], 0, x);
+        let bytes = ByteOrder.bytesU8BE(x);
         return v.extend(bytes[..]);
     }
 
     /// Appends `x` as 1 byte, big-endian.
+    @neverPanics
     public fn pushU8BESecret(v: borrow mut Vector<u8, SecretHeap>, x: u8) -> Result<void, AllocError> {
-        var bytes = [0u8; 1];
-        ByteOrder.writeU8BE(mut bytes[..], 0, x);
+        let bytes = ByteOrder.bytesU8BE(x);
         return v.extend(bytes[..]);
     }
 
     /// Appends `x` as 1 byte, big-endian, in two's complement.
+    @neverPanics
     public fn pushI8BEFailing(v: borrow mut Vector<u8, FailingAllocator>, x: i8) -> Result<void, AllocError> =>
         VectorBytes.pushU8BEFailing(v, truncate<u8>(x));
 
     /// Appends `x` as 1 byte, big-endian, in two's complement.
+    @neverPanics
     public fn pushI8BESecret(v: borrow mut Vector<u8, SecretHeap>, x: i8) -> Result<void, AllocError> =>
         VectorBytes.pushU8BESecret(v, truncate<u8>(x));
 
     /// Appends `x` as 1 byte, little-endian.
+    @neverPanics
     public fn pushU8LEFailing(v: borrow mut Vector<u8, FailingAllocator>, x: u8) -> Result<void, AllocError> {
-        var bytes = [0u8; 1];
-        ByteOrder.writeU8LE(mut bytes[..], 0, x);
+        let bytes = ByteOrder.bytesU8LE(x);
         return v.extend(bytes[..]);
     }
 
     /// Appends `x` as 1 byte, little-endian.
+    @neverPanics
     public fn pushU8LESecret(v: borrow mut Vector<u8, SecretHeap>, x: u8) -> Result<void, AllocError> {
-        var bytes = [0u8; 1];
-        ByteOrder.writeU8LE(mut bytes[..], 0, x);
+        let bytes = ByteOrder.bytesU8LE(x);
         return v.extend(bytes[..]);
     }
 
     /// Appends `x` as 1 byte, little-endian, in two's complement.
+    @neverPanics
     public fn pushI8LEFailing(v: borrow mut Vector<u8, FailingAllocator>, x: i8) -> Result<void, AllocError> =>
         VectorBytes.pushU8LEFailing(v, truncate<u8>(x));
 
     /// Appends `x` as 1 byte, little-endian, in two's complement.
+    @neverPanics
     public fn pushI8LESecret(v: borrow mut Vector<u8, SecretHeap>, x: i8) -> Result<void, AllocError> =>
         VectorBytes.pushU8LESecret(v, truncate<u8>(x));
 
     /// Appends `x` as 2 bytes, big-endian.
+    @neverPanics
     public fn pushU16BEFailing(v: borrow mut Vector<u8, FailingAllocator>, x: u16) -> Result<void, AllocError> {
-        var bytes = [0u8; 2];
-        ByteOrder.writeU16BE(mut bytes[..], 0, x);
+        let bytes = ByteOrder.bytesU16BE(x);
         return v.extend(bytes[..]);
     }
 
     /// Appends `x` as 2 bytes, big-endian.
+    @neverPanics
     public fn pushU16BESecret(v: borrow mut Vector<u8, SecretHeap>, x: u16) -> Result<void, AllocError> {
-        var bytes = [0u8; 2];
-        ByteOrder.writeU16BE(mut bytes[..], 0, x);
+        let bytes = ByteOrder.bytesU16BE(x);
         return v.extend(bytes[..]);
     }
 
     /// Appends `x` as 2 bytes, big-endian, in two's complement.
+    @neverPanics
     public fn pushI16BEFailing(v: borrow mut Vector<u8, FailingAllocator>, x: i16) -> Result<void, AllocError> =>
         VectorBytes.pushU16BEFailing(v, truncate<u16>(x));
 
     /// Appends `x` as 2 bytes, big-endian, in two's complement.
+    @neverPanics
     public fn pushI16BESecret(v: borrow mut Vector<u8, SecretHeap>, x: i16) -> Result<void, AllocError> =>
         VectorBytes.pushU16BESecret(v, truncate<u16>(x));
 
     /// Appends `x` as 2 bytes, little-endian.
+    @neverPanics
     public fn pushU16LEFailing(v: borrow mut Vector<u8, FailingAllocator>, x: u16) -> Result<void, AllocError> {
-        var bytes = [0u8; 2];
-        ByteOrder.writeU16LE(mut bytes[..], 0, x);
+        let bytes = ByteOrder.bytesU16LE(x);
         return v.extend(bytes[..]);
     }
 
     /// Appends `x` as 2 bytes, little-endian.
+    @neverPanics
     public fn pushU16LESecret(v: borrow mut Vector<u8, SecretHeap>, x: u16) -> Result<void, AllocError> {
-        var bytes = [0u8; 2];
-        ByteOrder.writeU16LE(mut bytes[..], 0, x);
+        let bytes = ByteOrder.bytesU16LE(x);
         return v.extend(bytes[..]);
     }
 
     /// Appends `x` as 2 bytes, little-endian, in two's complement.
+    @neverPanics
     public fn pushI16LEFailing(v: borrow mut Vector<u8, FailingAllocator>, x: i16) -> Result<void, AllocError> =>
         VectorBytes.pushU16LEFailing(v, truncate<u16>(x));
 
     /// Appends `x` as 2 bytes, little-endian, in two's complement.
+    @neverPanics
     public fn pushI16LESecret(v: borrow mut Vector<u8, SecretHeap>, x: i16) -> Result<void, AllocError> =>
         VectorBytes.pushU16LESecret(v, truncate<u16>(x));
 
     /// Appends `x` as 4 bytes, big-endian.
+    @neverPanics
     public fn pushU32BEFailing(v: borrow mut Vector<u8, FailingAllocator>, x: u32) -> Result<void, AllocError> {
-        var bytes = [0u8; 4];
-        ByteOrder.writeU32BE(mut bytes[..], 0, x);
+        let bytes = ByteOrder.bytesU32BE(x);
         return v.extend(bytes[..]);
     }
 
     /// Appends `x` as 4 bytes, big-endian.
+    @neverPanics
     public fn pushU32BESecret(v: borrow mut Vector<u8, SecretHeap>, x: u32) -> Result<void, AllocError> {
-        var bytes = [0u8; 4];
-        ByteOrder.writeU32BE(mut bytes[..], 0, x);
+        let bytes = ByteOrder.bytesU32BE(x);
         return v.extend(bytes[..]);
     }
 
     /// Appends `x` as 4 bytes, big-endian, in two's complement.
+    @neverPanics
     public fn pushI32BEFailing(v: borrow mut Vector<u8, FailingAllocator>, x: i32) -> Result<void, AllocError> =>
         VectorBytes.pushU32BEFailing(v, truncate<u32>(x));
 
     /// Appends `x` as 4 bytes, big-endian, in two's complement.
+    @neverPanics
     public fn pushI32BESecret(v: borrow mut Vector<u8, SecretHeap>, x: i32) -> Result<void, AllocError> =>
         VectorBytes.pushU32BESecret(v, truncate<u32>(x));
 
     /// Appends `x` as 4 bytes, little-endian.
+    @neverPanics
     public fn pushU32LEFailing(v: borrow mut Vector<u8, FailingAllocator>, x: u32) -> Result<void, AllocError> {
-        var bytes = [0u8; 4];
-        ByteOrder.writeU32LE(mut bytes[..], 0, x);
+        let bytes = ByteOrder.bytesU32LE(x);
         return v.extend(bytes[..]);
     }
 
     /// Appends `x` as 4 bytes, little-endian.
+    @neverPanics
     public fn pushU32LESecret(v: borrow mut Vector<u8, SecretHeap>, x: u32) -> Result<void, AllocError> {
-        var bytes = [0u8; 4];
-        ByteOrder.writeU32LE(mut bytes[..], 0, x);
+        let bytes = ByteOrder.bytesU32LE(x);
         return v.extend(bytes[..]);
     }
 
     /// Appends `x` as 4 bytes, little-endian, in two's complement.
+    @neverPanics
     public fn pushI32LEFailing(v: borrow mut Vector<u8, FailingAllocator>, x: i32) -> Result<void, AllocError> =>
         VectorBytes.pushU32LEFailing(v, truncate<u32>(x));
 
     /// Appends `x` as 4 bytes, little-endian, in two's complement.
+    @neverPanics
     public fn pushI32LESecret(v: borrow mut Vector<u8, SecretHeap>, x: i32) -> Result<void, AllocError> =>
         VectorBytes.pushU32LESecret(v, truncate<u32>(x));
 
     /// Appends `x` as 8 bytes, big-endian.
+    @neverPanics
     public fn pushU64BEFailing(v: borrow mut Vector<u8, FailingAllocator>, x: u64) -> Result<void, AllocError> {
-        var bytes = [0u8; 8];
-        ByteOrder.writeU64BE(mut bytes[..], 0, x);
+        let bytes = ByteOrder.bytesU64BE(x);
         return v.extend(bytes[..]);
     }
 
     /// Appends `x` as 8 bytes, big-endian.
+    @neverPanics
     public fn pushU64BESecret(v: borrow mut Vector<u8, SecretHeap>, x: u64) -> Result<void, AllocError> {
-        var bytes = [0u8; 8];
-        ByteOrder.writeU64BE(mut bytes[..], 0, x);
+        let bytes = ByteOrder.bytesU64BE(x);
         return v.extend(bytes[..]);
     }
 
     /// Appends `x` as 8 bytes, big-endian, in two's complement.
+    @neverPanics
     public fn pushI64BEFailing(v: borrow mut Vector<u8, FailingAllocator>, x: i64) -> Result<void, AllocError> =>
         VectorBytes.pushU64BEFailing(v, truncate<u64>(x));
 
     /// Appends `x` as 8 bytes, big-endian, in two's complement.
+    @neverPanics
     public fn pushI64BESecret(v: borrow mut Vector<u8, SecretHeap>, x: i64) -> Result<void, AllocError> =>
         VectorBytes.pushU64BESecret(v, truncate<u64>(x));
 
     /// Appends `x` as 8 bytes, little-endian.
+    @neverPanics
     public fn pushU64LEFailing(v: borrow mut Vector<u8, FailingAllocator>, x: u64) -> Result<void, AllocError> {
-        var bytes = [0u8; 8];
-        ByteOrder.writeU64LE(mut bytes[..], 0, x);
+        let bytes = ByteOrder.bytesU64LE(x);
         return v.extend(bytes[..]);
     }
 
     /// Appends `x` as 8 bytes, little-endian.
+    @neverPanics
     public fn pushU64LESecret(v: borrow mut Vector<u8, SecretHeap>, x: u64) -> Result<void, AllocError> {
-        var bytes = [0u8; 8];
-        ByteOrder.writeU64LE(mut bytes[..], 0, x);
+        let bytes = ByteOrder.bytesU64LE(x);
         return v.extend(bytes[..]);
     }
 
     /// Appends `x` as 8 bytes, little-endian, in two's complement.
+    @neverPanics
     public fn pushI64LEFailing(v: borrow mut Vector<u8, FailingAllocator>, x: i64) -> Result<void, AllocError> =>
         VectorBytes.pushU64LEFailing(v, truncate<u64>(x));
 
     /// Appends `x` as 8 bytes, little-endian, in two's complement.
+    @neverPanics
     public fn pushI64LESecret(v: borrow mut Vector<u8, SecretHeap>, x: i64) -> Result<void, AllocError> =>
         VectorBytes.pushU64LESecret(v, truncate<u64>(x));
     /// Appends `value` in hexadecimal, at least `minWidth` digits, uppercase when `upper` (ADR 0087 §2.9).
+    @neverPanics
     public fn appendHex(v: borrow mut Vector<u8>, value: u64, minWidth: u32, upper: bool) -> Result<void, AllocError> =>
         Formatted.hex(v, value, minWidth, upper);
 
     /// Appends `value` in octal (ADR 0087 §2.9).
+    @neverPanics
     public fn appendOctal(v: borrow mut Vector<u8>, value: u64) -> Result<void, AllocError> =>
         Formatted.octal(v, value);
 
     /// Appends `value` with `digits` digits after the point, rounded half to even (ADR 0087 §2.9).
+    @neverPanics
     public fn appendFixed(v: borrow mut Vector<u8>, value: f64, digits: u32) -> Result<void, AllocError> =>
         Formatted.fixed(v, value, digits);
 

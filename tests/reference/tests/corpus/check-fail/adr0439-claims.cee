@@ -1,0 +1,43 @@
+// ADR 0439 §2.5, type-system.md §32.6: `@neverPanics(trusted)`, a claim. It needs its `Never panics:` line (N0283), takes
+// no other argument (N0290), and is for a body: a C function's plain `@neverPanics` is trusted already.
+
+@neverPanics(trusted) // error[N0283]
+fn noComment(s: Slice<u8>) -> u8 => s[0];
+
+/// The first byte, which callers have looked for.
+@neverPanics(trusted) // error[N0283]
+fn noReason(s: Slice<u8>) -> u8 => s[0];
+
+/// It never panics: the words must start a line.
+@neverPanics(trusted) // error[N0283]
+fn insideALine(s: Slice<u8>) -> u8 => s[0];
+
+struct Holds {
+    n: u32;
+
+    @neverPanics(trusted) // error[N0283]
+    drop {
+        Console.writeLine(100 / this.n);
+    }
+}
+
+/// Never panics: as said.
+@neverPanics() // error[N0290]
+fn noWord() {}
+
+/// Never panics: as said.
+@neverPanics(trusted, always) // error[N0290]
+fn twoWords() {}
+
+/// Never panics: as said.
+@neverPanics("trusted") // error[N0290]
+fn text() {}
+
+extern "C" {
+    /// Never panics: as said.
+    @neverPanics(trusted) // error[N0290]
+    @effects()
+    fn abs(n: i32) -> i32;
+}
+
+fn main() {}

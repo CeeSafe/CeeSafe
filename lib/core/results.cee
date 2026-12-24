@@ -5,24 +5,28 @@
 /// `Result<T, E>`'s methods.
 public struct ResultMethods<T, E> {
     /// Whether `r` is `Ok`.
+    @neverPanics
     public fn isOk(r: borrow Result<T, E>) -> bool => match (r) {
         Ok(_) => true,
         Err(_) => false,
     };
 
     /// Whether `r` is `Err`.
+    @neverPanics
     public fn isErr(r: borrow Result<T, E>) -> bool => match (r) {
         Ok(_) => false,
         Err(_) => true,
     };
 
     /// The `Ok` value, or null; an `Err` value is destroyed.
+    @neverPanics
     public fn ok(r: Result<T, E>) -> T? => match (r) {
         Ok(v) => Some(v),
         Err(_) => null,
     };
 
     /// The `Err` value, or null; an `Ok` value is destroyed.
+    @neverPanics
     public fn err(r: Result<T, E>) -> E? => match (r) {
         Ok(_) => null,
         Err(e) => Some(e),
@@ -34,6 +38,7 @@ public struct ResultMapping<T, E> {
     /// `Ok(f(v))` for `Ok(v)`; an `Err` as it is. `U` is `Send`, as any result of a call of a function value is
     /// (type-system.md §25.6): a type that borrows cannot be mapped to.
     @effectsOf(f)
+    @neverPanics
     public fn map<U: Send>(r: Result<T, E>, f: borrow mut fn(T) -> U) -> Result<U, E> => match (r) {
         Ok(v) => Ok(f(v)),
         Err(e) => Err(e),
@@ -44,6 +49,7 @@ public struct ResultMapping<T, E> {
 public struct ResultErrorMapping<T, E> {
     /// `Err(f(e))` for `Err(e)`; an `Ok` as it is. `F` is `Send`, as `map`'s `U` is.
     @effectsOf(f)
+    @neverPanics
     public fn mapErr<F: Send>(r: Result<T, E>, f: borrow mut fn(E) -> F) -> Result<T, F> => match (r) {
         Ok(v) => Ok(v),
         Err(e) => Err(f(e)),
@@ -53,6 +59,7 @@ public struct ResultErrorMapping<T, E> {
 /// `o.okOr(e)`: an optional as a `Result`.
 public struct OptionalResults<T, E> {
     /// `Ok` with the value, or `Err(e)` for null; `e` is destroyed when there is a value.
+    @neverPanics
     public fn okOr(o: T?, e: E) -> Result<T, E> => match (o) {
         Some(v) => Ok(v),
         null => Err(e),

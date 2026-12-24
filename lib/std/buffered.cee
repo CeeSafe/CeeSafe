@@ -12,6 +12,7 @@ public struct BufferedReader<R: Reader> {
     private end: usize;
 
     /// A reader over `reader` holding at most `capacity` bytes (at least 1); the buffer is allocated now.
+    @neverPanics
     public fn over(reader: R, capacity: usize) -> Result<BufferedReader<R>, AllocError> {
         var buffer = Vector<u8>.create();
         buffer.resize(if (capacity == 0) 1 else capacity, 0)?;
@@ -19,6 +20,7 @@ public struct BufferedReader<R: Reader> {
     }
 
     /// The reader underneath. Bytes already buffered are not in it any more.
+    @neverPanics
     public fn inner(borrow mut this) -> borrow mut R => borrow mut this.source;
 
     /// The bytes buffered and not yet handed out.
@@ -114,6 +116,7 @@ public struct BufferedWriter<W: Writer> {
     private capacity: usize;
 
     /// A writer over `writer` holding at most `capacity` bytes (at least 1); the buffer is allocated now.
+    @neverPanics
     public fn over(writer: W, capacity: usize) -> Result<BufferedWriter<W>, AllocError> {
         let room = if (capacity == 0) 1 else capacity;
         let buffer = Vector<u8>.withCapacity(room)?;
@@ -121,9 +124,11 @@ public struct BufferedWriter<W: Writer> {
     }
 
     /// The writer underneath. Bytes still buffered have not reached it: `flush` first.
+    @neverPanics
     public fn inner(borrow mut this) -> borrow mut W => borrow mut this.sink;
 
     /// The bytes held and not yet written.
+    @neverPanics
     public fn buffered(borrow this) -> Slice<u8> => this.buffer.view();
 
     /// Writes what is held to `W`, without flushing it.
@@ -136,12 +141,15 @@ public struct BufferedWriter<W: Writer> {
         return Ok();
     }
 
+    @neverPanics
     drop {
         let _ = this.drain();
     }
 }
 
 impl<W: Writer> Writer for BufferedWriter<W> {
+    /// Never panics: the lengths of two runs of bytes in memory are below usize's maximum together.
+    @neverPanics(trusted)
     fn write(borrow mut this, bytes: Slice<u8>) -> Result<void, IoError> {
         if (this.buffer.length + bytes.length > this.capacity) {
             this.drain()?;
@@ -155,6 +163,7 @@ impl<W: Writer> Writer for BufferedWriter<W> {
         return Ok();
     }
 
+    @neverPanics
     fn flush(borrow mut this) -> Result<void, IoError> {
         this.drain()?;
         return this.sink.flush();
@@ -171,6 +180,7 @@ public struct AsyncBufferedReader<R: AsyncReader> {
     private end: usize;
 
     /// A reader over `reader` holding at most `capacity` bytes (at least 1); the buffer is allocated now.
+    @neverPanics
     public fn over(reader: R, capacity: usize) -> Result<AsyncBufferedReader<R>, AllocError> {
         var buffer = Vector<u8>.create();
         buffer.resize(if (capacity == 0) 1 else capacity, 0)?;
@@ -178,6 +188,7 @@ public struct AsyncBufferedReader<R: AsyncReader> {
     }
 
     /// The reader underneath. Bytes already buffered are not in it any more.
+    @neverPanics
     public fn inner(borrow mut this) -> borrow mut R => borrow mut this.source;
 
     /// The bytes buffered and not yet handed out.
@@ -270,6 +281,7 @@ public struct AsyncBufferedWriter<W: AsyncWriter> {
     private capacity: usize;
 
     /// A writer over `writer` holding at most `capacity` bytes (at least 1); the buffer is allocated now.
+    @neverPanics
     public fn over(writer: W, capacity: usize) -> Result<AsyncBufferedWriter<W>, AllocError> {
         let room = if (capacity == 0) 1 else capacity;
         let buffer = Vector<u8>.withCapacity(room)?;
@@ -277,12 +289,16 @@ public struct AsyncBufferedWriter<W: AsyncWriter> {
     }
 
     /// The writer underneath. Bytes still buffered have not reached it: `flush` first.
+    @neverPanics
     public fn inner(borrow mut this) -> borrow mut W => borrow mut this.sink;
 
     /// The bytes held and not yet written.
+    @neverPanics
     public fn buffered(borrow this) -> Slice<u8> => this.buffer.view();
 
     /// As `AsyncWriter.write`: every byte, or an error; small writes are held until the buffer is full.
+    /// Never panics: the lengths of two runs of bytes in memory are below usize's maximum together.
+    @neverPanics(trusted)
     public async fn write(borrow mut this, bytes: Slice<u8>) -> Result<void, AsyncError> {
         if (this.buffer.length + bytes.length > this.capacity) {
             await this.flush()?;
@@ -297,6 +313,7 @@ public struct AsyncBufferedWriter<W: AsyncWriter> {
     }
 
     /// Writes what is held to `W`.
+    @neverPanics
     public async fn flush(borrow mut this) -> Result<void, AsyncError> {
         if (this.buffer.length > 0) {
             let result = await this.sink.write(this.buffer.view());
@@ -307,11 +324,13 @@ public struct AsyncBufferedWriter<W: AsyncWriter> {
     }
 
     /// `flush`, then `W`'s `finish`: the reader at the other end reads the end of the stream.
+    @neverPanics
     public async fn finish(borrow mut this) -> Result<void, AsyncError> {
         await this.flush()?;
         return await this.sink.finish();
     }
 
+    @neverPanics
     drop {
         debugAssert(this.buffer.length == 0, "AsyncBufferedWriter dropped holding bytes: flush it first");
     }

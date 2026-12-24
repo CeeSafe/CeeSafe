@@ -6,16 +6,22 @@
 
 extern "C" {
     @effects()
+    @neverPanics
     fn ceesafe_crc32c_available() -> u32;
     @effects()
+    @neverPanics
     fn ceesafe_crc32c_update(crc: u32, bytes: *u8, length: u64) -> u32;
     @effects()
+    @neverPanics
     fn ceesafe_crc32_available() -> u32;
     @effects()
+    @neverPanics
     fn ceesafe_crc32_update(crc: u32, bytes: *u8, length: u64) -> u32;
     @effects()
+    @neverPanics
     fn ceesafe_sha256_available() -> u32;
     @effects()
+    @neverPanics
     fn ceesafe_sha256_compress(state: *mut u32, blocks: *u8, count: u64);
 }
 
@@ -26,12 +32,17 @@ public struct Crc32 {
     state: u32; // the register, before the final XOR
 
     /// A checksum of no bytes yet.
+    @neverPanics
     public fn create() -> Crc32 => Crc32 { state: 0xFFFFFFFF };
 
     /// Feeds `bytes`: through the CPU where the runtime has a path for it (the CRC extension's `crc32x` on AArch64,
     /// carry-less multiply folding on x86-64; ADR 0194 §2.3), as many bytes as that path takes at a time, else, and
     /// for the rest, eight at a time through the slicing tables, then one at a time.
     /// Safety: the runtime reads at most the slice's length, during the call only, and keeps no pointer.
+    ///
+    /// Never panics: `i` counts bytes that are there, at least 8 where two words are read, and each index into the
+    /// tables' 2,048 values is a byte plus at most 7·256.
+    @neverPanics(trusted)
     public fn update(borrow mut this, bytes: Slice<u8>) {
         var c = this.state;
         var i: usize = 0;
@@ -58,9 +69,11 @@ public struct Crc32 {
     }
 
     /// The checksum of the bytes fed so far. It does not change the state: more bytes may be fed after it.
+    @neverPanics
     public fn finish(borrow this) -> u32 => this.state ^ 0xFFFFFFFF;
 
     /// The checksum of `bytes`, in one call.
+    @neverPanics
     public fn of(bytes: Slice<u8>) -> u32 {
         var c = Crc32.create();
         c.update(bytes);
@@ -74,11 +87,16 @@ public struct Crc32c {
     state: u32; // the register, before the final XOR
 
     /// A checksum of no bytes yet.
+    @neverPanics
     public fn create() -> Crc32c => Crc32c { state: 0xFFFFFFFF };
 
     /// Feeds `bytes`: through the CPU's CRC-32C instruction where it has one (SSE4.2 on x86-64, the CRC extension on
     /// AArch64; ADR 0089), else eight at a time through the slicing tables, then the rest one at a time.
     /// Safety: the runtime reads at most the slice's length, during the call only, and keeps no pointer.
+    ///
+    /// Never panics: `i` counts bytes that are there, at least 8 where two words are read, and each index into the
+    /// tables' 2,048 values is a byte plus at most 7·256.
+    @neverPanics(trusted)
     public fn update(borrow mut this, bytes: Slice<u8>) {
         if (unsafe { ceesafe_crc32c_available() } != 0) {
             this.state = unsafe { ceesafe_crc32c_update(this.state, bytes.ptr, bytes.length as u64) };
@@ -104,9 +122,11 @@ public struct Crc32c {
     }
 
     /// The checksum of the bytes fed so far. It does not change the state: more bytes may be fed after it.
+    @neverPanics
     public fn finish(borrow this) -> u32 => this.state ^ 0xFFFFFFFF;
 
     /// The checksum of `bytes`, in one call.
+    @neverPanics
     public fn of(bytes: Slice<u8>) -> u32 {
         var c = Crc32c.create();
         c.update(bytes);
@@ -120,9 +140,13 @@ public struct Crc64Nvme {
     state: u64; // the register, before the final XOR
 
     /// A checksum of no bytes yet.
+    @neverPanics
     public fn create() -> Crc64Nvme => Crc64Nvme { state: 0xFFFFFFFFFFFFFFFF };
 
     /// Feeds `bytes`: eight at a time through the slicing tables, then the rest one at a time.
+    /// Never panics: `i` counts bytes that are there, at least 8 where a word is read, and each index into the tables'
+    /// 2,048 values is a byte plus at most 7·256.
+    @neverPanics(trusted)
     public fn update(borrow mut this, bytes: Slice<u8>) {
         var c = this.state;
         var i: usize = 0;
@@ -146,9 +170,11 @@ public struct Crc64Nvme {
     }
 
     /// The checksum of the bytes fed so far. It does not change the state: more bytes may be fed after it.
+    @neverPanics
     public fn finish(borrow this) -> u64 => this.state ^ 0xFFFFFFFFFFFFFFFF;
 
     /// The checksum of `bytes`, in one call.
+    @neverPanics
     public fn of(bytes: Slice<u8>) -> u64 {
         var c = Crc64Nvme.create();
         c.update(bytes);
@@ -164,11 +190,15 @@ public struct Adler32 {
     b: u32; // the sum of `a` after each byte, modulo 65521
 
     /// A checksum of no bytes yet (1).
+    @neverPanics
     public fn create() -> Adler32 => Adler32 { a: 1, b: 0 };
 
     /// Feeds `bytes`: in runs of 5,552, the most for which neither sum can pass 2^32 before it is reduced, eight
     /// bytes at a time and then the rest one at a time.
+    /// Never panics: `i` counts bytes that are there, and 5,552 bytes are the most for which neither sum passes 2^32
+    /// (RFC 1950's bound).
     @effects()
+    @neverPanics(trusted)
     public fn update(borrow mut this, bytes: Slice<u8>) {
         var a = this.a;
         var b = this.b;
@@ -208,9 +238,11 @@ public struct Adler32 {
     }
 
     /// The checksum of the bytes fed so far. It does not change the state: more bytes may be fed after it.
+    @neverPanics
     public fn finish(borrow this) -> u32 => (this.b << 16) | this.a;
 
     /// The checksum of `bytes`, in one call.
+    @neverPanics
     public fn of(bytes: Slice<u8>) -> u32 {
         var c = Adler32.create();
         c.update(bytes);
@@ -243,6 +275,7 @@ public struct Xxh64 {
     used: usize;
 
     /// A hash of no bytes yet, with `seed`.
+    @neverPanics
     public fn create(seed: u64) -> Xxh64 => Xxh64 {
         v: [
             seed.wrappingAdd(xxhPrime1()).wrappingAdd(xxhPrime2()),
@@ -266,7 +299,10 @@ public struct Xxh64 {
     }
 
     /// Feeds `bytes`: 32 at a time, the rest kept for the next call or `finish`.
+    /// Never panics: `used` is below 32, so what is copied after it fits the buffer, and a stripe is read where 32
+    /// bytes are.
     @effects()
+    @neverPanics(trusted)
     public fn update(borrow mut this, bytes: Slice<u8>) {
         let n = bytes.length;
         this.total = this.total.wrappingAdd(n as u64);
@@ -292,7 +328,9 @@ public struct Xxh64 {
     }
 
     /// The hash of the bytes fed so far. It does not change the state: more bytes may be fed after it.
+    /// Never panics: `used` is below 32, and `i` counts bytes that are there, as many as each read takes.
     @effects()
+    @neverPanics(trusted)
     public fn finish(borrow this) -> u64 {
         var h: u64 = 0;
         if (this.total >= 32) {
@@ -335,6 +373,7 @@ public struct Xxh64 {
     }
 
     /// The hash of `bytes` with `seed`, in one call.
+    @neverPanics
     public fn of(bytes: Slice<u8>, seed: u64) -> u64 {
         var c = Xxh64.create(seed);
         c.update(bytes);
@@ -352,6 +391,7 @@ public struct Md5 {
     length: u64; // bytes fed, modulo 2^64
 
     /// A digest of no bytes yet.
+    @neverPanics
     public fn create() -> Md5 => Md5 {
         state: [0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476],
         block: [0u8; 64],
@@ -433,6 +473,8 @@ public struct Md5 {
     }
 
     /// Feeds `bytes`. Whole blocks are compressed straight from `bytes`; only a partial block is copied.
+    /// Never panics: `used` is below 64: it goes back to 0 when it would be 64; and a block is read where 64 bytes are.
+    @neverPanics(trusted)
     public fn update(borrow mut this, bytes: Slice<u8>) {
         let n = bytes.length;
         var k: usize = 0;
@@ -461,6 +503,8 @@ public struct Md5 {
     }
 
     /// The digest of the bytes fed so far. It does not change the state: more bytes may be fed after it.
+    /// Never panics: `used` is below 64, so the padding is at most 72 bytes.
+    @neverPanics(trusted)
     public fn finish(borrow this) -> [u8; 16] {
         var h = Md5 { state: this.state, block: this.block, used: this.used, length: this.length };
         let bits = this.length.wrappingMul(8);
@@ -479,6 +523,7 @@ public struct Md5 {
     }
 
     /// The digest of `bytes`, in one call.
+    @neverPanics
     public fn of(bytes: Slice<u8>) -> [u8; 16] {
         var h = Md5.create();
         h.update(bytes);
@@ -497,6 +542,7 @@ public struct Sha1 {
     length: u64; // bytes fed, modulo 2^64
 
     /// A digest of no bytes yet.
+    @neverPanics
     public fn create() -> Sha1 => Sha1 {
         state: [0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476, 0xC3D2E1F0],
         block: [0u8; 64],
@@ -563,6 +609,8 @@ public struct Sha1 {
     }
 
     /// Feeds `bytes`. Whole blocks are compressed straight from `bytes`; only a partial block is copied.
+    /// Never panics: `used` is below 64: it goes back to 0 when it would be 64; and a block is read where 64 bytes are.
+    @neverPanics(trusted)
     public fn update(borrow mut this, bytes: Slice<u8>) {
         let n = bytes.length;
         var k: usize = 0;
@@ -591,6 +639,8 @@ public struct Sha1 {
     }
 
     /// The digest of the bytes fed so far. It does not change the state: more bytes may be fed after it.
+    /// Never panics: `used` is below 64, so the padding is at most 72 bytes.
+    @neverPanics(trusted)
     public fn finish(borrow this) -> [u8; 20] {
         var h = Sha1 { state: this.state, block: this.block, used: this.used, length: this.length };
         let bits = this.length.wrappingMul(8);
@@ -609,6 +659,7 @@ public struct Sha1 {
     }
 
     /// The digest of `bytes`, in one call.
+    @neverPanics
     public fn of(bytes: Slice<u8>) -> [u8; 20] {
         var h = Sha1.create();
         h.update(bytes);
@@ -630,6 +681,7 @@ public struct Sha256 {
     }
 
     /// A digest of no bytes yet.
+    @neverPanics
     public fn create() -> Sha256 => Sha256 {
         state: [0x6A09E667, 0xBB67AE85, 0x3C6EF372, 0xA54FF53A, 0x510E527F, 0x9B05688C, 0x1F83D9AB, 0x5BE0CD19],
         block: [0u8; 64],
@@ -709,6 +761,9 @@ public struct Sha256 {
     /// Feeds `bytes`. Whole blocks are compressed straight from `bytes`, all of them in one call where the CPU has
     /// SHA-256 instructions (the SHA extensions on x86-64, the SHA2 extension on AArch64; ADR 0337); a partial block is
     /// copied whole, not byte by byte (ADR 0346).
+    /// Never panics: `used` is below 64, so what is copied after it fits the block, and `whole` counts the blocks that
+    /// are there after `k`.
+    @neverPanics(trusted)
     public fn update(borrow mut this, bytes: Slice<u8>) {
         let n = bytes.length;
         var k: usize = 0;
@@ -737,6 +792,8 @@ public struct Sha256 {
     }
 
     /// Pads the partial block in place and compresses it (FIPS 180-4 §5.1.1): the digest, with this state spent.
+    /// Never panics: `used` is below 64, so the byte after the message is in the block.
+    @neverPanics(trusted)
     fn finishHere(borrow mut this) -> [u8; 32] {
         let used = this.used;
         this.block[used] = 0x80;
@@ -755,12 +812,14 @@ public struct Sha256 {
     }
 
     /// The digest of the bytes fed so far. It does not change the state: more bytes may be fed after it.
+    @neverPanics
     public fn finish(borrow this) -> [u8; 32] {
         var h = Sha256 { state: this.state, block: this.block, used: this.used, length: this.length };
         return h.finishHere();
     }
 
     /// The digest of `bytes`, in one call.
+    @neverPanics
     public fn of(bytes: Slice<u8>) -> [u8; 32] {
         var h = Sha256.create();
         h.update(bytes);
@@ -776,6 +835,8 @@ public struct HmacSha256 {
     outer: Sha256; // fed the padded key XOR 0x5C, once (RFC 2104 §4, ADR 0346): each code then costs one block less
 
     /// A code under `key` of no bytes yet.
+    /// Never panics: a key copied as it is has at most 64 bytes, and a longer one's digest 32.
+    @neverPanics(trusted)
     public fn create(key: Slice<u8>) -> HmacSha256 {
         var padded = [0u8; 64];
         if (key.length > 64) {
@@ -807,14 +868,17 @@ public struct HmacSha256 {
 
     /// A second code with the same key and the bytes fed so far, to feed apart. A code is not copied by `=`, since
     /// its drop wipes its key (ADR 0194 §2.1).
+    @neverPanics
     public fn clone(borrow this) -> HmacSha256 => HmacSha256 { inner: this.inner, outer: this.outer };
 
     /// Feeds `bytes` of the message.
+    @neverPanics
     public fn update(borrow mut this, bytes: Slice<u8>) {
         this.inner.update(bytes);
     }
 
     /// The code of the bytes fed so far. It does not change the state: more bytes may be fed after it.
+    @neverPanics
     public fn finish(borrow this) -> [u8; 32] {
         var inner = this.inner;
         var digest = inner.finishHere();
@@ -829,6 +893,7 @@ public struct HmacSha256 {
     }
 
     /// The code of `bytes` under `key`, in one call.
+    @neverPanics
     public fn of(key: Slice<u8>, bytes: Slice<u8>) -> [u8; 32] {
         var h = HmacSha256.create(key);
         h.update(bytes);
@@ -837,6 +902,7 @@ public struct HmacSha256 {
 
     /// The key's states wiped when the code is dropped (ADR 0194 §2.1, G34): the digests that absorbed the padded key
     /// XOR 0x36 and XOR 0x5C.
+    @neverPanics
     drop {
         this.inner.wipe();
         this.outer.wipe();

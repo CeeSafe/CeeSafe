@@ -6,46 +6,67 @@
 
 extern "C" {
     @effects()
+    @neverPanics
     fn ceesafe_async_now() -> u64;
     @effects()
+    @neverPanics
     fn ceesafe_async_deadline(ms: u64) -> u64;
     @effects()
+    @neverPanics
     fn ceesafe_async_wait_until(deadline: u64);
     @effects()
+    @neverPanics
     fn ceesafe_async_status() -> u32;
     @effects()
+    @neverPanics
     fn ceesafe_async_shield_enter(ms: u64);
     @effects()
+    @neverPanics
     fn ceesafe_async_shield_leave();
     @effects()
+    @neverPanics
     fn ceesafe_async_signal_take(signal: *mut void) -> bool;
     @effects()
+    @neverPanics
     fn ceesafe_async_signal_forget(signal: *mut void);
     @effects()
+    @neverPanics
     fn ceesafe_async_signal_raise(signal: *mut void);
     @effects()
+    @neverPanics
     fn ceesafe_async_set_init(set: *mut void, limit: u32, error: *mut void);
     @effects()
+    @neverPanics
     fn ceesafe_async_set_admit(set: *mut void, wait: bool) -> u32;
     @effects()
+    @neverPanics
     fn ceesafe_async_set_done(set: *mut void) -> bool;
     @effects()
+    @neverPanics
     fn ceesafe_async_isolate_next(set: *mut void, crashed: *void, size: u64);
     @effects()
+    @neverPanics
     fn ceesafe_async_isolated_last() -> u64;
     @effects()
+    @neverPanics
     fn ceesafe_async_isolate_bound(ms: u64);
     @effects()
+    @neverPanics
     fn ceesafe_async_set_crashes(set: *mut void) -> u64;
     @effects()
+    @neverPanics
     fn ceesafe_async_set_missed(set: *mut void) -> u64;
     @effects()
+    @neverPanics
     fn ceesafe_async_set_cancel_one(set: *mut void, task: u64) -> bool;
     @effects()
+    @neverPanics
     fn ceesafe_async_set_end(set: *mut void);
     @effects()
+    @neverPanics
     fn ceesafe_async_set_cancel(set: *mut void);
     @effects()
+    @neverPanics
     fn ceesafe_async_set_oom(set: *mut void) -> bool;
 }
 
@@ -65,12 +86,14 @@ public struct Timer {
     /// Milliseconds on the monotonic clock, from an arbitrary start; the time the device was suspended counts
     /// (ADR 0417), so an idle limit or a timeout across a phone's sleep is the time that passed.
     /// Safety: ceesafe_async_now only reads the clock.
+    @neverPanics
     public fn now() -> u64 => unsafe { ceesafe_async_now() };
 
     /// Waits at least `ms` milliseconds without blocking the thread: other tasks run meanwhile. It is never early on
     /// the monotonic clock (`Clock.monotonicNanos`), and may be up to a millisecond late besides the wake's own delay.
     /// Safety: ceesafe_async_deadline only reads the clock; ceesafe_async_wait_until only records the deadline.
     /// A cancelled task's sleep returns `Err(AsyncError.Cancelled)` at once (type-system.md §40.7).
+    @neverPanics
     public async fn sleep(ms: u64) -> Result<void, AsyncError> {
         // Never early: one past `now() + ms` natively, as `now()` truncates (ceesafe_async_deadline); 0 is now.
         let deadline = unsafe { ceesafe_async_deadline(ms) };
@@ -89,21 +112,25 @@ public struct Timer {
 public struct AsyncControl<E> {
     /// Whether the current task is cancelled and not shielded.
     /// Safety: ceesafe_async_status only reads the executor's state.
+    @neverPanics
     public fn isCancelled() -> bool => unsafe { ceesafe_async_status() } == 1;
 
     /// `Async.shield`'s start (type-system.md §40.7).
     /// Safety: it only counts the current task's shields.
+    @neverPanics
     public fn enterShield(ms: u64) {
         unsafe { ceesafe_async_shield_enter(ms); }
     }
 
     /// `Async.shield`'s end.
     /// Safety: it only counts the current task's shields, after enterShield.
+    @neverPanics
     public fn leaveShield() {
         unsafe { ceesafe_async_shield_leave(); }
     }
 
     /// `Err(cancelled)` if the current task is cancelled and not shielded, else `Ok`.
+    @neverPanics
     public fn checkpoint(cancelled: E) -> Result<void, E> {
         if (AsyncControl<E>.isCancelled()) {
             return Err(cancelled);
@@ -116,6 +143,7 @@ public struct AsyncControl<E> {
 public struct AsyncLeaf {
     /// Err(Cancelled) if the current task is cancelled, Err(TimedOut) if its shield's time is up (type-system.md §40.7).
     /// Safety: ceesafe_async_status only reads the executor's state.
+    @neverPanics
     public fn status() -> Result<void, AsyncError> {
         let status = unsafe { ceesafe_async_status() };
         if (status == 1) {
@@ -138,6 +166,7 @@ public struct Raced<T> {
 
 /// What `Async.race` returns once both children have: `first` is the one that returned first, which decides.
 struct AsyncRaceJoin<T, E> {
+    @neverPanics
     fn settle(first: u32, a: Result<T, E>, b: Result<T, E>) -> Result<Raced<T>, E> {
         if (first == 0) {
             return AsyncRaceJoin<T, E>.decide(0, a, b);
@@ -145,6 +174,7 @@ struct AsyncRaceJoin<T, E> {
         return AsyncRaceJoin<T, E>.decide(1, b, a);
     }
 
+    @neverPanics
     fn decide(index: u32, early: Result<T, E>, late: Result<T, E>) -> Result<Raced<T>, E> {
         match (early) {
             Ok(value) => {
@@ -164,11 +194,13 @@ struct AsyncRaceJoin<T, E> {
 struct AsyncTimeoutJoin<T, E> {
     /// The deadline `ms` milliseconds from now, never early (as `Timer.sleep`'s), saturated.
     /// Safety: ceesafe_async_deadline only reads the clock.
+    @neverPanics
     fn after(ms: u64) -> u64 => unsafe { ceesafe_async_deadline(ms) };
 
     /// Returns `Ok` once the clock reaches `at`, or `Err(Cancelled)` if the task is cancelled first: the body
     /// returned, or the caller was cancelled.
     /// Safety: ceesafe_async_wait_until only records the deadline for the executor.
+    @neverPanics
     async fn until(at: u64) -> Result<void, AsyncError> {
         loop {
             AsyncLeaf.status()?;
@@ -182,6 +214,7 @@ struct AsyncTimeoutJoin<T, E> {
 
     /// The body decides when it returned first, or when the deadline child did not reach the deadline (the caller was
     /// cancelled). After the deadline, a late `Ok` is kept and any `Err` is `timedOut` (ADR 0046 §3.2).
+    @neverPanics
     fn settle(first: u32, body: Result<T, E>, deadline: Result<void, AsyncError>, timedOut: E) -> Result<T, E> {
         if (first == 0) {
             return body;
@@ -204,6 +237,7 @@ struct AsyncTimeoutJoin<T, E> {
 
 /// What `Async.all` returns once both children have: the first error in the order they returned, else `Ok`.
 struct AsyncAllJoin<E> {
+    @neverPanics
     fn settle(first: u32, a: Result<void, E>, b: Result<void, E>) -> Result<void, E> {
         if (first == 0) {
             return AsyncAllJoin<E>.decide(a, b);
@@ -211,6 +245,7 @@ struct AsyncAllJoin<E> {
         return AsyncAllJoin<E>.decide(b, a);
     }
 
+    @neverPanics
     fn decide(early: Result<void, E>, late: Result<void, E>) -> Result<void, E> {
         match (early) {
             Err(e) => { return Err(e); }
@@ -240,6 +275,7 @@ public struct TaskSet<E: Copy> {
 
     /// Waits until a child may start: 0, or 2 once the set or this task is cancelled (the child is then not started).
     /// Safety: the record outlives the set, which the body holds by borrow while AsyncTasks.run waits for it.
+    @neverPanics
     async fn room(borrow this) -> u32 {
         loop {
             let admitted = unsafe { ceesafe_async_set_admit(this.record, true) };
@@ -252,11 +288,14 @@ public struct TaskSet<E: Copy> {
 
     /// 0 if a child may start now, 1 while the limit run, 2 once cancelled.
     /// Safety: as room.
+    @neverPanics
     fn tryRoom(borrow this) -> u32 => unsafe { ceesafe_async_set_admit(this.record, false) };
 
+    @neverPanics
     fn recordOf(borrow this) -> *mut void => this.record;
 
     /// `spawn`'s result for the start's code: 0 started; else (full and cancelled, or no frame) `Err(oom)`.
+    @neverPanics
     async fn spawned(borrow this, code: u32) -> Result<void, E> {
         if (code == 0) {
             return Ok();
@@ -265,12 +304,14 @@ public struct TaskSet<E: Copy> {
     }
 
     /// `trySpawn`'s result: whether the child started.
+    @neverPanics
     fn started(borrow this, code: u32) -> bool => code == 0;
 
     /// `spawnIsolated`'s step between the wait for room and the start (ADR 0175): the child that is started next,
     /// with no await between, is the root of an isolation unit, and the set is given `Err(crashed)` for it if it
     /// traps. `admitted` is passed through.
     /// Safety: the runtime copies the value during the call.
+    @neverPanics
     fn isolating(borrow this, crashed: E, admitted: u32) -> u32 {
         if (admitted == 0) {
             let value: Result<void, E> = Err(crashed);
@@ -288,6 +329,7 @@ public struct TaskSet<E: Copy> {
     /// `spawnIsolatedBound`'s step (ADR 0186 §2.1): `isolating`'s, and the unit's own bound of `ms` milliseconds a
     /// resume of its tasks may run without waiting, in place of the program's (`Async.runBound`).
     /// Safety: as isolating; the runtime records the number for the start that follows.
+    @neverPanics
     fn isolatingBound(borrow this, ms: u64, crashed: E, admitted: u32) -> u32 {
         let marked = this.isolating(crashed, admitted);
         if (marked == 0) {
@@ -299,6 +341,7 @@ public struct TaskSet<E: Copy> {
     /// `spawnIsolated`'s result for the start's code: the child's number; else `Err(oom)`. The number is 0 if there
     /// was no memory to isolate the child, which then runs as `spawn`'s does.
     /// Safety: the runtime only reads what the start left for this thread.
+    @neverPanics
     async fn spawnedIsolated(borrow this, code: u32) -> Result<u64, E> {
         if (code == 0) {
             return Ok(unsafe { ceesafe_async_isolated_last() });
@@ -309,6 +352,7 @@ public struct TaskSet<E: Copy> {
     /// `trySpawnIsolated`'s result (ADR 0175 amendment 1): the child's number if it started (0 if there was no memory
     /// to isolate it, as for `spawnIsolated`), null if the set was full or cancelled.
     /// Safety: as spawnedIsolated.
+    @neverPanics
     fn startedIsolated(borrow this, code: u32) -> u64? {
         if (code == 0) {
             return Some(unsafe { ceesafe_async_isolated_last() });
@@ -318,10 +362,12 @@ public struct TaskSet<E: Copy> {
 
     /// How many of the set's isolated children have trapped (ADR 0175).
     /// Safety: as room.
+    @neverPanics
     public fn crashes(borrow this) -> u64 => unsafe { ceesafe_async_set_crashes(this.record) };
 
     /// How many of those were not put in the watcher's channel, which was full or closed (`Isolation.watch`).
     /// Safety: as room.
+    @neverPanics
     public fn missedCrashes(borrow this) -> u64 => unsafe { ceesafe_async_set_missed(this.record) };
 
     /// Cancels the set's isolated child `task` (what `spawnIsolated` or `trySpawnIsolated` returned) and the tasks it
@@ -331,12 +377,14 @@ public struct TaskSet<E: Copy> {
     /// is its own, given to the set as any child's is; it cancels no sibling. Called by the set's owner, whose thread
     /// the isolated children run on.
     /// Safety: as room; the runtime only marks and wakes tasks of this set.
+    @neverPanics
     public fn cancel(borrow this, task: u64) -> bool => unsafe { ceesafe_async_set_cancel_one(this.record, task) };
 }
 
 /// `await Async.tasks(limit, oom, async (set) => …)` (ADR 0053): `Async.tasksIn` with the system heap.
 public struct AsyncTasks<E: Copy + Send> {
     @effectsOf(body)
+    @neverPanics
     public async fn run(
         limit: u32,
         oom: E,
@@ -351,6 +399,7 @@ public struct AsyncTasks<E: Copy + Send> {
 public struct AsyncTasksIn<E: Copy + Send, A> {
     /// Safety: the record is this frame's, which outlives every child: the set waits for them before it returns.
     @effectsOf(body)
+    @neverPanics
     public async fn run(
         alloc: A,
         limit: u32,
@@ -395,16 +444,19 @@ public struct AsyncSignal {
     private words: [u64; 4]; // the runtime's record: raised, the waiting task, its executor, a raise in progress
 
     /// A signal not raised.
+    @neverPanics
     public fn create() -> AsyncSignal => AsyncSignal { words: [0u64; 4] };
 
     /// The same as create, in a static's initialiser (type-system.md §39.4): `static READY: AsyncSignal =
     /// AsyncSignal.constant();`, which an interrupt handler can raise.
     @constant
+    @neverPanics
     public fn constant() -> AsyncSignal => AsyncSignal { words: [0u64; 4] };
 
     /// Raises the signal: the task waiting on it, if any, runs again.
     /// Safety: the runtime changes the record atomically, and only wakes the task it names.
     @effects()
+    @neverPanics
     public fn raise(borrow this) {
         unsafe { ceesafe_async_signal_raise(this.record()); }
     }
@@ -412,6 +464,7 @@ public struct AsyncSignal {
     /// Waits until the signal is raised, then lowers it. A cancelled task returns `Err(AsyncError.Cancelled)` and no
     /// longer waits (type-system.md §40.7).
     /// Safety: the record names this task only while it waits here; ceesafe_async_signal_forget takes it out.
+    @neverPanics
     public async fn wait(borrow this) -> Result<void, AsyncError> {
         loop {
             match (AsyncLeaf.status()) {

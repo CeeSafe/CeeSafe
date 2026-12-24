@@ -9,6 +9,8 @@ public struct CStr<region r> {
     private bytes: Slice<r, u8>; // the text and its NUL, which is its only one
 
     /// Bytes ending in a NUL that is their only one, as valid UTF-8 text before it; else null.
+    /// Never panics: `b` is not empty where its last byte is left out.
+    @neverPanics(trusted)
     public fn fromBytesWithNul(b: Slice<r, u8>) -> CStr<r>? {
         if (b.length == 0 || b[b.length - 1] != 0) {
             return null;
@@ -45,14 +47,18 @@ public struct CStr<region r> {
     }
 
     /// The address of the first byte, for C: the text is followed by its NUL.
+    @neverPanics
     public fn ptr(borrow this) -> *CChar => this.bytes.ptr as *CChar;
 
     /// The text, without the NUL.
+    @neverPanics
     public fn view(borrow this) -> StringView<r> => this.text;
 
     /// The text's length in bytes, without the NUL.
+    @neverPanics
     public fn length(borrow this) -> usize => this.text.length;
 
     /// The text and its NUL: `length + 1` bytes.
+    @neverPanics
     public fn bytesWithNul(borrow this) -> Slice<r, u8> => this.bytes;
 }

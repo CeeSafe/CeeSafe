@@ -6,8 +6,10 @@
 
 extern "C" {
     @effects()
+    @neverPanics
     fn ceesafe_task_locals() -> *mut void;
     @effects()
+    @neverPanics
     fn ceesafe_task_locals_set(head: *mut void);
 }
 
@@ -52,6 +54,7 @@ public struct TaskLocal<T: Share> {
 
     /// A key, in a static's initialiser too: `static USER: TaskLocal<User> = TaskLocal<User>.create();`.
     @constant
+    @neverPanics
     public fn create() -> TaskLocal<T> => TaskLocal<T> { tag: 0 };
 
     /// Runs `body` with `value` bound to this key, then drops `value`: the body's result. `body` may be an async
@@ -59,6 +62,7 @@ public struct TaskLocal<T: Share> {
     /// Safety: the record and the value are this call's locals, which stay where they are until it returns; the list
     /// is restored to what it was before it does, so nothing reaches them afterwards.
     @effectsOf(body)
+    @neverPanics
     public fn scope<R>(borrow this, value: T, body: borrow mut fn() -> R) -> R {
         var binding = TaskLocalBinding {
             key: this as *TaskLocal<T> as *void,
@@ -78,6 +82,7 @@ public struct TaskLocal<T: Share> {
     /// only `scope` of this `TaskLocal<T>` makes bindings of it); the value outlives `f`'s call, since the scope that
     /// bound it returns only after everything that can reach the list.
     @effectsOf(f)
+    @neverPanics
     public fn with<R>(borrow this, f: borrow mut fn(borrow T) -> R) -> R? {
         let found = this.find();
         if (found.isNull()) {
@@ -88,6 +93,7 @@ public struct TaskLocal<T: Share> {
     }
 
     /// Whether a value is bound to this key here.
+    @neverPanics
     public fn isSet(borrow this) -> bool => !this.find().isNull();
 
     /// The innermost value's address, or null.
@@ -108,5 +114,6 @@ public struct TaskLocal<T: Share> {
 
 impl<T: Share + Copy> TaskLocal<T> {
     /// A copy of the innermost value bound to this key, or null where none is bound.
+    @neverPanics
     public fn get(borrow this) -> T? => this.with((v) => *v);
 }

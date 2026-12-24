@@ -6,23 +6,33 @@
 
 extern "C" {
     @effects()
+    @neverPanics
     fn ceesafe_clock_realtime(seconds: *mut i64, nanoseconds: *mut u32);
+    @neverPanics
     fn ceesafe_clock_set(seconds: i64, nanoseconds: u32) -> i64;
     @effects()
+    @neverPanics
     fn ceesafe_clock_monotonic() -> u64;
     @effects()
+    @neverPanics
     fn ceesafe_clock_local_offset(seconds: i64) -> i32;
     @effects()
+    @neverPanics
     fn ceesafe_clock_local_zone_name(seconds: i64, out: *mut u8, room: u32) -> u32;
     @effects()
+    @neverPanics
     fn ceesafe_random_fill(out: *mut u8, length: u64) -> i64;
     @effects()
+    @neverPanics
     fn ceesafe_host_env(name: *u8, length: u64, value: *mut (*u8), valueLength: *mut u64) -> i64;
     @effects(alloc)
+    @neverPanics
     fn ceesafe_host_env_set(name: *u8, nameLength: u64, value: *u8, valueLength: u64) -> i64;
     @effects(alloc)
+    @neverPanics
     fn ceesafe_host_env_remove(name: *u8, nameLength: u64) -> i64;
     @effects()
+    @neverPanics
     fn ceesafe_host_env_list(
         names: *mut (*u8),
         nameLengths: *mut u64,
@@ -31,66 +41,101 @@ extern "C" {
         capacity: u64,
     ) -> i64;
     @effects(sleep)
+    @neverPanics
     fn ceesafe_host_path_kind(path: *u8, length: u64) -> i64;
     @effects(sleep)
+    @neverPanics
     fn ceesafe_host_dir_create(path: *u8, length: u64) -> i64;
     @effects(sleep)
+    @neverPanics
     fn ceesafe_host_dir_remove(path: *u8, length: u64) -> i64;
     @effects(sleep)
+    @neverPanics
     fn ceesafe_host_dir_sync(path: *u8, length: u64) -> i64;
     @effects(sleep)
-    fn ceesafe_host_space(path: *u8, length: u64, total: *mut u64, free: *mut u64, available: *mut u64) -> i64;
+    @neverPanics
+    fn ceesafe_host_space(
+        path: *u8,
+        length: u64,
+        total: *mut u64,
+        free: *mut u64,
+        available: *mut u64,
+    ) -> i64;
     @effects()
+    @neverPanics
     fn ceesafe_host_open_files(current: *mut u64, maximum: *mut u64) -> i64;
     @effects()
+    @neverPanics
     fn ceesafe_host_raise_open_files(to: u64, now: *mut u64) -> i64;
     @effects()
+    @neverPanics
     fn ceesafe_host_disable_huge_pages() -> i64;
     @effects(alloc)
     fn ceesafe_signal_subscribe(channel: *mut void) -> i64;
     @effects()
+    @neverPanics
     fn ceesafe_signal_unsubscribe(channel: *mut void);
     @effects(sleep)
+    @neverPanics
     fn ceesafe_host_console_flush() -> i64;
     @effects(sleep)
+    @neverPanics
     fn ceesafe_host_console_read_line(out: *mut u8, capacity: u64) -> i64;
     @effects(sleep)
+    @neverPanics
     fn ceesafe_host_write_error_bytes(bytes: *u8, length: u64);
     @effects(sleep)
+    @neverPanics
     fn ceesafe_host_modified(path: *u8, length: u64, seconds: *mut i64, nanoseconds: *mut u32) -> i64;
     @effects(sleep)
+    @neverPanics
     fn ceesafe_host_set_permissions(path: *u8, length: u64, mode: u32) -> i64;
     @effects(sleep)
+    @neverPanics
     fn ceesafe_host_file_modified(file: *void, seconds: *mut i64, nanoseconds: *mut u32) -> i64;
     @effects(sleep)
+    @neverPanics
     fn ceesafe_host_file_kind(file: *void) -> i64;
     @effects(sleep)
+    @neverPanics
     fn ceesafe_host_file_lock(file: *void, kind: u32, wait: u32, start: u64, length: u64) -> i64;
     // tryLock and unlock never wait: the same call without the effect (ADR 0181).
     @cname("ceesafe_host_file_lock")
     @effects()
+    @neverPanics
     fn ceesafe_host_file_lock_now(file: *void, kind: u32, wait: u32, start: u64, length: u64) -> i64;
     @effects()
+    @neverPanics
     fn ceesafe_host_file_test_lock(file: *void, kind: u32, start: u64, length: u64) -> i64;
     @effects()
+    @neverPanics
     fn ceesafe_host_is_terminal(stream: u32) -> i64;
     @effects(sleep)
+    @neverPanics
     fn ceesafe_host_rename(from: *u8, fromLength: u64, to: *u8, toLength: u64) -> i64;
     @effects(sleep)
+    @neverPanics
     fn ceesafe_host_link(existing: *u8, existingLength: u64, made: *u8, madeLength: u64) -> i64;
     @effects(sleep, alloc)
+    @neverPanics
     fn ceesafe_host_dir_open(path: *u8, length: u64, error: *mut i32) -> *mut void;
     @effects(sleep)
+    @neverPanics
     fn ceesafe_host_dir_next(dir: *mut void, name: *mut (*u8), length: *mut u64) -> i64;
     @effects(sleep)
+    @neverPanics
     fn ceesafe_host_dir_close(dir: *mut void);
     @effects(sleep)
+    @neverPanics
     fn ceesafe_host_temporary(buffer: *mut u8, capacity: u64) -> i64;
     @effects(sleep)
+    @neverPanics
     fn ceesafe_host_app_data(name: *u8, length: u64, buffer: *mut u8, capacity: u64) -> i64;
     @effects(sleep)
+    @neverPanics
     fn ceesafe_host_current(buffer: *mut u8, capacity: u64) -> i64;
     @effects(sleep, alloc)
+    @neverPanics
     fn ceesafe_host_spawn(
         arguments: *void,
         count: u64,
@@ -106,6 +151,7 @@ extern "C" {
         clear: u32,
     ) -> i64;
     @effects(alloc)
+    @neverPanics
     fn ceesafe_host_child_start_with(
         arguments: *void,
         count: u64,
@@ -123,48 +169,80 @@ extern "C" {
     // ADR 0280: a piped stream's end; reading and writing wait for the child, so async code calls them through
     // Async.blocking.
     @effects(sleep)
+    @neverPanics
     fn ceesafe_host_pipe_read(end: u64, buffer: *mut u8, capacity: u64) -> i64;
     @effects(sleep)
+    @neverPanics
     fn ceesafe_host_pipe_write(end: u64, bytes: *u8, length: u64) -> i64;
     @effects()
+    @neverPanics
     fn ceesafe_host_pipe_close(end: u64);
     @effects()
+    @neverPanics
     fn ceesafe_host_argument(index: u64, value: *mut (*u8), valueLength: *mut u64) -> i64;
     @effects()
+    @neverPanics
     fn ceesafe_host_handover_hold(kind: u32, handle: u64) -> i64;
     @effects()
+    @neverPanics
     fn ceesafe_host_handover_release(kind: u32, held: u64);
     @effects()
+    @neverPanics
     fn ceesafe_host_handover_shutdown(held: u64) -> i64;
     @effects()
+    @neverPanics
     fn ceesafe_host_closer_epoch(fd: i32) -> u32;
     @effects()
+    @neverPanics
     fn ceesafe_host_closer_close_crashed(held: u64, fd: i32, epoch: u32) -> i64;
     @effects()
+    @neverPanics
     fn ceesafe_host_inherited(kinds: *mut u8, capacity: u64) -> i64;
     @effects()
+    @neverPanics
     fn ceesafe_host_inherited_take(place: u32, kind: u32, out: *mut u64) -> i64;
     @effects()
+    @neverPanics
     fn ceesafe_host_child_poll(handle: u64, wait: u32) -> i64;
     @effects(sleep)
+    @neverPanics
     fn ceesafe_host_child_wait(handle: u64) -> i64;
     @effects()
+    @neverPanics
     fn ceesafe_host_child_signal(handle: u64, kill: u32) -> i64;
     @effects()
+    @neverPanics
     fn ceesafe_host_child_forget(handle: u64, ended: u32);
     @effects()
+    @neverPanics
     fn ceesafe_host_pid() -> i64;
     @effects(sleep)
+    @neverPanics
     fn ceesafe_host_executable(buffer: *mut u8, capacity: u64) -> i64;
     @effects()
+    @neverPanics
     fn ceesafe_host_name(buffer: *mut u8, capacity: u64) -> i64;
     @effects()
+    @neverPanics
     fn ceesafe_io_kind(error: i32) -> u32;
+    @neverPanics
     fn ceesafe_host_fs_status(path: *u8, length: u64, follow: u32, links: u32, out: *mut u8) -> i64;
+    @neverPanics
     fn ceesafe_host_file_status(file: *void, out: *mut u8) -> i64;
+    @neverPanics
     fn ceesafe_host_fs_symlink(target: *u8, targetLength: u64, path: *u8, length: u64, links: u32) -> i64;
+    @neverPanics
     fn ceesafe_host_fs_readlink(path: *u8, length: u64, links: u32, into: *mut u8, capacity: u64) -> i64;
-    fn ceesafe_host_fs_chown(path: *u8, length: u64, user: i64, group: i64, follow: u32, links: u32) -> i64;
+    @neverPanics
+    fn ceesafe_host_fs_chown(
+        path: *u8,
+        length: u64,
+        user: i64,
+        group: i64,
+        follow: u32,
+        links: u32,
+    ) -> i64;
+    @neverPanics
     fn ceesafe_host_fs_utimes(
         path: *u8,
         length: u64,
@@ -177,6 +255,7 @@ extern "C" {
         follow: u32,
         links: u32,
     ) -> i64;
+    @neverPanics
     fn ceesafe_host_file_utimes(
         file: *void,
         accessedHow: u32,
@@ -186,14 +265,29 @@ extern "C" {
         modifiedSeconds: i64,
         modifiedNanoseconds: u32,
     ) -> i64;
+    @neverPanics
     fn ceesafe_host_fs_chmod(path: *u8, length: u64, mode: u32, follow: u32, links: u32) -> i64;
+    @neverPanics
     fn ceesafe_host_fs_unlink(path: *u8, length: u64, directory: u32, links: u32) -> i64;
+    @neverPanics
     fn ceesafe_host_fs_mkdir(path: *u8, length: u64, mode: u32, links: u32) -> i64;
+    @neverPanics
     fn ceesafe_host_fs_rename(from: *u8, fromLength: u64, to: *u8, toLength: u64, links: u32) -> i64;
-    fn ceesafe_host_fs_link(existing: *u8, existingLength: u64, made: *u8, madeLength: u64, links: u32) -> i64;
+    @neverPanics
+    fn ceesafe_host_fs_link(
+        existing: *u8,
+        existingLength: u64,
+        made: *u8,
+        madeLength: u64,
+        links: u32,
+    ) -> i64;
+    @neverPanics
     fn ceesafe_host_fs_clone(from: *u8, fromLength: u64, to: *u8, toLength: u64) -> i64;
+    @neverPanics
     fn ceesafe_host_fs_copy(from: *u8, fromLength: u64, to: *u8, toLength: u64, copied: *mut u64) -> i64;
+    @neverPanics
     fn ceesafe_host_fs_entries(path: *u8, length: u64, links: u32, into: *mut u8, capacity: u64) -> i64;
+    @neverPanics
     fn ceesafe_host_fs_volume(path: *u8, length: u64, out: *mut u8) -> i64;
 }
 
@@ -257,12 +351,17 @@ public struct Handover {
     private count: u32;
 
     /// A handover of nothing.
+    @neverPanics
     public fn create() -> Handover => Handover { held: [0u64; 16], kinds: [0u8; 16], count: 0 };
 
     /// How many places it has.
+    @neverPanics
     public fn length(borrow this) -> u32 => this.count;
 
     /// Safety: the runtime duplicates what `handle` names, or says why not.
+    ///
+    /// Never panics: `count` is below 16 there, the length of both arrays.
+    @neverPanics(trusted)
     fn hold(borrow mut this, kind: u8, handle: u64) -> Result<u32, IoError> {
         if (this.count >= 16) {
             return Err(IoError.InvalidInput);
@@ -280,6 +379,7 @@ public struct Handover {
 
     /// Lists a TCP listener: its place. `InvalidInput` past 16 places, or for a listener that has stopped accepting
     /// (ADR 0297: its socket is closed).
+    @neverPanics
     public fn listener(borrow mut this, listener: borrow AsyncTcpListener) -> Result<u32, IoError> {
         if (listener.hasStopped()) {
             return Err(IoError.InvalidInput);
@@ -288,15 +388,20 @@ public struct Handover {
     }
 
     /// Lists a UDP socket: its place. `InvalidInput` past 16 places.
+    @neverPanics
     public fn datagrams(borrow mut this, socket: borrow AsyncUdpSocket) -> Result<u32, IoError> =>
         this.hold(2, truncate<u64>(socket.descriptor() as i64));
 
     /// Lists shared memory: its place. `InvalidInput` past 16 places.
+    @neverPanics
     public fn memory(borrow mut this, memory: borrow SharedMemory) -> Result<u32, IoError> =>
         this.hold(3, memory.held());
 
     /// Lets go of what it holds.
     /// Safety: each hold is the runtime's, given back once.
+    ///
+    /// Never panics: `count` is at most 16, the length of both arrays.
+    @neverPanics(trusted)
     drop {
         for (i in 0..this.count as usize) {
             unsafe { ceesafe_host_handover_release(this.kinds[i] as u32, this.held[i]); }
@@ -319,10 +424,12 @@ public struct Inherited {
     private places: u32;
 
     /// How many places there are.
+    @neverPanics
     public fn count(borrow this) -> u32 => this.places;
 
     /// What place `place` holds; null if it is past the end or was taken.
     /// Safety: the runtime writes at most the 16 bytes of `kinds`.
+    @neverPanics
     public fn kind(borrow this, place: u32) -> InheritedKind? {
         var kinds = [0u8; 16];
         let count = unsafe { ceesafe_host_inherited(borrow mut kinds[0] as *mut u8, 16) };
@@ -348,12 +455,14 @@ public struct Inherited {
     }
 
     /// Takes the TCP listener at `place`.
+    @neverPanics
     public fn listener(borrow mut this, place: u32) -> Result<AsyncTcpListener, IoError> {
         let out = Inherited.take(place, 1)?;
         return Ok(AsyncTcpListener.adopt(truncate<i32>(truncate<i64>(out[0]))));
     }
 
     /// Takes the UDP socket at `place`.
+    @neverPanics
     public fn datagrams(borrow mut this, place: u32) -> Result<AsyncUdpSocket, IoError> {
         let out = Inherited.take(place, 2)?;
         return Ok(AsyncUdpSocket.adopt(
@@ -364,6 +473,7 @@ public struct Inherited {
     }
 
     /// Takes the shared memory at `place`.
+    @neverPanics
     public fn memory(borrow mut this, place: u32) -> Result<SharedMemory, IoError> =>
         Ok(SharedMemory.adopt(Inherited.take(place, 3)?));
 }
@@ -393,13 +503,16 @@ public struct ChildOptions {
     private cleared: bool;
 
     /// The parent's three streams.
+    @neverPanics
     public fn inherit() -> ChildOptions =>
         ChildOptions.streams(ChildStream.Inherit, ChildStream.Inherit, ChildStream.Inherit);
 
     /// No input and no output: the null device for all three.
+    @neverPanics
     public fn quiet() -> ChildOptions => ChildOptions.streams(ChildStream.Null, ChildStream.Null, ChildStream.Null);
 
     /// The three streams, each its own, and the parent's environment (ADR 0258: a literal can no longer be written).
+    @neverPanics
     public fn streams(input: ChildStream, output: ChildStream, error: ChildStream) -> ChildOptions =>
         ChildOptions {
             input: input,
@@ -411,12 +524,14 @@ public struct ChildOptions {
 
     /// The child has `name` with `value` (a literal or a `StringView` too), replacing what an earlier change or the
     /// parent gave it. The name is checked when a child starts: empty, with `=` or a zero byte, it is `InvalidInput`.
+    @neverPanics
     public fn setEnvironment(borrow mut this, name: OsStringView, value: OsStringView) -> Result<void, AllocError> {
         let change = EnvironmentChange { name: name.toOsString()?, value: value.toOsString()?, remove: false };
         return this.changes.push(change);
     }
 
     /// The child does not have `name`.
+    @neverPanics
     public fn removeEnvironment(borrow mut this, name: OsStringView) -> Result<void, AllocError> {
         let change = EnvironmentChange { name: name.toOsString()?, value: OsString.create(), remove: true };
         return this.changes.push(change);
@@ -424,6 +539,7 @@ public struct ChildOptions {
 
     /// The child starts with an empty environment: the changes made before are forgotten, and the ones made after are
     /// its only variables.
+    @neverPanics
     public fn clearEnvironment(borrow mut this) {
         this.changes.clear();
         this.cleared = true;
@@ -464,6 +580,7 @@ public struct ChildProcess {
     fn noPipe() -> u64 => 0xFFFFFFFFFFFFFFFF;
 
     /// The child's standard input, when it is piped (ADR 0280): once; null after, or when it is not piped.
+    @neverPanics
     public fn takeInput(borrow mut this) -> ChildInput? {
         let end = this.input;
         this.input = ChildProcess.noPipe();
@@ -471,6 +588,7 @@ public struct ChildProcess {
     }
 
     /// The child's standard output, when it is piped: once; null after, or when it is not piped.
+    @neverPanics
     public fn takeOutput(borrow mut this) -> ChildOutput? {
         let end = this.output;
         this.output = ChildProcess.noPipe();
@@ -478,6 +596,7 @@ public struct ChildProcess {
     }
 
     /// The child's standard error, when it is piped: once; null after, or when it is not piped.
+    @neverPanics
     public fn takeErrors(borrow mut this) -> ChildOutput? {
         let end = this.errors;
         this.errors = ChildProcess.noPipe();
@@ -498,10 +617,12 @@ public struct ChildProcess {
     }
 
     /// The system's id of the process.
+    @neverPanics
     public fn id(borrow this) -> u64 => this.pid;
 
     /// How the child ended, if it has: at once, without waiting.
     /// Safety: the handle is the one the runtime gave for this child, which this value alone holds.
+    @neverPanics
     public fn poll(borrow mut this) -> Result<ChildExit?, IoError> {
         if (this.ended.isSome()) {
             return Ok(this.ended);
@@ -512,6 +633,7 @@ public struct ChildProcess {
 
     /// Waits for the child to end, blocking the thread. In async code, `poll` on a timer (N0295).
     /// Safety: as `poll`.
+    @neverPanics
     public fn wait(borrow mut this) -> Result<ChildExit, IoError> {
         match (this.ended) {
             Some(exit) => { return Ok(exit); }
@@ -528,6 +650,7 @@ public struct ChildProcess {
     /// Windows, a console control event to its process group. Nothing, once its exit has been seen.
     /// Safety: as `poll`; a child whose exit was seen is never signalled, so an id the system has given to another
     /// process is not.
+    @neverPanics
     public fn terminate(borrow this) -> Result<void, IoError> {
         if (this.ended.isSome()) {
             return Ok();
@@ -538,6 +661,7 @@ public struct ChildProcess {
 
     /// Ends the child at once: SIGKILL; `TerminateProcess`. Nothing, once its exit has been seen.
     /// Safety: as `terminate`.
+    @neverPanics
     public fn kill(borrow this) -> Result<void, IoError> {
         if (this.ended.isSome()) {
             return Ok();
@@ -564,6 +688,7 @@ public struct ChildProcess {
     /// Ends the hold, and closes the pipe ends not taken. A child that still runs goes on, and the runtime forgets it
     /// when it has ended.
     /// Safety: as `poll`; the handle is not used after this.
+    @neverPanics
     drop {
         this.closePipes();
         unsafe { ceesafe_host_child_forget(this.handle, if (this.ended.isSome()) 1u32 else 0u32); }
@@ -580,6 +705,9 @@ public struct ChildInput {
     /// Writes all of `bytes`, waiting while the pipe is full. `BrokenPipe` once the child no longer reads (it closed
     /// its input, or ended); no signal is raised.
     /// Safety: the runtime reads at most the slice's length.
+    ///
+    /// Never panics: each step takes at most the bytes it is given, so `at` is at most the length.
+    @neverPanics(trusted)
     public fn write(borrow mut this, bytes: Slice<u8>) -> Result<void, IoError> {
         var at: usize = 0;
         while (at < bytes.length) {
@@ -595,6 +723,7 @@ public struct ChildInput {
 
     /// Closes the pipe.
     /// Safety: the end is the one the runtime gave, which this value alone holds.
+    @neverPanics
     drop {
         unsafe { ceesafe_host_pipe_close(this.end); }
     }
@@ -609,6 +738,7 @@ public struct ChildOutput {
     /// What the child has written, as much as fits in `into`, waiting until there is some: how many bytes, 0 once the
     /// child has closed the stream (or ended) and everything was read.
     /// Safety: the runtime writes at most the slice's length.
+    @neverPanics
     public fn read(borrow mut this, into: SliceMut<u8>) -> Result<usize, IoError> {
         let n = unsafe { ceesafe_host_pipe_read(this.end, into.ptr, into.length as u64) };
         if (n < 0) {
@@ -619,6 +749,7 @@ public struct ChildOutput {
 
     /// Closes the pipe.
     /// Safety: the end is the one the runtime gave, which this value alone holds.
+    @neverPanics
     drop {
         unsafe { ceesafe_host_pipe_close(this.end); }
     }
@@ -630,6 +761,7 @@ public struct Environment {
     /// the BSDs, the DNS host name (`GetComputerNameExW`) on Windows; Go's `os.Hostname`. A name that is not UTF-8 is
     /// `InvalidInput`; on CosmoOS and in the interpreter it is `Unsupported`.
     /// Safety: the runtime writes at most the buffer's 4096 bytes, during the call only.
+    @neverPanics
     public fn hostName() -> Result<String, IoError> {
         var buffer = [0u8; 4096];
         let length = unsafe { ceesafe_host_name(borrow mut buffer[0] as *mut u8, 4096) };
@@ -641,6 +773,7 @@ public struct Environment {
     /// Safety: the runtime returns getenv's text, which it never frees or rewrites: a change of the environment
     /// (`setVariable`, `removeVariable`) keeps every text it replaces (ADR 0367 §2.3). C code that calls setenv
     /// breaks this, as it does in C.
+    @neverPanics
     public fn variable(name: StringView) -> StringView<static>? {
         var value = 0 as *u8;
         var length: u64 = 0;
@@ -661,6 +794,7 @@ public struct Environment {
     /// names compare without case.
     /// Safety: as `variable`; on Windows the runtime's copy of the environment, made once and changed only by
     /// `setVariable` and `removeVariable`, keeps every text for the process's life.
+    @neverPanics
     public fn variableOs(name: OsStringView) -> OsStringView<static>? {
         var value = 0 as *u8;
         var length: u64 = 0;
@@ -689,6 +823,7 @@ public struct Environment {
     /// environment meanwhile (CeeSafe's calls, and the C library's own, such as its time zone's) sees it before or
     /// after, never torn; but C code that itself calls setenv or putenv on another thread is not covered (§2.4).
     /// Safety: the runtime copies both texts, reading at most their lengths, and frees nothing a view may hold.
+    @neverPanics
     public fn setVariable(name: OsStringView, value: OsStringView) -> Result<void, IoError> {
         let key = name.bytes();
         let text = value.bytes();
@@ -703,6 +838,7 @@ public struct Environment {
     /// (ADR 0367); nothing if it is not set. A name with `=` or a zero byte, or empty, is `InvalidInput`.
     /// `Unsupported` on CosmoOS and in the interpreter. A view of its value that the program holds stays valid.
     /// Safety: the runtime reads at most the name's length, and frees nothing a view may hold.
+    @neverPanics
     public fn removeVariable(name: OsStringView) -> Result<void, IoError> {
         let key = name.bytes();
         let result = unsafe { ceesafe_host_env_remove(key.ptr, key.length as u64) };
@@ -722,12 +858,14 @@ public struct Environment {
     ///     Console.writeLine($"{v.name}={v.value}");
     /// }
     /// ```
+    @neverPanics
     public fn variables() -> Result<EnvironmentVariables<static>, IoError> {
         return Ok(EnvironmentVariables { list: Environment.listed()?, position: 0 });
     }
 
     /// The variables of the environment in the system's encoding (ADR 0257), as they are at the call: every one,
     /// each name once, in the system's order. Otherwise as `variables`.
+    @neverPanics
     public fn variablesOs() -> Result<EnvironmentVariablesOs<static>, IoError> {
         return Ok(EnvironmentVariablesOs { list: Environment.listed()?, position: 0 });
     }
@@ -735,6 +873,10 @@ public struct Environment {
     /// The runtime's list of the variables, as views of static text.
     /// Safety: the runtime writes at most `capacity` entries into each of the four vectors' storage, and every text
     /// it gives is kept for the process's life (§2.3); a list that grew between the two calls is asked for again.
+    ///
+    /// Never panics: the four vectors have `room` elements, at least 64, and `count` is at most `room` once the loop
+    /// ends.
+    @neverPanics(trusted)
     fn listed() -> Result<Vector<ListedVariable<static>>, IoError> {
         var names = Vector<*u8>.create();
         var nameLengths = Vector<u64>.create();
@@ -804,6 +946,9 @@ public struct EnvironmentVariables<region r> {
 
 impl<region r> Iterator<EnvironmentVariable<r>> for EnvironmentVariables<r> {
     /// The next variable whose name and value are UTF-8, or null after the last.
+    /// Never panics: `position` is below the length where it is read, and both texts are there where they are
+    /// unwrapped.
+    @neverPanics(trusted)
     fn next(borrow mut this) -> EnvironmentVariable<r>? {
         while (this.position < this.list.length) {
             let listed = this.list[this.position];
@@ -827,6 +972,8 @@ public struct EnvironmentVariablesOs<region r> {
 
 impl<region r> Iterator<EnvironmentVariableOs<r>> for EnvironmentVariablesOs<r> {
     /// The next variable, or null after the last.
+    /// Never panics: `position` is below the length where it is read.
+    @neverPanics(trusted)
     fn next(borrow mut this) -> EnvironmentVariableOs<r>? {
         if (this.position >= this.list.length) {
             return null;
@@ -854,6 +1001,7 @@ public struct ProcessLimits {
     /// The open-file limit: POSIX `getrlimit(RLIMIT_NOFILE)`. Windows' handles have no count limit: both are u64's
     /// maximum there.
     /// Safety: the runtime writes the two values during the call only.
+    @neverPanics
     public fn openFiles() -> Result<OpenFileLimit, IoError> {
         var current: u64 = 0;
         var maximum: u64 = 0;
@@ -868,6 +1016,7 @@ public struct ProcessLimits {
     /// `kern.maxfilesperproc`, or `OPEN_MAX` where an older release refuses more), and returns the soft limit
     /// afterwards. It never lowers it. A server calls it once at start: `ProcessLimits.raiseOpenFiles(u64.max)`.
     /// Safety: the runtime writes the value during the call only.
+    @neverPanics
     public fn raiseOpenFiles(to: u64) -> Result<u64, IoError> {
         var now: u64 = 0;
         let result = unsafe { ceesafe_host_raise_open_files(to, borrow mut now as *mut u64) };
@@ -887,6 +1036,7 @@ public struct ProcessMemory {
     /// allocations (pre-spawned task frames) calls it once at start: with THP `always`, khugepaged would otherwise
     /// back them whole.
     /// Safety: the runtime takes no argument and keeps nothing of the program's.
+    @neverPanics
     public fn disableTransparentHugePages() -> Result<bool, IoError> {
         let result = unsafe { ceesafe_host_disable_huge_pages() };
         if (result < 0) {
@@ -945,12 +1095,14 @@ public struct ProcessSignals {
 
     /// The oldest request not yet taken, or `null` at once if there is none. It never waits, so async code may call
     /// it.
+    @neverPanics
     public fn poll(borrow this) -> ProcessSignal? => match (this.queue.tryRecv()) {
         Some(n) => Some(ProcessSignals.named(n)),
         null => null,
     };
 
     /// Waits for a request, blocking the thread. In async code use `waitAsync` (N0295).
+    @neverPanics
     public fn wait(borrow this) -> ProcessSignal {
         loop {
             match (this.queue.recv()) {
@@ -962,6 +1114,7 @@ public struct ProcessSignals {
 
     /// Waits for a request, parking the task: other tasks run meanwhile. `Err(AsyncError.Cancelled)` if the task is
     /// cancelled first; a request is then still there for the next call.
+    @neverPanics
     public async fn waitAsync(borrow this) -> Result<ProcessSignal, AsyncError> {
         loop {
             match (await this.queue.recvAsync()?) {
@@ -978,6 +1131,7 @@ public struct ProcessSignals {
     /// Ends the subscription: the next request ends the process, as before it.
     /// Safety: the runtime ends the subscription only if it is this value's channel, which it holds a count of. In
     /// a process made by `fork` from one that had subscribed it is not, and nothing is ended.
+    @neverPanics
     drop {
         unsafe { ceesafe_signal_unsubscribe(this.queue.handle()); }
     }
@@ -997,12 +1151,14 @@ public struct VolumeSpace {
 public struct Directory {
     /// One directory made with `mode` (less the umask) (ADR 0299 §2.5); `AlreadyExists` if something is there.
     /// Safety: the runtime reads the path's bytes during the call only.
+    @neverPanics
     public fn createWith(path: OsStringView, mode: u32) -> Result<void, IoError> =>
         Directory.createWithOptions(path, mode, PathOptions.of());
 
     /// `createWith`, refusing symbolic links on the way with `noSymbolicLinks` (ADR 0299 §2.4).
     /// Safety: the runtime reads the paths' bytes (or the file's descriptor) during the call only, and writes at
     /// most the buffers' lengths.
+    @neverPanics
     public fn createWithOptions(path: OsStringView, mode: u32, options: PathOptions) -> Result<void, IoError> {
         let p = path.bytes();
         let result = unsafe { ceesafe_host_fs_mkdir(p.ptr, p.length as u64, mode, if (options.refuses()) 1u32 else 0) };
@@ -1012,6 +1168,7 @@ public struct Directory {
     /// `Directory.remove`, refusing symbolic links on the way (ADR 0299 §2.4).
     /// Safety: the runtime reads the paths' bytes (or the file's descriptor) during the call only, and writes at
     /// most the buffers' lengths.
+    @neverPanics
     public fn removeWith(path: OsStringView, options: PathOptions) -> Result<void, IoError> {
         let p = path.bytes();
         let result = unsafe { ceesafe_host_fs_unlink(p.ptr, p.length as u64, 1, if (options.refuses()) 1u32 else 0) };
@@ -1106,6 +1263,7 @@ public struct Directory {
 
     /// Makes one directory; `AlreadyExists` if something is there already.
     /// Safety: the runtime reads the path's bytes during the call only.
+    @neverPanics
     public fn create(path: OsStringView) -> Result<void, IoError> {
         let bytes = path.bytes();
         let result = unsafe { ceesafe_host_dir_create(bytes.ptr, bytes.length as u64) };
@@ -1114,6 +1272,7 @@ public struct Directory {
 
     /// Removes an empty directory.
     /// Safety: the runtime reads the path's bytes during the call only.
+    @neverPanics
     public fn remove(path: OsStringView) -> Result<void, IoError> {
         let bytes = path.bytes();
         let result = unsafe { ceesafe_host_dir_remove(bytes.ptr, bytes.length as u64) };
@@ -1125,6 +1284,7 @@ public struct Directory {
     /// `GetDiskFreeSpaceExA`. A storage engine stops writing before `available` runs out. The interpreter answers
     /// `Unsupported`.
     /// Safety: the runtime reads the path's bytes and writes the three values during the call only.
+    @neverPanics
     public fn space(path: OsStringView) -> Result<VolumeSpace, IoError> {
         var total: u64 = 0;
         var free: u64 = 0;
@@ -1147,6 +1307,7 @@ public struct Directory {
     /// this returns (ADR 0075 §2.1). POSIX: `fsync` of the directory, `F_FULLFSYNC` on Apple systems. Windows journals
     /// directory entries and cannot flush a directory: there it checks the path is a directory and does nothing else.
     /// Safety: the runtime reads the path's bytes during the call only.
+    @neverPanics
     public fn sync(path: OsStringView) -> Result<void, IoError> {
         let bytes = path.bytes();
         let result = unsafe { ceesafe_host_dir_sync(bytes.ptr, bytes.length as u64) };
@@ -1157,6 +1318,7 @@ public struct Directory {
     /// that is not valid UTF-8 is `InvalidInput`: skipping it could make a program miss a file without a word.
     /// Safety: the listing is closed on every path out (`defer`), and each name is copied before the next call
     /// reuses the runtime's buffer.
+    @neverPanics
     public fn list(path: OsStringView) -> Result<Vector<String>, IoError> {
         let all = Directory.listOs(path)?;
         var names = Vector<String>.create();
@@ -1174,12 +1336,13 @@ public struct Directory {
     /// The names in a directory, as `list` gives them, in the system's encoding (ADR 0257): none is refused.
     /// Safety: the listing is closed on every path out (`defer`), and each name is copied before the next call
     /// reuses the runtime's buffer.
+    @neverPanics
     public fn listOs(path: OsStringView) -> Result<Vector<OsString>, IoError> {
         var error: i32 = 0;
         let place = path.bytes();
         let listing = unsafe { ceesafe_host_dir_open(place.ptr, place.length as u64, borrow mut error as *mut i32) };
         if (listing.isNull()) {
-            return Err(HostServices.hostError(0 - (error as i64)));
+            return Err(HostServices.hostError(0i64.wrappingSub(error as i64)));
         }
         defer {
             unsafe { ceesafe_host_dir_close(listing); }
@@ -1213,6 +1376,8 @@ public struct Directory {
     /// Sorts names by their bytes: a heap sort, in place, O(n log n). It is written for `Vector<OsString>` rather than
     /// calling lib/core's generic sortBy, whose instance made here would be emitted in every hosted program, used or
     /// not. (It replaced an insertion sort, quadratic: 158 s for a directory of 277k names, CosmoStore's G46.)
+    /// Never panics: the heap's size is at most the number of names, and a child is compared with it before it is read.
+    @neverPanics(trusted)
     fn sortNames(names: borrow mut Vector<OsString>) {
         let n = names.length;
         if (n < 2) {
@@ -1254,6 +1419,7 @@ public struct Directory {
     /// A new, empty directory that only this user can enter, under the platform's temporary directory. The caller
     /// removes it.
     /// Safety: the runtime writes at most the buffer's length.
+    @neverPanics
     public fn temporary() -> Result<String, IoError> {
         var buffer = [0u8; 4096];
         let length = unsafe { ceesafe_host_temporary(borrow mut buffer[0] as *mut u8, 4096) };
@@ -1266,6 +1432,7 @@ public struct Directory {
     /// `%APPDATA%\<name>`; Android: `<name>` in the app's files folder; elsewhere `$XDG_DATA_HOME/<name>`, or
     /// `~/.local/share/<name>`. A phone's system may empty `Directory.temporary()`'s folder; this one it keeps.
     /// Safety: the runtime reads the name's bytes during the call only, and writes at most the buffer's length.
+    @neverPanics
     public fn appData(name: OsStringView) -> Result<String, IoError> {
         var buffer = [0u8; 4096];
         let bytes = name.bytes();
@@ -1280,6 +1447,7 @@ public struct Directory {
 
     /// The working directory.
     /// Safety: the runtime writes at most the buffer's length.
+    @neverPanics
     public fn current() -> Result<String, IoError> {
         var buffer = [0u8; 4096];
         let length = unsafe { ceesafe_host_current(borrow mut buffer[0] as *mut u8, 4096) };
@@ -1288,6 +1456,7 @@ public struct Directory {
 
     /// The working directory, in the system's encoding (ADR 0257).
     /// Safety: the runtime writes at most the buffer's length.
+    @neverPanics
     public fn currentOs() -> Result<OsString, IoError> {
         var buffer = [0u8; 4096];
         let length = unsafe { ceesafe_host_current(borrow mut buffer[0] as *mut u8, 4096) };
@@ -1308,6 +1477,7 @@ public struct HostServices {
     /// `arguments`, `input` as its standard input (empty if null), and returns its exit status and what it wrote to
     /// standard output and standard error. The streams go through files in a private temporary directory, removed
     /// before this returns, so a program that writes much to both cannot block (ADR 0028).
+    @neverPanics
     public fn capture(
         program: OsStringView,
         arguments: borrow Vector<StringView>,
@@ -1319,6 +1489,7 @@ public struct HostServices {
     }
 
     /// `Process.capture` with arguments that are OS strings (ADR 0258 §2.4).
+    @neverPanics
     public fn captureOs(
         program: OsStringView,
         arguments: borrow Vector<OsStringView>,
@@ -1331,6 +1502,7 @@ public struct HostServices {
 
     /// `Process.captureWith(program, arguments, input, options)` (ADR 0258): `capture`, the child having the
     /// environment `options` gives. The streams are capture's own: the options' are not used.
+    @neverPanics
     public fn captureWith(
         program: OsStringView,
         arguments: borrow Vector<StringView>,
@@ -1342,6 +1514,7 @@ public struct HostServices {
     }
 
     /// `Process.captureWith` with arguments that are OS strings.
+    @neverPanics
     public fn captureWithOs(
         program: OsStringView,
         arguments: borrow Vector<OsStringView>,
@@ -1354,6 +1527,7 @@ public struct HostServices {
 
     /// `Process.runWith(program, arguments, options)` (ADR 0258): `Process.run` with the options' streams and
     /// environment. It waits, and returns the exit status, or 128 plus the signal that ended the child.
+    @neverPanics
     public fn runWith(
         program: OsStringView,
         arguments: borrow Vector<StringView>,
@@ -1364,6 +1538,7 @@ public struct HostServices {
     }
 
     /// `Process.runWith` with arguments that are OS strings.
+    @neverPanics
     public fn runWithOs(
         program: OsStringView,
         arguments: borrow Vector<OsStringView>,
@@ -1376,6 +1551,7 @@ public struct HostServices {
     /// `Process.spawn(program, arguments, options)` (type-system.md §26.16, ADR 0169): starts `program`, found on
     /// `PATH`, with `arguments`, and returns: the child runs beside this program, with its working directory, the
     /// environment and the streams `options` gives.
+    @neverPanics
     public fn spawn(
         program: OsStringView,
         arguments: borrow Vector<StringView>,
@@ -1387,6 +1563,7 @@ public struct HostServices {
     }
 
     /// `Process.spawn` with arguments that are OS strings (ADR 0258 §2.4).
+    @neverPanics
     public fn spawnOs(
         program: OsStringView,
         arguments: borrow Vector<OsStringView>,
@@ -1399,6 +1576,7 @@ public struct HostServices {
 
     /// `Process.spawnWith(program, arguments, options, handover)` (type-system.md §26.18, ADR 0173): `spawn`, and
     /// the child has what `handover` lists, which `Process.inherited()` gives it.
+    @neverPanics
     public fn spawnWith(
         program: OsStringView,
         arguments: borrow Vector<StringView>,
@@ -1410,6 +1588,7 @@ public struct HostServices {
     }
 
     /// `Process.spawnWith` with arguments that are OS strings.
+    @neverPanics
     public fn spawnWithOs(
         program: OsStringView,
         arguments: borrow Vector<OsStringView>,
@@ -1522,7 +1701,7 @@ public struct HostServices {
         child.closePipes();
         return match (child.wait()?) {
             ChildExit.Status(status) => Ok(status),
-            ChildExit.Signal(signal) => Ok(128 + signal),
+            ChildExit.Signal(signal) => Ok(signal.saturatingAdd(128)),
         };
     }
 
@@ -1541,6 +1720,7 @@ public struct HostServices {
 
     /// `Process.inherited()` (type-system.md §26.18, ADR 0173): what this process was handed.
     /// Safety: the runtime writes at most the 16 bytes of `kinds`.
+    @neverPanics
     public fn inherited() -> Inherited {
         var kinds = [0u8; 16];
         let count = unsafe { ceesafe_host_inherited(borrow mut kinds[0] as *mut u8, 16) };
@@ -1555,10 +1735,12 @@ public struct HostServices {
 
     /// `Process.id()` (ADR 0169): the system's id of this process.
     /// Safety: the runtime only asks the system.
+    @neverPanics
     public fn id() -> u64 => truncate<u64>(unsafe { ceesafe_host_pid() });
 
     /// `Process.executable()` (ADR 0169): the path of the running program, to start it again.
     /// Safety: the runtime writes at most the buffer's 4096 bytes.
+    @neverPanics
     public fn executable() -> Result<String, IoError> {
         var buffer = [0u8; 4096];
         let length = unsafe { ceesafe_host_executable(borrow mut buffer[0] as *mut u8, 4096) };
@@ -1567,6 +1749,7 @@ public struct HostServices {
 
     /// `Process.executableOs()` (ADR 0257): `executable`, in the system's encoding.
     /// Safety: as `executable`.
+    @neverPanics
     public fn executableOs() -> Result<OsString, IoError> {
         var buffer = [0u8; 4096];
         let length = unsafe { ceesafe_host_executable(borrow mut buffer[0] as *mut u8, 4096) };
@@ -1575,6 +1758,7 @@ public struct HostServices {
 
     /// `Process.argumentOs(i)` (ADR 0257): argument `i` in the system's encoding, or null past the end.
     /// Safety: the runtime gives a view of the argument it keeps for the process's life, never changed.
+    @neverPanics
     public fn argumentOs(index: usize) -> OsStringView<static>? {
         var value = 0 as *u8;
         var length: u64 = 0;
@@ -1592,6 +1776,7 @@ public struct HostServices {
 
     /// `File.kind(path)` (type-system.md §26.8): what is at `path`, following symbolic links, or null if nothing is.
     /// Safety: the runtime reads the path's bytes during the call only.
+    @neverPanics
     public fn kind(path: OsStringView) -> Result<PathKind?, IoError> {
         let bytes = path.bytes();
         let kind = unsafe { ceesafe_host_path_kind(bytes.ptr, bytes.length as u64) };
@@ -1606,21 +1791,26 @@ public struct HostServices {
     /// `Console.flush()` (ADR 0077): writes what standard output holds buffered, so it survives the process being
     /// killed. Standard error is never buffered.
     /// Safety: the runtime only flushes the C library's standard output.
+    @neverPanics
     public fn flush() {
         let _ = unsafe { ceesafe_host_console_flush() };
     }
 
     /// `Console.input()` (ADR 0349 §2.3): standard input as a `Reader`.
+    @neverPanics
     public fn input() -> StandardInput => StandardInput {};
 
     /// `Console.output()` (ADR 0349 §2.3): standard output as a `Writer`, in order with `Console.write`.
+    @neverPanics
     public fn output() -> StandardOutput => StandardOutput {};
 
     /// `Console.error()` (ADR 0349 §2.3): standard error as a `Writer`, in order with `Console.writeError`.
+    @neverPanics
     public fn error() -> StandardError => StandardError {};
 
     /// Writes `bytes` to standard error as they are, after flushing standard output, as `Console.writeError` does.
     /// Safety: the runtime reads at most the slice's length, during the call only.
+    @neverPanics
     public fn writeErrorBytes(bytes: Slice<u8>) {
         unsafe { ceesafe_host_write_error_bytes(bytes.ptr, bytes.length as u64); }
     }
@@ -1629,6 +1819,7 @@ public struct HostServices {
     /// reads (`isatty`; on Windows a console, by `GetConsoleMode`, so `NUL` is not one). A pipe, a file or a closed
     /// stream is `false`.
     /// Safety: the runtime only asks the system.
+    @neverPanics
     public fn isTerminal(stream: ConsoleStream) -> bool {
         let which: u32 = match (stream) {
             ConsoleStream.Input => 0,
@@ -1647,6 +1838,10 @@ public struct HostServices {
     /// Standard input is read a block at a time; `Console.read` takes what a `readLine` left of its block first, so
     /// the two can be mixed.
     /// Safety: the runtime writes at most the chunk's length, during the call only.
+    ///
+    /// Never panics: the runtime gives at most the 4,096 bytes it is asked for, and `count` is not 0 where the last one
+    /// is read.
+    @neverPanics(trusted)
     public fn readLine(line: borrow mut String) -> Result<bool, IoError> {
         line.clear();
         var chunk = [0u8; 4096];
@@ -1697,6 +1892,7 @@ public struct HostServices {
     /// `File.modified(path)` (ADR 0077): when the file or directory at `path` was last modified, as a `UnixTime`
     /// (`stat`'s `st_mtime`, with nanoseconds where the system keeps them). The interpreter answers `Unsupported`.
     /// Safety: the runtime reads the path's bytes and writes the two values during the call only.
+    @neverPanics
     public fn modified(path: OsStringView) -> Result<UnixTime, IoError> {
         var seconds: i64 = 0;
         var nanoseconds: u32 = 0;
@@ -1718,6 +1914,7 @@ public struct HostServices {
     /// A file created by `File.createNew` and given its permissions before anything is written to it never holds data
     /// others could read. The interpreter answers `Unsupported`.
     /// Safety: the runtime reads the path's bytes during the call only.
+    @neverPanics
     public fn setPermissions(path: OsStringView, mode: u32) -> Result<void, IoError> {
         let bytes = path.bytes();
         let result = unsafe { ceesafe_host_set_permissions(bytes.ptr, bytes.length as u64, mode) };
@@ -1728,6 +1925,7 @@ public struct HostServices {
     /// there (POSIX `rename`; Windows `MoveFileExW` with `MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH`). The new
     /// name is durable once its directory is synced (`Directory.sync`).
     /// Safety: the runtime reads both paths' bytes during the call only.
+    @neverPanics
     public fn rename(from: OsStringView, to: OsStringView) -> Result<void, IoError> {
         let a = from.bytes();
         let b = to.bytes();
@@ -1742,6 +1940,7 @@ public struct HostServices {
     /// `Other` across volumes or past the file's limit of links. The new name is durable once its directory is synced
     /// (`Directory.sync`).
     /// Safety: the runtime reads both paths' bytes during the call only.
+    @neverPanics
     public fn link(existing: StringView, new: StringView) -> Result<void, IoError> {
         let result = unsafe { ceesafe_host_link(existing.ptr, existing.length as u64, new.ptr, new.length as u64) };
         return if (result < 0) Err(HostServices.hostError(result)) else Ok();
@@ -1753,6 +1952,7 @@ public struct HostServices {
     /// not followed); `Unsupported` where the file system cannot clone, or `to` is on another volume, with nothing
     /// left at `to`. The clone has `from`'s permissions. Windows: `Unsupported` for now.
     /// Safety: the runtime reads both paths' bytes during the call only.
+    @neverPanics
     public fn clone(from: StringView, to: StringView) -> Result<void, IoError> {
         let result = unsafe { ceesafe_host_fs_clone(from.ptr, from.length as u64, to.ptr, to.length as u64) };
         return if (result < 0) Err(HostServices.hostError(result)) else Ok();
@@ -1763,6 +1963,7 @@ public struct HostServices {
     /// file's length). `to` must not exist (`AlreadyExists`); its permissions are a created file's; on failure nothing
     /// is left at `to`. Windows: `Unsupported` for now. CosmoOS: read and written, holes as zeros (ADR 0437).
     /// Safety: the runtime reads both paths' bytes and writes the count during the call only.
+    @neverPanics
     public fn copy(from: StringView, to: StringView) -> Result<u64, IoError> {
         var copied: u64 = 0;
         let result = unsafe { ceesafe_host_fs_copy(
@@ -1777,14 +1978,17 @@ public struct HostServices {
 
     /// `File.status(path)` (ADR 0299 §2.1): the file's status, symbolic links followed (`stat`).
     /// Safety: the runtime reads the path's bytes and writes the 136 bytes of the buffer during the call only.
+    @neverPanics
     public fn status(path: OsStringView) -> Result<FileStatus, IoError> => HostServices.fsStatus(path, true, false);
 
     /// `File.linkStatus(path)` (ADR 0299 §2.1): a symbolic link's own status, not its target's (`lstat`).
+    @neverPanics
     public fn linkStatus(path: OsStringView) -> Result<FileStatus, IoError> =>
         HostServices.fsStatus(path, false, false);
 
     /// `File.statusWith(path, options)`: with `noSymbolicLinks`, no link anywhere is followed, the last name
     /// included: a link there is `SymbolicLink` (ADR 0299 §2.4).
+    @neverPanics
     public fn statusWith(path: OsStringView, options: PathOptions) -> Result<FileStatus, IoError> {
         if (!options.refuses()) {
             return HostServices.fsStatus(path, true, false);
@@ -1797,6 +2001,7 @@ public struct HostServices {
     }
 
     /// `File.linkStatusWith(path, options)`: `linkStatus`, refusing links on the way with `noSymbolicLinks`.
+    @neverPanics
     public fn linkStatusWith(path: OsStringView, options: PathOptions) -> Result<FileStatus, IoError> =>
         HostServices.fsStatus(path, false, options.refuses());
 
@@ -1820,12 +2025,14 @@ public struct HostServices {
 
     /// `File.createSymbolicLink(target, path)` (ADR 0299 §2.2): `path` becomes a link to `target`, kept as given.
     /// Safety: the runtime reads both texts' bytes during the call only.
+    @neverPanics
     public fn createSymbolicLink(target: OsStringView, path: OsStringView) -> Result<void, IoError> =>
         HostServices.createSymbolicLinkWith(target, path, PathOptions.of());
 
     /// `File.createSymbolicLinkWith(target, path, options)`.
     /// Safety: the runtime reads the paths' bytes (or the file's descriptor) during the call only, and writes at
     /// most the buffers' lengths.
+    @neverPanics
     public fn createSymbolicLinkWith(
         target: OsStringView,
         path: OsStringView,
@@ -1844,11 +2051,13 @@ public struct HostServices {
     }
 
     /// `File.readSymbolicLink(path)` (ADR 0299 §2.2): where the link points, its bytes as stored.
+    @neverPanics
     public fn readSymbolicLink(path: OsStringView) -> Result<OsString, IoError> =>
         HostServices.readSymbolicLinkWith(path, PathOptions.of());
 
     /// `File.readSymbolicLinkWith(path, options)`.
     /// Safety: the runtime writes at most the vector's length and says the length it needs.
+    @neverPanics
     public fn readSymbolicLinkWith(path: OsStringView, options: PathOptions) -> Result<OsString, IoError> {
         let p = path.bytes();
         var into = Vector<u8>.create();
@@ -1879,10 +2088,12 @@ public struct HostServices {
 
     /// `File.setOwner(path, user, group, follow)` (ADR 0299 §2.2): null leaves that one as it is; `follow` false
     /// changes a link itself (`lchown`). The system decides who may (`PermissionDenied`).
+    @neverPanics
     public fn setOwner(path: OsStringView, user: u32?, group: u32?, follow: bool) -> Result<void, IoError> =>
         HostServices.fsChown(path, user, group, follow, false);
 
     /// `File.setOwnerWith(path, user, group, options)`: a link as the last name is changed itself.
+    @neverPanics
     public fn setOwnerWith(
         path: OsStringView,
         user: u32?,
@@ -1917,6 +2128,7 @@ public struct HostServices {
     /// `File.setTimes(path, accessed, modified, follow)` (ADR 0299 §2.2, `utimensat`).
     /// Safety: the runtime reads the paths' bytes (or the file's descriptor) during the call only, and writes at
     /// most the buffers' lengths.
+    @neverPanics
     public fn setTimes(
         path: OsStringView,
         accessed: FileTime,
@@ -1926,6 +2138,7 @@ public struct HostServices {
         HostServices.fsTimes(path, accessed, modified, follow, false);
 
     /// `File.setTimesWith(path, accessed, modified, options)`: a link as the last name is changed itself.
+    @neverPanics
     public fn setTimesWith(
         path: OsStringView,
         accessed: FileTime,
@@ -1963,12 +2176,14 @@ public struct HostServices {
 
     /// `File.setLinkPermissions(path, mode)` (ADR 0299 §2.2): a link's own mode (`fchmodat(AT_SYMLINK_NOFOLLOW)`);
     /// Linux changes none: `Unsupported` for a link there.
+    @neverPanics
     public fn setLinkPermissions(path: OsStringView, mode: u32) -> Result<void, IoError> =>
         HostServices.setLinkPermissionsWith(path, mode, PathOptions.of());
 
     /// `File.setLinkPermissionsWith(path, mode, options)`.
     /// Safety: the runtime reads the paths' bytes (or the file's descriptor) during the call only, and writes at
     /// most the buffers' lengths.
+    @neverPanics
     public fn setLinkPermissionsWith(path: OsStringView, mode: u32, options: PathOptions) -> Result<void, IoError> {
         let p = path.bytes();
         let result = unsafe { ceesafe_host_fs_chmod(
@@ -1984,6 +2199,7 @@ public struct HostServices {
     /// `File.removeWith(path, options)` (ADR 0299 §2.4): `File.remove`, refusing links on the way.
     /// Safety: the runtime reads the paths' bytes (or the file's descriptor) during the call only, and writes at
     /// most the buffers' lengths.
+    @neverPanics
     public fn removeWith(path: OsStringView, options: PathOptions) -> Result<void, IoError> {
         let p = path.bytes();
         let result = unsafe { ceesafe_host_fs_unlink(p.ptr, p.length as u64, 0, if (options.refuses()) 1u32 else 0) };
@@ -1993,6 +2209,7 @@ public struct HostServices {
     /// `File.renameWith(from, to, options)` (ADR 0299 §2.4): `File.rename`, refusing links on the way.
     /// Safety: the runtime reads the paths' bytes (or the file's descriptor) during the call only, and writes at
     /// most the buffers' lengths.
+    @neverPanics
     public fn renameWith(from: OsStringView, to: OsStringView, options: PathOptions) -> Result<void, IoError> {
         let a = from.bytes();
         let b = to.bytes();
@@ -2010,6 +2227,7 @@ public struct HostServices {
     /// `existing` is linked itself.
     /// Safety: the runtime reads the paths' bytes (or the file's descriptor) during the call only, and writes at
     /// most the buffers' lengths.
+    @neverPanics
     public fn linkWith(existing: OsStringView, new: OsStringView, options: PathOptions) -> Result<void, IoError> {
         let a = existing.bytes();
         let b = new.bytes();
@@ -2024,6 +2242,7 @@ public struct HostServices {
     }
 
     /// `File.openWith(path, options)` (ADR 0299 §2.3).
+    @neverPanics
     public fn openWith(path: OsStringView, options: OpenOptions) -> Result<File, IoError> =>
         File.openFlags(path, options.bits(), options.permissions());
 
@@ -2095,6 +2314,8 @@ public struct HostServices {
     // top-level `pathIn` or `readAll` here would clash with a program's own (N0201; fixed after 0.4.0).
 
     /// The text of a runtime call that wrote `length` bytes into `buffer`, or its error.
+    /// Never panics: the runtime wrote `length` bytes into the 4,096 of `buffer`, whose size it was given.
+    @neverPanics(trusted)
     fn textOf(buffer: [u8; 4096], length: i64) -> Result<String, IoError> {
         if (length < 0) {
             return Err(HostServices.hostError(length));
@@ -2108,6 +2329,8 @@ public struct HostServices {
     }
 
     /// The name a runtime call wrote into `buffer`, `length` bytes, or its error.
+    /// Never panics: the runtime wrote `length` bytes into the 4,096 of `buffer`, whose size it was given.
+    @neverPanics(trusted)
     fn osOf(buffer: [u8; 4096], length: i64) -> Result<OsString, IoError> {
         if (length < 0) {
             return Err(HostServices.hostError(length));
@@ -2146,6 +2369,8 @@ public struct HostServices {
     };
 
     /// The whole file's bytes.
+    /// Never panics: a read gives at most the length of what it fills.
+    @neverPanics(trusted)
     fn readAll(path: StringView) -> Result<Vector<u8>, IoError> {
         var file = File.open(path)?;
         var bytes = Vector<u8>.create();
@@ -2179,7 +2404,7 @@ public struct HostServices {
     /// The IoError for a negated errno from the runtime (its kinds are CEE_IO_* in rt.h, in IoError's variant order).
     /// Safety: ceesafe_io_kind only classifies the number.
     fn hostError(code: i64) -> IoError {
-        let error = truncate<i32>(0 - code);
+        let error = truncate<i32>(0i64.wrappingSub(code));
         return match (unsafe { ceesafe_io_kind(error) }) {
             0 => IoError.NotFound,
             1 => IoError.PermissionDenied,
@@ -2216,6 +2441,7 @@ public struct FileMetadata {
     /// `f.modified()`: when the open file was last modified, with nanoseconds where the system keeps them. The
     /// interpreter answers `Unsupported`, as for `File.modified(path)`.
     /// Safety: the runtime reads the file's descriptor and writes the two values during the call only.
+    @neverPanics
     public fn modified(file: borrow File) -> Result<UnixTime, IoError> {
         var seconds: i64 = 0;
         var nanoseconds: u32 = 0;
@@ -2233,6 +2459,7 @@ public struct FileMetadata {
     /// `f.kind()`: what the open file is. A directory opened for reading is `Directory`; a device, FIFO or socket is
     /// `Other`.
     /// Safety: the runtime reads the file's descriptor during the call only.
+    @neverPanics
     public fn kind(file: borrow File) -> Result<PathKind, IoError> {
         let kind = unsafe { ceesafe_host_file_kind(file as *File as *void) };
         return match (kind) {
@@ -2244,6 +2471,7 @@ public struct FileMetadata {
 
     /// `f.status()` (ADR 0299 §2.1): the open file's status (`fstat`).
     /// Safety: the runtime reads the file's descriptor and writes the 136 bytes of the buffer during the call only.
+    @neverPanics
     public fn status(file: borrow File) -> Result<FileStatus, IoError> {
         var out = Vector<u8>.create();
         if (out.resize(136, 0).isErr()) {
@@ -2255,6 +2483,7 @@ public struct FileMetadata {
 
     /// `f.setTimes(accessed, modified)` (ADR 0299 §2.2, `futimens`).
     /// Safety: the runtime reads the file's descriptor during the call only.
+    @neverPanics
     public fn setTimes(file: borrow File, accessed: FileTime, modified: FileTime) -> Result<void, IoError> {
         let a = fsTimeAt(accessed);
         let m = fsTimeAt(modified);
@@ -2416,6 +2645,8 @@ public struct ZoneName {
     private length: u8;
 
     /// The abbreviation, `EST` or `+03`.
+    /// Never panics: `length` is at most 15: `Clock.localZoneName` and `ofOffset`, which make the names, write no more.
+    @neverPanics(trusted)
     public fn view(borrow this) -> StringView => StringView.fromUtf8(this.bytes[..this.length as usize]) ?? "";
 
     /// The name Go gives a zone without an abbreviation, at `seconds` east of UTC: the sign, two digits of hours and
@@ -2447,6 +2678,7 @@ public struct UnixTime {
     public fn millis(borrow this) -> i64 => this.seconds * 1000 + (this.nanoseconds / 1000000) as i64;
 
     /// Negative, zero or positive as this instant is before, the same as or after `other` (ADR 0390 §2.5).
+    @neverPanics
     public fn compare(borrow this, other: UnixTime) -> i32 {
         if (this.seconds != other.seconds) {
             return if (this.seconds < other.seconds) -1 else 1;
@@ -2556,17 +2788,21 @@ public struct FixedZone {
     seconds: i32;
 
     /// UTC, offset 0.
+    @neverPanics
     public fn utc() -> FixedZone => FixedZone { seconds: 0 };
 
     /// `seconds` east of UTC, or null for a day or more either way.
+    @neverPanics
     public fn of(seconds: i32) -> FixedZone? =>
         if (seconds <= -86400 || seconds >= 86400) null else Some(FixedZone { seconds: seconds });
 
     /// Its offset, in seconds east of UTC.
+    @neverPanics
     public fn offsetSeconds(borrow this) -> i32 => this.seconds;
 }
 
 impl TimeZone for FixedZone {
+    @neverPanics
     fn offsetAt(borrow this, at: UnixTime) -> i32 => this.seconds;
 
     fn resolve(borrow this, local: DateTime) -> OffsetDateTime? => OffsetDateTime.of(local, this.seconds);
@@ -2577,10 +2813,12 @@ public struct SystemZone {
     unused: u8;
 
     /// The system's zone.
+    @neverPanics
     public fn create() -> SystemZone => SystemZone { unused: 0 };
 }
 
 impl TimeZone for SystemZone {
+    @neverPanics
     fn offsetAt(borrow this, at: UnixTime) -> i32 => Clock.localOffset(at);
 }
 
@@ -2590,6 +2828,7 @@ impl TimeZone for SystemZone {
 public struct Clock {
     /// Now.
     /// Safety: the runtime writes the two values during the call only.
+    @neverPanics
     public fn now() -> UnixTime {
         var seconds: i64 = 0;
         var nanoseconds: u32 = 0;
@@ -2614,6 +2853,7 @@ public struct Clock {
     /// `InvalidInput` for a time the system refuses or nanoseconds over 999 999 999; `Unsupported` on iOS, CosmoOS
     /// userland and in the interpreter.
     /// Safety: the runtime takes the two values alone.
+    @neverPanics
     public fn set(at: UnixTime) -> Result<void, IoError> {
         let r = unsafe { ceesafe_clock_set(at.seconds, at.nanoseconds) };
         return if (r < 0) Err(HostServices.hostError(r)) else Ok();
@@ -2623,6 +2863,7 @@ public struct Clock {
     /// included (ADR 0153): 10800 for UTC+3, -18000 for New York in winter and -14400 in summer. 0 in the interpreter,
     /// so its runs stay reproducible, and where the system has no time zone.
     /// Safety: the runtime only reads the system's time zone.
+    @neverPanics
     public fn localOffset(at: UnixTime) -> i32 => unsafe { ceesafe_clock_local_offset(at.seconds) };
 
     /// The abbreviation of the local time zone in effect at `at` (ADR 0351), daylight saving included, as Go's `time`
@@ -2648,6 +2889,7 @@ public struct Clock {
     /// (`CLOCK_BOOTTIME` on Linux and Android, `CLOCK_MONOTONIC_RAW` on Apple systems, `QueryPerformanceCounter` on
     /// Windows; ADR 0417). The interpreter answers its virtual clock.
     /// Safety: the runtime only reads the clock.
+    @neverPanics
     public fn monotonicNanos() -> u64 => unsafe { ceesafe_clock_monotonic() };
 }
 
@@ -2661,6 +2903,7 @@ public struct Random {
     /// fails, with `into` partly written. It has no effect, so async code and a `drop` block may
     /// call it.
     /// Safety: the runtime writes at most the slice's length, during the call only.
+    @neverPanics
     public fn fill(into: SliceMut<u8>) -> Result<void, IoError> {
         let result = unsafe { ceesafe_random_fill(into.ptr, into.length as u64) };
         return if (result < 0) Err(HostServices.hostError(result)) else Ok();
@@ -2671,6 +2914,7 @@ public struct Random {
     /// draws eight bytes with `fill`, and again while they fall in the part of the 64-bit range that would make
     /// some values likelier (less than one time in two, whatever `n`), so there is no modulo bias. In the
     /// interpreter it follows `fill`'s fixed sequence: the same numbers every run.
+    @neverPanics
     public fn below(n: u64) -> Result<u64, IoError> {
         if (n == 0) {
             return Err(IoError.InvalidInput);

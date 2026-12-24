@@ -267,9 +267,13 @@ public struct UsbEndpoints {
         if ((endpoint & 0x80) != 0) {
             return Err(IoError.InvalidInput);
         }
-        let r = unsafe {
-            ceesafe_usb_transfer(this.handle, endpoint as u32, data.ptr as *mut u8, data.length as u64, timeoutMs)
-        };
+        let r = unsafe { ceesafe_usb_transfer(
+            this.handle,
+            endpoint as u32,
+            data.ptr as *mut u8,
+            data.length as u64,
+            timeoutMs,
+        ) };
         return if (r < 0) Err(HostServices.hostError(r)) else Ok(truncate<usize>(r));
     }
 

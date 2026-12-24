@@ -1,0 +1,76 @@
+// ADR 0439 step 3, type-system.md §37.3: an interface's `@neverPanics` method holds every impl to it and its own default
+// too, for what each instance's type arguments bring as well. And §32.6: a type argument that is `dyn`, or that takes
+// an interface's default, brings what that may do.
+
+interface Shape {
+    @neverPanics
+    fn area(borrow this) -> u32;
+
+    @neverPanics
+    fn half(borrow this) -> u32 => this.area() / this.sides(); // error[N0374]
+
+    fn sides(borrow this) -> u32;
+
+    fn perSide(borrow this) -> u32 => 10 / this.sides();
+}
+
+struct Square {
+    side: u32;
+}
+
+impl Shape for Square {
+    fn area(borrow this) -> u32 => this.side * this.side; // error[N0374]
+    fn sides(borrow this) -> u32 => 4;
+}
+
+@neverPanics
+fn sidesOf(shape: borrow dyn Shape) -> u32 => shape.sides(); // error[N0374]
+
+@neverPanics
+fn areaOf(shape: borrow dyn Shape) -> u32 => shape.area();
+
+interface Total {
+    @neverPanics
+    fn total(borrow this) -> u32;
+}
+
+struct Pair<T: Shape> {
+    first: T;
+}
+
+impl<T: Shape> Total for Pair<T> {
+    fn total(borrow this) -> u32 => this.first.sides();
+}
+
+struct Odd {
+    n: u32;
+}
+
+impl Shape for Odd { // error[N0374]
+    fn area(borrow this) -> u32 => this.n;
+    fn sides(borrow this) -> u32 => this.n + 1;
+}
+
+@neverPanics
+fn ask<T: Shape>(shape: borrow T) -> u32 => shape.sides();
+
+@neverPanics
+fn askDefault<T: Shape>(shape: borrow T) -> u32 => shape.perSide();
+
+@neverPanics
+fn askDyn(shape: borrow dyn Shape) -> u32 => ask(shape); // error[N0374]
+
+@neverPanics
+fn askSquare(square: borrow Square) -> u32 => ask(square);
+
+@neverPanics
+fn askSquareDefault(square: borrow Square) -> u32 => askDefault(square); // error[N0374]
+
+fn totalOf(value: borrow dyn Total) -> u32 => value.total();
+
+fn main() {
+    let square = Square { side: 2 };
+    let calm = Pair<Square> { first: Square { side: 2 } };
+    let odd = Pair<Odd> { first: Odd { n: 2 } }; // error[N0374]
+    let _ = totalOf(calm) + totalOf(odd) + areaOf(square);
+}

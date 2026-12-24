@@ -16,34 +16,44 @@ public struct OsStringView<region r> {
     private data: Slice<r, u8>;
 
     /// The bytes of `text`, as a name: no copy.
+    @neverPanics
     public fn fromText(text: StringView<r>) -> OsStringView<r> => OsStringView { data: text.bytes() };
 
     /// `bytes` as a name in the system's encoding: no copy, and no check.
+    @neverPanics
     public fn fromBytes(bytes: Slice<r, u8>) -> OsStringView<r> => OsStringView { data: bytes };
 
     /// The bytes of a byte string, as a name: no copy.
+    @neverPanics
     public fn fromByteString(text: ByteStringView<r>) -> OsStringView<r> => OsStringView { data: text.bytes() };
 
     /// The bytes, in the system's encoding.
+    @neverPanics
     public fn bytes(borrow this) -> Slice<r, u8> => this.data;
 
     /// The bytes as a byte string: no copy.
+    @neverPanics
     public fn toByteStringView(borrow this) -> ByteStringView<r> => ByteStringView.fromBytes(this.data);
 
     /// The length in bytes.
+    @neverPanics
     public fn length(borrow this) -> usize => this.data.length;
 
     /// Whether there are no bytes.
+    @neverPanics
     public fn isEmpty(borrow this) -> bool => this.data.length == 0;
 
     /// The name as text, with no copy, when its bytes are UTF-8; null otherwise.
+    @neverPanics
     public fn toUtf8(borrow this) -> StringView<r>? => StringView.fromUtf8(this.data);
 
     /// Whether the bytes are UTF-8.
+    @neverPanics
     public fn isUtf8(borrow this) -> bool => StringView.fromUtf8(this.data) != null;
 
     /// A new string: each encoded surrogate is one U+FFFD, and every other ill-formed sequence is replaced as
     /// `ByteString.toUtf8Lossy` replaces it. The same on every system.
+    @neverPanics
     public fn toUtf8Lossy(borrow this) -> Result<String, AllocError> {
         var out = String.create();
         OsText.appendLossy(this.data, mut out)?;
@@ -51,9 +61,12 @@ public struct OsStringView<region r> {
     }
 
     /// Whether the bytes are well-formed WTF-8: what a Windows call takes.
+    @neverPanics
     public fn isWtf8(borrow this) -> bool => OsText.wellFormed(this.data);
 
     /// The UTF-16 units of well-formed WTF-8 (Windows' encoding of the name), or null for other bytes.
+    /// Never panics: the bytes were found to be well-formed WTF-8, so each sequence `decode` reads is whole.
+    @neverPanics(trusted)
     public fn toWide(borrow this) -> Result<Vector<u16>?, AllocError> {
         if (!OsText.wellFormed(this.data)) {
             return Ok(null);
@@ -75,15 +88,19 @@ public struct OsStringView<region r> {
     }
 
     /// A new `OsString` with a copy of the bytes.
+    @neverPanics
     public fn toOsString(borrow this) -> Result<OsString, AllocError> => OsString.copyOf(this.data);
 
     /// Whether the two hold the same bytes (views of two regions).
+    @neverPanics
     public fn equals(borrow this, other: OsStringView) -> bool {
-        if (this.data.length != other.data.length) {
+        let a = this.data;
+        let b = other.data;
+        if (a.length != b.length) {
             return false;
         }
-        for (i in 0..this.data.length) {
-            if (this.data[i] != other.data[i]) {
+        for (i in 0..a.length) {
+            if (a[i] != b[i]) {
                 return false;
             }
         }
@@ -98,18 +115,23 @@ public struct OsString {
     private data: Vector<u8>;
 
     /// An empty name; no allocation.
+    @neverPanics
     public fn create() -> OsString => OsString { data: Vector<u8>.create() };
 
     /// The bytes of `bytes`, which it takes: no copy, and no check.
+    @neverPanics
     public fn fromBytes(bytes: Vector<u8>) -> OsString => OsString { data: bytes };
 
     /// The bytes of `text`, which it takes: no copy.
+    @neverPanics
     public fn fromString(text: String) -> OsString => OsString { data: StringBytes.intoBytes(text) };
 
     /// The bytes of a byte string, which it takes: no copy.
+    @neverPanics
     public fn fromByteString(text: ByteString) -> OsString => OsString { data: text.intoBytes() };
 
     /// A new name with a copy of `bytes`: one allocation, none for no bytes.
+    @neverPanics
     public fn copyOf(bytes: Slice<u8>) -> Result<OsString, AllocError> {
         var copy = Vector<u8>.withCapacity(bytes.length)?;
         copy.extend(bytes)?;
@@ -117,10 +139,12 @@ public struct OsString {
     }
 
     /// A new name with a copy of `text`'s bytes.
+    @neverPanics
     public fn fromText(text: StringView) -> Result<OsString, AllocError> => OsString.copyOf(text.bytes());
 
     /// The WTF-8 of any UTF-16 units: a pair is the four bytes of its code point, an unpaired surrogate the three bytes
     /// UTF-8 would give its code point. Windows' encoding of a name, on every system.
+    @neverPanics
     public fn fromWide(units: Slice<u16>) -> Result<OsString, AllocError> {
         var out = Vector<u8>.withCapacity(units.length)?;
         var i: usize = 0;
@@ -128,7 +152,7 @@ public struct OsString {
             var point = units[i] as u32;
             i += 1;
             if (point >= 0xD800 && point <= 0xDBFF && i < units.length && units[i] >= 0xDC00 && units[i] <= 0xDFFF) {
-                point = 0x10000 + ((point - 0xD800) << 10) + (units[i] as u32 - 0xDC00);
+                point = 0x10000u32.wrappingAdd(((point & 0x3FF) << 10) | (units[i] as u32 & 0x3FF));
                 i += 1;
             }
             OsText.encode(point, mut out)?;
@@ -137,22 +161,28 @@ public struct OsString {
     }
 
     /// A new name with a copy of the bytes.
+    @neverPanics
     public fn clone(borrow this) -> Result<OsString, AllocError> => OsString.copyOf(this.data.view());
 
     /// A view of the name, a loan of it.
+    @neverPanics
     public fn view(borrow this) -> OsStringView => OsStringView { data: this.data.view() };
 
     /// The bytes, a loan of the name.
+    @neverPanics
     public fn bytes(borrow this) -> Slice<u8> => this.data.view();
 
     /// The bytes, which the name gives up: no copy.
+    @neverPanics
     public fn intoBytes(this) -> Vector<u8> => this.data;
 
     /// The bytes as a byte string, which the name gives up: no copy.
+    @neverPanics
     public fn intoByteString(this) -> ByteString => ByteString.fromBytes(this.data);
 
     /// The name as a `String`, which the name gives up, when its bytes are UTF-8: no copy. When they are not, the
     /// name back, unchanged.
+    @neverPanics
     public fn intoString(this) -> Result<String, OsString> {
         return match (StringBytes.fromUtf8(this.data)) {
             Ok(text) => Ok(text),
@@ -161,18 +191,23 @@ public struct OsString {
     }
 
     /// The length in bytes.
+    @neverPanics
     public fn length(borrow this) -> usize => this.data.length;
 
     /// Whether there are no bytes.
+    @neverPanics
     public fn isEmpty(borrow this) -> bool => this.data.length == 0;
 
     /// The name as text, with no copy, when its bytes are UTF-8; null otherwise.
+    @neverPanics
     public fn toUtf8(borrow this) -> StringView? => StringView.fromUtf8(this.data.view());
 
     /// Whether the bytes are UTF-8.
+    @neverPanics
     public fn isUtf8(borrow this) -> bool => StringView.fromUtf8(this.data.view()) != null;
 
     /// As `OsStringView.toUtf8Lossy`.
+    @neverPanics
     public fn toUtf8Lossy(borrow this) -> Result<String, AllocError> {
         var out = String.create();
         OsText.appendLossy(this.data.view(), mut out)?;
@@ -180,18 +215,23 @@ public struct OsString {
     }
 
     /// Whether the bytes are well-formed WTF-8.
+    @neverPanics
     public fn isWtf8(borrow this) -> bool => OsText.wellFormed(this.data.view());
 
     /// Appends `name` (a literal or a `StringView` too); unchanged on failure.
+    @neverPanics
     public fn append(borrow mut this, name: OsStringView) -> Result<void, AllocError> => this.data.extend(name.bytes());
 
     /// Appends bytes; unchanged on failure.
+    @neverPanics
     public fn appendBytes(borrow mut this, bytes: Slice<u8>) -> Result<void, AllocError> => this.data.extend(bytes);
 
     /// Appends one byte.
+    @neverPanics
     public fn appendByte(borrow mut this, b: u8) -> Result<void, AllocError> => this.data.push(b);
 
     /// Empties it, keeping its capacity.
+    @neverPanics
     public fn clear(borrow mut this) {
         this.data.clear();
     }
@@ -258,6 +298,8 @@ struct OsText {
 
     /// Whether the bytes are well-formed WTF-8: every sequence well-formed, and no lead surrogate's three bytes
     /// directly followed by a trail surrogate's (a pair is its code point's four bytes).
+    /// Never panics: `i` is below the length where a sequence is read, and `sequence` counts only bytes that are there.
+    @neverPanics(trusted)
     fn wellFormed(bytes: Slice<u8>) -> bool {
         var i: usize = 0;
         var afterLead = false;
@@ -309,6 +351,9 @@ struct OsText {
     /// Appends `bytes` to `out` as text: a surrogate's three bytes are one U+FFFD, and the runs between them are
     /// replaced as `ByteStringView.appendLossyTo` replaces them (no maximal subpart reaches into `ED`, which is no
     /// continuation byte, so cutting the runs there changes nothing else).
+    /// Never panics: `i` is below the length where a surrogate is looked for, and moves past its three bytes only when
+    /// they are there.
+    @neverPanics(trusted)
     fn appendLossy(bytes: Slice<u8>, out: borrow mut String) -> Result<void, AllocError> {
         var start: usize = 0;
         var i: usize = 0;

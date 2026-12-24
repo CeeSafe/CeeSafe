@@ -108,6 +108,9 @@ fn maskEffects() -> u32 => 7;
 /// What an async function or closure type without an effect list may do (ADR 0375 §2.1): its call's task suspends
 /// and allocates, as an async `dyn` method without a list (§37.3). It never sleeps.
 fn asyncEffects() -> u32 => 6;
+/// Beside the effects of such a type, and no effect: `@neverPanics` before its `fn` (type-system.md §36.3, ADR 0439
+/// §2.6). 8 is the effect checker's `writeEffect`.
+fn neverPanicsFlag() -> u32 => 16;
 
 /// One type. Which fields mean something depends on `kind`; an unused
 /// index is none().
@@ -1196,14 +1199,22 @@ struct TypeTable {
 
     /// `@effects(sleep, alloc) ` as written before `fn`, or nothing for both effects (EffectListName).
     fn appendEffectList(borrow this, out: borrow mut Vector<u8>, effects: u32) -> Result<void, AllocError> {
-        if (effects == allEffects()) {
-            return Ok();
-        }
-        return this.appendEffectListOf(out, effects);
+        return this.appendEffectListBut(out, effects, allEffects());
     }
 
-    /// `@effects(…) `, whatever the effects.
-    fn appendEffectListOf(borrow this, out: borrow mut Vector<u8>, effects: u32) -> Result<void, AllocError> {
+    /// `@neverPanics ` if it is there, then `@effects(…) ` unless the effects are `usual`, what the type has without.
+    fn appendEffectListBut(
+        borrow this,
+        out: borrow mut Vector<u8>,
+        effects: u32,
+        usual: u32,
+    ) -> Result<void, AllocError> {
+        if ((effects & neverPanicsFlag()) != 0) {
+            appendText(out, "@neverPanics ")?;
+        }
+        if ((effects & maskEffects()) == usual) {
+            return Ok();
+        }
         appendText(out, "@effects(")?;
         var first = true;
         if (effects & 1 != 0) {
@@ -1326,9 +1337,7 @@ struct TypeTable {
             return Ok(found);
         }
         var name = Vector<u8>.create();
-        if (effects != asyncEffects()) {
-            this.appendEffectListOf(mut name, effects)?;
-        }
+        this.appendEffectListBut(mut name, effects, asyncEffects())?;
         appendText(mut name, "async ")?;
         this.appendSignature(mut name, parameters, result)?;
         var info = blankType(TypeKind.Function, this.addName(name)?);
@@ -1464,9 +1473,7 @@ struct TypeTable {
         }
         var name = Vector<u8>.create();
         appendText(mut name, if (mutable) "dyn async mut " else "dyn async ")?;
-        if (effects != asyncEffects()) {
-            this.appendEffectListOf(mut name, effects)?;
-        }
+        this.appendEffectListBut(mut name, effects, asyncEffects())?;
         this.appendSignature(mut name, parameters, result)?;
         if (isSend) {
             appendText(mut name, " + Send")?;

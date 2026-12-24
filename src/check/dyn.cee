@@ -81,7 +81,7 @@ fn asyncFunctionCallMethod(c: borrow mut Checker, fnType: u32) -> Result<u32, Al
     let function = c.hir.addFunction(callSymbol, fnType, d.result, c.file, syntax, library, false)?;
     c.hir.functions[function as usize].isDynMethod = true;
     c.hir.functions[function as usize].dynSlot = 0;
-    c.hir.functions[function as usize].declaredEffects = boundOf(c, fnType);
+    boundBy(c, function, fnType);
     let thisSymbol = c.thisSymbol;
     let receiver = c.hir.addLocal(function, thisSymbol, fnType, false, true, 0, 0)?;
     c.hir.functions[function as usize].parameters.push(receiver)?;
@@ -352,6 +352,7 @@ fn dynMethod(c: borrow mut Checker, dynType: u32, name: u32) -> Result<u32, Allo
     let attributes = effectAttributesOf(c, signature);
     c.hir.functions[function as usize].declaredEffects =
         if (attributes == none()) none() else c.effectAttributes[attributes as usize].declared;
+    c.hir.functions[function as usize].neverPanics = declaredNeverPanics(c, signature);
     c.boundMethods.push(BoundMethod { typ: dynType, bound: none(), name: name, function: function })?;
     return Ok(function);
 }
@@ -674,7 +675,7 @@ fn dynFunctionMethod(c: borrow mut Checker, dynType: u32) -> Result<u32, AllocEr
     let function = c.hir.addFunction(callSymbol, dynType, d.result, c.file, syntax, library, false)?;
     c.hir.functions[function as usize].isDynMethod = true;
     c.hir.functions[function as usize].dynSlot = 0;
-    c.hir.functions[function as usize].declaredEffects = boundOf(c, dynType);
+    boundBy(c, function, dynType);
     let thisType = c.types.referenceTo(dynType, d.mutableDynFunction)?;
     let thisSymbol = c.thisSymbol;
     let receiver = c.hir.addLocal(function, thisSymbol, thisType, false, true, 0, 0)?;

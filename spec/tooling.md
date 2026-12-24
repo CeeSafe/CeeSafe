@@ -167,7 +167,8 @@ the path, so the commit must be a pushed one that has the grammar.
 `tools/tree_sitter_check.py` parses every `.cee` file of `src/`, `lib/` and the corpus's run-pass, run-fail and
 check-pass families with the grammar, and compiles the queries against it: a parse error or a query that names a node
 the grammar does not have is a problem. It needs the Tree-sitter CLI (`--tree-sitter`), so it is not in the contract
-suite.
+suite: `.github/workflows/tests.yml` runs it on every pull request and every push to `main`, and the release's workflow
+before it publishes.
 
 ## 3. Debugging (T4)
 

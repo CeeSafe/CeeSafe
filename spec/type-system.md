@@ -426,7 +426,8 @@ flexible literal is typed as `u32`. Other mismatches are N0207.
 ## 9. Control flow facts
 
 - **Definite assignment.** A local may be read only if it is assigned on every path from its
-  declaration to the read (N0212). Compound assignment (`x += 1`) reads `x`. Code that is
+  declaration to the read (N0212). Compound assignment (`x += 1`) reads `x`, before its
+  right side is computed (ADR 0442). Code that is
   unreachable is not checked. M1 has no moves, so the analysis is a forward must-analysis
   over the structured statements; it moves to NIR in M2.
 - **Termination.** A statement *may complete* unless it is a `return`, `break` or

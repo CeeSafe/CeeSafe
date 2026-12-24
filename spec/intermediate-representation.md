@@ -139,7 +139,8 @@ Lowering rules (HIR → NIR, `NirBuilder`):
   left-to-right semantics when what comes later can mutate state (M2+).
 - `&&` and `||` become branches into a boolean temporary. The right operand is evaluated
   only when needed.
-- `x op= e` becomes `x = Binary(op, x, e)`; the same applies with a place such as `p.a.b`.
+- `x op= e` becomes `x = Binary(op, x, e)`; the same applies with a place such as `p.a.b`. `x` is read before `e`: when
+  `e` contains a call, or a block as above, it is first copied into a temporary (ADR 0442).
 - A struct literal evaluates its initialisers **in source order** into operands, then builds an
   `Aggregate` with them in declaration order.
 - A field read of a place is a place operand (`_3.a.b`). A field read of any other value (a call

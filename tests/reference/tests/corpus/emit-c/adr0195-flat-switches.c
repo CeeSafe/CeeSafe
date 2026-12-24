@@ -50,51 +50,57 @@ static ceeR_i32i32 ceeF_step(CEE_UNUSED int32_t v_i_0, CEE_UNUSED int32_t v_stop
 
 static ceeR_i32i32 ceeF_all(CEE_UNUSED int32_t v_stop_0) {
     CEE_UNUSED int32_t v_total_1 = 0;
-    CEE_TEMP ceeR_i32i32 t_3;
-    CEE_TEMP uint32_t t_4 = 0;
-    CEE_TEMP ceeR_i32i32 t_5;
-    CEE_TEMP ceeR_i32i32 t_7;
-    CEE_TEMP uint32_t t_8 = 0;
+    CEE_TEMP int32_t t_2 = 0;
+    CEE_TEMP ceeR_i32i32 t_4;
+    CEE_TEMP uint32_t t_5 = 0;
+    CEE_TEMP ceeR_i32i32 t_6;
+    CEE_TEMP int32_t t_7 = 0;
     CEE_TEMP ceeR_i32i32 t_9;
+    CEE_TEMP uint32_t t_10 = 0;
     CEE_TEMP ceeR_i32i32 t_11;
-    CEE_TEMP uint32_t t_12 = 0;
-    CEE_TEMP ceeR_i32i32 t_13;
+    CEE_TEMP int32_t t_12 = 0;
     CEE_TEMP ceeR_i32i32 t_14;
-    CEE_TEMP ceeR_i32i32 t_15;
+    CEE_TEMP uint32_t t_15 = 0;
+    CEE_TEMP ceeR_i32i32 t_16;
+    CEE_TEMP ceeR_i32i32 t_17;
+    CEE_TEMP ceeR_i32i32 t_18;
     v_total_1 = ((int32_t)0);
-    t_3 = ceeF_step(((int32_t)0), v_stop_0);
-    t_4 = (uint32_t)t_3.tag;
-    switch (t_4) {
+    t_2 = v_total_1;
+    t_4 = ceeF_step(((int32_t)0), v_stop_0);
+    t_5 = (uint32_t)t_4.tag;
+    switch (t_5) {
     case ((uint32_t)0):
         break;
     default:
-        t_5 = ((ceeR_i32i32){ .tag = 1, .u.v_Err = { .f__0 = t_3.u.v_Err.f__0 } });
-        return t_5;
+        t_6 = ((ceeR_i32i32){ .tag = 1, .u.v_Err = { .f__0 = t_4.u.v_Err.f__0 } });
+        return t_6;
     }
-    v_total_1 = ((int32_t)(v_total_1 + t_3.u.v_Ok.f__0));
-    t_7 = ceeF_step(((int32_t)1), v_stop_0);
-    t_8 = (uint32_t)t_7.tag;
-    switch (t_8) {
+    v_total_1 = ((int32_t)(t_2 + t_4.u.v_Ok.f__0));
+    t_7 = v_total_1;
+    t_9 = ceeF_step(((int32_t)1), v_stop_0);
+    t_10 = (uint32_t)t_9.tag;
+    switch (t_10) {
     case ((uint32_t)0):
         break;
     default:
-        t_9 = ((ceeR_i32i32){ .tag = 1, .u.v_Err = { .f__0 = t_7.u.v_Err.f__0 } });
-        return t_9;
+        t_11 = ((ceeR_i32i32){ .tag = 1, .u.v_Err = { .f__0 = t_9.u.v_Err.f__0 } });
+        return t_11;
     }
-    v_total_1 = cee_add_i32(v_total_1, t_7.u.v_Ok.f__0, &ceeL_0);
-    t_11 = ceeF_step(((int32_t)2), v_stop_0);
-    t_12 = (uint32_t)t_11.tag;
-    switch (t_12) {
+    v_total_1 = cee_add_i32(t_7, t_9.u.v_Ok.f__0, &ceeL_0);
+    t_12 = v_total_1;
+    t_14 = ceeF_step(((int32_t)2), v_stop_0);
+    t_15 = (uint32_t)t_14.tag;
+    switch (t_15) {
     case ((uint32_t)0):
         break;
     default:
-        t_13 = ((ceeR_i32i32){ .tag = 1, .u.v_Err = { .f__0 = t_11.u.v_Err.f__0 } });
-        return t_13;
+        t_16 = ((ceeR_i32i32){ .tag = 1, .u.v_Err = { .f__0 = t_14.u.v_Err.f__0 } });
+        return t_16;
     }
-    v_total_1 = cee_add_i32(v_total_1, t_11.u.v_Ok.f__0, &ceeL_1);
-    t_14 = ((ceeR_i32i32){ .tag = 0, .u.v_Ok = { .f__0 = v_total_1 } });
-    t_15 = t_14;
-    return t_15;
+    v_total_1 = cee_add_i32(t_12, t_14.u.v_Ok.f__0, &ceeL_1);
+    t_17 = ((ceeR_i32i32){ .tag = 0, .u.v_Ok = { .f__0 = v_total_1 } });
+    t_18 = t_17;
+    return t_18;
 }
 
 static int32_t ceeF_first(CEE_UNUSED int32_t v_stop_0) {

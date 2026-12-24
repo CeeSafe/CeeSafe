@@ -138,7 +138,8 @@ fn synthCallStoppingOnNoMemory(
     expected: u32,
     span: Span,
 ) -> Result<u32, AllocError> {
-    let kept = c.keptCall == e || (expected != none() && isResultType(c, expected));
+    let kept = c.keptCall == e || (expected != none() && isResultType(c, expected)) ||
+        c.keptRewrites.get(borrow Word { value: e as u64 }) != null;
     match (c.front.ast.exprs[callee as usize]) {
         ExprNode.Member(target, member) => {
             if (isResultMethodName(c.name(c.front.ast.idents[member as usize].symbol))) {

@@ -295,6 +295,7 @@ fn checkProgramWith(
         packageDeclared: Map<Word, Word>.create(),
         fileDeclared: Map<Word, Word>.create(),
         keptCall: none(),
+        keptRewrites: Map<Word, Word>.create(),
         outOfMemoryCount: 0,
         lastOutOfMemoryResult: none(),
         unwrappedLocals: Map<Word, Word>.create(),

@@ -313,6 +313,9 @@ fn emitFormat(
         memberOf(c, runRef, "end", at)?,
         emptyRange(),
     ), at.start, at.end)?;
+    // The calls the rewrite ends with keep their `Result` where a failure stops the program (ADR 0261 §2.2): the rule
+    // is the written call's, which `?`, `!`, `match` or an expected `Result` may keep one.
+    c.keptRewrites.put(Word { value: ended as u64 }, Word { value: 0 })?;
     var final = ended;
     if (owner == 2) {
         // `String.format`: the new string, or the run's error (lib/core's Show.finished).
@@ -320,6 +323,7 @@ fn emitFormat(
         parts.push(ended)?;
         parts.push(nameOf(c, textName, at)?)?;
         final = callOf(c, "Show", "finished", parts, at)?;
+        c.keptRewrites.put(Word { value: final as u64 }, Word { value: 0 })?;
     }
     // `Console`'s run ends with nothing (`void`): a statement, since a `void` block yields no value.
     let last = if (owner == 1 || sinkRun) StmtNode.Expression(final) else StmtNode.Value(final);

@@ -253,6 +253,7 @@ struct Checker {
     packageDeclared: Map<Word, Word>;    // the names each package declares, public or not (PackageScope.Declared)
     fileDeclared: Map<Word, Word>;       // the names of each file's private items, by fileKey (ADR 0230)
     keptCall: u32;                       // the call `?`, `!` or `let _ =` keeps a `Result` (ADR 0261 §2.2), or none
+    keptRewrites: Map<Word, Word>;       // the calls a `format` is rewritten into that keep their `Result` (ADR 0350 §2.5)
     outOfMemoryCount: u32;               // how many unwraps ADR 0261 has added, and the last one's `Result` type:
     lastOutOfMemoryResult: u32;          // a `let` without a type notes its local in unwrappedLocals by them
     unwrappedLocals: Map<Word, Word>;    // such a local: its `Result` type << 32 | the end of its name (ADR 0261 §2.2)

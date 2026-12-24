@@ -14,7 +14,8 @@ r"""Package tests for system libraries in the manifest (ADR 0047), on a copy of 
 9. borrowed-listener: `test` of a library that only borrows AsyncTcpListener builds and passes (the C backend once
    panicked on it, then left the listener's drop undefined).
 10. dependency-warnings: `check` in app reports app's N0400 and not its dependency's, and succeeds; with
-    `--deny-warnings` it fails (ADR 0073 §2.4).
+    `--deny-warnings` it fails (ADR 0073 §2.4). N0400 in a method of an `impl` block in another file than its struct
+    is looked for in that file's text, not in the struct's.
 11. shadowing: a parameter, local, loop variable, closure parameter and binding named like the dependency `tls`
     (ADR 0074 §2.10) beside `tls.X` in types and outside their scopes, and associated constants through the package
     (`tls.TlsConfig.DEFAULT_PORT`, `tls.Version.COUNT`, ADR 0074 §2.7): `check` reports the two N0401 warnings only,
@@ -2765,6 +2766,29 @@ def system_libraries_and_dependencies(compiler, work, problems):
         if p.returncode != 0 or found != [("N0400", "warning", "src/main.cee")] or q.returncode != 1:
             problems.append(f"dependency-warnings: expected app's one warning, status 0, and 1 with --deny-warnings: "
                             f"{p.returncode} {found} {q.returncode} {p.stdout[:300]}{p.stderr[:300]}")
+
+        # And a method of an `impl` block in another file than its struct is read in its own file: the literal "----" stands
+        # where the struct's file has `{name}` of an interpolated string, which was reported.
+        apart = os.path.join(work, "warnings-impl-file")
+        os.makedirs(os.path.join(apart, "src"))
+        main = ('struct Page {\n    size: i32;\n}\n\nfn main() {\n    let name = "a";\n'
+                '    Console.writeLine($"{name} was saved");\n    Page { size: 1 }.show(name);\n}\n')
+        method = ('impl Page {\n    fn show(borrow this, name: StringView) {\n        Console.write("--------");\n'
+                  '        Console.writeLine(name);\n        Console.writeLine("{this.size}");\n    }\n}\n')
+        padding = main.index("{name}") - 2 - method.index('"--------"') - len("//\n")
+        for name, text in (("ceesafe.toml", '[package]\nname = "apart"\n'), ("src/main.cee", main),
+                           ("src/page.cee", "//" + "-" * max(padding, 0) + "\n" + method)):
+            with open(os.path.join(apart, *name.split("/")), "w", encoding="utf-8", newline="") as f:
+                f.write(text)
+        p = run([compiler, "check", "--diagnostics-format=json"], apart)
+        try:
+            found = [(d["code"], d["file"].replace("\\", "/"), d["start"]["line"])
+                     for d in json.loads(p.stdout)["diagnostics"]]
+        except (ValueError, KeyError):
+            found = []
+        if padding < 0 or p.returncode != 0 or found != [("N0400", "src/page.cee", 6)]:
+            problems.append(f"dependency-warnings: expected one N0400, at the method's own literal in src/page.cee: "
+                            f"{padding} {p.returncode} {found} {p.stdout[:300]}{p.stderr[:300]}")
 
         # 11. A local may shadow a dependency (ADR 0074 §2.10); associated constants through a package (§2.7).
         shadowing = os.path.join(work, "shadowing")

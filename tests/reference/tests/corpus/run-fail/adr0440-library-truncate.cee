@@ -1,0 +1,10 @@
+// option: debug-assertions
+// A clause of an interface's method of lib/core, with its message (ADR 0440 §12).
+fn main() {
+    var s = String.from("héy")!;
+    s.truncate(9);
+    s.truncate(3);
+    Console.writeLine(s);
+    s.truncate(2); // expect-panic: 'String.truncate' requires (this.canTruncate(length)): string truncated not on a character boundary
+}
+// expect-stdout: hé

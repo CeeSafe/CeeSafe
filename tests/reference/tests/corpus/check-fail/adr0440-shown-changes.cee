@@ -1,0 +1,196 @@
+// A `requires` shown by a test in parts, by the type of the arithmetic, by the caller's own clause; and what ends such a
+// fact: a change of an argument, of a field, of what another argument is read from (type-system.md §44.4).
+struct Gate {
+    open: bool;
+    level: u32;
+    items: Vector<u32>;
+
+    @neverPanics
+    fn isEmpty(borrow this) -> bool => this.items.length == 0;
+
+    @neverPanics
+    fn pass(borrow this) -> u32
+        requires (this.open)
+        => this.level;
+
+    @neverPanics
+    fn first(borrow this) -> u32
+        requires (!this.isEmpty())
+        => this.items[0];
+
+    @neverPanics
+    fn shut(borrow mut this) {
+        this.open = false;
+    }
+}
+
+@neverPanics
+fn narrow(a: u8) -> u8
+    requires ((a as u64) + 1 < 300)
+    => a + 1; // error[N0374] fits u64, not u8
+
+@neverPanics
+fn next(a: u8) -> u8
+    requires (a + 1 > 0)
+    => a;
+
+/// The same terms in another type: `a + 1` may still not fit.
+@neverPanics
+fn asksNext(a: u8) -> u8
+    requires ((a as u64) + 1 < 300)
+    => next(a); // error[N0374]
+
+@neverPanics
+fn wide(a: u8) -> u8
+    requires (a + 1 < 200)
+    => a + 1;
+
+@neverPanics
+fn pair(a: u32, b: u32) -> u32
+    requires (a < b)
+    => b - a;
+
+@neverPanics
+fn bump(n: borrow mut u32) -> u32 {
+    n = 0;
+    return 1;
+}
+
+@neverPanics
+fn order(start: u32) -> u32 {
+    var n = start;
+    if (n < 5) {
+        return pair(n, 5);
+    }
+    n = 9;
+    return pair(n, 8); // error[N0374]
+}
+
+@neverPanics
+fn argumentChanges(start: u32) -> u32 {
+    var n = start;
+    if (n > 1) {
+        return pair(bump(mut n), n); // error[N0374]
+    }
+    return 0;
+}
+
+@neverPanics
+fn argumentChangesFirst(start: u32) -> u32 {
+    var n = start;
+    if (n > 3) {
+        return pair(n, bump(mut n).wrappingAdd(5)); // error[N0374]
+    }
+    return 0;
+}
+
+/// `n` is 2 when the call is made, and the first argument is not.
+@neverPanics
+fn argumentKnownAfter(start: u32, up: bool) -> u32 {
+    var n = start;
+    return pair(n, if (up) { n = 2; 5 } else { n = 2; 6 }); // error[N0374]
+}
+
+@neverPanics
+fn argumentKnownBefore(start: u32, up: bool) -> u32 {
+    var n = start;
+    return pair(if (up) { n = 2; 1 } else { n = 2; 1 }, n);
+}
+
+@neverPanics
+fn either(a: u32, b: u32) -> u32
+    requires (a < b || a == 0)
+    => b - a; // error[N0374]
+
+@neverPanics
+fn asksEither(a: u32, b: u32) -> u32 => if (a < b) either(a, b) else 0;
+
+@neverPanics
+fn asksEitherZero(a: u32) -> u32 => either(0, a);
+
+@neverPanics
+fn asksEitherNeither(a: u32, b: u32) -> u32 => if (a > 0) either(a, b) else 0; // error[N0374]
+
+@neverPanics
+fn flag(ready: bool, n: u32) -> u32
+    requires (ready)
+    => n;
+
+@neverPanics
+fn asksFlag(n: u32) -> u32 {
+    let ok = n > 3;
+    return if (ok) flag(ok, n) + 0 else flag(true, n);
+}
+
+@neverPanics
+fn asksFlagWrong(n: u32) -> u32 {
+    let ok = n > 3;
+    return if (ok) 0 else flag(ok, n); // error[N0374]
+}
+
+@neverPanics
+fn gates(g: borrow mut Gate) -> u32 {
+    if (g.open && !g.isEmpty()) {
+        let a = g.pass();
+        let b = g.first();
+        g.shut();
+        return a.wrappingAdd(b).wrappingAdd(g.pass()); // error[N0374]
+    }
+    return 0;
+}
+
+@neverPanics
+fn element(s: Slice<u8>) -> u8
+    requires (s[0] == 1)
+    => s[0];
+
+@neverPanics
+fn asksElement(s: Slice<u8>) -> u8 => if (s.length > 0) element(s) else 0; // error[N0374]
+
+@neverPanics
+fn generic<T: Copy>(s: Slice<T>, at: usize) -> T
+    requires (at < s.length)
+    => s[at];
+
+@neverPanics
+fn asksGeneric(s: Slice<u8>) -> u8 => if (s.length > 2) generic(s, 2) else 0;
+
+@neverPanics
+fn asksGenericT<T: Copy>(s: Slice<T>, d: T) -> T => if (s.length > 2) generic(s, 3) else d; // error[N0374]
+
+@neverPanics
+fn signed(a: i32) -> i32
+    requires (a >= -5 && a <= 5)
+    => a * 2;
+
+@neverPanics
+fn asksSigned(a: i32) -> i32 => if (a > -3 && a < 4) signed(a) else signed(-5);
+
+@neverPanics
+fn asksSignedWrong(a: i32) -> i32 => if (a > -7 && a < 4) signed(a) else 0; // error[N0374]
+
+@neverPanics
+fn reassigned(at: usize, s: Slice<u8>) -> u8
+    requires (at < s.length)
+{
+    var k = at;
+    k = k.wrappingAdd(1);
+    return s[k]; // error[N0374]
+}
+
+@neverPanics
+fn counted(s: Slice<u8>, from: usize) -> u8
+    requires (from <= s.length)
+{
+    var x: u8 = 0;
+    for (k in from..s.length) {
+        x = x.wrappingAdd(generic(s, k));
+    }
+    return x;
+}
+
+fn takes(f: @neverPanics fn(u32, u32) -> u32) -> u32 => f(3, 2);
+
+fn main() {
+    let x = takes(pair); // error[N0374]
+}

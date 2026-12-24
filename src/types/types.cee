@@ -213,6 +213,7 @@ struct StructDefinition {
     isNonCopy: bool;
     explicitAlign: u32;
     dropFunction: u32;
+    invariants: Vector<u32>; // Hir.functions: for each `invariant`, the function that computes it (ADR 0440 §2.4)
     isCopy: bool;
     needsDrop: bool;
     hasLayout: bool;
@@ -2446,6 +2447,7 @@ fn blankStruct(item: u32, file: u32, hasRegionParameters: bool) -> StructDefinit
     isNonCopy: false,
     explicitAlign: 1,
     dropFunction: none(),
+    invariants: Vector<u32>.create(),
     isCopy: true,
     needsDrop: false,
     hasLayout: false,

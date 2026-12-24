@@ -143,6 +143,7 @@ fn copyPackageInfo(p: borrow PackageInfo) -> Result<PackageInfo, AllocError> {
             name: copyBytes(p.name.view())?,
             dependencies: dependencies,
             trusted: p.trusted,
+            checksRequires: p.checksRequires,
             outOfMemoryPanic: p.outOfMemoryPanic,
             library: p.library,
             directory: copyBytes(p.directory.view())?,
@@ -637,6 +638,7 @@ fn checkPackageRun(
             input.recording = true;
         }
     }
+    packages[0].checksRequires = true; // as `check` of files (ADR 0440 §2.3)
     var sources = Vector<SourceText>.create();
     var fileIsLibrary = Vector<bool>.create();
     var filePackage = Vector<u32>.create();

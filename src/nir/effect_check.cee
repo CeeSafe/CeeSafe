@@ -1862,7 +1862,7 @@ fn checkEffects(c: borrow mut Checker, n: borrow NirProgram) -> Result<void, All
     inferEffects(c, n, mut e)?;
     chooseWitnesses(c, n, mut e)?;
     if (c.recording) {
-        recordEffects(c, e)?;
+        recordEffects(c, n, e)?;
     }
     c.effectsRecorded = true;
     for (k in 0..e.functions.length) {
@@ -1871,6 +1871,7 @@ fn checkEffects(c: borrow mut Checker, n: borrow NirProgram) -> Result<void, All
     }
     checkAdoptedEffects(c, e)?;
     checkDebugAsserts(c, n, mut e)?; // N0360 (ADR 0087 §2.5)
+    checkRequiresReads(c, n)?;       // N0375 (ADR 0441 §2.3)
     return Ok();
 }
 

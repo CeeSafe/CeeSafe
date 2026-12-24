@@ -28,20 +28,17 @@ static CEE_UNUSED const cee_loc ceeL_14 = { cee_file_0, 133u, 14u };
 static CEE_UNUSED const cee_loc ceeL_15 = { cee_file_0, 133u, 40u };
 static CEE_UNUSED const cee_loc ceeL_16 = { cee_file_0, 134u, 14u };
 static CEE_UNUSED const cee_loc ceeL_17 = { cee_file_1, 27u, 13u };
-static CEE_UNUSED const cee_loc ceeL_18 = { cee_file_1, 28u, 25u };
-static CEE_UNUSED const cee_loc ceeL_19 = { cee_file_1, 29u, 13u };
-static CEE_UNUSED const cee_loc ceeL_20 = { cee_file_1, 30u, 25u };
-static CEE_UNUSED const cee_loc ceeL_21 = { cee_file_1, 37u, 9u };
-static CEE_UNUSED const cee_loc ceeL_22 = { cee_file_0, 415u, 54u };
-static CEE_UNUSED const cee_loc ceeL_23 = { cee_file_0, 423u, 34u };
-static CEE_UNUSED const cee_loc ceeL_24 = { cee_file_0, 424u, 13u };
-static CEE_UNUSED const cee_loc ceeL_25 = { cee_file_0, 425u, 67u };
-static CEE_UNUSED const cee_loc ceeL_26 = { cee_file_0, 425u, 79u };
-static CEE_UNUSED const cee_loc ceeL_27 = { cee_file_0, 426u, 20u };
-static CEE_UNUSED const cee_loc ceeL_28 = { cee_file_0, 431u, 40u };
-static CEE_UNUSED const cee_loc ceeL_29 = { cee_file_0, 182u, 18u };
-static CEE_UNUSED const cee_loc ceeL_30 = { cee_file_0, 104u, 39u };
-static CEE_UNUSED const cee_loc ceeL_31 = { cee_file_0, 105u, 9u };
+static CEE_UNUSED const cee_loc ceeL_18 = { cee_file_1, 37u, 9u };
+static CEE_UNUSED const cee_loc ceeL_19 = { cee_file_0, 415u, 54u };
+static CEE_UNUSED const cee_loc ceeL_20 = { cee_file_0, 423u, 34u };
+static CEE_UNUSED const cee_loc ceeL_21 = { cee_file_0, 424u, 13u };
+static CEE_UNUSED const cee_loc ceeL_22 = { cee_file_0, 425u, 67u };
+static CEE_UNUSED const cee_loc ceeL_23 = { cee_file_0, 425u, 79u };
+static CEE_UNUSED const cee_loc ceeL_24 = { cee_file_0, 426u, 20u };
+static CEE_UNUSED const cee_loc ceeL_25 = { cee_file_0, 431u, 40u };
+static CEE_UNUSED const cee_loc ceeL_26 = { cee_file_0, 182u, 18u };
+static CEE_UNUSED const cee_loc ceeL_27 = { cee_file_0, 104u, 39u };
+static CEE_UNUSED const cee_loc ceeL_28 = { cee_file_0, 105u, 9u };
 
 typedef struct ceeT_FormatSpec ceeT_FormatSpec;
 typedef struct ceeT_TextWriter ceeT_TextWriter;
@@ -424,12 +421,10 @@ static void ceeM_10TextWriter_byte(CEE_UNUSED ceeT_TextWriter * v_this_0, CEE_UN
     if (t_4) {
         t_5 = (*v_this_0).f_used;
         t_6 = (*v_this_0).f_buffer.len;
-        cee_check_index(t_5, t_6, &ceeL_18);
         (*v_this_0).f_buffer.ptr[t_5] = v_b_1;
-        (*v_this_0).f_used = cee_add_u64((*v_this_0).f_used, ((uint64_t)1), &ceeL_19);
+        (*v_this_0).f_used = ((uint64_t)((*v_this_0).f_used + ((uint64_t)1)));
         t_7 = (*v_this_0).f_used;
         t_8 = (*v_this_0).f_buffer.len;
-        cee_check_index(t_7, t_8, &ceeL_20);
         (*v_this_0).f_buffer.ptr[t_7] = ((uint8_t)0);
     }
     return;
@@ -452,7 +447,7 @@ static CEE_POLLED_INLINE void ceeM_10TextWriter_bytes(CEE_UNUSED ceeT_TextWriter
     for (;;) {
         #if defined(CEE_POLLS)
         if (CEE_CHUNK_DUE(t_3, cee_chunk_0) && t_3 < t_4) {
-            CEE_POLL(&ceeL_21);
+            CEE_POLL(&ceeL_18);
             cee_chunk_0 = CEE_CHUNK_END(t_3, t_4);
         }
         t_5 = (t_3 < cee_chunk_0);
@@ -588,7 +583,7 @@ static void ceeMG_4Show_7integer1S7SinkRun1S10TextWriter(CEE_UNUSED ceeT_7SinkRu
         t_20 = ((ceeSm_u8){ .ptr = v_bytes_4.e + ((uint64_t)0), .len = ((uint64_t)4) - ((uint64_t)0) });
         v_n_6 = ceeM_4Show_encode(v_point_5, t_20);
         t_21 = &v_out_0;
-        cee_check_range(((uint64_t)0), v_n_6, ((uint64_t)4), &ceeL_22);
+        cee_check_range(((uint64_t)0), v_n_6, ((uint64_t)4), &ceeL_19);
         t_23 = ((ceeSl_u8){ .ptr = v_bytes_4.e + ((uint64_t)0), .len = v_n_6 - ((uint64_t)0) });
         v_coalesced_8 = (ceesafe_utf8_valid(t_23.ptr, t_23.len) ? ceeMk_ceeO_PZ_v_Some(((cee_str){ .ptr = t_23.ptr, .len = t_23.len })) : ((ceeO_PZ){0}));
         t_24 = &v_coalesced_8;
@@ -629,30 +624,30 @@ static void ceeMG_4Show_7integer1S7SinkRun1S10TextWriter(CEE_UNUSED ceeT_7SinkRu
     }
     v_radix_12 = t_31;
     for (;;) {
-        CEE_POLL(&ceeL_23);
-        t_36 = cee_rem_u64(v_rest_11, v_radix_12, &ceeL_23);
+        CEE_POLL(&ceeL_20);
+        t_36 = cee_rem_u64(v_rest_11, v_radix_12, &ceeL_20);
         v_d_13 = (uint8_t)t_36;
-        v_at_10 = cee_sub_u64(v_at_10, ((uint64_t)1), &ceeL_24);
+        v_at_10 = cee_sub_u64(v_at_10, ((uint64_t)1), &ceeL_21);
         t_37 = v_at_10;
         t_39 = (v_d_13 < ((uint8_t)10));
         if (t_39) {
             t_38 = ((uint8_t)(((uint8_t)48) + v_d_13));
         } else {
             if (v_spec_3.f_upper) {
-                t_40 = cee_add_u8(((uint8_t)55), v_d_13, &ceeL_25);
+                t_40 = cee_add_u8(((uint8_t)55), v_d_13, &ceeL_22);
             } else {
-                t_40 = cee_add_u8(((uint8_t)87), v_d_13, &ceeL_26);
+                t_40 = cee_add_u8(((uint8_t)87), v_d_13, &ceeL_23);
             }
             t_38 = t_40;
         }
         v_digits_9.e[t_37] = t_38;
-        v_rest_11 = cee_div_u64(v_rest_11, v_radix_12, &ceeL_27);
+        v_rest_11 = cee_div_u64(v_rest_11, v_radix_12, &ceeL_24);
         t_41 = (v_rest_11 == ((uint64_t)0));
         if (t_41) {
             break;
         }
     }
-    cee_check_range(v_at_10, ((uint64_t)64), ((uint64_t)64), &ceeL_28);
+    cee_check_range(v_at_10, ((uint64_t)64), ((uint64_t)64), &ceeL_25);
     t_43 = ((ceeSl_u8){ .ptr = v_digits_9.e + v_at_10, .len = ((uint64_t)64) - v_at_10 });
     v_coalesced_14 = (ceesafe_utf8_valid(t_43.ptr, t_43.len) ? ceeMk_ceeO_PZ_v_Some(((cee_str){ .ptr = t_43.ptr, .len = t_43.len })) : ((ceeO_PZ){0}));
     t_44 = &v_coalesced_14;
@@ -789,7 +784,7 @@ static void ceeMG_4Show_11paddedZeros1S7SinkRun1S10TextWriter(CEE_UNUSED ceeT_7S
         t_35 = ((uint32_t)0);
         break;
     case ((uint8_t)3):
-        t_35 = cee_div_u32(v_room_7, ((uint32_t)2), &ceeL_29);
+        t_35 = cee_div_u32(v_room_7, ((uint32_t)2), &ceeL_26);
         break;
     default:
         t_35 = v_room_7;
@@ -836,7 +831,7 @@ static CEE_POLLED_INLINE void ceeMG_4Show_6repeat1S7SinkRun1S10TextWriter(CEE_UN
     for (uint64_t cee_i = 0; cee_i < 4u; cee_i++) v_bytes_3.e[cee_i] = ((uint8_t)0);
     t_8 = ((ceeSm_u8){ .ptr = v_bytes_3.e + ((uint64_t)0), .len = ((uint64_t)4) - ((uint64_t)0) });
     v_n_4 = ceeM_4Show_encode(v_fill_1, t_8);
-    cee_check_range(((uint64_t)0), v_n_4, ((uint64_t)4), &ceeL_30);
+    cee_check_range(((uint64_t)0), v_n_4, ((uint64_t)4), &ceeL_27);
     t_10 = ((ceeSl_u8){ .ptr = v_bytes_3.e + ((uint64_t)0), .len = v_n_4 - ((uint64_t)0) });
     v_coalesced_5 = (ceesafe_utf8_valid(t_10.ptr, t_10.len) ? ceeMk_ceeO_PZ_v_Some(((cee_str){ .ptr = t_10.ptr, .len = t_10.len })) : ((ceeO_PZ){0}));
     t_11 = &v_coalesced_5;
@@ -863,7 +858,7 @@ static CEE_POLLED_INLINE void ceeMG_4Show_6repeat1S7SinkRun1S10TextWriter(CEE_UN
     for (;;) {
         #if defined(CEE_POLLS)
         if (CEE_CHUNK_DUE(t_16, cee_chunk_0) && t_16 < t_17) {
-            CEE_POLL(&ceeL_31);
+            CEE_POLL(&ceeL_28);
             cee_chunk_0 = CEE_CHUNK_END(t_16, t_17);
         }
         t_18 = (t_16 < cee_chunk_0);

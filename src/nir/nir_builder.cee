@@ -58,7 +58,8 @@ struct Lowering {
     resultTemps: Vector<u32>;
     current: u32; // a block, or none
     span: Span;
-    cfg: Vector<u8>; // the `cfg` conditions holding where lowering is (ADR 0080 §3.3), as one C expression
+    cfg: Vector<u8>;      // the `cfg` conditions holding where lowering is (ADR 0080 §3.3), as one C expression
+    ensures: Vector<u32>; // the `ensures` of the function, its BuiltinCalls (ADR 0440), checked at each return
 }
 
 /// NirBuilder.Build: every function but the C functions and the compile-time-only ones, in creation order.
@@ -105,6 +106,7 @@ fn buildNirFunction(c: borrow mut Checker, n: borrow mut NirProgram, f: u32) -> 
         current: none(),
         span: Span { start: 0, end: 0 },
         cfg: Vector<u8>.create(),
+        ensures: Vector<u32>.create(),
     };
     // HIR locals keep their ids; temporaries are appended after them.
     for (local in c.hir.functions[f as usize].locals.view()) {
@@ -162,9 +164,30 @@ fn buildNirFunction(c: borrow mut Checker, n: borrow mut NirProgram, f: u32) -> 
     lowerStmt(c, n, mut b, body)?;
     if (b.current != none()) {
         // Flow analysis guarantees only void functions can fall off the end.
+        lowerEnsures(c, n, mut b)?;
         emitStorageDead(c, n, mut b, 0)?;
         let isVoid = c.types.is(c.hir.functions[f as usize].returnType, TypeKind.Void);
         terminate(n, mut b, if (isVoid) NirTerminator.Return(none()) else NirTerminator.Unreachable)?;
+    }
+    if (isInvariant(c, f)) {
+        // The whole body is a condition, which may change nothing (N0360; ADR 0440 §2.4).
+        let locals = truncate<u32>(c.hir.functions[f as usize].locals.length);
+        let start = c.hir.stmtSpans[body as usize];
+        n.debugAsserts.push(
+            NirDebugAssert {
+                function: truncate<u32>(n.functions.length),
+                firstBlock: 0,
+                endBlock: truncate<u32>(b.blocks.length),
+                firstTemp: locals,
+                endTemp: truncate<u32>(b.locals.length),
+                firstLocal: parameterCount,
+                endLocal: locals,
+                hirLocals: locals,
+                file: b.file,
+                span: start,
+                kind: AssertionKind.Condition,
+            },
+        )?;
     }
     return finishFunction(f, b, parameterCount);
 }
@@ -468,16 +491,47 @@ fn emitReturn(
     value: u32,
 ) -> Result<void, AllocError> {
     var result = none();
-    if (value != none()) {
-        let local = newLocal(b, n.rvalueTypes[value as usize])?;
+    if (value == none()) {
+        lowerEnsures(c, n, b)?;
+    } else {
+        let named = ensuresResult(c, b); // `result`, which the conditions name (ADR 0440 §2.1)
+        let local = if (named != none()) named else newLocal(b, n.rvalueTypes[value as usize])?;
         let place = localPlace(n, local)?;
         assign(n, b, place, value)?;
+        lowerEnsures(c, n, b)?;
         let read = localPlace(n, local)?;
         result = readPlace(c, n, b, read)?;
     }
     emitStorageDead(c, n, b, 0)?;
     if (b.current != none()) {
         terminate(n, b, NirTerminator.Return(result))?;
+    }
+    return Ok();
+}
+
+/// The NIR local that holds the result while the function's `ensures` are checked, or none.
+fn ensuresResult(c: borrow Checker, b: borrow Lowering) -> u32 {
+    for (e in b.ensures.view()) {
+        for (d in c.hir.debugAsserts.view()) {
+            if (d.expr == e && d.local != none()) {
+                return nirLocalOf(c, d.local);
+            }
+        }
+    }
+    return none();
+}
+
+/// Checks each `ensures` of the function where it returns (ADR 0440 §2.2): the result is in its local, and nothing
+/// the function owns has been dropped.
+fn lowerEnsures(c: borrow mut Checker, n: borrow mut NirProgram, b: borrow mut Lowering) -> Result<void, AllocError> {
+    for (k in 0..b.ensures.length) {
+        let e = b.ensures[k];
+        let arguments = match (c.hir.exprs[e as usize]) {
+            HirExpr.BuiltinCall(_, list) => list,
+            _ => emptyRange(),
+        };
+        let span = c.hir.exprSpans[e as usize];
+        lowerDebugAssertion(c, n, b, e, arguments, span)?;
     }
     return Ok();
 }
@@ -3509,6 +3563,7 @@ fn lowerCall(
     if (!lowerTwoPhaseOperands(c, n, b, arguments, receiverFirst, mut operands)?) {
         return Ok(none());
     }
+    let guards = truncate<u32>(n.statements.length);
     let size = byteOrderAccessSize(c, b, callee);
     if (size > 0) {
         operands[0] = checkByteRange(c, n, b, operands[0], operands[1], size, span)?;
@@ -3517,6 +3572,7 @@ fn lowerCall(
     if (editing > 0) {
         operands[0] = checkVectorIndex(c, n, b, operands[0], operands[1], editing == 2, span)?;
     }
+    let guardsEnd = truncate<u32>(n.statements.length);
     let access = cellAccessCheck(c, b.function, callee);
     if (access > 0) {
         operands[0] = checkCellAccess(c, n, b, operands[0], access == 1, span)?;
@@ -3530,7 +3586,11 @@ fn lowerCall(
         terminate(n, b, NirTerminator.Unreachable)?;
         return Ok(none());
     }
-    return n.rvalue(NirRvalue.Call(callee, list), typ, span);
+    let call = n.rvalue(NirRvalue.Call(callee, list), typ, span)?;
+    if (guards < guardsEnd) {
+        n.callGuards.push(CallGuard { call: call, first: guards, end: guardsEnd })?;
+    }
+    return Ok(call);
 }
 
 /// `panic(message)` and `assert(condition[, message])` (ADR 0075 §2.8): the message is evaluated only when the
@@ -3542,6 +3602,7 @@ fn lowerAssertion(
     function: u32,
     arguments: Range,
     span: Span,
+    atCaller: bool,
 ) -> Result<u32, AllocError> {
     let voidType = c.types.voidType;
     var okBlock = none();
@@ -3568,9 +3629,16 @@ fn lowerAssertion(
         let view = c.types.stringView;
         message = n.operand(NirOperand.String(text), view)?;
     }
-    let values = [message];
-    let list = n.list(values[..])?;
-    let panic = n.rvalue(NirRvalue.Builtin(bfPanic(), list), voidType, span)?;
+    // A `requires` fails at the call, which the function's hidden parameter names in a build that checks.
+    let caller = if (atCaller) c.hir.functions[b.function as usize].callerLocal else none();
+    var values = Vector<u32>.create();
+    values.push(message)?;
+    if (caller != none()) {
+        let place = localPlace(n, nirLocalOf(c, caller))?;
+        values.push(readPlace(c, n, b, place)?)?;
+    }
+    let list = n.list(values.view())?;
+    let panic = n.rvalue(NirRvalue.Builtin(if (caller != none()) bfPanicAt() else bfPanic(), list), voidType, span)?;
     let saved = b.span;
     b.span = span;
     emit(n, b, NirStatement.Eval(panic))?;
@@ -3601,28 +3669,47 @@ fn lowerDebugAssertion(
     }
     var firstLocal: u32 = 0;
     var endLocal: u32 = 0;
+    var kind = AssertionKind.Debug;
+    var target = none();
     for (d in c.hir.debugAsserts.view()) {
         if (d.expr == e) {
             firstLocal = d.firstLocal;
             endLocal = d.endLocal;
+            kind = d.kind;
+            target = d.local;
         }
     }
+    let guard = assertionMacro(kind);
     let voidType = c.types.voidType;
     let boolType = c.types.boolType;
     let outer = copyBytes(b.cfg.view())?;
     let join = newBlock(b)?;
     let firstBlock = truncate<u32>(b.blocks.length);
     let firstTemp = truncate<u32>(b.locals.length);
-    b.cfg = joinedCfg(outer.view(), debugAssertMacro().bytes())?;
+    b.cfg = joinedCfg(outer.view(), guard.bytes())?;
     let body = newBlock(b)?;
     let on = constOperand(n, 1, boolType)?;
-    b.blocks[b.current as usize].branchCfg = copyBytes(debugAssertMacro().bytes())?;
+    b.blocks[b.current as usize].branchCfg = copyBytes(guard.bytes())?;
     terminate(n, b, NirTerminator.Branch(on, body, join))?;
     b.current = body;
     let saved = beginStatementTemps(b)?;
-    let held = lowerAssertion(c, n, b, bfAssert(), arguments, span)?;
-    if (held != none() && b.current != none()) {
-        emit(n, b, NirStatement.Eval(held))?;
+    match (kind) {
+        AssertionKind.Old => {
+            // `old(e)` (ADR 0440 §2.1): its local, set once, when the function is called.
+            let valueExpr = c.hir.at(arguments, 1);
+            let value = lowerOperand(c, n, b, valueExpr)?;
+            if (value != none()) {
+                let place = localPlace(n, nirLocalOf(c, target))?;
+                let kept = useRvalue(n, value)?;
+                assign(n, b, place, kept)?;
+            }
+        }
+        _ => {
+            let held = lowerAssertion(c, n, b, bfAssert(), arguments, span, isRequiresKind(kind))?;
+            if (held != none() && b.current != none()) {
+                emit(n, b, NirStatement.Eval(held))?;
+            }
+        }
     }
     endStatementTemps(n, b, saved)?;
     if (b.current != none()) {
@@ -3640,6 +3727,7 @@ fn lowerDebugAssertion(
             hirLocals: truncate<u32>(c.hir.functions[b.function as usize].locals.length),
             file: b.file,
             span: span,
+            kind: kind,
         },
     )?;
     b.cfg = outer;
@@ -4206,9 +4294,17 @@ fn lowerBuiltinCall(
         return lowerRvalue(c, n, b, runExpr);
     }
     if (function == bfPanic() || function == bfAssert()) {
-        return lowerAssertion(c, n, b, function, arguments, span);
+        return lowerAssertion(c, n, b, function, arguments, span, false);
     }
-    if (function == bfDebugAssert()) {
+    if (function == bfEnsures()) {
+        // Checked at each return, not here (lowerEnsures).
+        b.ensures.push(e)?;
+        let empty = Vector<u32>.create();
+        let nothing = n.list(empty.view())?;
+        let voidType = c.types.voidType;
+        return n.rvalue(NirRvalue.Builtin(bfAssert(), nothing), voidType, span);
+    }
+    if (function == bfDebugAssert() || function == bfRequires() || function == bfOld()) {
         return lowerDebugAssertion(c, n, b, e, arguments, span);
     }
     if (function == bfReplace() || function == bfSwap()) {

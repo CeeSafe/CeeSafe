@@ -38,9 +38,9 @@ The NIR itself is not changed.
 
 ### 2.2 Terms and facts
 A **term** is an integer the analysis can name at a program point:
-- the current value of a tracked local (§2.3);
+- the current value of a tracked local or path (§2.3);
 - an integer constant;
-- the length of a tracked slice, string view, vector or string local.
+- the length of a tracked slice, string view, vector or string, in a local or at a path.
 
 A **fact** relates two terms: `a = b`, `a ≤ b`, `a < b`, `a ≠ b` (ADR 0100). Terms are mathematical integers and
 facts are integer relations. That is sound because CeeSafe's arithmetic is checked: `+`, `-`, `*` panic rather than wrap (§6), and `as`
@@ -57,9 +57,7 @@ own storage: `borrow mut i`, or `push`, `pop`, `clear` and `append`, which take 
 loan is live, every other use of the local is rejected (B1–B2), so no new fact about it can be made. After the loan,
 nothing may write the local through a pointer made from it (U2, ADR 0010). A shared loan cannot change it. A cell
 (`RawCell`, `Cell`, `RefCell`, type-system.md §41) is a struct, so never a tracked local, and nothing inside one is a
-fact: its contents change through shared loans. So facts
-
-about a local end at each mutable `Ref` or `Slice` of a place rooted at it without a dereference, and a value or
+fact: its contents change through shared loans. So facts about a local end at each mutable `Ref` or `Slice` of a place rooted at it without a dereference, and a value or
 length read after that is a new fact.
 
 A tracked local's facts end at:
@@ -69,6 +67,60 @@ A tracked local's facts end at:
 - its `StorageDead`.
 
 A local that is moved out is uninitialised until it is assigned again, and that assignment ends its facts.
+
+**Paths** (ADR 0441 §2.1). A path is a local followed by fields, `s.f.g`; where the local is a reference, the path begins at
+what it lends, `this.f.g`, and may have no field: a vector that `v: borrow Vector<T>` lends. A path of one of the types
+above is tracked as a local of that type is. It goes through no index, payload, box or second reference, and through no
+struct whose contents may change behind a shared reference or outside CeeSafe: a `RawCell`, a `@threadSafe` type,
+`Volatile`, a C union, a struct imported from C.
+
+Two paths **overlap** if one begins with the other. A path's facts end at:
+- an assignment to a place that overlaps it, and a mutable `Ref` or `Slice` of one: of the path, of a struct above it, of
+  all that the reference lends (`&mut (*this)`, as for a `borrow mut this` method);
+- the end of its local, and whatever ends the local's own facts;
+- the mutable reference it begins with being handed on whole.
+
+A place that goes on past its fields, to an element, a payload or through a second reference, overlaps no path: writing
+`this.v[i]` leaves the length of `this.v`. That holds because a write reaches the memory of a path only through a place
+rooted at the same local, or through a mutable loan made from one, whose making ended the facts, and while that loan is
+live the path cannot be read (B1–B2). Behind a shared reference nothing writes at all while the reference is used. A fact
+that outlives its reference is about a value nothing reads again. ADR 0010 is assumed of `unsafe` code, as in §2.6.
+
+**Calls** (ADR 0441 §2.2). `f(a, b)` gives the same each time while nothing it reads has changed, so a call of type integer or
+`bool` is a term (a `bool` for `@neverPanics` alone, since it shows no index), if the function makes it twice, where:
+- each argument is a constant, a tracked local or path of a Copy type, a shared borrow of one, a length, or such a call;
+- `f` only reads: it has no `borrow mut` parameter and consumes none, drops, writes, exits and allocates nothing, reads no
+  `static mut`, nothing in a cell, an atomic, a lock, a `StableVector` or an arena (all change behind shared references),
+  nothing through a raw pointer, in a C union or a struct of C's, and calls no C, no closure or function value and nothing
+  through `dyn`; it is not `async` and not recursive, and has no `requires`; and every function it calls is such a one.
+
+What `f` does is looked at only where the caller is in the same package, the library being one. A function of another
+package is such a term if a `requires` there calls it (type-system.md §44.1), and what that package's own functions call is
+held to the same: a dependency may change what a body does without a word, but not what its clauses say.
+
+In the same package a call of a function whose body is `=> e` **is** `e`, where that is a path, a length, a constant or a
+call of another such function, to a depth of four: with `fn length(borrow this) -> usize => this.items.length;`,
+`r.length()` is the length of `r.items`.
+
+The facts of a call's term end at a write of a place, or a mutable loan of one, that overlaps an argument's or lies in it: an
+element or a payload too, since `f` may have read it, where a path's own facts would stay. They end with any argument's
+local, and where a mutable reference among them is handed on. `n = f(n)` says nothing of the new `f(n)`. An argument that was put in a temporary counts only
+while the facts say that it still equals what it was made from.
+
+**A `requires`** of the function itself (type-system.md §44) is a test like any other in a build that checks it: what it says
+holds in the body. Where the build may leave the check out, the way past it says nothing, so nothing is learnt.
+
+For `@neverPanics` alone, which asks in every build and removes nothing: the function's own `requires` holds after it;
+a `bool` field, a call that gives a `bool` and a comparison that a `=> e` function returns are facts where they are tested;
+an index is also shown by the ranges of its terms (`v[0]` where `v.length != 0`); and the `requires` of each call is
+followed with the facts before it (type-system.md §44.4).
+
+Three more rules hold for `@neverPanics` alone (ADR 0440 §12). With `x = o + i` and `t = L − o`, neither of which panicked,
+`x ≤ L` gives `i ≤ t`, and `<` gives `<`. With `t = L − o` and `u = L − i`, `o ≤ u` gives `i ≤ t`, and `<` gives `<`. And a
+part of a slice that is lent to be written, `borrow mut s[a..b]`, ends no fact about `s.length`, only those about calls
+that were given `s` itself and may have read its elements.
+
+Where an equal term is to stand for one that ends, one that is no path or call is taken first: their facts end sooner.
 
 A fact that ends with a local but also holds of a term known to be equal to it is kept, rewritten to that term.
 So `t = length(s); m = t - 1; StorageDead(t)` still knows `m < len(s)`.
@@ -188,6 +240,10 @@ the number of facts, cubically, and a long straight-line function adds one at ea
 facts any proof needs in the repository's programs, benchmarks and libraries, or in CosmoOS's CeeSafe sources, is 44
 (measured 2026-10-30). Their generated C was byte-identical with and without the budget.
 
+**Paths and calls never cost a proof** (ADR 0441). In a function with either where a state passes the budget, or that
+reaches no fixpoint, the analysis runs a second time without them, and a check goes that either run shows; for
+`@neverPanics` (type-system.md §32.6) it always runs both. So what was removed or accepted without them still is.
+
 ### 2.6 Unsafe code
 The rule of ADR 0010 is the only assumption about `unsafe` code. The unsafe code in this repository (`lib/core`,
 `integrations/cosmoos/**`, `tests/corpus/**`, `programs/`, `benchmarks/`) was audited for writes through a pointer
@@ -214,6 +270,18 @@ misses: a midpoint of `(lo + hi) / 2`, an upper end that may pass the length, a 
 past its bound, an amount subtracted that may be 0, a product, a slice of part of the slice.
 `resized.cee` has the loops over a vector after `resize` and their near misses: a `pop` after it, a result that was
 not tested, the length of another vector, a resize through a named borrow.
+
+`fields.cee` (ADR 0441) has the tests, loops and cursors over fields and their near misses: an assignment to the field, to a
+struct above it and to the whole; a method that takes `borrow mut this`; a loan of the field; a closure; a cell; another
+field, another value, the next pass's reference.
+- **`tools/facts_fuzz.py`** (ADR 0441 §5) writes programs that test an index or a number, change or do not change what the
+  test was about, and use it. Each use stands behind a guard the compiler cannot see through, so the program goes on where
+  the check would have failed and says so; a check that was removed and whose guard refused is a wrong removal.
+  Three compilers, each with one of the rules above taken out, were found within four programs (2026-12-24).
+- **`tools/clauses_fuzz.py`** (ADR 0440 §2.5) does it for `requires`: functions with random clauses, and `@neverPanics`
+  callers that test them, nearly test them or have them as their own clause, with changes between the test and the call.
+  The callers that `check` accepts are run many times with every clause checked, and none may panic. A call that N0376
+  names is computed too: with its constants and random other arguments the clause must never hold.
 
 Stable vectors (`type-system.md` §24.2) are not tracked: their length grows through a shared borrow.
 

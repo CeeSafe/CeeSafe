@@ -1,0 +1,35 @@
+// An interface's clauses are checked at the interface, implemented or not (ADR 0440 §2.3): what they say of `Self` is
+// what the interface has, and a `requires` names what a caller can.
+public interface Shelf {
+    fn count(borrow this) -> usize;
+
+    fn get(borrow this, at: usize) -> u32
+        requires (at < this.length()) // error[N0234]
+        ensures (result > "none");    // error[N0207]
+
+    fn add(borrow mut this, text: String)
+        requires (text.length < limit()); // error[N0375]
+}
+
+fn limit() -> usize => 80;
+
+struct Box1 {
+    n: u32;
+}
+
+interface Even {
+    fn half(borrow this) -> u32
+        requires (this.whole() % 2 == 0);
+
+    fn whole(borrow this) -> u32;
+}
+
+impl Even for Box1 {
+    fn half(borrow this) -> u32
+        requires (this.n > 1) // error[N0375]
+        => this.n / 2;
+
+    fn whole(borrow this) -> u32 => this.n;
+}
+
+fn main() {}

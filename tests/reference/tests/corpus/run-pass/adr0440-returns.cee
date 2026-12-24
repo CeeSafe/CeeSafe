@@ -1,0 +1,117 @@
+// option: debug-assertions
+// Where an `ensures` is checked (type-system.md §44.3): after the result is made and before anything the function owns
+// is dropped or deferred, at every way out, in an async function too. A clause may allocate and frees what it did.
+struct Noisy {
+    name: String;
+
+    drop {
+        let n = this.name.view();
+        Console.writeLine($"drop {n}");
+    }
+}
+
+fn noisy(name: StringView) -> Noisy => Noisy { name: String.from(name)! };
+
+// The result is owned, a local is dropped after the check, and a temporary is made in the clause.
+fn build(name: StringView) -> Noisy
+    requires (name.length > 0)
+    ensures (result.name.view() == name)
+    ensures (String.from(name)!.length == result.name.length)
+{
+    let other = noisy("other");
+    return noisy(name);
+}
+
+struct Counter {
+    n: u32;
+
+    fn step(borrow mut this, by: u32) -> Result<u32, u32>
+        ensures (result.isErr() || this.n == old(this.n) + by)
+        ensures (result.isOk() || this.n == old(this.n))
+    {
+        for (k in 0..3u32) {
+            let extra = noisy("loop");
+            if (by == k) {
+                this.n += by;
+                return Ok(this.n);
+            }
+            this.refuse(by)?;
+        }
+        return Err(0);
+    }
+
+    fn refuse(borrow this, by: u32) -> Result<void, u32> => if (by > 5) Err(by) else Ok();
+
+    fn slot(borrow mut this) -> borrow mut u32
+        ensures (*result == 7)
+    {
+        this.n = 7;
+        return borrow mut this.n;
+    }
+}
+
+async fn wait(n: u32) -> u32
+    requires (n > 0, "a positive count")
+    ensures (result == old(n) + 1)
+{
+    let _ = await Timer.sleep(1);
+    return n + 1;
+}
+
+fn eitherWay(n: u32)
+    ensures (n < 10)
+{
+    defer { Console.writeLine("deferred"); }
+    if (n == 3) {
+        return;
+    }
+}
+
+fn any(v: Slice<u32>, want: u32) -> bool
+    ensures (result == holds(v, want))
+{
+    for (x in v) {
+        if (x == want) {
+            return true;
+        }
+    }
+    return false;
+}
+
+fn holds(v: Slice<u32>, want: u32) -> bool {
+    var found = false;
+    for (x in v) {
+        found = found || x == want;
+    }
+    return found;
+}
+
+fn opt(n: u32?) -> u32
+    requires (n is Some(x) && x > 2)
+    => n ?? 0;
+
+fn main() {
+    let a = build("a");
+    var c = Counter { n: 1 };
+    let r = c.step(2);
+    let s = c.step(9);
+    let slot = c.slot();
+    *slot += 1;
+    let w = Async.run(wait(4));
+    eitherWay(3);
+    eitherWay(4);
+    let v = [1u32, 2, 3];
+    let q = any(v[..], 2);
+    let o = opt(Some(3));
+    let cn = c.n;
+    Console.writeLine($"{cn} {w} {q} {o}");
+}
+// expect-stdout: drop other
+// expect-stdout: drop loop
+// expect-stdout: drop loop
+// expect-stdout: drop loop
+// expect-stdout: drop loop
+// expect-stdout: deferred
+// expect-stdout: deferred
+// expect-stdout: 8 5 true 3
+// expect-stdout: drop a

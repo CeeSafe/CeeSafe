@@ -237,6 +237,10 @@ fn markRepeats(c: borrow mut Checker, typ: u32, isEnum: bool) {
         if (dropFunction != none()) {
             c.hir.functions[dropFunction as usize].repeatsGeneric = true;
         }
+        for (k in 0..c.types.structs[definition as usize].invariants.length) {
+            let invariant = c.types.structs[definition as usize].invariants[k];
+            c.hir.functions[invariant as usize].repeatsGeneric = true;
+        }
     }
     for (k in 0..c.implMethods.length) {
         if (c.implMethods[k].typ == typ) {

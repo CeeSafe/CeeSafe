@@ -821,6 +821,7 @@ fn newClosureFunction(
         returnType: none(),
         body: none(),
         expressionBody: none(),
+        clauses: emptyRange(),
         typeParameters: emptyRange(),
         regionParameters: emptyRange(),
         isUnsafe: false,

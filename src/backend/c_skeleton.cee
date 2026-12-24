@@ -164,7 +164,14 @@ fn emitProgram(
         e.line("#define CEE_FLOATS 1 /* rt.h's IEEE checks and float helpers (type-system.md §35.6) */")?;
     }
     e.line("#include \"ceesafe/rt.h\"")?;
-    if (compilesDebugAsserts(e, n)) {
+    if (compilesAssertions(e, n, true)) {
+        // Whether `requires` is compiled in (ADR 0440 §2.2).
+        e.t("#define ")?;
+        e.t(requiresMacro())?;
+        e.t(if (locatesRequires(c)) " 1" else " 0")?;
+        e.emit()?;
+    }
+    if (compilesAssertions(e, n, false)) {
         // Whether `debugAssert` is compiled in (ADR 0087 §2.5): `#if CEE_DEBUG_ASSERTIONS` blocks test it.
         e.t("#define ")?;
         e.t(debugAssertMacro())?;
@@ -348,9 +355,13 @@ fn emitHelpers(e: borrow mut CEmitter, c: borrow Checker, n: borrow NirProgram) 
 }
 
 /// Does the program compute with floats (UsesFloats, §35.6)?
-/// Whether a function the C holds has a `debugAssert`: a library's that the program does not reach adds nothing.
-fn compilesDebugAsserts(e: borrow CEmitter, n: borrow NirProgram) -> bool {
+/// Whether a function the C holds has a `debugAssert` or an `ensures`, or with `requires` a `requires`: a library's
+/// that the program does not reach adds nothing.
+fn compilesAssertions(e: borrow CEmitter, n: borrow NirProgram, requires: bool) -> bool {
     for (d in n.debugAsserts.view()) {
+        if (isRequiresKind(d.kind) != requires) {
+            continue;
+        }
         for (k in e.compiled.view()) {
             if (k == d.function) {
                 return true;

@@ -321,6 +321,15 @@ fn bfIntWideningMul() -> u32 => 204;
 /// `x.carryingMulAdd(y, a, c)` (ADR 0336): `x·y + a + c`, which always fits in two halves, as (low, high).
 fn bfIntCarryingMulAdd() -> u32 => 205;
 
+/// A contract's clauses (ADR 0440), HIR only: `requires` and `ensures` with the condition and the text a failure
+/// panics with, and what sets the local of an `old(…)`. NIR lowers them as it does `debugAssert`.
+fn bfRequires() -> u32 => 206;
+fn bfEnsures() -> u32 => 207;
+fn bfOld() -> u32 => 208;
+
+/// NIR only: a panic with a text, at the place a lib/core `Location` names (ADR 0440 §2.2).
+fn bfPanicAt() -> u32 => 209;
+
 /// Whether `b` is one of ADR 0075 §2.1's file builtins, or a later open of a file for reading and writing.
 fn isDurableFileBuiltin(b: u32) -> bool =>
     (b >= bfFileOpenReadWrite() &&
@@ -535,6 +544,10 @@ fn builtinFunctionName(index: u32) -> StringView => match (index) {
     203 => "LanesShr",
     204 => "IntWideningMul",
     205 => "IntCarryingMulAdd",
+    206 => "Requires",
+    207 => "Ensures",
+    208 => "Old",
+    209 => "PanicAt",
     1000 => "AsyncPark",
     1001 => "AsyncSpawn",
     1002 => "AsyncScopeWait",

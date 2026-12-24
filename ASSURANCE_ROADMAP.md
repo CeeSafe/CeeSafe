@@ -127,6 +127,12 @@ lib/std annotated; one real handler (httpserver's static file handler or CeeSafe
 
 ## Phase 2: contracts, executable first
 
+**State, 2026-12-24.** ADR 0440, accepted, decides 2a, 2b and 2c; its four steps are built (`requires`, `ensures`, `old`, an interface's clauses, `invariant`,
+what shows a `requires`, and lib/core's own: type-system.md §44).
+It differs from 2c's second point: a
+function's own `requires` may remove its bounds check only in a build that checks the `requires`, since a wrong call
+would otherwise read out of bounds.
+
 **Why.** Rattle's contracts are propositions a prover discharges. CeeSafe has no prover and should not grow one. But
 most of the value arrives earlier: a contract that is written down, shown in the documentation, and checked while
 tests run.

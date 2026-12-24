@@ -1,0 +1,39 @@
+// An invariant changes nothing (type-system.md §44.1): it is reported at the condition, checked anywhere or not.
+static mut ASKED: u32 = 0;
+
+struct Noisy {
+    x: u32;
+
+    invariant (this.loud()); // error[N0360]
+    invariant (this.quiet());
+
+    fn loud(borrow this) -> bool {
+        Console.writeLine("loud");
+        return true;
+    }
+
+    fn quiet(borrow this) -> bool => this.x < 10;
+}
+
+struct Generic<T> {
+    value: T;
+    x: u32;
+
+    invariant (loud(this.x)); // error[N0360]
+
+    fn set(borrow mut this) {
+        this.x = 1;
+    }
+}
+
+fn loud(x: u32) -> bool {
+    Console.writeLine(x);
+    return true;
+}
+
+fn main() {
+    var noisy = Noisy { x: 0 };
+    noisy.x = 1;
+    var generic = Generic { value: true, x: noisy.x };
+    generic.set();
+}

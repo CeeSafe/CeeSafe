@@ -10,61 +10,94 @@
 /// Reading and writing integers in a byte order: static functions; the struct has no fields and is never made.
 public struct ByteOrder {
     /// The `u8` in the 1 byte at `at`, big-endian.
-    public fn readU8BE(s: Slice<u8>, at: usize) -> u8 {
+    @neverPanics
+    public fn readU8BE(s: Slice<u8>, at: usize) -> u8
+        requires (at < s.length)
+    {
         let tail = s[at..];
         let w = tail[..1];
         return w[0];
     }
 
     /// The `i8` in the 1 byte at `at`, big-endian, in two's complement.
-    public fn readI8BE(s: Slice<u8>, at: usize) -> i8 => truncate<i8>(ByteOrder.readU8BE(s, at));
+    @neverPanics
+    public fn readI8BE(s: Slice<u8>, at: usize) -> i8
+        requires (at < s.length)
+        => truncate<i8>(ByteOrder.readU8BE(s, at));
 
     /// Writes `x` to the 1 byte at `at`, big-endian.
-    public fn writeU8BE(s: SliceMut<u8>, at: usize, x: u8) {
+    @neverPanics
+    public fn writeU8BE(s: SliceMut<u8>, at: usize, x: u8)
+        requires (at < s.length)
+    {
         let tail = borrow mut s[at..];
         let w = borrow mut tail[..1];
         w[0] = x;
     }
 
     /// Writes `x` to the 1 byte at `at`, big-endian, in two's complement.
-    public fn writeI8BE(s: SliceMut<u8>, at: usize, x: i8) {
+    @neverPanics
+    public fn writeI8BE(s: SliceMut<u8>, at: usize, x: i8)
+        requires (at < s.length)
+    {
         ByteOrder.writeU8BE(s, at, truncate<u8>(x));
     }
 
     /// The `u8` in the 1 byte at `at`, little-endian.
-    public fn readU8LE(s: Slice<u8>, at: usize) -> u8 {
+    @neverPanics
+    public fn readU8LE(s: Slice<u8>, at: usize) -> u8
+        requires (at < s.length)
+    {
         let tail = s[at..];
         let w = tail[..1];
         return w[0];
     }
 
     /// The `i8` in the 1 byte at `at`, little-endian, in two's complement.
-    public fn readI8LE(s: Slice<u8>, at: usize) -> i8 => truncate<i8>(ByteOrder.readU8LE(s, at));
+    @neverPanics
+    public fn readI8LE(s: Slice<u8>, at: usize) -> i8
+        requires (at < s.length)
+        => truncate<i8>(ByteOrder.readU8LE(s, at));
 
     /// Writes `x` to the 1 byte at `at`, little-endian.
-    public fn writeU8LE(s: SliceMut<u8>, at: usize, x: u8) {
+    @neverPanics
+    public fn writeU8LE(s: SliceMut<u8>, at: usize, x: u8)
+        requires (at < s.length)
+    {
         let tail = borrow mut s[at..];
         let w = borrow mut tail[..1];
         w[0] = x;
     }
 
     /// Writes `x` to the 1 byte at `at`, little-endian, in two's complement.
-    public fn writeI8LE(s: SliceMut<u8>, at: usize, x: i8) {
+    @neverPanics
+    public fn writeI8LE(s: SliceMut<u8>, at: usize, x: i8)
+        requires (at < s.length)
+    {
         ByteOrder.writeU8LE(s, at, truncate<u8>(x));
     }
 
     /// The `u16` in the 2 bytes at `at`, big-endian.
-    public fn readU16BE(s: Slice<u8>, at: usize) -> u16 {
+    @neverPanics
+    public fn readU16BE(s: Slice<u8>, at: usize) -> u16
+        requires (s.length >= 2 && at <= s.length - 2)
+    {
         let tail = s[at..];
         let w = tail[..2];
         return ((w[0] as u16) << 8) | (w[1] as u16);
     }
 
     /// The `i16` in the 2 bytes at `at`, big-endian, in two's complement.
-    public fn readI16BE(s: Slice<u8>, at: usize) -> i16 => truncate<i16>(ByteOrder.readU16BE(s, at));
+    @neverPanics
+    public fn readI16BE(s: Slice<u8>, at: usize) -> i16
+        requires (s.length >= 2 && at <= s.length - 2)
+        => truncate<i16>(ByteOrder.readU16BE(s, at));
 
     /// Writes `x` to the 2 bytes at `at`, big-endian.
-    public fn writeU16BE(s: SliceMut<u8>, at: usize, x: u16) {
+    @neverPanics
+    public fn writeU16BE(s: SliceMut<u8>, at: usize, x: u16)
+        requires (s.length >= 2 && at <= s.length - 2)
+    {
         let tail = borrow mut s[at..];
         let w = borrow mut tail[..2];
         w[0] = truncate<u8>(x >> 8);
@@ -72,22 +105,34 @@ public struct ByteOrder {
     }
 
     /// Writes `x` to the 2 bytes at `at`, big-endian, in two's complement.
-    public fn writeI16BE(s: SliceMut<u8>, at: usize, x: i16) {
+    @neverPanics
+    public fn writeI16BE(s: SliceMut<u8>, at: usize, x: i16)
+        requires (s.length >= 2 && at <= s.length - 2)
+    {
         ByteOrder.writeU16BE(s, at, truncate<u16>(x));
     }
 
     /// The `u16` in the 2 bytes at `at`, little-endian.
-    public fn readU16LE(s: Slice<u8>, at: usize) -> u16 {
+    @neverPanics
+    public fn readU16LE(s: Slice<u8>, at: usize) -> u16
+        requires (s.length >= 2 && at <= s.length - 2)
+    {
         let tail = s[at..];
         let w = tail[..2];
         return (w[0] as u16) | ((w[1] as u16) << 8);
     }
 
     /// The `i16` in the 2 bytes at `at`, little-endian, in two's complement.
-    public fn readI16LE(s: Slice<u8>, at: usize) -> i16 => truncate<i16>(ByteOrder.readU16LE(s, at));
+    @neverPanics
+    public fn readI16LE(s: Slice<u8>, at: usize) -> i16
+        requires (s.length >= 2 && at <= s.length - 2)
+        => truncate<i16>(ByteOrder.readU16LE(s, at));
 
     /// Writes `x` to the 2 bytes at `at`, little-endian.
-    public fn writeU16LE(s: SliceMut<u8>, at: usize, x: u16) {
+    @neverPanics
+    public fn writeU16LE(s: SliceMut<u8>, at: usize, x: u16)
+        requires (s.length >= 2 && at <= s.length - 2)
+    {
         let tail = borrow mut s[at..];
         let w = borrow mut tail[..2];
         w[0] = truncate<u8>(x);
@@ -95,22 +140,34 @@ public struct ByteOrder {
     }
 
     /// Writes `x` to the 2 bytes at `at`, little-endian, in two's complement.
-    public fn writeI16LE(s: SliceMut<u8>, at: usize, x: i16) {
+    @neverPanics
+    public fn writeI16LE(s: SliceMut<u8>, at: usize, x: i16)
+        requires (s.length >= 2 && at <= s.length - 2)
+    {
         ByteOrder.writeU16LE(s, at, truncate<u16>(x));
     }
 
     /// The `u32` in the 4 bytes at `at`, big-endian.
-    public fn readU32BE(s: Slice<u8>, at: usize) -> u32 {
+    @neverPanics
+    public fn readU32BE(s: Slice<u8>, at: usize) -> u32
+        requires (s.length >= 4 && at <= s.length - 4)
+    {
         let tail = s[at..];
         let w = tail[..4];
         return ((w[0] as u32) << 24) | ((w[1] as u32) << 16) | ((w[2] as u32) << 8) | (w[3] as u32);
     }
 
     /// The `i32` in the 4 bytes at `at`, big-endian, in two's complement.
-    public fn readI32BE(s: Slice<u8>, at: usize) -> i32 => truncate<i32>(ByteOrder.readU32BE(s, at));
+    @neverPanics
+    public fn readI32BE(s: Slice<u8>, at: usize) -> i32
+        requires (s.length >= 4 && at <= s.length - 4)
+        => truncate<i32>(ByteOrder.readU32BE(s, at));
 
     /// Writes `x` to the 4 bytes at `at`, big-endian.
-    public fn writeU32BE(s: SliceMut<u8>, at: usize, x: u32) {
+    @neverPanics
+    public fn writeU32BE(s: SliceMut<u8>, at: usize, x: u32)
+        requires (s.length >= 4 && at <= s.length - 4)
+    {
         let tail = borrow mut s[at..];
         let w = borrow mut tail[..4];
         w[0] = truncate<u8>(x >> 24);
@@ -120,22 +177,34 @@ public struct ByteOrder {
     }
 
     /// Writes `x` to the 4 bytes at `at`, big-endian, in two's complement.
-    public fn writeI32BE(s: SliceMut<u8>, at: usize, x: i32) {
+    @neverPanics
+    public fn writeI32BE(s: SliceMut<u8>, at: usize, x: i32)
+        requires (s.length >= 4 && at <= s.length - 4)
+    {
         ByteOrder.writeU32BE(s, at, truncate<u32>(x));
     }
 
     /// The `u32` in the 4 bytes at `at`, little-endian.
-    public fn readU32LE(s: Slice<u8>, at: usize) -> u32 {
+    @neverPanics
+    public fn readU32LE(s: Slice<u8>, at: usize) -> u32
+        requires (s.length >= 4 && at <= s.length - 4)
+    {
         let tail = s[at..];
         let w = tail[..4];
         return (w[0] as u32) | ((w[1] as u32) << 8) | ((w[2] as u32) << 16) | ((w[3] as u32) << 24);
     }
 
     /// The `i32` in the 4 bytes at `at`, little-endian, in two's complement.
-    public fn readI32LE(s: Slice<u8>, at: usize) -> i32 => truncate<i32>(ByteOrder.readU32LE(s, at));
+    @neverPanics
+    public fn readI32LE(s: Slice<u8>, at: usize) -> i32
+        requires (s.length >= 4 && at <= s.length - 4)
+        => truncate<i32>(ByteOrder.readU32LE(s, at));
 
     /// Writes `x` to the 4 bytes at `at`, little-endian.
-    public fn writeU32LE(s: SliceMut<u8>, at: usize, x: u32) {
+    @neverPanics
+    public fn writeU32LE(s: SliceMut<u8>, at: usize, x: u32)
+        requires (s.length >= 4 && at <= s.length - 4)
+    {
         let tail = borrow mut s[at..];
         let w = borrow mut tail[..4];
         w[0] = truncate<u8>(x);
@@ -145,12 +214,18 @@ public struct ByteOrder {
     }
 
     /// Writes `x` to the 4 bytes at `at`, little-endian, in two's complement.
-    public fn writeI32LE(s: SliceMut<u8>, at: usize, x: i32) {
+    @neverPanics
+    public fn writeI32LE(s: SliceMut<u8>, at: usize, x: i32)
+        requires (s.length >= 4 && at <= s.length - 4)
+    {
         ByteOrder.writeU32LE(s, at, truncate<u32>(x));
     }
 
     /// The `u64` in the 8 bytes at `at`, big-endian.
-    public fn readU64BE(s: Slice<u8>, at: usize) -> u64 {
+    @neverPanics
+    public fn readU64BE(s: Slice<u8>, at: usize) -> u64
+        requires (s.length >= 8 && at <= s.length - 8)
+    {
         let tail = s[at..];
         let w = tail[..8];
         return ((w[0] as u64) << 56) |
@@ -161,10 +236,16 @@ public struct ByteOrder {
     }
 
     /// The `i64` in the 8 bytes at `at`, big-endian, in two's complement.
-    public fn readI64BE(s: Slice<u8>, at: usize) -> i64 => truncate<i64>(ByteOrder.readU64BE(s, at));
+    @neverPanics
+    public fn readI64BE(s: Slice<u8>, at: usize) -> i64
+        requires (s.length >= 8 && at <= s.length - 8)
+        => truncate<i64>(ByteOrder.readU64BE(s, at));
 
     /// Writes `x` to the 8 bytes at `at`, big-endian.
-    public fn writeU64BE(s: SliceMut<u8>, at: usize, x: u64) {
+    @neverPanics
+    public fn writeU64BE(s: SliceMut<u8>, at: usize, x: u64)
+        requires (s.length >= 8 && at <= s.length - 8)
+    {
         let tail = borrow mut s[at..];
         let w = borrow mut tail[..8];
         w[0] = truncate<u8>(x >> 56);
@@ -178,12 +259,18 @@ public struct ByteOrder {
     }
 
     /// Writes `x` to the 8 bytes at `at`, big-endian, in two's complement.
-    public fn writeI64BE(s: SliceMut<u8>, at: usize, x: i64) {
+    @neverPanics
+    public fn writeI64BE(s: SliceMut<u8>, at: usize, x: i64)
+        requires (s.length >= 8 && at <= s.length - 8)
+    {
         ByteOrder.writeU64BE(s, at, truncate<u64>(x));
     }
 
     /// The `u64` in the 8 bytes at `at`, little-endian.
-    public fn readU64LE(s: Slice<u8>, at: usize) -> u64 {
+    @neverPanics
+    public fn readU64LE(s: Slice<u8>, at: usize) -> u64
+        requires (s.length >= 8 && at <= s.length - 8)
+    {
         let tail = s[at..];
         let w = tail[..8];
         return (w[0] as u64) |
@@ -194,10 +281,16 @@ public struct ByteOrder {
     }
 
     /// The `i64` in the 8 bytes at `at`, little-endian, in two's complement.
-    public fn readI64LE(s: Slice<u8>, at: usize) -> i64 => truncate<i64>(ByteOrder.readU64LE(s, at));
+    @neverPanics
+    public fn readI64LE(s: Slice<u8>, at: usize) -> i64
+        requires (s.length >= 8 && at <= s.length - 8)
+        => truncate<i64>(ByteOrder.readU64LE(s, at));
 
     /// Writes `x` to the 8 bytes at `at`, little-endian.
-    public fn writeU64LE(s: SliceMut<u8>, at: usize, x: u64) {
+    @neverPanics
+    public fn writeU64LE(s: SliceMut<u8>, at: usize, x: u64)
+        requires (s.length >= 8 && at <= s.length - 8)
+    {
         let tail = borrow mut s[at..];
         let w = borrow mut tail[..8];
         w[0] = truncate<u8>(x);
@@ -211,7 +304,10 @@ public struct ByteOrder {
     }
 
     /// Writes `x` to the 8 bytes at `at`, little-endian, in two's complement.
-    public fn writeI64LE(s: SliceMut<u8>, at: usize, x: i64) {
+    @neverPanics
+    public fn writeI64LE(s: SliceMut<u8>, at: usize, x: i64)
+        requires (s.length >= 8 && at <= s.length - 8)
+    {
         ByteOrder.writeU64LE(s, at, truncate<u64>(x));
     }
 

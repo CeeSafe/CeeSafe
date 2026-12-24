@@ -1,0 +1,20 @@
+// option: debug-assertions
+// A method that breaks its struct's invariant is named, at its name; the text after the condition is the invariant's.
+struct Ring {
+    items: Vector<u32>;
+    head: usize;
+
+    invariant (this.head <= this.items.length, "the head is past the end");
+
+    fn create() -> Ring => Ring { items: Vector<u32>.create(), head: 0 };
+
+    fn skip(borrow mut this, count: usize) { // expect-panic: 'Ring.skip' breaks invariant (this.head <= this.items.length): the head is past the end
+        this.head += count;
+    }
+}
+
+fn main() {
+    var ring = Ring.create();
+    ring.skip(0);
+    ring.skip(1);
+}

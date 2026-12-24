@@ -1,0 +1,23 @@
+// option: debug-assertions
+// A `requires` of an interface's method, called through `dyn`: the panic is at the call (ADR 0440 §2.3).
+interface Gauge {
+    fn read(borrow this, at: u32) -> u32
+        requires (at < 4);
+}
+
+struct Dial {
+    base: u32;
+}
+
+impl Gauge for Dial {
+    fn read(borrow this, index: u32) -> u32 => this.base + index;
+}
+
+fn through(g: borrow dyn Gauge, at: u32) -> u32 => g.read(at); // expect-panic: 'Dial.read' requires (at < 4)
+
+fn main() {
+    let dial = Dial { base: 6 };
+    Console.writeLine(through(dial, 3));
+    Console.writeLine(through(dial, 4));
+}
+// expect-stdout: 9

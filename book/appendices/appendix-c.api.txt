@@ -1,38 +1,38 @@
 AppendFormatted	public interface AppendFormatted { fn appendHex(borrow mut this, value: u64, minWidth: u32, upper: bool) -> Result<void, AllocError>; fn appendOctal(borrow mut this, value: u64) -> Result<void, AllocError>; fn appendFixed(borrow mut this, value: f64, digits: u32) -> Result<void, AllocError>; fn appendPadded( borrow mut this, text: StringView, width: usize, align: TextAlign, fill: u32, ) -> Result<void, AllocError>; }
 AppendText	public interface AppendText { fn appendChar(borrow mut this, c: u32) -> Result<bool, AllocError>; fn appendUtf8(borrow mut this, bytes: Slice<u8>) -> Result<bool, AllocError>; }
 ByteOrder	public struct ByteOrder
-ByteOrder.readI16BE	public fn readI16BE(s: Slice<u8>, at: usize) -> i16
-ByteOrder.readI16LE	public fn readI16LE(s: Slice<u8>, at: usize) -> i16
-ByteOrder.readI32BE	public fn readI32BE(s: Slice<u8>, at: usize) -> i32
-ByteOrder.readI32LE	public fn readI32LE(s: Slice<u8>, at: usize) -> i32
-ByteOrder.readI64BE	public fn readI64BE(s: Slice<u8>, at: usize) -> i64
-ByteOrder.readI64LE	public fn readI64LE(s: Slice<u8>, at: usize) -> i64
-ByteOrder.readI8BE	public fn readI8BE(s: Slice<u8>, at: usize) -> i8
-ByteOrder.readI8LE	public fn readI8LE(s: Slice<u8>, at: usize) -> i8
-ByteOrder.readU16BE	public fn readU16BE(s: Slice<u8>, at: usize) -> u16
-ByteOrder.readU16LE	public fn readU16LE(s: Slice<u8>, at: usize) -> u16
-ByteOrder.readU32BE	public fn readU32BE(s: Slice<u8>, at: usize) -> u32
-ByteOrder.readU32LE	public fn readU32LE(s: Slice<u8>, at: usize) -> u32
-ByteOrder.readU64BE	public fn readU64BE(s: Slice<u8>, at: usize) -> u64
-ByteOrder.readU64LE	public fn readU64LE(s: Slice<u8>, at: usize) -> u64
-ByteOrder.readU8BE	public fn readU8BE(s: Slice<u8>, at: usize) -> u8
-ByteOrder.readU8LE	public fn readU8LE(s: Slice<u8>, at: usize) -> u8
-ByteOrder.writeI16BE	public fn writeI16BE(s: SliceMut<u8>, at: usize, x: i16)
-ByteOrder.writeI16LE	public fn writeI16LE(s: SliceMut<u8>, at: usize, x: i16)
-ByteOrder.writeI32BE	public fn writeI32BE(s: SliceMut<u8>, at: usize, x: i32)
-ByteOrder.writeI32LE	public fn writeI32LE(s: SliceMut<u8>, at: usize, x: i32)
-ByteOrder.writeI64BE	public fn writeI64BE(s: SliceMut<u8>, at: usize, x: i64)
-ByteOrder.writeI64LE	public fn writeI64LE(s: SliceMut<u8>, at: usize, x: i64)
-ByteOrder.writeI8BE	public fn writeI8BE(s: SliceMut<u8>, at: usize, x: i8)
-ByteOrder.writeI8LE	public fn writeI8LE(s: SliceMut<u8>, at: usize, x: i8)
-ByteOrder.writeU16BE	public fn writeU16BE(s: SliceMut<u8>, at: usize, x: u16)
-ByteOrder.writeU16LE	public fn writeU16LE(s: SliceMut<u8>, at: usize, x: u16)
-ByteOrder.writeU32BE	public fn writeU32BE(s: SliceMut<u8>, at: usize, x: u32)
-ByteOrder.writeU32LE	public fn writeU32LE(s: SliceMut<u8>, at: usize, x: u32)
-ByteOrder.writeU64BE	public fn writeU64BE(s: SliceMut<u8>, at: usize, x: u64)
-ByteOrder.writeU64LE	public fn writeU64LE(s: SliceMut<u8>, at: usize, x: u64)
-ByteOrder.writeU8BE	public fn writeU8BE(s: SliceMut<u8>, at: usize, x: u8)
-ByteOrder.writeU8LE	public fn writeU8LE(s: SliceMut<u8>, at: usize, x: u8)
+ByteOrder.readI16BE	@neverPanics public fn readI16BE(s: Slice<u8>, at: usize) -> i16 requires (s.length >= 2 && at <= s.length - 2)
+ByteOrder.readI16LE	@neverPanics public fn readI16LE(s: Slice<u8>, at: usize) -> i16 requires (s.length >= 2 && at <= s.length - 2)
+ByteOrder.readI32BE	@neverPanics public fn readI32BE(s: Slice<u8>, at: usize) -> i32 requires (s.length >= 4 && at <= s.length - 4)
+ByteOrder.readI32LE	@neverPanics public fn readI32LE(s: Slice<u8>, at: usize) -> i32 requires (s.length >= 4 && at <= s.length - 4)
+ByteOrder.readI64BE	@neverPanics public fn readI64BE(s: Slice<u8>, at: usize) -> i64 requires (s.length >= 8 && at <= s.length - 8)
+ByteOrder.readI64LE	@neverPanics public fn readI64LE(s: Slice<u8>, at: usize) -> i64 requires (s.length >= 8 && at <= s.length - 8)
+ByteOrder.readI8BE	@neverPanics public fn readI8BE(s: Slice<u8>, at: usize) -> i8 requires (at < s.length)
+ByteOrder.readI8LE	@neverPanics public fn readI8LE(s: Slice<u8>, at: usize) -> i8 requires (at < s.length)
+ByteOrder.readU16BE	@neverPanics public fn readU16BE(s: Slice<u8>, at: usize) -> u16 requires (s.length >= 2 && at <= s.length - 2)
+ByteOrder.readU16LE	@neverPanics public fn readU16LE(s: Slice<u8>, at: usize) -> u16 requires (s.length >= 2 && at <= s.length - 2)
+ByteOrder.readU32BE	@neverPanics public fn readU32BE(s: Slice<u8>, at: usize) -> u32 requires (s.length >= 4 && at <= s.length - 4)
+ByteOrder.readU32LE	@neverPanics public fn readU32LE(s: Slice<u8>, at: usize) -> u32 requires (s.length >= 4 && at <= s.length - 4)
+ByteOrder.readU64BE	@neverPanics public fn readU64BE(s: Slice<u8>, at: usize) -> u64 requires (s.length >= 8 && at <= s.length - 8)
+ByteOrder.readU64LE	@neverPanics public fn readU64LE(s: Slice<u8>, at: usize) -> u64 requires (s.length >= 8 && at <= s.length - 8)
+ByteOrder.readU8BE	@neverPanics public fn readU8BE(s: Slice<u8>, at: usize) -> u8 requires (at < s.length)
+ByteOrder.readU8LE	@neverPanics public fn readU8LE(s: Slice<u8>, at: usize) -> u8 requires (at < s.length)
+ByteOrder.writeI16BE	@neverPanics public fn writeI16BE(s: SliceMut<u8>, at: usize, x: i16) requires (s.length >= 2 && at <= s.length - 2)
+ByteOrder.writeI16LE	@neverPanics public fn writeI16LE(s: SliceMut<u8>, at: usize, x: i16) requires (s.length >= 2 && at <= s.length - 2)
+ByteOrder.writeI32BE	@neverPanics public fn writeI32BE(s: SliceMut<u8>, at: usize, x: i32) requires (s.length >= 4 && at <= s.length - 4)
+ByteOrder.writeI32LE	@neverPanics public fn writeI32LE(s: SliceMut<u8>, at: usize, x: i32) requires (s.length >= 4 && at <= s.length - 4)
+ByteOrder.writeI64BE	@neverPanics public fn writeI64BE(s: SliceMut<u8>, at: usize, x: i64) requires (s.length >= 8 && at <= s.length - 8)
+ByteOrder.writeI64LE	@neverPanics public fn writeI64LE(s: SliceMut<u8>, at: usize, x: i64) requires (s.length >= 8 && at <= s.length - 8)
+ByteOrder.writeI8BE	@neverPanics public fn writeI8BE(s: SliceMut<u8>, at: usize, x: i8) requires (at < s.length)
+ByteOrder.writeI8LE	@neverPanics public fn writeI8LE(s: SliceMut<u8>, at: usize, x: i8) requires (at < s.length)
+ByteOrder.writeU16BE	@neverPanics public fn writeU16BE(s: SliceMut<u8>, at: usize, x: u16) requires (s.length >= 2 && at <= s.length - 2)
+ByteOrder.writeU16LE	@neverPanics public fn writeU16LE(s: SliceMut<u8>, at: usize, x: u16) requires (s.length >= 2 && at <= s.length - 2)
+ByteOrder.writeU32BE	@neverPanics public fn writeU32BE(s: SliceMut<u8>, at: usize, x: u32) requires (s.length >= 4 && at <= s.length - 4)
+ByteOrder.writeU32LE	@neverPanics public fn writeU32LE(s: SliceMut<u8>, at: usize, x: u32) requires (s.length >= 4 && at <= s.length - 4)
+ByteOrder.writeU64BE	@neverPanics public fn writeU64BE(s: SliceMut<u8>, at: usize, x: u64) requires (s.length >= 8 && at <= s.length - 8)
+ByteOrder.writeU64LE	@neverPanics public fn writeU64LE(s: SliceMut<u8>, at: usize, x: u64) requires (s.length >= 8 && at <= s.length - 8)
+ByteOrder.writeU8BE	@neverPanics public fn writeU8BE(s: SliceMut<u8>, at: usize, x: u8) requires (at < s.length)
+ByteOrder.writeU8LE	@neverPanics public fn writeU8LE(s: SliceMut<u8>, at: usize, x: u8) requires (at < s.length)
 ByteSearch	public struct ByteSearch<region r>
 ByteSearch.contains	@neverPanics public fn contains(s: Slice<r, u8>, needle: Slice<u8>) -> bool
 ByteSearch.endsWith	@neverPanics public fn endsWith(s: Slice<r, u8>, suffix: Slice<u8>) -> bool
@@ -120,10 +120,10 @@ SliceAlgorithms.retain	@effectsOf(keep) @neverPanics(trusted) public fn retain(s
 SliceAlgorithms.sortBy	@effectsOf(cmp) @neverPanics(trusted) public fn sortBy(s: SliceMut<T>, cmp: borrow mut fn(borrow T, borrow T) -> i32)
 SliceAlgorithms.sortStableBy	@effectsOf(cmp) @neverPanics(trusted) public fn sortStableBy(s: SliceMut<T>, cmp: borrow mut fn(borrow T, borrow T) -> i32)
 SliceCopying	public struct SliceCopying<T: Copy>
-SliceCopying.copyWithin	public fn copyWithin(s: SliceMut<T>, from: usize, to: usize, count: usize)
+SliceCopying.copyWithin	@neverPanics(trusted) public fn copyWithin(s: SliceMut<T>, from: usize, to: usize, count: usize) requires (count <= s.length) requires (from <= s.length - count) requires (to <= s.length - count)
 SliceSplitting	public struct SliceSplitting<region r, T>
-SliceSplitting.splitAt	public fn splitAt(s: Slice<r, T>, mid: usize) -> SliceHalves<r, T>
-SliceSplitting.splitAtMut	public fn splitAtMut(s: SliceMut<r, T>, mid: usize) -> SliceHalvesMut<r, T>
+SliceSplitting.splitAt	@neverPanics public fn splitAt(s: Slice<r, T>, mid: usize) -> SliceHalves<r, T> requires (mid <= s.length)
+SliceSplitting.splitAtMut	@neverPanics public fn splitAtMut(s: SliceMut<r, T>, mid: usize) -> SliceHalvesMut<r, T> requires (mid <= s.length)
 StringCopying	public struct StringCopying
 StringCopying.from	@neverPanics public fn from(text: StringView) -> Result<String, AllocError>
 StringCopying.fromFailing	@neverPanics public fn fromFailing(text: StringView) -> Result<String<FailingAllocator>, AllocError>
@@ -136,6 +136,7 @@ TextSearch.get	@neverPanics public fn get(s: StringView<r>, i: usize) -> u8?
 TextSearch.indexOf	@neverPanics public fn indexOf(s: StringView<r>, needle: StringView) -> usize?
 TextSearch.indexOfByte	@neverPanics public fn indexOfByte(s: StringView<r>, b: u8) -> usize?
 TextSearch.lastIndexOf	@neverPanics public fn lastIndexOf(s: StringView<r>, needle: StringView) -> usize?
+TextSearch.range	@neverPanics(trusted) public fn range(s: StringView<r>, low: usize, high: usize) -> StringView<r>?
 TextSearch.split	@neverPanics public fn split(s: StringView<r>, separator: StringView<r>) -> TextSplit<r>
 TextSearch.splitOnce	@neverPanics(trusted) public fn splitOnce(s: StringView<r>, separator: StringView) -> TextHalves<r>?
 TextSearch.startsWith	@neverPanics public fn startsWith(s: StringView<r>, prefix: StringView) -> bool
@@ -200,15 +201,15 @@ VectorCopying.clone	@neverPanics public fn clone(s: Slice<T>) -> Result<Vector<T
 VectorCopying.cloneFailing	@neverPanics public fn cloneFailing(s: Slice<T>) -> Result<Vector<T, FailingAllocator>, AllocError>
 VectorCopying.cloneSecret	@neverPanics public fn cloneSecret(s: Slice<T>) -> Result<Vector<T, SecretHeap>, AllocError>
 VectorEditing	public struct VectorEditing<T>
-VectorEditing.insert	public fn insert(v: borrow mut Vector<T>, at: usize, x: T) -> Result<void, AllocError>
-VectorEditing.insertFailing	public fn insertFailing(v: borrow mut Vector<T, FailingAllocator>, at: usize, x: T) -> Result<void, AllocError>
-VectorEditing.insertSecret	public fn insertSecret(v: borrow mut Vector<T, SecretHeap>, at: usize, x: T) -> Result<void, AllocError>
-VectorEditing.remove	public fn remove(v: borrow mut Vector<T>, at: usize) -> T
-VectorEditing.removeFailing	public fn removeFailing(v: borrow mut Vector<T, FailingAllocator>, at: usize) -> T
-VectorEditing.removeSecret	public fn removeSecret(v: borrow mut Vector<T, SecretHeap>, at: usize) -> T
-VectorEditing.swapRemove	public fn swapRemove(v: borrow mut Vector<T>, at: usize) -> T
-VectorEditing.swapRemoveFailing	public fn swapRemoveFailing(v: borrow mut Vector<T, FailingAllocator>, at: usize) -> T
-VectorEditing.swapRemoveSecret	public fn swapRemoveSecret(v: borrow mut Vector<T, SecretHeap>, at: usize) -> T
+VectorEditing.insert	@neverPanics(trusted) public fn insert(v: borrow mut Vector<T>, at: usize, x: T) -> Result<void, AllocError> requires (at <= v.length)
+VectorEditing.insertFailing	@neverPanics(trusted) public fn insertFailing(v: borrow mut Vector<T, FailingAllocator>, at: usize, x: T) -> Result<void, AllocError> requires (at <= v.length)
+VectorEditing.insertSecret	@neverPanics(trusted) public fn insertSecret(v: borrow mut Vector<T, SecretHeap>, at: usize, x: T) -> Result<void, AllocError> requires (at <= v.length)
+VectorEditing.remove	@neverPanics(trusted) public fn remove(v: borrow mut Vector<T>, at: usize) -> T requires (at < v.length)
+VectorEditing.removeFailing	@neverPanics(trusted) public fn removeFailing(v: borrow mut Vector<T, FailingAllocator>, at: usize) -> T requires (at < v.length)
+VectorEditing.removeSecret	@neverPanics(trusted) public fn removeSecret(v: borrow mut Vector<T, SecretHeap>, at: usize) -> T requires (at < v.length)
+VectorEditing.swapRemove	@neverPanics(trusted) public fn swapRemove(v: borrow mut Vector<T>, at: usize) -> T requires (at < v.length)
+VectorEditing.swapRemoveFailing	@neverPanics(trusted) public fn swapRemoveFailing(v: borrow mut Vector<T, FailingAllocator>, at: usize) -> T requires (at < v.length)
+VectorEditing.swapRemoveSecret	@neverPanics(trusted) public fn swapRemoveSecret(v: borrow mut Vector<T, SecretHeap>, at: usize) -> T requires (at < v.length)
 VectorForeign	public struct VectorForeign<T: Copy>
 VectorForeign.fromForeign	@neverPanics public unsafe fn fromForeign(pointer: *mut T, length: usize, capacity: usize) -> Vector<T>
 VectorForeign.fromForeignFailing	@neverPanics public unsafe fn fromForeignFailing( pointer: *mut T, length: usize, capacity: usize, ) -> Vector<T, FailingAllocator>

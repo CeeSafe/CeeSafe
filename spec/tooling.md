@@ -188,6 +188,10 @@ A debug build also turns debug assertions on (ADR 0087 §2.5): `debugAssert(…)
 choice once, `#define CEE_DEBUG_ASSERTIONS 1` (or `0`), in a program that has a `debugAssert`; each assertion is in an
 `#if CEE_DEBUG_ASSERTIONS` block.
 
+A function's `requires` and `ensures` (type-system.md §44, ADR 0440) are checked where debug assertions are, by the
+same two options, and so is a struct's `invariant`. An `ensures` or an invariant's check is in an `#if CEE_DEBUG_ASSERTIONS` block too; a `requires` has a macro of its own,
+`CEE_CHECK_REQUIRES`, since `contracts = "requires"` (§4.1) turns it on in a build without debug assertions.
+
 | | lldb | gdb |
 |---|---|---|
 | Stop at a CeeSafe line | `breakpoint set -f demo.cee -l 12` (`b demo.cee:12`) | `break demo.cee:12` |
@@ -250,6 +254,7 @@ float = true                 # false is --no-float (type-system.md §35.9)
 kernel = "cosmoos"           # with profile = "freestanding": include lib/kernel, as --kernel cosmoos (ADR 0025)
 trusted = true               # its types may be declared @threadSafe (ADR 0025 §3.2); listed for reviewers
 out-of-memory = "panic"      # its own allocating calls stop the program on failure, no `!` (ADR 0261); or "result"
+contracts = "requires"       # check each `requires` in every build, its dependencies' too (ADR 0440); or "off"
 windowed = true              # an executable with a window: on Windows no console window (ADR 0151)
 polls = true                 # built with polls: Async.runBound can bound its tasks (ADR 0186, ADR 0190)
 sources = ["src"]
@@ -305,6 +310,10 @@ syntax) and N0321 (a missing, unknown or invalid field), with the line.
   is a field of `[package]` only, not of a `[target.OS]` table.
 - `--out-of-memory=panic` and `--out-of-memory=result` are the root package's setting for one command, over its
   field, or the setting of files given alone.
+
+**Contracts** (ADR 0440). `contracts = "requires"` in the root's `[package]` checks every `requires` (type-system.md
+§44.3) in a `build` without `-g` too, those of its dependencies and the libraries among them; a dependency's own key
+does nothing. `"off"` is the default; another value is N0321. `--no-debug-assertions` turns the checks off all the same.
 
 **Windowed executables** (ADR 0151). `windowed = true` says that the executable is a program with a window. On
 Windows it is linked for the Windows subsystem, with `main` still its entry (§8.3), so Windows gives it no console
@@ -546,7 +555,8 @@ source = "path+../geometry"
   package it depends on. A dependency whose **interface record** (§4.4.1) is valid is parsed and its declarations
   resolved, but its bodies are checked again only where a dependent compiles or reads them (generic code, async
   functions, functions with a closure or function parameter or `@effectsOf`, `@constant` functions, what `@derive`
-  writes); every other body's effects come from the record. Any other dependency is checked in full in the same check: one without a
+  writes, functions with a `requires`); every other body's effects come from the record, with whether it only reads
+  (optimisations.md §2.3, ADR 0441). Any other dependency is checked in full in the same check: one without a
   record, one whose record is opaque, and one with errors, which is never taken from a record.
   - **Never slower, never weaker than `--whole-program`.** `check --whole-program` checks every package in full as one
     program (ADR 0013 D4) and reads no record. Plain `check` does no more work than it: where there is no usable cache
@@ -1588,11 +1598,12 @@ form is not specified and may change in any release; tools read this one.
 |---|---|
 | `unit` | `namespace` (string or null), `imports`, `items` |
 | `import` | `name` (string, `a.b.c`), `public` (bool) |
-| `function` | `doc`, `attributes`, `visibility`, `name`, `nameSpan`, `async` (bool), `unsafe` (bool), `extern` (bool), `typeParameters`, `regionParameters`, `receiver` (a `receiver` or null), `parameters`, `variadic` (bool), `returnType` (type or null), `body` (`block` statement or null), `expressionBody` (expression or null) |
+| `function` | `doc`, `attributes`, `visibility`, `name`, `nameSpan`, `async` (bool), `unsafe` (bool), `extern` (bool), `typeParameters`, `regionParameters`, `receiver` (a `receiver` or null), `parameters`, `variadic` (bool), `returnType` (type or null), `clauses` (`requires` and `ensures`), `body` (`block` statement or null), `expressionBody` (expression or null) |
+| `requires`, `ensures`, `invariant` | `condition` (expression), `message` (expression or null) |
 | `receiver` | `mode` (`"value"`, `"borrow"` or `"borrowMut"`) |
 | `parameter` | `name`, `nameSpan`, `type`, `default` (its default value, an expression, or null; ADR 0428) |
 | `extern` | `doc`, `attributes`, `visibility`, `abi` (string), `functions`, `items` |
-| `struct` | `doc`, `attributes`, `visibility`, `name`, `nameSpan`, `form` (`"struct"`, `"cStruct"` or `"cUnion"`), `opaque` (bool), `typeParameters`, `regionParameters`, `fields`, `functions`, `constants` (`const` items), `drop` (a `drop` or null) |
+| `struct` | `doc`, `attributes`, `visibility`, `name`, `nameSpan`, `form` (`"struct"`, `"cStruct"` or `"cUnion"`), `opaque` (bool), `typeParameters`, `regionParameters`, `fields`, `functions`, `constants` (`const` items), `invariants` (`invariant`), `drop` (a `drop` or null) |
 | `field` | `doc`, `attributes`, `visibility`, `name`, `nameSpan`, `type`, `inUnion` (bool) |
 | `drop` | `doc`, `attributes`, `body` (`block`) |
 | `enum` | `doc`, `attributes`, `visibility`, `name`, `nameSpan`, `typeParameters`, `regionParameters`, `variants` |

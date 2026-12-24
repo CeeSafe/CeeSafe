@@ -213,8 +213,10 @@ fn okImpliesFact(local: u32, then: Fact) -> Fact {
 fn impliedFact(f: Fact) -> Fact =>
     Fact { kind: f.inner, local: 0, when: false, inner: 0, relation: f.relation, op: f.op, x: f.x, a: f.a, b: f.b };
 
-fn sameFact(f: Fact, g: Fact) -> bool {
-    if (f.kind != g.kind) {
+/// Compared most of all the work here, and most often of two that differ at once: so by reference, and first what tells
+/// two apart. A part that its kind does not use is the same in each fact of the kind.
+fn sameFact(f: borrow Fact, g: borrow Fact) -> bool {
+    if (f.kind != g.kind || f.local != g.local || f.a.value.lo != g.a.value.lo || f.b.value.lo != g.b.value.lo) {
         return false;
     }
     if (f.kind == factKnown()) {
@@ -235,7 +237,7 @@ fn sameFact(f: Fact, g: Fact) -> bool {
     return f.op == g.op && sameTerm(f.x, g.x) && sameTerm(f.a, g.a) && sameTerm(f.b, g.b);
 }
 
-fn factMentions(f: Fact, local: u32) -> bool {
+fn factMentions(f: borrow Fact, local: u32) -> bool {
     if (f.kind == factKnown()) {
         return f.local == local;
     }
@@ -254,9 +256,9 @@ fn factMentions(f: Fact, local: u32) -> bool {
     return termMentions(f.x, local) || termMentions(f.a, local) || termMentions(f.b, local);
 }
 
-fn hasFact(set: borrow Vector<Fact>, f: Fact) -> bool {
-    for (g in set.view()) {
-        if (sameFact(f, g)) {
+fn hasFact(set: borrow Vector<Fact>, f: borrow Fact) -> bool {
+    for (k in 0..set.length) {
+        if (sameFact(f, set[k])) {
             return true;
         }
     }
@@ -314,6 +316,8 @@ struct CheckResults {
     every: bool;
     heldStatements: Vector<bool>; // by statement: a RangeCheck (but for its boundaries) or LengthCheck that holds
     heldRvalues: Vector<bool>;    // by rvalue: a division, remainder, shift or narrowing Cast that cannot panic
+    heldCalls: Vector<bool>;      // by rvalue: a call of a function whose `requires` the facts show (clause_proofs.cee)
+    calls: CallTable;             // what the program's functions read (call_terms.cee)
 }
 
 fn noCheckResults(every: bool) -> CheckResults =>
@@ -324,6 +328,8 @@ fn noCheckResults(every: bool) -> CheckResults =>
         every: every,
         heldStatements: Vector<bool>.create(),
         heldRvalues: Vector<bool>.create(),
+        heldCalls: Vector<bool>.create(),
+        calls: noCallTable(),
     };
 
 fn markSet(set: borrow mut Vector<bool>, k: u32) -> Result<void, AllocError> {
@@ -473,13 +479,503 @@ fn asciiBoundaries(
     return Ok();
 }
 
-/// One function's analysis (FunctionAnalysis).
+/// A path (§2.3, ADR 0441 §2.1): a local, read through once if it is a reference, then fields. It is a term under a
+/// number of its own, past the function's locals, so that the rules about a local's facts are a path's too. A call that
+/// only reads has such a number as well.
+struct CheckPath {
+    root: u32;        // the local
+    deref: bool;      // the local is a reference, and the path begins at what it lends
+    fields: Range;    // CheckContext.pathFields
+    next: u32;        // the next path with this root, or none
+    callee: u32;      // for a call as a term (call_terms.cee, §2.3): the function called, and no root or fields; else none
+    arguments: Range; // and its arguments: CheckContext.callArguments
+}
+
+/// One function's analysis (FunctionAnalysis). A number below `localCount` is a local's, one from it on a path's.
 struct CheckContext {
     function: u32;
-    values: Vector<bool>;      // by local: integer, bool, slice and string-view locals, whose values are terms (§2.3)
-    lengths: Vector<bool>;     // by local: locals whose length is a term (slices, views, vectors and strings)
-    ranges: Vector<WideRange>; // by local: an integer local's type range
+    every: bool; // CheckResults.every
+    localCount: u32;
+    types: Vector<u32>;        // by local or path
+    values: Vector<bool>;      // by local or path: integers, bools, slices and string views, whose values are terms (§2.3)
+    lengths: Vector<bool>;     // by local or path: those whose length is a term (slices, views, vectors and strings)
+    ranges: Vector<WideRange>; // by local or path: an integer's type range
     uses: Vector<u32>;         // by local: the statements that read or borrow it, in a function with a `resize`
+    paths: Vector<CheckPath>;
+    pathFields: Vector<u32>; // TypeTable.fields
+    firstPath: Vector<u32>;  // by local: a path with this root, or none
+    firstProjection: u32;    // NirProgram.projections: `placePaths` begins here
+    placePaths: Vector<u32>; // by the place's first projection: its path, or none
+    callArguments: Vector<Term>;
+    calls: Vector<u32>;          // the numbers of the calls that are terms of their own, each after its arguments'
+    callTerms: Vector<CallTerm>; // what the function's calls stand for
+    copies: Vector<ArgumentCopy>;
+    clauseSteps: Vector<ClauseStep>; // the `requires` clauses in the function's terms (clause_proofs.cee)
+    clauseCalls: Vector<ClauseCall>; // those of the functions that it calls
+    ownClauses: Vector<ClauseCopy>;  // and its own
+}
+
+/// A tracked type: whether its value is a term, and whether its length is.
+fn hasValueTerm(c: borrow Checker, t: u32) -> bool =>
+    c.types.is(t, TypeKind.Integer) || c.types.is(t, TypeKind.Bool) || c.types.isSlice(t) || c.types.isStringView(t);
+
+fn hasLengthTerm(c: borrow Checker, t: u32) -> bool =>
+    c.types.isSlice(t) || c.types.isStringView(t) || c.types.is(t, TypeKind.Vector);
+
+fn addTracked(c: borrow Checker, context: borrow mut CheckContext, t: u32) -> Result<void, AllocError> {
+    context.types.push(t)?;
+    context.values.push(hasValueTerm(c, t))?;
+    context.lengths.push(hasLengthTerm(c, t))?;
+    return context.ranges.push(
+        if (c.types.is(t, TypeKind.Integer)) integerRangeOf(c, t) else WideRange { min: wideMin(), max: wideMax() },
+    );
+}
+
+/// How far a place goes as a path does: whether it begins by reading through its local, a reference; the projections
+/// from `start` that are fields; and whether it ends there.
+struct PathShape {
+    deref: bool;
+    fields: Range; // NirProgram.projections
+    whole: bool;
+}
+
+fn pathShape(c: borrow Checker, n: borrow NirProgram, place: NirPlace, rootType: u32) -> PathShape {
+    let p = place.projections;
+    var k: u32 = 0;
+    let deref = p.count > 0 && isNirDeref(n.projections[p.start as usize]) && c.types.is(rootType, TypeKind.Reference);
+    if (deref) {
+        k = 1;
+    }
+    let first = k;
+    while (k < p.count && isNirField(n.projections[(p.start + k) as usize])) {
+        k += 1;
+    }
+    return PathShape { deref: deref, fields: Range { start: p.start + first, count: k - first }, whole: k == p.count };
+}
+
+fn isNirField(p: NirProjection) -> bool => match (p.kind) {
+    ProjectionKind.Field => true,
+    _ => false,
+};
+
+/// Whether a path may go through a value of struct type `t`: not one whose contents change behind a shared reference (a
+/// cell, a `@threadSafe` type, `Volatile`), not a union, and not a struct of C's, whose memory C code may write.
+fn isPathStruct(c: borrow Checker, t: u32) -> bool {
+    if (!c.types.is(t, TypeKind.Struct)) {
+        return false;
+    }
+    let d = borrow c.types.structs[c.types.info(t).structDef as usize];
+    if (d.isInteriorMutable || d.isThreadSafe || d.isUnion || d.isImported) {
+        return false;
+    }
+    return !(isLibraryStruct(c, d) && c.types.name(t).startsWith("Volatile<"));
+}
+
+/// Finds the paths the function mentions whose value or length is a term, and which place is which (ADR 0441 §2.1).
+fn findPaths(c: borrow Checker, n: borrow NirProgram, context: borrow mut CheckContext) -> Result<void, AllocError> {
+    let function = borrow n.functions[context.function as usize];
+    var accesses = Vector<Access>.create();
+    for (block in function.blocks.view()) {
+        for (s in block.statements.view()) {
+            statementAccesses(n, s, mut accesses)?;
+        }
+        if (block.terminator != none()) {
+            terminatorAccesses(n, block.terminator, mut accesses)?;
+        }
+    }
+    var first = none();
+    var last: u32 = 0;
+    for (a in accesses.view()) {
+        if (a.place.projections.count > 0) {
+            first = if (a.place.projections.start < first) a.place.projections.start else first;
+            last = if (a.place.projections.start > last) a.place.projections.start else last;
+        }
+    }
+    if (first == none()) {
+        return Ok();
+    }
+    context.firstProjection = first;
+    for (k in first..last + 1) {
+        context.placePaths.push(none())?;
+    }
+    for (a in accesses.view()) {
+        let projections = a.place.projections;
+        if (projections.count == 0 || context.placePaths[(projections.start - first) as usize] != none()) {
+            continue;
+        }
+        let rootType = context.types[a.place.local as usize];
+        let shape = pathShape(c, n, NirPlace { local: a.place.local, projections: projections }, rootType);
+        if (!shape.whole) {
+            continue;
+        }
+        var t = if (shape.deref) c.types.info(rootType).pointee else rootType;
+        var follows = true;
+        for (k in 0..shape.fields.count) {
+            let field = n.projections[(shape.fields.start + k) as usize].field;
+            if (!isPathStruct(c, t) || field == none() || c.types.fields[field as usize].unionGroup != none()) {
+                follows = false;
+                break;
+            }
+            t = c.types.fields[field as usize].typ;
+        }
+        if (follows && (hasValueTerm(c, t) || hasLengthTerm(c, t))) {
+            var fields = Vector<u32>.create();
+            for (k in 0..shape.fields.count) {
+                fields.push(n.projections[(shape.fields.start + k) as usize].field)?;
+            }
+            let path = internPath(c, context, a.place.local, shape.deref, fields, t)?;
+            context.placePaths[(projections.start - first) as usize] = path;
+        }
+    }
+    return Ok();
+}
+
+/// The number of the path with this root and these fields, made if the function has not mentioned it.
+fn internPath(
+    c: borrow Checker,
+    context: borrow mut CheckContext,
+    root: u32,
+    deref: bool,
+    fields: borrow Vector<u32>,
+    t: u32,
+) -> Result<u32, AllocError> {
+    var known = context.firstPath[root as usize];
+    while (known != none()) {
+        let path = pathOf(context, known);
+        var same = path.deref == deref && path.fields.count as usize == fields.length;
+        for (k in 0..fields.length) {
+            same = same && context.pathFields[path.fields.start as usize + k] == fields[k];
+        }
+        if (same) {
+            return Ok(known);
+        }
+        known = path.next;
+    }
+    let id = context.localCount + truncate<u32>(context.paths.length);
+    let start = truncate<u32>(context.pathFields.length);
+    context.pathFields.extend(fields.view())?;
+    let next = context.firstPath[root as usize];
+    context.paths.push(
+        CheckPath {
+            root: root,
+            deref: deref,
+            fields: Range { start: start, count: truncate<u32>(fields.length) },
+            next: next,
+            callee: none(),
+            arguments: emptyRange(),
+        },
+    )?;
+    context.firstPath[root as usize] = id;
+    addTracked(c, context, t)?;
+    return Ok(id);
+}
+
+fn pathOf(context: borrow CheckContext, id: u32) -> CheckPath => context.paths[(id - context.localCount) as usize];
+
+/// Whether a path and a place with the same root agree on the fields that both have: then one begins with the other.
+fn pathsAgree(n: borrow NirProgram, context: borrow CheckContext, path: CheckPath, shape: PathShape) -> bool {
+    let shared = if (path.fields.count < shape.fields.count) path.fields.count else shape.fields.count;
+    for (k in 0..shared) {
+        if (context.pathFields[(path.fields.start + k) as usize] !=
+            n.projections[(shape.fields.start + k) as usize].field) {
+            return false;
+        }
+    }
+    return path.deref == shape.deref;
+}
+
+/// The number of a place that is a local or a path that is a term (§2.3); none otherwise.
+fn trackedPlace(n: borrow NirProgram, context: borrow CheckContext, place: u32) -> u32 {
+    let p = n.places[place as usize];
+    if (p.projections.count == 0) {
+        return p.local;
+    }
+    if (p.projections.start < context.firstProjection) {
+        return none();
+    }
+    let k = (p.projections.start - context.firstProjection) as usize;
+    return if (k < context.placePaths.length) context.placePaths[k] else none();
+}
+
+fn isPathId(context: borrow CheckContext, id: u32) -> bool => id >= context.localCount;
+
+fn isPathTerm(context: borrow CheckContext, t: Term) -> bool =>
+    (t.kind == termLocal() || t.kind == termLength()) && wideAtMost(wideOfU64(context.localCount as u64), t.value);
+
+/// Whether the program names the local, or the local a path begins with, or those of each argument of a call: a compiler
+/// temporary has no name.
+fn isNamed(n: borrow NirProgram, context: borrow CheckContext, id: u32) -> bool {
+    if (isPathId(context, id) && pathOf(context, id).callee != none()) {
+        let arguments = pathOf(context, id).arguments;
+        for (k in 0..arguments.count) {
+            let a = context.callArguments[(arguments.start + k) as usize];
+            if (a.kind != termConstant() && !isNamed(n, context, truncate<u32>(a.value.lo))) {
+                return false;
+            }
+        }
+        return true;
+    }
+    let local = if (isPathId(context, id)) pathOf(context, id).root else id;
+    return n.functions[context.function as usize].locals[local as usize].name != none();
+}
+
+/// Ends the facts of a local, and of every path that begins with it and every call that reads it.
+fn killLocal(
+    n: borrow NirProgram,
+    context: borrow CheckContext,
+    state: borrow mut Vector<Fact>,
+    local: u32,
+) -> Result<void, AllocError> {
+    killPathsOf(n, context, state, local)?;
+    return killFacts(n, context, state, local);
+}
+
+fn killPathsOf(
+    n: borrow NirProgram,
+    context: borrow CheckContext,
+    state: borrow mut Vector<Fact>,
+    local: u32,
+) -> Result<void, AllocError> {
+    for (call in context.calls.view()) {
+        if (callReads(n, context, call, local, null, false)) {
+            killFacts(n, context, state, call)?;
+        }
+    }
+    var path = context.firstPath[local as usize];
+    while (path != none()) {
+        killFacts(n, context, state, path)?;
+        path = pathOf(context, path).next;
+    }
+    return Ok();
+}
+
+/// Whether the value of the call `id` may depend on a place of `local`: on any with no `shape`, else on one of that shape
+/// or in it, an element or a payload as well, which the callee may read where a fact about a path would not. With
+/// `elements` it is only a slice's elements that change: what depends on its length alone, `s.length - 4`, does not.
+fn callReads(
+    n: borrow NirProgram,
+    context: borrow CheckContext,
+    id: u32,
+    local: u32,
+    shape: PathShape?,
+    elements: bool,
+) -> bool {
+    let arguments = pathOf(context, id).arguments;
+    for (k in 0..arguments.count) {
+        let a = context.callArguments[(arguments.start + k) as usize];
+        if (a.kind == termConstant() || (elements && a.kind == termLength())) {
+            continue;
+        }
+        let of = truncate<u32>(a.value.lo);
+        if (!isPathId(context, of)) {
+            if (of == local) {
+                return true;
+            }
+            continue;
+        }
+        let path = pathOf(context, of);
+        if (path.callee != none()) {
+            if (callReads(n, context, of, local, shape, elements)) {
+                return true;
+            }
+        } else if (path.root == local) {
+            match (shape) {
+                Some(s) => {
+                    if (pathsAgree(n, context, path, s)) {
+                        return true;
+                    }
+                }
+                null => { return true; }
+            }
+        }
+    }
+    return false;
+}
+
+/// Whether a write of `place`, or with `elements` of the elements of the slice there, may change what the call `id` gives.
+fn placeEndsCall(
+    c: borrow Checker,
+    n: borrow NirProgram,
+    context: borrow CheckContext,
+    id: u32,
+    place: u32,
+    elements: bool,
+) -> bool {
+    let p = n.places[place as usize];
+    if (p.projections.count == 0) {
+        return callReads(n, context, id, p.local, null, elements);
+    }
+    return callReads(n, context, id, p.local, Some(pathShape(c, n, p, context.types[p.local as usize])), elements);
+}
+
+/// Ends the facts that a write of `place`, or a mutable borrow of it, may make false (§2.3): of its local if the place
+/// is in the local's own storage, and of every path that begins with the place or that the place begins with. A place
+/// that goes on past its fields, to an element, a payload or through a second reference, overlaps no path: a path has
+/// none of these, and an element does not change its vector's length. But a call may have read it: its facts end.
+fn killPlace(
+    c: borrow Checker,
+    n: borrow NirProgram,
+    context: borrow CheckContext,
+    state: borrow mut Vector<Fact>,
+    place: u32,
+) -> Result<void, AllocError> {
+    let p = n.places[place as usize];
+    if (p.projections.count == 0) {
+        return killLocal(n, context, state, p.local);
+    }
+    if (!placeHasDeref(n, place)) {
+        killFacts(n, context, state, p.local)?;
+    }
+    endCalls(c, n, context, state, place, false)?;
+    if (context.firstPath[p.local as usize] == none()) {
+        return Ok();
+    }
+    let shape = pathShape(c, n, p, context.types[p.local as usize]);
+    if (!shape.whole) {
+        return Ok();
+    }
+    var id = context.firstPath[p.local as usize];
+    while (id != none()) {
+        let path = context.paths[(id - context.localCount) as usize];
+        if (pathsAgree(n, context, path, shape)) {
+            killFacts(n, context, state, id)?;
+        }
+        id = path.next;
+    }
+    return Ok();
+}
+
+/// Ends the facts of the calls that may have read what a write of `place` changes.
+fn endCalls(
+    c: borrow Checker,
+    n: borrow NirProgram,
+    context: borrow CheckContext,
+    state: borrow mut Vector<Fact>,
+    place: u32,
+    elements: bool, // of the slice at `place`
+) -> Result<void, AllocError> {
+    for (call in context.calls.view()) {
+        if (placeEndsCall(c, n, context, call, place, elements)) {
+            killFacts(n, context, state, call)?;
+        }
+    }
+    return Ok();
+}
+
+/// Ends the facts about what a mutable reference lends where the reference itself is handed on: who has it may write.
+fn killLent(
+    c: borrow Checker,
+    n: borrow NirProgram,
+    context: borrow CheckContext,
+    state: borrow mut Vector<Fact>,
+    r: u32,
+) -> Result<void, AllocError> {
+    if (context.paths.length == 0) {
+        return Ok();
+    }
+    match (n.rvalues[r as usize]) {
+        NirRvalue.Use(o) => { return killLentOperand(c, n, context, state, o); }
+        NirRvalue.Call(_, operands) | NirRvalue.Builtin(_, operands) | NirRvalue.EnumAggregate(_, operands) => {
+            for (k in 0..operands.count) {
+                killLentOperand(c, n, context, state, n.at(operands, k))?;
+            }
+        }
+        NirRvalue.Aggregate(operands) | NirRvalue.Array(operands) => {
+            for (k in 0..operands.count) {
+                killLentOperand(c, n, context, state, n.at(operands, k))?;
+            }
+        }
+        _ => {}
+    }
+    return Ok();
+}
+
+fn killLentOperand(
+    c: borrow Checker,
+    n: borrow NirProgram,
+    context: borrow CheckContext,
+    state: borrow mut Vector<Fact>,
+    o: u32,
+) -> Result<void, AllocError> {
+    match (n.operands[o as usize]) {
+        NirOperand.Place(place, _) => {
+            let p = n.places[place as usize];
+            if (p.projections.count == 0 && c.types.info(context.types[p.local as usize]).mutableReference) {
+                return killPathsOf(n, context, state, p.local);
+            }
+        }
+        _ => {}
+    }
+    return Ok();
+}
+
+/// Whether the function has a check that the analysis could decide: without one there is nothing to look for.
+fn hasChecks(c: borrow Checker, n: borrow NirProgram, f: u32, every: bool) -> bool {
+    for (block in n.functions[f as usize].blocks.view()) {
+        for (s in block.statements.view()) {
+            let callee = calledFunction(n, s);
+            if (every && callee != none() && hasOwnRequires(c, callee)) {
+                return true;
+            }
+            match (n.statements[s as usize]) {
+                NirStatement.BoundsCheck(_, _) => { return true; }
+                NirStatement.RangeCheck(_, _, _, _) | NirStatement.LengthCheck(_, _) => {
+                    if (every) {
+                        return true;
+                    }
+                }
+                NirStatement.Assign(_, r) => {
+                    if (isOverflowChecked(c, n, r)) {
+                        return true;
+                    }
+                    match (n.rvalues[r as usize]) {
+                        NirRvalue.Binary(_, _, _) | NirRvalue.Cast(_) => {
+                            if (every) {
+                                return true;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    return false;
+}
+
+/// The function's locals and the paths that it mentions, with no calls yet.
+fn newCheckContext(c: borrow Checker, n: borrow NirProgram, f: u32, every: bool) -> Result<CheckContext, AllocError> {
+    let function = borrow n.functions[f as usize];
+    var context = CheckContext {
+        function: f,
+        every: every,
+        localCount: truncate<u32>(function.locals.length),
+        types: Vector<u32>.create(),
+        values: Vector<bool>.create(),
+        lengths: Vector<bool>.create(),
+        ranges: Vector<WideRange>.create(),
+        uses: Vector<u32>.create(),
+        paths: Vector<CheckPath>.create(),
+        pathFields: Vector<u32>.create(),
+        firstPath: Vector<u32>.create(),
+        firstProjection: 0,
+        placePaths: Vector<u32>.create(),
+        callArguments: Vector<Term>.create(),
+        calls: Vector<u32>.create(),
+        callTerms: Vector<CallTerm>.create(),
+        copies: Vector<ArgumentCopy>.create(),
+        clauseSteps: Vector<ClauseStep>.create(),
+        clauseCalls: Vector<ClauseCall>.create(),
+        ownClauses: Vector<ClauseCopy>.create(),
+    };
+    countUses(n, f, mut context.uses)?;
+    for (local in function.locals.view()) {
+        addTracked(c, mut context, local.typ)?;
+        context.firstPath.push(none())?;
+    }
+    findPaths(c, n, mut context)?;
+    return Ok(context);
 }
 
 fn analyzeFunctionChecks(
@@ -488,27 +984,37 @@ fn analyzeFunctionChecks(
     f: u32,
     results: borrow mut CheckResults,
 ) -> Result<void, AllocError> {
-    let function = borrow n.functions[f as usize];
-    var context = CheckContext {
-        function: f,
-        values: Vector<bool>.create(),
-        lengths: Vector<bool>.create(),
-        ranges: Vector<WideRange>.create(),
-        uses: Vector<u32>.create(),
-    };
-    countUses(n, f, mut context.uses)?;
-    for (local in function.locals.view()) {
-        let t = local.typ;
-        let isValue = c.types.is(t, TypeKind.Integer) || c.types.is(t, TypeKind.Bool) || c.types.isSlice(t) ||
-            c.types.isStringView(t);
-        context.values.push(isValue)?;
-        context.lengths.push(
-            (isValue && (c.types.isSlice(t) || c.types.isStringView(t))) || c.types.is(t, TypeKind.Vector),
-        )?;
-        context.ranges.push(
-            if (c.types.is(t, TypeKind.Integer)) integerRangeOf(c, t) else WideRange { min: wideMin(), max: wideMax() },
-        )?;
+    if (!hasChecks(c, n, f, results.every)) {
+        return Ok();
     }
+    var context = newCheckContext(c, n, f, results.every)?;
+    findCalls(c, n, mut context, mut results.calls, results.every)?;
+    let complete = analyzeWith(c, n, context, results)?;
+    if (context.paths.length > 0 && (!complete || results.every)) {
+        // Facts about paths took the room of a proof that needs none, or might have: what holds without them holds (§2.5).
+        context.placePaths.clear();
+        for (k in 0..context.firstPath.length) {
+            context.firstPath[k] = none();
+        }
+        context.paths.clear();
+        context.calls.clear();
+        context.callTerms.clear();
+        context.clauseCalls.clear();
+        context.ownClauses.clear();
+        let _ = analyzeWith(c, n, context, results)?;
+    }
+    return Ok();
+}
+
+/// The analysis of one function, whose checks that cannot fail are added to `results`. False if it gave something up:
+/// a state past the budget of facts, or no fixpoint (§2.5).
+fn analyzeWith(
+    c: borrow Checker,
+    n: borrow NirProgram,
+    context: borrow CheckContext,
+    results: borrow mut CheckResults,
+) -> Result<bool, AllocError> {
+    let function = borrow n.functions[context.function as usize];
     let count = function.blocks.length;
     let flow = controlFlowOf(function)?; // only for the block index of an id
     // Forward dataflow to a fixpoint; a block not reached yet has no entry facts.
@@ -536,7 +1042,7 @@ fn analyzeFunctionChecks(
         }
         budget -= 1;
         if (budget < 0) {
-            return Ok(); // no fixpoint: remove nothing in this function
+            return Ok(false); // no fixpoint: remove nothing in this function
         }
         queued[id] = false;
         var state = copyFacts(entry[id])?;
@@ -545,7 +1051,7 @@ fn analyzeFunctionChecks(
         }
         var targets = Vector<u32>.create();
         var states = Vector<Vector<Fact>>.create();
-        edgeFacts(c, n, context, flow, truncate<u32>(id), state, mut targets, mut states)?;
+        edgeFacts(c, n, context, flow, truncate<u32>(id), state, results.every, mut targets, mut states)?;
         for (e in 0..targets.length) {
             let target = targets[e] as usize;
             var after = Vector<Fact>.create();
@@ -565,16 +1071,21 @@ fn analyzeFunctionChecks(
         }
     }
     // With the fixpoint known, decide each check from the facts before it.
+    var complete = true;
     for (k in 0..count) {
         if (!reached[k]) {
             continue;
         }
         var state = copyFacts(entry[k])?;
         for (s in function.blocks[k].statements.view()) {
+            complete = complete && withinBudget(state);
+            if (results.every) {
+                proveClauses(c, context, s, state, results)?;
+            }
             transferFact(c, n, context, s, mut state, true, results)?;
         }
     }
-    return Ok();
+    return Ok(complete);
 }
 
 /// What the facts say of `a` and `b` as they stand, with no derivation: 2 for a < b, 1 for a ≤ b, 0 for neither.
@@ -768,13 +1279,14 @@ fn joinFacts(left: borrow Vector<Fact>, right: borrow Vector<Fact>) -> Result<Ve
     return Ok(result);
 }
 
-/// The local an rvalue's place reads (a local without projections), or none.
-fn trackedLocalOperand(n: borrow NirProgram, o: u32) -> u32 => match (n.operands[o as usize]) {
-    NirOperand.Place(place, _) => if (placeIsLocal(n, place)) placeLocal(n, place) else none(),
-    _ => none(),
-};
+/// The local or path (§2.3) an operand reads, or none.
+fn trackedOperand(n: borrow NirProgram, context: borrow CheckContext, o: u32) -> u32 =>
+    match (n.operands[o as usize]) {
+        NirOperand.Place(place, _) => trackedPlace(n, context, place),
+        _ => none(),
+    };
 
-/// An operand as a term (TermOf): an integer constant, or a tracked integer local; none otherwise.
+/// An operand as a term (TermOf): an integer constant, or a tracked integer local or path; none otherwise.
 fn termOf(c: borrow Checker, n: borrow NirProgram, context: borrow CheckContext, o: u32) -> Term {
     let t = n.operandTypes[o as usize];
     match (n.operands[o as usize]) {
@@ -782,15 +1294,9 @@ fn termOf(c: borrow Checker, n: borrow NirProgram, context: borrow CheckContext,
             return if (c.types.is(t, TypeKind.Integer)) constantTerm(wideOfIntValue(v)) else noTerm();
         }
         NirOperand.Place(place, _) => {
-            if (!placeIsLocal(n, place)) {
-                return noTerm();
-            }
-            let local = placeLocal(n, place);
-            let localType = n.functions[context.function as usize].locals[local as usize].typ;
-            return if (context.values[local as usize] && c.types.is(
-                localType,
-                TypeKind.Integer,
-            )) localTerm(local) else noTerm();
+            let id = trackedPlace(n, context, place);
+            return if (id != none() && c.types.is(context.types[id as usize], TypeKind.Integer)) localTerm(id)
+                else noTerm();
         }
         _ => { return noTerm(); }
     }
@@ -798,15 +1304,16 @@ fn termOf(c: borrow Checker, n: borrow NirProgram, context: borrow CheckContext,
 
 fn isTerm(t: Term) -> bool => t.kind != 99;
 
-/// Whether a term outlives the statement that made it: a constant, a length, or a local the program names.
+/// Whether a term outlives the statement that made it: a constant, a length, or a local the program names, or a path
+/// that begins with one.
 fn isLastingTerm(n: borrow NirProgram, context: borrow CheckContext, t: Term) -> bool {
-    if (t.kind == termConstant() || t.kind == termLength()) {
+    if (t.kind == termConstant() || (t.kind == termLength() && !isPathTerm(context, t))) {
         return true;
     }
-    if (t.kind != termLocal()) {
+    if (t.kind != termLocal() && t.kind != termLength()) {
         return false;
     }
-    return n.functions[context.function as usize].locals[t.value.lo as usize].name != none();
+    return isNamed(n, context, truncate<u32>(t.value.lo));
 }
 
 /// What the facts derive about the results of the definitions that end with `local`, as comparisons with lasting
@@ -871,8 +1378,8 @@ fn derivedFacts(
             }
             var nearest = true;
             for (m in others.view()) {
-                if (sameTerm(m, t) || sameTerm(m, x)) {
-                    continue;
+                if (sameTerm(m, t) || sameTerm(m, x) || (isPathTerm(context, m) && !isPathTerm(context, t))) {
+                    continue; // a path between: its facts end sooner, and would take this one with them
                 }
                 let between = if (up) closureAtMost(closure, x, m) && closureAtMost(
                     closure,
@@ -912,6 +1419,13 @@ fn killFacts(
     state: borrow mut Vector<Fact>,
     local: u32,
 ) -> Result<void, AllocError> {
+    var first: usize = 0;
+    while (first < state.length && !factMentions(state[first], local)) {
+        first += 1;
+    }
+    if (first == state.length) {
+        return Ok(); // the common case
+    }
     var dying = Vector<Fact>.create();
     var living = Vector<Fact>.create();
     for (f in state.view()) {
@@ -920,9 +1434,6 @@ fn killFacts(
         } else {
             living.push(f)?;
         }
-    }
-    if (dying.length == 0) {
-        return Ok();
     }
     var derived = Vector<Fact>.create();
     derivedFacts(n, context, state, dying, local, mut derived)?;
@@ -942,7 +1453,11 @@ fn killFacts(
             } else if (sameTerm(f.b, term)) {
                 other = f.a;
             }
-            if (isTerm(other) && !termMentions(other, local) && (!isTerm(best) || termOrder(other, best) < 0)) {
+            if (isTerm(other) && !termMentions(other, local) && (!isTerm(best) || replacesBetter(
+                context,
+                other,
+                best,
+            ))) {
                 best = other;
             }
         }
@@ -972,6 +1487,11 @@ fn killFacts(
     }
     return Ok();
 }
+
+/// Whether `a` rather than `b` stands for an equal term that ends: one that is no path, whose facts end sooner, then the
+/// least.
+fn replacesBetter(context: borrow CheckContext, a: Term, b: Term) -> bool =>
+    if (isPathTerm(context, a) != isPathTerm(context, b)) !isPathTerm(context, a) else termOrder(a, b) < 0;
 
 fn replaceTerm(t: Term, from: borrow Vector<Term>, to: borrow Vector<Term>) -> Term {
     for (k in 0..from.length) {
@@ -1019,7 +1539,9 @@ fn transferFact(
             let i = termOf(c, n, context, index);
             let l = termOf(c, n, context, length);
             if (isTerm(i) && isTerm(l)) {
-                if (record && provesBelow(c, n, context, state, i, l)?) {
+                // `@neverPanics` counts what the terms' ranges say too: `0 < length` where `length != 0`.
+                if (record && (provesBelow(c, n, context, state, i, l)? ||
+                    (results.every && compareTerms(context, state, 4, i, l)? == 1))) {
                     markSet(mut results.removed, s)?;
                 }
                 addFact(state, compareFact(relationBelow(), i, l))?;
@@ -1034,7 +1556,7 @@ fn transferFact(
         NirStatement.RangeCheck(low, high, length, _) => {
             let lo = termOf(c, n, context, low);
             let hi = termOf(c, n, context, high);
-            if (record && results.every && provesOrder(context, state, lo, hi, termOf(c, n, context, length), false)?) {
+            if (record && results.every && rangeFits(context, state, lo, hi, termOf(c, n, context, length))?) {
                 markSet(mut results.heldStatements, s)?;
             }
             if (isTerm(lo) && isTerm(hi)) {
@@ -1048,19 +1570,20 @@ fn transferFact(
         NirStatement.LengthCheck(left, right) => {
             let l = termOf(c, n, context, left);
             let rt = termOf(c, n, context, right);
-            if (record && results.every && provesOrder(context, state, l, rt, l, true)?) {
+            if (record && results.every && provesEqual(context, state, l, rt)?) {
                 markSet(mut results.heldStatements, s)?;
             }
             if (isTerm(l) && isTerm(rt)) {
                 addFact(state, compareFact(relationEqual(), l, rt))?;
             }
         }
-        NirStatement.StorageDead(local) => { killFacts(n, context, state, local)?; }
+        NirStatement.StorageDead(local) => { killLocal(n, context, state, local)?; }
+        NirStatement.Eval(r) => { killLent(c, n, context, state, r)?; }
         NirStatement.Unpack(_, _, targets) => {
             for (k in 0..targets.count) {
                 let target = n.at(targets, k);
                 if (target != none()) {
-                    killFacts(n, context, state, target)?;
+                    killLocal(n, context, state, target)?;
                 }
             }
         }
@@ -1087,35 +1610,44 @@ fn assignFacts(
     r: u32,
     state: borrow mut Vector<Fact>,
 ) -> Result<void, AllocError> {
-    // A mutable borrow of a local's own storage may change it, or a vector's length, from here on (§2.3).
+    // A mutable borrow of a local or path may change it, or a vector's length, from here on (§2.3).
     var borrowed = none();
     match (n.rvalues[r as usize]) {
         NirRvalue.Ref(mutable, place) => {
-            if (mutable && !placeHasDeref(n, place)) {
-                killFacts(n, context, state, placeLocal(n, place))?;
-                if (placeIsLocal(n, place) && context.lengths[placeLocal(n, place) as usize]) {
-                    borrowed = placeLocal(n, place);
+            if (mutable) {
+                killPlace(c, n, context, state, place)?;
+                let id = trackedPlace(n, context, place);
+                if (id != none() && context.lengths[id as usize]) {
+                    borrowed = id;
                 }
             }
         }
         NirRvalue.Slice(mutable, base, _, _) => {
-            if (mutable && !placeHasDeref(n, base)) {
-                killFacts(n, context, state, placeLocal(n, base))?;
+            // What is lent of a slice is its elements: the slice, and so its length, stays as it is.
+            let b = n.places[base as usize];
+            let ofSlice = context.every && c.types.isSlice(
+                context.types[b.local as usize],
+            ) && (b.projections.count == 0 ||
+                (b.projections.count == 1 && isNirDeref(n.projections[b.projections.start as usize])));
+            if (mutable && ofSlice) {
+                endCalls(c, n, context, state, base, true)?; // which may have read the elements
+            } else if (mutable) {
+                killPlace(c, n, context, state, base)?;
             }
         }
-        _ => {}
+        _ => { killLent(c, n, context, state, r)?; }
     }
-    if (placeHasDeref(n, target)) {
-        return Ok(); // writes memory behind a reference, never a tracked local's own storage
+    let x = trackedPlace(n, context, target);
+    if (x == none()) {
+        return killPlace(c, n, context, state, target); // an element, or a place whose value is no term
     }
-    let x = placeLocal(n, target);
     var facts = Vector<Fact>.create();
-    if (placeIsLocal(n, target)) {
+    {
         // A fact whose operands name x would be about x's old value (`i = i + 1`).
         var made = Vector<Fact>.create();
         newFacts(c, n, context, x, r, state, mut made)?;
         for (f in made.view()) {
-            if (!operandsMention(f, x)) {
+            if (!operandsMention(f, x) && !endsCallOf(c, n, context, f, target)) {
                 facts.push(f)?;
             }
         }
@@ -1127,7 +1659,7 @@ fn assignFacts(
         intervalFacts(c, n, context, x, r, state, mut facts)?;
     }
     // `x = a op b` computes what an existing `y = a op b` holds: x equals y.
-    if (placeIsLocal(n, target) && context.values[x as usize]) {
+    if (context.values[x as usize]) {
         match (n.rvalues[r as usize]) {
             NirRvalue.Binary(op, left, right) => {
                 let a = termOf(c, n, context, left);
@@ -1147,7 +1679,7 @@ fn assignFacts(
             _ => {}
         }
     }
-    killFacts(n, context, state, x)?;
+    killPlace(c, n, context, state, target)?;
     for (f in facts.view()) {
         addFact(state, f)?;
     }
@@ -1171,14 +1703,14 @@ fn resultFacts(
             if (b != bfVectorResize() || arguments.count != 3) {
                 return Ok();
             }
-            let reference = trackedLocalOperand(n, n.at(arguments, 0));
+            let reference = trackedOperand(n, context, n.at(arguments, 0));
             let length = termOf(c, n, context, n.at(arguments, 1));
             if (reference == none() || !isTerm(length) || termMentions(length, x)) {
                 return Ok();
             }
             // The reference must be the call's own: a temporary that nothing else reads, copies or reborrows, so
             // that nothing changes the vector through it after the call, while the new fact holds (§2.3).
-            if (n.functions[context.function as usize].locals[reference as usize].name != none() ||
+            if (isPathId(context, reference) || isNamed(n, context, reference) ||
                 (reference as usize) >= context.uses.length || context.uses[reference as usize] != 1) {
                 return Ok();
             }
@@ -1192,7 +1724,7 @@ fn resultFacts(
             }
             return Ok();
         }
-        NirRvalue.Use(o) => { source = trackedLocalOperand(n, o); }
+        NirRvalue.Use(o) => { source = trackedOperand(n, context, o); }
         NirRvalue.Discriminant(place) => {
             if (placeIsLocal(n, place)) {
                 source = placeLocal(n, place);
@@ -1430,8 +1962,7 @@ fn lastingTerm(n: borrow NirProgram, context: borrow CheckContext, t: Term, stat
     if (t.kind != termLocal()) {
         return t;
     }
-    let local = truncate<u32>(t.value.lo);
-    if (n.functions[context.function as usize].locals[local as usize].name != none()) {
+    if (isNamed(n, context, truncate<u32>(t.value.lo))) {
         return t;
     }
     var best = noTerm();
@@ -1491,8 +2022,8 @@ fn newFacts(
     if (!context.values[x as usize]) {
         return Ok();
     }
-    let locals = borrow n.functions[context.function as usize].locals;
-    let xType = locals[x as usize].typ;
+    let types = context.types.view();
+    let xType = types[x as usize];
     let xInteger = c.types.is(xType, TypeKind.Integer);
     let xBool = c.types.is(xType, TypeKind.Bool);
     let self = localTerm(x);
@@ -1502,9 +2033,9 @@ fn newFacts(
             if (xInteger && isTerm(t)) {
                 return facts.push(compareFact(relationEqual(), self, t));
             }
-            let source = trackedLocalOperand(n, o);
+            let source = trackedOperand(n, context, o);
             if (source != none() && context.lengths[x as usize] && context.lengths[source as usize] &&
-                (c.types.isSlice(locals[source as usize].typ) || c.types.isStringView(locals[source as usize].typ))) {
+                (c.types.isSlice(types[source as usize]) || c.types.isStringView(types[source as usize]))) {
                 return facts.push(compareFact(relationEqual(), lengthTerm(x), lengthTerm(source)));
             }
             match (n.operands[o as usize]) {
@@ -1541,16 +2072,30 @@ fn newFacts(
                 for (f in copied.view()) {
                     facts.push(f)?;
                 }
+                if (context.every && isPathId(context, source)) {
+                    // What a test of `x` says about the field itself: a `requires` may ask for it (§44.4).
+                    for (value in [false, true]) {
+                        let is = termFact(localTerm(source), value);
+                        facts.push(impliesFact(x, value, is))?;
+                        if (hasFact(state, is)) {
+                            facts.push(knownFact(x, value))?;
+                        }
+                    }
+                }
             }
         }
         NirRvalue.Cast(o) => {
             let t = termOf(c, n, context, o);
             let from = n.operandTypes[o as usize];
             if (xInteger && isTerm(t)) {
-                return facts.push(compareFact(relationEqual(), self, t)); // `as` is lossless (type-system.md §7)
+                facts.push(compareFact(relationEqual(), self, t))?; // `as` is lossless (type-system.md §7)
+                if (!isPathTerm(context, t)) {
+                    return Ok();
+                }
+                // A path's facts may end while x lasts: its type's range is x's from here on.
             }
             if (xInteger && c.types.is(from, TypeKind.Integer)) {
-                // Not a term (a field, an element): x is still in the operand type's range, if that is narrower.
+                // Not a local (a field, an element): x is still in the operand type's range, if that is narrower.
                 let fromRange = integerRangeOf(c, from);
                 let xRange = integerRangeOf(c, xType);
                 if (wideLess(fromRange.max, xRange.max)) {
@@ -1567,15 +2112,17 @@ fn newFacts(
             let source = p.local;
             if (p.projections.count == 1 && isNirDeref(n.projections[p.projections.start as usize]) && source != x &&
                 context.lengths[x as usize] && context.lengths[source as usize] && c.types.isSlice(xType) &&
-                c.types.isSlice(locals[source as usize].typ)) {
+                c.types.isSlice(types[source as usize])) {
                 return facts.push(compareFact(relationEqual(), lengthTerm(x), lengthTerm(source)));
             }
         }
         NirRvalue.Length(place) => {
-            if (xInteger && placeIsLocal(n, place) && context.lengths[placeLocal(n, place) as usize]) {
-                return facts.push(compareFact(relationEqual(), self, lengthTerm(placeLocal(n, place))));
+            let id = trackedPlace(n, context, place);
+            if (xInteger && id != none() && context.lengths[id as usize]) {
+                return facts.push(compareFact(relationEqual(), self, lengthTerm(id)));
             }
         }
+        NirRvalue.Call(_, _) => { return callFacts(c, n, context, x, r, state, facts); }
         NirRvalue.Slice(_, _, low, high) => {
             let lo = termOf(c, n, context, low);
             let hi = termOf(c, n, context, high);
@@ -1641,8 +2188,8 @@ fn newFacts(
                 // `a == b` and `a != b` (ADR 0100): equal on one edge, unequal on the other.
                 // Only of lasting terms: two temporaries (`f(a) == f(b)`) end with the statement, and what was
                 // known of them would only fill the budget.
-                let ca = lastingTerm(n, context, a, state);
-                let cb = lastingTerm(n, context, b, state);
+                let ca = namedTerm(n, context, a, state);
+                let cb = namedTerm(n, context, b, state);
                 if (isLastingTerm(n, context, ca) && isLastingTerm(n, context, cb)) {
                     facts.push(impliesFact(x, k == 2, compareFact(relationEqual(), ca, cb)))?;
                     facts.push(impliesFact(x, k != 2, compareFact(relationNotEqual(), ca, cb)))?;
@@ -1652,7 +2199,7 @@ fn newFacts(
         NirRvalue.Unary(op, o) => {
             match (op) {
                 UnaryOp.Not => {
-                    let source = trackedLocalOperand(n, o);
+                    let source = trackedOperand(n, context, o);
                     if (xBool && source != none() && context.values[source as usize]) {
                         var made = Vector<Fact>.create();
                         for (f in state.view()) {
@@ -1744,28 +2291,36 @@ fn provesBelow(
     return Ok(closureBelow(closure, i, l));
 }
 
-/// Whether `a ≤ b` and `b ≤ d` follow from the facts (type-system.md §32.6): a range check's `low ≤ high ≤ length`,
-/// or, with `d` the same term as `a`, that two lengths are equal (`equal`, by §2.4's classes).
-fn provesOrder(
+/// Whether `low ≤ high ≤ length`, a range check, follows from the facts and the terms' ranges (type-system.md §32.6): a
+/// `usize` is never below the 0 of `s[..high]`.
+fn rangeFits(
+    context: borrow CheckContext,
+    facts: borrow Vector<Fact>,
+    low: Term,
+    high: Term,
+    length: Term,
+) -> Result<bool, AllocError> =>
+    Ok(isTerm(low) && isTerm(high) && isTerm(length) && compareTerms(context, facts, 5, low, high)? == 1 &&
+        compareTerms(context, facts, 5, high, length)? == 1);
+
+/// Whether two lengths are equal by the facts (§32.6; §2.4's classes).
+fn provesEqual(
     context: borrow CheckContext,
     facts: borrow Vector<Fact>,
     a: Term,
     b: Term,
-    d: Term,
-    equal: bool,
 ) -> Result<bool, AllocError> {
-    if (!isTerm(a) || !isTerm(b) || !isTerm(d) || !withinBudget(facts)) {
+    if (!isTerm(a) || !isTerm(b) || !withinBudget(facts)) {
         return Ok(false);
     }
-    if (equal && sameTerm(a, b)) {
+    if (sameTerm(a, b)) {
         return Ok(true);
     }
     var queried = Vector<Term>.create();
     queried.push(a)?;
     queried.push(b)?;
-    queried.push(d)?;
     let closure = buildClosure(context, facts, queried)?;
-    return Ok(closureAtMost(closure, a, b) && closureAtMost(closure, b, d));
+    return Ok(closureAtMost(closure, a, b) && closureAtMost(closure, b, a));
 }
 
 /// Whether a division, remainder, shift or narrowing conversion cannot panic (type-system.md §32.6): the divisor is at
@@ -1831,6 +2386,71 @@ fn operandHolds(
     return Ok(wideAtMost(min, bounds.min) && wideAtMost(bounds.max, max));
 }
 
+/// Whether `a op b`, an addition, subtraction or multiplication of type `t`, fits its type by the facts.
+fn resultFits(
+    c: borrow Checker,
+    context: borrow CheckContext,
+    state: borrow Vector<Fact>,
+    k: u32, // binaryIndex
+    a: Term,
+    b: Term,
+    t: u32,
+    leftType: u32,
+    rightType: u32,
+) -> Result<bool, AllocError> {
+    let range = integerRangeOf(c, t);
+    let min = range.min;
+    let max = range.max;
+    if (!withinBudget(state)) {
+        return Ok(false); // the check stays (optimisations.md §2.5's budget)
+    }
+    let sum = Term { kind: termSum(), value: wideZero() };
+    let unsignedSum = k == 13 && !c.types.info(t).signed && isTerm(a) && isTerm(b);
+    var facts = copyFacts(state)?;
+    if (unsignedSum) {
+        addFact(mut facts, definitionFact(sum, 13, a, b))?;
+    }
+    var queried = Vector<Term>.create();
+    if (isTerm(a)) {
+        queried.push(a)?;
+    }
+    if (isTerm(b)) {
+        queried.push(b)?;
+    }
+    if (unsignedSum) {
+        queried.push(sum)?;
+    }
+    let closure = buildClosure(context, facts, queried)?;
+    let ba = operandBounds(c, context, closure, a, leftType);
+    let bb = operandBounds(c, context, closure, b, rightType);
+    var fits = false;
+    if (k == 13) {
+        fits = wideAtMost(min, wideAdd(ba.min, bb.min)) && wideAtMost(wideAdd(ba.max, bb.max), max);
+    } else if (k == 14) {
+        fits = wideAtMost(min, wideSub(ba.min, bb.max)) && wideAtMost(wideSub(ba.max, bb.min), max);
+    } else {
+        // Two 64-bit bounds multiply to about 2^128, past Int128.
+        let bigMin = wideToBig(min)?;
+        let bigMax = wideToBig(max)?;
+        fits = true;
+        for (p in 0..4) {
+            let x = if (p < 2) ba.min else ba.max;
+            let y = if (p % 2 == 0) bb.min else bb.max;
+            let corner = BigInt.mul(wideToBig(x)?, wideToBig(y)?)?;
+            if (corner.compare(bigMin) < 0 || corner.compare(bigMax) > 0) {
+                fits = false;
+            }
+        }
+    }
+    if (fits) {
+        return Ok(true);
+    }
+    if (k == 14 && !c.types.info(t).signed && isTerm(a) && isTerm(b) && closureAtMost(closure, b, a)) {
+        return Ok(true); // b ≤ a
+    }
+    return Ok(unsignedSum && wideAtMost(closureUpper(context, closure, sum), max));
+}
+
 /// Whether a checked + - * or negation stays in its type's range (CannotOverflow, §3.3).
 fn cannotOverflow(
     c: borrow Checker,
@@ -1880,57 +2500,20 @@ fn cannotOverflow(
                     null => { return Ok(false); }
                 }
             }
-            if (!withinBudget(state)) {
-                return Ok(false); // the check stays (optimisations.md §2.5's budget)
-            }
+            let t = n.rvalueTypes[r as usize];
             let a = termOf(c, n, context, left);
             let b = termOf(c, n, context, right);
-            let t = n.rvalueTypes[r as usize];
-            let sum = Term { kind: termSum(), value: wideZero() };
-            let unsignedSum = k == 13 && !c.types.info(t).signed && isTerm(a) && isTerm(b);
-            var facts = copyFacts(state)?;
-            if (unsignedSum) {
-                addFact(mut facts, definitionFact(sum, 13, a, b))?;
-            }
-            var queried = Vector<Term>.create();
-            if (isTerm(a)) {
-                queried.push(a)?;
-            }
-            if (isTerm(b)) {
-                queried.push(b)?;
-            }
-            if (unsignedSum) {
-                queried.push(sum)?;
-            }
-            let closure = buildClosure(context, facts, queried)?;
-            let ba = operandBounds(c, context, closure, a, n.operandTypes[left as usize]);
-            let bb = operandBounds(c, context, closure, b, n.operandTypes[right as usize]);
-            var fits = false;
-            if (k == 13) {
-                fits = wideAtMost(min, wideAdd(ba.min, bb.min)) && wideAtMost(wideAdd(ba.max, bb.max), max);
-            } else if (k == 14) {
-                fits = wideAtMost(min, wideSub(ba.min, bb.max)) && wideAtMost(wideSub(ba.max, bb.min), max);
-            } else {
-                // Two 64-bit bounds multiply to about 2^128, past Int128.
-                let bigMin = wideToBig(min)?;
-                let bigMax = wideToBig(max)?;
-                fits = true;
-                for (p in 0..4) {
-                    let x = if (p < 2) ba.min else ba.max;
-                    let y = if (p % 2 == 0) bb.min else bb.max;
-                    let corner = BigInt.mul(wideToBig(x)?, wideToBig(y)?)?;
-                    if (corner.compare(bigMin) < 0 || corner.compare(bigMax) > 0) {
-                        fits = false;
-                    }
-                }
-            }
-            if (fits) {
-                return Ok(true);
-            }
-            if (k == 14 && !c.types.info(t).signed && isTerm(a) && isTerm(b) && closureAtMost(closure, b, a)) {
-                return Ok(true); // b ≤ a
-            }
-            return Ok(unsignedSum && wideAtMost(closureUpper(context, closure, sum), max));
+            return resultFits(
+                c,
+                context,
+                state,
+                k,
+                a,
+                b,
+                t,
+                n.operandTypes[left as usize],
+                n.operandTypes[right as usize],
+            );
         }
         _ => { return Ok(false); }
     }
@@ -2322,11 +2905,43 @@ fn buildClosure(
                         closure.atMost[k] = true;
                         changed = true;
                     }
+                    // And back, for `@neverPanics` alone: x < L gives i < t, x ≤ L gives i ≤ t.
+                    if (context.every) {
+                        changed = relateAs(mut closure, x, length, i2, t) || changed;
+                    }
+                }
+            }
+        }
+        if (context.every) {
+            for (p in 0..definitions.length) {
+                for (q in 0..definitions.length) {
+                    let d = definitions[p];
+                    let e = definitions[q];
+                    if (p == q || d.op != 14 || e.op != 14 || !sameClass(mut closure, d.a, e.a)) {
+                        continue;
+                    }
+                    // t = L - o, u = L - i: o ≤ u is o + i ≤ L is i ≤ t, and so for <.
+                    let o = findTerm(mut closure, d.b);
+                    let u = findTerm(mut closure, e.x);
+                    let i = findTerm(mut closure, e.b);
+                    let t = findTerm(mut closure, d.x);
+                    changed = relateAs(mut closure, o, u, i, t) || changed;
                 }
             }
         }
     }
     return Ok(closure);
+}
+
+/// What is known of the classes `a` and `b`, a < b or a ≤ b, holds of `x` and `y` too; true if that was not known.
+fn relateAs(closure: borrow mut FactClosure, a: u32, b: u32, x: u32, y: u32) -> bool {
+    let known = cell(closure, a, b);
+    let k = cell(closure, x, y);
+    let less = closure.below[known] && !closure.below[k];
+    let most = closure.atMost[known] && !closure.atMost[k];
+    closure.below[k] = closure.below[k] || less;
+    closure.atMost[k] = closure.atMost[k] || most || less;
+    return less || most;
 }
 
 /// One round of a ≤ b ≤ c, a < b ≤ c and a ≤ b < c over class representatives (Transitive); true if anything was added.
@@ -2464,13 +3079,23 @@ fn edgeFacts(
     flow: borrow ControlFlow,
     block: u32,
     state: borrow Vector<Fact>,
+    every: bool,
     targets: borrow mut Vector<u32>,
     states: borrow mut Vector<Vector<Fact>>,
 ) -> Result<void, AllocError> {
     let function = borrow n.functions[context.function as usize];
     match (n.terminators[function.blocks[block as usize].terminator as usize]) {
         NirTerminator.Branch(condition, then, otherwise) => {
-            let local = trackedLocalOperand(n, condition);
+            let own = requiresAt(n, context.function, then);
+            if (own != none() && (every || locatesRequires(c))) {
+                // The function's own `requires` holds after it (type-system.md §44.4). `@neverPanics` asks for no more than
+                // that, in every build, and takes what the condition says as facts. Else only a build that has checked it
+                // may use it: the way around the check, which the C of that build leaves out, is not one.
+                targets.push(blockIndexIn(flow, if (every) otherwise else then))?;
+                states.push(if (every) assumeClause(c, context, own, state)? else copyFacts(state)?)?;
+                return Ok();
+            }
+            let local = trackedOperand(n, context, condition);
             if (local != none() && context.values[local as usize]) {
                 if (then == otherwise) {
                     targets.push(blockIndexIn(flow, then))?;
@@ -2481,6 +3106,11 @@ fn edgeFacts(
                 addFact(mut thenFacts, knownFact(local, true))?;
                 var elseFacts = copyFacts(state)?;
                 addFact(mut elseFacts, knownFact(local, false))?;
+                if (every) {
+                    // In a form that a join keeps under another bool, as after `a && b`: a `requires` may ask for `a`.
+                    addFact(mut thenFacts, termFact(localTerm(local), true))?;
+                    addFact(mut elseFacts, termFact(localTerm(local), false))?;
+                }
                 for (f in state.view()) {
                     if (f.kind == factImplies() && f.local == local) {
                         if (f.when) {
@@ -2503,7 +3133,7 @@ fn edgeFacts(
     var okTarget = none();
     match (n.terminators[function.blocks[block as usize].terminator as usize]) {
         NirTerminator.Switch(value, cases, otherwise) => {
-            let local = trackedLocalOperand(n, value);
+            let local = trackedOperand(n, context, value);
             var promised = false;
             for (f in state.view()) {
                 if (f.kind == factOkImplies() && f.local == local) {

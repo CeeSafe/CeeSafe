@@ -20,7 +20,7 @@ struct Square {
 
 impl Shape for Square {
     fn area(borrow this) -> u32 => this.side * this.side; // error[N0374]
-    fn sides(borrow this) -> u32 => 4;
+    fn sides(borrow this) -> u32 => this.side;
 }
 
 @neverPanics

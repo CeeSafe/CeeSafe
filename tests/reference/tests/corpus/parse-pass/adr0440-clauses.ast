@@ -1,0 +1,10 @@
+(unit
+  (fn default half (params (n u32)) (returns u32) (requires (> n 0) "positive") (ensures (< result n))
+    (=> (/ n 2))
+  )
+  (fn default requires (params (ensures u32)) (returns u32)
+    (block
+      (return ensures)
+    )
+  )
+)

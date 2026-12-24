@@ -608,6 +608,7 @@ fn emitFlatBody(
                 NirTerminator.Branch(_, then, otherwise) => {
                     // `if (cfg("X"))`: C's preprocessor chooses the branch (ADR 0080 §3.3).
                     configuredBranch = true;
+                    endPendingLabel(e)?;
                     e.t("#if ")?;
                     appendCfgTest(mut e.buf, block.branchCfg.view())?;
                     e.emit()?;
@@ -1379,6 +1380,22 @@ fn emitBuiltin(
     };
     if (b == bfAssert()) {
         return Ok(); // the assertion held: its check is a branch before this (ADR 0075 §2.8)
+    }
+    if (b == bfPanicAt()) {
+        // A `requires` that fails, at its caller (ADR 0440 §2.2). A Location's path is a C string literal, which ends
+        // in a NUL, as the file names of `cee_loc` do.
+        let message = operandText(e, c, n, sources, f, n.at(arguments, 0))?;
+        let place = operandText(e, c, n, sources, f, n.at(arguments, 1))?;
+        e.t("    ceesafe_panic_text(")?;
+        e.b(message.view())?;
+        e.t(", (cee_loc){ (const char *)")?;
+        e.b(place.view())?;
+        e.t(".f_filePath.ptr, ")?;
+        e.b(place.view())?;
+        e.t(".f_lineNumber, ")?;
+        e.b(place.view())?;
+        e.t(".f_columnNumber });")?;
+        return e.emit();
     }
     if (b == bfPanic()) {
         let message = operandText(e, c, n, sources, f, n.at(arguments, 0))?;

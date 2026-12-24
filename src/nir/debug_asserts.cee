@@ -187,10 +187,18 @@ fn statementFinding(
     return found;
 }
 
-fn appendDebugAssertStart(message: borrow mut Vector<u8>) -> Result<void, AllocError> =>
+fn appendDebugAssertStart(kind: AssertionKind, message: borrow mut Vector<u8>) -> Result<void, AllocError> =>
     appendText(
         message,
-        "'debugAssert' must not change what exists before it, since release builds leave it out (ADR 0087 §2.5): this ",
+        match (kind) {
+            AssertionKind.Debug =>
+                "'debugAssert' must not change what exists before it, since release builds leave it out (ADR 0087 §2.5): this ",
+            AssertionKind.Requires =>
+                "a 'requires' must not change anything, since a build may leave it out (type-system.md §44.1): this ",
+            AssertionKind.Condition =>
+                "an 'invariant' must not change anything, since a build may leave it out (type-system.md §44.1): this ",
+            _ => "an 'ensures' must not change anything, since a build may leave it out (type-system.md §44.1): this ",
+        },
     );
 
 fn reportDebugAssert(
@@ -214,9 +222,10 @@ fn appendFinding(
     n: borrow NirProgram,
     function: u32,
     found: DebugFinding,
+    kind: AssertionKind,
     message: borrow mut Vector<u8>,
 ) -> Result<void, AllocError> {
-    appendDebugAssertStart(message)?;
+    appendDebugAssertStart(kind, message)?;
     appendText(
         message,
         if (found.what == 1) "assigns "
@@ -230,7 +239,11 @@ fn appendFinding(
     } else {
         appendText(message, "a value")?;
     }
-    return appendText(message, ", which exists before the call");
+    let isDebug = match (kind) {
+        AssertionKind.Debug => true,
+        _ => false,
+    };
+    return appendText(message, if (isDebug) ", which exists before the call" else ", which is not the clause's own");
 }
 
 /// N0360 for each `debugAssert` of NIR function `only` that moves a place declared before it, when the move checker
@@ -240,7 +253,7 @@ fn checkDebugAssertMoves(c: borrow mut Checker, n: borrow NirProgram, only: u32)
     for (index in 0..n.debugAsserts.length) {
         let d = n.debugAsserts[index];
         let function = d.function;
-        if (function != only) {
+        if (function != only || isInvariantKind(d.kind)) {
             continue;
         }
         var message = Vector<u8>.create();
@@ -255,7 +268,7 @@ fn checkDebugAssertMoves(c: borrow mut Checker, n: borrow NirProgram, only: u32)
                 let s = n.functions[function as usize].blocks[position].statements[i];
                 let found = statementFinding(c, n, d, n.functions[function as usize].locals, s);
                 if (found.what == 3) {
-                    appendFinding(c, n, function, found, mut message)?;
+                    appendFinding(c, n, function, found, d.kind, mut message)?;
                     break;
                 }
             }
@@ -267,16 +280,41 @@ fn checkDebugAssertMoves(c: borrow mut Checker, n: borrow NirProgram, only: u32)
     return Ok();
 }
 
+/// Whether NIR function `function` is an interface's method as the interface has it, `Self` opaque, with clauses to look
+/// at there (ADR 0440 §2.3): what one changes itself is reported there, implemented or not. What it calls through
+/// `Self` is known where a type implements the interface.
+fn checksAtInterface(c: borrow Checker, n: borrow NirProgram, function: u32) -> bool {
+    let syntax = c.hir.functions[n.functions[function as usize].source as usize].syntax;
+    return syntax != none() && (syntax as usize) < c.interfaceOfMethod.length &&
+        c.interfaceOfMethod[syntax as usize] != none();
+}
+
+/// Whether N0360 is reported at `d` already: at the interface, before a type's own version of the method.
+fn reportedChange(c: borrow Checker, d: NirDebugAssert) -> bool {
+    for (x in c.front.diagnostics.items.view()) {
+        if (x.code == debugAssertWrites() && x.file == d.file && x.start == d.span.start) {
+            return true;
+        }
+    }
+    return false;
+}
+
 /// N0360 for each `debugAssert` of a compiled function: its first refused operation.
 fn checkDebugAsserts(c: borrow mut Checker, n: borrow NirProgram, e: borrow mut Effects) -> Result<void, AllocError> {
     for (index in 0..n.debugAsserts.length) {
         let d = n.debugAsserts[index];
         let function = d.function;
-        if ((function as usize) >= n.functions.length || functionIsGeneric(c, n.functions[function as usize].source)) {
+        if ((function as usize) >= n.functions.length || isInvariantKind(d.kind)) {
+            continue; // what an invariant does is looked at in its own function
+        }
+        let generic = functionIsGeneric(c, n.functions[function as usize].source);
+        if ((generic && !checksAtInterface(c, n, function)) || reportedChange(c, d)) {
             continue; // generic code is checked in its instances
         }
-        e.current = function;
-        originsOf(c, n, e, function)?;
+        if (!generic) {
+            e.current = function;
+            originsOf(c, n, e, function)?;
+        }
         var message = Vector<u8>.create();
         let blockCount = n.functions[function as usize].blocks.length;
         for (position in 0..blockCount) {
@@ -292,15 +330,18 @@ fn checkDebugAsserts(c: borrow mut Checker, n: borrow NirProgram, e: borrow mut 
                 let s = n.functions[function as usize].blocks[position].statements[i];
                 let found = statementFinding(c, n, d, n.functions[function as usize].locals, s);
                 if (found.what != 0) {
-                    appendFinding(c, n, function, found, mut message)?;
+                    appendFinding(c, n, function, found, d.kind, mut message)?;
                     break;
+                }
+                if (generic) {
+                    continue;
                 }
                 var ops = Vector<EffectOp>.create();
                 statementOperations(c, n, e, s, mut ops)?;
                 writeOperations(c, n, e, s, mut ops)?;
                 for (op in ops.view()) {
                     if ((op.effects & writeEffect()) != 0) {
-                        appendDebugAssertStart(mut message)?;
+                        appendDebugAssertStart(d.kind, mut message)?;
                         explainOp(c, e, op, writeEffect(), mut message)?;
                         break;
                     }
@@ -313,11 +354,14 @@ fn checkDebugAsserts(c: borrow mut Checker, n: borrow NirProgram, e: borrow mut 
                 let terminator = n.functions[function as usize].blocks[position].terminator;
                 match (n.terminators[terminator as usize]) {
                     NirTerminator.Return(_) => {
-                        appendDebugAssertStart(mut message)?;
+                        if (isConditionKind(d.kind)) {
+                            continue; // the function's own end
+                        }
+                        appendDebugAssertStart(d.kind, mut message)?;
                         appendText(mut message, "leaves the function ('?' or 'return')")?;
                     }
                     NirTerminator.Exit(_) => {
-                        appendDebugAssertStart(mut message)?;
+                        appendDebugAssertStart(d.kind, mut message)?;
                         appendText(mut message, "exits the process")?;
                     }
                     _ => {}
@@ -328,7 +372,7 @@ fn checkDebugAsserts(c: borrow mut Checker, n: borrow NirProgram, e: borrow mut 
                 // `continue` would change the control flow when release builds leave it out.
                 for (target in n.functions[function as usize].blocks[position].successors.view()) {
                     if (target + 1 != d.firstBlock && (target < d.firstBlock || target >= d.endBlock)) {
-                        appendDebugAssertStart(mut message)?;
+                        appendDebugAssertStart(d.kind, mut message)?;
                         appendText(mut message, "leaves the assertion ('break' or 'continue')")?;
                         break;
                     }
@@ -338,6 +382,59 @@ fn checkDebugAsserts(c: borrow mut Checker, n: borrow NirProgram, e: borrow mut 
         if (message.length > 0) {
             reportDebugAssert(c, e, d, message)?;
         }
+    }
+    return Ok();
+}
+
+/// N0375 for a `requires` that reads what may change between a caller's test of it and the call (type-system.md §44.1,
+/// ADR 0441 §2.3): a `static mut`, or what is in a cell, an atomic or a lock, itself or through a function of its package
+/// that it calls.
+fn checkRequiresReads(c: borrow mut Checker, n: borrow NirProgram) -> Result<void, AllocError> {
+    var calls = noCallTable();
+    for (index in 0..n.debugAsserts.length) {
+        let d = n.debugAsserts[index];
+        if (!isRequiresKind(d.kind) || (d.function as usize) >= n.functions.length) {
+            continue;
+        }
+        let f = borrow n.functions[d.function as usize];
+        if (functionIsGeneric(c, f.source) && !checksAtInterface(c, n, d.function)) {
+            continue; // generic code is checked in its instances
+        }
+        if (calls.reads.length == 0) {
+            fillCallTable(c, n, mut calls)?;
+        }
+        let package = panicPackage(c, f.source);
+        var through = none();
+        var reads = false;
+        for (block in f.blocks.view()) {
+            if (block.id < d.firstBlock || block.id >= d.endBlock || reads) {
+                continue;
+            }
+            for (s in block.statements.view()) {
+                let callee = calledFunction(n, s);
+                if (!reads && callee != none() && mayRelyOn(c, calls, package, callee) &&
+                    (whatItReads(c, n, mut calls, callee)? & readsShared()) != 0) {
+                    reads = true;
+                    through = callee;
+                }
+            }
+            reads = reads || (blockReads(c, n, mut calls, package, f, block)? & readsShared()) != 0;
+        }
+        if (!reads) {
+            continue;
+        }
+        var message = Vector<u8>.create();
+        appendText(mut message, "a 'requires' says what a caller can test before the call, and ")?;
+        if (through != none()) {
+            appendQuotedName(mut message, c, c.hir.functions[through as usize].name)?;
+        } else {
+            appendText(mut message, "this")?;
+        }
+        appendText(
+            mut message,
+            " reads a 'static mut', a cell, an atomic or a lock, which may change in between (type-system.md §44.1): pass the value as an argument",
+        )?;
+        c.front.diagnostics.error(invalidClause(), d.file, d.span.start, d.span.end, message)?;
     }
     return Ok();
 }

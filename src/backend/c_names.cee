@@ -621,8 +621,12 @@ fn appendCFunctionName(c: borrow Checker, out: borrow mut Vector<u8>, function: 
         let genericMethod = f.typeArguments.count > 0;
         // A method of one name from several interfaces' impls names its interface (ADR 0229 §2.4): `ceeMI_`,
         // `ceeMGI_`, and the interface after the owner.
-        let viaInterface = sharedImplInterface(c, function);
-        if (viaInterface != none()) {
+        // A contract's shell (ADR 0440 §2.3) names its interface too, in families of its own: `ceeMC_`, `ceeMGC_`.
+        let shell = isShell(c, function);
+        let viaInterface = if (shell) c.interfaceOfMethod[f.syntax as usize] else sharedImplInterface(c, function);
+        if (shell) {
+            appendText(out, if (genericMethod) "ceeMGC_" else "ceeMC_")?;
+        } else if (viaInterface != none()) {
             appendText(out, if (genericMethod) "ceeMGI_" else "ceeMI_")?;
         } else {
             appendText(out, if (genericMethod) "ceeMG_" else "ceeM_")?;
@@ -998,6 +1002,16 @@ fn appendInterfaceMark(c: borrow Checker, out: borrow mut Vector<u8>, entryIndex
 fn isPackageSymbol(c: borrow Checker, symbol: u32) -> bool {
     let key = Word { value: symbol as u64 };
     return c.packageSymbols.find(borrow key) != null;
+}
+
+/// Is it the shell of an interface's method with clauses (ADR 0440 §2.3), or an instance of a generic one?
+fn isShell(c: borrow Checker, function: u32) -> bool {
+    let f = borrow c.hir.functions[function as usize];
+    if (f.shellOf != none() || f.genericEntry == none()) {
+        return f.shellOf != none();
+    }
+    let generic = c.genericFunctions[f.genericEntry as usize].generic;
+    return generic != none() && c.hir.functions[generic as usize].shellOf != none();
 }
 
 /// The interface whose name a method's C name carries (ADR 0229 §2.4): its impl's, when another interface's impl gives

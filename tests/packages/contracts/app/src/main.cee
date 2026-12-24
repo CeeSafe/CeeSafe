@@ -1,0 +1,21 @@
+import dep;
+
+fn main() {
+    let which = Process.argument(1) ?? "none";
+    let items = [5u32, 6];
+    var odd = 7u32; // no constant: N0376 is not what is tested here
+    let a = dep.half(8);
+    let b = dep.first(items[..]);
+    let c = dep.twice(3);
+    Console.writeLine($"{a} {b} {c}");
+    if (which == "half") {
+        let d = dep.half(odd);
+        Console.writeLine(d);
+    } else if (which == "first") {
+        let e = dep.first(items[2..]);
+        Console.writeLine(e);
+    } else if (which == "twice") {
+        let f = dep.twice(7);
+        Console.writeLine(f);
+    }
+}

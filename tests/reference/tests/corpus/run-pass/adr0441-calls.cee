@@ -1,0 +1,56 @@
+// ADR 0441 §2.2: a `@neverPanics` function indexes by what a call that only reads has shown.
+
+struct Ring {
+    items: Vector<u32>;
+    head: usize;
+
+    fn length(borrow this) -> usize => this.items.length;
+
+    fn isEmpty(borrow this) -> bool => this.items.length == 0;
+
+    fn first(borrow this) -> usize => this.head;
+
+    @neverPanics
+    fn at(borrow this, at: usize) -> u32 => if (at < this.length()) this.items[at] else 0;
+
+    @neverPanics
+    fn next(borrow mut this) -> u32? {
+        if (this.first() >= this.length()) {
+            return null;
+        }
+        let x = this.items[this.head];
+        this.head = this.head.saturatingAdd(1);
+        return Some(x);
+    }
+}
+
+fn size(s: Slice<u32>) -> usize => s.length;
+
+@neverPanics
+fn pick(s: Slice<u32>, at: usize) -> u32 => if (at < size(s)) s[at] else 99;
+
+fn sides() -> u32 => 4;
+
+/// A call that only returns a constant is the constant: the divisor is not zero.
+@neverPanics
+fn perSide(n: u32) -> u32 => n / sides();
+
+fn main() {
+    var r = Ring { items: Vector<u32>.create(), head: 0 };
+    Console.writeLine(r.isEmpty());
+    for (x in [3u32, 5, 8]) {
+        r.items.push(x)!;
+    }
+    Console.writeLine(r.at(0) + r.at(2) + r.at(3));
+    var t: u32 = 0;
+    while (true) {
+        t = t * 10 + (r.next() ?? { break; });
+    }
+    Console.writeLine(t);
+    Console.writeLine(pick(r.items.view(), 1) + pick(r.items.view(), 7) + perSide(9));
+}
+
+// expect-stdout: true
+// expect-stdout: 11
+// expect-stdout: 358
+// expect-stdout: 106

@@ -351,7 +351,7 @@ def run_test(runner, family, path, work):
         if interp:
             o = Outcome([], 0, "", "", {}, 0.0)
         else:
-            o = cmd(["build"] + options + runner.cflags() + inputs_flags + inputs + ["-o", exe])
+            o = cmd(["build"] + runner.cflags() + options + inputs_flags + inputs + ["-o", exe])
         if o.status != 0:
             problems.append(f"build failed (status {o.status}): {o.stderr.strip()[:500]}")
         else:

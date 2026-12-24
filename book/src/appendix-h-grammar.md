@@ -161,7 +161,7 @@ InterfaceDecl = 'interface' Identifier TypeParams? (':' Type ('+' Type)*)? '{' (
                                             (* M6b; §21; supertraits: ADR 0086 §2.6 *)
 InterfaceConst = 'const' Identifier ':' Type ('=' Expr)? ';'   (* ADR 0086 §2.4: the value is a default *)
 AssocTypeDecl = 'type' Identifier (':' Type ('+' Type)*)? ';'   (* ADR 0086 §2.5 *)
-MethodSig  = Attribute* 'fn' Identifier TypeParams? '(' ParamList? ')' ('->' Type)? (';' | FunctionBody)
+MethodSig  = Attribute* 'fn' Identifier TypeParams? '(' ParamList? ')' ('->' Type)? Clause* (';' | FunctionBody)
                                             (* attributes: M13 G2, `@effects`, `@neverPanics`, §37.3; a FunctionBody is a default, ADR 0086 §2.1 *)
 ImplDecl   = 'impl' TypeParams? Type 'for' Type '{' (Attribute* 'public'? FunctionDecl | ConstDecl | AssocTypeDef)* '}'
                                             (* M6b; §21; TypeParams: ADR 0054; attributes C7a; ConstDecl and
@@ -205,8 +205,9 @@ Visibility = 'public' | 'internal' | 'private'
 ### Functions
 
 ```text
-FunctionDecl = 'unsafe'? 'async'? 'fn' Identifier TypeParams? '(' ParamList? ')' ('->' Type)? FunctionBody
+FunctionDecl = 'unsafe'? 'async'? 'fn' Identifier TypeParams? '(' ParamList? ')' ('->' Type)? Clause* FunctionBody
                                             (* 'unsafe': M8a; 'async': L1, type-system.md §40, ADR 0031 *)
+Clause       = ('requires' | 'ensures') '(' Expr (',' Expr)? ')'   (* ADR 0440; type-system.md §44 *)
 ParamList    = (Receiver | Param) (',' Param)* ','?
 Receiver     = ('borrow' 'mut'?)? 'this'   (* M2a: by value; M2b: reference receivers *)
 Param        = Identifier ':' Type ('=' Expr)?   (* a default: ADR 0428, type-system.md §8 *)
@@ -220,9 +221,10 @@ Param        = Identifier ':' Type ('=' Expr)?   (* a default: ADR 0428, type-sy
 
 ```text
 StructDecl   = 'struct' Identifier TypeParams? '{' Member* '}'          (* M2a; TypeParams M6a *)
-Member       = Visibility? FieldDecl | Attribute* Visibility? FunctionDecl | Attribute* DropBlock   (* method attributes: C7a, type-system.md §32; a drop block's: `@neverPanics`, §32.6 *)
+Member       = Visibility? FieldDecl | Attribute* Visibility? FunctionDecl | Attribute* DropBlock | Invariant   (* method attributes: C7a, type-system.md §32; a drop block's: `@neverPanics`, §32.6 *)
              | Visibility? ConstDecl                                (* ADR 0074 §2.7: an associated constant, type-system.md §10 *)
 DropBlock    = 'drop' Block                (* M2c *)
+Invariant    = 'invariant' '(' Expr (',' Expr)? ')' ';'   (* ADR 0440; type-system.md §44.6 *)
 FieldDecl    = Identifier ':' Type ';'
 FunctionBody = Block | '=>' Expr ';'
 ```

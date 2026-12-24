@@ -30,6 +30,7 @@ fn shadowedMembers(
             ItemKind.Struct(s) => {
                 let st = front.ast.structs[s as usize];
                 shadowFunctions(front, dependencies, mut scope, st.functions)?;
+                shadowClauses(front, dependencies, mut scope, st.invariants)?;
                 shadowStmt(front, dependencies, mut scope, st.dropBlock)?;
             }
             ItemKind.Interface(functions, _) => { shadowFunctions(front, dependencies, mut scope, functions)?; }
@@ -75,6 +76,20 @@ fn shadowFunctions(
     return Ok();
 }
 
+fn shadowClauses(
+    front: borrow Frontend,
+    dependencies: borrow Vector<Vector<u8>>,
+    scope: borrow mut ShadowScope,
+    clauses: Range,
+) -> Result<void, AllocError> {
+    for (k in 0..clauses.count) {
+        let clause = front.ast.clauses[front.ast.at(clauses, k) as usize]; // ADR 0440
+        shadowExpr(front, dependencies, scope, clause.condition)?;
+        shadowExpr(front, dependencies, scope, clause.message)?;
+    }
+    return Ok();
+}
+
 fn shadowFunction(
     front: borrow Frontend,
     dependencies: borrow Vector<Vector<u8>>,
@@ -87,6 +102,7 @@ fn shadowFunction(
         let p = front.ast.parameters[front.ast.at(function.parameters, k) as usize];
         shadowBind(front, dependencies, scope, p.name)?;
     }
+    shadowClauses(front, dependencies, scope, function.clauses)?;
     shadowStmt(front, dependencies, scope, function.body)?;
     shadowExpr(front, dependencies, scope, function.expressionBody)?;
     scope.names.truncate(mark);

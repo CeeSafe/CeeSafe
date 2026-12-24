@@ -1,0 +1,99 @@
+// ADR 0441 §2.1, optimisations.md §2.3: a test on a field is a fact about it, so a `@neverPanics` method needs no copy
+// of the field in a local. Expected output by hand.
+
+struct Ring {
+    items: Vector<u32>;
+    head: usize;
+    level: u8;
+
+    @neverPanics
+    fn at(borrow this, at: usize) -> u32 => if (at < this.items.length) this.items[at] else 0;
+
+    /// A loop over a field, and a sum that wraps.
+    @neverPanics
+    fn sum(borrow this) -> u32 {
+        var t: u32 = 0;
+        for (i in 0..this.items.length) {
+            t = t.wrappingAdd(this.items[i]);
+        }
+        return t;
+    }
+
+    /// A cursor in one field over the items of another.
+    @neverPanics
+    fn next(borrow mut this) -> u32? {
+        if (this.head >= this.items.length) {
+            return null;
+        }
+        let item = this.items[this.head];
+        this.head += 1;
+        return Some(item);
+    }
+
+    /// A small number of a field, tested before the sum.
+    @neverPanics
+    fn raise(borrow mut this) {
+        if (this.level < 200) {
+            this.level += 50;
+        }
+    }
+
+    /// An element written: the vector's length is what it was.
+    @neverPanics
+    fn double(borrow mut this, at: usize) {
+        if (at < this.items.length) {
+            this.items[at] = this.items[at].wrappingMul(2);
+        }
+    }
+}
+
+struct Pair {
+    left: Ring;
+    right: Ring;
+}
+
+/// Two levels of fields, through a reference, and a vector that a reference lends.
+@neverPanics
+fn both(p: borrow Pair, extra: borrow Vector<u32>, at: usize) -> u32 {
+    if (at >= p.left.items.length || at >= p.right.items.length || at >= extra.length) {
+        return 0;
+    }
+    return p.left.items[at].wrappingAdd(p.right.items[at]).wrappingAdd(extra[at]);
+}
+
+fn ring(n: u32) -> Result<Ring, AllocError> {
+    var items = Vector<u32>.create();
+    for (k in 0..n) {
+        items.push(k + 1)?;
+    }
+    return Ok(Ring { items: items, head: 0, level: 160 });
+}
+
+fn main() {
+    var r = ring(4)!;
+    Console.writeLine(r.at(3)); // 4
+    Console.writeLine(r.at(4)); // 0
+    Console.writeLine(r.sum()); // 10
+    r.double(3);
+    r.double(4);
+    var t: u32 = 0;
+    while (true) {
+        t += r.next() ?? { break; };
+    }
+    Console.writeLine(t); // 14
+    r.raise();
+    r.raise();
+    Console.writeLine(r.level); // 210
+    let p = Pair { left: ring(2)!, right: ring(3)! };
+    let extra = ring(9)!;
+    Console.writeLine(both(p, extra.items, 1)); // 6
+    Console.writeLine(both(p, extra.items, 2)); // 0
+}
+
+// expect-stdout: 4
+// expect-stdout: 0
+// expect-stdout: 10
+// expect-stdout: 14
+// expect-stdout: 210
+// expect-stdout: 6
+// expect-stdout: 0

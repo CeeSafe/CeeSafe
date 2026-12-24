@@ -1,0 +1,198 @@
+// Parts of slices in functions held to `@neverPanics` (type-system.md §32.6, §44.4): `s[..high]`, a part's length, and a part
+// that is lent to be written: it leaves the slice's length as it is, and ends what a function read from the elements.
+@neverPanics
+fn upTo(s: Slice<u32>, mid: usize) -> usize {
+    if (mid <= s.length) {
+        return s[..mid].length;
+    }
+    return 0;
+}
+
+@neverPanics
+fn upToOf<T>(s: Slice<T>, mid: usize) -> usize {
+    if (mid <= s.length) {
+        return s[..mid].length;
+    }
+    return 0;
+}
+
+@neverPanics
+fn from<T>(s: Slice<T>, mid: usize) -> usize => if (mid <= s.length) s[mid..].length else 0;
+
+struct Two<region r, T> {
+    a: Slice<r, T>;
+    b: Slice<r, T>;
+}
+
+@neverPanics
+fn two<region r, T>(s: Slice<r, T>, mid: usize) -> Two<r, T>
+    requires (mid <= s.length)
+    => Two { a: s[..mid], b: s[mid..] };
+
+@neverPanics
+fn at(v: borrow mut Vector<u32>, i: usize) -> u32 => if (i < v.length) v[i] else 0;
+
+@neverPanics
+fn one(s: SliceMut<u8>, at: usize)
+    requires (s.length >= 2 && at <= s.length - 2)
+{
+    let tail = borrow mut s[at..];
+    tail[1] = 1;
+}
+
+@neverPanics
+fn part(s: SliceMut<u8>, at: usize)
+    requires (s.length >= 2 && at <= s.length - 2)
+{
+    let tail = borrow mut s[at..];
+    let n = tail[..2].length;
+}
+
+@neverPanics
+fn three(s: SliceMut<u8>)
+    requires (s.length >= 2)
+{
+    let w = borrow mut s[..2];
+    w[1] = 1;
+}
+
+@neverPanics
+fn four(s: SliceMut<u8>, at: usize)
+    requires (s.length >= 2 && at <= s.length - 2)
+{
+    let tail = borrow mut s[at..];
+    let w = borrow mut tail[..2];
+}
+
+@neverPanics
+fn a1(s: SliceMut<u8>, at: usize) -> u8
+    requires (s.length >= 2 && at <= s.length - 2)
+{
+    let tail = s[at..];
+    return tail[1];
+}
+
+@neverPanics
+fn a2(s: Slice<u8>, at: usize) -> u8
+    requires (s.length >= 2 && at <= s.length - 2)
+{
+    let tail = s[at..];
+    return tail[1];
+}
+
+@neverPanics
+fn a3(s: SliceMut<u8>, at: usize) -> u8
+    requires (s.length >= 2)
+    requires (at <= s.length - 2)
+{
+    let tail = borrow mut s[at..];
+    return tail[1];
+}
+
+@neverPanics
+fn a4(s: SliceMut<u8>, at: usize) -> u8
+    requires (s.length - at >= 2)
+{
+    let tail = borrow mut s[at..];
+    return tail[1];
+}
+
+@neverPanics
+fn shared(s: Slice<u8>, at: usize) -> u8 {
+    if (s.length >= 2 && at <= s.length - 2) {
+        let tail = s[at..];
+        return tail[1];
+    }
+    return 0;
+}
+
+@neverPanics
+fn sharedOfMut(s: SliceMut<u8>, at: usize) -> u8 {
+    if (s.length >= 2 && at <= s.length - 2) {
+        let tail = s[at..];
+        return tail[1];
+    }
+    return 0;
+}
+
+@neverPanics
+fn mutable(s: SliceMut<u8>, at: usize) -> u8 {
+    if (s.length >= 2 && at <= s.length - 2) {
+        let tail = borrow mut s[at..];
+        return tail[1];
+    }
+    return 0;
+}
+
+@neverPanics
+fn known(s: SliceMut<u8>, at: usize) -> u8 {
+    let n = s.length;
+    if (n >= 2 && at <= n - 2) {
+        let tail = borrow mut s[at..n];
+        return tail[1];
+    }
+    return 0;
+}
+
+fn small(s: Slice<u8>) -> bool => s.length > 0 && s[0] < 9;
+
+@neverPanics
+fn needs(s: Slice<u8>)
+    requires (small(s))
+{
+    let k = s.length.wrappingAdd(1);
+}
+
+@neverPanics
+fn kept(s: SliceMut<u8>) {
+    if (small(s)) {
+        needs(s);
+    }
+}
+
+@neverPanics
+fn writtenThrough(s: SliceMut<u8>) {
+    if (small(s)) {
+        let t = borrow mut s[..];
+        if (t.length > 0) {
+            t[0] = 200;
+        }
+        needs(s); // error[N0374]
+    }
+}
+
+@neverPanics
+fn writtenPart(s: SliceMut<u8>, k: usize) {
+    if (k <= s.length && small(s)) {
+        let t = borrow mut s[..k];
+        if (t.length > 0) {
+            t[0] = 200;
+        }
+        needs(s); // error[N0374]
+    }
+}
+
+@neverPanics
+fn upToAny(s: Slice<u32>, mid: usize) -> usize => s[..mid].length; // error[N0374]
+
+@neverPanics
+fn upToOther(s: Slice<u32>, q: Slice<u32>, mid: usize) -> usize => if (mid <= q.length) s[..mid].length else 0; // error[N0374]
+
+/// Room for two in `q` says nothing of `s`.
+@neverPanics
+fn roomInOther(s: Slice<u8>, q: Slice<u8>, at: usize) -> u16 {
+    if (s.length >= 2 && at <= q.length && q.length - at >= 2) {
+        return s.readBE<u16>(at); // error[N0374]
+    }
+    return 0;
+}
+
+@neverPanics
+fn roomInSame(s: Slice<u8>, at: usize) -> u16 {
+    if (at <= s.length && s.length - at >= 2) {
+        return s.readBE<u16>(at);
+    }
+    return 0;
+}
+
+fn main() {}

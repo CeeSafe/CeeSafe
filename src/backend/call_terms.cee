@@ -1,0 +1,969 @@
+// Calls as terms of the check elimination (optimisations.md §2.3, ADR 0441 §2.2): which functions only read what they are
+// given, so that a call has the same value until something it reads changes, and what a call in a function stands for: the
+// field or length that its callee returns, or a term of its own.
+
+// What a function reads, as bits: none for one whose result depends on its arguments and what they lend, and that
+// changes nothing.
+fn readsShared() -> u8 => 1; // it reads a `static mut`, a cell or an atomic, which may change between two calls
+fn readsOther() -> u8 => 2;  // it may do something else: write, allocate, call C or a closure, read through a pointer
+fn readsBeingAsked() -> u8 => 0xFE;
+fn readsUnknown() -> u8 => 0xFF;
+
+/// The bit of RecordedEffects.effects that says that a function only reads (ADR 0441 §2.2). No effect: the effect checker
+/// never sees it.
+fn onlyReadsMark() -> u32 => 16;
+
+/// What is known of the program's functions, filled as it is asked for.
+struct CallTable {
+    nirOf: Vector<u32>;     // by HIR function: its NIR function, or none
+    reads: Vector<u8>;      // by HIR function: its bits, or one of the last two
+    promised: Vector<bool>; // by Ast.functions: a `requires` of its own package calls it
+}
+
+fn noCallTable() -> CallTable =>
+    CallTable { nirOf: Vector<u32>.create(), reads: Vector<u8>.create(), promised: Vector<bool>.create() };
+
+/// An integer builtin, a float's, or one that only reads its arguments (src/hir/builtins.cee).
+fn isReadingBuiltin(b: u32) -> bool =>
+    b == bfVectorCapacity() || b == bfSlotMapContains() || b == bfSlotMapLength() || b == bfStringViewFromUtf8() ||
+        (b >= bfFloatBits() && b <= bfSaturatingMul()) || b == bfLayoutOf() || b == bfOffsetOf() ||
+        (b >= bfTargetIsX8664() && b <= bfTargetPointerBits()) || (b >= bfIntMin() && b <= bfIntByteSwap()) ||
+        b == bfVariantIndex() || b == bfIntMulHigh() || (b >= bfFloatExp() && b <= bfFloatCopySign()) ||
+        b == bfIntCarryingAdd() || b == bfIntBorrowingSub() || b == bfIntWideningMul() || b == bfIntCarryingMulAdd();
+
+fn fillCallTable(c: borrow Checker, n: borrow NirProgram, calls: borrow mut CallTable) -> Result<void, AllocError> {
+    growTo(mut calls.nirOf, c.hir.functions.length, none())?;
+    growTo(mut calls.reads, c.hir.functions.length, readsUnknown())?;
+    growTo(mut calls.promised, c.front.ast.functions.length, false)?;
+    for (k in 0..n.functions.length) {
+        if (n.functions[k].variant == 0) {
+            calls.nirOf[n.functions[k].source as usize] = truncate<u32>(k);
+        }
+    }
+    for (d in n.debugAsserts.view()) {
+        if (!isRequiresKind(d.kind) || (d.function as usize) >= n.functions.length) {
+            continue;
+        }
+        let f = borrow n.functions[d.function as usize];
+        for (block in f.blocks.view()) {
+            if (block.id < d.firstBlock || block.id >= d.endBlock) {
+                continue;
+            }
+            for (s in block.statements.view()) {
+                let callee = calledFunction(n, s);
+                if (callee != none() && c.hir.functions[callee as usize].syntax != none() &&
+                    panicPackage(c, callee) == panicPackage(c, f.source)) {
+                    calls.promised[c.hir.functions[callee as usize].syntax as usize] = true;
+                }
+            }
+        }
+    }
+    return Ok();
+}
+
+/// The value that a statement computes, or none.
+fn statementValue(n: borrow NirProgram, s: u32) -> u32 => match (n.statements[s as usize]) {
+    NirStatement.Assign(_, value) => value,
+    NirStatement.Eval(value) => value,
+    _ => none(),
+};
+
+fn calledFunction(n: borrow NirProgram, s: u32) -> u32 {
+    let r = statementValue(n, s);
+    if (r == none()) {
+        return none();
+    }
+    return match (n.rvalues[r as usize]) {
+        NirRvalue.Call(callee, _) => callee,
+        _ => none(),
+    };
+}
+
+/// Whether what `callee` does may decide what holds in a function of `package`: it is of the same package (the library is
+/// one), or a `requires` of its own package calls it, which holds it to the rule (ADR 0441 §2.2). Otherwise a change in a
+/// dependency's body, which no signature shows, could make a program stop compiling.
+fn mayRelyOn(c: borrow Checker, calls: borrow CallTable, package: u32, callee: u32) -> bool {
+    let of = panicPackage(c, callee);
+    if (package == none() - 2 || of == none() - 2) {
+        return false;
+    }
+    let syntax = c.hir.functions[callee as usize].syntax;
+    return of == package || (syntax != none() && calls.promised[syntax as usize]);
+}
+
+/// What `function` reads, for one that mayRelyOn it.
+fn whatItReads(
+    c: borrow Checker,
+    n: borrow NirProgram,
+    calls: borrow mut CallTable,
+    function: u32,
+) -> Result<u8, AllocError> {
+    if (calls.reads.length == 0) {
+        fillCallTable(c, n, calls)?;
+    }
+    let known = calls.reads[function as usize];
+    if (known == readsBeingAsked()) {
+        return Ok(readsOther()); // a cycle
+    }
+    if (known != readsUnknown()) {
+        return Ok(known);
+    }
+    let recorded = recordedEntryOf(c, function);
+    if (recorded != none()) {
+        // Its body is not here: its package's check said (ADR 0082 §2.7).
+        let only = (c.recordedEffects[recorded as usize].effects & onlyReadsMark()) != 0;
+        calls.reads[function as usize] = if (only) 0 else readsOther();
+        return Ok(calls.reads[function as usize]);
+    }
+    calls.reads[function as usize] = readsBeingAsked();
+    let found = bodyReads(c, n, calls, function)?;
+    calls.reads[function as usize] = found;
+    return Ok(found);
+}
+
+fn bodyReads(
+    c: borrow Checker,
+    n: borrow NirProgram,
+    calls: borrow mut CallTable,
+    function: u32,
+) -> Result<u8, AllocError> {
+    let h = borrow c.hir.functions[function as usize];
+    let k = calls.nirOf[function as usize];
+    if (h.isDynMethod || h.isClosure || h.syntax == none() || k == none() || isExternFunction(c, function) ||
+        isAsyncFunction(c, function) || functionRequires(c, function)) {
+        // One with a `requires` is given its caller's place in a build that checks it: a term in no build then.
+        return Ok(readsOther());
+    }
+    let f = borrow n.functions[k as usize];
+    var found: u8 = 0;
+    for (i in 0..f.locals.length) {
+        let t = f.locals[i].typ;
+        if ((i < f.parameterCount as usize && !c.types.isCopy(t)) || isCodeOrPointer(c, t)) {
+            found = found | readsOther(); // a `borrow mut` parameter, or a value that ends here
+        }
+    }
+    let package = panicPackage(c, function);
+    for (block in f.blocks.view()) {
+        found = found | blockReads(c, n, calls, package, f, block)?;
+    }
+    return Ok(found);
+}
+
+/// What the statements of a block of `f`, and its end, read or do.
+fn blockReads(
+    c: borrow Checker,
+    n: borrow NirProgram,
+    calls: borrow mut CallTable,
+    package: u32,
+    f: borrow NirFunction,
+    block: borrow NirBlock,
+) -> Result<u8, AllocError> {
+    var found: u8 = 0;
+    var accesses = Vector<Access>.create();
+    for (s in block.statements.view()) {
+        match (n.statements[s as usize]) {
+            NirStatement.Drop(_, _) | NirStatement.BoxFree(_, _) => { found = found | readsOther(); }
+            NirStatement.Assign(target, _) => {
+                found = found | typeReads(c, lentType(c, f.locals[placeLocal(n, target) as usize].typ));
+            }
+            _ => {}
+        }
+        let r = statementValue(n, s);
+        if (r != none()) {
+            found = found | rvalueReads(c, n, calls, package, r)?;
+        }
+        statementAccesses(n, s, mut accesses)?;
+    }
+    if (block.terminator != none()) {
+        match (n.terminators[block.terminator as usize]) {
+            NirTerminator.Exit(_) => { found = found | readsOther(); }
+            _ => {}
+        }
+        terminatorAccesses(n, block.terminator, mut accesses)?;
+    }
+    for (a in accesses.view()) {
+        found = found | placeReads(c, n, f.locals[a.place.local as usize].typ, a.place.projections);
+    }
+    return Ok(found);
+}
+
+/// Whether a value of type `t` is a raw pointer or code: a function, a closure, a `dyn` value.
+fn isCodeOrPointer(c: borrow Checker, t: u32) -> bool =>
+    c.types.is(t, TypeKind.RawPointer) || c.types.is(t, TypeKind.FunctionPointer) || c.types.is(t, TypeKind.Function) ||
+        c.types.is(lentType(c, t), TypeKind.Closure) || c.types.is(lentType(c, t), TypeKind.Dyn);
+
+/// What a reference lends, or the type itself.
+fn lentType(c: borrow Checker, t: u32) -> u32 =>
+    if (c.types.is(t, TypeKind.Reference)) c.types.info(t).pointee else t;
+
+/// Whether the library declares the struct. One that the compiler makes, a closure's captures, has no file.
+fn isLibraryStruct(c: borrow Checker, d: borrow StructDefinition) -> bool =>
+    d.file != none() && c.fileIsLibrary[d.file as usize];
+
+/// What reading a value of type `t`, or in one, is: of a cell, an atomic, a lock or a `Volatile`, a `StableVector` or an
+/// arena, all of which change behind shared references; of a union or a struct of C's, which C code may write.
+fn typeReads(c: borrow Checker, t: u32) -> u8 {
+    if (t == none()) {
+        return readsOther(); // what no one type says
+    }
+    match (c.types.info(t).kind) {
+        TypeKind.StableVector | TypeKind.Region | TypeKind.Resource | TypeKind.Thread => { return readsShared(); }
+        TypeKind.Struct => {}
+        _ => { return 0; }
+    }
+    let d = borrow c.types.structs[c.types.info(t).structDef as usize];
+    let ofLibrary = isLibraryStruct(c, d);
+    if (d.isInteriorMutable || (d.isThreadSafe && !c.types.isCopy(t)) || (ofLibrary && c.types.holdsRawCell(t)) ||
+        (ofLibrary && c.types.name(t).startsWith("Volatile<"))) {
+        return readsShared();
+    }
+    return if (d.isUnion || d.isImported) readsOther() else 0;
+}
+
+/// What reading the place does: each value it goes into, the last among them, and any raw pointer it goes through.
+fn placeReads(c: borrow Checker, n: borrow NirProgram, root: u32, projections: Range) -> u8 {
+    var t = root;
+    var found = typeReads(c, t);
+    for (k in 0..projections.count) {
+        let p = n.projections[(projections.start + k) as usize];
+        if (isNirDeref(p) && c.types.is(t, TypeKind.RawPointer)) {
+            found = found | readsOther();
+        }
+        t = applyNirProjection(c, t, p);
+        if (t == none()) {
+            return found | readsOther();
+        }
+        found = found | typeReads(c, t);
+    }
+    return found;
+}
+
+/// What computing the value reads or does, in a function of `package`.
+fn rvalueReads(
+    c: borrow Checker,
+    n: borrow NirProgram,
+    calls: borrow mut CallTable,
+    package: u32,
+    r: u32,
+) -> Result<u8, AllocError> {
+    match (n.rvalues[r as usize]) {
+        NirRvalue.Call(callee, _) => {
+            if (calls.reads.length == 0) {
+                fillCallTable(c, n, calls)?;
+            }
+            if (n.rvalueVariants[r as usize] != 0 || n.rvalueTasks[r as usize] != 0 ||
+                !mayRelyOn(c, calls, package, callee)) {
+                return Ok(readsOther());
+            }
+            return whatItReads(c, n, calls, callee);
+        }
+        NirRvalue.Builtin(b, _) => { return Ok(if (isReadingBuiltin(b)) 0 else readsOther()); }
+        NirRvalue.FunctionAddress(_) => { return Ok(readsOther()); }
+        NirRvalue.StaticAddress(s) => {
+            let d = c.hir.statics[s as usize];
+            return Ok(if (d.mutable) readsShared() else if (d.imported) readsOther() else typeReads(c, d.typ));
+        }
+        NirRvalue.Ref(mutable, _) => { return Ok(if (mutable) readsOther() else 0); }
+        NirRvalue.Slice(mutable, _, _, _) => { return Ok(if (mutable) readsOther() else 0); }
+        _ => { return Ok(0); }
+    }
+}
+
+// ---- What a call stands for ----
+
+/// The numbers and terms that a function's calls stand for, by their rvalues; made before the facts are.
+struct CallTerm {
+    rvalue: u32;
+    term: Term;
+    copies: Range;    // CheckContext.copies: what must hold where the call is
+    says: ClauseBool; // a `bool` one: the comparison that it returns, if it is one (for `@neverPanics` alone)
+}
+
+fn callTermBefore(a: borrow CallTerm, b: borrow CallTerm) -> i32 =>
+    if (a.rvalue < b.rvalue) -1 else if (a.rvalue > b.rvalue) 1 else 0;
+
+/// A temporary that an argument was put in, and the term it was made from: the call stands for its term only while the
+/// facts say that the two are equal, since an argument evaluated later may have changed what the first was read from.
+struct ArgumentCopy {
+    temporary: u32;
+    term: Term;
+}
+
+/// Finds what each call of the function stands for (ADR 0441 §2.2). One that gives a `bool` shows no index and no number to
+/// be in range, so only `@neverPanics` asks for it (`every`): what it would add to the facts costs a compile time.
+fn findCalls(
+    c: borrow Checker,
+    n: borrow NirProgram,
+    context: borrow mut CheckContext,
+    calls: borrow mut CallTable,
+    every: bool,
+) -> Result<void, AllocError> {
+    let function = borrow n.functions[context.function as usize];
+    let single = singleAssignments(n, context.function)?;
+    let mentioned = truncate<u32>(context.paths.length);
+    for (block in function.blocks.view()) {
+        for (s in block.statements.view()) {
+            match (n.statements[s as usize]) {
+                NirStatement.Assign(_, r) => {
+                    match (n.rvalues[r as usize]) {
+                        NirRvalue.Call(_, _) => {
+                            let t = n.rvalueTypes[r as usize];
+                            if (!c.types.is(t, TypeKind.Integer) && !(every && c.types.is(t, TypeKind.Bool))) {
+                                continue;
+                            }
+                            let start = truncate<u32>(context.copies.length);
+                            var says = unknownBool();
+                            let term = termOfCall(c, n, context, calls, single, r, 0, mut says)?;
+                            if (isTerm(term)) {
+                                let count = truncate<u32>(context.copies.length) - start;
+                                context.callTerms.push(
+                                    CallTerm {
+                                        rvalue: r,
+                                        term: term,
+                                        copies: Range { start: start, count: count },
+                                        says: if (every) says else unknownBool(),
+                                    },
+                                )?;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    if (every) {
+        findClauses(c, n, context, calls, single, false)?;
+    }
+    keepRepeatedCalls(context, mentioned)?;
+    // In the order of their rvalues, so that callFacts finds one by halving.
+    context.callTerms.sortBy(callTermBefore);
+    return Ok();
+}
+
+/// Leaves out each call whose term nothing else in the function names: one that is a term of its own and is made once, and
+/// one that is a path which only it reads. A fact about it could say nothing of anything else. The calls that are
+/// arguments of one that stays, stay. `mentioned` is how many paths the function names itself.
+fn keepRepeatedCalls(context: borrow mut CheckContext, mentioned: u32) -> Result<void, AllocError> {
+    var seen = Vector<u32>.create(); // by path or call: how often a call is it, 2 for more
+    growTo(mut seen, context.paths.length, 0u32)?;
+    for (call in context.callTerms.view()) {
+        let k = pathIndex(context, call.term);
+        if (k != none()) {
+            seen[k as usize] += if (k < mentioned) 2 else 1;
+        }
+    }
+    markAsked(context, mut seen);
+    for (call in context.callTerms.view()) {
+        if (call.says.kind == 2) {
+            markTerm(context, call.says.a, mut seen);
+            markTerm(context, call.says.b, mut seen);
+            for (i in 0..call.copies.count) {
+                markTerm(context, context.copies[(call.copies.start + i) as usize].term, mut seen);
+            }
+        }
+    }
+    var last = context.calls.length;
+    while (last > 0) {
+        last -= 1;
+        let k = context.calls[last] - context.localCount;
+        if (seen[k as usize] >= 2) {
+            let arguments = context.paths[k as usize].arguments;
+            for (i in 0..arguments.count) {
+                let of = pathIndex(context, context.callArguments[(arguments.start + i) as usize]);
+                if (of != none()) {
+                    seen[of as usize] = 2;
+                }
+            }
+        }
+    }
+    var live = Vector<u32>.create();
+    for (id in context.calls.view()) {
+        if (seen[(id - context.localCount) as usize] >= 2) {
+            live.push(id)?;
+        }
+    }
+    context.calls = live;
+    var kept = Vector<CallTerm>.create();
+    for (call in context.callTerms.view()) {
+        let k = pathIndex(context, call.term);
+        if (k == none() || seen[k as usize] >= 2) {
+            kept.push(call)?;
+        } else if (call.says.kind == 2) {
+            // The comparison is still what the call gives.
+            var left = call;
+            left.term = noTerm();
+            kept.push(left)?;
+        }
+    }
+    context.callTerms = kept;
+    if (context.callTerms.length == 0 && context.clauseSteps.length == 0) {
+        // Every path that was made here is unused: a function that has no other is analysed once, not twice (§2.5).
+        for (k in 0..context.firstPath.length) {
+            while (context.firstPath[k] != none() && context.firstPath[k] >= context.localCount + mentioned) {
+                context.firstPath[k] = pathOf(context, context.firstPath[k]).next;
+            }
+        }
+        context.paths.truncate(mentioned as usize);
+        return Ok();
+    }
+    // A path that was made for what is left out has no facts to end.
+    for (k in mentioned..truncate<u32>(context.paths.length)) {
+        let path = context.paths[k as usize];
+        if (path.callee != none() || seen[k as usize] >= 2) {
+            continue;
+        }
+        let id = context.localCount + k;
+        if (context.firstPath[path.root as usize] == id) {
+            context.firstPath[path.root as usize] = path.next;
+            continue;
+        }
+        var before = context.firstPath[path.root as usize];
+        while (pathOf(context, before).next != id) {
+            before = pathOf(context, before).next;
+        }
+        context.paths[(before - context.localCount) as usize].next = path.next;
+    }
+    return Ok();
+}
+
+/// The index in CheckContext.paths of the path or call that the term is, or whose length it is; none for another.
+fn pathIndex(context: borrow CheckContext, t: Term) -> u32 =>
+    if (isPathTerm(context, t)) truncate<u32>(t.value.lo) - context.localCount else none();
+
+/// By local, the rvalue of a temporary's one assignment; none for a local that is assigned more or less than once, in
+/// part, or lent to be changed, and for one the program names.
+fn singleAssignments(n: borrow NirProgram, f: u32) -> Result<Vector<u32>, AllocError> {
+    let function = borrow n.functions[f as usize];
+    var single = Vector<u32>.create();
+    var often = Vector<bool>.create();
+    for (k in 0..function.locals.length) {
+        single.push(none())?;
+        often.push(k < function.parameterCount as usize || function.locals[k].name != none())?;
+    }
+    for (block in function.blocks.view()) {
+        for (s in block.statements.view()) {
+            match (n.statements[s as usize]) {
+                NirStatement.Assign(target, r) => {
+                    let local = placeLocal(n, target) as usize;
+                    if (single[local] != none() || !placeIsLocal(n, target)) {
+                        often[local] = true;
+                    }
+                    single[local] = r;
+                    match (n.rvalues[r as usize]) {
+                        NirRvalue.Ref(mutable, place) => {
+                            if (mutable && !placeHasDeref(n, place)) {
+                                often[placeLocal(n, place) as usize] = true;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                NirStatement.Unpack(_, _, targets) => {
+                    for (k in 0..targets.count) {
+                        if (n.at(targets, k) != none()) {
+                            often[n.at(targets, k) as usize] = true;
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    for (k in 0..single.length) {
+        if (often[k]) {
+            single[k] = none();
+        }
+    }
+    return Ok(single);
+}
+
+/// How deep a call's arguments, and calls that a callee returns, are followed.
+fn callDepth() -> u32 => 4;
+
+/// What the call `r` stands for: the path, length or constant that its callee returns, or a term of its own; no term if
+/// the callee is another package's or does more than read, or an argument is no term.
+fn termOfCall(
+    c: borrow Checker,
+    n: borrow NirProgram,
+    context: borrow mut CheckContext,
+    calls: borrow mut CallTable,
+    single: borrow Vector<u32>,
+    r: u32,
+    depth: u32,
+    says: borrow mut ClauseBool,
+) -> Result<Term, AllocError> {
+    match (n.rvalues[r as usize]) {
+        NirRvalue.Call(callee, operands) => {
+            let package = panicPackage(c, n.functions[context.function as usize].source);
+            if (depth >= callDepth() || rvalueReads(c, n, calls, package, r)? != 0) {
+                return Ok(noTerm());
+            }
+            var arguments = Vector<Term>.create();
+            for (k in 0..operands.count) {
+                let a = argumentTerm(c, n, context, calls, single, n.at(operands, k), depth)?;
+                if (!isTerm(a)) {
+                    return Ok(noTerm());
+                }
+                arguments.push(a)?;
+            }
+            return calledTerm(c, n, context, calls, callee, arguments, 0, says);
+        }
+        _ => { return Ok(noTerm()); }
+    }
+}
+
+/// The term of `callee` called with these arguments: what it returns, if it does nothing else, or a term of its own.
+fn calledTerm(
+    c: borrow Checker,
+    n: borrow NirProgram,
+    context: borrow mut CheckContext,
+    calls: borrow mut CallTable,
+    callee: u32,
+    arguments: borrow Vector<Term>,
+    depth: u32,
+    says: borrow mut ClauseBool, // what a `bool` one returns, if that is a comparison of terms
+) -> Result<Term, AllocError> {
+    if (panicPackage(c, callee) == panicPackage(c, n.functions[context.function as usize].source)) {
+        let returned = returnedTerm(c, n, context, calls, callee, arguments, depth, says)?;
+        if (isTerm(returned)) {
+            return Ok(returned);
+        }
+    }
+    let t = c.hir.functions[callee as usize].returnType;
+    if (!c.types.is(t, TypeKind.Integer) && !c.types.is(t, TypeKind.Bool)) {
+        return Ok(noTerm());
+    }
+    return Ok(localTerm(internCall(c, context, callee, arguments, t)?));
+}
+
+/// An argument as a term: a constant, a value, or the local or path that a shared borrow lends. In both cases the term's
+/// number is the local's or path's: what the callee reads is what is there. No term for anything else.
+fn argumentTerm(
+    c: borrow Checker,
+    n: borrow NirProgram,
+    context: borrow mut CheckContext,
+    calls: borrow mut CallTable,
+    single: borrow Vector<u32>,
+    o: u32,
+    depth: u32,
+) -> Result<Term, AllocError> {
+    match (n.operands[o as usize]) {
+        NirOperand.Const(v) => { return Ok(constantTerm(wideOfIntValue(v))); }
+        NirOperand.Place(place, _) => {
+            let p = n.places[place as usize];
+            let t = n.operandTypes[o as usize];
+            if (p.projections.count > 0) {
+                // A value at a path: a number, a view.
+                let id = lentPath(c, n, context, single, p.local, p.projections, depth)?;
+                return Ok(if (id != none() && c.types.isCopy(t)) localTerm(id) else noTerm());
+            }
+            let made = single[p.local as usize];
+            if (made != none()) {
+                match (n.rvalues[made as usize]) {
+                    NirRvalue.Ref(mutable, lent) => {
+                        if (mutable) {
+                            return Ok(noTerm());
+                        }
+                        let of = n.places[lent as usize];
+                        let id = lentPath(c, n, context, single, of.local, of.projections, depth)?;
+                        return Ok(if (id != none()) localTerm(id) else noTerm());
+                    }
+                    NirRvalue.Use(from) => {
+                        if (c.types.is(t, TypeKind.Integer)) {
+                            let term = argumentTerm(c, n, context, calls, single, from, depth)?;
+                            return copied(context, p.local, term);
+                        }
+                    }
+                    NirRvalue.Length(of) => {
+                        let place2 = n.places[of as usize];
+                        let id = lentPath(c, n, context, single, place2.local, place2.projections, depth)?;
+                        if (id != none() && context.lengths[id as usize]) {
+                            return copied(context, p.local, lengthTerm(id));
+                        }
+                    }
+                    NirRvalue.Call(_, _) => {
+                        if (c.types.is(t, TypeKind.Integer)) {
+                            var said = unknownBool();
+                            let term = termOfCall(c, n, context, calls, single, made, depth + 1, mut said)?;
+                            return copied(context, p.local, term);
+                        }
+                        return Ok(noTerm());
+                    }
+                    _ => {}
+                }
+                return Ok(if (c.types.is(t, TypeKind.Integer)) localTerm(p.local) else noTerm());
+            }
+            if (c.types.is(t, TypeKind.Reference) && !hasValueTerm(c, t)) {
+                // A reference that the program names: what it lends.
+                return Ok(localTerm(internPath(c, context, p.local, true, noFields(), c.types.info(t).pointee)?));
+            }
+            return Ok(if (c.types.isCopy(t)) localTerm(p.local) else noTerm());
+        }
+        _ => { return Ok(noTerm()); }
+    }
+}
+
+fn noFields() -> Vector<u32> => Vector<u32>.create();
+
+/// `term`, noting that the temporary must still equal it where the call is; the temporary itself if there is no term.
+fn copied(context: borrow mut CheckContext, temporary: u32, term: Term) -> Result<Term, AllocError> {
+    if (!isTerm(term)) {
+        return Ok(localTerm(temporary));
+    }
+    if (!(term.kind == termLocal() && wideEqual(term.value, wideOfU64(temporary as u64)))) {
+        context.copies.push(ArgumentCopy { temporary: temporary, term: term })?;
+    }
+    return Ok(term);
+}
+
+/// The number of the local or path that the place is: fields from a local, from what a reference lends, or from what a
+/// temporary was made to lend. The text or elements of a vector there (`*v`) are the vector's number. None if the place
+/// goes on, or through what is no path (§2.3).
+fn lentPath(
+    c: borrow Checker,
+    n: borrow NirProgram,
+    context: borrow mut CheckContext,
+    single: borrow Vector<u32>,
+    root: u32,
+    projections: Range,
+    depth: u32,
+) -> Result<u32, AllocError> {
+    var from = root; // a local or path
+    var k: u32 = 0;
+    let rootType = context.types[root as usize];
+    if (c.types.is(rootType, TypeKind.Reference) && !hasValueTerm(c, rootType)) {
+        if (projections.count == 0 || !isNirDeref(n.projections[projections.start as usize])) {
+            return Ok(none()); // the reference itself is lent
+        }
+        k = 1;
+        let made = single[root as usize];
+        if (made == none()) {
+            from = internPath(c, context, root, true, noFields(), c.types.info(rootType).pointee)?;
+        } else {
+            match (n.rvalues[made as usize]) {
+                NirRvalue.Ref(mutable, lent) => {
+                    if (mutable || depth >= callDepth()) {
+                        return Ok(none());
+                    }
+                    let of = n.places[lent as usize];
+                    from = lentPath(c, n, context, single, of.local, of.projections, depth + 1)?;
+                }
+                _ => { return Ok(none()); }
+            }
+        }
+    }
+    return extendPath(c, n, context, from, Range { start: projections.start + k, count: projections.count - k });
+}
+
+/// The path `from` with the fields that the projections name after it; none if they are not all fields, but for a last
+/// one that reads through a vector, slice or view.
+fn extendPath(
+    c: borrow Checker,
+    n: borrow NirProgram,
+    context: borrow mut CheckContext,
+    from: u32,
+    projections: Range,
+) -> Result<u32, AllocError> {
+    if (from == none() || (isPathId(context, from) && pathOf(context, from).callee != none())) {
+        return Ok(none());
+    }
+    var root = from;
+    var deref = false;
+    var fields = Vector<u32>.create();
+    if (isPathId(context, from)) {
+        let path = pathOf(context, from);
+        root = path.root;
+        deref = path.deref;
+        for (k in 0..path.fields.count) {
+            fields.push(context.pathFields[(path.fields.start + k) as usize])?;
+        }
+    }
+    var t = context.types[from as usize];
+    for (k in 0..projections.count) {
+        let p = n.projections[(projections.start + k) as usize];
+        if (isNirDeref(p) && k + 1 == projections.count && hasLengthTerm(c, t)) {
+            break;
+        }
+        if (!isNirField(p) || !isPathStruct(c, t) || p.field == none() ||
+            c.types.fields[p.field as usize].unionGroup != none()) {
+            return Ok(none());
+        }
+        fields.push(p.field)?;
+        t = c.types.fields[p.field as usize].typ;
+    }
+    if (!deref && fields.length == 0) {
+        return Ok(root);
+    }
+    return internPath(c, context, root, deref, fields, t);
+}
+
+/// What `callee` returns if that is all it does: `=> this.items.length`, `=> this.head`, `=> 4`, `=> this.inner.size()`.
+fn returnedTerm(
+    c: borrow Checker,
+    n: borrow NirProgram,
+    context: borrow mut CheckContext,
+    calls: borrow mut CallTable,
+    callee: u32,
+    arguments: borrow Vector<Term>,
+    depth: u32,
+    says: borrow mut ClauseBool,
+) -> Result<Term, AllocError> {
+    let k = calls.nirOf[callee as usize];
+    if (k == none() || depth >= callDepth() || n.functions[k as usize].blocks.length != 1) {
+        return Ok(noTerm());
+    }
+    let f = borrow n.functions[k as usize];
+    var values = Vector<Term>.create(); // by the callee's local: what it holds, in the caller's terms
+    for (i in 0..f.locals.length) {
+        values.push(if (i < arguments.length) arguments[i] else noTerm())?;
+    }
+    if (f.parameterCount as usize != arguments.length) {
+        return Ok(noTerm());
+    }
+    var compared = none(); // the local that holds `comparison`
+    var comparison = unknownBool();
+    for (s in f.blocks[0].statements.view()) {
+        match (n.statements[s as usize]) {
+            NirStatement.StorageDead(_) => {}
+            NirStatement.Assign(target, r) => {
+                if (!placeIsLocal(n, target)) {
+                    return Ok(noTerm());
+                }
+                var value = noTerm();
+                match (n.rvalues[r as usize]) {
+                    NirRvalue.Binary(op, left, right) if (c.types.is(n.rvalueTypes[r as usize], TypeKind.Bool) &&
+                        c.types.is(n.operandTypes[left as usize], TypeKind.Integer)) => {
+                        let a = heldTerm(c, n, context, values, left)?;
+                        let b = heldTerm(c, n, context, values, right)?;
+                        if (!isTerm(a) || !isTerm(b)) {
+                            return Ok(noTerm());
+                        }
+                        comparison = comparisonBool(binaryIndex(op), a, b);
+                        compared = placeLocal(n, target);
+                        continue;
+                    }
+                    NirRvalue.Unary(op, o) if (compared != none() && bareOperandLocal(n, o) == compared) => {
+                        match (op) {
+                            UnaryOp.Not => {}
+                            _ => { return Ok(noTerm()); }
+                        }
+                        comparison = oppositeComparison(comparison);
+                        compared = placeLocal(n, target);
+                        continue;
+                    }
+                    NirRvalue.Use(o) if (compared != none() && bareOperandLocal(n, o) == compared) => {
+                        compared = placeLocal(n, target);
+                        continue;
+                    }
+                    NirRvalue.Use(o) => { value = heldTerm(c, n, context, values, o)?; }
+                    NirRvalue.Ref(mutable, place) => {
+                        let id = if (mutable) none() else heldPath(c, n, context, values, place)?;
+                        value = if (id != none()) localTerm(id) else noTerm();
+                    }
+                    NirRvalue.Length(place) => {
+                        let id = heldPath(c, n, context, values, place)?;
+                        value = if (id != none() && context.lengths[id as usize]) lengthTerm(id) else noTerm();
+                    }
+                    NirRvalue.Call(next, operands) => {
+                        var given = Vector<Term>.create();
+                        for (i in 0..operands.count) {
+                            let a = heldTerm(c, n, context, values, n.at(operands, i))?;
+                            if (!isTerm(a)) {
+                                return Ok(noTerm());
+                            }
+                            given.push(a)?;
+                        }
+                        var said = unknownBool();
+                        value = calledTerm(c, n, context, calls, next, given, depth + 1, mut said)?;
+                        if (said.kind == 2) {
+                            comparison = said;
+                            compared = placeLocal(n, target);
+                        }
+                    }
+                    _ => {}
+                }
+                if (!isTerm(value)) {
+                    return Ok(noTerm());
+                }
+                values[placeLocal(n, target) as usize] = value;
+            }
+            _ => { return Ok(noTerm()); }
+        }
+    }
+    match (n.terminators[f.blocks[0].terminator as usize]) {
+        NirTerminator.Return(o) => {
+            if (compared != none() && o != none() && bareOperandLocal(n, o) == compared) {
+                says = comparison;
+            }
+            return if (o == none()) Ok(noTerm()) else heldTerm(c, n, context, values, o);
+        }
+        _ => { return Ok(noTerm()); }
+    }
+}
+
+/// What an operand of the callee is in the caller's terms.
+fn heldTerm(
+    c: borrow Checker,
+    n: borrow NirProgram,
+    context: borrow mut CheckContext,
+    values: borrow Vector<Term>,
+    o: u32,
+) -> Result<Term, AllocError> {
+    match (n.operands[o as usize]) {
+        NirOperand.Const(v) => {
+            return Ok(
+                if (c.types.is(n.operandTypes[o as usize], TypeKind.Integer)) constantTerm(wideOfIntValue(v))
+                    else noTerm(),
+            );
+        }
+        NirOperand.Place(place, _) => {
+            if (placeIsLocal(n, place)) {
+                return Ok(values[placeLocal(n, place) as usize]);
+            }
+            let id = heldPath(c, n, context, values, place)?;
+            return Ok(if (id != none()) localTerm(id) else noTerm());
+        }
+        _ => { return Ok(noTerm()); }
+    }
+}
+
+/// The caller's number of a place of the callee; none if it is no local or path there.
+fn heldPath(
+    c: borrow Checker,
+    n: borrow NirProgram,
+    context: borrow mut CheckContext,
+    values: borrow Vector<Term>,
+    place: u32,
+) -> Result<u32, AllocError> {
+    let p = n.places[place as usize];
+    let held = values[p.local as usize];
+    if (!isTerm(held) || held.kind != termLocal()) {
+        return Ok(none());
+    }
+    let id = truncate<u32>(held.value.lo);
+    var k: u32 = 0;
+    // The parameter is a reference to what the caller's number names, and the place reads through it.
+    if (p.projections.count > 0 && isNirDeref(n.projections[p.projections.start as usize]) &&
+        !hasLengthTerm(c, context.types[id as usize])) {
+        k = 1;
+    }
+    return extendPath(c, n, context, id, Range { start: p.projections.start + k, count: p.projections.count - k });
+}
+
+/// The number of the call as a term of its own, made if the function has not made it.
+fn internCall(
+    c: borrow Checker,
+    context: borrow mut CheckContext,
+    callee: u32,
+    arguments: borrow Vector<Term>,
+    t: u32,
+) -> Result<u32, AllocError> {
+    for (id in context.calls.view()) {
+        let call = pathOf(context, id);
+        var same = call.callee == callee && call.arguments.count as usize == arguments.length;
+        for (k in 0..arguments.length) {
+            same = same && sameTerm(context.callArguments[call.arguments.start as usize + k], arguments[k]);
+        }
+        if (same) {
+            return Ok(id);
+        }
+    }
+    let id = context.localCount + truncate<u32>(context.paths.length);
+    let start = truncate<u32>(context.callArguments.length);
+    context.callArguments.extend(arguments.view())?;
+    context.paths.push(
+        CheckPath {
+            root: none(),
+            deref: false,
+            fields: emptyRange(),
+            next: none(),
+            callee: callee,
+            arguments: Range { start: start, count: truncate<u32>(arguments.length) },
+        },
+    )?;
+    context.calls.push(id)?;
+    addTracked(c, context, t)?;
+    return Ok(id);
+}
+
+/// Whether the facts say that each temporary still equals the term that it was made from.
+fn copiesHold(context: borrow CheckContext, copies: Range, state: borrow Vector<Fact>) -> bool {
+    for (k in 0..copies.count) {
+        let copy = context.copies[(copies.start + k) as usize];
+        let temporary = localTerm(copy.temporary);
+        if (!hasFact(state, compareFact(relationEqual(), temporary, copy.term)) &&
+            !hasFact(state, compareFact(relationEqual(), copy.term, temporary))) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/// The facts of `x = f(…)`: x equals what the call stands for, if each argument that was put in a temporary still equals
+/// what it was made from. For a `bool`, what is known of the term is known of x, and either edge of a test of x says what
+/// the term is: 1 or 0.
+fn callFacts(
+    c: borrow Checker,
+    n: borrow NirProgram,
+    context: borrow CheckContext,
+    x: u32,
+    r: u32,
+    state: borrow Vector<Fact>,
+    facts: borrow mut Vector<Fact>,
+) -> Result<void, AllocError> {
+    var low: usize = 0;
+    var high = context.callTerms.length;
+    while (low < high) {
+        let middle = low + (high - low) / 2;
+        if (context.callTerms[middle].rvalue < r) {
+            low = middle + 1;
+        } else {
+            high = middle;
+        }
+    }
+    if (low >= context.callTerms.length || context.callTerms[low].rvalue != r) {
+        return Ok();
+    }
+    let call = context.callTerms[low];
+    let of = call.term;
+    if (!copiesHold(context, call.copies, state)) {
+        return Ok();
+    }
+    if (c.types.is(context.types[x as usize], TypeKind.Integer)) {
+        return facts.push(compareFact(relationEqual(), localTerm(x), of));
+    }
+    if (call.says.kind == 2) {
+        for (value in [false, true]) {
+            facts.push(impliesFact(x, value, comparisonFact(call.says, value)))?;
+        }
+    }
+    if (of.kind != termLocal()) {
+        return Ok();
+    }
+    let id = truncate<u32>(of.value.lo);
+    for (value in [false, true]) {
+        let is = compareFact(relationEqual(), of, constantTerm(wideOfU64(if (value) 1 else 0)));
+        facts.push(impliesFact(x, value, is))?;
+        if (hasFact(state, knownFact(id, value)) || hasFact(state, is)) {
+            facts.push(knownFact(x, value))?;
+        }
+    }
+    return Ok();
+}
+
+/// Whether the fact names a call that an assignment to `target` ends: `n = f(n)` says nothing of the new `f(n)`.
+fn endsCallOf(c: borrow Checker, n: borrow NirProgram, context: borrow CheckContext, f: Fact, target: u32) -> bool {
+    if (context.calls.length == 0) {
+        return false;
+    }
+    for (t in [f.x, f.a, f.b]) {
+        let k = pathIndex(context, t);
+        if (k != none() && context.paths[k as usize].callee != none() &&
+            placeEndsCall(c, n, context, context.localCount + k, target, false)) {
+            return true;
+        }
+    }
+    return false;
+}

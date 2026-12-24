@@ -1,0 +1,37 @@
+// A clause changes nothing (type-system.md §44.1): N0360, by `debugAssert`'s rules (§8).
+struct Counter {
+    n: u32;
+
+    fn bump(borrow mut this) -> u32 {
+        this.n += 1;
+        return this.n;
+    }
+
+    fn put(borrow mut this)
+        ensures (this.bump() > 0) // error[N0360]
+    {
+        this.n = 1;
+    }
+}
+
+fn say() -> bool {
+    Console.writeLine("x");
+    return true;
+}
+
+fn loud(n: u32)
+    requires (say()) // error[N0360]
+{}
+
+fn taken(v: Vector<u32>) -> usize
+    ensures (eat(result, v) > 0) // error[N0360]
+    => v.length;
+
+fn eat(n: usize, v: Vector<u32>) -> usize => n + v.length;
+
+fn main() {
+    var c = Counter { n: 1 };
+    c.put();
+    loud(1);
+    let n = taken(Vector<u32>.create());
+}

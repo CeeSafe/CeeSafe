@@ -1527,7 +1527,8 @@ names below then become library items with the same meaning.
   the end; `d.getMut(i)`, on a `SliceMut<T>`, an array that is a mutable place or a vector, a `(borrow mut T)?`; and
   `s.range(low, high)` a `Slice<T>?`, `s[low..high]` or `null` unless `low ≤ high ≤ s.length`. None panics. They are
   lib/core code (`SliceAccess<T>`). A vector has them as its elements' slice does. On a `StringView` or `String`,
-  `v.get(i)` is a `u8?`, the byte at `i`. As with every built-in method, a plain call means these where a program's own
+  `v.get(i)` is a `u8?`, the byte at `i`, and `v.range(low, high)` a `StringView?` (ADR 0441 §2.4): `v[low..high]`, or
+  `null` unless `low ≤ high ≤ v.length` and neither end is inside a character. As with every built-in method, a plain call means these where a program's own
   interface gives a vector or slice a method of the same name (§37); a qualified call names that one.
 
 ### 17.1 Types
@@ -2677,7 +2678,7 @@ fn main() {
   - `s[lo..hi]` (any bound may be omitted) is a `StringView` of bytes `lo` up to `hi`. Besides the
     range check of §16.3, both bounds must fall on character boundaries (not inside a UTF-8
     multi-byte sequence). Otherwise it **panics** with "string slice not on a character
-    boundary";
+    boundary". `s.range(lo, hi)` is the same as an optional, `null` where this panics (§16.5);
   - `==` and `!=` compare the bytes; so do they between a `String` and a `StringView`, in either order and with a
     string literal (`name == "abc"`, `"abc" == name`), reading the string's text as `name.view()` does (ADR 0251
     §2.6);
@@ -3064,8 +3065,8 @@ fn main() -> i32 {
   - `s.clear()`, `s.length` (bytes), `s.capacity`;
   - `s.truncate(length)` and `s.popChar()` (ADR 0426; lib/core's `ShortenText`, for a string of each allocator):
     `truncate` keeps the first `length` bytes (all of them if there are no more) and panics with "string truncated
-    not on a character boundary" when `length` falls inside a character's encoding; `popChar` removes the last
-    character and returns it (`u32?`, null for an empty string). Neither allocates, and the capacity stays;
+    not on a character boundary" when `length` falls inside a character's encoding, which `s.canTruncate(length)` tells (ADR 0440 §12); `popChar` removes
+    the last character and returns it (`u32?`, null for an empty string). Neither allocates, and the capacity stays;
   - `s.view()`: the text as a `StringView`, a loan of `s`; a `String` argument for a `StringView`
     parameter is borrowed the same way;
   - read-only access as for a view: `s[i]` (`u8`), `s[lo..hi]` (a `StringView`, boundary-checked),
@@ -6805,7 +6806,7 @@ fn digit(b: u8) -> u32? {
 
   | Operation | Does not count when |
   |---|---|
-  | an index `a[i]` (§16.3), and those `swap`, `insert`, `remove` and `swapRemove` check | optimisations.md §2 shows `i < length` |
+  | an index `a[i]` (§16.3), and those `swap` checks | optimisations.md §2 shows `i < length` |
   | a slice `a[lo..hi]` (§16.3) | the same facts show `lo ≤ hi ≤ length`; of text (§23.1), its ends must be boundaries too, by optimisations.md §2.9 |
   | `copyFrom` (§16.5) | the same facts show the lengths equal |
   | integer `+`, `-`, `*` and negation (§6) | optimisations.md §3 shows that it cannot overflow |
@@ -6814,7 +6815,7 @@ fn digit(b: u8) -> u32? {
   | `as` to an integer that is narrower on a 32-bit target (ADR 0192) | the value's bounds fit |
   | `truncate` of a float to an integer (§35.5); `abs` of a signed integer | never |
   | `e!` (§17, §22), and the implicit one of `out-of-memory = "panic"` (ADR 0261) | never; the unwrap inside `o ?? x` and `o == p` is after its own test and does not count |
-  | `panic(…)`, `assert(…)` | never. `debugAssert` does not count: release builds leave it out |
+  | `panic(…)`, `assert(…)` | never. `debugAssert` does not count: release builds leave it out. Nor does the function's own `ensures`; its own `requires` counts as held (§44.4) |
   | a scratch frame (§19.6), a vector's `setLength`, a `RefCell`'s borrow that is checked at the call (§41.3) | never |
   | an enum value from C (§28.5): the result of a C function, a parameter of an `@export` or `@callback` function | never |
   | `Async.run`, `Async.runWorkers` (§40.4), which stop a program whose every task is parked | never |
@@ -6832,6 +6833,8 @@ fn digit(b: u8) -> u32? {
   - A call through a closure or function value may panic, unless its type has `@neverPanics` (§36.3), it is a literal
     known there, or it is the function's own `@effectsOf` parameter (§32.5), whose calls are its caller's. One through
     `dyn` may panic unless the interface's method has the attribute (§37.3).
+  - A call of a function with a `requires` (§44) may panic unless what holds before the call shows each of them, in every
+    build, checked there or not (§44.4).
   - What `@derive` writes (§28.1) is looked into in every package, like a function of the caller's own: it has no author
     who could promise anything, and it calls what its fields' types have.
 - **Generic functions** are held to their own operations, once, in the generic version. What one does through a type
@@ -9379,7 +9382,7 @@ fn main() {
   closure that calls one passes the location of that call. An interface method may carry `@tracksCaller`: a call of
   it, directly, through `dyn` or through a bound, passes the call's location, and every impl must carry it too
   (**N0290**, with a fix). An impl method may carry it only if its interface method does (**N0290**): a call through
-  the interface would pass none.
+  the interface would pass none. A type's own method that an impl adopts (§21.1) is held to both, at the impl.
 - **Async.** An `async fn` may carry it: the location is an argument of the task like any other.
 - **`functionName(f)`**, where `f` is a function's name written at the call — a function of the package (`prune`), a
   dependency's (`httpserver.serve`), a generic function (`identity`, or `identity<i32>`) or a struct's or enum's
@@ -9390,3 +9393,163 @@ fn main() {
 Diagnostics: N0411 (an `impl Any` in a program), N0412 (`typeId` of a type that holds loans); N0290 (`@tracksCaller`
 in a wrong place, `Location.caller()` outside a `@tracksCaller` function, an impl and its interface method that
 disagree on it), N0298 (`functionName` of a value).
+
+## 44. Contracts: `requires`, `ensures` and `invariant` (ADR 0440)
+
+A function says what must hold when it is called and what holds when it returns, in its signature, where a caller, the
+documentation and the tools read it. Tests check it. **No clause is ever trusted for memory safety**: a build that
+does not check a clause keeps every check it had.
+
+```ceesafe
+struct Ring {
+    items: Vector<u32>;
+
+    fn length(borrow this) -> usize => this.items.length;
+
+    /// The element `at` places after the first.
+    fn at(borrow this, at: usize) -> u32
+        requires (at < this.length(), "past the last element")
+        ensures (result == this.items[at])
+    {
+        return this.items[at];
+    }
+
+    fn add(borrow mut this, value: u32)
+        ensures (this.length() == old(this.length()) + 1)
+    {
+        this.items.push(value)!;
+    }
+}
+```
+
+### 44.1 Clauses
+
+- **`requires (c)`** and **`ensures (c)`** stand between a function's result type (or its parameters) and its body, any
+  number of each, every `requires` first (**N0375**). `c` is a `bool`. **`requires (c, "text")`** adds a message, a
+  string literal, which a failure shows after the condition.
+- **Where.** On a function or a method, `async` ones among them. Not on a function of an `extern "C"` block, an
+  `@export`, `@callback`, `@test` or `@constant` function or `main`, whose caller or body knows no clause. An
+  interface's method may have them (§44.5). An impl's method, or a type's own that an impl adopts (§21.1), may have an `ensures` but not a
+  `requires`: a caller through the interface could not know it. Each is **N0375**.
+- **A condition changes nothing.** It is held to what `debugAssert`'s arguments are (§8, **N0360**): it may read,
+  allocate, and change its own locals.
+- **What it names.** An `ensures` sees what the function's body does before its first statement. A `requires` names only
+  what a caller may, so that a caller can test it first: on a public function of a public type, public items, methods
+  and fields; on one the whole package sees, nothing that is private to its file; on a private one, anything. Else it
+  is **N0375** at the name.
+- **What a `requires` reads.** Nothing that may change between a caller's test and the call: a `static mut`, or what is in a
+  cell, an atomic, a lock, a `StableVector` or an arena, whether it reads that itself or through functions of its package
+  that it calls (**N0375** at the clause; ADR 0441 §2.3). Pass the value as an argument.
+
+### 44.2 `result` and `old`
+
+- In an `ensures`, **`result`** is the value the function returns, a local that cannot be assigned or moved. A function
+  that returns nothing has none (N0200). A parameter of that name is N0375.
+- **`old(e)`**, in an `ensures` and not in a closure there, is `e` as it was when the function was called, after its
+  `requires` were checked. It sees the parameters, and neither `result` nor what the clause itself binds (N0200). Its
+  type must be Copy and hold no loans (N0375): keep what the condition compares.
+- The parameters are what they are when the function returns. One the body has moved is gone (N0250), and a `borrow mut`
+  one holds what the body left there.
+
+### 44.3 When they are checked
+
+- **`ceesafec test`, the interpreter and `build -g`** check every clause; `--no-debug-assertions` turns that off, and
+  `--debug-assertions` turns it on in any build. A `build` without either checks none, unless the root package's manifest
+  says `contracts = "requires"` (tooling.md §4.1): then it checks each `requires`, in every package.
+- **A `requires`** is checked when the function is called, after the arguments are evaluated, in the order written. If it
+  is false the program panics **at the call**: `'Ring.at' requires (at < this.length()): past the last element at
+  src/main.cee:12:9`. The function gets that place as a `@tracksCaller` one does (§43.5), by a hidden parameter that only
+  a build that checks has. So a function with a `requires` named as a value reports where the value was made. The call
+  is the one written, also in a function with a `requires` of its own; a `@tracksCaller` function passes its caller's on.
+- **An `ensures`** is checked wherever the function returns, by `return`, by `?` or at its end: after the result is made,
+  and before what the function owns is dropped and its deferred statements run. If it is false the program panics at
+  the clause.
+- **An `async fn`** checks its `requires` when its task starts. A call of one runs nothing before that, and is a task that
+  can be neither stored nor passed on (§40.1), so nothing comes between the two.
+
+### 44.4 What is shown, not run
+
+- **Constants.** A call whose constant arguments make a `requires` false, whatever the others are, is **N0376**, in a branch
+  that is never taken too: `half(n, 0)` where `half` has `requires (by != 0)`. A constant is a literal, a `const` or what
+  those compute, not a local. An instance of a generic function is not looked at, its generic version is.
+- **In a `@neverPanics` function** (§32.6) a call of one with a `requires` is **N0374** unless each such clause is shown to
+  hold there. That is so in every build, checked or not, so that the build does not decide what is accepted.
+- **How it is shown.** The clause is read with what the call is given in the place of the parameters, and followed with the
+  facts of optimisations.md §2 and §3 that hold before the call. Each `&&`, `||`, `!` and `if` in it that the facts decide
+  goes one way, any other both, with what it says as a fact. The clause is shown if no way through it is false, and
+  nothing on a way can panic: `at + n <= s.length` needs an `at + n` that fits. So it is shown by the same test in the
+  caller, also in parts (`if (a) { if (b)`), turned round (`if (!c) { return; }`) or by one that says more.
+- **What it can be about**: integers, `bool`s, the lengths of slices, text and vectors, their fields and paths of fields, and
+  calls that only read (optimisations.md §2.3, Calls). A function of the same package whose body is `=> e`, with `e` a
+  comparison of those or `!` of such a call, is that comparison: `if (!p.isEmpty())` shows `requires (this.length() > 0)`.
+  Nothing else is followed: a float, an element, a `match`, a closure. What an argument lends as `mut` is what it was
+  before the call.
+- **A change ends it**: an assignment, a `borrow mut` argument or a method that may write what the test read. An `ensures`
+  shows nothing: after `r.put(0, x)` nothing is known about `r.length()`.
+- **The function's own `requires`** counts as a fact in its body, for this alone: `requires (at < items.length)` shows
+  `items[at]`. The promise then reads: it does not panic if what it requires holds. Its `ensures` and its struct's
+  invariants do not count, as `debugAssert` does not.
+- **Never shown** are the `requires` of an interface's method, by any call of it or of an impl's (§44.5), and those of an
+  `async` function. A function with a `requires`, given where a type has the bound, is N0374 too: its caller sees no clause.
+- **The library's functions say what they require** in the same way: `s.splitAt(mid)`, `s.copyWithin(from, to, count)`, the
+  fixed-width readers and writers of §16.5, `v.insert(at, x)`, `v.remove(at)`, `v.swapRemove(at)` and a string's
+  `truncate`. Those that check at the program's line in every build (§16.3) still do; for `@neverPanics` the clause is what
+  is asked for. Room for `n` elements from `at` may be written `at + n <= s.length`,
+  `s.length >= n && at <= s.length - n` or `at <= s.length && s.length - at >= n`: each shows the others.
+- **No clause is trusted for memory safety.** In a build that checks each `requires`, one that has been checked removes what
+  it shows of the body's bounds and overflow checks. In every other build all of them stay, and a wrong call panics at the
+  index or the operator.
+
+### 44.5 Interfaces
+
+- **The clauses of an interface's method hold for every impl**, and are checked for a call through a bound, through
+  `dyn`, by `I.m(x)` or on a value of the type. The impl's method is what runs between them; the parameters have the
+  names that the interface gives them.
+- **A type's own method that an impl adopts** (§21.1) is the interface's method for a call through the interface. A call
+  of it on a value is a call of the type's method, and checks only that one's clauses.
+- **They are checked once at the interface**, implemented or not, as a default is: with `Self` opaque, they may name what
+  the interface and its supertraits have. A condition that calls a method of `Self` is held to §44.1's rule for each type
+  too, at the clause: the impl's method may write where another's does not (N0360).
+- **A parameter that the method takes by value** is the impl's: an `ensures` cannot name it (N0250), and `old` can.
+- **An impl's method** may have an `ensures` of its own, checked first. It has no `requires` (§44.1).
+- **A default** with clauses is a function like any other, and so is the copy of it that an impl inherits.
+
+### 44.6 Invariants
+
+```ceesafe
+struct Queue {
+    items: Vector<u32>;
+    head: usize;
+
+    invariant (this.head <= this.items.length);
+
+    fn create() -> Queue => Queue { items: Vector<u32>.create(), head: 0 };
+
+    fn skip(borrow mut this) {
+        this.head += 1;
+    }
+}
+```
+
+- **`invariant (c);`** and **`invariant (c, "text");`** are members of a struct, any number of them. `c` is a `bool` that
+  sees `this`, as in a method that takes `borrow this`, and what the struct's file has, private members among them. It
+  sees nothing of the functions it is checked in. It has no visibility (N0107) and no attributes (N0290).
+- **It is checked where a function of the struct returns**, with what `ensures` it has and after them (§44.3): of `this`
+  in a method that takes `borrow mut this`, and of a result that is the struct, an optional of it or a `Result` whose `Ok`
+  is one. The functions of the struct are those in its body and in every `impl` for it, an interface's among them. If it
+  is false the program panics at the function's name: `'Queue.skip' breaks invariant (this.head <= this.items.length) at
+  src/main.cee:10:8`.
+- **It is not checked** in a drop block, in a `@constant` function, for a value made by a struct literal elsewhere, or for
+  a field assigned outside the struct's functions: the next function of the struct that returns sees that. Nor in a
+  method whose result can still write to `this` (a `borrow mut T`, or a type with a region other than a shared borrow):
+  the caller has yet to do that.
+- **A method called from another** is checked like any other. So one that breaks an invariant for a while does it in one
+  body, or through functions that take the fields.
+- **It changes nothing** (§44.1, N0360), and it cannot call a function of its struct that returns the struct, whose check
+  would call it again (**N0375**).
+- **When**: with every `ensures` (§44.3), so in no release build. It does not count for `@neverPanics`, as `debugAssert` does
+  not (§32.6).
+
+Diagnostics: N0375 (a clause in a wrong place or of a wrong form, or a `requires` that reads what may change before the
+call), N0360 (one that changes something), N0374 (a call in a `@neverPanics` function whose `requires` is not shown), N0376
+(one whose constants break it).

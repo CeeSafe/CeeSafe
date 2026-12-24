@@ -32,7 +32,9 @@
   Decision 0011), the debugger scripts, the MCP server's name lookup (tools/mcp_api_check.py) and its
   package source (tools/mcp_package_check.py), `ceesafec audit` (tools/audit_check.py, ADR 0434), its tests and documentation tools (tools/mcp_test_check.py), and each
   kind of fix of tooling.md §5.2 (tools/fix_kinds_check.py), and `@neverPanics` against the programs that panic
-  (tools/never_panics_check.py, ADR 0439), and the libraries' `@neverPanics` C functions against the runtime's C
+  (tools/never_panics_check.py, ADR 0439), random programs whose removed checks must not be able to fail
+  (tools/facts_fuzz.py, ADR 0441), calls accepted by random `requires` run with the clauses checked
+  (tools/clauses_fuzz.py, ADR 0440), and the libraries' `@neverPanics` C functions against the runtime's C
   (tools/runtime_panics_check.py).
 - `extern "C"` blocks generated from C headers, by `ceesafec cbind` and by its oracle tools/cbind.py
   (tools/cbind_check.py; ADR 0095, ADR 0127), and a binding of the system's zlib written afresh, built and run against
@@ -180,6 +182,10 @@ def main():
             # Split units (ADR 0082): each program's C files compiled to their own objects, four at once, at -O2.
             ("run split", run_corpus + ["--corpus", corpus] + run_families +
              ["--cflag=-O2", "--build-option=--split", "--build-option=--jobs", "--build-option=4"]),
+            # Each `requires`, `ensures`, `invariant` and `debugAssert`, lib's own among them, checked in what C runs
+            # (ADR 0440 §12); `run interp` checks them in the interpreter.
+            ("run contracts", run_corpus + ["--corpus", corpus, "--family", "run-pass", "--family", "run-fail",
+                                            "--build-option=--debug-assertions"]),
             ("run interp", run_corpus + ["--corpus", corpus, "--family", "run-pass", "--family", "run-fail",
                                          "--interp", "--check-leaks"]),
             ("library", [cee, "check", "--library-diagnostics", empty]),
@@ -296,6 +302,8 @@ def main():
             ("mcp test", py + [f"{HERE}/mcp_test_check.py", "--compiler", cee]),
             ("fix kinds", py + [f"{HERE}/fix_kinds_check.py", "--compiler", cee]),
             ("never panics", py + [f"{HERE}/never_panics_check.py", "--compiler", cee]),
+            ("facts", py + [f"{HERE}/facts_fuzz.py", "--compiler", cee]),  # ADR 0441 §5
+            ("clauses", py + [f"{HERE}/clauses_fuzz.py", "--compiler", cee]),  # ADR 0440 §2.5
             ("cbind", py + [f"{HERE}/cbind_check.py", "--ceesafec", cee]),
             ("cbind zlib", py + [f"{HERE}/cbind_zlib_check.py", "--ceesafec", cee]),
             ("signing", py + [f"{HERE}/signing_check.py", "--ceesafec", cee]),

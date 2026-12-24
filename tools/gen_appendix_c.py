@@ -378,6 +378,8 @@ TABLES.append(table(
          ["ch04-03", "ch08-02"]),
         ("`s.bytes() -> Slice<u8>`", "The bytes of a text as a slice.", NO),
         ("`s.get(i: usize) -> u8?`", "The byte at `i` of a text, or `null` past the end.", NO),
+        ("`s.range(low: usize, high: usize) -> StringView?`", "The text from byte `low` to before `high`.",
+         "`null` unless `low <= high <= s.length`, or when an end is inside a character"),
         ("`s.toString() -> Result<String, AllocError>`",
          "A new string with a copy of the text: `Display`'s `toString` (ADR 0391), which every displayable type has.",
          OOM),
@@ -489,9 +491,9 @@ TABLES.append(table(
          OOM + " (`put`)"),
         ("`t.view() -> StringView`", "The text of a string as a view that borrows the string.", NO),
         ("`t.clear()`", "Empties a string. The capacity stays.", NO),
-        ("`t.truncate(length: usize)`, `t.popChar() -> u32?`",
+        ("`t.truncate(length: usize)`, `t.canTruncate(length: usize) -> bool`, `t.popChar() -> u32?`",
          "Makes a string shorter in place (ADR 0426): `truncate` keeps its first `length` bytes, and panics if that "
-         "would cut a character in two; `popChar` takes off the last character and returns its code point, or null "
+         "would cut a character in two, which `canTruncate` tells; `popChar` takes off the last character and returns its code point, or null "
          "for an empty string. The capacity stays.", NO),
         ("`t.sameAs(other: borrow String) -> bool`, `t.hash(h: borrow mut Hasher)`, "
          "`t.compareKey(other: borrow String) -> i32`",

@@ -249,6 +249,13 @@ r"""Package tests for system libraries in the manifest (ADR 0047), on a copy of 
     generic functions that do, with a type of app's whose method divides, and the same of dep's two claims, whose own
     helpers have no attribute; an impl of dep's interface whose method has the bound, and functions given where dep's
     type has it; a generic impl of dep's made with app's type, reported where app makes it. dep itself has none.
+55. contracts (ADR 0440): a wrong call of dep's function with a `requires`, a generic one among them, stops at app's
+    line in the interpreter, with `-g`, and with app's `contracts = "requires"`, where an `ensures` is not checked; a
+    plain build checks neither, nor one with the key and `--no-debug-assertions`, nor one where only dep has the key.
+    Another value of the key is N0321. The second check, with dep's record, finds what the first did.
+56. call-terms (ADR 0441 §2.2): a call of dep's function is a term in app if a `requires` of dep calls it, a method of a
+    generic struct that app never makes among them, and not if none does, if it allocates, or if it calls what no
+    `requires` of base calls: the lines of app marked N0374, cold, with the records of both, and with `--whole-program`.
 
 usage: python3 tools/package_tests.py --compiler out/ceesafec [--jobs N] [--times] [--only CHECK]
 """
@@ -2349,24 +2356,95 @@ def test_scope(compiler, work, problems):
     os.remove(library)
 
 
-def never_panics(compiler, work, problems):
-    """54. A bound that crosses packages: dep's declarations count, and nothing else of dep does (ADR 0439 §2.3)."""
-    base = os.path.join(work, "never-panics")
-    shutil.copytree(os.path.join(ROOT, "tests", "packages", "never-panics"), base)
+def marked_lines(compiler, work, problems, fixture, count):
+    """The errors of `check` in the fixture's app are N0374 at its `count` marked lines, whatever records there are."""
+    base = os.path.join(work, fixture)
+    shutil.copytree(os.path.join(ROOT, "tests", "packages", fixture), base)
     app = os.path.join(base, "app")
     with open(os.path.join(app, "src", "main.cee"), encoding="utf-8") as f:
         expected = [("N0374", k) for k, line in enumerate(f, 1) if line.endswith("// N0374\n")]
-    for how, options in (("cold", []), ("with dep's record", []), ("whole program", ["--whole-program"])):
+    for how, options in (("cold", []), ("with the records", []), ("whole program", ["--whole-program"])):
         p = run([compiler, "check", "--diagnostics-format=json", *options], app)
         try:
             found = sorted((d["code"], d["start"]["line"]) for d in json.loads(p.stdout)["diagnostics"])
         except ValueError:
             found = p.stdout[-300:] + p.stderr[-300:]
-        if len(expected) != 10 or found != expected:
-            problems.append(f"never-panics: check, {how}: {found}, not {expected}")
-    p = run([compiler, "check"], os.path.join(base, "dep"))
+        if len(expected) != count or found != expected:
+            problems.append(f"{fixture}: check, {how}: {found}, not {expected}")
+
+
+def never_panics(compiler, work, problems):
+    """54. A bound that crosses packages: dep's declarations count, and nothing else of dep does (ADR 0439 §2.3)."""
+    marked_lines(compiler, work, problems, "never-panics", 10)
+    p = run([compiler, "check"], os.path.join(work, "never-panics", "dep"))
     if p.returncode != 0:
         problems.append(f"never-panics: dep has errors of its own: {p.stdout[-600:]}{p.stderr[-600:]}")
+
+
+def contracts(compiler, work, problems):
+    """55. A dependency's clauses, and the builds that check them (ADR 0440 §2.2)."""
+    base = os.path.join(work, "contracts")
+    shutil.copytree(os.path.join(ROOT, "tests", "packages", "contracts"), base)
+    app = os.path.join(base, "app")
+    manifests = {}
+    for name in ("app", "dep"):
+        with open(os.path.join(base, name, "ceesafe.toml"), encoding="utf-8") as f:
+            manifests[name] = f.read()
+
+    def key(name, value):
+        text = manifests[name]
+        if value:
+            text = text.replace("[package]\n", f'[package]\ncontracts = "{value}"\n')
+        with open(os.path.join(base, name, "ceesafe.toml"), "w", encoding="utf-8") as f:
+            f.write(text)
+
+    half = "'dep.half' requires (n % 2 == 0): an even number at src/main.cee:12:17"
+    first = "requires (v.length > 0) at src/main.cee:15:17"
+    twice = "'dep.twice' ensures (result == n + n) at "
+    unchecked = {"half": "3", "first": "index out of bounds", "twice": "15"}
+    checked = {"half": half, "first": first, "twice": twice}
+    requires = {"half": half, "first": first, "twice": "15"}
+    for how, options, app_key, dep_key, expected in (
+            ("-g", ["-g"], None, None, checked),
+            ("a plain build", [], None, None, unchecked),
+            ("the key", [], "requires", None, requires),
+            ("the key, off", [], "off", None, unchecked),
+            ("the key and --no-debug-assertions", ["--no-debug-assertions"], "requires", None, unchecked),
+            ("dep's key alone", [], None, "requires", unchecked)):
+        key("app", app_key)
+        key("dep", dep_key)
+        program = os.path.join(base, "program" + (".exe" if WINDOWS else ""))
+        p = run([compiler, "build", *options, "-o", program], app)
+        if p.returncode != 0:
+            problems.append(f"contracts: build, {how}: {p.stdout[-600:]}{p.stderr[-600:]}")
+            continue
+        for which, text in expected.items():
+            p = run([program, which], app)
+            if not p.stdout.startswith("4 5 6") or text not in p.stdout[5:] + p.stderr:
+                problems.append(f"contracts: {how}, {which}: {p.stdout!r} {p.stderr!r}, without {text!r}")
+    key("app", None)
+    key("dep", None)
+    for which, text in checked.items():
+        p = run([compiler, "run", "--interp", "--", which], app)
+        if text not in p.stdout + p.stderr:
+            problems.append(f"contracts: interpreter, {which}: {p.stdout!r} {p.stderr!r}, without {text!r}")
+    for how in ("cold", "with dep's record"):
+        p = run([compiler, "check"], app)
+        if p.returncode != 0:
+            problems.append(f"contracts: check, {how}: {p.stdout[-600:]}{p.stderr[-600:]}")
+    key("app", "always")
+    p = run([compiler, "check"], app)
+    if p.returncode == 0 or "N0321" not in p.stdout + p.stderr:
+        problems.append(f"contracts: contracts = \"always\" is not N0321: {p.stdout[-300:]}{p.stderr[-300:]}")
+
+
+def call_terms(compiler, work, problems):
+    """56. Which functions of a dependency are terms (ADR 0441 §2.2), and what shows a dependency's `requires` (ADR 0440 §2.5)."""
+    marked_lines(compiler, work, problems, "call-terms", 7)
+    app = os.path.join(work, "call-terms", "app")
+    p = run([compiler, "check", "--package", "dep"], app)
+    if p.returncode != 0:
+        problems.append(f"call-terms: dep has errors of its own: {p.stdout[-600:]}{p.stderr[-600:]}")
 
 
 def caller_locations(compiler, work, problems):
@@ -3593,7 +3671,7 @@ CHECKS = [
     interface_scope, driver_messages, header_include_dirs, interface_records, check_all_rounds,
     windowed_executables, manifest_targets, git_subdirectories, every_file_hashed, leftover_checkout,
     dependency_patch, taken_patches, manifest_frameworks, library_build_default, polls_from_manifest,
-    file_private_names, test_scope, caller_locations, never_panics, test_dependencies, out_of_memory_setting,
+    file_private_names, test_scope, caller_locations, never_panics, contracts, call_terms, test_dependencies, out_of_memory_setting,
 ]
 
 

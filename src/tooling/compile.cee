@@ -23,13 +23,20 @@ struct InputFile {
     diskPath: Vector<u8>;
 }
 
+/// What the tools check and run: as a build that checks each `requires`, whatever the manifest says, so that a clause is
+/// looked at for every type that has it, and a failure names the caller (ADR 0440 §2.2, §2.3). The C that a build
+/// writes is compileInMemoryFrom's, with the packages as they are.
 fn compileInMemory(
     files: borrow Vector<InputFile>,
     packages: Vector<PackageInfo>,
     freestanding: bool,
     noFloat: bool,
     kernel: bool,
-) -> Result<Compiled, AllocError> => compileInMemoryFrom(files, packages, freestanding, noFloat, kernel, "main");
+) -> Result<Compiled, AllocError> {
+    var checked = packages;
+    checked[0].checksRequires = true;
+    return compileInMemoryFrom(files, checked, freestanding, noFloat, kernel, "main");
+}
 
 /// compileInMemory with the entry function named `entry`: `ceesafeTestMain` for a test harness (ADR 0240 §2.1).
 fn compileInMemoryFrom(

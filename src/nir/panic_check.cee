@@ -50,7 +50,8 @@ fn mayDropOther() -> u32 => 24;   // another package's drop block without the at
 fn mayStart() -> u32 => 25;       // a thread or task whose code is not known here
 fn mayReceiveEnum() -> u32 => 26; // an enum value from C
 fn mayBorrowCell() -> u32 => 27;
-fn callsFunction() -> u32 => 40; // these lead on, to `next`
+fn mayBreakRequires() -> u32 => 28; // a call of a function with a `requires` (ADR 0440 §2.5)
+fn callsFunction() -> u32 => 40;    // these lead on, to `next`
 fn dropsValue() -> u32 => 41;
 fn runsClosure() -> u32 => 42;
 
@@ -412,7 +413,7 @@ fn namingNode(
         witness: none(),
     })?;
     var ops = Vector<PanicOp>.create();
-    callPanics(c, n, p, node, root.target, root.span, mut ops)?;
+    callPanics(c, n, p, node, root.target, false, root.span, mut ops)?;
     let target = borrow c.hir.functions[root.target as usize];
     for (index in target.effectsOfParameters.view()) {
         // What it calls is its caller's to know (§32.5), and a call through the type does not.
@@ -547,6 +548,13 @@ fn enumsFromC(c: borrow Checker, function: u32, out: borrow mut Vector<PanicOp>)
 fn isEnumFromC(c: borrow Checker, typ: u32) -> bool =>
     typ != none() && c.types.is(typ, TypeKind.Enum) && c.types.enums[c.types.info(typ).enumDef as usize].repr != none();
 
+/// Whether the statement is one of the checks that stand before a call with a `requires` (CallGuard).
+fn isCallGuard(n: borrow NirProgram, s: u32) -> bool {
+    // By statement, in order: the last that starts at or before `s`.
+    let after = n.callGuards.view().partitionPoint((g) => g.first <= s);
+    return after > 0 && s < n.callGuards[after - 1].end;
+}
+
 fn statementPanics(
     c: borrow Checker,
     n: borrow NirProgram,
@@ -556,6 +564,9 @@ fn statementPanics(
     s: u32,
     out: borrow mut Vector<PanicOp>,
 ) -> Result<void, AllocError> {
+    if (isCallGuard(n, s)) {
+        return Ok(); // the call's `requires` says the same, and is what is asked for
+    }
     let edgesOnly = p.nodes[at].edgesOnly;
     let span = n.statementSpans[s as usize];
     let locals = borrow n.functions[e.current as usize].locals;
@@ -584,7 +595,7 @@ fn statementPanics(
         NirStatement.BoxFree(place, _) => {
             let deallocate = allocatorMethod(c, nirPlaceType(c, n, locals, place), true);
             if (deallocate != none()) {
-                callPanics(c, n, p, at, deallocate, span, out)?;
+                callPanics(c, n, p, at, deallocate, false, span, out)?;
             }
         }
         _ => {}
@@ -600,7 +611,7 @@ fn statementPanics(
             if (n.rvalueTasks[rvalue as usize] == taskRun() && !edgesOnly) {
                 out.push(panicOp(mayRunTasks(), none(), none(), none(), span))?;
             }
-            callPanics(c, n, p, at, callee, span, out)?;
+            callPanics(c, n, p, at, callee, inSet(p.checks.heldCalls, rvalue), span, out)?;
             closurePanics(c, n, e, p, at, callee, arguments, span, out)?;
         }
         NirRvalue.Builtin(function, arguments) => {
@@ -666,6 +677,7 @@ fn callPanics(
     p: borrow mut PanicCheck,
     at: usize,
     callee: u32,
+    shown: bool, // its `requires`, if it has one
     span: Span,
     out: borrow mut Vector<PanicOp>,
 ) -> Result<void, AllocError> {
@@ -680,6 +692,11 @@ fn callPanics(
         } else if (isEnumFromC(c, f.returnType)) {
             out.push(panicOp(mayReceiveEnum(), f.returnType, none(), none(), span))?;
         }
+        return Ok();
+    }
+    if (!edgesOnly && !shown && functionRequires(c, callee) && !isShellsTarget(c, p.nodes[at].function, callee)) {
+        // In every build, checked there or not: what is accepted does not depend on it.
+        out.push(panicOp(mayBreakRequires(), none(), callee, none(), span))?;
         return Ok();
     }
     if (f.isDynMethod) {
@@ -942,7 +959,7 @@ fn builtinPanics(
     if (function == bfAsyncBoxed()) {
         let callee = constOperandValue(n, n.at(arguments, 1));
         let rest = Range { start: arguments.start + 2, count: arguments.count - 2 };
-        callPanics(c, n, p, at, callee, span, out)?;
+        callPanics(c, n, p, at, callee, false, span, out)?;
         closurePanics(c, n, e, p, at, callee, rest, span, out)?;
         return allocatorPanics(c, n, p, at, constOperandValue(n, n.at(arguments, 0)), span, out);
     }
@@ -955,12 +972,12 @@ fn builtinPanics(
         }
         let allocate = allocatorMethod(c, box, false);
         if (allocate != none()) {
-            callPanics(c, n, p, at, allocate, span, out)?;
+            callPanics(c, n, p, at, allocate, false, span, out)?;
         }
         var placed = Vector<u32>.create();
         placedMethods(c, c.types.info(box).pointee, mut placed)?;
         for (method in placed.view()) {
-            callPanics(c, n, p, at, method, span, out)?;
+            callPanics(c, n, p, at, method, false, span, out)?;
         }
         return Ok();
     }
@@ -988,7 +1005,7 @@ fn allocatorPanics(
     }
     for (method in [c.types.structs[s as usize].allocateMethod, c.types.structs[s as usize].deallocateMethod]) {
         if (method != none()) {
-            callPanics(c, n, p, at, method, span, out)?;
+            callPanics(c, n, p, at, method, false, span, out)?;
         }
     }
     return Ok();
@@ -1203,6 +1220,11 @@ fn appendPanicOp(c: borrow Checker, op: borrow PanicOp, out: borrow mut Vector<u
                 else "",
         );
     }
+    if (kind == mayBreakRequires()) {
+        appendText(out, "calls ")?;
+        appendDescribedFunction(c, op.function, out)?;
+        return appendText(out, ", whose 'requires' is not shown to hold here (type-system.md §44.4)");
+    }
     if (kind == runsClosure()) {
         appendText(out, "runs the closure ")?;
         return appendClosurePlace(c, out, op.function);
@@ -1235,7 +1257,7 @@ fn appendPanicOp(c: borrow Checker, op: borrow PanicOp, out: borrow mut Vector<u
         match (kind) {
             0 => "indexes, and the index is not shown to be in range ('get' gives an optional)",
             1 => "slices, and the range is not shown to be inside ('range' gives an optional)",
-            2 => "slices text, and the ends are not shown to be between characters",
+            2 => "slices text, and the ends are not shown to be between characters ('range' gives an optional)",
             3 => "copies between slices whose lengths are not shown to be equal",
             4 => "does arithmetic that is not shown to stay in range ('checkedAdd' and its like give an optional)",
             5 => "divides, and the divisor is not shown to be at least 1",

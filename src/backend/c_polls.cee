@@ -601,12 +601,18 @@ fn countedAt(polls: borrow FunctionPolls, s: u32) -> u32 {
     return none();
 }
 
-/// `#if defined(CEE_POLLS)` … `#endif` lines (no code of their own). A label waiting for the next line (with #line
-/// directives) is written first, with an empty statement: a directive cannot follow it on its line.
-fn pollDirective(e: borrow mut CEmitter, text: StringView) -> Result<void, AllocError> {
+/// Writes a label that waits for the next line (with #line directives), with an empty statement: a directive of the
+/// preprocessor cannot follow it on its line.
+fn endPendingLabel(e: borrow mut CEmitter) -> Result<void, AllocError> {
     if (e.hasPendingLabel && !e.capturing) {
         e.writeLine(";".bytes(), false)?;
     }
+    return Ok();
+}
+
+/// `#if defined(CEE_POLLS)` … `#endif` lines (no code of their own).
+fn pollDirective(e: borrow mut CEmitter, text: StringView) -> Result<void, AllocError> {
+    endPendingLabel(e)?;
     return e.writeLine(text.bytes(), false);
 }
 

@@ -19,13 +19,18 @@ public struct SliceHalvesMut<region r, T> {
 /// struct's region ties the halves to the slice they come from; it has no fields and is never made.
 public struct SliceSplitting<region r, T> {
     /// The elements before `mid`, and from `mid` on; panics if `mid` is past the end.
-    public fn splitAt(s: Slice<r, T>, mid: usize) -> SliceHalves<r, T> =>
-        SliceHalves { left: s[..mid], right: s[mid..] };
+    @neverPanics
+    public fn splitAt(s: Slice<r, T>, mid: usize) -> SliceHalves<r, T>
+        requires (mid <= s.length)
+        => SliceHalves { left: s[..mid], right: s[mid..] };
 
     /// As splitAt, for a mutable slice: two mutable slices that do not overlap.
     /// Safety: slicing `s[mid..]` checks `mid` against the length (it panics past the end), so `[0, mid)` and
     /// `[mid, length)` are inside `s` and disjoint, and each is lent for as long as `s` is.
-    public fn splitAtMut(s: SliceMut<r, T>, mid: usize) -> SliceHalvesMut<r, T> {
+    @neverPanics
+    public fn splitAtMut(s: SliceMut<r, T>, mid: usize) -> SliceHalvesMut<r, T>
+        requires (mid <= s.length)
+    {
         let length = s.length;
         let tail = s[mid..].length;
         let start = s.ptr as *mut T;
@@ -493,7 +498,13 @@ public struct SliceCopying<T: Copy> {
     /// Safety: slicing `s[from..from + count]` and `s[to..to + count]` checks both ranges against the length (each
     /// panics past the end), so both are inside `s`; `copyFrom` is C's `memmove`, which copies overlapping ranges as
     /// if through a temporary, and the two slices made here live only for the copy.
-    public fn copyWithin(s: SliceMut<T>, from: usize, to: usize, count: usize) {
+    /// Never panics: both ranges are inside `s` by the clauses, and `copyFrom`'s two slices are made with `count` elements.
+    @neverPanics(trusted)
+    public fn copyWithin(s: SliceMut<T>, from: usize, to: usize, count: usize)
+        requires (count <= s.length)
+        requires (from <= s.length - count)
+        requires (to <= s.length - count)
+    {
         let source = s[from..from + count].length; // the range checks, before anything is copied
         let target = s[to..to + count].length;
         if (from == to || source == 0 || target == 0) {
@@ -598,7 +609,11 @@ public struct VectorDrainSecret<region r, T> {
 public struct VectorEditing<T> {
     /// Puts `x` at `at`, moving the elements from `at` on one place up. O(length - at). If growing fails, `v` is
     /// unchanged and `x` is destroyed.
-    public fn insert(v: borrow mut Vector<T>, at: usize, x: T) -> Result<void, AllocError> {
+    /// Never panics: `i` goes from the old length, the last index after `push`, down to `at`, and is above 0 where it is used.
+    @neverPanics(trusted)
+    public fn insert(v: borrow mut Vector<T>, at: usize, x: T) -> Result<void, AllocError>
+        requires (at <= v.length)
+    {
         let length = v.length;
         v.push(x)?;
         let s = v.viewMut();
@@ -611,7 +626,11 @@ public struct VectorEditing<T> {
     }
 
     /// Takes the element at `at` out, moving the later elements one place down. O(length - at).
-    public fn remove(v: borrow mut Vector<T>, at: usize) -> T {
+    /// Never panics: `i` + 1 is below the length where it is used, and `v` has the element at `at`, so `pop` gives one.
+    @neverPanics(trusted)
+    public fn remove(v: borrow mut Vector<T>, at: usize) -> T
+        requires (at < v.length)
+    {
         let length = v.length;
         {
             let s = v.viewMut();
@@ -625,7 +644,11 @@ public struct VectorEditing<T> {
     }
 
     /// Takes the element at `at` out and puts the last element in its place. O(1); the order is not kept.
-    public fn swapRemove(v: borrow mut Vector<T>, at: usize) -> T {
+    /// Never panics: `v` has the element at `at`, so the length is at least 1 and `pop` gives one.
+    @neverPanics(trusted)
+    public fn swapRemove(v: borrow mut Vector<T>, at: usize) -> T
+        requires (at < v.length)
+    {
         let last = v.length - 1;
         {
             let s = v.viewMut();
@@ -635,7 +658,11 @@ public struct VectorEditing<T> {
     }
 
     /// `insert` for a vector of `FailingAllocator`.
-    public fn insertFailing(v: borrow mut Vector<T, FailingAllocator>, at: usize, x: T) -> Result<void, AllocError> {
+    /// Never panics: `i` goes from the old length, the last index after `push`, down to `at`, and is above 0 where it is used.
+    @neverPanics(trusted)
+    public fn insertFailing(v: borrow mut Vector<T, FailingAllocator>, at: usize, x: T) -> Result<void, AllocError>
+        requires (at <= v.length)
+    {
         let length = v.length;
         v.push(x)?;
         let s = v.viewMut();
@@ -648,7 +675,11 @@ public struct VectorEditing<T> {
     }
 
     /// `insert` for a vector of `SecretHeap`.
-    public fn insertSecret(v: borrow mut Vector<T, SecretHeap>, at: usize, x: T) -> Result<void, AllocError> {
+    /// Never panics: `i` goes from the old length, the last index after `push`, down to `at`, and is above 0 where it is used.
+    @neverPanics(trusted)
+    public fn insertSecret(v: borrow mut Vector<T, SecretHeap>, at: usize, x: T) -> Result<void, AllocError>
+        requires (at <= v.length)
+    {
         let length = v.length;
         v.push(x)?;
         let s = v.viewMut();
@@ -661,7 +692,11 @@ public struct VectorEditing<T> {
     }
 
     /// `remove` for a vector of `FailingAllocator`.
-    public fn removeFailing(v: borrow mut Vector<T, FailingAllocator>, at: usize) -> T {
+    /// Never panics: `i` + 1 is below the length where it is used, and `v` has the element at `at`, so `pop` gives one.
+    @neverPanics(trusted)
+    public fn removeFailing(v: borrow mut Vector<T, FailingAllocator>, at: usize) -> T
+        requires (at < v.length)
+    {
         let length = v.length;
         {
             let s = v.viewMut();
@@ -675,7 +710,11 @@ public struct VectorEditing<T> {
     }
 
     /// `remove` for a vector of `SecretHeap`.
-    public fn removeSecret(v: borrow mut Vector<T, SecretHeap>, at: usize) -> T {
+    /// Never panics: `i` + 1 is below the length where it is used, and `v` has the element at `at`, so `pop` gives one.
+    @neverPanics(trusted)
+    public fn removeSecret(v: borrow mut Vector<T, SecretHeap>, at: usize) -> T
+        requires (at < v.length)
+    {
         let length = v.length;
         {
             let s = v.viewMut();
@@ -689,7 +728,11 @@ public struct VectorEditing<T> {
     }
 
     /// `swapRemove` for a vector of `FailingAllocator`.
-    public fn swapRemoveFailing(v: borrow mut Vector<T, FailingAllocator>, at: usize) -> T {
+    /// Never panics: `v` has the element at `at`, so the length is at least 1 and `pop` gives one.
+    @neverPanics(trusted)
+    public fn swapRemoveFailing(v: borrow mut Vector<T, FailingAllocator>, at: usize) -> T
+        requires (at < v.length)
+    {
         let last = v.length - 1;
         {
             let s = v.viewMut();
@@ -699,7 +742,11 @@ public struct VectorEditing<T> {
     }
 
     /// `swapRemove` for a vector of `SecretHeap`.
-    public fn swapRemoveSecret(v: borrow mut Vector<T, SecretHeap>, at: usize) -> T {
+    /// Never panics: `v` has the element at `at`, so the length is at least 1 and `pop` gives one.
+    @neverPanics(trusted)
+    public fn swapRemoveSecret(v: borrow mut Vector<T, SecretHeap>, at: usize) -> T
+        requires (at < v.length)
+    {
         let last = v.length - 1;
         {
             let s = v.viewMut();

@@ -63,7 +63,15 @@ fn checkDebugAssert(c: borrow mut Checker, arguments: Range, span: Span) -> Resu
     let list = c.hir.list(values.view())?;
     let voidType = c.types.voidType;
     let call = c.expr(HirExpr.BuiltinCall(bfDebugAssert(), list), voidType, span.start, span.end)?;
-    c.hir.debugAsserts.push(HirDebugAssert { expr: call, firstLocal: firstLocal, endLocal: endLocal })?;
+    c.hir.debugAsserts.push(
+        HirDebugAssert {
+            expr: call,
+            firstLocal: firstLocal,
+            endLocal: endLocal,
+            kind: AssertionKind.Debug,
+            local: none(),
+        },
+    )?;
     return Ok(call);
 }
 

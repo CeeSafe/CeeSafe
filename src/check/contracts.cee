@@ -1,0 +1,948 @@
+// Contracts (ADR 0440; type-system.md §44): a function's `requires` and `ensures` clauses.
+//
+// Each clause becomes a statement at the start of the function's body, a BuiltinCall that NIR lowers as it lowers
+// `debugAssert`, in blocks a build without the checks leaves out (HirDebugAssert, whose `kind` tells them apart). So
+// every pass over the HIR sees a clause's condition where the parameters are in scope. A `requires` is checked where
+// its statement stands; an `ensures` only registers itself there, and NIR checks it at each way out of the function
+// (lowerEnsures); `old(e)` is a local of the function that a statement before the body sets.
+//
+// A `requires` that fails is the caller's fault and names the call. Its function gets the hidden parameter a
+// `@tracksCaller` function has (ADR 0389), but only in a build that checks (PackageInfo.checksRequires).
+
+fn invalidClause() -> u32 => 375;
+
+/// What the checker is in: no clause, a `requires`, an `ensures`, or an `old(…)` of one.
+enum ClauseState {
+    Outside,
+    Requires,
+    Ensures,
+    Old,
+}
+
+/// The clause being checked.
+struct ClauseContext {
+    state: ClauseState;
+    function: u32;           // whose clause it is
+    scope: usize;            // Checker.scopes up to the parameters: all that `old(…)` sees
+    reach: u32;              // what a `requires` may name: 2 public items only, 1 no private item, 0 anything
+    statements: Vector<u32>; // the statements that set the `old` locals met
+    invariant: u32;          // in a check of an invariant: the function that computes it
+}
+
+fn noClause() -> ClauseContext => ClauseContext {
+    state: ClauseState.Outside,
+    function: none(),
+    scope: 0,
+    reach: 0,
+    statements: Vector<u32>.create(),
+    invariant: none(),
+};
+
+fn hasRequires(c: borrow Checker, syntax: u32) -> bool {
+    let clauses = c.front.ast.functions[syntax as usize].clauses;
+    for (k in 0..clauses.count) {
+        if (!c.front.ast.clauses[c.front.ast.at(clauses, k) as usize].isEnsures) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/// Whether function `f` (HIR) has a `requires`, its own or, for an impl's method, its interface's.
+fn functionRequires(c: borrow Checker, f: u32) -> bool {
+    let syntax = c.hir.functions[f as usize].syntax;
+    if (c.hir.functions[f as usize].isClosure || syntax == none()) {
+        return false;
+    }
+    if (hasRequires(c, syntax)) {
+        return true;
+    }
+    let entry = implementedInterface(c, f);
+    let signature =
+        if (entry == none()) none() else interfaceMethod(c, entry, c.hir.functions[f as usize].name);
+    return signature != none() && hasRequires(c, signature);
+}
+
+// ---- interfaces (§44.5) ----
+//
+// The clauses of an interface's method hold for every impl. In a build that checks clauses, each type that implements
+// the interface gets a shell of the method: declared from the interface's signature, as an inherited default is, with
+// the clauses and a body that calls the impl's method, `return this.m(a, mut b);`. What a call through the interface or
+// on a value finds is the shell. The body is checked once more at the interface, with `Self` opaque, in every build:
+// what a clause has wrong is reported there. A build that checks no clause has no shell for a type.
+
+struct ShellBody {
+    method: u32; // Ast.functions
+    body: u32;   // a block statement
+}
+
+/// Whether the interface method `method` has clauses, and so shells where an impl gives it. An impl that inherits its
+/// default needs none: the default's own copy checks them.
+fn hasClauses(c: borrow Checker, method: u32) -> bool => c.front.ast.functions[method as usize].clauses.count > 0;
+
+/// The shell's body for the interface method `method`: a call of the method of its name, with its own parameters.
+fn shellBody(c: borrow mut Checker, method: u32) -> Result<u32, AllocError> {
+    for (s in c.shellBodies.view()) {
+        if (s.method == method) {
+            return Ok(s.body);
+        }
+    }
+    let f = c.front.ast.functions[method as usize];
+    let id = c.front.ast.idents[f.name as usize]; // everything in it is at the method's name
+    var values = Vector<u32>.create();
+    for (k in 0..f.parameters.count) {
+        let p = c.front.ast.parameters[c.front.ast.at(f.parameters, k) as usize];
+        var value = c.front.ast.addExpr(ExprNode.Name(p.name, emptyRange()), id.start, id.end)?;
+        let isMut = match (c.front.ast.types[p.typ as usize]) {
+            TypeNode.Reference(m, _, _, _) => m,
+            _ => false,
+        };
+        if (isMut) {
+            value = c.front.ast.addExpr(ExprNode.MutArg(value), id.start, id.end)?;
+        }
+        values.push(value)?;
+    }
+    let arguments = c.front.ast.list(values)?;
+    let member = c.front.ast.addIdent(id)?;
+    if (f.typeParameters.count > 0) {
+        var own = Vector<u32>.create();
+        for (k in 0..f.typeParameters.count) {
+            let parameter = c.front.ast.typeParameters[c.front.ast.at(f.typeParameters, k) as usize];
+            var parts = Vector<u32>.create();
+            parts.push(parameter.name)?;
+            let name = QualifiedName { parts: c.front.ast.list(parts)?, start: id.start, end: id.end };
+            own.push(c.front.ast.addType(TypeNode.Named(name), id.start, id.end)?)?;
+        }
+        let list = c.front.ast.list(own)?;
+        c.front.ast.memberTypeArguments.push(MemberTypeArguments { member: member, arguments: list })?;
+    }
+    var receiver = none();
+    if (f.receiver == ReceiverKind.None) {
+        let selfName = c.front.ast.addIdent(
+            Ident { symbol: c.selfSymbol, start: id.start, end: id.end, missing: false },
+        )?;
+        receiver = c.front.ast.addExpr(ExprNode.Name(selfName, emptyRange()), id.start, id.end)?;
+    } else {
+        receiver = c.front.ast.addExpr(ExprNode.This, id.start, id.end)?;
+    }
+    let callee = c.front.ast.addExpr(ExprNode.Member(receiver, member), id.start, id.end)?;
+    var call = c.front.ast.addExpr(ExprNode.Call(callee, arguments), id.start, id.end)?;
+    if (f.isAsync) {
+        call = c.front.ast.addExpr(ExprNode.Await(call), id.start, id.end)?;
+    }
+    let statement = c.front.ast.addStmt(
+        if (f.returnType == none()) StmtNode.Expression(call) else StmtNode.Return(call),
+        id.start,
+        id.end,
+    )?;
+    var statements = Vector<u32>.create();
+    statements.push(statement)?;
+    let list = c.front.ast.list(statements)?;
+    let body = c.front.ast.addStmt(StmtNode.Block(list), id.start, id.end)?;
+    c.shellBodies.push(ShellBody { method: method, body: body })?;
+    return Ok(body);
+}
+
+/// The impl's method that shell `function` calls, or none for a function that is no shell. An instance of a generic
+/// method's shell calls the instance of the impl's for the same types.
+fn shellTarget(c: borrow mut Checker, function: u32) -> Result<u32, AllocError> {
+    let own = c.hir.functions[function as usize].shellOf;
+    if (own != none()) {
+        return Ok(own);
+    }
+    let entry = c.hir.functions[function as usize].genericEntry;
+    let generic = if (entry == none()) none() else c.genericFunctions[entry as usize].generic;
+    if (generic == none() || generic == function || c.hir.functions[generic as usize].shellOf == none()) {
+        return Ok(none());
+    }
+    let target = c.hir.functions[generic as usize].shellOf;
+    let template = c.hir.functions[target as usize].methodTemplate;
+    var arguments = Vector<u32>.create();
+    listTypes(c, c.hir.functions[function as usize].typeArguments, mut arguments)?;
+    let id =
+        c.front.ast.idents[c.front.ast.functions[c.hir.functions[function as usize].syntax as usize].name as usize];
+    return instantiateFunction(c, template, arguments.view(), Span { start: id.start, end: id.end });
+}
+
+/// A shell's body, checked: the call in it finds the method by its name, which is the shell itself, and is made a call
+/// of the impl's method.
+fn checkShellBody(c: borrow mut Checker, function: u32) -> Result<u32, AllocError> {
+    let block = shellBody(c, c.hir.functions[function as usize].syntax)?;
+    let mark = c.hir.exprs.length;
+    let body = checkBlock(c, block)?;
+    let target = shellTarget(c, function)?;
+    if (target != none()) {
+        for (e in mark..c.hir.exprs.length) {
+            match (c.hir.exprs[e]) {
+                HirExpr.Call(callee, arguments) => {
+                    if (callee == function) {
+                        c.hir.exprs[e] = HirExpr.Call(target, arguments);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    return Ok(body);
+}
+
+/// The shell of interface method `method` for `forType`, whose impl's method, or the type's own that the impl adopts, is
+/// `target`. `environment` is the interface's type parameters for this impl, `span` the interface in the impl.
+fn declareShell(
+    c: borrow mut Checker,
+    method: u32,
+    forType: u32,
+    environment: Range,
+    target: u32,
+    interfaceEntry: u32,
+    span: Span,
+) -> Result<u32, AllocError> {
+    let savedFile = c.file;
+    {
+        let fileToSet = c.interfaces[interfaceEntry as usize].file;
+        c.setFile(fileToSet);
+    }
+    let function = if (c.front.ast.functions[method as usize].typeParameters.count > 0) declareGenericMethod(
+        c,
+        method,
+        forType,
+        environment,
+        false,
+    )? else declareFunctionIn(c, method, forType, environment)?;
+    c.setFile(savedFile);
+    let only = [forType];
+    let list = c.types.addList(only[..])?;
+    let f = borrow mut c.hir.functions[function as usize];
+    f.inheritedDefault = true; // its generic version, at the interface, reports
+    f.typeArguments = list;
+    f.siteFile = savedFile;
+    f.siteStart = span.start;
+    f.siteEnd = span.end;
+    f.implInterface = interfaceEntry;
+    f.shellOf = target;
+    return Ok(function);
+}
+
+/// Whether `callee` is what the shell `function` is made to call, with what it was given itself: the impl's method, or, in
+/// its generic version, the interface's. The shell checked the clauses, or its caller showed them.
+fn isShellsTarget(c: borrow Checker, function: u32, callee: u32) -> bool {
+    let f = borrow c.hir.functions[function as usize];
+    return f.shellOf == callee || (f.syntax != none() && f.syntax == c.hir.functions[callee as usize].syntax &&
+        f.registered && c.front.ast.functions[f.syntax as usize].body == none());
+}
+
+/// The shell through which `own`, a function of `typ` itself, answers the interface that a bound gave the call at
+/// `start` in its generic version (ADR 0349, ADR 0229 §2.2); or `own`.
+fn ownOrShell(c: borrow Checker, typ: u32, own: u32, start: u32) -> u32 {
+    if (!locatesRequires(c)) {
+        return own;
+    }
+    let entry = recordedInterface(c, c.file, start);
+    if (entry == none()) {
+        return own;
+    }
+    for (m in c.implMethods.view()) {
+        if (m.typ == typ && m.interfaceEntry == entry && c.hir.functions[m.function as usize].shellOf == own) {
+            return m.function;
+        }
+    }
+    return own;
+}
+
+/// Whether this build checks a `requires`, and so passes the caller's location to a function that has one.
+fn locatesRequires(c: borrow Checker) -> bool => c.packages.length > 0 && c.packages[0].checksRequires;
+
+/// An error at a clause, once: a generic function's clause is checked in each instance.
+fn clauseError(c: borrow mut Checker, start: u32, end: u32, message: Vector<u8>) -> Result<void, AllocError> {
+    if (reportedPrivate(c, start)) {
+        return Ok();
+    }
+    let here = c.file;
+    let at = diagnosticsMark(c);
+    c.reportedPrivate.push(ReportedUse { file: here, start: start, end: end, reportedAt: at })?;
+    return c.error(invalidClause(), start, end, message);
+}
+
+/// N0375 for a clause where none may stand (§44.1): on a function that C calls or defines, on one the program or the
+/// tests start, and on a `@constant` function, which runs at compile time.
+fn checkClausePlace(c: borrow mut Checker, f: u32, isMethod: bool) -> Result<void, AllocError> {
+    let decl = c.front.ast.functions[f as usize];
+    if (decl.clauses.count == 0) {
+        return Ok();
+    }
+    let name = c.name(c.front.ast.idents[decl.name as usize].symbol);
+    var why: StringView = "";
+    if (decl.isExtern) {
+        why = "a C function's body is C, which checks no clause";
+    } else if (hasAttributeNamed(c, decl.attributes, "export")) {
+        why = "an exported function is called from C, which knows no clause; check the condition in its body";
+    } else if (hasAttributeNamed(c, decl.attributes, "callback")) {
+        why = "a callback is called from C, which knows no clause; check the condition in its body";
+    } else if (hasAttributeNamed(c, decl.attributes, "test")) {
+        why = "a test is called by the test runner; write 'assert' in its body";
+    } else if (hasAttributeNamed(c, decl.attributes, "constant")) {
+        why = "a '@constant' function is run at compile time";
+    } else if (!isMethod && sameBytes(name, c.entryName.view())) {
+        why = "the program's entry point has no caller";
+    }
+    let first = c.front.ast.clauses[c.front.ast.at(decl.clauses, 0) as usize];
+    if (why.length > 0) {
+        var message = Vector<u8>.create();
+        appendText(mut message, if (first.isEnsures) "'ensures'" else "'requires'")?;
+        appendText(mut message, " cannot be used here: ")?;
+        appendText(mut message, why)?;
+        appendText(mut message, " (type-system.md §44.1)")?;
+        return clauseError(c, first.start, first.end, message);
+    }
+    var ensured = false;
+    for (k in 0..decl.clauses.count) {
+        let clause = c.front.ast.clauses[c.front.ast.at(decl.clauses, k) as usize];
+        if (ensured && !clause.isEnsures) {
+            var message = Vector<u8>.create();
+            appendText(
+                mut message,
+                "a 'requires' stands before every 'ensures': it holds when the function is called (type-system.md §44.1)",
+            )?;
+            clauseError(c, clause.start, clause.end, message)?;
+        }
+        ensured = ensured || clause.isEnsures;
+    }
+    return Ok();
+}
+
+/// N0375 for a `requires` on an impl's method (§44.1): a caller through the interface could not know it.
+fn checkImplClauses(c: borrow mut Checker, f: u32) -> Result<void, AllocError> {
+    let clauses = c.front.ast.functions[f as usize].clauses;
+    for (k in 0..clauses.count) {
+        let clause = c.front.ast.clauses[c.front.ast.at(clauses, k) as usize];
+        if (!clause.isEnsures) {
+            var message = Vector<u8>.create();
+            appendText(
+                mut message,
+                "an impl's method cannot add a 'requires': a caller through the interface knows only the interface's method, so it could not keep it (type-system.md §44.1)",
+            )?;
+            clauseError(c, clause.start, clause.end, message)?;
+        }
+    }
+    return Ok();
+}
+
+fn visibilityReach(v: Visibility) -> u32 => match (v) {
+    Visibility.Public => 2,
+    Visibility.Private => 0,
+    _ => 1,
+};
+
+/// How far a function is seen: no further than the struct or enum it belongs to.
+fn functionReach(c: borrow Checker, function: u32) -> u32 {
+    let f = borrow c.hir.functions[function as usize];
+    if ((f.syntax as usize) < c.interfaceOfMethod.length && c.interfaceOfMethod[f.syntax as usize] != none()) {
+        // An interface's method is seen where the interface is, whichever type has it.
+        let entry = c.interfaceOfMethod[f.syntax as usize];
+        return visibilityReach(c.front.ast.items[c.interfaces[entry as usize].item as usize].visibility);
+    }
+    var reach = visibilityReach(c.front.ast.functions[f.syntax as usize].visibility);
+    if (f.owner != none()) {
+        var item = none();
+        if (c.types.info(f.owner).structDef != none()) {
+            item = c.types.structs[c.types.info(f.owner).structDef as usize].item;
+        } else if (c.types.info(f.owner).enumDef != none()) {
+            item = c.types.enums[c.types.info(f.owner).enumDef as usize].item;
+        }
+        if (item != none()) {
+            let ownerReach = visibilityReach(c.front.ast.items[item as usize].visibility);
+            if (ownerReach < reach) {
+                reach = ownerReach;
+            }
+        }
+    }
+    return reach;
+}
+
+/// N0375 where a `requires` names what a caller of its function may not (§44.1): `reach` is how far what is named at
+/// `span`, declared in `file`, is seen.
+fn checkClauseReach(c: borrow mut Checker, reach: u32, file: u32, span: Span) -> Result<void, AllocError> {
+    if (reach >= c.clause.reach || file == none() || isOtherPackage(c, file) ||
+        (c.fileIsLibrary[file as usize] && !isLibraryFile(c))) {
+        return Ok();
+    }
+    var message = Vector<u8>.create();
+    appendText(mut message, "a 'requires' names only what a caller can: ")?;
+    appendQuotedName(mut message, c, c.hir.functions[c.clause.function as usize].name)?;
+    appendText(
+        mut message,
+        if (c.clause.reach == 2) " is public, and this is not"
+            else " is seen in the whole package, and this is private to its file",
+    )?;
+    appendText(mut message, ", so a caller could not test the condition before the call (type-system.md §44.1)")?;
+    return clauseError(c, span.start, span.end, message);
+}
+
+/// checkClauseReach for an item a name means.
+fn checkClauseItem(c: borrow mut Checker, entity: Entity, span: Span) -> Result<void, AllocError> {
+    if (c.clause.reach == 0) {
+        return Ok();
+    }
+    var item = none();
+    var file = none();
+    match (entity) {
+        Entity.Function(f) => {
+            let syntax = c.hir.functions[f as usize].syntax;
+            let functionFile = c.hir.functions[f as usize].file;
+            let reach = visibilityReach(c.front.ast.functions[syntax as usize].visibility);
+            return checkClauseReach(c, reach, functionFile, span);
+        }
+        Entity.GenericFunction(g) => {
+            let entry = c.genericFunctions[g as usize];
+            let reach = visibilityReach(c.front.ast.functions[entry.syntax as usize].visibility);
+            return checkClauseReach(c, reach, entry.file, span);
+        }
+        Entity.Struct(s) => {
+            item = c.structs[s as usize].item;
+            file = c.structs[s as usize].file;
+        }
+        Entity.Enum(e) => {
+            item = c.enums[e as usize].item;
+            file = c.enums[e as usize].file;
+        }
+        Entity.Constant(k) => {
+            item = c.constants[k as usize].item;
+            file = c.constants[k as usize].file;
+        }
+        Entity.Static(s) => {
+            item = c.statics[s as usize].item;
+            file = c.statics[s as usize].file;
+        }
+        _ => {}
+    }
+    if (item == none()) {
+        return Ok();
+    }
+    let reach = visibilityReach(c.front.ast.items[item as usize].visibility);
+    return checkClauseReach(c, reach, file, span);
+}
+
+/// checkClauseReach for a method or static function called in a clause.
+fn checkClauseMethod(c: borrow mut Checker, function: u32, span: Span) -> Result<void, AllocError> {
+    if (isInvariant(c, c.function)) {
+        return checkInvariantCall(c, function, span);
+    }
+    let syntax = c.hir.functions[function as usize].syntax;
+    if (c.clause.reach == 0 || syntax == none() || c.hir.functions[function as usize].implInterface != none()) {
+        return Ok(); // an interface's method is as public as the interface
+    }
+    let reach = visibilityReach(c.front.ast.functions[syntax as usize].visibility);
+    let file = c.hir.functions[function as usize].file;
+    return checkClauseReach(c, reach, file, span);
+}
+
+/// N0375 for a call, in an invariant, of a function of the struct that the invariant is checked after: the check would
+/// call itself.
+fn checkInvariantCall(c: borrow mut Checker, function: u32, span: Span) -> Result<void, AllocError> {
+    let definition = c.types.info(c.hir.functions[c.function as usize].owner).structDef;
+    let called = borrow c.hir.functions[function as usize];
+    if (called.owner == none() || c.types.info(called.owner).structDef != definition ||
+        holdsStruct(c, called.returnType, definition) == 0) {
+        return Ok();
+    }
+    let name = called.name;
+    var message = Vector<u8>.create();
+    appendText(mut message, "an invariant cannot call ")?;
+    appendQuotedName(mut message, c, name)?;
+    appendText(
+        mut message,
+        ", which returns a value that the invariant is checked for: the check would call itself (type-system.md §44.6)",
+    )?;
+    return clauseError(c, span.start, span.end, message);
+}
+
+/// The text a failed clause panics with: `'Ring.at' requires (at < this.length()): past the last element`.
+fn clauseText(c: borrow mut Checker, function: u32, clause: Clause) -> Result<Range, AllocError> {
+    var text = Vector<u8>.create();
+    text.push('\'')?;
+    appendFunctionPath(c, function, mut text)?;
+    appendText(mut text, if (clause.isEnsures) "' ensures (" else "' requires (")?;
+    let here = c.file;
+    appendCondition(c, clause, here, mut text)?;
+    return c.hir.addText(text.view());
+}
+
+/// The rest of such a text: a clause's condition as it is written in `file`, `)`, and its message.
+fn appendCondition(
+    c: borrow mut Checker,
+    clause: Clause,
+    file: u32,
+    text: borrow mut Vector<u8>,
+) -> Result<void, AllocError> {
+    let span = c.front.ast.exprSpans[clause.condition as usize];
+    let written = oneLine(c.fileTexts[file as usize][span.start as usize..span.end as usize])?;
+    appendBytes(text, written.view())?;
+    text.push(')')?;
+    if (clause.message != none()) {
+        match (c.front.ast.exprs[clause.message as usize]) {
+            ExprNode.StringLiteral(message) => {
+                appendText(text, ": ")?;
+                appendBytes(text, c.front.ast.textOf(message))?;
+            }
+            _ => {
+                let messageSpan = c.front.ast.exprSpans[clause.message as usize];
+                var message = Vector<u8>.create();
+                appendText(
+                    mut message,
+                    "a clause's message is a string literal, which the panic shows after the condition (type-system.md §44.1)",
+                )?;
+                clauseError(c, messageSpan.start, messageSpan.end, message)?;
+            }
+        }
+    }
+    return Ok();
+}
+
+/// The statements a function's clauses put before its body: each `requires`, then what sets the `old` locals, then
+/// each `ensures`, then each invariant (§44.6). The parameters are in scope, and nothing else is.
+fn checkClauses(c: borrow mut Checker, function: u32, out: borrow mut Vector<u32>) -> Result<void, AllocError> {
+    let syntax = c.front.ast.functions[c.hir.functions[function as usize].syntax as usize];
+    let guards = guardedStruct(c, function);
+    if ((syntax.clauses.count == 0 && guards == none()) || hasAttributeNamed(c, syntax.attributes, "constant")) {
+        return Ok(); // on a `@constant` function each is an error already, and its body stays the one expression
+    }
+    let returnType = c.hir.functions[function as usize].returnType;
+    let resultSymbol = c.intern("result")?;
+    var result = none();
+    var ensures = Vector<u32>.create();
+    for (k in 0..syntax.clauses.count) {
+        let clause = c.front.ast.clauses[c.front.ast.at(syntax.clauses, k) as usize];
+        let span = Span { start: clause.start, end: clause.end };
+        c.clause.function = function;
+        c.clause.scope = c.scopes.length;
+        c.clause.state = if (clause.isEnsures) ClauseState.Ensures else ClauseState.Requires;
+        c.clause.reach = if (clause.isEnsures) 0 else functionReach(c, function);
+        c.pushScope()?;
+        if (clause.isEnsures && !c.types.is(returnType, TypeKind.Void) && !c.types.isBottom(returnType)) {
+            if (c.findLocal(resultSymbol) != none()) {
+                var message = Vector<u8>.create();
+                appendText(
+                    mut message,
+                    "in an 'ensures', 'result' is the value the function returns, but it has a parameter of that name: rename the parameter (type-system.md §44.2)",
+                )?;
+                clauseError(c, clause.start, clause.end, message)?;
+            }
+            if (result == none()) {
+                result = c.hir.addLocal(function, resultSymbol, returnType, false, false, span.start, span.end)?;
+            }
+            c.bind(resultSymbol, result)?;
+        }
+        let firstLocal = truncate<u32>(c.hir.functions[function as usize].locals.length);
+        let boolType = c.types.boolType;
+        let condition = checkExpr(c, clause.condition, boolType)?;
+        c.popScope();
+        let endLocal = truncate<u32>(c.hir.functions[function as usize].locals.length);
+        c.clause.state = ClauseState.Outside;
+        c.clause.reach = 0;
+        let text = clauseText(c, function, clause)?;
+        if (c.isBottom(condition)) {
+            continue;
+        }
+        let view = c.types.stringView;
+        let voidType = c.types.voidType;
+        let message = c.expr(HirExpr.StringConst(text), view, span.start, span.end)?;
+        let values = [condition, message];
+        let list = c.hir.list(values[..])?;
+        let builtin = if (clause.isEnsures) bfEnsures() else bfRequires();
+        let call = c.expr(HirExpr.BuiltinCall(builtin, list), voidType, span.start, span.end)?;
+        c.hir.debugAsserts.push(
+            HirDebugAssert {
+                expr: call,
+                firstLocal: firstLocal,
+                endLocal: endLocal,
+                kind: if (clause.isEnsures) AssertionKind.Ensures else AssertionKind.Requires,
+                local: if (clause.isEnsures) result else none(),
+            },
+        )?;
+        let statement = c.hir.addStmt(HirStmt.Expression(call), span.start, span.end)?;
+        if (clause.isEnsures) {
+            ensures.push(statement)?;
+        } else {
+            out.push(statement)?;
+        }
+    }
+    let olds = replace(mut c.clause, noClause());
+    out.extend(olds.statements.view())?;
+    out.extend(ensures.view())?;
+    return if (guards == none()) Ok() else checkInvariants(c, function, result, out);
+}
+
+// ---- invariants (§44.6) ----
+//
+// The condition of a struct's `invariant` is the body of a function of its own, `fn(borrow this) -> bool`, declared with
+// the struct's drop block (StructDefinition.invariants). So it sees the struct's members and nothing of a method, and
+// what is wrong with it is reported once. Each function of the struct that is held to it calls it where it returns, as
+// an `ensures` is checked: `holds(this)`, or `holds(result)`.
+
+/// The struct whose invariants `function` is held to where it returns (TypeTable.structs), or none: one it is a function
+/// of, if it has any.
+fn guardedStruct(c: borrow Checker, function: u32) -> u32 {
+    let f = borrow c.hir.functions[function as usize];
+    if (f.owner == none() || f.isClosure || f.shellOf != none() || c.types.info(f.owner).structDef == none()) {
+        return none();
+    }
+    let definition = c.types.info(f.owner).structDef;
+    let s = borrow c.types.structs[definition as usize];
+    let isOwn = s.dropFunction == function || containsU32(s.invariants, function);
+    return if (s.invariants.length == 0 || isOwn) none() else definition;
+}
+
+/// Declares the function of each `invariant` of a struct.
+fn declareInvariants(
+    c: borrow mut Checker,
+    clauses: Range,
+    definition: u32,
+    typ: u32,
+    environment: Range,
+) -> Result<void, AllocError> {
+    for (k in 0..clauses.count) {
+        let clause = c.front.ast.clauses[c.front.ast.at(clauses, k) as usize];
+        var name = Vector<u8>.create();
+        appendText(mut name, "0invariant")?; // no identifier begins with a digit
+        appendDecimal(mut name, k as u64)?;
+        let symbol = c.front.symbols.intern(name.view())?.id;
+        let ident = c.front.ast.addIdent(
+            Ident { symbol: symbol, start: clause.start, end: clause.end, missing: false },
+        )?;
+        c.front.ast.functions.push(Function {
+            visibility: Visibility.Private,
+            name: ident,
+            receiver: ReceiverKind.Borrow,
+            receiverStart: clause.start,
+            receiverEnd: clause.end,
+            parameters: emptyRange(),
+            returnType: none(),
+            body: none(),
+            expressionBody: clause.condition,
+            clauses: emptyRange(),
+            typeParameters: emptyRange(),
+            regionParameters: emptyRange(),
+            isUnsafe: false,
+            isAsync: false,
+            hasDoc: false,
+            doc: emptyRange(),
+            isExtern: false,
+            variadicStart: none(),
+            attributes: emptyRange(),
+            start: clause.start,
+            end: clause.end,
+        })?;
+        let syntax = truncate<u32>(c.front.ast.functions.length - 1);
+        let function = declareFunctionIn(c, syntax, typ, environment)?;
+        let boolType = c.types.boolType;
+        c.hir.functions[function as usize].returnType = boolType;
+        c.types.structs[definition as usize].invariants.push(function)?;
+        var written = Vector<u8>.create();
+        let here = c.file;
+        appendCondition(c, clause, here, mut written)?; // N0375 for its message, whether anything checks it or not
+    }
+    return Ok();
+}
+
+/// Whether `function` computes an invariant.
+fn isInvariant(c: borrow Checker, function: u32) -> bool {
+    let owner = if (function == none()) none() else c.hir.functions[function as usize].owner;
+    let definition = if (owner == none()) none() else c.types.info(owner).structDef;
+    return definition != none() && containsU32(c.types.structs[definition as usize].invariants, function);
+}
+
+/// Whether a function that returns a `typ` hands on a loan that can write, through which the caller may still change what
+/// `this` lends: nothing can be read of it then.
+fn returnsWritableLoan(c: borrow Checker, typ: u32) -> bool {
+    if (!c.types.isScoped(typ)) {
+        return false;
+    }
+    let info = c.types.info(typ);
+    if (info.enumDef != none()) {
+        let e = borrow c.types.enums[info.enumDef as usize];
+        if (e.optionType != none()) {
+            return returnsWritableLoan(c, e.optionType);
+        }
+        if (e.resultOk != none()) {
+            return returnsWritableLoan(c, e.resultOk) || returnsWritableLoan(c, e.resultErr);
+        }
+    }
+    return typ != c.types.stringView && (!c.types.is(typ, TypeKind.Reference) || info.mutableReference);
+}
+
+/// How a function's result of type `typ` holds a value of a struct declared as that of `definition` is: 1 it is one,
+/// 2 an optional of one, 3 a `Result` with one, 0 not.
+fn holdsStruct(c: borrow Checker, typ: u32, definition: u32) -> u32 {
+    let info = c.types.info(typ);
+    let item = c.types.structs[definition as usize].item;
+    if (info.structDef != none()) {
+        return if (c.types.structs[info.structDef as usize].item == item) 1 else 0;
+    }
+    if (info.enumDef == none()) {
+        return 0;
+    }
+    let e = borrow c.types.enums[info.enumDef as usize];
+    if (e.optionType != none() && holdsStruct(c, e.optionType, definition) == 1) {
+        return 2;
+    }
+    return if (e.resultOk != none() && holdsStruct(c, e.resultOk, definition) == 1) 3 else 0;
+}
+
+/// The statements that check the invariants of the struct `function` belongs to, where it returns: of `this` if it is
+/// `borrow mut`, and of the result if that is or holds one. `result` is the local an `ensures` of it made, or none.
+fn checkInvariants(
+    c: borrow mut Checker,
+    function: u32,
+    result: u32,
+    out: borrow mut Vector<u32>,
+) -> Result<void, AllocError> {
+    let definition = guardedStruct(c, function);
+    let syntax = c.front.ast.functions[c.hir.functions[function as usize].syntax as usize];
+    let id = c.front.ast.idents[syntax.name as usize]; // what is reported is the function, by its name
+    let returnType = c.hir.functions[function as usize].returnType;
+    if (syntax.receiver == ReceiverKind.BorrowMut && !returnsWritableLoan(c, returnType)) {
+        let value = c.front.ast.addExpr(ExprNode.This, id.start, id.end)?;
+        let condition = holdsCall(c, value, id)?;
+        pushInvariants(c, function, definition, condition, none(), out)?;
+    }
+    let shape = holdsStruct(c, returnType, definition);
+    if (shape == 0) {
+        return Ok();
+    }
+    var local = result;
+    let resultSymbol = c.intern("result")?;
+    if (local == none()) {
+        local = c.hir.addLocal(function, resultSymbol, returnType, false, false, id.start, id.end)?;
+    }
+    let enumDef = c.types.info(returnType).enumDef;
+    let held = if (shape == 1) returnType
+        else if (shape == 2) c.types.enums[enumDef as usize].optionType
+        else c.types.enums[enumDef as usize].resultOk;
+    let resultIdent = c.front.ast.addIdent(
+        Ident { symbol: resultSymbol, start: id.start, end: id.end, missing: false },
+    )?;
+    let name = c.front.ast.addExpr(ExprNode.Name(resultIdent, emptyRange()), id.start, id.end)?;
+    let condition = if (shape == 1) holdsCall(c, name, id)? else holdsInside(c, name, shape == 2, id)?;
+    c.pushScope()?;
+    c.bind(resultSymbol, local)?;
+    let heldDefinition = c.types.info(held).structDef;
+    pushInvariants(c, function, heldDefinition, condition, local, out)?;
+    c.popScope();
+    return Ok();
+}
+
+/// The name of the call that stands for an invariant's function in a check, which no identifier has.
+fn holdsName() -> StringView => "0holds";
+
+/// `holds(value)`.
+fn holdsCall(c: borrow mut Checker, value: u32, id: Ident) -> Result<u32, AllocError> {
+    let symbol = c.intern(holdsName())?;
+    let ident = c.front.ast.addIdent(Ident { symbol: symbol, start: id.start, end: id.end, missing: false })?;
+    let callee = c.front.ast.addExpr(ExprNode.Name(ident, emptyRange()), id.start, id.end)?;
+    var values = Vector<u32>.create();
+    values.push(value)?;
+    let arguments = c.front.ast.list(values)?;
+    return c.front.ast.addExpr(ExprNode.Call(callee, arguments), id.start, id.end);
+}
+
+/// `match (borrow value) { Some(v) => holds(v), _ => true }`, or with `Ok(v)`.
+fn holdsInside(c: borrow mut Checker, value: u32, isOptional: bool, id: Ident) -> Result<u32, AllocError> {
+    let variant = c.intern(if (isOptional) "Some" else "Ok")?;
+    let inner = c.intern("0value")?;
+    let bound = c.front.ast.addIdent(Ident { symbol: inner, start: id.start, end: id.end, missing: false })?;
+    c.front.ast.bindings.push(Binding { name: bound, mutable: false, nested: none() })?;
+    var one = Vector<u32>.create();
+    one.push(truncate<u32>(c.front.ast.bindings.length - 1))?;
+    let bindings = c.front.ast.list(one)?;
+    var parts = Vector<u32>.create();
+    parts.push(c.front.ast.addIdent(Ident { symbol: variant, start: id.start, end: id.end, missing: false })?)?;
+    let path = QualifiedName { parts: c.front.ast.list(parts)?, start: id.start, end: id.end };
+    let some = c.front.ast.addPattern(PatternNode.Variant(path, true, bindings), id.start, id.end)?;
+    let read = c.front.ast.addExpr(ExprNode.Name(bound, emptyRange()), id.start, id.end)?;
+    let holds = holdsCall(c, read, id)?;
+    let other = c.front.ast.addPattern(PatternNode.Wildcard, id.start, id.end)?;
+    let yes = c.front.ast.addExpr(ExprNode.BoolLiteral(true), id.start, id.end)?;
+    var arms = Vector<u32>.create();
+    c.front.ast.valueArms.push(
+        ValueArm { pattern: some, guard: none(), value: holds, start: id.start, end: id.end },
+    )?;
+    arms.push(truncate<u32>(c.front.ast.valueArms.length - 1))?;
+    c.front.ast.valueArms.push(ValueArm { pattern: other, guard: none(), value: yes, start: id.start, end: id.end })?;
+    arms.push(truncate<u32>(c.front.ast.valueArms.length - 1))?;
+    let list = c.front.ast.list(arms)?;
+    let lent = c.front.ast.addExpr(ExprNode.Borrow(false, value), id.start, id.end)?;
+    return c.front.ast.addExpr(ExprNode.Match(lent, list), id.start, id.end);
+}
+
+/// A statement for each invariant of the struct `definition`, which checks `condition`, a call of it (holdsCall).
+fn pushInvariants(
+    c: borrow mut Checker,
+    function: u32,
+    definition: u32,
+    condition: u32,
+    result: u32,
+    out: borrow mut Vector<u32>,
+) -> Result<void, AllocError> {
+    let syntax = c.front.ast.functions[c.hir.functions[function as usize].syntax as usize];
+    let id = c.front.ast.idents[syntax.name as usize];
+    let span = Span { start: id.start, end: id.end };
+    let boolType = c.types.boolType;
+    let voidType = c.types.voidType;
+    let view = c.types.stringView;
+    for (k in 0..c.types.structs[definition as usize].invariants.length) {
+        let invariant = c.types.structs[definition as usize].invariants[k];
+        let firstLocal = truncate<u32>(c.hir.functions[function as usize].locals.length);
+        c.clause.invariant = invariant;
+        let holds = checkExpr(c, condition, boolType)?;
+        c.clause.invariant = none();
+        let endLocal = truncate<u32>(c.hir.functions[function as usize].locals.length);
+        if (c.isBottom(holds)) {
+            continue;
+        }
+        var text = Vector<u8>.create();
+        text.push('\'')?;
+        appendFunctionPath(c, function, mut text)?;
+        appendText(mut text, "' breaks invariant (")?;
+        appendInvariant(c, definition, truncate<u32>(k), mut text)?;
+        let written = c.hir.addText(text.view())?;
+        let message = c.expr(HirExpr.StringConst(written), view, span.start, span.end)?;
+        let values = [holds, message];
+        let list = c.hir.list(values[..])?;
+        let call = c.expr(HirExpr.BuiltinCall(bfEnsures(), list), voidType, span.start, span.end)?;
+        c.hir.debugAsserts.push(
+            HirDebugAssert {
+                expr: call,
+                firstLocal: firstLocal,
+                endLocal: endLocal,
+                kind: AssertionKind.Invariant,
+                local: result,
+            },
+        )?;
+        out.push(c.hir.addStmt(HirStmt.Expression(call), span.start, span.end)?)?;
+    }
+    return Ok();
+}
+
+/// Invariant `k` of the struct `definition` as its declaration writes it.
+fn appendInvariant(
+    c: borrow mut Checker,
+    definition: u32,
+    k: u32,
+    text: borrow mut Vector<u8>,
+) -> Result<void, AllocError> {
+    let item = c.types.structs[definition as usize].item;
+    let clauses = match (c.front.ast.items[item as usize].kind) {
+        ItemKind.Struct(s) => c.front.ast.structs[s as usize].invariants,
+        _ => emptyRange(),
+    };
+    let clause = c.front.ast.clauses[c.front.ast.at(clauses, k) as usize];
+    let file = c.types.structs[definition as usize].file;
+    let saved = c.file;
+    c.setFile(file); // an error in its message is there
+    appendCondition(c, clause, file, text)?;
+    c.setFile(saved);
+    return Ok();
+}
+
+fn isHoldsCall(c: borrow Checker, callee: u32) -> bool =>
+    c.clause.invariant != none() && match (c.front.ast.exprs[callee as usize]) {
+        ExprNode.Name(name, _) => sameText(c.name(c.front.ast.idents[name as usize].symbol), holdsName()),
+        _ => false,
+    };
+
+/// `holds(value)`: a call of the invariant's function, whose `this` is the value.
+fn checkHolds(c: borrow mut Checker, arguments: Range, span: Span) -> Result<u32, AllocError> {
+    let argument = c.front.ast.at(arguments, 0);
+    let value = synth(c, argument, none())?;
+    if (c.isBottom(value)) {
+        return c.errorResult(span.start, span.end);
+    }
+    let invariant = c.clause.invariant;
+    let owner = c.hir.functions[invariant as usize].owner;
+    let values = [sharedBorrowOf(c, value, owner, span)?];
+    let list = c.hir.list(values[..])?;
+    let boolType = c.types.boolType;
+    return c.expr(HirExpr.Call(invariant, list), boolType, span.start, span.end);
+}
+
+/// `old(e)` in an `ensures` (§44.2): `e` as it was when the function was called, a local a statement before the body
+/// sets. It sees the parameters alone, and its value is Copy and holds no loans, so keeping it keeps nothing else.
+fn checkOld(c: borrow mut Checker, arguments: Range, expected: u32, span: Span) -> Result<u32, AllocError> {
+    let function = c.clause.function;
+    var message = Vector<u8>.create();
+    if (c.function != function) {
+        appendText(
+            mut message,
+            "'old' stands in the 'ensures' itself, not in a closure there: a closure runs when it is called (type-system.md §44.2)",
+        )?;
+    } else if (arguments.count != 1) {
+        appendText(mut message, "'old' takes one expression: old(this.length) (type-system.md §44.2)")?;
+    }
+    if (message.length > 0) {
+        clauseError(c, span.start, span.end, message)?;
+        checkArgumentsLoosely(c, arguments)?;
+        return c.errorResult(span.start, span.end);
+    }
+    // Only the parameters exist when the function is called: `result` and what the clause binds are hidden.
+    let hidden = c.clause.scope;
+    var kept = Vector<u32>.create();
+    for (k in hidden..c.scopes.length) {
+        kept.push(c.scopes[k].symbol)?;
+        c.scopes[k].symbol = none();
+    }
+    let firstLocal = truncate<u32>(c.hir.functions[function as usize].locals.length);
+    c.clause.state = ClauseState.Old;
+    let argument = c.front.ast.at(arguments, 0);
+    let value = synth(c, argument, expected)?;
+    c.clause.state = ClauseState.Ensures;
+    for (k in 0..kept.length) {
+        c.scopes[hidden + k].symbol = kept[k];
+    }
+    let typ = c.typeOf(value);
+    if (c.isBottom(value)) {
+        return c.errorResult(span.start, span.end);
+    }
+    if (!c.types.isCopy(typ) || c.types.isScoped(typ)) {
+        var refused = Vector<u8>.create();
+        appendText(mut refused, "'old' keeps a Copy value that holds no loans, and this is ")?;
+        appendQuotedType(mut refused, c, typ)?;
+        appendText(mut refused, ": keep what the condition compares, such as its length (type-system.md §44.2)")?;
+        clauseError(c, span.start, span.end, refused)?;
+        return c.errorResult(span.start, span.end);
+    }
+    let name = c.intern(oldLocalName())?;
+    let local = c.hir.addLocal(function, name, typ, false, false, span.start, span.end)?;
+    let voidType = c.types.voidType;
+    let place = c.expr(HirExpr.LocalRef(local), typ, span.start, span.end)?;
+    let values = [place, value];
+    let list = c.hir.list(values[..])?;
+    let call = c.expr(HirExpr.BuiltinCall(bfOld(), list), voidType, span.start, span.end)?;
+    c.hir.debugAsserts.push(
+        HirDebugAssert {
+            expr: call,
+            firstLocal: firstLocal,
+            endLocal: truncate<u32>(c.hir.functions[function as usize].locals.length),
+            kind: AssertionKind.Old,
+            local: local,
+        },
+    )?;
+    let statement = c.hir.addStmt(HirStmt.Expression(call), span.start, span.end)?;
+    c.clause.statements.push(statement)?;
+    return c.expr(HirExpr.LocalRef(local), typ, span.start, span.end);
+}
+
+/// Is `callee` the `old` of the `ensures` being checked (§44.2)?
+fn isOldCall(c: borrow Checker, callee: u32) -> bool {
+    let inside = match (c.clause.state) {
+        ClauseState.Ensures => true,
+        _ => false,
+    };
+    if (!inside) {
+        return false;
+    }
+    return match (c.front.ast.exprs[callee as usize]) {
+        ExprNode.Name(name, typeArguments) =>
+            typeArguments.count == 0 && sameText(c.name(c.front.ast.idents[name as usize].symbol), "old"),
+        _ => false,
+    };
+}

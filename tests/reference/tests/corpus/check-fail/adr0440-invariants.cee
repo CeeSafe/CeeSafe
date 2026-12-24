@@ -1,0 +1,33 @@
+// An invariant is a `bool` of the struct's members alone, and of what its file has (type-system.md §44.6).
+struct Bad {
+    x: u32;
+
+    invariant (this.x);                 // error[N0205]
+    invariant (limit > this.x);         // error[N0200]
+    invariant (result.x == 1);          // error[N0200]
+    invariant (old(this.x) == this.x);  // error[N0200]
+    invariant (Bad.make().x == this.x); // error[N0375]
+    invariant (this.copied().isNull()); // error[N0375]
+    invariant (this.grow() > 0);        // error[N0248]
+    invariant (this.x > 0, TEXT);       // error[N0375]
+
+    fn make() -> Bad => Bad { x: 1 };
+
+    fn copied(borrow this) -> Bad? => Some(Bad { x: this.x });
+
+    fn grow(borrow mut this) -> u32 {
+        this.x += 1;
+        return this.x;
+    }
+
+    fn set(borrow mut this, limit: u32) {
+        this.x = limit;
+    }
+}
+
+const TEXT: StringView = "not a literal";
+
+fn main() {
+    var bad = Bad.make();
+    bad.set(2);
+}

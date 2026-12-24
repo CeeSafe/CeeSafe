@@ -940,6 +940,46 @@
     "fields": {}
   },
   {
+    "type": "contract_clause",
+    "named": true,
+    "fields": {
+      "condition": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "_expression",
+            "named": true
+          }
+        ]
+      },
+      "kind": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "ensures",
+            "named": false
+          },
+          {
+            "type": "requires",
+            "named": false
+          }
+        ]
+      },
+      "message": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "_expression",
+            "named": true
+          }
+        ]
+      }
+    }
+  },
+  {
     "type": "declaration_list",
     "named": true,
     "fields": {},
@@ -965,6 +1005,10 @@
         },
         {
           "type": "function_item",
+          "named": true
+        },
+        {
+          "type": "invariant",
           "named": true
         },
         {
@@ -994,9 +1038,13 @@
     "named": true,
     "fields": {},
     "children": {
-      "multiple": false,
+      "multiple": true,
       "required": true,
       "types": [
+        {
+          "type": "attribute",
+          "named": true
+        },
         {
           "type": "block",
           "named": true
@@ -1466,6 +1514,10 @@
           "named": true
         },
         {
+          "type": "contract_clause",
+          "named": true
+        },
+        {
           "type": "visibility_modifier",
           "named": true
         }
@@ -1804,6 +1856,32 @@
           "named": true
         }
       ]
+    }
+  },
+  {
+    "type": "invariant",
+    "named": true,
+    "fields": {
+      "condition": {
+        "multiple": false,
+        "required": true,
+        "types": [
+          {
+            "type": "_expression",
+            "named": true
+          }
+        ]
+      },
+      "message": {
+        "multiple": false,
+        "required": false,
+        "types": [
+          {
+            "type": "_expression",
+            "named": true
+          }
+        ]
+      }
     }
   },
   {
@@ -3256,6 +3334,10 @@
     "named": false
   },
   {
+    "type": "ensures",
+    "named": false
+  },
+  {
     "type": "enum",
     "named": false
   },
@@ -3312,6 +3394,10 @@
     "named": false
   },
   {
+    "type": "invariant",
+    "named": false
+  },
+  {
     "type": "is",
     "named": false
   },
@@ -3362,6 +3448,10 @@
   },
   {
     "type": "region",
+    "named": false
+  },
+  {
+    "type": "requires",
     "named": false
   },
   {

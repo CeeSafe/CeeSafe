@@ -11,6 +11,13 @@ fn privateField() -> u32 => 296;
 
 /// N0296 if a private field is reached from another file (CheckPrivate; NotPublic across packages comes with S8).
 fn checkPrivate(c: borrow mut Checker, definition: u32, field: u32, span: Span) -> Result<void, AllocError> {
+    if (c.clause.reach > 0) {
+        // ADR 0440 §2.1
+        let f = borrow c.types.fields[field as usize];
+        let reach = if (f.isPrivate) 0u32 else if (f.isPublic) 2u32 else 1u32;
+        let file = c.types.structs[definition as usize].file;
+        checkClauseReach(c, reach, file, span)?;
+    }
     let d = borrow c.types.structs[definition as usize];
     if (c.types.fields[field as usize].isPrivate && d.file != c.file) {
         let item = c.front.ast.items[d.item as usize];
@@ -354,6 +361,9 @@ fn checkStaticCall(
     completeMembers(c, typ, span)?; // an instance whose functions waited for a use (lazy_instances.cee)
     let definition = c.types.info(typ).structDef;
     var function = findStructFunction(c, definition, memberIdent.symbol);
+    if (function != none()) {
+        function = ownOrShell(c, typ, function, memberIdent.start);
+    }
     var fromImpl = false;
     if (function == none()) {
         // An impl's static function (ADR 0086 §2.3), of one interface or chosen among several (ADR 0229 §2.2).

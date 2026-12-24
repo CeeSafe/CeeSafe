@@ -1,0 +1,93 @@
+// option: debug-assertions
+// Async, two interfaces of one name, a generic interface, a moved parameter, `borrow` results.
+interface Source<T> {
+    async fn next(borrow mut this, limit: T) -> u32
+        requires (this.left() > 0, "nothing left")
+        ensures (result == old(this.left()));
+
+    fn left(borrow this) -> u32;
+}
+
+interface Other {
+    fn left(borrow this) -> u32
+        ensures (result < 50);
+}
+
+struct Feed {
+    n: u32;
+}
+
+impl Source<u32> for Feed {
+    async fn next(borrow mut this, limit: u32) -> u32 {
+        let was = this.n;
+        let _ = await Timer.sleep(1);
+        this.n -= limit;
+        return was;
+    }
+
+    fn left(borrow this) -> u32 => this.n;
+}
+
+impl Other for Feed {
+    fn left(borrow this) -> u32 => this.n + 1;
+}
+
+interface Bag {
+    fn first(borrow this) -> borrow String
+        requires (this.count() > 0)
+        ensures (result.length > 0);
+
+    fn count(borrow this) -> usize;
+
+    fn add(borrow mut this, text: String)
+        requires (text.length > 0)
+        ensures (this.count() == old(this.count()) + 1);
+
+    fn clear(borrow mut this)
+        ensures (this.count() == 0);
+}
+
+struct Words {
+    items: Vector<String>;
+}
+
+impl Bag for Words {
+    fn first(borrow this) -> borrow String => borrow this.items[0];
+
+    fn count(borrow this) -> usize => this.items.length;
+
+    fn add(borrow mut this, text: String) {
+        this.items.push(text)!;
+    }
+
+    fn clear(borrow mut this) {
+        this.items.clear();
+    }
+}
+
+async fn drain<S: Source<u32>>(s: borrow mut S) -> u32 {
+    let a = await s.next(2);
+    let b = await s.next(3);
+    return a * 100 + b;
+}
+
+async fn run() -> u32 {
+    var feed = Feed { n: 9 };
+    let v = await drain(mut feed);
+    let o = Other.left(feed);
+    return v * 10 + o;
+}
+
+fn main() {
+    let r = Async.run(run());
+    Console.writeLine(r);
+    var words = Words { items: Vector<String>.create() };
+    words.add(String.from("one")!);
+    words.add(String.from("two")!);
+    Console.writeLine(words.first());
+    words.clear();
+    Console.writeLine(words.count());
+}
+// expect-stdout: 9075
+// expect-stdout: one
+// expect-stdout: 0

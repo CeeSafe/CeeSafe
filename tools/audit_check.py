@@ -8,8 +8,9 @@
    table listed; an unset $NAME printed as written, where `check` on the system it is for reports N0321.
 3. No path of the machine: a copy of the package in another directory gives the same report and the same file.
 4. --write and --check: nothing to report after --write, after a comment is added, with CRLF line ends, and after the
-   git dependency's commit changes and its trusted code does not; status 1 and the line named after an `unsafe`
-   block, a C file, a link and `trusted = true` are added, and after a C file is replaced by another.
+   git dependency's commit changes and its trusted code does not; status 1 and the line named after an `unsafe` block,
+   a `@neverPanics(trusted)` claim, a C file, a link and `trusted = true` are added, and after a C file is replaced by
+   another.
 5. Statuses: a file that does not parse (1, with no summary), a lock that does not match (1), a C file that is not
    there, usage errors and a file that cannot be read (2).
 6. ceesafe_audit answers the command's document, and takes a `files` entry in place of a source's text.
@@ -95,10 +96,33 @@ NEAR = """/// Its pointer is C's.
 @threadSafe
 public struct Handle {
     value: usize;
+
+    /// Never panics: 100 is not 0.
+    @neverPanics(trusted)
+    drop {}
 }
 
 public fn plain() -> i32 => 1;
+
+/// The first byte.
+/// Never panics: `create`
+/// is given one.
+///
+/// No more of it.
+@neverPanics(trusted)
+public fn first(s: Slice<u8>) -> u8 => s[0];
+
+/// Checked, so not listed.
+@neverPanics
+public fn checked() -> i32 => 1;
+
+extern "C" {
+    @effects()
+    @neverPanics
+    fn abs(n: i32) -> i32;
+}
 """
+CLAIM = "/// Never panics: 1 is not 0.\n@neverPanics(trusted)\npublic fn claimed(n: i32) -> i32 => n / 1;\n"
 FAR = "public fn far() -> i32 => 2;\n"
 UNSAFE_FUNCTION = "/// Safety: a cast alone.\npublic fn more() -> i32 => unsafe { 3 };\n"
 
@@ -146,11 +170,14 @@ def libraries(c):
         want = trust_count.count_library(directory)
         for ours, theirs in (("files", "files"), ("unsafeBlocks", "unsafe blocks"), ("unsafeFunctions", "unsafe fn"),
                              ("externBlocks", "extern blocks"), ("cFunctions", "extern functions"),
-                             ("cFunctionsWithEffects", "with @effects"), ("threadSafeTypes", "@threadSafe")):
+                             ("cFunctionsWithEffects", "with @effects"), ("threadSafeTypes", "@threadSafe"),
+                             ("cFunctionsWithNeverPanics", "with @neverPanics"), ("neverPanicsClaims", "claims")):
             c.same(f"lib/{name}: {ours}", got[ours], want[theirs])
         # N0283 requires a `Safety:` line of each.
         bare = [s["name"] for s in got["sites"] if s["kind"].startswith("unsafe") and not s["safety"]]
         c.same(f"lib/{name}: unsafe code without a Safety: text", bare, [])
+        bare = [s["name"] for s in got["sites"] if s["kind"] == "neverPanics" and not s["reason"]]
+        c.same(f"lib/{name}: claims without a Never panics: text", bare, [])
 
 
 def make(base, url):
@@ -247,7 +274,13 @@ def packages(c, work):
            (near["source"], near["trusted"], near["threadSafeTypes"], near["manifest"],
             [(s["kind"], s["file"], s["name"]) for s in near["sites"]]),
            ({"kind": "path", "location": "../near", "directory": None, "commit": None, "hash": None}, True, 1,
-            [{"table": None, "field": "links", "values": ["z"]}], [("threadSafe", "near/src/lib.cee", "Handle")]))
+            [{"table": None, "field": "links", "values": ["z"]}],
+            [("threadSafe", "near/src/lib.cee", "Handle"), ("neverPanics", "near/src/lib.cee", "drop"),
+             ("neverPanics", "near/src/lib.cee", "first"), ("cFunction", "near/src/lib.cee", "abs")]))
+    c.same("the path package's claims, and what it says of C",
+           ([(s["line"], s["reason"]) for s in near["sites"] if s["kind"] == "neverPanics"], near["neverPanicsClaims"],
+            near["cFunctionsWithNeverPanics"], [s["neverPanics"] for s in near["sites"] if s["kind"] == "cFunction"]),
+           ([(8, "100 is not 0."), (19, "`create`\nis given one.")], 2, 1, [True]))
 
     # The text. The layout is ADR 0434 §2.1's.
     p = c.run(app, "audit")
@@ -266,6 +299,8 @@ far 0.3.0 (git {url}, in pkg, commit {commit})
 
 near (path ../near, no hash)
   trusted = true: 1 @threadSafe type
+  @neverPanics(trusted): 2 claims
+  C declarations: 1 function in 1 block, 1 state @effects, 1 state @neverPanics
   links: z
 
 """)
@@ -273,6 +308,8 @@ near (path ../near, no hash)
     c.that("audit --list names a place, with its Safety: line's first line",
            f"    src/main.cee:{line('unsafe fn readIt')}: unsafe fn readIt; Safety: `p` points at an i32\n" in p.stdout
            and "\n    c/one.c\n" in p.stdout, p.stdout)
+    c.that("audit --list names a claim, with its Never panics: line's first line",
+           "    near/src/lib.cee:19: @neverPanics(trusted) first; Never panics: `create`\n" in p.stdout, p.stdout)
     c.that("no path of the machine", base not in p.stdout and base.replace("\\", "/") not in p.stdout, p.stdout)
 
     # The committed file.
@@ -313,6 +350,8 @@ near (path ../near, no hash)
     changed("near/src/lib.cee", "public fn", "// unsafe { }\npublic fn", "after a comment", 0)
     changed("near/src/lib.cee", "public fn plain", UNSAFE_FUNCTION + "public fn plain", "after an unsafe block", 1,
             "  near (path ../near, no hash)\n", "+   unsafe: 1 block, 0 unsafe fn\n")
+    changed("near/src/lib.cee", "public fn plain", CLAIM + "public fn plain", "after a claim", 1,
+            "-   @neverPanics(trusted): 2 claims\n", "+   @neverPanics(trusted): 3 claims\n")
     changed("near/ceesafe.toml", 'links = ["z"]', 'links = ["z", "ssl"]', "after a link", 1, "-   links: z\n",
             "+   links: z, ssl\n")
     changed("app/ceesafe.toml", 'version = "1.2.0"', "trusted = true", "after trusted = true", 1,

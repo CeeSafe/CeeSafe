@@ -1,7 +1,8 @@
 # ADR 0439 — `@neverPanics`: a function the compiler shows cannot panic
 
 - Status: **Accepted as recommended**, 2026-12-23 (the owner: "I accept ADR 0439 as recommended"): §8's five
-  recommendations are the decisions. Phase 1 of `ASSURANCE_ROADMAP.md`. Built in §5's order; step 1 is §9.
+  recommendations are the decisions. Phase 1 of `ASSURANCE_ROADMAP.md`. Built in §5's order; step 1 is §9, step 2 §10,
+  step 3 §11, step 4 and the gate §12.
 - Scope: type-system.md §32 (a new §32.6), §16 (`get` on slices), §28.1 (the attribute), §36.3 and §37.3 (function
   types and interface methods); optimisations.md §2 and §3, whose rules decide what counts; diagnostics.md (one new
   code); profiles.md §3.1, whose `@noPanic` this replaces; tooling.md §14 (`ceesafec audit`); threat-model.md §3; the
@@ -266,4 +267,98 @@ What building it settled, or changed in the text above:
 6. **The oracle of §6 is stronger**: 52 of the 71 `run-fail` programs it covers name the line that panics. With the attribute on
    the function that holds that line, N0374 must be on that line (`tools/never_panics_check.py`). The one program left out stops in a
    `debugAssert`.
-7. **Interface methods** refuse the attribute (N0290) until step 3. An `impl`'s method may have it.
+7. **Interface methods** refused the attribute (N0290) until step 3 (§11). An `impl`'s method may have it.
+
+## 10. Step 2 as built
+
+`@neverPanics(trusted)`, its place in `ceesafec audit` and `tools/trust_count.py`, and the attribute on lib/core and
+lib/std: 1,049 functions, methods and `drop` blocks that the compiler checks, 105 claims, and 275 C functions.
+
+1. **Code first, a claim last (§2.5).** Reading what each claim would have to be true for found calls that did panic
+   although nothing said so. They were changed, not claimed: a radix of 0 or 1 in a `FormatSpec`, which divided by zero,
+   and one above 36; a float's width other than 32 or 64; counts of characters above 2^32 in padding; `parseF64` with
+   more than 2^31 zeros before its digits. No hole or literal a program writes gave the first two. Elsewhere, a few
+   functions were written so that the rules can follow them (`Hasher`, `OsString`, `VectorBytes.push…`), without a claim.
+2. **A claim is on the smallest function whose reason is local.** The public function above it has the plain attribute,
+   which the compiler checks. Its text is what a reviewer reads; `ceesafec audit --list lib/core/*.cee` prints all.
+3. **A claim covers the functions of its package that it calls** (type-system.md §32.6). Only an interface's method can
+   come through a type argument, so any other call in a claimed or declared generic function is its author's. Step 1
+   took a library function's call of a helper without the attribute, seen from another package, for one of another's:
+   dropping a `MutexGuard` was N0374.
+4. **A check made at the call is one operation, not two.** `v.insert`, `v.remove`, `v.swapRemove` and a `RefCell`'s
+   `read`, `write`, `replace` and `take` are checked where they are called (ADR 0075, ADR 0084); step 1 reported the
+   call as well.
+5. **C functions.** `tools/runtime_panics_check.py` reads the runtime's C and fails if a function lib/ declares
+   `@neverPanics` reaches a panic, a stop of the process or a call through a pointer. It is part of the contract suite.
+   Nine functions have such a way and no attribute: eight of `HostMapping`'s, which check their range, and the poisoned
+   lock's panic. So have those of `Secrets`, which call the system through pointers, and `ceesafe_signal_subscribe`,
+   which starts a thread.
+6. **Without the attribute**, so that a `@neverPanics` function cannot call them:
+
+   | What | Why |
+   |---|---|
+   | `ByteOrder`'s reads and writes at an offset, `splitAt`, `copyWithin`, `v.remove`, `RefCell.read`, `Mutex.lock`, `HashMap.keyAt` and their like | they panic by what they document |
+   | `Date` and `DateTime` arithmetic, and what shows or parses them; `UnixTime` with an offset | a sum may pass the type's range |
+   | `OrderedMap.put` and `remove` | a `compareKey` that contradicts itself can lead them past a leaf |
+   | `BufferedReader`, `AsyncBufferedReader`, `Streams.copy` | a `Reader` may say it read more than it was asked to |
+   | `IoParts.totalLength`, `writeAllVectored`, `sendMsg` | on a 32-bit target the sum of the parts can overflow |
+   | compression, AES, ChaCha20-Poly1305, PBKDF2 | not read closely enough to claim |
+   | the iterator chains (`filter`, `map`, `any`, `fold`), a `$"…"` given to a function of the program's own (one written to `Console` or `String.format` qualifies), `TextView`'s defaults | they call through a field, `dyn` or an interface's method, which a program may give (§11, 6) |
+   | the files for devices and desktops (`usb`, `window`, `bluetooth`, `notifications` and the rest) | not looked at |
+
+   Adding the attribute later breaks nobody; taking it away does.
+
+## 11. Step 3 as built
+
+`@neverPanics` before `fn` in a function type and on an interface's method (type-system.md §36.3, §37.3).
+
+1. **It is part of the type, beside the effects and not among them.** A type without it is what it was: the same type,
+   the same name in a message and in C. So nothing changes in a program that does not write it.
+2. **What is held to it, and where.** A closure literal in its body; an impl's method and an interface's default in
+   theirs; a named function where it is given, as a call of it there would be.
+3. **An instance is looked at too.** Without a type, what a type argument brings is found by the caller, who knows which
+   function it calls (§2.4). Through a type nobody does. So an instance that is held to the bound by a type is looked at by
+   itself, for what its type arguments bring, and reported where the program made it. That place is never in the
+   library, whose findings are not shown: then it is the declaration of the type argument.
+4. **`@effectsOf`** leaves what a parameter does to the caller (§2.3), and a caller through a type does not know. A
+   function with such a parameter can be given as a type that has the bound only if the parameter's type has it too.
+5. **Faults of steps 1 and 2 found here and fixed**, with cases; no release has them. Two let a panic past the bound: a
+   generic function called with `dyn I` as its type argument hid the call through `dyn`, and one whose type argument
+   takes the method from its interface's default hid what that default does. One refused what is safe: `==` on a type
+   with `@derive(Equal)` that has an optional field, or that another package declares. What `@derive` writes is now
+   looked into in every package, and its own `!`, which is after a null test, does not count. An interface record
+   (tooling.md §4.4.1) therefore leaves those bodies to the check of whoever depends on the package.
+6. **The library.** `Any.typeId` has it, and with it `Downcast`: only lib/core implements `Any` (N0411). No other
+   interface of the library has it, since a program's own `Reader`, `Display`, `Iterator` or `TextView` may panic today.
+   The iterator chains keep a closure of a type without it, and stay without the attribute.
+7. **`dyn fn` types do not convert**, with the bound to without it, as they do not between effect lists (§36.3). §2.6 says a
+   type converts to the same one without it; that holds for `fn` and for `borrow fn`.
+
+## 12. Step 4 and the gate
+
+The guide's text is a section of guide/errors.md, not a page of its own: it is about what a function does with an error
+it did not expect, and it names what to write instead, how to give a type the bound, how to claim, and §2.7's list.
+
+Phase 1's gate asks for a real handler that carries the bound. `Json.parse` of the package json (CeeSafeLibs) does in a copy,
+with the bound on `parse` and `parseWith`, 154 lines added and 107 taken away in three files, and one claim: cutting the
+text between two positions the parser was at. Its 48 tests pass, the JSONTestSuite among them; on 120,339 inputs made by changing those, the old
+and the new parser print the same, the place of every error too, and take the same time on a file of 2.7 MB. The copy is
+not pushed: the package can only use the attribute once a release has it.
+
+What it showed, for later decisions:
+
+1. **A field's length is not tracked** (optimisations.md §2.3). `if (at < this.slots.length) this.slots[at]` is N0374 in a
+   method, and so is `for (i in 0..this.v.length) this.v[i]`; with the vector's view in a local both are accepted. It is
+   what a method meets first. A rule for the length of a field behind a shared borrow would also remove those checks
+   from every program.
+2. **Text has no `range`** (type-system.md §16.5 has it for slices and vectors): a checked `s[a..b]` of a `StringView`
+   that gives null off a character boundary. Without it the parser needs its one claim.
+3. **`get` on a slice lends the element**, so `s.get(i) ?? 0` does not type-check where text's `get` does.
+
+### 12.1 Found later: adopted methods
+
+A type's own method that an impl adopts (ADR 0349) was not held to the interface's `@neverPanics`, so a call through `dyn` or
+a bound could panic in a function that may not; and one reached through a generic function's type argument was taken for
+that function's own call. `never_panics_check` found the first when a program of ADR 0440 came to the corpus. The effect
+list had the same gap since ADR 0349 (0.95.89): an `@effects()` method of an interface could sleep. `adopted_bounds.cee` checks
+both at the impl (`check-fail/adr0349-adopted-bounds.cee`). A program that relied on it is now refused.

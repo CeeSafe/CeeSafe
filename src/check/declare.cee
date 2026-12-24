@@ -195,6 +195,7 @@ fn checkProgramWith(
         interfaces: Vector<InterfaceEntry>.create(),
         impls: Vector<ImplRef>.create(),
         implsReady: false,
+        adopted: Vector<AdoptedMethod>.create(),
         adoptions: Vector<Adoption>.create(),
         registerNext: true,
         genericMethod: false,
@@ -247,6 +248,9 @@ fn checkProgramWith(
         effectAttributes: Vector<EffectAttributes>.create(),
         effectsOfAttributes: Vector<EffectsOfAttribute>.create(),
         neverPanicsFunctions: Vector<bool>.create(),
+        neverPanicsClaims: Vector<u32>.create(),
+        neverPanicsByInterface: Vector<u32>.create(),
+        instancePlaces: Vector<InstancePlace>.create(),
         isolatedSpawns: Vector<u32>.create(),
         constantFunctions: Vector<u32>.create(),
         callbacks: Vector<u32>.create(),
@@ -291,6 +295,7 @@ fn checkProgramWith(
         packageDeclared: Map<Word, Word>.create(),
         fileDeclared: Map<Word, Word>.create(),
         keptCall: none(),
+        keptRewrites: Map<Word, Word>.create(),
         outOfMemoryCount: 0,
         lastOutOfMemoryResult: none(),
         unwrappedLocals: Map<Word, Word>.create(),
@@ -360,6 +365,8 @@ fn checkProgramWith(
         typeIds: Vector<TypeIdEntry>.create(),
         anyTemplate: none(),
         callSites: Vector<CallSite>.create(),
+        clause: noClause(),
+        shellBodies: Vector<ShellBody>.create(),
         namingFunction: false,
         trackedValues: Vector<u32>.create(),
     };
@@ -975,8 +982,12 @@ fn declareFunctionCore(c: borrow mut Checker, f: u32, owner: u32, environment: R
         let local = c.hir.addLocal(function, id.symbol, t, false, true, id.start, id.end)?;
         c.hir.functions[function as usize].parameters.push(local)?;
     }
+    checkClausePlace(c, f, owner != none())?;
     if (!decl.isExtern && hasAttributeNamed(c, decl.attributes, "tracksCaller")) {
         declareCallerParameter(c, function)?; // ADR 0389 §2.2
+        c.hir.functions[function as usize].passesCaller = true;
+    } else if (!decl.isExtern && locatesRequires(c) && hasRequires(c, f)) {
+        declareCallerParameter(c, function)?; // ADR 0440 §2.2
     }
     resolveFlows(c, f, function, owner)?;
     return Ok(function);

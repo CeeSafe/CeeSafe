@@ -16,9 +16,11 @@ public struct ByteStringView<region r> {
     private data: Slice<r, u8>;
 
     /// The bytes of `text`, as a byte string: no copy. A string literal, a `StringView` or a `String` (lent).
+    @neverPanics
     public fn fromText(text: StringView<r>) -> ByteStringView<r> => ByteStringView { data: text.bytes() };
 
     /// `bytes`, as a byte string: no copy, and no check.
+    @neverPanics
     public fn fromBytes(bytes: Slice<r, u8>) -> ByteStringView<r> => ByteStringView { data: bytes };
 
     // `bytes`, `length`, `slice`, the searches, `trim`, `split` and the rest are `TextView`'s (ADR 0253, below).
@@ -26,6 +28,7 @@ public struct ByteStringView<region r> {
     /// A new string of the text, each maximal subpart of an ill-formed sequence replaced by U+FFFD (the Unicode
     /// Standard's §3.9 "U+FFFD substitution of maximal subparts", which the WHATWG Encoding Standard's decoder and
     /// Python's `bytes.decode('utf-8', 'replace')` follow). Valid UTF-8 is copied as it is.
+    @neverPanics
     public fn toUtf8Lossy(borrow this) -> Result<String, AllocError> {
         var out = String.withCapacity(this.data.length)?;
         this.appendLossyTo(mut out)?;
@@ -33,6 +36,7 @@ public struct ByteStringView<region r> {
     }
 
     /// Appends `toUtf8Lossy`'s text to `out`. On failure `out` holds the text appended before it.
+    @neverPanics
     public fn appendLossyTo(borrow this, out: borrow mut String) -> Result<void, AllocError> {
         var pieces = this.chunks();
         for (chunk in pieces) {
@@ -47,12 +51,15 @@ public struct ByteStringView<region r> {
     /// The text in pieces, for a printer that escapes what is not UTF-8: each `Utf8Chunk` is a run of valid UTF-8
     /// and then one maximal subpart of an ill-formed sequence (1 to 3 bytes), which only the last chunk may lack.
     /// Empty bytes give no chunk.
+    @neverPanics
     public fn chunks(borrow this) -> Utf8Chunks<r> => Utf8Chunks { data: this.data, position: 0 };
 
     /// A new byte string with a copy of the bytes.
+    @neverPanics
     public fn toByteString(borrow this) -> Result<ByteString, AllocError> => ByteString.copyOf(this.data);
 
     /// Writes the bytes, as they are, to `w`.
+    @neverPanics
     public fn writeTo(borrow this, w: borrow mut TextWriter) {
         w.bytes(this.data);
     }
@@ -62,6 +69,7 @@ public struct ByteStringView<region r> {
 /// a UTF-8 sequence, since the bytes are any bytes.
 impl<region r> TextView for ByteStringView<r> {
     /// The bytes.
+    @neverPanics
     fn bytes(this) -> Slice<r, u8> => this.data;
 
     /// The bytes from `start` up to `end`; panics as `s[start..end]` does when they are not inside.
@@ -79,16 +87,20 @@ public struct ByteString {
     private data: Vector<u8>;
 
     /// An empty byte string; no allocation.
+    @neverPanics
     public fn create() -> ByteString => ByteString { data: Vector<u8>.create() };
 
     /// An empty byte string with room for `capacity` bytes.
+    @neverPanics
     public fn withCapacity(capacity: usize) -> Result<ByteString, AllocError> =>
         Ok(ByteString { data: Vector<u8>.withCapacity(capacity)? });
 
     /// The bytes of `bytes`, which it takes: no copy.
+    @neverPanics
     public fn fromBytes(bytes: Vector<u8>) -> ByteString => ByteString { data: bytes };
 
     /// A new byte string with a copy of `bytes`: one allocation, none for no bytes.
+    @neverPanics
     public fn copyOf(bytes: Slice<u8>) -> Result<ByteString, AllocError> {
         var copy = Vector<u8>.withCapacity(bytes.length)?;
         copy.extend(bytes)?;
@@ -96,19 +108,24 @@ public struct ByteString {
     }
 
     /// A new byte string with a copy of `text`'s bytes (a literal, a `StringView`, or a `String`, lent).
+    @neverPanics
     public fn fromText(text: StringView) -> Result<ByteString, AllocError> => ByteString.copyOf(text.bytes());
 
     /// The bytes of `text`, which it takes: no copy (`s.intoBytes()`, ADR 0236).
+    @neverPanics
     public fn fromString(text: String) -> ByteString => ByteString { data: StringBytes.intoBytes(text) };
 
     /// A new byte string with a copy of the bytes.
+    @neverPanics
     public fn clone(borrow this) -> Result<ByteString, AllocError> => ByteString.copyOf(this.data.view());
 
     /// The bytes, which the byte string gives up: no copy.
+    @neverPanics
     public fn intoBytes(this) -> Vector<u8> => this.data;
 
     /// The text as a `String`, which the byte string gives up, when the bytes are UTF-8: no copy
     /// (`String.fromUtf8`, ADR 0236). When they are not, the byte string back, unchanged.
+    @neverPanics
     public fn intoString(this) -> Result<String, ByteString> {
         return match (StringBytes.fromUtf8(this.data)) {
             Ok(text) => Ok(text),
@@ -117,26 +134,33 @@ public struct ByteString {
     }
 
     /// A view of the text, a loan of the byte string.
+    @neverPanics
     public fn view(borrow this) -> ByteStringView => ByteStringView { data: this.data.view() };
 
     /// The length in bytes.
+    @neverPanics
     public fn length(borrow this) -> usize => this.data.length;
 
     /// How many bytes it can hold before it grows.
+    @neverPanics
     public fn capacity(borrow this) -> usize => this.data.capacity;
 
     /// Whether there are no bytes.
+    @neverPanics
     public fn isEmpty(borrow this) -> bool => this.data.length == 0;
 
     /// Keeps the first `length` bytes (all of them if there are no more).
+    @neverPanics
     public fn truncate(borrow mut this, length: usize) {
         this.data.truncate(length);
     }
 
     /// The text as a `StringView` when the bytes are UTF-8, a loan of the byte string; null when they are not.
+    @neverPanics
     public fn toUtf8(borrow this) -> StringView? => StringView.fromUtf8(this.data.view());
 
     /// `view().toUtf8Lossy()`: a new string, U+FFFD for each maximal subpart of an ill-formed sequence.
+    @neverPanics
     public fn toUtf8Lossy(borrow this) -> Result<String, AllocError> {
         let v = this.view();
         return v.toUtf8Lossy();
@@ -146,12 +170,15 @@ public struct ByteString {
     // most once and leaves it as it was if that fails.
 
     /// Appends `bytes`, whatever they are.
+    @neverPanics
     public fn appendBytes(borrow mut this, bytes: Slice<u8>) -> Result<void, AllocError> => this.data.extend(bytes);
 
     /// Appends the byte `b`.
+    @neverPanics
     public fn appendByte(borrow mut this, b: u8) -> Result<void, AllocError> => this.data.push(b);
 
     /// Appends `value` in decimal, with a `-` before a negative value, as `String.appendNumber` writes an integer.
+    @neverPanics
     public fn appendNumber(borrow mut this, value: i64) -> Result<void, AllocError> {
         var digits = [0u8; 24];
         var w = TextWriter.create(mut digits[..]);
@@ -160,6 +187,7 @@ public struct ByteString {
     }
 
     /// Appends `value` in decimal: `appendNumber` for a `u64` past `i64`'s range.
+    @neverPanics
     public fn appendUnsigned(borrow mut this, value: u64) -> Result<void, AllocError> {
         var digits = [0u8; 24];
         var w = TextWriter.create(mut digits[..]);
@@ -171,12 +199,14 @@ public struct ByteString {
 /// A byte string is a `TextBuffer` (ADR 0253): it appends any text, every byte as it is.
 impl TextBuffer for ByteString {
     /// Appends the bytes of `text`: a literal, a `StringView`, a `ByteStringView` or bytes.
+    @neverPanics
     fn append<N: TextView>(borrow mut this, text: N) -> Result<bool, AllocError> {
         this.data.extend(text.bytes())?;
         return Ok(true);
     }
 
     /// Appends `text` with U+FFFD for each maximal subpart of an ill-formed sequence: the bytes become UTF-8.
+    @neverPanics
     fn appendLossy<N: TextView>(borrow mut this, text: N) -> Result<void, AllocError> {
         var pieces = ByteStringView.fromBytes(text.bytes()).chunks();
         for (chunk in pieces) {
@@ -189,20 +219,25 @@ impl TextBuffer for ByteString {
     }
 
     /// The bytes, a loan of the byte string.
+    @neverPanics
     fn bytes(borrow this) -> Slice<u8> => this.data.view();
 
     /// Removes every byte; the capacity stays.
+    @neverPanics
     fn clear(borrow mut this) {
         this.data.clear();
     }
 }
 
 impl AppendFormatted for ByteString {
+    @neverPanics
     fn appendHex(borrow mut this, value: u64, minWidth: u32, upper: bool) -> Result<void, AllocError> =>
         Formatted.hex(mut this.data, value, minWidth, upper);
 
+    @neverPanics
     fn appendOctal(borrow mut this, value: u64) -> Result<void, AllocError> => Formatted.octal(mut this.data, value);
 
+    @neverPanics
     fn appendFixed(borrow mut this, value: f64, digits: u32) -> Result<void, AllocError> =>
         Formatted.fixed(mut this.data, value, digits);
 
@@ -217,8 +252,10 @@ impl AppendFormatted for ByteString {
 }
 
 impl AppendText for ByteString {
+    @neverPanics
     fn appendChar(borrow mut this, c: u32) -> Result<bool, AllocError> => this.data.appendChar(c);
 
+    @neverPanics
     fn appendUtf8(borrow mut this, bytes: Slice<u8>) -> Result<bool, AllocError> => this.data.appendUtf8(bytes);
 }
 
@@ -237,6 +274,9 @@ public struct Utf8Chunks<region r> {
 
 impl<region r> Iterator<Utf8Chunk<r>> for Utf8Chunks<r> {
     /// The next chunk, or null after the last.
+    /// Never panics: `position` and `i` move only past bytes that are there, and the bytes from `start` to `i` are
+    /// whole UTF-8 sequences.
+    @neverPanics(trusted)
     fn next(borrow mut this) -> Utf8Chunk<r>? {
         let data = this.data;
         let start = this.position;

@@ -449,6 +449,24 @@ fn beyondReference(c: borrow Checker, n: borrow NirProgram, b: borrow Borrows, p
     return false;
 }
 
+/// Does the place, after its first projection, go through a shared reference? Only then may a borrow of it outlive the
+/// loan of its root (ADR 0074 §2.4): the shared reference is copied out, and what it refers to stays frozen for its
+/// region. What a `borrow mut` or a `SliceMut` refers to is lent only for as long as the place that holds it is.
+fn beyondSharedReference(c: borrow Checker, n: borrow NirProgram, b: borrow Borrows, p: PlaceRef) -> bool {
+    if (p.projections.count == 0) {
+        return false;
+    }
+    var typ = applyNirProjection(c, localType(n, b, p.local), n.projections[p.projections.start as usize]);
+    for (k in 1..p.projections.count) {
+        let projection = n.projections[(p.projections.start + k) as usize];
+        if (isDerefProjectionN(projection) && isReferenceType(c, typ) && !isMutableReferenceType(c, typ)) {
+            return true;
+        }
+        typ = applyNirProjection(c, typ, projection);
+    }
+    return false;
+}
+
 /// The loan-carrying locals an operand list reads (Carriers): those of operands whose value may hold loans.
 fn carriers(
     c: borrow Checker,
@@ -1158,7 +1176,7 @@ fn computeLoans(c: borrow Checker, n: borrow NirProgram, b: borrow mut Borrows) 
                 if (holdsLoans(c, n, b, place.local) &&
                     (derefsReference(c, n, b, place) || mayHoldLoans(c, placeRefType(c, n, b, place)))) {
                     let through = throughParameter(c, n, b, place);
-                    if (through != none() && beyondReference(c, n, b, place)) {
+                    if (through != none() && beyondSharedReference(c, n, b, place)) {
                         // A borrow of what a reference stored in the parameter's referent points to.
                         addDeepEdge(mut edges, place.local, t.local, through)?;
                     } else {
@@ -1501,7 +1519,12 @@ fn checkParameterWrites(c: borrow mut Checker, n: borrow NirProgram, b: borrow B
                 let flow = (target as u64) << 32 | from as u64;
                 // Through a deep flow only what the source's referent holds may be stored (ADR 0131): not the loan
                 // of the reference itself, nor a borrow of its referent's own storage.
-                let itself = if (storedLoan.hasPlace) !beyondReference(c, n, b, storedLoan.place) else storedLoan.outer;
+                let itself = if (storedLoan.hasPlace) !beyondSharedReference(
+                    c,
+                    n,
+                    b,
+                    storedLoan.place,
+                ) else storedLoan.outer;
                 let allowed = from != none() && (containsU64(c.hir.functions[source as usize].mutableFlows, flow) ||
                     (!itself && containsU64(c.hir.functions[source as usize].mutableFlows, flow | deepFlowBit())));
                 if (!ownContents && !allowed) {
@@ -2370,7 +2393,7 @@ fn checkReturns(c: borrow mut Checker, n: borrow NirProgram, b: borrow Borrows) 
             } else if (containsU32(
                 c.hir.functions[source as usize].deepSources,
                 parameter,
-            ) && (if (loan.hasPlace) !beyondReference(c, n, b, loan.place) else loan.outer)) {
+            ) && (if (loan.hasPlace) !beyondSharedReference(c, n, b, loan.place) else loan.outer)) {
                 // A deep result carries only what the parameter's referent holds (ADR 0074 §2.4); one report per
                 // return, at the borrow when there is one.
                 if (reportedDeep || (!loan.hasPlace && deepPlaceViolation(c, n, b, ids, parameter))) {
@@ -2393,6 +2416,13 @@ fn checkReturns(c: borrow mut Checker, n: borrow NirProgram, b: borrow Borrows) 
                         mut message,
                         "' refers to, but the return type names only regions that its referent holds; name the parameter's own region instead (e.g. '-> Slice<u8>', elided)",
                     )?;
+                    if (loan.hasPlace && beyondReference(c, n, b, loan.place)) {
+                        // It goes through a reference all the same, a mutable one: say why that does not do.
+                        appendText(
+                            mut message,
+                            ": what a 'borrow mut' or a 'SliceMut' in it refers to is lent only for as long as the parameter is (type-system.md §25.6)",
+                        )?;
+                    }
                     appendSendHint(c, c.hir.functions[source as usize].returnType, mut message)?;
                 }
                 var notes = Vector<DiagnosticNote>.create();
@@ -2469,7 +2499,7 @@ fn deepPlaceViolation(
 ) -> bool {
     for (id in ids.view()) {
         let loan = borrow b.loans[id as usize];
-        if (loan.hasPlace && derefOfParameter(c, n, b, loan.place) == parameter && !beyondReference(
+        if (loan.hasPlace && derefOfParameter(c, n, b, loan.place) == parameter && !beyondSharedReference(
             c,
             n,
             b,

@@ -1,0 +1,57 @@
+// option: out-of-memory panic
+// `format` under `out-of-memory = "panic"` (ADR 0261, ADR 0350): `String.format(…)` is a `String`, and `?`, `!`, `let _ =`,
+// an expected `Result`, `match`, `is` and a `Result` method keep the `Result` of a `format`, as of any call. The calls
+// it is rewritten into are not the program's: they keep theirs. (`String.format` was N0265, naming `finished`.)
+fn label(n: i32) -> Result<String, AllocError> => String.format("no. {}", n);
+
+fn parts(out: borrow mut String, n: i32) -> Result<void, AllocError> {
+    out.format("{} ?, ", n)?;
+    out.format("{} !, ", n)!;
+    let _ = out.format("{} let, ", n);
+    out.format("{} bare, ", n);
+    if (out.format("{} isErr, ", n).isErr()) {
+        return Ok();
+    }
+    if (out.format("{} is, ", n) is Err(_)) {
+        return Ok();
+    }
+    match (out.format("{} match, ", n)) {
+        Ok() => {}
+        Err(_) => {}
+    }
+    let r: Result<void, AllocError> = out.format("{} typed, ", n);
+    r?;
+    return out.format("{} returned", n);
+}
+
+fn main() {
+    let n = 3;
+    let a = String.format("{} items", n);
+    Console.writeLine(a.view());
+    let b: String = String.format($"{n} more");
+    Console.writeLine(b.view());
+    let c = String.format("{:03}", n)!;
+    Console.writeLine(c.view());
+    let d = String.format("{}", n).ok();
+    Console.writeLine(d.isSome());
+    let e = match (String.format("matched {}", n)) {
+        Ok(s) => s,
+        Err(_) => String.create(),
+    };
+    Console.writeLine(e.view());
+    let f = label(4);
+    Console.writeLine(f.view());
+    var out = String.create();
+    parts(mut out, n);
+    Console.writeLine(out.view());
+    let names = [String.format("x{}", n), String.format("y{}", n)];
+    Console.writeLine(names[1].view());
+}
+// expect-stdout: 3 items
+// expect-stdout: 3 more
+// expect-stdout: 003
+// expect-stdout: true
+// expect-stdout: matched 3
+// expect-stdout: no. 4
+// expect-stdout: 3 ?, 3 !, 3 let, 3 bare, 3 isErr, 3 is, 3 match, 3 typed, 3 returned
+// expect-stdout: y3

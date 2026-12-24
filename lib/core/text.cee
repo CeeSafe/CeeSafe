@@ -29,6 +29,9 @@ public struct TextSplit<region r> {
 
 impl<region r> Iterator<StringView<r>> for TextSplit<r> {
     /// The next piece, or null after the last.
+    /// Never panics: `position` is 0 or just past a separator found in `text`, so it is inside the text and, as valid
+    /// UTF-8 found in valid UTF-8 is, on a character boundary.
+    @neverPanics(trusted)
     fn next(borrow mut this) -> StringView<r>? {
         if (this.finished) {
             return null;
@@ -61,6 +64,8 @@ public struct ByteSplit<region r> {
 
 impl<region r> Iterator<Slice<r, u8>> for ByteSplit<r> {
     /// The next piece, or null after the last.
+    /// Never panics: `position` is 0 or just past a separator found in `bytes`, so it is inside them.
+    @neverPanics(trusted)
     fn next(borrow mut this) -> Slice<r, u8>? {
         if (this.finished) {
             return null;
@@ -85,6 +90,9 @@ impl<region r> Iterator<Slice<r, u8>> for ByteSplit<r> {
 /// The searches themselves, on bytes; TextSearch and ByteSearch call these.
 struct ByteScan {
     /// Where `b` first is in `s`. Eight bytes at a time: a word with no byte equal to `b` is passed over at once.
+    /// Never panics: 255 times the pattern of ones is u64's maximum, and `i` counts bytes that are there: at least 8
+    /// where a word is read.
+    @neverPanics(trusted)
     fn indexOfByte(s: Slice<u8>, b: u8) -> usize? {
         let length = s.length;
         let pattern = (b as u64) * 0x0101_0101_0101_0101;
@@ -122,6 +130,9 @@ struct ByteScan {
     }
 
     /// Where `needle` first is in `s`: its first byte by indexOfByte, then the rest compared. Empty: 0.
+    /// Never panics: `needle` has a byte and is no longer than `s`; `i` is at most `last` where it is used, and `last`
+    /// plus the needle's length is the length of `s`.
+    @neverPanics(trusted)
     fn indexOf(s: Slice<u8>, needle: Slice<u8>) -> usize? {
         let n = needle.length;
         if (n == 0) {
@@ -175,6 +186,9 @@ struct ByteScan {
     fn endsWith(s: Slice<u8>, suffix: Slice<u8>) -> bool =>
         suffix.length <= s.length && ByteScan.matchesAt(s, s.length - suffix.length, suffix);
 
+    /// Whether a character of the UTF-8 text `s` starts at `at`, or the text ends there: the byte is no continuation.
+    fn startsCharacter(s: Slice<u8>, at: usize) -> bool => at >= s.length || s[at] < 0x80 || s[at] >= 0xC0;
+
     /// `b` with `A`–`Z` made `a`–`z`.
     fn lowerAscii(b: u8) -> u8 => if (b >= 'A' && b <= 'Z') b + 32 else b;
 
@@ -221,77 +235,126 @@ public struct TextSearch<region r> {
         return if (i < bytes.length) Some(bytes[i]) else null;
     }
 
+    /// The text from byte `low` to before `high`, or null if that is not a range inside the text or an end is inside a
+    /// character (ADR 0441 §2.4).
+    /// Never panics: `low` is at most `high`, `high` at most the length, and both are on character boundaries.
+    @neverPanics(trusted)
+    public fn range(s: StringView<r>, low: usize, high: usize) -> StringView<r>? {
+        let bytes = s.bytes();
+        if (low > high || high > bytes.length || !ByteScan.startsCharacter(bytes, low) ||
+            !ByteScan.startsCharacter(bytes, high)) {
+            return null;
+        }
+        return Some(s[low..high]);
+    }
+
+    @neverPanics
     public fn indexOf(s: StringView<r>, needle: StringView) -> usize? => ByteScan.indexOf(s.bytes(), needle.bytes());
 
+    @neverPanics
     public fn lastIndexOf(s: StringView<r>, needle: StringView) -> usize? =>
         ByteScan.lastIndexOf(s.bytes(), needle.bytes());
 
+    @neverPanics
     public fn indexOfByte(s: StringView<r>, b: u8) -> usize? => ByteScan.indexOfByte(s.bytes(), b);
 
+    @neverPanics
     public fn contains(s: StringView<r>, needle: StringView) -> bool =>
         ByteScan.indexOf(s.bytes(), needle.bytes()) != null;
 
+    @neverPanics
     public fn startsWith(s: StringView<r>, prefix: StringView) -> bool =>
         ByteScan.startsWith(s.bytes(), prefix.bytes());
 
+    @neverPanics
     public fn endsWith(s: StringView<r>, suffix: StringView) -> bool => ByteScan.endsWith(s.bytes(), suffix.bytes());
 
+    @neverPanics
     public fn equalsIgnoreAsciiCase(s: StringView<r>, other: StringView) -> bool =>
         ByteScan.equalsIgnoreAsciiCase(s.bytes(), other.bytes());
 
+    /// Never panics: both indexes are inside the text and at one of its ends or beside an ASCII byte, so on character
+    /// boundaries.
+    @neverPanics(trusted)
     public fn trim(s: StringView<r>) -> StringView<r> {
         let start = ByteScan.trimStartIndex(s.bytes());
         let end = ByteScan.trimEndIndex(s.bytes());
         return if (start >= end) s[..0] else s[start..end];
     }
 
+    /// Never panics: the index is at most the length, and at the start or after an ASCII byte, so on a character
+    /// boundary.
+    @neverPanics(trusted)
     public fn trimStart(s: StringView<r>) -> StringView<r> => s[ByteScan.trimStartIndex(s.bytes())..];
 
+    /// Never panics: the index is at most the length, and at the end or before an ASCII byte, so on a character
+    /// boundary.
+    @neverPanics(trusted)
     public fn trimEnd(s: StringView<r>) -> StringView<r> => s[..ByteScan.trimEndIndex(s.bytes())];
 
     /// The text before the first `separator` and after it, or null if it does not occur. An empty separator is found
     /// at the start.
+    /// Never panics: the separator is there, whole, from `i` on, and valid UTF-8 found in valid UTF-8 starts and ends
+    /// on character boundaries.
+    @neverPanics(trusted)
     public fn splitOnce(s: StringView<r>, separator: StringView) -> TextHalves<r>? {
         let i = ByteScan.indexOf(s.bytes(), separator.bytes())?;
         return TextHalves { left: s[..i], right: s[i + separator.length..] };
     }
 
+    @neverPanics
     public fn split(s: StringView<r>, separator: StringView<r>) -> TextSplit<r> =>
         TextSplit { text: s, separator: separator, position: 0, finished: false };
 }
 
 /// The methods of a `Slice<u8>` that search it (ADR 0071 §2.4), as TextSearch's.
 public struct ByteSearch<region r> {
+    @neverPanics
     public fn indexOf(s: Slice<r, u8>, needle: Slice<u8>) -> usize? => ByteScan.indexOf(s, needle);
 
+    @neverPanics
     public fn lastIndexOf(s: Slice<r, u8>, needle: Slice<u8>) -> usize? => ByteScan.lastIndexOf(s, needle);
 
+    @neverPanics
     public fn indexOfByte(s: Slice<r, u8>, b: u8) -> usize? => ByteScan.indexOfByte(s, b);
 
+    @neverPanics
     public fn contains(s: Slice<r, u8>, needle: Slice<u8>) -> bool => ByteScan.indexOf(s, needle) != null;
 
+    @neverPanics
     public fn startsWith(s: Slice<r, u8>, prefix: Slice<u8>) -> bool => ByteScan.startsWith(s, prefix);
 
+    @neverPanics
     public fn endsWith(s: Slice<r, u8>, suffix: Slice<u8>) -> bool => ByteScan.endsWith(s, suffix);
 
+    @neverPanics
     public fn equalsIgnoreAsciiCase(s: Slice<r, u8>, other: Slice<u8>) -> bool =>
         ByteScan.equalsIgnoreAsciiCase(s, other);
 
+    /// Never panics: `end` is at most the length, and `start` is below it where both are used.
+    @neverPanics(trusted)
     public fn trim(s: Slice<r, u8>) -> Slice<r, u8> {
         let start = ByteScan.trimStartIndex(s);
         let end = ByteScan.trimEndIndex(s);
         return if (start >= end) s[..0] else s[start..end];
     }
 
+    /// Never panics: the index is at most the length.
+    @neverPanics(trusted)
     public fn trimStart(s: Slice<r, u8>) -> Slice<r, u8> => s[ByteScan.trimStartIndex(s)..];
 
+    /// Never panics: the index is at most the length.
+    @neverPanics(trusted)
     public fn trimEnd(s: Slice<r, u8>) -> Slice<r, u8> => s[..ByteScan.trimEndIndex(s)];
 
+    /// Never panics: the separator is there, whole, from `i` on.
+    @neverPanics(trusted)
     public fn splitOnce(s: Slice<r, u8>, separator: Slice<u8>) -> ByteHalves<r>? {
         let i = ByteScan.indexOf(s, separator)?;
         return ByteHalves { left: s[..i], right: s[i + separator.length..] };
     }
 
+    @neverPanics
     public fn split(s: Slice<r, u8>, separator: Slice<r, u8>) -> ByteSplit<r> =>
         ByteSplit { bytes: s, separator: separator, position: 0, finished: false };
 }
@@ -301,6 +364,7 @@ public struct ByteSearch<region r> {
 /// function makes a string of `FailingAllocator`, the `…Secret` one of `SecretHeap`.
 public struct StringCopying {
     /// A string with a copy of `text`: its length is `text.length`, its capacity at least that.
+    @neverPanics
     public fn from(text: StringView) -> Result<String, AllocError> {
         var copy = String.withCapacity(text.length)?;
         copy.append(text)?;
@@ -308,6 +372,7 @@ public struct StringCopying {
     }
 
     /// `from` for a string of `FailingAllocator`.
+    @neverPanics
     public fn fromFailing(text: StringView) -> Result<String<FailingAllocator>, AllocError> {
         var copy = String<FailingAllocator>.withCapacity(text.length)?;
         copy.append(text)?;
@@ -315,6 +380,7 @@ public struct StringCopying {
     }
 
     /// `from` for a string of `SecretHeap`.
+    @neverPanics
     public fn fromSecret(text: StringView) -> Result<String<SecretHeap>, AllocError> {
         var copy = String<SecretHeap>.withCapacity(text.length)?;
         copy.append(text)?;
@@ -327,7 +393,11 @@ public struct StringCopying {
 public interface ShortenText {
     /// Keeps the first `length` bytes, all of them if there are no more. Panics when `length` falls inside a
     /// character's encoding, which would leave the string's bytes ill-formed, as `s[lo..hi]` panics there.
-    fn truncate(borrow mut this, length: usize);
+    fn truncate(borrow mut this, length: usize)
+        requires (this.canTruncate(length), "string truncated not on a character boundary");
+    /// Whether the first `length` bytes are whole characters, or all of the string: what `truncate` asks for.
+    @neverPanics
+    fn canTruncate(borrow this, length: usize) -> bool;
     /// Removes the last character and gives it, or null for an empty string: `appendChar` undone.
     fn popChar(borrow mut this) -> u32?;
 }
@@ -335,6 +405,7 @@ public interface ShortenText {
 /// The UTF-8 arithmetic of `ShortenText`, over a string's bytes, which are always well-formed.
 struct TextCut {
     /// Whether `at` starts a character: the end, or a byte that is not a continuation byte (`0b10xxxxxx`).
+    @neverPanics
     fn atBoundary(bytes: Slice<u8>, at: usize) -> bool => at >= bytes.length || (bytes[at] & 0xC0) != 0x80;
 
     /// Where the last character of non-empty `bytes` starts.
@@ -372,6 +443,9 @@ struct TextCut {
 }
 
 impl ShortenText for String {
+    @neverPanics
+    fn canTruncate(borrow this, length: usize) -> bool => TextCut.atBoundary(this.bytes(), length);
+
     fn truncate(borrow mut this, length: usize) {
         if (length >= this.length) {
             return;
@@ -386,6 +460,9 @@ impl ShortenText for String {
         this.adoptBuffer(address as *mut u8, length, capacity, false);
     }
 
+    /// Never panics: the string is not empty and its bytes are UTF-8, so its last character is whole and `start`, where
+    /// it starts, is a character boundary.
+    @neverPanics(trusted)
     fn popChar(borrow mut this) -> u32? {
         if (this.length == 0) {
             return null;
@@ -398,6 +475,9 @@ impl ShortenText for String {
 }
 
 impl ShortenText for String<FailingAllocator> {
+    @neverPanics
+    fn canTruncate(borrow this, length: usize) -> bool => TextCut.atBoundary(this.bytes(), length);
+
     fn truncate(borrow mut this, length: usize) {
         if (length >= this.length) {
             return;
@@ -412,6 +492,8 @@ impl ShortenText for String<FailingAllocator> {
         this.adoptBuffer(address as *mut u8, length, capacity, false);
     }
 
+    /// Never panics: as for a `String`.
+    @neverPanics(trusted)
     fn popChar(borrow mut this) -> u32? {
         if (this.length == 0) {
             return null;
@@ -424,6 +506,9 @@ impl ShortenText for String<FailingAllocator> {
 }
 
 impl ShortenText for String<SecretHeap> {
+    @neverPanics
+    fn canTruncate(borrow this, length: usize) -> bool => TextCut.atBoundary(this.bytes(), length);
+
     /// As the other strings' `truncate`, and the bytes given up are wiped first: a `SecretHeap` string's live buffer
     /// holds no bytes it no longer has (type-system.md §42.2), as its `clear` and a secret vector's `truncate` do.
     /// Safety: `length < this.length` here, so `[length, this.length)` is inside the string's bytes, and the slice
@@ -444,6 +529,8 @@ impl ShortenText for String<SecretHeap> {
         this.adoptBuffer(start, length, capacity, false);
     }
 
+    /// Never panics: as for a `String`.
+    @neverPanics(trusted)
     fn popChar(borrow mut this) -> u32? {
         if (this.length == 0) {
             return null;
@@ -461,6 +548,7 @@ impl ShortenText for String<SecretHeap> {
 /// allocation report's `live`. The `…Failing` functions are for `FailingAllocator`, the `…Secret` ones for `SecretHeap`.
 public struct StringBytes {
     /// `s.intoBytes()`: the bytes of `s`, which it gives up. Nothing is copied, allocated or freed.
+    @neverPanics
     public fn intoBytes(s: String) -> Vector<u8> {
         var owned = s;
         var bytes = Vector<u8>.create();
@@ -477,6 +565,7 @@ public struct StringBytes {
 
     /// `String.fromUtf8(v)`: the bytes of `v` as a string, without a copy, when they are UTF-8; `Err(v)`, unchanged,
     /// when they are not.
+    @neverPanics
     public fn fromUtf8(v: Vector<u8>) -> Result<String, Vector<u8>> {
         if (StringView.fromUtf8(v.view()).isNull()) {
             return Err(v);
@@ -494,6 +583,7 @@ public struct StringBytes {
     }
 
     /// `intoBytes` for a string of `FailingAllocator`.
+    @neverPanics
     public fn intoBytesFailing(s: String<FailingAllocator>) -> Vector<u8, FailingAllocator> {
         var owned = s;
         var bytes = Vector<u8, FailingAllocator>.create();
@@ -508,6 +598,7 @@ public struct StringBytes {
     }
 
     /// `fromUtf8` for a vector of `FailingAllocator`.
+    @neverPanics
     public fn fromUtf8Failing(
         v: Vector<u8, FailingAllocator>,
     ) -> Result<String<FailingAllocator>, Vector<u8, FailingAllocator>> {
@@ -527,6 +618,7 @@ public struct StringBytes {
     }
 
     /// `intoBytes` for a string of `SecretHeap`: the vector wipes the bytes when it frees them, as the string would.
+    @neverPanics
     public fn intoBytesSecret(s: String<SecretHeap>) -> Vector<u8, SecretHeap> {
         var owned = s;
         var bytes = Vector<u8, SecretHeap>.create();
@@ -541,6 +633,7 @@ public struct StringBytes {
     }
 
     /// `fromUtf8` for a vector of `SecretHeap`.
+    @neverPanics
     public fn fromUtf8Secret(v: Vector<u8, SecretHeap>) -> Result<String<SecretHeap>, Vector<u8, SecretHeap>> {
         if (StringView.fromUtf8(v.view()).isNull()) {
             return Err(v);

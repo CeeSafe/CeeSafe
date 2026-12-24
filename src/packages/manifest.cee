@@ -205,6 +205,7 @@ struct Manifest {
     floatAllowed: bool;     // float = false is --no-float
     kernel: bool;           // kernel = "cosmoos": lib/kernel is part of the build (ADR 0025)
     trusted: bool;          // trusted = true: the package's types may be declared @threadSafe (ADR 0025 §3.2)
+    checksRequires: bool;   // contracts = "requires": a build checks each `requires` (ADR 0440 §2.2)
     outOfMemoryPanic: bool; // out-of-memory = "panic": its own allocating calls stop on failure (ADR 0261)
     outOfMemoryStart: u32;  // that value's place in the manifest
     outOfMemoryEnd: u32;
@@ -408,6 +409,7 @@ fn parseManifest(file: u32, directory: Vector<u8>, report: borrow mut PackageRep
         floatAllowed: true,
         kernel: false,
         trusted: false,
+        checksRequires: false,
         outOfMemoryPanic: false,
         outOfMemoryStart: 0,
         outOfMemoryEnd: 0,
@@ -479,6 +481,11 @@ fn parseManifest(file: u32, directory: Vector<u8>, report: borrow mut PackageRep
                 manifest.outOfMemoryPanic = sameText(v.text.view(), "panic");
                 manifest.outOfMemoryStart = v.start;
                 manifest.outOfMemoryEnd = v.end;
+            }
+        } else if (sameText(key, "contracts")) {
+            valid = v.isString() && (sameText(v.text.view(), "requires") || sameText(v.text.view(), "off"));
+            if (valid) {
+                manifest.checksRequires = sameText(v.text.view(), "requires");
             }
         } else if (sameText(key, "windowed")) {
             valid = v.isBool();
@@ -570,6 +577,9 @@ fn parseManifest(file: u32, directory: Vector<u8>, report: borrow mut PackageRep
                 key,
                 "out-of-memory",
             )) "'out-of-memory' is \"panic\" or \"result\" (ADR 0261)" else if (sameText(
+                key,
+                "contracts",
+            )) "'contracts' is \"requires\" or \"off\" (ADR 0440)" else if (sameText(
                 key,
                 "windowed",
             )) "'windowed' is true or false" else if (sameText(

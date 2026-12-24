@@ -1,0 +1,62 @@
+// A call whose constants break the callee's `requires`, whatever the rest is, is an error, reached or not (N0376,
+// type-system.md §44.4).
+fn half(n: u32, by: u32) -> u32
+    requires (by != 0, "divide by nothing")
+    => n / by;
+
+fn within(n: i32, low: i32, high: i32) -> i32
+    requires (low <= high)
+    requires (n >= low && n <= high)
+    => n;
+
+fn at(items: Slice<u32>, index: usize) -> u32
+    requires (index < items.length)
+    => items[index];
+
+fn even(n: u32) -> u32
+    requires (n % 2 == 0)
+    => n / 2;
+
+fn never(n: u32) -> u32
+    requires (n < 0)
+    => n;
+
+fn either(n: u32, ready: bool) -> u32
+    requires (ready || n > 3)
+    => n;
+
+fn first<T: Copy>(items: Slice<T>, count: usize) -> T
+    requires (count > 0)
+    => items[0];
+
+const NONE: u32 = 0;
+
+fn calls(x: u32, n: i32, items: Slice<u32>) {
+    let a = half(x, 0);    // error[N0376]
+    let b = half(x, NONE); // error[N0376]
+    let none = 0u32;
+    let c = half(x, none); // a local is no constant, though this one never changes
+    let d = half(0, x);
+    let e = within(n, 5, 4); // error[N0376]
+    let f = within(7, 1, 6); // error[N0376]
+    let g = within(7, 1, 7);
+    let h = within(n, -1, 1);
+    let i = at(items, 1000); // it depends on the slice
+    let j = even(3);         // error[N0376]
+    let k = even(4);
+    let l = never(x); // no constant: only @neverPanics and the check ask
+    let m = never(1); // error[N0376]
+    let o = either(1, x > 2);
+    let p = either(1, false); // error[N0376]
+    let q = first(items, 0);  // error[N0376]
+    if (x > 9) {
+        let r = half(x, 0); // error[N0376]
+    }
+    var by = 0u32;
+    if (x > 3) {
+        by = 1;
+    }
+    let s = half(x, by);
+}
+
+fn main() {}

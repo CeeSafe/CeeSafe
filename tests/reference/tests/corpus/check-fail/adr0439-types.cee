@@ -1,0 +1,43 @@
+// ADR 0439 step 3, type-system.md §36.3: every value of a type that has `@neverPanics` is held to it where it is made, a
+// closure literal in its body and a named function where it is named.
+
+struct Route {
+    handler: @neverPanics fn(u32) -> u32;
+}
+
+fn next(n: u32) -> u32 => n + 1;
+
+fn calm(n: u32) -> u32 => n ^ 1;
+
+fn run(f: borrow @neverPanics fn(u32) -> u32) -> u32 => f(1);
+
+/// What `apply` is given is its caller's to know, and a caller through the type does not know it.
+@neverPanics
+@effectsOf(f)
+fn apply(f: borrow fn()) {
+    f();
+}
+
+@neverPanics
+@effectsOf(f)
+fn keep(f: borrow fn()) {
+    let again: borrow @neverPanics fn() = () => f(); // error[N0374]
+    again();
+}
+
+struct Tasks {
+    step: @neverPanics async fn(u32) -> u32;
+}
+
+async fn climb(n: u32) -> u32 => n + 1;
+
+fn main() {
+    let a = Route { handler: next }; // error[N0374]
+    let b = Route { handler: calm };
+    let c = Route { handler: (n) => n * 2 }; // error[N0374]
+    let base: u32 = 7;
+    let _ = run((n) => n + base);                                                      // error[N0374]
+    let boxed: Box<dyn @neverPanics fn(u32) -> u32> = Box.create(move (n) => 10 / n)!; // error[N0374]
+    let through: @neverPanics fn(borrow fn()) = apply;                                 // error[N0374]
+    let tasks = Tasks { step: climb };                                                 // error[N0374]
+}

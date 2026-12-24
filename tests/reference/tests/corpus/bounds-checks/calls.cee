@@ -1,0 +1,270 @@
+// Calls as terms (optimisations.md §2.3, ADR 0441 §2.2). A function that only returns a field, a length or a constant is
+// that; another that only reads what it is given has the same value until something it read may have changed. Each index
+// says what must become of its check.
+
+static mut SHIFT: usize = 0;
+
+struct Inner {
+    marks: Vector<u32>;
+
+    fn size(borrow this) -> usize => this.marks.length;
+}
+
+struct Ring {
+    items: Vector<u32>;
+    head: usize;
+    inner: Inner;
+    turns: Cell<usize>;
+
+    fn length(borrow this) -> usize => this.items.length;
+
+    fn first(borrow this) -> usize => this.head;
+
+    fn innerSize(borrow this) -> usize => this.inner.size();
+
+    /// No term of the caller's: it computes. But it only reads.
+    fn small(borrow this) -> usize {
+        var n: usize = 0;
+        for (x in this.items) {
+            if (x < 10) {
+                n += 1;
+            }
+        }
+        return n;
+    }
+
+    fn smallBelow(borrow this, limit: u32) -> usize {
+        var n: usize = 0;
+        for (x in this.items) {
+            if (x < limit) {
+                n += 1;
+            }
+        }
+        return n;
+    }
+
+    fn turned(borrow this) -> usize => this.turns.get();
+
+    fn counting(borrow this) -> usize {
+        this.turns.set(this.turns.get() + 1);
+        return this.turns.get();
+    }
+
+    /// Safety: the program has one thread.
+    fn shifted(borrow this) -> usize {
+        unsafe { return this.items.length + SHIFT; }
+    }
+
+    fn clear(borrow mut this) { this.items.clear(); }
+
+    // ---- a call that is a length or a field ----
+
+    fn tested(borrow this, at: usize) -> u32 {
+        if (at < this.length()) {
+            return this.items[at]; // removed
+        }
+        return 0;
+    }
+
+    fn cursor(borrow mut this) -> u32 {
+        var t: u32 = 0;
+        while (this.first() < this.length()) {
+            t += this.items[this.head]; // removed
+            this.head += 1;
+        }
+        return t;
+    }
+
+    fn nested(borrow this) -> u32 {
+        var t: u32 = 0;
+        for (i in 0..this.innerSize()) {
+            t += this.inner.marks[i]; // removed
+        }
+        return t;
+    }
+
+    fn cleared(borrow mut this, at: usize) -> u32 {
+        if (at < this.length()) {
+            this.clear();
+            return if (at == 1000) this.items[at] else 1; // kept
+        }
+        return 0;
+    }
+
+    fn moved(borrow mut this, to: usize) -> u32 {
+        if (this.first() < this.length()) {
+            this.head = to;
+            return if (to == 1000) this.items[this.head] else 1; // kept
+        }
+        return 0;
+    }
+
+    // ---- a call that is a term of its own ----
+
+    fn repeated(borrow this, at: usize) -> u32 {
+        if (this.small() <= this.items.length && at < this.small()) {
+            return this.items[at]; // removed
+        }
+        return 0;
+    }
+
+    fn given(borrow this, at: usize, limit: u32) -> u32 {
+        if (this.smallBelow(limit) <= this.items.length && at < this.smallBelow(limit)) {
+            return this.items[at]; // removed
+        }
+        return 0;
+    }
+
+    fn otherArgument(borrow this, at: usize, limit: u32, more: u32) -> u32 {
+        if (this.smallBelow(limit) <= this.items.length && at < this.smallBelow(more)) {
+            return this.items[at]; // kept
+        }
+        return 0;
+    }
+
+    fn argumentWritten(borrow this, at: usize, limit: u32) -> u32 {
+        var l = limit;
+        if (this.smallBelow(l) <= this.items.length) {
+            l = 1000;
+            if (at < this.smallBelow(l)) {
+                return this.items[at]; // kept
+            }
+        }
+        return 0;
+    }
+
+    /// An element changes no length, but `small` reads the elements.
+    fn elementWritten(borrow mut this, at: usize, to: usize) -> u32 {
+        let marks = this.inner.marks.length;
+        if (this.small() <= marks && to < this.items.length) {
+            this.items[to] = 0; // removed
+            if (at < this.small() && marks == this.inner.marks.length) {
+                return this.inner.marks[at]; // kept
+            }
+        }
+        return 0;
+    }
+
+    fn elementLent(borrow mut this, at: usize) -> u32 {
+        if (this.small() <= this.inner.marks.length && this.items.length > 0) {
+            set(mut this.items[0]); // removed
+            if (at < this.small()) {
+                return this.inner.marks[at]; // kept
+            }
+        }
+        return 0;
+    }
+
+    /// What `small` reads is written, and the vector indexed is not: another field is no part of it, but `this` is lent
+    /// to `small` whole.
+    fn wholeLent(borrow mut this, at: usize) -> u32 {
+        if (this.small() <= this.items.length) {
+            this.head = 3;
+            if (at < this.small()) {
+                return this.items[at]; // kept
+            }
+        }
+        return 0;
+    }
+
+    // ---- no term ----
+
+    fn cell(borrow this, at: usize) -> u32 {
+        if (this.turned() <= this.items.length && at < this.turned()) {
+            return this.items[at]; // kept
+        }
+        return 0;
+    }
+
+    fn writes(borrow this, at: usize) -> u32 {
+        if (this.counting() <= this.items.length && at < this.counting()) {
+            return this.items[at]; // kept
+        }
+        return 0;
+    }
+
+    fn global(borrow this, at: usize) -> u32 {
+        if (this.shifted() <= this.items.length && at < this.shifted()) {
+            return this.items[at]; // kept
+        }
+        return 0;
+    }
+}
+
+struct Log {
+    lines: StableVector<u32>;
+    items: Vector<u32>;
+
+    fn count(borrow this) -> usize => this.lines.length;
+
+    /// A `StableVector` grows through a shared reference.
+    fn grows(borrow this, at: usize) -> u32 {
+        if (this.count() <= this.items.length) {
+            let line = this.lines.push(1)!;
+            if (at < this.count()) {
+                return this.items[at]; // kept
+            }
+        }
+        return 0;
+    }
+}
+
+fn set(x: borrow mut u32) { *x = 1; }
+
+fn size(s: Slice<u32>) -> usize => s.length;
+
+fn three() -> usize => 3;
+
+/// The arguments are the same slice, or a constant.
+fn ofSlice(s: Slice<u32>, at: usize) -> u32 {
+    if (at < size(s)) {
+        return s[at]; // removed
+    }
+    if (size(s) > three()) {
+        return s[3]; // removed
+    }
+    return 0;
+}
+
+/// A slice that may be written lends itself to `size`, and an element is no length.
+fn ofMutable(s: SliceMut<u32>, at: usize) -> u32 {
+    if (at < size(s)) {
+        s[at] = 4; // removed
+        return s[at]; // removed
+    }
+    return 0;
+}
+
+fn otherSlice(a: Slice<u32>, b: Slice<u32>, at: usize) -> u32 {
+    if (at < size(a)) {
+        return if (at == 1000) b[at] else 1; // kept
+    }
+    return 0;
+}
+
+fn half(n: usize) -> usize => n / 2;
+
+/// `n = half(n)` says nothing of `half` of the new `n`: were it a fact, `half(n) < s.length` would be one of `n`.
+fn ownArgument(s: Slice<u32>, start: usize) -> u32 {
+    var n = start;
+    n = half(n);
+    if (half(n) < s.length) {
+        return if (n == 1000) s[n] else 1; // kept
+    }
+    return 0;
+}
+
+/// Each pass is given another ring.
+fn nextRing(rings: Slice<Ring>, at: usize) -> u32 {
+    var fits = false;
+    var t: u32 = 0;
+    for (r in rings) {
+        if (fits) {
+            t += if (at == 1000) r.items[at] else 1; // kept
+        }
+        fits = at < r.length();
+    }
+    return t;
+}
+
+fn main() {}

@@ -2,7 +2,8 @@ name: tests
 
 # The tests of a pull request: ceesafec is built from the pull request merged into its base, and the contract suite's
 # steps that take minutes run against it (tools/contract_tests.py --steps; spec/testing.md §1), divided among machines
-# that work at the same time. A pull request is ready when `all tests` passes.
+# that work at the same time. A pull request is ready when `all tests` passes. The same runs on every push to main,
+# for a commit that came there without a pull request.
 #
 # Not here, because they take too long or need another machine: the sanitizer runs (`run asan`, `run tsan`), the
 # allocation-failure and cancellation sweeps, the mutation suite, the interpreter and `-Werror` runs of the corpus, the
@@ -11,6 +12,8 @@ name: tests
 #
 # It runs code from pull requests, forks' too: it has read access only and no secrets.
 on:
+  push:
+    branches: [main]
   pull_request:
   workflow_dispatch:
 
@@ -19,7 +22,8 @@ permissions:
 
 concurrency:
   group: tests-${{ github.ref }}
-  cancel-in-progress: true # a new push to the pull request makes the run of the last one pointless
+  # A new push to a pull request makes the run of the last one pointless. On main a run that started ends.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
   # The release stage 0 (bootstrap/reference.md): every workflow builds the tree from the same released ceesafec, so
@@ -75,7 +79,7 @@ jobs:
           - { name: corpus 5 of 5, steps: corpus, shard: 5/5 }
           - { name: packages, steps: packages }
           - name: tools
-            steps: "library,trust count,audit,fmt snapshots,astjson,habit messages,fix paths,fix kinds,cli,mcp api,mcp package,mcp test,lsp sync,const statics,unused code,never panics,tests"
+            steps: "library,trust count,audit,fmt snapshots,astjson,habit messages,fix paths,fix kinds,cli,mcp api,mcp package,mcp test,lsp sync,const statics,unused code,never panics,runtime panics,facts,tests"
           - { name: specification and guide, steps: "spec,guide" }
           - { name: book, steps: book }
     steps:
@@ -104,9 +108,27 @@ jobs:
           SHARD: ${{ matrix.shard }}
         run: python3 tools/contract_tests.py --ceesafec out/ceesafec --steps "$STEPS" ${SHARD:+--shard "$SHARD"}
 
+  grammar:
+    # The editors' grammar parses what the compiler accepts, as the release's `zed` job asks (release.yml): syntax that
+    # it lacks held back v0.95.122's first run.
+    name: editor grammar
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: The grammar's parser is what grammar.js generates, and it parses every source
+        run: |
+          npm install --global tree-sitter-cli@0.27.2 # release.yml's version
+          (cd editors/tree-sitter-ceesafe && tree-sitter generate)
+          git diff --exit-code -- editors/tree-sitter-ceesafe/src || { echo "::error::editors/tree-sitter-ceesafe/src is not what grammar.js generates: run tree-sitter generate"; exit 1; }
+          python3 tools/tree_sitter_check.py --tree-sitter "$(command -v tree-sitter)" --highlights
+
   all:
     name: all tests
-    needs: [compiler, tests]
+    needs: [compiler, tests, grammar]
     if: always() # a job that is skipped because another failed would count as passed
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -115,6 +137,7 @@ jobs:
         env:
           COMPILER: ${{ needs.compiler.result }}
           TESTS: ${{ needs.tests.result }}
+          GRAMMAR: ${{ needs.grammar.result }}
         run: |
-          echo "compiler: $COMPILER, tests: $TESTS"
-          [ "$COMPILER" = success ] && [ "$TESTS" = success ]
+          echo "compiler: $COMPILER, tests: $TESTS, grammar: $GRAMMAR"
+          [ "$COMPILER" = success ] && [ "$TESTS" = success ] && [ "$GRAMMAR" = success ]

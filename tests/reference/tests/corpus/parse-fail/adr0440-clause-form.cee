@@ -1,0 +1,6 @@
+// A clause's condition stands in parentheses (grammar.md §2): without them the word is a name where a body begins.
+fn half(n: u32) -> u32
+    requires n > 0 // error[N0100]
+{
+    return n;
+}

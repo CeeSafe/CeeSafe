@@ -121,6 +121,7 @@ fn asyncInstanceOf(
     }
     // ADR 0389: its hidden caller parameter is the original's, among the copied parameters.
     c.hir.functions[function as usize].tracksCaller = c.hir.functions[original as usize].tracksCaller;
+    c.hir.functions[function as usize].passesCaller = c.hir.functions[original as usize].passesCaller;
     c.hir.functions[function as usize].callerLocal = c.hir.functions[original as usize].callerLocal;
     for (b in bindings.view()) {
         c.hir.functions[function as usize].asyncBindings.push(b)?;

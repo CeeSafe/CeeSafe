@@ -160,7 +160,7 @@ fn checkLocationCall(c: borrow mut Checker, kind: u32, arguments: Range, span: S
         return locationLiteral(c, file, span);
     }
     let current = c.function;
-    if (current != none() && c.hir.functions[current as usize].callerLocal != none() &&
+    if (current != none() && c.hir.functions[current as usize].passesCaller &&
         !c.hir.functions[current as usize].isClosure) {
         let local = c.hir.functions[current as usize].callerLocal;
         let typ = c.hir.locals[local as usize].typ;
@@ -327,7 +327,7 @@ fn passCallerLocations(c: borrow mut Checker) -> Result<void, AllocError> {
         let span = c.hir.exprSpans[site.expr as usize];
         let owner = site.function;
         var location = none();
-        if (owner != none() && c.hir.functions[owner as usize].callerLocal != none() &&
+        if (owner != none() && c.hir.functions[owner as usize].passesCaller &&
             !c.hir.functions[owner as usize].isClosure) {
             let local = c.hir.functions[owner as usize].callerLocal;
             let typ = c.hir.locals[local as usize].typ;
@@ -406,7 +406,7 @@ fn retypeTrackedValue(c: borrow mut Checker, e: u32, expected: u32) -> bool {
         return false;
     }
     c.hir.exprTypes[e as usize] = expected;
-    c.hir.functions[f as usize].declaredEffects = boundOf(c, expected);
+    boundBy(c, f, expected);
     return true;
 }
 

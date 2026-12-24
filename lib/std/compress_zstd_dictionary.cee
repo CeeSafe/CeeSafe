@@ -74,6 +74,7 @@ public struct ZstdDictionary {
         zdictChoose(samples, sizes, capacity);
 
     /// Its content, as given to `create` or `forDecoding`: what to keep with the frames made with it.
+    @neverPanics
     public fn bytes(borrow this) -> Slice<u8> => this.content.view();
 }
 

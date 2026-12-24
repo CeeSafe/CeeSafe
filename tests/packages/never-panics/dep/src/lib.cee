@@ -52,3 +52,69 @@ fn rankOf<T: Ranked>(v: borrow T) -> u32 => v.rank();
 /// As `firstRank`, through another generic function of this package, which needs no attribute.
 @neverPanics
 public fn rankWithin<T: Ranked>(v: borrow T) -> u32 => rankOf(v);
+
+/// The rank of the element at `at`, taken round.
+/// Never panics: the remainder is below the length, which is tested first.
+@neverPanics(trusted)
+public fn rankRound<T: Ranked>(s: Slice<T>, at: usize) -> u32 {
+    if (s.length == 0) {
+        return 0;
+    }
+    return elementAt(s, at % s.length).rank();
+}
+
+/// It has no attribute: the claim above speaks for it there.
+fn elementAt<T>(s: Slice<T>, at: usize) -> borrow T => borrow s[at];
+
+/// A type whose drop makes a claim, and calls a method without the attribute.
+public struct Slots<T> {
+    values: Vector<T>;
+    count: usize;
+
+    public fn create() -> Slots<T> => Slots { values: Vector<T>.create(), count: 1 };
+
+    fn share(borrow this) -> usize => 100 / this.count;
+
+    /// Never panics: `count` is 1, set in `create` and nowhere else.
+    @neverPanics(trusted)
+    drop {
+        Console.writeLine(this.share());
+    }
+}
+
+/// What `serve` measures a line with.
+public interface Codec {
+    @neverPanics
+    fn size(borrow this, n: u32) -> u32;
+}
+
+public struct Route {
+    public handle: @neverPanics fn(u32) -> u32;
+}
+
+@neverPanics
+public fn serve(route: borrow Route, codec: borrow dyn Codec, n: u32) -> u32 => route.handle(codec.size(n));
+
+public interface Measured {
+    @neverPanics
+    fn measure(borrow this) -> u32;
+}
+
+/// Its `measure` may do what `T`'s `rank` may: each package that makes one is told of its own.
+public struct Holder<T: Ranked> {
+    public value: T;
+}
+
+impl<T: Ranked> Measured for Holder<T> {
+    fn measure(borrow this) -> u32 => this.value.rank();
+}
+
+@neverPanics
+public fn measured(m: borrow dyn Measured) -> u32 => m.measure();
+
+/// `==` on it is the compiler's code, so nothing here promises for it.
+@derive(Equal)
+public struct Point {
+    public x: u32;
+    public label: u32?;
+}

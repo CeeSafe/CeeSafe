@@ -577,7 +577,9 @@ fn checkClosureWith(
     let returnType = c.hir.functions[function as usize].returnType;
     // An expected effect list bounds the body, as `@effects` bounds a function's (§36.3).
     let effects = if (callable != none()) c.types.info(callable).effects else allEffects();
-    c.hir.functions[function as usize].declaredEffects = if (callable == none()) none() else boundOf(c, callable);
+    if (callable != none()) {
+        boundBy(c, function, callable);
+    }
     let callableType = c.types.functionTo(parameterTypes.view(), returnType, effects)?;
     if (c.types.isBottom(returnType)) {
         return c.errorResult(span.start, span.end);
@@ -819,6 +821,7 @@ fn newClosureFunction(
         returnType: none(),
         body: none(),
         expressionBody: none(),
+        clauses: emptyRange(),
         typeParameters: emptyRange(),
         regionParameters: emptyRange(),
         isUnsafe: false,
@@ -1399,8 +1402,10 @@ fn effectsAllowed(
     found: u32,
     span: Span,
 ) -> Result<bool, AllocError> {
-    let extra = c.types.info(actual).effects & (0xFFFFFFFF ^ c.types.info(allowed).effects);
-    if (extra == 0) {
+    let extra = c.types.info(actual).effects & maskEffects() & (maskEffects() ^ c.types.info(allowed).effects);
+    let mayPanic = (c.types.info(allowed).effects & neverPanicsFlag()) != 0 &&
+        (c.types.info(actual).effects & neverPanicsFlag()) == 0;
+    if (extra == 0 && !mayPanic) {
         return Ok(true);
     }
     var message = Vector<u8>.create();
@@ -1408,10 +1413,18 @@ fn effectsAllowed(
     appendQuotedType(mut message, c, expected)?;
     appendText(mut message, ", found ")?;
     appendQuotedType(mut message, c, found)?;
-    appendText(mut message, if ((extra & sleepEffect()) != 0) ", which may sleep" else ", which may allocate")?;
     appendText(
         mut message,
-        ": only a named function or a closure literal can be checked against an effect list (type-system.md §36.3)",
+        if ((extra & sleepEffect()) != 0) ", which may sleep"
+            else if ((extra & allocEffect()) != 0) ", which may allocate"
+            else if (extra != 0) ", which may suspend"
+            else ", which may panic",
+    )?;
+    appendText(
+        mut message,
+        if (extra !=
+            0) ": only a named function or a closure literal can be checked against an effect list (type-system.md §36.3)"
+            else ": only a named function or a closure literal can be checked against '@neverPanics' (type-system.md §36.3)",
     )?;
     c.error(closureKind(), span.start, span.end, message)?;
     return Ok(false);
@@ -1560,7 +1573,7 @@ fn adapterClosure(c: borrow mut Checker, value: u32, expected: u32, span: Span) 
     let statements = [statement];
     let block = c.hir.list(statements[..])?;
     c.hir.functions[function as usize].body = c.hir.addStmt(HirStmt.Block(block), span.start, span.end)?;
-    c.hir.functions[function as usize].declaredEffects = boundOf(c, callable);
+    boundBy(c, function, callable);
     let range = finishEnvironment(c, function, environment, captures.view(), effects, span)?;
     return c.expr(HirExpr.Closure(function, range), expected, span.start, span.end);
 }

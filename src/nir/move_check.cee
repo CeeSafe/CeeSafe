@@ -470,7 +470,9 @@ fn checkUse(
     // (`p.name` for the text of `p.name`), which is where pathFor stops. The other fields of `p` may have been moved
     // (ownership.md O3: a partially moved value's remaining fields are owned and usable).
     let path = pathFor(c, n, d, place);
-    if (!definitelyInit(d, state, path)?) {
+    // The local of an `old(…)` is set under the condition its uses are under, before every one (ADR 0440 §2.1).
+    let isOld = locals[local as usize].name != none() && sameText(c.name(locals[local as usize].name), oldLocalName());
+    if (!isOld && !definitelyInit(d, state, path)?) {
         var what = Vector<u8>.create();
         if (hasDeref && !isOnceEnvironmentLocal(c, locals, local)) {
             describeNode(c, n, m, d, path, mut what)?;

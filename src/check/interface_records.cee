@@ -2,7 +2,8 @@
 // resolved, but its non-generic bodies are not checked again; its functions' inferred effects come from the record.
 // The bodies that stay checked are those a dependent compiles into its own C, or that a dependent's checks read:
 // generic code and its instances, async functions, functions with a closure or function parameter or `@effectsOf`,
-// `@constant` functions, closures (with the body that holds them), C functions and `dyn` methods (keepsBody).
+// `@constant` functions, what `@derive` writes, closures (with the body that holds them), C functions and `dyn`
+// methods (keepsBody).
 // The record is made by a check of the package itself (`recording`): the effects and the explanation chains of every
 // function whose body its dependents skip.
 
@@ -76,7 +77,8 @@ fn slotEffect(slot: usize) -> u32 => match (slot) {
 
 /// Whether `function`'s body is checked in every package that sees it: what a dependent compiles into its own C
 /// (generic code, closures' variants and async instances, ADR 0082 §2.3), or reads while it checks (constants,
-/// `@effectsOf` callees' async instances). Every other body is a dependency's own business, which its record covers.
+/// `@effectsOf` callees' async instances, what `@derive` writes for `@neverPanics`, type-system.md §32.6, and what a
+/// `requires` asks, §44.4). Every other body is a dependency's own business, which its record covers.
 fn keepsBody(c: borrow Checker, function: u32) -> bool {
     let f = borrow c.hir.functions[function as usize];
     if (!f.registered || f.isClosure || f.isDynMethod || f.syntax == none() || f.file == none()) {
@@ -88,7 +90,7 @@ fn keepsBody(c: borrow Checker, function: u32) -> bool {
     if (isAsyncFunction(c, function) || f.asyncInstanceOf != none() || f.methodTemplate != none()) {
         return true;
     }
-    if (containsU32(c.constantFunctions, f.syntax)) {
+    if (containsU32(c.constantFunctions, f.syntax) || isDerived(c, function) || functionRequires(c, function)) {
         return true;
     }
     for (entry in c.effectsOfAttributes.view()) {
@@ -209,7 +211,7 @@ fn seedRecordedEffects(c: borrow Checker, e: borrow mut Effects) {
         if (r == none() || f >= e.inferred.length) {
             continue;
         }
-        let effects = c.recordedEffects[r as usize].effects;
+        let effects = c.recordedEffects[r as usize].effects & inferredEffects(); // without onlyReadsMark()
         e.inferred[f].present = true;
         e.inferred[f].effects = effects;
         e.inferred[f].hasSleep = (effects & sleepEffect()) != 0;
@@ -250,7 +252,8 @@ fn markOpaque(c: borrow mut Checker, file: u32) -> Result<void, AllocError> {
 
 /// The records made here (c.recording): every function of a recorded package whose body dependents skip, with its
 /// package, effects and chains. The chains name the packages' files as a dependent names them (`alpha/src/util.cee`).
-fn recordEffects(c: borrow mut Checker, e: borrow Effects) -> Result<void, AllocError> {
+fn recordEffects(c: borrow mut Checker, n: borrow NirProgram, e: borrow Effects) -> Result<void, AllocError> {
+    var calls = noCallTable();
     var saved = Vector<Vector<u8>>.create();
     let swap = c.recordPaths.length == c.filePaths.length;
     if (swap) {
@@ -278,6 +281,9 @@ fn recordEffects(c: borrow mut Checker, e: borrow Effects) -> Result<void, Alloc
         };
         if (f < e.inferred.length && e.inferred[f].present) {
             entry.effects = e.inferred[f].effects;
+            if (whatItReads(c, n, mut calls, function)? == 0) {
+                entry.effects = entry.effects | onlyReadsMark();
+            }
         }
         for (slot in 0..4usize) {
             let effect = slotEffect(slot);

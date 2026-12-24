@@ -167,7 +167,8 @@ the path, so the commit must be a pushed one that has the grammar.
 `tools/tree_sitter_check.py` parses every `.cee` file of `src/`, `lib/` and the corpus's run-pass, run-fail and
 check-pass families with the grammar, and compiles the queries against it: a parse error or a query that names a node
 the grammar does not have is a problem. It needs the Tree-sitter CLI (`--tree-sitter`), so it is not in the contract
-suite.
+suite: `.github/workflows/tests.yml` runs it on every pull request and every push to `main`, and the release's workflow
+before it publishes.
 
 ## 3. Debugging (T4)
 
@@ -186,6 +187,10 @@ A debug build also turns debug assertions on (ADR 0087 §2.5): `debugAssert(…)
 `ceesafec test` and the interpreter (`run --interp`) evaluate them unless given `--no-debug-assertions`. The C names the
 choice once, `#define CEE_DEBUG_ASSERTIONS 1` (or `0`), in a program that has a `debugAssert`; each assertion is in an
 `#if CEE_DEBUG_ASSERTIONS` block.
+
+A function's `requires` and `ensures` (type-system.md §44, ADR 0440) are checked where debug assertions are, by the
+same two options, and so is a struct's `invariant`. An `ensures` or an invariant's check is in an `#if CEE_DEBUG_ASSERTIONS` block too; a `requires` has a macro of its own,
+`CEE_CHECK_REQUIRES`, since `contracts = "requires"` (§4.1) turns it on in a build without debug assertions.
 
 | | lldb | gdb |
 |---|---|---|
@@ -249,6 +254,7 @@ float = true                 # false is --no-float (type-system.md §35.9)
 kernel = "cosmoos"           # with profile = "freestanding": include lib/kernel, as --kernel cosmoos (ADR 0025)
 trusted = true               # its types may be declared @threadSafe (ADR 0025 §3.2); listed for reviewers
 out-of-memory = "panic"      # its own allocating calls stop the program on failure, no `!` (ADR 0261); or "result"
+contracts = "requires"       # check each `requires` in every build, its dependencies' too (ADR 0440); or "off"
 windowed = true              # an executable with a window: on Windows no console window (ADR 0151)
 polls = true                 # built with polls: Async.runBound can bound its tasks (ADR 0186, ADR 0190)
 sources = ["src"]
@@ -304,6 +310,10 @@ syntax) and N0321 (a missing, unknown or invalid field), with the line.
   is a field of `[package]` only, not of a `[target.OS]` table.
 - `--out-of-memory=panic` and `--out-of-memory=result` are the root package's setting for one command, over its
   field, or the setting of files given alone.
+
+**Contracts** (ADR 0440). `contracts = "requires"` in the root's `[package]` checks every `requires` (type-system.md
+§44.3) in a `build` without `-g` too, those of its dependencies and the libraries among them; a dependency's own key
+does nothing. `"off"` is the default; another value is N0321. `--no-debug-assertions` turns the checks off all the same.
 
 **Windowed executables** (ADR 0151). `windowed = true` says that the executable is a program with a window. On
 Windows it is linked for the Windows subsystem, with `main` still its entry (§8.3), so Windows gives it no console
@@ -544,8 +554,9 @@ source = "path+../geometry"
 - `ceesafec check` in a package (ADR 0082 §2.7, §8.5) is one check of that package, its tests included, and of every
   package it depends on. A dependency whose **interface record** (§4.4.1) is valid is parsed and its declarations
   resolved, but its bodies are checked again only where a dependent compiles or reads them (generic code, async
-  functions, functions with a closure or function parameter or `@effectsOf`, `@constant` functions); every other
-  body's effects come from the record. Any other dependency is checked in full in the same check: one without a
+  functions, functions with a closure or function parameter or `@effectsOf`, `@constant` functions, what `@derive`
+  writes, functions with a `requires`); every other body's effects come from the record, with whether it only reads
+  (optimisations.md §2.3, ADR 0441). Any other dependency is checked in full in the same check: one without a
   record, one whose record is opaque, and one with errors, which is never taken from a record.
   - **Never slower, never weaker than `--whole-program`.** `check --whole-program` checks every package in full as one
     program (ADR 0013 D4) and reads no record. Plain `check` does no more work than it: where there is no usable cache
@@ -1587,11 +1598,12 @@ form is not specified and may change in any release; tools read this one.
 |---|---|
 | `unit` | `namespace` (string or null), `imports`, `items` |
 | `import` | `name` (string, `a.b.c`), `public` (bool) |
-| `function` | `doc`, `attributes`, `visibility`, `name`, `nameSpan`, `async` (bool), `unsafe` (bool), `extern` (bool), `typeParameters`, `regionParameters`, `receiver` (a `receiver` or null), `parameters`, `variadic` (bool), `returnType` (type or null), `body` (`block` statement or null), `expressionBody` (expression or null) |
+| `function` | `doc`, `attributes`, `visibility`, `name`, `nameSpan`, `async` (bool), `unsafe` (bool), `extern` (bool), `typeParameters`, `regionParameters`, `receiver` (a `receiver` or null), `parameters`, `variadic` (bool), `returnType` (type or null), `clauses` (`requires` and `ensures`), `body` (`block` statement or null), `expressionBody` (expression or null) |
+| `requires`, `ensures`, `invariant` | `condition` (expression), `message` (expression or null) |
 | `receiver` | `mode` (`"value"`, `"borrow"` or `"borrowMut"`) |
 | `parameter` | `name`, `nameSpan`, `type`, `default` (its default value, an expression, or null; ADR 0428) |
 | `extern` | `doc`, `attributes`, `visibility`, `abi` (string), `functions`, `items` |
-| `struct` | `doc`, `attributes`, `visibility`, `name`, `nameSpan`, `form` (`"struct"`, `"cStruct"` or `"cUnion"`), `opaque` (bool), `typeParameters`, `regionParameters`, `fields`, `functions`, `constants` (`const` items), `drop` (a `drop` or null) |
+| `struct` | `doc`, `attributes`, `visibility`, `name`, `nameSpan`, `form` (`"struct"`, `"cStruct"` or `"cUnion"`), `opaque` (bool), `typeParameters`, `regionParameters`, `fields`, `functions`, `constants` (`const` items), `invariants` (`invariant`), `drop` (a `drop` or null) |
 | `field` | `doc`, `attributes`, `visibility`, `name`, `nameSpan`, `type`, `inUnion` (bool) |
 | `drop` | `doc`, `attributes`, `body` (`block`) |
 | `enum` | `doc`, `attributes`, `visibility`, `name`, `nameSpan`, `typeParameters`, `regionParameters`, `variants` |
@@ -1722,8 +1734,9 @@ The root package, then the packages in the lock's order. Each has a heading with
 | Line | What it counts |
 |---|---|
 | `trusted = true` | the package's `@threadSafe` types (ADR 0025). `not trusted` if it has such types without the field, which `check` rejects (N0290) |
+| `@neverPanics(trusted)` | the functions, methods and `drop` blocks that claim not to panic, which nothing checks (type-system.md §32.6) |
 | `unsafe` | `unsafe { }` blocks, as statements and as expressions, a nested one too; and `unsafe fn`, methods and interface methods among them |
-| `C declarations` | the functions its `extern "C"` blocks declare, the blocks, how many functions state `@effects`, and the statics. `@effects` on a C function is a claim nothing checks; one without it is taken to have `sleep` and `alloc` (type-system.md §32.1) |
+| `C declarations` | the functions its `extern "C"` blocks declare, the blocks, how many functions state `@effects`, how many `@neverPanics` (if any does), and the statics. Both on a C function are claims nothing checks; one without the first is taken to have `sleep` and `alloc` (type-system.md §32.1), and one without the second to panic (§32.6) |
 | `C headers` | the names its `@header`s give |
 | `C files` | the files the manifest's `c` names, which are compiled into the program |
 | `links`, `lib-dirs`, `include-dirs`, `frameworks` | as the manifest writes them, of `[package]` and of every `[target.OS]` table, whichever system `ceesafec` runs on |
@@ -1736,11 +1749,11 @@ runtime every program trusts (`threat-model.md` §3.1).
 - A directory's `$NAME` is printed as written and never looked up, so an unset one is no error here (§4.1), and the
   report is the same on every machine.
 - `--list` adds the C files' paths and each place, by the path a `Location` gives (§4.4.2) and its line: what it is,
-  and for `unsafe` the first line of the `Safety:` text of the function or `drop` block it is in, if it has one
-  (N0283 requires it).
+  and for `unsafe` the first line of the `Safety:` text of the function or `drop` block it is in, if it has one, and
+  for a claim the first line of its `Never panics:` text (N0283 requires both).
 
 **What it does not see:** what a C file includes, what is in a linked library, the flags of one build (`--cflag`,
-`--ld`), and whether a `Safety:` text or an `@effects` is true.
+`--ld`), and whether a `Safety:` or `Never panics:` text, an `@effects` or a C function's `@neverPanics` is true.
 
 ### 14.2 The committed file
 
@@ -1765,10 +1778,10 @@ within a version; one is removed or changed only in a new version. A package has
 | `source` | null for the root; else `kind` (`"path"`, `"git"` or `"registry"`), `location` (the path, repository or index), and `directory`, `commit` and `hash`, each a string or null |
 | `files` | the number of `.cee` files read |
 | `trusted` | bool |
-| `threadSafeTypes`, `unsafeBlocks`, `unsafeFunctions`, `externBlocks`, `cFunctions`, `cFunctionsWithEffects`, `cStatics` | numbers |
+| `threadSafeTypes`, `unsafeBlocks`, `unsafeFunctions`, `externBlocks`, `cFunctions`, `cFunctionsWithEffects`, `cStatics`, `neverPanicsClaims`, `cFunctionsWithNeverPanics` | numbers |
 | `headers`, `cFiles` | strings |
 | `manifest` | objects with `table` (`"target.macos"`, or null for `[package]`), `field` and `values` |
-| `sites` | objects with `kind` (`"unsafeBlock"`, `"unsafeFunction"`, `"cFunction"`, `"cStatic"` or `"threadSafe"`), `file`, `line` (from 1) and `name` (for a block, its function's, or `drop`; or null). `unsafe` ones have `safety`, the whole text after `Safety:` (or null); `cFunction` has `effects`, whether it states them |
+| `sites` | objects with `kind` (`"unsafeBlock"`, `"unsafeFunction"`, `"cFunction"`, `"cStatic"`, `"threadSafe"` or `"neverPanics"`, a claim), `file`, `line` (from 1) and `name` (for a block, its function's, or `drop`; or null). `unsafe` ones have `safety`, the whole text after `Safety:` (or null); `neverPanics` has `reason`, the text after `Never panics:`. `cFunction` has `effects` and `neverPanics`, whether it states them |
 
 ### 14.4 Exit statuses
 

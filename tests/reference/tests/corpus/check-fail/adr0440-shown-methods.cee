@@ -1,0 +1,102 @@
+// Methods in a `requires`: a function that returns a comparison is that comparison, both ways (type-system.md §44.4).
+struct Pile {
+    items: Vector<u32>;
+    top: usize;
+
+    @neverPanics
+    fn length(borrow this) -> usize => this.items.length;
+
+    @neverPanics
+    fn isEmpty(borrow this) -> bool => this.length() == 0;
+
+    @neverPanics
+    fn hasItems(borrow this) -> bool => !this.isEmpty();
+
+    @neverPanics
+    fn holds(borrow this, at: usize) -> bool => at < this.items.length;
+
+    @neverPanics
+    fn first(borrow this) -> u32
+        requires (this.hasItems())
+        => this.items[0];
+
+    @neverPanics
+    fn wrongFirst(borrow this) -> u32
+        requires (this.isEmpty())
+        => this.items[0]; // error[N0374]
+
+    @neverPanics
+    fn at(borrow this, k: usize) -> u32
+        requires (this.holds(k))
+        => this.items[k];
+}
+
+@neverPanics
+fn past(n: usize, limit: usize) -> bool => !(n < limit);
+
+@neverPanics
+fn upTo(n: usize, limit: usize) -> usize
+    requires (n > limit)
+    => n - limit;
+
+@neverPanics
+fn asksPast(n: usize, limit: usize) -> usize => if (past(n, limit)) upTo(n, limit) else 0; // error[N0374]
+
+@neverPanics
+fn one(p: borrow Pile) -> u32 => if (p.items.length > 0) p.first() else 0;
+
+@neverPanics
+fn two(p: borrow Pile) -> u32 => if (!p.isEmpty()) p.items[0] else 0;
+
+@neverPanics
+fn three(p: borrow Pile) -> u32 => if (p.isEmpty()) 0 else p.first();
+
+@neverPanics
+fn four(p: borrow Pile) -> u32 => if (p.isEmpty()) p.first() else 0; // error[N0374]
+
+@neverPanics
+fn five(p: borrow Pile, k: usize) -> u32 => if (p.holds(k)) p.at(k) else 0;
+
+@neverPanics
+fn six(p: borrow Pile, k: usize) -> u32 => if (p.holds(k)) p.first() else 0;
+
+@neverPanics
+fn seven(p: borrow Pile, k: usize) -> u32 => if (!p.holds(k)) p.at(k) else 0; // error[N0374]
+
+@neverPanics
+fn eight(p: borrow mut Pile, k: usize) -> u32 {
+    let fits = p.holds(k);
+    p.items.clear();
+    return if (fits) p.at(k) else 0; // error[N0374]
+}
+
+@neverPanics
+fn nine(p: borrow mut Pile, k: usize) -> u32 {
+    var i = k;
+    let fits = p.holds(i);
+    i = i.wrappingAdd(1);
+    return if (fits) p.at(i) else 0; // error[N0374]
+}
+
+@neverPanics
+fn ten(p: borrow Pile, q: borrow Pile) -> u32 => if (p.isEmpty()) 0 else q.first(); // error[N0374]
+
+struct Door {
+    open: bool;
+    level: u32;
+
+    @neverPanics
+    fn pass(borrow this) -> u32
+        requires (this.open)
+        => this.level;
+}
+@neverPanics
+fn door(g: borrow Door) -> u32 => if (g.open) g.pass() else 0;
+@neverPanics
+fn doorMut(g: borrow mut Door) -> u32 => if (g.open) g.pass() else 0;
+@neverPanics
+fn doorBoth(g: borrow Door, k: u32) -> u32 => if (g.open && k > 3) g.pass() else 0;
+@neverPanics
+fn doorOther(g: borrow Door, k: u32) -> u32 => if (k > 3 && g.open) g.pass() else 0;
+
+fn main() {}

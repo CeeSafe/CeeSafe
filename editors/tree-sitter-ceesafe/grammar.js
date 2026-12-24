@@ -115,7 +115,17 @@ module.exports = grammar({
         optional(field("type_parameters", $.type_parameters)),
         field("parameters", $.parameters),
         optional(seq("->", field("return_type", $._type))),
+        repeat($.contract_clause),
         choice(field("body", $.block), seq("=>", field("body", $._expression), ";"), ";"),
+      ),
+    // `requires (…)` and `ensures (…)` (ADR 0440): words that are names everywhere else.
+    contract_clause: ($) =>
+      seq(
+        field("kind", choice("requires", "ensures")),
+        "(",
+        field("condition", $._expression),
+        optional(seq(",", field("message", $._expression))),
+        ")",
       ),
 
     parameters: ($) =>
@@ -193,6 +203,7 @@ module.exports = grammar({
             $.const_item,
             $.associated_type,
             $.union_item,
+            $.invariant,
           ),
         ),
         "}",
@@ -208,14 +219,26 @@ module.exports = grammar({
         // member, so the field's name takes them by name.
         field(
           "name",
-          choice($.identifier, alias(choice("import", "public", "internal", "private", "drop"), $.identifier)),
+          choice($.identifier, alias(choice("import", "public", "internal", "private", "drop", "invariant"), $.identifier)),
         ),
         ":",
         field("type", $._type),
         ";",
       ),
 
-    drop_block: ($) => seq("drop", $.block),
+    // `invariant (…);` (ADR 0440): a word that is a name everywhere else, a field's among them.
+    invariant: ($) =>
+      seq(
+        "invariant",
+        "(",
+        field("condition", $._expression),
+        optional(seq(",", field("message", $._expression))),
+        ")",
+        ";",
+      ),
+
+    // Its one attribute is `@neverPanics` (ADR 0439).
+    drop_block: ($) => seq(repeat($.attribute), "drop", $.block),
 
     associated_type: ($) =>
       seq(

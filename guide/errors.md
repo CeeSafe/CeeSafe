@@ -294,10 +294,6 @@ fn main() -> i32 {
 No such file or directory
 ```
 
-## Next
-
-[Memory and allocation](memory.md).
-
 ## Functions that cannot panic
 
 A panic ends the whole program. Where that must not happen, say so, and the compiler checks it:
@@ -318,11 +314,103 @@ chain of calls that leads to it. What to write instead:
 | May panic | Cannot |
 |---|---|
 | `values[i]` | `values.get(i)`, an optional; `values[i]` after `if (i < values.length)`; `for (v in values)` |
-| `values[a..b]` | `values.range(a, b)`, an optional |
+| `values[a..b]`, `text[a..b]` | `values.range(a, b)`, `text.range(a, b)`, an optional |
 | `a + b` | `a.checkedAdd(b)`, an optional; `a.wrappingAdd(b)`; `a + b` where a test bounds both |
 | `a / b` | `a / b` after `if (b > 0)` |
 | `r!` | `r?`, `o ?? fallback`, `match` |
 
+A test counts for a local and for a field, until something may change it: an assignment, or a call that takes `borrow mut`
+of it or of the value that holds it. A slice's `get` lends the element, so read it through `*`:
+
+```ceesafe
+struct Table {
+    slots: Vector<u64>;
+
+    @neverPanics
+    fn slot(borrow this, at: usize) -> u64 => if (at < this.slots.length) this.slots[at] else 0;
+
+    @neverPanics
+    fn first(borrow this) -> u64 => match (this.slots.get(0)) {
+        Some(slot) => *slot,
+        null => 0,
+    };
+}
+```
+
 A function of your own package needs no attribute to be called. One of another package, the library's too, needs it: only
-its author can promise that it stays so. Much of the library does not have it yet. The attribute does not cover running
-out of stack, or the system ending the program ([type-system.md](../spec/type-system.md) §32.6).
+its author can promise that it stays so. In the library, searching and splitting text, `HashMap`, sorting, and reading and
+writing numbers have it; `RefCell.read` and `Mutex.lock`, which panic by what they document, have not.
+The [API pages](../spec/api/core.md) show it on each function. `Console.writeLine($"…")` and `String.format` work too, if
+what they show does. The iterator chains (`filter`, `map`) do not: they call a closure they keep, which may panic. Write a
+`for` loop there.
+
+A function you are given, or a method behind `dyn`, may do anything, so a call of it may panic too. Put the attribute on
+its type, and every value of the type is checked where it is made:
+
+```ceesafe
+struct Route {
+    handle: @neverPanics fn(u32) -> u32;
+}
+
+interface Codec {
+    @neverPanics
+    fn size(borrow this, bytes: Slice<u8>) -> usize;
+}
+
+@neverPanics
+fn serve(route: borrow Route, codec: borrow dyn Codec, line: Slice<u8>) -> u32 {
+    return if (codec.size(line) > 64) 0 else route.handle(1);
+}
+```
+
+`Route { handle: (n) => n + 1 }` is then N0374 at the `+`, and so is an operation that may panic in an `impl` of `Codec`. A
+`@neverPanics fn(u32) -> u32` can be given where an `fn(u32) -> u32` is wanted, not the other way round.
+
+A function that needs something of its caller says so with `requires` ([Debugging](debugging.md)). It may then have the
+attribute, and use what it requires; whoever calls it from a `@neverPanics` function must show the condition first:
+
+```ceesafe
+@neverPanics
+fn length(frame: Slice<u8>, at: usize) -> u32
+    requires (at + 4 <= frame.length)
+    => frame.readBE<u32>(at);
+
+@neverPanics
+fn lengths(frame: Slice<u8>, count: borrow mut Vector<u32>) -> Result<void, AllocError> {
+    var at: usize = 0;
+    while (at <= frame.length && frame.length - at >= 4) {
+        count.push(length(frame, at))?;
+        at += 4;
+    }
+    return Ok();
+}
+```
+
+Without the test in the `while`, the call is N0374. The library's `splitAt`, `copyWithin`, `readBE`, `writeBE` and their
+like, and a vector's `insert`, `remove` and `swapRemove`, are called the same way: `if (at < v.length) { v.remove(at); }`.
+After something that may change the vector the test must be made again.
+
+Where you know that an operation cannot fail and the compiler cannot see it, `@neverPanics(trusted)` says so. The body is
+then not checked, callers rely on it, and a `Never panics:` line must give the reason:
+
+```ceesafe
+/// The letter for `n`, from A to P.
+/// Never panics: a number masked by 15 is below 16, the length of the text.
+@neverPanics(trusted)
+fn letter(n: usize) -> u8 => "ABCDEFGHIJKLMNOP"[n & 15];
+```
+
+Nothing becomes unsafe by it: if the reason is wrong, the program panics as it would have. `ceesafec audit` lists these
+claims, your dependencies' too.
+
+What the attribute does not cover ([type-system.md](../spec/type-system.md) §32.6):
+
+- running out of stack, and the system ending the program for want of memory;
+- a stop of the runtime's own, as when an executor has no memory for a task;
+- a panic of a thread the function did not start: it ends the whole program;
+- a claim, or an attribute on a C function, that is wrong;
+- that the function returns at all, or returns the right value.
+
+## Next
+
+[Memory and allocation](memory.md).

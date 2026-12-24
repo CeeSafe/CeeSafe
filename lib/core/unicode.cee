@@ -14,10 +14,12 @@
 /// ```
 public struct Unicode {
     /// The version of Unicode whose data the classes and mappings follow: "17.0.0".
+    @neverPanics
     public fn version() -> StringView<static> => "17.0.0";
 
     /// Whether `c` is Alphabetic (DerivedCoreProperties.txt): the letters, the letter numbers (Nl, such as Roman
     /// numerals) and the other marks that are part of words (Other_Alphabetic). Rust's `char::is_alphabetic`.
+    @neverPanics
     public fn isAlphabetic(c: u32) -> bool {
         if (c < 0x80) {
             return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
@@ -27,6 +29,7 @@ public struct Unicode {
 
     /// Whether `c` is numeric: of the general category Nd (decimal digits, in every script), Nl (letter numbers) or
     /// No (other numbers, such as `²` and `½`). Rust's `char::is_numeric`.
+    @neverPanics
     public fn isNumeric(c: u32) -> bool {
         if (c < 0x80) {
             return c >= '0' && c <= '9';
@@ -35,11 +38,13 @@ public struct Unicode {
     }
 
     /// Whether `c` is alphabetic or numeric. Rust's `char::is_alphanumeric`.
+    @neverPanics
     public fn isAlphanumeric(c: u32) -> bool => Unicode.isAlphabetic(c) || Unicode.isNumeric(c);
 
     /// Whether `c` is White_Space (PropList.txt): ASCII's tab, line feed, vertical tab, form feed, carriage return and
     /// space, and U+0085, U+00A0, U+1680, U+2000 to U+200A, U+2028, U+2029, U+202F, U+205F and U+3000. Rust's
     /// `char::is_whitespace`.
+    @neverPanics
     public fn isWhitespace(c: u32) -> bool {
         if (c < 0x80) {
             return c == ' ' || (c >= 0x09 && c <= 0x0D);
@@ -48,6 +53,7 @@ public struct Unicode {
     }
 
     /// Whether `c` is Lowercase (DerivedCoreProperties.txt). Rust's `char::is_lowercase`.
+    @neverPanics
     public fn isLowercase(c: u32) -> bool {
         if (c < 0x80) {
             return c >= 'a' && c <= 'z';
@@ -56,6 +62,7 @@ public struct Unicode {
     }
 
     /// Whether `c` is Uppercase (DerivedCoreProperties.txt). Rust's `char::is_uppercase`.
+    @neverPanics
     public fn isUppercase(c: u32) -> bool {
         if (c < 0x80) {
             return c >= 'A' && c <= 'Z';
@@ -66,6 +73,7 @@ public struct Unicode {
     /// `c`'s simple uppercase mapping (UnicodeData.txt), one code point for one: `'é'` to `'É'`, `'ǆ'` to `'Ǆ'`, and
     /// `c` itself where it has none. A mapping to several characters (SpecialCasing.txt: `'ß'` to "SS") is not
     /// made: `'ß'` stays `'ß'`.
+    @neverPanics
     public fn toUppercase(c: u32) -> u32 {
         if (c < 0x80) {
             return if (c >= 'a' && c <= 'z') c - 32 else c;
@@ -75,6 +83,7 @@ public struct Unicode {
 
     /// `c`'s simple lowercase mapping (UnicodeData.txt), one code point for one: `'É'` to `'é'`, and `c` itself where
     /// it has none.
+    @neverPanics
     public fn toLowercase(c: u32) -> u32 {
         if (c < 0x80) {
             return if (c >= 'A' && c <= 'Z') c + 32 else c;
@@ -87,6 +96,9 @@ public struct Unicode {
 struct UnicodeTables {
     /// Whether `c` is in the set `table`: one u32 per range, its first code point << 11 | its length less one, in
     /// order. The last range starting at or before `c` holds it or nothing does.
+    /// Never panics: `low` and `high` stay from 0 to the table's length and `middle` is below `high`; the range before
+    /// `low` starts at or before `c`.
+    @neverPanics(trusted)
     fn inRanges(table: Slice<u32>, c: u32) -> bool {
         var low: usize = 0;
         var high = table.length;
@@ -107,6 +119,9 @@ struct UnicodeTables {
 
     /// `c` mapped by the runs `table`, four u32s each, [first, last, delta, stride], in order and not overlapping: c
     /// in a run, at a stride from its first, is c + delta (wrapping); any other c is itself.
+    /// Never panics: each table has four values a run and no stride of 0; `middle` is below the number of runs, and the
+    /// run before `low` starts at or before `c`.
+    @neverPanics(trusted)
     fn mapped(table: Slice<u32>, c: u32) -> u32 {
         var low: usize = 0;
         var high = table.length / 4;

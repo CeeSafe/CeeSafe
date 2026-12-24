@@ -1,0 +1,106 @@
+// ADR 0439 step 3, type-system.md §36.3 and §37.3: a type that has `@neverPanics`. An interface's method, called through
+// `dyn`, its default and a type parameter; a function value in a field; a closure lent and a boxed one; and each of
+// them as the same type without the attribute.
+
+interface Shape {
+    @neverPanics
+    fn area(borrow this) -> u64;
+
+    @neverPanics
+    fn twice(borrow this) -> u64 => this.area().wrappingMul(2);
+
+    fn name(borrow this) -> StringView;
+}
+
+struct Square {
+    side: u32;
+}
+
+impl Shape for Square {
+    fn area(borrow this) -> u64 => (this.side as u64).wrappingMul(this.side as u64);
+    fn name(borrow this) -> StringView => "square";
+}
+
+@neverPanics
+fn total(shapes: Slice<Box<dyn Shape>>) -> u64 {
+    var sum: u64 = 0;
+    for (shape in shapes) {
+        sum = sum.wrappingAdd(shape.area()).wrappingAdd(shape.twice());
+    }
+    return sum;
+}
+
+@neverPanics
+fn doubled<T: Shape>(value: borrow T) -> u64 => value.twice();
+
+struct Route {
+    handler: @neverPanics fn(u32) -> u32;
+}
+
+@neverPanics
+fn next(n: u32) -> u32 => n.wrappingAdd(1);
+
+@neverPanics
+fn serve(route: borrow Route, n: u32) -> u32 => route.handler(n);
+
+@neverPanics
+fn each(values: Slice<u32>, visit: borrow mut @neverPanics @effects() fn(u32)) {
+    for (v in values) {
+        visit(v);
+    }
+}
+
+@neverPanics
+fn boxed(f: borrow Box<dyn @neverPanics fn(u32) -> u32>, n: u32) -> u32 => f(n);
+
+fn loose(f: fn(u32) -> u32) -> u32 => f(3);
+
+fn lent(f: borrow fn(u32) -> u32) -> u32 => f(6);
+
+@neverPanics
+fn relayed(f: borrow @neverPanics fn(u32) -> u32) -> u32 => lentStrict(f);
+
+fn lentStrict(f: borrow @neverPanics fn(u32) -> u32) -> u32 => f(lentTo());
+
+fn lentTo() -> u32 => 20;
+
+fn show(n: u64) {
+    Console.writeLine($"{n}");
+}
+
+fn main() {
+    var shapes = Vector<Box<dyn Shape>>.create();
+    shapes.push(Box.create(Square { side: 3 })!)!;
+    shapes.push(Box.create(Square { side: 4 })!)!;
+    show(total(shapes[..]));
+    let one = Square { side: 5 };
+    show(doubled(one));
+    Console.writeLine(one.name());
+    let route = Route { handler: next };
+    show(serve(route, 41) as u64);
+    let other = Route { handler: (n) => n ^ 1 };
+    show(serve(other, 41) as u64);
+    var sum: u32 = 0;
+    let values: [u32; 3] = [1, 2, 3];
+    each(values[..], (v) => { sum = sum.wrappingAdd(v); });
+    Console.writeLine($"{sum}");
+    let base: u32 = 7;
+    let add: Box<dyn @neverPanics fn(u32) -> u32> = Box.create(move (n) => n.wrappingAdd(base))!;
+    show(boxed(add, 8) as u64);
+    let strict: @neverPanics fn(u32) -> u32 = next;
+    show(loose(strict) as u64);
+    let count: borrow @neverPanics fn(u32) -> u32 = (n) => n.wrappingAdd(base);
+    show(lent(count) as u64);
+    show(relayed(count) as u64);
+}
+
+// expect-stdout: 75
+// expect-stdout: 50
+// expect-stdout: square
+// expect-stdout: 42
+// expect-stdout: 40
+// expect-stdout: 6
+// expect-stdout: 15
+// expect-stdout: 4
+// expect-stdout: 13
+// expect-stdout: 27

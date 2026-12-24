@@ -51,10 +51,12 @@ public struct PathOptions {
     private refuseLinks: bool;
 
     /// Links followed as the operation's own rules say.
+    @neverPanics
     public fn of() -> PathOptions => PathOptions { refuseLinks: false };
 
     /// No symbolic link anywhere in the path is followed: one on the way is `IoError.SymbolicLink`, and the last name
     /// is acted on itself. `Unsupported` where the system cannot promise it, never a silent follow.
+    @neverPanics
     public fn noSymbolicLinks(this) -> PathOptions => PathOptions { refuseLinks: true };
 
     fn refuses(borrow this) -> bool => this.refuseLinks;
@@ -66,25 +68,35 @@ public struct OpenOptions {
     private mode: u32;
 
     /// No access yet: add `read()`, `write()` or `append()`.
+    @neverPanics
     public fn of() -> OpenOptions => OpenOptions { flags: 0, mode: 0o666 };
 
     fn with(this, flag: u32) -> OpenOptions => OpenOptions { flags: this.flags | flag, mode: this.mode };
 
+    @neverPanics
     public fn read(this) -> OpenOptions => this.with(1);
+    @neverPanics
     public fn write(this) -> OpenOptions => this.with(2);
     /// Each write goes to the file's end.
+    @neverPanics
     public fn append(this) -> OpenOptions => this.with(4);
     /// An existing file is emptied.
+    @neverPanics
     public fn truncate(this) -> OpenOptions => this.with(8);
     /// A missing file is made, with `mode` (less the process's umask).
+    @neverPanics
     public fn create(this, mode: u32) -> OpenOptions => OpenOptions { flags: this.flags | 16, mode: mode };
     /// With `create`: `AlreadyExists` when the file is there.
+    @neverPanics
     public fn exclusive(this) -> OpenOptions => this.with(32);
     /// A symbolic link as the last name is refused (`IoError.SymbolicLink`).
+    @neverPanics
     public fn noFollow(this) -> OpenOptions => this.with(64);
     /// A symbolic link anywhere in the path is refused (`IoError.SymbolicLink`); `Unsupported` where the system cannot.
+    @neverPanics
     public fn noSymbolicLinks(this) -> OpenOptions => this.with(128);
     /// Only a directory is opened.
+    @neverPanics
     public fn directory(this) -> OpenOptions => this.with(256);
 
     fn bits(borrow this) -> u32 => this.flags;
@@ -140,6 +152,8 @@ fn fsTime(b: Slice<u8>, at: usize) -> UnixTime =>
     UnixTime { seconds: truncate<i64>(fsU64(b, at)), nanoseconds: fsU32(b, at + 8) };
 
 /// A FileStatus from the runtime's 136 bytes (ceesafe_rt_io.c's cee_fs_fill).
+/// Never panics: the offsets are constants, the last of them below 136, and each caller gives the runtime's 136 bytes.
+@neverPanics(trusted)
 fn fsStatus(b: Slice<u8>) -> FileStatus => FileStatus {
     kind: fsKind(fsU32(b, 0)),
     permissions: fsU32(b, 4),

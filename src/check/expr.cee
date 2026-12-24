@@ -1081,10 +1081,20 @@ fn coerce(c: borrow mut Checker, e: u32, expected: u32, span: Span) -> Result<u3
     }
     if (c.types.isDynReference(expected) || c.types.isDynBox(expected)) {
         // A `borrow mut T` variable or field used as a `borrow mut dyn I` is reborrowed, as every use of a `borrow mut`
-        // is (§13.3), and the reborrow is what coerces: the variable stays usable after the call.
+        // is (§13.3), and the reborrow is what coerces: the variable stays usable after the call. Used as a
+        // `borrow dyn I` it is reborrowed shared, which a field behind a shared reference allows too (§13.2).
         var operand = e;
-        if (c.types.isDynReference(expected) && c.types.is(t, TypeKind.Reference) && c.types.info(t).mutableReference) {
-            operand = coerce(c, e, t, span)?;
+        let source = c.types.info(t);
+        if (c.types.isDynReference(expected) && c.types.is(t, TypeKind.Reference) && source.mutableReference) {
+            if (x.mutableReference) {
+                operand = coerce(c, e, t, span)?;
+            } else {
+                let lent = c.types.referenceTo(source.pointee, false)?;
+                operand = c.expr(HirExpr.Reborrow(false, e), lent, span.start, span.end)?;
+                if (lent == expected) {
+                    return Ok(operand);
+                }
+            }
         }
         let converted = coerceToDyn(c, operand, expected, span)?;
         if (converted != none()) {
@@ -1352,6 +1362,12 @@ fn synthCall(
     span: Span,
 ) -> Result<u32, AllocError> {
     let calleeSpan = c.front.ast.exprSpans[callee as usize];
+    if (isOldCall(c, callee)) {
+        return checkOld(c, arguments, expected, span); // ADR 0440 §2.1
+    }
+    if (isHoldsCall(c, callee)) {
+        return checkHolds(c, arguments, span); // ADR 0440 §2.4
+    }
     if (isFormatCall(c, callee, arguments)?) {
         return checkFormat(c, callee, arguments, span); // ADR 0350
     }

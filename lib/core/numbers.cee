@@ -54,13 +54,10 @@ public struct NumberParsing {
         let start: usize = if (s.length > 0 && (s[0] == '-' || s[0] == '+')) 1 else 0;
         let m = NumberParsing.magnitude(s, start, radix)?;
         if (negative) {
-            if (m == 0x8000_0000_0000_0000) {
-                return -9223372036854775807 - 1;
-            }
             if (m > 0x8000_0000_0000_0000) {
                 return null;
             }
-            return -truncate<i64>(m);
+            return truncate<i64>(0u64.wrappingSub(m)); // in two's complement: right for i64's least value too
         }
         if (m > 0x7FFF_FFFF_FFFF_FFFF) {
             return null;
@@ -69,9 +66,11 @@ public struct NumberParsing {
     }
 
     /// Decimal text as a `u8`.
+    @neverPanics
     public fn parseU8(s: Slice<u8>) -> u8? => NumberParsing.parseU8Radix(s, 10);
 
     /// Text in `radix` (2 to 36; null otherwise) as a `u8`.
+    @neverPanics
     public fn parseU8Radix(s: Slice<u8>, radix: u32) -> u8? {
         let v = NumberParsing.unsigned(s, radix)?;
         let t = truncate<u8>(v);
@@ -82,9 +81,11 @@ public struct NumberParsing {
     }
 
     /// Decimal text as a `u16`.
+    @neverPanics
     public fn parseU16(s: Slice<u8>) -> u16? => NumberParsing.parseU16Radix(s, 10);
 
     /// Text in `radix` (2 to 36; null otherwise) as a `u16`.
+    @neverPanics
     public fn parseU16Radix(s: Slice<u8>, radix: u32) -> u16? {
         let v = NumberParsing.unsigned(s, radix)?;
         let t = truncate<u16>(v);
@@ -95,9 +96,11 @@ public struct NumberParsing {
     }
 
     /// Decimal text as a `u32`.
+    @neverPanics
     public fn parseU32(s: Slice<u8>) -> u32? => NumberParsing.parseU32Radix(s, 10);
 
     /// Text in `radix` (2 to 36; null otherwise) as a `u32`.
+    @neverPanics
     public fn parseU32Radix(s: Slice<u8>, radix: u32) -> u32? {
         let v = NumberParsing.unsigned(s, radix)?;
         let t = truncate<u32>(v);
@@ -108,9 +111,11 @@ public struct NumberParsing {
     }
 
     /// Decimal text as a `u64`.
+    @neverPanics
     public fn parseU64(s: Slice<u8>) -> u64? => NumberParsing.parseU64Radix(s, 10);
 
     /// Text in `radix` (2 to 36; null otherwise) as a `u64`.
+    @neverPanics
     public fn parseU64Radix(s: Slice<u8>, radix: u32) -> u64? {
         let v = NumberParsing.unsigned(s, radix)?;
         let t = truncate<u64>(v);
@@ -121,9 +126,11 @@ public struct NumberParsing {
     }
 
     /// Decimal text as a `usize`.
+    @neverPanics
     public fn parseUsize(s: Slice<u8>) -> usize? => NumberParsing.parseUsizeRadix(s, 10);
 
     /// Text in `radix` (2 to 36; null otherwise) as a `usize`.
+    @neverPanics
     public fn parseUsizeRadix(s: Slice<u8>, radix: u32) -> usize? {
         let v = NumberParsing.unsigned(s, radix)?;
         let t = truncate<usize>(v);
@@ -134,9 +141,11 @@ public struct NumberParsing {
     }
 
     /// Decimal text as an `i8`.
+    @neverPanics
     public fn parseI8(s: Slice<u8>) -> i8? => NumberParsing.parseI8Radix(s, 10);
 
     /// Text in `radix` (2 to 36; null otherwise) as an `i8`.
+    @neverPanics
     public fn parseI8Radix(s: Slice<u8>, radix: u32) -> i8? {
         let v = NumberParsing.signed(s, radix)?;
         let t = truncate<i8>(v);
@@ -147,9 +156,11 @@ public struct NumberParsing {
     }
 
     /// Decimal text as an `i16`.
+    @neverPanics
     public fn parseI16(s: Slice<u8>) -> i16? => NumberParsing.parseI16Radix(s, 10);
 
     /// Text in `radix` (2 to 36; null otherwise) as an `i16`.
+    @neverPanics
     public fn parseI16Radix(s: Slice<u8>, radix: u32) -> i16? {
         let v = NumberParsing.signed(s, radix)?;
         let t = truncate<i16>(v);
@@ -160,9 +171,11 @@ public struct NumberParsing {
     }
 
     /// Decimal text as an `i32`.
+    @neverPanics
     public fn parseI32(s: Slice<u8>) -> i32? => NumberParsing.parseI32Radix(s, 10);
 
     /// Text in `radix` (2 to 36; null otherwise) as an `i32`.
+    @neverPanics
     public fn parseI32Radix(s: Slice<u8>, radix: u32) -> i32? {
         let v = NumberParsing.signed(s, radix)?;
         let t = truncate<i32>(v);
@@ -173,9 +186,11 @@ public struct NumberParsing {
     }
 
     /// Decimal text as an `i64`.
+    @neverPanics
     public fn parseI64(s: Slice<u8>) -> i64? => NumberParsing.parseI64Radix(s, 10);
 
     /// Text in `radix` (2 to 36; null otherwise) as an `i64`.
+    @neverPanics
     public fn parseI64Radix(s: Slice<u8>, radix: u32) -> i64? {
         let v = NumberParsing.signed(s, radix)?;
         let t = truncate<i64>(v);
@@ -186,9 +201,11 @@ public struct NumberParsing {
     }
 
     /// Decimal text as an `isize`.
+    @neverPanics
     public fn parseIsize(s: Slice<u8>) -> isize? => NumberParsing.parseIsizeRadix(s, 10);
 
     /// Text in `radix` (2 to 36; null otherwise) as an `isize`.
+    @neverPanics
     public fn parseIsizeRadix(s: Slice<u8>, radix: u32) -> isize? {
         let v = NumberParsing.signed(s, radix)?;
         let t = truncate<isize>(v);
@@ -200,7 +217,7 @@ public struct NumberParsing {
 
     /// Whether `s` from `at` on is `word`, ignoring ASCII case.
     fn isWord(s: Slice<u8>, at: usize, word: StringView) -> bool {
-        if (s.length - at != word.length) {
+        if (at > s.length || s.length - at != word.length) {
             return false;
         }
         for (k in 0..word.length) {
@@ -215,18 +232,23 @@ public struct NumberParsing {
 
     /// Text as an `f64`, correctly rounded, or null. `[+-]digits[.digits][(e|E)[+-]digits]` with a digit on at least one
     /// side of the point, or `inf`, `infinity` or `nan` in any case, with an optional sign. Too large is ±infinity.
+    @neverPanics
     public fn parseF64(s: Slice<u8>) -> f64? {
         let bits = NumberParsing.floatBits(s, 52, 11, -1023)?;
         return f64.fromBits(bits);
     }
 
     /// Text as an `f32`, correctly rounded (once: not through an `f64`), or null; the grammar of parseF64.
+    @neverPanics
     public fn parseF32(s: Slice<u8>) -> f32? {
         let bits = NumberParsing.floatBits(s, 23, 8, -127)?;
         return f32.fromBits(truncate<u32>(bits));
     }
 
     /// The IEEE representation of the text in a format with `mantissaBits` and `exponentBits` (bias `bias`), or null.
+    /// Never panics: the shifts are the two formats' own constants. `FloatDecimal` keeps at most 800 digits and `point`
+    /// within an i32, and its shifts are of 1 to 60 bits, for which no sum or product of a digit passes a u64.
+    @neverPanics(trusted)
     fn floatBits(s: Slice<u8>, mantissaBits: u32, exponentBits: u32, bias: i32) -> u64? {
         let negative = s.length > 0 && s[0] == '-';
         let start: usize = if (s.length > 0 && (s[0] == '-' || s[0] == '+')) 1 else 0;
@@ -262,7 +284,7 @@ public struct NumberParsing {
         for (k in 0..d.count) {
             m = m * 10 + (d.digits[k] as u64);
         }
-        let exponent = d.point - truncate<i32>(d.count);
+        let exponent = d.point.saturatingSub(truncate<i32>(d.count));
         if (d.count == 0) {
             return 0;
         }
@@ -312,7 +334,7 @@ struct FloatDecimal {
             } else if (b >= '0' && b <= '9') {
                 sawDigits = true;
                 if (b == '0' && this.count == 0) {
-                    this.point -= 1; // a leading zero
+                    this.point = this.point.saturatingSub(1); // a leading zero: past 2^31 of them it is 0 anyway
                 } else if (this.count < 800) {
                     this.digits[this.count] = b - '0';
                     this.count += 1;
@@ -349,7 +371,7 @@ struct FloatDecimal {
                 }
                 i += 1;
             }
-            this.point += exponentSign * exponent;
+            this.point = this.point.saturatingAdd(exponentSign * exponent);
         }
         if (i != s.length) {
             return false;
@@ -570,17 +592,23 @@ public interface FloatClass {
 }
 
 impl FloatClass for f64 {
+    @neverPanics
     fn isNaN(this) -> bool => (this.bits() & 0x7FFFFFFFFFFFFFFF) > 0x7FF0000000000000;
 
+    @neverPanics
     fn isInfinite(this) -> bool => (this.bits() & 0x7FFFFFFFFFFFFFFF) == 0x7FF0000000000000;
 
+    @neverPanics
     fn isFinite(this) -> bool => (this.bits() & 0x7FF0000000000000) != 0x7FF0000000000000;
 }
 
 impl FloatClass for f32 {
+    @neverPanics
     fn isNaN(this) -> bool => (this.bits() & 0x7FFFFFFF) > 0x7F800000;
 
+    @neverPanics
     fn isInfinite(this) -> bool => (this.bits() & 0x7FFFFFFF) == 0x7F800000;
 
+    @neverPanics
     fn isFinite(this) -> bool => (this.bits() & 0x7F800000) != 0x7F800000;
 }

@@ -517,6 +517,7 @@ struct PackageInfo {
     name: Vector<u8>;
     dependencies: Vector<Vector<u8>>;
     trusted: bool;
+    checksRequires: bool;   // the root's: this build checks each `requires` (ADR 0440 §2.2), its packages' too
     outOfMemoryPanic: bool; // out-of-memory = "panic" (ADR 0261): its own allocating calls stop on failure
     library: bool;          // kind = "library" or "object": no fix adds a `!` that would stop its host (ADR 0261 §6)
     directory: Vector<u8>;
@@ -595,6 +596,7 @@ fn loosePackage() -> PackageInfo => PackageInfo {
     name: Vector<u8>.create(),
     dependencies: Vector<Vector<u8>>.create(),
     trusted: false,
+    checksRequires: false,
     outOfMemoryPanic: false,
     library: false,
     directory: Vector<u8>.create(),
@@ -1656,12 +1658,14 @@ fn checkPrivateName(c: borrow mut Checker, ident: u32) -> Result<void, AllocErro
     }
     checkAmbiguousName(c, ident)?; // N0313: a name no local shadows
     let entity = c.item(id.symbol);
+    checkClauseItem(c, entity, Span { start: id.start, end: id.end })?; // ADR 0440 §2.1
     return checkPrivateItem(c, entity, Span { start: id.start, end: id.end });
 }
 
 /// N0296 for a `private` method or static function called outside the file that declares it (the struct's, or the
 /// `impl` block's: ADR 0109).
 fn checkMethodPrivate(c: borrow mut Checker, function: u32, span: Span) -> Result<void, AllocError> {
+    checkClauseMethod(c, function, span)?; // ADR 0440 §2.1
     let owner = c.hir.functions[function as usize].owner;
     let syntax = c.hir.functions[function as usize].syntax;
     let file = c.hir.functions[function as usize].file;

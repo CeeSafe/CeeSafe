@@ -3,16 +3,22 @@
 
 extern "C" {
     @effects()
+    @neverPanics
     fn ceesafe_async_critical_enter() -> *mut void;
     @effects()
+    @neverPanics
     fn ceesafe_async_critical_leave(unit: *mut void);
     @effects()
+    @neverPanics
     fn ceesafe_async_run_bound(ms: u64, mode: u32) -> bool;
     @effects()
+    @neverPanics
     fn ceesafe_async_overruns() -> u64;
     @effects()
+    @neverPanics
     fn ceesafe_async_run_slice(ms: u64) -> bool;
     @effects()
+    @neverPanics
     fn ceesafe_async_pauses() -> u64;
 }
 
@@ -52,6 +58,7 @@ public struct TaskCrash {
     private code: u32;
 
     /// The panic's kind.
+    @neverPanics
     public fn kind(borrow this) -> PanicKind => match (this.code) {
         1 => PanicKind.Overflow,
         2 => PanicKind.DivideByZero,
@@ -94,9 +101,11 @@ public struct Critical {
 
     /// Enters a critical section, left when the value is dropped.
     /// Safety: the runtime only counts.
+    @neverPanics
     public fn enter() -> Critical => Critical { unit: unsafe { ceesafe_async_critical_enter() } as usize };
 
     /// Safety: the unit is the one `enter` was given, or none.
+    @neverPanics
     drop {
         unsafe { ceesafe_async_critical_leave(this.unit as *mut void); }
     }
@@ -116,6 +125,7 @@ public struct AsyncBound {
     /// The program's bound: how long one resume of a task may run without waiting, in milliseconds; 0 is none. False
     /// in a build without polls (one not built with `--cflag -DCEE_POLLS=1`), where nothing would see the bound.
     /// Safety: the runtime records the numbers and starts its monitor thread.
+    @neverPanics
     public fn runBound(ms: u64, mode: RunBound) -> bool {
         let code: u32 = match (mode) {
             RunBound.Count => 0,
@@ -126,6 +136,7 @@ public struct AsyncBound {
 
     /// How many tasks ran past their bound, ended or not.
     /// Safety: the runtime only reads its count.
+    @neverPanics
     public fn overruns() -> u64 => unsafe { ceesafe_async_overruns() };
 
     /// The slice (ADR 0189): how long one resume of a task of an isolated unit may run before it is paused at its next
@@ -134,9 +145,11 @@ public struct AsyncBound {
     /// without stack switching (32-bit, freestanding); the interpreter takes it and pauses nothing. A task is also
     /// paused before its slice ends once its thread has I/O to serve (ADR 0203), except on Windows.
     /// Safety: the runtime records the number and starts its monitor thread.
+    @neverPanics
     public fn runSlice(ms: u64) -> bool => unsafe { ceesafe_async_run_slice(ms) };
 
     /// How many times a task has been paused past its slice.
     /// Safety: the runtime only reads its count.
+    @neverPanics
     public fn pauses() -> u64 => unsafe { ceesafe_async_pauses() };
 }

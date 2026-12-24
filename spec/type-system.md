@@ -1528,7 +1528,8 @@ names below then become library items with the same meaning.
   the end; `d.getMut(i)`, on a `SliceMut<T>`, an array that is a mutable place or a vector, a `(borrow mut T)?`; and
   `s.range(low, high)` a `Slice<T>?`, `s[low..high]` or `null` unless `low ≤ high ≤ s.length`. None panics. They are
   lib/core code (`SliceAccess<T>`). A vector has them as its elements' slice does. On a `StringView` or `String`,
-  `v.get(i)` is a `u8?`, the byte at `i`. As with every built-in method, a plain call means these where a program's own
+  `v.get(i)` is a `u8?`, the byte at `i`, and `v.range(low, high)` a `StringView?` (ADR 0441 §2.4): `v[low..high]`, or
+  `null` unless `low ≤ high ≤ v.length` and neither end is inside a character. As with every built-in method, a plain call means these where a program's own
   interface gives a vector or slice a method of the same name (§37); a qualified call names that one.
 
 ### 17.1 Types
@@ -1634,6 +1635,8 @@ error's `@into` method), N0262 (`?` or `!` on a non-`Result`, or a misused `@fro
   4. it is the scrutinee of a `match` or the operand of `is` (§17.3, §15.6): `match (Ui.create(n)) { Ok(u) => …,
      Err(_) => … }`;
   5. it is the receiver of a method of `Result` (§17.6): `out.push(0).isErr()`, `String.from(t).ok()`.
+- A `format` (§26.31) is such a call as it is written: `String.format("{}", n)` has type `String`, and
+  `out.format("{}", n)?` passes the failure on. The calls it is rewritten into are not the program's, and keep theirs.
 - A `let` without a type whose initializer was unwrapped so holds the value. Using that local as a `Result` (a `match`
   with an `Ok` or `Err` arm, `is Ok`/`is Err`, a `Result` method) is N0205, whose sure fix declares the local's
   `Result` type (rule 2); so is a `let` of a `Result<void, AllocError>` unwrapped to nothing.
@@ -2676,7 +2679,7 @@ fn main() {
   - `s[lo..hi]` (any bound may be omitted) is a `StringView` of bytes `lo` up to `hi`. Besides the
     range check of §16.3, both bounds must fall on character boundaries (not inside a UTF-8
     multi-byte sequence). Otherwise it **panics** with "string slice not on a character
-    boundary";
+    boundary". `s.range(lo, hi)` is the same as an optional, `null` where this panics (§16.5);
   - `==` and `!=` compare the bytes; so do they between a `String` and a `StringView`, in either order and with a
     string literal (`name == "abc"`, `"abc" == name`), reading the string's text as `name.view()` does (ADR 0251
     §2.6);
@@ -3063,8 +3066,8 @@ fn main() -> i32 {
   - `s.clear()`, `s.length` (bytes), `s.capacity`;
   - `s.truncate(length)` and `s.popChar()` (ADR 0426; lib/core's `ShortenText`, for a string of each allocator):
     `truncate` keeps the first `length` bytes (all of them if there are no more) and panics with "string truncated
-    not on a character boundary" when `length` falls inside a character's encoding; `popChar` removes the last
-    character and returns it (`u32?`, null for an empty string). Neither allocates, and the capacity stays;
+    not on a character boundary" when `length` falls inside a character's encoding, which `s.canTruncate(length)` tells (ADR 0440 §12); `popChar` removes
+    the last character and returns it (`u32?`, null for an empty string). Neither allocates, and the capacity stays;
   - `s.view()`: the text as a `StringView`, a loan of `s`; a `String` argument for a `StringView`
     parameter is borrowed the same way;
   - read-only access as for a view: `s[i]` (`u8`), `s[lo..hi]` (a `StringView`, boundary-checked),
@@ -3401,8 +3404,11 @@ parameter without `static`. A function's **flows** are then:
   loan of `i` itself:
   - **callee:** a deep result may carry what the referent holds (a copy of a view field, a slice of one, a borrow
     through a reference stored in it), but not a loan of the referent's own storage, a place reached through `i`
-    without passing another reference (`this.buf[0..2]` for a `buf: [u8; 4]`), nor `i` itself: N0245. Such a
-    function names `i`'s own region instead (`-> Slice<u8>`, elided);
+    without passing a shared reference on the way (`this.buf[0..2]` for a `buf: [u8; 4]`), nor `i` itself: N0245. A
+    `borrow mut` or `SliceMut` stored in the referent is no such reference: what it refers to may be reborrowed only
+    for as long as the place that holds it is lent, so `fn peek(borrow this) -> borrow(r) T => this.list` for a
+    `list: borrow mut(r) T` is N0245 (else `list` could be changed through `i` while the result reads it). Such a
+    function names `i`'s own region instead (`-> Slice<u8>`, `-> borrow T`, elided);
   - **caller:** for a deep result, an argument `borrow p` contributes `p`'s loans (what `p` holds), not the new loan
     of `p`; a reference parameter passed on contributes what it refers to. So `let t = lexer.token();
     lexer.skipSpace();` is accepted, and `t` is tied to the text the lexer views. An argument that holds the
@@ -5901,7 +5907,7 @@ An item may be preceded by attributes `@name` or `@name(arguments)` (grammar §2
 | `@repr(u8)` … `@repr(i64)` | a non-generic enum without payloads | passed to and from C as that integer type, §28.5 |
 | `@effects(…)` | a function, method or `extern` function | the effects it may have (§32.2) |
 | `@effectsOf(p, …)` | a function or method | its effects at a call include those of the closure or function passed for each named parameter (§32.5) |
-| `@neverPanics` | a function, method, `drop` block or `extern` function | nothing it does may panic; on an `extern` function a trusted declaration (§32.6, ADR 0439) |
+| `@neverPanics` | a function, method, `drop` block, `extern` function, interface method or function type | nothing it does may panic; on an `extern` function a trusted declaration, and `@neverPanics(trusted)` a trusted claim about a body (§32.6, ADR 0439); on an interface method it holds every impl (§37.3), on a function type every value (§36.3) |
 | `@from` | a variant of an enum, with exactly one payload | `?` converts an error of the payload's type into this variant (ADR 0075; §17.4) |
 | `@into` | a method `fn m(this) -> F` of a struct or of an enum's `impl` block, one per type | `?` converts an error of the method's type into `F` by calling it (ADR 0128; §17.4) |
 | `@context(atomic)`, `@context(irq)` | a function or method; `atomic` also a struct | a context that forbids effects (§32.3) |
@@ -6795,13 +6801,13 @@ fn digit(b: u8) -> u32? {
 ```
 - **The bound.** `@neverPanics` on a function, a method or a `drop` block says that no operation in its body, and nothing
   it calls or drops, may panic. An operation that may is N0374, reported there, with the chain of calls and a note at
-  the operation it ends in. The attribute takes no arguments, removes no check and changes nothing at run time. It is
-  separate from `@effects`, and `@effects()` says nothing about panics.
+  the operation it ends in. The attribute removes no check and changes nothing at run time. Its one argument is
+  `trusted`, below. It is separate from `@effects`, and `@effects()` says nothing about panics.
 - **What may panic**, and when it does not count:
 
   | Operation | Does not count when |
   |---|---|
-  | an index `a[i]` (§16.3), and those `swap`, `insert`, `remove` and `swapRemove` check | optimisations.md §2 shows `i < length` |
+  | an index `a[i]` (§16.3), and those `swap` checks | optimisations.md §2 shows `i < length` |
   | a slice `a[lo..hi]` (§16.3) | the same facts show `lo ≤ hi ≤ length`; of text (§23.1), its ends must be boundaries too, by optimisations.md §2.9 |
   | `copyFrom` (§16.5) | the same facts show the lengths equal |
   | integer `+`, `-`, `*` and negation (§6) | optimisations.md §3 shows that it cannot overflow |
@@ -6810,7 +6816,7 @@ fn digit(b: u8) -> u32? {
   | `as` to an integer that is narrower on a 32-bit target (ADR 0192) | the value's bounds fit |
   | `truncate` of a float to an integer (§35.5); `abs` of a signed integer | never |
   | `e!` (§17, §22), and the implicit one of `out-of-memory = "panic"` (ADR 0261) | never; the unwrap inside `o ?? x` and `o == p` is after its own test and does not count |
-  | `panic(…)`, `assert(…)` | never. `debugAssert` does not count: release builds leave it out |
+  | `panic(…)`, `assert(…)` | never. `debugAssert` does not count: release builds leave it out. Nor does the function's own `ensures`; its own `requires` counts as held (§44.4) |
   | a scratch frame (§19.6), a vector's `setLength`, a `RefCell`'s borrow that is checked at the call (§41.3) | never |
   | an enum value from C (§28.5): the result of a C function, a parameter of an `@export` or `@callback` function | never |
   | `Async.run`, `Async.runWorkers` (§40.4), which stop a program whose every task is parked | never |
@@ -6825,19 +6831,53 @@ fn digit(b: u8) -> u32? {
     index added to a function that promised nothing breaks nobody.
   - A C function may panic, through a callback, unless its declaration has the attribute, which is trusted as
     `@effects` is (R-2). A call through a C function pointer may panic.
-  - A call through a closure or function value, or through `dyn`, may panic, unless the closure is a literal known
-    there or the function's own `@effectsOf` parameter (§32.5), whose calls are its caller's.
+  - A call through a closure or function value may panic, unless its type has `@neverPanics` (§36.3), it is a literal
+    known there, or it is the function's own `@effectsOf` parameter (§32.5), whose calls are its caller's. One through
+    `dyn` may panic unless the interface's method has the attribute (§37.3).
+  - A call of a function with a `requires` (§44) may panic unless what holds before the call shows each of them, in every
+    build, checked there or not (§44.4).
+  - What `@derive` writes (§28.1) is looked into in every package, like a function of the caller's own: it has no author
+    who could promise anything, and it calls what its fields' types have.
 - **Generic functions** are held to their own operations, once, in the generic version. What one does through a type
   parameter, a method of its bound or dropping a `T`, belongs to the instantiation: for a type argument whose method
-  may panic, the error is at the `@neverPanics` caller, and the chain names the method. A `drop` block that a generic
+  may panic, the error is at the `@neverPanics` caller, and the chain names the method. The same holds for a method the
+  type argument takes from its interface's default, and for a type argument that is `dyn I`. A `drop` block that a generic
   function of another package runs is looked at there too.
+- **A claim: `@neverPanics(trusted)`.** For a body whose reason the rules cannot follow, as a hash masked to its table's
+  length:
+
+  ```ceesafe
+  struct Ring {
+      slots: Vector<u32>;    // 16, set in `create` and nowhere else
+
+      /// The slot of `hash`.
+      /// Never panics: `slots` has 16 elements, and a number masked by 15 is below 16.
+      @neverPanics(trusted)
+      fn slot(borrow this, hash: usize) -> u32 => this.slots[hash & 15];
+  }
+  ```
+
+  - Its body is not held to the bound, and callers take the function as one that cannot panic. That goes for the
+    functions of its package that it calls; one that is called from elsewhere too is looked into there.
+  - What it does through a type parameter or its own `@effectsOf` parameter is still its caller's, as above: a claim
+    speaks for the function's own code, whatever the type argument.
+  - Its doc comment has a line that starts with `Never panics:` and gives the reason (N0283). The text goes on to the
+    next empty line.
+  - It stands on a function, a method or a `drop` block of any package. On a C function it is N0290: the plain
+    attribute is trusted there already.
+  - It costs no memory safety: every check stays, and a wrong claim panics where the program would have.
+  - `ceesafec audit` counts claims and lists each with its reason (tooling.md §14.1).
+- **The library.** The functions of lib/core and lib/std whose panic is not part of what they document have the
+  attribute, checked by the compiler or claimed; their API pages show it. One that has not may panic. Of its interfaces
+  only `Any` has it: on one that a program may implement it would refuse programs that are correct today. So what calls
+  through a field of a plain function type, as the iterator chains do and a `$"…"` kept as a value, may panic.
 - **Threads and tasks.** The closure given to `Thread.spawn`, `both` and `service`, `Async.blocking`, a scope, a set,
   `race`, `all` and `timeout` counts as called where it is handed over: its panic ends the same process. A child of
   `spawnIsolated` does not count (§40.10). The bound of an async function covers its body and what it awaits.
 - **What it does not cover.** A `@neverPanics` function can still be ended by a stack overflow or by the system for
   want of memory; by a stop of the runtime's own (an executor with no memory for its bookkeeping or a frame, a host's
   allocator that breaks its contract); by its caller's `runBound` (§40.11); by a panic of a thread it did not start;
-  and by a wrong `@neverPanics` on a C function. Nor does it say that the function returns, or returns the right value.
+  and by a wrong `@neverPanics(trusted)`, or a wrong `@neverPanics` on a C function. Nor does it say that the function returns, or returns the right value.
 - **What it costs.** Nothing where the attribute is not used: the analysis runs for the functions that have it and for
   what they reach.
 
@@ -7416,7 +7456,7 @@ fn demo(lock: *mut spinlock_t, values: Slice<i32>) {
 ```
 - **Syntax** (grammar.md §2): `@effects(e, …)` written immediately before `fn` in a function type, with each `e`
   `sleep`, `alloc` or `suspend` as in §32.2: `@effects() fn(i32) -> bool`, and for closures `borrow @effects() fn(i32)` and
-  `borrow mut @effects(alloc) fn(i32)`. No other attribute is allowed there (N0290), and only `fn` or
+  `borrow mut @effects(alloc) fn(i32)`. Only `@neverPanics`, below, may stand beside it (N0290), and only `fn` or
   `extern "C" fn` may follow it (a syntax error otherwise): a C function pointer type's list is §29.5's (ADR 0181).
 - **The type.** The effect list is part of a function or closure type: `@effects() fn(i32)` and `fn(i32)` are different
   types. A type without a list may have `sleep` and `alloc`, so `fn(i32)` is the same type as
@@ -7437,8 +7477,21 @@ fn demo(lock: *mut spinlock_t, values: Slice<i32>) {
 - **Inference does not narrow types.** A named function or closure literal with no expected type gets the type
   without a list, whatever its effects: `let f = isEven;` is a `fn(i32) -> bool`, which cannot be passed where an
   `@effects() fn(i32) -> bool` is expected. Write the type (`let f: @effects() fn(i32) -> bool = isEven;`).
-- **C.** The list changes nothing in C: the typedefs of two types that differ only in their lists name the same C
-  type, so a conversion between them needs no cast.
+- **`@neverPanics`** (§32.6, ADR 0439 §2.6) before `fn`, beside a list or without one, says that no call through a value
+  of the type may panic: `@neverPanics fn(u32) -> u32`, `borrow @neverPanics @effects() fn(u8)`,
+  `Box<dyn @neverPanics fn()>`, `@neverPanics extern "C" fn(i32) -> i32`. It is part of the type as a list is, and it is no
+  effect: `@effects()` says nothing about panics, and a type without `@neverPanics` may panic.
+  - A **named function** given where such a type is expected is held to it there (N0374), as a call of it in a
+    `@neverPanics` function would be. One whose `@effectsOf` parameter has a type without `@neverPanics` may panic: a caller
+    through the type does not know what the function calls.
+  - A **closure literal** given there is held to it in its body (N0374).
+  - Any other value converts from the type with `@neverPanics` to the same type without it, never the reverse (N0299),
+    where lists convert. Two `dyn fn` types convert neither way, as with lists: write a closure that calls the value.
+  - In generic code each of the two is looked at again in every instance, for what its type arguments bring. The error
+    is where the program made the instance.
+  - It takes no arguments (N0290): a value is held to it, or it has a claim of its own (`@neverPanics(trusted) fn f`).
+- **C.** The list changes nothing in C, nor does `@neverPanics`: the typedefs of two types that differ only in them name
+  the same C type, so a conversion between them needs no cast.
 
 ### 36.4 Library methods taking closures (G8c; ADR 0012 §3.9)
 ```ceesafe
@@ -7791,7 +7844,9 @@ fn main() {
   type.
   - `borrow T` → `borrow dyn I`, and `borrow mut T` → `borrow mut dyn I` (or `borrow dyn I`). A `borrow mut T`
     variable or field converts through a reborrow, as every use of a `borrow mut` does (§13.3): it stays usable
-    after the reborrow ends, and is frozen while it lives (B4);
+    after the reborrow ends, and is frozen while it lives (B4). Where `borrow dyn I` is expected, that reborrow is a
+    shared one, of a `borrow mut dyn I` too: a field `f: borrow mut(r) dyn I` can be lent so behind a `borrow this`,
+    and its methods that take `borrow this` called;
   - `Box<T, A>` → `Box<dyn I, A>`: a move of the box, with no new allocation. The allocator type must be the same.
 - `T` must implement `I` (§21.1), else **N0268**, as for an unsatisfied bound.
 - **Scoped `T` behind a reference** (ADR 0064 §3.2, OD-10a). A type with region parameters that implements `I`
@@ -7836,6 +7891,14 @@ fn main() {
   `dyn I` has the effects of `I`'s list, or `sleep` and `alloc` without one, as for a closure without a list (§36.3);
   an async method without one has `suspend` and `alloc`, since an async body cannot sleep (ADR 0036).
   A call on a generic `T: I` is unchanged: it has the effects of the instantiated method (§21.2).
+- **`@neverPanics`** (§32.6, ADR 0439 §2.6). An interface method may have it, without arguments (N0290). It then holds
+  every `impl`'s method of that name, which need not repeat it, and the method's default: an operation of one that may
+  panic is N0374 there. An impl's method may claim it (`@neverPanics(trusted)`). A call through `dyn I` cannot panic then,
+  and may without it. For a generic impl, and a default an impl takes, what the type arguments bring is looked at in
+  every instance, whose error is where the program made it.
+- **A type's own method that an impl adopts** (§21.1) is held to the interface's effect list and to its `@neverPanics` as
+  an impl's method is, by what it does: it need not declare them. What breaks one is reported at the impl (**N0295**,
+  **N0374**).
 - **Drop.** Dropping a `Box<dyn I, A>` destroys its value with `T`'s drop glue, then frees it with `A`.
 
 ### 37.4 Representation (c-backend.md §2)
@@ -9320,7 +9383,7 @@ fn main() {
   closure that calls one passes the location of that call. An interface method may carry `@tracksCaller`: a call of
   it, directly, through `dyn` or through a bound, passes the call's location, and every impl must carry it too
   (**N0290**, with a fix). An impl method may carry it only if its interface method does (**N0290**): a call through
-  the interface would pass none.
+  the interface would pass none. A type's own method that an impl adopts (§21.1) is held to both, at the impl.
 - **Async.** An `async fn` may carry it: the location is an argument of the task like any other.
 - **`functionName(f)`**, where `f` is a function's name written at the call — a function of the package (`prune`), a
   dependency's (`httpserver.serve`), a generic function (`identity`, or `identity<i32>`) or a struct's or enum's
@@ -9331,3 +9394,163 @@ fn main() {
 Diagnostics: N0411 (an `impl Any` in a program), N0412 (`typeId` of a type that holds loans); N0290 (`@tracksCaller`
 in a wrong place, `Location.caller()` outside a `@tracksCaller` function, an impl and its interface method that
 disagree on it), N0298 (`functionName` of a value).
+
+## 44. Contracts: `requires`, `ensures` and `invariant` (ADR 0440)
+
+A function says what must hold when it is called and what holds when it returns, in its signature, where a caller, the
+documentation and the tools read it. Tests check it. **No clause is ever trusted for memory safety**: a build that
+does not check a clause keeps every check it had.
+
+```ceesafe
+struct Ring {
+    items: Vector<u32>;
+
+    fn length(borrow this) -> usize => this.items.length;
+
+    /// The element `at` places after the first.
+    fn at(borrow this, at: usize) -> u32
+        requires (at < this.length(), "past the last element")
+        ensures (result == this.items[at])
+    {
+        return this.items[at];
+    }
+
+    fn add(borrow mut this, value: u32)
+        ensures (this.length() == old(this.length()) + 1)
+    {
+        this.items.push(value)!;
+    }
+}
+```
+
+### 44.1 Clauses
+
+- **`requires (c)`** and **`ensures (c)`** stand between a function's result type (or its parameters) and its body, any
+  number of each, every `requires` first (**N0375**). `c` is a `bool`. **`requires (c, "text")`** adds a message, a
+  string literal, which a failure shows after the condition.
+- **Where.** On a function or a method, `async` ones among them. Not on a function of an `extern "C"` block, an
+  `@export`, `@callback`, `@test` or `@constant` function or `main`, whose caller or body knows no clause. An
+  interface's method may have them (§44.5). An impl's method, or a type's own that an impl adopts (§21.1), may have an `ensures` but not a
+  `requires`: a caller through the interface could not know it. Each is **N0375**.
+- **A condition changes nothing.** It is held to what `debugAssert`'s arguments are (§8, **N0360**): it may read,
+  allocate, and change its own locals.
+- **What it names.** An `ensures` sees what the function's body does before its first statement. A `requires` names only
+  what a caller may, so that a caller can test it first: on a public function of a public type, public items, methods
+  and fields; on one the whole package sees, nothing that is private to its file; on a private one, anything. Else it
+  is **N0375** at the name.
+- **What a `requires` reads.** Nothing that may change between a caller's test and the call: a `static mut`, or what is in a
+  cell, an atomic, a lock, a `StableVector` or an arena, whether it reads that itself or through functions of its package
+  that it calls (**N0375** at the clause; ADR 0441 §2.3). Pass the value as an argument.
+
+### 44.2 `result` and `old`
+
+- In an `ensures`, **`result`** is the value the function returns, a local that cannot be assigned or moved. A function
+  that returns nothing has none (N0200). A parameter of that name is N0375.
+- **`old(e)`**, in an `ensures` and not in a closure there, is `e` as it was when the function was called, after its
+  `requires` were checked. It sees the parameters, and neither `result` nor what the clause itself binds (N0200). Its
+  type must be Copy and hold no loans (N0375): keep what the condition compares.
+- The parameters are what they are when the function returns. One the body has moved is gone (N0250), and a `borrow mut`
+  one holds what the body left there.
+
+### 44.3 When they are checked
+
+- **`ceesafec test`, the interpreter and `build -g`** check every clause; `--no-debug-assertions` turns that off, and
+  `--debug-assertions` turns it on in any build. A `build` without either checks none, unless the root package's manifest
+  says `contracts = "requires"` (tooling.md §4.1): then it checks each `requires`, in every package.
+- **A `requires`** is checked when the function is called, after the arguments are evaluated, in the order written. If it
+  is false the program panics **at the call**: `'Ring.at' requires (at < this.length()): past the last element at
+  src/main.cee:12:9`. The function gets that place as a `@tracksCaller` one does (§43.5), by a hidden parameter that only
+  a build that checks has. So a function with a `requires` named as a value reports where the value was made. The call
+  is the one written, also in a function with a `requires` of its own; a `@tracksCaller` function passes its caller's on.
+- **An `ensures`** is checked wherever the function returns, by `return`, by `?` or at its end: after the result is made,
+  and before what the function owns is dropped and its deferred statements run. If it is false the program panics at
+  the clause.
+- **An `async fn`** checks its `requires` when its task starts. A call of one runs nothing before that, and is a task that
+  can be neither stored nor passed on (§40.1), so nothing comes between the two.
+
+### 44.4 What is shown, not run
+
+- **Constants.** A call whose constant arguments make a `requires` false, whatever the others are, is **N0376**, in a branch
+  that is never taken too: `half(n, 0)` where `half` has `requires (by != 0)`. A constant is a literal, a `const` or what
+  those compute, not a local. An instance of a generic function is not looked at, its generic version is.
+- **In a `@neverPanics` function** (§32.6) a call of one with a `requires` is **N0374** unless each such clause is shown to
+  hold there. That is so in every build, checked or not, so that the build does not decide what is accepted.
+- **How it is shown.** The clause is read with what the call is given in the place of the parameters, and followed with the
+  facts of optimisations.md §2 and §3 that hold before the call. Each `&&`, `||`, `!` and `if` in it that the facts decide
+  goes one way, any other both, with what it says as a fact. The clause is shown if no way through it is false, and
+  nothing on a way can panic: `at + n <= s.length` needs an `at + n` that fits. So it is shown by the same test in the
+  caller, also in parts (`if (a) { if (b)`), turned round (`if (!c) { return; }`) or by one that says more.
+- **What it can be about**: integers, `bool`s, the lengths of slices, text and vectors, their fields and paths of fields, and
+  calls that only read (optimisations.md §2.3, Calls). A function of the same package whose body is `=> e`, with `e` a
+  comparison of those or `!` of such a call, is that comparison: `if (!p.isEmpty())` shows `requires (this.length() > 0)`.
+  Nothing else is followed: a float, an element, a `match`, a closure. What an argument lends as `mut` is what it was
+  before the call.
+- **A change ends it**: an assignment, a `borrow mut` argument or a method that may write what the test read. An `ensures`
+  shows nothing: after `r.put(0, x)` nothing is known about `r.length()`.
+- **The function's own `requires`** counts as a fact in its body, for this alone: `requires (at < items.length)` shows
+  `items[at]`. The promise then reads: it does not panic if what it requires holds. Its `ensures` and its struct's
+  invariants do not count, as `debugAssert` does not.
+- **Never shown** are the `requires` of an interface's method, by any call of it or of an impl's (§44.5), and those of an
+  `async` function. A function with a `requires`, given where a type has the bound, is N0374 too: its caller sees no clause.
+- **The library's functions say what they require** in the same way: `s.splitAt(mid)`, `s.copyWithin(from, to, count)`, the
+  fixed-width readers and writers of §16.5, `v.insert(at, x)`, `v.remove(at)`, `v.swapRemove(at)` and a string's
+  `truncate`. Those that check at the program's line in every build (§16.3) still do; for `@neverPanics` the clause is what
+  is asked for. Room for `n` elements from `at` may be written `at + n <= s.length`,
+  `s.length >= n && at <= s.length - n` or `at <= s.length && s.length - at >= n`: each shows the others.
+- **No clause is trusted for memory safety.** In a build that checks each `requires`, one that has been checked removes what
+  it shows of the body's bounds and overflow checks. In every other build all of them stay, and a wrong call panics at the
+  index or the operator.
+
+### 44.5 Interfaces
+
+- **The clauses of an interface's method hold for every impl**, and are checked for a call through a bound, through
+  `dyn`, by `I.m(x)` or on a value of the type. The impl's method is what runs between them; the parameters have the
+  names that the interface gives them.
+- **A type's own method that an impl adopts** (§21.1) is the interface's method for a call through the interface. A call
+  of it on a value is a call of the type's method, and checks only that one's clauses.
+- **They are checked once at the interface**, implemented or not, as a default is: with `Self` opaque, they may name what
+  the interface and its supertraits have. A condition that calls a method of `Self` is held to §44.1's rule for each type
+  too, at the clause: the impl's method may write where another's does not (N0360).
+- **A parameter that the method takes by value** is the impl's: an `ensures` cannot name it (N0250), and `old` can.
+- **An impl's method** may have an `ensures` of its own, checked first. It has no `requires` (§44.1).
+- **A default** with clauses is a function like any other, and so is the copy of it that an impl inherits.
+
+### 44.6 Invariants
+
+```ceesafe
+struct Queue {
+    items: Vector<u32>;
+    head: usize;
+
+    invariant (this.head <= this.items.length);
+
+    fn create() -> Queue => Queue { items: Vector<u32>.create(), head: 0 };
+
+    fn skip(borrow mut this) {
+        this.head += 1;
+    }
+}
+```
+
+- **`invariant (c);`** and **`invariant (c, "text");`** are members of a struct, any number of them. `c` is a `bool` that
+  sees `this`, as in a method that takes `borrow this`, and what the struct's file has, private members among them. It
+  sees nothing of the functions it is checked in. It has no visibility (N0107) and no attributes (N0290).
+- **It is checked where a function of the struct returns**, with what `ensures` it has and after them (§44.3): of `this`
+  in a method that takes `borrow mut this`, and of a result that is the struct, an optional of it or a `Result` whose `Ok`
+  is one. The functions of the struct are those in its body and in every `impl` for it, an interface's among them. If it
+  is false the program panics at the function's name: `'Queue.skip' breaks invariant (this.head <= this.items.length) at
+  src/main.cee:10:8`.
+- **It is not checked** in a drop block, in a `@constant` function, for a value made by a struct literal elsewhere, or for
+  a field assigned outside the struct's functions: the next function of the struct that returns sees that. Nor in a
+  method whose result can still write to `this` (a `borrow mut T`, or a type with a region other than a shared borrow):
+  the caller has yet to do that.
+- **A method called from another** is checked like any other. So one that breaks an invariant for a while does it in one
+  body, or through functions that take the fields.
+- **It changes nothing** (§44.1, N0360), and it cannot call a function of its struct that returns the struct, whose check
+  would call it again (**N0375**).
+- **When**: with every `ensures` (§44.3), so in no release build. It does not count for `@neverPanics`, as `debugAssert` does
+  not (§32.6).
+
+Diagnostics: N0375 (a clause in a wrong place or of a wrong form, or a `requires` that reads what may change before the
+call), N0360 (one that changes something), N0374 (a call in a `@neverPanics` function whose `requires` is not shown), N0376
+(one whose constants break it).

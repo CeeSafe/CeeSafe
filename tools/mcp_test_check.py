@@ -10,6 +10,7 @@
   written here without a doc comment, as `path:line: kind name` would, by line.
 - ceesafe_parse on `files` (ADR 0393): `parse --dump-ast=json`'s document, version 1, a tree for a file that
   parses, with its doc comments, and `null` and a diagnostic for one that does not.
+- ceesafe_run and ceesafe_test on `files` (ADR 0440): a `requires` that fails names the call, as `run --interp` does.
 Nothing is written to disk: the check runs the server in a copy of the package.
 
 usage: python3 tools/mcp_test_check.py --compiler out/ceesafec
@@ -35,6 +36,26 @@ fn reads() -> Result<void, IoError> {
 @test
 fn adds() {
     assert(1 + 1 == 2);
+}
+"""
+
+# `half(three)` is at 9:23 and `half(five)` at 15:12, by hand. `half(5)` would be N0376: the constant breaks the clause.
+CONTRACT = """\
+fn half(n: u32) -> u32
+    requires (n % 2 == 0, "an even number")
+{
+    return n / 2;
+}
+
+fn main() {
+    let three = 3u32;
+    Console.writeLine(half(three));
+}
+
+@test
+fn halves() {
+    let five = 5u32;
+    assert(half(five) == 2);
 }
 """
 
@@ -115,6 +136,8 @@ def main():
             ("ceesafe_doc", {"files": [{"path": "lib.cee", "text": DOC_SOURCE}], "missing": True}),
             ("ceesafe_parse", {"files": [{"path": "lib.cee", "text": DOC_SOURCE},
                                          {"path": "bad.cee", "text": "fn main( {}\n"}]}),
+            ("ceesafe_run", {"files": [{"path": "c.cee", "text": CONTRACT}]}),
+            ("ceesafe_test", {"files": [{"path": "c.cee", "text": CONTRACT}]}),
         ]
         tools, replies = call_all(compiler, package, calls)
         for name in ("ceesafe_test", "ceesafe_doc", "ceesafe_parse"):
@@ -194,6 +217,16 @@ def main():
                             "diagnostics")
         elif not any(item.get("doc") for item in files[0]["tree"]["items"]):
             problems.append("ceesafe_parse: no item of lib.cee has its doc comment")
+
+        # A `requires` that fails, in both tools that run a program.
+        clause = "'half' requires (n % 2 == 0): an even number at c.cee:"
+        ran, _ = content(replies[7])
+        if ran.get("outcome") != "panicked" or clause + "9:23\n" not in ran.get("stderr", ""):
+            problems.append(f"ceesafe_run: {ran.get('outcome')} {ran.get('stderr')!r}, without {clause + '9:23'!r}")
+        tested, _ = content(replies[8])
+        messages = [t.get("message") for t in tested.get("tests", [])]
+        if messages != [clause + "15:12"]:
+            problems.append(f"ceesafe_test: {messages}, not {[clause + '15:12']}")
     finally:
         shutil.rmtree(work, ignore_errors=True)
     for p in problems:

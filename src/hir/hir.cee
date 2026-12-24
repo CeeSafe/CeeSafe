@@ -252,10 +252,13 @@ struct HirFunction {
     callFile: u32; // a method of a struct or enum instance: where it is first called, or none (§20.4)
     callStart: u32;
     callEnd: u32;
-    registered: bool;                 // false for a signature only (an interface method's): not in the reference's _functions
-    closureCaptures: Range;           // a closure's captures (Hir.captures), once its environment is finished
-    declaredEffects: u32;             // `@effects(…)` bits, or none (type-system.md §32.2)
-    neverPanics: bool;                // `@neverPanics` (§32.6, ADR 0439)
+    registered: bool;       // false for a signature only (an interface method's): not in the reference's _functions
+    closureCaptures: Range; // a closure's captures (Hir.captures), once its environment is finished
+    declaredEffects: u32;   // `@effects(…)` bits, or none (type-system.md §32.2)
+    neverPanics: bool;      // `@neverPanics` (§32.6, ADR 0439)
+    /// It has that from its place and not from its own declaration: a closure given where the type has it, or a method
+    /// whose interface's has (ADR 0439 §2.6). Such code is reached by callers that do not know it.
+    neverPanicsByType: bool;
     context: u32;                     // `@context`: 0 none, 1 atomic, 2 irq (§32.3)
     effectsOfParameters: Vector<u32>; // the parameters `@effectsOf(…)` names, by index (§32.5)
     exported: bool;                   // `@export`: exportName is its C symbol (§28.4)
@@ -263,6 +266,9 @@ struct HirFunction {
     /// `@tracksCaller` (ADR 0389 §2.2): callerLocal is its hidden parameter, the location of the call that invoked
     /// it, made with the declared parameters and listed among them once every body is checked (passCallerLocations).
     tracksCaller: bool;
+    /// It has the attribute: `Location.caller()` reads the location, and a tracked function it calls is given it. A
+    /// function with a `requires` has the parameter too, in a build that checks (ADR 0440 §2.2), and not this.
+    passesCaller: bool;
     callerLocal: u32;  // or none
     exportName: Range; // Hir.text
     /// `@cfg("NAME")` (ADR 0043): the C macro whose builds have the exported symbol; count 0 when every build has it.
@@ -280,6 +286,9 @@ struct HirFunction {
     /// names the interface (c-backend.md §2.1).
     implInterface: u32;
     sharedName: bool;
+    /// A shell (ADR 0440 §2.3): an interface's method with clauses, for one type that implements it, whose body calls
+    /// `shellOf`, the impl's method. The generic version's of a generic method; none for every other function.
+    shellOf: u32;
     /// A closure: the captures (by index) through which its body stores what the others hold (ADR 0131), known once
     /// its body is borrow-checked, which is before the function it is written in.
     captureStores: Vector<u32>;
@@ -309,13 +318,30 @@ struct HirCfg {
     text: Range;
 }
 
+/// What a conditional check is: a `debugAssert`, or one of a contract's (ADR 0440). `Old` sets the local of an
+/// `old(…)`. `Invariant` checks one where a function returns; `Condition` is the body of the function that computes it.
+enum AssertionKind {
+    Debug,
+    Requires,
+    Ensures,
+    Old,
+    Invariant,
+    Condition,
+}
+
 /// `debugAssert(…)` (ADR 0087 §2.5): its BuiltinCall and the function's locals its arguments declare, ids
-/// [firstLocal, endLocal); every other local, and every parameter, existed before the call.
+/// [firstLocal, endLocal); every other local, and every parameter, existed before the call. A contract's clause
+/// (ADR 0440) is one too.
 struct HirDebugAssert {
     expr: u32;
     firstLocal: u32;
     endLocal: u32;
+    kind: AssertionKind;
+    local: u32; // an `ensures`: the local that holds the result, or none; an `old`: the local it sets
 }
+
+/// The name of the local an `old(…)` sets, which no identifier has.
+fn oldLocalName() -> StringView => "0old";
 
 struct HirStatic {
     name: u32;
@@ -524,11 +550,13 @@ struct HirProgram {
             closureCaptures: Range { start: 0, count: 0 },
             declaredEffects: 0xFFFFFFFF,
             neverPanics: false,
+            neverPanicsByType: false,
             context: 0,
             effectsOfParameters: Vector<u32>.create(),
             exported: false,
             usesCallerAddress: false,
             tracksCaller: false,
+            passesCaller: false,
             callerLocal: 0xFFFFFFFF,
             exportName: Range { start: 0, count: 0 },
             cfgName: Range { start: 0, count: 0 },
@@ -538,6 +566,7 @@ struct HirProgram {
             repeatsGeneric: false,
             keepsInterfaceFlows: false,
             implInterface: 0xFFFFFFFF,
+            shellOf: 0xFFFFFFFF,
             sharedName: false,
             captureStores: Vector<u32>.create(),
             captureStoreSources: Vector<u64>.create(),

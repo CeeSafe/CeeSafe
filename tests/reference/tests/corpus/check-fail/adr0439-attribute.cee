@@ -1,6 +1,6 @@
 // ADR 0439, type-system.md §32.6: where `@neverPanics` may stand. It takes no arguments and is given once; it is for a
-// function, a method, a `drop` block or a C function. An interface's method cannot have it yet (step 3 of the ADR), and a
-// `drop` block has no other attribute.
+// function, a method, a `drop` block or a C function. An interface's method has it without
+// arguments, a claim having no body to be about, and a `drop` block has no other attribute.
 
 struct Holds {
     n: u32;
@@ -9,8 +9,9 @@ struct Holds {
     drop {}
 }
 
-interface NotYet {
-    @neverPanics // error[N0290]
+interface Claims {
+    /// Never panics: no body says so.
+    @neverPanics(trusted) // error[N0290]
     fn m(borrow this);
 }
 

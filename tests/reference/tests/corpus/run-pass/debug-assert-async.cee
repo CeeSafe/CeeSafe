@@ -1,0 +1,23 @@
+// option: debug-assertions
+// Assertions that follow one another in an async function, and one after an `await`: each begins a block with a label,
+// which C's `#if` cannot share a line with (found with ADR 0440; `-g` writes the labels so).
+async fn wait(n: u32) -> u32 {
+    let k = n;
+    let _ = await Timer.sleep(1);
+    debugAssert(n + 1 > k);
+    return n + 1;
+}
+
+async fn later(n: u32) -> u32 {
+    debugAssert(n > 0);
+    debugAssert(n > 1);
+    let _ = await Timer.sleep(1);
+    return n + 1;
+}
+
+fn main() {
+    let w = Async.run(wait(4));
+    let x = Async.run(later(5));
+    Console.writeLine($"{w} {x}");
+}
+// expect-stdout: 5 6

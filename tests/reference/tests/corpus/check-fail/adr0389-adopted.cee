@@ -1,0 +1,34 @@
+// A type's own method that an impl adopts (ADR 0349) is held to what an impl's own method is: `@tracksCaller` on both
+// or on neither (ADR 0389 §2.2), since a call through the interface passes the location or does not.
+interface Sized {
+    fn size(borrow this) -> u32;
+}
+
+interface Placed {
+    @tracksCaller
+    fn line(borrow this) -> u32;
+}
+
+struct Card {
+    n: u32;
+
+    @tracksCaller
+    fn size(borrow this) -> u32 => Location.caller().line();
+
+    fn line(borrow this) -> u32 => this.n;
+}
+
+impl Sized for Card {} // error[N0290]
+
+impl Placed for Card {} // error[N0290]
+
+struct Tag {
+    n: u32;
+
+    @tracksCaller
+    fn line(borrow this) -> u32 => Location.caller().line() + this.n;
+}
+
+impl Placed for Tag {}
+
+fn main() {}

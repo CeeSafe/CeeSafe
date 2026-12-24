@@ -1,0 +1,9 @@
+struct Ring {
+    head: u32;
+    invariant: bool;
+
+    private invariant (this.head > 0); // error[N0107]
+    @effects() // error[N0290]
+    invariant (this.head > 0);
+    invariant this.head > 0; // error[N0100]
+}

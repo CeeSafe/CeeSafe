@@ -5,98 +5,165 @@
 
 extern "C" {
     @effects()
+    @neverPanics
     fn ceesafe_async_wait_writable(fd: i32);
     @effects()
+    @neverPanics
     fn ceesafe_async_write(fd: i32, bytes: *u8, length: u64) -> i64;
     @effects()
+    @neverPanics
     fn ceesafe_async_wait_readable(fd: i32);
     @effects()
+    @neverPanics
     fn ceesafe_async_fd_waits() -> i32;
     @effects()
+    @neverPanics
     fn ceesafe_async_fd_closing(fd: i32);
     @effects()
+    @neverPanics
     fn ceesafe_async_tcp_listen(address: *u8, length: u64, port: u16) -> i64;
     @effects()
+    @neverPanics
     fn ceesafe_async_tcp_port(fd: i32) -> i64;
     @effects()
+    @neverPanics
     fn ceesafe_async_tcp_accept(fd: i32) -> i64;
     @effects()
+    @neverPanics
     fn ceesafe_async_tcp_connect(address: *u8, length: u64, port: u16) -> i64;
     @effects()
+    @neverPanics
     fn ceesafe_async_tcp_connected(fd: i32) -> i64;
     @effects()
+    @neverPanics
     fn ceesafe_async_read(fd: i32, buffer: *mut u8, length: u64) -> i64;
     @effects()
+    @neverPanics
     fn ceesafe_async_peek(fd: i32, buffer: *mut u8, length: u64) -> i64;
     @effects()
+    @neverPanics
     fn ceesafe_async_send(fd: i32, bytes: *u8, length: u64) -> i64;
     @effects()
+    @neverPanics
     fn ceesafe_async_shutdown_write(fd: i32) -> i64;
     @effects()
+    @neverPanics
     fn ceesafe_async_close(fd: i32);
     @effects()
+    @neverPanics
     fn ceesafe_async_listener_stop(fd: i32) -> i64;
     @effects(sleep)
+    @neverPanics
     fn ceesafe_async_poll(fds: *i32, events: *u32, ready: *mut u32, count: u64, timeout: i64) -> i64;
     @effects()
+    @neverPanics
     fn ceesafe_async_op_read(op: *mut void, fd: i32, buffer: *mut u8, length: u64) -> i64;
     @effects()
+    @neverPanics
     fn ceesafe_async_op_peek(op: *mut void, fd: i32, buffer: *mut u8, length: u64) -> i64;
     @effects()
+    @neverPanics
     fn ceesafe_async_op_send(op: *mut void, fd: i32, bytes: *u8, length: u64) -> i64;
     @effects()
+    @neverPanics
     fn ceesafe_async_op_accept(op: *mut void, fd: i32) -> i64;
     @effects()
+    @neverPanics
     fn ceesafe_async_op_connect(op: *mut void, address: *u8, length: u64, port: u16) -> i64;
     @effects()
+    @neverPanics
     fn ceesafe_async_op_connect_at(op: *mut void, family: u32, bytes: *u8, port: u16, scope: u32) -> i64;
     @effects()
-    fn ceesafe_async_tcp_listen_at(family: u32, bytes: *u8, port: u16, scope: u32, backlog: u32, flags: u32) -> i64;
+    @neverPanics
+    fn ceesafe_async_tcp_listen_at(
+        family: u32,
+        bytes: *u8,
+        port: u16,
+        scope: u32,
+        backlog: u32,
+        flags: u32,
+    ) -> i64;
     @effects()
+    @neverPanics
     fn ceesafe_async_vsock_listen(cid: u32, port: u32, backlog: u32) -> i64;
     @effects()
+    @neverPanics
     fn ceesafe_async_op_vsock_connect(op: *mut void, cid: u32, port: u32) -> i64;
     @effects()
+    @neverPanics
     fn ceesafe_async_vsock_name(fd: i32, peer: u32, cid: *mut u32, port: *mut u32) -> i64;
     @effects()
+    @neverPanics
     fn ceesafe_async_unix_listen(path: *u8, length: u64, backlog: u32) -> i64;
     @effects()
+    @neverPanics
     fn ceesafe_async_op_unix_connect(op: *mut void, path: *u8, length: u64) -> i64;
     @effects()
+    @neverPanics
     fn ceesafe_async_unix_peer_user(fd: i32, user: *mut u32) -> i64;
     @effects()
+    @neverPanics
     fn ceesafe_async_unix_unlink(path: *u8, length: u64) -> i64;
     @effects()
+    @neverPanics
     fn ceesafe_async_unix_datagram(path: *u8, length: u64) -> i64;
     @effects()
+    @neverPanics
     fn ceesafe_async_unix_datagram_connect(fd: i32, path: *u8, length: u64) -> i64;
     @effects()
-    fn ceesafe_async_op_unix_send_to(op: *mut void, fd: i32, bytes: *u8, length: u64, path: *u8, pathLength: u64) -> i64;
+    @neverPanics
+    fn ceesafe_async_op_unix_send_to(
+        op: *mut void,
+        fd: i32,
+        bytes: *u8,
+        length: u64,
+        path: *u8,
+        pathLength: u64,
+    ) -> i64;
     @effects()
-    fn ceesafe_async_op_unix_recv(op: *mut void, fd: i32, buffer: *mut u8, length: u64, truncated: *mut u32) -> i64;
+    @neverPanics
+    fn ceesafe_async_op_unix_recv(
+        op: *mut void,
+        fd: i32,
+        buffer: *mut u8,
+        length: u64,
+        truncated: *mut u32,
+    ) -> i64;
     @effects()
+    @neverPanics
     fn ceesafe_async_tcp_connect_at(family: u32, bytes: *u8, port: u16, scope: u32) -> i64;
     @effects()
+    @neverPanics
     fn ceesafe_async_socket_name(fd: i32, peer: u32, bytes: *mut u8, scope: *mut u32) -> i64;
     @effects()
+    @neverPanics
     fn ceesafe_async_socket_option(fd: i32, option: u32, value: i64) -> i64;
     @effects()
+    @neverPanics
     fn ceesafe_async_shutdown_read(fd: i32) -> i64;
     @effects()
+    @neverPanics
     fn ceesafe_async_op_cancel(op: *mut void) -> bool;
     @effects()
+    @neverPanics
     fn ceesafe_async_msg_part(op: *mut void, index: u32, bytes: *u8, length: u64);
     @effects()
+    @neverPanics
     fn ceesafe_async_op_sendv(op: *mut void, fd: i32, count: u32) -> i64;
     @effects()
+    @neverPanics
     fn ceesafe_async_msg_list(op: *mut void, array: *mut void, capacity: u32);
     @effects()
+    @neverPanics
     fn ceesafe_async_msg_buffer_size() -> u32;
     @effects()
+    @neverPanics
     fn ceesafe_async_op_sendfile(op: *mut void, socket: i32, file: *void, offset: u64, length: u64) -> i64;
     @effects()
+    @neverPanics
     fn ceesafe_file_read_at(file: *void, buffer: *mut u8, length: u64, offset: u64) -> i64;
     @effects()
+    @neverPanics
     fn ceesafe_async_udp_bind(
         family: u32,
         bytes: *u8,
@@ -107,8 +174,10 @@ extern "C" {
         receiveBuffer: u32,
     ) -> i64;
     @effects()
+    @neverPanics
     fn ceesafe_async_ping_open(family: u32) -> i64;
     @effects()
+    @neverPanics
     fn ceesafe_async_msg_send_to(
         op: *mut void,
         socketFamily: u32,
@@ -122,14 +191,19 @@ extern "C" {
         segment: u32,
     );
     @effects()
+    @neverPanics
     fn ceesafe_async_op_sendmsg(op: *mut void, fd: i32, count: u32) -> i64;
     @effects()
+    @neverPanics
     fn ceesafe_async_op_recvmsg(op: *mut void, fd: i32, buffer: *mut u8, length: u64) -> i64;
     @effects()
+    @neverPanics
     fn ceesafe_async_msg_address(op: *mut void, which: u32, bytes: *mut u8, scope: *mut u32) -> i64;
     @effects()
+    @neverPanics
     fn ceesafe_async_msg_flags(op: *mut void) -> u32;
     @effects()
+    @neverPanics
     fn ceesafe_async_udp_send(
         fd: i32,
         data: *u8,
@@ -141,6 +215,7 @@ extern "C" {
         scope: u32,
     ) -> i64;
     @effects()
+    @neverPanics
     fn ceesafe_async_udp_recv(
         fd: i32,
         buffer: *mut u8,
@@ -154,25 +229,30 @@ extern "C" {
 /// Console output for tasks: in order with Console's, and never blocking the thread (ADR 0031 §3.5).
 public struct AsyncConsole {
     /// Writes `text` to standard output.
+    @neverPanics
     public async fn write(text: StringView) -> Result<void, AsyncError> => await AsyncIo.writeAll(1, text.bytes());
 
     /// Writes `text` and a newline to standard output.
+    @neverPanics
     public async fn writeLine(text: StringView) -> Result<void, AsyncError> {
         await AsyncIo.writeAll(1, text.bytes())?;
         return await AsyncIo.writeAll(1, "\n".bytes());
     }
 
     /// Writes `text` to standard error.
+    @neverPanics
     public async fn writeError(text: StringView) -> Result<void, AsyncError> =>
         await AsyncIo.writeAll(2, text.bytes());
 
     /// Writes `text` and a newline to standard error (ADR 0365 §2.4).
+    @neverPanics
     public async fn writeErrorLine(text: StringView) -> Result<void, AsyncError> {
         await AsyncIo.writeAll(2, text.bytes())?;
         return await AsyncIo.writeAll(2, "\n".bytes());
     }
 
     /// Standard output as an `AsyncWriter` (ADR 0349 §2.4), in order with `write`.
+    @neverPanics
     public fn output() -> AsyncStandardOutput => AsyncStandardOutput {};
 }
 
@@ -189,6 +269,7 @@ public struct AsyncFd {
     /// Parks the task until `fd` may be readable (POLLIN): Err(Cancelled) or Err(TimedOut) if the task is cancelled
     /// or its shield's time is up, before or while it waits (type-system.md §40.7).
     /// Safety: the runtime only records the descriptor for the executor's wait.
+    @neverPanics
     public async fn readable(fd: i32) -> Result<void, AsyncError> {
         AsyncFd.supported()?;
         AsyncLeaf.status()?;
@@ -199,6 +280,7 @@ public struct AsyncFd {
 
     /// Parks the task until `fd` may be writable (POLLOUT; usbfs reports a finished URB so): as `readable`.
     /// Safety: as `readable`.
+    @neverPanics
     public async fn writable(fd: i32) -> Result<void, AsyncError> {
         AsyncFd.supported()?;
         AsyncLeaf.status()?;
@@ -209,6 +291,7 @@ public struct AsyncFd {
 
     /// Before the program closes `fd` with its own call: the executor forgets what it knew of the number.
     /// Safety: the runtime only moves a counter.
+    @neverPanics
     public fn closing(fd: i32) {
         unsafe { ceesafe_async_fd_closing(fd); }
     }
@@ -226,6 +309,9 @@ public struct AsyncFd {
 struct AsyncIo {
     /// Writes every byte to `fd`, a step of at most PIPE_BUF bytes whenever it is writable, parking until it is.
     /// Safety: the pointer and length are the slice's, read by the runtime during the call only.
+    ///
+    /// Never panics: each step takes at most the bytes it is given, so `done` is at most the length.
+    @neverPanics(trusted)
     async fn writeAll(fd: i32, bytes: Slice<u8>) -> Result<void, AsyncError> {
         var done: usize = 0;
         while (done < bytes.length) {
@@ -313,6 +399,9 @@ struct AsyncMsgOp {
     /// `parts`' non-empty parts into the record, before the first step; how many.
     /// Safety: the runtime reads each pointer and length during its call only; the bytes stay borrowed by the
     /// caller until the operation is complete, which the caller's frame outlives.
+    ///
+    /// Never panics: at most eight parts are counted.
+    @neverPanics(trusted)
     fn fill(borrow mut this, parts: borrow IoParts) -> u32 {
         var filled: u32 = 0;
         for (i in 0..parts.count()) {
@@ -330,6 +419,10 @@ struct AsyncMsgOp {
     /// cannot grow, the first eight are given, a legal partial send.
     /// Safety: as `fill`; the runtime keeps `array`'s address in the record, and the caller's frame owns the vector
     /// and outlives the operation, so the kernel never reads freed memory.
+    ///
+    /// Never panics: `first` is below the count of parts where one is read, and `left` below that part's length; what
+    /// is counted is at most the parts there are, which a u32 counts.
+    @neverPanics(trusted)
     fn fillList(borrow mut this, parts: borrow IoList, skip: usize, array: borrow mut Vector<u64>) -> u32 {
         // The first part with bytes after `skip`, and how far into it.
         var first: u32 = 0;
@@ -416,6 +509,7 @@ public struct AsyncTcpListener {
     /// Listens on `address` (IPv4 or IPv6 text, without a zone) and `port` (0: any free port), with
     /// `ListenOptions.defaults()`.
     /// Safety: the runtime reads the address only during the call.
+    @neverPanics
     public fn bind(address: StringView, port: u16) -> Result<AsyncTcpListener, IoError> {
         let r = unsafe { ceesafe_async_tcp_listen(address.ptr, address.length as u64, port) };
         if (r < 0) {
@@ -435,6 +529,7 @@ public struct AsyncTcpListener {
 
     /// Listens on `address` with `options` (ADR 0044 §3.2).
     /// Safety: the runtime reads the address only during the call.
+    @neverPanics
     public fn bindWith(address: SocketAddress, options: ListenOptions) -> Result<AsyncTcpListener, IoError> {
         let raw = RawAddress.of(address);
         let r = unsafe { ceesafe_async_tcp_listen_at(
@@ -452,10 +547,12 @@ public struct AsyncTcpListener {
     }
 
     /// The address it listens on.
+    @neverPanics
     public fn localAddress(borrow this) -> Result<SocketAddress, IoError> => RawAddress.name(this.fd, 0);
 
     /// The port it listens on.
     /// Safety: the descriptor is this listener's.
+    @neverPanics
     public fn port(borrow this) -> Result<u16, IoError> {
         let r = unsafe { ceesafe_async_tcp_port(this.fd) };
         if (r < 0) {
@@ -467,6 +564,7 @@ public struct AsyncTcpListener {
     /// The next connection; the task parks until one arrives. `Err(Closed)` once `stopAccepting` has closed the
     /// socket, at once for a call after it and on waking for one that waited (ADR 0297).
     /// Safety: the descriptor is this listener's; a new one becomes the stream's.
+    @neverPanics
     public async fn accept(borrow this) -> Result<AsyncTcpStream, AsyncError> {
         if (this.stopped.load()) {
             return Err(AsyncError.Closed);
@@ -507,6 +605,7 @@ public struct AsyncTcpListener {
     /// `Unsupported` where the runtime has no such stop: on Windows, CosmoOS and freestanding, and in the interpreter
     /// (whose stage-0 build has no such call). The listener is then left as it was.
     /// Safety: the runtime points the descriptor at its placeholder, which only this listener's drop closes.
+    @neverPanics
     public fn stopAccepting(borrow this) -> Result<void, IoError> {
         // Set before the close, so a task on another thread that the close wakes sees it; taken back if it failed.
         if (this.stopped.swap(true)) {
@@ -521,6 +620,7 @@ public struct AsyncTcpListener {
     }
 
     /// Safety: the descriptor is closed once, here.
+    @neverPanics
     drop {
         unsafe { ceesafe_async_close(this.fd); }
     }
@@ -538,6 +638,7 @@ public struct StreamCloser {
 
     /// Ends the connection in both directions: the peer sees the end, and the stream's reads and writes fail.
     /// Safety: the hold is the runtime's, alive until this value's drop.
+    @neverPanics
     public fn shutdown(borrow this) -> Result<void, IoError> {
         let status = unsafe { ceesafe_host_handover_shutdown(this.held) };
         if (status < 0) {
@@ -552,6 +653,7 @@ public struct StreamCloser {
     /// may be another socket's now), a task of a live unit waits on it, or the platform cannot tell (the interpreter). Shut it first (`shutdown`), so the peer sees the end; this closer's own hold stays until its drop.
     /// Safety: the caller guarantees that the stream was given to the task whose crash is `crash`, and that the
     /// stream never left that task: it was not sent, returned or moved into another task, so no live code holds it.
+    @neverPanics
     public unsafe fn closeCrashed(borrow this, crash: borrow TaskCrash) -> Result<bool, IoError> {
         let _ = crash; // its existence is the proof: a TaskCrash is made only by the runtime, for a unit that crashed
         let status = ceesafe_host_closer_close_crashed(this.held, this.fd, this.epoch);
@@ -562,6 +664,7 @@ public struct StreamCloser {
     }
 
     /// Safety: the hold is given back once.
+    @neverPanics
     drop {
         unsafe { ceesafe_host_handover_release(1, this.held); }
     }
@@ -576,6 +679,7 @@ public struct AsyncTcpStream {
     /// A second hold on this stream's socket, for an owner that gives the stream away (to an isolated task, ADR
     /// 0175 §2.7): `shutdown()` on it ends the connection whoever holds the stream.
     /// Safety: the runtime duplicates the socket's descriptor, or says why not, and reads the number's close epoch.
+    @neverPanics
     public fn closer(borrow this) -> Result<StreamCloser, IoError> {
         let held = unsafe { ceesafe_host_handover_hold(1, truncate<u64>(this.fd as i64)) };
         if (held < 0) {
@@ -589,6 +693,7 @@ public struct AsyncTcpStream {
     /// made or refused.
     /// Safety: the runtime reads the address only during the call; the descriptor becomes the stream's at once, so an
     /// error closes it.
+    @neverPanics
     public async fn connect(address: StringView, port: u16) -> Result<AsyncTcpStream, AsyncError> {
         var op = AsyncOp.create();
         loop {
@@ -603,6 +708,7 @@ public struct AsyncTcpStream {
 
     /// Connects to `address` (ADR 0044 §3.3); the task parks until the connection is made or refused.
     /// Safety: the runtime reads the address only during each step; the descriptor becomes the stream's at once.
+    @neverPanics
     public async fn connectTo(address: SocketAddress) -> Result<AsyncTcpStream, AsyncError> {
         let raw = RawAddress.of(address);
         var op = AsyncOp.create();
@@ -623,38 +729,46 @@ public struct AsyncTcpStream {
     }
 
     /// TCP_NODELAY: send small writes at once instead of gathering them (Nagle's algorithm off).
+    @neverPanics
     public fn setNoDelay(borrow this, on: bool) -> Result<void, IoError> =>
         RawAddress.option(this.fd, 1, if (on) 1 else 0);
 
     /// SO_KEEPALIVE: probe an idle connection, after `idleSeconds` of quiet (0: the system's time); null: off.
+    @neverPanics
     public fn setKeepAlive(borrow this, idleSeconds: u32?) -> Result<void, IoError> => match (idleSeconds) {
         Some(s) => RawAddress.option(this.fd, 2, s as i64),
         null => RawAddress.option(this.fd, 2, -1),
     };
 
     /// SO_SNDBUF: the kernel's send buffer, in bytes (it may round the size, and Linux doubles it).
+    @neverPanics
     public fn setSendBuffer(borrow this, bytes: u32) -> Result<void, IoError> =>
         RawAddress.option(this.fd, 3, bytes as i64);
 
     /// SO_RCVBUF: the kernel's receive buffer, in bytes (as setSendBuffer).
+    @neverPanics
     public fn setRecvBuffer(borrow this, bytes: u32) -> Result<void, IoError> =>
         RawAddress.option(this.fd, 4, bytes as i64);
 
     /// SO_LINGER: how long the close waits for unsent data, in seconds; 0 makes the close reset the connection;
     /// null restores the default (the close returns at once and the kernel sends the rest).
+    @neverPanics
     public fn setLinger(borrow this, seconds: u32?) -> Result<void, IoError> => match (seconds) {
         Some(s) => RawAddress.option(this.fd, 5, s as i64),
         null => RawAddress.option(this.fd, 5, -1),
     };
 
     /// The peer's address (an IPv4 peer of a dual-stack listener as V4).
+    @neverPanics
     public fn peerAddress(borrow this) -> Result<SocketAddress, IoError> => RawAddress.name(this.fd, 1);
 
     /// This end's address.
+    @neverPanics
     public fn localAddress(borrow this) -> Result<SocketAddress, IoError> => RawAddress.name(this.fd, 0);
 
     /// Ends this side's reading: what arrives afterwards is discarded, and a read returns 0.
     /// Safety: the descriptor is this stream's.
+    @neverPanics
     public fn shutdownRead(borrow this) -> Result<void, IoError> {
         let r = unsafe { ceesafe_async_shutdown_read(this.fd) };
         if (r < 0) {
@@ -668,6 +782,7 @@ public struct AsyncTcpStream {
     /// nothing has arrived yet. One system call, no timer and no wait: a pool checks an idle connection with it before
     /// reusing it (0 or a stray byte: the peer closed it, or broke the protocol), and a server can sniff a protocol
     /// before deciding how to read. `into` must not be empty (`InvalidInput`).
+    @neverPanics
     public fn peekNow(borrow this, into: SliceMut<u8>) -> Result<usize?, IoError> {
         if (into.length == 0) {
             return Err(IoError.InvalidInput);
@@ -688,6 +803,7 @@ public struct AsyncTcpStream {
     /// for a while before the stream is handed on whole, to a TLS handshake for one. `into` must not be empty
     /// (`Io(InvalidInput)`); where `peekNow` is Unsupported, so is this.
     /// Safety: the runtime writes at most the buffer's length, during each step only.
+    @neverPanics
     public async fn peek(borrow this, into: SliceMut<u8>) -> Result<usize, AsyncError> {
         if (into.length == 0) {
             return Err(AsyncError.Io(IoError.InvalidInput));
@@ -705,6 +821,7 @@ public struct AsyncTcpStream {
 
     /// Reads into `buffer`: the count, 0 at the end of the stream; the task parks until there is something to read.
     /// Safety: the runtime writes at most the buffer's length, during the call only.
+    @neverPanics
     public async fn read(borrow this, buffer: SliceMut<u8>) -> Result<usize, AsyncError> {
         var op = AsyncOp.create();
         loop {
@@ -719,6 +836,9 @@ public struct AsyncTcpStream {
 
     /// Writes every byte; the task parks whenever the socket cannot take more.
     /// Safety: the runtime reads at most the slice's length, during the call only.
+    ///
+    /// Never panics: each step takes at most the bytes it is given, so `done` is at most the length.
+    @neverPanics(trusted)
     public async fn write(borrow this, bytes: Slice<u8>) -> Result<void, AsyncError> {
         var done: usize = 0;
         while (done < bytes.length) {
@@ -739,6 +859,7 @@ public struct AsyncTcpStream {
 
     /// Sends from `parts` in one step (ADR 0045 §3.2): the task parks until the socket takes at least one byte, and the
     /// result is how many it took, which may stop inside any part. Empty parts send nothing and return 0.
+    @neverPanics
     public async fn writeVectored(borrow this, parts: borrow IoParts) -> Result<usize, AsyncError> =>
         await AsyncSockets.sendVectored(this.fd, parts);
 
@@ -756,6 +877,7 @@ public struct AsyncTcpStream {
     /// Sends from `parts`, after its first `skip` bytes, in one step (ADR 0314 §3.2): the task parks until the socket
     /// takes at least one byte, and the result is how many it took, which may stop inside any part. A step gives the
     /// kernel at most the system's `IOV_MAX` parts. Nothing left after `skip` sends nothing and returns 0.
+    @neverPanics
     public async fn writeList(borrow this, parts: borrow IoList, skip: usize) -> Result<usize, AsyncError> =>
         await AsyncSockets.sendList(this.fd, parts, skip);
 
@@ -775,6 +897,7 @@ public struct AsyncTcpStream {
     /// file (ceesafe_async_op_sendfile's CEE_ASYNC_NO_SENDFILE), the step reads at most 64 KiB at `offset` on a worker
     /// thread and writes them: the same results, through a copy.
     /// Safety: the runtime reads the file's descriptor during the call only, and lends the kernel no buffer.
+    @neverPanics
     public async fn sendFile(borrow this, file: borrow File, offset: u64, length: u64) -> Result<u64, AsyncError> {
         if (length == 0) {
             return Ok(0);
@@ -811,6 +934,9 @@ public struct AsyncTcpStream {
 
     /// sendFile's copy: at most 64 KiB read at `offset` on a worker thread, then written whole.
     /// Safety: ceesafe_file_read_at writes at most the buffer's length, during the call only.
+    ///
+    /// Never panics: the runtime reads at most the length of `target`, which is the buffer's.
+    @neverPanics(trusted)
     async fn copyFile(borrow this, file: borrow File, offset: u64, length: u64) -> Result<u64, AsyncError> {
         let size: u64 = if (length > 65536) 65536 else length;
         var buffer = Vector<u8>.create();
@@ -833,6 +959,7 @@ public struct AsyncTcpStream {
 
     /// Ends this side's writing, so the peer reads the end of the stream.
     /// Safety: the descriptor is this stream's.
+    @neverPanics
     public fn shutdownWrite(borrow this) -> Result<void, IoError> {
         let r = unsafe { ceesafe_async_shutdown_write(this.fd) };
         if (r < 0) {
@@ -842,6 +969,7 @@ public struct AsyncTcpStream {
     }
 
     /// Safety: the descriptor is closed once, here.
+    @neverPanics
     drop {
         unsafe { ceesafe_async_close(this.fd); }
     }
@@ -856,18 +984,23 @@ public struct VsockAddress {
     port: u32;
 
     /// `port` at `cid`.
+    @neverPanics
     public fn of(cid: u32, port: u32) -> VsockAddress => VsockAddress { cid: cid, port: port };
 
     /// `port` on the host of this virtual machine (CID 2, VMADDR_CID_HOST).
+    @neverPanics
     public fn host(port: u32) -> VsockAddress => VsockAddress { cid: 2, port: port };
 
     /// `port` on this machine, through the loopback transport (CID 1, VMADDR_CID_LOCAL; Linux's `vsock_loopback`).
+    @neverPanics
     public fn local(port: u32) -> VsockAddress => VsockAddress { cid: 1, port: port };
 
     /// `port` on any CID: a listener's (VMADDR_CID_ANY).
+    @neverPanics
     public fn any(port: u32) -> VsockAddress => VsockAddress { cid: 4294967295, port: port };
 
     /// The port that lets the system choose one (VMADDR_PORT_ANY).
+    @neverPanics
     public fn anyPort() -> u32 => 4294967295;
 
     /// A vsock socket's own (`peer` 0) or its peer's (1) address.
@@ -891,11 +1024,13 @@ public struct AsyncVsockListener {
     private fd: i32;
 
     /// Listens on `port` of any CID (`VsockAddress.anyPort()`: a port the system chooses), with the system's backlog.
+    @neverPanics
     public fn bind(port: u32) -> Result<AsyncVsockListener, IoError> =>
         AsyncVsockListener.bindTo(VsockAddress.any(port), 0);
 
     /// Listens on `address` with `backlog` pending connections (0: the system's maximum).
     /// Safety: the runtime takes integers only; the descriptor becomes the listener's at once.
+    @neverPanics
     public fn bindTo(address: VsockAddress, backlog: u32) -> Result<AsyncVsockListener, IoError> {
         let r = unsafe { ceesafe_async_vsock_listen(address.cid, address.port, backlog) };
         if (r < 0) {
@@ -905,10 +1040,12 @@ public struct AsyncVsockListener {
     }
 
     /// The address it listens on (its port, if the system chose it).
+    @neverPanics
     public fn localAddress(borrow this) -> Result<VsockAddress, IoError> => VsockAddress.name(this.fd, 0);
 
     /// The next connection; the task parks until one arrives.
     /// Safety: the descriptor is this listener's; a new one becomes the stream's.
+    @neverPanics
     public async fn accept(borrow this) -> Result<AsyncVsockStream, AsyncError> {
         var op = AsyncOp.create();
         loop {
@@ -922,6 +1059,7 @@ public struct AsyncVsockListener {
     }
 
     /// Safety: the descriptor is closed once, here.
+    @neverPanics
     drop {
         unsafe { ceesafe_async_close(this.fd); }
     }
@@ -937,6 +1075,7 @@ public struct AsyncVsockStream {
     /// Connects to `address` (`VsockAddress.host(port)` from a virtual machine); the task parks until the connection is
     /// made or refused (a CID with nothing listening on the port: `ConnectionReset` or `ConnectionRefused`).
     /// Safety: the runtime takes integers only; the descriptor becomes the stream's at once.
+    @neverPanics
     public async fn connect(address: VsockAddress) -> Result<AsyncVsockStream, AsyncError> {
         var op = AsyncOp.create();
         loop {
@@ -950,13 +1089,16 @@ public struct AsyncVsockStream {
     }
 
     /// This end's address.
+    @neverPanics
     public fn localAddress(borrow this) -> Result<VsockAddress, IoError> => VsockAddress.name(this.fd, 0);
 
     /// The other end's address.
+    @neverPanics
     public fn peerAddress(borrow this) -> Result<VsockAddress, IoError> => VsockAddress.name(this.fd, 1);
 
     /// Reads into `buffer`: the count (0: the peer ended its writing); the task parks until something arrives.
     /// Safety: the runtime writes at most the buffer's length, during the call only.
+    @neverPanics
     public async fn read(borrow this, buffer: SliceMut<u8>) -> Result<usize, AsyncError> {
         var op = AsyncOp.create();
         loop {
@@ -971,6 +1113,9 @@ public struct AsyncVsockStream {
 
     /// Writes every byte; the task parks whenever the socket cannot take more.
     /// Safety: the runtime reads at most the slice's length, during the call only.
+    ///
+    /// Never panics: each step takes at most the bytes it is given, so `done` is at most the length.
+    @neverPanics(trusted)
     public async fn write(borrow this, bytes: Slice<u8>) -> Result<void, AsyncError> {
         var done: usize = 0;
         while (done < bytes.length) {
@@ -991,6 +1136,7 @@ public struct AsyncVsockStream {
 
     /// Ends this side's reading.
     /// Safety: the descriptor is this stream's.
+    @neverPanics
     public fn shutdownRead(borrow this) -> Result<void, IoError> {
         let r = unsafe { ceesafe_async_shutdown_read(this.fd) };
         if (r < 0) {
@@ -1001,6 +1147,7 @@ public struct AsyncVsockStream {
 
     /// Ends this side's writing, so the peer reads the end of the stream.
     /// Safety: the descriptor is this stream's.
+    @neverPanics
     public fn shutdownWrite(borrow this) -> Result<void, IoError> {
         let r = unsafe { ceesafe_async_shutdown_write(this.fd) };
         if (r < 0) {
@@ -1010,6 +1157,7 @@ public struct AsyncVsockStream {
     }
 
     /// Safety: the descriptor is closed once, here.
+    @neverPanics
     drop {
         unsafe { ceesafe_async_close(this.fd); }
     }
@@ -1028,10 +1176,12 @@ public struct AsyncUnixListener {
     /// Listens on `path` with the system's backlog. A path that exists (a socket file a listener left when its program
     /// crashed, among others) is `AddressInUse`; an empty path, one with a zero byte, or one longer than the system
     /// allows (103 bytes on macOS and the BSDs, 107 on Linux) is `InvalidInput`.
+    @neverPanics
     public fn bind(path: StringView) -> Result<AsyncUnixListener, IoError> => AsyncUnixListener.bindWith(path, 0);
 
     /// Listens on `path` with `backlog` pending connections (0: the system's maximum).
     /// Safety: the runtime reads the path's bytes during the call only; the descriptor becomes the listener's at once.
+    @neverPanics
     public fn bindWith(path: StringView, backlog: u32) -> Result<AsyncUnixListener, IoError> {
         let bound = match (String.from(path)) {
             Ok(p) => p,
@@ -1046,10 +1196,12 @@ public struct AsyncUnixListener {
     }
 
     /// The path it listens on.
+    @neverPanics
     public fn path(borrow this) -> StringView => this.bound.view();
 
     /// The next connection; the task parks until one arrives.
     /// Safety: the descriptor is this listener's; a new one becomes the stream's.
+    @neverPanics
     public async fn accept(borrow this) -> Result<AsyncUnixStream, AsyncError> {
         var op = AsyncOp.create();
         loop {
@@ -1063,6 +1215,7 @@ public struct AsyncUnixListener {
     }
 
     /// Safety: the descriptor is closed once, here; the runtime reads the path's bytes during the call only.
+    @neverPanics
     drop {
         unsafe { ceesafe_async_close(this.fd); }
         let bytes = this.bound.view().bytes();
@@ -1079,6 +1232,7 @@ public struct AsyncUnixStream {
     /// Connects to the listener at `path`; the task parks until the connection is made. A file with nothing listening
     /// is `ConnectionRefused`, no file `NotFound`, a path the system cannot take `InvalidInput`.
     /// Safety: the runtime reads the path's bytes during each call only; the descriptor becomes the stream's at once.
+    @neverPanics
     public async fn connect(path: StringView) -> Result<AsyncUnixStream, AsyncError> {
         let bytes = path.bytes();
         var op = AsyncOp.create();
@@ -1095,6 +1249,7 @@ public struct AsyncUnixStream {
     /// The effective user id of the process at the other end, as it was when it connected (`getpeereid`,
     /// `SO_PEERCRED`).
     /// Safety: the runtime writes the local during the call only.
+    @neverPanics
     public fn peerUserId(borrow this) -> Result<u32, IoError> {
         var user: u32 = 0;
         let r = unsafe { ceesafe_async_unix_peer_user(this.fd, borrow mut user as *mut u32) };
@@ -1106,6 +1261,7 @@ public struct AsyncUnixStream {
 
     /// Reads into `buffer`: the count (0: the peer ended its writing); the task parks until something arrives.
     /// Safety: the runtime writes at most the buffer's length, during the call only.
+    @neverPanics
     public async fn read(borrow this, buffer: SliceMut<u8>) -> Result<usize, AsyncError> {
         var op = AsyncOp.create();
         loop {
@@ -1120,6 +1276,9 @@ public struct AsyncUnixStream {
 
     /// Writes every byte; the task parks whenever the socket cannot take more.
     /// Safety: the runtime reads at most the slice's length, during the call only.
+    ///
+    /// Never panics: each step takes at most the bytes it is given, so `done` is at most the length.
+    @neverPanics(trusted)
     public async fn write(borrow this, bytes: Slice<u8>) -> Result<void, AsyncError> {
         var done: usize = 0;
         while (done < bytes.length) {
@@ -1140,6 +1299,7 @@ public struct AsyncUnixStream {
 
     /// Ends this side's reading.
     /// Safety: the descriptor is this stream's.
+    @neverPanics
     public fn shutdownRead(borrow this) -> Result<void, IoError> {
         let r = unsafe { ceesafe_async_shutdown_read(this.fd) };
         if (r < 0) {
@@ -1150,6 +1310,7 @@ public struct AsyncUnixStream {
 
     /// Ends this side's writing, so the peer reads the end of the stream.
     /// Safety: the descriptor is this stream's.
+    @neverPanics
     public fn shutdownWrite(borrow this) -> Result<void, IoError> {
         let r = unsafe { ceesafe_async_shutdown_write(this.fd) };
         if (r < 0) {
@@ -1159,6 +1320,7 @@ public struct AsyncUnixStream {
     }
 
     /// Safety: the descriptor is closed once, here.
+    @neverPanics
     drop {
         unsafe { ceesafe_async_close(this.fd); }
     }
@@ -1175,11 +1337,13 @@ public struct AsyncUnixDatagram {
     private bound: String; // the path of a socket made by `bind`; empty for one of `unbound` or `connect`
 
     /// A socket bound to no path: it sends with `sendTo`, and can receive nothing that names it.
+    @neverPanics
     public fn unbound() -> Result<AsyncUnixDatagram, IoError> => AsyncUnixDatagram.make("", false);
 
     /// A socket bound to `path`, to receive what is sent there. A path that exists (a socket file a program left when
     /// it crashed, among others) is `AddressInUse`; an empty path, one with a zero byte, or one longer than the system
     /// allows (103 bytes on macOS and the BSDs, 107 on Linux) is `InvalidInput`.
+    @neverPanics
     public fn bind(path: StringView) -> Result<AsyncUnixDatagram, IoError> {
         if (path.length == 0) {
             return Err(IoError.InvalidInput);
@@ -1192,6 +1356,7 @@ public struct AsyncUnixDatagram {
     /// `InvalidInput`, and a stream socket's file the platform's wrong-type error, `Other(EPROTOTYPE)` (a caller can
     /// then try `AsyncUnixStream.connect`).
     /// Safety: the runtime reads the path's bytes during the call only.
+    @neverPanics
     public fn connect(path: StringView) -> Result<AsyncUnixDatagram, IoError> {
         let socket = AsyncUnixDatagram.unbound()?;
         let bytes = path.bytes();
@@ -1217,6 +1382,7 @@ public struct AsyncUnixDatagram {
     }
 
     /// The path it is bound to, or null for a socket of `unbound` or `connect`.
+    @neverPanics
     public fn path(borrow this) -> StringView? => if (this.bound.length == 0) null else Some(this.bound.view());
 
     /// Sends `bytes` as one datagram to the socket it is connected to: whole, or not at all (one too long for the
@@ -1224,6 +1390,7 @@ public struct AsyncUnixDatagram {
     /// connected is `Io(NotConnected)` (Linux) or the platform's error; a receiver that went away
     /// `Io(ConnectionRefused)`. An empty slice sends an empty datagram.
     /// Safety: the runtime reads at most the slice's length, during the call only.
+    @neverPanics
     public async fn send(borrow this, bytes: Slice<u8>) -> Result<void, AsyncError> {
         var op = AsyncOp.create();
         loop {
@@ -1240,6 +1407,7 @@ public struct AsyncUnixDatagram {
     /// Sends `bytes` as one datagram to the socket at `path`: whole, or not at all; errors as `connect`'s and
     /// `send`'s.
     /// Safety: the runtime reads the slice and the path's bytes during each call only.
+    @neverPanics
     public async fn sendTo(borrow this, bytes: Slice<u8>, path: StringView) -> Result<void, AsyncError> {
         let name = path.bytes();
         var op = AsyncOp.create();
@@ -1264,6 +1432,7 @@ public struct AsyncUnixDatagram {
     /// Waits for one datagram, into `buffer`: its length, and whether it was longer than the buffer (the rest is
     /// gone).
     /// Safety: the runtime writes at most the buffer's length and the flag, during the call only.
+    @neverPanics
     public async fn recv(borrow this, buffer: SliceMut<u8>) -> Result<UnixReceived, AsyncError> {
         var op = AsyncOp.create();
         var truncated: u32 = 0;
@@ -1285,6 +1454,7 @@ public struct AsyncUnixDatagram {
     }
 
     /// Safety: the descriptor is closed once, here; the runtime reads the path's bytes during the call only.
+    @neverPanics
     drop {
         unsafe { ceesafe_async_close(this.fd); }
         if (this.bound.length > 0) {
@@ -1320,6 +1490,7 @@ public struct AsyncUdpSocket {
     /// A socket bound to `address` (port 0: the system chooses), with `options`.
     /// Safety: the runtime reads the address only during the call; the descriptor becomes the socket's at once, so an
     /// error closes it.
+    @neverPanics
     public fn bind(address: SocketAddress, options: UdpOptions) -> Result<AsyncUdpSocket, IoError> {
         let raw = RawAddress.of(address);
         let r = unsafe { ceesafe_async_udp_bind(
@@ -1345,10 +1516,12 @@ public struct AsyncUdpSocket {
     }
 
     /// The address it is bound to.
+    @neverPanics
     public fn localAddress(borrow this) -> Result<SocketAddress, IoError> => RawAddress.name(this.fd, 0);
 
     /// Sends `bytes` as one datagram to `to`: whole, or not at all (a datagram too long for the path is
     /// `Io(InvalidInput)`). An empty slice sends an empty datagram.
+    @neverPanics
     public async fn sendTo(borrow this, bytes: Slice<u8>, to: SocketAddress) -> Result<void, AsyncError> {
         let parts = IoParts.of(bytes);
         await this.sendOnce(borrow parts, to, null, 0, 0)?;
@@ -1356,6 +1529,7 @@ public struct AsyncUdpSocket {
     }
 
     /// Waits for one datagram, into `buffer`.
+    @neverPanics
     public async fn recvFrom(borrow this, buffer: SliceMut<u8>) -> Result<Datagram, AsyncError> {
         let r = await this.recvMsg(buffer)?;
         return Ok(Datagram { length: r.length, from: r.from, truncated: r.truncated });
@@ -1397,6 +1571,7 @@ public struct AsyncUdpSocket {
     /// Waits for one datagram, into `buffer`, with what `UdpOptions` asked to be reported about it.
     /// Safety: the runtime writes at most the buffer's length; the buffer stays borrowed until the operation is
     /// complete, which this frame outlives (an operation abandoned by a cancellation is waited for, §40.7).
+    @neverPanics
     public async fn recvMsg(borrow this, buffer: SliceMut<u8>) -> Result<UdpReceived, AsyncError> {
         var op = AsyncMsgOp.create();
         loop {
@@ -1481,7 +1656,7 @@ public struct AsyncUdpSocket {
         ) };
         // A local address's port field is 0: the socket's port is added.
         let to: SocketAddress? = if (local < 0) null else Some(
-            RawAddress.decode(local + this.port as i64, bytes, scope),
+            RawAddress.decode(local.wrappingAdd(this.port as i64), bytes, scope),
         );
         let flags = unsafe { ceesafe_async_msg_flags(op.raw()) };
         return Ok(UdpReceived {
@@ -1494,6 +1669,7 @@ public struct AsyncUdpSocket {
     }
 
     /// Safety: the descriptor is closed once, here.
+    @neverPanics
     drop {
         unsafe { ceesafe_async_close(this.fd); }
     }
@@ -1508,9 +1684,11 @@ public struct AsyncPingSocket {
     private v6: bool;
 
     /// An ICMP (IPv4) echo socket.
+    @neverPanics
     public fn openV4() -> Result<AsyncPingSocket, IoError> => AsyncPingSocket.open(4);
 
     /// An ICMPv6 echo socket.
+    @neverPanics
     public fn openV6() -> Result<AsyncPingSocket, IoError> => AsyncPingSocket.open(6);
 
     /// Safety: the descriptor becomes the socket's at once, which closes it when dropped.
@@ -1524,6 +1702,7 @@ public struct AsyncPingSocket {
 
     /// The identifier replies carry where the system chooses it (Linux: the socket's own); null where the system keeps
     /// the one `send` was given (macOS).
+    @neverPanics
     public fn identifier(borrow this) -> u16? {
         let local = this.socket.localAddress().ok() ?? { return null; };
         let port = local.port();
@@ -1627,45 +1806,56 @@ fn pingChecksum(bytes: Slice<u8>) -> u16 {
 /// >= 0, `wouldBlock()`, or a negated errno. For code that runs its own wait loop, as the interpreter does; programs use
 /// the async types, which own their descriptors.
 public struct AsyncSockets {
+    @neverPanics
     public fn wouldBlock() -> i64 => -9223372036854775807 - 1;
 
     /// Safety: the runtime reads the address during the call only.
+    @neverPanics
     public fn listen(address: StringView, port: u16) -> i64 =>
         unsafe { ceesafe_async_tcp_listen(address.ptr, address.length as u64, port) };
 
     /// Safety: on a descriptor the runtime only asks the kernel.
+    @neverPanics
     public fn port(fd: i32) -> i64 => unsafe { ceesafe_async_tcp_port(fd) };
 
     /// Safety: as port.
+    @neverPanics
     public fn accept(fd: i32) -> i64 => unsafe { ceesafe_async_tcp_accept(fd) };
 
     /// Safety: as listen.
+    @neverPanics
     public fn connect(address: StringView, port: u16) -> i64 =>
         unsafe { ceesafe_async_tcp_connect(address.ptr, address.length as u64, port) };
 
     /// Safety: as port.
+    @neverPanics
     public fn connected(fd: i32) -> i64 => unsafe { ceesafe_async_tcp_connected(fd) };
 
     /// Safety: the runtime writes at most the buffer's length, during the call only.
+    @neverPanics
     public fn read(fd: i32, buffer: SliceMut<u8>) -> i64 =>
         unsafe { ceesafe_async_read(fd, buffer.ptr, buffer.length as u64) };
 
     /// What has arrived, copied into `buffer` without taking it and without waiting (ADR 0287): the count (0: the
     /// peer has ended its writing), `wouldBlock()` when nothing has, or a negated errno (-EINVAL for an empty buffer).
     /// Safety: the runtime writes at most the buffer's length, during the call only.
+    @neverPanics
     public fn peek(fd: i32, buffer: SliceMut<u8>) -> i64 =>
         unsafe { ceesafe_async_peek(fd, buffer.ptr, buffer.length as u64) };
 
     /// Safety: the runtime reads at most the slice's length, during the call only.
+    @neverPanics
     public fn send(fd: i32, bytes: Slice<u8>) -> i64 =>
         unsafe { ceesafe_async_send(fd, bytes.ptr, bytes.length as u64) };
 
     /// Safety: as port.
+    @neverPanics
     public fn shutdownWrite(fd: i32) -> i64 => unsafe { ceesafe_async_shutdown_write(fd) };
 
     /// ADR 0044's calls on descriptors, for the interpreter's models: a listener at an address's fields (`bytes`
     /// has 16, of which IPv4 uses 4), with a backlog and rt.h's CEE_LISTEN_* flags.
     /// Safety: the runtime reads the 16 bytes during the call only (checked: fewer is -EINVAL).
+    @neverPanics
     public fn listenAt(family: u32, bytes: Slice<u8>, port: u16, scope: u32, backlog: u32, flags: u32) -> i64 {
         if (bytes.length < 16) {
             return -22;
@@ -1675,6 +1865,7 @@ public struct AsyncSockets {
 
     /// A connection started to an address's fields, as `connect`.
     /// Safety: as listenAt.
+    @neverPanics
     public fn connectAt(family: u32, bytes: Slice<u8>, port: u16, scope: u32) -> i64 {
         if (bytes.length < 16) {
             return -22;
@@ -1685,6 +1876,7 @@ public struct AsyncSockets {
     /// The socket's own (`peer` 0) or its peer's (1) address: its 16 bytes and scope written; (family << 16) | port,
     /// or a negated errno.
     /// Safety: the runtime writes 16 bytes (checked) and the scope during the call only.
+    @neverPanics
     public fn name(fd: i32, peer: u32, bytes: SliceMut<u8>, scope: borrow mut u32) -> i64 {
         if (bytes.length < 16) {
             return -22;
@@ -1694,16 +1886,19 @@ public struct AsyncSockets {
 
     /// Sets rt.h's CEE_SOCKET_OPTION_* `option` to `value`: 0 or a negated errno.
     /// Safety: as port.
+    @neverPanics
     public fn setOption(fd: i32, option: u32, value: i64) -> i64 =>
         unsafe { ceesafe_async_socket_option(fd, option, value) };
 
     /// Safety: as port.
+    @neverPanics
     public fn shutdownRead(fd: i32) -> i64 => unsafe { ceesafe_async_shutdown_read(fd) };
 
     /// One send of `parts`, after its first `skip` bytes, on a descriptor (ADR 0314 §3.2): the task parks until the
     /// socket takes at least one byte; the count may stop inside any part. A step gives the kernel at most the
     /// system's `IOV_MAX` parts. Nothing left after `skip` sends nothing and returns 0.
     /// Safety: the parts stay borrowed until the operation completes, and its record is in this task's frame.
+    @neverPanics
     public async fn sendList(fd: i32, parts: borrow IoList, skip: usize) -> Result<usize, AsyncError> {
         // The array of the parts past eight is a local of this call: it is freed only once the operation is complete,
         // after a cancellation too (ADR 0035 §3.4), so the kernel never reads freed memory (ADR 0314 §3.2).
@@ -1726,6 +1921,7 @@ public struct AsyncSockets {
     /// One vectored send on a descriptor (ADR 0045 §3.2): the task parks until the socket takes at least one byte;
     /// the count may stop inside any part. Empty parts send nothing and return 0.
     /// Safety: the parts stay borrowed until the operation completes, and its record is in this task's frame.
+    @neverPanics
     public async fn sendVectored(fd: i32, parts: borrow IoParts) -> Result<usize, AsyncError> {
         var op = AsyncMsgOp.create();
         let count = op.fill(parts);
@@ -1745,6 +1941,7 @@ public struct AsyncSockets {
     /// A UDP socket bound to the address's fields (ADR 0050), with UdpOptions' flags and the buffer sizes: the
     /// descriptor, or a negated errno.
     /// Safety: the runtime reads the 16 address bytes during the call only.
+    @neverPanics
     public fn udpBind(
         family: u32,
         bytes: Slice<u8>,
@@ -1763,6 +1960,7 @@ public struct AsyncSockets {
     /// One datagram of `data` to the address's fields, from a socket of `socketFamily`: the count, `wouldBlock()`, or
     /// a negated errno.
     /// Safety: the runtime reads the data and the 16 address bytes during the call only.
+    @neverPanics
     public fn udpSend(
         fd: i32,
         data: Slice<u8>,
@@ -1790,6 +1988,7 @@ public struct AsyncSockets {
     /// One datagram into `buffer`: its length there, `wouldBlock()`, or a negated errno; the peer's 16 bytes and scope,
     /// and in `info` (family << 24) | (truncated << 16) | port.
     /// Safety: the runtime writes at most the buffer's length and 16 address bytes, during the call only.
+    @neverPanics
     public fn udpRecv(
         fd: i32,
         buffer: SliceMut<u8>,
@@ -1812,10 +2011,12 @@ public struct AsyncSockets {
 
     /// An interface's index by name (an IPv6 zone), 0 if there is none (lib/std's net.cee declares the call).
     /// Safety: the runtime reads the name during the call only.
+    @neverPanics
     public fn interfaceIndex(name: Slice<u8>) -> u32 =>
         unsafe { ceesafe_interface_index(name.ptr, name.length as u64) };
 
     /// Safety: as port.
+    @neverPanics
     public fn close(fd: i32) {
         unsafe { ceesafe_async_close(fd); }
     }
@@ -1823,6 +2024,7 @@ public struct AsyncSockets {
     /// Waits up to `timeout` ms (-1: no limit) for any descriptor: `events[k]` 1 readable, 2 writable; `ready[k]`
     /// receives each one's readiness. The count ready, 0 on timeout, or a negated errno.
     /// Safety: the three slices have `fds.length` elements (checked), read and written during the call only.
+    @neverPanics
     public fn poll(fds: Slice<i32>, events: Slice<u32>, ready: SliceMut<u32>, timeout: i64) -> i64 {
         if (events.length != fds.length || ready.length != fds.length) {
             return -22; // EINVAL
@@ -1835,6 +2037,7 @@ public struct AsyncSockets {
 /// operation runs on a worker thread (Async.blocking) while the task waits.
 public struct AsyncFiles {
     /// Opens `path` for reading.
+    @neverPanics
     public async fn open(path: StringView) -> Result<File, AsyncError> {
         match (await Async.blocking(() => File.open(path))) {
             Ok(file) => { return Ok(file); }
@@ -1844,6 +2047,7 @@ public struct AsyncFiles {
 
     /// Opens `path` for reading if it is a regular file (ADR 0078 §3): never waits on a FIFO; `IsDirectory` for a
     /// directory, `InvalidInput` for anything else that is not a regular file.
+    @neverPanics
     public async fn openRegular(path: StringView) -> Result<File, AsyncError> {
         match (await Async.blocking(() => File.openRegular(path))) {
             Ok(file) => { return Ok(file); }
@@ -1852,6 +2056,7 @@ public struct AsyncFiles {
     }
 
     /// The open file's last modification time, read from the file (ADR 0078 §3).
+    @neverPanics
     public async fn modified(file: borrow mut File) -> Result<UnixTime, AsyncError> {
         match (await Async.blocking(() => file.modified())) {
             Ok(t) => { return Ok(t); }
@@ -1860,6 +2065,7 @@ public struct AsyncFiles {
     }
 
     /// What the open file is, read from the file (ADR 0078 §3).
+    @neverPanics
     public async fn kind(file: borrow mut File) -> Result<PathKind, AsyncError> {
         match (await Async.blocking(() => file.kind())) {
             Ok(k) => { return Ok(k); }
@@ -1868,6 +2074,7 @@ public struct AsyncFiles {
     }
 
     /// Creates or truncates `path` for writing.
+    @neverPanics
     public async fn create(path: StringView) -> Result<File, AsyncError> {
         match (await Async.blocking(() => File.create(path))) {
             Ok(file) => { return Ok(file); }
@@ -1876,6 +2083,7 @@ public struct AsyncFiles {
     }
 
     /// Reads into `buffer`: the count, 0 at the end of the file.
+    @neverPanics
     public async fn read(file: borrow mut File, buffer: SliceMut<u8>) -> Result<usize, AsyncError> {
         match (await Async.blocking(() => file.read(mut buffer))) {
             Ok(n) => { return Ok(n); }
@@ -1884,6 +2092,7 @@ public struct AsyncFiles {
     }
 
     /// Writes every byte.
+    @neverPanics
     public async fn write(file: borrow mut File, bytes: Slice<u8>) -> Result<void, AsyncError> {
         match (await Async.blocking(() => file.write(bytes))) {
             Ok() => { return Ok(); }
@@ -1891,6 +2100,7 @@ public struct AsyncFiles {
         }
     }
     /// Opens an existing `path` for reading and writing (ADR 0075 §2.1).
+    @neverPanics
     public async fn openReadWrite(path: StringView) -> Result<File, AsyncError> {
         match (await Async.blocking(() => File.openReadWrite(path))) {
             Ok(file) => { return Ok(file); }
@@ -1899,6 +2109,7 @@ public struct AsyncFiles {
     }
 
     /// Opens `path` for reading and writing, creating it if missing; never truncates (ADR 0075 §2.1).
+    @neverPanics
     public async fn openOrCreate(path: StringView) -> Result<File, AsyncError> {
         match (await Async.blocking(() => File.openOrCreate(path))) {
             Ok(file) => { return Ok(file); }
@@ -1907,6 +2118,7 @@ public struct AsyncFiles {
     }
 
     /// Creates `path` for reading and writing; `AlreadyExists` if it exists (ADR 0075 §2.1).
+    @neverPanics
     public async fn createNew(path: StringView) -> Result<File, AsyncError> {
         match (await Async.blocking(() => File.createNew(path))) {
             Ok(file) => { return Ok(file); }
@@ -1915,6 +2127,7 @@ public struct AsyncFiles {
     }
 
     /// One read at `offset` into `buffer`: the count, 0 at or past the end (ADR 0075 §2.1).
+    @neverPanics
     public async fn readAt(file: borrow mut File, buffer: SliceMut<u8>, offset: u64) -> Result<usize, AsyncError> {
         match (await Async.blocking(() => file.readAt(mut buffer, offset))) {
             Ok(n) => { return Ok(n); }
@@ -1923,6 +2136,7 @@ public struct AsyncFiles {
     }
 
     /// The file's length in bytes (ADR 0075 §2.1).
+    @neverPanics
     public async fn length(file: borrow mut File) -> Result<u64, AsyncError> {
         match (await Async.blocking(() => file.length())) {
             Ok(n) => { return Ok(n); }
@@ -1931,6 +2145,7 @@ public struct AsyncFiles {
     }
 
     /// Writes every byte at `offset` (ADR 0075 §2.1).
+    @neverPanics
     public async fn writeAt(file: borrow mut File, bytes: Slice<u8>, offset: u64) -> Result<void, AsyncError> {
         match (await Async.blocking(() => file.writeAt(bytes, offset))) {
             Ok() => { return Ok(); }
@@ -1939,6 +2154,7 @@ public struct AsyncFiles {
     }
 
     /// Makes the data, and the metadata needed to read it, durable (ADR 0075 §2.1). After a failure the durable contents are unknown.
+    @neverPanics
     public async fn syncData(file: borrow mut File) -> Result<void, AsyncError> {
         match (await Async.blocking(() => file.syncData())) {
             Ok() => { return Ok(); }
@@ -1948,6 +2164,7 @@ public struct AsyncFiles {
 
     /// `File.syncDataOrdered` on a worker thread (ADR 0323): durable against a crash of the process or the system,
     /// ordered against a power loss.
+    @neverPanics
     public async fn syncDataOrdered(file: borrow mut File) -> Result<void, AsyncError> {
         match (await Async.blocking(() => file.syncDataOrdered())) {
             Ok() => { return Ok(); }
@@ -1956,6 +2173,7 @@ public struct AsyncFiles {
     }
 
     /// `syncData` with all metadata (ADR 0075 §2.1).
+    @neverPanics
     public async fn syncAll(file: borrow mut File) -> Result<void, AsyncError> {
         match (await Async.blocking(() => file.syncAll())) {
             Ok() => { return Ok(); }
@@ -1964,6 +2182,7 @@ public struct AsyncFiles {
     }
 
     /// Truncates or zero-extends the file to `length` bytes (ADR 0075 §2.1).
+    @neverPanics
     public async fn setLength(file: borrow mut File, length: u64) -> Result<void, AsyncError> {
         match (await Async.blocking(() => file.setLength(length))) {
             Ok() => { return Ok(); }
@@ -1972,6 +2191,7 @@ public struct AsyncFiles {
     }
 
     /// Renames `from` to `to`, atomically replacing it (ADR 0075 §2.1).
+    @neverPanics
     public async fn rename(from: StringView, to: StringView) -> Result<void, AsyncError> {
         match (await Async.blocking(() => File.rename(from, to))) {
             Ok() => { return Ok(); }
@@ -1980,6 +2200,7 @@ public struct AsyncFiles {
     }
 
     /// Makes a directory's entries durable (ADR 0075 §2.1).
+    @neverPanics
     public async fn syncDirectory(path: StringView) -> Result<void, AsyncError> {
         match (await Async.blocking(() => Directory.sync(path))) {
             Ok() => { return Ok(); }
@@ -1993,6 +2214,7 @@ public struct AsyncFiles {
     /// cancelled task stops between steps with `Err(Cancelled)` (or `TimedOut` past its shield), the file closed. A
     /// directory is `Io(IsDirectory)`, a FIFO, device or socket `Io(InvalidInput)` (`File.openRegular`): a read that
     /// may never end is refused, not waited for. A failed allocation is `Io(OutOfMemory)`.
+    @neverPanics
     public async fn readBytes(path: StringView) -> Result<Vector<u8>, AsyncError> {
         AsyncLeaf.status()?;
         var file = await AsyncFiles.openRegular(path)?;
@@ -2009,6 +2231,7 @@ public struct AsyncFiles {
 
     /// The whole regular file at `path` as text (ADR 0365 §2.1): `readBytes`, then `Io(InvalidInput)` if it is not
     /// UTF-8. The string takes the bytes' buffer.
+    @neverPanics
     public async fn readText(path: StringView) -> Result<String, AsyncError> {
         let bytes = await AsyncFiles.readBytes(path)?;
         match (String.fromUtf8(bytes)) {
@@ -2020,6 +2243,7 @@ public struct AsyncFiles {
     /// Creates or truncates `path` and writes every byte of `bytes` (ADR 0365 §2.2), in one call on a worker thread:
     /// a cancelled task does not start it, and once started it finishes, so a cancellation never leaves the file half
     /// written by this call. It is not atomic for readers: write another name, then `rename`, for that.
+    @neverPanics
     public async fn writeBytes(path: StringView, bytes: Slice<u8>) -> Result<void, AsyncError> {
         AsyncLeaf.status()?;
         match (await Async.blocking(() => AsyncFiles.writeWhole(path, bytes, false))) {
@@ -2029,11 +2253,13 @@ public struct AsyncFiles {
     }
 
     /// `writeBytes` of `text`'s UTF-8 bytes.
+    @neverPanics
     public async fn writeText(path: StringView, text: StringView) -> Result<void, AsyncError> =>
         await AsyncFiles.writeBytes(path, text.bytes());
 
     /// Appends every byte of `bytes` to `path`, created if missing (`File.openAppend`: each write at the end), as
     /// `writeBytes` does: started only if the task is not cancelled, then finished (ADR 0365 §2.2).
+    @neverPanics
     public async fn appendBytes(path: StringView, bytes: Slice<u8>) -> Result<void, AsyncError> {
         AsyncLeaf.status()?;
         match (await Async.blocking(() => AsyncFiles.writeWhole(path, bytes, true))) {
@@ -2043,16 +2269,19 @@ public struct AsyncFiles {
     }
 
     /// `appendBytes` of `text`'s UTF-8 bytes.
+    @neverPanics
     public async fn appendText(path: StringView, text: StringView) -> Result<void, AsyncError> =>
         await AsyncFiles.appendBytes(path, text.bytes());
 
     /// Whether anything is at `path`, following symbolic links (`File.kind`; ADR 0365 §2.3).
+    @neverPanics
     public async fn exists(path: StringView) -> Result<bool, AsyncError> {
         let kind = await AsyncFiles.pathKind(path)?;
         return Ok(kind.isSome());
     }
 
     /// What is at `path`, following symbolic links, or null if nothing is (`File.kind`; ADR 0365 §2.3).
+    @neverPanics
     public async fn pathKind(path: StringView) -> Result<PathKind?, AsyncError> {
         AsyncLeaf.status()?;
         match (await Async.blocking(() => File.kind(path))) {
@@ -2062,6 +2291,7 @@ public struct AsyncFiles {
     }
 
     /// The last modification time of the file at `path` (`File.modified`; ADR 0365 §2.3).
+    @neverPanics
     public async fn pathModified(path: StringView) -> Result<UnixTime, AsyncError> {
         AsyncLeaf.status()?;
         match (await Async.blocking(() => File.modified(path))) {
@@ -2072,6 +2302,7 @@ public struct AsyncFiles {
 
     /// The status of what is at `path`, following symbolic links (`File.status`, type-system.md §26.27; ADR 0365
     /// §2.3): its kind, size, permissions, owners and times. `Io(Unsupported)` where `File.status` is.
+    @neverPanics
     public async fn status(path: StringView) -> Result<FileStatus, AsyncError> {
         AsyncLeaf.status()?;
         match (await Async.blocking(() => File.status(path))) {
@@ -2081,6 +2312,7 @@ public struct AsyncFiles {
     }
 
     /// The names in the directory `path`, sorted by byte value (`Directory.list`; ADR 0365 §2.3).
+    @neverPanics
     public async fn list(path: StringView) -> Result<Vector<String>, AsyncError> {
         AsyncLeaf.status()?;
         match (await Async.blocking(() => Directory.list(path))) {
@@ -2090,6 +2322,7 @@ public struct AsyncFiles {
     }
 
     /// Removes the file at `path` (`File.remove`; ADR 0365 §2.3).
+    @neverPanics
     public async fn remove(path: StringView) -> Result<void, AsyncError> {
         AsyncLeaf.status()?;
         match (await Async.blocking(() => File.remove(path))) {
@@ -2099,6 +2332,7 @@ public struct AsyncFiles {
     }
 
     /// Makes the directory `path` (`Directory.create`; ADR 0365 §2.3).
+    @neverPanics
     public async fn createDirectory(path: StringView) -> Result<void, AsyncError> {
         AsyncLeaf.status()?;
         match (await Async.blocking(() => Directory.create(path))) {
@@ -2108,6 +2342,7 @@ public struct AsyncFiles {
     }
 
     /// Removes the empty directory `path` (`Directory.remove`; ADR 0365 §2.3).
+    @neverPanics
     public async fn removeDirectory(path: StringView) -> Result<void, AsyncError> {
         AsyncLeaf.status()?;
         match (await Async.blocking(() => Directory.remove(path))) {
@@ -2118,6 +2353,9 @@ public struct AsyncFiles {
 
     /// One step of `readBytes`, on a worker thread: at most a mebibyte more of `file` after `bytes`' end; the count, 0
     /// at the end of the file.
+    /// Never panics: a read gives at most the length of what it fills, so `filled` is at most the length, and a
+    /// vector's length and 1 MiB are below usize's maximum together.
+    @neverPanics(trusted)
     fn readStep(file: borrow mut File, bytes: borrow mut Vector<u8>) -> Result<usize, IoError> {
         let start = bytes.length;
         match (bytes.resize(start + 1048576, 0)) {

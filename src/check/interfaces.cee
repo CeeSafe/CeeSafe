@@ -136,7 +136,7 @@ fn declareInterface(c: borrow mut Checker, item: u32) -> Result<void, AllocError
     for (k in 0..methods.count) {
         let method = c.front.ast.at(methods, k);
         let attributes = c.front.ast.functions[method as usize].attributes;
-        let words = "effects tracksCaller";
+        let words = "effects tracksCaller neverPanics";
         var known = Vector<u32>.create();
         knownAttributes(c, attributes, "an interface method", words, mut known)?;
         readEffectAttributes(c, method, known.view())?;    // §37.3
@@ -1111,6 +1111,7 @@ fn implementFor(
             inheritEffects(c, signature, f)?;
             checkTracksCaller(c, f, known.view(), true)?; // ADR 0389 §2.2
             checkImplTracksCaller(c, signature, f)?;
+            checkImplClauses(c, f)?;
         }
         if (c.types.is(forType, TypeKind.Integer) && integerMethod(c.name(id.symbol)) != none()) {
             var message = Vector<u8>.create();
@@ -1175,6 +1176,16 @@ fn implementFor(
                 let declared = interfaceView(c, interfaceEntry, signature, hir)?;
                 keepInterfaceFlows(c, declared, hir)?;
             }
+            if (problem.length == 0 && hasClauses(c, signature) && locatesRequires(c)) {
+                let at = c.front.ast.typeSpans[interfaceSyntax as usize];
+                let shell = declareShell(c, signature, forType, environment, hir, interfaceEntry, at)?;
+                for (m in 0..c.implMethods.length) {
+                    if (c.implMethods[m].function == hir && c.implMethods[m].interfaceEntry == interfaceEntry) {
+                        c.implMethods[m].function = shell; // what a call finds
+                        c.hir.functions[shell as usize].sharedName = c.hir.functions[hir as usize].sharedName;
+                    }
+                }
+            }
         }
         if (problem.length > 0) {
             var message = Vector<u8>.create();
@@ -1225,6 +1236,17 @@ struct Adoption {
     first: bool;
     span: Span; // the impl's interface, where a mismatch is reported
     file: u32;  // the impl's
+}
+
+/// A type's own method that an impl adopts, as adopted: it is held to the effects and the `@neverPanics` of the
+/// interface's method by the checks that know what it does (adopted_bounds.cee; type-system.md §37.3).
+struct AdoptedMethod {
+    function: u32; // Hir.functions
+    method: u32;   // the interface's method (an Ast.functions index)
+    bound: u32;
+    typ: u32;
+    file: u32; // the impl's
+    span: Span;
 }
 
 /// Does the struct `forType` have a method of its own named `name` that an impl leaving it out adopts (ADR 0349
@@ -1291,6 +1313,37 @@ fn checkAdoptions(c: borrow mut Checker) -> Result<void, AllocError> {
     return Ok();
 }
 
+/// checkImplTracksCaller and checkImplClauses for a type's own method that an impl adopts, reported at the impl: the
+/// method may be another package's, and is right by itself (ADR 0349 §2.1, ADR 0389 §2.2, type-system.md §44.1).
+fn checkAdoptedCaller(c: borrow mut Checker, a: Adoption, method: u32) -> Result<void, AllocError> {
+    let mine = hasAttributeNamed(c, c.front.ast.functions[method as usize].attributes, "tracksCaller");
+    let theirs = hasAttributeNamed(c, c.front.ast.functions[a.method as usize].attributes, "tracksCaller");
+    let requires = hasRequires(c, method);
+    if (mine == theirs && !requires) {
+        return Ok();
+    }
+    var message = Vector<u8>.create();
+    appendText(mut message, "'impl ")?;
+    boundText(mut message, c, a.bound)?;
+    appendText(mut message, " for ")?;
+    appendBytes(mut message, c.typeName(a.typ))?;
+    appendText(mut message, "' takes the type's own method ")?;
+    appendQuotedName(mut message, c, a.name)?;
+    if (mine != theirs) {
+        appendText(
+            mut message,
+            if (theirs) ", which needs '@tracksCaller' as the interface's method has it: a call through the interface passes the caller's location (ADR 0389 §2.2)"
+                else ", which has '@tracksCaller', but the interface's method has not: a call through the interface would pass no location (ADR 0389 §2.2)",
+        )?;
+        return c.error(invalidAttribute(), a.span.start, a.span.end, message);
+    }
+    appendText(
+        mut message,
+        ", which has a 'requires': a caller through the interface knows only the interface's method, so it could not keep it (type-system.md §44.1)",
+    )?;
+    return c.error(invalidClause(), a.span.start, a.span.end, message);
+}
+
 /// The struct's own method is the impl's when its signature is the interface's: recorded for bounds, `dyn` tables and
 /// qualified calls, with the interface's flows (ADR 0131) as an impl's method has them; otherwise N0267.
 fn checkAdoption(c: borrow mut Checker, a: Adoption) -> Result<void, AllocError> {
@@ -1343,11 +1396,29 @@ fn checkAdoption(c: borrow mut Checker, a: Adoption) -> Result<void, AllocError>
         return Ok();
     }
     if (a.first) {
+        checkAdoptedCaller(c, a, adoptedSyntax)?;
         let declared = interfaceView(c, a.interfaceEntry, a.method, adopted)?;
         keepInterfaceFlows(c, declared, adopted)?;
     }
+    let found = if (hasClauses(c, a.method) && locatesRequires(c)) declareShell(
+        c,
+        a.method,
+        a.typ,
+        a.environment,
+        adopted,
+        a.interfaceEntry,
+        a.span,
+    )? else adopted;
+    c.adopted.push(AdoptedMethod {
+        function: adopted,
+        method: a.method,
+        bound: a.bound,
+        typ: a.typ,
+        file: a.file,
+        span: a.span,
+    })?;
     return c.implMethods.push(
-        ImplMethod { typ: a.typ, name: a.name, function: adopted, interfaceEntry: a.interfaceEntry },
+        ImplMethod { typ: a.typ, name: a.name, function: found, interfaceEntry: a.interfaceEntry },
     );
 }
 
@@ -1477,12 +1548,14 @@ fn declareInterfaceDefaults(c: borrow mut Checker) -> Result<void, AllocError> {
         for (k in 0..methods.count) {
             let method = c.front.ast.at(methods, k);
             let generic = c.front.ast.functions[method as usize].typeParameters.count > 0;
-            if (!hasDefault(c, method)) {
+            // With clauses it has a body to check as a default has: its shell's (ADR 0440 §2.3).
+            let hasBody = hasDefault(c, method) || hasClauses(c, method);
+            if (!hasBody) {
                 requireSafetyComment(c, method, false)?; // with a default, its body's check asks it
             }
-            if (hasDefault(c, method) && generic) {
+            if (hasBody && generic) {
                 declareGenericMethod(c, method, selfType, environment, false)?;
-            } else if (hasDefault(c, method)) {
+            } else if (hasBody) {
                 declareFunctionIn(c, method, selfType, environment)?;
             } else if (generic) {
                 // A signature has no body pass to check its defaults: they are checked before it (ADR 0428).
@@ -1715,7 +1788,7 @@ fn findMethodVia(c: borrow mut Checker, typ: u32, name: u32, span: Span, via: u3
         let ownBound = findStructFunction(c, definition, name);
         if (ownBound != none()) {
             checkMethodVisible(c, ownBound, span)?;
-            return Ok(ownBound);
+            return Ok(ownOrShell(c, typ, ownBound, span.start));
         }
     }
     // Several interfaces may give the type a method of the name (ADR 0229 §2.2).

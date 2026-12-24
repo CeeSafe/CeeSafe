@@ -374,6 +374,12 @@ struct AstJson {
                 this.functionList(ast, symbols, s.functions)?;
                 this.key("constants")?;
                 this.itemList(ast, symbols, s.constants)?;
+                this.key("invariants")?;
+                this.json.startArray()?;
+                for (k in 0..s.invariants.count) {
+                    this.clause(ast, symbols, ast.clauses[ast.at(s.invariants, k) as usize], "invariant")?;
+                }
+                this.json.endArray()?;
                 this.key("drop")?;
                 if (s.dropBlock == none()) {
                     this.json.nothing()?;
@@ -513,10 +519,33 @@ struct AstJson {
         this.flag("variadic", f.variadicStart != none())?;
         this.key("returnType")?;
         this.optionalType(ast, symbols, f.returnType)?;
+        this.key("clauses")?; // ADR 0440
+        this.json.startArray()?;
+        for (k in 0..f.clauses.count) {
+            let clause = ast.clauses[ast.at(f.clauses, k) as usize];
+            this.clause(ast, symbols, clause, if (clause.isEnsures) "ensures" else "requires")?;
+        }
+        this.json.endArray()?;
         this.key("body")?;
         this.optionalStmt(ast, symbols, f.body)?;
         this.key("expressionBody")?;
         this.optionalExpr(ast, symbols, f.expressionBody)?;
+        return this.end();
+    }
+
+    /// A contract's clause (ADR 0440).
+    fn clause(
+        borrow mut this,
+        ast: borrow Ast,
+        symbols: borrow Interner,
+        clause: Clause,
+        kind: StringView,
+    ) -> Result<void, AllocError> {
+        this.node(kind, clause.start, clause.end)?;
+        this.key("condition")?;
+        this.expr(ast, symbols, clause.condition)?;
+        this.key("message")?;
+        this.optionalExpr(ast, symbols, clause.message)?;
         return this.end();
     }
 

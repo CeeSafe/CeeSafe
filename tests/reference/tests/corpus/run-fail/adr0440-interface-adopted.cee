@@ -1,0 +1,24 @@
+// option: debug-assertions
+// A type's own method answers the interface's (ADR 0349): through a bound the interface's clauses hold, and a direct
+// call, which is no call of the interface's method, checks none of them.
+interface Gauge {
+    fn read(borrow this, at: u32) -> u32
+        ensures (result != 10); // expect-panic: 'Dial.read' ensures (result != 10)
+}
+
+struct Dial {
+    base: u32;
+
+    fn read(borrow this, at: u32) -> u32 => this.base + at;
+}
+
+impl Gauge for Dial {}
+
+fn through<G: Gauge>(g: borrow G, at: u32) -> u32 => g.read(at);
+
+fn main() {
+    let dial = Dial { base: 6 };
+    Console.writeLine(dial.read(4));
+    Console.writeLine(through(dial, 4));
+}
+// expect-stdout: 10

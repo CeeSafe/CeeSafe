@@ -1,0 +1,235 @@
+// Facts about a field (optimisations.md §2.3, ADR 0441 §2.1): a path of fields from a local, or from what a reference
+// lends, is followed as a local is. The first half must be proved; in the second half something may change the field
+// between the test and the index, so each check stays.
+
+struct Text {
+    bytes: Vector<u8>;
+    at: usize;
+}
+
+struct Reader {
+    text: Text;
+    limits: [usize; 4];
+    limit: usize;
+    seen: Cell<usize>;
+
+    // ---- proved ----
+
+    /// A test, then an index, on a field of `this`.
+    fn tested(borrow this, at: usize) -> u32 {
+        if (at < this.text.bytes.length) {
+            return this.text.bytes[at] as u32;
+        }
+        return 0;
+    }
+
+    /// A loop over a field's length.
+    fn looped(borrow this) -> u32 {
+        var t: u32 = 0;
+        for (i in 0..this.text.bytes.length) {
+            t += this.text.bytes[i] as u32;
+        }
+        return t;
+    }
+
+    /// A cursor that is a field, moved in the loop, over a vector that is a field.
+    fn cursor(borrow mut this) -> u32 {
+        var t: u32 = 0;
+        while (this.text.at < this.text.bytes.length) {
+            t += this.text.bytes[this.text.at] as u32;
+            this.text.at += 1;
+        }
+        return t;
+    }
+
+    /// A write of another field, and of an element, in between.
+    fn otherField(borrow mut this, at: usize) -> u32 {
+        if (at < this.text.bytes.length) {
+            this.limit = 100;
+            this.text.bytes[at] = 7;
+            return this.text.bytes[at] as u32;
+        }
+        return 0;
+    }
+
+    // ---- kept ----
+
+    /// The index is a field that is written.
+    fn written(borrow mut this) -> u32 {
+        if (this.text.at < this.text.bytes.length) {
+            this.text.at = this.limit;
+            return this.text.bytes[this.text.at] as u32;
+        }
+        return 0;
+    }
+
+    /// The field's own struct is written.
+    fn above(borrow mut this, at: usize) -> u32 {
+        if (at < this.text.bytes.length) {
+            this.text = Text { bytes: Vector<u8>.create(), at: 0 };
+            return if (at == 1000) this.text.bytes[at] as u32 else 1;
+        }
+        return 0;
+    }
+
+    /// A method that takes `borrow mut this`.
+    fn method(borrow mut this, at: usize) -> u32 {
+        if (at < this.text.bytes.length) {
+            this.shrink();
+            return if (at == 1000) this.text.bytes[at] as u32 else 1;
+        }
+        return 0;
+    }
+
+    /// The field itself is lent.
+    fn lent(borrow mut this, at: usize) -> u32 {
+        if (at < this.text.bytes.length) {
+            empty(mut this.text.bytes);
+            return if (at == 1000) this.text.bytes[at] as u32 else 1;
+        }
+        return 0;
+    }
+
+    /// A closure changes the field.
+    fn closure(borrow mut this) -> u32 {
+        if (this.text.at < this.text.bytes.length) {
+            let far = () => { this.text.at = 1000; };
+            far();
+            return if (this.limit == 77) this.text.bytes[this.text.at] as u32 else 1;
+        }
+        return 0;
+    }
+
+    /// The loop pushes: the length only grows, but the index is of another field.
+    fn another(borrow this, at: usize) -> u32 {
+        if (at < this.limits.length && at < this.limit) {
+            return if (at == 1000) this.text.bytes[at] as u32 else 1;
+        }
+        return 0;
+    }
+
+    /// The loop takes elements away.
+    fn popping(borrow mut this) -> u32 {
+        var t: u32 = 0;
+        for (i in 0..this.text.bytes.length / 2) {
+            t += this.text.bytes[i] as u32;
+            let gone = this.text.bytes.pop();
+        }
+        return t;
+    }
+
+    /// A cell in a field changes behind the shared reference.
+    fn cell(borrow this) -> u32 {
+        if (this.seen.get() < this.text.bytes.length) {
+            this.seen.set(1000);
+            return if (this.limit == 77) this.text.bytes[this.seen.get()] as u32 else 1;
+        }
+        return 0;
+    }
+
+    fn shrink(borrow mut this) { this.text.bytes.clear(); }
+}
+
+fn empty(v: borrow mut Vector<u8>) { v.clear(); }
+
+/// Proved: a vector that a reference lends, with no field between (kept until ADR 0441).
+fn throughReference(v: borrow Vector<u8>) -> u32 {
+    var t: u32 = 0;
+    for (i in 0..v.length) {
+        t += v[i] as u32;
+    }
+    return t;
+}
+
+/// Proved: two fields of what a call lends, through a reference in a local.
+fn throughLocal(r: borrow Reader) -> u32 {
+    let text = borrow r.text;
+    return if (text.at < text.bytes.length) text.bytes[text.at] as u32 else 0;
+}
+
+/// Kept: a vector that a reference lends, made shorter by a function it is lent to.
+fn throughAnother(v: borrow mut Vector<u8>, i: usize) -> u32 {
+    if (i < v.length) {
+        empty(v);
+        return if (i == 1000) v[i] as u32 else 1;
+    }
+    return 0;
+}
+
+/// The same field of another value.
+fn otherValue(a: borrow Reader, b: borrow Reader, at: usize) -> u32 {
+    if (at < a.text.bytes.length) {
+        return if (at == 1000) b.text.bytes[at] as u32 else 1;
+    }
+    return 0;
+}
+
+/// The reference is another value's in the next pass of the loop.
+fn nextPass(readers: Slice<Reader>, at: usize) -> u32 {
+    var fits = false;
+    var t: u32 = 0;
+    for (r in readers) {
+        if (fits) {
+            t += if (at == 1000) r.text.bytes[at] as u32 else 1;
+        }
+        fits = at < r.text.bytes.length;
+    }
+    return t;
+}
+
+/// The whole struct is written, through the reference and in a local.
+fn whole(r: borrow mut Reader, at: usize) -> u32 {
+    if (at < r.text.bytes.length) {
+        *r = reader(0)!;
+        return if (at == 1000) r.text.bytes[at] as u32 else 1;
+    }
+    return 0;
+}
+
+fn local(at: usize) -> u32 {
+    var r = reader(4)!;
+    if (at < r.text.bytes.length) {
+        r = reader(0)!;
+        return if (at == 1000) r.text.bytes[at] as u32 else 1;
+    }
+    return 0;
+}
+
+fn reader(n: u8) -> Result<Reader, AllocError> {
+    var bytes = Vector<u8>.create();
+    for (b in 0..n) {
+        bytes.push(b)?;
+    }
+    return Ok(
+        Reader {
+            text: Text { bytes: bytes, at: 0 },
+            limits: [1, 2, 3, 4],
+            limit: 3,
+            seen: Cell<usize>.create(0),
+        },
+    );
+}
+
+fn main() {
+    var r = reader(4)!;
+    Console.writeLine(r.tested(3) + r.tested(4) + r.looped() + r.otherField(2) + r.another(2));
+    Console.writeLine(r.cell() + r.cell() + otherValue(r, r, 1));
+    Console.writeLine(throughReference(r.text.bytes) + throughLocal(r) + throughAnother(mut r.text.bytes, 1));
+    r = reader(4)!;
+    Console.writeLine(r.cursor());
+    r.text.at = 0;
+    r.limit = 1;
+    Console.writeLine(r.written() + r.popping() + r.closure() + r.lent(1));
+    r = reader(4)!;
+    Console.writeLine(whole(mut r, 1) + local(1));
+    var two = [reader(4)!, reader(4)!];
+    Console.writeLine(nextPass(two[..], 1) + two[0].method(1) + two[1].above(0));
+}
+
+// expect-stdout: 17
+// expect-stdout: 2
+// expect-stdout: 12
+// expect-stdout: 6
+// expect-stdout: 4
+// expect-stdout: 2
+// expect-stdout: 3

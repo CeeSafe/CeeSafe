@@ -1,0 +1,17 @@
+/// Half of `n`.
+public fn half(n: u32) -> u32
+    requires (n % 2 == 0, "an even number")
+    ensures (result * 2 == n)
+    => n / 2;
+
+/// The first of `v`.
+public fn first<T: Copy>(v: Slice<T>) -> T
+    requires (v.length > 0)
+{
+    return v[0];
+}
+
+/// Twice `n`, wrongly: its own `ensures` is false for 7.
+public fn twice(n: u32) -> u32
+    ensures (result == n + n)
+    => if (n == 7) 15 else n * 2;

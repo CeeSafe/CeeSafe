@@ -214,6 +214,7 @@ A `StringView` borrows UTF-8 text and cannot change it. A string literal is one.
 | `s[lo..hi]`, `s[lo..]`, `s[..hi]`, `s[..]` | A `StringView` of part of a text, by byte indexes. | Panics `slice range out of bounds` for a bad range, and `string slice not on a character boundary` when a bound is inside a character | [4.3](./ch04-03-slices-and-views), [8.2](./ch08-02-strings) |
 | `s.bytes() -> Slice<u8>` | The bytes of a text as a slice. | No | [8.2](./ch08-02-strings) |
 | `s.get(i: usize) -> u8?` | The byte at `i` of a text, or `null` past the end. | No | – |
+| `s.range(low: usize, high: usize) -> StringView?` | The text from byte `low` to before `high`. | `null` unless `low <= high <= s.length`, or when an end is inside a character | – |
 | `s.toString() -> Result<String, AllocError>` | A new string with a copy of the text: `Display`'s `toString` (ADR 0391), which every displayable type has. | `Err(AllocError.OutOfMemory)` when the allocation fails | – |
 | `s == t`, `s != t` | Whether two texts have the same bytes. | No | [8.2](./ch08-02-strings) |
 | `StringView.fromUtf8(bytes: Slice<u8>) -> StringView?` | The text that the bytes are. Nothing is copied: the view borrows the bytes. | `null` when the bytes are not valid UTF-8 | [12.2](./ch12-02-reading-a-file) |
@@ -257,7 +258,7 @@ A `String` owns UTF-8 text on the heap and can grow. It is a move type. In the r
 | `t.put(text: StringView) -> Result<void, AllocError>`, `t.display(out, spec)` | A string as a `format` destination (lib/core's `FormatTarget`: `put` adds `text`) and as a value a hole shows (`Display`: its text, padded to the hole's width). A program calls neither; `format` does. | `Err(AllocError.OutOfMemory)` when the allocation fails (`put`) | – |
 | `t.view() -> StringView` | The text of a string as a view that borrows the string. | No | [8.2](./ch08-02-strings) |
 | `t.clear()` | Empties a string. The capacity stays. | No | [8.2](./ch08-02-strings) |
-| `t.truncate(length: usize)`, `t.popChar() -> u32?` | Makes a string shorter in place (ADR 0426): `truncate` keeps its first `length` bytes, and panics if that would cut a character in two; `popChar` takes off the last character and returns its code point, or null for an empty string. The capacity stays. | No | – |
+| `t.truncate(length: usize)`, `t.canTruncate(length: usize) -> bool`, `t.popChar() -> u32?` | Makes a string shorter in place (ADR 0426): `truncate` keeps its first `length` bytes, and panics if that would cut a character in two, which `canTruncate` tells; `popChar` takes off the last character and returns its code point, or null for an empty string. The capacity stays. | No | – |
 | `t.sameAs(other: borrow String) -> bool`, `t.hash(h: borrow mut Hasher)`, `t.compareKey(other: borrow String) -> i32` | The methods of a string as a key: of a `HashMap` (`HashKey`: the same text, and its bytes fed to the hasher) and of an `OrderedMap` (`OrderKey`: bytewise order, so code point order, a prefix first). | No | – |
 | `t.capacity` | The number of bytes a string has room for before it must grow, a `usize`. | No | – |
 | `t == u`, `t != u` | Whether two strings have the same bytes. A `String` and a `StringView` are compared as `t.view() == s`. | No | [8.2](./ch08-02-strings) |

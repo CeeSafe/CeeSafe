@@ -1,0 +1,104 @@
+// option: debug-assertions
+// The clauses of an interface's method hold for every impl (ADR 0440 §2.3), however it is called.
+interface Store {
+    /// The element at `at`.
+    fn get(borrow this, at: u32) -> u32
+        requires (at < this.size(), "past the end")
+        ensures (result < 100);
+
+    fn size(borrow this) -> u32;
+
+    fn put(borrow mut this, value: u32, log: borrow mut Vector<u32>)
+        requires (value < 100)
+        ensures (this.size() == old(this.size()) + 1)
+        ensures (log.length > old(log.length));
+
+    fn pick<T: Copy>(borrow this, a: T, b: T, first: bool) -> T
+        requires (this.size() > 0);
+
+    fn sized(n: u32) -> Self
+        requires (n < 3)
+        ensures (result.size() == n);
+
+    /// A default with clauses of its own.
+    fn last(borrow this) -> u32
+        requires (this.size() > 0)
+        => this.get(this.size() - 1);
+}
+
+struct Row {
+    items: Vector<u32>;
+}
+
+impl Store for Row {
+    fn get(borrow this, index: u32) -> u32 => this.items[index as usize];
+
+    fn size(borrow this) -> u32 => truncate<u32>(this.items.length);
+
+    fn put(borrow mut this, item: u32, seen: borrow mut Vector<u32>) {
+        this.items.push(item)!;
+        seen.push(item)!;
+    }
+
+    fn pick<U: Copy>(borrow this, a: U, b: U, first: bool) -> U => if (first) a else b;
+
+    fn sized(n: u32) -> Self {
+        var items = Vector<u32>.create();
+        for (k in 0..n) {
+            items.push(k)!;
+        }
+        return Row { items: items };
+    }
+}
+
+/// Its own methods are the interface's (ADR 0349).
+struct Pair {
+    a: u32;
+    b: u32;
+    count: u32;
+
+    fn get(borrow this, at: u32) -> u32 => if (at == 0) this.a else this.b;
+
+    fn size(borrow this) -> u32 => this.count;
+
+    fn put(borrow mut this, value: u32, log: borrow mut Vector<u32>) {
+        if (this.count == 0) {
+            this.a = value;
+        } else {
+            this.b = value;
+        }
+        this.count += 1;
+        log.push(value)!;
+    }
+
+    fn pick<T: Copy>(borrow this, a: T, b: T, first: bool) -> T => if (first) a else b;
+}
+
+impl Store for Pair {
+    fn sized(n: u32) -> Self => Pair { a: 0, b: 1, count: n };
+}
+
+fn total<S: Store>(s: borrow S) -> u32 {
+    var sum = 0u32;
+    for (k in 0..s.size()) {
+        sum += s.get(k);
+    }
+    return sum + s.last() + s.pick(1u32, 2, false);
+}
+
+fn made<S: Store>(n: u32) -> S => S.sized(n);
+
+fn main() {
+    var log = Vector<u32>.create();
+    var row = made<Row>(2);
+    row.put(40, mut log);
+    var pair = made<Pair>(1);
+    pair.put(7, mut log);
+    let r = total(row);
+    let p = total(pair);
+    let q = row.pick('x', 'y', true);
+    Console.writeLine($"{r} {p} {q}");
+    Console.writeLine(log.length);
+}
+// expect-stdout: 83 16 120
+// expect-stdout: 2

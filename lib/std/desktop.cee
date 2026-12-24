@@ -68,9 +68,12 @@ public struct DesktopPicture {
     public fn capture(longest: u32, into: borrow mut Vector<u8>) -> Result<DesktopSize, WindowError> {
         var size = [0u32; 2];
         loop {
-            let n = unsafe {
-                ceesafe_desktop_picture(longest, into.viewMut().ptr, into.length as u64, borrow mut size[0] as *mut u32)
-            };
+            let n = unsafe { ceesafe_desktop_picture(
+                longest,
+                into.viewMut().ptr,
+                into.length as u64,
+                borrow mut size[0] as *mut u32,
+            ) };
             if (n < 0) {
                 return Err(Window.errorOf(truncate<i32>(0 - n)));
             }
@@ -120,7 +123,8 @@ public struct DesktopInput {
     /// `codepoint` typed, whatever the keyboard's layout (not a control character, a surrogate, or past U+10FFFF).
     /// Safety: as `pointer`.
     public fn text(borrow mut this, codepoint: u32) {
-        if (codepoint < 32 || codepoint == 127 || codepoint > 0x10ffff || (codepoint >= 0xd800 && codepoint <= 0xdfff)) {
+        if (codepoint < 32 || codepoint == 127 || codepoint > 0x10ffff ||
+            (codepoint >= 0xd800 && codepoint <= 0xdfff)) {
             return;
         }
         unsafe { ceesafe_desktop_input_text(this.handle, codepoint); }
@@ -235,10 +239,8 @@ public struct SystemClipboard {
     /// Safety: as `text`.
     fn fetch(handle: i64, files: bool, into: borrow mut Vector<u8>) -> bool {
         loop {
-            let n = unsafe {
-                if (files) ceesafe_desktop_clipboard_files(handle, into.viewMut().ptr, into.length as u64)
-                else ceesafe_desktop_clipboard_text(handle, into.viewMut().ptr, into.length as u64)
-            };
+            let n = unsafe { if (files) ceesafe_desktop_clipboard_files(handle, into.viewMut().ptr, into.length as u64)
+                else ceesafe_desktop_clipboard_text(handle, into.viewMut().ptr, into.length as u64) };
             if (n < 0) {
                 return false;
             }

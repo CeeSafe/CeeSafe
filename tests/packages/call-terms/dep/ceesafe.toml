@@ -1,0 +1,6 @@
+[package]
+name = "dep"
+kind = "library"
+
+[dependencies]
+base = { path = "../base" }

@@ -1,0 +1,23 @@
+// option: debug-assertions
+// A `requires` that fails is reported at the call (type-system.md §44.3). `outer` has one of its own and still is the
+// caller that broke `Ring.at`'s: its caller's location is not passed on.
+struct Ring {
+    items: Vector<u32>;
+
+    fn at(borrow this, at: usize) -> u32
+        requires (at < this.items.length, "past the last element")
+    {
+        return this.items[at];
+    }
+}
+
+fn outer(r: borrow Ring) -> u32
+    requires (r.items.length < 9)
+{
+    return r.at(5); // expect-panic: 'Ring.at' requires (at < this.items.length): past the last element
+}
+
+fn main() {
+    let r = Ring { items: Vector<u32>.create() };
+    let a = outer(r);
+}

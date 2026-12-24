@@ -2,11 +2,12 @@
 """The trusted code of the libraries and the runtime, counted (spec/threat-model.md §3.1).
 
 A safe program rests on code the checker does not check: the libraries' `unsafe` blocks and `extern "C"` declarations,
-their `@threadSafe` claims, and the C and Java of the runtime. This counts them from the working tree, so that the
+their `@threadSafe` and `@neverPanics(trusted)` claims, and the C and Java of the runtime. This counts them from the working tree, so that the
 threat model's table is the tree's and not a memory of it.
 
 - For each library under lib/: its `.cee` files, `unsafe { }` blocks, `unsafe fn` declarations, `extern "C" { }`
-  blocks, the functions those blocks declare, how many of them state `@effects`, and `@threadSafe` types.
+  blocks, the functions those blocks declare, how many of them state `@effects` and how many `@neverPanics`,
+  `@threadSafe` types, and `@neverPanics(trusted)` claims.
 - For runtime/: the files of C, of C headers and of Java, and their lines to the nearest thousand: a line added to the
   runtime is not a change to the table, a new file or a new thousand is.
 
@@ -34,6 +35,9 @@ EXTERN_BLOCK = re.compile(r'\bextern\s+"C"\s*\{')
 THREAD_SAFE = re.compile(r"@threadSafe\b")
 # A declaration that states its effects: `@effects(…)`, then any other attributes, then `fn name(` (type-system.md §32.2).
 EFFECTS = re.compile(r"@effects\s*\([^)]*\)\s*(?:@\w+(?:\([^)]*\))?\s*)*fn\s+[A-Za-z_][A-Za-z0-9_]*\s*\(")
+# The same with `@neverPanics`, and a claim of a function with a body (type-system.md §32.6).
+NEVER_PANICS = re.compile(r"@neverPanics\s*(?:@\w+(?:\([^)]*\))?\s*)*fn\s+[A-Za-z_][A-Za-z0-9_]*\s*\(")
+CLAIM = re.compile(r"@neverPanics\s*\(\s*trusted\s*\)")
 MARK = "\x00"  # stands for `extern "C"` once string literals are blanked
 
 
@@ -102,7 +106,7 @@ def block_end(text, open_brace):
 
 def count_library(directory):
     counts = {"files": 0, "unsafe blocks": 0, "unsafe fn": 0, "extern blocks": 0, "extern functions": 0,
-              "with @effects": 0, "@threadSafe": 0}
+              "with @effects": 0, "with @neverPanics": 0, "@threadSafe": 0, "claims": 0}
     for path in sources(directory, (".cee",)):
         with open(path, encoding="utf-8") as f:
             text = code_only(f.read())
@@ -110,11 +114,13 @@ def count_library(directory):
         counts["unsafe blocks"] += len(UNSAFE_BLOCK.findall(text))
         counts["unsafe fn"] += len(UNSAFE_FUNCTION.findall(text))
         counts["@threadSafe"] += len(THREAD_SAFE.findall(text))
+        counts["claims"] += len(CLAIM.findall(text))
         for match in EXTERN_BLOCK.finditer(text):
             body = text[match.end() - 1:block_end(text, match.end() - 1)]
             counts["extern blocks"] += 1
             counts["extern functions"] += len(FUNCTION.findall(body))
             counts["with @effects"] += len(EFFECTS.findall(body))
+            counts["with @neverPanics"] += len(NEVER_PANICS.findall(body))
     return counts
 
 
@@ -129,15 +135,16 @@ def count_lines(directory, extensions):
 
 def table():
     out = ["| Library | Files | `unsafe { }` | `unsafe fn` | `extern \"C\" { }` | Functions declared | With `@effects` "
-           "| `@threadSafe` |",
-           "|---|---|---|---|---|---|---|---|"]
+           "| With `@neverPanics` | `@threadSafe` | `@neverPanics(trusted)` |",
+           "|---|---|---|---|---|---|---|---|---|---|"]
     library = os.path.join(ROOT, "lib")
     for name in sorted(os.listdir(library)):
         if not os.path.isdir(os.path.join(library, name)):
             continue
         c = count_library(os.path.join(library, name))
         out.append(f"| `lib/{name}` | {c['files']} | {c['unsafe blocks']} | {c['unsafe fn']} | {c['extern blocks']} "
-                   f"| {c['extern functions']} | {c['with @effects']} | {c['@threadSafe']} |")
+                   f"| {c['extern functions']} | {c['with @effects']} | {c['with @neverPanics']} | {c['@threadSafe']} "
+                   f"| {c['claims']} |")
     out += ["", "| Runtime | Files | Lines, to the nearest thousand |", "|---|---|---|"]
     runtime = os.path.join(ROOT, "runtime")
     for label, extensions in (("C (`runtime/**/*.c`)", (".c",)), ("C headers (`runtime/**/*.h`)", (".h",)),

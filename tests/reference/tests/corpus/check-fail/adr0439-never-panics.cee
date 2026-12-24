@@ -107,7 +107,7 @@ fn inC(n: i32) -> i32 => unsafe { abs(n) }; // error[N0374]
 
 // The library is another package: a function of it needs the attribute.
 @neverPanics
-fn trimmed(s: StringView) -> StringView => s.trim(); // error[N0374]
+fn orders(m: borrow mut OrderedMap<u32, u32>) -> bool => m.put(1, 2).isErr(); // error[N0374]
 
 @neverPanics
 fn throughDyn(k: borrow dyn Keyed) -> u32 => k.key(); // error[N0374]

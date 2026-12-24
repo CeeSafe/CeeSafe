@@ -55,6 +55,7 @@ public interface AsyncWriter {
 impl AsyncReader for AsyncTcpStream {}
 
 impl AsyncWriter for AsyncTcpStream {
+    @neverPanics
     async fn finish(borrow this) -> Result<void, AsyncError> => match (this.shutdownWrite()) {
         Ok() => Ok(),
         Err(e) => Err(AsyncError.Io(e)),
@@ -64,6 +65,7 @@ impl AsyncWriter for AsyncTcpStream {
 impl AsyncReader for AsyncUnixStream {}
 
 impl AsyncWriter for AsyncUnixStream {
+    @neverPanics
     async fn finish(borrow this) -> Result<void, AsyncError> => match (this.shutdownWrite()) {
         Ok() => Ok(),
         Err(e) => Err(AsyncError.Io(e)),
@@ -73,6 +75,7 @@ impl AsyncWriter for AsyncUnixStream {
 impl AsyncReader for AsyncVsockStream {}
 
 impl AsyncWriter for AsyncVsockStream {
+    @neverPanics
     async fn finish(borrow this) -> Result<void, AsyncError> => match (this.shutdownWrite()) {
         Ok() => Ok(),
         Err(e) => Err(AsyncError.Io(e)),
@@ -84,6 +87,7 @@ impl AsyncWriter for AsyncVsockStream {
 public struct AsyncStandardOutput {}
 
 impl AsyncWriter for AsyncStandardOutput {
+    @neverPanics
     async fn write(borrow this, bytes: Slice<u8>) -> Result<void, AsyncError> => await AsyncIo.writeAll(1, bytes);
 }
 

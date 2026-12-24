@@ -1,0 +1,128 @@
+// Where a clause may stand and what it may say (ADR 0440, type-system.md §44.1, §44.2): N0375 for each.
+extern "C" {
+    @effects()
+    fn abs(n: i32) -> i32
+        requires (n > 0); // error[N0375]
+}
+
+interface Shape {
+    fn size(borrow this) -> u32;
+}
+
+public struct Tray {
+    public count: u32;
+    seen: u32;
+    private hidden: u32;
+
+    public fn get(borrow this, at: u32) -> u32
+        requires (at < this.count)
+        requires (at < this.seen) // error[N0375]
+        => this.count;
+
+    public fn low(borrow this) -> u32
+        requires (this.inner() > 0) // error[N0375]
+        => this.count;
+
+    fn mid(borrow this) -> u32
+        requires (this.seen > 0)
+        requires (this.hidden > 0) // error[N0375]
+        => this.count;
+
+    private fn own(borrow this) -> u32
+        requires (this.hidden > 0)
+        => this.count;
+
+    fn inner(borrow this) -> u32 => this.hidden;
+}
+
+impl Shape for Tray {
+    fn size(borrow this) -> u32
+        requires (this.count > 0) // error[N0375]
+        ensures (result > 0)
+        => this.count;
+}
+
+struct Crate {
+    count: u32;
+
+    fn size(borrow this) -> u32
+        requires (this.count > 0)
+        => this.count;
+}
+
+impl Shape for Crate {} // error[N0375]
+
+const LIMIT: u32 = 9;
+
+public const SEEN: u32 = 9;
+
+public fn seen(n: u32) -> u32
+    requires (n < SEEN)
+    requires (n < LIMIT)   // error[N0375]
+    requires (n < limit()) // error[N0375]
+    ensures (result < LIMIT)
+    => n;
+
+fn limit() -> u32 => 9;
+
+@export("adr0440_exported")
+fn exported(n: u32) -> u32
+    requires (n > 0) // error[N0375]
+    => n;
+
+@constant
+fn folded(n: u32) -> u32
+    requires (n > 0) // error[N0375]
+    => n;
+
+@test
+fn tested()
+    requires (true) // error[N0375]
+{}
+
+fn order(n: u32) -> u32
+    ensures (result > 0)
+    requires (n > 0) // error[N0375]
+    => n;
+
+fn named(result: u32) -> u32
+    ensures (result > 0) // error[N0375]
+    => result;
+
+fn keeps(v: borrow mut Vector<u32>)
+    ensures (old(v.view()).length < v.length) // error[N0375]
+{
+    v.clear();
+}
+
+fn many(n: u32) -> u32
+    ensures (old(n, n) == result) // error[N0375]
+    => n;
+
+fn early(n: u32) -> u32
+    ensures (old(result) == n) // error[N0200]
+    => n;
+
+fn nested(n: u32) -> u32
+    ensures (old(old(n)) == n) // error[N0200]
+    => n;
+
+fn before(n: u32) -> u32
+    requires (old(n) == n) // error[N0200]
+    => n;
+
+fn nothing(n: u32)
+    ensures (result > n) // error[N0200]
+{}
+
+fn says(n: u32, why: StringView) -> u32
+    requires (n > 0, why) // error[N0375]
+    => n;
+
+fn number(n: u32) -> u32
+    requires (n) // error[N0205]
+    => n;
+
+fn main()
+    requires (true) // error[N0375]
+{}

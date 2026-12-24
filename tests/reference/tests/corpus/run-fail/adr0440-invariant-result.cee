@@ -1,0 +1,26 @@
+// option: debug-assertions
+// A value that a function of the struct returns in a `Result` is checked before the caller has it.
+enum Refused {
+    Negative,
+}
+
+struct Percent {
+    value: i32;
+
+    invariant (this.value <= 100);
+
+    fn of(value: i32) -> Result<Percent, Refused> { // expect-panic: 'Percent.of' breaks invariant (this.value <= 100)
+        if (value < 0) {
+            return Err(Refused.Negative);
+        }
+        return Ok(Percent { value: value });
+    }
+}
+
+fn main() {
+    Console.writeLine(Percent.of(50).isOk());
+    Console.writeLine(Percent.of(-1).isErr());
+    Console.writeLine(Percent.of(101).isOk());
+}
+// expect-stdout: true
+// expect-stdout: true

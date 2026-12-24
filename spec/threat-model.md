@@ -70,6 +70,7 @@ the program at hand. The right column says what stands behind the trust today. N
 | The libraries' `unsafe` code (`lib/`) | each block must keep `unsafe.md` §2's contract for every safe caller | a `Safety:` comment on each (N0283), which the compiler checks exists and reviews check is true (`unsafe.md` §3); counted in §3.1 |
 | Each `extern "C"` declaration and its `@effects` | "a wrong declaration is a wrong binding" (`type-system.md` §32.2, R-2) | review; `ceesafec cbind` writes declarations from headers (`tooling.md`) |
 | `@threadSafe` types | they are `Send` and `Share` by declaration, not by check (T3) | accepted only in the libraries and in a package that says `trusted = true` (N0290, ADR 0025); counted in §3.1 |
+| `@neverPanics(trusted)` claims, and `@neverPanics` on a C function | a wrong one makes `@neverPanics` accept a function that can end the program. No memory safety rests on them: every check stays (`type-system.md` §32.6) | a `Never panics:` reason on each claim (N0283), which reviews check is true; for the libraries' C functions `tools/runtime_panics_check.py`, which looks for a way to a panic in `runtime/`; counted in §3.1 |
 | A dependency's `unsafe` code, `extern "C"` declarations and `.c` files, and the program's own where it has them | as the libraries' `unsafe` and `extern "C"` lines above, without this project's review | the program's reviewers; `trusted = true` is in the manifest "for reviewers" (`tooling.md`) |
 | The interpreter (`run --interp`, `ceesafe_run`) | it is the second opinion on what a program does | the corpus, run both ways |
 | The release stage 0 and the seed | a release is built by an earlier release, so a fault there can be carried forward | the stage 0's SHA-256 is fixed in the workflows; the fixed point (the compiler's C equals the C of its own rebuild, Decision 0009 §3) |
@@ -86,11 +87,11 @@ contract suite fails when this table is not the tree's, so a change to these num
 this page.
 
 <!-- trust-count:begin (tools/trust_count.py --write) -->
-| Library | Files | `unsafe { }` | `unsafe fn` | `extern "C" { }` | Functions declared | With `@effects` | `@threadSafe` |
-|---|---|---|---|---|---|---|---|
-| `lib/core` | 28 | 101 | 10 | 4 | 62 | 62 | 6 |
-| `lib/kernel` | 7 | 37 | 12 | 7 | 34 | 32 | 5 |
-| `lib/std` | 38 | 571 | 1 | 26 | 418 | 313 | 5 |
+| Library | Files | `unsafe { }` | `unsafe fn` | `extern "C" { }` | Functions declared | With `@effects` | With `@neverPanics` | `@threadSafe` | `@neverPanics(trusted)` |
+|---|---|---|---|---|---|---|---|---|---|
+| `lib/core` | 28 | 101 | 10 | 4 | 62 | 62 | 62 | 6 | 55 |
+| `lib/kernel` | 7 | 37 | 12 | 7 | 34 | 32 | 0 | 5 | 0 |
+| `lib/std` | 38 | 571 | 1 | 26 | 418 | 313 | 213 | 5 | 61 |
 
 | Runtime | Files | Lines, to the nearest thousand |
 |---|---|---|
@@ -100,7 +101,8 @@ this page.
 <!-- trust-count:end -->
 
 "With `@effects`" counts the declared C functions that state their effects; a call of one that does not is taken to
-have `sleep` and `alloc` (`type-system.md` §32.1). The runtime's lines are to the nearest thousand, so that a line
+have `sleep` and `alloc` (`type-system.md` §32.1). "With `@neverPanics`" counts those that say they cannot panic, and
+`@neverPanics(trusted)` the libraries' functions whose body claims it (§32.6). The runtime's lines are to the nearest thousand, so that a line
 added there is not an edit here. The table counts code, not risk: one block may be a line or a page.
 
 ## 4. Known holes
@@ -137,6 +139,9 @@ passes.
 
 - **A wrong `@effects` on an `extern` function** makes the effect check accept what the context forbids, silently
   (`type-system.md` §32.4).
+- **A wrong `@neverPanics(trusted)`, or a wrong `@neverPanics` on an `extern` function,** makes `@neverPanics` promise
+  what does not hold (`type-system.md` §32.6). The program then panics where it said it could not; its checks are all
+  still there.
 - **Deadlock** is possible in safe code (`type-system.md` §32.4).
 - **A path dependency has no hash** (`tooling.md` §4.3): it is whatever is in the directory when the build runs.
 - **A lock written before ADR 0435 does not cover all of a dependency's C** (`tooling.md` §4.3): its `hash` is of the

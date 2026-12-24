@@ -9,67 +9,82 @@ public interface OrderKey<K> {
 }
 
 impl OrderKey<u8> for u8 {
+    @neverPanics
     fn compareKey(borrow this, other: borrow u8) -> i32 => if (this < other) -1 else if (this > other) 1 else 0;
 }
 
 impl OrderKey<u16> for u16 {
+    @neverPanics
     fn compareKey(borrow this, other: borrow u16) -> i32 => if (this < other) -1 else if (this > other) 1 else 0;
 }
 
 impl OrderKey<u32> for u32 {
+    @neverPanics
     fn compareKey(borrow this, other: borrow u32) -> i32 => if (this < other) -1 else if (this > other) 1 else 0;
 }
 
 impl OrderKey<u64> for u64 {
+    @neverPanics
     fn compareKey(borrow this, other: borrow u64) -> i32 => if (this < other) -1 else if (this > other) 1 else 0;
 }
 
 impl OrderKey<usize> for usize {
+    @neverPanics
     fn compareKey(borrow this, other: borrow usize) -> i32 => if (this < other) -1 else if (this > other) 1 else 0;
 }
 
 impl OrderKey<i8> for i8 {
+    @neverPanics
     fn compareKey(borrow this, other: borrow i8) -> i32 => if (this < other) -1 else if (this > other) 1 else 0;
 }
 
 impl OrderKey<i16> for i16 {
+    @neverPanics
     fn compareKey(borrow this, other: borrow i16) -> i32 => if (this < other) -1 else if (this > other) 1 else 0;
 }
 
 impl OrderKey<i32> for i32 {
+    @neverPanics
     fn compareKey(borrow this, other: borrow i32) -> i32 => if (this < other) -1 else if (this > other) 1 else 0;
 }
 
 impl OrderKey<i64> for i64 {
+    @neverPanics
     fn compareKey(borrow this, other: borrow i64) -> i32 => if (this < other) -1 else if (this > other) 1 else 0;
 }
 
 impl OrderKey<isize> for isize {
+    @neverPanics
     fn compareKey(borrow this, other: borrow isize) -> i32 => if (this < other) -1 else if (this > other) 1 else 0;
 }
 
 impl OrderKey<bool> for bool {
     /// `false` before `true`.
+    @neverPanics
     fn compareKey(borrow this, other: borrow bool) -> i32 => if (this == other) 0 else if (this) 1 else -1;
 }
 
 impl OrderKey<String> for String {
     /// Bytewise (UTF-8, so code point order), a prefix before the longer text.
+    @neverPanics
     fn compareKey(borrow this, other: borrow String) -> i32 => orderBytes(this.view().bytes(), other.view().bytes());
 }
 
 impl OrderKey<Vector<u8>> for Vector<u8> {
     /// Bytewise, a prefix before the longer vector.
+    @neverPanics
     fn compareKey(borrow this, other: borrow Vector<u8>) -> i32 => orderBytes(this.view(), other.view());
 }
 
 impl OrderKey<ByteString> for ByteString {
     /// Bytewise, a prefix before the longer text (ADR 0231).
+    @neverPanics
     fn compareKey(borrow this, other: borrow ByteString) -> i32 => this.view().compare(other.view());
 }
 
 /// `a.compareKey(b)`: what a derived `compareKey` does for each field (ADR 0087 §2.3). A field type without an
 /// `OrderKey` is N0268 at the `@derive`.
+@neverPanics
 public fn deriveCompare<K: OrderKey<K>>(a: borrow K, b: borrow K) -> i32 => a.compareKey(b);
 
 /// The bytewise order of `a` and `b`, a prefix first.
@@ -162,6 +177,7 @@ public struct OrderedMap<K: OrderKey<K>, V> {
     version: u64;
 
     /// An empty map. It allocates nothing until the first put.
+    @neverPanics
     public fn create() -> OrderedMap<K, V> => OrderedMap {
         nodes: Vector<OrderedNode<K, V>>.create(),
         root: 0,
@@ -172,9 +188,11 @@ public struct OrderedMap<K: OrderKey<K>, V> {
     };
 
     /// How many entries.
+    @neverPanics
     public fn length(borrow this) -> usize => this.count;
 
     /// Whether there are none.
+    @neverPanics
     public fn isEmpty(borrow this) -> bool => this.count == 0;
 
     // The most entries a node holds (2B − 1, B = 16), the fewest a node holds (B − 1) other than the root and the
@@ -217,6 +235,9 @@ public struct OrderedMap<K: OrderKey<K>, V> {
     }
 
     /// Where `key` is, if it is there.
+    /// Never panics: a node that is not a leaf has one child more than it has keys and `lowerBound` gives at most their
+    /// number, whatever `compareKey` answers, so each step is to a node that is there.
+    @neverPanics(trusted)
     fn find(borrow this, key: borrow K) -> OrderedCursor? {
         if (this.count == 0) {
             return null;
@@ -236,18 +257,23 @@ public struct OrderedMap<K: OrderKey<K>, V> {
     }
 
     /// The value of `key`, if it is there.
+    /// Never panics: `find` gives the place of an entry that is there.
+    @neverPanics(trusted)
     public fn get(borrow this, key: borrow K) -> borrow(this) V? {
         let at = this.find(key)?;
         return borrow this.nodes[at.node].values[at.slot];
     }
 
     /// The same, to change it. Changing a value does not change the map's version.
+    /// Never panics: `find` gives the place of an entry that is there.
+    @neverPanics(trusted)
     public fn getMut(borrow mut this, key: borrow K) -> borrow mut(this) V? {
         let at = this.find(key)?;
         return borrow mut this.nodes[at.node].values[at.slot];
     }
 
     /// Whether `key` is there.
+    @neverPanics
     public fn contains(borrow this, key: borrow K) -> bool => this.find(key) != null;
 
     /// A new free node, its vectors allocated.
@@ -330,7 +356,7 @@ public struct OrderedMap<K: OrderKey<K>, V> {
             let slot = this.lowerBound(node, borrow key, mut found);
             if (found) {
                 orderedExchange(mut this.nodes[node].values, slot, value);
-                this.version += 1;
+                this.version = this.version.wrappingAdd(1);
                 return Ok(this.nodes[node].values.pop());
             }
             if (slot != this.nodes[node].keys.length) {
@@ -386,7 +412,7 @@ public struct OrderedMap<K: OrderKey<K>, V> {
             node = this.nodes[node].children[slot];
         }
         this.count += 1;
-        this.version += 1;
+        this.version = this.version.wrappingAdd(1);
         return Ok(null);
     }
 
@@ -535,7 +561,7 @@ public struct OrderedMap<K: OrderKey<K>, V> {
                 orderedToEnd(mut this.nodes[node].values, slot);
                 let value = this.nodes[node].values.pop();
                 this.count -= 1;
-                this.version += 1;
+                this.version = this.version.wrappingAdd(1);
                 return value;
             }
             if (found) {
@@ -544,13 +570,13 @@ public struct OrderedMap<K: OrderKey<K>, V> {
                 if (this.nodes[left].keys.length > fewest) {
                     let value = this.replaceWithLast(left, node, slot);
                     this.count -= 1;
-                    this.version += 1;
+                    this.version = this.version.wrappingAdd(1);
                     return value;
                 }
                 if (this.nodes[right].keys.length > fewest) {
                     let value = this.replaceWithFirst(right, node, slot);
                     this.count -= 1;
-                    this.version += 1;
+                    this.version = this.version.wrappingAdd(1);
                     return value;
                 }
                 this.merge(node, slot); // the key moves down into `left`
@@ -562,13 +588,14 @@ public struct OrderedMap<K: OrderKey<K>, V> {
     }
 
     /// Takes every entry out and frees the nodes.
+    @neverPanics
     public fn clear(borrow mut this) {
         this.nodes.clear();
         this.root = 0;
         this.free = null;
         this.spare = 0;
         this.count = 0;
-        this.version += 1;
+        this.version = this.version.wrappingAdd(1);
     }
 
     /// Panics if `at` was made before the map last changed.
@@ -612,6 +639,8 @@ public struct OrderedMap<K: OrderKey<K>, V> {
     }
 
     /// The least entry, or null if the map is empty.
+    /// Never panics: the map has an entry, so its root is there, and a node that is not a leaf has a child.
+    @neverPanics(trusted)
     public fn first(borrow this) -> OrderedCursor? {
         if (this.count == 0) {
             return null;
@@ -620,6 +649,9 @@ public struct OrderedMap<K: OrderKey<K>, V> {
     }
 
     /// The greatest entry, or null if the map is empty.
+    /// Never panics: the map has an entry, so its root is there; a node that is not a leaf has a child, and a leaf of a
+    /// map that is not empty has a key.
+    @neverPanics(trusted)
     public fn last(borrow this) -> OrderedCursor? {
         if (this.count == 0) {
             return null;
@@ -629,6 +661,8 @@ public struct OrderedMap<K: OrderKey<K>, V> {
     }
 
     /// The first entry whose key is not before `key`, or null if there is none.
+    /// Never panics: as for `find`.
+    @neverPanics(trusted)
     public fn seek(borrow this, key: borrow K) -> OrderedCursor? {
         if (this.count == 0) {
             return null;
@@ -652,6 +686,8 @@ public struct OrderedMap<K: OrderKey<K>, V> {
     }
 
     /// The first entry whose key comes after `key`, or null if there is none.
+    /// Never panics: as for `find`: `upperBound` too gives at most the number of keys.
+    @neverPanics(trusted)
     public fn seekAfter(borrow this, key: borrow K) -> OrderedCursor? {
         if (this.count == 0) {
             return null;

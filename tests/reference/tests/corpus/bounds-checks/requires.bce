@@ -1,0 +1,7 @@
+bounds-checks/requires.cee:6:14: removed
+bounds-checks/requires.cee:11:14: kept
+bounds-checks/requires.cee:11:28: kept
+bounds-checks/requires.cee:18:18: kept
+bounds-checks/requires.cee:22:21: kept
+bounds-checks/requires.cee:23:14: removed
+bounds-checks/requires.cee:27:14: kept

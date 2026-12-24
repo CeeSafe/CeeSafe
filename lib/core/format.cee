@@ -11,6 +11,7 @@ public struct TextWriter<region r> {
     private asked: usize; // bytes asked for, written or not
 
     /// A writer at the start of `buffer`, which it empties (a zero first byte, if it has one).
+    @neverPanics
     public fn create(buffer: SliceMut<r, u8>) -> TextWriter<r> {
         if (buffer.length > 0) {
             buffer[0] = 0;
@@ -19,6 +20,8 @@ public struct TextWriter<region r> {
     }
 
     /// Appends one byte.
+    /// Never panics: `used` is below the length where it is an index, and `used` + 1 is too: that is compared first.
+    @neverPanics(trusted)
     public fn byte(borrow mut this, b: u8) {
         this.asked = this.asked.wrappingAdd(1);
         if (this.used + 1 < this.buffer.length) {
@@ -29,6 +32,7 @@ public struct TextWriter<region r> {
     }
 
     /// Appends bytes.
+    @neverPanics
     public fn bytes(borrow mut this, data: Slice<u8>) {
         for (b in data) {
             this.byte(b);
@@ -36,11 +40,14 @@ public struct TextWriter<region r> {
     }
 
     /// Appends text.
+    @neverPanics
     public fn text(borrow mut this, s: StringView) {
         this.bytes(s.bytes());
     }
 
     /// Appends an unsigned integer in decimal.
+    /// Never panics: a u64 has at most 20 decimal digits.
+    @neverPanics(trusted)
     public fn decimal(borrow mut this, value: u64) {
         var digits: [u8; 20] = [0; 20];
         var count: usize = 0;
@@ -60,6 +67,7 @@ public struct TextWriter<region r> {
     }
 
     /// Appends a signed integer in decimal, with a `-` if it is negative.
+    @neverPanics
     public fn signed(borrow mut this, value: i64) {
         if (value < 0) {
             this.byte(45);
@@ -72,6 +80,8 @@ public struct TextWriter<region r> {
 
     /// Appends an unsigned integer in lowercase hexadecimal, with at least `width` digits (zeros before it), as
     /// `%0*llx`; no `0x`.
+    /// Never panics: a u64 has at most 16 hexadecimal digits.
+    @neverPanics(trusted)
     public fn hex(borrow mut this, value: u64, width: u32) {
         var digits: [u8; 16] = [0; 16];
         var count: usize = 0;
@@ -97,19 +107,25 @@ public struct TextWriter<region r> {
     }
 
     /// The bytes written, without the terminating zero.
+    /// Never panics: `used` is at most the buffer's length: `byte` alone moves it, over a byte that is there.
+    @neverPanics(trusted)
     public fn written(borrow this) -> Slice<u8> => this.buffer[..this.used];
 
     /// How many bytes were written (at most the buffer's length less one).
+    @neverPanics
     public fn length(borrow this) -> usize => this.used;
 
     /// How many bytes were asked for: more than `length()` when the text was cut, as `snprintf`'s result.
+    @neverPanics
     public fn wanted(borrow this) -> usize => this.asked;
 
     /// Whether some text did not fit.
+    @neverPanics
     public fn truncated(borrow this) -> bool => this.asked > this.used;
 
     /// The text as a zero-terminated C string, valid while the writer's buffer is. An empty buffer, which can hold no
     /// terminator, gives an empty string that is not in it.
+    @neverPanics
     public fn cText(borrow this) -> *CChar {
         if (this.buffer.length == 0) {
             return "\0".ptr as *CChar;
@@ -127,6 +143,8 @@ public enum TextAlign { Left, Right, Center }
 /// `{:.3}` and `{:>8}` write. Each appends to a byte vector; static functions, the struct is never made.
 public struct Formatted {
     /// `value` in hexadecimal, at least `minWidth` digits (zeros before it), uppercase when `upper`; no `0x`.
+    /// Never panics: a u64 has at most 16 hexadecimal digits.
+    @neverPanics(trusted)
     public fn hex(out: borrow mut Vector<u8>, value: u64, minWidth: u32, upper: bool) -> Result<void, AllocError> {
         var digits = [0u8; 16];
         var count: usize = 0;
@@ -144,6 +162,8 @@ public struct Formatted {
     }
 
     /// `value` in octal; no `0o`.
+    /// Never panics: a u64 has at most 22 octal digits.
+    @neverPanics(trusted)
     public fn octal(out: borrow mut Vector<u8>, value: u64) -> Result<void, AllocError> {
         var digits = [0u8; 22];
         var count: usize = 0;
@@ -177,6 +197,9 @@ public struct Formatted {
     /// `value` in decimal with exactly `digits` digits after the point (none, and no point, for 0), rounded half to
     /// even on its exact binary value, as Rust's `{:.N}` and C's `%.Nf` round; `NaN`, `inf` and `-inf` as Rust writes
     /// them. A negative zero keeps its sign.
+    /// Never panics: a finite f64 is m·2^e with m below 2^53 and e from -1074 to 971, so its exact value has at most
+    /// 1,075 decimal digits: `d` has room for them, a carry and the zeros before the point, and no product passes 2^35.
+    @neverPanics(trusted)
     public fn fixed(out: borrow mut Vector<u8>, value: f64, digits: u32) -> Result<void, AllocError> {
         let bits = value.bits();
         let negative = (bits >> 63) != 0;
@@ -398,11 +421,14 @@ public interface AppendFormatted {
 }
 
 impl AppendFormatted for Vector<u8> {
+    @neverPanics
     fn appendHex(borrow mut this, value: u64, minWidth: u32, upper: bool) -> Result<void, AllocError> =>
         Formatted.hex(this, value, minWidth, upper);
 
+    @neverPanics
     fn appendOctal(borrow mut this, value: u64) -> Result<void, AllocError> => Formatted.octal(this, value);
 
+    @neverPanics
     fn appendFixed(borrow mut this, value: f64, digits: u32) -> Result<void, AllocError> =>
         Formatted.fixed(this, value, digits);
 
@@ -426,6 +452,7 @@ public interface AppendDecimal {
 }
 
 impl AppendDecimal for Vector<u8> {
+    @neverPanics
     fn appendNumber(borrow mut this, value: i64) -> Result<void, AllocError> {
         var digits = [0u8; 24];
         var w = TextWriter.create(mut digits[..]);
@@ -433,6 +460,7 @@ impl AppendDecimal for Vector<u8> {
         return this.extend(w.written());
     }
 
+    @neverPanics
     fn appendUnsigned(borrow mut this, value: u64) -> Result<void, AllocError> {
         var digits = [0u8; 24];
         var w = TextWriter.create(mut digits[..]);
@@ -454,6 +482,8 @@ public interface AppendText {
 }
 
 impl AppendText for Vector<u8> {
+    /// Never panics: `c` is a scalar value here, which `encode` asks for, and its UTF-8 is at most 4 bytes.
+    @neverPanics(trusted)
     fn appendChar(borrow mut this, c: u32) -> Result<bool, AllocError> {
         if (c >= 0x110000 || (c >= 0xD800 && c <= 0xDFFF)) {
             return Ok(false);
@@ -464,6 +494,7 @@ impl AppendText for Vector<u8> {
         return Ok(true);
     }
 
+    @neverPanics
     fn appendUtf8(borrow mut this, bytes: Slice<u8>) -> Result<bool, AllocError> {
         if (StringView.fromUtf8(bytes) == null) {
             return Ok(false);

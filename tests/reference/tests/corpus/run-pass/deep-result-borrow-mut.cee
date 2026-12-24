@@ -1,0 +1,60 @@
+// What stays accepted beside a `borrow mut` field (type-system.md §25.6; issue 76): a result tied to the holder, and a
+// deep result of what a shared reference refers to, also of one that is reached through a `borrow mut`.
+struct View<region r> {
+    list: borrow(r) Vector<u64>;
+}
+
+struct Holder<region r> {
+    list: borrow mut(r) Vector<u64>;
+
+    fn peek(borrow this) -> borrow Vector<u64> => this.list;
+
+    fn change(borrow mut this) -> borrow mut Vector<u64> => this.list;
+
+    fn slice(borrow this) -> Slice<u64> => this.list[..];
+}
+
+struct Editor<region r, region v> {
+    view: borrow mut(v) View<r>;
+
+    fn list(borrow this) -> borrow(r) Vector<u64> => this.view.list;
+
+    fn slice(borrow this) -> Slice<r, u64> => this.view.list[..];
+
+    fn turn(borrow mut this, other: borrow(r) Vector<u64>) {
+        this.view.list = other;
+    }
+}
+
+struct Reader<region r, region h> {
+    holder: borrow(h) Holder<r>;
+
+    fn list(borrow this) -> borrow(r) Vector<u64> => this.holder.list;
+}
+
+fn main() {
+    var numbers = Vector<u64>.create();
+    numbers.push(3)!;
+    var more = Vector<u64>.create();
+    more.push(8)!;
+    {
+        var holder = Holder { list: borrow mut numbers };
+        holder.change().push(4)!;
+        Console.writeLine(holder.peek().length);
+        Console.writeLine(holder.slice()[1]);
+        let reader = Reader { holder: borrow holder };
+        Console.writeLine(reader.list()[0]);
+    }
+    var view = View { list: borrow numbers };
+    var editor = Editor { view: borrow mut view };
+    let list = editor.list();
+    let slice = editor.slice();
+    editor.turn(more); // `list` and `slice` point into `numbers`, which stays as it is
+    Console.writeLine(list[0] + slice[1]);
+    Console.writeLine(editor.list()[0]);
+}
+// expect-stdout: 2
+// expect-stdout: 4
+// expect-stdout: 3
+// expect-stdout: 7
+// expect-stdout: 8

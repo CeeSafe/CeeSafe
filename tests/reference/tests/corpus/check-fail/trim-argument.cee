@@ -1,0 +1,16 @@
+// `trim`, `trimStart` and `trimEnd` take nothing: an argument, of any type, is N0209, on text and on bytes. (The
+// compiler stopped with "index out of bounds": it took the one argument for a needle, as `startsWith` has.)
+fn main() {
+    let text = "//a/";
+    let _ = text.trim('/');                  // error[N0209]
+    let _ = text.trimStart('/');             // error[N0209]
+    let _ = text.trimEnd("/");               // error[N0209]
+    let _ = text.trimEnd("/", "/");          // error[N0209]
+    let _ = text.bytes().trim("/");          // error[N0209]
+    let _ = text.bytes().trimStart("/");     // error[N0209]
+    let _ = text.bytes().trimEnd('/' as u8); // error[N0209]
+    let owned = String.from("//a/")!;
+    let _ = owned.trimStart("/"); // error[N0209]
+    var bytes = Vector<u8>.create();
+    let _ = bytes.trimEnd("/"); // error[N0209]
+}

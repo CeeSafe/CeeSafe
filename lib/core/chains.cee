@@ -10,28 +10,35 @@ public struct Chain<T, I: Iterator<T>> {
     inner: I;
 
     /// A chain over any iterator: `Chain.of(text.split(","))`.
+    @neverPanics
     public fn of(it: I) -> Chain<T, I> => Chain { inner: it };
 
     /// `f(x)` for each value.
+    @neverPanics
     public fn map<region r, U>(this, f: borrow(r) fn(T) -> U) -> Chain<U, Mapped<r, T, U, I>> =>
         Chain { inner: Mapped { inner: this.inner, f: f } };
 
     /// The first `n` values.
+    @neverPanics
     public fn take(this, n: usize) -> Chain<T, Taken<T, I>> => Chain { inner: Taken { inner: this.inner, left: n } };
 
     /// The values after the first `n`.
+    @neverPanics
     public fn skip(this, n: usize) -> Chain<T, Skipped<T, I>> =>
         Chain { inner: Skipped { inner: this.inner, left: n } };
 
     /// Each value with its position, from 0.
+    @neverPanics
     public fn enumerate(this) -> Chain<Indexed<T>, Enumerated<T, I>> =>
         Chain { inner: Enumerated { inner: this.inner, at: 0 } };
 
     /// Each value with the value of `other` in the same position, until either ends.
+    @neverPanics
     public fn zip<U, J: Iterator<U>>(this, other: J) -> Chain<Paired<T, U>, Zipped<T, U, I, J>> =>
         Chain { inner: Zipped { first: this.inner, second: other } };
 
     /// The values, in a new vector.
+    @neverPanics
     public fn collect(this) -> Result<Vector<T>, AllocError> {
         var out = Vector<T>.create();
         var it = this.inner;
@@ -71,6 +78,7 @@ public struct Chain<T, I: Iterator<T>> {
 }
 
 impl<T, I: Iterator<T>> Iterator<T> for Chain<T, I> {
+    @neverPanics
     fn next(borrow mut this) -> T? => this.inner.next();
 }
 
@@ -78,14 +86,17 @@ impl<T, I: Iterator<T>> Iterator<T> for Chain<T, I> {
 /// number), since the test takes one and the chain still has it.
 impl<T: Copy, I: Iterator<T>> Chain<T, I> {
     /// The values that pass `keep`.
+    @neverPanics
     public fn filter<region r>(this, keep: borrow(r) fn(T) -> bool) -> Chain<T, Filtered<r, T, I>> =>
         Chain { inner: Filtered { inner: this.inner, keep: keep } };
 
     /// The values until the first that fails `keep`.
+    @neverPanics
     public fn takeWhile<region r>(this, keep: borrow(r) fn(T) -> bool) -> Chain<T, TakenWhile<r, T, I>> =>
         Chain { inner: TakenWhile { inner: this.inner, keep: keep, done: false } };
 
     /// The values from the first that fails `skip` on.
+    @neverPanics
     public fn skipWhile<region r>(this, skip: borrow(r) fn(T) -> bool) -> Chain<T, SkippedWhile<r, T, I>> =>
         Chain { inner: SkippedWhile { inner: this.inner, skip: skip, started: false } };
 
@@ -141,6 +152,7 @@ impl<T: Copy, I: Iterator<T>> Chain<T, I> {
 impl<T: Number<T> + Copy, I: Iterator<T>> Chain<T, I> {
     /// The values added, left to right, from zero: `zero()` for an empty chain. An integer sum that overflows panics,
     /// as `+` does.
+    @neverPanics
     public fn sum(this) -> T {
         var total = T.zero();
         var it = this.inner;
@@ -151,6 +163,7 @@ impl<T: Number<T> + Copy, I: Iterator<T>> Chain<T, I> {
     }
 
     /// The first of the smallest values, or null for an empty chain.
+    @neverPanics
     public fn min(this) -> T? {
         var best: T? = null;
         var it = this.inner;
@@ -167,6 +180,7 @@ impl<T: Number<T> + Copy, I: Iterator<T>> Chain<T, I> {
     }
 
     /// The first of the largest values, or null for an empty chain.
+    @neverPanics
     public fn max(this) -> T? {
         var best: T? = null;
         var it = this.inner;
@@ -197,74 +211,100 @@ public interface Number<T> {
 }
 
 impl Number<i8> for i8 {
+    @neverPanics
     fn zero() -> i8 => 0;
     fn plus(this, other: i8) -> i8 => this + other;
+    @neverPanics
     fn less(this, other: i8) -> bool => this < other;
 }
 
 impl Number<i16> for i16 {
+    @neverPanics
     fn zero() -> i16 => 0;
     fn plus(this, other: i16) -> i16 => this + other;
+    @neverPanics
     fn less(this, other: i16) -> bool => this < other;
 }
 
 impl Number<i32> for i32 {
+    @neverPanics
     fn zero() -> i32 => 0;
     fn plus(this, other: i32) -> i32 => this + other;
+    @neverPanics
     fn less(this, other: i32) -> bool => this < other;
 }
 
 impl Number<i64> for i64 {
+    @neverPanics
     fn zero() -> i64 => 0;
     fn plus(this, other: i64) -> i64 => this + other;
+    @neverPanics
     fn less(this, other: i64) -> bool => this < other;
 }
 
 impl Number<isize> for isize {
+    @neverPanics
     fn zero() -> isize => 0;
     fn plus(this, other: isize) -> isize => this + other;
+    @neverPanics
     fn less(this, other: isize) -> bool => this < other;
 }
 
 impl Number<u8> for u8 {
+    @neverPanics
     fn zero() -> u8 => 0;
     fn plus(this, other: u8) -> u8 => this + other;
+    @neverPanics
     fn less(this, other: u8) -> bool => this < other;
 }
 
 impl Number<u16> for u16 {
+    @neverPanics
     fn zero() -> u16 => 0;
     fn plus(this, other: u16) -> u16 => this + other;
+    @neverPanics
     fn less(this, other: u16) -> bool => this < other;
 }
 
 impl Number<u32> for u32 {
+    @neverPanics
     fn zero() -> u32 => 0;
     fn plus(this, other: u32) -> u32 => this + other;
+    @neverPanics
     fn less(this, other: u32) -> bool => this < other;
 }
 
 impl Number<u64> for u64 {
+    @neverPanics
     fn zero() -> u64 => 0;
     fn plus(this, other: u64) -> u64 => this + other;
+    @neverPanics
     fn less(this, other: u64) -> bool => this < other;
 }
 
 impl Number<usize> for usize {
+    @neverPanics
     fn zero() -> usize => 0;
     fn plus(this, other: usize) -> usize => this + other;
+    @neverPanics
     fn less(this, other: usize) -> bool => this < other;
 }
 
 impl Number<f32> for f32 {
+    @neverPanics
     fn zero() -> f32 => 0.0;
+    @neverPanics
     fn plus(this, other: f32) -> f32 => this + other;
+    @neverPanics
     fn less(this, other: f32) -> bool => this < other;
 }
 
 impl Number<f64> for f64 {
+    @neverPanics
     fn zero() -> f64 => 0.0;
+    @neverPanics
     fn plus(this, other: f64) -> f64 => this + other;
+    @neverPanics
     fn less(this, other: f64) -> bool => this < other;
 }
 
@@ -474,11 +514,13 @@ impl<region r, T: Copy> Iterator<T> for SliceValues<r, T> {
 /// `s.iter()` is `SliceIteration<T>.iter(s)`: the struct's region ties the chain to the slice; it has no fields and is
 /// never made.
 public struct SliceIteration<region r, T> {
+    @neverPanics
     public fn iter(s: Slice<r, T>) -> Chain<borrow(r) T, SliceItems<r, T>> =>
         Chain { inner: SliceItems { items: s, at: 0 } };
 }
 
 /// `s.values()` is `SliceValueIteration<T>.values(s)`, for Copy elements.
 public struct SliceValueIteration<region r, T: Copy> {
+    @neverPanics
     public fn values(s: Slice<r, T>) -> Chain<T, SliceValues<r, T>> => Chain { inner: SliceValues { items: s, at: 0 } };
 }

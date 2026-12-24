@@ -11,20 +11,25 @@ public struct RawCell<T> {
     private value: T;
 
     /// A cell holding `value`.
+    @neverPanics
     public fn create(value: T) -> RawCell<T> => RawCell { value: value };
 
     /// `create`, as a static initialiser when `value` is one (type-system.md §39.4).
     @constant
+    @neverPanics
     public fn constant(value: T) -> RawCell<T> => RawCell { value: value };
 
     /// The contents' address: safe to take, `unsafe` to use. Unsafe code must not make two live `borrow mut T` from
     /// it, nor write while a `borrow T` it made is live (unsafe.md §2).
+    @neverPanics
     public fn pointer(borrow this) -> *mut T => borrow this.value as *T as *mut T;
 
     /// The contents, for as long as the cell is borrowed exclusively: no other loan of it can be live.
+    @neverPanics
     public fn getMut(borrow mut this) -> borrow mut T => borrow mut this.value;
 
     /// The contents, the cell consumed.
+    @neverPanics
     public fn intoInner(this) -> T => this.value;
 }
 
@@ -35,20 +40,24 @@ public struct Cell<T: Copy> {
     private raw: RawCell<T>;
 
     /// A cell holding `value`.
+    @neverPanics
     public fn create(value: T) -> Cell<T> => Cell { raw: RawCell<T>.create(value) };
 
     /// A copy of the contents.
     /// Safety: no reference to the contents is ever lent, so nothing writes them during the read; `T` is Copy.
+    @neverPanics
     public fn get(borrow this) -> T => unsafe { this.raw.pointer().read() };
 
     /// Stores `value`; the old contents need no drop (`T` is Copy), so no user code runs.
     /// Safety: as get; nothing reads the contents during the write.
+    @neverPanics
     public fn set(borrow this, value: T) {
         unsafe { this.raw.pointer().write(value); }
     }
 
     /// Stores `value` and returns the old contents.
     /// Safety: as set.
+    @neverPanics
     public fn replace(borrow this, value: T) -> T {
         let p = this.raw.pointer();
         let old = unsafe { p.read() };
@@ -57,9 +66,11 @@ public struct Cell<T: Copy> {
     }
 
     /// The contents, for as long as the cell is borrowed exclusively.
+    @neverPanics
     public fn getMut(borrow mut this) -> borrow mut T => this.raw.getMut();
 
     /// The contents, the cell consumed.
+    @neverPanics
     public fn intoInner(this) -> T => this.raw.intoInner();
 }
 
@@ -71,6 +82,7 @@ public struct RefCell<T> {
     private raw: RawCell<T>;
 
     /// A cell holding `value`, free.
+    @neverPanics
     public fn create(value: T) -> RefCell<T> => RefCell { state: Cell<isize>.create(0), raw: RawCell<T>.create(value) };
 
     /// Shared access until the guard is dropped; panics while a `write` guard is live.
@@ -84,9 +96,10 @@ public struct RefCell<T> {
     }
 
     /// As read, or null while a `write` guard is live.
+    @neverPanics
     public fn tryRead(borrow this) -> CellRef<T>? {
         let state = this.state.get();
-        if (state < 0 || state == 0x7FFFFFFF) {
+        if (state < 0 || state >= 0x7FFFFFFF) {
             return null;
         }
         this.state.set(state + 1);
@@ -103,6 +116,7 @@ public struct RefCell<T> {
     }
 
     /// As write, or null while any guard is live.
+    @neverPanics
     public fn tryWrite(borrow this) -> CellRefMut<T>? {
         if (this.state.get() != 0) {
             return null;
@@ -125,9 +139,11 @@ public struct RefCell<T> {
     }
 
     /// The contents, for as long as the cell is borrowed exclusively: no guard can be live.
+    @neverPanics
     public fn getMut(borrow mut this) -> borrow mut T => this.raw.getMut();
 
     /// The contents, the cell consumed.
+    @neverPanics
     public fn intoInner(this) -> T => this.raw.intoInner();
 
     /// The contents as a shared reference, for a guard.
@@ -135,6 +151,8 @@ public struct RefCell<T> {
     fn shared(borrow this) -> borrow T => unsafe { Ptr.toBorrow(this.raw.pointer() as *T) };
 
     /// A `read` guard's drop.
+    /// Never panics: the guard being dropped is one of those `state` counts, so it is at least 1.
+    @neverPanics(trusted)
     fn releaseRead(borrow this) {
         this.state.set(this.state.get() - 1);
     }
@@ -156,8 +174,10 @@ public struct CellRef<region r, T> {
     private cell: borrow(r) RefCell<T>;
 
     /// The contents, for as long as the guard is borrowed.
+    @neverPanics
     public fn data(borrow this) -> borrow T => this.cell.shared();
 
+    @neverPanics
     drop {
         this.cell.releaseRead();
     }
@@ -171,8 +191,10 @@ public struct CellRefMut<region r, T> {
     /// Safety: the guard set the state to -1, so no other guard is live and none can be made while it is; the loan
     /// ends before the guard's drop gives the access back (a RawCell's contents may change while the cell is
     /// shared, type-system.md §41.1).
+    @neverPanics
     public fn data(borrow mut this) -> borrow mut T => unsafe { Ptr.toBorrowMut(this.cell.raw.pointer()) };
 
+    @neverPanics
     drop {
         this.cell.releaseWrite();
     }
@@ -187,9 +209,11 @@ public struct OnceCell<T> {
     private raw: RawCell<T?>;
 
     /// An empty cell.
+    @neverPanics
     public fn create() -> OnceCell<T> => OnceCell { state: Cell<u8>.create(0), raw: RawCell<T?>.create(null) };
 
     /// The value, or null while the cell is empty.
+    @neverPanics
     public fn get(borrow this) -> borrow T? {
         if (this.state.get() != 2) {
             return null;
@@ -242,6 +266,7 @@ public struct OnceCell<T> {
 
     /// Stores `value` in an empty cell. A cell that is full, or whose initialiser is running, gives the value back.
     /// Safety: as getOrInit.
+    @neverPanics
     public fn set(borrow this, value: T) -> Result<void, T> {
         if (this.state.get() != 0) {
             return Err(value);
@@ -252,10 +277,12 @@ public struct OnceCell<T> {
     }
 
     /// The value, for as long as the cell is borrowed exclusively; null while the cell is empty.
+    @neverPanics
     public fn getMut(borrow mut this) -> (borrow mut T)? => this.raw.getMut().asBorrowMut();
 
     /// The value, leaving the cell empty: no reference to it can be live while the cell is borrowed exclusively.
     /// Safety: the contents are read out and null written in their place, so they have one owner.
+    @neverPanics
     public fn take(borrow mut this) -> T? {
         let p = this.raw.pointer();
         let old = unsafe { p.read() };
@@ -265,6 +292,7 @@ public struct OnceCell<T> {
     }
 
     /// The value, the cell consumed.
+    @neverPanics
     public fn intoInner(this) -> T? => this.raw.intoInner();
 
     /// The contents as a shared reference.

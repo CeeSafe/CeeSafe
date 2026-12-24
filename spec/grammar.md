@@ -63,6 +63,11 @@ function, field, parameter, local or loop variable (`schema.drop("users")`, `que
 `column.using(e)`, `let own = 1;`). After `struct`, `enum`, `interface`, `type` and `namespace` they stay keywords,
 so no item is named by them (N0100). The other keywords stay reserved.
 
+`requires` and `ensures` (ADR 0440) are **contextual** too: each begins a clause only between a function's result type
+(or its parameters) and its body, where `(` follows it. `result` and `old` are no keywords at all: they have a meaning
+in an `ensures` (type-system.md §44.2). `invariant` begins a member of a struct where `(` follows it, as a field's name
+has a `:` there. Everywhere else all five are identifiers.
+
 `class` (ADR 0195 §2.3) is **contextual** too: at the start of an item, followed by an identifier (`class Foo { … }`),
 it is N0101 "CeeSafe has no classes: declare a 'struct' (behind 'Box' for a value with identity; language-spec.md
 Ex4)"; everywhere else it is an identifier, so `class: StorageClass` is a field and `class` a parameter or local.
@@ -193,8 +198,8 @@ InterfaceDecl = 'interface' Identifier TypeParams? (':' Type ('+' Type)*)? '{' (
                                             (* M6b; §21; supertraits: ADR 0086 §2.6 *)
 InterfaceConst = 'const' Identifier ':' Type ('=' Expr)? ';'   (* ADR 0086 §2.4: the value is a default *)
 AssocTypeDecl = 'type' Identifier (':' Type ('+' Type)*)? ';'   (* ADR 0086 §2.5 *)
-MethodSig  = Attribute* 'fn' Identifier TypeParams? '(' ParamList? ')' ('->' Type)? (';' | FunctionBody)
-                                            (* attributes: M13 G2, `@effects`, §37.3; a FunctionBody is a default, ADR 0086 §2.1 *)
+MethodSig  = Attribute* 'fn' Identifier TypeParams? '(' ParamList? ')' ('->' Type)? Clause* (';' | FunctionBody)
+                                            (* attributes: M13 G2, `@effects`, `@neverPanics`, §37.3; a FunctionBody is a default, ADR 0086 §2.1 *)
 ImplDecl   = 'impl' TypeParams? Type 'for' Type '{' (Attribute* 'public'? FunctionDecl | ConstDecl | AssocTypeDef)* '}'
                                             (* M6b; §21; TypeParams: ADR 0054; attributes C7a; ConstDecl and
                                                AssocTypeDef: ADR 0086 §2.4, §2.5; `public` has no effect, and no other
@@ -219,16 +224,18 @@ EnumDecl   = 'enum' Identifier TypeParams? '{' (Variant (',' Variant)* ','?)? '}
 Variant    = ('@' 'from')? Identifier ('(' Type (',' Type)* ','? ')')?   (* `@from`: ADR 0075 §2.3 *)
 Visibility = 'public' | 'internal' | 'private'
 
-FunctionDecl = 'unsafe'? 'async'? 'fn' Identifier TypeParams? '(' ParamList? ')' ('->' Type)? FunctionBody
+FunctionDecl = 'unsafe'? 'async'? 'fn' Identifier TypeParams? '(' ParamList? ')' ('->' Type)? Clause* FunctionBody
                                             (* 'unsafe': M8a; 'async': L1, type-system.md §40, ADR 0031 *)
+Clause       = ('requires' | 'ensures') '(' Expr (',' Expr)? ')'   (* ADR 0440; type-system.md §44 *)
 ParamList    = (Receiver | Param) (',' Param)* ','?
 Receiver     = ('borrow' 'mut'?)? 'this'   (* M2a: by value; M2b: reference receivers *)
 Param        = Identifier ':' Type ('=' Expr)?   (* a default: ADR 0428, type-system.md §8 *)
 
 StructDecl   = 'struct' Identifier TypeParams? '{' Member* '}'          (* M2a; TypeParams M6a *)
-Member       = Visibility? FieldDecl | Attribute* Visibility? FunctionDecl | Attribute* DropBlock   (* method attributes: C7a, type-system.md §32; a drop block's: `@neverPanics`, §32.6 *)
+Member       = Visibility? FieldDecl | Attribute* Visibility? FunctionDecl | Attribute* DropBlock | Invariant   (* method attributes: C7a, type-system.md §32; a drop block's: `@neverPanics`, §32.6 *)
              | Visibility? ConstDecl                                (* ADR 0074 §2.7: an associated constant, type-system.md §10 *)
 DropBlock    = 'drop' Block                (* M2c *)
+Invariant    = 'invariant' '(' Expr (',' Expr)? ')' ';'   (* ADR 0440; type-system.md §44.6 *)
 FieldDecl    = Identifier ':' Type ';'
 FunctionBody = Block | '=>' Expr ';'
 
@@ -243,7 +250,7 @@ Type = QualifiedName
      | Type '?'                                (* M6c: optional; `borrow T?` is an optional reference *)
      | '(' Type ')'                            (* M11 (G6): `borrow (T?)` is a reference to an optional *)
      | Attribute* 'async'? 'fn' '(' (Type (',' Type)*)? ')' ('->' Type)?   (* M11 (G8a): a function value,
-                                               type-system.md §36.1; G8b′: `@effects(…)` before `fn`, §36.3;
+                                               type-system.md §36.1; G8b′: `@effects(…)`, `@neverPanics` before `fn`, §36.3;
                                                `@builder` in a parameter's type, §36.6 (ADR 0357); `async fn(…)`:
                                                an async function value, §36.1a (ADR 0375) *)
      | Identifier '<' GenericArg (',' GenericArg)* '>'   (* M6a: an instantiation of a generic struct or enum; also

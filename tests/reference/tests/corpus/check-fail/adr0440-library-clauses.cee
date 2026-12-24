@@ -1,0 +1,93 @@
+// lib/core's own clauses (ADR 0440 §12): what shows the index, the range or the split is asked of the caller, and shown by
+// the usual ways of writing the test. A clause of an interface's method, `truncate`'s, is not shown (§44.4).
+@neverPanics
+fn halves(s: Slice<u32>, mid: usize) -> usize {
+    if (mid > s.length) {
+        return 0;
+    }
+    let h = s.splitAt(mid);
+    return h.left.length;
+}
+
+@neverPanics
+fn halvesMut(s: SliceMut<u32>, mid: usize) -> usize {
+    if (mid <= s.length) {
+        let h = s.splitAtMut(mid);
+        return h.left.length;
+    }
+    return 0;
+}
+
+@neverPanics
+fn moved(s: SliceMut<u32>, from: usize, to: usize, count: usize) {
+    if (count <= s.length && from <= s.length - count && to <= s.length - count) {
+        s.copyWithin(from, to, count);
+    }
+}
+
+@neverPanics
+fn put(v: borrow mut Vector<u32>, at: usize) -> bool {
+    if (at > v.length) {
+        return false;
+    }
+    return v.insert(at, 7u32).isOk();
+}
+
+@neverPanics
+fn taken(v: borrow mut Vector<u32>, at: usize) -> u32 => if (at < v.length) v.remove(at) else 0;
+
+@neverPanics
+fn swapped(v: borrow mut Vector<u32>, at: usize) -> u32 => if (at < v.length) v.swapRemove(at) else 0;
+
+@neverPanics
+fn takenPast(v: borrow mut Vector<u32>, at: usize) -> u32 => if (at <= v.length) v.remove(at) else 0; // error[N0374]
+
+@neverPanics
+fn putPast(v: borrow mut Vector<u32>, at: usize) -> bool => v.insert(at, 1u32).isOk(); // error[N0374]
+
+@neverPanics
+fn read(s: Slice<u8>, at: usize) -> u32 => if (s.length >= 4 && at <= s.length - 4) s.readBE<u32>(at) else 0;
+
+@neverPanics
+fn readSum(s: Slice<u8>, at: usize) -> u32 => if (at < 100 && at + 4 <= s.length) s.readBE<u32>(at) else 0;
+
+@neverPanics
+fn readRest(s: Slice<u8>, at: usize) -> u32 => if (at <= s.length && s.length - at >= 4) s.readBE<u32>(at) else 0;
+
+@neverPanics
+fn readFirst(s: Slice<u8>) -> u32 => if (s.length >= 4) s.readLE<u32>(0) else 0;
+
+@neverPanics
+fn write(s: SliceMut<u8>, at: usize) {
+    if (s.length >= 8 && at <= s.length - 8) {
+        s.writeBE(at, 7u64);
+    }
+}
+
+@neverPanics
+fn readPast(s: Slice<u8>, at: usize) -> u32 => if (s.length >= 4 && at <= s.length - 3) s.readBE<u32>(at) else 0; // error[N0374]
+
+@neverPanics
+fn cut(s: borrow mut String, n: usize) {
+    if (s.canTruncate(n)) {
+        s.truncate(n); // error[N0374]
+    }
+}
+
+@neverPanics
+fn cutAny(s: borrow mut String, n: usize) {
+    s.truncate(n); // error[N0374]
+}
+
+fn main() {
+    var v = Vector<u32>.create();
+    for (i in 0u32..6) {
+        v.push(i)!;
+    }
+    Console.writeLine(put(mut v, 1));
+    Console.writeLine(taken(mut v, 0) + swapped(mut v, 2));
+    Console.writeLine(halves(v.view(), 2) + halvesMut(v.viewMut(), 3));
+    moved(v.viewMut(), 0, 1, 2);
+    Console.writeLine(takenPast(mut v, 0));
+    Console.writeLine(putPast(mut v, 1));
+}

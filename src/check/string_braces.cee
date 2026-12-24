@@ -12,6 +12,7 @@ struct BraceScope {
     names: Vector<u32>; // symbol ids
     constants: Vector<u32>;
     hasThis: bool;
+    merged: Vector<bool>; // by Ast.functions: a struct's method that an `impl S { … }` block gave it
 }
 
 /// N0400 for the root package's files; with `lintAll` (`check --all`), for every package's own files, each package
@@ -29,7 +30,16 @@ fn warnStringBraces(c: borrow mut Checker) -> Result<void, AllocError> {
 }
 
 fn warnStringBracesOf(c: borrow mut Checker, package: u32) -> Result<void, AllocError> {
-    var scope = BraceScope { names: Vector<u32>.create(), constants: Vector<u32>.create(), hasThis: false };
+    var scope = BraceScope {
+        names: Vector<u32>.create(),
+        constants: Vector<u32>.create(),
+        hasThis: false,
+        merged: Vector<bool>.create(),
+    };
+    scope.merged.resize(c.front.ast.functions.length, false)?;
+    for (m in c.methodFiles.view()) {
+        scope.merged[m.function as usize] = true;
+    }
     for (u in 0..c.front.ast.units.length) {
         if (isBraceFileOf(c, c.front.ast.units[u].file, package)) {
             let items = c.front.ast.units[u].items;
@@ -57,8 +67,18 @@ fn warnStringBracesOf(c: borrow mut Checker, package: u32) -> Result<void, Alloc
                 ItemKind.Function(f) => { braceFunction(c, mut scope, file, f)?; }
                 ItemKind.Struct(s) => {
                     let st = c.front.ast.structs[s as usize];
-                    braceFunctions(c, mut scope, file, st.functions)?;
+                    // MergeInherentImpls has added the methods of the struct's `impl S { … }` blocks: they are read at
+                    // their block, in its file, whose offsets theirs are.
+                    for (j in 0..st.functions.count) {
+                        let f = c.front.ast.at(st.functions, j);
+                        if (!scope.merged[f as usize]) {
+                            braceFunction(c, mut scope, file, f)?;
+                        }
+                    }
                     braceConstants(c, mut scope, file, st.constants)?;
+                    scope.hasThis = true;
+                    braceClauses(c, mut scope, file, st.invariants)?;
+                    scope.hasThis = false;
                     if (st.dropBlock != none()) {
                         scope.hasThis = true;
                         braceStmt(c, mut scope, file, st.dropBlock)?;
@@ -135,6 +155,22 @@ fn braceConstants(
     return Ok();
 }
 
+fn braceClauses(
+    c: borrow mut Checker,
+    scope: borrow mut BraceScope,
+    file: u32,
+    clauses: Range,
+) -> Result<void, AllocError> {
+    for (k in 0..clauses.count) {
+        let clause = c.front.ast.clauses[c.front.ast.at(clauses, k) as usize]; // ADR 0440
+        braceExpr(c, scope, file, clause.condition)?;
+        if (clause.message != none()) {
+            braceExpr(c, scope, file, clause.message)?;
+        }
+    }
+    return Ok();
+}
+
 fn braceFunction(c: borrow mut Checker, scope: borrow mut BraceScope, file: u32, f: u32) -> Result<void, AllocError> {
     let function = c.front.ast.functions[f as usize];
     if (function.isExtern) {
@@ -150,6 +186,7 @@ fn braceFunction(c: borrow mut Checker, scope: borrow mut BraceScope, file: u32,
         let p = c.front.ast.parameters[c.front.ast.at(function.parameters, k) as usize];
         scope.names.push(c.front.ast.idents[p.name as usize].symbol)?;
     }
+    braceClauses(c, scope, file, function.clauses)?;
     if (function.body != none()) {
         braceStmt(c, scope, file, function.body)?;
     }

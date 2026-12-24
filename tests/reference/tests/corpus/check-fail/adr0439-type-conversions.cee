@@ -1,0 +1,23 @@
+// ADR 0439 step 3, type-system.md §36.3: a value whose type does not have `@neverPanics` does not become one that has. Each
+// value of a type that has it is held to it, so it takes no claim.
+
+struct Route {
+    handler: @neverPanics fn(u32) -> u32;
+}
+
+fn run(f: borrow @neverPanics fn(u32) -> u32) -> u32 => f(1);
+
+fn convert(f: fn(u32) -> u32) -> Route => Route { handler: f }; // error[N0299]
+
+fn convertLent(f: borrow fn(u32) -> u32) -> u32 => run(f); // error[N0299]
+
+fn withArguments(f: @neverPanics(trusted) fn()) { // error[N0290]
+    f();
+}
+
+fn main() {
+    let plain = (n: u32) => n ^ 1;
+    let _ = run(plain); // error[N0299]
+    let loose: Box<dyn fn(u32) -> u32> = Box.create(move (n) => n ^ 1)!;
+    let strict: Box<dyn @neverPanics fn(u32) -> u32> = loose; // error[N0205]
+}

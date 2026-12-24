@@ -735,7 +735,7 @@ Normative for 2c. It implements `ownership.md` O1–O5 and R3. The NIR analyses 
 ### 14.1 Copy and move types (OD-7)
 - **Copy:** integers, floats, `bool`, raw pointers (§27), function values `fn(…)` (§36.1), `borrow T`, and the
   views `Slice<T>` and `StringView`. A struct is Copy iff it has no `drop` block, is not `@noncopy` (§28.1) and
-  every field is Copy. An enum is Copy iff every payload is (§15.1), an array iff its element is (§16.1), an
+  every field is Copy, and is not `@linear` (§14.8). An enum is Copy iff every payload is (§15.1), an array iff its element is (§16.1), an
   optional iff its `T` is (§22.1).
 - **Move types:** structs with a `drop` block or a move-type field, arrays of move-type elements (`[AtomicU64; 4]`,
   §16.1), and `borrow mut T` (whose uses are reborrows, §13.3, so in practice it is never moved out of a variable).
@@ -764,6 +764,7 @@ struct File {
   destroys the payloads of the variant it holds, each as its own type says, so an enum is a move type, and needs
   drop, exactly when one of its payload types does. A variant that owns a resource holds a struct with a `drop`
   block: `enum Source { File(FileHandle), Memory(Vector<u8>) }`.
+- A `@linear` struct has no `drop` block (N0378), and its value ends only so: taken apart, in its own file (§14.8).
 
 ### 14.3 Moves
 - **Using a move-type place by value moves it**:
@@ -852,6 +853,51 @@ frames, live in a `using` binding, since they cannot be `var`.
 Deferred statements and local destructions run in reverse order of their position, so a `defer`
 runs before the locals declared before it are destroyed, and after the locals declared after it.
 `s` may not contain `return`, `break`, `continue` or another `defer` (N0254).
+
+### 14.8 `@linear`: values that must be ended (ADR 0443)
+```ceesafe
+@linear
+struct Change {
+    name: String;
+
+    fn apply(this) -> i32 { let Change { name } = this; return truncate<i32>(name.length); }
+    fn forget(this) { let Change { name: _ } = this; }
+}
+```
+A value of a `@linear` struct is never dropped: some function has to end it. The attribute takes no arguments.
+
+- **Linear types.** A `@linear` struct; an enum with a payload of a linear type, `T?` and `Result<T, E>` among them;
+  a tuple and a `Box<T>` of one. Every linear type is a move type.
+- **The rule.** Where §14.5 would destroy a linear value, or a part of a `@linear` struct's value, the program is
+  wrong instead: **N0377**. So on every way to these places the value has been moved out:
+  - the end of its variable's scope, by whichever way out: the block's end, `return`, `break`, `continue`, `?`;
+  - the end of its statement, for a temporary, and for the value of `let _ = …;`;
+  - an assignment over it. Through a `borrow mut` the old value counts as there;
+  - a pattern that leaves it out, with `_` or with `..`.
+- **Moved out** means passed by value, returned, stored in another linear value, or taken apart (§14.2), which only the
+  struct's own file can do. So that file decides how its values end. A field is not moved out of one by itself (N0252).
+- **What a variant shows.** An optional that is `null`, a `Result` that is `Err` and any variant without a linear payload
+  hold nothing to end. The compiler knows it from the value made there (`null`, `Err(e)`) and from the test that led
+  there (`match`, `is`, `isOk()` and its like, `?`, `!`, `??`, `let … else`, `for`; also negated with `!`). A test kept
+  in a `bool` counts for an `if` that stands right after it, and for none further on.
+- **Ways out that are no error.** A panic and `Process.exit` run no destructor (§14.5). `defer t.rollback();` ends the
+  value on every way out of its block (§14.7). A `using` local is destroyed at its end, so a linear one is N0377.
+- **Declarations** (**N0378**). A `@linear` struct has no `drop` block. A struct with a field of a linear type is
+  `@linear` itself: it is written, not inferred, so that a new private field cannot silently change what every user of
+  the type must do. `@linear` on an enum is refused: its payloads say it. A static has no linear type: nothing ends it.
+- **Generic code** (**N0378**). It may drop a value of its type parameter, and is checked once on that ground, so a
+  linear type is no type argument: not of a function, a method of an optional or a `Result` that takes it by value
+  (`mapErr`), a struct, an enum, a `Vector`, an array or another container, nor may it be given to `replace` or `swap`.
+  `Option.take`, `ok` and the other forms above are the compiler's own. A linear type does not inherit an interface's
+  default body that takes `this` by value, and a `Box<T>` of one does not become a `Box<dyn I>`.
+- **Closures** (**N0378**). One may borrow a linear value. A `move` closure, an `async move` child among them, does not
+  capture one: a closure can be dropped without having run.
+- **Tasks.** A linear value may be held across an `await`: a cancelled task is not destroyed where it waits, its wait
+  returns `Err(AsyncError.Cancelled)` (§40.7), and the code after it ends the value or is N0377. A function that ends a
+  value with a wait of its own waits under `Async.shield`, or a cancelled task's end is refused at once; the compiler
+  does not check that. An isolated task that panics loses what it holds (§40.10).
+- The rule says that a value is ended, not that it ended well or soon, and `unsafe` code can lose one. At run time a
+  linear value costs what the struct costs.
 
 ## 15. Enums and `match` (M2d)
 
@@ -5754,6 +5800,27 @@ The proleptic Gregorian calendar of ISO 8601 and RFC 3339, years -9999 to 9999 (
   Windows, `Windows.Data.Pdf` (the renderer printing uses, ADR 0178 §6), COM set up for each call. The code is in the
   window runtime's file, linked into a program that calls it.
 
+### 26.34 A file replaced whole: `FileReplacement` (ADR 0443)
+
+lib/std's `FileReplacement` writes a new content for the file at a path beside it and puts it in its place at once: a
+reader, a crash and a power cut see the old file or the new one, never a part of it. It is `@linear` (§14.8): every
+way out of the code that has one ends it with `commit` or `discard`. Hosted only; its calls may sleep, so a task makes
+the whole replacement in one `Async.blocking`.
+
+- `FileReplacement.create(path)`: `Result<FileReplacement, IoError>`. It opens a new file in the path's directory, named
+  `.ceesafe-`, sixteen random hexadecimal digits and `.tmp`. The path need not exist; its directory must. A path without a
+  last name (empty, or ending with a separator) is `InvalidInput`.
+- `r.write(bytes)`: `Result<void, IoError>`, every byte after what was written before. `r.file()`: `borrow mut File`, the
+  new file, to write it in another way. `r.temporaryPath()`: `OsStringView`, its path until `commit`.
+- `r.commit()`: `Result<void, IoError>`. It syncs the file (`File.syncAll`), closes it, renames it over the path
+  (`File.rename`) and syncs the directory (`Directory.sync`). After an error of the sync or the rename the old file is as
+  it was and the new one is removed; after an error of the last step the new file is at the path, and a power cut may
+  still bring the old one back.
+- `r.discard()` removes the new file, and the file at the path stays as it was.
+- The new file has a created file's permissions (§26.3), not those of the file it replaces;
+  `File.setPermissions(r.temporaryPath(), mode)` before the first `write` gives it others. A symbolic link at the path
+  is itself replaced. A crash before the end leaves the new file under its own name.
+
 ## 27. Raw pointers and `unsafe` (M8a)
 
 The contract that unsafe code must keep, and what the compiler and the interpreter check, is in
@@ -5916,6 +5983,7 @@ An item may be preceded by attributes `@name` or `@name(arguments)` (grammar §2
 | `@callback` | a top-level function | a C address without a symbol, for C callbacks (§34.1) |
 | `@align(n)` | a non-generic struct | at least `n`-byte alignment (M8d, §29.4) |
 | `@noncopy` | a struct | a move type even if every field is Copy (OD-7; M8d) |
+| `@linear` | a struct | a move type whose values are never dropped: a function ends each (§14.8, ADR 0443; **N0378** where it cannot be) |
 | `@threadSafe` | a struct of the libraries, or of a package whose `ceesafe.toml` says `trusted = true` (ADR 0025) | the type is `Send` and `Share` by declaration (§38.3); N0290 in any other package |
 | `@interiorMutable` | lib/core's `RawCell` | its contents change through a shared loan (§41.1; ADR 0084 §2.1); N0290 anywhere else |
 | `@cfg("NAME")`, `@cfg("!NAME")` | an `@export` function; an `extern "C"` function, or a field of an imported struct or union (ADR 0080) | its C symbol only in builds where the C macro `NAME` is non-zero (ADR 0043); a C function or member that only those builds have, used only inside `if (cfg("NAME"))` (N0350), §28.4 |

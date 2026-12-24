@@ -74,6 +74,7 @@
 - [struct DesktopPicture](#struct-desktoppicture)
 - [struct DesktopInput](#struct-desktopinput)
 - [struct SystemClipboard](#struct-systemclipboard)
+- [struct FileReplacement](#struct-filereplacement)
 - [interface AppendAscii](#interface-appendascii)
 - [struct TextAppend](#struct-textappend)
 - [struct TextAppender](#struct-textappender)
@@ -4452,6 +4453,76 @@ public fn clear(borrow mut this)
 
 The clipboard emptied.
 Safety: the runtime only asks the system.
+
+## struct FileReplacement
+
+```ceesafe
+@linear
+public struct FileReplacement
+```
+
+A new content for the file at a path, written beside it and put in its place at once, so that a reader, a crash and a
+power cut see the old file or the new one and never a part of it.
+
+It is `@linear` (type-system.md §14.8): every way out of the code that has one ends it with `commit` or `discard`.
+Until then the content is in a file of its own in the same directory. A crash before the end leaves that file, whose
+name starts with `.ceesafe-` and ends with `.tmp`.
+
+### FileReplacement.create
+
+```ceesafe
+public fn create(path: OsStringView) -> Result<FileReplacement, IoError>
+```
+
+Starts a replacement of the file at `path`, which need not exist; its directory must. The new file has a created
+file's permissions, not those of the file it replaces: `File.setPermissions(r.temporaryPath(), mode)` before the
+first `write` gives it others. A symbolic link at `path` is itself replaced. `InvalidInput` for a path that names
+no file: an empty one, or one that ends with a separator.
+
+### FileReplacement.write
+
+```ceesafe
+public fn write(borrow mut this, bytes: Slice<u8>) -> Result<void, IoError>
+```
+
+Writes every byte of `bytes` after what was written before.
+
+### FileReplacement.file
+
+```ceesafe
+public fn file(borrow mut this) -> borrow mut File
+```
+
+The new file, to write it in another way: `r.file().writeAt(…)`.
+
+### FileReplacement.temporaryPath
+
+```ceesafe
+public fn temporaryPath(borrow this) -> OsStringView
+```
+
+The path of the new file until `commit`.
+
+### FileReplacement.commit
+
+```ceesafe
+public fn commit(this) -> Result<void, IoError>
+```
+
+Makes the new file durable and gives it the path, in place of the file there; then makes that durable.
+
+After an error of the first two steps, the sync and the rename, the old file is as it was and the new one is
+removed. After an error of the last, the sync of the directory, the new file is at the path, and a power cut may
+still bring the old one back.
+
+### FileReplacement.discard
+
+```ceesafe
+public fn discard(this)
+```
+
+Removes the new file; the file at the path stays as it was. An error of the removal is ignored: what is left is
+the file that a crash leaves.
 
 ## interface AppendAscii
 

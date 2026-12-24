@@ -144,6 +144,7 @@ of declaration the table says. Anything else is `N0290`.
 | `@into` | a method `fn m(this) -> F` of a struct or of an enum's `impl` block, one for each type | `?` converts an error of the method's type into `F` by calling the method. `SendError<T>.reason()` of lib/std is one. | [17.4](./ch17-04-async-io) |
 | `@derive` | a struct or an enum | `@derive(Equal, HashKey, OrderKey)` writes one or more of these for the type: `==` and `!=`, a `HashKey` implementation, an `OrderKey` implementation. | [20.5](./ch20-05-derives-and-macros) |
 | `@noncopy` | a struct | The struct is a move type even if every field is Copy. | [20.5](./ch20-05-derives-and-macros) |
+| `@linear` | a struct | A value of the struct is never dropped: a function has to end it, on every way out. | not in the chapters; [the specification](https://ceesafe.github.io/CeeSafe/spec/type-system) §14.8 |
 | `@align` | a struct | `@align(n)` gives the struct an alignment of at least `n` bytes. | [20.5](./ch20-05-derives-and-macros) |
 | `@export` | a top-level function, a constant or a static | C can call the function, or read the data, under its name or under the symbol given: `@export("tally_add")`. | [14.3](./ch14-03-libraries-for-other-programs), [20.2](./ch20-02-calling-c) |
 | `@repr` | a struct, or an enum without payloads | `@repr(C)` lays a struct out as C does. `@repr(u8)` to `@repr(i64)` passes an enum to and from C as that integer type. | [20.2](./ch20-02-calling-c), [14.3](./ch14-03-libraries-for-other-programs) |

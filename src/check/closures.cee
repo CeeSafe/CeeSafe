@@ -949,6 +949,19 @@ fn finishMoveLiteral(
     var holdsLoan = false;
     for (capture in captures) {
         let local = c.hir.locals[capture.local as usize];
+        if (c.types.isLinear(local.typ)) {
+            var message = Vector<u8>.create();
+            appendText(mut message, "this 'move' closure captures ")?;
+            appendQuotedName(mut message, c, local.name)?;
+            appendText(mut message, ", a ")?;
+            appendQuotedType(mut message, c, local.typ)?;
+            appendText(
+                mut message,
+                ", which is linear: a closure can be dropped without having run, and the value with it (type-system.md §14.8)",
+            )?;
+            c.error(invalidLinear(), span.start, span.end, message)?;
+            return c.errorResult(span.start, span.end);
+        }
         if (c.types.isScoped(local.typ)) {
             if (isAsync && c.runOnceLiteral) {
                 holdsLoan = true;

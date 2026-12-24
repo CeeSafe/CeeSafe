@@ -1,0 +1,245 @@
+// The rules of `@linear` that a declaration or a type argument breaks, N0378 (type-system.md §14.8, ADR 0443). That a
+// linear value is ended on every way is src/nir/linear_check.cee's.
+
+/// `@linear` on what it cannot be: a struct with a drop block; and a struct that holds a linear value without it.
+fn checkLinearDeclarations(c: borrow mut Checker) -> Result<void, AllocError> {
+    let saved = c.file;
+    for (k in 0..c.structs.length) {
+        let entry = c.structs[k];
+        if (entry.item == none() || entry.template != none()) {
+            continue;
+        }
+        let definition = c.types.info(entry.typ).structDef;
+        if (definition == none() || !c.types.structs[definition as usize].holdsLinear) {
+            continue;
+        }
+        let item = c.front.ast.items[entry.item as usize];
+        let syntax = match (item.kind) {
+            ItemKind.Struct(s) => s,
+            _ => none(),
+        };
+        if (syntax == none()) {
+            continue;
+        }
+        c.setFile(entry.file);
+        let st = c.front.ast.structs[syntax as usize];
+        if (st.dropBlock != none()) {
+            var message = Vector<u8>.create();
+            appendQuotedType(mut message, c, entry.typ)?;
+            appendText(
+                mut message,
+                " is @linear, or holds a value that is, so it is never dropped and has no drop block: end it in a function that takes it by value (type-system.md §14.8)",
+            )?;
+            c.error(invalidLinear(), st.dropStart, st.dropStart + 4, message)?;
+        }
+        for (i in 0..c.types.structs[definition as usize].fields.length) {
+            let f = c.types.structs[definition as usize].fields[i];
+            let field = c.types.fields[f as usize];
+            let holder = wrongHolder(c, field.typ, 0);
+            if (holder != none()) {
+                holderError(c, holder, c.file, Span { start: field.start, end: field.end })?;
+            }
+        }
+        if (c.types.structs[definition as usize].isLinear) {
+            continue;
+        }
+        for (i in 0..c.types.structs[definition as usize].fields.length) {
+            let f = c.types.structs[definition as usize].fields[i];
+            let field = c.types.fields[f as usize];
+            if (!c.types.isLinear(field.typ) || wrongHolder(c, field.typ, 0) != none()) {
+                continue; // a wrong holder is reported below, and '@linear' would not make it right
+            }
+            var message = Vector<u8>.create();
+            appendQuotedName(mut message, c, field.name)?;
+            appendText(mut message, " holds a linear value, so ")?;
+            appendQuotedType(mut message, c, entry.typ)?;
+            appendText(mut message, " must be ended too: write '@linear' on it (type-system.md §14.8)")?;
+            var title = Vector<u8>.create();
+            appendText(mut title, "add '@linear'")?;
+            var text = Vector<u8>.create();
+            appendText(mut text, "@linear\n")?;
+            c.front.diagnostics.errorWithEdit(
+                invalidLinear(),
+                c.file,
+                field.start,
+                field.end,
+                message,
+                title,
+                item.start,
+                item.start,
+                text,
+            )?;
+            break;
+        }
+    }
+    c.setFile(saved);
+    return Ok();
+}
+
+fn anyLinear(c: borrow Checker, list: Range) -> bool {
+    for (k in 0..list.count) {
+        if (c.types.isLinear(c.types.listAt(list, k))) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/// The type in `typ` that holds a linear value and may not, or none: a container, which drops its elements, a generic
+/// struct or enum made with a linear argument, or a struct that is not `@linear` itself.
+fn wrongHolder(c: borrow Checker, typ: u32, depth: u32) -> u32 {
+    if (depth > 32 || !c.types.isLinear(typ)) {
+        return none();
+    }
+    let t = c.types.info(typ);
+    if (c.types.is(typ, TypeKind.Box)) {
+        return wrongHolder(c, t.pointee, depth + 1);
+    }
+    if (t.enumDef != none()) {
+        let e = borrow c.types.enums[t.enumDef as usize];
+        if (e.optionType == none() && e.resultOk == none() && anyLinear(c, e.typeArguments)) {
+            return typ;
+        }
+        for (variant in e.variants.view()) {
+            for (k in 0..payloadCount(c, variant)) {
+                let payload = payloadType(c, variant, k);
+                let holder = if (payload == typ) none() else wrongHolder(c, payload, depth + 1);
+                if (holder != none()) {
+                    return holder;
+                }
+            }
+        }
+        return none();
+    }
+    if (t.structDef == none()) {
+        return typ;
+    }
+    let s = borrow c.types.structs[t.structDef as usize];
+    if (isTupleType(c, typ)) {
+        for (field in s.fields.view()) {
+            let holder = wrongHolder(c, c.types.fields[field as usize].typ, depth + 1);
+            if (holder != none()) {
+                return holder;
+            }
+        }
+        return none();
+    }
+    return if (anyLinear(c, s.typeArguments)) typ else none();
+}
+
+fn holderError(c: borrow mut Checker, holder: u32, file: u32, span: Span) -> Result<void, AllocError> {
+    var message = Vector<u8>.create();
+    appendQuotedType(mut message, c, holder)?;
+    appendText(
+        mut message,
+        " cannot hold a linear value: its code may drop what it holds. Only an optional, a 'Result', a tuple, a 'Box', an enum and a '@linear' struct hold one (type-system.md §14.8)",
+    )?;
+    return c.front.diagnostics.error(invalidLinear(), file, span.start, span.end, message);
+}
+
+/// A static is never dropped and nothing ends it: it has no linear type.
+fn checkLinearStatics(c: borrow mut Checker) -> Result<void, AllocError> {
+    for (k in 0..c.hir.statics.length) {
+        let entry = c.hir.statics[k];
+        if (!c.types.isLinear(entry.typ)) {
+            continue;
+        }
+        var message = Vector<u8>.create();
+        appendQuotedName(mut message, c, entry.name)?;
+        appendText(mut message, " cannot be a static: its type, ")?;
+        appendQuotedType(mut message, c, entry.typ)?;
+        appendText(mut message, ", is linear, and nothing ends a static (type-system.md §14.8)")?;
+        c.front.diagnostics.error(invalidLinear(), entry.file, entry.start, entry.end, message)?;
+    }
+    return Ok();
+}
+
+fn linearInEnvironment(c: borrow Checker, environment: Range) -> u32 {
+    for (k in 0..environment.count) {
+        let typ = c.envPairs[(environment.start + k) as usize].typ;
+        if (c.types.isLinear(typ)) {
+            return typ;
+        }
+    }
+    return none();
+}
+
+/// An interface's default body that takes `this` by value is written for any type, and may drop it: a linear type does
+/// not inherit it.
+fn inheritedEnd(c: borrow mut Checker, function: u32) -> Result<void, AllocError> {
+    let f = borrow c.hir.functions[function as usize];
+    if (f.parameters.length == 0) {
+        return Ok();
+    }
+    let first = c.hir.locals[f.parameters[0] as usize];
+    if (!c.types.isLinear(first.typ) || !sameText(c.name(first.name), "this")) {
+        return Ok();
+    }
+    let name = f.name;
+    let file = f.siteFile;
+    let start = f.siteStart;
+    let end = f.siteEnd;
+    var message = Vector<u8>.create();
+    appendQuotedType(mut message, c, first.typ)?;
+    appendText(mut message, " is linear, so it cannot inherit ")?;
+    appendQuotedName(mut message, c, name)?;
+    appendText(
+        mut message,
+        ", whose default body takes 'this' by value and may drop it: write the method in this 'impl' (type-system.md §14.8)",
+    )?;
+    return c.front.diagnostics.error(invalidLinear(), file, start, end, message);
+}
+
+/// Does the function take its first parameter as a shared borrow, and no linear value beside it? Then it can end none.
+fn onlyReadsLinear(c: borrow Checker, function: u32) -> bool {
+    let f = borrow c.hir.functions[function as usize];
+    for (k in 0..f.parameters.length) {
+        let typ = c.hir.locals[f.parameters[k] as usize].typ;
+        let isShared = c.types.is(typ, TypeKind.Reference) && !c.types.info(typ).mutableReference;
+        if (if (k == 0) !isShared else c.types.isLinear(typ)) {
+            return false;
+        }
+    }
+    return f.parameters.length > 0;
+}
+
+/// Generic code may drop a value of its type parameter, and is checked once, so a linear type is no argument of it
+/// (§14.8): each function instance made with one, where it is first called. A method of an optional or a `Result` that
+/// only borrows it is allowed.
+fn checkLinearArguments(c: borrow mut Checker) -> Result<void, AllocError> {
+    for (k in 0..c.hir.functions.length) {
+        if (c.hir.functions[k].inheritedDefault) {
+            inheritedEnd(c, truncate<u32>(k))?;
+            continue;
+        }
+        let environment = c.hir.functions[k].environment;
+        if (environment.count == 0 || c.hir.functions[k].repeatsGeneric) {
+            continue;
+        }
+        let typ = linearInEnvironment(c, environment);
+        if (typ == none()) {
+            continue;
+        }
+        let f = borrow c.hir.functions[k];
+        if (f.owner != none() && c.types.info(f.owner).enumDef != none() && onlyReadsLinear(c, truncate<u32>(k))) {
+            continue;
+        }
+        let file = if (f.callFile != none()) f.callFile else f.siteFile;
+        let start = if (f.callFile != none()) f.callStart else f.siteStart;
+        let end = if (f.callFile != none()) f.callEnd else f.siteEnd;
+        if (file == none() || c.fileIsLibrary[file as usize]) {
+            continue; // called by a library's generic function, whose own instance is reported at its call
+        }
+        let name = f.name;
+        var message = Vector<u8>.create();
+        appendQuotedName(mut message, c, name)?;
+        appendText(mut message, " cannot be used with ")?;
+        appendQuotedType(mut message, c, typ)?;
+        appendText(
+            mut message,
+            ", which is linear: generic code may drop a value of its type parameter; only an optional, a 'Result', a tuple, a 'Box', an enum and a '@linear' struct hold a linear value (type-system.md §14.8)",
+        )?;
+        c.front.diagnostics.error(invalidLinear(), file, start, end, message)?;
+    }
+    return Ok();
+}

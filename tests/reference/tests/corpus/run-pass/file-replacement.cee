@@ -1,0 +1,123 @@
+// lib/std's `FileReplacement` (ADR 0443 §4, type-system.md §26.34): the file at the path is the old one or the new one,
+// and no other file is left, after `commit`, after `discard`, and after a failure of each step.
+
+fn main() {
+    match (Directory.temporary()) {
+        Ok(d) => {
+            say(all(d.view()));
+            for (name in ["closed/config", "taken/inside", "config"]) {
+                let _ = File.remove(join(d.view(), name).view());
+            }
+            for (name in ["closed", "taken"]) {
+                let _ = Directory.remove(join(d.view(), name).view());
+            }
+            say(Directory.remove(d.view())); // nothing else was left
+        }
+        Err(e) => { Console.writeLine(e.message()); }
+    }
+}
+
+fn all(d: StringView) -> Result<void, IoError> {
+    let path = join(d, "config");
+    say(replace1(path.view(), "one"));
+    show(path.view(), d)?; // one, 1 file
+    say(replace1(path.view(), "two, longer"));
+    show(path.view(), d)?;
+    givenUp(path.view(), d)?;
+    show(path.view(), d)?;
+
+    // The steps' failures. The start: no name, no directory.
+    say(replace1("", "x"));
+    say(replace1(join(d, "").view(), "x"));
+    say(replace1(join(d, "missing/config").view(), "x"));
+    // The rename: a directory with something in it has the name.
+    let taken = join(d, "taken");
+    Directory.create(taken.view())?;
+    File.create(join(taken.view(), "inside").view())?;
+    Console.writeLine(replace1(taken.view(), "x") is Err(_));
+    Console.writeLine(there(join(taken.view(), "inside").view()));
+    show(path.view(), d)?;
+    // The last step: a directory that may not be read cannot be opened to be synced; the new file is in place.
+    let closed = join(d, "closed");
+    Directory.create(closed.view())?;
+    let inside = join(closed.view(), "config");
+    let set = File.setPermissions(closed.view(), 0o300);
+    let readable = Directory.list(closed.view()) is Ok(_); // no such thing here, or this is the superuser
+    let ended = replace1(inside.view(), "three");
+    Console.writeLine(readable || ended is Err(IoError.PermissionDenied));
+    if (set is Ok(_)) {
+        File.setPermissions(closed.view(), 0o700)?;
+    }
+    show(inside.view(), closed.view())?;
+
+    // In the working directory, by a name alone.
+    let name = "file-replacement-test.txt";
+    say(replace1(name, "four"));
+    Console.writeLine(there(name));
+    return File.remove(name);
+}
+
+fn replace1(path: StringView, content: StringView) -> Result<void, IoError> {
+    var r = FileReplacement.create(path)?;
+    let written = r.write(content.bytes());
+    if (written is Err(e)) {
+        r.discard();
+        return Err(e);
+    }
+    return r.commit();
+}
+
+fn givenUp(path: StringView, d: StringView) -> Result<void, IoError> {
+    var r = FileReplacement.create(path)?;
+    defer r.discard();
+    r.write("not to be seen".bytes())?;
+    r.file().writeAt("NOT".bytes(), 0)?;
+    Console.writeLine(File.open(r.temporaryPath()) is Ok(_));
+    show(path, d)?; // the old content, and 2 files
+    return Ok();
+}
+
+fn show(path: StringView, d: StringView) -> Result<void, IoError> {
+    var f = File.open(path)?;
+    var buffer = [0u8; 64];
+    let n = f.read(mut buffer[..])?;
+    let text = StringView.fromUtf8(buffer[..n]) ?? "?";
+    let names = Directory.list(d)?;
+    Console.writeLine($"{text}; {names.length}");
+    return Ok();
+}
+
+fn there(path: StringView) -> bool => File.open(path) is Ok(_);
+
+fn join(d: StringView, name: StringView) -> String {
+    var s = String.from(d)!;
+    s.append("/")!;
+    s.append(name)!;
+    return s;
+}
+
+fn say(r: Result<void, IoError>) {
+    match (r) {
+        Ok() => { Console.writeLine("ok"); }
+        Err(e) => { Console.writeLine(e.message()); }
+    }
+}
+// expect-stdout: ok
+// expect-stdout: one; 1
+// expect-stdout: ok
+// expect-stdout: two, longer; 1
+// expect-stdout: true
+// expect-stdout: two, longer; 2
+// expect-stdout: two, longer; 1
+// expect-stdout: Invalid argument
+// expect-stdout: Invalid argument
+// expect-stdout: No such file or directory
+// expect-stdout: true
+// expect-stdout: true
+// expect-stdout: two, longer; 2
+// expect-stdout: true
+// expect-stdout: three; 1
+// expect-stdout: ok
+// expect-stdout: true
+// expect-stdout: ok
+// expect-stdout: ok

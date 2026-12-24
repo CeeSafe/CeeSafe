@@ -113,6 +113,9 @@ fn analyzeProgram(c: borrow mut Checker) -> Result<NirProgram, AllocError> {
             checkInPlace(c, n, truncate<u32>(k))?;
             let before = c.front.diagnostics.items.length;
             checkMoves(c, n, truncate<u32>(k))?;
+            if (c.front.diagnostics.items.length == before) {
+                checkLinear(c, n, truncate<u32>(k))?; // N0377 (§14.8); a wrong move is reported alone
+            }
             var movedUse = false;
             for (i in before..c.front.diagnostics.items.length) {
                 if (c.front.diagnostics.items[i].code == useOfMoved()) {
@@ -127,6 +130,8 @@ fn analyzeProgram(c: borrow mut Checker) -> Result<NirProgram, AllocError> {
             checkBorrows(c, n, truncate<u32>(k))?;
         }
     }
+    checkLinearArguments(c)?; // N0378 (§14.8)
+    checkLinearStatics(c)?;
     c.nirLoopErrors = c.front.diagnostics.hasErrors();
     // An instance whose body does not check, with no other error to explain it, is N0222 at its use (§20.4).
     if (!c.front.diagnostics.hasErrors()) {

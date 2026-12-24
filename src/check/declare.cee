@@ -461,6 +461,7 @@ fn checkProgramWith(
     checkLayoutUses(mut c)?;
     checkStructRecursion(mut c)?;
     computeCopyAndDrop(mut c)?;
+    checkLinearDeclarations(mut c)?;  // N0378 (§14.8)
     checkPendingThreadBounds(mut c)?; // Send and Share are decided by the fields (§38.1)
     attachBoundedToAll(mut c)?;       // ADR 0130: a bound is decided by Copy and the impls
     checkPendingAssocBounds(mut c)?;  // ADR 0086 §2.5

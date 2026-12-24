@@ -812,6 +812,7 @@ diagnostic and introduces none at the edited place. The kinds:
 | N0249 | an argument with `mut` is already the optional reference, `(borrow mut T)?`, that the parameter takes (ADR 0420) | delete the `mut ` |
 | N0290 | `Location.caller()` in the body of a function or method without `@tracksCaller` (not `main`, an export, an `extern` function or a drop block) | insert `@tracksCaller ` before the function's declaration (ADR 0389 §2.2) |
 | N0290 | an impl method lacks the `@tracksCaller` its interface method has | insert `@tracksCaller ` before the impl method's declaration (ADR 0389 §2.2) |
+| N0378 | a struct has a field of a linear type and is not `@linear` (type-system.md §14.8) | insert `@linear` on a line of its own before the struct's declaration |
 | N0245 | a function with several reference parameters returns a view (`StringView`, `Slice<T>`, `SliceMut<T>`) and names no source; for a `SliceMut<T>` result, every reference parameter is mutable | insert `borrow(a, b) ` before the result type, naming every reference parameter (ADR 0377) |
 | N0295 | an async fn or task calls a `dyn` method whose interface method has no `@effects` list, and none of the program's implementations of it (the types coerced to that `dyn`) may sleep | insert `@effects(…) ` before the interface method's `fn`, with the `alloc` and `suspend` its implementations have (often `@effects()`), in the interface's file (ADR 0381 §2.3) |
 | N0211 | assignment to a `let` local declared in the function | `let` → `var` at its declaration |

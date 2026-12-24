@@ -1,0 +1,171 @@
+// ADR 0443, type-system.md §14.8: a value of a `@linear` type that would be dropped is N0377, by whichever way out.
+
+@linear
+struct Change {
+    n: i32;
+
+    fn step(borrow mut this) -> Result<void, Full> {
+        if (this.n > 3) {
+            return Err(Full.Now);
+        }
+        this.n += 1;
+        return Ok();
+    }
+
+    fn apply(this) -> i32 {
+        let Change { n } = this;
+        return n;
+    }
+
+    fn forget(this) {
+        let Change { n: _ } = this;
+    }
+
+    fn lose(this) {} // error[N0377]
+}
+
+enum Full {
+    Now,
+}
+
+fn open(n: i32) -> Result<Change, Full> => if (n < 0) Err(Full.Now) else Ok(Change { n: n });
+
+fn made(n: i32) -> Change => Change { n: n };
+
+fn byTry() -> Result<i32, Full> {
+    var c = open(1)?;
+    c.step()?; // error[N0377]
+    return Ok(c.apply());
+}
+
+async fn overAWait() -> Result<i32, AsyncError> {
+    let c = made(1);
+    await Timer.sleep(5)?; // error[N0377]
+    return Ok(c.apply());
+}
+
+fn atTheEnd() {
+    let c = made(1);
+    let n = c.n;
+} // error[N0377]
+
+fn byReturn(early: bool) -> i32 {
+    let c = made(1);
+    if (early) {
+        return 0; // error[N0377]
+    }
+    return c.apply();
+}
+
+fn onOneBranch(apply: bool) -> i32 {
+    let c = made(1);
+    var out = 0;
+    if (apply) {
+        out = c.apply();
+    }
+    return out; // error[N0377]
+}
+
+fn byBreak() {
+    for (i in 0..3) {
+        let c = made(i);
+        if (i == 1) {
+            break; // error[N0377]
+        }
+        c.forget();
+    }
+}
+
+fn byContinue() {
+    for (i in 0..3) {
+        let c = made(i);
+        if (i == 1) {
+            continue; // error[N0377]
+        }
+        c.forget();
+    }
+}
+
+fn aTemporary() {
+    let _ = made(1); // error[N0377]
+}
+
+fn ofAResult() {
+    let _ = open(1); // error[N0377]
+}
+
+fn unwrapped() -> Result<void, Full> {
+    let _ = open(1)?; // error[N0377]
+    return Ok();
+}
+
+fn over() -> i32 {
+    var c = made(1);
+    c = made(2); // error[N0377]
+    return c.apply();
+}
+
+fn overInALoop(rounds: i32) -> i32 {
+    var c = made(1);
+    for (i in 0..rounds) {
+        c = made(i); // error[N0377]
+    }
+    return c.apply();
+}
+
+fn overThroughABorrow(c: borrow mut Change) {
+    c = made(2); // error[N0377]
+}
+
+fn underscore() -> i32 => match (open(1)) { // error[N0377]
+    Ok(_) => 1,
+    Err(_) => 0,
+};
+
+fn withUsing() {
+    using c = made(1);
+} // error[N0377]
+
+fn aParameter(c: Change) {} // error[N0377]
+
+fn anOptional(c: Change?) {} // error[N0377]
+
+fn aBox(c: Box<Change>) {} // error[N0377]
+
+enum Outer {
+    Boxed(Box<Inner>),
+    Nothing,
+}
+
+enum Inner {
+    Held(Change),
+    Free,
+}
+
+fn throughABoxOfALaterType(o: Outer) {} // error[N0377]
+
+fn aTestInABool(c: Change?) {
+    let there = c is Some(_);
+    let more = 1;
+    if (there) {
+        c!.forget();
+    }
+} // error[N0377]
+
+@linear
+struct Two {
+    a: Change;
+    b: Vector<i32>;
+
+    fn end(this) -> i32 {
+        let Two { a: _, b: _ } = this; // error[N0377]
+        return 1;
+    }
+
+    fn part(this) -> i32 {
+        let b = this.b; // error[N0252]
+        return b[0];
+    }
+}
+
+fn main() {}

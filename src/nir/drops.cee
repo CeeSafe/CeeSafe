@@ -27,6 +27,10 @@ struct Elaboration {
 fn hasDropFunction(c: borrow Checker, typ: u32) -> bool =>
     c.types.is(typ, TypeKind.Struct) && c.types.structs[c.types.info(typ).structDef as usize].dropFunction != none();
 
+/// A struct that is moved and ended only as a whole: one with a drop block, which needs the whole value, or a `@linear`
+/// one, which a function of its file ends (type-system.md §14.8).
+fn isEndedWhole(c: borrow Checker, typ: u32) -> bool => hasDropFunction(c, typ) || c.types.isLinearStruct(typ);
+
 fn addFunctionLocal(n: borrow mut NirProgram, function: u32, typ: u32) -> Result<u32, AllocError> {
     n.functions[function as usize].locals.push(NirLocal { typ: typ, name: none(), isUsing: false })?;
     return Ok(truncate<u32>(n.functions[function as usize].locals.length - 1));

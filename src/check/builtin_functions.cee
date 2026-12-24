@@ -131,6 +131,15 @@ fn checkReplaceOrSwap(c: borrow mut Checker, builtin: u32, arguments: Range, spa
     if (c.isBottom(other)) {
         return c.errorResult(span.start, span.end);
     }
+    if (c.types.isLinear(typ)) {
+        var message = Vector<u8>.create();
+        appendText(mut message, if (isReplace) "'replace'" else "'swap'")?;
+        appendText(mut message, " cannot be used with ")?;
+        appendQuotedType(mut message, c, typ)?;
+        appendText(mut message, ", which is linear: end the value, then assign another (type-system.md §14.8)")?;
+        c.error(invalidLinear(), span.start, span.end, message)?;
+        return c.errorResult(span.start, span.end);
+    }
     let values = [place, other];
     let list = c.hir.list(values[..])?;
     let result = if (isReplace) typ else c.types.voidType;

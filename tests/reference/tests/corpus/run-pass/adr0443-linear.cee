@@ -1,0 +1,329 @@
+// ADR 0443, type-system.md §14.8: programs in which every way out ends its `@linear` value once. Every end prints its name, and the expected
+// lines were written by hand.
+
+@linear
+struct Change {
+    n: i32;
+    name: String;
+
+    fn step(borrow mut this) -> Result<void, Full> {
+        if (this.n > 3) {
+            return Err(Full.Now);
+        }
+        this.n += 1;
+        return Ok();
+    }
+
+    fn apply(this) -> i32 {
+        let Change { n, name } = this;
+        Console.writeLine($"apply {name} {n}");
+        return n;
+    }
+
+    fn forget(this) {
+        let Change { n, name } = this;
+        Console.writeLine($"forget {name} {n}");
+    }
+}
+
+enum Full {
+    Now,
+}
+
+fn made(n: i32, name: StringView) -> Change => Change { n: n, name: String.from(name)! };
+
+fn open(n: i32, name: StringView) -> Result<Change, Full> =>
+    if (n < 0) Err(Full.Now) else Ok(made(n, name));
+
+// The ADR's form: the owner has no `?` between the start and the end, the work borrows.
+fn work(c: borrow mut Change) -> Result<void, Full> {
+    c.step()?;
+    c.step()?;
+    return Ok();
+}
+
+fn owner(n: i32) -> Result<i32, Full> {
+    var c = open(n, "owner")?;
+    let done = work(mut c);
+    if (done is Err(_)) {
+        c.forget();
+        return Err(Full.Now);
+    }
+    return Ok(c.apply());
+}
+
+fn owned(n: i32) -> i32 => match (owner(n)) {
+    Ok(k) => k,
+    Err(_) => -1,
+};
+
+fn matched(n: i32) -> i32 => match (open(n, "matched")) {
+    Ok(c) => c.apply(),
+    Err(_) => -1,
+};
+
+fn orElse(n: i32) -> i32 {
+    let Ok(c) = open(n, "orElse") else {
+        return -1;
+    };
+    return c.apply();
+}
+
+fn tested(n: i32) -> i32 {
+    let r = open(n, "tested");
+    if (r is Err(_)) {
+        return -1;
+    }
+    return (r!).apply();
+}
+
+fn negated(n: i32) -> i32 {
+    let r = open(n, "negated");
+    if (!(r is Err(_))) {
+        return (r!).apply();
+    }
+    return -1;
+}
+
+fn asked(n: i32) -> i32 {
+    let r = open(n, "asked");
+    if (r.isErr()) {
+        return -1;
+    }
+    return (r!).apply();
+}
+
+fn deferred(early: bool) -> i32 {
+    let c = made(1, "deferred");
+    defer c.forget();
+    if (early) {
+        return c.n;
+    }
+    return c.n + 1;
+}
+
+fn inALoop() -> i32 {
+    var sum = 0;
+    for (i in 0..5) {
+        let c = made(i, "loop");
+        if (i == 1) {
+            c.forget();
+            continue;
+        }
+        if (i == 3) {
+            c.forget();
+            break;
+        }
+        sum += c.apply();
+    }
+    return sum;
+}
+
+fn assignedAgain() -> i32 {
+    var c = made(1, "first");
+    c.forget();
+    c = made(2, "second");
+    return c.apply();
+}
+
+fn later(start: bool) -> i32 {
+    var c: Change? = null;
+    if (start) {
+        c = Some(made(5, "later"));
+    }
+    if (c is Some(there)) {
+        return there.apply();
+    }
+    return 0;
+}
+
+fn taken(c: borrow mut (Change?)) -> i32 {
+    if (c.take() is Some(there)) {
+        return there.apply();
+    }
+    return 0;
+}
+
+fn coalesced(c: Change?) -> Change => c ?? made(0, "fallback");
+
+fn boxed() -> i32 {
+    let b = Box.create(made(6, "boxed"))!;
+    return unboxed(b);
+}
+
+fn unboxed(c: Change) -> i32 => c.apply();
+
+fn pair() -> (Change, i32) {
+    return (made(7, "pair"), 1);
+}
+
+enum Source {
+    Open(Change),
+    Shut,
+}
+
+fn ofSource(s: Source) -> i32 => match (s) {
+    Source.Open(c) => c.apply(),
+    Source.Shut => 0,
+};
+
+@linear
+struct Two {
+    a: Change;
+    values: Vector<i32>;
+
+    fn end(this) -> i32 {
+        let Two { a, values } = this;
+        return a.apply() + values[0]; // `values` drops as a vector does
+    }
+}
+
+struct Changes {
+    k: i32;
+
+    fn next(borrow mut this) -> Change? {
+        this.k += 1;
+        return if (this.k > 3) null else Some(made(this.k, "next"));
+    }
+}
+
+fn iterated() -> i32 {
+    var sum = 0;
+    for (c in Changes { k: 0 }) {
+        sum += c.apply();
+        if (sum == 3) {
+            break;
+        }
+    }
+    return sum;
+}
+
+@linear
+struct Generic<T> {
+    value: T;
+
+    fn end(this) -> T {
+        let Generic { value } = this;
+        return value;
+    }
+}
+
+fn borrowed(c: borrow Change) -> i32 {
+    let f = () => c.n + 1;
+    return f();
+}
+
+fn stops(n: i32) -> i32 {
+    let c = made(n, "stops");
+    if (n < 0) {
+        panic("less than nothing"); // no drop runs, so nothing is lost here
+    }
+    return c.apply();
+}
+
+fn main() {
+    show(owned(1));
+    show(owned(3));
+    show(owned(-1));
+    show(matched(4));
+    show(matched(-4));
+    show(orElse(4));
+    show(orElse(-4));
+    show(tested(4));
+    show(tested(-4));
+    show(negated(4));
+    show(negated(-4));
+    show(asked(4));
+    show(asked(-4));
+    show(deferred(true));
+    show(deferred(false));
+    show(inALoop());
+    show(assignedAgain());
+    show(later(true));
+    show(later(false));
+    var c: Change? = Some(made(8, "taken"));
+    show(taken(mut c));
+    show(taken(mut c));
+    if (c is Some(there)) {
+        there.forget();
+    }
+    show(coalesced(null).apply());
+    show(coalesced(Some(made(9, "given"))).apply());
+    show(boxed());
+    let (first, k) = pair();
+    show(first.apply() + k);
+    show(ofSource(Source.Open(made(3, "source"))) + ofSource(Source.Shut));
+    var values = Vector<i32>.create();
+    values.push(20)!;
+    let two = Two { a: made(2, "two"), values: values };
+    show(two.end());
+    show(iterated());
+    show(Generic<i32> { value: 11 }.end());
+    let last = made(12, "last");
+    show(borrowed(last));
+    last.forget();
+    show(stops(13));
+}
+
+fn show(n: i32) {
+    Console.writeLine(n);
+}
+
+// expect-stdout: apply owner 3
+// expect-stdout: 3
+// expect-stdout: forget owner 4
+// expect-stdout: -1
+// expect-stdout: -1
+// expect-stdout: apply matched 4
+// expect-stdout: 4
+// expect-stdout: -1
+// expect-stdout: apply orElse 4
+// expect-stdout: 4
+// expect-stdout: -1
+// expect-stdout: apply tested 4
+// expect-stdout: 4
+// expect-stdout: -1
+// expect-stdout: apply negated 4
+// expect-stdout: 4
+// expect-stdout: -1
+// expect-stdout: apply asked 4
+// expect-stdout: 4
+// expect-stdout: -1
+// expect-stdout: forget deferred 1
+// expect-stdout: 1
+// expect-stdout: forget deferred 1
+// expect-stdout: 2
+// expect-stdout: apply loop 0
+// expect-stdout: forget loop 1
+// expect-stdout: apply loop 2
+// expect-stdout: forget loop 3
+// expect-stdout: 2
+// expect-stdout: forget first 1
+// expect-stdout: apply second 2
+// expect-stdout: 2
+// expect-stdout: apply later 5
+// expect-stdout: 5
+// expect-stdout: 0
+// expect-stdout: apply taken 8
+// expect-stdout: 8
+// expect-stdout: 0
+// expect-stdout: apply fallback 0
+// expect-stdout: 0
+// expect-stdout: apply given 9
+// expect-stdout: 9
+// expect-stdout: apply boxed 6
+// expect-stdout: 6
+// expect-stdout: apply pair 7
+// expect-stdout: 8
+// expect-stdout: apply source 3
+// expect-stdout: 3
+// expect-stdout: apply two 2
+// expect-stdout: 22
+// expect-stdout: apply next 1
+// expect-stdout: apply next 2
+// expect-stdout: 3
+// expect-stdout: 11
+// expect-stdout: 13
+// expect-stdout: forget last 12
+// expect-stdout: apply stops 13
+// expect-stdout: 13

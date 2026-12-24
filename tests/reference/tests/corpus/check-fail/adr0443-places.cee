@@ -1,0 +1,77 @@
+// ADR 0443, type-system.md §14.8: where a linear type and `@linear` cannot be (N0378).
+
+@linear
+struct Change {
+    n: i32;
+
+    fn apply(this) -> i32 {
+        let Change { n } = this;
+        return n;
+    }
+}
+
+fn made(n: i32) -> Change => Change { n: n };
+
+struct Job {
+    change: Change; // error[N0378]
+}
+
+struct Early {
+    boxed: Box<After>; // error[N0378]
+}
+
+@linear
+struct After {
+    change: Change;
+}
+
+struct Later {
+    change: Change?; // error[N0378]
+}
+
+@linear
+struct Closes {
+    n: i32;
+
+    drop {} // error[N0378]
+}
+
+@linear // error[N0378]
+enum Either {
+    Left(i32),
+    Right,
+}
+
+@linear(1) // error[N0290]
+struct Counted {
+    n: i32;
+}
+
+@linear // error[N0290]
+fn free() {}
+
+@linear
+struct Many {
+    changes: Vector<Change>; // error[N0378]
+}
+
+fn replaced(c: borrow mut Change) -> i32 {
+    let old = replace(mut c, made(2)); // error[N0378]
+    return old.apply();
+}
+
+fn swapped(a: borrow mut Change, b: borrow mut Change) {
+    swap(mut a, mut b); // error[N0378]
+}
+
+fn aClosure() {
+    let c = made(1);
+    let f: Box<dyn fn() -> i32> = Box.create(move () => c.n)!; // error[N0378]
+}
+
+fn aThread() {
+    let c = made(1);
+    let t = Thread.spawn(move () => c.n)!; // error[N0378]
+}
+
+fn main() {}

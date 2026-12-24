@@ -12,7 +12,7 @@ CeeSafe builds itself. A checkout's first `ceesafec`, and every release's, comes
 | Compiler | `ceesafec 0.95.117`, `https://github.com/CeeSafe/CeeSafe/releases/download/v0.95.117/ceesafec-linux-x64.tar.gz` (and `ceesafec-osx-arm64.tar.gz` on a Mac) |
 | sha256 | `7943d0f3d6ac72cb76778e475cf361053301cc391b969fe1f5c8f40951c5debb` (linux-x64), `1c96463dd153329422dea6689aba234d7a52f491c31bba34a061d92c2aaba953` (osx-arm64) (v0.95.117's `SHA256SUMS`) |
 | Chain | none: 0.95.117 builds the tree directly (`tools/bootstrap_release.sh`) |
-| Workflows | `release.yml` and `checks.yml`, `windows.yml`, `freebsd.yml`, `linux32.yml` and `gcc15.yml`: every one builds the tree from this release's linux-x64 archive (before 2026-11-23, `freebsd.yml` used 0.51.1 and `linux32.yml` 0.82.0) |
+| Workflows | `release.yml` and `tests.yml`, `checks.yml`, `windows.yml`, `freebsd.yml`, `linux32.yml` and `gcc15.yml`: every one builds the tree from this release's linux-x64 archive (before 2026-11-23, `freebsd.yml` used 0.51.1 and `linux32.yml` 0.82.0) |
 | Checked | 2026-12-21 at the commit that makes it stage 0 (`edf7add6`): `tools/bootstrap_release.sh` with no chain and `tools/fixed_point.py`, from the released archives, on macOS arm64 and on Ubuntu 24.04 x64 (gcc 13.3), fixed point reached on both with the same `main.c` (sha-256 `2449e4df21de38ca…`); `checks.yml`, `linux32.yml`, `freebsd.yml`, `windows.yml` and `gcc15.yml` built the tree from the linux-x64 archive and passed (runs 50863039399, 50863061995, 50863054459, 50863046881, 50863070334). `release.yml` runs only on a tag, so it has not run with it yet |
 
 A platform with no release builds a first `ceesafec` from a release's C seed (`ceesafec-<version>-seed.tar.gz`,

@@ -10,6 +10,7 @@ Normalisation is deliberately narrow and listed in NORMALISATIONS; it never remo
 panic location.
 
 usage: tools/run_corpus.py --compiler PATH [--reference PATH] [--corpus DIR] [--family F]... [--filter TEXT] [--exclude PATH]...
+                           [--shard K/N]
                            [--jobs N] [--timeout S] [--cc CC] [--cflag=FLAG]... [--with FILE]... [--interp]
                            [--report FILE] [-v]
 
@@ -440,6 +441,14 @@ def corpus_files(corpus, families, text_filter, excluded=()):
                     yield family, path
 
 
+def shard(text):
+    """`K/N` as (K, N): the K-th of N parts, counted from 1."""
+    m = re.fullmatch(r"(\d+)/(\d+)", text)
+    if not m or not 1 <= int(m[1]) <= int(m[2]):
+        raise argparse.ArgumentTypeError(f"{text!r} is not K/N with 1 <= K <= N, e.g. 2/5")
+    return int(m[1]), int(m[2])
+
+
 def resolve(program):
     path = shutil.which(os.path.expanduser(program))
     if not path:
@@ -463,6 +472,9 @@ def main():
     parser.add_argument("--exclude", action="append", default=[],
                         help="leave out this corpus path, e.g. run-pass/layout-of.cee (repeatable): for a target whose "
                              "facts a file asserts otherwise (a 32-bit one, ADR 0192)")
+    parser.add_argument("--shard", type=shard, metavar="K/N",
+                        help="only the K-th of N parts of the files chosen: every N-th file from the K-th on, so that the "
+                             "N parts together are all of them, each once")
     parser.add_argument("--jobs", type=int, default=os.cpu_count() or 4)
     parser.add_argument("--timeout", type=float, default=60.0, help="seconds per command or program run")
     parser.add_argument("--cc", help="C compiler (sets $CC for the compiler)")
@@ -485,7 +497,11 @@ def main():
     reference = resolve(args.reference) if args.reference else None
     families = args.family or FAMILIES
     tests = list(corpus_files(args.corpus, families, args.filter, set(args.exclude)))
-    print(f"{RUNNER}: {len(tests)} files; compiler {compiler} ({version_of(compiler)})"
+    chosen = len(tests)
+    if args.shard:
+        tests = tests[args.shard[0] - 1::args.shard[1]]
+    part = f" (part {args.shard[0]} of {args.shard[1]} of {chosen})" if args.shard else ""
+    print(f"{RUNNER}: {len(tests)} files{part}; compiler {compiler} ({version_of(compiler)})"
           + (f"; reference {reference} ({version_of(reference)})" if reference else ""))
 
     def one(item):

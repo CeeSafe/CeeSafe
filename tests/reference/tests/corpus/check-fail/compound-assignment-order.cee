@@ -1,0 +1,25 @@
+// `x op= e` reads `x` before `e` (ADR 0442), so a loan of `x` that `e` still uses refuses it, as in `x = x op e`.
+fn take(m: borrow mut u32) -> u32 {
+    m = 2;
+    return 1;
+}
+
+fn compound() {
+    var n = 77u32;
+    let m = borrow mut n;
+    n += take(m); // error[N0242]
+    Console.writeLine(n);
+}
+
+fn written() {
+    var n = 77u32;
+    let m = borrow mut n;
+    n = n + take(m); // error[N0242]
+    Console.writeLine(n);
+}
+
+fn lent() {
+    var n = 77u32;
+    n += take(mut n);
+    Console.writeLine(n);
+}

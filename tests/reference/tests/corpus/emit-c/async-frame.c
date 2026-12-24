@@ -23,10 +23,10 @@ _Static_assert(_Alignof(struct ceeAF_ceeF_add) == 4, "ceesafec frame layout");
 struct ceeAF_ceeF_twice {
     uint32_t cee_state;
     int32_t v_x_0;
-    int32_t v_total_1;
     int32_t t_3;
     int32_t t_4;
     int32_t t_6;
+    int32_t t_7;
     int32_t cee_result;
     union {
         _Alignas(struct ceeAF_ceeF_add) unsigned char cee_a1[sizeof(struct ceeAF_ceeF_add)];
@@ -74,13 +74,14 @@ static void ceeAI_ceeF_twice(struct ceeAF_ceeF_twice *cee_frame, int32_t v_x_0) 
 static bool ceeAT_ceeF_twice(void *frame) { return ceeAR_ceeF_twice((struct ceeAF_ceeF_twice *)frame); }
 static bool ceeAR_ceeF_twice(struct ceeAF_ceeF_twice *cee_frame) {
 #define v_x_0 (cee_frame->v_x_0)
-#define v_total_1 (cee_frame->v_total_1)
+    CEE_UNUSED int32_t v_total_1 = 0;
     CEE_UNUSED int32_t v_i_2 = 0;
 #define t_3 (cee_frame->t_3)
 #define t_4 (cee_frame->t_4)
     CEE_TEMP bool t_5 = false;
 #define t_6 (cee_frame->t_6)
-    CEE_TEMP int32_t t_7 = 0;
+#define t_7 (cee_frame->t_7)
+    CEE_TEMP int32_t t_8 = 0;
     switch (cee_frame->cee_state) {
     case 1u: goto cee_resume_1;
     default: break;
@@ -95,24 +96,25 @@ bb1:
     if (t_5) goto bb2; else goto bb4;
 bb2:
     v_i_2 = t_3;
+    t_6 = v_total_1;
     ceeAI_ceeF_add(((struct ceeAF_ceeF_add *)(void *)cee_frame->cee_u.cee_a1), v_x_0, v_i_2);
     cee_frame->cee_state = 1u;
 cee_resume_1:
     if (!ceeAR_ceeF_add(((struct ceeAF_ceeF_add *)(void *)cee_frame->cee_u.cee_a1))) return false;
-    t_6 = ((struct ceeAF_ceeF_add *)(void *)cee_frame->cee_u.cee_a1)->cee_result;
-    v_total_1 = cee_add_i32(v_total_1, t_6, &ceeL_2);
+    t_7 = ((struct ceeAF_ceeF_add *)(void *)cee_frame->cee_u.cee_a1)->cee_result;
+    v_total_1 = cee_add_i32(t_6, t_7, &ceeL_2);
     goto bb3;
 bb3:
     t_3 = ((int32_t)(t_3 + ((int32_t)1)));
     goto bb1;
 bb4:
-    t_7 = v_total_1;
-    cee_frame->cee_result = t_7; return true;
+    t_8 = v_total_1;
+    cee_frame->cee_result = t_8; return true;
 #undef v_x_0
-#undef v_total_1
 #undef t_3
 #undef t_4
 #undef t_6
+#undef t_7
 }
 static const uint32_t ceeAL_ceeF_twice[] = {6, 9};
 static CEE_UNUSED const ceesafe_frame_info ceeAN_ceeF_twice = {"twice", "emit-c/async-frame.cee", ceeAL_ceeF_twice, 2u};

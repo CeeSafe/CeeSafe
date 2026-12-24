@@ -132,12 +132,13 @@ static int32_t ceeF_main(void) {
     CEE_TEMP uint32_t t_5 = 0;
     CEE_TEMP bool t_6 = false;
     CEE_TEMP uint32_t t_7 = 0;
-    CEE_TEMP ceeE_Node t_8;
-    CEE_TEMP uint32_t t_9 = 0;
+    CEE_TEMP uint32_t t_8 = 0;
+    CEE_TEMP ceeE_Node t_9;
     CEE_TEMP uint32_t t_10 = 0;
     CEE_TEMP uint32_t t_11 = 0;
-    CEE_TEMP int32_t t_12 = 0;
+    CEE_TEMP uint32_t t_12 = 0;
     CEE_TEMP int32_t t_13 = 0;
+    CEE_TEMP int32_t t_14 = 0;
     v_total_0 = ((uint32_t)0);
     t_4 = ((uint32_t)0);
     t_5 = ((uint32_t)3);
@@ -147,31 +148,32 @@ static int32_t ceeF_main(void) {
             break;
         }
         v_k_1 = t_4;
-        t_8 = ceeF_node(v_k_1);
-        t_9 = (uint32_t)t_8.tag;
-        switch (t_9) {
+        t_7 = v_total_0;
+        t_9 = ceeF_node(v_k_1);
+        t_10 = (uint32_t)t_9.tag;
+        switch (t_10) {
         case ((uint32_t)0):
-            v_n_2 = t_8.u.v_Named.f__0;
-            t_7 = cee_add_u32(v_n_2.f_start, v_n_2.f_parts.f_count, &ceeL_0);
+            v_n_2 = t_9.u.v_Named.f__0;
+            t_8 = cee_add_u32(v_n_2.f_start, v_n_2.f_parts.f_count, &ceeL_0);
             break;
         case ((uint32_t)1):
-            t_7 = ((uint32_t)10);
+            t_8 = ((uint32_t)10);
             break;
         case ((uint32_t)2):
-            v_g_3 = t_8.u.v_Laid.f__0;
-            t_10 = (uint32_t)v_g_3.f_rows.e[((uint64_t)1)].e[((uint64_t)3)];
-            t_11 = cee_add_u32(v_g_3.f_last, t_10, &ceeL_1);
-            t_7 = cee_add_u32(t_11, v_g_3.f_names.e[((uint64_t)1)].f_parts.f_count, &ceeL_1);
+            v_g_3 = t_9.u.v_Laid.f__0;
+            t_11 = (uint32_t)v_g_3.f_rows.e[((uint64_t)1)].e[((uint64_t)3)];
+            t_12 = cee_add_u32(v_g_3.f_last, t_11, &ceeL_1);
+            t_8 = cee_add_u32(t_12, v_g_3.f_names.e[((uint64_t)1)].f_parts.f_count, &ceeL_1);
             break;
         default:
             ceesafe_panic(CEE_PANIC_UNREACHABLE, CEE_LOC(cee_file_0, 40u, 4u));
         }
-        v_total_0 = cee_add_u32(v_total_0, t_7, &ceeL_2);
+        v_total_0 = cee_add_u32(t_7, t_8, &ceeL_2);
         t_4 = ((uint32_t)(t_4 + ((uint32_t)1)));
     }
-    t_12 = cee_as_i32((uint32_t)v_total_0);
-    t_13 = t_12;
-    return t_13;
+    t_13 = cee_as_i32((uint32_t)v_total_0);
+    t_14 = t_13;
+    return t_14;
 }
 
 int main(int argc, char **argv) {

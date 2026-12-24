@@ -1,0 +1,86 @@
+// `x op= e` is `x = x op e` (ADR 0442): the place is found, then read, then `e` is computed. The values are by hand.
+struct Pair {
+    a: u32;
+    b: u32;
+}
+
+struct Counter {
+    n: u32;
+
+    fn next(borrow mut this) -> u32 {
+        this.n += 1;
+        return this.n;
+    }
+
+    fn twice(borrow mut this) {
+        this.n += this.next(); // n + (n + 1)
+    }
+}
+
+fn set(n: borrow mut u32, to: u32) -> u32 {
+    n = to;
+    return 5;
+}
+
+fn through(n: borrow mut u32) {
+    n += set(mut n, 2);
+}
+
+fn leaves(n: borrow mut u32, stop: bool) -> u32? {
+    n += if (stop) { n = 9; return null; } else { n = 1; 4 };
+    return Some(n);
+}
+
+async fn later(n: u32) -> u32 => n;
+
+async fn waits() -> u32 {
+    var n = 10u32;
+    n += await later(n);
+    n *= if (await later(1) == 1) { n = 0; 3 } else 4;
+    return n;
+}
+
+fn main() {
+    var n = 77u32;
+    n += set(mut n, 2);
+    Console.writeLine(n); // 77 + 5
+    n -= if (n > 0) { n = 6; 2 } else 1;
+    Console.writeLine(n); // 82 - 2
+    n = n + set(mut n, 2);
+    Console.writeLine(n); // 80 + 5
+    n <<= set(mut n, 1) - 3;
+    Console.writeLine(n); // 85 << 2
+    through(mut n);
+    Console.writeLine(n); // 340 + 5
+    var p = Pair { a: 7, b: 8 };
+    p.a *= set(mut p.a, 0) + set(mut p.b, 1);
+    Console.writeLine($"{p.a} {p.b}"); // 7 * 10
+    var v = Vector<u32>.create();
+    v.push(20)!;
+    v.push(30)!;
+    var i: usize = 0;
+    v[i] += if (i == 0) { i = 1; set(mut v[0], 3) } else 0;
+    let first = v[0];
+    let second = v[1];
+    Console.writeLine($"{i} {first} {second}"); // the element is found first: 20 + 5
+    var c = Counter { n: 3 };
+    c.twice();
+    Console.writeLine(c.n); // 3 + 4
+    var k = 5u32;
+    let went = leaves(mut k, false) ?? 0;
+    Console.writeLine($"{went} {k}"); // 5 + 4
+    let stopped = leaves(mut k, true).isNull();
+    Console.writeLine($"{stopped} {k}");   // left before the write
+    Console.writeLine(Async.run(waits())); // (10 + 10) * 3
+}
+// expect-stdout: 82
+// expect-stdout: 80
+// expect-stdout: 85
+// expect-stdout: 340
+// expect-stdout: 345
+// expect-stdout: 70 1
+// expect-stdout: 1 25 30
+// expect-stdout: 7
+// expect-stdout: 9 9
+// expect-stdout: true 9
+// expect-stdout: 60

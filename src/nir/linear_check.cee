@@ -204,6 +204,7 @@ fn testedPlace(n: borrow NirProgram, block: borrow NirBlock, operand: u32) -> u3
             NirStatement.Assign(_, after) => {
                 match (n.rvalues[after as usize]) {
                     NirRvalue.Binary(_, _, _) => {}
+                    NirRvalue.Unary(_, _) => {}
                     _ => { return none(); }
                 }
             }
@@ -214,8 +215,12 @@ fn testedPlace(n: borrow NirProgram, block: borrow NirBlock, operand: u32) -> u3
     if (projections.count != 1 || !isDerefProjectionN(n.projections[projections.start as usize])) {
         return place;
     }
-    // `x ?? y` and `x.isSome()` read the tag through a borrow made just before.
-    let (borrowed, from) = lastValueOf(n, block, n.places[place as usize].local);
+    return lentPlace(n, block, n.places[place as usize].local, at); // `x ?? y` and `x.isSome()` read it so
+}
+
+/// The place that `reference`, used by the block's statement `at`, was made from just before it, or none.
+fn lentPlace(n: borrow NirProgram, block: borrow NirBlock, reference: u32, at: usize) -> u32 {
+    let (borrowed, from) = lastValueOf(n, block, reference);
     if (borrowed == none() || from + 1 != at) {
         return none();
     }
@@ -223,6 +228,20 @@ fn testedPlace(n: borrow NirProgram, block: borrow NirBlock, operand: u32) -> u3
         NirRvalue.Ref(_, referent) => referent,
         _ => none(),
     };
+}
+
+/// The variant that lib/core's `Result.isOk` or `isErr` tests for, 0 or 1; else none.
+fn testedResult(c: borrow Checker, callee: u32) -> u32 {
+    let f = borrow c.hir.functions[callee as usize];
+    if (!f.library || f.parameters.length != 1) {
+        return none();
+    }
+    let first = c.types.info(c.hir.locals[f.parameters[0] as usize].typ).pointee;
+    if (first == none() || c.types.info(first).enumDef == none() ||
+        c.types.enums[c.types.info(first).enumDef as usize].resultOk == none()) {
+        return none();
+    }
+    return if (sameText(c.name(f.name), "isOk")) 0 else if (sameText(c.name(f.name), "isErr")) 1 else none();
 }
 
 fn constantTag(n: borrow NirProgram, operand: u32) -> u32 => match (n.operands[operand as usize]) {
@@ -239,6 +258,7 @@ struct TagEdge {
 
 /// What the edge to the block's successor number `edge` says, if its terminator tests a tag.
 fn tagEdge(
+    c: borrow Checker,
     n: borrow NirProgram,
     block: borrow NirBlock,
     edge: usize,
@@ -258,12 +278,24 @@ fn tagEdge(
             }
         }
         NirTerminator.Branch(condition, _, _) => {
-            let (value, at) = lastValueOf(n, block, wholeLocal(n, condition));
-            if (at + 1 != block.statements.length) {
+            let (var value, var at) = lastValueOf(n, block, wholeLocal(n, condition));
+            if (value == none() || at + 1 != block.statements.length) {
                 return Ok(out);
             }
-            if (value == none()) {
-                return Ok(out);
+            var negated = false;
+            for (_ in 0..8) {
+                match (n.rvalues[value as usize]) { // `!(x is Ok(_))`
+                    NirRvalue.Unary(op, operand) if (op == UnaryOp.Not) => {
+                        let (inner, from) = lastValueOf(n, block, wholeLocal(n, operand));
+                        if (inner == none() || from + 1 != at) {
+                            return Ok(out);
+                        }
+                        value = inner;
+                        at = from;
+                        negated = !negated;
+                    }
+                    _ => { break; }
+                }
             }
             match (n.rvalues[value as usize]) {
                 NirRvalue.Binary(op, left, right) => {
@@ -276,7 +308,15 @@ fn tagEdge(
                     if (equal != 0 && tag != none()) {
                         out.place = testedPlace(n, block, left);
                         out.tags.push(tag)?;
-                        out.others = (edge == 0) == (equal == 2);
+                        out.others = ((edge == 0) == (equal == 2)) != negated;
+                    }
+                }
+                NirRvalue.Call(callee, arguments) => {
+                    let tag = testedResult(c, callee);
+                    if (tag != none()) {
+                        out.place = lentPlace(n, block, wholeLocal(n, n.at(arguments, 0)), at);
+                        out.tags.push(tag)?;
+                        out.others = (edge != 0) != negated;
                     }
                 }
                 _ => {}
@@ -556,6 +596,120 @@ fn checkLinearStatement(
     return Ok();
 }
 
+/// A `bool` local whose value is known at the end of a block.
+struct KnownBool {
+    local: u32;
+    value: bool;
+}
+
+/// What is known of the operand: 1 true, 0 false, else none.
+fn knownOperand(n: borrow NirProgram, known: borrow Vector<KnownBool>, operand: u32) -> u32 {
+    match (n.operands[operand as usize]) {
+        NirOperand.Const(value) => { return if (value.magnitude == 0) 0 else 1; }
+        _ => {}
+    }
+    let local = wholeLocal(n, operand);
+    var k = known.length;
+    while (k > 0 && local != none()) {
+        k -= 1;
+        if (known[k].local == local) {
+            return if (known[k].value) 1 else 0;
+        }
+    }
+    return none();
+}
+
+/// Adds what the block's statements make known of `bool` locals. False if it does anything else, but for the end of the
+/// storage of what is not tracked.
+fn knowBools(
+    c: borrow Checker,
+    n: borrow NirProgram,
+    locals: borrow Vector<NirLocal>,
+    block: borrow NirBlock,
+    known: borrow mut Vector<KnownBool>,
+) -> Result<bool, AllocError> {
+    for (s in block.statements.view()) {
+        match (n.statements[s as usize]) {
+            NirStatement.Assign(target, value) => {
+                let place = n.places[target as usize];
+                if (place.projections.count > 0 || !c.types.is(locals[place.local as usize].typ, TypeKind.Bool)) {
+                    return Ok(false);
+                }
+                let is = match (n.rvalues[value as usize]) {
+                    NirRvalue.Use(operand) => knownOperand(n, known, operand),
+                    NirRvalue.Unary(op, operand) if (op == UnaryOp.Not) => {
+                        let inner = knownOperand(n, known, operand);
+                        if (inner == none()) none() else 1 - inner
+                    }
+                    _ => none(),
+                };
+                if (is == none()) {
+                    return Ok(false);
+                }
+                known.push(KnownBool { local: place.local, value: is == 1 })?;
+            }
+            NirStatement.StorageDead(local) => {
+                if (c.types.isLinear(locals[local as usize].typ)) {
+                    return Ok(false);
+                }
+            }
+            _ => { return Ok(false); }
+        }
+    }
+    return Ok(true);
+}
+
+/// Where the edge from `block` to `next` leads: `!(x is Ok(_))`, and `a && b` as a value, set a `bool` on each way to a
+/// block that only tests it, so each way is followed to its own arm.
+fn followBool(
+    c: borrow Checker,
+    n: borrow NirProgram,
+    f: borrow NirFunction,
+    d: borrow MoveData,
+    block: usize,
+    next: u32,
+) -> Result<u32, AllocError> {
+    var known = Vector<KnownBool>.create();
+    let statements = borrow f.blocks[block].statements;
+    if (statements.length == 0) {
+        return Ok(next);
+    }
+    match (n.statements[statements[statements.length - 1] as usize]) {
+        NirStatement.Assign(target, value) => {
+            let place = n.places[target as usize];
+            match (n.rvalues[value as usize]) {
+                NirRvalue.Use(operand) if (place.projections.count == 0 &&
+                    c.types.is(f.locals[place.local as usize].typ, TypeKind.Bool)) => {
+                    let is = knownOperand(n, known, operand);
+                    if (is != none()) {
+                        known.push(KnownBool { local: place.local, value: is == 1 })?;
+                    }
+                }
+                _ => {}
+            }
+        }
+        _ => {}
+    }
+    var at = next;
+    for (_ in 0..16) {
+        if (known.length == 0 || !knowBools(c, n, f.locals, f.blocks[at as usize], mut known)?) {
+            return Ok(at);
+        }
+        match (n.terminators[f.blocks[at as usize].terminator as usize]) {
+            NirTerminator.Goto(to) => { at = d.blockOf[to as usize]; }
+            NirTerminator.Branch(condition, then, otherwise) => {
+                let is = knownOperand(n, known, condition);
+                if (is == none()) {
+                    return Ok(at);
+                }
+                at = d.blockOf[(if (is == 1) then else otherwise) as usize];
+            }
+            _ => { return Ok(at); }
+        }
+    }
+    return Ok(at);
+}
+
 /// Does the block return, itself or by blocks that only end storage?
 fn returnsFrom(n: borrow NirProgram, f: borrow NirFunction, d: borrow MoveData, start: usize) -> bool {
     var position = start;
@@ -619,9 +773,9 @@ fn checkLinear(c: borrow mut Checker, n: borrow NirProgram, function: u32) -> Re
             applyLinear(c, n, f.locals, d, l, s, mut state)?;
         }
         for (k in 0..f.blocks[position].successors.length) {
-            let next = d.blockOf[f.blocks[position].successors[k] as usize];
+            let next = followBool(c, n, f, d, position, d.blockOf[f.blocks[position].successors[k] as usize])?;
             var given = LinearState { held: copyBools(state.held)?, reached: true };
-            refineLinear(c, n, f.locals, d, l, tagEdge(n, f.blocks[position], k)?, mut given)?;
+            refineLinear(c, n, f.locals, d, l, tagEdge(c, n, f.blocks[position], k)?, mut given)?;
             let target = borrow mut blockIn[next as usize];
             var changed = !target.reached;
             target.reached = true;

@@ -77,6 +77,22 @@ fn tested(n: i32) -> i32 {
     return (r!).apply();
 }
 
+fn negated(n: i32) -> i32 {
+    let r = open(n, "negated");
+    if (!(r is Err(_))) {
+        return (r!).apply();
+    }
+    return -1;
+}
+
+fn asked(n: i32) -> i32 {
+    let r = open(n, "asked");
+    if (r.isErr()) {
+        return -1;
+    }
+    return (r!).apply();
+}
+
 fn deferred(early: bool) -> i32 {
     let c = made(1, "deferred");
     defer c.forget();
@@ -215,6 +231,10 @@ fn main() {
     show(orElse(-4));
     show(tested(4));
     show(tested(-4));
+    show(negated(4));
+    show(negated(-4));
+    show(asked(4));
+    show(asked(-4));
     show(deferred(true));
     show(deferred(false));
     show(inALoop());
@@ -261,6 +281,12 @@ fn show(n: i32) {
 // expect-stdout: 4
 // expect-stdout: -1
 // expect-stdout: apply tested 4
+// expect-stdout: 4
+// expect-stdout: -1
+// expect-stdout: apply negated 4
+// expect-stdout: 4
+// expect-stdout: -1
+// expect-stdout: apply asked 4
 // expect-stdout: 4
 // expect-stdout: -1
 // expect-stdout: forget deferred 1

@@ -877,7 +877,8 @@ A value of a `@linear` struct is never dropped: some function has to end it. The
   struct's own file can do. So that file decides how its values end. A field is not moved out of one by itself (N0252).
 - **What a variant shows.** An optional that is `null`, a `Result` that is `Err` and any variant without a linear payload
   hold nothing to end. The compiler knows it from the value made there (`null`, `Err(e)`) and from the test that led
-  there (`match`, `is`, `?`, `!`, `??`, `let … else`, `for`). It does not carry a test in a `bool` to a later `if`.
+  there (`match`, `is`, `isOk()` and its like, `?`, `!`, `??`, `let … else`, `for`; also negated with `!`). A test kept
+  in a `bool` counts for an `if` that stands right after it, and for none further on.
 - **Ways out that are no error.** A panic and `Process.exit` run no destructor (§14.5). `defer t.rollback();` ends the
   value on every way out of its block (§14.7). A `using` local is destroyed at its end, so a linear one is N0377.
 - **Declarations** (**N0378**). A `@linear` struct has no `drop` block. A struct with a field of a linear type is

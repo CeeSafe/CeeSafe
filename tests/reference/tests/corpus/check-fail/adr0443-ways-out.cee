@@ -134,6 +134,7 @@ fn aBox(c: Box<Change>) {} // error[N0377]
 
 fn aTestInABool(c: Change?) {
     let there = c is Some(_);
+    let more = 1;
     if (there) {
         c!.forget();
     }

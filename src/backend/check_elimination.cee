@@ -562,7 +562,7 @@ fn isPathStruct(c: borrow Checker, t: u32) -> bool {
     if (d.isInteriorMutable || d.isThreadSafe || d.isUnion || d.isImported) {
         return false;
     }
-    return !(c.fileIsLibrary[d.file as usize] && c.types.name(t).startsWith("Volatile<"));
+    return !(isLibraryStruct(c, d) && c.types.name(t).startsWith("Volatile<"));
 }
 
 /// Finds the paths the function mentions whose value or length is a term, and which place is which (ADR 0441 §2.1).

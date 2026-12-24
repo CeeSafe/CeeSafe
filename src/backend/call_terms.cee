@@ -196,6 +196,10 @@ fn isCodeOrPointer(c: borrow Checker, t: u32) -> bool =>
 fn lentType(c: borrow Checker, t: u32) -> u32 =>
     if (c.types.is(t, TypeKind.Reference)) c.types.info(t).pointee else t;
 
+/// Whether the library declares the struct. One that the compiler makes, a closure's captures, has no file.
+fn isLibraryStruct(c: borrow Checker, d: borrow StructDefinition) -> bool =>
+    d.file != none() && c.fileIsLibrary[d.file as usize];
+
 /// What reading a value of type `t`, or in one, is: of a cell, an atomic, a lock or a `Volatile`, a `StableVector` or an
 /// arena, all of which change behind shared references; of a union or a struct of C's, which C code may write.
 fn typeReads(c: borrow Checker, t: u32) -> u8 {
@@ -208,7 +212,7 @@ fn typeReads(c: borrow Checker, t: u32) -> u8 {
         _ => { return 0; }
     }
     let d = borrow c.types.structs[c.types.info(t).structDef as usize];
-    let ofLibrary = c.fileIsLibrary[d.file as usize];
+    let ofLibrary = isLibraryStruct(c, d);
     if (d.isInteriorMutable || (d.isThreadSafe && !c.types.isCopy(t)) || (ofLibrary && c.types.holdsRawCell(t)) ||
         (ofLibrary && c.types.name(t).startsWith("Volatile<"))) {
         return readsShared();

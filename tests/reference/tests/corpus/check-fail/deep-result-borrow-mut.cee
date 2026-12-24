@@ -1,0 +1,81 @@
+// What a `borrow mut` or a `SliceMut` field refers to is lent only for as long as the value that holds it is: a result
+// for the struct's region cannot borrow it (type-system.md §25.6; issue 76, a use after free in safe code).
+interface Source<region r> {
+    fn source(borrow this) -> borrow(r) Vector<u64>;
+}
+
+interface Shape {
+    fn area(borrow this) -> i32;
+}
+
+struct Square {
+    side: i32;
+}
+
+impl Shape for Square {
+    fn area(borrow this) -> i32 => this.side * this.side;
+}
+
+struct View<region r> {
+    list: borrow(r) Vector<u64>;
+}
+
+fn same<region a>(v: borrow(a) Vector<u64>) -> borrow(a) Vector<u64> => v;
+
+struct Holder<region r> {
+    list: borrow mut(r) Vector<u64>;
+
+    fn peek(borrow this) -> borrow(r) Vector<u64> => this.list; // error[N0245]
+
+    fn change(borrow mut this) -> borrow mut(r) Vector<u64> => this.list; // error[N0245]
+
+    fn slice(borrow this) -> Slice<r, u64> => this.list[..]; // error[N0245]
+
+    fn element(borrow this) -> borrow(r) u64 => borrow this.list[0]; // error[N0245]
+
+    fn wrapped(borrow this) -> View<r> => View { list: this.list }; // error[N0245]
+
+    fn passed(borrow this) -> borrow(r) Vector<u64> => same(this.list); // error[N0245]
+
+    fn named(borrow this) -> borrow(r) Vector<u64> {
+        let list: borrow Vector<u64> = this.list;
+        return list; // error[N0245]
+    }
+}
+
+impl<region r> Source<r> for Holder<r> {
+    fn source(borrow this) -> borrow(r) Vector<u64> => this.list; // error[N0245]
+}
+
+struct Outer<region r> {
+    holder: Holder<r>;
+
+    fn peek(borrow this) -> borrow(r) Vector<u64> => this.holder.list; // error[N0245]
+}
+
+struct Part<region r> {
+    items: SliceMut<r, u64>;
+
+    fn all(borrow this) -> Slice<r, u64> => this.items; // error[N0245]
+
+    fn some(borrow this) -> Slice<r, u64> => this.items[..]; // error[N0245]
+
+    fn first(borrow mut this) -> borrow mut(r) u64 => borrow mut this.items[0]; // error[N0245]
+}
+
+struct Drawing<region r> {
+    square: borrow mut(r) Square;
+    shape: borrow mut(r) dyn Shape;
+
+    fn one(borrow this) -> borrow(r) dyn Shape => this.square; // error[N0245]
+
+    fn other(borrow this) -> borrow(r) dyn Shape => this.shape; // error[N0245]
+}
+
+fn ofVector<region r>(all: borrow Vector<Holder<r>>) -> borrow(r) Vector<u64> => all[0].list; // error[N0245]
+
+fn store<region r>(out: borrow mut Vector<View<r>>, h: borrow Holder<r>) {
+    out.push(View { list: h.list })!; // error[N0272]
+}
+
+fn main() {}

@@ -107,6 +107,14 @@ element or a payload too, since `f` may have read it, where a path's own facts w
 local, and where a mutable reference among them is handed on. `n = f(n)` says nothing of the new `f(n)`. An argument that was put in a temporary counts only
 while the facts say that it still equals what it was made from.
 
+**A `requires`** of the function itself (type-system.md §44) is a test like any other in a build that checks it: what it says
+holds in the body. Where the build may leave the check out, the way past it says nothing, so nothing is learnt.
+
+For `@neverPanics` alone, which asks in every build and removes nothing: the function's own `requires` holds after it;
+a `bool` field, a call that gives a `bool` and a comparison that a `=> e` function returns are facts where they are tested;
+an index is also shown by the ranges of its terms (`v[0]` where `v.length != 0`); and the `requires` of each call is
+followed with the facts before it (type-system.md §44.4).
+
 Where an equal term is to stand for one that ends, one that is no path or call is taken first: their facts end sooner.
 
 A fact that ends with a local but also holds of a term known to be equal to it is kept, rewritten to that term.
@@ -265,6 +273,10 @@ field, another value, the next pass's reference.
   test was about, and use it. Each use stands behind a guard the compiler cannot see through, so the program goes on where
   the check would have failed and says so; a check that was removed and whose guard refused is a wrong removal.
   Three compilers, each with one of the rules above taken out, were found within four programs (2026-12-24).
+- **`tools/clauses_fuzz.py`** (ADR 0440 §2.5) does it for `requires`: functions with random clauses, and `@neverPanics`
+  callers that test them, nearly test them or have them as their own clause, with changes between the test and the call.
+  The callers that `check` accepts are run many times with every clause checked, and none may panic. A call that N0376
+  names is computed too: with its constants and random other arguments the clause must never hold.
 
 Stable vectors (`type-system.md` §24.2) are not tracked: their length grows through a shared borrow.
 

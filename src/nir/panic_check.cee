@@ -239,8 +239,13 @@ fn isHeldToNeverPanics(c: borrow Checker, function: u32) -> bool {
         c,
         f.syntax,
     ) && !isExternFunction(c, function) && !functionIsInstantiation(c, function) &&
-        f.asyncInstanceOf == none() && (!f.library || c.libraryBounds);
+        f.asyncInstanceOf == none() && (!f.library || c.libraryBounds) && !comesFromRecord(c, f.file);
 }
+
+/// Whether the file's package came from its interface record. It was checked when that was made, from every body it has:
+/// the record has only some of them, so a check here would miss what a generic function calls.
+fn comesFromRecord(c: borrow Checker, file: u32) -> bool =>
+    file != none() && (file as usize) < c.fileFromRecord.length && c.fileFromRecord[file as usize];
 
 fn checkNeverPanics(c: borrow mut Checker, n: borrow NirProgram) -> Result<void, AllocError> {
     var roots = Vector<PanicRoot>.create();
@@ -408,7 +413,7 @@ fn namingNode(
         witness: none(),
     })?;
     var ops = Vector<PanicOp>.create();
-    callPanics(c, n, p, node, root.target, root.span, mut ops)?;
+    callPanics(c, n, p, node, root.target, false, root.span, mut ops)?;
     let target = borrow c.hir.functions[root.target as usize];
     for (index in target.effectsOfParameters.view()) {
         // What it calls is its caller's to know (§32.5), and a call through the type does not.
@@ -580,7 +585,7 @@ fn statementPanics(
         NirStatement.BoxFree(place, _) => {
             let deallocate = allocatorMethod(c, nirPlaceType(c, n, locals, place), true);
             if (deallocate != none()) {
-                callPanics(c, n, p, at, deallocate, span, out)?;
+                callPanics(c, n, p, at, deallocate, false, span, out)?;
             }
         }
         _ => {}
@@ -596,7 +601,7 @@ fn statementPanics(
             if (n.rvalueTasks[rvalue as usize] == taskRun() && !edgesOnly) {
                 out.push(panicOp(mayRunTasks(), none(), none(), none(), span))?;
             }
-            callPanics(c, n, p, at, callee, span, out)?;
+            callPanics(c, n, p, at, callee, inSet(p.checks.heldCalls, rvalue), span, out)?;
             closurePanics(c, n, e, p, at, callee, arguments, span, out)?;
         }
         NirRvalue.Builtin(function, arguments) => {
@@ -662,6 +667,7 @@ fn callPanics(
     p: borrow mut PanicCheck,
     at: usize,
     callee: u32,
+    shown: bool, // its `requires`, if it has one
     span: Span,
     out: borrow mut Vector<PanicOp>,
 ) -> Result<void, AllocError> {
@@ -678,7 +684,7 @@ fn callPanics(
         }
         return Ok();
     }
-    if (!edgesOnly && functionRequires(c, callee)) {
+    if (!edgesOnly && !shown && functionRequires(c, callee)) {
         // In every build, checked there or not: what is accepted does not depend on it.
         out.push(panicOp(mayBreakRequires(), none(), callee, none(), span))?;
         return Ok();
@@ -943,7 +949,7 @@ fn builtinPanics(
     if (function == bfAsyncBoxed()) {
         let callee = constOperandValue(n, n.at(arguments, 1));
         let rest = Range { start: arguments.start + 2, count: arguments.count - 2 };
-        callPanics(c, n, p, at, callee, span, out)?;
+        callPanics(c, n, p, at, callee, false, span, out)?;
         closurePanics(c, n, e, p, at, callee, rest, span, out)?;
         return allocatorPanics(c, n, p, at, constOperandValue(n, n.at(arguments, 0)), span, out);
     }
@@ -956,12 +962,12 @@ fn builtinPanics(
         }
         let allocate = allocatorMethod(c, box, false);
         if (allocate != none()) {
-            callPanics(c, n, p, at, allocate, span, out)?;
+            callPanics(c, n, p, at, allocate, false, span, out)?;
         }
         var placed = Vector<u32>.create();
         placedMethods(c, c.types.info(box).pointee, mut placed)?;
         for (method in placed.view()) {
-            callPanics(c, n, p, at, method, span, out)?;
+            callPanics(c, n, p, at, method, false, span, out)?;
         }
         return Ok();
     }
@@ -989,7 +995,7 @@ fn allocatorPanics(
     }
     for (method in [c.types.structs[s as usize].allocateMethod, c.types.structs[s as usize].deallocateMethod]) {
         if (method != none()) {
-            callPanics(c, n, p, at, method, span, out)?;
+            callPanics(c, n, p, at, method, false, span, out)?;
         }
     }
     return Ok();

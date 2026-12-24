@@ -1,0 +1,13 @@
+// As value-block-recheck.cee, with a compound assignment.
+fn put(v: borrow mut Vector<u64>, i: usize, cut: bool) {
+    v[i] += if (cut) { v = Vector<u64>.create(); 7 } else 8; // expect-panic: index out of bounds
+}
+
+fn main() {
+    var v = Vector<u64>.create();
+    for (k in 0..4u64) {
+        v.push(k)!;
+    }
+    put(mut v, 3, false);
+    put(mut v, 3, true);
+}

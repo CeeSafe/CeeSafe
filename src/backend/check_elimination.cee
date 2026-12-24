@@ -316,6 +316,7 @@ struct CheckResults {
     every: bool;
     heldStatements: Vector<bool>; // by statement: a RangeCheck (but for its boundaries) or LengthCheck that holds
     heldRvalues: Vector<bool>;    // by rvalue: a division, remainder, shift or narrowing Cast that cannot panic
+    heldCalls: Vector<bool>;      // by rvalue: a call of a function whose `requires` the facts show (clause_proofs.cee)
     calls: CallTable;             // what the program's functions read (call_terms.cee)
 }
 
@@ -327,6 +328,7 @@ fn noCheckResults(every: bool) -> CheckResults =>
         every: every,
         heldStatements: Vector<bool>.create(),
         heldRvalues: Vector<bool>.create(),
+        heldCalls: Vector<bool>.create(),
         calls: noCallTable(),
     };
 
@@ -492,6 +494,7 @@ struct CheckPath {
 /// One function's analysis (FunctionAnalysis). A number below `localCount` is a local's, one from it on a path's.
 struct CheckContext {
     function: u32;
+    every: bool; // CheckResults.every
     localCount: u32;
     types: Vector<u32>;        // by local or path
     values: Vector<bool>;      // by local or path: integers, bools, slices and string views, whose values are terms (§2.3)
@@ -507,6 +510,9 @@ struct CheckContext {
     calls: Vector<u32>;          // the numbers of the calls that are terms of their own, each after its arguments'
     callTerms: Vector<CallTerm>; // what the function's calls stand for
     copies: Vector<ArgumentCopy>;
+    clauseSteps: Vector<ClauseStep>; // the `requires` clauses in the function's terms (clause_proofs.cee)
+    clauseCalls: Vector<ClauseCall>; // those of the functions that it calls
+    ownClauses: Vector<ClauseCopy>;  // and its own
 }
 
 /// A tracked type: whether its value is a term, and whether its length is.
@@ -896,6 +902,11 @@ fn hasChecks(c: borrow Checker, n: borrow NirProgram, f: u32, every: bool) -> bo
                                 return true;
                             }
                         }
+                        NirRvalue.Call(callee, _) => {
+                            if (every && hasOwnRequires(c, callee)) {
+                                return true;
+                            }
+                        }
                         _ => {}
                     }
                 }
@@ -906,18 +917,12 @@ fn hasChecks(c: borrow Checker, n: borrow NirProgram, f: u32, every: bool) -> bo
     return false;
 }
 
-fn analyzeFunctionChecks(
-    c: borrow Checker,
-    n: borrow NirProgram,
-    f: u32,
-    results: borrow mut CheckResults,
-) -> Result<void, AllocError> {
-    if (!hasChecks(c, n, f, results.every)) {
-        return Ok();
-    }
+/// The function's locals and the paths that it mentions, with no calls yet.
+fn newCheckContext(c: borrow Checker, n: borrow NirProgram, f: u32, every: bool) -> Result<CheckContext, AllocError> {
     let function = borrow n.functions[f as usize];
     var context = CheckContext {
         function: f,
+        every: every,
         localCount: truncate<u32>(function.locals.length),
         types: Vector<u32>.create(),
         values: Vector<bool>.create(),
@@ -933,6 +938,9 @@ fn analyzeFunctionChecks(
         calls: Vector<u32>.create(),
         callTerms: Vector<CallTerm>.create(),
         copies: Vector<ArgumentCopy>.create(),
+        clauseSteps: Vector<ClauseStep>.create(),
+        clauseCalls: Vector<ClauseCall>.create(),
+        ownClauses: Vector<ClauseCopy>.create(),
     };
     countUses(n, f, mut context.uses)?;
     for (local in function.locals.view()) {
@@ -940,6 +948,19 @@ fn analyzeFunctionChecks(
         context.firstPath.push(none())?;
     }
     findPaths(c, n, mut context)?;
+    return Ok(context);
+}
+
+fn analyzeFunctionChecks(
+    c: borrow Checker,
+    n: borrow NirProgram,
+    f: u32,
+    results: borrow mut CheckResults,
+) -> Result<void, AllocError> {
+    if (!hasChecks(c, n, f, results.every)) {
+        return Ok();
+    }
+    var context = newCheckContext(c, n, f, results.every)?;
     findCalls(c, n, mut context, mut results.calls, results.every)?;
     let complete = analyzeWith(c, n, context, results)?;
     if (context.paths.length > 0 && (!complete || results.every)) {
@@ -951,6 +972,8 @@ fn analyzeFunctionChecks(
         context.paths.clear();
         context.calls.clear();
         context.callTerms.clear();
+        context.clauseCalls.clear();
+        context.ownClauses.clear();
         let _ = analyzeWith(c, n, context, results)?;
     }
     return Ok();
@@ -1001,7 +1024,7 @@ fn analyzeWith(
         }
         var targets = Vector<u32>.create();
         var states = Vector<Vector<Fact>>.create();
-        edgeFacts(c, n, context, flow, truncate<u32>(id), state, mut targets, mut states)?;
+        edgeFacts(c, n, context, flow, truncate<u32>(id), state, results.every, mut targets, mut states)?;
         for (e in 0..targets.length) {
             let target = targets[e] as usize;
             var after = Vector<Fact>.create();
@@ -1029,6 +1052,9 @@ fn analyzeWith(
         var state = copyFacts(entry[k])?;
         for (s in function.blocks[k].statements.view()) {
             complete = complete && withinBudget(state);
+            if (results.every) {
+                proveClauses(c, context, s, state, results)?;
+            }
             transferFact(c, n, context, s, mut state, true, results)?;
         }
     }
@@ -1486,7 +1512,9 @@ fn transferFact(
             let i = termOf(c, n, context, index);
             let l = termOf(c, n, context, length);
             if (isTerm(i) && isTerm(l)) {
-                if (record && provesBelow(c, n, context, state, i, l)?) {
+                // `@neverPanics` counts what the terms' ranges say too: `0 < length` where `length != 0`.
+                if (record && (provesBelow(c, n, context, state, i, l)? ||
+                    (results.every && compareTerms(context, state, 4, i, l)? == 1))) {
                     markSet(mut results.removed, s)?;
                 }
                 addFact(state, compareFact(relationBelow(), i, l))?;
@@ -2009,6 +2037,16 @@ fn newFacts(
                 for (f in copied.view()) {
                     facts.push(f)?;
                 }
+                if (context.every && isPathId(context, source)) {
+                    // What a test of `x` says about the field itself: a `requires` may ask for it (§44.4).
+                    for (value in [false, true]) {
+                        let is = termFact(localTerm(source), value);
+                        facts.push(impliesFact(x, value, is))?;
+                        if (hasFact(state, is)) {
+                            facts.push(knownFact(x, value))?;
+                        }
+                    }
+                }
             }
         }
         NirRvalue.Cast(o) => {
@@ -2305,6 +2343,71 @@ fn operandHolds(
     return Ok(wideAtMost(min, bounds.min) && wideAtMost(bounds.max, max));
 }
 
+/// Whether `a op b`, an addition, subtraction or multiplication of type `t`, fits its type by the facts.
+fn resultFits(
+    c: borrow Checker,
+    context: borrow CheckContext,
+    state: borrow Vector<Fact>,
+    k: u32, // binaryIndex
+    a: Term,
+    b: Term,
+    t: u32,
+    leftType: u32,
+    rightType: u32,
+) -> Result<bool, AllocError> {
+    let range = integerRangeOf(c, t);
+    let min = range.min;
+    let max = range.max;
+    if (!withinBudget(state)) {
+        return Ok(false); // the check stays (optimisations.md §2.5's budget)
+    }
+    let sum = Term { kind: termSum(), value: wideZero() };
+    let unsignedSum = k == 13 && !c.types.info(t).signed && isTerm(a) && isTerm(b);
+    var facts = copyFacts(state)?;
+    if (unsignedSum) {
+        addFact(mut facts, definitionFact(sum, 13, a, b))?;
+    }
+    var queried = Vector<Term>.create();
+    if (isTerm(a)) {
+        queried.push(a)?;
+    }
+    if (isTerm(b)) {
+        queried.push(b)?;
+    }
+    if (unsignedSum) {
+        queried.push(sum)?;
+    }
+    let closure = buildClosure(context, facts, queried)?;
+    let ba = operandBounds(c, context, closure, a, leftType);
+    let bb = operandBounds(c, context, closure, b, rightType);
+    var fits = false;
+    if (k == 13) {
+        fits = wideAtMost(min, wideAdd(ba.min, bb.min)) && wideAtMost(wideAdd(ba.max, bb.max), max);
+    } else if (k == 14) {
+        fits = wideAtMost(min, wideSub(ba.min, bb.max)) && wideAtMost(wideSub(ba.max, bb.min), max);
+    } else {
+        // Two 64-bit bounds multiply to about 2^128, past Int128.
+        let bigMin = wideToBig(min)?;
+        let bigMax = wideToBig(max)?;
+        fits = true;
+        for (p in 0..4) {
+            let x = if (p < 2) ba.min else ba.max;
+            let y = if (p % 2 == 0) bb.min else bb.max;
+            let corner = BigInt.mul(wideToBig(x)?, wideToBig(y)?)?;
+            if (corner.compare(bigMin) < 0 || corner.compare(bigMax) > 0) {
+                fits = false;
+            }
+        }
+    }
+    if (fits) {
+        return Ok(true);
+    }
+    if (k == 14 && !c.types.info(t).signed && isTerm(a) && isTerm(b) && closureAtMost(closure, b, a)) {
+        return Ok(true); // b ≤ a
+    }
+    return Ok(unsignedSum && wideAtMost(closureUpper(context, closure, sum), max));
+}
+
 /// Whether a checked + - * or negation stays in its type's range (CannotOverflow, §3.3).
 fn cannotOverflow(
     c: borrow Checker,
@@ -2354,57 +2457,20 @@ fn cannotOverflow(
                     null => { return Ok(false); }
                 }
             }
-            if (!withinBudget(state)) {
-                return Ok(false); // the check stays (optimisations.md §2.5's budget)
-            }
+            let t = n.rvalueTypes[r as usize];
             let a = termOf(c, n, context, left);
             let b = termOf(c, n, context, right);
-            let t = n.rvalueTypes[r as usize];
-            let sum = Term { kind: termSum(), value: wideZero() };
-            let unsignedSum = k == 13 && !c.types.info(t).signed && isTerm(a) && isTerm(b);
-            var facts = copyFacts(state)?;
-            if (unsignedSum) {
-                addFact(mut facts, definitionFact(sum, 13, a, b))?;
-            }
-            var queried = Vector<Term>.create();
-            if (isTerm(a)) {
-                queried.push(a)?;
-            }
-            if (isTerm(b)) {
-                queried.push(b)?;
-            }
-            if (unsignedSum) {
-                queried.push(sum)?;
-            }
-            let closure = buildClosure(context, facts, queried)?;
-            let ba = operandBounds(c, context, closure, a, n.operandTypes[left as usize]);
-            let bb = operandBounds(c, context, closure, b, n.operandTypes[right as usize]);
-            var fits = false;
-            if (k == 13) {
-                fits = wideAtMost(min, wideAdd(ba.min, bb.min)) && wideAtMost(wideAdd(ba.max, bb.max), max);
-            } else if (k == 14) {
-                fits = wideAtMost(min, wideSub(ba.min, bb.max)) && wideAtMost(wideSub(ba.max, bb.min), max);
-            } else {
-                // Two 64-bit bounds multiply to about 2^128, past Int128.
-                let bigMin = wideToBig(min)?;
-                let bigMax = wideToBig(max)?;
-                fits = true;
-                for (p in 0..4) {
-                    let x = if (p < 2) ba.min else ba.max;
-                    let y = if (p % 2 == 0) bb.min else bb.max;
-                    let corner = BigInt.mul(wideToBig(x)?, wideToBig(y)?)?;
-                    if (corner.compare(bigMin) < 0 || corner.compare(bigMax) > 0) {
-                        fits = false;
-                    }
-                }
-            }
-            if (fits) {
-                return Ok(true);
-            }
-            if (k == 14 && !c.types.info(t).signed && isTerm(a) && isTerm(b) && closureAtMost(closure, b, a)) {
-                return Ok(true); // b ≤ a
-            }
-            return Ok(unsignedSum && wideAtMost(closureUpper(context, closure, sum), max));
+            return resultFits(
+                c,
+                context,
+                state,
+                k,
+                a,
+                b,
+                t,
+                n.operandTypes[left as usize],
+                n.operandTypes[right as usize],
+            );
         }
         _ => { return Ok(false); }
     }
@@ -2938,12 +3004,22 @@ fn edgeFacts(
     flow: borrow ControlFlow,
     block: u32,
     state: borrow Vector<Fact>,
+    every: bool,
     targets: borrow mut Vector<u32>,
     states: borrow mut Vector<Vector<Fact>>,
 ) -> Result<void, AllocError> {
     let function = borrow n.functions[context.function as usize];
     match (n.terminators[function.blocks[block as usize].terminator as usize]) {
         NirTerminator.Branch(condition, then, otherwise) => {
+            let own = requiresAt(n, context.function, then);
+            if (own != none() && (every || locatesRequires(c))) {
+                // The function's own `requires` holds after it (type-system.md §44.4). `@neverPanics` asks for no more than
+                // that, in every build, and takes what the condition says as facts. Else only a build that has checked it
+                // may use it: the way around the check, which the C of that build leaves out, is not one.
+                targets.push(blockIndexIn(flow, if (every) otherwise else then))?;
+                states.push(if (every) assumeClause(c, context, own, state)? else copyFacts(state)?)?;
+                return Ok();
+            }
             let local = trackedOperand(n, context, condition);
             if (local != none() && context.values[local as usize]) {
                 if (then == otherwise) {
@@ -2955,6 +3031,11 @@ fn edgeFacts(
                 addFact(mut thenFacts, knownFact(local, true))?;
                 var elseFacts = copyFacts(state)?;
                 addFact(mut elseFacts, knownFact(local, false))?;
+                if (every) {
+                    // In a form that a join keeps under another bool, as after `a && b`: a `requires` may ask for `a`.
+                    addFact(mut thenFacts, termFact(localTerm(local), true))?;
+                    addFact(mut elseFacts, termFact(localTerm(local), false))?;
+                }
                 for (f in state.view()) {
                     if (f.kind == factImplies() && f.local == local) {
                         if (f.when) {

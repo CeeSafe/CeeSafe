@@ -35,13 +35,30 @@ fn generic(s: borrow dep.Stack<u8>, at: usize) -> u8 =>
 fn genericUnnamed(s: borrow dep.Stack<u8>, at: usize) -> u8 =>
     if (s.unnamed() <= s.items.length && at < s.unnamed()) s.items[at] else 0; // N0374
 
+@neverPanics
+fn peeks(r: borrow dep.Ring, at: usize) -> u32 => if (at < r.length()) r.peek(at) else 0;
+
+@neverPanics
+fn peeksPast(r: borrow dep.Ring, at: usize) -> u32 => if (at <= r.length()) r.peek(at) else 0; // N0374
+
+/// As for `lengthAlone`: that `length` is `items.length` is dep's own knowledge.
+@neverPanics
+fn peeksItems(r: borrow dep.Ring, at: usize) -> u32 => if (at < r.items.length) r.peek(at) else 0; // N0374
+
 fn main() {
     var r = dep.Ring.create();
     for (x in [3u32, 50, 4]) {
         r.items.push(x)!;
     }
     Console.writeLine(
-        named(r, 1) + named(r, 2) + length(r, 2) + unnamed(r, 0) + throughLoose(r, 0) + lengthAlone(r, 5),
+        named(
+            r,
+            1,
+        ) + named(
+            r,
+            2,
+        ) + length(r, 2) + unnamed(r, 0) + throughLoose(r, 0) + lengthAlone(r, 5) + peeks(r, 0) + peeksPast(r, 1) +
+            peeksItems(r, 9) + r.peekTwice(2),
     );
     var s = dep.Stack<u8>.create();
     s.items.push(7)!;

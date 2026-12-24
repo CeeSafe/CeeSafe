@@ -275,7 +275,8 @@ fn rvalueReads(
 struct CallTerm {
     rvalue: u32;
     term: Term;
-    copies: Range; // CheckContext.copies: what must hold where the call is
+    copies: Range;    // CheckContext.copies: what must hold where the call is
+    says: ClauseBool; // a `bool` one: the comparison that it returns, if it is one (for `@neverPanics` alone)
 }
 
 fn callTermBefore(a: borrow CallTerm, b: borrow CallTerm) -> i32 =>
@@ -311,11 +312,17 @@ fn findCalls(
                                 continue;
                             }
                             let start = truncate<u32>(context.copies.length);
-                            let term = termOfCall(c, n, context, calls, single, r, 0)?;
+                            var says = unknownBool();
+                            let term = termOfCall(c, n, context, calls, single, r, 0, mut says)?;
                             if (isTerm(term)) {
                                 let count = truncate<u32>(context.copies.length) - start;
                                 context.callTerms.push(
-                                    CallTerm { rvalue: r, term: term, copies: Range { start: start, count: count } },
+                                    CallTerm {
+                                        rvalue: r,
+                                        term: term,
+                                        copies: Range { start: start, count: count },
+                                        says: if (every) says else unknownBool(),
+                                    },
                                 )?;
                             }
                         }
@@ -325,6 +332,9 @@ fn findCalls(
                 _ => {}
             }
         }
+    }
+    if (every) {
+        findClauses(c, n, context, calls, single, false)?;
     }
     keepRepeatedCalls(context, mentioned)?;
     // In the order of their rvalues, so that callFacts finds one by halving.
@@ -342,6 +352,16 @@ fn keepRepeatedCalls(context: borrow mut CheckContext, mentioned: u32) -> Result
         let k = pathIndex(context, call.term);
         if (k != none()) {
             seen[k as usize] += if (k < mentioned) 2 else 1;
+        }
+    }
+    markAsked(context, mut seen);
+    for (call in context.callTerms.view()) {
+        if (call.says.kind == 2) {
+            markTerm(context, call.says.a, mut seen);
+            markTerm(context, call.says.b, mut seen);
+            for (i in 0..call.copies.count) {
+                markTerm(context, context.copies[(call.copies.start + i) as usize].term, mut seen);
+            }
         }
     }
     var last = context.calls.length;
@@ -370,10 +390,15 @@ fn keepRepeatedCalls(context: borrow mut CheckContext, mentioned: u32) -> Result
         let k = pathIndex(context, call.term);
         if (k == none() || seen[k as usize] >= 2) {
             kept.push(call)?;
+        } else if (call.says.kind == 2) {
+            // The comparison is still what the call gives.
+            var left = call;
+            left.term = noTerm();
+            kept.push(left)?;
         }
     }
     context.callTerms = kept;
-    if (context.callTerms.length == 0) {
+    if (context.callTerms.length == 0 && context.clauseSteps.length == 0) {
         // Every path that was made here is unused: a function that has no other is analysed once, not twice (§2.5).
         for (k in 0..context.firstPath.length) {
             while (context.firstPath[k] != none() && context.firstPath[k] >= context.localCount + mentioned) {
@@ -467,6 +492,7 @@ fn termOfCall(
     single: borrow Vector<u32>,
     r: u32,
     depth: u32,
+    says: borrow mut ClauseBool,
 ) -> Result<Term, AllocError> {
     match (n.rvalues[r as usize]) {
         NirRvalue.Call(callee, operands) => {
@@ -482,7 +508,7 @@ fn termOfCall(
                 }
                 arguments.push(a)?;
             }
-            return calledTerm(c, n, context, calls, callee, arguments, 0);
+            return calledTerm(c, n, context, calls, callee, arguments, 0, says);
         }
         _ => { return Ok(noTerm()); }
     }
@@ -497,9 +523,10 @@ fn calledTerm(
     callee: u32,
     arguments: borrow Vector<Term>,
     depth: u32,
+    says: borrow mut ClauseBool, // what a `bool` one returns, if that is a comparison of terms
 ) -> Result<Term, AllocError> {
     if (panicPackage(c, callee) == panicPackage(c, n.functions[context.function as usize].source)) {
-        let returned = returnedTerm(c, n, context, calls, callee, arguments, depth)?;
+        let returned = returnedTerm(c, n, context, calls, callee, arguments, depth, says)?;
         if (isTerm(returned)) {
             return Ok(returned);
         }
@@ -558,7 +585,8 @@ fn argumentTerm(
                     }
                     NirRvalue.Call(_, _) => {
                         if (c.types.is(t, TypeKind.Integer)) {
-                            let term = termOfCall(c, n, context, calls, single, made, depth + 1)?;
+                            var said = unknownBool();
+                            let term = termOfCall(c, n, context, calls, single, made, depth + 1, mut said)?;
                             return copied(context, p.local, term);
                         }
                         return Ok(noTerm());
@@ -680,6 +708,7 @@ fn returnedTerm(
     callee: u32,
     arguments: borrow Vector<Term>,
     depth: u32,
+    says: borrow mut ClauseBool,
 ) -> Result<Term, AllocError> {
     let k = calls.nirOf[callee as usize];
     if (k == none() || depth >= callDepth() || n.functions[k as usize].blocks.length != 1) {
@@ -693,6 +722,8 @@ fn returnedTerm(
     if (f.parameterCount as usize != arguments.length) {
         return Ok(noTerm());
     }
+    var compared = none(); // the local that holds `comparison`
+    var comparison = unknownBool();
     for (s in f.blocks[0].statements.view()) {
         match (n.statements[s as usize]) {
             NirStatement.StorageDead(_) => {}
@@ -702,6 +733,30 @@ fn returnedTerm(
                 }
                 var value = noTerm();
                 match (n.rvalues[r as usize]) {
+                    NirRvalue.Binary(op, left, right) if (c.types.is(n.rvalueTypes[r as usize], TypeKind.Bool) &&
+                        c.types.is(n.operandTypes[left as usize], TypeKind.Integer)) => {
+                        let a = heldTerm(c, n, context, values, left)?;
+                        let b = heldTerm(c, n, context, values, right)?;
+                        if (!isTerm(a) || !isTerm(b)) {
+                            return Ok(noTerm());
+                        }
+                        comparison = comparisonBool(binaryIndex(op), a, b);
+                        compared = placeLocal(n, target);
+                        continue;
+                    }
+                    NirRvalue.Unary(op, o) if (compared != none() && bareOperandLocal(n, o) == compared) => {
+                        match (op) {
+                            UnaryOp.Not => {}
+                            _ => { return Ok(noTerm()); }
+                        }
+                        comparison = oppositeComparison(comparison);
+                        compared = placeLocal(n, target);
+                        continue;
+                    }
+                    NirRvalue.Use(o) if (compared != none() && bareOperandLocal(n, o) == compared) => {
+                        compared = placeLocal(n, target);
+                        continue;
+                    }
                     NirRvalue.Use(o) => { value = heldTerm(c, n, context, values, o)?; }
                     NirRvalue.Ref(mutable, place) => {
                         let id = if (mutable) none() else heldPath(c, n, context, values, place)?;
@@ -720,7 +775,12 @@ fn returnedTerm(
                             }
                             given.push(a)?;
                         }
-                        value = calledTerm(c, n, context, calls, next, given, depth + 1)?;
+                        var said = unknownBool();
+                        value = calledTerm(c, n, context, calls, next, given, depth + 1, mut said)?;
+                        if (said.kind == 2) {
+                            comparison = said;
+                            compared = placeLocal(n, target);
+                        }
                     }
                     _ => {}
                 }
@@ -733,7 +793,12 @@ fn returnedTerm(
         }
     }
     match (n.terminators[f.blocks[0].terminator as usize]) {
-        NirTerminator.Return(o) => { return if (o == none()) Ok(noTerm()) else heldTerm(c, n, context, values, o); }
+        NirTerminator.Return(o) => {
+            if (compared != none() && o != none() && bareOperandLocal(n, o) == compared) {
+                says = comparison;
+            }
+            return if (o == none()) Ok(noTerm()) else heldTerm(c, n, context, values, o);
+        }
         _ => { return Ok(noTerm()); }
     }
 }
@@ -823,6 +888,19 @@ fn internCall(
     return Ok(id);
 }
 
+/// Whether the facts say that each temporary still equals the term that it was made from.
+fn copiesHold(context: borrow CheckContext, copies: Range, state: borrow Vector<Fact>) -> bool {
+    for (k in 0..copies.count) {
+        let copy = context.copies[(copies.start + k) as usize];
+        let temporary = localTerm(copy.temporary);
+        if (!hasFact(state, compareFact(relationEqual(), temporary, copy.term)) &&
+            !hasFact(state, compareFact(relationEqual(), copy.term, temporary))) {
+            return false;
+        }
+    }
+    return true;
+}
+
 /// The facts of `x = f(…)`: x equals what the call stands for, if each argument that was put in a temporary still equals
 /// what it was made from. For a `bool`, what is known of the term is known of x, and either edge of a test of x says what
 /// the term is: 1 or 0.
@@ -850,16 +928,16 @@ fn callFacts(
     }
     let call = context.callTerms[low];
     let of = call.term;
-    for (k in 0..call.copies.count) {
-        let copy = context.copies[(call.copies.start + k) as usize];
-        let temporary = localTerm(copy.temporary);
-        if (!hasFact(state, compareFact(relationEqual(), temporary, copy.term)) &&
-            !hasFact(state, compareFact(relationEqual(), copy.term, temporary))) {
-            return Ok();
-        }
+    if (!copiesHold(context, call.copies, state)) {
+        return Ok();
     }
     if (c.types.is(context.types[x as usize], TypeKind.Integer)) {
         return facts.push(compareFact(relationEqual(), localTerm(x), of));
+    }
+    if (call.says.kind == 2) {
+        for (value in [false, true]) {
+            facts.push(impliesFact(x, value, comparisonFact(call.says, value)))?;
+        }
     }
     if (of.kind != termLocal()) {
         return Ok();

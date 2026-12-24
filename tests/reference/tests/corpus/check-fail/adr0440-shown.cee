@@ -1,0 +1,99 @@
+// What shows a `requires` in a `@neverPanics` function (type-system.md §44.4), and what does not. A line without a mark is
+// accepted: its call is shown, or its body by its own `requires`. The marks are by hand.
+struct Ring {
+    items: Vector<u32>;
+    head: usize;
+
+    @neverPanics
+    fn length(borrow this) -> usize => this.items.length;
+
+    @neverPanics
+    fn at(borrow this, at: usize) -> u32
+        requires (at < this.length(), "past the last element")
+        => this.items[at];
+
+    @neverPanics
+    fn put(borrow mut this, at: usize, value: u32)
+        requires (at < this.items.length)
+    {
+        this.items[at] = value;
+    }
+
+    @neverPanics
+    fn firstOr(borrow this, other: u32) -> u32 {
+        if (this.length() > 0) {
+            return this.at(0);
+        }
+        return other;
+    }
+
+    @neverPanics
+    fn swap(borrow mut this, a: usize, b: usize)
+        requires (a < this.length() && b < this.length())
+    {
+        let x = this.at(a);
+        let y = this.at(b);
+        this.put(a, y);
+        this.put(b, x); // error[N0374] the first may have changed the length
+    }
+}
+
+@neverPanics
+fn half(n: u32, by: u32) -> u32
+    requires (by != 0)
+    => n / by;
+
+@neverPanics
+fn window(s: Slice<u8>, at: usize, count: usize) -> Slice<u8>
+    requires (at <= s.length && count <= s.length - at)
+    => s[at..at + count];
+
+@neverPanics
+fn plus(s: Slice<u8>, at: usize, n: usize) -> u8
+    requires (at + n < s.length)
+    => s[at + n];
+
+@neverPanics
+fn passOn(s: Slice<u8>, at: usize, n: usize) -> u8
+    requires (at + n < s.length)
+    => plus(s, at, n);
+
+@neverPanics
+fn sum(r: borrow Ring) -> u32 {
+    var x: u32 = 0;
+    for (k in 0..r.length()) {
+        x = x.wrappingAdd(r.at(k));
+    }
+    return x;
+}
+
+@neverPanics
+fn constants() -> u32 => half(10, 2);
+
+@neverPanics
+fn guarded(n: u32, by: u32) -> u32 => if (by == 0) 0 else half(n, by);
+
+@neverPanics
+fn open(n: u32, by: u32) -> u32 => half(n, by); // error[N0374]
+
+@neverPanics
+fn moved(r: borrow mut Ring, k: usize) -> u32 {
+    if (k < r.length()) {
+        r.items.clear();
+        return r.at(k); // error[N0374]
+    }
+    return 0;
+}
+
+@neverPanics
+fn wrongWay(r: borrow Ring, k: usize) -> u32 => if (k <= r.length()) r.at(k) else 0; // error[N0374]
+
+fn main() {
+    var r = Ring { items: Vector<u32>.create(), head: 0 };
+    r.items.push(4)!;
+    r.items.push(5)!;
+    r.swap(0, 1);
+    for (x in [sum(r), r.firstOr(9), constants(), guarded(3, 0), open(8, 4), wrongWay(r, 0), moved(mut r, 7)]) {
+        Console.writeLine($"{x}");
+    }
+}

@@ -12,7 +12,8 @@ fn grown(n: u32) -> u32
 
 fn main() {
     let f = half;
-    let a = half(3);
+    var odd = 3u32; // a constant here would be N0376 (§44.4)
+    let a = half(odd);
     let b = f(5);
     let c = grown(0);
     Console.writeLine($"{a} {b} {c}");

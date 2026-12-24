@@ -1,0 +1,33 @@
+// option: no-debug-assertions
+// The program of `requires.cee` in a build that checks no clause: every check stays (type-system.md §44.4).
+fn at(items: Slice<u32>, index: usize) -> u32
+    requires (index < items.length)
+    => items[index]; // kept
+
+fn window(items: Slice<u32>, from: usize) -> u32
+    requires (items.length >= 4)
+    requires (from <= items.length - 4)
+    => items[from] + items[from + 3]; // kept, kept
+
+fn later(items: Slice<u32>, index: usize) -> u32
+    requires (index < items.length)
+{
+    var i = index;
+    i += 1;
+    return items[i]; // kept
+}
+
+fn own(items: Slice<u32>, index: usize) -> bool
+    requires (items[index] > 0 && index < items.length) // kept: read before the clause is known
+    => items[index] > 1;                                // kept
+
+fn promised(items: Slice<u32>, index: usize) -> u32
+    ensures (index < items.length)
+    => items[index]; // kept
+
+fn main() {
+    let items = [1u32, 2, 3, 4, 5];
+    Console.writeLine(at(items[..], 4) + window(items[..], 1) + later(items[..], 0));
+    Console.writeLine(own(items[..], 1));
+    Console.writeLine(promised(items[..], 0));
+}

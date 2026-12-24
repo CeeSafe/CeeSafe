@@ -2397,8 +2397,8 @@ def contracts(compiler, work, problems):
         with open(os.path.join(base, name, "ceesafe.toml"), "w", encoding="utf-8") as f:
             f.write(text)
 
-    half = "'dep.half' requires (n % 2 == 0): an even number at src/main.cee:11:17"
-    first = "requires (v.length > 0) at src/main.cee:14:17"
+    half = "'dep.half' requires (n % 2 == 0): an even number at src/main.cee:12:17"
+    first = "requires (v.length > 0) at src/main.cee:15:17"
     twice = "'dep.twice' ensures (result == n + n) at "
     unchecked = {"half": "3", "first": "index out of bounds", "twice": "15"}
     checked = {"half": half, "first": first, "twice": twice}
@@ -2438,8 +2438,8 @@ def contracts(compiler, work, problems):
 
 
 def call_terms(compiler, work, problems):
-    """56. Which functions of a dependency are terms (ADR 0441 §2.2)."""
-    marked_lines(compiler, work, problems, "call-terms", 5)
+    """56. Which functions of a dependency are terms (ADR 0441 §2.2), and what shows a dependency's `requires` (ADR 0440 §2.5)."""
+    marked_lines(compiler, work, problems, "call-terms", 7)
     app = os.path.join(work, "call-terms", "app")
     p = run([compiler, "check", "--package", "dep"], app)
     if p.returncode != 0:

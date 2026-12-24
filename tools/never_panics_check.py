@@ -7,7 +7,7 @@ N0374 must name that line; and with it on `main`, the program must be refused. T
 asks. It has no list of what panics, so a way to panic that the check forgets shows here.
 
 EXEMPT names the programs that stop in a way §32.6 says the attribute does not cover, each with its reason; ELSEWHERE
-those whose panic names another line than the operation that is refused.
+those whose panic names another line than the operation that is refused, and CALLER those where the caller is to blame.
 
     python3 tools/never_panics_check.py --compiler out/ceesafec
 """
@@ -37,6 +37,11 @@ ELSEWHERE: dict[str, str] = {
     "adr0440-invariant-dyn.cee": "the line is the method that breaks an invariant (§44.6); its sum is refused",
     "adr0440-invariant-method.cee": "the line is the method that breaks an invariant (§44.6); its sum is refused",
     "adr0440-requires-value.cee": "the line is where the value was made (§44.3); the calls are refused",
+}
+# Programs whose function that panics keeps its promise, which is made for calls that meet its `requires` (§44.4): it must
+# be accepted, and `main`, which breaks the clause, refused.
+CALLER: dict[str, str] = {
+    "adr0440-off-index.cee": "the clause shows the index, and this build does not check the clause",
 }
 
 
@@ -79,6 +84,10 @@ def ask(compiler: str, path: pathlib.Path, folder: str) -> tuple[str, bool, str]
             if path.name in ELSEWHERE:
                 if codes != {"N0374"} or panic in covered:
                     return path.name, False, f"not refused elsewhere than line {panic + 1}: {sorted(codes)}"
+                continue
+            if path.name in CALLER:
+                if codes:
+                    return path.name, False, f"refused where its `requires` shows line {panic + 1}: {sorted(codes)}"
                 continue
             if (panic not in covered) != exempt:
                 return path.name, True, (f"line {panic + 1} panics; with @neverPanics on the function at line "

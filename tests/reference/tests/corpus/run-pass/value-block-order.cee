@@ -1,0 +1,226 @@
+// Operands are evaluated strictly left to right (language-spec.md §3), also where a later one is an `if`, a `match` or a
+// block that changes what an earlier one read. The expected values are by hand.
+struct Pair {
+    a: u32;
+    b: u32;
+}
+
+enum Shape {
+    Two(u32, u32),
+}
+
+fn show(a: u32, b: u32) -> u32 => a * 100 + b;
+
+fn half(n: u32) -> u32? => if (n % 2 == 0) Some(n / 2) else null;
+
+impl Pair {
+    fn join(borrow this, x: u32, y: u32) -> u32 => this.a * 10000 + x * 100 + y;
+}
+
+fn argument(up: bool) -> u32 {
+    var n = 77u32;
+    return show(n, if (up) { n = 2; 5 } else { n = 3; 6 });
+}
+
+fn sum(up: bool) -> u32 {
+    var n = 77u32;
+    return n + (if (up) { n = 2; 5 } else 6);
+}
+
+fn field(up: bool) -> u32 {
+    var p = Pair { a: 70, b: 1 };
+    return p.a - (if (up) { p.a = 9; p.a } else 6);
+}
+
+fn compared(up: bool) -> bool {
+    var n = 77u32;
+    return n > (if (up) { n = 2; 5 } else 6);
+}
+
+fn matched(k: u32) -> u32 {
+    var n = 77u32;
+    return show(n, match (k) {
+        0 => { n = 4; 1 }
+        1 => 2,
+        _ => { n = 5; 3 }
+    });
+}
+
+fn literal(up: bool) -> u32 {
+    var n = 7u32;
+    let p = Pair { a: n, b: if (up) { n = 1; n } else 2 };
+    return show(p.a, p.b);
+}
+
+fn elements(up: bool) -> u32 {
+    var n = 7u32;
+    let a = [n, if (up) { n = 1; n } else 2, n];
+    return show(a[0], a[1]) * 10 + a[2];
+}
+
+fn payload(up: bool) -> u32 {
+    var n = 7u32;
+    return match (Shape.Two(n, if (up) { n = 1; n } else 2)) {
+        Shape.Two(x, y) => show(x, y),
+    };
+}
+
+fn method(up: bool) -> u32 {
+    let p = Pair { a: 1, b: 2 };
+    var n = 7u32;
+    return p.join(n, if (up) { n = 3; n } else 2);
+}
+
+fn nested(up: bool) -> u32 {
+    var n = 7u32;
+    return show(n, 1 + (if (up) { n = 3; n } else 2));
+}
+
+fn coalesced() -> u32 {
+    var n = 7u32;
+    return show(n, half(3) ?? (if (n > 1) { n = 1; 8u32 } else 9u32));
+}
+
+fn borrowed(up: bool) -> u32 {
+    var n = 7u32;
+    return show(n, if (up) { let m = borrow mut n; m = 3; 1 } else 2);
+}
+
+fn converted(up: bool) -> u32 {
+    var n = 7u32;
+    return show(n, truncate<u32>((if (up) { n = 3; 5u64 } else 2u64)));
+}
+
+fn chosen(up: bool) -> u32 {
+    let n = 7u32;
+    return show(n, if (up) n + 1 else 2);
+}
+
+fn readElement(up: bool) -> u32 {
+    var v = Vector<u32>.create();
+    v.push(9)!;
+    v.push(8)!;
+    return v[1] + (if (up) { v = Vector<u32>.create(); 1 } else 2);
+}
+
+fn readIndex(up: bool) -> u32 {
+    let a = [5u32, 6, 7];
+    var i: usize = 1;
+    return a[i] * 10 + (if (up) { i = 2; a[i] } else 2);
+}
+
+fn writeIndex(up: bool) -> u32 {
+    var a = [5u32, 6, 7];
+    var i: usize = 1;
+    a[i] = if (up) { i = 2; 1 } else 2;
+    return a[0] * 100 + a[1] * 10 + a[2];
+}
+
+fn writeVector(up: bool) -> u32 {
+    var v = Vector<u32>.create();
+    v.push(5)!;
+    v.push(6)!;
+    v.push(7)!;
+    var i: usize = 1;
+    v[i] = if (up) { i = 900; 1 } else 2;
+    return v[0] * 100 + v[1] * 10 + v[2];
+}
+
+fn to(n: borrow mut usize, x: usize) -> usize {
+    n = x;
+    return 0;
+}
+
+fn cell(k: u32) -> u32 {
+    let m = [[1u32, 2], [3, 4], [5, 6]];
+    var i: usize = 1;
+    return if (k == 0) m[i][to(mut i, 900)] else m[i][if (k == 1) { i = 900; 0 } else 1];
+}
+
+fn writeCell(k: u32) -> u32 {
+    var m = [[1u32, 2], [3, 4], [5, 6]];
+    var i: usize = 1;
+    if (k == 0) {
+        m[i][to(mut i, 900)] = 9;
+    } else {
+        m[i][if (k == 1) { i = 900; 0 } else 1] = 9;
+    }
+    return m[1][0] * 10 + m[1][1];
+}
+
+fn slice(k: u32) -> usize {
+    let a = [1u32, 2, 3, 4, 5];
+    var lo: usize = 1;
+    let s = if (k == 0) a[lo..4 + to(mut lo, 3)] else a[lo..(if (k == 1) { lo = 3; 4usize } else 4usize)];
+    return s.length * 10 + s[0] as usize;
+}
+
+fn vectorSlice(k: u32) -> usize {
+    var v = Vector<u32>.create();
+    for (n in 0..5u32) {
+        v.push(n)!;
+    }
+    var lo: usize = 1;
+    let s = v[lo..(if (k == 1) { lo = 5000; 4usize } else 4usize)];
+    return s.length;
+}
+
+/// Prints what differs from the value worked out by hand.
+fn same(name: StringView, got: u32, wanted: u32) {
+    if (got != wanted) {
+        Console.writeLine($"{name}: {got}, not {wanted}");
+    }
+}
+
+fn main() {
+    same("argument up", argument(true), 7705);
+    same("argument", argument(false), 7706);
+    same("sum up", sum(true), 82);
+    same("sum", sum(false), 83);
+    same("field up", field(true), 61);
+    same("field", field(false), 64);
+    same("literal up", literal(true), 701);
+    same("literal", literal(false), 702);
+    same("elements up", elements(true), 7011);
+    same("elements", elements(false), 7027);
+    same("payload up", payload(true), 701);
+    same("payload", payload(false), 702);
+    same("method up", method(true), 10703);
+    same("method", method(false), 10702);
+    same("nested up", nested(true), 704);
+    same("nested", nested(false), 703);
+    same("borrowed up", borrowed(true), 701);
+    same("borrowed", borrowed(false), 702);
+    same("converted up", converted(true), 705);
+    same("converted", converted(false), 702);
+    same("chosen up", chosen(true), 708);
+    same("chosen", chosen(false), 702);
+    same("readElement up", readElement(true), 9);
+    same("readElement", readElement(false), 10);
+    same("readIndex up", readIndex(true), 67);
+    same("readIndex", readIndex(false), 62);
+    same("writeIndex up", writeIndex(true), 517);
+    same("writeIndex", writeIndex(false), 527);
+    same("writeVector up", writeVector(true), 517);
+    same("writeVector", writeVector(false), 527);
+    same("matched 0", matched(0), 7701);
+    same("matched 1", matched(1), 7702);
+    same("matched 2", matched(2), 7703);
+    same("cell 0", cell(0), 3);
+    same("cell 1", cell(1), 3);
+    same("cell 2", cell(2), 4);
+    same("writeCell 0", writeCell(0), 94);
+    same("writeCell 1", writeCell(1), 94);
+    same("writeCell 2", writeCell(2), 39);
+    same("slice 0", truncate<u32>(slice(0)), 32);
+    same("slice 1", truncate<u32>(slice(1)), 32);
+    same("slice 2", truncate<u32>(slice(2)), 32);
+    same("vectorSlice 1", truncate<u32>(vectorSlice(1)), 3);
+    same("coalesced", coalesced(), 708);
+    if (!compared(true) || !compared(false)) {
+        Console.writeLine("compared");
+    }
+    Console.writeLine("done");
+}
+
+// expect-stdout: done

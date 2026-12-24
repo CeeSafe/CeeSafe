@@ -31,6 +31,16 @@ public struct Ring {
         return copy.length;
     }
 
+    /// Its clause is shown in app by the same test, and in `peekTwice` by this package's knowledge of `length`.
+    @neverPanics
+    public fn peek(borrow this, at: usize) -> u32
+        requires (at < this.length())
+        => this.items[at];
+
+    @neverPanics
+    public fn peekTwice(borrow this, at: usize) -> u32 =>
+        if (at < this.items.length) this.peek(at).wrappingMul(2) else 0;
+
     public fn at(borrow this, at: usize) -> u32
         requires (at < this.small())
         requires (at < this.looseSmall())

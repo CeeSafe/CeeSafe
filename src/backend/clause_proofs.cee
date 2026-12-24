@@ -1,0 +1,1026 @@
+// Whether a call meets what its callee requires (type-system.md §44.4, ADR 0440 §2.5). A `requires` clause is a part of the
+// callee's NIR that a build may leave out: blocks that compute the condition and panic where it is false. Here that part
+// is put into the caller's terms, once, and then walked with the facts that hold before the call: the clause is shown if no
+// way through it reaches a panic. A branch that the facts decide is followed one way; one they do not, both ways, each
+// with what it says as a fact. So `a && b`, `a || b`, `if` and `!` need no rules of their own.
+
+/// What a step of a clause does (ClauseStep.kind).
+fn stepCompare() -> u32 => 0; // sets `target` to `a op b`
+fn stepBool() -> u32 => 1;    // sets `target` to the bool field or call `a`
+fn stepKnown() -> u32 => 2;   // sets `target` to `when`
+fn stepCopy() -> u32 => 3;    // sets `target` to `source`, negated if `when` is false
+fn stepUnknown() -> u32 => 4; // sets `target` to what cannot be followed
+fn stepNumber() -> u32 => 5;  // computes the term `x = a op b`, which panics if it does not fit
+fn stepIndex() -> u32 => 6;   // panics unless `a < b`
+fn stepRefuse() -> u32 => 7;  // something that may panic, or do what is not followed
+fn stepPanic() -> u32 => 8;   // the clause's own panic: the condition was false
+fn stepRead() -> u32 => 9;    // calls the function of the term `x`, which may panic where nobody has called it yet
+
+struct ClauseStep {
+    kind: u32;
+    target: u32; // a local of the callee, or none
+    source: u32;
+    when: bool;
+    op: u32; // binaryIndex
+    x: Term;
+    a: Term;
+    b: Term;
+    typ: u32;         // stepNumber: the type of the result
+    says: ClauseBool; // stepBool: the comparison that the call `a` returns, if it is one
+}
+
+fn clauseStep(kind: u32, target: u32) -> ClauseStep =>
+    ClauseStep {
+        kind: kind,
+        target: target,
+        source: none(),
+        when: true,
+        op: 0,
+        x: noTerm(),
+        a: noTerm(),
+        b: noTerm(),
+        typ: none(),
+        says: unknownBool(),
+    };
+
+/// A block of a clause: its steps, then where it goes. A target outside the clause is its end: the condition held.
+struct ClauseBlock {
+    id: u32;
+    steps: Range;   // CheckContext.clauseSteps
+    condition: u32; // the local of the callee that decides between two targets, or none
+    targets: Vector<u32>;
+}
+
+/// One `requires` of a call's callee, in the caller's terms.
+struct ClauseCopy {
+    first: u32;               // the block it begins with
+    parameters: Vector<Term>; // by the callee's local: what a `bool` parameter is given, else noTerm()
+    blocks: Vector<ClauseBlock>;
+    assertion: u32; // NirProgram.debugAsserts
+}
+
+/// A call of a function with a `requires`. The facts are those before `at`, the first of the statements that lend the
+/// call what it changes: from there on the facts about that have ended, though nothing has changed it yet.
+struct ClauseCall {
+    rvalue: u32;
+    at: u32; // a statement
+    span: Span;
+    clauses: Vector<ClauseCopy>;
+    copies: Range; // CheckContext.copies
+}
+
+/// The number that stands for `a op b` as the callee of a term (CheckPath.callee): the same operation of the same terms
+/// gives the same. The type is in it: `(a as u64) + 1` and `a + 1` have the same terms, and one may fit where the other
+/// does not.
+fn operationCallee(op: u32, t: u32) -> u32 => 0x80000000 | (t << 5) | op;
+
+fn isOperationCallee(callee: u32) -> bool => callee != none() && callee >= 0x80000000;
+
+/// The function call that the term is, or none: a returned path or constant is no call.
+fn ownCall(context: borrow CheckContext, t: Term) -> u32 {
+    let k = pathIndex(context, t);
+    if (k == none()) {
+        return none();
+    }
+    let callee = context.paths[k as usize].callee;
+    return if (callee == none() || isOperationCallee(callee)) none() else k;
+}
+
+/// Puts each `requires` of the functions that the caller calls into its terms.
+fn findClauses(
+    c: borrow Checker,
+    n: borrow NirProgram,
+    context: borrow mut CheckContext,
+    calls: borrow mut CallTable,
+    single: borrow Vector<u32>,
+    constantsOnly: bool, // the other arguments count as unknown, and the function's own clauses are not asked for
+) -> Result<void, AllocError> {
+    let function = borrow n.functions[context.function as usize];
+    for (block in function.blocks.view()) {
+        for (k in 0..block.statements.length) {
+            let s = block.statements[k];
+            let callee = calledFunction(n, s);
+            if (callee == none() || !hasOwnRequires(c, callee)) {
+                continue;
+            }
+            if (calls.reads.length == 0) {
+                fillCallTable(c, n, calls)?;
+            }
+            let r = statementValue(n, s);
+            let operands = match (n.rvalues[r as usize]) {
+                NirRvalue.Call(_, given) => given,
+                _ => emptyRange(),
+            };
+            let body = calls.nirOf[callee as usize];
+            if (body == none() || n.rvalueVariants[r as usize] != 0 || n.rvalueTasks[r as usize] != 0) {
+                continue;
+            }
+            var at = k;
+            while (at > 0 && lendsArgument(n, block.statements[at - 1], operands)) {
+                at -= 1;
+            }
+            let start = truncate<u32>(context.copies.length);
+            var arguments = Vector<Term>.create();
+            for (i in 0..operands.count) {
+                let given = givenTerm(c, n, context, calls, single, n.at(operands, i))?;
+                arguments.push(if (constantsOnly && given.kind != termConstant()) noTerm() else given)?;
+            }
+            var clauses = Vector<ClauseCopy>.create();
+            for (d in 0..n.debugAsserts.length) {
+                if (n.debugAsserts[d].function == body && isRequiresKind(n.debugAsserts[d].kind)) {
+                    clauses.push(copyClause(c, n, context, calls, truncate<u32>(d), arguments)?)?;
+                }
+            }
+            let count = truncate<u32>(context.copies.length) - start;
+            context.clauseCalls.push(
+                ClauseCall {
+                    rvalue: r,
+                    at: block.statements[at],
+                    span: n.rvalueSpans[r as usize],
+                    clauses: clauses,
+                    copies: Range { start: start, count: count },
+                },
+            )?;
+        }
+    }
+    if (constantsOnly || !hasOwnRequires(c, function.source)) {
+        return Ok();
+    }
+    if (calls.reads.length == 0) {
+        fillCallTable(c, n, calls)?;
+    }
+    var parameters = Vector<Term>.create();
+    for (k in 0..function.parameterCount) {
+        parameters.push(parameterTerm(c, context, k)?)?;
+    }
+    for (d in 0..n.debugAsserts.length) {
+        if (n.debugAsserts[d].function == context.function && isRequiresKind(n.debugAsserts[d].kind)) {
+            context.ownClauses.push(copyClause(c, n, context, calls, truncate<u32>(d), parameters)?)?;
+        }
+    }
+    return Ok();
+}
+
+/// A parameter of the function as a term of its own: a reference's is what it lends.
+fn parameterTerm(c: borrow Checker, context: borrow mut CheckContext, k: u32) -> Result<Term, AllocError> {
+    let t = context.types[k as usize];
+    if (c.types.is(t, TypeKind.Reference) && !hasValueTerm(c, t)) {
+        return Ok(localTerm(internPath(c, context, k, true, noFields(), c.types.info(t).pointee)?));
+    }
+    return Ok(if (context.values[k as usize]) localTerm(k) else noTerm());
+}
+
+/// What a call is given, for its callee's clauses: also what it lends as `mut`, as it is before the call.
+fn givenTerm(
+    c: borrow Checker,
+    n: borrow NirProgram,
+    context: borrow mut CheckContext,
+    calls: borrow mut CallTable,
+    single: borrow Vector<u32>,
+    o: u32,
+) -> Result<Term, AllocError> {
+    let local = bareOperandLocal(n, o);
+    if (local != none() && single[local as usize] != none()) {
+        match (n.rvalues[single[local as usize] as usize]) {
+            NirRvalue.Ref(mutable, lent) if (mutable) => {
+                let of = n.places[lent as usize];
+                let id = lentPath(c, n, context, single, of.local, of.projections, 0)?;
+                return Ok(if (id != none()) localTerm(id) else noTerm());
+            }
+            _ => {}
+        }
+    }
+    return argumentTerm(c, n, context, calls, single, o, 0);
+}
+
+/// Whether the function is written with a `requires` of its own: not one that has it from an interface, whose clauses are
+/// in the way of a call only in a build that checks them, while what is accepted is the same in every build.
+fn hasOwnRequires(c: borrow Checker, function: u32) -> bool {
+    let h = borrow c.hir.functions[function as usize];
+    return h.syntax != none() && !h.isClosure && !h.isDynMethod && h.shellOf == none() && hasRequires(c, h.syntax) &&
+        !isAsyncFunction(c, function);
+}
+
+/// Whether the statement only lends a temporary that is one of the call's operands, `_4 = &mut (*_0)`.
+fn lendsArgument(n: borrow NirProgram, s: u32, operands: Range) -> bool {
+    match (n.statements[s as usize]) {
+        NirStatement.Assign(target, r) => {
+            match (n.rvalues[r as usize]) {
+                NirRvalue.Ref(mutable, _) => {
+                    if (!mutable || !placeIsLocal(n, target)) {
+                        return false;
+                    }
+                }
+                _ => { return false; }
+            }
+            for (k in 0..operands.count) {
+                if (bareOperandLocal(n, n.at(operands, k)) == placeLocal(n, target)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        _ => { return false; }
+    }
+}
+
+/// The clause `assertion` of a callee given these arguments; a term is noTerm() where an argument, or a part of one, is
+/// none of the caller's.
+fn copyClause(
+    c: borrow Checker,
+    n: borrow NirProgram,
+    context: borrow mut CheckContext,
+    calls: borrow mut CallTable,
+    assertion: u32,
+    arguments: borrow Vector<Term>,
+) -> Result<ClauseCopy, AllocError> {
+    let d = n.debugAsserts[assertion as usize];
+    let f = borrow n.functions[d.function as usize];
+    var values = Vector<Term>.create(); // by the callee's local, for numbers, references and views
+    var assigned = Vector<u32>.create();
+    for (i in 0..f.locals.length) {
+        values.push(if (i < arguments.length && i < f.parameterCount as usize) arguments[i] else noTerm())?;
+        assigned.push(0)?;
+    }
+    for (block in f.blocks.view()) {
+        if (block.id < d.firstBlock || block.id >= d.endBlock) {
+            continue;
+        }
+        for (s in block.statements.view()) {
+            match (n.statements[s as usize]) {
+                NirStatement.Assign(target, _) => {
+                    assigned[placeLocal(n, target) as usize] += 1;
+                }
+                _ => {}
+            }
+        }
+    }
+    var blocks = Vector<ClauseBlock>.create();
+    for (block in f.blocks.view()) {
+        if (block.id < d.firstBlock || block.id >= d.endBlock) {
+            continue;
+        }
+        let start = truncate<u32>(context.clauseSteps.length);
+        for (s in block.statements.view()) {
+            clauseSteps(c, n, context, calls, d.function, s, mut values, assigned)?;
+        }
+        var condition = none();
+        if (block.terminator != none()) {
+            match (n.terminators[block.terminator as usize]) {
+                NirTerminator.Branch(o, _, _) => {
+                    condition = bareOperandLocal(n, o);
+                    if (condition == none()) {
+                        // A field, `if (this.open)`, or a constant: a bool of the block's own, after the callee's locals.
+                        condition = truncate<u32>(f.locals.length + blocks.length);
+                        var test = clauseStep(stepUnknown(), condition);
+                        match (n.operands[o as usize]) {
+                            NirOperand.Const(v) => {
+                                test.kind = stepKnown();
+                                test.when = v.magnitude != 0;
+                            }
+                            _ => {
+                                test.a = heldTerm(c, n, context, values, o)?;
+                                test.kind = if (isTerm(test.a)) stepBool() else stepUnknown();
+                            }
+                        }
+                        context.clauseSteps.push(test)?;
+                    }
+                }
+                NirTerminator.Goto(_) | NirTerminator.Switch(_, _, _) => {}
+                _ => { context.clauseSteps.push(clauseStep(stepRefuse(), none()))?; }
+            }
+        }
+        var targets = Vector<u32>.create();
+        targets.extend(block.successors.view())?;
+        let count = truncate<u32>(context.clauseSteps.length) - start;
+        blocks.push(
+            ClauseBlock {
+                id: block.id,
+                steps: Range { start: start, count: count },
+                condition: condition,
+                targets: targets,
+            },
+        )?;
+    }
+    var parameters = Vector<Term>.create();
+    for (i in 0..f.locals.length) {
+        let isBool = c.types.is(f.locals[i].typ, TypeKind.Bool);
+        parameters.push(
+            if (isBool && i < arguments.length && i < f.parameterCount as usize) arguments[i] else noTerm(),
+        )?;
+    }
+    for (_ in 0..blocks.length) {
+        parameters.push(noTerm())?;
+    }
+    return Ok(
+        ClauseCopy {
+            first: d.firstBlock,
+            parameters: parameters,
+            blocks: blocks,
+            assertion: assertion,
+        },
+    );
+}
+
+/// The steps of one statement of a clause.
+fn clauseSteps(
+    c: borrow Checker,
+    n: borrow NirProgram,
+    context: borrow mut CheckContext,
+    calls: borrow mut CallTable,
+    body: u32,
+    s: u32,
+    values: borrow mut Vector<Term>,
+    assigned: borrow Vector<u32>,
+) -> Result<void, AllocError> {
+    match (n.statements[s as usize]) {
+        NirStatement.StorageDead(_) => { return Ok(); }
+        NirStatement.Eval(r) => {
+            match (n.rvalues[r as usize]) {
+                NirRvalue.Builtin(b, _) if (b == bfAssert()) => { return Ok(); }
+                NirRvalue.Builtin(b, _) if (b == bfPanic() || b == bfPanicAt()) => {
+                    return context.clauseSteps.push(clauseStep(stepPanic(), none()));
+                }
+                _ => { return context.clauseSteps.push(clauseStep(stepRefuse(), none())); }
+            }
+        }
+        NirStatement.BoundsCheck(index, length) => {
+            var step = clauseStep(stepIndex(), none());
+            step.a = heldTerm(c, n, context, values, index)?;
+            step.b = heldTerm(c, n, context, values, length)?;
+            return context.clauseSteps.push(step);
+        }
+        NirStatement.Assign(target, r) => {
+            let local = placeLocal(n, target);
+            if (!placeIsLocal(n, target)) {
+                return context.clauseSteps.push(clauseStep(stepRefuse(), none()));
+            }
+            let value = clauseValue(c, n, context, calls, body, r, local, values)?;
+            values[local as usize] = if (assigned[local as usize] == 1) value else noTerm();
+            return Ok();
+        }
+        _ => { return context.clauseSteps.push(clauseStep(stepRefuse(), none())); }
+    }
+}
+
+/// The steps that compute the value `r` of a clause into `local`, and what the local holds as a term: a number, or the
+/// place that a reference lends.
+fn clauseValue(
+    c: borrow Checker,
+    n: borrow NirProgram,
+    context: borrow mut CheckContext,
+    calls: borrow mut CallTable,
+    body: u32,
+    r: u32,
+    local: u32,
+    values: borrow Vector<Term>,
+) -> Result<Term, AllocError> {
+    let t = n.rvalueTypes[r as usize];
+    let isBool = c.types.is(t, TypeKind.Bool);
+    let isInteger = c.types.is(t, TypeKind.Integer);
+    var step = clauseStep(stepUnknown(), local);
+    match (n.rvalues[r as usize]) {
+        NirRvalue.Use(o) => {
+            if (!isBool) {
+                return heldTerm(c, n, context, values, o);
+            }
+            match (n.operands[o as usize]) {
+                NirOperand.Const(v) => {
+                    step.kind = stepKnown();
+                    step.when = v.magnitude != 0;
+                }
+                NirOperand.Place(place, _) => {
+                    if (placeIsLocal(n, place)) {
+                        step.kind = stepCopy();
+                        step.source = placeLocal(n, place);
+                    } else {
+                        step.a = heldTerm(c, n, context, values, o)?;
+                        step.kind = if (isTerm(step.a)) stepBool() else stepUnknown();
+                    }
+                }
+                _ => {}
+            }
+            context.clauseSteps.push(step)?;
+            return Ok(noTerm());
+        }
+        NirRvalue.Unary(op, o) => {
+            let isNot = match (op) {
+                UnaryOp.Not => isBool,
+                _ => false,
+            };
+            let source = bareOperandLocal(n, o);
+            if (isNot && source != none()) {
+                step.kind = stepCopy();
+                step.source = source;
+                step.when = false;
+            } else if (isOverflowChecked(c, n, r)) {
+                step.kind = stepRefuse();
+            }
+            context.clauseSteps.push(step)?;
+            return Ok(noTerm());
+        }
+        NirRvalue.Cast(o) => {
+            if (isInteger && c.types.is(n.operandTypes[o as usize], TypeKind.Integer) &&
+                !c.types.narrowsOnTarget(n.operandTypes[o as usize], t)) {
+                return heldTerm(c, n, context, values, o);
+            }
+            step.kind = stepRefuse();
+            context.clauseSteps.push(step)?;
+            return Ok(noTerm());
+        }
+        NirRvalue.Ref(mutable, place) => {
+            let id = if (mutable) none() else heldPath(c, n, context, values, place)?;
+            return Ok(if (id != none()) localTerm(id) else noTerm());
+        }
+        NirRvalue.Length(place) => {
+            let id = heldPath(c, n, context, values, place)?;
+            return Ok(if (id != none() && context.lengths[id as usize]) lengthTerm(id) else noTerm());
+        }
+        NirRvalue.Binary(op, left, right) => {
+            let k = binaryIndex(op);
+            let a = heldTerm(c, n, context, values, left)?;
+            let b = heldTerm(c, n, context, values, right)?;
+            let numbers = c.types.is(n.operandTypes[left as usize], TypeKind.Integer);
+            if (isBool) {
+                if (numbers && isTerm(a) && isTerm(b) && k >= 2 && k <= 7) {
+                    step.kind = stepCompare();
+                    step.op = k;
+                    step.a = a;
+                    step.b = b;
+                }
+                context.clauseSteps.push(step)?;
+                return Ok(noTerm());
+            }
+            if (!isInteger || !isTerm(a) || !isTerm(b)) {
+                // Integer arithmetic may panic; a float's does not.
+                step.kind = if (isInteger) stepRefuse() else stepUnknown();
+                context.clauseSteps.push(step)?;
+                return Ok(noTerm());
+            }
+            if (a.kind == termConstant() && b.kind == termConstant()) {
+                match (foldNumbers(c, k, a.value, b.value, t)?) {
+                    Some(v) => { return Ok(constantTerm(v)); }
+                    null => {}
+                }
+            }
+            var given = Vector<Term>.create();
+            given.push(a)?;
+            given.push(b)?;
+            step.kind = stepNumber();
+            step.op = k;
+            step.x = localTerm(internCall(c, context, operationCallee(k, t), given, t)?);
+            step.a = a;
+            step.b = b;
+            step.typ = t;
+            context.clauseSteps.push(step)?;
+            return Ok(step.x);
+        }
+        NirRvalue.Call(callee, operands) => {
+            var given = Vector<Term>.create();
+            var all = true;
+            for (i in 0..operands.count) {
+                let a = heldTerm(c, n, context, values, n.at(operands, i))?;
+                all = all && isTerm(a);
+                given.push(a)?;
+            }
+            let package = panicPackage(c, n.functions[body as usize].source);
+            var value = noTerm();
+            if (all && rvalueReads(c, n, calls, package, r)? == 0) {
+                value = calledTerm(c, n, context, calls, callee, given, 0, mut step.says)?;
+            }
+            if (isTerm(value) && ownCall(context, value) != none()) {
+                var read = clauseStep(stepRead(), none());
+                read.x = value;
+                context.clauseSteps.push(read)?;
+            } else if (!isTerm(value) && (isBool || isInteger)) {
+                context.clauseSteps.push(clauseStep(stepRefuse(), none()))?;
+            }
+            if (isBool) {
+                step.a = value;
+                step.kind = if (isTerm(value)) stepBool() else stepUnknown();
+                context.clauseSteps.push(step)?;
+                return Ok(noTerm());
+            }
+            return Ok(value);
+        }
+        NirRvalue.Builtin(b, _) => {
+            step.kind = if (isReadingBuiltin(b)) stepUnknown() else stepRefuse();
+            context.clauseSteps.push(step)?;
+            return Ok(noTerm());
+        }
+        _ => {
+            context.clauseSteps.push(step)?;
+            return Ok(noTerm());
+        }
+    }
+}
+
+/// `a op b` of two constants, or none where it panics or this does not compute it.
+fn foldNumbers(c: borrow Checker, op: u32, a: Wide, b: Wide, t: u32) -> Result<Wide?, AllocError> {
+    let range = integerRangeOf(c, t);
+    if (op >= 13 && op <= 15) {
+        match (exactArithmetic(op, a, b)?) {
+            Some(e) => { return Ok(if (wideAtMost(range.min, e) && wideAtMost(e, range.max)) Some(e) else null); }
+            null => { return Ok(null); }
+        }
+    }
+    if (a.hi != 0 || b.hi != 0) {
+        return Ok(null); // a negative number
+    }
+    if ((op == 16 || op == 17) && b.lo != 0) {
+        return Ok(Some(wideOfU64(if (op == 16) a.lo / b.lo else a.lo % b.lo)));
+    }
+    if (op == 8 || op == 9 || op == 10) {
+        return Ok(Some(wideOfU64(if (op == 8) a.lo | b.lo else if (op == 9) a.lo ^ b.lo else a.lo & b.lo)));
+    }
+    return Ok(null);
+}
+
+/// What the clauses' steps name is a term, though the caller makes it once: a fact about it may show the clause.
+fn markAsked(context: borrow CheckContext, seen: borrow mut Vector<u32>) {
+    for (step in context.clauseSteps.view()) {
+        for (t in [step.x, step.a, step.b, step.says.a, step.says.b]) {
+            markTerm(context, t, seen);
+        }
+    }
+}
+
+fn markTerm(context: borrow CheckContext, t: Term, seen: borrow mut Vector<u32>) {
+    let k = pathIndex(context, t);
+    if (k != none()) {
+        seen[k as usize] = 2;
+    }
+}
+
+// ---- The walk ----
+
+fn verdictShown() -> u32 => 0;   // the condition holds
+fn verdictOpen() -> u32 => 1;    // the facts do not say
+fn verdictRefuted() -> u32 => 2; // it is false, whatever the rest is
+
+/// A bool while a clause is walked, or what a function returns.
+struct ClauseBool {
+    kind: u32;   // 0 unknown, 1 known, 2 a comparison, 3 a bool field, local or call
+    value: bool; // known: what it is; else whether it is the comparison or term, or its opposite
+    op: u32;     // a comparison: binaryIndex 2 to 7
+    a: Term;     // its left, or the term
+    b: Term;
+    also: Term; // a comparison: the call that returns it, or noTerm(); a fact about either is one about both
+}
+
+fn unknownBool() -> ClauseBool =>
+    ClauseBool { kind: 0, value: true, op: 0, a: noTerm(), b: noTerm(), also: noTerm() };
+
+fn knownBool(value: bool) -> ClauseBool =>
+    ClauseBool { kind: 1, value: value, op: 0, a: noTerm(), b: noTerm(), also: noTerm() };
+
+fn comparisonBool(op: u32, a: Term, b: Term) -> ClauseBool =>
+    ClauseBool { kind: 2, value: true, op: op, a: a, b: b, also: noTerm() };
+
+/// The comparison `!(a op b)` is, as one of its own: `a < b` for `!(a >= b)`.
+fn oppositeComparison(of: ClauseBool) -> ClauseBool =>
+    comparisonBool(if (of.op == 2) 3 else if (of.op == 3) 2 else negateComparison(of.op), of.a, of.b);
+
+/// What the comparison says where the bool is `value`.
+fn comparisonFact(of: ClauseBool, value: bool) -> Fact {
+    let holds = of.value == value;
+    if (of.op == 2 || of.op == 3) {
+        return compareFact(if (holds == (of.op == 2)) relationEqual() else relationNotEqual(), of.a, of.b);
+    }
+    return holdsFact(if (holds) of.op else negateComparison(of.op), of.a, of.b);
+}
+
+/// What the bool term `t` says where it is `value`.
+fn termFact(t: Term, value: bool) -> Fact =>
+    compareFact(relationEqual(), t, constantTerm(wideOfU64(if (value) 1 else 0)));
+
+/// The bool that a term is: a constant, or a field, a local or a call.
+fn boolTerm(t: Term) -> ClauseBool =>
+    if (t.kind == termConstant()) knownBool(t.value.lo != 0)
+        else ClauseBool { kind: 3, value: true, op: 0, a: t, b: noTerm(), also: noTerm() };
+
+/// A way through a clause: the next block, what is known there, and whether each branch so far was decided.
+struct ClauseWay {
+    block: u32;
+    bools: Vector<ClauseBool>; // by the callee's local
+    facts: Vector<Fact>;
+    decided: bool;
+}
+
+/// How many blocks a walk visits at most: a condition with more is not shown.
+fn walkLimit() -> u32 => 64;
+
+/// What the facts say of the clause. `ends` gets the facts of each way that gets through it. `assuming` that the
+/// condition holds and was computed, a way that panics is none, and no step asks whether it may.
+fn walkClause(
+    c: borrow Checker,
+    context: borrow CheckContext,
+    clause: borrow ClauseCopy,
+    facts: borrow Vector<Fact>,
+    assuming: bool,
+    ends: borrow mut Vector<Vector<Fact>>,
+) -> Result<u32, AllocError> {
+    var bools = Vector<ClauseBool>.create();
+    for (p in clause.parameters.view()) {
+        bools.push(if (isTerm(p)) boolTerm(p) else unknownBool())?;
+    }
+    var ways = Vector<ClauseWay>.create();
+    ways.push(ClauseWay { block: clause.first, bools: bools, facts: copyFacts(facts)?, decided: true })?;
+    var visits: u32 = 0;
+    loop {
+        var way = ways.pop() ?? { return Ok(verdictShown()); };
+        var found = none();
+        for (k in 0..clause.blocks.length) {
+            if (clause.blocks[k].id == way.block) {
+                found = truncate<u32>(k);
+            }
+        }
+        if (found == none()) {
+            if (assuming) {
+                ends.push(way.facts)?;
+            }
+            continue; // out of the clause: it held
+        }
+        visits += 1;
+        if (visits > walkLimit()) {
+            return Ok(verdictOpen());
+        }
+        let block = borrow clause.blocks[found as usize];
+        var fails = false;
+        for (k in 0..block.steps.count) {
+            let step = context.clauseSteps[(block.steps.start + k) as usize];
+            if (step.kind == stepPanic() && assuming) {
+                fails = true;
+                break;
+            }
+            if (step.kind == stepPanic()) {
+                return Ok(if (way.decided) verdictRefuted() else verdictOpen());
+            }
+            if (!walkStep(c, context, step, assuming, mut way.bools, mut way.facts)? && !assuming) {
+                return Ok(verdictOpen());
+            }
+        }
+        if (fails) {
+            continue;
+        }
+        if (block.targets.length == 2 && block.condition != none()) {
+            let on = way.bools[block.condition as usize];
+            let answer = decide(context, on, way.facts)?;
+            for (side in 0..2usize) {
+                let value = side == 0;
+                if (answer.kind == 1 && answer.value != value) {
+                    continue;
+                }
+                var next = Vector<ClauseBool>.create();
+                next.extend(way.bools.view())?;
+                next[block.condition as usize] = knownBool(value);
+                var then = copyFacts(way.facts)?;
+                if (answer.kind != 1) {
+                    assume(on, value, mut then)?;
+                }
+                ways.push(
+                    ClauseWay {
+                        block: block.targets[side],
+                        bools: next,
+                        facts: then,
+                        decided: way.decided && answer.kind == 1,
+                    },
+                )?;
+            }
+            continue;
+        }
+        for (target in block.targets.view()) {
+            var next = Vector<ClauseBool>.create();
+            next.extend(way.bools.view())?;
+            ways.push(
+                ClauseWay {
+                    block: target,
+                    bools: next,
+                    facts: copyFacts(way.facts)?,
+                    decided: way.decided && block.targets.length == 1,
+                },
+            )?;
+        }
+    }
+}
+
+/// Follows one step; false where it may panic before the condition is known.
+fn walkStep(
+    c: borrow Checker,
+    context: borrow CheckContext,
+    step: ClauseStep,
+    assuming: bool,
+    bools: borrow mut Vector<ClauseBool>,
+    facts: borrow mut Vector<Fact>,
+) -> Result<bool, AllocError> {
+    if (step.kind == stepCompare()) {
+        bools[step.target as usize] = comparisonBool(step.op, step.a, step.b);
+        return Ok(true);
+    }
+    if (step.kind == stepBool()) {
+        var value = boolTerm(step.a);
+        if (step.says.kind == 2) {
+            value = step.says;
+            value.also = step.a;
+        }
+        bools[step.target as usize] = value;
+        return Ok(true);
+    }
+    if (step.kind == stepKnown()) {
+        bools[step.target as usize] = knownBool(step.when);
+        return Ok(true);
+    }
+    if (step.kind == stepUnknown()) {
+        bools[step.target as usize] = unknownBool();
+        return Ok(true);
+    }
+    if (step.kind == stepCopy()) {
+        var value = bools[step.source as usize];
+        if (!step.when) {
+            value.value = !value.value;
+        }
+        bools[step.target as usize] = value;
+        return Ok(true);
+    }
+    if (step.kind == stepIndex()) {
+        if (!isTerm(step.a) || !isTerm(step.b)) {
+            return Ok(false);
+        }
+        if (assuming) {
+            addFact(facts, compareFact(relationBelow(), step.a, step.b))?;
+            return Ok(true);
+        }
+        return Ok(compareTerms(context, facts, 4, step.a, step.b)? == 1);
+    }
+    if (step.kind == stepRead()) {
+        // What the function gave the caller is known: then it did not panic. Else only its own promise says so.
+        let callee = pathOf(context, truncate<u32>(step.x.value.lo)).callee;
+        return Ok(c.hir.functions[callee as usize].neverPanics || isNamedBy(facts, step.x));
+    }
+    if (step.kind == stepNumber()) {
+        if (!assuming && !isNamedBy(facts, step.x) && !numberFits(c, context, facts, step)?) {
+            return Ok(false);
+        }
+        if (!c.types.info(step.typ).signed && (step.op == 10 || step.op == 12 || step.op == 13 || step.op == 14 ||
+            step.op == 16 || step.op == 17)) {
+            addFact(facts, definitionFact(step.x, step.op, step.a, step.b))?;
+            if (step.op == 14) {
+                addFact(facts, compareFact(relationAtMost(), step.b, step.a))?;
+            }
+        }
+        return Ok(true);
+    }
+    return Ok(false);
+}
+
+/// Whether a comparison or a definition names the term: the caller has computed it.
+fn isNamedBy(facts: borrow Vector<Fact>, t: Term) -> bool {
+    for (f in facts.view()) {
+        if ((f.kind == factCompare() && (sameTerm(f.a, t) || sameTerm(f.b, t))) ||
+            (f.kind == factDefinition() && (sameTerm(f.x, t) || sameTerm(f.a, t) || sameTerm(f.b, t)))) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/// Whether `a op b` cannot panic.
+fn numberFits(
+    c: borrow Checker,
+    context: borrow CheckContext,
+    facts: borrow Vector<Fact>,
+    step: ClauseStep,
+) -> Result<bool, AllocError> {
+    if (step.op >= 13 && step.op <= 15) {
+        return resultFits(c, context, facts, step.op, step.a, step.b, step.typ, step.typ, step.typ);
+    }
+    if (step.op == 16 || step.op == 17) {
+        return Ok(
+            !c.types.info(step.typ).signed && compareTerms(context, facts, 4, constantTerm(wideZero()), step.b)? == 1,
+        );
+    }
+    if (step.op == 11 || step.op == 12) {
+        let bits = constantTerm(wideOfU64(c.types.info(step.typ).bits as u64));
+        return Ok(compareTerms(context, facts, 4, step.b, bits)? == 1);
+    }
+    return Ok(true); // the bitwise ones
+}
+
+/// `a op b` as the facts have it (binaryIndex 2 to 7): 1 true, 0 false, 2 unknown.
+fn compareTerms(
+    context: borrow CheckContext,
+    facts: borrow Vector<Fact>,
+    op: u32,
+    a: Term,
+    b: Term,
+) -> Result<u32, AllocError> {
+    if (op == 6) {
+        return compareTerms(context, facts, 4, b, a);
+    }
+    if (op == 7) {
+        return compareTerms(context, facts, 5, b, a);
+    }
+    var below = false;     // a < b
+    var above = false;     // b < a
+    var atMost = false;    // a ≤ b
+    var atLeast = false;   // b ≤ a
+    var different = false; // a ≠ b
+    if (a.kind == termConstant() && b.kind == termConstant()) {
+        below = wideLess(a.value, b.value);
+        above = wideLess(b.value, a.value);
+        atMost = !above;
+        atLeast = !below;
+    } else if (sameTerm(a, b)) {
+        atMost = true;
+        atLeast = true;
+    } else if (!withinBudget(facts)) {
+        return Ok(2);
+    } else {
+        var queried = Vector<Term>.create();
+        queried.push(a)?;
+        queried.push(b)?;
+        let closure = buildClosure(context, facts, queried)?;
+        let ra = operandRange(context, closure, a);
+        let rb = operandRange(context, closure, b);
+        below = closureBelow(closure, a, b) || wideLess(ra.max, rb.min);
+        above = closureBelow(closure, b, a) || wideLess(rb.max, ra.min);
+        atMost = below || closureAtMost(closure, a, b) || wideAtMost(ra.max, rb.min);
+        atLeast = above || closureAtMost(closure, b, a) || wideAtMost(rb.max, ra.min);
+        for (f in facts.view()) {
+            if (f.kind == factCompare() && f.relation == relationNotEqual()) {
+                different = different || (closureEqual(closure, f.a, a) && closureEqual(closure, f.b, b)) ||
+                    (closureEqual(closure, f.a, b) && closureEqual(closure, f.b, a));
+            }
+        }
+        below = below || (atMost && different);
+        above = above || (atLeast && different);
+    }
+    if (op == 4) {
+        return Ok(if (below) 1 else if (atLeast) 0 else 2);
+    }
+    if (op == 5) {
+        return Ok(if (atMost) 1 else if (above) 0 else 2);
+    }
+    let equal: u32 = if (atMost && atLeast) 1 else if (below || above || different) 0 else 2;
+    return Ok(if (op == 2 || equal == 2) equal else 1 - equal);
+}
+
+fn operandRange(context: borrow CheckContext, closure: borrow FactClosure, t: Term) -> WideRange =>
+    WideRange { min: closureLower(context, closure, t), max: closureUpper(context, closure, t) };
+
+fn closureEqual(closure: borrow FactClosure, a: Term, b: Term) -> bool =>
+    closureAtMost(closure, a, b) && closureAtMost(closure, b, a);
+
+/// What the facts say of a bool: a known one, or it itself.
+fn decide(
+    context: borrow CheckContext,
+    on: ClauseBool,
+    facts: borrow Vector<Fact>,
+) -> Result<ClauseBool, AllocError> {
+    if (on.kind == 2) {
+        let answer = compareTerms(context, facts, on.op, on.a, on.b)?;
+        if (answer != 2) {
+            return Ok(knownBool((answer == 1) == on.value));
+        }
+    }
+    let term = if (on.kind == 2) on.also else on.a;
+    if (on.kind >= 2 && isTerm(term)) {
+        for (value in [false, true]) {
+            if (saysBool(facts, term, value)) {
+                return Ok(knownBool(value == on.value));
+            }
+        }
+    }
+    return Ok(on);
+}
+
+/// Whether the facts say that the bool field, local or call `t` is `value`.
+fn saysBool(facts: borrow Vector<Fact>, t: Term, value: bool) -> bool =>
+    t.kind == termLocal() &&
+        (hasFact(facts, knownFact(truncate<u32>(t.value.lo), value)) || hasFact(facts, termFact(t, value)));
+
+/// Adds what it says that the bool is `value`.
+fn assume(on: ClauseBool, value: bool, facts: borrow mut Vector<Fact>) -> Result<void, AllocError> {
+    if (on.kind == 2) {
+        addFact(facts, comparisonFact(on, value))?;
+    }
+    let term = if (on.kind == 2) on.also else on.a;
+    if (on.kind >= 2 && isTerm(term)) {
+        addFact(facts, termFact(term, on.value == value))?;
+    }
+    return Ok();
+}
+
+/// Marks the calls whose clauses the facts before statement `s` show.
+fn proveClauses(
+    c: borrow Checker,
+    context: borrow CheckContext,
+    s: u32,
+    state: borrow Vector<Fact>,
+    results: borrow mut CheckResults,
+) -> Result<void, AllocError> {
+    for (k in 0..context.clauseCalls.length) {
+        let call = borrow context.clauseCalls[k];
+        if (call.at != s || call.clauses.length == 0 || !copiesHold(context, call.copies, state)) {
+            continue;
+        }
+        var shown = true;
+        var ends = Vector<Vector<Fact>>.create();
+        for (i in 0..call.clauses.length) {
+            shown = shown && walkClause(c, context, call.clauses[i], state, false, mut ends)? == verdictShown();
+        }
+        if (shown) {
+            markSet(mut results.heldCalls, call.rvalue)?;
+        }
+    }
+    return Ok();
+}
+
+/// The clause of the function itself, `n.debugAsserts`, whose check begins with block `block`; or none.
+fn requiresAt(n: borrow NirProgram, function: u32, block: u32) -> u32 {
+    for (k in 0..n.debugAsserts.length) {
+        let d = borrow n.debugAsserts[k];
+        if (d.function == function && d.firstBlock == block && isRequiresKind(d.kind)) {
+            return truncate<u32>(k);
+        }
+    }
+    return none();
+}
+
+/// The facts after one of the function's own clauses, which held: those that every way through it gives.
+fn assumeClause(
+    c: borrow Checker,
+    context: borrow CheckContext,
+    assertion: u32,
+    state: borrow Vector<Fact>,
+) -> Result<Vector<Fact>, AllocError> {
+    for (k in 0..context.ownClauses.length) {
+        if (context.ownClauses[k].assertion != assertion) {
+            continue;
+        }
+        var ends = Vector<Vector<Fact>>.create();
+        let verdict = walkClause(c, context, context.ownClauses[k], state, true, mut ends)?;
+        if (verdict != verdictShown() || ends.length == 0) {
+            return copyFacts(state); // too long to follow, or never true
+        }
+        var after = copyFacts(ends[0])?;
+        for (i in 1..ends.length) {
+            after = joinFacts(after, ends[i])?;
+        }
+        return Ok(after);
+    }
+    return copyFacts(state);
+}
+
+/// N0376 for a call whose `requires` is false for the constants it is given, whatever the program does (ADR 0440 §2.5, 1).
+fn checkConstantCalls(c: borrow mut Checker, n: borrow NirProgram) -> Result<void, AllocError> {
+    if (n.debugAsserts.length == 0) {
+        return Ok(); // no clause in the program
+    }
+    var calls = noCallTable();
+    for (f in 0..n.functions.length) {
+        if (functionIsInstantiation(c, n.functions[f].source) || !callsRequires(c, n, truncate<u32>(f))) {
+            continue; // an instance's constants may be its arguments', in a branch that it does not take
+        }
+        var context = newCheckContext(c, n, truncate<u32>(f), true)?;
+        let single = singleAssignments(n, truncate<u32>(f))?;
+        findClauses(c, n, mut context, mut calls, single, true)?;
+        let nothing = Vector<Fact>.create();
+        for (k in 0..context.clauseCalls.length) {
+            let call = borrow context.clauseCalls[k];
+            for (i in 0..call.clauses.length) {
+                var ends = Vector<Vector<Fact>>.create();
+                if (walkClause(c, context, call.clauses[i], nothing, false, mut ends)? != verdictRefuted()) {
+                    continue;
+                }
+                let d = n.debugAsserts[call.clauses[i].assertion as usize];
+                let callee = n.functions[d.function as usize].source;
+                var message = Vector<u8>.create();
+                appendText(mut message, "this call of ")?;
+                appendDescribedFunction(c, callee, mut message)?;
+                appendText(mut message, " breaks its '")?;
+                appendBytes(mut message, c.fileTexts[d.file as usize][d.span.start as usize..d.span.end as usize])?;
+                appendText(mut message, "' for the constants it is given (type-system.md §44.4)")?;
+                let file = c.hir.functions[n.functions[f].source as usize].file;
+                c.front.diagnostics.error(brokenRequires(), file, call.span.start, call.span.end, message)?;
+                break;
+            }
+        }
+    }
+    return Ok();
+}
+
+fn brokenRequires() -> u32 => 376;
+
+/// Whether the function calls one written with a `requires`.
+fn callsRequires(c: borrow Checker, n: borrow NirProgram, f: u32) -> bool {
+    for (block in n.functions[f as usize].blocks.view()) {
+        for (s in block.statements.view()) {
+            let callee = calledFunction(n, s);
+            if (callee != none() && hasOwnRequires(c, callee)) {
+                return true;
+            }
+        }
+    }
+    return false;
+}

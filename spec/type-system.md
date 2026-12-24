@@ -6810,7 +6810,7 @@ fn digit(b: u8) -> u32? {
   | `as` to an integer that is narrower on a 32-bit target (ADR 0192) | the value's bounds fit |
   | `truncate` of a float to an integer (§35.5); `abs` of a signed integer | never |
   | `e!` (§17, §22), and the implicit one of `out-of-memory = "panic"` (ADR 0261) | never; the unwrap inside `o ?? x` and `o == p` is after its own test and does not count |
-  | `panic(…)`, `assert(…)` | never. `debugAssert` does not count: release builds leave it out. Nor does the function's own `requires` or `ensures` (§44.4) |
+  | `panic(…)`, `assert(…)` | never. `debugAssert` does not count: release builds leave it out. Nor does the function's own `ensures`; its own `requires` counts as held (§44.4) |
   | a scratch frame (§19.6), a vector's `setLength`, a `RefCell`'s borrow that is checked at the call (§41.3) | never |
   | an enum value from C (§28.5): the result of a C function, a parameter of an `@export` or `@callback` function | never |
   | `Async.run`, `Async.runWorkers` (§40.4), which stop a program whose every task is parked | never |
@@ -6828,7 +6828,8 @@ fn digit(b: u8) -> u32? {
   - A call through a closure or function value may panic, unless its type has `@neverPanics` (§36.3), it is a literal
     known there, or it is the function's own `@effectsOf` parameter (§32.5), whose calls are its caller's. One through
     `dyn` may panic unless the interface's method has the attribute (§37.3).
-  - A call of a function with a `requires` (§44) may panic, in every build, checked there or not (§44.4).
+  - A call of a function with a `requires` (§44) may panic unless what holds before the call shows each of them, in every
+    build, checked there or not (§44.4).
   - What `@derive` writes (§28.1) is looked into in every package, like a function of the caller's own: it has no author
     who could promise anything, and it calls what its fields' types have.
 - **Generic functions** are held to their own operations, once, in the generic version. What one does through a type
@@ -9459,13 +9460,33 @@ struct Ring {
 - **An `async fn`** checks its `requires` when its task starts. A call of one runs nothing before that, and is a task that
   can be neither stored nor passed on (§40.1), so nothing comes between the two.
 
-### 44.4 `@neverPanics`
+### 44.4 What is shown, not run
 
-- In a `@neverPanics` function (§32.6) a call of one with a `requires` is **N0374**: nothing shows yet that the condition
-  holds. That is so in every build, checked or not, so that the build does not decide what is accepted. A function with
-  a `requires`, given where a type has the bound, is N0374 too.
-- The function's own clauses do not count, as `debugAssert` does not. The promise then reads: it does not panic if what
-  it requires holds. (Its `requires` shows nothing in its body yet; ADR 0440 §2.5 is that step.)
+- **Constants.** A call whose constant arguments make a `requires` false, whatever the others are, is **N0376**, in a branch
+  that is never taken too: `half(n, 0)` where `half` has `requires (by != 0)`. A constant is a literal, a `const` or what
+  those compute, not a local. An instance of a generic function is not looked at, its generic version is.
+- **In a `@neverPanics` function** (§32.6) a call of one with a `requires` is **N0374** unless each such clause is shown to
+  hold there. That is so in every build, checked or not, so that the build does not decide what is accepted.
+- **How it is shown.** The clause is read with what the call is given in the place of the parameters, and followed with the
+  facts of optimisations.md §2 and §3 that hold before the call. Each `&&`, `||`, `!` and `if` in it that the facts decide
+  goes one way, any other both, with what it says as a fact. The clause is shown if no way through it is false, and
+  nothing on a way can panic: `at + n <= s.length` needs an `at + n` that fits. So it is shown by the same test in the
+  caller, also in parts (`if (a) { if (b)`), turned round (`if (!c) { return; }`) or by one that says more.
+- **What it can be about**: integers, `bool`s, the lengths of slices, text and vectors, their fields and paths of fields, and
+  calls that only read (optimisations.md §2.3, Calls). A function of the same package whose body is `=> e`, with `e` a
+  comparison of those or `!` of such a call, is that comparison: `if (!p.isEmpty())` shows `requires (this.length() > 0)`.
+  Nothing else is followed: a float, an element, a `match`, a closure. What an argument lends as `mut` is what it was
+  before the call.
+- **A change ends it**: an assignment, a `borrow mut` argument or a method that may write what the test read. An `ensures`
+  shows nothing: after `r.put(0, x)` nothing is known about `r.length()`.
+- **The function's own `requires`** counts as a fact in its body, for this alone: `requires (at < items.length)` shows
+  `items[at]`. The promise then reads: it does not panic if what it requires holds. Its `ensures` and its struct's
+  invariants do not count, as `debugAssert` does not.
+- **Never shown** are the `requires` of an interface's method, by any call of it or of an impl's (§44.5), and those of an
+  `async` function. A function with a `requires`, given where a type has the bound, is N0374 too: its caller sees no clause.
+- **No clause is trusted for memory safety.** In a build that checks each `requires`, one that has been checked removes what
+  it shows of the body's bounds and overflow checks. In every other build all of them stay, and a wrong call panics at the
+  index or the operator.
 
 ### 44.5 Interfaces
 
@@ -9517,5 +9538,6 @@ struct Queue {
 - **When**: with every `ensures` (§44.3), so in no release build. It does not count for `@neverPanics`, as `debugAssert` does
   not (§32.6).
 
-Diagnostics: N0375 (a clause in a wrong place or of a wrong form, or a `requires` that reads what may change before the call), N0360 (one that changes something), N0374 (a call of
-a function with a `requires` in a `@neverPanics` one).
+Diagnostics: N0375 (a clause in a wrong place or of a wrong form, or a `requires` that reads what may change before the
+call), N0360 (one that changes something), N0374 (a call in a `@neverPanics` function whose `requires` is not shown), N0376
+(one whose constants break it).

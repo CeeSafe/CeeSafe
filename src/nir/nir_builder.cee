@@ -4484,7 +4484,7 @@ fn lowerBuiltinCall(
 }
 
 /// Lowers operands left to right (LowerOperands): a named local read is copied to a temporary when a later operand
-/// contains a call, so the read happens before the call. False if evaluation never completes.
+/// contains a call, or a block that acts, so the read happens before it. False if evaluation never completes.
 fn lowerOperands(
     c: borrow mut Checker,
     n: borrow mut NirProgram,
@@ -4892,7 +4892,45 @@ fn containsCall(c: borrow Checker, e: u32) -> bool {
         HirExpr.SetSpawn(_, _, _) => { return true; }
         HirExpr.Is(scrutinee, _, _) => { return containsCall(c, scrutinee); }
         HirExpr.IsNull(reference, _) => { return containsCall(c, reference); }
+        HirExpr.FloatToInt(operand, _) => { return containsCall(c, operand); }
+        HirExpr.StmtValue(statement) => { return statementActs(c, statement); }
         _ => { return false; }
+    }
+}
+
+/// Whether a statement of an `if`, `match` or block that is a value may change something that was read before it, as a
+/// call may: it assigns, calls, loops, leaves, or ends a value that has a drop. Only a choice between values does not.
+fn statementActs(c: borrow Checker, s: u32) -> bool {
+    match (c.hir.stmts[s as usize]) {
+        HirStmt.Block(statements) => {
+            for (k in 0..statements.count) {
+                if (statementActs(c, c.hir.at(statements, k))) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        HirStmt.LocalDecl(_, value) => {
+            return value != none() && (!c.types.isCopy(c.hir.typeOf(value)) || containsCall(c, value));
+        }
+        HirStmt.If(condition, then, otherwise) => {
+            return containsCall(c, condition) || statementActs(c, then) ||
+                (otherwise != none() && statementActs(c, otherwise));
+        }
+        HirStmt.Match(scrutinee, arms, consumes, _) => {
+            if (consumes || containsCall(c, scrutinee)) {
+                return true;
+            }
+            for (k in 0..arms.count) {
+                let arm = borrow c.hir.arms[c.hir.at(arms, k) as usize];
+                if ((arm.guard != none() && containsCall(c, arm.guard)) || statementActs(c, arm.body)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        HirStmt.Yield(value) => { return containsCall(c, value); }
+        _ => { return true; }
     }
 }
 

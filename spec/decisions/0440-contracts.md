@@ -180,7 +180,8 @@ type-system.md §44 is the rule. What the proposal left open, or said otherwise:
 4. **`@neverPanics`**: of §2.5's second point, the refusal is built, and what the facts show is step 3's. Until then
    each call of a function with a `requires` is refused there. No library function has one yet, so nobody loses a call.
 5. **§2.5's third point holds by construction**: a clause is checked in blocks of its own that a build leaves out, so
-   nothing after them learns from it. The test for it is `run-fail/adr0440-off-index.cee`.
+   nothing after them learns from it. The test for it is `run-fail/adr0440-off-index.cee`. (Since step 3 a build that
+   checks each `requires` does learn: §11.)
 6. **`@test` and `@constant` functions** take no clause either.
 7. **Found on the way**: with `-g`, two `debugAssert`s in a row in an async function gave C that did not compile, since
    a label shared a line with `#if`. Fixed (`run-pass/debug-assert-async.cee`).
@@ -216,3 +217,32 @@ type-system.md §44.6 is the rule.
    may change it after the return.
 5. **An invariant cannot call what it is checked after**, a function that returns the struct: N0375, where the check
    would call itself until the stack ends. One reached through another function is not found.
+
+## 11. Step 3 as built: what is shown
+
+type-system.md §44.4 is the rule (`src/backend/clause_proofs.cee`), 2026-12-24.
+
+1. **A clause is followed, not matched.** Its blocks in the callee's NIR are put into the caller's terms once, then walked
+   with the facts before each call. A branch that the facts decide goes one way, another both. So `&&`, `||`, `!` and `if`
+   needed no rules, and the caller's test may be in another form.
+2. **A clause may itself panic**, `at + n <= length`, and then the call does: each step on a way must be shown too, unless the
+   caller has computed the same. `(a as u64) + 1` and `a + 1` are two such steps, told apart by their type.
+3. **The function's own clause is taken as held by the same walk**, in `@neverPanics` only. The C's check elimination does
+   not use the walk: in a build that checks each `requires` the way past the check, which is not in that build's C, is no
+   way for it, and everything else is as it was. `locatesRequires` answers both what the C has and what is assumed.
+4. **More is shown than ADR 0441 had**, for `@neverPanics` alone, since conditions of methods are written so: a `bool` field,
+   a `=> e` function that returns a comparison, and `length != 0` for index 0.
+5. **N0376 has constants only**, as §2.5 says. The walk could refuse more: two arguments that are the same value, or a
+   clause that is false for every value of its type. It was built so first; a call behind a test is then an error for
+   what the callee, not the call, has wrong.
+6. **Not shown**: clauses of an interface's method and of an `async` function. An interface's clauses stand in a shell that only
+   a build that checks has, and what is accepted must not depend on that.
+7. **What tested it.** Hand-marked programs (`check-fail/adr0440-shown*.cee`), the package fixture `call-terms` cold, with
+   records and whole, and `tools/clauses_fuzz.py`. Eight mistakes were planted: the fuzzer found four of them within 16 programs,
+   the marked files the other four, three of these only after a case was added for them.
+8. **It found two mistakes of the compiler's own**, which are fixed apart from this: an `if` or a block as a later operand
+   that changes what an earlier one read was not seen (`intermediate-representation.md`), so that `v[i] = if (c) { v = …; 7 }
+   else 8;` could write outside the vector; and a dependency's generic `@neverPanics` function that calls a private one was
+   refused when its record was used.
+9. **An `ensures` does not count** (§2.5, 2), and that is felt: after a method that takes `borrow mut this` every fact about its
+   fields has ended, so `this.put(a, y); this.put(b, x);` shows only the first. A test between them is needed.

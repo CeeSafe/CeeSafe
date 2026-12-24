@@ -172,4 +172,27 @@ fn writtenPart(s: SliceMut<u8>, k: usize) {
     }
 }
 
+@neverPanics
+fn upToAny(s: Slice<u32>, mid: usize) -> usize => s[..mid].length; // error[N0374]
+
+@neverPanics
+fn upToOther(s: Slice<u32>, q: Slice<u32>, mid: usize) -> usize => if (mid <= q.length) s[..mid].length else 0; // error[N0374]
+
+/// Room for two in `q` says nothing of `s`.
+@neverPanics
+fn roomInOther(s: Slice<u8>, q: Slice<u8>, at: usize) -> u16 {
+    if (s.length >= 2 && at <= q.length && q.length - at >= 2) {
+        return s.readBE<u16>(at); // error[N0374]
+    }
+    return 0;
+}
+
+@neverPanics
+fn roomInSame(s: Slice<u8>, at: usize) -> u16 {
+    if (at <= s.length && s.length - at >= 2) {
+        return s.readBE<u16>(at);
+    }
+    return 0;
+}
+
 fn main() {}

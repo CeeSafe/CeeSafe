@@ -273,3 +273,6 @@ editor show it.
    check, and an interface's method could not have both `@neverPanics` and a `requires`.
 7. **The contract suite** has a step `run contracts`: the corpus's run-pass and run-fail programs compiled with every clause
    checked, the library's too. `run interp` checks them in the interpreter.
+8. **Five mistakes were planted** in the new rules. The fuzzer or the marked programs caught three; the other two, rooms of two
+   different slices compared and `s[..high]` accepted unasked, only after `check-fail/adr0440-shown-slices.cee` had a case
+   for each.

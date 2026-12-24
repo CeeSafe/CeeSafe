@@ -641,14 +641,24 @@ fn lowerStmt(
                 if (operator == 0) {
                     assignRvalue(c, n, b, target, value)?;
                 } else {
+                    let typ = placeType(c, n, b, target);
+                    // `x op= e` is `x = x op e`: `x` is read before an `e` that may change it (ADR 0442).
+                    var early = none();
+                    if (containsCall(c, value)) {
+                        let temp = newTemp(b, typ)?;
+                        let tempPlace = localPlace(n, temp)?;
+                        let read = placeOperand(c, n, b, target)?;
+                        let copied = useRvalue(n, read)?;
+                        assign(n, b, tempPlace, copied)?;
+                        early = readPlace(c, n, b, tempPlace)?;
+                    }
                     let right = lowerOperand(c, n, b, value)?;
                     if (right != none()) {
                         b.span = stmtSpan(c, s);
                         if (needsIndexRecheck(c, n, b, target, value)) {
                             recheckVectorIndexes(c, n, b, target)?;
                         }
-                        let left = placeOperand(c, n, b, target)?;
-                        let typ = placeType(c, n, b, target);
+                        let left = if (early != none()) early else placeOperand(c, n, b, target)?;
                         let binary = n.rvalue(
                             NirRvalue.Binary(binaryOpAt(operator - 1), left, right),
                             typ,

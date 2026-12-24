@@ -1,0 +1,61 @@
+// ADR 0441 §2.2: which of these are terms in app is decided by what a `requires` here names, and by what they do.
+import base;
+
+public struct Ring {
+    public items: Vector<u32>;
+    turns: Cell<usize>;
+
+    public fn create() -> Ring => Ring { items: Vector<u32>.create(), turns: Cell<usize>.create(0) };
+
+    /// Named below.
+    @neverPanics
+    public fn small(borrow this) -> usize => base.few(this.items.view());
+
+    /// Named below, and calls what no `requires` of base names: its body may be no promise, so neither is this one.
+    @neverPanics
+    public fn looseSmall(borrow this) -> usize => base.loose(this.items.view());
+
+    /// Named by no `requires`.
+    @neverPanics
+    public fn unnamed(borrow this) -> usize => base.few(this.items.view());
+
+    /// Named below: it returns a field, but only this package may know that.
+    @neverPanics
+    public fn length(borrow this) -> usize => this.items.length;
+
+    /// Named below, and it allocates.
+    @neverPanics
+    public fn copied(borrow this) -> usize {
+        var copy = Vector<u32>.create();
+        let _ = copy.extend(this.items.view());
+        return copy.length;
+    }
+
+    public fn at(borrow this, at: usize) -> u32
+        requires (at < this.small())
+        requires (at < this.looseSmall())
+        requires (at < this.length())
+        requires (at < this.copied())
+    {
+        return this.items[at];
+    }
+}
+
+/// `size` is named by a method that app never calls.
+public struct Stack<T: Copy> {
+    public items: Vector<T>;
+
+    public fn create() -> Stack<T> => Stack { items: Vector<T>.create() };
+
+    @neverPanics
+    public fn size(borrow this) -> usize => this.items.length / 2;
+
+    @neverPanics
+    public fn unnamed(borrow this) -> usize => this.items.length / 2;
+
+    public fn top(borrow this, at: usize) -> T
+        requires (at < this.size())
+    {
+        return this.items[at];
+    }
+}

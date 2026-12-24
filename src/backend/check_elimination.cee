@@ -314,6 +314,7 @@ struct CheckResults {
     every: bool;
     heldStatements: Vector<bool>; // by statement: a RangeCheck (but for its boundaries) or LengthCheck that holds
     heldRvalues: Vector<bool>;    // by rvalue: a division, remainder, shift or narrowing Cast that cannot panic
+    calls: CallTable;             // what the program's functions read (call_terms.cee)
 }
 
 fn noCheckResults(every: bool) -> CheckResults =>
@@ -324,6 +325,7 @@ fn noCheckResults(every: bool) -> CheckResults =>
         every: every,
         heldStatements: Vector<bool>.create(),
         heldRvalues: Vector<bool>.create(),
+        calls: noCallTable(),
     };
 
 fn markSet(set: borrow mut Vector<bool>, k: u32) -> Result<void, AllocError> {
@@ -474,12 +476,15 @@ fn asciiBoundaries(
 }
 
 /// A path (§2.3, ADR 0441 §2.1): a local, read through once if it is a reference, then fields. It is a term under a
-/// number of its own, past the function's locals, so that the rules about a local's facts are a path's too.
+/// number of its own, past the function's locals, so that the rules about a local's facts are a path's too. A call that
+/// only reads has such a number as well.
 struct CheckPath {
-    root: u32;     // the local
-    deref: bool;   // the local is a reference, and the path begins at what it lends
-    fields: Range; // CheckContext.pathFields
-    next: u32;     // the next path with this root, or none
+    root: u32;        // the local
+    deref: bool;      // the local is a reference, and the path begins at what it lends
+    fields: Range;    // CheckContext.pathFields
+    next: u32;        // the next path with this root, or none
+    callee: u32;      // for a call as a term (call_terms.cee, §2.3): the function called, and no root or fields; else none
+    arguments: Range; // and its arguments: CheckContext.callArguments
 }
 
 /// One function's analysis (FunctionAnalysis). A number below `localCount` is a local's, one from it on a path's.
@@ -496,6 +501,10 @@ struct CheckContext {
     firstPath: Vector<u32>;  // by local: a path with this root, or none
     firstProjection: u32;    // NirProgram.projections: `placePaths` begins here
     placePaths: Vector<u32>; // by the place's first projection: its path, or none
+    callArguments: Vector<Term>;
+    calls: Vector<u32>;          // the numbers of the calls that are terms of their own, each after its arguments'
+    callTerms: Vector<CallTerm>; // what the function's calls stand for
+    copies: Vector<ArgumentCopy>;
 }
 
 /// A tracked type: whether its value is a term, and whether its length is.
@@ -602,48 +611,58 @@ fn findPaths(c: borrow Checker, n: borrow NirProgram, context: borrow mut CheckC
             t = c.types.fields[field as usize].typ;
         }
         if (follows && (hasValueTerm(c, t) || hasLengthTerm(c, t))) {
-            let path = internPath(c, n, context, a.place.local, shape, t)?;
+            var fields = Vector<u32>.create();
+            for (k in 0..shape.fields.count) {
+                fields.push(n.projections[(shape.fields.start + k) as usize].field)?;
+            }
+            let path = internPath(c, context, a.place.local, shape.deref, fields, t)?;
             context.placePaths[(projections.start - first) as usize] = path;
         }
     }
     return Ok();
 }
 
-/// The number of the path `shape` with this root, made if the function has not mentioned it.
+/// The number of the path with this root and these fields, made if the function has not mentioned it.
 fn internPath(
     c: borrow Checker,
-    n: borrow NirProgram,
     context: borrow mut CheckContext,
     root: u32,
-    shape: PathShape,
+    deref: bool,
+    fields: borrow Vector<u32>,
     t: u32,
 ) -> Result<u32, AllocError> {
     var known = context.firstPath[root as usize];
     while (known != none()) {
-        let path = context.paths[(known - context.localCount) as usize];
-        if (path.fields.count == shape.fields.count && pathsAgree(n, context, path, shape)) {
+        let path = pathOf(context, known);
+        var same = path.deref == deref && path.fields.count as usize == fields.length;
+        for (k in 0..fields.length) {
+            same = same && context.pathFields[path.fields.start as usize + k] == fields[k];
+        }
+        if (same) {
             return Ok(known);
         }
         known = path.next;
     }
     let id = context.localCount + truncate<u32>(context.paths.length);
     let start = truncate<u32>(context.pathFields.length);
-    for (k in 0..shape.fields.count) {
-        context.pathFields.push(n.projections[(shape.fields.start + k) as usize].field)?;
-    }
+    context.pathFields.extend(fields.view())?;
     let next = context.firstPath[root as usize];
     context.paths.push(
         CheckPath {
             root: root,
-            deref: shape.deref,
-            fields: Range { start: start, count: shape.fields.count },
+            deref: deref,
+            fields: Range { start: start, count: truncate<u32>(fields.length) },
             next: next,
+            callee: none(),
+            arguments: emptyRange(),
         },
     )?;
     context.firstPath[root as usize] = id;
     addTracked(c, context, t)?;
     return Ok(id);
 }
+
+fn pathOf(context: borrow CheckContext, id: u32) -> CheckPath => context.paths[(id - context.localCount) as usize];
 
 /// Whether a path and a place with the same root agree on the fields that both have: then one begins with the other.
 fn pathsAgree(n: borrow NirProgram, context: borrow CheckContext, path: CheckPath, shape: PathShape) -> bool {
@@ -675,13 +694,24 @@ fn isPathId(context: borrow CheckContext, id: u32) -> bool => id >= context.loca
 fn isPathTerm(context: borrow CheckContext, t: Term) -> bool =>
     (t.kind == termLocal() || t.kind == termLength()) && wideAtMost(wideOfU64(context.localCount as u64), t.value);
 
-/// Whether the program names the local, or the local a path begins with: a compiler temporary has no name.
+/// Whether the program names the local, or the local a path begins with, or those of each argument of a call: a compiler
+/// temporary has no name.
 fn isNamed(n: borrow NirProgram, context: borrow CheckContext, id: u32) -> bool {
-    let local = if (isPathId(context, id)) context.paths[(id - context.localCount) as usize].root else id;
+    if (isPathId(context, id) && pathOf(context, id).callee != none()) {
+        let arguments = pathOf(context, id).arguments;
+        for (k in 0..arguments.count) {
+            let a = context.callArguments[(arguments.start + k) as usize];
+            if (a.kind != termConstant() && !isNamed(n, context, truncate<u32>(a.value.lo))) {
+                return false;
+            }
+        }
+        return true;
+    }
+    let local = if (isPathId(context, id)) pathOf(context, id).root else id;
     return n.functions[context.function as usize].locals[local as usize].name != none();
 }
 
-/// Ends the facts of a local, and of every path that begins with it.
+/// Ends the facts of a local, and of every path that begins with it and every call that reads it.
 fn killLocal(
     n: borrow NirProgram,
     context: borrow CheckContext,
@@ -698,18 +728,67 @@ fn killPathsOf(
     state: borrow mut Vector<Fact>,
     local: u32,
 ) -> Result<void, AllocError> {
+    for (call in context.calls.view()) {
+        if (callReads(n, context, call, local, null)) {
+            killFacts(n, context, state, call)?;
+        }
+    }
     var path = context.firstPath[local as usize];
     while (path != none()) {
         killFacts(n, context, state, path)?;
-        path = context.paths[(path - context.localCount) as usize].next;
+        path = pathOf(context, path).next;
     }
     return Ok();
+}
+
+/// Whether the value of the call `id` may depend on a place of `local`: on any with no `shape`, else on one of that shape
+/// or in it, an element or a payload as well, which the callee may read where a fact about a path would not.
+fn callReads(n: borrow NirProgram, context: borrow CheckContext, id: u32, local: u32, shape: PathShape?) -> bool {
+    let arguments = pathOf(context, id).arguments;
+    for (k in 0..arguments.count) {
+        let a = context.callArguments[(arguments.start + k) as usize];
+        if (a.kind == termConstant()) {
+            continue;
+        }
+        let of = truncate<u32>(a.value.lo);
+        if (!isPathId(context, of)) {
+            if (of == local) {
+                return true;
+            }
+            continue;
+        }
+        let path = pathOf(context, of);
+        if (path.callee != none()) {
+            if (callReads(n, context, of, local, shape)) {
+                return true;
+            }
+        } else if (path.root == local) {
+            match (shape) {
+                Some(s) => {
+                    if (pathsAgree(n, context, path, s)) {
+                        return true;
+                    }
+                }
+                null => { return true; }
+            }
+        }
+    }
+    return false;
+}
+
+/// Whether a write of `place` may change what the call `id` gives.
+fn placeEndsCall(c: borrow Checker, n: borrow NirProgram, context: borrow CheckContext, id: u32, place: u32) -> bool {
+    let p = n.places[place as usize];
+    if (p.projections.count == 0) {
+        return callReads(n, context, id, p.local, null);
+    }
+    return callReads(n, context, id, p.local, Some(pathShape(c, n, p, context.types[p.local as usize])));
 }
 
 /// Ends the facts that a write of `place`, or a mutable borrow of it, may make false (§2.3): of its local if the place
 /// is in the local's own storage, and of every path that begins with the place or that the place begins with. A place
 /// that goes on past its fields, to an element, a payload or through a second reference, overlaps no path: a path has
-/// none of these, and an element does not change its vector's length.
+/// none of these, and an element does not change its vector's length. But a call may have read it: its facts end.
 fn killPlace(
     c: borrow Checker,
     n: borrow NirProgram,
@@ -723,6 +802,11 @@ fn killPlace(
     }
     if (!placeHasDeref(n, place)) {
         killFacts(n, context, state, p.local)?;
+    }
+    for (call in context.calls.view()) {
+        if (placeEndsCall(c, n, context, call, place)) {
+            killFacts(n, context, state, call)?;
+        }
     }
     if (context.firstPath[p.local as usize] == none()) {
         return Ok();
@@ -843,6 +927,10 @@ fn analyzeFunctionChecks(
         firstPath: Vector<u32>.create(),
         firstProjection: 0,
         placePaths: Vector<u32>.create(),
+        callArguments: Vector<Term>.create(),
+        calls: Vector<u32>.create(),
+        callTerms: Vector<CallTerm>.create(),
+        copies: Vector<ArgumentCopy>.create(),
     };
     countUses(n, f, mut context.uses)?;
     for (local in function.locals.view()) {
@@ -850,6 +938,7 @@ fn analyzeFunctionChecks(
         context.firstPath.push(none())?;
     }
     findPaths(c, n, mut context)?;
+    findCalls(c, n, mut context, mut results.calls)?;
     let complete = analyzeWith(c, n, context, results)?;
     if (context.paths.length > 0 && (!complete || results.every)) {
         // Facts about paths took the room of a proof that needs none, or might have: what holds without them holds (§2.5).
@@ -858,6 +947,8 @@ fn analyzeFunctionChecks(
             context.firstPath[k] = none();
         }
         context.paths.clear();
+        context.calls.clear();
+        context.callTerms.clear();
         let _ = analyzeWith(c, n, context, results)?;
     }
     return Ok();
@@ -1487,7 +1578,7 @@ fn assignFacts(
         var made = Vector<Fact>.create();
         newFacts(c, n, context, x, r, state, mut made)?;
         for (f in made.view()) {
-            if (!operandsMention(f, x)) {
+            if (!operandsMention(f, x) && !endsCallOf(c, n, context, f, target)) {
                 facts.push(f)?;
             }
         }
@@ -1952,6 +2043,7 @@ fn newFacts(
                 return facts.push(compareFact(relationEqual(), self, lengthTerm(id)));
             }
         }
+        NirRvalue.Call(_, _) => { return callFacts(c, n, context, x, r, state, facts); }
         NirRvalue.Slice(_, _, low, high) => {
             let lo = termOf(c, n, context, low);
             let hi = termOf(c, n, context, high);
@@ -2017,8 +2109,8 @@ fn newFacts(
                 // `a == b` and `a != b` (ADR 0100): equal on one edge, unequal on the other.
                 // Only of lasting terms: two temporaries (`f(a) == f(b)`) end with the statement, and what was
                 // known of them would only fill the budget.
-                let ca = lastingTerm(n, context, a, state);
-                let cb = lastingTerm(n, context, b, state);
+                let ca = namedTerm(n, context, a, state);
+                let cb = namedTerm(n, context, b, state);
                 if (isLastingTerm(n, context, ca) && isLastingTerm(n, context, cb)) {
                     facts.push(impliesFact(x, k == 2, compareFact(relationEqual(), ca, cb)))?;
                     facts.push(impliesFact(x, k != 2, compareFact(relationNotEqual(), ca, cb)))?;

@@ -385,3 +385,56 @@ fn checkDebugAsserts(c: borrow mut Checker, n: borrow NirProgram, e: borrow mut 
     }
     return Ok();
 }
+
+/// N0375 for a `requires` that reads what may change between a caller's test of it and the call (type-system.md §44.1,
+/// ADR 0441 §2.3): a `static mut`, or what is in a cell, an atomic or a lock, itself or through a function of its package
+/// that it calls.
+fn checkRequiresReads(c: borrow mut Checker, n: borrow NirProgram) -> Result<void, AllocError> {
+    var calls = noCallTable();
+    for (index in 0..n.debugAsserts.length) {
+        let d = n.debugAsserts[index];
+        if (!isRequiresKind(d.kind) || (d.function as usize) >= n.functions.length) {
+            continue;
+        }
+        let f = borrow n.functions[d.function as usize];
+        if (functionIsGeneric(c, f.source) && !checksAtInterface(c, n, d.function)) {
+            continue; // generic code is checked in its instances
+        }
+        if (calls.reads.length == 0) {
+            fillCallTable(c, n, mut calls)?;
+        }
+        let package = panicPackage(c, f.source);
+        var through = none();
+        var reads = false;
+        for (block in f.blocks.view()) {
+            if (block.id < d.firstBlock || block.id >= d.endBlock || reads) {
+                continue;
+            }
+            for (s in block.statements.view()) {
+                let callee = calledFunction(n, s);
+                if (!reads && callee != none() && mayRelyOn(c, calls, package, callee) &&
+                    (whatItReads(c, n, mut calls, callee)? & readsShared()) != 0) {
+                    reads = true;
+                    through = callee;
+                }
+            }
+            reads = reads || (blockReads(c, n, mut calls, package, f, block)? & readsShared()) != 0;
+        }
+        if (!reads) {
+            continue;
+        }
+        var message = Vector<u8>.create();
+        appendText(mut message, "a 'requires' says what a caller can test before the call, and ")?;
+        if (through != none()) {
+            appendQuotedName(mut message, c, c.hir.functions[through as usize].name)?;
+        } else {
+            appendText(mut message, "this")?;
+        }
+        appendText(
+            mut message,
+            " reads a 'static mut', a cell, an atomic or a lock, which may change in between (type-system.md §44.1): pass the value as an argument",
+        )?;
+        c.front.diagnostics.error(invalidClause(), d.file, d.span.start, d.span.end, message)?;
+    }
+    return Ok();
+}

@@ -1,0 +1,21 @@
+// ADR 0441 §2.2: a `requires` of this package calls `few`, and none calls `loose`.
+
+@neverPanics
+public fn few(s: Slice<u32>) -> usize {
+    var n: usize = 0;
+    for (x in s) {
+        if (x < 10) {
+            n = n.saturatingAdd(1);
+        }
+    }
+    return n;
+}
+
+@neverPanics
+public fn loose(s: Slice<u32>) -> usize => few(s);
+
+public fn atFew(s: Slice<u32>, at: usize) -> u32
+    requires (at < few(s))
+{
+    return s[at];
+}

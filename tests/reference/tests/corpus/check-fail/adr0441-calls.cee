@@ -1,0 +1,78 @@
+// ADR 0441 §2.2 and §2.3: what a call that only reads shows ends with what it read, and a `requires` reads nothing that
+// may change between a caller's test and the call.
+
+static mut LIMIT: usize = 4;
+
+struct Gate {
+    items: Vector<u32>;
+    open: Cell<bool>;
+    count: AtomicU64;
+
+    fn length(borrow this) -> usize => this.items.length;
+
+    fn isOpen(borrow this) -> bool => this.open.get();
+
+    fn isOpenToo(borrow this) -> bool => this.isOpen();
+
+    @neverPanics
+    fn cleared(borrow mut this, at: usize) -> u32 {
+        if (at < this.length()) {
+            this.items.clear();
+            return this.items[at]; // error[N0374]
+        }
+        return 0;
+    }
+
+    @neverPanics
+    fn other(borrow this, that: borrow Gate, at: usize) -> u32 {
+        if (at < this.length()) {
+            return that.items[at]; // error[N0374]
+        }
+        return 0;
+    }
+
+    fn inCell(borrow this) -> u32
+        requires (this.isOpen()) // error[N0375]
+    {
+        return 1;
+    }
+
+    fn throughTwo(borrow this) -> u32
+        requires (this.items.length > 0 && this.isOpenToo()) // error[N0375]
+    {
+        return 1;
+    }
+
+    fn directly(borrow this) -> u32
+        requires (this.open.get()) // error[N0375]
+    {
+        return 1;
+    }
+
+    fn atomic(borrow this) -> u32
+        requires (this.count.load() > 0) // error[N0375]
+    {
+        return 1;
+    }
+
+    /// The caller cannot see what it returns: an `ensures` may read it.
+    fn after(borrow this) -> u32
+        requires (this.items.length > 0)
+        ensures (this.isOpen())
+    {
+        return 1;
+    }
+}
+
+/// Safety: the program has one thread.
+fn limit() -> usize {
+    unsafe { return LIMIT; }
+}
+
+fn below(n: usize) -> usize
+    requires (n < limit()) // error[N0375]
+{
+    return n;
+}
+
+fn main() {}

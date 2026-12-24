@@ -35,7 +35,7 @@ extern "C" {
 }
 
 /// The record format; a change to what a record holds or means changes it.
-fn recordFormat() -> StringView => "2";
+fn recordFormat() -> StringView => "3";
 
 /// What a record says of a package (ADR 0082 §2.7).
 struct InterfaceRecord {

@@ -1,0 +1,50 @@
+// ADR 0441 §2.2: a call of another package's function is a term if a `requires` there names it, so its value is the same
+// twice. The lines marked N0374 call what none names, or what does more than read (tools/package_tests.py, 56).
+import dep;
+
+@neverPanics
+fn named(r: borrow dep.Ring, at: usize) -> u32 =>
+    if (r.small() <= r.items.length && at < r.small()) r.items[at] else 0;
+
+@neverPanics
+fn throughLoose(r: borrow dep.Ring, at: usize) -> u32 =>
+    if (r.looseSmall() <= r.items.length && at < r.looseSmall()) r.items[at] else 0; // N0374
+
+@neverPanics
+fn unnamed(r: borrow dep.Ring, at: usize) -> u32 =>
+    if (r.unnamed() <= r.items.length && at < r.unnamed()) r.items[at] else 0; // N0374
+
+@neverPanics
+fn length(r: borrow dep.Ring, at: usize) -> u32 =>
+    if (r.length() == r.items.length && at < r.length()) r.items[at] else 0;
+
+/// What `length` returns is seen in dep alone.
+@neverPanics
+fn lengthAlone(r: borrow dep.Ring, at: usize) -> u32 =>
+    if (at < r.length()) r.items[at] else 0; // N0374
+
+@neverPanics
+fn allocates(r: borrow dep.Ring, at: usize) -> u32 =>
+    if (r.copied() <= r.items.length && at < r.copied()) r.items[at] else 0; // N0374
+
+@neverPanics
+fn generic(s: borrow dep.Stack<u8>, at: usize) -> u8 =>
+    if (s.size() <= s.items.length && at < s.size()) s.items[at] else 0;
+
+@neverPanics
+fn genericUnnamed(s: borrow dep.Stack<u8>, at: usize) -> u8 =>
+    if (s.unnamed() <= s.items.length && at < s.unnamed()) s.items[at] else 0; // N0374
+
+fn main() {
+    var r = dep.Ring.create();
+    for (x in [3u32, 50, 4]) {
+        r.items.push(x)!;
+    }
+    Console.writeLine(
+        named(r, 1) + named(r, 2) + length(r, 2) + unnamed(r, 0) + throughLoose(r, 0) + lengthAlone(r, 5),
+    );
+    var s = dep.Stack<u8>.create();
+    s.items.push(7)!;
+    s.items.push(8)!;
+    Console.writeLine(generic(s, 0) + generic(s, 1) + genericUnnamed(s, 1) + truncate<u8>(allocates(r, 9)));
+}

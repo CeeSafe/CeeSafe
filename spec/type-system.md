@@ -9429,6 +9429,9 @@ struct Ring {
   what a caller may, so that a caller can test it first: on a public function of a public type, public items, methods
   and fields; on one the whole package sees, nothing that is private to its file; on a private one, anything. Else it
   is **N0375** at the name.
+- **What a `requires` reads.** Nothing that may change between a caller's test and the call: a `static mut`, or what is in a
+  cell, an atomic, a lock, a `StableVector` or an arena, whether it reads that itself or through functions of its package
+  that it calls (**N0375** at the clause; ADR 0441 §2.3). Pass the value as an argument.
 
 ### 44.2 `result` and `old`
 
@@ -9514,5 +9517,5 @@ struct Queue {
 - **When**: with every `ensures` (§44.3), so in no release build. It does not count for `@neverPanics`, as `debugAssert` does
   not (§32.6).
 
-Diagnostics: N0375 (a clause in a wrong place or of a wrong form), N0360 (one that changes something), N0374 (a call of
+Diagnostics: N0375 (a clause in a wrong place or of a wrong form, or a `requires` that reads what may change before the call), N0360 (one that changes something), N0374 (a call of
 a function with a `requires` in a `@neverPanics` one).

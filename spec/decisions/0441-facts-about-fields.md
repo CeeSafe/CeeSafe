@@ -158,3 +158,29 @@ Then step 3 of ADR 0440.
    no promise.
 4. **`range` on text gives null inside a character**, as it does outside the text? *Recommended:* yes; one answer for
    "that is no piece of this text".
+
+## 8. As built
+
+Where the work found more than §2 says, 2026-12-24:
+
+1. **A path may have no field.** In `fn f(v: borrow Vector<u8>)` the vector that `v` lends is a path of its own, by the same
+   rule. The snapshot `kept.cee` had this case as one the elimination missed; it is removed now.
+2. **More is no path**: a value of a `@threadSafe` type, whose methods change it behind a shared reference, and a struct
+   imported from C, which C code may write.
+3. **What only reads** (§2.2) also excludes an allocation, which can fail one time and not the next; a `StableVector`, whose
+   `push` takes `borrow this`; an arena; and a function with a `requires`. The first draft missed the `StableVector`: a test
+   written for it had its check removed wrongly.
+4. **An element ends a call's facts**, and not a path's: `this.items[0] = 1` leaves the length of `this.items`, but a
+   function that counts elements may give another number.
+5. **A call made once in a function is no term**: it could show nothing.
+6. **A second run without paths and calls**, where the first passes the budget of facts, so that nothing that was shown
+   before is lost (optimisations.md §2.5).
+7. **`a == b` of two temporaries** now counts for the paths and calls that they equal, as `a < b` did.
+8. **The record of a package** (tooling.md §4.4) says of each function whether it only reads, and a function with a
+   `requires` is checked again by its dependents, so that `check` answers the same with records and without.
+9. `check-fail/adr0439-interfaces.cee` was edited: its divisor was a function that returns 4, which is now shown not to be
+   zero. It is a field there now, and the constant is an accepted case in `run-pass/adr0441-calls.cee`.
+
+**Tests against mistakes**: `tools/facts_fuzz.py` writes programs that test, change and index, and compares each removed check
+with a guard that the compiler cannot see through. Six compilers with a planted mistake each, and the draft of item 3, were
+each caught within eight programs.

@@ -86,7 +86,28 @@ rooted at the same local, or through a mutable loan made from one, whose making 
 live the path cannot be read (B1–B2). Behind a shared reference nothing writes at all while the reference is used. A fact
 that outlives its reference is about a value nothing reads again. ADR 0010 is assumed of `unsafe` code, as in §2.6.
 
-Where an equal term is to stand for one that ends, one that is no path is taken first: a path's facts end sooner.
+**Calls** (ADR 0441 §2.2). `f(a, b)` gives the same each time while nothing it reads has changed, so a call of type integer or
+`bool` is a term, if the function makes it twice, where:
+- each argument is a constant, a tracked local or path of a Copy type, a shared borrow of one, a length, or such a call;
+- `f` only reads: it has no `borrow mut` parameter and consumes none, drops, writes, exits and allocates nothing, reads no
+  `static mut`, nothing in a cell, an atomic, a lock, a `StableVector` or an arena (all change behind shared references),
+  nothing through a raw pointer, in a C union or a struct of C's, and calls no C, no closure or function value and nothing
+  through `dyn`; it is not `async` and not recursive, and has no `requires`; and every function it calls is such a one.
+
+What `f` does is looked at only where the caller is in the same package, the library being one. A function of another
+package is such a term if a `requires` there calls it (type-system.md §44.1), and what that package's own functions call is
+held to the same: a dependency may change what a body does without a word, but not what its clauses say.
+
+In the same package a call of a function whose body is `=> e` **is** `e`, where that is a path, a length, a constant or a
+call of another such function, to a depth of four: with `fn length(borrow this) -> usize => this.items.length;`,
+`r.length()` is the length of `r.items`.
+
+The facts of a call's term end at a write of a place, or a mutable loan of one, that overlaps an argument's or lies in it: an
+element or a payload too, since `f` may have read it, where a path's own facts would stay. They end with any argument's
+local, and where a mutable reference among them is handed on. `n = f(n)` says nothing of the new `f(n)`. An argument that was put in a temporary counts only
+while the facts say that it still equals what it was made from.
+
+Where an equal term is to stand for one that ends, one that is no path or call is taken first: their facts end sooner.
 
 A fact that ends with a local but also holds of a term known to be equal to it is kept, rewritten to that term.
 So `t = length(s); m = t - 1; StorageDead(t)` still knows `m < len(s)`.
@@ -206,9 +227,9 @@ the number of facts, cubically, and a long straight-line function adds one at ea
 facts any proof needs in the repository's programs, benchmarks and libraries, or in CosmoOS's CeeSafe sources, is 44
 (measured 2026-10-30). Their generated C was byte-identical with and without the budget.
 
-**Paths never cost a proof** (ADR 0441). In a function with paths where a state passes the budget, or that reaches no
-fixpoint, the analysis runs a second time without paths, and a check goes that either run shows; for `@neverPanics`
-(type-system.md §32.6) it always runs both. So what was removed or accepted without paths still is.
+**Paths and calls never cost a proof** (ADR 0441). In a function with either where a state passes the budget, or that
+reaches no fixpoint, the analysis runs a second time without them, and a check goes that either run shows; for
+`@neverPanics` (type-system.md §32.6) it always runs both. So what was removed or accepted without them still is.
 
 ### 2.6 Unsafe code
 The rule of ADR 0010 is the only assumption about `unsafe` code. The unsafe code in this repository (`lib/core`,

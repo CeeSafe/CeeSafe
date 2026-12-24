@@ -6,7 +6,8 @@ usage: python3 tools/facts_fuzz.py --compiler out/ceesafec [--programs N | --sec
 Each program has functions that test an index against a length, or a small number against a bound, then change things in
 between or not, and then index or calculate. The indexes, lengths and numbers are locals, fields of a struct behind a
 reference, fields of a field, and results of methods; what changes them is an assignment, a method, a closure, a loan of
-the field, a new value of the whole struct, a loop.
+the field, a new value of the whole struct, a loop. Some tests go through a function that computes from what it is given,
+called twice (`f() <= v.length`, `i < f()`), with a change of something it reads between the calls.
 
 An index stands behind a guard that the compiler can make nothing of, `if (below(i, n)) { … v[i] … } else { note(m, K); }`,
 so the program goes on where the index would have failed, and says at its end which guards refused. A check that
@@ -32,6 +33,7 @@ struct Inner {
     open: bool;
 
     fn size(borrow this) -> usize => this.v.length;
+    fn few(borrow this) -> usize => fewOf(this.v.view(), 4);
 }
 
 struct Ring {
@@ -42,6 +44,7 @@ struct Ring {
     small: u8;
     open: bool;
     cell: Cell<usize>;
+    log: StableVector<u32>;
     inner: Inner;
 
     fn length(borrow this) -> usize => this.a.length;
@@ -54,6 +57,15 @@ struct Ring {
     }
     fn first(borrow this) -> usize => if (this.b.length > 0) this.b[0] as usize else 0;
     fn hidden(borrow this) -> usize => this.cell.get();
+    fn few(borrow this) -> usize {
+        var n: usize = 0;
+        for (x in this.a) { if (x < 4) { n += 1; } }
+        return n;
+    }
+    fn fewBelow(borrow this, limit: usize) -> usize => fewOf(this.a.view(), limit);
+    fn fewInside(borrow this) -> usize => this.inner.few();
+    fn logged(borrow this) -> usize => this.log.length;
+    fn tallied(borrow this) -> usize { this.cell.set(this.cell.get() + 1); return this.cell.get(); }
     fn has(borrow this, at: usize) -> bool => at < this.a.length;
     fn grow(borrow mut this) { this.a.push(1)!; }
     fn shrink(borrow mut this) { let gone = this.a.pop(); }
@@ -68,6 +80,13 @@ fn fromStatic() -> usize => unsafe { SHARED };
 /// Safety: one thread.
 fn toStatic(n: usize) { unsafe { SHARED = n; } }
 
+fn fewOf(s: Slice<u32>, limit: usize) -> usize {
+    var n: usize = 0;
+    for (x in s) { if ((x as usize) < limit) { n += 1; } }
+    return n;
+}
+fn zero(s: SliceMut<u32>) { for (k in 0..s.length) { s[k] = 0; } }
+
 fn below(i: usize, n: usize) -> bool { var x = i; x += 0; return x < n; }
 fn canAdd(a: u8, b: u8) -> bool => (a as u32) + (b as u32) <= 255;
 fn canSubtract(a: u8, b: u8) -> bool => b <= a;
@@ -76,6 +95,7 @@ fn cut(v: borrow mut Vector<u32>) { let gone = v.pop(); }
 fn swapped(q: borrow mut Inner, n: usize) { *q = inner(n); }
 fn replaced(q: borrow mut Ring, s: u64) { *q = ring(s); }
 fn set(n: borrow mut usize, to: usize) { n = to; }
+fn set32(n: borrow mut u32, to: u32) { n = to; }
 
 fn numbers(n: usize) -> Vector<u32> {
     var v = Vector<u32>.create();
@@ -91,6 +111,7 @@ fn ring(s: u64) -> Ring => Ring {
     small: truncate<u8>(s / 1764),
     open: s / 400 % 2 == 0,
     cell: Cell<usize>.create((s / 99 % 6) as usize),
+    log: StableVector<u32>.create(),
     inner: inner((s / 5000 % 6) as usize),
 };
 '''
@@ -223,6 +244,47 @@ class Program:
             choices += [f"toStatic({small + 2});"] * 3
         self.put(depth, self.r.choice(choices or ["w.push(3)!;"]))
 
+    def call(self, s):
+        """A call that computes from what it is given, and the changes that may give it another value."""
+        low = self.r.randrange(3)
+        g = self.name("g")
+        choices = [("fewOf(w.view(), 4)", ["w.push(1)!;", "zero(mut w[..]);", f"if (w.length > 0) {{ w[0] = {low}; }}",
+                                           "w = numbers(5);"])]
+        x = self.r.choice(s["locals"])
+        choices.append((f"fewOf(s, {x})", [f"{x} += 3;", f"set(mut {x}, 7);", f"{x} = 9;"]))
+        if s["root"] == "r":
+            of_a = ["r.a.push(1)!;", "r.grow();", "zero(mut r.a[..]);", f"if (r.a.length > 0) {{ r.a[0] = {low}; }}",
+                    f"if (r.a.length > 0) {{ set32(mut r.a[r.a.length - 1], {low}); }}", "r.a = numbers(5);",
+                    f"*r = ring({self.r.randrange(9000)});", f"replaced(r, {self.r.randrange(9000)});",
+                    f"{{ let {g} = () => {{ zero(mut r.a[..]); }}; {g}(); }}"] if s["write"] else []
+            of_v = [c.replace("r.a", "r.inner.v") for c in of_a if "grow" not in c] + [
+                "r.inner = inner(5);", "swapped(mut r.inner, 5);"] if s["write"] else []
+            choices += [("r.few()", of_a), ("r.few()", of_a), (f"r.fewBelow({x})", of_a + [f"{x} += 3;", f"{x} = 9;"]),
+                        ("r.fewInside()", of_v), ("r.inner.few()", of_v), ("r.logged()", ["let _ = r.log.push(1);"]),
+                        ("r.hidden()", [f"r.cell.set({low + 3});"]), ("r.tallied()", []),
+                        ("fromStatic()", [f"toStatic({low + 3});"])]
+        else:
+            q = s["root"]
+            choices += [(f"{q}.few()", [f"zero(mut {q}.v[..]);", f"{q}.v.push(1)!;", f"swapped({q}, 5);"]
+                         if s["write"] else [])] * 3
+        return self.r.choice(choices)
+
+    def called(self, s, depth, budget):
+        """`f() <= v.length`, then `i < f()`, then `v[i]`: right if both calls give the same."""
+        f, changes = self.call(s)
+        v = self.r.choice(self.vectors(s))
+        i = self.r.choice(s["locals"] + s["fixed"])
+        self.put(depth, f"if ({f} <= {v}.length) {{")
+        q = self.r.random()
+        if q < 0.5 and changes:
+            self.put(depth + 1, self.r.choice(changes))
+        elif q < 0.7:
+            self.block(s, depth + 1, budget - 2)
+        self.put(depth + 1, f"if ({i} < {f}) {{")
+        self.use(s, depth + 2, v, i)
+        self.put(depth + 1, "}")
+        self.put(depth, "}")
+
     def block(self, s, depth, budget):
         s = dict(s)  # what it declares ends with it
         for _ in range(self.r.randrange(1, 4)):
@@ -234,10 +296,12 @@ class Program:
             return self.use(s, depth) if self.r.random() < 0.7 else self.calculate(s, depth)
         if p < 0.42:
             return self.change(s, depth)
+        if p < 0.52:
+            return self.called(s, depth, budget)
         v = self.r.choice(self.vectors(s))
         i = self.index(s)
         n = self.length(s, v)
-        if p < 0.60:  # a test, something in between or not, and the index it was about
+        if p < 0.64:  # a test, something in between or not, and the index it was about
             op = self.r.choice(["<", "<", "<", "<=", "!="])
             other = f" && {self.r.choice(self.bools(s))}" if self.r.random() < 0.2 else ""
             self.put(depth, f"if ({i} {op} {n}{other}) {{")
@@ -248,7 +312,7 @@ class Program:
                 self.block(s, depth + 1, budget - 1)
             self.use(s, depth + 1, v, i)
             self.put(depth, "}")
-        elif p < 0.68:  # the test kept in a bool
+        elif p < 0.70:  # the test kept in a bool
             ok = self.name("ok")
             self.put(depth, f"let {ok} = {i} < {n};")
             q = self.r.random()
@@ -259,7 +323,7 @@ class Program:
             self.put(depth, f"if ({ok}) {{")
             self.use(s, depth + 1, v, i)
             self.put(depth, "}")
-        elif p < 0.76:
+        elif p < 0.77:
             fuel = self.name("fuel")
             self.put(depth, f"var {fuel}: u32 = 0;")
             self.put(depth, f"while ({i} < {n} && {fuel} < 6) {{")

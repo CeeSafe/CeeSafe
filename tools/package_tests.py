@@ -252,6 +252,9 @@ r"""Package tests for system libraries in the manifest (ADR 0047), on a copy of 
     line in the interpreter, with `-g`, and with app's `contracts = "requires"`, where an `ensures` is not checked; a
     plain build checks neither, nor one with the key and `--no-debug-assertions`, nor one where only dep has the key.
     Another value of the key is N0321. The second check, with dep's record, finds what the first did.
+56. call-terms (ADR 0441 §2.2): a call of dep's function is a term in app if a `requires` of dep calls it, a method of a
+    generic struct that app never makes among them, and not if none does, if it allocates, or if it calls what no
+    `requires` of base calls: the lines of app marked N0374, cold, with the records of both, and with `--whole-program`.
 
 usage: python3 tools/package_tests.py --compiler out/ceesafec [--jobs N] [--times] [--only CHECK]
 """
@@ -2352,22 +2355,27 @@ def test_scope(compiler, work, problems):
     os.remove(library)
 
 
-def never_panics(compiler, work, problems):
-    """54. A bound that crosses packages: dep's declarations count, and nothing else of dep does (ADR 0439 §2.3)."""
-    base = os.path.join(work, "never-panics")
-    shutil.copytree(os.path.join(ROOT, "tests", "packages", "never-panics"), base)
+def marked_lines(compiler, work, problems, fixture, count):
+    """The errors of `check` in the fixture's app are N0374 at its `count` marked lines, whatever records there are."""
+    base = os.path.join(work, fixture)
+    shutil.copytree(os.path.join(ROOT, "tests", "packages", fixture), base)
     app = os.path.join(base, "app")
     with open(os.path.join(app, "src", "main.cee"), encoding="utf-8") as f:
         expected = [("N0374", k) for k, line in enumerate(f, 1) if line.endswith("// N0374\n")]
-    for how, options in (("cold", []), ("with dep's record", []), ("whole program", ["--whole-program"])):
+    for how, options in (("cold", []), ("with the records", []), ("whole program", ["--whole-program"])):
         p = run([compiler, "check", "--diagnostics-format=json", *options], app)
         try:
             found = sorted((d["code"], d["start"]["line"]) for d in json.loads(p.stdout)["diagnostics"])
         except ValueError:
             found = p.stdout[-300:] + p.stderr[-300:]
-        if len(expected) != 10 or found != expected:
-            problems.append(f"never-panics: check, {how}: {found}, not {expected}")
-    p = run([compiler, "check"], os.path.join(base, "dep"))
+        if len(expected) != count or found != expected:
+            problems.append(f"{fixture}: check, {how}: {found}, not {expected}")
+
+
+def never_panics(compiler, work, problems):
+    """54. A bound that crosses packages: dep's declarations count, and nothing else of dep does (ADR 0439 §2.3)."""
+    marked_lines(compiler, work, problems, "never-panics", 10)
+    p = run([compiler, "check"], os.path.join(work, "never-panics", "dep"))
     if p.returncode != 0:
         problems.append(f"never-panics: dep has errors of its own: {p.stdout[-600:]}{p.stderr[-600:]}")
 
@@ -2427,6 +2435,15 @@ def contracts(compiler, work, problems):
     p = run([compiler, "check"], app)
     if p.returncode == 0 or "N0321" not in p.stdout + p.stderr:
         problems.append(f"contracts: contracts = \"always\" is not N0321: {p.stdout[-300:]}{p.stderr[-300:]}")
+
+
+def call_terms(compiler, work, problems):
+    """56. Which functions of a dependency are terms (ADR 0441 §2.2)."""
+    marked_lines(compiler, work, problems, "call-terms", 5)
+    app = os.path.join(work, "call-terms", "app")
+    p = run([compiler, "check", "--package", "dep"], app)
+    if p.returncode != 0:
+        problems.append(f"call-terms: dep has errors of its own: {p.stdout[-600:]}{p.stderr[-600:]}")
 
 
 def caller_locations(compiler, work, problems):
@@ -3630,7 +3647,7 @@ CHECKS = [
     interface_scope, driver_messages, header_include_dirs, interface_records, check_all_rounds,
     windowed_executables, manifest_targets, git_subdirectories, every_file_hashed, leftover_checkout,
     dependency_patch, taken_patches, manifest_frameworks, library_build_default, polls_from_manifest,
-    file_private_names, test_scope, caller_locations, never_panics, contracts, test_dependencies, out_of_memory_setting,
+    file_private_names, test_scope, caller_locations, never_panics, contracts, call_terms, test_dependencies, out_of_memory_setting,
 ]
 
 

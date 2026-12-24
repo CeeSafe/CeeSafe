@@ -2044,7 +2044,7 @@ fn checkStructPattern(
         failed = true;
     }
     var apart = false;
-    if (reference == none() && hasDropFunction(c, typ)) {
+    if (reference == none() && isEndedWhole(c, typ)) {
         // ADR 0123 §2.6: explicit and total, only where the struct is declared, and a destructuring, not a test:
         // a pattern that can fail on a field only reads the value.
         let total = ok && !hasRest && c.types.structs[definition as usize].file == c.file;
@@ -2076,7 +2076,10 @@ fn checkStructPattern(
                 appendQuotedType(mut message, c, typ)?;
                 appendText(
                     mut message,
-                    ", which has a drop block: a pattern that binds every field of a struct with a drop block consumes it; end the field's pattern with '..' to only read it, or ",
+                    if (c.types.isLinearStruct(
+                        typ,
+                    )) ", which is @linear: a pattern that binds every field of such a struct ends it; end the field's pattern with '..' to only read it, or "
+                        else ", which has a drop block: a pattern that binds every field of a struct with a drop block consumes it; end the field's pattern with '..' to only read it, or ",
                 )?;
                 appendText(
                     mut message,
@@ -2094,8 +2097,12 @@ fn checkStructPattern(
                 appendQuotedType(mut message, c, typ)?;
                 appendText(
                     mut message,
-                    if (total) ", which has a drop block: this pattern tests a field, so it only reads the value; to take the value apart, bind every field with a name or '_', then test what was bound, in a guard or afterwards (ADR 0123 §2.6); match on a reference to bind without moving"
-                        else ", which has a drop block: only a pattern that binds every field with a name or '_', without '..', in the file that declares the struct takes such a value apart (ADR 0123 §2.6); match on a reference to bind without moving",
+                    if (c.types.isLinearStruct(typ)) ", which is @linear" else ", which has a drop block",
+                )?;
+                appendText(
+                    mut message,
+                    if (total) ": this pattern tests a field, so it only reads the value; to take the value apart, bind every field with a name or '_', then test what was bound, in a guard or afterwards (ADR 0123 §2.6); match on a reference to bind without moving"
+                        else ": only a pattern that binds every field with a name or '_', without '..', in the file that declares the struct takes such a value apart (ADR 0123 §2.6); match on a reference to bind without moving",
                 )?;
                 c.error(patternMovesOutOfDropType(), span.start, span.end, message)?;
                 failed = true;

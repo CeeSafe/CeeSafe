@@ -1,0 +1,74 @@
+// ADR 0443, type-system.md §14.8: a linear type is no type argument, and in no container (N0378).
+
+@linear
+struct Change {
+    n: i32;
+
+    fn apply(this) -> i32 {
+        let Change { n } = this;
+        return n;
+    }
+}
+
+fn made(n: i32) -> Change => Change { n: n };
+
+struct Holder<T> {
+    value: T;
+}
+
+enum Maybe<T> {
+    Has(T),
+    Not,
+}
+
+static LAST: Change? = null; // error[N0378]
+
+fn identity<T>(value: T) -> T => value;
+
+fn aFunction() -> i32 {
+    let c = identity(made(1)); // error[N0378]
+    return c.apply();
+}
+
+fn aStruct() {
+    let h = Holder<Change> { value: made(1) }; // error[N0378]
+}
+
+fn anEnum() {
+    let h: Maybe<Change> = Maybe.Has(made(1)); // error[N0378]
+}
+
+fn aVector(changes: Vector<Change>) {} // error[N0378]
+
+fn anArray() {
+    let c = [made(1), made(2)]; // error[N0378]
+}
+
+fn mapped(r: Result<Change, i32>) -> Result<Change, i64> => r.mapErr((e) => e as i64); // error[N0378]
+
+interface Named {
+    fn number(borrow this) -> i32;
+
+    fn finish(this) -> i32 {
+        return 1;
+    }
+}
+
+impl Named for Change { // error[N0378]
+    fn number(borrow this) -> i32 => this.n;
+}
+
+interface Counts {
+    fn count(borrow this) -> i32;
+}
+
+impl Counts for Change {
+    fn count(borrow this) -> i32 => this.n;
+}
+
+fn aDyn() {
+    let c = Box.create(made(1))!;
+    let d: Box<dyn Counts> = c; // error[N0378]
+}
+
+fn main() {}

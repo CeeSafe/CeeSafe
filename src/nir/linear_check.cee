@@ -1,0 +1,652 @@
+// N0377 (type-system.md §14.8, ADR 0443): a value of a `@linear` type is never dropped. Where drop elaboration would drop
+// one, at the end of its scope or statement or where it is assigned over, the program is wrong. Run beside the move
+// checker, on every function that is not an instance, with the same init states.
+//
+// A `Result<Transaction, E>` that is `Err` holds nothing linear, so the init states alone would refuse every `match` on
+// one. Kept beside them: which leaves may hold a linear value, cleared by a test of the variant and by a variant
+// without one.
+
+fn linearNotEnded() -> u32 => 377;
+
+/// One bit per leaf of the move paths: may it hold a linear value?
+struct LinearState {
+    held: Vector<bool>;
+    reached: bool;
+}
+
+struct LinearCheck {
+    function: u32;
+    file: u32;
+    tracked: Vector<bool>; // by leaf: is it linear, or a part of a linear struct?
+    reported: Vector<u32>; // locals, one error each
+}
+
+/// Marks the leaves under `node` that matter.
+fn trackLinear(
+    c: borrow Checker,
+    d: borrow MoveData,
+    node: u32,
+    inLinear: bool,
+    out: borrow mut Vector<bool>,
+) -> Result<void, AllocError> {
+    let typ = d.nodes[node as usize].typ;
+    let within = inLinear || c.types.isLinearStruct(typ);
+    if (isLeafNode(d, node)) {
+        // The allocation of a box whose contents were moved out holds nothing.
+        out[d.nodes[node as usize].leafIndex as usize] = within ||
+            (!d.nodes[node as usize].isBoxAllocation && c.types.isLinear(typ));
+        return Ok();
+    }
+    for (child in d.nodes[node as usize].children.view()) {
+        trackLinear(c, d, child, within, out)?;
+    }
+    return Ok();
+}
+
+fn setHeld(
+    d: borrow MoveData,
+    l: borrow LinearCheck,
+    state: borrow mut LinearState,
+    node: u32,
+    value: bool,
+) -> Result<void, AllocError> {
+    var leaves = Vector<u32>.create();
+    moveLeaves(d, node, mut leaves)?;
+    for (leaf in leaves.view()) {
+        let i = d.nodes[leaf as usize].leafIndex as usize;
+        state.held[i] = value && l.tracked[i];
+    }
+    return Ok();
+}
+
+fn anyHeld(d: borrow MoveData, state: borrow LinearState, node: u32) -> Result<bool, AllocError> {
+    var leaves = Vector<u32>.create();
+    moveLeaves(d, node, mut leaves)?;
+    for (leaf in leaves.view()) {
+        if (state.held[d.nodes[leaf as usize].leafIndex as usize]) {
+            return Ok(true);
+        }
+    }
+    return Ok(false);
+}
+
+fn variantHoldsLinear(c: borrow Checker, variant: u32) -> bool {
+    for (k in 0..payloadCount(c, variant)) {
+        if (c.types.isLinear(payloadType(c, variant, k))) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/// May what `rvalue` gives hold a linear value, of a type that can?
+fn givesLinear(
+    c: borrow Checker,
+    n: borrow NirProgram,
+    locals: borrow Vector<NirLocal>,
+    d: borrow MoveData,
+    state: borrow LinearState,
+    rvalue: u32,
+) -> Result<bool, AllocError> {
+    match (n.rvalues[rvalue as usize]) {
+        NirRvalue.EnumAggregate(variant, _) => { return Ok(variantHoldsLinear(c, variant)); }
+        NirRvalue.Use(operand) => {
+            match (n.operands[operand as usize]) {
+                NirOperand.Place(place, _) => {
+                    if (isMovePath(c, n, locals, place) && tracksLocal(d, n.places[place as usize].local)) {
+                        return anyHeld(d, state, pathFor(c, n, d, place));
+                    }
+                    return Ok(true);
+                }
+                _ => { return Ok(false); }
+            }
+        }
+        _ => { return Ok(true); }
+    }
+}
+
+fn linearMoves(
+    c: borrow Checker,
+    n: borrow NirProgram,
+    locals: borrow Vector<NirLocal>,
+    d: borrow MoveData,
+    l: borrow LinearCheck,
+    state: borrow mut LinearState,
+    rvalue: u32,
+) -> Result<void, AllocError> {
+    var places = Vector<u32>.create();
+    movedPlaces(n, rvalue, mut places)?;
+    for (place in places.view()) {
+        let path = movedPath(c, n, locals, d, place);
+        if (path != none()) {
+            setHeld(d, l, state, path, false)?;
+        }
+    }
+    return Ok();
+}
+
+/// One statement's effect (as applyStatement's).
+fn applyLinear(
+    c: borrow Checker,
+    n: borrow NirProgram,
+    locals: borrow Vector<NirLocal>,
+    d: borrow MoveData,
+    l: borrow LinearCheck,
+    s: u32,
+    state: borrow mut LinearState,
+) -> Result<void, AllocError> {
+    match (n.statements[s as usize]) {
+        NirStatement.Assign(target, value) => {
+            let gives = givesLinear(c, n, locals, d, state, value)?;
+            linearMoves(c, n, locals, d, l, state, value)?;
+            if (isMovePath(c, n, locals, target)) {
+                let node = pathFor(c, n, d, target);
+                // A field of a linear struct may be written: the struct holds what it held.
+                if (gives || c.types.isLinear(d.nodes[node as usize].typ)) {
+                    setHeld(d, l, state, node, gives)?;
+                }
+            }
+        }
+        NirStatement.Eval(value) => { linearMoves(c, n, locals, d, l, state, value)?; }
+        NirStatement.StorageDead(local) => { setHeld(d, l, state, d.roots[local as usize], false)?; }
+        NirStatement.Drop(place, _) => { setHeld(d, l, state, pathFor(c, n, d, place), false)?; }
+        NirStatement.Unpack(source, _, targets) => {
+            setHeld(d, l, state, d.roots[n.places[source as usize].local as usize], false)?;
+            for (k in 0..targets.count) {
+                let target = n.at(targets, k);
+                if (target != none()) {
+                    setHeld(d, l, state, d.roots[target as usize], true)?;
+                }
+            }
+        }
+        _ => {}
+    }
+    return Ok();
+}
+
+/// The local of `operand`, when it is one as it stands, or none.
+fn wholeLocal(n: borrow NirProgram, operand: u32) -> u32 {
+    let place = operandPlace(n, operand);
+    return if (place == none() || n.places[place as usize].projections.count > 0) none()
+        else n.places[place as usize].local;
+}
+
+/// The rvalue last assigned to the local in the block, or none; and where.
+fn lastValueOf(n: borrow NirProgram, block: borrow NirBlock, local: u32) -> (u32, usize) {
+    var k = if (local == none()) 0usize else block.statements.length;
+    while (k > 0) {
+        k -= 1;
+        match (n.statements[block.statements[k] as usize]) {
+            NirStatement.Assign(target, value) => {
+                if (n.places[target as usize].local == local && n.places[target as usize].projections.count == 0) {
+                    return (value, k);
+                }
+            }
+            _ => {}
+        }
+    }
+    return (none(), 0usize);
+}
+
+/// The place whose tag `operand` is at the block's end, or none. Between the read of the tag and the test there is
+/// nothing but the comparison, so that the place still has it.
+fn testedPlace(n: borrow NirProgram, block: borrow NirBlock, operand: u32) -> u32 {
+    let (value, at) = lastValueOf(n, block, wholeLocal(n, operand));
+    if (value == none()) {
+        return none();
+    }
+    let place = match (n.rvalues[value as usize]) {
+        NirRvalue.Discriminant(place) => place,
+        _ => { return none(); }
+    };
+    for (k in (at + 1)..block.statements.length) {
+        match (n.statements[block.statements[k] as usize]) {
+            NirStatement.Assign(_, after) => {
+                match (n.rvalues[after as usize]) {
+                    NirRvalue.Binary(_, _, _) => {}
+                    _ => { return none(); }
+                }
+            }
+            _ => { return none(); }
+        }
+    }
+    let projections = n.places[place as usize].projections;
+    if (projections.count != 1 || !isDerefProjectionN(n.projections[projections.start as usize])) {
+        return place;
+    }
+    // `x ?? y` and `x.isSome()` read the tag through a borrow made just before.
+    let (borrowed, from) = lastValueOf(n, block, n.places[place as usize].local);
+    if (borrowed == none() || from + 1 != at) {
+        return none();
+    }
+    return match (n.rvalues[borrowed as usize]) {
+        NirRvalue.Ref(_, referent) => referent,
+        _ => none(),
+    };
+}
+
+fn constantTag(n: borrow NirProgram, operand: u32) -> u32 => match (n.operands[operand as usize]) {
+    NirOperand.Const(value) => if (value.negative) none() else truncate<u32>(value.magnitude),
+    _ => none(),
+};
+
+/// What an edge from a test of a tag says: on it, `place` is the variant `tag`, or with `others` one that is not listed.
+struct TagEdge {
+    place: u32;
+    tags: Vector<u32>;
+    others: bool;
+}
+
+/// What the edge to the block's successor number `edge` says, if its terminator tests a tag.
+fn tagEdge(
+    n: borrow NirProgram,
+    block: borrow NirBlock,
+    edge: usize,
+) -> Result<TagEdge, AllocError> {
+    var out = TagEdge { place: none(), tags: Vector<u32>.create(), others: false };
+    match (n.terminators[block.terminator as usize]) {
+        NirTerminator.Switch(value, cases, _) => {
+            out.place = testedPlace(n, block, value);
+            if (edge < cases.count as usize) {
+                let tag = n.cases[(cases.start as usize) + edge].value;
+                out.tags.push(truncate<u32>(tag.magnitude))?;
+            } else {
+                out.others = true;
+                for (k in 0..cases.count) {
+                    out.tags.push(truncate<u32>(n.cases[(cases.start + k) as usize].value.magnitude))?;
+                }
+            }
+        }
+        NirTerminator.Branch(condition, _, _) => {
+            let (value, at) = lastValueOf(n, block, wholeLocal(n, condition));
+            if (at + 1 != block.statements.length) {
+                return Ok(out);
+            }
+            if (value == none()) {
+                return Ok(out);
+            }
+            match (n.rvalues[value as usize]) {
+                NirRvalue.Binary(op, left, right) => {
+                    let equal = match (op) {
+                        BinaryOp.Equal => 1,
+                        BinaryOp.NotEqual => 2,
+                        _ => 0,
+                    };
+                    let tag = constantTag(n, right);
+                    if (equal != 0 && tag != none()) {
+                        out.place = testedPlace(n, block, left);
+                        out.tags.push(tag)?;
+                        out.others = (edge == 0) == (equal == 2);
+                    }
+                }
+                _ => {}
+            }
+        }
+        _ => {}
+    }
+    return Ok(out);
+}
+
+/// Clears what an edge's test of the tag shows to hold nothing linear.
+fn refineLinear(
+    c: borrow Checker,
+    n: borrow NirProgram,
+    locals: borrow Vector<NirLocal>,
+    d: borrow MoveData,
+    l: borrow LinearCheck,
+    edge: borrow TagEdge,
+    state: borrow mut LinearState,
+) -> Result<void, AllocError> {
+    if (edge.place == none() || !isMovePath(c, n, locals, edge.place)) {
+        return Ok();
+    }
+    let node = pathFor(c, n, d, edge.place);
+    let definition = c.types.info(d.nodes[node as usize].typ).enumDef;
+    if (definition == none()) {
+        return Ok();
+    }
+    for (variant in c.types.enums[definition as usize].variants.view()) {
+        let listed = containsU32(edge.tags, c.types.variants[variant as usize].index);
+        if (listed != edge.others && variantHoldsLinear(c, variant)) {
+            return Ok();
+        }
+    }
+    return setHeld(d, l, state, node, false);
+}
+
+/// The methods of the type's own that take it by value, which end it: `'commit' or 'rollback'`. How many there were.
+fn appendEndings(c: borrow Checker, typ: u32, out: borrow mut Vector<u8>) -> Result<u32, AllocError> {
+    var names = Vector<u32>.create();
+    let item = c.types.structs[c.types.info(typ).structDef as usize].item;
+    for (f in c.hir.functions.view()) {
+        if (f.owner == none() || f.parameters.length == 0 || f.isClosure || containsU32(names, f.name)) {
+            continue;
+        }
+        let owner = c.types.info(f.owner).structDef;
+        if (owner == none() || c.types.structs[owner as usize].item != item) {
+            continue;
+        }
+        let first = c.hir.locals[f.parameters[0] as usize];
+        if (c.types.info(first.typ).structDef == owner && sameText(c.name(first.name), "this")) {
+            names.push(f.name)?;
+        }
+    }
+    for (k in 0..names.length) {
+        if (k > 0) {
+            appendText(out, if (k + 1 == names.length) " or " else ", ")?;
+        }
+        appendQuotedName(out, c, names[k])?;
+    }
+    return Ok(truncate<u32>(names.length));
+}
+
+/// The `@linear` struct that a value of the type holds first.
+fn linearPart(c: borrow Checker, typ: u32, depth: u32) -> u32 {
+    if (depth > 32 || !c.types.isLinear(typ)) {
+        return none();
+    }
+    if (c.types.isLinearStruct(typ)) {
+        return typ;
+    }
+    let t = c.types.info(typ);
+    if (t.enumDef != none()) {
+        for (variant in c.types.enums[t.enumDef as usize].variants.view()) {
+            for (k in 0..payloadCount(c, variant)) {
+                let part = linearPart(c, payloadType(c, variant, k), depth + 1);
+                if (part != none()) {
+                    return part;
+                }
+            }
+        }
+        return none();
+    }
+    if (t.structDef != none()) {
+        for (field in c.types.structs[t.structDef as usize].fields.view()) {
+            let part = linearPart(c, c.types.fields[field as usize].typ, depth + 1);
+            if (part != none()) {
+                return part;
+            }
+        }
+        return none();
+    }
+    return linearPart(c, if (t.pointee != none()) t.pointee else t.element, depth + 1);
+}
+
+fn inList(n: borrow NirProgram, list: Range, id: u32) -> bool {
+    for (k in 0..list.count) {
+        if (n.at(list, k) == id) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/// Where the local first gets a value.
+fn madeAt(n: borrow NirProgram, function: u32, local: u32, otherwise: Span) -> Span {
+    for (block in n.functions[function as usize].blocks.view()) {
+        for (s in block.statements.view()) {
+            let makes = match (n.statements[s as usize]) {
+                NirStatement.Assign(target, _) => n.places[target as usize].local == local,
+                NirStatement.Unpack(_, _, targets) => inList(n, targets, local),
+                _ => false,
+            };
+            if (makes) {
+                return n.statementSpans[s as usize];
+            }
+        }
+    }
+    return otherwise;
+}
+
+fn linearError(
+    c: borrow mut Checker,
+    n: borrow NirProgram,
+    l: borrow mut LinearCheck,
+    local: u32,
+    typ: u32,
+    where: StringView,
+    span: Span,
+) -> Result<void, AllocError> {
+    if (local != none()) {
+        if (containsU32(l.reported, local)) {
+            return Ok();
+        }
+        l.reported.push(local)?;
+    }
+    let name = if (local == none()) none() else n.functions[l.function as usize].locals[local as usize].name;
+    let part = linearPart(c, typ, 0);
+    var message = Vector<u8>.create();
+    if (name != none()) {
+        appendQuotedName(mut message, c, name)?;
+        appendText(mut message, " must be ended before ")?;
+    } else {
+        appendText(
+            mut message,
+            if (where.length == 0) "this value must be ended, and nothing takes it"
+                else "this value must be ended, not dropped, before ",
+        )?;
+    }
+    appendText(mut message, where)?;
+    appendText(mut message, if (part == typ) ": it is a " else ": it may hold a ")?;
+    appendQuotedType(mut message, c, if (part == none()) typ else part)?;
+    appendText(mut message, ", which is @linear")?;
+    if (part != none()) {
+        var endings = Vector<u8>.create();
+        if (appendEndings(c, part, mut endings)? > 0) {
+            appendText(mut message, "; end it with ")?;
+            appendBytes(mut message, endings.view())?;
+        }
+    }
+    appendText(mut message, " (type-system.md §14.8)")?;
+    return c.front.diagnostics.error(linearNotEnded(), l.file, span.start, span.end, message);
+}
+
+/// N0378 where a function has a container of linear values, or puts one in a `Box<dyn I>`, which drops it.
+fn checkLinearHolders(
+    c: borrow mut Checker,
+    n: borrow NirProgram,
+    l: borrow mut LinearCheck,
+) -> Result<void, AllocError> {
+    let f = borrow n.functions[l.function as usize];
+    let parameters = borrow c.hir.functions[f.source as usize].parameters;
+    for (k in 0..parameters.length) {
+        let parameter = c.hir.locals[parameters[k] as usize];
+        let holder = wrongHolder(c, parameter.typ, 0);
+        if (holder != none()) {
+            l.reported.push(truncate<u32>(k))?;
+            return holderError(c, holder, l.file, Span { start: parameter.start, end: parameter.end });
+        }
+    }
+    for (block in f.blocks.view()) {
+        for (s in block.statements.view()) {
+            match (n.statements[s as usize]) {
+                NirStatement.Assign(target, value) => {
+                    let local = n.places[target as usize].local;
+                    let span = n.statementSpans[s as usize];
+                    let holder = wrongHolder(c, f.locals[local as usize].typ, 0);
+                    if (holder != none()) {
+                        l.reported.push(local)?;
+                        return holderError(c, holder, l.file, span);
+                    }
+                    let cast = match (n.rvalues[value as usize]) {
+                        NirRvalue.Cast(operand) => operandPlace(n, operand),
+                        _ => none(),
+                    };
+                    if (cast == none()) {
+                        continue;
+                    }
+                    let from = nirPlaceType(c, n, f.locals, cast);
+                    let to = nirPlaceType(c, n, f.locals, target);
+                    if (c.types.is(from, TypeKind.Box) && c.types.isLinear(from) && !c.types.isLinear(to)) {
+                        l.reported.push(local)?;
+                        var message = Vector<u8>.create();
+                        appendQuotedType(mut message, c, from)?;
+                        appendText(mut message, " is linear, and cannot become ")?;
+                        appendQuotedType(mut message, c, to)?;
+                        appendText(mut message, ", which may be dropped (type-system.md §14.8)")?;
+                        return c.front.diagnostics.error(invalidLinear(), l.file, span.start, span.end, message);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    return Ok();
+}
+
+/// Has the function anything to check: a local that holds a linear value, or an assignment to one through a reference?
+fn mentionsLinear(c: borrow Checker, n: borrow NirProgram, function: u32) -> bool {
+    let f = borrow n.functions[function as usize];
+    for (local in f.locals.view()) {
+        if (c.types.isLinear(local.typ)) {
+            return true;
+        }
+        let t = c.types.info(local.typ);
+        if (c.types.is(local.typ, TypeKind.Reference) && t.mutableReference && c.types.isLinear(t.pointee)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+fn checkLinearStatement(
+    c: borrow mut Checker,
+    n: borrow NirProgram,
+    l: borrow mut LinearCheck,
+    d: borrow MoveData,
+    s: u32,
+    leaves: bool, // the block goes on to a `return`
+    state: borrow LinearState,
+) -> Result<void, AllocError> {
+    let locals = borrow n.functions[l.function as usize].locals;
+    let span = n.statementSpans[s as usize];
+    match (n.statements[s as usize]) {
+        NirStatement.StorageDead(local) => {
+            if (anyHeld(d, state, d.roots[local as usize])?) {
+                let typ = locals[local as usize].typ;
+                if (locals[local as usize].name == none()) {
+                    // A temporary, or what a pattern's `_` leaves out: the place to change is where it is made.
+                    return linearError(c, n, l, local, typ, "", madeAt(n, l.function, local, span));
+                }
+                let where = if (locals[local as usize].isUsing) "its 'using' would drop it here"
+                    else if (leaves) "the function returns here"
+                    else "it goes out of scope here";
+                return linearError(c, n, l, local, typ, where, span);
+            }
+        }
+        NirStatement.Assign(target, value) => {
+            let typ = nirPlaceType(c, n, locals, target);
+            if (!c.types.isLinear(typ) || isRawDeref(c, n, locals, target)) {
+                return Ok();
+            }
+            var after = LinearState { held: copyBools(state.held)?, reached: true };
+            linearMoves(c, n, locals, d, l, mut after, value)?;
+            let local = n.places[target as usize].local;
+            if (!isMovePath(c, n, locals, target)) {
+                // What a reference refers to is always there.
+                return linearError(c, n, l, none(), typ, "another is assigned over it", span);
+            }
+            if (anyHeld(d, after, pathFor(c, n, d, target))?) {
+                return linearError(c, n, l, local, typ, "another value is assigned over it", span);
+            }
+        }
+        // A pattern's `_` for a linear payload is a hidden local (nir_builder.cee), reported at its StorageDead.
+        _ => {}
+    }
+    return Ok();
+}
+
+/// Does the block return, itself or by blocks that only end storage?
+fn returnsFrom(n: borrow NirProgram, f: borrow NirFunction, d: borrow MoveData, start: usize) -> bool {
+    var position = start;
+    for (_ in 0..64) {
+        match (n.terminators[f.blocks[position].terminator as usize]) {
+            NirTerminator.Return(_) => { return true; }
+            NirTerminator.Goto(next) => { position = d.blockOf[next as usize] as usize; }
+            _ => { return false; }
+        }
+        for (s in f.blocks[position].statements.view()) {
+            match (n.statements[s as usize]) {
+                NirStatement.StorageDead(_) => {}
+                _ => { return false; }
+            }
+        }
+    }
+    return false;
+}
+
+fn checkLinear(c: borrow mut Checker, n: borrow NirProgram, function: u32) -> Result<void, AllocError> {
+    if (!mentionsLinear(c, n, function)) {
+        return Ok();
+    }
+    let f = borrow n.functions[function as usize];
+    let d = analyzeMoves(c, n, f)?;
+    var l = LinearCheck {
+        function: function,
+        file: functionFile(c, n, function),
+        tracked: Vector<bool>.create(),
+        reported: Vector<u32>.create(),
+    };
+    checkLinearHolders(c, n, mut l)?;
+    if (l.reported.length > 0) {
+        return Ok();
+    }
+    l.tracked.resize(d.leaves.length, false)?;
+    for (root in d.roots.view()) {
+        trackLinear(c, d, root, false, mut l.tracked)?;
+    }
+    var blockIn = Vector<LinearState>.create();
+    var queued = Vector<bool>.create();
+    for (_ in 0..f.blocks.length) {
+        var held = Vector<bool>.create();
+        held.resize(d.leaves.length, false)?;
+        blockIn.push(LinearState { held: held, reached: false })?;
+        queued.push(false)?;
+    }
+    for (k in 0..f.parameterCount) {
+        setHeld(d, l, mut blockIn[0], d.roots[k as usize], true)?;
+    }
+    blockIn[0].reached = true;
+    var work = Vector<u32>.create();
+    work.push(0)?;
+    var head: usize = 0;
+    while (head < work.length) {
+        let position = work[head] as usize;
+        head += 1;
+        queued[position] = false;
+        var state = LinearState { held: copyBools(blockIn[position].held)?, reached: true };
+        for (s in f.blocks[position].statements.view()) {
+            applyLinear(c, n, f.locals, d, l, s, mut state)?;
+        }
+        for (k in 0..f.blocks[position].successors.length) {
+            let next = d.blockOf[f.blocks[position].successors[k] as usize];
+            var given = LinearState { held: copyBools(state.held)?, reached: true };
+            refineLinear(c, n, f.locals, d, l, tagEdge(n, f.blocks[position], k)?, mut given)?;
+            let target = borrow mut blockIn[next as usize];
+            var changed = !target.reached;
+            target.reached = true;
+            for (i in 0..given.held.length) {
+                if (given.held[i] && !target.held[i]) {
+                    target.held[i] = true;
+                    changed = true;
+                }
+            }
+            if (changed && !queued[next as usize]) {
+                queued[next as usize] = true;
+                work.push(next)?;
+            }
+        }
+    }
+    for (position in 0..f.blocks.length) {
+        if (!blockIn[position].reached) {
+            continue;
+        }
+        var state = LinearState { held: copyBools(blockIn[position].held)?, reached: true };
+        let leaves = returnsFrom(n, f, d, position);
+        for (s in f.blocks[position].statements.view()) {
+            checkLinearStatement(c, n, mut l, d, s, leaves, state)?;
+            applyLinear(c, n, f.locals, d, l, s, mut state)?;
+        }
+    }
+    return Ok();
+}

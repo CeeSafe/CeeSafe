@@ -143,6 +143,117 @@ cleanup
 1
 ```
 
+### Values that must be ended: `@linear`
+
+Some values should not end by themselves. If a transaction goes out of scope, was it to be committed or rolled back?
+A struct marked `@linear` is never dropped. Every way out of the code that owns one has to give it to a function that
+takes it by value, and a way that does not is a compile error:
+
+<!-- ceesafe: fail N0377 -->
+```ceesafe
+@linear
+struct Transaction {
+    changes: i32;
+
+    fn change(borrow mut this, by: i32) -> Result<void, Refused> {
+        if (by < 0) {
+            return Err(Refused.Negative);
+        }
+        this.changes += by;
+        return Ok();
+    }
+
+    fn commit(this) -> i32 {
+        let Transaction { changes } = this;
+        return changes;
+    }
+
+    fn rollback(this) {
+        let Transaction { changes: _ } = this;
+    }
+}
+
+enum Refused {
+    Negative,
+}
+
+fn both(a: i32, b: i32) -> Result<i32, Refused> {
+    var t = Transaction { changes: 0 };
+    t.change(a)?;
+    t.change(b)?;
+    return Ok(t.commit());
+}
+
+fn main() {
+    Console.writeLine(both(1, 2) is Ok(_));
+}
+```
+
+`commit` and `rollback` end the value by taking it apart, with a pattern that names every field. Only the file that
+declares the struct can do that, so it decides how its values end. In `both`, the `?` is a way out that leaves the
+transaction open. Put the work in a function that borrows it, which may leave with `?` as it likes, and end the value in
+the one that owns it:
+
+```ceesafe
+@linear
+struct Transaction {
+    changes: i32;
+
+    fn change(borrow mut this, by: i32) -> Result<void, Refused> {
+        if (by < 0) {
+            return Err(Refused.Negative);
+        }
+        this.changes += by;
+        return Ok();
+    }
+
+    fn commit(this) -> i32 {
+        let Transaction { changes } = this;
+        return changes;
+    }
+
+    fn rollback(this) {
+        let Transaction { changes: _ } = this;
+    }
+}
+
+enum Refused {
+    Negative,
+}
+
+fn both(a: i32, b: i32) -> Result<i32, Refused> {
+    var t = Transaction { changes: 0 };
+    let done = work(mut t, a, b);
+    if (done is Err(e)) {
+        t.rollback();
+        return Err(e);
+    }
+    return Ok(t.commit());
+}
+
+fn work(t: borrow mut Transaction, a: i32, b: i32) -> Result<void, Refused> {
+    t.change(a)?;
+    return t.change(b);
+}
+
+fn main() {
+    Console.writeLine(both(1, 2) is Ok(3));
+    Console.writeLine(both(1, -2) is Err(_));
+}
+```
+
+```text
+true
+true
+```
+
+- `defer t.rollback();` ends the value on every way out of its block.
+- An optional, a `Result`, a tuple, a `Box` or an enum that holds such a value is linear too, and a struct with one in a
+  field must be marked `@linear` itself; `ceesafec fix` adds it. A `Vector` and other generic code cannot hold one.
+- A panic ends the program without running any `drop`, so it is no way out in this sense.
+- In async code, a value that is ended with an `await` should wait under `Async.shield`
+  ([Cancellation](async.md#cancellation)): in a cancelled task any other wait is refused at once.
+
 ## Borrowing
 
 Most code does not want to take ownership; it wants to look at a value or change it in place. A **borrow** does

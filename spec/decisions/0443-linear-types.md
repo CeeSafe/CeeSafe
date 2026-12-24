@@ -2,7 +2,7 @@
 
 - Status: **Accepted** by the owner, 2026-12-24 ("I accept  ADR 0443"), with §8 answered as recommended. Phase 3 of
   `ASSURANCE_ROADMAP.md`.
-- Scope: a new §14.7 in type-system.md, with changes to §14.2, §15, §17, §22, §36.5 and §40; diagnostics.md (N0377, N0378); one type
+- Scope: a new §14.8 in type-system.md, with changes to §14.2, §15, §17, §22, §36.5 and §40; diagnostics.md (N0377, N0378); one type
   in lib/std. A program without `@linear` is checked and compiled as before.
 
 ## 1. Context

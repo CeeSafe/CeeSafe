@@ -582,7 +582,7 @@ fn checkUse(
     }
     // Partial moves are not allowed out of a struct whose drop block needs the whole value.
     var owner = d.nodes[pathFor(c, n, d, place) as usize].parent;
-    while (owner != none() && !hasDropFunction(c, d.nodes[owner as usize].typ)) {
+    while (owner != none() && !isEndedWhole(c, d.nodes[owner as usize].typ)) {
         owner = d.nodes[owner as usize].parent;
     }
     if (owner != none()) {
@@ -593,7 +593,13 @@ fn checkUse(
         describeNode(c, n, m, d, owner, mut message)?;
         appendText(mut message, "': ")?;
         appendQuotedType(mut message, c, d.nodes[owner as usize].typ)?;
-        appendText(mut message, " has a drop block, which needs the whole value")?;
+        appendText(
+            mut message,
+            if (c.types.isLinearStruct(
+                d.nodes[owner as usize].typ,
+            )) " is @linear, and is ended whole: take it apart with a pattern that names every field, in the file that declares it (type-system.md §14.8)"
+                else " has a drop block, which needs the whole value",
+        )?;
         return moveError(c, m, local, moveOutOfDropType(), span, message);
     }
     return Ok();
@@ -643,7 +649,7 @@ fn checkWrite(
     var owner: u32 = none();
     var ancestor = d.nodes[written as usize].parent;
     while (ancestor != none()) {
-        if (hasDropFunction(c, d.nodes[ancestor as usize].typ)) {
+        if (isEndedWhole(c, d.nodes[ancestor as usize].typ)) {
             owner = ancestor;
         }
         ancestor = d.nodes[ancestor as usize].parent;

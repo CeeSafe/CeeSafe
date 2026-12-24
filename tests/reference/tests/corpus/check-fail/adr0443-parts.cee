@@ -1,0 +1,19 @@
+// ADR 0443, type-system.md §14.8: a pattern with `..` only reads a `@linear` struct, so nothing moves out of it.
+
+@linear
+struct Change {
+    n: i32;
+    name: String;
+
+    fn apply(this) -> String {
+        let Change { n: _, name } = this;
+        return name;
+    }
+
+    fn rest(this) -> String {
+        let Change { name, .. } = this; // error[N0252]
+        return name;
+    }
+}
+
+fn main() {}

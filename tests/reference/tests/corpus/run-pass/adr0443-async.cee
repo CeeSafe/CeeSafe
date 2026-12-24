@@ -1,0 +1,61 @@
+// ADR 0443 §2.6, type-system.md §14.8: a `@linear` value held across an `await`. A cancelled task is not destroyed where
+// it waits: its wait returns `Err`, and the code after it ends the value, with a wait of its own under a shield. The log
+// has one digit per event: a value's number where it ends, 7 when the end's own wait went through, 8 for the timeout.
+
+static LOG: AtomicU64 = AtomicU64.constant(0);
+
+fn note(k: i32) { LOG.store(LOG.load() * 10 + truncate<u64>(k)); }
+
+@linear
+struct Change {
+    n: i32;
+
+    fn apply(this) -> i32 {
+        let Change { n } = this;
+        return n;
+    }
+
+    async fn undo(this) -> bool {
+        let Change { n } = this;
+        let told = await Async.shield(5000, async () => await tell(n));
+        return told is Ok(_);
+    }
+}
+
+async fn tell(n: i32) -> Result<void, AsyncError> {
+    await Timer.sleep(1)?; // refused at once in a cancelled task without the shield
+    note(n);
+    return Ok();
+}
+
+async fn change(n: i32, ms: u64) -> Result<i32, AsyncError> {
+    let c = Change { n: n };
+    let waited = await Timer.sleep(ms);
+    if (waited is Err(e)) {
+        let undone = await c.undo();
+        note(if (undone) 7 else 6);
+        return Err(e);
+    }
+    return Ok(c.apply());
+}
+
+async fn applied(c: Change) -> i32 {
+    let _ = await Timer.sleep(1);
+    return c.apply();
+}
+
+async fn work() -> Result<void, AsyncError> {
+    note(await change(1, 1)?);
+    let late = await Async.timeout(5, AsyncError.TimedOut, async () => await change(2, 60000));
+    note(if (late is Err(AsyncError.TimedOut)) 8 else 9);
+    note(await applied(Change { n: 3 }));
+    return Ok();
+}
+
+fn main() {
+    let done = Async.run(work());
+    Console.writeLine(done is Ok(_));
+    Console.writeLine(LOG.load());
+}
+// expect-stdout: true
+// expect-stdout: 12783

@@ -61,7 +61,10 @@ fn isAttributeWord(name: Slice<u8>) -> bool =>
         sameText(
             name,
             "align",
-        ) || sameText(name, "noncopy") || sameText(name, "placed") || sameText(name, "callback") ||
+        ) || sameText(
+        name,
+        "noncopy",
+    ) || sameText(name, "linear") || sameText(name, "placed") || sameText(name, "callback") ||
         sameText(name, "cfg") || sameText(name, "test") || sameText(name, "derive") || sameText(name, "into") ||
         sameText(name, "builder") || sameText(name, "tracksCaller") || sameText(name, "neverPanics");
 
@@ -95,7 +98,16 @@ fn knownAttributes(
         } else {
             seen.push(copyBytes(name.view())?)?;
             if (!isKnown) {
+                let a = c.front.ast.attributes[attribute as usize];
                 var message = Vector<u8>.create();
+                if (sameText(name.view(), "linear") && place.bytes() == "an enum".bytes()) {
+                    appendText(
+                        mut message,
+                        "'@linear' is for a struct: an enum is linear when a payload is (type-system.md §14.8)",
+                    )?;
+                    c.error(invalidLinear(), a.start, a.end, message)?;
+                    continue;
+                }
                 if (isAttributeWord(name.view())) {
                     appendText(mut message, "'@")?;
                     appendBytes(mut message, name.view())?;
@@ -107,7 +119,6 @@ fn knownAttributes(
                     appendText(mut message, "'")?;
                 }
                 appendText(mut message, " (type-system.md §28.1)")?;
-                let a = c.front.ast.attributes[attribute as usize];
                 c.error(invalidAttribute(), a.start, a.end, message)?;
             } else {
                 out.push(attribute)?;

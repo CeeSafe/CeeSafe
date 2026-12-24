@@ -904,7 +904,11 @@ fn visitCopy(c: borrow mut Checker, typ: u32) -> Result<void, AllocError> {
     }
     var anyDrop = false;
     var allCopy = true;
+    var anyLinear = false;
     for (inner in contained.view()) {
+        if (c.types.isLinear(inner)) {
+            anyLinear = true;
+        }
         if (c.types.needsDrop(inner)) {
             anyDrop = true;
         }
@@ -914,11 +918,17 @@ fn visitCopy(c: borrow mut Checker, typ: u32) -> Result<void, AllocError> {
     }
     if (t.structDef != none()) {
         let hasDrop = c.types.structs[t.structDef as usize].dropFunction != none();
-        c.types.structs[t.structDef as usize].needsDrop = hasDrop || anyDrop;
+        // `@linear` makes it a move type that needs its end, so every way out reaches the check (§14.8).
+        let isLinear = linearAttribute(c, c.types.structs[t.structDef as usize].item) != none();
+        c.types.structs[t.structDef as usize].isLinear = isLinear;
+        c.types.structs[t.structDef as usize].holdsLinear = isLinear || anyLinear;
+        c.types.structs[t.structDef as usize].needsDrop = hasDrop || anyDrop || isLinear;
         // `@noncopy` opts out (OD-7; type-system.md §29.2); instances inherit it from their template's declaration.
-        c.types.structs[t.structDef as usize].isCopy = !hasDrop && allCopy && !isNonCopy(c, t.structDef);
+        c.types.structs[t.structDef as usize].isCopy = !hasDrop && !isLinear && allCopy &&
+            !isNonCopy(c, t.structDef);
     } else if (t.enumDef != none()) {
         c.types.enums[t.enumDef as usize].needsDrop = anyDrop;
+        c.types.enums[t.enumDef as usize].holdsLinear = anyLinear;
         c.types.enums[t.enumDef as usize].isCopy = allCopy;
     }
     return Ok();

@@ -57,7 +57,7 @@ fn processStructAttributes(c: borrow mut Checker, item: u32, s: u32) -> Result<v
         c,
         attributes,
         "a struct",
-        "repr align noncopy context threadSafe interiorMutable derive builder",
+        "repr align noncopy linear context threadSafe interiorMutable derive builder",
         mut known,
     )?;
     for (attribute in known.view()) {
@@ -135,6 +135,12 @@ fn processStructAttributes(c: borrow mut Checker, item: u32, s: u32) -> Result<v
             c.error(invalidAttribute(), a.start, a.end, message)?;
         } else if (!containsU32(c.atomicStructs, item)) {
             c.atomicStructs.push(item)?;
+        }
+    }
+    for (attribute in known.view()) {
+        if (sameText(attributeName(c, attribute), "linear") &&
+            c.front.ast.attributes[attribute as usize].hasParentheses) {
+            attributeError(c, attribute, "'@linear' takes no arguments (type-system.md §14.8)")?;
         }
     }
     for (attribute in known.view()) {
@@ -290,6 +296,27 @@ fn attributeErrorBytes(c: borrow mut Checker, attribute: u32, message: Slice<u8>
     appendBytes(mut text, message)?;
     appendText(mut text, " (type-system.md §28.1)")?;
     return c.error(invalidAttribute(), a.start, a.end, text);
+}
+
+fn invalidLinear() -> u32 => 378;
+
+/// The `@linear` of a struct declaration, or none (type-system.md §14.8).
+fn linearAttribute(c: borrow Checker, item: u32) -> u32 {
+    if (item == none()) {
+        return none();
+    }
+    match (c.front.ast.items[item as usize].kind) {
+        ItemKind.Struct(_) => {}
+        _ => { return none(); }
+    }
+    let attributes = c.front.ast.items[item as usize].attributes;
+    for (k in 0..attributes.count) {
+        let attribute = c.front.ast.at(attributes, k);
+        if (sameText(attributeName(c, attribute), "linear")) {
+            return attribute;
+        }
+    }
+    return none();
 }
 
 /// Is this struct, or the generic struct it instantiates, declared `@noncopy` (IsNonCopy, OD-7, §29.2)?

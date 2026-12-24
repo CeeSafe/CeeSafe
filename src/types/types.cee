@@ -211,6 +211,8 @@ struct StructDefinition {
     cSpelling: Range;
     isAtomicContext: bool;
     isNonCopy: bool;
+    isLinear: bool;    // `@linear` (type-system.md §14.8)
+    holdsLinear: bool; // it is, or a field holds a linear value
     explicitAlign: u32;
     dropFunction: u32;
     invariants: Vector<u32>; // Hir.functions: for each `invariant`, the function that computes it (ADR 0440 §2.4)
@@ -244,6 +246,7 @@ struct EnumDefinition {
     variants: Vector<u32>; // TypeTable.variants
     isCopy: bool;
     needsDrop: bool;
+    holdsLinear: bool; // a payload holds a linear value (type-system.md §14.8)
     isRecursive: bool;
     repr: u32; // the integer type of @repr(uN), or none
     hasLayout: bool;
@@ -1859,6 +1862,40 @@ struct TypeTable {
         return t.structDef != none() && this.structs[t.structDef as usize].needsDrop;
     }
 
+    /// Is a value of this type linear (type-system.md §14.8): a `@linear` struct, or what holds one? A container that
+    /// may not hold one (N0378) counts too, so that such a value is never dropped unseen.
+    fn isLinear(borrow this, id: u32) -> bool {
+        let t = this.types[id as usize];
+        match (t.kind) {
+            TypeKind.TypeParameter => { return false; }
+            TypeKind.Reference => { return false; }
+            TypeKind.RawPointer => { return false; }
+            TypeKind.Box => { return this.isLinear(t.pointee); }
+            TypeKind.Vector => { return this.isLinear(t.pointee); } // its elements, as an array type
+            TypeKind.StableVector => { return this.isLinear(t.element); }
+            TypeKind.SlotMap => { return this.isLinear(t.element); }
+            TypeKind.Array => { return this.isLinear(t.element); }
+            _ => {}
+        }
+        if (t.enumDef != none()) {
+            let e = borrow this.enums[t.enumDef as usize];
+            if (e.optionType != none()) {
+                return this.isLinear(e.optionType);
+            }
+            if (e.resultOk != none()) {
+                return this.isLinear(e.resultOk) || this.isLinear(e.resultErr);
+            }
+            return e.holdsLinear;
+        }
+        return t.structDef != none() && this.structs[t.structDef as usize].holdsLinear;
+    }
+
+    /// Is the type itself a `@linear` struct?
+    fn isLinearStruct(borrow this, id: u32) -> bool {
+        let t = this.types[id as usize];
+        return t.structDef != none() && this.structs[t.structDef as usize].isLinear;
+    }
+
     /// May a value of this type hold loans (§19.1, §25.3)?
     fn isScoped(borrow this, id: u32) -> bool {
         let t = this.types[id as usize];
@@ -2445,6 +2482,8 @@ fn blankStruct(item: u32, file: u32, hasRegionParameters: bool) -> StructDefinit
     cSpelling: emptyRange(),
     isAtomicContext: false,
     isNonCopy: false,
+    isLinear: false,
+    holdsLinear: false,
     explicitAlign: 1,
     dropFunction: none(),
     invariants: Vector<u32>.create(),
@@ -2466,6 +2505,7 @@ fn blankEnum(item: u32, file: u32) -> EnumDefinition => EnumDefinition {
     variants: Vector<u32>.create(),
     isCopy: true,
     needsDrop: false,
+    holdsLinear: false,
     isRecursive: false,
     repr: none(),
     hasLayout: false,

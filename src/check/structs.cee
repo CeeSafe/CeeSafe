@@ -875,10 +875,44 @@ fn computeCopyAndDrop(c: borrow mut Checker) -> Result<void, AllocError> {
     }
     c.copyStructs = c.structs.length;
     c.copyEnums = c.enums.length;
+    var anyLinear = false;
     for (t in order.view()) {
         visitCopy(c, t)?;
+        anyLinear = anyLinear || c.types.isLinear(t);
+    }
+    // What a `Box` holds may have been visited after the type with the box, so until nothing changes (§14.8).
+    while (anyLinear) {
+        anyLinear = false;
+        for (t in order.view()) {
+            if (!c.types.isLinear(t) && containsLinear(c, t)?) {
+                let info = c.types.info(t);
+                if (info.structDef != none()) {
+                    c.types.structs[info.structDef as usize].holdsLinear = true;
+                } else {
+                    c.types.enums[info.enumDef as usize].holdsLinear = true;
+                }
+                anyLinear = true;
+            }
+        }
     }
     return Ok();
+}
+
+fn containsLinear(c: borrow mut Checker, typ: u32) -> Result<bool, AllocError> {
+    let t = c.types.info(typ);
+    if (t.structDef == none() && (t.enumDef == none() || c.types.enums[t.enumDef as usize].resultOk != none() ||
+        c.types.enums[t.enumDef as usize].optionType != none())) {
+        return Ok(false); // an optional and a `Result` are asked by their arguments
+    }
+    var contained = Vector<u32>.create();
+    var fields = Vector<u32>.create();
+    containedTypes(c, typ, mut contained, mut fields)?;
+    for (inner in contained.view()) {
+        if (c.types.isLinear(inner)) {
+            return Ok(true);
+        }
+    }
+    return Ok(false);
 }
 
 fn visitCopy(c: borrow mut Checker, typ: u32) -> Result<void, AllocError> {

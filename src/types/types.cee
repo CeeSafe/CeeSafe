@@ -1871,10 +1871,15 @@ struct TypeTable {
             TypeKind.Reference => { return false; }
             TypeKind.RawPointer => { return false; }
             TypeKind.Box => { return this.isLinear(t.pointee); }
-            TypeKind.Vector => { return this.isLinear(t.pointee); } // its elements, as an array type
-            TypeKind.StableVector => { return this.isLinear(t.element); }
+            TypeKind.Vector => { return this.isLinear(t.pointee); }       // its elements, as an array type
+            TypeKind.StableVector => { return this.isLinear(t.pointee); } // so too
             TypeKind.SlotMap => { return this.isLinear(t.element); }
             TypeKind.Array => { return this.isLinear(t.element); }
+            TypeKind.Thread => { return this.isLinear(t.element); } // its result, lost if nothing joins it
+            _ => {}
+        }
+        match (t.region) {
+            RegionKind.Pool => { return this.isLinear(t.element); }
             _ => {}
         }
         if (t.enumDef != none()) {

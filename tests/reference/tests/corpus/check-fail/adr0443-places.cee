@@ -16,6 +16,15 @@ struct Job {
     change: Change; // error[N0378]
 }
 
+struct Early {
+    boxed: Box<After>; // error[N0378]
+}
+
+@linear
+struct After {
+    change: Change;
+}
+
 struct Later {
     change: Change?; // error[N0378]
 }

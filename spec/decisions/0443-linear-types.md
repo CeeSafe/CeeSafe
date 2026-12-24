@@ -215,3 +215,7 @@ once; `ceesafec fix` for the missing attribute; the tests of `FileReplacement`, 
 - `FileReplacement` also has `file()` and `temporaryPath()`.
 - `tools/linear_fuzz.py` tests the rule from outside: random programs, each accepted one run with a counting `drop` block
   in the place of `@linear`.
+- Found after the first push, by GitHub's run and the reading it led to, and in no release: the question whether a type
+  is linear stopped the compiler on a `StableVector`, did not count a `Thread<T>`'s result or a `Pool<T>`, and missed what
+  a `Box` of a type visited later holds, so that such a value could be dropped. Now asked again until nothing changes
+  (`computeCopyAndDrop`), with each case in the corpus. The random programs make none of these types.

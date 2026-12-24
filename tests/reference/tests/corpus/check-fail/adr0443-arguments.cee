@@ -40,6 +40,16 @@ fn anEnum() {
 
 fn aVector(changes: Vector<Change>) {} // error[N0378]
 
+fn aStableVector(changes: StableVector<Change>) {} // error[N0378]
+
+fn aSlotMap(changes: SlotMap<Change>) {} // error[N0378]
+
+fn aThread(started: Thread<Change>) {} // error[N0378]
+
+fn aPool() {
+    using changes: Pool<Change> = Pool.create(SystemHeap {}, 4u32); // error[N0378]
+}
+
 fn anArray() {
     let c = [made(1), made(2)]; // error[N0378]
 }

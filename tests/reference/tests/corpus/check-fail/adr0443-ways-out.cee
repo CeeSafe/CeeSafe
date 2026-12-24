@@ -132,6 +132,18 @@ fn anOptional(c: Change?) {} // error[N0377]
 
 fn aBox(c: Box<Change>) {} // error[N0377]
 
+enum Outer {
+    Boxed(Box<Inner>),
+    Nothing,
+}
+
+enum Inner {
+    Held(Change),
+    Free,
+}
+
+fn throughABoxOfALaterType(o: Outer) {} // error[N0377]
+
 fn aTestInABool(c: Change?) {
     let there = c is Some(_);
     let more = 1;

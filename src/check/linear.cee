@@ -190,6 +190,19 @@ fn inheritedEnd(c: borrow mut Checker, function: u32) -> Result<void, AllocError
     return c.front.diagnostics.error(invalidLinear(), file, start, end, message);
 }
 
+/// Does the function take its first parameter as a shared borrow, and no linear value beside it? Then it can end none.
+fn onlyReadsLinear(c: borrow Checker, function: u32) -> bool {
+    let f = borrow c.hir.functions[function as usize];
+    for (k in 0..f.parameters.length) {
+        let typ = c.hir.locals[f.parameters[k] as usize].typ;
+        let isShared = c.types.is(typ, TypeKind.Reference) && !c.types.info(typ).mutableReference;
+        if (if (k == 0) !isShared else c.types.isLinear(typ)) {
+            return false;
+        }
+    }
+    return f.parameters.length > 0;
+}
+
 /// Generic code may drop a value of its type parameter, and is checked once, so a linear type is no argument of it
 /// (§14.8): each function instance made with one, where it is first called. A method of an optional or a `Result` that
 /// only borrows it is allowed.
@@ -208,10 +221,7 @@ fn checkLinearArguments(c: borrow mut Checker) -> Result<void, AllocError> {
             continue;
         }
         let f = borrow c.hir.functions[k];
-        if (f.owner != none() && c.types.info(f.owner).enumDef != none() && f.parameters.length > 0 && c.types.is(
-            c.hir.locals[f.parameters[0] as usize].typ,
-            TypeKind.Reference,
-        )) {
+        if (f.owner != none() && c.types.info(f.owner).enumDef != none() && onlyReadsLinear(c, truncate<u32>(k))) {
             continue;
         }
         let file = if (f.callFile != none()) f.callFile else f.siteFile;

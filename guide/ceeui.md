@@ -1,15 +1,67 @@
 # CeeUI: a UI toolkit in CeeSafe
 
-[CeeUI](https://github.com/CeeSafe/CeeUI) is a Tailwind-flavoured immediate-mode UI toolkit written in CeeSafe. It
-began as ClayWind, a port of a C toolkit built on the layout model of
-[Clay by Nic Barker](https://github.com/nicbarker/clay), and was renamed when it had grown well past that. It is a
-working example of what CeeSafe is for: a program that does everything itself, from layout to pixels, and runs on
-macOS, Windows, Linux, iOS, Android and the web.
+[CeeUI](https://github.com/CeeSafe/CeeUI) is a UI toolkit written in CeeSafe, for macOS, Windows, Linux, iOS, Android
+and the web. An app is written in views with SwiftUI's names, or as plain calls with Tailwind-style styles, and the two
+mix. It needs nothing installed but `ceesafec` and the system's C compiler.
 
-![The CeeUI demo's dashboard, drawn by the CeeSafe renderer](https://raw.githubusercontent.com/CeeSafe/CeeUI/main/docs/dashboard.png)
+It began as ClayWind, a port of a C toolkit built on the layout model of
+[Clay by Nic Barker](https://github.com/nicbarker/clay), and was renamed when it had grown well past that. It is a
+working example of what CeeSafe is for: a program that does everything itself, from layout to pixels.
+
+![The CeeUI demo: two charts over a sortable table of 10,000 orders](https://raw.githubusercontent.com/CeeSafe/CeeUI/main/docs/data.png)
+
+## What an app looks like
+
+A window is a function. It reads the app's state and says what to show, and a press runs a block that changes the
+state.
+
+<!-- ceesafe: skip -->
+```ceesafe
+import ceeui;
+
+public struct Contacts {
+    public online: bool;
+    public calls: u32;
+}
+
+@builder public fn contactsView(ui: borrow mut Ui, app: borrow mut Contacts) {
+    VStack {
+        Text("Contacts").title2().bold();
+        Toggle("Online", mut app.online);
+        Divider();
+        for (name in ["Ada Lovelace", "Grace Hopper", "Katherine Johnson"]) {
+            HStack {
+                Text(name);
+                Spacer();
+                Button("Call") { app.calls += 1; }
+            }
+                .maxWidth();
+        }
+    }
+        .leading()
+        .maxWidth()
+        .maxHeight()
+        .padding(20.0)
+        .spacing(12.0)
+        .foregroundColor(SLATE_100)
+        .background(SLATE_900);
+}
+```
+
+![The window this code draws: a title, a switch, and three names with a Call button each](https://raw.githubusercontent.com/CeeSafe/CeeUI/main/docs/contacts.png)
+
+A control borrows the field it changes, `mut app.online`, where SwiftUI takes `$online`, and there is no `@State`. CeeUI
+is immediate mode: the function runs again when something changes, so there are no widgets to keep in step with the
+data. An idle window runs no frames.
+
+If you know SwiftUI, start with
+[Coming from SwiftUI](https://github.com/CeeSafe/CeeUI/blob/main/site/guide/swiftui.md), which goes through it name by
+name and lists what is not there yet.
 
 ## What it does
 
+- **Views:** SwiftUI's stacks, grids, lists, forms, navigation, tabs, sheets, alerts, controls, shapes and symbols, with
+  animations and transitions.
 - **Layout:** a port of Clay 0.14's layout engine, checked against the C original by a differential fuzzer. Flex
   rows and columns, grow and fit sizing, wrapping, floating elements, scrolling and transforms.
 - **Rendering:** a software renderer written to match ThorVG's output, and GPU backends (Metal, Vulkan, Direct3D
@@ -40,17 +92,42 @@ Many language and library changes came from this work: generic methods, arrays o
 (ADRs 0063 to 0070), and since then the window's text input, touch, safe areas, menus, file dialogs and
 accessibility. CeeUI's `CEESAFE-FINDINGS.md` lists each finding and how it was resolved.
 
-## Running it
+## Trying it
 
-With [ceesafec](./installation.md), the release CeeUI's README names:
+With [ceesafec](./installation.md), 0.95.119 or later, make an app from the template and run it, on macOS or Linux:
 
 ```sh
-git clone https://github.com/CeeSafe/CeeUI.git
+git clone https://github.com/CeeSafe/CeeUI
+(cd CeeUI/ceeui-pack && ceesafec build)
+CeeUI/ceeui-pack/out/ceeui_pack new tasks --ceeui CeeUI
+cd tasks
+ceesafec fetch
+ceesafec build
+out/tasks
+```
+
+A window opens with a list of tasks to add to, tick off and delete. Change it in `src/app.cee`.
+
+The demo shows most of what CeeUI has, and builds on Windows too. From the folder you cloned CeeUI into:
+
+```sh
 cd CeeUI/ceeui-hosts/desktop
 ceesafec build
 ./out/desktop
 ```
 
 The same demo also runs headless (for screenshots and tests), in a browser (`ceeui-hosts/browser`), in a terminal
-(`ceeui-hosts/terminal`), on phones and as a web page. CeeUI's own guide (`site/guide` in its repository) starts
-from a new app and covers layout, styles, the controls, text, phones, the web and accessibility.
+(`ceeui-hosts/terminal`), on phones and as a web page.
+
+## CeeUI's own guide
+
+The guide is in CeeUI's repository, and every example in it is compiled:
+
+| Page | What it is for |
+|---|---|
+| [Getting started](https://github.com/CeeSafe/CeeUI/blob/main/site/guide/getting-started.md) | A new app, step by step |
+| [Views](https://github.com/CeeSafe/CeeUI/blob/main/site/guide/views.md) | The views and their modifiers |
+| [Coming from SwiftUI](https://github.com/CeeSafe/CeeUI/blob/main/site/guide/swiftui.md) | SwiftUI's names, and what differs |
+| [Styles](https://github.com/CeeSafe/CeeUI/blob/main/site/guide/styles.md) | The Tailwind-style styles and themes |
+| [Phones](https://github.com/CeeSafe/CeeUI/blob/main/site/guide/phones.md) | iOS and Android: touch, the safe area, packing |
+| [CeeUI for AI agents](https://github.com/CeeSafe/CeeUI/blob/main/site/guide/for-agents.md) | What a coding agent needs to write an app |

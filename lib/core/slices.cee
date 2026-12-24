@@ -75,7 +75,11 @@ public struct SliceAlgorithms<T> {
     /// past a depth of 2·log₂ n, so O(n log n) calls of `cmp` in the worst case. A slice that is one ascending run is
     /// left as it is, and one strictly descending run is reversed. Allocates nothing; the shorter side is sorted
     /// first, so at most 64 ranges wait. An inconsistent `cmp` leaves some permutation of `s`.
+    /// Never panics: every index is inside `s` whatever `cmp` answers: a partition's bounds move toward each other, a
+    /// heap's child is compared with its size first, and since the longer side of a partition waits, at most 64 ranges
+    /// do.
     @effectsOf(cmp)
+    @neverPanics(trusted)
     public fn sortBy(s: SliceMut<T>, cmp: borrow mut fn(borrow T, borrow T) -> i32) {
         let length = s.length;
         if (length < 2) {
@@ -259,7 +263,10 @@ public struct SliceAlgorithms<T> {
     /// pairwise and bottom up, by SymMerge (Kim and Kutzner, 2004), which rotates where a merge sort would copy to a
     /// buffer. O(n log n) calls of `cmp` and O(n log² n) swaps, so it is slower than `sortBy` on long slices. An
     /// inconsistent `cmp` leaves some permutation of `s`.
+    /// Never panics: every index is inside `s` whatever `cmp` answers: the blocks are cut at its length, SymMerge's
+    /// searches stay between bounds that the runs' lengths alone set, and at most one range waits at each of 64 depths.
     @effectsOf(cmp)
+    @neverPanics(trusted)
     public fn sortStableBy(s: SliceMut<T>, cmp: borrow mut fn(borrow T, borrow T) -> i32) {
         let n = s.length;
         var block: usize = 20;
@@ -407,12 +414,14 @@ public struct SliceAlgorithms<T> {
 
     /// Calls `visit` on each element, in index order.
     @effectsOf(visit)
+    @neverPanics
     public fn forEach(s: Slice<T>, visit: borrow mut fn(borrow T)) {
         for (i in 0..s.length) { visit(borrow s[i]); }
     }
 
     /// Does `test` return true for some element? Stops at the first that does.
     @effectsOf(test)
+    @neverPanics
     public fn any(s: Slice<T>, test: borrow mut fn(borrow T) -> bool) -> bool {
         for (i in 0..s.length) {
             if (test(borrow s[i])) { return true; }
@@ -422,6 +431,7 @@ public struct SliceAlgorithms<T> {
 
     /// Does `test` return true for every element? Stops at the first that does not.
     @effectsOf(test)
+    @neverPanics
     public fn all(s: Slice<T>, test: borrow mut fn(borrow T) -> bool) -> bool {
         for (i in 0..s.length) {
             if (!test(borrow s[i])) { return false; }
@@ -435,7 +445,9 @@ public struct SliceAlgorithms<T> {
     /// the length and the earlier answers. On a slice that is not partitioned the result is some index of it or its
     /// length, with no panic. The number of steps depends on the length alone, not on the answers (ADR 0103): the
     /// loop's own branch does not wait for `test`, which makes it faster than a loop that ends when two bounds meet.
+    /// Never panics: `base` plus `size` is at most the length whatever `test` answers, and `size` is at least 1.
     @effectsOf(test)
+    @neverPanics(trusted)
     public fn partitionPoint(s: Slice<T>, test: borrow mut fn(borrow T) -> bool) -> usize {
         var size = s.length;
         if (size == 0) {
@@ -456,7 +468,9 @@ public struct SliceAlgorithms<T> {
 
     /// Moves the elements for which `keep` returns true to the front, in order, calling it once on each element in
     /// index order; returns how many there are. `v.retain(keep)` then truncates the vector to that length.
+    /// Never panics: `kept` is at most `i`: it moves at most once for each element.
     @effectsOf(keep)
+    @neverPanics(trusted)
     public fn retain(s: SliceMut<T>, keep: borrow mut fn(borrow T) -> bool) -> usize {
         var kept: usize = 0;
         for (i in 0..s.length) {
@@ -502,12 +516,15 @@ public struct VectorDrain<region r, T> {
     private items: borrow mut(r) Vector<T>;
 
     /// `v.drain()`: an iterator over the elements of `v`, in order.
+    @neverPanics
     public fn drain(v: borrow mut(r) Vector<T>) -> VectorDrain<r, T> {
         VectorDrain<T>.reverse(mut v.viewMut());
         return VectorDrain<T> { items: v };
     }
 
     /// Reverses `s` in place.
+    /// Never panics: `i` is below half the length, so `n - 1 - i` is an index too.
+    @neverPanics(trusted)
     fn reverse(s: SliceMut<T>) {
         let n = s.length;
         for (i in 0..n / 2) {
@@ -516,9 +533,11 @@ public struct VectorDrain<region r, T> {
     }
 
     /// The next element, moved out of the vector; null once all have been taken.
+    @neverPanics
     public fn next(borrow mut this) -> T? => this.items.pop();
 
     /// The elements not taken are destroyed first to last, as `clear` destroys them; the vector keeps its capacity.
+    @neverPanics
     drop {
         VectorDrain<T>.reverse(mut this.items.viewMut());
         this.items.clear();
@@ -530,15 +549,18 @@ public struct VectorDrainFailing<region r, T> {
     private items: borrow mut(r) Vector<T, FailingAllocator>;
 
     /// `v.drain()`: an iterator over the elements of `v`, in order.
+    @neverPanics
     public fn drain(v: borrow mut(r) Vector<T, FailingAllocator>) -> VectorDrainFailing<r, T> {
         VectorDrain<T>.reverse(mut v.viewMut());
         return VectorDrainFailing<T> { items: v };
     }
 
     /// The next element, moved out of the vector; null once all have been taken.
+    @neverPanics
     public fn next(borrow mut this) -> T? => this.items.pop();
 
     /// The elements not taken are destroyed first to last, as `clear` destroys them; the vector keeps its capacity.
+    @neverPanics
     drop {
         VectorDrain<T>.reverse(mut this.items.viewMut());
         this.items.clear();
@@ -550,15 +572,18 @@ public struct VectorDrainSecret<region r, T> {
     private items: borrow mut(r) Vector<T, SecretHeap>;
 
     /// `v.drain()`: an iterator over the elements of `v`, in order.
+    @neverPanics
     public fn drain(v: borrow mut(r) Vector<T, SecretHeap>) -> VectorDrainSecret<r, T> {
         VectorDrain<T>.reverse(mut v.viewMut());
         return VectorDrainSecret<T> { items: v };
     }
 
     /// The next element, moved out of the vector; null once all have been taken.
+    @neverPanics
     public fn next(borrow mut this) -> T? => this.items.pop();
 
     /// The elements not taken are destroyed first to last, as `clear` destroys them; the vector keeps its capacity.
+    @neverPanics
     drop {
         VectorDrain<T>.reverse(mut this.items.viewMut());
         this.items.clear();
@@ -689,6 +714,7 @@ public struct VectorEditing<T> {
 /// function makes a vector of `FailingAllocator`, the `…Secret` one of `SecretHeap`.
 public struct VectorCopying<T: Copy> {
     /// A vector with a copy of the elements of `s`: its length is `s.length`, its capacity at least that.
+    @neverPanics
     public fn clone(s: Slice<T>) -> Result<Vector<T>, AllocError> {
         var copy = Vector<T>.withCapacity(s.length)?;
         copy.extend(s)?;
@@ -696,6 +722,7 @@ public struct VectorCopying<T: Copy> {
     }
 
     /// `clone` for a vector of `FailingAllocator`.
+    @neverPanics
     public fn cloneFailing(s: Slice<T>) -> Result<Vector<T, FailingAllocator>, AllocError> {
         var copy = Vector<T, FailingAllocator>.withCapacity(s.length)?;
         copy.extend(s)?;
@@ -703,6 +730,7 @@ public struct VectorCopying<T: Copy> {
     }
 
     /// `clone` for a vector of `SecretHeap`.
+    @neverPanics
     public fn cloneSecret(s: Slice<T>) -> Result<Vector<T, SecretHeap>, AllocError> {
         var copy = Vector<T, SecretHeap>.withCapacity(s.length)?;
         copy.extend(s)?;
@@ -724,6 +752,7 @@ public struct VectorParts<T> {
 /// `SecretHeap` (whose vectors have no Foreign pair: C would free the block unwiped, ADR 0197 §2.3).
 public struct VectorRaw<T> {
     /// `Vector.intoRaw(v)`: the caller owns the buffer and its elements.
+    @neverPanics
     public fn intoRaw(v: Vector<T>) -> VectorParts<T> {
         var owned = v;
         let length = owned.length;
@@ -739,6 +768,7 @@ public struct VectorRaw<T> {
 
     /// `Vector.fromRaw(pointer, length, capacity)`. A capacity of 0 gives the empty vector.
     /// Safety: the caller's, as type-system.md §23.3 states it: the parts of one vector of this type, given once.
+    @neverPanics
     public unsafe fn fromRaw(pointer: *mut T, length: usize, capacity: usize) -> Vector<T> {
         var v = Vector<T>.create();
         if (capacity != 0) {
@@ -748,6 +778,7 @@ public struct VectorRaw<T> {
     }
 
     /// `Vector.intoRaw(v)` for a vector of `FailingAllocator`: the caller owns the buffer and its elements.
+    @neverPanics
     public fn intoRawFailing(v: Vector<T, FailingAllocator>) -> VectorParts<T> {
         var owned = v;
         let length = owned.length;
@@ -762,6 +793,7 @@ public struct VectorRaw<T> {
     }
 
     /// `Vector.intoRaw(v)` for a vector of `SecretHeap`: the caller owns the buffer and its elements.
+    @neverPanics
     public fn intoRawSecret(v: Vector<T, SecretHeap>) -> VectorParts<T> {
         var owned = v;
         let length = owned.length;
@@ -777,6 +809,7 @@ public struct VectorRaw<T> {
 
     /// `Vector.fromRaw(pointer, length, capacity)` for a vector of `FailingAllocator`. A capacity of 0 gives the empty vector.
     /// Safety: the caller's, as type-system.md §23.3 states it: the parts of one vector of this type, given once.
+    @neverPanics
     public unsafe fn fromRawFailing(pointer: *mut T, length: usize, capacity: usize) -> Vector<T, FailingAllocator> {
         var v = Vector<T, FailingAllocator>.create();
         if (capacity != 0) {
@@ -787,6 +820,7 @@ public struct VectorRaw<T> {
 
     /// `Vector.fromRaw(pointer, length, capacity)` for a vector of `SecretHeap`. A capacity of 0 gives the empty vector.
     /// Safety: the caller's, as type-system.md §23.3 states it: the parts of one vector of this type, given once.
+    @neverPanics
     public unsafe fn fromRawSecret(pointer: *mut T, length: usize, capacity: usize) -> Vector<T, SecretHeap> {
         var v = Vector<T, SecretHeap>.create();
         if (capacity != 0) {
@@ -802,6 +836,7 @@ public struct VectorForeign<T: Copy> {
     /// `Vector.intoForeign(v)`: the host owns the buffer; it leaves the report's `live`.
     /// Safety: the caller names the host that frees the block with the allocator both sides share (type-system.md
     /// §23.3).
+    @neverPanics
     public unsafe fn intoForeign(v: Vector<T>) -> VectorParts<T> {
         var owned = v;
         let length = owned.length;
@@ -817,6 +852,7 @@ public struct VectorForeign<T: Copy> {
 
     /// `Vector.fromForeign(pointer, length, capacity)`. A capacity of 0 gives the empty vector.
     /// Safety: the caller's, as type-system.md §23.3 states it: the parts of one vector of this type, given once.
+    @neverPanics
     public unsafe fn fromForeign(pointer: *mut T, length: usize, capacity: usize) -> Vector<T> {
         var v = Vector<T>.create();
         if (capacity != 0) {
@@ -828,6 +864,7 @@ public struct VectorForeign<T: Copy> {
     /// `Vector.intoForeign(v)` for a vector of `FailingAllocator`: the host owns the buffer; it leaves the report's `live`.
     /// Safety: the caller names the host that frees the block with the allocator both sides share (type-system.md
     /// §23.3).
+    @neverPanics
     public unsafe fn intoForeignFailing(v: Vector<T, FailingAllocator>) -> VectorParts<T> {
         var owned = v;
         let length = owned.length;
@@ -843,6 +880,7 @@ public struct VectorForeign<T: Copy> {
 
     /// `Vector.fromForeign(pointer, length, capacity)` for a vector of `FailingAllocator`. A capacity of 0 gives the empty vector.
     /// Safety: the caller's, as type-system.md §23.3 states it: the parts of one vector of this type, given once.
+    @neverPanics
     public unsafe fn fromForeignFailing(
         pointer: *mut T,
         length: usize,

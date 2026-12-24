@@ -5,72 +5,106 @@
 
 extern "C" {
     @effects()
+    @neverPanics
     fn ceesafe_atomic_load_u64(p: *mut u64) -> u64;
     @effects()
+    @neverPanics
     fn ceesafe_atomic_store_u64(p: *mut u64, v: u64);
     @effects()
+    @neverPanics
     fn ceesafe_atomic_swap_u64(p: *mut u64, v: u64) -> u64;
     @effects()
+    @neverPanics
     fn ceesafe_atomic_cas_u64(p: *mut u64, expected: u64, desired: u64) -> u64;
     @effects()
+    @neverPanics
     fn ceesafe_atomic_add_u64(p: *mut u64, v: u64) -> u64;
     @effects()
+    @neverPanics
     fn ceesafe_atomic_load_u32(p: *mut u32) -> u32;
     @effects()
+    @neverPanics
     fn ceesafe_atomic_store_u32(p: *mut u32, v: u32);
     @effects()
+    @neverPanics
     fn ceesafe_atomic_swap_u32(p: *mut u32, v: u32) -> u32;
     @effects()
+    @neverPanics
     fn ceesafe_atomic_cas_u32(p: *mut u32, expected: u32, desired: u32) -> u32;
     @effects()
+    @neverPanics
     fn ceesafe_atomic_add_u32(p: *mut u32, v: u32) -> u32;
     @effects()
+    @neverPanics
     fn ceesafe_atomic_load_u8(p: *mut u8) -> u8;
     @effects()
+    @neverPanics
     fn ceesafe_atomic_store_u8(p: *mut u8, v: u8);
     @effects()
+    @neverPanics
     fn ceesafe_atomic_swap_u8(p: *mut u8, v: u8) -> u8;
     @effects()
+    @neverPanics
     fn ceesafe_atomic_cas_u8(p: *mut u8, expected: u8, desired: u8) -> u8;
     @effects()
+    @neverPanics
     fn ceesafe_atomic_load_ord_u8(p: *mut u8, order: i32) -> u8;
     @effects()
+    @neverPanics
     fn ceesafe_atomic_store_ord_u8(p: *mut u8, v: u8, order: i32);
     @effects()
+    @neverPanics
     fn ceesafe_atomic_load_ord_u64(p: *mut u64, order: i32) -> u64;
     @effects()
+    @neverPanics
     fn ceesafe_atomic_store_ord_u64(p: *mut u64, v: u64, order: i32);
     @effects()
+    @neverPanics
     fn ceesafe_atomic_swap_ord_u64(p: *mut u64, v: u64, order: i32) -> u64;
     @effects()
+    @neverPanics
     fn ceesafe_atomic_cas_ord_u64(p: *mut u64, expected: u64, desired: u64, order: i32) -> u64;
     @effects()
+    @neverPanics
     fn ceesafe_atomic_add_ord_u64(p: *mut u64, v: u64, order: i32) -> u64;
     @effects()
+    @neverPanics
     fn ceesafe_atomic_load_ord_u32(p: *mut u32, order: i32) -> u32;
     @effects()
+    @neverPanics
     fn ceesafe_atomic_store_ord_u32(p: *mut u32, v: u32, order: i32);
     @effects()
+    @neverPanics
     fn ceesafe_atomic_swap_ord_u32(p: *mut u32, v: u32, order: i32) -> u32;
     @effects()
+    @neverPanics
     fn ceesafe_atomic_cas_ord_u32(p: *mut u32, expected: u32, desired: u32, order: i32) -> u32;
     @effects()
+    @neverPanics
     fn ceesafe_atomic_add_ord_u32(p: *mut u32, v: u32, order: i32) -> u32;
     @effects()
+    @neverPanics
     fn ceesafe_atomic_or_u64(p: *mut u64, v: u64) -> u64;
     @effects()
+    @neverPanics
     fn ceesafe_atomic_or_ord_u64(p: *mut u64, v: u64, order: i32) -> u64;
     @effects()
+    @neverPanics
     fn ceesafe_atomic_or_u32(p: *mut u32, v: u32) -> u32;
     @effects()
+    @neverPanics
     fn ceesafe_atomic_or_ord_u32(p: *mut u32, v: u32, order: i32) -> u32;
     @effects()
+    @neverPanics
     fn ceesafe_atomic_and_u64(p: *mut u64, v: u64) -> u64;
     @effects()
+    @neverPanics
     fn ceesafe_atomic_and_ord_u64(p: *mut u64, v: u64, order: i32) -> u64;
     @effects()
+    @neverPanics
     fn ceesafe_atomic_and_u32(p: *mut u32, v: u32) -> u32;
     @effects()
+    @neverPanics
     fn ceesafe_atomic_and_ord_u32(p: *mut u32, v: u32, order: i32) -> u32;
 }
 
@@ -114,23 +148,29 @@ public struct AtomicU64 {
     private value: u64;
 
     /// A new atomic holding `value`.
+    @neverPanics
     public fn create(value: u64) -> AtomicU64 => AtomicU64 { value: value };
 
     /// The same as create, in a static's initialiser (type-system.md §39.4): `static N: AtomicU64 = AtomicU64.constant(0);`.
     @constant
+    @neverPanics
     public fn constant(value: u64) -> AtomicU64 => AtomicU64 { value: value };
 
     /// Safety: the runtime accesses `value` only atomically, and safe code reaches it only through these methods.
+    @neverPanics
     public fn load(borrow this) -> u64 => unsafe { ceesafe_atomic_load_u64(this.cell()) };
 
     /// Safety: as load.
+    @neverPanics
     public fn store(borrow this, value: u64) { unsafe { ceesafe_atomic_store_u64(this.cell(), value); } }
 
     /// Safety: as load.
+    @neverPanics
     public fn swap(borrow this, value: u64) -> u64 => unsafe { ceesafe_atomic_swap_u64(this.cell(), value) };
 
     /// Ok(the old value) if it was `expected` and is now `desired`; else Err(the value it has).
     /// Safety: as load.
+    @neverPanics
     public fn compareExchange(borrow this, expected: u64, desired: u64) -> Result<u64, u64> {
         let old = unsafe { ceesafe_atomic_cas_u64(this.cell(), expected, desired) };
         if (old == expected) {
@@ -141,39 +181,47 @@ public struct AtomicU64 {
 
     /// Adds, wrapping; returns the old value.
     /// Safety: as load.
+    @neverPanics
     public fn fetchAdd(borrow this, value: u64) -> u64 => unsafe { ceesafe_atomic_add_u64(this.cell(), value) };
 
     /// Subtracts, wrapping; returns the old value.
     /// Safety: as load.
+    @neverPanics
     public fn fetchSub(borrow this, value: u64) -> u64 =>
         unsafe { ceesafe_atomic_add_u64(this.cell(), 0u64.wrappingSub(value)) };
 
     /// Sets the bits of `value`; the value before (ADR 0041).
     /// Safety: as load.
+    @neverPanics
     public fn fetchOr(borrow this, value: u64) -> u64 => unsafe { ceesafe_atomic_or_u64(this.cell(), value) };
 
     /// Keeps only the bits of `value`; the value before (ADR 0041).
     /// Safety: as load.
+    @neverPanics
     public fn fetchAnd(borrow this, value: u64) -> u64 => unsafe { ceesafe_atomic_and_u64(this.cell(), value) };
 
     /// load, with an ordering (ADR 0021).
     /// Safety: as load.
+    @neverPanics
     public fn loadWith(borrow this, order: LoadOrdering) -> u64 =>
         unsafe { ceesafe_atomic_load_ord_u64(this.cell(), loadCode(order)) };
 
     /// store, with an ordering.
     /// Safety: as load.
+    @neverPanics
     public fn storeWith(borrow this, value: u64, order: StoreOrdering) {
         unsafe { ceesafe_atomic_store_ord_u64(this.cell(), value, storeCode(order)); }
     }
 
     /// swap, with an ordering.
     /// Safety: as load.
+    @neverPanics
     public fn swapWith(borrow this, value: u64, order: Ordering) -> u64 =>
         unsafe { ceesafe_atomic_swap_ord_u64(this.cell(), value, code(order)) };
 
     /// compareExchange, with an ordering; a failure orders as Ordering says.
     /// Safety: as load.
+    @neverPanics
     public fn compareExchangeWith(borrow this, expected: u64, desired: u64, order: Ordering) -> Result<u64, u64> {
         let old = unsafe { ceesafe_atomic_cas_ord_u64(this.cell(), expected, desired, code(order)) };
         if (old == expected) {
@@ -184,21 +232,25 @@ public struct AtomicU64 {
 
     /// fetchAdd, with an ordering.
     /// Safety: as load.
+    @neverPanics
     public fn fetchAddWith(borrow this, value: u64, order: Ordering) -> u64 =>
         unsafe { ceesafe_atomic_add_ord_u64(this.cell(), value, code(order)) };
 
     /// fetchSub, with an ordering.
     /// Safety: as load.
+    @neverPanics
     public fn fetchSubWith(borrow this, value: u64, order: Ordering) -> u64 =>
         unsafe { ceesafe_atomic_add_ord_u64(this.cell(), 0u64.wrappingSub(value), code(order)) };
 
     /// fetchOr, with an ordering.
     /// Safety: as load.
+    @neverPanics
     public fn fetchOrWith(borrow this, value: u64, order: Ordering) -> u64 =>
         unsafe { ceesafe_atomic_or_ord_u64(this.cell(), value, code(order)) };
 
     /// fetchAnd, with an ordering.
     /// Safety: as load.
+    @neverPanics
     public fn fetchAndWith(borrow this, value: u64, order: Ordering) -> u64 =>
         unsafe { ceesafe_atomic_and_ord_u64(this.cell(), value, code(order)) };
 
@@ -212,22 +264,28 @@ public struct AtomicU32 {
     private value: u32;
 
     /// A new atomic holding `value`.
+    @neverPanics
     public fn create(value: u32) -> AtomicU32 => AtomicU32 { value: value };
 
     /// The same as create, in a static's initialiser (type-system.md §39.4): `static N: AtomicU32 = AtomicU32.constant(0);`.
     @constant
+    @neverPanics
     public fn constant(value: u32) -> AtomicU32 => AtomicU32 { value: value };
 
     /// Safety: as AtomicU64.load.
+    @neverPanics
     public fn load(borrow this) -> u32 => unsafe { ceesafe_atomic_load_u32(this.cell()) };
 
     /// Safety: as AtomicU64.load.
+    @neverPanics
     public fn store(borrow this, value: u32) { unsafe { ceesafe_atomic_store_u32(this.cell(), value); } }
 
     /// Safety: as AtomicU64.load.
+    @neverPanics
     public fn swap(borrow this, value: u32) -> u32 => unsafe { ceesafe_atomic_swap_u32(this.cell(), value) };
 
     /// Safety: as AtomicU64.load.
+    @neverPanics
     public fn compareExchange(borrow this, expected: u32, desired: u32) -> Result<u32, u32> {
         let old = unsafe { ceesafe_atomic_cas_u32(this.cell(), expected, desired) };
         if (old == expected) {
@@ -237,38 +295,46 @@ public struct AtomicU32 {
     }
 
     /// Safety: as AtomicU64.load.
+    @neverPanics
     public fn fetchAdd(borrow this, value: u32) -> u32 => unsafe { ceesafe_atomic_add_u32(this.cell(), value) };
 
     /// Safety: as AtomicU64.load.
+    @neverPanics
     public fn fetchSub(borrow this, value: u32) -> u32 =>
         unsafe { ceesafe_atomic_add_u32(this.cell(), 0u32.wrappingSub(value)) };
 
     /// Sets the bits of `value`; the value before (ADR 0041).
     /// Safety: as load.
+    @neverPanics
     public fn fetchOr(borrow this, value: u32) -> u32 => unsafe { ceesafe_atomic_or_u32(this.cell(), value) };
 
     /// Keeps only the bits of `value`; the value before (ADR 0041).
     /// Safety: as load.
+    @neverPanics
     public fn fetchAnd(borrow this, value: u32) -> u32 => unsafe { ceesafe_atomic_and_u32(this.cell(), value) };
 
     /// load, with an ordering (ADR 0021).
     /// Safety: as load.
+    @neverPanics
     public fn loadWith(borrow this, order: LoadOrdering) -> u32 =>
         unsafe { ceesafe_atomic_load_ord_u32(this.cell(), loadCode(order)) };
 
     /// store, with an ordering.
     /// Safety: as load.
+    @neverPanics
     public fn storeWith(borrow this, value: u32, order: StoreOrdering) {
         unsafe { ceesafe_atomic_store_ord_u32(this.cell(), value, storeCode(order)); }
     }
 
     /// swap, with an ordering.
     /// Safety: as load.
+    @neverPanics
     public fn swapWith(borrow this, value: u32, order: Ordering) -> u32 =>
         unsafe { ceesafe_atomic_swap_ord_u32(this.cell(), value, code(order)) };
 
     /// compareExchange, with an ordering; a failure orders as Ordering says.
     /// Safety: as load.
+    @neverPanics
     public fn compareExchangeWith(borrow this, expected: u32, desired: u32, order: Ordering) -> Result<u32, u32> {
         let old = unsafe { ceesafe_atomic_cas_ord_u32(this.cell(), expected, desired, code(order)) };
         if (old == expected) {
@@ -279,21 +345,25 @@ public struct AtomicU32 {
 
     /// fetchAdd, with an ordering.
     /// Safety: as load.
+    @neverPanics
     public fn fetchAddWith(borrow this, value: u32, order: Ordering) -> u32 =>
         unsafe { ceesafe_atomic_add_ord_u32(this.cell(), value, code(order)) };
 
     /// fetchSub, with an ordering.
     /// Safety: as load.
+    @neverPanics
     public fn fetchSubWith(borrow this, value: u32, order: Ordering) -> u32 =>
         unsafe { ceesafe_atomic_add_ord_u32(this.cell(), 0u32.wrappingSub(value), code(order)) };
 
     /// fetchOr, with an ordering.
     /// Safety: as load.
+    @neverPanics
     public fn fetchOrWith(borrow this, value: u32, order: Ordering) -> u32 =>
         unsafe { ceesafe_atomic_or_ord_u32(this.cell(), value, code(order)) };
 
     /// fetchAnd, with an ordering.
     /// Safety: as load.
+    @neverPanics
     public fn fetchAndWith(borrow this, value: u32, order: Ordering) -> u32 =>
         unsafe { ceesafe_atomic_and_ord_u32(this.cell(), value, code(order)) };
 
@@ -308,22 +378,28 @@ public struct AtomicU8 {
     private value: u8;
 
     /// A new atomic holding `value`.
+    @neverPanics
     public fn create(value: u8) -> AtomicU8 => AtomicU8 { value: value };
 
     /// The same as create, in a static's initialiser (type-system.md §39.4).
     @constant
+    @neverPanics
     public fn constant(value: u8) -> AtomicU8 => AtomicU8 { value: value };
 
     /// Safety: as AtomicU64.load.
+    @neverPanics
     public fn load(borrow this) -> u8 => unsafe { ceesafe_atomic_load_u8(this.cell()) };
 
     /// Safety: as AtomicU64.load.
+    @neverPanics
     public fn store(borrow this, value: u8) { unsafe { ceesafe_atomic_store_u8(this.cell(), value); } }
 
     /// Safety: as AtomicU64.load.
+    @neverPanics
     public fn swap(borrow this, value: u8) -> u8 => unsafe { ceesafe_atomic_swap_u8(this.cell(), value) };
 
     /// Safety: as AtomicU64.load.
+    @neverPanics
     public fn compareExchange(borrow this, expected: u8, desired: u8) -> Result<u8, u8> {
         let old = unsafe { ceesafe_atomic_cas_u8(this.cell(), expected, desired) };
         if (old == expected) {
@@ -334,11 +410,13 @@ public struct AtomicU8 {
 
     /// load, with an ordering (ADR 0021).
     /// Safety: as load.
+    @neverPanics
     public fn loadWith(borrow this, order: LoadOrdering) -> u8 =>
         unsafe { ceesafe_atomic_load_ord_u8(this.cell(), loadCode(order)) };
 
     /// store, with an ordering.
     /// Safety: as load.
+    @neverPanics
     public fn storeWith(borrow this, value: u8, order: StoreOrdering) {
         unsafe { ceesafe_atomic_store_ord_u8(this.cell(), value, storeCode(order)); }
     }
@@ -353,22 +431,28 @@ public struct AtomicUSize {
     private inner: AtomicU64;
 
     /// A new atomic holding `value`.
+    @neverPanics
     public fn create(value: usize) -> AtomicUSize => AtomicUSize { inner: AtomicU64.create(value as u64) };
 
     /// The same as create, in a static's initialiser (type-system.md §39.4).
     @constant
+    @neverPanics
     public fn constant(value: usize) -> AtomicUSize => AtomicUSize { inner: AtomicU64.constant(value as u64) };
 
     /// The value, sequentially consistent.
+    @neverPanics
     public fn load(borrow this) -> usize => truncate<usize>(this.inner.load());
 
     /// Stores `value`, sequentially consistent.
+    @neverPanics
     public fn store(borrow this, value: usize) { this.inner.store(value as u64); }
 
     /// Stores `value` and returns the old value, sequentially consistent.
+    @neverPanics
     public fn swap(borrow this, value: usize) -> usize => truncate<usize>(this.inner.swap(value as u64));
 
     /// Ok(the old value) if it was `expected` and is now `desired`; else Err(the value it has).
+    @neverPanics
     public fn compareExchange(borrow this, expected: usize, desired: usize) -> Result<usize, usize> {
         match (this.inner.compareExchange(expected as u64, desired as u64)) {
             Ok(old) => { return Ok(truncate<usize>(old)); }
@@ -377,28 +461,36 @@ public struct AtomicUSize {
     }
 
     /// Adds, wrapping; returns the old value.
+    @neverPanics
     public fn fetchAdd(borrow this, value: usize) -> usize => truncate<usize>(this.inner.fetchAdd(value as u64));
 
     /// Subtracts, wrapping; returns the old value.
+    @neverPanics
     public fn fetchSub(borrow this, value: usize) -> usize => truncate<usize>(this.inner.fetchSub(value as u64));
 
     /// As fetchOr.
+    @neverPanics
     public fn fetchOr(borrow this, value: usize) -> usize => truncate<usize>(this.inner.fetchOr(value as u64));
 
     /// As fetchAnd.
+    @neverPanics
     public fn fetchAnd(borrow this, value: usize) -> usize => truncate<usize>(this.inner.fetchAnd(value as u64));
 
     /// As load, with `order`.
+    @neverPanics
     public fn loadWith(borrow this, order: LoadOrdering) -> usize => truncate<usize>(this.inner.loadWith(order));
 
     /// As store, with `order`.
+    @neverPanics
     public fn storeWith(borrow this, value: usize, order: StoreOrdering) { this.inner.storeWith(value as u64, order); }
 
     /// As swap, with `order`.
+    @neverPanics
     public fn swapWith(borrow this, value: usize, order: Ordering) -> usize =>
         truncate<usize>(this.inner.swapWith(value as u64, order));
 
     /// As compareExchange, with `order` (a failure orders as a load, §38.3).
+    @neverPanics
     public fn compareExchangeWith(
         borrow this,
         expected: usize,
@@ -412,18 +504,22 @@ public struct AtomicUSize {
     }
 
     /// As fetchAdd, with `order`.
+    @neverPanics
     public fn fetchAddWith(borrow this, value: usize, order: Ordering) -> usize =>
         truncate<usize>(this.inner.fetchAddWith(value as u64, order));
 
     /// As fetchSub, with `order`.
+    @neverPanics
     public fn fetchSubWith(borrow this, value: usize, order: Ordering) -> usize =>
         truncate<usize>(this.inner.fetchSubWith(value as u64, order));
 
     /// As fetchOrWith.
+    @neverPanics
     public fn fetchOrWith(borrow this, value: usize, order: Ordering) -> usize =>
         truncate<usize>(this.inner.fetchOrWith(value as u64, order));
 
     /// As fetchAndWith.
+    @neverPanics
     public fn fetchAndWith(borrow this, value: usize, order: Ordering) -> usize =>
         truncate<usize>(this.inner.fetchAndWith(value as u64, order));
 }
@@ -435,22 +531,28 @@ public struct AtomicBool {
     private inner: AtomicU32;
 
     /// A new atomic holding `value`.
+    @neverPanics
     public fn create(value: bool) -> AtomicBool => AtomicBool { inner: AtomicU32.create(if (value) 1 else 0) };
 
     /// The same as create, in a static's initialiser (type-system.md §39.4).
     @constant
+    @neverPanics
     public fn constant(value: bool) -> AtomicBool => AtomicBool { inner: AtomicU32.constant(value as u32) };
 
     /// The value, sequentially consistent.
+    @neverPanics
     public fn load(borrow this) -> bool => this.inner.load() != 0;
 
     /// Stores `value`, sequentially consistent.
+    @neverPanics
     public fn store(borrow this, value: bool) { this.inner.store(if (value) 1 else 0); }
 
     /// Stores `value` and returns the old value, sequentially consistent.
+    @neverPanics
     public fn swap(borrow this, value: bool) -> bool => this.inner.swap(if (value) 1 else 0) != 0;
 
     /// Ok(the old value) if it was `expected` and is now `desired`; else Err(the value it has).
+    @neverPanics
     public fn compareExchange(borrow this, expected: bool, desired: bool) -> Result<bool, bool> {
         match (this.inner.compareExchange(if (expected) 1 else 0, if (desired) 1 else 0)) {
             Ok(old) => { return Ok(old != 0); }
@@ -459,18 +561,22 @@ public struct AtomicBool {
     }
 
     /// As load, with `order`.
+    @neverPanics
     public fn loadWith(borrow this, order: LoadOrdering) -> bool => this.inner.loadWith(order) != 0;
 
     /// As store, with `order`.
+    @neverPanics
     public fn storeWith(borrow this, value: bool, order: StoreOrdering) {
         this.inner.storeWith(if (value) 1 else 0, order);
     }
 
     /// As swap, with `order`.
+    @neverPanics
     public fn swapWith(borrow this, value: bool, order: Ordering) -> bool =>
         this.inner.swapWith(if (value) 1 else 0, order) != 0;
 
     /// As compareExchange, with `order` (a failure orders as a load, §38.3).
+    @neverPanics
     public fn compareExchangeWith(borrow this, expected: bool, desired: bool, order: Ordering) -> Result<bool, bool> {
         match (this.inner.compareExchangeWith(if (expected) 1 else 0, if (desired) 1 else 0, order)) {
             Ok(old) => { return Ok(old != 0); }

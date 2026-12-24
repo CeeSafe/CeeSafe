@@ -10,6 +10,14 @@
 // arguments. What it does through a type parameter (an interface's method, dropping a `T`) belongs to the
 // instantiation, so a call of a function that has the attribute looks through its instance with `edgesOnly`: its own
 // operations are taken as shown, and only the calls and drops are followed.
+//
+// A type can carry the bound (§36.3, §37.3): a function type, whose values are closures and named functions, and an
+// interface's method, whose impls have it. Calls through a value or `dyn` then need no more. So each such value and
+// impl is held to it where it is made, and in every instance too, for what its type arguments bring: the caller of one
+// does not know which it calls.
+//
+// A claim, `@neverPanics(trusted)` (ADR 0439 §2.5), is not held to anything. Its callers take it as shown in the same
+// way, so what its type arguments bring is still looked at.
 
 fn panicViolation() -> u32 => 374;
 
@@ -61,9 +69,24 @@ struct PanicNode {
     function: u32; // the HIR function
     nir: u32;      // the NIR function
     edgesOnly: bool;
+    naming: bool; // a function given where a type has the bound: one operation, the call it leads to, made with it
     ops: Vector<PanicOp>;
     distance: u32; // the steps to an operation that may panic, or none: it cannot
     witness: u32;  // the operation the shortest way starts with
+}
+
+/// Something held to the bound: a function that has it, an instance that has it from a type (`edges`), or a named
+/// function given where a type has it (`target`, in `function`). `node` is its PanicNode, once made.
+struct PanicRoot {
+    function: u32;
+    package: u32;
+    edges: bool;
+    target: u32;
+    typ: u32;      // with `target`: the type it is given as, or none for an adopted method
+    adoption: u32; // the adopted method (Checker.adopted) that `target` is, or none
+    file: u32;     // where to report it, or none for each operation's own place in `function`
+    span: Span;
+    node: u32;
 }
 
 /// What dropping a value of a type runs.
@@ -97,11 +120,124 @@ fn panicPackage(c: borrow Checker, function: u32) -> u32 {
     return c.filePackage[file as usize];
 }
 
+/// Whether a call through a value of the function or closure type `typ` cannot panic (§36.3).
+fn typeNeverPanics(c: borrow Checker, typ: u32) -> bool {
+    let callable = if (c.types.isClosure(typ)) c.types.info(typ).pointee else typ;
+    return (c.types.is(callable, TypeKind.Function) || c.types.is(callable, TypeKind.FunctionPointer) ||
+        c.types.is(callable, TypeKind.Closure)) && (c.types.info(callable).effects & neverPanicsFlag()) != 0;
+}
+
+/// Whether the instance `function` has the bound from a type, so that what its type arguments bring is looked at here:
+/// a call through the type does not lead to it.
+fn isPromisedInstance(c: borrow Checker, function: u32) -> bool {
+    let f = borrow c.hir.functions[function as usize];
+    return f.neverPanicsByType && !f.isDynMethod && functionIsInstantiation(c, function) &&
+        !functionIsGeneric(c, function) && f.asyncInstanceOf == none();
+}
+
+/// Where an instance was made, or else first called: its own, its type's, or for a closure that of the function it is
+/// written in. The file is none if nothing says.
+fn instancePlace(c: borrow Checker, function: u32) -> (u32, Span) {
+    var at = function;
+    while (at != none()) {
+        let f = borrow c.hir.functions[at as usize];
+        if (f.siteFile != none()) {
+            return (f.siteFile, Span { start: f.siteStart, end: f.siteEnd });
+        }
+        if (f.callFile != none()) {
+            return (f.callFile, Span { start: f.callStart, end: f.callEnd });
+        }
+        for (place in c.instancePlaces.view()) {
+            if (place.typ == f.owner && f.owner != none()) {
+                return (place.file, place.span);
+            }
+        }
+        at = if (f.isClosure) f.writtenIn else none();
+    }
+    return (none(), Span { start: 0, end: 0 });
+}
+
+fn isProgramFile(c: borrow Checker, file: u32) -> bool =>
+    file != none() && (file as usize) < c.fileIsLibrary.length && !c.fileIsLibrary[file as usize];
+
+/// Where the program, not the library, declares a type that is in `typ`: the type itself, a closure, or a type
+/// argument of one. The file is none if everything in it is the library's or built in.
+fn declaredByProgram(c: borrow Checker, typ: u32) -> (u32, Span) {
+    let nowhere = Span { start: 0, end: 0 };
+    if (typ == none()) {
+        return (none(), nowhere);
+    }
+    let info = c.types.info(typ);
+    var item = none();
+    var file = none();
+    var arguments = emptyRange();
+    if (info.structDef != none()) {
+        let s = borrow c.types.structs[info.structDef as usize];
+        if (s.closureFunction != none()) {
+            let closure = borrow c.hir.functions[s.closureFunction as usize];
+            if (isProgramFile(c, closure.file) && closure.body != none()) {
+                return (closure.file, c.hir.stmtSpans[closure.body as usize]);
+            }
+        }
+        item = s.item;
+        file = s.file;
+        arguments = s.typeArguments;
+    } else if (info.enumDef != none()) {
+        let e = borrow c.types.enums[info.enumDef as usize];
+        item = e.item;
+        file = e.file;
+        arguments = e.typeArguments;
+        for (part in [e.optionType, e.resultOk, e.resultErr]) {
+            let (found, span) = declaredByProgram(c, part);
+            if (found != none()) {
+                return (found, span);
+            }
+        }
+    }
+    if (item != none() && isProgramFile(c, file)) {
+        let ident = c.front.ast.idents[c.front.ast.items[item as usize].name as usize];
+        return (file, Span { start: ident.start, end: ident.end });
+    }
+    for (k in 0..arguments.count) {
+        let (found, span) = declaredByProgram(c, c.types.listAt(arguments, k));
+        if (found != none()) {
+            return (found, span);
+        }
+    }
+    for (part in [info.pointee, info.element]) {
+        let (found, span) = declaredByProgram(c, part);
+        if (found != none()) {
+            return (found, span);
+        }
+    }
+    return (none(), nowhere);
+}
+
+/// Where an instance that has the bound from a type is reported: where it was made, unless that is in the library,
+/// whose own findings are not shown. Then where the program declares what its type arguments bring.
+fn promisePlace(c: borrow Checker, function: u32) -> (u32, Span) {
+    let (made, madeSpan) = instancePlace(c, function);
+    if (isProgramFile(c, made)) {
+        return (made, madeSpan);
+    }
+    let environment = c.hir.functions[function as usize].environment;
+    for (k in 0..environment.count) {
+        let (file, span) = declaredByProgram(c, c.envPairs[(environment.start + k) as usize].typ);
+        if (file != none()) {
+            return (file, span);
+        }
+    }
+    return (made, madeSpan);
+}
+
 /// Whether `function` is held to its `@neverPanics` in this check: each package's own functions where their bodies
 /// are checked, once for a generic one; the library's where `--library-diagnostics` asks (ADR 0439 §3).
 fn isHeldToNeverPanics(c: borrow Checker, function: u32) -> bool {
     let f = borrow c.hir.functions[function as usize];
-    return f.neverPanics && !isExternFunction(c, function) && !functionIsInstantiation(c, function) &&
+    return f.neverPanics && !claimsNeverPanics(
+        c,
+        f.syntax,
+    ) && !isExternFunction(c, function) && !functionIsInstantiation(c, function) &&
         f.asyncInstanceOf == none() && (!f.library || c.libraryBounds) && !comesFromRecord(c, f.file);
 }
 
@@ -111,12 +247,16 @@ fn comesFromRecord(c: borrow Checker, file: u32) -> bool =>
     file != none() && (file as usize) < c.fileFromRecord.length && c.fileFromRecord[file as usize];
 
 fn checkNeverPanics(c: borrow mut Checker, n: borrow NirProgram) -> Result<void, AllocError> {
-    var roots = Vector<u32>.create();
+    var roots = Vector<PanicRoot>.create();
     for (function in n.functions.view()) {
         if (isHeldToNeverPanics(c, function.source)) {
-            roots.push(function.source)?;
+            roots.push(panicRoot(c, function.source, false))?;
+        } else if (isPromisedInstance(c, function.source)) {
+            roots.push(panicRoot(c, function.source, true))?;
         }
     }
+    namedRoots(c, n, mut roots)?;
+    adoptedRoots(c, mut roots)?;
     if (roots.length == 0) {
         return Ok(); // the common case: nothing asks, nothing is analysed
     }
@@ -146,9 +286,8 @@ fn checkNeverPanics(c: borrow mut Checker, n: borrow NirProgram) -> Result<void,
     }
     var packages = Vector<u32>.create();
     for (root in roots.view()) {
-        let package = panicPackage(c, root);
-        if (!containsU32(packages, package)) {
-            packages.push(package)?;
+        if (!containsU32(packages, root.package)) {
+            packages.push(root.package)?;
         }
     }
     for (package in packages.view()) {
@@ -158,25 +297,132 @@ fn checkNeverPanics(c: borrow mut Checker, n: borrow NirProgram) -> Result<void,
         p.edgeNodes.clear();
         growTo(mut p.wholeNodes, c.hir.functions.length, none())?;
         growTo(mut p.edgeNodes, c.hir.functions.length, none())?;
-        for (root in roots.view()) {
-            if (panicPackage(c, root) == package) {
-                let _ = panicNode(c, n, mut p, root, false)?;
+        for (r in 0..roots.length) {
+            if (roots[r].package == package) {
+                let node = if (roots[r].target != none()) namingNode(c, n, mut p, roots[r])?
+                    else panicNode(c, n, mut p, roots[r].function, roots[r].edges)?;
+                roots[r].node = node;
             }
         }
         var at: usize = 0;
         while (at < p.nodes.length) {
-            let ops = nodeOperations(c, n, mut e, mut p, at)?; // may add nodes
-            p.nodes[at].ops = ops;
+            if (!p.nodes[at].naming) {
+                let ops = nodeOperations(c, n, mut e, mut p, at)?; // may add nodes
+                p.nodes[at].ops = ops;
+            }
             at += 1;
         }
         measurePanics(mut p);
         for (root in roots.view()) {
-            if (panicPackage(c, root) == package) {
-                reportPanics(c, n, p, p.wholeNodes[root as usize])?;
+            if (root.package == package && root.node != none()) {
+                reportPanics(c, n, p, root)?;
             }
         }
     }
     return Ok();
+}
+
+/// `function` as something held to the bound. An instance is reported where it was made, by that package: what is
+/// wrong is the type it was given.
+fn panicRoot(c: borrow Checker, function: u32, instance: bool) -> PanicRoot {
+    let (file, span) = if (instance) promisePlace(c, function) else instancePlace(c, none());
+    let package = if (file == none()) panicPackage(c, function)
+        else if (c.fileIsLibrary[file as usize]) none() - 1
+        else c.filePackage[file as usize];
+    return PanicRoot {
+        function: function,
+        package: package,
+        edges: instance,
+        target: none(),
+        typ: none(),
+        adoption: none(),
+        file: file,
+        span: span,
+        node: none(),
+    };
+}
+
+/// Each named function given where a type has the bound (§36.3): a closure is held to it as a function, and its own
+/// body is where it is reported.
+fn namedRoots(
+    c: borrow Checker,
+    n: borrow NirProgram,
+    roots: borrow mut Vector<PanicRoot>,
+) -> Result<void, AllocError> {
+    var any = false;
+    for (r in 0..n.rvalues.length) {
+        any = any || namedTarget(c, n, truncate<u32>(r)) != none();
+    }
+    if (!any) {
+        return Ok();
+    }
+    for (function in n.functions.view()) {
+        let source = function.source;
+        let instance = functionIsInstantiation(c, source) && !functionIsGeneric(c, source);
+        if (c.hir.functions[source as usize].asyncInstanceOf != none() ||
+            (!instance && c.hir.functions[source as usize].library && !c.libraryBounds)) {
+            continue;
+        }
+        for (block in function.blocks.view()) {
+            for (s in block.statements.view()) {
+                let value = match (n.statements[s as usize]) {
+                    NirStatement.Assign(_, v) => v,
+                    NirStatement.Eval(v) => v,
+                    _ => none(),
+                };
+                let target = if (value != none()) namedTarget(c, n, value) else none();
+                if (target != none()) {
+                    var root = panicRoot(c, source, instance);
+                    root.target = target;
+                    root.typ = n.rvalueTypes[value as usize];
+                    if (root.file == none()) {
+                        root.file = c.hir.functions[source as usize].file;
+                        root.span = n.statementSpans[s as usize];
+                    }
+                    roots.push(root)?;
+                }
+            }
+        }
+    }
+    return Ok();
+}
+
+/// The named function an rvalue is the address of, if its type has the bound; else none.
+fn namedTarget(c: borrow Checker, n: borrow NirProgram, rvalue: u32) -> u32 => match (n.rvalues[rvalue as usize]) {
+    NirRvalue.FunctionAddress(f) =>
+        if (!c.hir.functions[f as usize].isClosure && typeNeverPanics(c, n.rvalueTypes[rvalue as usize])) f else none(),
+    _ => none(),
+};
+
+/// The node of a root with a `target`: the one operation of calling it.
+fn namingNode(
+    c: borrow Checker,
+    n: borrow NirProgram,
+    p: borrow mut PanicCheck,
+    root: PanicRoot,
+) -> Result<u32, AllocError> {
+    let node = p.nodes.length;
+    p.nodes.push(PanicNode {
+        function: root.function,
+        nir: p.nirOf[root.function as usize],
+        edgesOnly: root.edges,
+        naming: true,
+        ops: Vector<PanicOp>.create(),
+        distance: none(),
+        witness: none(),
+    })?;
+    var ops = Vector<PanicOp>.create();
+    callPanics(c, n, p, node, root.target, root.span, mut ops)?;
+    let target = borrow c.hir.functions[root.target as usize];
+    for (index in target.effectsOfParameters.view()) {
+        // What it calls is its caller's to know (§32.5), and a call through the type does not.
+        let typ = c.hir.locals[target.parameters[index as usize] as usize].typ;
+        if (!typeNeverPanics(c, typ)) {
+            ops.push(panicOp(mayCallClosure(), typ, none(), none(), root.span))?;
+        }
+    }
+    p.nodes[node].ops = ops;
+    return Ok(truncate<u32>(node));
 }
 
 /// The node of `function`, made if it is new; none if its body is not in this check.
@@ -205,6 +451,7 @@ fn panicNode(
         function: function,
         nir: nir,
         edgesOnly: edgesOnly,
+        naming: false,
         ops: Vector<PanicOp>.create(),
         distance: none(),
         witness: none(),
@@ -237,6 +484,7 @@ fn nodeOperations(
         asciiBoundaries(c, n, k, mut p.checks)?;
         p.analysed[k as usize] = true;
     }
+    let derived = isDerived(c, p.nodes[at].function); // each `!` it has is after its own null test
     var out = Vector<PanicOp>.create();
     if (!edgesOnly) {
         enumsFromC(c, p.nodes[at].function, mut out)?;
@@ -257,6 +505,7 @@ fn nodeOperations(
                     continue; // `o ?? x`'s own unwrap, after its null test
                 }
                 let kind = match (reason) {
+                    NirPanicKind.UnwrapNull if (derived) => { continue; }
                     NirPanicKind.Unwrap => mayUnwrap(),
                     NirPanicKind.UnwrapNull => mayUnwrapNull(),
                     NirPanicKind.OutOfMemory => mayRunOut(),
@@ -434,7 +683,15 @@ fn callPanics(
         return Ok();
     }
     if (f.isDynMethod) {
-        if (!edgesOnly) {
+        // In an instance too, if a type argument is what makes it `dyn`: a `dyn fn` is called as itself alone.
+        let fromArgument = edgesOnly && c.types.info(f.owner).dynInterface != none() && !isSameCall(
+            c,
+            n,
+            p,
+            at,
+            callee,
+        );
+        if (!f.neverPanics && (!edgesOnly || fromArgument)) {
             out.push(panicOp(mayCallDyn(), none(), callee, none(), span))?;
         }
         return Ok();
@@ -442,7 +699,11 @@ fn callPanics(
     if (!f.registered) {
         return Ok(); // an interface's method through a type parameter: each instantiation's own
     }
-    if (f.neverPanics) {
+    // One whose check is made at the call, an operation of its own here, adds no other (`v.remove(at)`, `cell.read()`).
+    let caller = p.nodes[at].function;
+    let checkedHere = !edgesOnly &&
+        (vectorEditingCheck(c, caller, callee) != 0 || cellAccessCheck(c, caller, callee) != 0);
+    if (f.neverPanics || checkedHere) {
         // Shown where it is declared; what an instance adds comes through its type arguments, or its async closure.
         if (functionIsInstantiation(c, callee) || functionIsGeneric(c, callee) || f.asyncInstanceOf != none()) {
             let next = panicNode(c, n, p, callee, true)?;
@@ -452,27 +713,35 @@ fn callPanics(
         }
         return Ok();
     }
-    let package = panicPackage(c, callee);
     var next = none();
-    if (package == p.package) {
-        next = panicNode(c, n, p, callee, false)?;
-    } else if (edgesOnly && package == panicPackage(c, p.nodes[at].function) && isOwnCall(c, n, p, at, callee)) {
+    if (edgesOnly && isOwnCall(c, n, p, at, callee)) {
+        // Seen by the check of the declaration, or claimed by it: what the type arguments bring is left.
         next = panicNode(c, n, p, callee, true)?;
         if (next == none()) {
-            return Ok(); // a function of the author's that is not generic: seen by the check of the declaration
+            return Ok();
         }
+    } else if (panicPackage(c, callee) == p.package || isDerived(c, callee)) {
+        next = panicNode(c, n, p, callee, false)?;
     }
     let kind = if (next == none()) mayCallOther() else callsFunction();
     return out.push(panicOp(kind, none(), callee, next, span));
 }
 
-/// Whether the call of `callee` in an `edgesOnly` node is written there, rather than reached through a type argument:
-/// the declaration's own version calls the same declaration, where a call through a type parameter is the
-/// interface's.
+/// Whether the call of `callee` in an `edgesOnly` node is written there, rather than reached through a type argument.
+/// Only an interface's method can be reached through one. For one of those the declaration's own version decides, if it
+/// is in this check: it calls the same declaration, where a call through a type parameter is the interface's. Without it
+/// the call counts as the type argument's.
 fn isOwnCall(c: borrow Checker, n: borrow NirProgram, p: borrow PanicCheck, at: usize, callee: u32) -> bool {
     if (c.hir.functions[callee as usize].isClosure) {
         return true;
     }
+    return !isInterfaceMethod(c, callee) || isSameCall(c, n, p, at, callee);
+}
+
+/// Whether the declaration's own version of the function of node `at` calls what `callee` is made from. A call through
+/// a type parameter there is of the interface's declaration, a signature alone: not the default an impl takes from it,
+/// nor its `dyn` method, though both have its syntax.
+fn isSameCall(c: borrow Checker, n: borrow NirProgram, p: borrow PanicCheck, at: usize, callee: u32) -> bool {
     let syntax = c.hir.functions[p.nodes[at].function as usize].syntax;
     let version = if (syntax == none()) none() else p.versionOf[syntax as usize];
     if (version == none()) {
@@ -482,12 +751,32 @@ fn isOwnCall(c: borrow Checker, n: borrow NirProgram, p: borrow PanicCheck, at: 
     for (block in n.functions[version as usize].blocks.view()) {
         for (s in block.statements.view()) {
             let called = calleeOf(n, s);
-            if (called != none() && c.hir.functions[called as usize].syntax == wanted) {
+            if (called == none() || c.hir.functions[called as usize].syntax != wanted) {
+                continue;
+            }
+            let through = c.hir.functions[called as usize].isDynMethod;
+            if (through == c.hir.functions[callee as usize].isDynMethod &&
+                (through || c.hir.functions[called as usize].registered)) {
                 return true;
             }
         }
     }
     return false;
+}
+
+/// Whether `function` is what a type gives an interface: its impl's method, its own that an impl adopts, or the
+/// interface's own default. For an instance (a generic method's, an async one's) what it is made from says so.
+fn isInterfaceMethod(c: borrow Checker, function: u32) -> bool {
+    var at = function;
+    if (c.hir.functions[at as usize].asyncInstanceOf != none()) {
+        at = c.hir.functions[at as usize].asyncInstanceOf;
+    }
+    let f = borrow c.hir.functions[at as usize];
+    if (f.implInterface != none() || f.inheritedDefault || isAdopted(c, at)) {
+        return true;
+    }
+    let generic = if (f.genericEntry != none()) c.genericFunctions[f.genericEntry as usize].generic else none();
+    return generic != none() && c.hir.functions[generic as usize].implInterface != none();
 }
 
 /// The closures a call gives to the callee's `@effectsOf` parameters (§32.5): a known literal's body, nothing for the
@@ -526,6 +815,9 @@ fn throughClosure(
     if (originOwn(n, e, operand)) {
         return Ok(); // the caller's
     }
+    if (typeNeverPanics(c, n.operandTypes[operand as usize])) {
+        return Ok(); // each value of it is held to it where it is made
+    }
     let literal = originLiteral(n, e, operand);
     if (literal != none()) {
         return bodyPanics(c, n, p, at, literal, span, out);
@@ -553,8 +845,7 @@ fn bodyPanics(
         }
         return Ok();
     }
-    let edgesOnly = p.nodes[at].edgesOnly && panicPackage(c, body) != p.package;
-    let next = panicNode(c, n, p, body, edgesOnly)?;
+    let next = panicNode(c, n, p, body, p.nodes[at].edgesOnly)?; // written in the function, so shown with it
     let kind = if (next == none()) mayCallOther() else runsClosure();
     return out.push(panicOp(kind, none(), body, next, span));
 }
@@ -596,7 +887,10 @@ fn builtinPanics(
             else if (function == bfVectorSetLength()) maySetLength()
             else if (function == bfIntAbs()) mayAbs()
             else if (function == bfAsyncRunWorkers()) mayRunTasks()
-            else if (function == bfCallPointer()) mayCallPointer()
+            else if (function == bfCallPointer() && !typeNeverPanics(
+                c,
+                n.operandTypes[n.at(arguments, 0) as usize],
+            )) mayCallPointer()
             else none();
     if (own != none()) {
         if (!p.nodes[at].edgesOnly) {
@@ -831,10 +1125,11 @@ fn reportPanics(
     c: borrow mut Checker,
     n: borrow NirProgram,
     p: borrow PanicCheck,
-    node: u32,
+    root: borrow PanicRoot,
 ) -> Result<void, AllocError> {
+    let node = root.node;
     let function = p.nodes[node as usize].function;
-    let file = c.hir.functions[function as usize].file;
+    let file = if (root.file != none()) root.file else c.hir.functions[function as usize].file;
     var reported = Vector<u32>.create(); // the places, so one operation that is several checks is one error
     for (op in p.nodes[node as usize].ops.view()) {
         if ((op.next != none() && p.nodes[op.next as usize].distance == none()) || containsU32(
@@ -845,8 +1140,24 @@ fn reportPanics(
         }
         reported.push(op.span.start)?;
         var message = Vector<u8>.create();
-        appendDescribedFunction(c, function, mut message)?;
-        appendText(mut message, " is @neverPanics, but this may panic: it ")?;
+        if (root.adoption != none()) {
+            appendAdoption(c, c.adopted[root.adoption as usize], mut message)?;
+            appendText(mut message, "@neverPanics")?;
+        } else if (root.target != none()) {
+            appendDescribedFunction(c, root.target, mut message)?;
+            appendText(mut message, " is used as a ")?;
+            appendQuotedType(mut message, c, root.typ)?;
+        } else if (c.hir.functions[function as usize].isClosure) {
+            appendText(mut message, "this closure's type is @neverPanics (type-system.md §36.3)")?;
+        } else {
+            appendDescribedFunction(c, function, mut message)?;
+            let byInterface = containsU32(c.neverPanicsByInterface, c.hir.functions[function as usize].syntax);
+            appendText(
+                mut message,
+                if (byInterface) " is @neverPanics, as its interface's method is" else " is @neverPanics",
+            )?;
+        }
+        appendText(mut message, ", but this may panic: it ")?;
         appendPanicOp(c, op, mut message)?;
         var last = op;
         var at = node;
@@ -872,7 +1183,8 @@ fn reportPanics(
                 message: copyBytes("this may panic".bytes())?,
             })?;
         }
-        c.front.diagnostics.errorWithNotes(panicViolation(), file, op.span.start, op.span.end, message, notes)?;
+        let place = if (root.file != none()) root.span else op.span;
+        c.front.diagnostics.errorWithNotes(panicViolation(), file, place.start, place.end, message, notes)?;
     }
     return Ok();
 }

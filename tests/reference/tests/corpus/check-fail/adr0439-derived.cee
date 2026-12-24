@@ -1,0 +1,41 @@
+// ADR 0439 step 3, type-system.md §32.6: what `@derive` writes calls what the fields' types have, so a field's own method
+// that may panic is found through it.
+
+@derive(Equal)
+struct Ratio {
+    n: u32;
+    d: u32;
+}
+
+impl HashKey<Ratio> for Ratio {
+    fn hash(borrow this, h: borrow mut Hasher) {
+        (this.n / this.d).hash(h);
+    }
+
+    fn sameAs(borrow this, other: borrow Ratio) -> bool => this.n == other.n && this.d == other.d;
+}
+
+@derive(Equal, HashKey)
+struct Scale {
+    by: Ratio;
+}
+
+@derive(Equal, HashKey)
+struct Plain {
+    by: u32;
+}
+
+@neverPanics
+fn hashes(scale: borrow Scale, h: borrow mut Hasher) {
+    scale.hash(h); // error[N0374]
+}
+
+@neverPanics
+fn hashesPlain(plain: borrow Plain, h: borrow mut Hasher) {
+    plain.hash(h);
+}
+
+@neverPanics
+fn finds(map: borrow HashMap<Scale, u32>, key: borrow Scale) -> bool => map.contains(key); // error[N0374]
+
+fn main() {}

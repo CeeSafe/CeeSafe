@@ -14,6 +14,7 @@ public interface DerivedEqual<T> {
 /// each element equal to the other's, in order. The compiler calls it for `a == b`; a program has no need to.
 public struct DerivedEqualElements<T: DerivedEqual<T>> {
     /// Whether `a` and `b` have the same length and equal elements.
+    @neverPanics
     public fn equal(a: Slice<T>, b: Slice<T>) -> bool {
         if (a.length != b.length) {
             return false;

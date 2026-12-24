@@ -1,0 +1,65 @@
+// ADR 0439 step 3, type-system.md §32.6: what `@derive` writes is looked into, whatever the package, and its `!` on an
+// optional field is after its own null test. `Any.typeId` has the attribute, so `Downcast` has it too (§43.3).
+
+@derive(Equal, HashKey, OrderKey)
+struct Name {
+    text: String;
+    part: u32;
+}
+
+@derive(Equal)
+struct Entry {
+    code: u32?;
+    name: Name?;
+}
+
+@derive(Equal, HashKey, OrderKey)
+enum Kind {
+    Plain,
+    Coded(u32, i64),
+    Named(Name),
+}
+
+@neverPanics
+fn same(a: borrow Entry, b: borrow Entry) -> bool => a == b;
+
+@neverPanics
+fn find(map: borrow HashMap<Kind, u32>, key: borrow Kind) -> u32 => match (map.get(key)) {
+    Some(n) => *n,
+    null => 0,
+};
+
+@neverPanics
+fn ordered(map: borrow OrderedMap<Kind, u32>, key: borrow Kind) -> u32 => match (map.get(key)) {
+    Some(n) => *n,
+    null => 0,
+};
+
+@neverPanics
+fn number(value: borrow dyn Any) -> u32 {
+    if (Downcast.to<u32>(value) is Some(n)) {
+        return *n;
+    }
+    return if (value.typeId() == typeId<u8>()) 1 else 0;
+}
+
+fn main() {
+    let a = Entry { code: 3, name: null };
+    let b = Entry { code: 3, name: Some(Name { text: String.from("x")!, part: 1 }) };
+    let c = same(a, a);
+    let d = same(a, b);
+    let e = same(b, b);
+    var map = HashMap<Kind, u32>.create();
+    map.put(Kind.Coded(1, -2), 5)!;
+    let f = find(map, Kind.Coded(1, -2));
+    var order = OrderedMap<Kind, u32>.create();
+    order.put(Kind.Plain, 6)!;
+    let g = ordered(order, Kind.Plain);
+    let n: u32 = 7;
+    let h = number(n);
+    let m: u8 = 1;
+    let i = number(m);
+    Console.writeLine($"{c} {d} {e} {f} {g} {h} {i}");
+}
+
+// expect-stdout: true false true 5 6 7 1

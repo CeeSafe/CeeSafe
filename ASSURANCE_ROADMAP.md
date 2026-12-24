@@ -88,6 +88,11 @@ the MCP tool, a guide paragraph.
 
 ## Phase 1: code that cannot panic
 
+**State, 2026-12-24.** ADR 0439, accepted; its four steps are built: the attribute, `get` on slices, the trusted claim with
+its place in `ceesafec audit`, the marks on lib/core and lib/std (type-system.md §32.6), function types and interface
+methods (§36.3, §37.3), and the guide's section (guide/errors.md). The gate's handler is json's `Json.parse`, in a copy
+until a release has the attribute (ADR 0439 §12, which also lists three gaps it showed).
+
 **Why.** A panic aborts the process (OD-5). Servers feel it most: Laravel's findings list "a panic stops the whole
 worker", httpserver isolates requests at a measured cost (its S3 and S17). A caller-side guarantee is cheaper than
 isolation where it can be had.

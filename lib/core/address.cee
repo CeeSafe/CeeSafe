@@ -7,9 +7,11 @@ public struct PhysAddr {
     raw: u64;
 
     /// The address whose value is `bits`.
+    @neverPanics
     public fn of(bits: u64) -> PhysAddr => PhysAddr { raw: bits };
 
     /// The address's value.
+    @neverPanics
     public fn bits(this) -> u64 => this.raw;
 
     /// The address `n` bytes further on; panics if that overflows a `u64`.
@@ -21,9 +23,11 @@ public struct VirtAddr {
     raw: u64;
 
     /// The address whose value is `bits`.
+    @neverPanics
     public fn of(bits: u64) -> VirtAddr => VirtAddr { raw: bits };
 
     /// The address's value.
+    @neverPanics
     public fn bits(this) -> u64 => this.raw;
 
     /// The address `n` bytes further on; panics if that overflows a `u64`.

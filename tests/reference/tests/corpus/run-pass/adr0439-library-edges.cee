@@ -1,0 +1,75 @@
+// ADR 0439 §5, step 2: calls of the library that panicked although nothing said so, found by reading what its
+// `@neverPanics(trusted)` claims would have to be true for. A format specification that no hole can make: a radix below 2
+// or above 36 is taken as 10, a float's width other than 32 as 64. The least number of each signed type, shown and read.
+// The expected output was written by Python (str, format, int).
+
+struct Out {
+    text: String;
+}
+
+impl TextSink for Out {
+    fn put(borrow mut this, text: StringView) {
+        this.text.append(text)!;
+    }
+}
+
+fn spec(width: u32, radix: u8) -> FormatSpec => FormatSpec.of(width, '0', 2, -1, radix, false, false, false);
+
+fn shown(magnitude: u64, negative: bool, radix: u8) {
+    var out = Out { text: String.create() };
+    Show.integer(mut out, magnitude, negative, spec(6, radix));
+    Console.writeLine(out.text);
+}
+
+fn float(bits: u64, width: u32) {
+    var out = Out { text: String.create() };
+    Show.float(mut out, bits, width, FormatSpec.plain());
+    Console.writeLine(out.text);
+}
+
+fn main() {
+    for (radix in [0u8, 1, 2, 8, 16, 36, 37, 255]) {
+        shown(35, false, radix);
+    }
+    shown(0xFFFF_FFFF_FFFF_FFFF, true, 2);
+    float(0x3FF8_0000_0000_0000, 64);
+    float(0x3FF8_0000_0000_0000, 0);
+    float(0xBFF8_0000_0000_0000, 63);
+    float(0x3FC0_0000, 32);
+    let a: i8 = -128;
+    let b: i16 = -32768;
+    let c: i32 = -2147483648;
+    let d: i64 = -9223372036854775808;
+    Console.writeLine($"{a} {b} {c} {d}");
+    Console.writeLine($"{a:x} {d:x}");
+    Console.writeLine("-9223372036854775808".parseInt<i64>() == Some(d));
+    Console.writeLine("-9223372036854775809".parseInt<i64>() == null);
+    Console.writeLine("9223372036854775808".parseInt<i64>() == null);
+    Console.writeLine("-128".parseInt<i8>() == Some(a));
+    for (radix in [0u32, 1, 37, 4294967295]) {
+        Console.writeLine(NumberParsing.parseU8Radix("1".bytes(), radix) == null);
+    }
+}
+// expect-stdout: 000035
+// expect-stdout: 000035
+// expect-stdout: 100011
+// expect-stdout: 000043
+// expect-stdout: 000023
+// expect-stdout: 00000z
+// expect-stdout: 000035
+// expect-stdout: 000035
+// expect-stdout: -1111111111111111111111111111111111111111111111111111111111111111
+// expect-stdout: 1.5
+// expect-stdout: 1.5
+// expect-stdout: -1.5
+// expect-stdout: 1.5
+// expect-stdout: -128 -32768 -2147483648 -9223372036854775808
+// expect-stdout: -80 -8000000000000000
+// expect-stdout: true
+// expect-stdout: true
+// expect-stdout: true
+// expect-stdout: true
+// expect-stdout: true
+// expect-stdout: true
+// expect-stdout: true
+// expect-stdout: true

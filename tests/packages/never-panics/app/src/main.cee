@@ -42,6 +42,56 @@ fn within(v: borrow Safe) -> u32 => dep.rankWithin(v);
 @neverPanics
 fn mayDivideWithin(v: borrow Risky) -> u32 => dep.rankWithin(v); // N0374
 
+// dep's claims: they hold for dep's own code, and not for what a type of this package brings.
+@neverPanics
+fn round(s: Slice<Safe>) -> u32 => dep.rankRound(s, 5);
+
+@neverPanics
+fn mayDivideRound(s: Slice<Risky>) -> u32 => dep.rankRound(s, 5); // N0374
+
+@neverPanics
+fn frees(s: dep.Slots<u32>) {}
+
+struct Loud {
+    n: u32;
+
+    drop {
+        Console.writeLine(100 / this.n);
+    }
+}
+
+@neverPanics
+fn freesLoud(s: dep.Slots<Loud>) {} // N0374
+
+// Types of dep's that have the bound: what this package gives them is held to it here.
+struct Even {}
+
+impl dep.Codec for Even {
+    fn size(borrow this, n: u32) -> u32 => n ^ (n & 1);
+}
+
+struct Rough {}
+
+impl dep.Codec for Rough {
+    fn size(borrow this, n: u32) -> u32 => 100 / n; // N0374
+}
+
+fn half(n: u32) -> u32 => n / 2;
+
+fn into(n: u32) -> u32 => 100 / n;
+
+@neverPanics
+fn samePoint(a: borrow dep.Point, b: borrow dep.Point) -> bool => a == b;
+
+fn types() -> u32 {
+    let good = dep.Route { handle: half };
+    let bad = dep.Route { handle: into };          // N0374
+    let of: @neverPanics fn(u8) -> u8 = dep.plain; // N0374
+    let safe = dep.Holder<Safe> { value: Safe { n: 1 } };
+    let risky = dep.Holder<Risky> { value: Risky { n: 1 } }; // N0374
+    return dep.serve(good, Even {}, 7) + dep.serve(bad, Rough {}, 7) + dep.measured(safe) + dep.measured(risky);
+}
+
 @neverPanics
 fn middle(b: Slice<u8>) -> usize => dep.middleOf(b);
 
@@ -51,4 +101,8 @@ fn main() {
     }
     Console.writeLine(good(50));
     keeps(dep.closes(3));
+    Console.writeLine(round([Safe { n: 4 }, Safe { n: 9 }][..]));
+    frees(dep.Slots<u32>.create());
+    Console.writeLine(types());
+    Console.writeLine(samePoint(dep.Point { x: 1, label: 2 }, dep.Point { x: 1, label: null }));
 }

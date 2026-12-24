@@ -1,0 +1,42 @@
+// ADR 0439 §2.5, type-system.md §32.6: what a `@neverPanics(trusted)` claim does not cover. It speaks for the function's own
+// code and the functions that calls; what a type argument or a closure brings to it is its caller's, as for the plain
+// attribute, and a function that is called from elsewhere too is looked into there.
+
+interface Keyed {
+    fn key(borrow this) -> u32;
+}
+
+struct Divides {
+    n: u32;
+}
+
+impl Keyed for Divides {
+    fn key(borrow this) -> u32 => 100 / this.n;
+}
+
+/// Never panics: callers give at least two values.
+@neverPanics(trusted)
+fn secondKey<T: Keyed>(v: Slice<T>) -> u32 => v[1].key();
+
+/// Never panics: callers give at least two values.
+@neverPanics(trusted)
+@effectsOf(f)
+fn withSecond(v: Slice<u32>, f: borrow fn(u32) -> void) {
+    f(v[1]);
+}
+
+@neverPanics
+fn keyPanics(v: Slice<Divides>) -> u32 => secondKey(v); // error[N0374]
+
+@neverPanics
+fn closurePanics(v: Slice<u32>) {
+    withSecond(v, (x) => Console.writeLine(100 / x)); // error[N0374]
+}
+
+// The claim is this function's; one that it calls and that has none is looked into.
+fn unclaimed(s: Slice<u8>) -> u8 => s[1];
+
+@neverPanics
+fn callsBoth(s: Slice<u8>) -> u8 => unclaimed(s); // error[N0374]
+
+fn main() {}

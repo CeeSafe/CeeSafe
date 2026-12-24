@@ -24,12 +24,15 @@ fn requireUnsafe(c: borrow mut Checker, span: Span, what: Slice<u8>) -> Result<b
 }
 
 /// Does a doc comment have a line starting with `Safety:` (HasSafetyComment, §27.4)?
-fn hasSafetyComment(text: Slice<u8>) -> bool {
+fn hasSafetyComment(text: Slice<u8>) -> bool => hasLineStarting(text, "Safety:");
+
+/// Whether a line of `text` starts with `word`.
+fn hasLineStarting(text: Slice<u8>, word: StringView) -> bool {
     var start: usize = 0;
     for (k in 0..(text.length + 1)) {
         if (k == text.length || text[k] == '\n') {
             let line = text[start..k];
-            if (line.length >= 7 && sameText(line[..7], "Safety:")) {
+            if (line.length >= word.length && sameText(line[..word.length], word)) {
                 return true;
             }
             start = k + 1;

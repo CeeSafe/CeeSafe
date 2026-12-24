@@ -141,6 +141,7 @@ A physical address.
 ### PhysAddr.of
 
 ```ceesafe
+@neverPanics
 public fn of(bits: u64) -> PhysAddr
 ```
 
@@ -149,6 +150,7 @@ The address whose value is `bits`.
 ### PhysAddr.bits
 
 ```ceesafe
+@neverPanics
 public fn bits(this) -> u64
 ```
 
@@ -173,6 +175,7 @@ A virtual address.
 ### VirtAddr.of
 
 ```ceesafe
+@neverPanics
 public fn of(bits: u64) -> VirtAddr
 ```
 
@@ -181,6 +184,7 @@ The address whose value is `bits`.
 ### VirtAddr.bits
 
 ```ceesafe
+@neverPanics
 public fn bits(this) -> u64
 ```
 
@@ -227,6 +231,7 @@ hashed (`HashMap<TypeId, V>`; lib/std's `HashKey`) and copied; a program cannot 
 ### TypeId.bits
 
 ```ceesafe
+@neverPanics
 public fn bits(this) -> u64
 ```
 
@@ -237,6 +242,7 @@ For logs and hashing; `==` is the comparison.
 
 ```ceesafe
 public interface Any {
+    @neverPanics
     fn typeId(borrow this) -> TypeId;
 }
 ```
@@ -259,6 +265,7 @@ gives the value as a `T` only when they are equal.
 ### Downcast.is
 
 ```ceesafe
+@neverPanics
 public fn is<T: Any>(value: borrow dyn Any) -> bool
 ```
 
@@ -267,6 +274,7 @@ Whether `value` is a `T`.
 ### Downcast.to
 
 ```ceesafe
+@neverPanics
 public fn to<T: Any>(value: borrow dyn Any) -> borrow T?
 ```
 
@@ -277,6 +285,7 @@ share an id, so when it is `T`'s the value at its address is a `T`, lent for as 
 ### Downcast.toMut
 
 ```ceesafe
+@neverPanics
 public fn toMut<T: Any>(value: borrow mut dyn Any) -> borrow mut T?
 ```
 
@@ -286,6 +295,7 @@ Safety: as `to`; the loan is `value`'s, which is exclusive.
 ### Downcast.box
 
 ```ceesafe
+@neverPanics
 public fn box<T: Any>(value: Box<dyn Any>) -> Result<Box<T>, Box<dyn Any>>
 ```
 
@@ -296,6 +306,7 @@ allocator is `SystemHeap`'s), so its address is one `Box.fromRaw` may take back 
 ### Downcast.boxSend
 
 ```ceesafe
+@neverPanics
 public fn boxSend<T: Any + Send>(value: Box<dyn Any + Send>) -> Result<Box<T>, Box<dyn Any + Send>>
 ```
 
@@ -305,6 +316,7 @@ Safety: as `box`.
 ### Downcast.boxShared
 
 ```ceesafe
+@neverPanics
 public fn boxShared<T: Any + Send + Share>(
     value: Box<dyn Any + Send + Share>,
 ) -> Result<Box<T>, Box<dyn Any + Send + Share>>
@@ -340,6 +352,7 @@ Time for tasks: the monotonic clock in milliseconds.
 ### Timer.now
 
 ```ceesafe
+@neverPanics
 public fn now() -> u64
 ```
 
@@ -350,6 +363,7 @@ Safety: ceesafe_async_now only reads the clock.
 ### Timer.sleep
 
 ```ceesafe
+@neverPanics
 public async fn sleep(ms: u64) -> Result<void, AsyncError>
 ```
 
@@ -369,6 +383,7 @@ What `Async.isCancelled()` and `Async.checkpoint(cancelled)` call (type-system.m
 ### AsyncControl.isCancelled
 
 ```ceesafe
+@neverPanics
 public fn isCancelled() -> bool
 ```
 
@@ -378,6 +393,7 @@ Safety: ceesafe_async_status only reads the executor's state.
 ### AsyncControl.enterShield
 
 ```ceesafe
+@neverPanics
 public fn enterShield(ms: u64)
 ```
 
@@ -387,6 +403,7 @@ Safety: it only counts the current task's shields.
 ### AsyncControl.leaveShield
 
 ```ceesafe
+@neverPanics
 public fn leaveShield()
 ```
 
@@ -396,6 +413,7 @@ Safety: it only counts the current task's shields, after enterShield.
 ### AsyncControl.checkpoint
 
 ```ceesafe
+@neverPanics
 public fn checkpoint(cancelled: E) -> Result<void, E>
 ```
 
@@ -412,6 +430,7 @@ The library's own steps for its waiting operations: not for programs (type-syste
 ### AsyncLeaf.status
 
 ```ceesafe
+@neverPanics
 public fn status() -> Result<void, AsyncError>
 ```
 
@@ -449,6 +468,7 @@ capture the set (N0349). The calls are the checker's (src/check/async.cee): thes
 ### TaskSet.crashes
 
 ```ceesafe
+@neverPanics
 public fn crashes(borrow this) -> u64
 ```
 
@@ -458,6 +478,7 @@ Safety: as room.
 ### TaskSet.missedCrashes
 
 ```ceesafe
+@neverPanics
 public fn missedCrashes(borrow this) -> u64
 ```
 
@@ -467,6 +488,7 @@ Safety: as room.
 ### TaskSet.cancel
 
 ```ceesafe
+@neverPanics
 public fn cancel(borrow this, task: u64) -> bool
 ```
 
@@ -490,6 +512,7 @@ public struct AsyncTasks<E: Copy + Send>
 
 ```ceesafe
 @effectsOf(body)
+@neverPanics
 public async fn run(
     limit: u32,
     oom: E,
@@ -512,6 +535,7 @@ could not be allocated, else Ok. The body's error cancels the children; a child'
 
 ```ceesafe
 @effectsOf(body)
+@neverPanics
 public async fn run(
     alloc: A,
     limit: u32,
@@ -537,6 +561,7 @@ waits on a signal at a time.
 ### AsyncSignal.create
 
 ```ceesafe
+@neverPanics
 public fn create() -> AsyncSignal
 ```
 
@@ -546,6 +571,7 @@ A signal not raised.
 
 ```ceesafe
 @constant
+@neverPanics
 public fn constant() -> AsyncSignal
 ```
 
@@ -556,6 +582,7 @@ AsyncSignal.constant();`, which an interrupt handler can raise.
 
 ```ceesafe
 @effects()
+@neverPanics
 public fn raise(borrow this)
 ```
 
@@ -565,6 +592,7 @@ Safety: the runtime changes the record atomically, and only wakes the task it na
 ### AsyncSignal.wait
 
 ```ceesafe
+@neverPanics
 public async fn wait(borrow this) -> Result<void, AsyncError>
 ```
 
@@ -625,6 +653,7 @@ A u64 that threads may read and change at once: every operation is atomic and se
 ### AtomicU64.create
 
 ```ceesafe
+@neverPanics
 public fn create(value: u64) -> AtomicU64
 ```
 
@@ -634,6 +663,7 @@ A new atomic holding `value`.
 
 ```ceesafe
 @constant
+@neverPanics
 public fn constant(value: u64) -> AtomicU64
 ```
 
@@ -642,6 +672,7 @@ The same as create, in a static's initialiser (type-system.md §39.4): `static N
 ### AtomicU64.load
 
 ```ceesafe
+@neverPanics
 public fn load(borrow this) -> u64
 ```
 
@@ -650,6 +681,7 @@ Safety: the runtime accesses `value` only atomically, and safe code reaches it o
 ### AtomicU64.store
 
 ```ceesafe
+@neverPanics
 public fn store(borrow this, value: u64)
 ```
 
@@ -658,6 +690,7 @@ Safety: as load.
 ### AtomicU64.swap
 
 ```ceesafe
+@neverPanics
 public fn swap(borrow this, value: u64) -> u64
 ```
 
@@ -666,6 +699,7 @@ Safety: as load.
 ### AtomicU64.compareExchange
 
 ```ceesafe
+@neverPanics
 public fn compareExchange(borrow this, expected: u64, desired: u64) -> Result<u64, u64>
 ```
 
@@ -675,6 +709,7 @@ Safety: as load.
 ### AtomicU64.fetchAdd
 
 ```ceesafe
+@neverPanics
 public fn fetchAdd(borrow this, value: u64) -> u64
 ```
 
@@ -684,6 +719,7 @@ Safety: as load.
 ### AtomicU64.fetchSub
 
 ```ceesafe
+@neverPanics
 public fn fetchSub(borrow this, value: u64) -> u64
 ```
 
@@ -693,6 +729,7 @@ Safety: as load.
 ### AtomicU64.fetchOr
 
 ```ceesafe
+@neverPanics
 public fn fetchOr(borrow this, value: u64) -> u64
 ```
 
@@ -702,6 +739,7 @@ Safety: as load.
 ### AtomicU64.fetchAnd
 
 ```ceesafe
+@neverPanics
 public fn fetchAnd(borrow this, value: u64) -> u64
 ```
 
@@ -711,6 +749,7 @@ Safety: as load.
 ### AtomicU64.loadWith
 
 ```ceesafe
+@neverPanics
 public fn loadWith(borrow this, order: LoadOrdering) -> u64
 ```
 
@@ -720,6 +759,7 @@ Safety: as load.
 ### AtomicU64.storeWith
 
 ```ceesafe
+@neverPanics
 public fn storeWith(borrow this, value: u64, order: StoreOrdering)
 ```
 
@@ -729,6 +769,7 @@ Safety: as load.
 ### AtomicU64.swapWith
 
 ```ceesafe
+@neverPanics
 public fn swapWith(borrow this, value: u64, order: Ordering) -> u64
 ```
 
@@ -738,6 +779,7 @@ Safety: as load.
 ### AtomicU64.compareExchangeWith
 
 ```ceesafe
+@neverPanics
 public fn compareExchangeWith(borrow this, expected: u64, desired: u64, order: Ordering) -> Result<u64, u64>
 ```
 
@@ -747,6 +789,7 @@ Safety: as load.
 ### AtomicU64.fetchAddWith
 
 ```ceesafe
+@neverPanics
 public fn fetchAddWith(borrow this, value: u64, order: Ordering) -> u64
 ```
 
@@ -756,6 +799,7 @@ Safety: as load.
 ### AtomicU64.fetchSubWith
 
 ```ceesafe
+@neverPanics
 public fn fetchSubWith(borrow this, value: u64, order: Ordering) -> u64
 ```
 
@@ -765,6 +809,7 @@ Safety: as load.
 ### AtomicU64.fetchOrWith
 
 ```ceesafe
+@neverPanics
 public fn fetchOrWith(borrow this, value: u64, order: Ordering) -> u64
 ```
 
@@ -774,6 +819,7 @@ Safety: as load.
 ### AtomicU64.fetchAndWith
 
 ```ceesafe
+@neverPanics
 public fn fetchAndWith(borrow this, value: u64, order: Ordering) -> u64
 ```
 
@@ -793,6 +839,7 @@ A u32 that threads may read and change at once, as AtomicU64.
 ### AtomicU32.create
 
 ```ceesafe
+@neverPanics
 public fn create(value: u32) -> AtomicU32
 ```
 
@@ -802,6 +849,7 @@ A new atomic holding `value`.
 
 ```ceesafe
 @constant
+@neverPanics
 public fn constant(value: u32) -> AtomicU32
 ```
 
@@ -810,6 +858,7 @@ The same as create, in a static's initialiser (type-system.md §39.4): `static N
 ### AtomicU32.load
 
 ```ceesafe
+@neverPanics
 public fn load(borrow this) -> u32
 ```
 
@@ -818,6 +867,7 @@ Safety: as AtomicU64.load.
 ### AtomicU32.store
 
 ```ceesafe
+@neverPanics
 public fn store(borrow this, value: u32)
 ```
 
@@ -826,6 +876,7 @@ Safety: as AtomicU64.load.
 ### AtomicU32.swap
 
 ```ceesafe
+@neverPanics
 public fn swap(borrow this, value: u32) -> u32
 ```
 
@@ -834,6 +885,7 @@ Safety: as AtomicU64.load.
 ### AtomicU32.compareExchange
 
 ```ceesafe
+@neverPanics
 public fn compareExchange(borrow this, expected: u32, desired: u32) -> Result<u32, u32>
 ```
 
@@ -842,6 +894,7 @@ Safety: as AtomicU64.load.
 ### AtomicU32.fetchAdd
 
 ```ceesafe
+@neverPanics
 public fn fetchAdd(borrow this, value: u32) -> u32
 ```
 
@@ -850,6 +903,7 @@ Safety: as AtomicU64.load.
 ### AtomicU32.fetchSub
 
 ```ceesafe
+@neverPanics
 public fn fetchSub(borrow this, value: u32) -> u32
 ```
 
@@ -858,6 +912,7 @@ Safety: as AtomicU64.load.
 ### AtomicU32.fetchOr
 
 ```ceesafe
+@neverPanics
 public fn fetchOr(borrow this, value: u32) -> u32
 ```
 
@@ -867,6 +922,7 @@ Safety: as load.
 ### AtomicU32.fetchAnd
 
 ```ceesafe
+@neverPanics
 public fn fetchAnd(borrow this, value: u32) -> u32
 ```
 
@@ -876,6 +932,7 @@ Safety: as load.
 ### AtomicU32.loadWith
 
 ```ceesafe
+@neverPanics
 public fn loadWith(borrow this, order: LoadOrdering) -> u32
 ```
 
@@ -885,6 +942,7 @@ Safety: as load.
 ### AtomicU32.storeWith
 
 ```ceesafe
+@neverPanics
 public fn storeWith(borrow this, value: u32, order: StoreOrdering)
 ```
 
@@ -894,6 +952,7 @@ Safety: as load.
 ### AtomicU32.swapWith
 
 ```ceesafe
+@neverPanics
 public fn swapWith(borrow this, value: u32, order: Ordering) -> u32
 ```
 
@@ -903,6 +962,7 @@ Safety: as load.
 ### AtomicU32.compareExchangeWith
 
 ```ceesafe
+@neverPanics
 public fn compareExchangeWith(borrow this, expected: u32, desired: u32, order: Ordering) -> Result<u32, u32>
 ```
 
@@ -912,6 +972,7 @@ Safety: as load.
 ### AtomicU32.fetchAddWith
 
 ```ceesafe
+@neverPanics
 public fn fetchAddWith(borrow this, value: u32, order: Ordering) -> u32
 ```
 
@@ -921,6 +982,7 @@ Safety: as load.
 ### AtomicU32.fetchSubWith
 
 ```ceesafe
+@neverPanics
 public fn fetchSubWith(borrow this, value: u32, order: Ordering) -> u32
 ```
 
@@ -930,6 +992,7 @@ Safety: as load.
 ### AtomicU32.fetchOrWith
 
 ```ceesafe
+@neverPanics
 public fn fetchOrWith(borrow this, value: u32, order: Ordering) -> u32
 ```
 
@@ -939,6 +1002,7 @@ Safety: as load.
 ### AtomicU32.fetchAndWith
 
 ```ceesafe
+@neverPanics
 public fn fetchAndWith(borrow this, value: u32, order: Ordering) -> u32
 ```
 
@@ -959,6 +1023,7 @@ A u8 that threads may read and change at once, as AtomicU32: for a byte member t
 ### AtomicU8.create
 
 ```ceesafe
+@neverPanics
 public fn create(value: u8) -> AtomicU8
 ```
 
@@ -968,6 +1033,7 @@ A new atomic holding `value`.
 
 ```ceesafe
 @constant
+@neverPanics
 public fn constant(value: u8) -> AtomicU8
 ```
 
@@ -976,6 +1042,7 @@ The same as create, in a static's initialiser (type-system.md §39.4).
 ### AtomicU8.load
 
 ```ceesafe
+@neverPanics
 public fn load(borrow this) -> u8
 ```
 
@@ -984,6 +1051,7 @@ Safety: as AtomicU64.load.
 ### AtomicU8.store
 
 ```ceesafe
+@neverPanics
 public fn store(borrow this, value: u8)
 ```
 
@@ -992,6 +1060,7 @@ Safety: as AtomicU64.load.
 ### AtomicU8.swap
 
 ```ceesafe
+@neverPanics
 public fn swap(borrow this, value: u8) -> u8
 ```
 
@@ -1000,6 +1069,7 @@ Safety: as AtomicU64.load.
 ### AtomicU8.compareExchange
 
 ```ceesafe
+@neverPanics
 public fn compareExchange(borrow this, expected: u8, desired: u8) -> Result<u8, u8>
 ```
 
@@ -1008,6 +1078,7 @@ Safety: as AtomicU64.load.
 ### AtomicU8.loadWith
 
 ```ceesafe
+@neverPanics
 public fn loadWith(borrow this, order: LoadOrdering) -> u8
 ```
 
@@ -1017,6 +1088,7 @@ Safety: as load.
 ### AtomicU8.storeWith
 
 ```ceesafe
+@neverPanics
 public fn storeWith(borrow this, value: u8, order: StoreOrdering)
 ```
 
@@ -1036,6 +1108,7 @@ A usize that threads may read and change at once, as AtomicU64 (usize is 64 bits
 ### AtomicUSize.create
 
 ```ceesafe
+@neverPanics
 public fn create(value: usize) -> AtomicUSize
 ```
 
@@ -1045,6 +1118,7 @@ A new atomic holding `value`.
 
 ```ceesafe
 @constant
+@neverPanics
 public fn constant(value: usize) -> AtomicUSize
 ```
 
@@ -1053,6 +1127,7 @@ The same as create, in a static's initialiser (type-system.md §39.4).
 ### AtomicUSize.load
 
 ```ceesafe
+@neverPanics
 public fn load(borrow this) -> usize
 ```
 
@@ -1061,6 +1136,7 @@ The value, sequentially consistent.
 ### AtomicUSize.store
 
 ```ceesafe
+@neverPanics
 public fn store(borrow this, value: usize)
 ```
 
@@ -1069,6 +1145,7 @@ Stores `value`, sequentially consistent.
 ### AtomicUSize.swap
 
 ```ceesafe
+@neverPanics
 public fn swap(borrow this, value: usize) -> usize
 ```
 
@@ -1077,6 +1154,7 @@ Stores `value` and returns the old value, sequentially consistent.
 ### AtomicUSize.compareExchange
 
 ```ceesafe
+@neverPanics
 public fn compareExchange(borrow this, expected: usize, desired: usize) -> Result<usize, usize>
 ```
 
@@ -1085,6 +1163,7 @@ Ok(the old value) if it was `expected` and is now `desired`; else Err(the value 
 ### AtomicUSize.fetchAdd
 
 ```ceesafe
+@neverPanics
 public fn fetchAdd(borrow this, value: usize) -> usize
 ```
 
@@ -1093,6 +1172,7 @@ Adds, wrapping; returns the old value.
 ### AtomicUSize.fetchSub
 
 ```ceesafe
+@neverPanics
 public fn fetchSub(borrow this, value: usize) -> usize
 ```
 
@@ -1101,6 +1181,7 @@ Subtracts, wrapping; returns the old value.
 ### AtomicUSize.fetchOr
 
 ```ceesafe
+@neverPanics
 public fn fetchOr(borrow this, value: usize) -> usize
 ```
 
@@ -1109,6 +1190,7 @@ As fetchOr.
 ### AtomicUSize.fetchAnd
 
 ```ceesafe
+@neverPanics
 public fn fetchAnd(borrow this, value: usize) -> usize
 ```
 
@@ -1117,6 +1199,7 @@ As fetchAnd.
 ### AtomicUSize.loadWith
 
 ```ceesafe
+@neverPanics
 public fn loadWith(borrow this, order: LoadOrdering) -> usize
 ```
 
@@ -1125,6 +1208,7 @@ As load, with `order`.
 ### AtomicUSize.storeWith
 
 ```ceesafe
+@neverPanics
 public fn storeWith(borrow this, value: usize, order: StoreOrdering)
 ```
 
@@ -1133,6 +1217,7 @@ As store, with `order`.
 ### AtomicUSize.swapWith
 
 ```ceesafe
+@neverPanics
 public fn swapWith(borrow this, value: usize, order: Ordering) -> usize
 ```
 
@@ -1141,6 +1226,7 @@ As swap, with `order`.
 ### AtomicUSize.compareExchangeWith
 
 ```ceesafe
+@neverPanics
 public fn compareExchangeWith(
     borrow this,
     expected: usize,
@@ -1154,6 +1240,7 @@ As compareExchange, with `order` (a failure orders as a load, §38.3).
 ### AtomicUSize.fetchAddWith
 
 ```ceesafe
+@neverPanics
 public fn fetchAddWith(borrow this, value: usize, order: Ordering) -> usize
 ```
 
@@ -1162,6 +1249,7 @@ As fetchAdd, with `order`.
 ### AtomicUSize.fetchSubWith
 
 ```ceesafe
+@neverPanics
 public fn fetchSubWith(borrow this, value: usize, order: Ordering) -> usize
 ```
 
@@ -1170,6 +1258,7 @@ As fetchSub, with `order`.
 ### AtomicUSize.fetchOrWith
 
 ```ceesafe
+@neverPanics
 public fn fetchOrWith(borrow this, value: usize, order: Ordering) -> usize
 ```
 
@@ -1178,6 +1267,7 @@ As fetchOrWith.
 ### AtomicUSize.fetchAndWith
 
 ```ceesafe
+@neverPanics
 public fn fetchAndWith(borrow this, value: usize, order: Ordering) -> usize
 ```
 
@@ -1196,6 +1286,7 @@ A bool that threads may read and change at once.
 ### AtomicBool.create
 
 ```ceesafe
+@neverPanics
 public fn create(value: bool) -> AtomicBool
 ```
 
@@ -1205,6 +1296,7 @@ A new atomic holding `value`.
 
 ```ceesafe
 @constant
+@neverPanics
 public fn constant(value: bool) -> AtomicBool
 ```
 
@@ -1213,6 +1305,7 @@ The same as create, in a static's initialiser (type-system.md §39.4).
 ### AtomicBool.load
 
 ```ceesafe
+@neverPanics
 public fn load(borrow this) -> bool
 ```
 
@@ -1221,6 +1314,7 @@ The value, sequentially consistent.
 ### AtomicBool.store
 
 ```ceesafe
+@neverPanics
 public fn store(borrow this, value: bool)
 ```
 
@@ -1229,6 +1323,7 @@ Stores `value`, sequentially consistent.
 ### AtomicBool.swap
 
 ```ceesafe
+@neverPanics
 public fn swap(borrow this, value: bool) -> bool
 ```
 
@@ -1237,6 +1332,7 @@ Stores `value` and returns the old value, sequentially consistent.
 ### AtomicBool.compareExchange
 
 ```ceesafe
+@neverPanics
 public fn compareExchange(borrow this, expected: bool, desired: bool) -> Result<bool, bool>
 ```
 
@@ -1245,6 +1341,7 @@ Ok(the old value) if it was `expected` and is now `desired`; else Err(the value 
 ### AtomicBool.loadWith
 
 ```ceesafe
+@neverPanics
 public fn loadWith(borrow this, order: LoadOrdering) -> bool
 ```
 
@@ -1253,6 +1350,7 @@ As load, with `order`.
 ### AtomicBool.storeWith
 
 ```ceesafe
+@neverPanics
 public fn storeWith(borrow this, value: bool, order: StoreOrdering)
 ```
 
@@ -1261,6 +1359,7 @@ As store, with `order`.
 ### AtomicBool.swapWith
 
 ```ceesafe
+@neverPanics
 public fn swapWith(borrow this, value: bool, order: Ordering) -> bool
 ```
 
@@ -1269,6 +1368,7 @@ As swap, with `order`.
 ### AtomicBool.compareExchangeWith
 
 ```ceesafe
+@neverPanics
 public fn compareExchangeWith(borrow this, expected: bool, desired: bool, order: Ordering) -> Result<bool, bool>
 ```
 
@@ -1552,6 +1652,7 @@ allocator is `SystemHeap`, `FailingAllocator` or `SecretHeap` (type-system.md §
 ### VectorBytes.pushU8BE
 
 ```ceesafe
+@neverPanics
 public fn pushU8BE(v: borrow mut Vector<u8>, x: u8) -> Result<void, AllocError>
 ```
 
@@ -1560,6 +1661,7 @@ Appends `x` as 1 byte, big-endian.
 ### VectorBytes.pushI8BE
 
 ```ceesafe
+@neverPanics
 public fn pushI8BE(v: borrow mut Vector<u8>, x: i8) -> Result<void, AllocError>
 ```
 
@@ -1568,6 +1670,7 @@ Appends `x` as 1 byte, big-endian, in two's complement.
 ### VectorBytes.pushU8LE
 
 ```ceesafe
+@neverPanics
 public fn pushU8LE(v: borrow mut Vector<u8>, x: u8) -> Result<void, AllocError>
 ```
 
@@ -1576,6 +1679,7 @@ Appends `x` as 1 byte, little-endian.
 ### VectorBytes.pushI8LE
 
 ```ceesafe
+@neverPanics
 public fn pushI8LE(v: borrow mut Vector<u8>, x: i8) -> Result<void, AllocError>
 ```
 
@@ -1584,6 +1688,7 @@ Appends `x` as 1 byte, little-endian, in two's complement.
 ### VectorBytes.pushU16BE
 
 ```ceesafe
+@neverPanics
 public fn pushU16BE(v: borrow mut Vector<u8>, x: u16) -> Result<void, AllocError>
 ```
 
@@ -1592,6 +1697,7 @@ Appends `x` as 2 bytes, big-endian.
 ### VectorBytes.pushI16BE
 
 ```ceesafe
+@neverPanics
 public fn pushI16BE(v: borrow mut Vector<u8>, x: i16) -> Result<void, AllocError>
 ```
 
@@ -1600,6 +1706,7 @@ Appends `x` as 2 bytes, big-endian, in two's complement.
 ### VectorBytes.pushU16LE
 
 ```ceesafe
+@neverPanics
 public fn pushU16LE(v: borrow mut Vector<u8>, x: u16) -> Result<void, AllocError>
 ```
 
@@ -1608,6 +1715,7 @@ Appends `x` as 2 bytes, little-endian.
 ### VectorBytes.pushI16LE
 
 ```ceesafe
+@neverPanics
 public fn pushI16LE(v: borrow mut Vector<u8>, x: i16) -> Result<void, AllocError>
 ```
 
@@ -1616,6 +1724,7 @@ Appends `x` as 2 bytes, little-endian, in two's complement.
 ### VectorBytes.pushU32BE
 
 ```ceesafe
+@neverPanics
 public fn pushU32BE(v: borrow mut Vector<u8>, x: u32) -> Result<void, AllocError>
 ```
 
@@ -1624,6 +1733,7 @@ Appends `x` as 4 bytes, big-endian.
 ### VectorBytes.pushI32BE
 
 ```ceesafe
+@neverPanics
 public fn pushI32BE(v: borrow mut Vector<u8>, x: i32) -> Result<void, AllocError>
 ```
 
@@ -1632,6 +1742,7 @@ Appends `x` as 4 bytes, big-endian, in two's complement.
 ### VectorBytes.pushU32LE
 
 ```ceesafe
+@neverPanics
 public fn pushU32LE(v: borrow mut Vector<u8>, x: u32) -> Result<void, AllocError>
 ```
 
@@ -1640,6 +1751,7 @@ Appends `x` as 4 bytes, little-endian.
 ### VectorBytes.pushI32LE
 
 ```ceesafe
+@neverPanics
 public fn pushI32LE(v: borrow mut Vector<u8>, x: i32) -> Result<void, AllocError>
 ```
 
@@ -1648,6 +1760,7 @@ Appends `x` as 4 bytes, little-endian, in two's complement.
 ### VectorBytes.pushU64BE
 
 ```ceesafe
+@neverPanics
 public fn pushU64BE(v: borrow mut Vector<u8>, x: u64) -> Result<void, AllocError>
 ```
 
@@ -1656,6 +1769,7 @@ Appends `x` as 8 bytes, big-endian.
 ### VectorBytes.pushI64BE
 
 ```ceesafe
+@neverPanics
 public fn pushI64BE(v: borrow mut Vector<u8>, x: i64) -> Result<void, AllocError>
 ```
 
@@ -1664,6 +1778,7 @@ Appends `x` as 8 bytes, big-endian, in two's complement.
 ### VectorBytes.pushU64LE
 
 ```ceesafe
+@neverPanics
 public fn pushU64LE(v: borrow mut Vector<u8>, x: u64) -> Result<void, AllocError>
 ```
 
@@ -1672,6 +1787,7 @@ Appends `x` as 8 bytes, little-endian.
 ### VectorBytes.pushI64LE
 
 ```ceesafe
+@neverPanics
 public fn pushI64LE(v: borrow mut Vector<u8>, x: i64) -> Result<void, AllocError>
 ```
 
@@ -1680,6 +1796,7 @@ Appends `x` as 8 bytes, little-endian, in two's complement.
 ### VectorBytes.pushU8BEFailing
 
 ```ceesafe
+@neverPanics
 public fn pushU8BEFailing(v: borrow mut Vector<u8, FailingAllocator>, x: u8) -> Result<void, AllocError>
 ```
 
@@ -1688,6 +1805,7 @@ Appends `x` as 1 byte, big-endian.
 ### VectorBytes.pushU8BESecret
 
 ```ceesafe
+@neverPanics
 public fn pushU8BESecret(v: borrow mut Vector<u8, SecretHeap>, x: u8) -> Result<void, AllocError>
 ```
 
@@ -1696,6 +1814,7 @@ Appends `x` as 1 byte, big-endian.
 ### VectorBytes.pushI8BEFailing
 
 ```ceesafe
+@neverPanics
 public fn pushI8BEFailing(v: borrow mut Vector<u8, FailingAllocator>, x: i8) -> Result<void, AllocError>
 ```
 
@@ -1704,6 +1823,7 @@ Appends `x` as 1 byte, big-endian, in two's complement.
 ### VectorBytes.pushI8BESecret
 
 ```ceesafe
+@neverPanics
 public fn pushI8BESecret(v: borrow mut Vector<u8, SecretHeap>, x: i8) -> Result<void, AllocError>
 ```
 
@@ -1712,6 +1832,7 @@ Appends `x` as 1 byte, big-endian, in two's complement.
 ### VectorBytes.pushU8LEFailing
 
 ```ceesafe
+@neverPanics
 public fn pushU8LEFailing(v: borrow mut Vector<u8, FailingAllocator>, x: u8) -> Result<void, AllocError>
 ```
 
@@ -1720,6 +1841,7 @@ Appends `x` as 1 byte, little-endian.
 ### VectorBytes.pushU8LESecret
 
 ```ceesafe
+@neverPanics
 public fn pushU8LESecret(v: borrow mut Vector<u8, SecretHeap>, x: u8) -> Result<void, AllocError>
 ```
 
@@ -1728,6 +1850,7 @@ Appends `x` as 1 byte, little-endian.
 ### VectorBytes.pushI8LEFailing
 
 ```ceesafe
+@neverPanics
 public fn pushI8LEFailing(v: borrow mut Vector<u8, FailingAllocator>, x: i8) -> Result<void, AllocError>
 ```
 
@@ -1736,6 +1859,7 @@ Appends `x` as 1 byte, little-endian, in two's complement.
 ### VectorBytes.pushI8LESecret
 
 ```ceesafe
+@neverPanics
 public fn pushI8LESecret(v: borrow mut Vector<u8, SecretHeap>, x: i8) -> Result<void, AllocError>
 ```
 
@@ -1744,6 +1868,7 @@ Appends `x` as 1 byte, little-endian, in two's complement.
 ### VectorBytes.pushU16BEFailing
 
 ```ceesafe
+@neverPanics
 public fn pushU16BEFailing(v: borrow mut Vector<u8, FailingAllocator>, x: u16) -> Result<void, AllocError>
 ```
 
@@ -1752,6 +1877,7 @@ Appends `x` as 2 bytes, big-endian.
 ### VectorBytes.pushU16BESecret
 
 ```ceesafe
+@neverPanics
 public fn pushU16BESecret(v: borrow mut Vector<u8, SecretHeap>, x: u16) -> Result<void, AllocError>
 ```
 
@@ -1760,6 +1886,7 @@ Appends `x` as 2 bytes, big-endian.
 ### VectorBytes.pushI16BEFailing
 
 ```ceesafe
+@neverPanics
 public fn pushI16BEFailing(v: borrow mut Vector<u8, FailingAllocator>, x: i16) -> Result<void, AllocError>
 ```
 
@@ -1768,6 +1895,7 @@ Appends `x` as 2 bytes, big-endian, in two's complement.
 ### VectorBytes.pushI16BESecret
 
 ```ceesafe
+@neverPanics
 public fn pushI16BESecret(v: borrow mut Vector<u8, SecretHeap>, x: i16) -> Result<void, AllocError>
 ```
 
@@ -1776,6 +1904,7 @@ Appends `x` as 2 bytes, big-endian, in two's complement.
 ### VectorBytes.pushU16LEFailing
 
 ```ceesafe
+@neverPanics
 public fn pushU16LEFailing(v: borrow mut Vector<u8, FailingAllocator>, x: u16) -> Result<void, AllocError>
 ```
 
@@ -1784,6 +1913,7 @@ Appends `x` as 2 bytes, little-endian.
 ### VectorBytes.pushU16LESecret
 
 ```ceesafe
+@neverPanics
 public fn pushU16LESecret(v: borrow mut Vector<u8, SecretHeap>, x: u16) -> Result<void, AllocError>
 ```
 
@@ -1792,6 +1922,7 @@ Appends `x` as 2 bytes, little-endian.
 ### VectorBytes.pushI16LEFailing
 
 ```ceesafe
+@neverPanics
 public fn pushI16LEFailing(v: borrow mut Vector<u8, FailingAllocator>, x: i16) -> Result<void, AllocError>
 ```
 
@@ -1800,6 +1931,7 @@ Appends `x` as 2 bytes, little-endian, in two's complement.
 ### VectorBytes.pushI16LESecret
 
 ```ceesafe
+@neverPanics
 public fn pushI16LESecret(v: borrow mut Vector<u8, SecretHeap>, x: i16) -> Result<void, AllocError>
 ```
 
@@ -1808,6 +1940,7 @@ Appends `x` as 2 bytes, little-endian, in two's complement.
 ### VectorBytes.pushU32BEFailing
 
 ```ceesafe
+@neverPanics
 public fn pushU32BEFailing(v: borrow mut Vector<u8, FailingAllocator>, x: u32) -> Result<void, AllocError>
 ```
 
@@ -1816,6 +1949,7 @@ Appends `x` as 4 bytes, big-endian.
 ### VectorBytes.pushU32BESecret
 
 ```ceesafe
+@neverPanics
 public fn pushU32BESecret(v: borrow mut Vector<u8, SecretHeap>, x: u32) -> Result<void, AllocError>
 ```
 
@@ -1824,6 +1958,7 @@ Appends `x` as 4 bytes, big-endian.
 ### VectorBytes.pushI32BEFailing
 
 ```ceesafe
+@neverPanics
 public fn pushI32BEFailing(v: borrow mut Vector<u8, FailingAllocator>, x: i32) -> Result<void, AllocError>
 ```
 
@@ -1832,6 +1967,7 @@ Appends `x` as 4 bytes, big-endian, in two's complement.
 ### VectorBytes.pushI32BESecret
 
 ```ceesafe
+@neverPanics
 public fn pushI32BESecret(v: borrow mut Vector<u8, SecretHeap>, x: i32) -> Result<void, AllocError>
 ```
 
@@ -1840,6 +1976,7 @@ Appends `x` as 4 bytes, big-endian, in two's complement.
 ### VectorBytes.pushU32LEFailing
 
 ```ceesafe
+@neverPanics
 public fn pushU32LEFailing(v: borrow mut Vector<u8, FailingAllocator>, x: u32) -> Result<void, AllocError>
 ```
 
@@ -1848,6 +1985,7 @@ Appends `x` as 4 bytes, little-endian.
 ### VectorBytes.pushU32LESecret
 
 ```ceesafe
+@neverPanics
 public fn pushU32LESecret(v: borrow mut Vector<u8, SecretHeap>, x: u32) -> Result<void, AllocError>
 ```
 
@@ -1856,6 +1994,7 @@ Appends `x` as 4 bytes, little-endian.
 ### VectorBytes.pushI32LEFailing
 
 ```ceesafe
+@neverPanics
 public fn pushI32LEFailing(v: borrow mut Vector<u8, FailingAllocator>, x: i32) -> Result<void, AllocError>
 ```
 
@@ -1864,6 +2003,7 @@ Appends `x` as 4 bytes, little-endian, in two's complement.
 ### VectorBytes.pushI32LESecret
 
 ```ceesafe
+@neverPanics
 public fn pushI32LESecret(v: borrow mut Vector<u8, SecretHeap>, x: i32) -> Result<void, AllocError>
 ```
 
@@ -1872,6 +2012,7 @@ Appends `x` as 4 bytes, little-endian, in two's complement.
 ### VectorBytes.pushU64BEFailing
 
 ```ceesafe
+@neverPanics
 public fn pushU64BEFailing(v: borrow mut Vector<u8, FailingAllocator>, x: u64) -> Result<void, AllocError>
 ```
 
@@ -1880,6 +2021,7 @@ Appends `x` as 8 bytes, big-endian.
 ### VectorBytes.pushU64BESecret
 
 ```ceesafe
+@neverPanics
 public fn pushU64BESecret(v: borrow mut Vector<u8, SecretHeap>, x: u64) -> Result<void, AllocError>
 ```
 
@@ -1888,6 +2030,7 @@ Appends `x` as 8 bytes, big-endian.
 ### VectorBytes.pushI64BEFailing
 
 ```ceesafe
+@neverPanics
 public fn pushI64BEFailing(v: borrow mut Vector<u8, FailingAllocator>, x: i64) -> Result<void, AllocError>
 ```
 
@@ -1896,6 +2039,7 @@ Appends `x` as 8 bytes, big-endian, in two's complement.
 ### VectorBytes.pushI64BESecret
 
 ```ceesafe
+@neverPanics
 public fn pushI64BESecret(v: borrow mut Vector<u8, SecretHeap>, x: i64) -> Result<void, AllocError>
 ```
 
@@ -1904,6 +2048,7 @@ Appends `x` as 8 bytes, big-endian, in two's complement.
 ### VectorBytes.pushU64LEFailing
 
 ```ceesafe
+@neverPanics
 public fn pushU64LEFailing(v: borrow mut Vector<u8, FailingAllocator>, x: u64) -> Result<void, AllocError>
 ```
 
@@ -1912,6 +2057,7 @@ Appends `x` as 8 bytes, little-endian.
 ### VectorBytes.pushU64LESecret
 
 ```ceesafe
+@neverPanics
 public fn pushU64LESecret(v: borrow mut Vector<u8, SecretHeap>, x: u64) -> Result<void, AllocError>
 ```
 
@@ -1920,6 +2066,7 @@ Appends `x` as 8 bytes, little-endian.
 ### VectorBytes.pushI64LEFailing
 
 ```ceesafe
+@neverPanics
 public fn pushI64LEFailing(v: borrow mut Vector<u8, FailingAllocator>, x: i64) -> Result<void, AllocError>
 ```
 
@@ -1928,6 +2075,7 @@ Appends `x` as 8 bytes, little-endian, in two's complement.
 ### VectorBytes.pushI64LESecret
 
 ```ceesafe
+@neverPanics
 public fn pushI64LESecret(v: borrow mut Vector<u8, SecretHeap>, x: i64) -> Result<void, AllocError>
 ```
 
@@ -1936,6 +2084,7 @@ Appends `x` as 8 bytes, little-endian, in two's complement.
 ### VectorBytes.appendHex
 
 ```ceesafe
+@neverPanics
 public fn appendHex(v: borrow mut Vector<u8>, value: u64, minWidth: u32, upper: bool) -> Result<void, AllocError>
 ```
 
@@ -1944,6 +2093,7 @@ Appends `value` in hexadecimal, at least `minWidth` digits, uppercase when `uppe
 ### VectorBytes.appendOctal
 
 ```ceesafe
+@neverPanics
 public fn appendOctal(v: borrow mut Vector<u8>, value: u64) -> Result<void, AllocError>
 ```
 
@@ -1952,6 +2102,7 @@ Appends `value` in octal (ADR 0087 §2.9).
 ### VectorBytes.appendFixed
 
 ```ceesafe
+@neverPanics
 public fn appendFixed(v: borrow mut Vector<u8>, value: f64, digits: u32) -> Result<void, AllocError>
 ```
 
@@ -1985,6 +2136,7 @@ parameter, as a view's does.
 ### ByteStringView.fromText
 
 ```ceesafe
+@neverPanics
 public fn fromText(text: StringView<r>) -> ByteStringView<r>
 ```
 
@@ -1993,6 +2145,7 @@ The bytes of `text`, as a byte string: no copy. A string literal, a `StringView`
 ### ByteStringView.fromBytes
 
 ```ceesafe
+@neverPanics
 public fn fromBytes(bytes: Slice<r, u8>) -> ByteStringView<r>
 ```
 
@@ -2001,6 +2154,7 @@ public fn fromBytes(bytes: Slice<r, u8>) -> ByteStringView<r>
 ### ByteStringView.toUtf8Lossy
 
 ```ceesafe
+@neverPanics
 public fn toUtf8Lossy(borrow this) -> Result<String, AllocError>
 ```
 
@@ -2011,6 +2165,7 @@ Python's `bytes.decode('utf-8', 'replace')` follow). Valid UTF-8 is copied as it
 ### ByteStringView.appendLossyTo
 
 ```ceesafe
+@neverPanics
 public fn appendLossyTo(borrow this, out: borrow mut String) -> Result<void, AllocError>
 ```
 
@@ -2019,6 +2174,7 @@ Appends `toUtf8Lossy`'s text to `out`. On failure `out` holds the text appended 
 ### ByteStringView.chunks
 
 ```ceesafe
+@neverPanics
 public fn chunks(borrow this) -> Utf8Chunks<r>
 ```
 
@@ -2029,6 +2185,7 @@ Empty bytes give no chunk.
 ### ByteStringView.toByteString
 
 ```ceesafe
+@neverPanics
 public fn toByteString(borrow this) -> Result<ByteString, AllocError>
 ```
 
@@ -2037,6 +2194,7 @@ A new byte string with a copy of the bytes.
 ### ByteStringView.writeTo
 
 ```ceesafe
+@neverPanics
 public fn writeTo(borrow this, w: borrow mut TextWriter)
 ```
 
@@ -2045,6 +2203,7 @@ Writes the bytes, as they are, to `w`.
 ### ByteStringView.bytes
 
 ```ceesafe
+@neverPanics
 fn bytes(this) -> Slice<r, u8>
 ```
 
@@ -2074,6 +2233,7 @@ as `Vector<u8>` is; `==` compares the bytes. Text enters it as text (`append`, n
 ### ByteString.create
 
 ```ceesafe
+@neverPanics
 public fn create() -> ByteString
 ```
 
@@ -2082,6 +2242,7 @@ An empty byte string; no allocation.
 ### ByteString.withCapacity
 
 ```ceesafe
+@neverPanics
 public fn withCapacity(capacity: usize) -> Result<ByteString, AllocError>
 ```
 
@@ -2090,6 +2251,7 @@ An empty byte string with room for `capacity` bytes.
 ### ByteString.fromBytes
 
 ```ceesafe
+@neverPanics
 public fn fromBytes(bytes: Vector<u8>) -> ByteString
 ```
 
@@ -2098,6 +2260,7 @@ The bytes of `bytes`, which it takes: no copy.
 ### ByteString.copyOf
 
 ```ceesafe
+@neverPanics
 public fn copyOf(bytes: Slice<u8>) -> Result<ByteString, AllocError>
 ```
 
@@ -2106,6 +2269,7 @@ A new byte string with a copy of `bytes`: one allocation, none for no bytes.
 ### ByteString.fromText
 
 ```ceesafe
+@neverPanics
 public fn fromText(text: StringView) -> Result<ByteString, AllocError>
 ```
 
@@ -2114,6 +2278,7 @@ A new byte string with a copy of `text`'s bytes (a literal, a `StringView`, or a
 ### ByteString.fromString
 
 ```ceesafe
+@neverPanics
 public fn fromString(text: String) -> ByteString
 ```
 
@@ -2122,6 +2287,7 @@ The bytes of `text`, which it takes: no copy (`s.intoBytes()`, ADR 0236).
 ### ByteString.clone
 
 ```ceesafe
+@neverPanics
 public fn clone(borrow this) -> Result<ByteString, AllocError>
 ```
 
@@ -2130,6 +2296,7 @@ A new byte string with a copy of the bytes.
 ### ByteString.intoBytes
 
 ```ceesafe
+@neverPanics
 public fn intoBytes(this) -> Vector<u8>
 ```
 
@@ -2138,6 +2305,7 @@ The bytes, which the byte string gives up: no copy.
 ### ByteString.intoString
 
 ```ceesafe
+@neverPanics
 public fn intoString(this) -> Result<String, ByteString>
 ```
 
@@ -2147,6 +2315,7 @@ The text as a `String`, which the byte string gives up, when the bytes are UTF-8
 ### ByteString.view
 
 ```ceesafe
+@neverPanics
 public fn view(borrow this) -> ByteStringView
 ```
 
@@ -2155,6 +2324,7 @@ A view of the text, a loan of the byte string.
 ### ByteString.length
 
 ```ceesafe
+@neverPanics
 public fn length(borrow this) -> usize
 ```
 
@@ -2163,6 +2333,7 @@ The length in bytes.
 ### ByteString.capacity
 
 ```ceesafe
+@neverPanics
 public fn capacity(borrow this) -> usize
 ```
 
@@ -2171,6 +2342,7 @@ How many bytes it can hold before it grows.
 ### ByteString.isEmpty
 
 ```ceesafe
+@neverPanics
 public fn isEmpty(borrow this) -> bool
 ```
 
@@ -2179,6 +2351,7 @@ Whether there are no bytes.
 ### ByteString.truncate
 
 ```ceesafe
+@neverPanics
 public fn truncate(borrow mut this, length: usize)
 ```
 
@@ -2187,6 +2360,7 @@ Keeps the first `length` bytes (all of them if there are no more).
 ### ByteString.toUtf8
 
 ```ceesafe
+@neverPanics
 public fn toUtf8(borrow this) -> StringView?
 ```
 
@@ -2195,6 +2369,7 @@ The text as a `StringView` when the bytes are UTF-8, a loan of the byte string; 
 ### ByteString.toUtf8Lossy
 
 ```ceesafe
+@neverPanics
 public fn toUtf8Lossy(borrow this) -> Result<String, AllocError>
 ```
 
@@ -2203,6 +2378,7 @@ public fn toUtf8Lossy(borrow this) -> Result<String, AllocError>
 ### ByteString.appendBytes
 
 ```ceesafe
+@neverPanics
 public fn appendBytes(borrow mut this, bytes: Slice<u8>) -> Result<void, AllocError>
 ```
 
@@ -2211,6 +2387,7 @@ Appends `bytes`, whatever they are.
 ### ByteString.appendByte
 
 ```ceesafe
+@neverPanics
 public fn appendByte(borrow mut this, b: u8) -> Result<void, AllocError>
 ```
 
@@ -2219,6 +2396,7 @@ Appends the byte `b`.
 ### ByteString.appendNumber
 
 ```ceesafe
+@neverPanics
 public fn appendNumber(borrow mut this, value: i64) -> Result<void, AllocError>
 ```
 
@@ -2227,6 +2405,7 @@ Appends `value` in decimal, with a `-` before a negative value, as `String.appen
 ### ByteString.appendUnsigned
 
 ```ceesafe
+@neverPanics
 public fn appendUnsigned(borrow mut this, value: u64) -> Result<void, AllocError>
 ```
 
@@ -2235,6 +2414,7 @@ Appends `value` in decimal: `appendNumber` for a `u64` past `i64`'s range.
 ### ByteString.append
 
 ```ceesafe
+@neverPanics
 fn append<N: TextView>(borrow mut this, text: N) -> Result<bool, AllocError>
 ```
 
@@ -2243,6 +2423,7 @@ Appends the bytes of `text`: a literal, a `StringView`, a `ByteStringView` or by
 ### ByteString.appendLossy
 
 ```ceesafe
+@neverPanics
 fn appendLossy<N: TextView>(borrow mut this, text: N) -> Result<void, AllocError>
 ```
 
@@ -2251,6 +2432,7 @@ Appends `text` with U+FFFD for each maximal subpart of an ill-formed sequence: t
 ### ByteString.bytes
 
 ```ceesafe
+@neverPanics
 fn bytes(borrow this) -> Slice<u8>
 ```
 
@@ -2259,6 +2441,7 @@ The bytes, a loan of the byte string.
 ### ByteString.clear
 
 ```ceesafe
+@neverPanics
 fn clear(borrow mut this)
 ```
 
@@ -2267,18 +2450,21 @@ Removes every byte; the capacity stays.
 ### ByteString.appendHex
 
 ```ceesafe
+@neverPanics
 fn appendHex(borrow mut this, value: u64, minWidth: u32, upper: bool) -> Result<void, AllocError>
 ```
 
 ### ByteString.appendOctal
 
 ```ceesafe
+@neverPanics
 fn appendOctal(borrow mut this, value: u64) -> Result<void, AllocError>
 ```
 
 ### ByteString.appendFixed
 
 ```ceesafe
+@neverPanics
 fn appendFixed(borrow mut this, value: f64, digits: u32) -> Result<void, AllocError>
 ```
 
@@ -2297,18 +2483,21 @@ fn appendPadded(
 ### ByteString.appendChar
 
 ```ceesafe
+@neverPanics
 fn appendChar(borrow mut this, c: u32) -> Result<bool, AllocError>
 ```
 
 ### ByteString.appendUtf8
 
 ```ceesafe
+@neverPanics
 fn appendUtf8(borrow mut this, bytes: Slice<u8>) -> Result<bool, AllocError>
 ```
 
 ### ByteString.display
 
 ```ceesafe
+@neverPanics
 fn display<S: TextSink>(borrow this, out: borrow mut S, spec: FormatSpec)
 ```
 
@@ -2343,10 +2532,13 @@ The chunks of a byte string, in order: `s.chunks()`. `next()` gives each, then n
 ### Utf8Chunks.next
 
 ```ceesafe
+@neverPanics(trusted)
 fn next(borrow mut this) -> Utf8Chunk<r>?
 ```
 
 The next chunk, or null after the last.
+Never panics: `position` and `i` move only past bytes that are there, and the bytes from `start` to `i` are
+whole UTF-8 sequences.
 
 Implements `Iterator<Utf8Chunk<r>>`.
 
@@ -2369,6 +2561,7 @@ A day of the week, in ISO 8601's order (Monday first).
 ### Weekday.isoNumber
 
 ```ceesafe
+@neverPanics
 public fn isoNumber(this) -> u32
 ```
 
@@ -2377,6 +2570,7 @@ Monday 1 to Sunday 7 (ISO 8601).
 ### Weekday.fromIsoNumber
 
 ```ceesafe
+@neverPanics
 public fn fromIsoNumber(n: u32) -> Weekday?
 ```
 
@@ -2385,6 +2579,7 @@ The weekday whose ISO number is `n` (Monday 1 to Sunday 7), or null.
 ### Weekday.daysFromSunday
 
 ```ceesafe
+@neverPanics
 public fn daysFromSunday(this) -> u32
 ```
 
@@ -2393,6 +2588,7 @@ Sunday 0 to Saturday 6: cron's numbers, and C's `tm_wday`.
 ### Weekday.fromDaysFromSunday
 
 ```ceesafe
+@neverPanics
 public fn fromDaysFromSunday(n: u32) -> Weekday?
 ```
 
@@ -2409,6 +2605,7 @@ The weekday `days` later, or earlier for a negative count.
 ### Weekday.name
 
 ```ceesafe
+@neverPanics
 public fn name(this) -> StringView<static>
 ```
 
@@ -2417,6 +2614,7 @@ public fn name(this) -> StringView<static>
 ### Weekday.shortName
 
 ```ceesafe
+@neverPanics
 public fn shortName(this) -> StringView<static>
 ```
 
@@ -2425,6 +2623,7 @@ public fn shortName(this) -> StringView<static>
 ### Weekday.display
 
 ```ceesafe
+@neverPanics
 fn display<S: TextSink>(borrow this, out: borrow mut S, spec: FormatSpec)
 ```
 
@@ -2443,6 +2642,7 @@ A day of the calendar: a year from -9999 to 9999, a month and a day that the mon
 ### Date.of
 
 ```ceesafe
+@neverPanics
 public fn of(year: i32, month: u32, day: u32) -> Date?
 ```
 
@@ -2467,6 +2667,7 @@ Exactly `YYYY-MM-DD`, four digits of year, or null.
 ### Date.isLeapYear
 
 ```ceesafe
+@neverPanics
 public fn isLeapYear(year: i32) -> bool
 ```
 
@@ -2475,6 +2676,7 @@ Is `year` a leap year of the Gregorian calendar?
 ### Date.daysInMonth
 
 ```ceesafe
+@neverPanics
 public fn daysInMonth(year: i32, month: u32) -> u32
 ```
 
@@ -2483,6 +2685,7 @@ The days of `month` in `year`: 28 to 31, or 0 for a month that is not 1 to 12.
 ### Date.year
 
 ```ceesafe
+@neverPanics
 public fn year(this) -> i32
 ```
 
@@ -2491,6 +2694,7 @@ The year, -9999 to 9999.
 ### Date.month
 
 ```ceesafe
+@neverPanics
 public fn month(this) -> u32
 ```
 
@@ -2499,6 +2703,7 @@ The month, 1 to 12.
 ### Date.day
 
 ```ceesafe
+@neverPanics
 public fn day(this) -> u32
 ```
 
@@ -2589,6 +2794,7 @@ The days from this day to `other`: negative when `other` is earlier.
 ### Date.firstOfMonth
 
 ```ceesafe
+@neverPanics
 public fn firstOfMonth(this) -> Date
 ```
 
@@ -2597,6 +2803,7 @@ The first day of this day's month.
 ### Date.lastOfMonth
 
 ```ceesafe
+@neverPanics
 public fn lastOfMonth(this) -> Date
 ```
 
@@ -2664,6 +2871,7 @@ nanoseconds.
 ### TimeOfDay.of
 
 ```ceesafe
+@neverPanics
 public fn of(hour: u32, minute: u32, second: u32) -> TimeOfDay?
 ```
 
@@ -2672,6 +2880,7 @@ public fn of(hour: u32, minute: u32, second: u32) -> TimeOfDay?
 ### TimeOfDay.ofNanosecond
 
 ```ceesafe
+@neverPanics
 public fn ofNanosecond(hour: u32, minute: u32, second: u32, nanosecond: u32) -> TimeOfDay?
 ```
 
@@ -2680,6 +2889,7 @@ public fn ofNanosecond(hour: u32, minute: u32, second: u32, nanosecond: u32) -> 
 ### TimeOfDay.midnight
 
 ```ceesafe
+@neverPanics
 public fn midnight() -> TimeOfDay
 ```
 
@@ -2688,6 +2898,7 @@ public fn midnight() -> TimeOfDay
 ### TimeOfDay.fromSecondsOfDay
 
 ```ceesafe
+@neverPanics
 public fn fromSecondsOfDay(s: u32) -> TimeOfDay?
 ```
 
@@ -2696,6 +2907,7 @@ The time `s` seconds after midnight (0 to 86,399), or null.
 ### TimeOfDay.fromNanosecondsOfDay
 
 ```ceesafe
+@neverPanics
 public fn fromNanosecondsOfDay(n: u64) -> TimeOfDay?
 ```
 
@@ -2712,6 +2924,7 @@ public fn parse(text: StringView) -> TimeOfDay?
 ### TimeOfDay.hour
 
 ```ceesafe
+@neverPanics
 public fn hour(this) -> u32
 ```
 
@@ -2720,6 +2933,7 @@ The hour, 0 to 23.
 ### TimeOfDay.minute
 
 ```ceesafe
+@neverPanics
 public fn minute(this) -> u32
 ```
 
@@ -2728,6 +2942,7 @@ The minute, 0 to 59.
 ### TimeOfDay.second
 
 ```ceesafe
+@neverPanics
 public fn second(this) -> u32
 ```
 
@@ -2736,6 +2951,7 @@ The second, 0 to 59.
 ### TimeOfDay.nanosecond
 
 ```ceesafe
+@neverPanics
 public fn nanosecond(this) -> u32
 ```
 
@@ -2806,6 +3022,7 @@ a `DateTime`.
 ### DateTime.of
 
 ```ceesafe
+@neverPanics
 public fn of(date: Date, time: TimeOfDay) -> DateTime
 ```
 
@@ -2991,6 +3208,7 @@ the `T`; seconds required, 1 to 9 digits of fraction, `Z`, `z` or `±hh:mm` (`-0
 ### OffsetDateTime.local
 
 ```ceesafe
+@neverPanics
 public fn local(this) -> DateTime
 ```
 
@@ -2999,6 +3217,7 @@ The civil date and time at the offset.
 ### OffsetDateTime.date
 
 ```ceesafe
+@neverPanics
 public fn date(this) -> Date
 ```
 
@@ -3007,6 +3226,7 @@ The civil date at the offset.
 ### OffsetDateTime.time
 
 ```ceesafe
+@neverPanics
 public fn time(this) -> TimeOfDay
 ```
 
@@ -3015,6 +3235,7 @@ The civil time of day at the offset.
 ### OffsetDateTime.offsetSeconds
 
 ```ceesafe
+@neverPanics
 public fn offsetSeconds(this) -> i32
 ```
 
@@ -3031,6 +3252,7 @@ The instant's whole seconds since 1970-01-01T00:00:00Z.
 ### OffsetDateTime.nanosecond
 
 ```ceesafe
+@neverPanics
 public fn nanosecond(this) -> u32
 ```
 
@@ -3103,6 +3325,7 @@ a value holding it, are live. It has `T`'s size and alignment. `T` may not hold 
 ### RawCell.create
 
 ```ceesafe
+@neverPanics
 public fn create(value: T) -> RawCell<T>
 ```
 
@@ -3112,6 +3335,7 @@ A cell holding `value`.
 
 ```ceesafe
 @constant
+@neverPanics
 public fn constant(value: T) -> RawCell<T>
 ```
 
@@ -3120,6 +3344,7 @@ public fn constant(value: T) -> RawCell<T>
 ### RawCell.pointer
 
 ```ceesafe
+@neverPanics
 public fn pointer(borrow this) -> *mut T
 ```
 
@@ -3129,6 +3354,7 @@ it, nor write while a `borrow T` it made is live (unsafe.md §2).
 ### RawCell.getMut
 
 ```ceesafe
+@neverPanics
 public fn getMut(borrow mut this) -> borrow mut T
 ```
 
@@ -3137,6 +3363,7 @@ The contents, for as long as the cell is borrowed exclusively: no other loan of 
 ### RawCell.intoInner
 
 ```ceesafe
+@neverPanics
 public fn intoInner(this) -> T
 ```
 
@@ -3155,6 +3382,7 @@ between two methods (a re-entrant callback) is harmless. `==` and `!=` compare t
 ### Cell.create
 
 ```ceesafe
+@neverPanics
 public fn create(value: T) -> Cell<T>
 ```
 
@@ -3163,6 +3391,7 @@ A cell holding `value`.
 ### Cell.get
 
 ```ceesafe
+@neverPanics
 public fn get(borrow this) -> T
 ```
 
@@ -3172,6 +3401,7 @@ Safety: no reference to the contents is ever lent, so nothing writes them during
 ### Cell.set
 
 ```ceesafe
+@neverPanics
 public fn set(borrow this, value: T)
 ```
 
@@ -3181,6 +3411,7 @@ Safety: as get; nothing reads the contents during the write.
 ### Cell.replace
 
 ```ceesafe
+@neverPanics
 public fn replace(borrow this, value: T) -> T
 ```
 
@@ -3190,6 +3421,7 @@ Safety: as set.
 ### Cell.getMut
 
 ```ceesafe
+@neverPanics
 public fn getMut(borrow mut this) -> borrow mut T
 ```
 
@@ -3198,6 +3430,7 @@ The contents, for as long as the cell is borrowed exclusively.
 ### Cell.intoInner
 
 ```ceesafe
+@neverPanics
 public fn intoInner(this) -> T
 ```
 
@@ -3216,6 +3449,7 @@ state is one word: 0 free, n > 0 readers, -1 writing.
 ### RefCell.create
 
 ```ceesafe
+@neverPanics
 public fn create(value: T) -> RefCell<T>
 ```
 
@@ -3232,6 +3466,7 @@ Shared access until the guard is dropped; panics while a `write` guard is live.
 ### RefCell.tryRead
 
 ```ceesafe
+@neverPanics
 public fn tryRead(borrow this) -> CellRef<T>?
 ```
 
@@ -3248,6 +3483,7 @@ Exclusive access until the guard is dropped; panics while any guard is live.
 ### RefCell.tryWrite
 
 ```ceesafe
+@neverPanics
 public fn tryWrite(borrow this) -> CellRefMut<T>?
 ```
 
@@ -3266,6 +3502,7 @@ Safety: no guard is live, so no reference to the contents is; the old value is r
 ### RefCell.getMut
 
 ```ceesafe
+@neverPanics
 public fn getMut(borrow mut this) -> borrow mut T
 ```
 
@@ -3274,6 +3511,7 @@ The contents, for as long as the cell is borrowed exclusively: no guard can be l
 ### RefCell.intoInner
 
 ```ceesafe
+@neverPanics
 public fn intoInner(this) -> T
 ```
 
@@ -3308,6 +3546,7 @@ A `read` guard of a RefCell (§41.3): `data()` lends the contents shared; droppi
 ### CellRef.data
 
 ```ceesafe
+@neverPanics
 public fn data(borrow this) -> borrow T
 ```
 
@@ -3326,6 +3565,7 @@ A `write` guard of a RefCell (§41.3): `data()` lends the contents exclusively; 
 ### CellRefMut.data
 
 ```ceesafe
+@neverPanics
 public fn data(borrow mut this) -> borrow mut T
 ```
 
@@ -3348,6 +3588,7 @@ contents can be live. The state is one byte: 0 empty, 1 the initialiser is runni
 ### OnceCell.create
 
 ```ceesafe
+@neverPanics
 public fn create() -> OnceCell<T>
 ```
 
@@ -3356,6 +3597,7 @@ An empty cell.
 ### OnceCell.get
 
 ```ceesafe
+@neverPanics
 public fn get(borrow this) -> borrow T?
 ```
 
@@ -3386,6 +3628,7 @@ Safety: as getOrInit.
 ### OnceCell.set
 
 ```ceesafe
+@neverPanics
 public fn set(borrow this, value: T) -> Result<void, T>
 ```
 
@@ -3395,6 +3638,7 @@ Safety: as getOrInit.
 ### OnceCell.getMut
 
 ```ceesafe
+@neverPanics
 public fn getMut(borrow mut this) -> (borrow mut T)?
 ```
 
@@ -3403,6 +3647,7 @@ The value, for as long as the cell is borrowed exclusively; null while the cell 
 ### OnceCell.take
 
 ```ceesafe
+@neverPanics
 public fn take(borrow mut this) -> T?
 ```
 
@@ -3412,6 +3657,7 @@ Safety: the contents are read out and null written in their place, so they have 
 ### OnceCell.intoInner
 
 ```ceesafe
+@neverPanics
 public fn intoInner(this) -> T?
 ```
 
@@ -3430,6 +3676,7 @@ lives in the statement or block that makes it.
 ### Chain.of
 
 ```ceesafe
+@neverPanics
 public fn of(it: I) -> Chain<T, I>
 ```
 
@@ -3438,6 +3685,7 @@ A chain over any iterator: `Chain.of(text.split(","))`.
 ### Chain.map
 
 ```ceesafe
+@neverPanics
 public fn map<region r, U>(this, f: borrow(r) fn(T) -> U) -> Chain<U, Mapped<r, T, U, I>>
 ```
 
@@ -3446,6 +3694,7 @@ public fn map<region r, U>(this, f: borrow(r) fn(T) -> U) -> Chain<U, Mapped<r, 
 ### Chain.take
 
 ```ceesafe
+@neverPanics
 public fn take(this, n: usize) -> Chain<T, Taken<T, I>>
 ```
 
@@ -3454,6 +3703,7 @@ The first `n` values.
 ### Chain.skip
 
 ```ceesafe
+@neverPanics
 public fn skip(this, n: usize) -> Chain<T, Skipped<T, I>>
 ```
 
@@ -3462,6 +3712,7 @@ The values after the first `n`.
 ### Chain.enumerate
 
 ```ceesafe
+@neverPanics
 public fn enumerate(this) -> Chain<Indexed<T>, Enumerated<T, I>>
 ```
 
@@ -3470,6 +3721,7 @@ Each value with its position, from 0.
 ### Chain.zip
 
 ```ceesafe
+@neverPanics
 public fn zip<U, J: Iterator<U>>(this, other: J) -> Chain<Paired<T, U>, Zipped<T, U, I, J>>
 ```
 
@@ -3478,6 +3730,7 @@ Each value with the value of `other` in the same position, until either ends.
 ### Chain.collect
 
 ```ceesafe
+@neverPanics
 public fn collect(this) -> Result<Vector<T>, AllocError>
 ```
 
@@ -3510,12 +3763,14 @@ Calls `f` on each value, in order.
 ### Chain.next
 
 ```ceesafe
+@neverPanics
 fn next(borrow mut this) -> T?
 ```
 
 ### Chain.filter
 
 ```ceesafe
+@neverPanics
 public fn filter<region r>(this, keep: borrow(r) fn(T) -> bool) -> Chain<T, Filtered<r, T, I>>
 ```
 
@@ -3524,6 +3779,7 @@ The values that pass `keep`.
 ### Chain.takeWhile
 
 ```ceesafe
+@neverPanics
 public fn takeWhile<region r>(this, keep: borrow(r) fn(T) -> bool) -> Chain<T, TakenWhile<r, T, I>>
 ```
 
@@ -3532,6 +3788,7 @@ The values until the first that fails `keep`.
 ### Chain.skipWhile
 
 ```ceesafe
+@neverPanics
 public fn skipWhile<region r>(this, skip: borrow(r) fn(T) -> bool) -> Chain<T, SkippedWhile<r, T, I>>
 ```
 
@@ -3572,6 +3829,7 @@ The position of the first value that passes `test`, or null.
 ### Chain.sum
 
 ```ceesafe
+@neverPanics
 public fn sum(this) -> T
 ```
 
@@ -3581,6 +3839,7 @@ as `+` does.
 ### Chain.min
 
 ```ceesafe
+@neverPanics
 public fn min(this) -> T?
 ```
 
@@ -3589,6 +3848,7 @@ The first of the smallest values, or null for an empty chain.
 ### Chain.max
 
 ```ceesafe
+@neverPanics
 public fn max(this) -> T?
 ```
 
@@ -3803,6 +4063,7 @@ never made.
 ### SliceIteration.iter
 
 ```ceesafe
+@neverPanics
 public fn iter(s: Slice<r, T>) -> Chain<borrow(r) T, SliceItems<r, T>>
 ```
 
@@ -3817,6 +4078,7 @@ public struct SliceValueIteration<region r, T: Copy>
 ### SliceValueIteration.values
 
 ```ceesafe
+@neverPanics
 public fn values(s: Slice<r, T>) -> Chain<T, SliceValues<r, T>>
 ```
 
@@ -3832,10 +4094,12 @@ function taking a `const char *` needs. Copy; a field of this type needs a regio
 ### CStr.fromBytesWithNul
 
 ```ceesafe
+@neverPanics(trusted)
 public fn fromBytesWithNul(b: Slice<r, u8>) -> CStr<r>?
 ```
 
 Bytes ending in a NUL that is their only one, as valid UTF-8 text before it; else null.
+Never panics: `b` is not empty where its last byte is left out.
 
 ### CStr.fromPtr
 
@@ -3851,6 +4115,7 @@ result, or a view taken from it, is used.
 ### CStr.ptr
 
 ```ceesafe
+@neverPanics
 public fn ptr(borrow this) -> *CChar
 ```
 
@@ -3859,6 +4124,7 @@ The address of the first byte, for C: the text is followed by its NUL.
 ### CStr.view
 
 ```ceesafe
+@neverPanics
 public fn view(borrow this) -> StringView<r>
 ```
 
@@ -3867,6 +4133,7 @@ The text, without the NUL.
 ### CStr.length
 
 ```ceesafe
+@neverPanics
 public fn length(borrow this) -> usize
 ```
 
@@ -3875,6 +4142,7 @@ The text's length in bytes, without the NUL.
 ### CStr.bytesWithNul
 
 ```ceesafe
+@neverPanics
 public fn bytesWithNul(borrow this) -> Slice<r, u8>
 ```
 
@@ -3923,6 +4191,7 @@ checker makes one for each hole; `FormatSpec.plain()` is `{}`.
 ### FormatSpec.plain
 
 ```ceesafe
+@neverPanics
 public fn plain() -> FormatSpec
 ```
 
@@ -3931,6 +4200,7 @@ public fn plain() -> FormatSpec
 ### FormatSpec.of
 
 ```ceesafe
+@neverPanics
 public fn of(
     width: u32,
     fill: u32,
@@ -3956,10 +4226,12 @@ Padding and the numbers' digits, for `Display`'s implementations: static functio
 ### Show.characters
 
 ```ceesafe
+@neverPanics
 public fn characters(bytes: Slice<u8>) -> u32
 ```
 
-The number of Unicode scalar values in UTF-8 `bytes`: the bytes that do not continue a character.
+The number of Unicode scalar values in UTF-8 `bytes`: the bytes that do not continue a character. `u32`'s
+maximum for more than that.
 
 ### Show.encode
 
@@ -3972,6 +4244,7 @@ The UTF-8 of `c` (U+FFFD for a value that is no Unicode scalar value) into `into
 ### Show.padded
 
 ```ceesafe
+@neverPanics
 public fn padded<S: TextSink>(
     out: borrow mut S,
     sign: StringView,
@@ -3987,6 +4260,7 @@ the right, text to the left). `sign` is a "-" or "" written before zeros (`{:08}
 ### Show.text
 
 ```ceesafe
+@neverPanics
 public fn text<S: TextSink>(out: borrow mut S, text: StringView, spec: FormatSpec)
 ```
 
@@ -3997,6 +4271,7 @@ program's own `Display` shows a view field this way.
 ### Show.bytes
 
 ```ceesafe
+@neverPanics
 public fn bytes<S: TextSink>(out: borrow mut S, shown: ByteStringView, spec: FormatSpec)
 ```
 
@@ -4006,6 +4281,7 @@ without allocating.
 ### Show.finished
 
 ```ceesafe
+@neverPanics
 public fn finished<V, F>(status: Result<void, F>, value: V) -> Result<V, F>
 ```
 
@@ -4014,6 +4290,7 @@ public fn finished<V, F>(status: Result<void, F>, value: V) -> Result<V, F>
 ### Show.optionalText
 
 ```ceesafe
+@neverPanics
 public fn optionalText<S: TextSink>(out: borrow mut S, text: StringView?, spec: FormatSpec)
 ```
 
@@ -4022,6 +4299,7 @@ An optional text: `null` when there is none.
 ### Show.optional
 
 ```ceesafe
+@neverPanics
 public fn optional<T: Display, S: TextSink>(out: borrow mut S, value: borrow (T?), spec: FormatSpec)
 ```
 
@@ -4030,20 +4308,29 @@ An optional value: its `display`, or `null` padded as a text when there is none.
 ### Show.float
 
 ```ceesafe
+@neverPanics(trusted)
 public fn float<S: TextSink>(out: borrow mut S, bits: u64, width: u32, spec: FormatSpec)
 ```
 
-A float with IEEE bits `bits` (`width` 32 or 64): its shortest digits (type-system.md §35.7), or with
-`spec.precision` that many digits after the point, rounded half to even on the exact value.
+A float with IEEE bits `bits` (`width` 32, or 64 for any other): its shortest digits (type-system.md §35.7), or
+with `spec.precision` that many digits after the point, rounded half to even on the exact value.
 Safety: the runtime writes at most 32 bytes (CEE_FLOAT_CHARS), the array's length, during the call only.
+
+Never panics: the runtime writes at most 32 bytes. A finite float is m·2^e with m below 2^53 and e from -1074 to
+971, so its exact value has at most 1,075 decimal digits: `d` and `text` have room for them, a carry, the zeros
+before the point and the point, and no product passes 2^35.
 
 ### Show.integer
 
 ```ceesafe
+@neverPanics(trusted)
 public fn integer<S: TextSink>(out: borrow mut S, magnitude: u64, negative: bool, spec: FormatSpec)
 ```
 
-An unsigned magnitude in `spec.radix` (a `-` first when `negative`), padded: an integer's `display`.
+An unsigned magnitude in `spec.radix` (a `-` first when `negative`), padded: an integer's `display`. A radix
+that is not from 2 to 36, which no hole gives and has no digits here, is taken as 10.
+Never panics: `encode` writes at most 4 bytes, which `bytes` has; the radix is from 2 to 36, so a u64 has at
+most 64 digits, each below 36.
 
 ## interface FormatTarget
 
@@ -4067,6 +4354,7 @@ it, as ADR 0217's appenders keep `failed`.
 ### FormatRun.start
 
 ```ceesafe
+@neverPanics
 public fn start(dest: borrow mut(r) T) -> FormatRun<r, T, E>
 ```
 
@@ -4075,6 +4363,7 @@ A run over `dest`.
 ### FormatRun.end
 
 ```ceesafe
+@neverPanics
 public fn end(this) -> Result<void, E>
 ```
 
@@ -4083,6 +4372,7 @@ The first error, or `Ok()`.
 ### FormatRun.put
 
 ```ceesafe
+@neverPanics
 fn put(borrow mut this, text: StringView)
 ```
 
@@ -4101,6 +4391,7 @@ first error is kept and nothing is written after it.
 ### WriterTarget.over
 
 ```ceesafe
+@neverPanics
 public fn over(writer: borrow mut(r) W) -> WriterTarget<r, W>
 ```
 
@@ -4109,6 +4400,7 @@ A run over `writer`.
 ### WriterTarget.end
 
 ```ceesafe
+@neverPanics
 public fn end(borrow mut this) -> Result<void, IoError>
 ```
 
@@ -4117,8 +4409,12 @@ Writes what is gathered: the first error, or `Ok()`.
 ### WriterTarget.put
 
 ```ceesafe
+@neverPanics(trusted)
 fn put(borrow mut this, text: StringView)
 ```
+
+Never panics: `used` is at most 256, and what is copied after it is no longer than the room left: `drain` sets
+it to 0 where the two would pass 256 and the run has not failed.
 
 Implements `TextSink`.
 
@@ -4134,6 +4430,7 @@ says so), or a program's own sink. The `format` is then a `void` statement.
 ### SinkRun.start
 
 ```ceesafe
+@neverPanics
 public fn start(sink: borrow mut(r) S) -> SinkRun<r, S>
 ```
 
@@ -4142,6 +4439,7 @@ A run over `sink`.
 ### SinkRun.end
 
 ```ceesafe
+@neverPanics
 public fn end(this)
 ```
 
@@ -4150,6 +4448,7 @@ The end of the run: nothing is held.
 ### SinkRun.put
 
 ```ceesafe
+@neverPanics
 fn put(borrow mut this, text: StringView)
 ```
 
@@ -4169,6 +4468,7 @@ they do.
 ### Interpolation.of
 
 ```ceesafe
+@neverPanics
 public fn of(show: borrow(r) fn(borrow mut TextOut)) -> Interpolation<r>
 ```
 
@@ -4197,6 +4497,7 @@ that shows the string. Generic code writes into it as into any `TextSink`.
 ### TextOut.over
 
 ```ceesafe
+@neverPanics
 public fn over(write: borrow mut(r) fn(StringView)) -> TextOut<r>
 ```
 
@@ -4234,6 +4535,7 @@ each element equal to the other's, in order. The compiler calls it for `a == b`;
 ### DerivedEqualElements.equal
 
 ```ceesafe
+@neverPanics
 public fn equal(a: Slice<T>, b: Slice<T>) -> bool
 ```
 
@@ -4252,6 +4554,7 @@ byte asked for, as `snprintf`'s result does, so a caller can tell that the text 
 ### TextWriter.create
 
 ```ceesafe
+@neverPanics
 public fn create(buffer: SliceMut<r, u8>) -> TextWriter<r>
 ```
 
@@ -4260,14 +4563,17 @@ A writer at the start of `buffer`, which it empties (a zero first byte, if it ha
 ### TextWriter.byte
 
 ```ceesafe
+@neverPanics(trusted)
 public fn byte(borrow mut this, b: u8)
 ```
 
 Appends one byte.
+Never panics: `used` is below the length where it is an index, and `used` + 1 is too: that is compared first.
 
 ### TextWriter.bytes
 
 ```ceesafe
+@neverPanics
 public fn bytes(borrow mut this, data: Slice<u8>)
 ```
 
@@ -4276,6 +4582,7 @@ Appends bytes.
 ### TextWriter.text
 
 ```ceesafe
+@neverPanics
 public fn text(borrow mut this, s: StringView)
 ```
 
@@ -4284,14 +4591,17 @@ Appends text.
 ### TextWriter.decimal
 
 ```ceesafe
+@neverPanics(trusted)
 public fn decimal(borrow mut this, value: u64)
 ```
 
 Appends an unsigned integer in decimal.
+Never panics: a u64 has at most 20 decimal digits.
 
 ### TextWriter.signed
 
 ```ceesafe
+@neverPanics
 public fn signed(borrow mut this, value: i64)
 ```
 
@@ -4300,23 +4610,28 @@ Appends a signed integer in decimal, with a `-` if it is negative.
 ### TextWriter.hex
 
 ```ceesafe
+@neverPanics(trusted)
 public fn hex(borrow mut this, value: u64, width: u32)
 ```
 
 Appends an unsigned integer in lowercase hexadecimal, with at least `width` digits (zeros before it), as
 `%0*llx`; no `0x`.
+Never panics: a u64 has at most 16 hexadecimal digits.
 
 ### TextWriter.written
 
 ```ceesafe
+@neverPanics(trusted)
 public fn written(borrow this) -> Slice<u8>
 ```
 
 The bytes written, without the terminating zero.
+Never panics: `used` is at most the buffer's length: `byte` alone moves it, over a byte that is there.
 
 ### TextWriter.length
 
 ```ceesafe
+@neverPanics
 public fn length(borrow this) -> usize
 ```
 
@@ -4325,6 +4640,7 @@ How many bytes were written (at most the buffer's length less one).
 ### TextWriter.wanted
 
 ```ceesafe
+@neverPanics
 public fn wanted(borrow this) -> usize
 ```
 
@@ -4333,6 +4649,7 @@ How many bytes were asked for: more than `length()` when the text was cut, as `s
 ### TextWriter.truncated
 
 ```ceesafe
+@neverPanics
 public fn truncated(borrow this) -> bool
 ```
 
@@ -4341,6 +4658,7 @@ Whether some text did not fit.
 ### TextWriter.cText
 
 ```ceesafe
+@neverPanics
 public fn cText(borrow this) -> *CChar
 ```
 
@@ -4350,6 +4668,7 @@ terminator, gives an empty string that is not in it.
 ### TextWriter.put
 
 ```ceesafe
+@neverPanics
 fn put(borrow mut this, text: StringView)
 ```
 
@@ -4380,28 +4699,35 @@ The formatting helpers of `String` and `VectorBytes` (ADR 0087 §2.9): what Rust
 ### Formatted.hex
 
 ```ceesafe
+@neverPanics(trusted)
 public fn hex(out: borrow mut Vector<u8>, value: u64, minWidth: u32, upper: bool) -> Result<void, AllocError>
 ```
 
 `value` in hexadecimal, at least `minWidth` digits (zeros before it), uppercase when `upper`; no `0x`.
+Never panics: a u64 has at most 16 hexadecimal digits.
 
 ### Formatted.octal
 
 ```ceesafe
+@neverPanics(trusted)
 public fn octal(out: borrow mut Vector<u8>, value: u64) -> Result<void, AllocError>
 ```
 
 `value` in octal; no `0o`.
+Never panics: a u64 has at most 22 octal digits.
 
 ### Formatted.fixed
 
 ```ceesafe
+@neverPanics(trusted)
 public fn fixed(out: borrow mut Vector<u8>, value: f64, digits: u32) -> Result<void, AllocError>
 ```
 
 `value` in decimal with exactly `digits` digits after the point (none, and no point, for 0), rounded half to
 even on its exact binary value, as Rust's `{:.N}` and C's `%.Nf` round; `NaN`, `inf` and `-inf` as Rust writes
 them. A negative zero keeps its sign.
+Never panics: a finite f64 is m·2^e with m below 2^53 and e from -1074 to 971, so its exact value has at most
+1,075 decimal digits: `d` has room for them, a carry and the zeros before the point, and no product passes 2^35.
 
 ### Formatted.padded
 
@@ -4523,6 +4849,7 @@ stream.
 ### SliceReader.of
 
 ```ceesafe
+@neverPanics
 public fn of(bytes: Slice<r, u8>) -> SliceReader<r>
 ```
 
@@ -4531,16 +4858,21 @@ A reader of `bytes`, from the first.
 ### SliceReader.remaining
 
 ```ceesafe
+@neverPanics(trusted)
 public fn remaining(borrow this) -> Slice<r, u8>
 ```
 
 The bytes not yet read.
+Never panics: `at` counts bytes that were read, so it is at most the length.
 
 ### SliceReader.read
 
 ```ceesafe
+@neverPanics(trusted)
 fn read(borrow mut this, into: SliceMut<u8>) -> Result<usize, IoError>
 ```
+
+Never panics: `at` counts bytes that were read, so it is at most the length, and `n` is at most both lengths.
 
 Implements `Reader`.
 
@@ -4602,6 +4934,7 @@ sent.
 ### TaskCrash.kind
 
 ```ceesafe
+@neverPanics
 public fn kind(borrow this) -> PanicKind
 ```
 
@@ -4635,6 +4968,7 @@ nothing.
 ### Critical.enter
 
 ```ceesafe
+@neverPanics
 public fn enter() -> Critical
 ```
 
@@ -4664,6 +4998,7 @@ What `Async.runBound` and `Async.overruns` call (type-system.md §40.11, ADR 018
 ### AsyncBound.runBound
 
 ```ceesafe
+@neverPanics
 public fn runBound(ms: u64, mode: RunBound) -> bool
 ```
 
@@ -4674,6 +5009,7 @@ Safety: the runtime records the numbers and starts its monitor thread.
 ### AsyncBound.overruns
 
 ```ceesafe
+@neverPanics
 public fn overruns() -> u64
 ```
 
@@ -4683,6 +5019,7 @@ Safety: the runtime only reads its count.
 ### AsyncBound.runSlice
 
 ```ceesafe
+@neverPanics
 public fn runSlice(ms: u64) -> bool
 ```
 
@@ -4696,6 +5033,7 @@ Safety: the runtime records the number and starts its monitor thread.
 ### AsyncBound.pauses
 
 ```ceesafe
+@neverPanics
 public fn pauses() -> u64
 ```
 
@@ -4732,6 +5070,7 @@ Copy, `Send` and `Share` (its text is static); `==` compares the three parts.
 ### Location.here
 
 ```ceesafe
+@neverPanics
 public fn here() -> Location
 ```
 
@@ -4740,6 +5079,7 @@ The location of this call, folded to a constant: the start of `Location.here()` 
 ### Location.caller
 
 ```ceesafe
+@neverPanics
 public fn caller() -> Location
 ```
 
@@ -4749,6 +5089,7 @@ function passes that one's caller on. Anywhere else it is N0290, with a fix that
 ### Location.file
 
 ```ceesafe
+@neverPanics
 public fn file(this) -> StringView<static>
 ```
 
@@ -4757,6 +5098,7 @@ The file: its path in its package (`src/console/kernel.cee`), or a dependency's 
 ### Location.line
 
 ```ceesafe
+@neverPanics
 public fn line(this) -> u32
 ```
 
@@ -4765,6 +5107,7 @@ The line, from 1.
 ### Location.column
 
 ```ceesafe
+@neverPanics
 public fn column(this) -> u32
 ```
 
@@ -4773,6 +5116,7 @@ The column, from 1, in UTF-16 code units as diagnostics count them.
 ### Location.write
 
 ```ceesafe
+@neverPanics
 public fn write(this, w: borrow mut TextWriter)
 ```
 
@@ -4781,6 +5125,7 @@ Writes `file:line:column`, as `src/console/kernel.cee:12:5`.
 ### Location.display
 
 ```ceesafe
+@neverPanics
 fn display<S: TextSink>(borrow this, out: borrow mut S, spec: FormatSpec)
 ```
 
@@ -4799,6 +5144,7 @@ Not Copy: a copy would read the register with an ordinary access, once, instead 
 ### Volatile.read
 
 ```ceesafe
+@neverPanics
 public fn read(borrow this) -> T
 ```
 
@@ -4807,6 +5153,7 @@ Safety: `this.value` is a live, aligned `T` (it is a field), and the read is a s
 ### Volatile.write
 
 ```ceesafe
+@neverPanics
 public fn write(borrow mut this, v: T)
 ```
 
@@ -4825,6 +5172,7 @@ copies would be two owners of the same registers.
 ### MmioPtr.at
 
 ```ceesafe
+@neverPanics
 public unsafe fn at(address: usize) -> MmioPtr<T>
 ```
 
@@ -4833,6 +5181,7 @@ Safety: `address` is mapped, aligned for `T`, and no other `MmioPtr` or referenc
 ### MmioPtr.get
 
 ```ceesafe
+@neverPanics
 public fn get(borrow this) -> borrow T
 ```
 
@@ -4841,6 +5190,7 @@ Safety: `at`'s contract makes `base` a live `T` reached only through this value;
 ### MmioPtr.getMut
 
 ```ceesafe
+@neverPanics
 public fn getMut(borrow mut this) -> borrow mut T
 ```
 
@@ -4849,6 +5199,7 @@ Safety: as `get`; `borrow mut this` makes the access exclusive.
 ### MmioPtr.address
 
 ```ceesafe
+@neverPanics
 public fn address(borrow this) -> usize
 ```
 
@@ -4865,6 +5216,7 @@ Parsing integers and floats from bytes: static functions; the struct has no fiel
 ### NumberParsing.parseU8
 
 ```ceesafe
+@neverPanics
 public fn parseU8(s: Slice<u8>) -> u8?
 ```
 
@@ -4873,6 +5225,7 @@ Decimal text as a `u8`.
 ### NumberParsing.parseU8Radix
 
 ```ceesafe
+@neverPanics
 public fn parseU8Radix(s: Slice<u8>, radix: u32) -> u8?
 ```
 
@@ -4881,6 +5234,7 @@ Text in `radix` (2 to 36; null otherwise) as a `u8`.
 ### NumberParsing.parseU16
 
 ```ceesafe
+@neverPanics
 public fn parseU16(s: Slice<u8>) -> u16?
 ```
 
@@ -4889,6 +5243,7 @@ Decimal text as a `u16`.
 ### NumberParsing.parseU16Radix
 
 ```ceesafe
+@neverPanics
 public fn parseU16Radix(s: Slice<u8>, radix: u32) -> u16?
 ```
 
@@ -4897,6 +5252,7 @@ Text in `radix` (2 to 36; null otherwise) as a `u16`.
 ### NumberParsing.parseU32
 
 ```ceesafe
+@neverPanics
 public fn parseU32(s: Slice<u8>) -> u32?
 ```
 
@@ -4905,6 +5261,7 @@ Decimal text as a `u32`.
 ### NumberParsing.parseU32Radix
 
 ```ceesafe
+@neverPanics
 public fn parseU32Radix(s: Slice<u8>, radix: u32) -> u32?
 ```
 
@@ -4913,6 +5270,7 @@ Text in `radix` (2 to 36; null otherwise) as a `u32`.
 ### NumberParsing.parseU64
 
 ```ceesafe
+@neverPanics
 public fn parseU64(s: Slice<u8>) -> u64?
 ```
 
@@ -4921,6 +5279,7 @@ Decimal text as a `u64`.
 ### NumberParsing.parseU64Radix
 
 ```ceesafe
+@neverPanics
 public fn parseU64Radix(s: Slice<u8>, radix: u32) -> u64?
 ```
 
@@ -4929,6 +5288,7 @@ Text in `radix` (2 to 36; null otherwise) as a `u64`.
 ### NumberParsing.parseUsize
 
 ```ceesafe
+@neverPanics
 public fn parseUsize(s: Slice<u8>) -> usize?
 ```
 
@@ -4937,6 +5297,7 @@ Decimal text as a `usize`.
 ### NumberParsing.parseUsizeRadix
 
 ```ceesafe
+@neverPanics
 public fn parseUsizeRadix(s: Slice<u8>, radix: u32) -> usize?
 ```
 
@@ -4945,6 +5306,7 @@ Text in `radix` (2 to 36; null otherwise) as a `usize`.
 ### NumberParsing.parseI8
 
 ```ceesafe
+@neverPanics
 public fn parseI8(s: Slice<u8>) -> i8?
 ```
 
@@ -4953,6 +5315,7 @@ Decimal text as an `i8`.
 ### NumberParsing.parseI8Radix
 
 ```ceesafe
+@neverPanics
 public fn parseI8Radix(s: Slice<u8>, radix: u32) -> i8?
 ```
 
@@ -4961,6 +5324,7 @@ Text in `radix` (2 to 36; null otherwise) as an `i8`.
 ### NumberParsing.parseI16
 
 ```ceesafe
+@neverPanics
 public fn parseI16(s: Slice<u8>) -> i16?
 ```
 
@@ -4969,6 +5333,7 @@ Decimal text as an `i16`.
 ### NumberParsing.parseI16Radix
 
 ```ceesafe
+@neverPanics
 public fn parseI16Radix(s: Slice<u8>, radix: u32) -> i16?
 ```
 
@@ -4977,6 +5342,7 @@ Text in `radix` (2 to 36; null otherwise) as an `i16`.
 ### NumberParsing.parseI32
 
 ```ceesafe
+@neverPanics
 public fn parseI32(s: Slice<u8>) -> i32?
 ```
 
@@ -4985,6 +5351,7 @@ Decimal text as an `i32`.
 ### NumberParsing.parseI32Radix
 
 ```ceesafe
+@neverPanics
 public fn parseI32Radix(s: Slice<u8>, radix: u32) -> i32?
 ```
 
@@ -4993,6 +5360,7 @@ Text in `radix` (2 to 36; null otherwise) as an `i32`.
 ### NumberParsing.parseI64
 
 ```ceesafe
+@neverPanics
 public fn parseI64(s: Slice<u8>) -> i64?
 ```
 
@@ -5001,6 +5369,7 @@ Decimal text as an `i64`.
 ### NumberParsing.parseI64Radix
 
 ```ceesafe
+@neverPanics
 public fn parseI64Radix(s: Slice<u8>, radix: u32) -> i64?
 ```
 
@@ -5009,6 +5378,7 @@ Text in `radix` (2 to 36; null otherwise) as an `i64`.
 ### NumberParsing.parseIsize
 
 ```ceesafe
+@neverPanics
 public fn parseIsize(s: Slice<u8>) -> isize?
 ```
 
@@ -5017,6 +5387,7 @@ Decimal text as an `isize`.
 ### NumberParsing.parseIsizeRadix
 
 ```ceesafe
+@neverPanics
 public fn parseIsizeRadix(s: Slice<u8>, radix: u32) -> isize?
 ```
 
@@ -5025,6 +5396,7 @@ Text in `radix` (2 to 36; null otherwise) as an `isize`.
 ### NumberParsing.parseF64
 
 ```ceesafe
+@neverPanics
 public fn parseF64(s: Slice<u8>) -> f64?
 ```
 
@@ -5034,6 +5406,7 @@ side of the point, or `inf`, `infinity` or `nan` in any case, with an optional s
 ### NumberParsing.parseF32
 
 ```ceesafe
+@neverPanics
 public fn parseF32(s: Slice<u8>) -> f32?
 ```
 
@@ -5066,6 +5439,7 @@ bytes. A function that takes one also takes a string literal, a `StringView` or 
 ### OsStringView.fromText
 
 ```ceesafe
+@neverPanics
 public fn fromText(text: StringView<r>) -> OsStringView<r>
 ```
 
@@ -5074,6 +5448,7 @@ The bytes of `text`, as a name: no copy.
 ### OsStringView.fromBytes
 
 ```ceesafe
+@neverPanics
 public fn fromBytes(bytes: Slice<r, u8>) -> OsStringView<r>
 ```
 
@@ -5082,6 +5457,7 @@ public fn fromBytes(bytes: Slice<r, u8>) -> OsStringView<r>
 ### OsStringView.fromByteString
 
 ```ceesafe
+@neverPanics
 public fn fromByteString(text: ByteStringView<r>) -> OsStringView<r>
 ```
 
@@ -5090,6 +5466,7 @@ The bytes of a byte string, as a name: no copy.
 ### OsStringView.bytes
 
 ```ceesafe
+@neverPanics
 public fn bytes(borrow this) -> Slice<r, u8>
 ```
 
@@ -5098,6 +5475,7 @@ The bytes, in the system's encoding.
 ### OsStringView.toByteStringView
 
 ```ceesafe
+@neverPanics
 public fn toByteStringView(borrow this) -> ByteStringView<r>
 ```
 
@@ -5106,6 +5484,7 @@ The bytes as a byte string: no copy.
 ### OsStringView.length
 
 ```ceesafe
+@neverPanics
 public fn length(borrow this) -> usize
 ```
 
@@ -5114,6 +5493,7 @@ The length in bytes.
 ### OsStringView.isEmpty
 
 ```ceesafe
+@neverPanics
 public fn isEmpty(borrow this) -> bool
 ```
 
@@ -5122,6 +5502,7 @@ Whether there are no bytes.
 ### OsStringView.toUtf8
 
 ```ceesafe
+@neverPanics
 public fn toUtf8(borrow this) -> StringView<r>?
 ```
 
@@ -5130,6 +5511,7 @@ The name as text, with no copy, when its bytes are UTF-8; null otherwise.
 ### OsStringView.isUtf8
 
 ```ceesafe
+@neverPanics
 public fn isUtf8(borrow this) -> bool
 ```
 
@@ -5138,6 +5520,7 @@ Whether the bytes are UTF-8.
 ### OsStringView.toUtf8Lossy
 
 ```ceesafe
+@neverPanics
 public fn toUtf8Lossy(borrow this) -> Result<String, AllocError>
 ```
 
@@ -5147,6 +5530,7 @@ A new string: each encoded surrogate is one U+FFFD, and every other ill-formed s
 ### OsStringView.isWtf8
 
 ```ceesafe
+@neverPanics
 public fn isWtf8(borrow this) -> bool
 ```
 
@@ -5155,14 +5539,17 @@ Whether the bytes are well-formed WTF-8: what a Windows call takes.
 ### OsStringView.toWide
 
 ```ceesafe
+@neverPanics(trusted)
 public fn toWide(borrow this) -> Result<Vector<u16>?, AllocError>
 ```
 
 The UTF-16 units of well-formed WTF-8 (Windows' encoding of the name), or null for other bytes.
+Never panics: the bytes were found to be well-formed WTF-8, so each sequence `decode` reads is whole.
 
 ### OsStringView.toOsString
 
 ```ceesafe
+@neverPanics
 public fn toOsString(borrow this) -> Result<OsString, AllocError>
 ```
 
@@ -5171,6 +5558,7 @@ A new `OsString` with a copy of the bytes.
 ### OsStringView.equals
 
 ```ceesafe
+@neverPanics
 public fn equals(borrow this, other: OsStringView) -> bool
 ```
 
@@ -5189,6 +5577,7 @@ bytes.
 ### OsString.create
 
 ```ceesafe
+@neverPanics
 public fn create() -> OsString
 ```
 
@@ -5197,6 +5586,7 @@ An empty name; no allocation.
 ### OsString.fromBytes
 
 ```ceesafe
+@neverPanics
 public fn fromBytes(bytes: Vector<u8>) -> OsString
 ```
 
@@ -5205,6 +5595,7 @@ The bytes of `bytes`, which it takes: no copy, and no check.
 ### OsString.fromString
 
 ```ceesafe
+@neverPanics
 public fn fromString(text: String) -> OsString
 ```
 
@@ -5213,6 +5604,7 @@ The bytes of `text`, which it takes: no copy.
 ### OsString.fromByteString
 
 ```ceesafe
+@neverPanics
 public fn fromByteString(text: ByteString) -> OsString
 ```
 
@@ -5221,6 +5613,7 @@ The bytes of a byte string, which it takes: no copy.
 ### OsString.copyOf
 
 ```ceesafe
+@neverPanics
 public fn copyOf(bytes: Slice<u8>) -> Result<OsString, AllocError>
 ```
 
@@ -5229,6 +5622,7 @@ A new name with a copy of `bytes`: one allocation, none for no bytes.
 ### OsString.fromText
 
 ```ceesafe
+@neverPanics
 public fn fromText(text: StringView) -> Result<OsString, AllocError>
 ```
 
@@ -5237,6 +5631,7 @@ A new name with a copy of `text`'s bytes.
 ### OsString.fromWide
 
 ```ceesafe
+@neverPanics
 public fn fromWide(units: Slice<u16>) -> Result<OsString, AllocError>
 ```
 
@@ -5246,6 +5641,7 @@ UTF-8 would give its code point. Windows' encoding of a name, on every system.
 ### OsString.clone
 
 ```ceesafe
+@neverPanics
 public fn clone(borrow this) -> Result<OsString, AllocError>
 ```
 
@@ -5254,6 +5650,7 @@ A new name with a copy of the bytes.
 ### OsString.view
 
 ```ceesafe
+@neverPanics
 public fn view(borrow this) -> OsStringView
 ```
 
@@ -5262,6 +5659,7 @@ A view of the name, a loan of it.
 ### OsString.bytes
 
 ```ceesafe
+@neverPanics
 public fn bytes(borrow this) -> Slice<u8>
 ```
 
@@ -5270,6 +5668,7 @@ The bytes, a loan of the name.
 ### OsString.intoBytes
 
 ```ceesafe
+@neverPanics
 public fn intoBytes(this) -> Vector<u8>
 ```
 
@@ -5278,6 +5677,7 @@ The bytes, which the name gives up: no copy.
 ### OsString.intoByteString
 
 ```ceesafe
+@neverPanics
 public fn intoByteString(this) -> ByteString
 ```
 
@@ -5286,6 +5686,7 @@ The bytes as a byte string, which the name gives up: no copy.
 ### OsString.intoString
 
 ```ceesafe
+@neverPanics
 public fn intoString(this) -> Result<String, OsString>
 ```
 
@@ -5295,6 +5696,7 @@ name back, unchanged.
 ### OsString.length
 
 ```ceesafe
+@neverPanics
 public fn length(borrow this) -> usize
 ```
 
@@ -5303,6 +5705,7 @@ The length in bytes.
 ### OsString.isEmpty
 
 ```ceesafe
+@neverPanics
 public fn isEmpty(borrow this) -> bool
 ```
 
@@ -5311,6 +5714,7 @@ Whether there are no bytes.
 ### OsString.toUtf8
 
 ```ceesafe
+@neverPanics
 public fn toUtf8(borrow this) -> StringView?
 ```
 
@@ -5319,6 +5723,7 @@ The name as text, with no copy, when its bytes are UTF-8; null otherwise.
 ### OsString.isUtf8
 
 ```ceesafe
+@neverPanics
 public fn isUtf8(borrow this) -> bool
 ```
 
@@ -5327,6 +5732,7 @@ Whether the bytes are UTF-8.
 ### OsString.toUtf8Lossy
 
 ```ceesafe
+@neverPanics
 public fn toUtf8Lossy(borrow this) -> Result<String, AllocError>
 ```
 
@@ -5335,6 +5741,7 @@ As `OsStringView.toUtf8Lossy`.
 ### OsString.isWtf8
 
 ```ceesafe
+@neverPanics
 public fn isWtf8(borrow this) -> bool
 ```
 
@@ -5343,6 +5750,7 @@ Whether the bytes are well-formed WTF-8.
 ### OsString.append
 
 ```ceesafe
+@neverPanics
 public fn append(borrow mut this, name: OsStringView) -> Result<void, AllocError>
 ```
 
@@ -5351,6 +5759,7 @@ Appends `name` (a literal or a `StringView` too); unchanged on failure.
 ### OsString.appendBytes
 
 ```ceesafe
+@neverPanics
 public fn appendBytes(borrow mut this, bytes: Slice<u8>) -> Result<void, AllocError>
 ```
 
@@ -5359,6 +5768,7 @@ Appends bytes; unchanged on failure.
 ### OsString.appendByte
 
 ```ceesafe
+@neverPanics
 public fn appendByte(borrow mut this, b: u8) -> Result<void, AllocError>
 ```
 
@@ -5367,6 +5777,7 @@ Appends one byte.
 ### OsString.clear
 
 ```ceesafe
+@neverPanics
 public fn clear(borrow mut this)
 ```
 
@@ -5383,6 +5794,7 @@ public struct ResultMethods<T, E>
 ### ResultMethods.isOk
 
 ```ceesafe
+@neverPanics
 public fn isOk(r: borrow Result<T, E>) -> bool
 ```
 
@@ -5391,6 +5803,7 @@ Whether `r` is `Ok`.
 ### ResultMethods.isErr
 
 ```ceesafe
+@neverPanics
 public fn isErr(r: borrow Result<T, E>) -> bool
 ```
 
@@ -5399,6 +5812,7 @@ Whether `r` is `Err`.
 ### ResultMethods.ok
 
 ```ceesafe
+@neverPanics
 public fn ok(r: Result<T, E>) -> T?
 ```
 
@@ -5407,6 +5821,7 @@ The `Ok` value, or null; an `Err` value is destroyed.
 ### ResultMethods.err
 
 ```ceesafe
+@neverPanics
 public fn err(r: Result<T, E>) -> E?
 ```
 
@@ -5424,6 +5839,7 @@ public struct ResultMapping<T, E>
 
 ```ceesafe
 @effectsOf(f)
+@neverPanics
 public fn map<U: Send>(r: Result<T, E>, f: borrow mut fn(T) -> U) -> Result<U, E>
 ```
 
@@ -5442,6 +5858,7 @@ public struct ResultErrorMapping<T, E>
 
 ```ceesafe
 @effectsOf(f)
+@neverPanics
 public fn mapErr<F: Send>(r: Result<T, E>, f: borrow mut fn(E) -> F) -> Result<T, F>
 ```
 
@@ -5458,6 +5875,7 @@ public struct OptionalResults<T, E>
 ### OptionalResults.okOr
 
 ```ceesafe
+@neverPanics
 public fn okOr(o: T?, e: E) -> Result<T, E>
 ```
 
@@ -5560,6 +5978,7 @@ The algorithms over a slice of `T`, as static functions: the struct has no field
 
 ```ceesafe
 @effectsOf(cmp)
+@neverPanics(trusted)
 public fn sortBy(s: SliceMut<T>, cmp: borrow mut fn(borrow T, borrow T) -> i32)
 ```
 
@@ -5569,11 +5988,15 @@ result, the elements equal to an earlier pivot set aside at once, insertion sort
 past a depth of 2·log₂ n, so O(n log n) calls of `cmp` in the worst case. A slice that is one ascending run is
 left as it is, and one strictly descending run is reversed. Allocates nothing; the shorter side is sorted
 first, so at most 64 ranges wait. An inconsistent `cmp` leaves some permutation of `s`.
+Never panics: every index is inside `s` whatever `cmp` answers: a partition's bounds move toward each other, a
+heap's child is compared with its size first, and since the longer side of a partition waits, at most 64 ranges
+do.
 
 ### SliceAlgorithms.sortStableBy
 
 ```ceesafe
 @effectsOf(cmp)
+@neverPanics(trusted)
 public fn sortStableBy(s: SliceMut<T>, cmp: borrow mut fn(borrow T, borrow T) -> i32)
 ```
 
@@ -5582,11 +6005,14 @@ sort (ADR 0225). Allocates nothing: insertion sort of blocks of 20 elements, the
 pairwise and bottom up, by SymMerge (Kim and Kutzner, 2004), which rotates where a merge sort would copy to a
 buffer. O(n log n) calls of `cmp` and O(n log² n) swaps, so it is slower than `sortBy` on long slices. An
 inconsistent `cmp` leaves some permutation of `s`.
+Never panics: every index is inside `s` whatever `cmp` answers: the blocks are cut at its length, SymMerge's
+searches stay between bounds that the runs' lengths alone set, and at most one range waits at each of 64 depths.
 
 ### SliceAlgorithms.forEach
 
 ```ceesafe
 @effectsOf(visit)
+@neverPanics
 public fn forEach(s: Slice<T>, visit: borrow mut fn(borrow T))
 ```
 
@@ -5596,6 +6022,7 @@ Calls `visit` on each element, in index order.
 
 ```ceesafe
 @effectsOf(test)
+@neverPanics
 public fn any(s: Slice<T>, test: borrow mut fn(borrow T) -> bool) -> bool
 ```
 
@@ -5605,6 +6032,7 @@ Does `test` return true for some element? Stops at the first that does.
 
 ```ceesafe
 @effectsOf(test)
+@neverPanics
 public fn all(s: Slice<T>, test: borrow mut fn(borrow T) -> bool) -> bool
 ```
 
@@ -5614,6 +6042,7 @@ Does `test` return true for every element? Stops at the first that does not.
 
 ```ceesafe
 @effectsOf(test)
+@neverPanics(trusted)
 public fn partitionPoint(s: Slice<T>, test: borrow mut fn(borrow T) -> bool) -> usize
 ```
 
@@ -5623,16 +6052,19 @@ for which it is true comes before every element for which it is false. The lengt
 the length and the earlier answers. On a slice that is not partitioned the result is some index of it or its
 length, with no panic. The number of steps depends on the length alone, not on the answers (ADR 0103): the
 loop's own branch does not wait for `test`, which makes it faster than a loop that ends when two bounds meet.
+Never panics: `base` plus `size` is at most the length whatever `test` answers, and `size` is at least 1.
 
 ### SliceAlgorithms.retain
 
 ```ceesafe
 @effectsOf(keep)
+@neverPanics(trusted)
 public fn retain(s: SliceMut<T>, keep: borrow mut fn(borrow T) -> bool) -> usize
 ```
 
 Moves the elements for which `keep` returns true to the front, in order, calling it once on each element in
 index order; returns how many there are. `v.retain(keep)` then truncates the vector to that length.
+Never panics: `kept` is at most `i`: it moves at most once for each element.
 
 ## struct SliceCopying
 
@@ -5675,6 +6107,7 @@ O(n) and allocates nothing. `VectorDrainFailing` and
 ### VectorDrain.drain
 
 ```ceesafe
+@neverPanics
 public fn drain(v: borrow mut(r) Vector<T>) -> VectorDrain<r, T>
 ```
 
@@ -5683,6 +6116,7 @@ public fn drain(v: borrow mut(r) Vector<T>) -> VectorDrain<r, T>
 ### VectorDrain.next
 
 ```ceesafe
+@neverPanics
 public fn next(borrow mut this) -> T?
 ```
 
@@ -5701,6 +6135,7 @@ public struct VectorDrainFailing<region r, T> {
 ### VectorDrainFailing.drain
 
 ```ceesafe
+@neverPanics
 public fn drain(v: borrow mut(r) Vector<T, FailingAllocator>) -> VectorDrainFailing<r, T>
 ```
 
@@ -5709,6 +6144,7 @@ public fn drain(v: borrow mut(r) Vector<T, FailingAllocator>) -> VectorDrainFail
 ### VectorDrainFailing.next
 
 ```ceesafe
+@neverPanics
 public fn next(borrow mut this) -> T?
 ```
 
@@ -5727,6 +6163,7 @@ public struct VectorDrainSecret<region r, T> {
 ### VectorDrainSecret.drain
 
 ```ceesafe
+@neverPanics
 public fn drain(v: borrow mut(r) Vector<T, SecretHeap>) -> VectorDrainSecret<r, T>
 ```
 
@@ -5735,6 +6172,7 @@ public fn drain(v: borrow mut(r) Vector<T, SecretHeap>) -> VectorDrainSecret<r, 
 ### VectorDrainSecret.next
 
 ```ceesafe
+@neverPanics
 public fn next(borrow mut this) -> T?
 ```
 
@@ -5838,6 +6276,7 @@ function makes a vector of `FailingAllocator`, the `…Secret` one of `SecretHea
 ### VectorCopying.clone
 
 ```ceesafe
+@neverPanics
 public fn clone(s: Slice<T>) -> Result<Vector<T>, AllocError>
 ```
 
@@ -5846,6 +6285,7 @@ A vector with a copy of the elements of `s`: its length is `s.length`, its capac
 ### VectorCopying.cloneFailing
 
 ```ceesafe
+@neverPanics
 public fn cloneFailing(s: Slice<T>) -> Result<Vector<T, FailingAllocator>, AllocError>
 ```
 
@@ -5854,6 +6294,7 @@ public fn cloneFailing(s: Slice<T>) -> Result<Vector<T, FailingAllocator>, Alloc
 ### VectorCopying.cloneSecret
 
 ```ceesafe
+@neverPanics
 public fn cloneSecret(s: Slice<T>) -> Result<Vector<T, SecretHeap>, AllocError>
 ```
 
@@ -5886,6 +6327,7 @@ allocation report's `live`. The `…Failing` functions are for a vector of `Fail
 ### VectorRaw.intoRaw
 
 ```ceesafe
+@neverPanics
 public fn intoRaw(v: Vector<T>) -> VectorParts<T>
 ```
 
@@ -5894,6 +6336,7 @@ public fn intoRaw(v: Vector<T>) -> VectorParts<T>
 ### VectorRaw.fromRaw
 
 ```ceesafe
+@neverPanics
 public unsafe fn fromRaw(pointer: *mut T, length: usize, capacity: usize) -> Vector<T>
 ```
 
@@ -5903,6 +6346,7 @@ Safety: the caller's, as type-system.md §23.3 states it: the parts of one vecto
 ### VectorRaw.intoRawFailing
 
 ```ceesafe
+@neverPanics
 public fn intoRawFailing(v: Vector<T, FailingAllocator>) -> VectorParts<T>
 ```
 
@@ -5911,6 +6355,7 @@ public fn intoRawFailing(v: Vector<T, FailingAllocator>) -> VectorParts<T>
 ### VectorRaw.intoRawSecret
 
 ```ceesafe
+@neverPanics
 public fn intoRawSecret(v: Vector<T, SecretHeap>) -> VectorParts<T>
 ```
 
@@ -5919,6 +6364,7 @@ public fn intoRawSecret(v: Vector<T, SecretHeap>) -> VectorParts<T>
 ### VectorRaw.fromRawFailing
 
 ```ceesafe
+@neverPanics
 public unsafe fn fromRawFailing(pointer: *mut T, length: usize, capacity: usize) -> Vector<T, FailingAllocator>
 ```
 
@@ -5928,6 +6374,7 @@ Safety: the caller's, as type-system.md §23.3 states it: the parts of one vecto
 ### VectorRaw.fromRawSecret
 
 ```ceesafe
+@neverPanics
 public unsafe fn fromRawSecret(pointer: *mut T, length: usize, capacity: usize) -> Vector<T, SecretHeap>
 ```
 
@@ -5946,6 +6393,7 @@ changes sides in a host program. The element type is Copy, also when a program n
 ### VectorForeign.intoForeign
 
 ```ceesafe
+@neverPanics
 public unsafe fn intoForeign(v: Vector<T>) -> VectorParts<T>
 ```
 
@@ -5956,6 +6404,7 @@ Safety: the caller names the host that frees the block with the allocator both s
 ### VectorForeign.fromForeign
 
 ```ceesafe
+@neverPanics
 public unsafe fn fromForeign(pointer: *mut T, length: usize, capacity: usize) -> Vector<T>
 ```
 
@@ -5965,6 +6414,7 @@ Safety: the caller's, as type-system.md §23.3 states it: the parts of one vecto
 ### VectorForeign.intoForeignFailing
 
 ```ceesafe
+@neverPanics
 public unsafe fn intoForeignFailing(v: Vector<T, FailingAllocator>) -> VectorParts<T>
 ```
 
@@ -5975,6 +6425,7 @@ Safety: the caller names the host that frees the block with the allocator both s
 ### VectorForeign.fromForeignFailing
 
 ```ceesafe
+@neverPanics
 public unsafe fn fromForeignFailing(
     pointer: *mut T,
     length: usize,
@@ -6019,10 +6470,13 @@ split by `","` is `"a"`, `""`, `"b"`; an empty text is one empty piece; an empty
 ### TextSplit.next
 
 ```ceesafe
+@neverPanics(trusted)
 fn next(borrow mut this) -> StringView<r>?
 ```
 
 The next piece, or null after the last.
+Never panics: `position` is 0 or just past a separator found in `text`, so it is inside the text and, as valid
+UTF-8 found in valid UTF-8 is, on a character boundary.
 
 Implements `Iterator<StringView<r>>`.
 
@@ -6037,10 +6491,12 @@ The pieces of bytes between separators, in order: `s.split(sep)` on a `Slice<u8>
 ### ByteSplit.next
 
 ```ceesafe
+@neverPanics(trusted)
 fn next(borrow mut this) -> Slice<r, u8>?
 ```
 
 The next piece, or null after the last.
+Never panics: `position` is 0 or just past a separator found in `bytes`, so it is inside them.
 
 Implements `Iterator<Slice<r, u8>>`.
 
@@ -6064,75 +6520,98 @@ The byte at `i`, or null past the end (ADR 0439 §2.5).
 ### TextSearch.indexOf
 
 ```ceesafe
+@neverPanics
 public fn indexOf(s: StringView<r>, needle: StringView) -> usize?
 ```
 
 ### TextSearch.lastIndexOf
 
 ```ceesafe
+@neverPanics
 public fn lastIndexOf(s: StringView<r>, needle: StringView) -> usize?
 ```
 
 ### TextSearch.indexOfByte
 
 ```ceesafe
+@neverPanics
 public fn indexOfByte(s: StringView<r>, b: u8) -> usize?
 ```
 
 ### TextSearch.contains
 
 ```ceesafe
+@neverPanics
 public fn contains(s: StringView<r>, needle: StringView) -> bool
 ```
 
 ### TextSearch.startsWith
 
 ```ceesafe
+@neverPanics
 public fn startsWith(s: StringView<r>, prefix: StringView) -> bool
 ```
 
 ### TextSearch.endsWith
 
 ```ceesafe
+@neverPanics
 public fn endsWith(s: StringView<r>, suffix: StringView) -> bool
 ```
 
 ### TextSearch.equalsIgnoreAsciiCase
 
 ```ceesafe
+@neverPanics
 public fn equalsIgnoreAsciiCase(s: StringView<r>, other: StringView) -> bool
 ```
 
 ### TextSearch.trim
 
 ```ceesafe
+@neverPanics(trusted)
 public fn trim(s: StringView<r>) -> StringView<r>
 ```
+
+Never panics: both indexes are inside the text and at one of its ends or beside an ASCII byte, so on character
+boundaries.
 
 ### TextSearch.trimStart
 
 ```ceesafe
+@neverPanics(trusted)
 public fn trimStart(s: StringView<r>) -> StringView<r>
 ```
+
+Never panics: the index is at most the length, and at the start or after an ASCII byte, so on a character
+boundary.
 
 ### TextSearch.trimEnd
 
 ```ceesafe
+@neverPanics(trusted)
 public fn trimEnd(s: StringView<r>) -> StringView<r>
 ```
+
+Never panics: the index is at most the length, and at the end or before an ASCII byte, so on a character
+boundary.
 
 ### TextSearch.splitOnce
 
 ```ceesafe
+@neverPanics(trusted)
 public fn splitOnce(s: StringView<r>, separator: StringView) -> TextHalves<r>?
 ```
 
 The text before the first `separator` and after it, or null if it does not occur. An empty separator is found
 at the start.
+Never panics: the separator is there, whole, from `i` on, and valid UTF-8 found in valid UTF-8 starts and ends
+on character boundaries.
 
 ### TextSearch.split
 
 ```ceesafe
+@neverPanics
 public fn split(s: StringView<r>, separator: StringView<r>) -> TextSplit<r>
 ```
 
@@ -6147,72 +6626,92 @@ The methods of a `Slice<u8>` that search it (ADR 0071 §2.4), as TextSearch's.
 ### ByteSearch.indexOf
 
 ```ceesafe
+@neverPanics
 public fn indexOf(s: Slice<r, u8>, needle: Slice<u8>) -> usize?
 ```
 
 ### ByteSearch.lastIndexOf
 
 ```ceesafe
+@neverPanics
 public fn lastIndexOf(s: Slice<r, u8>, needle: Slice<u8>) -> usize?
 ```
 
 ### ByteSearch.indexOfByte
 
 ```ceesafe
+@neverPanics
 public fn indexOfByte(s: Slice<r, u8>, b: u8) -> usize?
 ```
 
 ### ByteSearch.contains
 
 ```ceesafe
+@neverPanics
 public fn contains(s: Slice<r, u8>, needle: Slice<u8>) -> bool
 ```
 
 ### ByteSearch.startsWith
 
 ```ceesafe
+@neverPanics
 public fn startsWith(s: Slice<r, u8>, prefix: Slice<u8>) -> bool
 ```
 
 ### ByteSearch.endsWith
 
 ```ceesafe
+@neverPanics
 public fn endsWith(s: Slice<r, u8>, suffix: Slice<u8>) -> bool
 ```
 
 ### ByteSearch.equalsIgnoreAsciiCase
 
 ```ceesafe
+@neverPanics
 public fn equalsIgnoreAsciiCase(s: Slice<r, u8>, other: Slice<u8>) -> bool
 ```
 
 ### ByteSearch.trim
 
 ```ceesafe
+@neverPanics(trusted)
 public fn trim(s: Slice<r, u8>) -> Slice<r, u8>
 ```
+
+Never panics: `end` is at most the length, and `start` is below it where both are used.
 
 ### ByteSearch.trimStart
 
 ```ceesafe
+@neverPanics(trusted)
 public fn trimStart(s: Slice<r, u8>) -> Slice<r, u8>
 ```
+
+Never panics: the index is at most the length.
 
 ### ByteSearch.trimEnd
 
 ```ceesafe
+@neverPanics(trusted)
 public fn trimEnd(s: Slice<r, u8>) -> Slice<r, u8>
 ```
+
+Never panics: the index is at most the length.
 
 ### ByteSearch.splitOnce
 
 ```ceesafe
+@neverPanics(trusted)
 public fn splitOnce(s: Slice<r, u8>, separator: Slice<u8>) -> ByteHalves<r>?
 ```
+
+Never panics: the separator is there, whole, from `i` on.
 
 ### ByteSearch.split
 
 ```ceesafe
+@neverPanics
 public fn split(s: Slice<r, u8>, separator: Slice<r, u8>) -> ByteSplit<r>
 ```
 
@@ -6229,6 +6728,7 @@ function makes a string of `FailingAllocator`, the `…Secret` one of `SecretHea
 ### StringCopying.from
 
 ```ceesafe
+@neverPanics
 public fn from(text: StringView) -> Result<String, AllocError>
 ```
 
@@ -6237,6 +6737,7 @@ A string with a copy of `text`: its length is `text.length`, its capacity at lea
 ### StringCopying.fromFailing
 
 ```ceesafe
+@neverPanics
 public fn fromFailing(text: StringView) -> Result<String<FailingAllocator>, AllocError>
 ```
 
@@ -6245,6 +6746,7 @@ public fn fromFailing(text: StringView) -> Result<String<FailingAllocator>, Allo
 ### StringCopying.fromSecret
 
 ```ceesafe
+@neverPanics
 public fn fromSecret(text: StringView) -> Result<String<SecretHeap>, AllocError>
 ```
 
@@ -6276,6 +6778,7 @@ allocation report's `live`. The `…Failing` functions are for `FailingAllocator
 ### StringBytes.intoBytes
 
 ```ceesafe
+@neverPanics
 public fn intoBytes(s: String) -> Vector<u8>
 ```
 
@@ -6284,6 +6787,7 @@ public fn intoBytes(s: String) -> Vector<u8>
 ### StringBytes.fromUtf8
 
 ```ceesafe
+@neverPanics
 public fn fromUtf8(v: Vector<u8>) -> Result<String, Vector<u8>>
 ```
 
@@ -6293,6 +6797,7 @@ when they are not.
 ### StringBytes.intoBytesFailing
 
 ```ceesafe
+@neverPanics
 public fn intoBytesFailing(s: String<FailingAllocator>) -> Vector<u8, FailingAllocator>
 ```
 
@@ -6301,6 +6806,7 @@ public fn intoBytesFailing(s: String<FailingAllocator>) -> Vector<u8, FailingAll
 ### StringBytes.fromUtf8Failing
 
 ```ceesafe
+@neverPanics
 public fn fromUtf8Failing(
     v: Vector<u8, FailingAllocator>,
 ) -> Result<String<FailingAllocator>, Vector<u8, FailingAllocator>>
@@ -6311,6 +6817,7 @@ public fn fromUtf8Failing(
 ### StringBytes.intoBytesSecret
 
 ```ceesafe
+@neverPanics
 public fn intoBytesSecret(s: String<SecretHeap>) -> Vector<u8, SecretHeap>
 ```
 
@@ -6319,6 +6826,7 @@ public fn intoBytesSecret(s: String<SecretHeap>) -> Vector<u8, SecretHeap>
 ### StringBytes.fromUtf8Secret
 
 ```ceesafe
+@neverPanics
 public fn fromUtf8Secret(v: Vector<u8, SecretHeap>) -> Result<String<SecretHeap>, Vector<u8, SecretHeap>>
 ```
 
@@ -6477,6 +6985,7 @@ for (ch in "Grüße 42".chars()) {
 ### Unicode.version
 
 ```ceesafe
+@neverPanics
 public fn version() -> StringView<static>
 ```
 
@@ -6485,6 +6994,7 @@ The version of Unicode whose data the classes and mappings follow: "17.0.0".
 ### Unicode.isAlphabetic
 
 ```ceesafe
+@neverPanics
 public fn isAlphabetic(c: u32) -> bool
 ```
 
@@ -6494,6 +7004,7 @@ numerals) and the other marks that are part of words (Other_Alphabetic). Rust's 
 ### Unicode.isNumeric
 
 ```ceesafe
+@neverPanics
 public fn isNumeric(c: u32) -> bool
 ```
 
@@ -6503,6 +7014,7 @@ No (other numbers, such as `²` and `½`). Rust's `char::is_numeric`.
 ### Unicode.isAlphanumeric
 
 ```ceesafe
+@neverPanics
 public fn isAlphanumeric(c: u32) -> bool
 ```
 
@@ -6511,6 +7023,7 @@ Whether `c` is alphabetic or numeric. Rust's `char::is_alphanumeric`.
 ### Unicode.isWhitespace
 
 ```ceesafe
+@neverPanics
 public fn isWhitespace(c: u32) -> bool
 ```
 
@@ -6521,6 +7034,7 @@ space, and U+0085, U+00A0, U+1680, U+2000 to U+200A, U+2028, U+2029, U+202F, U+2
 ### Unicode.isLowercase
 
 ```ceesafe
+@neverPanics
 public fn isLowercase(c: u32) -> bool
 ```
 
@@ -6529,6 +7043,7 @@ Whether `c` is Lowercase (DerivedCoreProperties.txt). Rust's `char::is_lowercase
 ### Unicode.isUppercase
 
 ```ceesafe
+@neverPanics
 public fn isUppercase(c: u32) -> bool
 ```
 
@@ -6537,6 +7052,7 @@ Whether `c` is Uppercase (DerivedCoreProperties.txt). Rust's `char::is_uppercase
 ### Unicode.toUppercase
 
 ```ceesafe
+@neverPanics
 public fn toUppercase(c: u32) -> u32
 ```
 
@@ -6547,6 +7063,7 @@ made: `'ß'` stays `'ß'`.
 ### Unicode.toLowercase
 
 ```ceesafe
+@neverPanics
 public fn toLowercase(c: u32) -> u32
 ```
 

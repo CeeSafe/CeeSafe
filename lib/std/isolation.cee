@@ -2,10 +2,13 @@
 
 extern "C" {
     @effects()
+    @neverPanics
     fn ceesafe_async_isolation_report(out: *mut u64);
     @effects()
+    @neverPanics
     fn ceesafe_async_set_watch(set: *mut void, channel: *mut void) -> bool;
     @effects()
+    @neverPanics
     fn ceesafe_async_isolation_given(task: u64, bytes: u64);
 }
 
@@ -21,6 +24,7 @@ public struct IsolationReport {
 public struct Isolation {
     /// The process's totals.
     /// Safety: the runtime writes the two words of `out`.
+    @neverPanics
     public fn report() -> IsolationReport {
         var out = [0u64; 2];
         unsafe { ceesafe_async_isolation_report(borrow mut out[0] as *mut u64); }
@@ -31,6 +35,7 @@ public struct Isolation {
     /// fit is counted (`set.missedCrashes()`). The set keeps a handle of the channel until it ends. False if there
     /// is no memory for it.
     /// Safety: the runtime takes a count of the channel, which it gives back when the set ends.
+    @neverPanics
     public fn watch<E: Copy>(set: borrow TaskSet<E>, crashes: borrow Channel<TaskCrash>) -> bool =>
         unsafe { ceesafe_async_set_watch(set.recordOf(), crashes.handle()) };
 
@@ -39,6 +44,7 @@ public struct Isolation {
     /// has ended or crashed, or is not a live isolated child begun on this thread, is left as it is. Too few bytes and
     /// a crash counts less than it leaks; too many and a program that recycles on `leakedBytes` does so sooner.
     /// Safety: the runtime only adds to a count of the child's, if it finds the child.
+    @neverPanics
     public fn given(task: u64, bytes: u64) {
         unsafe { ceesafe_async_isolation_given(task, bytes); }
     }

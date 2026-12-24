@@ -135,10 +135,10 @@ fn isAtomicLoad(c: borrow Checker, function: u32) -> bool {
 /// The effect list of a function or closure type (TypeEffects, §36.3): both effects without one.
 fn typeEffects(c: borrow Checker, typ: u32) -> u32 {
     if (c.types.is(typ, TypeKind.Function) || c.types.is(typ, TypeKind.FunctionPointer)) {
-        return c.types.info(typ).effects; // a C function pointer's list (ADR 0181): both effects without one
+        return c.types.info(typ).effects & maskEffects(); // a C function pointer's list (ADR 0181): both effects without one
     }
     if (c.types.isClosure(typ)) {
-        return c.types.info(c.types.info(typ).pointee).effects;
+        return c.types.info(c.types.info(typ).pointee).effects & maskEffects();
     }
     return allEffects();
 }
@@ -757,7 +757,8 @@ fn builtinOperation(
         // The type's effect list (type-system.md §36.3): every value of the type is checked against it.
         let argumentType = n.operandTypes[argument as usize];
         let typ = if (function == bfCallClosure()) c.types.info(argumentType).pointee else argumentType;
-        var op = effectOp(c.types.info(typ).effects | writeEffect(), opCallThrough(), argumentType, none(), none());
+        let effects = (c.types.info(typ).effects & maskEffects()) | writeEffect();
+        var op = effectOp(effects, opCallThrough(), argumentType, none(), none());
         op.builtin = function;
         return Ok(op);
     }
@@ -1868,6 +1869,7 @@ fn checkEffects(c: borrow mut Checker, n: borrow NirProgram) -> Result<void, All
         let function = e.functions[k];
         checkFunctionEffects(c, n, mut e, function)?;
     }
+    checkAdoptedEffects(c, e)?;
     checkDebugAsserts(c, n, mut e)?; // N0360 (ADR 0087 §2.5)
     return Ok();
 }

@@ -6,32 +6,46 @@
 
 extern "C" {
     @effects(alloc)
+    @neverPanics
     fn ceesafe_chan_create(capacity: u64, size: u64, align: u64) -> *mut void;
     @effects()
+    @neverPanics
     fn ceesafe_chan_retain(channel: *mut void);
     @effects()
+    @neverPanics
     fn ceesafe_chan_release(channel: *mut void) -> bool;
     @effects()
+    @neverPanics
     fn ceesafe_chan_free(channel: *mut void);
     @effects()
+    @neverPanics
     fn ceesafe_chan_begin_send(channel: *mut void, status: *mut u32, epoch: *mut u64) -> *mut void;
     @effects()
+    @neverPanics
     fn ceesafe_chan_end_send(channel: *mut void);
     @effects()
+    @neverPanics
     fn ceesafe_chan_begin_recv(channel: *mut void, status: *mut u32, epoch: *mut u64) -> *mut void;
     @effects()
+    @neverPanics
     fn ceesafe_chan_end_recv(channel: *mut void);
     @effects()
+    @neverPanics
     fn ceesafe_chan_close(channel: *mut void);
     @effects()
+    @neverPanics
     fn ceesafe_chan_closed(channel: *mut void) -> bool;
     @effects(sleep)
+    @neverPanics
     fn ceesafe_chan_wait(channel: *mut void, epoch: u64);
     @effects(sleep)
+    @neverPanics
     fn ceesafe_chan_wait_until(channel: *mut void, epoch: u64, deadline: u64);
     @effects()
+    @neverPanics
     fn ceesafe_chan_park(channel: *mut void, node: *mut void, epoch: u64) -> bool;
     @effects()
+    @neverPanics
     fn ceesafe_chan_unpark(channel: *mut void, node: *mut void);
     // ceesafe_async_deadline is lib/core's (async.cee), declared once for every library.
 }
@@ -52,6 +66,7 @@ impl<T> SendError<T> {
     /// `@into` (ADR 0128; type-system.md §17.4): in a function that returns `Result<_, AsyncError>`,
     /// `await channel.sendAsync(v)?` returns `Err(error.reason())`. Match on the error instead to keep the value.
     @into
+    @neverPanics
     public fn reason(this) -> AsyncError => match (borrow this) {
         SendError.Closed(_) => AsyncError.Closed,
         SendError.Cancelled(_) => AsyncError.Cancelled,
@@ -82,6 +97,7 @@ public struct Channel<T: Send> {
 
     /// Another handle to the same channel.
     /// Safety: it takes a count of the runtime's channel, given back by its drop.
+    @neverPanics
     public fn clone(borrow this) -> Channel<T> {
         unsafe { ceesafe_chan_retain(this.raw); }
         return Channel { raw: this.raw };
@@ -89,6 +105,7 @@ public struct Channel<T: Send> {
 
     /// Every later send fails; receivers take what is buffered, then see the end.
     /// Safety: the runtime's channel is alive while this handle is.
+    @neverPanics
     public fn close(borrow this) {
         unsafe { ceesafe_chan_close(this.raw); }
     }
@@ -96,6 +113,7 @@ public struct Channel<T: Send> {
     /// Whether `close` has been called (ADR 0060). Values sent before it may still be buffered: the channel is drained
     /// when `isClosed()` is true and a `tryRecv()` after it is `null`, in that order.
     /// Safety: as `close`.
+    @neverPanics
     public fn isClosed(borrow this) -> bool => unsafe { ceesafe_chan_closed(this.raw) };
 
     /// The runtime's channel, for lib/std's own use: ProcessSignals gives it to the runtime, which takes a count of
@@ -104,6 +122,7 @@ public struct Channel<T: Send> {
 
     /// Sends `value`, waiting while the channel is full; `Err(value)` if it is closed.
     /// Safety: a slot from begin_send is the channel's, under its lock until end_send, and holds no value.
+    @neverPanics
     public fn send(borrow this, value: T) -> Result<void, T> {
         loop {
             var status: u32 = 0;
@@ -130,6 +149,7 @@ public struct Channel<T: Send> {
     /// Sends `value` if there is room now, without waiting: `Err(value)` if the channel is full or closed. It has no
     /// effect, so a `drop` block may call it.
     /// Safety: as `send`.
+    @neverPanics
     public fn trySend(borrow this, value: T) -> Result<void, T> {
         var status: u32 = 0;
         var epoch: u64 = 0;
@@ -151,6 +171,7 @@ public struct Channel<T: Send> {
     /// The next value if one is buffered, else `null` at once, whether the channel is empty or closed and empty
     /// (ADR 0060; `isClosed` tells the two apart). It has no effect, so async code and a `drop` block may call it.
     /// Safety: as `recv`.
+    @neverPanics
     public fn tryRecv(borrow this) -> T? {
         var status: u32 = 0;
         var epoch: u64 = 0;
@@ -169,6 +190,7 @@ public struct Channel<T: Send> {
 
     /// The next value, waiting while the channel is empty; `null` once it is closed and empty.
     /// Safety: a slot from begin_recv is the channel's, under its lock until end_recv, and holds a value.
+    @neverPanics
     public fn recv(borrow this) -> T? {
         loop {
             var status: u32 = 0;
@@ -195,6 +217,7 @@ public struct Channel<T: Send> {
     /// time, which is never early (as `Timer.sleep`'s). A buffered value is taken even when `ms` is 0. The thread blocks
     /// meanwhile; it does not spin.
     /// Safety: as `recv`; ceesafe_async_deadline only reads the clock.
+    @neverPanics
     public fn recvTimeout(borrow this, ms: u64) -> Result<T?, AsyncError> {
         let deadline = unsafe { ceesafe_async_deadline(ms) }; // never early, as Timer.sleep's
         loop {
@@ -224,6 +247,7 @@ public struct Channel<T: Send> {
     /// closed channel or a cancelled task gives the value back. Under `?` in a function that returns `AsyncError`
     /// the value is dropped and the error is `AsyncError.Closed` or `AsyncError.Cancelled` (`SendError.reason`).
     /// Safety: as `send`; the wait node is in this task's frame and leaves the queue before the task returns.
+    @neverPanics
     public async fn sendAsync(borrow this, value: T) -> Result<void, SendError<T>> {
         var node = ChannelWait { words: [0u64; 6] };
         loop {
@@ -257,6 +281,7 @@ public struct Channel<T: Send> {
     /// The next value for a task, parking it while the channel is empty; `null` once it is closed and empty;
     /// `Err(AsyncError.Cancelled)` only while it has taken nothing, so no value is lost.
     /// Safety: as `recv`; the wait node is in this task's frame and leaves the queue before the task returns.
+    @neverPanics
     public async fn recvAsync(borrow this) -> Result<T?, AsyncError> {
         var node = ChannelWait { words: [0u64; 6] };
         loop {
@@ -287,6 +312,7 @@ public struct Channel<T: Send> {
 
     /// The last handle drops the values still buffered, in order, then frees the channel.
     /// Safety: after the last release no other handle exists, so the buffer is this drop's alone.
+    @neverPanics
     drop {
         if (unsafe { ceesafe_chan_release(this.raw) }) {
             loop {
@@ -376,18 +402,22 @@ public struct AsyncMutexGuard<region r, T: Send> {
 
     /// Safety: the guard holds the token, so no other task or thread reaches the data, and the loan ends before the
     /// guard's drop.
+    @neverPanics
     public fn data(borrow mut this) -> borrow mut T =>
         unsafe { Ptr.toBorrowMut(borrow this.lock.data as *T as *mut T) };
 
     /// Whether an isolated task that held the lock trapped, and nothing has healed it since (ADR 0175 §2.6).
+    @neverPanics
     public fn poisoned(borrow this) -> bool => this.lock.poisoned.load() != 0;
 
     /// Clears the mark: the data is whole again.
+    @neverPanics
     public fn heal(borrow this) {
         this.lock.poisoned.store(0);
     }
 
     /// Safety: the runtime forgets a lock this task held; the channel is the mutex's.
+    @neverPanics
     drop {
         unsafe { ceesafe_async_lock_released(this.lock.token.handle()); }
         match (this.lock.token.trySend(0)) {

@@ -182,6 +182,10 @@ def main():
             # Split units (ADR 0082): each program's C files compiled to their own objects, four at once, at -O2.
             ("run split", run_corpus + ["--corpus", corpus] + run_families +
              ["--cflag=-O2", "--build-option=--split", "--build-option=--jobs", "--build-option=4"]),
+            # Each `requires`, `ensures`, `invariant` and `debugAssert`, lib's own among them, checked in what C runs
+            # (ADR 0440 §12); `run interp` checks them in the interpreter.
+            ("run contracts", run_corpus + ["--corpus", corpus, "--family", "run-pass", "--family", "run-fail",
+                                            "--build-option=--debug-assertions"]),
             ("run interp", run_corpus + ["--corpus", corpus, "--family", "run-pass", "--family", "run-fail",
                                          "--interp", "--check-leaks"]),
             ("library", [cee, "check", "--library-diagnostics", empty]),

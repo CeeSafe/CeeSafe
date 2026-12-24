@@ -223,6 +223,14 @@ fn declareShell(
     return Ok(function);
 }
 
+/// Whether `callee` is what the shell `function` is made to call, with what it was given itself: the impl's method, or, in
+/// its generic version, the interface's. The shell checked the clauses, or its caller showed them.
+fn isShellsTarget(c: borrow Checker, function: u32, callee: u32) -> bool {
+    let f = borrow c.hir.functions[function as usize];
+    return f.shellOf == callee || (f.syntax != none() && f.syntax == c.hir.functions[callee as usize].syntax &&
+        f.registered && c.front.ast.functions[f.syntax as usize].body == none());
+}
+
 /// The shell through which `own`, a function of `typ` itself, answers the interface that a bound gave the call at
 /// `start` in its generic version (ADR 0349, ADR 0229 §2.2); or `own`.
 fn ownOrShell(c: borrow Checker, typ: u32, own: u32, start: u32) -> u32 {

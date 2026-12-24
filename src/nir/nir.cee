@@ -125,6 +125,15 @@ struct NirFunction {
     bindings: Vector<u64>;    // a variant's bound parameters: (index << 32) | the closure's HIR function, by index
 }
 
+/// The statements [first, end) before `call`, a call of a function of lib/core whose `requires` says what they check: they
+/// check it once more in the caller, so that a panic names the program's line in every build (checkVectorIndex and
+/// checkByteRange in nir_builder.cee). Where the clause is shown, they hold: `@neverPanics` asks for the clause alone.
+struct CallGuard {
+    call: u32; // the rvalue
+    first: u32;
+    end: u32;
+}
+
 /// A `debugAssert` (ADR 0087 §2.5) of NIR function `function`: lowered into the blocks with ids [firstBlock, endBlock),
 /// compiled only where debugAssertMacro() holds. Its own locals are the temporaries [firstTemp, endTemp) and the HIR
 /// locals [firstLocal, endLocal); the HIR locals below `hirLocals` that are not its own existed before it.
@@ -188,6 +197,7 @@ struct NirProgram {
     terminatorSpans: Vector<Span>;
     cases: Vector<NirCase>;
     debugAsserts: Vector<NirDebugAssert>; // ADR 0087 §2.5
+    callGuards: Vector<CallGuard>;        // ADR 0440 §12
     testedPanics: Vector<u32>;            // the Panic terminators of unwraps the lowering tested first (§32.6)
     isolatedStarts: Vector<u32>;          // the Builtin(AsyncSetSpawn) rvalues of isolated children (ADR 0175)
     /// The temporaries that temporary forwarding took out (optimisations.md §6, ADR 0162): (function << 32) | local,
@@ -218,6 +228,7 @@ struct NirProgram {
         terminatorSpans: Vector<Span>.create(),
         cases: Vector<NirCase>.create(),
         debugAsserts: Vector<NirDebugAssert>.create(),
+        callGuards: Vector<CallGuard>.create(),
         testedPanics: Vector<u32>.create(),
         isolatedStarts: Vector<u32>.create(),
         forwarded: Vector<u64>.create(),

@@ -339,7 +339,7 @@ struct Table {
 
 A function of your own package needs no attribute to be called. One of another package, the library's too, needs it: only
 its author can promise that it stays so. In the library, searching and splitting text, `HashMap`, sorting, and reading and
-writing numbers have it; `RefCell.read`, `Mutex.lock` and `Vector.remove`, which panic by what they document, have not.
+writing numbers have it; `RefCell.read` and `Mutex.lock`, which panic by what they document, have not.
 The [API pages](../spec/api/core.md) show it on each function. `Console.writeLine($"…")` and `String.format` work too, if
 what they show does. The iterator chains (`filter`, `map`) do not: they call a closure they keep, which may panic. Write a
 `for` loop there.
@@ -365,6 +365,30 @@ fn serve(route: borrow Route, codec: borrow dyn Codec, line: Slice<u8>) -> u32 {
 
 `Route { handle: (n) => n + 1 }` is then N0374 at the `+`, and so is an operation that may panic in an `impl` of `Codec`. A
 `@neverPanics fn(u32) -> u32` can be given where an `fn(u32) -> u32` is wanted, not the other way round.
+
+A function that needs something of its caller says so with `requires` ([Debugging](debugging.md)). It may then have the
+attribute, and use what it requires; whoever calls it from a `@neverPanics` function must show the condition first:
+
+```ceesafe
+@neverPanics
+fn length(frame: Slice<u8>, at: usize) -> u32
+    requires (at + 4 <= frame.length)
+    => frame.readBE<u32>(at);
+
+@neverPanics
+fn lengths(frame: Slice<u8>, count: borrow mut Vector<u32>) -> Result<void, AllocError> {
+    var at: usize = 0;
+    while (at <= frame.length && frame.length - at >= 4) {
+        count.push(length(frame, at))?;
+        at += 4;
+    }
+    return Ok();
+}
+```
+
+Without the test in the `while`, the call is N0374. The library's `splitAt`, `copyWithin`, `readBE`, `writeBE` and their
+like, and a vector's `insert`, `remove` and `swapRemove`, are called the same way: `if (at < v.length) { v.remove(at); }`.
+After something that may change the vector the test must be made again.
 
 Where you know that an operation cannot fail and the compiler cannot see it, `@neverPanics(trusted)` says so. The body is
 then not checked, callers rely on it, and a `Never panics:` line must give the reason:

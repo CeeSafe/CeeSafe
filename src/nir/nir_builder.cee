@@ -3563,6 +3563,7 @@ fn lowerCall(
     if (!lowerTwoPhaseOperands(c, n, b, arguments, receiverFirst, mut operands)?) {
         return Ok(none());
     }
+    let guards = truncate<u32>(n.statements.length);
     let size = byteOrderAccessSize(c, b, callee);
     if (size > 0) {
         operands[0] = checkByteRange(c, n, b, operands[0], operands[1], size, span)?;
@@ -3571,6 +3572,7 @@ fn lowerCall(
     if (editing > 0) {
         operands[0] = checkVectorIndex(c, n, b, operands[0], operands[1], editing == 2, span)?;
     }
+    let guardsEnd = truncate<u32>(n.statements.length);
     let access = cellAccessCheck(c, b.function, callee);
     if (access > 0) {
         operands[0] = checkCellAccess(c, n, b, operands[0], access == 1, span)?;
@@ -3584,7 +3586,11 @@ fn lowerCall(
         terminate(n, b, NirTerminator.Unreachable)?;
         return Ok(none());
     }
-    return n.rvalue(NirRvalue.Call(callee, list), typ, span);
+    let call = n.rvalue(NirRvalue.Call(callee, list), typ, span)?;
+    if (guards < guardsEnd) {
+        n.callGuards.push(CallGuard { call: call, first: guards, end: guardsEnd })?;
+    }
+    return Ok(call);
 }
 
 /// `panic(message)` and `assert(condition[, message])` (ADR 0075 §2.8): the message is evaluated only when the

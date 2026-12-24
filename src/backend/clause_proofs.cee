@@ -116,7 +116,11 @@ fn findClauses(
                 continue;
             }
             var at = k;
-            while (at > 0 && lendsArgument(n, block.statements[at - 1], operands)) {
+            while (at > 0 && (isGuard(n, r, block.statements[at - 1]) || lendsArgument(
+                n,
+                block.statements[at - 1],
+                operands,
+            ))) {
                 at -= 1;
             }
             let start = truncate<u32>(context.copies.length);
@@ -199,6 +203,16 @@ fn hasOwnRequires(c: borrow Checker, function: u32) -> bool {
     let h = borrow c.hir.functions[function as usize];
     return h.syntax != none() && !h.isClosure && !h.isDynMethod && h.shellOf == none() && hasRequires(c, h.syntax) &&
         !isAsyncFunction(c, function);
+}
+
+/// Whether the statement is one of the checks that stand before the call itself (CallGuard).
+fn isGuard(n: borrow NirProgram, call: u32, s: u32) -> bool {
+    for (g in n.callGuards.view()) {
+        if (g.call == call) {
+            return s >= g.first && s < g.end;
+        }
+    }
+    return false;
 }
 
 /// Whether the statement only lends a temporary that is one of the call's operands, `_4 = &mut (*_0)`.

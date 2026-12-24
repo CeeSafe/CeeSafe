@@ -3063,8 +3063,8 @@ fn main() -> i32 {
   - `s.clear()`, `s.length` (bytes), `s.capacity`;
   - `s.truncate(length)` and `s.popChar()` (ADR 0426; lib/core's `ShortenText`, for a string of each allocator):
     `truncate` keeps the first `length` bytes (all of them if there are no more) and panics with "string truncated
-    not on a character boundary" when `length` falls inside a character's encoding; `popChar` removes the last
-    character and returns it (`u32?`, null for an empty string). Neither allocates, and the capacity stays;
+    not on a character boundary" when `length` falls inside a character's encoding, which `s.canTruncate(length)` tells (ADR 0440 §12); `popChar` removes
+    the last character and returns it (`u32?`, null for an empty string). Neither allocates, and the capacity stays;
   - `s.view()`: the text as a `StringView`, a loan of `s`; a `String` argument for a `StringView`
     parameter is borrowed the same way;
   - read-only access as for a view: `s[i]` (`u8`), `s[lo..hi]` (a `StringView`, boundary-checked),
@@ -6801,7 +6801,7 @@ fn digit(b: u8) -> u32? {
 
   | Operation | Does not count when |
   |---|---|
-  | an index `a[i]` (§16.3), and those `swap`, `insert`, `remove` and `swapRemove` check | optimisations.md §2 shows `i < length` |
+  | an index `a[i]` (§16.3), and those `swap` checks | optimisations.md §2 shows `i < length` |
   | a slice `a[lo..hi]` (§16.3) | the same facts show `lo ≤ hi ≤ length`; of text (§23.1), its ends must be boundaries too, by optimisations.md §2.9 |
   | `copyFrom` (§16.5) | the same facts show the lengths equal |
   | integer `+`, `-`, `*` and negation (§6) | optimisations.md §3 shows that it cannot overflow |
@@ -9484,6 +9484,11 @@ struct Ring {
   invariants do not count, as `debugAssert` does not.
 - **Never shown** are the `requires` of an interface's method, by any call of it or of an impl's (§44.5), and those of an
   `async` function. A function with a `requires`, given where a type has the bound, is N0374 too: its caller sees no clause.
+- **The library's functions say what they require** in the same way: `s.splitAt(mid)`, `s.copyWithin(from, to, count)`, the
+  fixed-width readers and writers of §16.5, `v.insert(at, x)`, `v.remove(at)`, `v.swapRemove(at)` and a string's
+  `truncate`. Those that check at the program's line in every build (§16.3) still do; for `@neverPanics` the clause is what
+  is asked for. Room for `n` elements from `at` may be written `at + n <= s.length`,
+  `s.length >= n && at <= s.length - n` or `at <= s.length && s.length - at >= n`: each shows the others.
 - **No clause is trusted for memory safety.** In a build that checks each `requires`, one that has been checked removes what
   it shows of the body's bounds and overflow checks. In every other build all of them stay, and a wrong call panics at the
   index or the operator.

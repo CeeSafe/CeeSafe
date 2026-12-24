@@ -89,7 +89,7 @@ this page.
 <!-- trust-count:begin (tools/trust_count.py --write) -->
 | Library | Files | `unsafe { }` | `unsafe fn` | `extern "C" { }` | Functions declared | With `@effects` | With `@neverPanics` | `@threadSafe` | `@neverPanics(trusted)` |
 |---|---|---|---|---|---|---|---|---|---|
-| `lib/core` | 28 | 101 | 10 | 4 | 62 | 62 | 62 | 6 | 45 |
+| `lib/core` | 28 | 101 | 10 | 4 | 62 | 62 | 62 | 6 | 55 |
 | `lib/kernel` | 7 | 37 | 12 | 7 | 34 | 32 | 0 | 5 | 0 |
 | `lib/std` | 38 | 571 | 1 | 26 | 418 | 313 | 213 | 5 | 61 |
 

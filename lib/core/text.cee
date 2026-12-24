@@ -393,7 +393,11 @@ public struct StringCopying {
 public interface ShortenText {
     /// Keeps the first `length` bytes, all of them if there are no more. Panics when `length` falls inside a
     /// character's encoding, which would leave the string's bytes ill-formed, as `s[lo..hi]` panics there.
-    fn truncate(borrow mut this, length: usize);
+    fn truncate(borrow mut this, length: usize)
+        requires (this.canTruncate(length), "string truncated not on a character boundary");
+    /// Whether the first `length` bytes are whole characters, or all of the string: what `truncate` asks for.
+    @neverPanics
+    fn canTruncate(borrow this, length: usize) -> bool;
     /// Removes the last character and gives it, or null for an empty string: `appendChar` undone.
     fn popChar(borrow mut this) -> u32?;
 }
@@ -401,6 +405,7 @@ public interface ShortenText {
 /// The UTF-8 arithmetic of `ShortenText`, over a string's bytes, which are always well-formed.
 struct TextCut {
     /// Whether `at` starts a character: the end, or a byte that is not a continuation byte (`0b10xxxxxx`).
+    @neverPanics
     fn atBoundary(bytes: Slice<u8>, at: usize) -> bool => at >= bytes.length || (bytes[at] & 0xC0) != 0x80;
 
     /// Where the last character of non-empty `bytes` starts.
@@ -438,6 +443,9 @@ struct TextCut {
 }
 
 impl ShortenText for String {
+    @neverPanics
+    fn canTruncate(borrow this, length: usize) -> bool => TextCut.atBoundary(this.bytes(), length);
+
     fn truncate(borrow mut this, length: usize) {
         if (length >= this.length) {
             return;
@@ -467,6 +475,9 @@ impl ShortenText for String {
 }
 
 impl ShortenText for String<FailingAllocator> {
+    @neverPanics
+    fn canTruncate(borrow this, length: usize) -> bool => TextCut.atBoundary(this.bytes(), length);
+
     fn truncate(borrow mut this, length: usize) {
         if (length >= this.length) {
             return;
@@ -495,6 +506,9 @@ impl ShortenText for String<FailingAllocator> {
 }
 
 impl ShortenText for String<SecretHeap> {
+    @neverPanics
+    fn canTruncate(borrow this, length: usize) -> bool => TextCut.atBoundary(this.bytes(), length);
+
     /// As the other strings' `truncate`, and the bytes given up are wiped first: a `SecretHeap` string's live buffer
     /// holds no bytes it no longer has (type-system.md §42.2), as its `clear` and a secret vector's `truncate` do.
     /// Safety: `length < this.length` here, so `[length, this.length)` is inside the string's bytes, and the slice

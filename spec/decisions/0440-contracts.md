@@ -246,3 +246,30 @@ type-system.md §44.4 is the rule (`src/backend/clause_proofs.cee`), 2026-12-24.
    refused when its record was used.
 9. **An `ensures` does not count** (§2.5, 2), and that is felt: after a method that takes `borrow mut this` every fact about its
    fields has ended, so `this.put(a, y); this.put(b, x);` shows only the first. A test between them is needed.
+
+## 12. Step 4 as built: the library
+
+2026-12-24. `Vector`, `Slice` and `String` say in clauses what they said in prose, and `ceesafec doc`, the API pages and the
+editor show it.
+
+1. **Which functions.** Those of lib/core written in CeeSafe that a wrong argument makes panic: `splitAt`, `splitAtMut`,
+   `copyWithin`, the 32 readers and writers of `ByteOrder` (methods of byte slices, so taken with them), a vector's `insert`,
+   `remove` and `swapRemove`, and `String.truncate`. An index, a slice, `swap` and `copyFrom` are the compiler's own and keep
+   their own words (type-system.md §16.3).
+2. **All but `truncate` are `@neverPanics` now**: it does not panic if what it requires holds. The compiler shows that for 34 of
+   the 44. The ten others (`copyWithin` and the nine that edit vectors) are claims with a reason: what they rest on is the
+   length after a `push`, a `pop` or a `fromRaw`, which no rule follows.
+3. **The check at the call stays.** `v.remove(at)` and `s.readBE<u32>(at)` have checked in the caller since ADR 0071 and
+   0075, so that the panic names the program's line without a hidden argument. It says what the clause says, and is no
+   second thing to show: the lowering notes which statements it is (`NirProgram.callGuards`).
+4. **`String.truncate` is an interface's method** (`ShortenText`, for a string of each allocator), whose clause can name only
+   the interface's methods. So there is a new one, `s.canTruncate(length)`. Being an interface's, the clause is not shown
+   (§11, 6): `truncate` stays out of `@neverPanics` code.
+5. **Three rules for `@neverPanics` alone**, without which the ways people write such a test were not enough, or the
+   library's own bodies: `at + n <= length`, `at <= length - n` and `length - at >= n` each show the others; `s[..high]` needs
+   no proof that 0 is at most `high`; and lending a part of a slice to be written leaves the slice's length alone, though
+   not what a function read from its elements.
+6. **Two mistakes of step 3 found**: a call that gives nothing back was never shown where the function had nothing else to
+   check, and an interface's method could not have both `@neverPanics` and a `requires`.
+7. **The contract suite** has a step `run contracts`: the corpus's run-pass and run-fail programs compiled with every clause
+   checked, the library's too. `run interp` checks them in the interpreter.

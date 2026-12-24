@@ -134,8 +134,14 @@ class Program:
         ])
 
     def condition(self, depth=0):
-        """A tree: ('atom', text), ('and' | 'or', left, right), ('not', of) or ('if', test, then, else)."""
+        """A tree: ('atom', text), ('and' | 'or', left, right), ('not', of), ('if', test, then, else), or ('room', way, what,
+        length, count), that there is room for `count` after `what`, in one of three ways."""
         x = self.r.random()
+        if self.r.random() < 0.12:
+            r = self.r
+            q = r.choice("rrq")
+            return ("room", r.randrange(3), r.choice(["{a}", "{b}", f"{{{q}}}.k"]),
+                    r.choice([f"{{{q}}}.items.length", f"{{{q}}}.size()"]), r.randrange(5))
         if depth >= 2 or x < 0.45:
             return ("atom", self.atom())
         if x < 0.70:
@@ -146,8 +152,27 @@ class Program:
             return ("not", self.condition(depth + 1))
         return ("if",) + tuple(self.condition(depth + 1) for _ in range(3))
 
+    @staticmethod
+    def spelled(room):
+        _, way, what, length, count = room
+        if way == 0:
+            return ("atom", f"{what} + {count} <= {length}")
+        if way == 1:
+            return ("and", ("atom", f"{length} >= {count}"), ("atom", f"{length} - {count} >= {what}"))
+        return ("and", ("atom", f"{what} <= {length}"), ("atom", f"{length} - {what} >= {count}"))
+
+    def respelled(self, tree):
+        """The same condition with each `room` said in any way."""
+        if tree[0] == "atom":
+            return tree
+        if tree[0] == "room":
+            return ("room", self.r.randrange(3)) + tree[2:]
+        return (tree[0],) + tuple(self.respelled(t) for t in tree[1:])
+
     def text(self, tree, names):
         kind = tree[0]
+        if kind == "room":
+            return self.text(self.spelled(tree), names)
         if kind == "atom":
             return tree[1].format(**names)
         if kind == "not":
@@ -160,6 +185,8 @@ class Program:
         """The condition with one mistake in it."""
         kind = tree[0]
         r = self.r
+        if kind == "room":
+            return tree[:4] + (tree[4] - 1,) if tree[4] > 0 and r.random() < 0.5 else self.nearly(self.spelled(tree))
         if kind == "atom":
             t = tree[1]
             for old, new in r.sample([(" < ", " <= "), (" <= ", " < "), ("{a}", "{b}"), ("{r}", "{q}"), (" != ", " == "),
@@ -208,7 +235,8 @@ class Program:
                 f"set(mut {x}, {n})", f"(if (g) {{ {x} = {n}; {n}usize }} else {{ {x} = {n}; {x} }})",
                 f"(if (g) {{ {x} = {n}; {r.randrange(5)}usize }} else {{ {x} = {n}; {r.randrange(5)}usize }})"])
         first = ("mut " if self.callees[k][1] else "") + args["r"]
-        return f"callee{k}({first}, {args['q']}, {args['a']}, {args['b']}, {args['c']}, {args['d']}, {args['f']})"
+        call = f"callee{k}({first}, {args['q']}, {args['a']}, {args['b']}, {args['c']}, {args['d']}, {args['f']})"
+        return f"t = t.wrappingAdd({call});" if self.callees[k][2] else f"{call}; t = t.wrappingAdd(1);"
 
     def caller(self, k):
         r = self.r
@@ -221,7 +249,7 @@ class Program:
         tree = self.callees[c][0]
         if r.random() < 0.3:
             # Its own clause is what it knows, about the parameters: the callee's, or nearly.
-            own = tree if r.random() < 0.7 else self.nearly(tree)
+            own = self.respelled(tree) if r.random() < 0.7 else self.nearly(tree)
             given = dict(names)
         self.given_to.append((tree, given))
         self.put(0, "@neverPanics")
@@ -237,9 +265,9 @@ class Program:
         if own:
             if r.random() < 0.3:
                 self.put(1, self.change())
-            self.put(1, f"t = t.wrappingAdd({self.call(c, given)});")
+            self.put(1, self.call(c, given))
         else:
-            test = tree if r.random() < 0.75 else self.nearly(tree)
+            test = self.respelled(tree) if r.random() < 0.75 else self.nearly(tree)
             shape = r.randrange(5)
             depth = 2
             if shape == 0:
@@ -258,7 +286,7 @@ class Program:
                 self.put(1, f"if ({self.text(test, given)}) {{")
             if r.random() < 0.35:
                 self.put(depth, self.change())
-            self.put(depth, f"t = t.wrappingAdd({self.call(c, given)});")
+            self.put(depth, self.call(c, given))
             if shape == 3:
                 self.put(depth, self.change())
                 self.put(depth, "if (t > 40) { break; } t = t.wrappingAdd(1);")
@@ -271,15 +299,15 @@ class Program:
     def make(self, callees, callers):
         self.lines = PRELUDE.strip("\n").split("\n")
         for k in range(callees):
-            tree, mutable = self.condition(), self.r.random() < 0.3
-            self.callees.append((tree, mutable))
-            self.put(0, f"fn callee{k}(r: borrow{' mut' if mutable else ''} Ring, q: borrow Ring, {PARAMETERS}) -> usize")
+            tree, mutable, gives = self.condition(), self.r.random() < 0.3, self.r.random() < 0.7
+            self.callees.append((tree, mutable, gives))
+            self.put(0, f"fn callee{k}(r: borrow{' mut' if mutable else ''} Ring, q: borrow Ring, {PARAMETERS}){' -> usize' if gives else ''}")
             if tree[0] == "and" and self.r.random() < 0.4:
                 self.put(1, f"requires ({self.text(tree[1], {x: x for x in 'rqabcdf'})})")
                 self.put(1, f"requires ({self.text(tree[2], {x: x for x in 'rqabcdf'})})")
             else:
                 self.put(1, f"requires ({self.text(tree, {x: x for x in 'rqabcdf'})})")
-            self.put(1, "=> 1;")
+            self.put(1, "=> 1;" if gives else "{ let n = a.wrappingAdd(b); }")
         own, spans = [], []
         for k in range(callers):
             first = len(self.lines) + 1
@@ -316,6 +344,8 @@ class Program:
         """The condition as a test that is false, and does not panic, where computing the condition would."""
         kind = tree[0]
         names = {x: x for x in "rqabcdf"}
+        if kind == "room":
+            return self.safe(self.spelled(tree))
         if kind == "atom":
             t = tree[1].format(**names)
             m = re.match(r"^(.*?) ([-+*]) (\S+) (<=|<|>=|>|==|!=) (.*)$", t)

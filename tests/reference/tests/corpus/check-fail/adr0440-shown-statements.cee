@@ -1,0 +1,63 @@
+// A call that gives nothing back is shown as any other, also where it is all that a function does, and an interface's method
+// may have both `@neverPanics` and a `requires`, which is not shown yet (type-system.md §44.4).
+struct H { items: Vector<u8>; }
+@neverPanics
+fn free(h: borrow H, n: usize) -> bool => n < h.items.length;
+fn deep(h: borrow H, n: usize) -> bool => n < h.items.length && h.items[n] < 9;
+@neverPanics
+fn c(h: borrow H, n: usize) -> u32
+    requires (free(h, n))
+    => 1;
+@neverPanics
+fn d(h: borrow H, n: usize) -> u32
+    requires (deep(h, n))
+    => 1;
+@neverPanics
+fn v(h: borrow H, n: usize)
+    requires (free(h, n))
+{
+    let k = n.wrappingAdd(1);
+}
+@neverPanics
+fn m1(h: borrow H, n: usize) -> u32 => if (free(h, n)) c(h, n) else 0;
+@neverPanics
+fn m2(h: borrow H, n: usize) -> u32 { if (free(h, n)) { return c(h, n); } return 0; }
+@neverPanics
+fn m3(h: borrow H, n: usize) { if (free(h, n)) { v(h, n); } }
+@neverPanics
+fn m4(h: borrow H, n: usize) { if (n < h.items.length) { v(h, n); } }
+@neverPanics
+fn m5(h: borrow H, n: usize) -> u32 => if (deep(h, n)) d(h, n) else 0;
+
+interface Cut {
+    @neverPanics
+    fn may(borrow this, n: usize) -> bool;
+    @neverPanics
+    fn cutTo(borrow mut this, n: usize) -> u32
+        requires (this.may(n));
+}
+
+impl Cut for String {
+    @neverPanics
+    fn may(borrow this, n: usize) -> bool => n < this.length;
+    @neverPanics
+    fn cutTo(borrow mut this, n: usize) -> u32 => 1;
+}
+
+struct S { k: usize; }
+
+impl Cut for S {
+    @neverPanics
+    fn may(borrow this, n: usize) -> bool => n < this.k;
+    @neverPanics
+    fn cutTo(borrow mut this, n: usize) -> u32 => 1;
+}
+
+@neverPanics
+fn i1(h: borrow mut String, n: usize) -> u32 => if (h.may(n)) h.cutTo(n) else 0; // error[N0374]
+@neverPanics
+fn i2(h: borrow mut S, n: usize) -> u32 => if (h.may(n)) h.cutTo(n) else 0; // error[N0374]
+@neverPanics
+fn i3<T: Cut>(h: borrow mut T, n: usize) -> u32 => if (h.may(n)) h.cutTo(n) else 0; // error[N0374]
+
+fn main() {}

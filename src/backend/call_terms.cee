@@ -961,7 +961,7 @@ fn endsCallOf(c: borrow Checker, n: borrow NirProgram, context: borrow CheckCont
     for (t in [f.x, f.a, f.b]) {
         let k = pathIndex(context, t);
         if (k != none() && context.paths[k as usize].callee != none() &&
-            placeEndsCall(c, n, context, context.localCount + k, target)) {
+            placeEndsCall(c, n, context, context.localCount + k, target, false)) {
             return true;
         }
     }

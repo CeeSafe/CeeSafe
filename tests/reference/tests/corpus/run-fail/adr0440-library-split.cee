@@ -1,0 +1,10 @@
+// option: debug-assertions
+// lib/core's own clauses name the program's line (ADR 0440 §12).
+fn main() {
+    let a = [1u32, 2, 3];
+    var mid = 3usize;
+    Console.writeLine(a[..].splitAt(mid).left.length);
+    mid += 1;
+    Console.writeLine(a[..].splitAt(mid).left.length); // expect-panic: 'SliceSplitting<u32>.splitAt' requires (mid <= s.length)
+}
+// expect-stdout: 3

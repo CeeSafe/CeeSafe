@@ -115,6 +115,11 @@ a `bool` field, a call that gives a `bool` and a comparison that a `=> e` functi
 an index is also shown by the ranges of its terms (`v[0]` where `v.length != 0`); and the `requires` of each call is
 followed with the facts before it (type-system.md §44.4).
 
+Three more rules hold for `@neverPanics` alone (ADR 0440 §12). With `x = o + i` and `t = L − o`, neither of which panicked,
+`x ≤ L` gives `i ≤ t`, and `<` gives `<`. With `t = L − o` and `u = L − i`, `o ≤ u` gives `i ≤ t`, and `<` gives `<`. And a
+part of a slice that is lent to be written, `borrow mut s[a..b]`, ends no fact about `s.length`, only those about calls
+that were given `s` itself and may have read its elements.
+
 Where an equal term is to stand for one that ends, one that is no path or call is taken first: their facts end sooner.
 
 A fact that ends with a local but also holds of a term known to be equal to it is kept, rewritten to that term.

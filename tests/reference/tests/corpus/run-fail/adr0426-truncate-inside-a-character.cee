@@ -1,3 +1,4 @@
+// option: no-debug-assertions
 // ADR 0426: a length inside a character's encoding would leave the string's bytes ill-formed, so `truncate` panics,
 // as `s[lo..hi]` panics there.
 

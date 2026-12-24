@@ -548,6 +548,13 @@ fn enumsFromC(c: borrow Checker, function: u32, out: borrow mut Vector<PanicOp>)
 fn isEnumFromC(c: borrow Checker, typ: u32) -> bool =>
     typ != none() && c.types.is(typ, TypeKind.Enum) && c.types.enums[c.types.info(typ).enumDef as usize].repr != none();
 
+/// Whether the statement is one of the checks that stand before a call with a `requires` (CallGuard).
+fn isCallGuard(n: borrow NirProgram, s: u32) -> bool {
+    // By statement, in order: the last that starts at or before `s`.
+    let after = n.callGuards.view().partitionPoint((g) => g.first <= s);
+    return after > 0 && s < n.callGuards[after - 1].end;
+}
+
 fn statementPanics(
     c: borrow Checker,
     n: borrow NirProgram,
@@ -557,6 +564,9 @@ fn statementPanics(
     s: u32,
     out: borrow mut Vector<PanicOp>,
 ) -> Result<void, AllocError> {
+    if (isCallGuard(n, s)) {
+        return Ok(); // the call's `requires` says the same, and is what is asked for
+    }
     let edgesOnly = p.nodes[at].edgesOnly;
     let span = n.statementSpans[s as usize];
     let locals = borrow n.functions[e.current as usize].locals;
@@ -684,7 +694,7 @@ fn callPanics(
         }
         return Ok();
     }
-    if (!edgesOnly && !shown && functionRequires(c, callee)) {
+    if (!edgesOnly && !shown && functionRequires(c, callee) && !isShellsTarget(c, p.nodes[at].function, callee)) {
         // In every build, checked there or not: what is accepted does not depend on it.
         out.push(panicOp(mayBreakRequires(), none(), callee, none(), span))?;
         return Ok();

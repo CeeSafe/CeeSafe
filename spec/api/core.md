@@ -1385,7 +1385,9 @@ Reading and writing integers in a byte order: static functions; the struct has n
 ### ByteOrder.readU8BE
 
 ```ceesafe
+@neverPanics
 public fn readU8BE(s: Slice<u8>, at: usize) -> u8
+    requires (at < s.length)
 ```
 
 The `u8` in the 1 byte at `at`, big-endian.
@@ -1393,7 +1395,9 @@ The `u8` in the 1 byte at `at`, big-endian.
 ### ByteOrder.readI8BE
 
 ```ceesafe
+@neverPanics
 public fn readI8BE(s: Slice<u8>, at: usize) -> i8
+    requires (at < s.length)
 ```
 
 The `i8` in the 1 byte at `at`, big-endian, in two's complement.
@@ -1401,7 +1405,9 @@ The `i8` in the 1 byte at `at`, big-endian, in two's complement.
 ### ByteOrder.writeU8BE
 
 ```ceesafe
+@neverPanics
 public fn writeU8BE(s: SliceMut<u8>, at: usize, x: u8)
+    requires (at < s.length)
 ```
 
 Writes `x` to the 1 byte at `at`, big-endian.
@@ -1409,7 +1415,9 @@ Writes `x` to the 1 byte at `at`, big-endian.
 ### ByteOrder.writeI8BE
 
 ```ceesafe
+@neverPanics
 public fn writeI8BE(s: SliceMut<u8>, at: usize, x: i8)
+    requires (at < s.length)
 ```
 
 Writes `x` to the 1 byte at `at`, big-endian, in two's complement.
@@ -1417,7 +1425,9 @@ Writes `x` to the 1 byte at `at`, big-endian, in two's complement.
 ### ByteOrder.readU8LE
 
 ```ceesafe
+@neverPanics
 public fn readU8LE(s: Slice<u8>, at: usize) -> u8
+    requires (at < s.length)
 ```
 
 The `u8` in the 1 byte at `at`, little-endian.
@@ -1425,7 +1435,9 @@ The `u8` in the 1 byte at `at`, little-endian.
 ### ByteOrder.readI8LE
 
 ```ceesafe
+@neverPanics
 public fn readI8LE(s: Slice<u8>, at: usize) -> i8
+    requires (at < s.length)
 ```
 
 The `i8` in the 1 byte at `at`, little-endian, in two's complement.
@@ -1433,7 +1445,9 @@ The `i8` in the 1 byte at `at`, little-endian, in two's complement.
 ### ByteOrder.writeU8LE
 
 ```ceesafe
+@neverPanics
 public fn writeU8LE(s: SliceMut<u8>, at: usize, x: u8)
+    requires (at < s.length)
 ```
 
 Writes `x` to the 1 byte at `at`, little-endian.
@@ -1441,7 +1455,9 @@ Writes `x` to the 1 byte at `at`, little-endian.
 ### ByteOrder.writeI8LE
 
 ```ceesafe
+@neverPanics
 public fn writeI8LE(s: SliceMut<u8>, at: usize, x: i8)
+    requires (at < s.length)
 ```
 
 Writes `x` to the 1 byte at `at`, little-endian, in two's complement.
@@ -1449,7 +1465,9 @@ Writes `x` to the 1 byte at `at`, little-endian, in two's complement.
 ### ByteOrder.readU16BE
 
 ```ceesafe
+@neverPanics
 public fn readU16BE(s: Slice<u8>, at: usize) -> u16
+    requires (s.length >= 2 && at <= s.length - 2)
 ```
 
 The `u16` in the 2 bytes at `at`, big-endian.
@@ -1457,7 +1475,9 @@ The `u16` in the 2 bytes at `at`, big-endian.
 ### ByteOrder.readI16BE
 
 ```ceesafe
+@neverPanics
 public fn readI16BE(s: Slice<u8>, at: usize) -> i16
+    requires (s.length >= 2 && at <= s.length - 2)
 ```
 
 The `i16` in the 2 bytes at `at`, big-endian, in two's complement.
@@ -1465,7 +1485,9 @@ The `i16` in the 2 bytes at `at`, big-endian, in two's complement.
 ### ByteOrder.writeU16BE
 
 ```ceesafe
+@neverPanics
 public fn writeU16BE(s: SliceMut<u8>, at: usize, x: u16)
+    requires (s.length >= 2 && at <= s.length - 2)
 ```
 
 Writes `x` to the 2 bytes at `at`, big-endian.
@@ -1473,7 +1495,9 @@ Writes `x` to the 2 bytes at `at`, big-endian.
 ### ByteOrder.writeI16BE
 
 ```ceesafe
+@neverPanics
 public fn writeI16BE(s: SliceMut<u8>, at: usize, x: i16)
+    requires (s.length >= 2 && at <= s.length - 2)
 ```
 
 Writes `x` to the 2 bytes at `at`, big-endian, in two's complement.
@@ -1481,7 +1505,9 @@ Writes `x` to the 2 bytes at `at`, big-endian, in two's complement.
 ### ByteOrder.readU16LE
 
 ```ceesafe
+@neverPanics
 public fn readU16LE(s: Slice<u8>, at: usize) -> u16
+    requires (s.length >= 2 && at <= s.length - 2)
 ```
 
 The `u16` in the 2 bytes at `at`, little-endian.
@@ -1489,7 +1515,9 @@ The `u16` in the 2 bytes at `at`, little-endian.
 ### ByteOrder.readI16LE
 
 ```ceesafe
+@neverPanics
 public fn readI16LE(s: Slice<u8>, at: usize) -> i16
+    requires (s.length >= 2 && at <= s.length - 2)
 ```
 
 The `i16` in the 2 bytes at `at`, little-endian, in two's complement.
@@ -1497,7 +1525,9 @@ The `i16` in the 2 bytes at `at`, little-endian, in two's complement.
 ### ByteOrder.writeU16LE
 
 ```ceesafe
+@neverPanics
 public fn writeU16LE(s: SliceMut<u8>, at: usize, x: u16)
+    requires (s.length >= 2 && at <= s.length - 2)
 ```
 
 Writes `x` to the 2 bytes at `at`, little-endian.
@@ -1505,7 +1535,9 @@ Writes `x` to the 2 bytes at `at`, little-endian.
 ### ByteOrder.writeI16LE
 
 ```ceesafe
+@neverPanics
 public fn writeI16LE(s: SliceMut<u8>, at: usize, x: i16)
+    requires (s.length >= 2 && at <= s.length - 2)
 ```
 
 Writes `x` to the 2 bytes at `at`, little-endian, in two's complement.
@@ -1513,7 +1545,9 @@ Writes `x` to the 2 bytes at `at`, little-endian, in two's complement.
 ### ByteOrder.readU32BE
 
 ```ceesafe
+@neverPanics
 public fn readU32BE(s: Slice<u8>, at: usize) -> u32
+    requires (s.length >= 4 && at <= s.length - 4)
 ```
 
 The `u32` in the 4 bytes at `at`, big-endian.
@@ -1521,7 +1555,9 @@ The `u32` in the 4 bytes at `at`, big-endian.
 ### ByteOrder.readI32BE
 
 ```ceesafe
+@neverPanics
 public fn readI32BE(s: Slice<u8>, at: usize) -> i32
+    requires (s.length >= 4 && at <= s.length - 4)
 ```
 
 The `i32` in the 4 bytes at `at`, big-endian, in two's complement.
@@ -1529,7 +1565,9 @@ The `i32` in the 4 bytes at `at`, big-endian, in two's complement.
 ### ByteOrder.writeU32BE
 
 ```ceesafe
+@neverPanics
 public fn writeU32BE(s: SliceMut<u8>, at: usize, x: u32)
+    requires (s.length >= 4 && at <= s.length - 4)
 ```
 
 Writes `x` to the 4 bytes at `at`, big-endian.
@@ -1537,7 +1575,9 @@ Writes `x` to the 4 bytes at `at`, big-endian.
 ### ByteOrder.writeI32BE
 
 ```ceesafe
+@neverPanics
 public fn writeI32BE(s: SliceMut<u8>, at: usize, x: i32)
+    requires (s.length >= 4 && at <= s.length - 4)
 ```
 
 Writes `x` to the 4 bytes at `at`, big-endian, in two's complement.
@@ -1545,7 +1585,9 @@ Writes `x` to the 4 bytes at `at`, big-endian, in two's complement.
 ### ByteOrder.readU32LE
 
 ```ceesafe
+@neverPanics
 public fn readU32LE(s: Slice<u8>, at: usize) -> u32
+    requires (s.length >= 4 && at <= s.length - 4)
 ```
 
 The `u32` in the 4 bytes at `at`, little-endian.
@@ -1553,7 +1595,9 @@ The `u32` in the 4 bytes at `at`, little-endian.
 ### ByteOrder.readI32LE
 
 ```ceesafe
+@neverPanics
 public fn readI32LE(s: Slice<u8>, at: usize) -> i32
+    requires (s.length >= 4 && at <= s.length - 4)
 ```
 
 The `i32` in the 4 bytes at `at`, little-endian, in two's complement.
@@ -1561,7 +1605,9 @@ The `i32` in the 4 bytes at `at`, little-endian, in two's complement.
 ### ByteOrder.writeU32LE
 
 ```ceesafe
+@neverPanics
 public fn writeU32LE(s: SliceMut<u8>, at: usize, x: u32)
+    requires (s.length >= 4 && at <= s.length - 4)
 ```
 
 Writes `x` to the 4 bytes at `at`, little-endian.
@@ -1569,7 +1615,9 @@ Writes `x` to the 4 bytes at `at`, little-endian.
 ### ByteOrder.writeI32LE
 
 ```ceesafe
+@neverPanics
 public fn writeI32LE(s: SliceMut<u8>, at: usize, x: i32)
+    requires (s.length >= 4 && at <= s.length - 4)
 ```
 
 Writes `x` to the 4 bytes at `at`, little-endian, in two's complement.
@@ -1577,7 +1625,9 @@ Writes `x` to the 4 bytes at `at`, little-endian, in two's complement.
 ### ByteOrder.readU64BE
 
 ```ceesafe
+@neverPanics
 public fn readU64BE(s: Slice<u8>, at: usize) -> u64
+    requires (s.length >= 8 && at <= s.length - 8)
 ```
 
 The `u64` in the 8 bytes at `at`, big-endian.
@@ -1585,7 +1635,9 @@ The `u64` in the 8 bytes at `at`, big-endian.
 ### ByteOrder.readI64BE
 
 ```ceesafe
+@neverPanics
 public fn readI64BE(s: Slice<u8>, at: usize) -> i64
+    requires (s.length >= 8 && at <= s.length - 8)
 ```
 
 The `i64` in the 8 bytes at `at`, big-endian, in two's complement.
@@ -1593,7 +1645,9 @@ The `i64` in the 8 bytes at `at`, big-endian, in two's complement.
 ### ByteOrder.writeU64BE
 
 ```ceesafe
+@neverPanics
 public fn writeU64BE(s: SliceMut<u8>, at: usize, x: u64)
+    requires (s.length >= 8 && at <= s.length - 8)
 ```
 
 Writes `x` to the 8 bytes at `at`, big-endian.
@@ -1601,7 +1655,9 @@ Writes `x` to the 8 bytes at `at`, big-endian.
 ### ByteOrder.writeI64BE
 
 ```ceesafe
+@neverPanics
 public fn writeI64BE(s: SliceMut<u8>, at: usize, x: i64)
+    requires (s.length >= 8 && at <= s.length - 8)
 ```
 
 Writes `x` to the 8 bytes at `at`, big-endian, in two's complement.
@@ -1609,7 +1665,9 @@ Writes `x` to the 8 bytes at `at`, big-endian, in two's complement.
 ### ByteOrder.readU64LE
 
 ```ceesafe
+@neverPanics
 public fn readU64LE(s: Slice<u8>, at: usize) -> u64
+    requires (s.length >= 8 && at <= s.length - 8)
 ```
 
 The `u64` in the 8 bytes at `at`, little-endian.
@@ -1617,7 +1675,9 @@ The `u64` in the 8 bytes at `at`, little-endian.
 ### ByteOrder.readI64LE
 
 ```ceesafe
+@neverPanics
 public fn readI64LE(s: Slice<u8>, at: usize) -> i64
+    requires (s.length >= 8 && at <= s.length - 8)
 ```
 
 The `i64` in the 8 bytes at `at`, little-endian, in two's complement.
@@ -1625,7 +1685,9 @@ The `i64` in the 8 bytes at `at`, little-endian, in two's complement.
 ### ByteOrder.writeU64LE
 
 ```ceesafe
+@neverPanics
 public fn writeU64LE(s: SliceMut<u8>, at: usize, x: u64)
+    requires (s.length >= 8 && at <= s.length - 8)
 ```
 
 Writes `x` to the 8 bytes at `at`, little-endian.
@@ -1633,7 +1695,9 @@ Writes `x` to the 8 bytes at `at`, little-endian.
 ### ByteOrder.writeI64LE
 
 ```ceesafe
+@neverPanics
 public fn writeI64LE(s: SliceMut<u8>, at: usize, x: i64)
+    requires (s.length >= 8 && at <= s.length - 8)
 ```
 
 Writes `x` to the 8 bytes at `at`, little-endian, in two's complement.
@@ -5915,7 +5979,9 @@ struct's region ties the halves to the slice they come from; it has no fields an
 ### SliceSplitting.splitAt
 
 ```ceesafe
+@neverPanics
 public fn splitAt(s: Slice<r, T>, mid: usize) -> SliceHalves<r, T>
+    requires (mid <= s.length)
 ```
 
 The elements before `mid`, and from `mid` on; panics if `mid` is past the end.
@@ -5923,7 +5989,9 @@ The elements before `mid`, and from `mid` on; panics if `mid` is past the end.
 ### SliceSplitting.splitAtMut
 
 ```ceesafe
+@neverPanics
 public fn splitAtMut(s: SliceMut<r, T>, mid: usize) -> SliceHalvesMut<r, T>
+    requires (mid <= s.length)
 ```
 
 As splitAt, for a mutable slice: two mutable slices that do not overlap.
@@ -6078,7 +6146,11 @@ Copying elements inside one slice (ADR 0138 §5): `s.copyWithin(from, to, count)
 ### SliceCopying.copyWithin
 
 ```ceesafe
+@neverPanics(trusted)
 public fn copyWithin(s: SliceMut<T>, from: usize, to: usize, count: usize)
+    requires (count <= s.length)
+    requires (from <= s.length - count)
+    requires (to <= s.length - count)
 ```
 
 Copies the `count` elements from index `from` to index `to`, as C's `memmove`: the two ranges may overlap, and
@@ -6088,6 +6160,7 @@ which GCC does not turn into one: a fifth of a TLS tunnel's time, in ceevpn's pr
 Safety: slicing `s[from..from + count]` and `s[to..to + count]` checks both ranges against the length (each
 panics past the end), so both are inside `s`; `copyFrom` is C's `memmove`, which copies overlapping ranges as
 if through a temporary, and the two slices made here live only for the copy.
+Never panics: both ranges are inside `s` by the clauses, and `copyFrom`'s two slices are made with `count` elements.
 
 ## struct VectorDrain
 
@@ -6193,75 +6266,102 @@ panic names the program's line: `at <= length` for `insert`, `at < length` for t
 ### VectorEditing.insert
 
 ```ceesafe
+@neverPanics(trusted)
 public fn insert(v: borrow mut Vector<T>, at: usize, x: T) -> Result<void, AllocError>
+    requires (at <= v.length)
 ```
 
 Puts `x` at `at`, moving the elements from `at` on one place up. O(length - at). If growing fails, `v` is
 unchanged and `x` is destroyed.
+Never panics: `i` goes from the old length, the last index after `push`, down to `at`, and is above 0 where it is used.
 
 ### VectorEditing.remove
 
 ```ceesafe
+@neverPanics(trusted)
 public fn remove(v: borrow mut Vector<T>, at: usize) -> T
+    requires (at < v.length)
 ```
 
 Takes the element at `at` out, moving the later elements one place down. O(length - at).
+Never panics: `i` + 1 is below the length where it is used, and `v` has the element at `at`, so `pop` gives one.
 
 ### VectorEditing.swapRemove
 
 ```ceesafe
+@neverPanics(trusted)
 public fn swapRemove(v: borrow mut Vector<T>, at: usize) -> T
+    requires (at < v.length)
 ```
 
 Takes the element at `at` out and puts the last element in its place. O(1); the order is not kept.
+Never panics: `v` has the element at `at`, so the length is at least 1 and `pop` gives one.
 
 ### VectorEditing.insertFailing
 
 ```ceesafe
+@neverPanics(trusted)
 public fn insertFailing(v: borrow mut Vector<T, FailingAllocator>, at: usize, x: T) -> Result<void, AllocError>
+    requires (at <= v.length)
 ```
 
 `insert` for a vector of `FailingAllocator`.
+Never panics: `i` goes from the old length, the last index after `push`, down to `at`, and is above 0 where it is used.
 
 ### VectorEditing.insertSecret
 
 ```ceesafe
+@neverPanics(trusted)
 public fn insertSecret(v: borrow mut Vector<T, SecretHeap>, at: usize, x: T) -> Result<void, AllocError>
+    requires (at <= v.length)
 ```
 
 `insert` for a vector of `SecretHeap`.
+Never panics: `i` goes from the old length, the last index after `push`, down to `at`, and is above 0 where it is used.
 
 ### VectorEditing.removeFailing
 
 ```ceesafe
+@neverPanics(trusted)
 public fn removeFailing(v: borrow mut Vector<T, FailingAllocator>, at: usize) -> T
+    requires (at < v.length)
 ```
 
 `remove` for a vector of `FailingAllocator`.
+Never panics: `i` + 1 is below the length where it is used, and `v` has the element at `at`, so `pop` gives one.
 
 ### VectorEditing.removeSecret
 
 ```ceesafe
+@neverPanics(trusted)
 public fn removeSecret(v: borrow mut Vector<T, SecretHeap>, at: usize) -> T
+    requires (at < v.length)
 ```
 
 `remove` for a vector of `SecretHeap`.
+Never panics: `i` + 1 is below the length where it is used, and `v` has the element at `at`, so `pop` gives one.
 
 ### VectorEditing.swapRemoveFailing
 
 ```ceesafe
+@neverPanics(trusted)
 public fn swapRemoveFailing(v: borrow mut Vector<T, FailingAllocator>, at: usize) -> T
+    requires (at < v.length)
 ```
 
 `swapRemove` for a vector of `FailingAllocator`.
+Never panics: `v` has the element at `at`, so the length is at least 1 and `pop` gives one.
 
 ### VectorEditing.swapRemoveSecret
 
 ```ceesafe
+@neverPanics(trusted)
 public fn swapRemoveSecret(v: borrow mut Vector<T, SecretHeap>, at: usize) -> T
+    requires (at < v.length)
 ```
 
 `swapRemove` for a vector of `SecretHeap`.
+Never panics: `v` has the element at `at`, so the length is at least 1 and `pop` gives one.
 
 ## struct VectorCopying
 
@@ -6767,7 +6867,10 @@ public fn fromSecret(text: StringView) -> Result<String<SecretHeap>, AllocError>
 
 ```ceesafe
 public interface ShortenText {
-    fn truncate(borrow mut this, length: usize);
+    fn truncate(borrow mut this, length: usize)
+        requires (this.canTruncate(length), "string truncated not on a character boundary");
+    @neverPanics
+    fn canTruncate(borrow this, length: usize) -> bool;
     fn popChar(borrow mut this) -> u32?;
 }
 ```

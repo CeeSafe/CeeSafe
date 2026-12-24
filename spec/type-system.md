@@ -1633,6 +1633,8 @@ error's `@into` method), N0262 (`?` or `!` on a non-`Result`, or a misused `@fro
   4. it is the scrutinee of a `match` or the operand of `is` (§17.3, §15.6): `match (Ui.create(n)) { Ok(u) => …,
      Err(_) => … }`;
   5. it is the receiver of a method of `Result` (§17.6): `out.push(0).isErr()`, `String.from(t).ok()`.
+- A `format` (§26.31) is such a call as it is written: `String.format("{}", n)` has type `String`, and
+  `out.format("{}", n)?` passes the failure on. The calls it is rewritten into are not the program's, and keep theirs.
 - A `let` without a type whose initializer was unwrapped so holds the value. Using that local as a `Result` (a `match`
   with an `Ok` or `Err` arm, `is Ok`/`is Err`, a `Result` method) is N0205, whose sure fix declares the local's
   `Result` type (rule 2); so is a `let` of a `Result<void, AllocError>` unwrapped to nothing.

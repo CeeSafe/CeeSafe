@@ -215,7 +215,7 @@ module.exports = grammar({
         ";",
       ),
 
-    drop_block: ($) => seq("drop", $.block),
+    drop_block: ($) => seq(repeat($.attribute), "drop", $.block),
 
     associated_type: ($) =>
       seq(

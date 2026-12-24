@@ -20797,8 +20797,9 @@ static int cee_native_can_capture(int video) {
 #include <locale.h>
 #include <sys/select.h>
 
-/* KeyPress, KeyRelease, ButtonPress, ButtonRelease, PointerMotion, Exposure, StructureNotify, FocusChange. */
-#define CEE_X_EVENTS (1L | 2L | 4L | 8L | 64L | (1L << 15) | (1L << 17) | (1L << 21) | (1L << 22))
+/* KeyPress, KeyRelease, ButtonPress, ButtonRelease, PointerMotion, KeymapState, Exposure, StructureNotify,
+   FocusChange, PropertyChange. */
+#define CEE_X_EVENTS (1L | 2L | 4L | 8L | 64L | (1L << 14) | (1L << 15) | (1L << 17) | (1L << 21) | (1L << 22))
 
 typedef unsigned long cee_xid;
 typedef struct cee_x_display cee_x_display;
@@ -20864,6 +20865,14 @@ typedef struct { /* XSelectionClearEvent */
     cee_xid window;
     unsigned long selection, time;
 } cee_x_selection_clear;
+typedef struct { /* XKeymapEvent */
+    int type;
+    unsigned long serial;
+    int send_event;
+    cee_x_display *display;
+    cee_xid window;
+    char keys[32]; /* a bit for each key code held down */
+} cee_x_keymap;
 typedef struct { /* XPropertyEvent */
     int type;
     unsigned long serial;
@@ -20877,6 +20886,7 @@ typedef union {
     int type;
     cee_x_any any;
     cee_x_property property;
+    cee_x_keymap keymap;
     cee_x_input input;
     cee_x_configure configure;
     cee_x_client client;
@@ -25787,6 +25797,9 @@ static void cee_native_pump(struct cee_window *w) {
             if (n->ic != NULL && w->text_input == 1) {
                 cee_x.set_ic_focus(n->ic);
             }
+            break;
+        case 11: /* KeymapNotify, right after FocusIn: a key let go or pressed in another window counts too */
+            memcpy(n->keys, e.keymap.keys, sizeof n->keys);
             break;
         case 10: /* FocusOut */
             cee_window_focus(w, 0);

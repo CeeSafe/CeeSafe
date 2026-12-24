@@ -126,6 +126,10 @@ lexer.skipSpace();   // accepted: t points into the text, not into lexer
   or a slice of one. It may not carry a loan of a place reached through the parameter. Today `fn f(borrow mut this)
   -> Slice<r, u8> => this.buf[0..2]` is accepted, and is sound only because callers tie the result to the `this`
   loan. Under this ADR, it is N0245.
+  Corrected 2026-12-24 (issue 76): a borrow through a `borrow mut` or a `SliceMut` stored in the pointee is a loan of
+  a place reached through the parameter too, and N0245. Only a shared reference on the way frees a result from the
+  parameter's loan. Before, `fn peek(borrow this) -> borrow(r) T => this.list` for a `list: borrow mut(r) T` was
+  accepted, and a caller could change the list while the result read it: a use after free in safe code.
 - Slicing a shared view place (`this.text[a..b]` with `text: Slice<r, u8>` or `StringView<r>`) copies the view's
   loans instead of making a new loan of the place. Slicing a `SliceMut` field stays a reborrow of the place.
 - **Caller rule.** A deep source's argument `borrow p` contributes `p`'s own loans to the result, not the new loan of

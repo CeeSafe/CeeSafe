@@ -1,0 +1,73 @@
+// A `borrow mut T` or `borrow mut dyn I` used as a `borrow dyn I` is reborrowed shared (§13.3, §37.2), as one used as a
+// `borrow T` is: a method that takes `borrow this` may lend such a field, and one value may be lent twice at once.
+// (It was reborrowed mutably first: N0248 behind a shared reference.)
+interface Shape {
+    fn area(borrow this) -> i32;
+    fn grow(borrow mut this);
+}
+
+struct Square {
+    side: i32;
+}
+
+impl Shape for Square {
+    fn area(borrow this) -> i32 => this.side * this.side;
+
+    fn grow(borrow mut this) {
+        this.side += 1;
+    }
+}
+
+fn sum(a: borrow dyn Shape, b: borrow dyn Shape) -> i32 => a.area() + b.area();
+
+struct Dynamic<region r> {
+    under: borrow mut(r) dyn Shape;
+}
+
+impl<region r> Dynamic<r> {
+    fn area(borrow this) -> i32 => this.under.area(); // a method through the field
+
+    fn twice(borrow this) -> i32 => sum(this.under, this.under); // the field as an argument, twice
+
+    fn shape(borrow this) -> borrow dyn Shape => this.under;
+
+    fn grow(borrow mut this) {
+        this.under.grow();
+    }
+}
+
+struct Named<region r> {
+    under: borrow mut(r) Square;
+}
+
+impl<region r> Named<r> {
+    fn twice(borrow this) -> i32 => sum(this.under, this.under); // `borrow mut T` to `borrow dyn I`
+}
+
+fn lent(s: borrow mut dyn Shape, t: borrow mut Square) -> i32 {
+    let both = () => sum(s, s) + sum(t, t);
+    let before = both() + both();
+    s.grow(); // usable after the shared loans end
+    t.grow();
+    return before + sum(s, t);
+}
+
+fn main() {
+    var a = Square { side: 2 };
+    var b = Square { side: 3 };
+    {
+        var d = Dynamic { under: borrow mut a };
+        Console.writeLine(d.area());
+        Console.writeLine(d.twice());
+        d.grow();
+        Console.writeLine(d.shape().area());
+        let n = Named { under: borrow mut b };
+        Console.writeLine(n.twice());
+    }
+    Console.writeLine(lent(mut a, mut b));
+}
+// expect-stdout: 4
+// expect-stdout: 8
+// expect-stdout: 9
+// expect-stdout: 18
+// expect-stdout: 104

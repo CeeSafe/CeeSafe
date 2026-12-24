@@ -1634,6 +1634,8 @@ error's `@into` method), N0262 (`?` or `!` on a non-`Result`, or a misused `@fro
   4. it is the scrutinee of a `match` or the operand of `is` (§17.3, §15.6): `match (Ui.create(n)) { Ok(u) => …,
      Err(_) => … }`;
   5. it is the receiver of a method of `Result` (§17.6): `out.push(0).isErr()`, `String.from(t).ok()`.
+- A `format` (§26.31) is such a call as it is written: `String.format("{}", n)` has type `String`, and
+  `out.format("{}", n)?` passes the failure on. The calls it is rewritten into are not the program's, and keep theirs.
 - A `let` without a type whose initializer was unwrapped so holds the value. Using that local as a `Result` (a `match`
   with an `Ok` or `Err` arm, `is Ok`/`is Err`, a `Result` method) is N0205, whose sure fix declares the local's
   `Result` type (rule 2); so is a `let` of a `Result<void, AllocError>` unwrapped to nothing.
@@ -3401,8 +3403,11 @@ parameter without `static`. A function's **flows** are then:
   loan of `i` itself:
   - **callee:** a deep result may carry what the referent holds (a copy of a view field, a slice of one, a borrow
     through a reference stored in it), but not a loan of the referent's own storage, a place reached through `i`
-    without passing another reference (`this.buf[0..2]` for a `buf: [u8; 4]`), nor `i` itself: N0245. Such a
-    function names `i`'s own region instead (`-> Slice<u8>`, elided);
+    without passing a shared reference on the way (`this.buf[0..2]` for a `buf: [u8; 4]`), nor `i` itself: N0245. A
+    `borrow mut` or `SliceMut` stored in the referent is no such reference: what it refers to may be reborrowed only
+    for as long as the place that holds it is lent, so `fn peek(borrow this) -> borrow(r) T => this.list` for a
+    `list: borrow mut(r) T` is N0245 (else `list` could be changed through `i` while the result reads it). Such a
+    function names `i`'s own region instead (`-> Slice<u8>`, `-> borrow T`, elided);
   - **caller:** for a deep result, an argument `borrow p` contributes `p`'s loans (what `p` holds), not the new loan
     of `p`; a reference parameter passed on contributes what it refers to. So `let t = lexer.token();
     lexer.skipSpace();` is accepted, and `t` is tied to the text the lexer views. An argument that holds the
@@ -7838,7 +7843,9 @@ fn main() {
   type.
   - `borrow T` → `borrow dyn I`, and `borrow mut T` → `borrow mut dyn I` (or `borrow dyn I`). A `borrow mut T`
     variable or field converts through a reborrow, as every use of a `borrow mut` does (§13.3): it stays usable
-    after the reborrow ends, and is frozen while it lives (B4);
+    after the reborrow ends, and is frozen while it lives (B4). Where `borrow dyn I` is expected, that reborrow is a
+    shared one, of a `borrow mut dyn I` too: a field `f: borrow mut(r) dyn I` can be lent so behind a `borrow this`,
+    and its methods that take `borrow this` called;
   - `Box<T, A>` → `Box<dyn I, A>`: a move of the box, with no new allocation. The allocator type must be the same.
 - `T` must implement `I` (§21.1), else **N0268**, as for an unsatisfied bound.
 - **Scoped `T` behind a reference** (ADR 0064 §3.2, OD-10a). A type with region parameters that implements `I`

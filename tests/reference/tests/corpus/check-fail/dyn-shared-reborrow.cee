@@ -1,0 +1,26 @@
+// A `borrow mut` field lent as a `borrow dyn I` is a shared loan: it cannot be used mutably while the loan is live,
+// and behind a shared reference it is still no `borrow mut dyn I`.
+interface Shape {
+    fn area(borrow this) -> i32;
+    fn grow(borrow mut this);
+}
+
+struct Holder<region r> {
+    under: borrow mut(r) dyn Shape;
+}
+
+fn change(s: borrow mut dyn Shape) {
+    s.grow();
+}
+
+impl<region r> Holder<r> {
+    fn grow(borrow this) {
+        this.under.grow(); // error[N0248]
+    }
+
+    fn pass(borrow this) {
+        change(this.under); // error[N0248]
+    }
+}
+
+fn main() {}

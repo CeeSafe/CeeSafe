@@ -1,0 +1,32 @@
+// The shared loan of a `borrow mut` lent as a `borrow dyn I` keeps it from being used mutably (B4).
+interface Shape {
+    fn area(borrow this) -> i32;
+    fn grow(borrow mut this);
+}
+
+struct Square {
+    side: i32;
+}
+
+impl Shape for Square {
+    fn area(borrow this) -> i32 => this.side * this.side;
+
+    fn grow(borrow mut this) {
+        this.side += 1;
+    }
+}
+
+fn mixed(a: borrow dyn Shape, b: borrow mut dyn Shape) -> i32 {
+    b.grow();
+    return a.area();
+}
+
+fn both(s: borrow mut dyn Shape) -> i32 => mixed(s, s); // error[N0241]
+
+fn kept(s: borrow mut Square) -> i32 {
+    let view: borrow dyn Shape = s;
+    s.side = 7; // error[N0240]
+    return view.area();
+}
+
+fn main() {}

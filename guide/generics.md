@@ -363,7 +363,8 @@ fn main() {
 - The impl is checked once, then compiled for each instance it applies to: `Counted<Counter>` and
   `Counted<Counted<Counter>>` here. An instance whose argument does not meet the bound (`Counted<u8>`) does not
   implement `Source`.
-- Each of the impl's type parameters must appear in its target, and the target is a generic struct or enum.
+- Each of the impl's type parameters must appear in its target, and the target is a generic struct or enum, or a
+  built-in type with a type argument (below).
 - Beside a generic impl, no other impl of the same interface may be written for the same struct or enum: no
   `impl Source for Counted<Counter>` as well.
 - An impl lives in the package that declares the interface or the type (the orphan rule), so two packages never
@@ -380,6 +381,56 @@ fn main() {
   first(borrow this) -> T => this.left; }` gives `first` to the pairs of a Copy type, where reading the field is a
   copy, and to no other. `Pair<String>` does not have it (N0268 where it is called), and the other functions of
   `Pair<T>` cannot call it.
+
+### For vectors, optionals and arrays
+
+The target may also be `Vector<T>`, `T?`, `Result<T, E>`, `[T; N]`, `Slice<T>`, `StableVector<T>` or `SlotMap<T>`. One impl
+then covers every vector whose elements qualify, vectors of vectors included:
+
+```ceesafe
+interface Weight {
+    fn weight(borrow this) -> u32;
+}
+
+impl Weight for u32 {
+    fn weight(borrow this) -> u32 => *this;
+}
+
+impl<T: Weight> Weight for Vector<T> {
+    fn weight(borrow this) -> u32 {
+        var sum: u32 = 0;
+        for (item in this.view()) {
+            sum += item.weight();
+        }
+        return sum;
+    }
+}
+
+impl<T: Weight> Weight for T? {
+    fn weight(borrow this) -> u32 => match (this) {
+        Some(item) => item.weight(),
+        null => 0,
+    };
+}
+
+fn main() {
+    var parcel = Vector<u32?>.create();
+    parcel.push(Some(3))!;
+    parcel.push(null)!;
+    parcel.push(Some(4))!;
+    Console.writeLine(parcel.weight());
+}
+```
+
+```text
+7
+```
+
+- The interface must be your package's own: the built-in types belong to the libraries.
+- The generic impl is the only one of its interface for that type. Once `Weight` has it for `Vector<T>`, there can be no
+  other way to weigh a `Vector<u8>`, and taking the impl back breaks its users. Give an exception to a struct that holds
+  the vector.
+- A box needs no impl: a call on a `Box<T>` reaches the `T` in it. An impl of a method for `Box<T>` is N0267.
 
 ## One interface, several arguments
 

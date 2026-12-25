@@ -296,6 +296,85 @@ fn quotedBound(out: borrow mut Vector<u8>, c: borrow Checker, bound: u32) -> Res
 
 /// Is `typ` known to implement `bound` (Implements): an impl, or for a type parameter, its own bounds?
 fn implements(c: borrow mut Checker, typ: u32, bound: u32) -> Result<bool, AllocError> {
+    attachBuiltIn(c, typ)?;
+    return implementsNow(c, typ, bound);
+}
+
+/// Gives a built-in type (`Vector<i32>`, `T?`, an array) the generic impls that match it (ADR 0449). A struct's or
+/// enum's instance gets them when it is made; a built-in type is made nowhere, so it gets them where a bound, a `dyn`
+/// or a call first asks. While its impls are being made it is not asked again.
+fn attachBuiltIn(c: borrow mut Checker, typ: u32) -> Result<void, AllocError> {
+    if (typ == none() || c.implTemplates.length == 0 || declarationOf(c, typ) != none() || implKey(c, typ) == none()) {
+        return Ok();
+    }
+    for (a in c.attaching.view()) {
+        if (a == typ) {
+            return Ok();
+        }
+    }
+    let depth = instanceDepthHere(c);
+    if (depth > 64) {
+        return Ok(); // the code that asks is nested too deep, and is N0266 where it is instantiated or calls
+    }
+    c.attaching.push(typ)?;
+    let first = c.hir.functions.length;
+    let done = attachGenericImpls(c, typ);
+    raiseDepth(c, first, depth);
+    let _ = c.attaching.pop();
+    return done;
+}
+
+/// What the generic impls for a type are found by: a struct's or enum's declaration, or for a built-in type that has a
+/// type argument, its constructor (ADR 0449 §2.1), numbered above every declaration. None for other types.
+fn implKey(c: borrow Checker, typ: u32) -> u32 {
+    let declaration = declarationOf(c, typ);
+    if (declaration != none()) {
+        return declaration;
+    }
+    let first: u32 = 0x80000000;
+    if (c.types.isString(typ) || c.types.isStringView(typ)) {
+        return none(); // no type argument, though built as a vector and a slice of bytes are
+    }
+    if (c.types.is(typ, TypeKind.Enum)) {
+        let definition = c.types.info(typ).enumDef;
+        if (definition == none()) {
+            return none();
+        }
+        let e = borrow c.types.enums[definition as usize];
+        return if (e.optionType != none()) first else if (e.resultOk != none()) first + 1 else none();
+    }
+    if (isViewImplTarget(c, typ)) {
+        return first + 2; // Slice<T>
+    }
+    let info = c.types.info(typ);
+    return match (info.kind) {
+        TypeKind.Vector => first + 3,
+        TypeKind.Array => if (c.types.isUnsized(typ)) none() else first + 4,
+        TypeKind.StableVector => first + 5,
+        TypeKind.SlotMap => first + 6,
+        TypeKind.Box => first + 7,
+        _ => none(),
+    };
+}
+
+/// Is `typ` a box, for which a method of `interfaceEntry` would never be called, since a box stands for its contents in
+/// a call (ADR 0449 §2.3)? The name of the interface's first method, or none.
+fn uncalledOnBox(c: borrow Checker, typ: u32, interfaceEntry: u32) -> u32 {
+    if (!c.types.is(typ, TypeKind.Box)) {
+        return none();
+    }
+    let methods = interfaceMethods(c, interfaceEntry);
+    for (k in 0..methods.count) {
+        let f = borrow c.front.ast.functions[c.front.ast.at(methods, k) as usize];
+        if (receiverIndex(f.receiver) != 0) {
+            return c.front.ast.idents[f.name as usize].symbol;
+        }
+    }
+    return none();
+}
+
+/// `implements`, without the impls a built-in type is still to be given.
+fn implementsNow(c: borrow mut Checker, typ: u32, bound: u32) -> Result<bool, AllocError> {
     let b = c.types.bounds[bound as usize];
     if (c.types.is(typ, TypeKind.TypeParameter)) {
         for (ownBound in c.types.typeParameters[c.types.info(typ).typeParameter as usize].bounds.view()) {
@@ -438,15 +517,15 @@ fn processImpl(c: borrow mut Checker, item: u32) -> Result<void, AllocError> {
     }
     var byInterface = false; // a parameter is chosen by the interface's arguments, not the target (ADR 0165)
     if (parameters.length > 0) {
-        if (declarationOf(c, forType) == none()) {
+        if (implKey(c, forType) == none()) {
             var message = Vector<u8>.create();
             appendText(mut message, "'impl<…> … for ")?;
             appendBytes(mut message, c.typeName(forType))?;
             appendText(
                 mut message,
-                "': a generic impl is for a generic struct or enum, written with the impl's type ",
+                "': a generic impl is for a generic struct or enum, or for a vector, optional, 'Result', array or ",
             )?;
-            appendText(mut message, "parameters (ADR 0054)")?;
+            appendText(mut message, "slice, written with the impl's type parameters (ADR 0054, ADR 0449)")?;
             return c.error(implMismatch(), span.start, span.end, message);
         }
         var found = Vector<Found>.create();
@@ -529,8 +608,30 @@ fn processImpl(c: borrow mut Checker, item: u32) -> Result<void, AllocError> {
         quotedBound(mut message, c, bound)?;
         return c.error(implMismatch(), entry.start, entry.end, message);
     }
+    let uncalled = uncalledOnBox(c, forType, b.interfaceEntry);
+    if (uncalled != none()) {
+        var message = Vector<u8>.create();
+        appendText(mut message, "a ")?;
+        appendQuotedType(mut message, c, forType)?;
+        appendText(mut message, " stands for its contents in a call, so ")?;
+        appendQuotedName(mut message, c, uncalled)?;
+        appendText(mut message, " of this impl would never be called; ")?;
+        let contents = c.types.info(forType).pointee;
+        if (c.types.is(contents, TypeKind.TypeParameter)) {
+            appendText(mut message, "a box of a type that implements ")?;
+            quotedBound(mut message, c, bound)?;
+            appendText(mut message, " needs no impl")?;
+        } else {
+            appendText(mut message, "implement ")?;
+            quotedBound(mut message, c, bound)?;
+            appendText(mut message, " for ")?;
+            appendQuotedType(mut message, c, contents)?;
+        }
+        appendText(mut message, " (ADR 0449 §2.3)")?;
+        return c.error(implMismatch(), span.start, span.end, message);
+    }
     // Overlap (ADR 0054 §3.1): with a generic impl on either side, one impl of an interface per struct or enum.
-    let constructor = declarationOf(c, forType);
+    let constructor = implKey(c, forType);
     if (constructor != none()) {
         // The impls of this interface for this declaration alone, in their order: a scan of more was quadratic.
         var same = Vector<u32>.create();
@@ -558,7 +659,10 @@ fn processImpl(c: borrow mut Checker, item: u32) -> Result<void, AllocError> {
                 appendBytes(mut message, c.typeName(forType))?;
                 appendText(mut message, "' overlaps the impl for ")?;
                 appendQuotedType(mut message, c, other.typ)?;
-                appendText(mut message, ": a generic impl is the only impl of its interface for its struct or enum ")?;
+                appendText(
+                    mut message,
+                    ": a generic impl is the only impl of its interface for its struct, enum or built-in type ",
+                )?;
                 appendText(mut message, "(ADR 0054)")?;
                 return c.error(implMismatch(), entry.start, entry.end, message);
             }
@@ -578,7 +682,7 @@ fn processImpl(c: borrow mut Checker, item: u32) -> Result<void, AllocError> {
                 byInterface: byInterface,
             },
         )?;
-        let constructorKey = Word { value: declarationOf(c, forType) as u64 };
+        let constructorKey = Word { value: implKey(c, forType) as u64 };
         let index = truncate<u32>(c.implTemplates.length - 1);
         var known = false;
         match (c.templatesOf.getMut(constructorKey)) {
@@ -625,7 +729,7 @@ fn implementsOpen(c: borrow mut Checker, typ: u32, bound: u32, span: Span) -> Re
     if (isAnyBound(c, bound)) {
         return implementAny(c, typ, bound); // lib/core's impl for every type that holds no loans (ADR 0362)
     }
-    let constructor = declarationOf(c, typ);
+    let constructor = implKey(c, typ);
     if (constructor == none()) {
         return Ok(false);
     }
@@ -872,8 +976,8 @@ fn openTargetIs(c: borrow mut Checker, template: u32, typ: u32) -> Result<bool, 
     if (target == typ) {
         return Ok(true);
     }
-    let declaration = declarationOf(c, typ);
-    if (declaration == none() || declaration != declarationOf(c, target)) {
+    let declaration = implKey(c, typ);
+    if (declaration == none() || declaration != implKey(c, target)) {
         return Ok(false);
     }
     var parameters = Vector<u32>.create();
@@ -1065,7 +1169,7 @@ fn implRegionsOf(c: borrow Checker, f: u32) -> Range {
 /// arguments meet the impl's bounds (ADR 0054 §3.1). The methods are declared again for `typ`, as a generic struct's
 /// are for its instances; the generic version reported their problems.
 fn attachGenericImpls(c: borrow mut Checker, typ: u32) -> Result<void, AllocError> {
-    let constructor = declarationOf(c, typ);
+    let constructor = implKey(c, typ);
     if (constructor == none() || membersWait(c, typ)) {
         return Ok(); // an instance whose functions wait gets its impls with them, at its first use
     }
@@ -1112,7 +1216,7 @@ fn attachGenericImpls(c: borrow mut Checker, typ: u32) -> Result<void, AllocErro
         var boundName = Vector<u8>.create();
         appendBytes(mut boundName, c.types.rangeText(original.name))?;
         let required = c.types.addBound(original.interfaceEntry, boundName.view(), substituted.view())?;
-        if (implements(c, typ, required)?) {
+        if (implementsNow(c, typ, required)?) {
             continue;
         }
         let mark = diagnosticsMark(c);
@@ -1212,7 +1316,7 @@ fn implementFor(
     let index = truncate<u32>(c.implementations.length - 1);
     let interfaceKey = b.interfaceEntry as u64;
     addToList(mut c.implementationsOf, pairKey(interfaceKey, forType as u64), index)?;
-    let declaration = declarationOf(c, forType);
+    let declaration = implKey(c, forType);
     if (declaration != none()) {
         addToList(mut c.implementationsForDeclaration, pairKey(interfaceKey, declaration as u64), index)?;
     }
@@ -1935,6 +2039,7 @@ fn findMethod(c: borrow mut Checker, typ: u32, name: u32, span: Span) -> Result<
 /// findMethod, or with `via` (an interface with its arguments, TypeTable.bounds) the method that instance declares (ADR
 /// 0229 §2.3, ADR 0448 §2.2): not the type's own, and through a bound or `dyn` only that instance's.
 fn findMethodVia(c: borrow mut Checker, typ: u32, name: u32, span: Span, via: u32) -> Result<u32, AllocError> {
+    attachBuiltIn(c, typ)?;
     completeMembers(c, typ, span)?; // an instance whose functions waited for a use (lazy_instances.cee)
     let definition = c.types.info(typ).structDef;
     if (definition != none() && via == none()) {

@@ -132,6 +132,10 @@ fn checkContainerCreate(
     return c.expr(HirExpr.BuiltinCall(bfVectorCreate(), emptyRange()), container, span.start, span.end);
 }
 
+fn isContainerMethodName(isMap: bool, text: Slice<u8>) -> bool =>
+    if (isMap) sameText(text, "insert") || sameText(text, "get") || sameText(text, "getMut") ||
+        sameText(text, "remove") || sameText(text, "contains") else sameText(text, "push");
+
 /// A slot map's or stable vector's methods (CheckContainerMethod, §24).
 fn checkContainerMethod(
     c: borrow mut Checker,
@@ -148,9 +152,7 @@ fn checkContainerMethod(
     var textBytes = Vector<u8>.create();
     appendBytes(mut textBytes, c.name(ident.symbol))?;
     let text = textBytes.view();
-    let known = if (isMap) sameText(text, "insert") || sameText(text, "get") || sameText(text, "getMut") ||
-        sameText(text, "remove") || sameText(text, "contains") else sameText(text, "push");
-    if (!known) {
+    if (!isContainerMethodName(isMap, text)) {
         var message = Vector<u8>.create();
         appendQuotedType(mut message, c, typ)?;
         appendText(mut message, " has no method ")?;

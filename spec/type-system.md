@@ -2452,7 +2452,8 @@ InherentImpl  = 'impl' TypeParams? Type '{' (FunctionDecl | ConstDecl)* '}'
   type `T`: a struct, an enum, or a built-in type such as `i32`. A **generic impl** (ADR 0054),
   `impl<T: B, U> I<…> for C<…T…, …U…> { … }`, implements `I` for every instance of the generic struct or enum `C` that
   its target matches and whose arguments meet the bounds; each of its type parameters appears in the target or in
-  the interface's arguments (N0267), and the target is a struct or an enum (N0267). Its methods are checked once, with the parameters opaque, and
+  the interface's arguments (N0267), and the target is a struct, an enum or a built-in type with a type argument
+  (N0267; below). Its methods are checked once, with the parameters opaque, and
   instantiated per instance like a generic struct's: a call on the concrete type, a call through a bound and a `dyn`
   table all use the instance. A type with region parameters is implemented with them named, `impl<region r> I for
   S<r>` (§25.3). **A view** (ADR 0253 §2.2), `StringView` or a shared `Slice<T>` whose element type is not scoped,
@@ -2480,8 +2481,17 @@ InherentImpl  = 'impl' TypeParams? Type '{' (FunctionDecl | ConstDecl)* '}'
     (`Box<dyn Middleware<S>>` from a `Cors`, inside `impl<S> App<S>`) nothing is made: each instance of that code
     asks with its own arguments. A second argument list makes a second instance (ADR 0448). Such a type
     says nothing of an argument to infer: `take(cors)` for `fn take<S, M: Middleware<S>>(m: borrow M)` is N0265.
-  - **Overlap.** Beside a generic impl, no other impl of the same interface may have a target of the same struct or
-    enum, generic or not (N0267): `impl I for Wrap<u8>` and `impl<T> I for Wrap<T>` are refused together. There is no
+  - **Generic impls for built-in types** (ADR 0449). `impl<T: B> I for …` may name `Vector<T>`, `T?`, `Result<T, E>`,
+    `[T; N]` (with `const N: usize`), `StableVector<T>`, `SlotMap<T>`, and `Slice<T>` as a view (above). `String` and
+    `StringView` have no type argument and are none of these. The impl applies to each instance whose arguments meet the
+    bounds, nested ones too, and is made where the instance is first asked for it. A call on the value finds the impl's
+    method unless the name is one of the type's built-in methods, as for a vector (ADR 0052 §3.3). `impl<T> I for T`, for
+    every type, is refused (N0267).
+  - **A box** stands for its contents in a call (§18.2), so an impl for `Box<T>` of an interface that has a method, a
+    function with a receiver, is N0267: the method would never be called. An interface of static functions alone may be
+    implemented for a box, `impl<T: FromJson> FromJson for Box<T>` (ADR 0449 §2.3).
+  - **Overlap.** Beside a generic impl, no other impl of the same interface may have a target of the same struct,
+    enum or built-in type, generic or not (N0267): `impl I for Wrap<u8>` and `impl<T> I for Wrap<T>` are refused together. There is no
     specialisation.
   - **The orphan rule.** An impl is written in the package that declares the interface or the target's struct or
     enum (N0267). The built-in types, and everything lib/core and lib/std declare, are the libraries': a program

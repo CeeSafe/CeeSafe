@@ -1,0 +1,77 @@
+// ADR 0449: what stays refused of impls for the built-in types: a second impl beside a generic one, one for every type,
+// one for a type without a type argument, a parameter nothing chooses, a method for a box, another package's interface,
+// and a call on an instance that does not meet the bound or that nests without end.
+interface Size {
+    fn size(borrow this) -> i32;
+}
+
+impl Size for i32 {
+    fn size(borrow this) -> i32 => 1;
+}
+
+impl<T: Size> Size for Vector<T> {
+    fn size(borrow this) -> i32 => 2;
+}
+
+impl Size for Vector<u8> { // error[N0267]
+    fn size(borrow this) -> i32 => 3;
+}
+
+impl<T> Size for Vector<Vector<T>> { // error[N0267]
+    fn size(borrow this) -> i32 => 3;
+}
+
+impl Size for i32? {
+    fn size(borrow this) -> i32 => 4;
+}
+
+impl<T: Size> Size for T? { // error[N0267]
+    fn size(borrow this) -> i32 => 5;
+}
+
+impl<T> Size for T { // error[N0267]
+    fn size(borrow this) -> i32 => 6;
+}
+
+impl<T> Size for u32 { // error[N0267]
+    fn size(borrow this) -> i32 => 6;
+}
+
+impl<T, U> Size for [T; 4] { // error[N0267]
+    fn size(borrow this) -> i32 => 7;
+}
+
+impl<T: Size> Size for Box<T> { // error[N0267]
+    fn size(borrow this) -> i32 => 8;
+}
+
+struct Own {}
+
+impl Size for Box<Own> { // error[N0267]
+    fn size(borrow this) -> i32 => 9;
+}
+
+impl<T> HashKey<Vector<T>> for Vector<T> { // error[N0267]
+    fn hash(borrow this, h: borrow mut Hasher) {}
+    fn sameAs(borrow this, other: borrow Vector<T>) -> bool => false;
+}
+
+interface Nest {
+    fn nest(borrow this) -> i32;
+}
+
+impl<T> Nest for Vector<T> {
+    fn nest(borrow this) -> i32 {
+        let inner = Vector<Vector<T>>.create();
+        return inner.nest(); // error[N0266]
+    }
+}
+
+fn measure<T: Size>(t: borrow T) -> i32 => t.size();
+
+fn main() {
+    let flags = Vector<bool>.create();
+    measure(flags); // error[N0268]
+    flags.size();   // error[N0200]
+    flags.nest();
+}

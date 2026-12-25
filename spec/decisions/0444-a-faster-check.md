@@ -180,3 +180,29 @@ User CPU of a warm check, before and after, one after the other on a computer sh
   that an answer kept per type cannot have. It now finds one at any depth (`check-pass/refcell-await-deep.cee`).
 - **Checked:** the JSON reports of the 599 programs of `check-fail` and `check-pass`, and of Laravel, are byte for byte
   those of the compiler before; so is the C of `ceesafec` (1,163,475 lines) and of the editor (775,680 lines).
+
+### 6.2 Stage B (2026-12-25)
+
+The three lines that depend on Laravel: 7.5 s after stage A, **4.4 to 4.8 s** now, what §1.4's try-out gave with the
+mark ignored. Laravel's record names 21 of its 4,673 recorded bodies as checked by dependents, and lists four files.
+
+- **Bodies, not tables.** §2.2 has the record list each `dyn` table by its type and interface. Instead the record names
+  the body that makes one (`RecordedEffects.kept`), and dependents check that body, which makes the table again. A type
+  then needs no written form that another check could read wrongly, and `async fn(…)` values and closures need nothing
+  of their own. For 21 bodies the cost is not measurable.
+- **Embedded files are checked, not keyed.** §2.2 puts their digests in the record's key. The key is computed before the
+  check that finds which files are embedded, so the record lists them and is used only while each reads the same. The
+  interface hash covers the list, so they are in the key of every dependent, as intended.
+- **A defect it repairs.** A table made in a generic instance that only a skipped body needs did not make the record
+  opaque, as a table made in the body itself did. `check` then reported nothing for recursion through `await` that
+  `check --whole-program` and `build` refuse with N0343. A body is now named also for what its instances and closures
+  make (`keepProgramBodies`). `package_tests.py` §57 has both forms, and the `async fn(…)` value.
+- **The record format is 4**: records made before are misses, once.
+- **Checked:** the reports of `check-fail`, `check-pass` and Laravel and the C of `ceesafec` and the editor are those of
+  the compiler before both stages, but for the program added with N0405's depth.
+
+### 6.3 What is left for stage C
+
+The best stage C could do for Laravel is what its dependents already get: its bodies skipped and its declarations kept.
+That is 4.4 s of the 10.0 s, a saving of 55% before any cost of reading and writing the entries, and only for an edit
+inside one body. By §2.3's rule (at least half), it is at the line at best. It is not built; the owner decides.

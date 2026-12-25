@@ -557,7 +557,7 @@ source = "path+../geometry"
   functions, functions with a closure or function parameter or `@effectsOf`, `@constant` functions, what `@derive`
   writes, functions with a `requires`); every other body's effects come from the record, with whether it only reads
   (optimisations.md §2.3, ADR 0441). Any other dependency is checked in full in the same check: one without a
-  record, one whose record is opaque, and one with errors, which is never taken from a record.
+  record, and one with errors, which is never taken from a record.
   - **Never slower, never weaker than `--whole-program`.** `check --whole-program` checks every package in full as one
     program (ADR 0013 D4) and reads no record. Plain `check` does no more work than it: where there is no usable cache
     (no owners and modes to check, Windows, a `$CEESAFE_HOME` that is not writable) or no record is valid (a cold
@@ -607,6 +607,10 @@ server sees a change at its next check. Within one compilation each file is read
   (hosted or freestanding, `--kernel`, `--no-float`), the package's name, manifest and sources (each with its path in
   the package), as read for the check that uses or makes the record, and its direct dependencies' interface hashes.
   Any change to one of them is another key: a miss, and a check in full.
+- **Embedded files** (ADR 0444 §2.2). Which files a package embeds is known only once it is checked, so the record lists
+  them: the source file, the path as written, and the SHA-256 of what was read, or that it could not be. A record is used
+  only while each reads the same, by the rules of `type-system.md` §10.1; otherwise it is a miss. The interface hash
+  covers the list, so a changed file is a changed key for every dependent.
 - **The record** says whether the package checked and the stage of its first error; and for each function whose body
   dependents skip, where it is declared, its inferred effects (`type-system.md` §32.1) and the explanation of each
   (the steps an N0295 or N0360 names through it, and its rank).
@@ -616,9 +620,11 @@ server sees a change at its next check. Within one compilation each file is read
   positions. Nothing a dependent's check can say of the package holds one either: an explanation names a closure by
   its place in its function (`{closure environment 2 in Lexer.scan}`), not by its line. A change inside a skipped body
   that changes neither the effects nor whether the package checks leaves the hash as it was too.
-- **Opaque records.** A package that embeds a file, or whose skipped bodies make a `dyn` table of an interface with an
-  async method (whose frames, and recursion through `await`, belong to the whole program), has an opaque record: its
-  dependents check its bodies. Whether it fails is said the same way as for any other package: one N0364.
+- **Bodies checked all the same** (ADR 0444 §2.2). A `dyn` table of an interface with an async method, and an
+  `async fn(…)` value, belong to the whole program: its frames, and recursion through `await`, depend on every one. A
+  body that makes one, itself or through a generic instance or closure that it needs, is named in the record as one that
+  dependents check, so they make the same tables and answer as a check of the whole program. The interface hash covers
+  such a body's tokens. The package's other bodies are skipped as ever.
 - **Trust.** A record is a cache of a result this compiler proved, never a promise from outside, and any doubt is a
   miss. `$CEESAFE_HOME/cache` and `cache/records` are made with mode 0700, then opened once, each never through a
   symbolic link (`O_NOFOLLOW`), and used only if both belong to the user running `ceesafec` and no one else may write

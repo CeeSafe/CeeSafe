@@ -12,6 +12,16 @@ struct DynTable {
     methods: Range; // HIR functions, in Hir.lists
 }
 
+/// The table of `implementation` as `dynType`, an index in c.dynTables, or none.
+fn dynTableOf(c: borrow Checker, implementation: u32, dynType: u32) -> u32 {
+    for (k in 0..c.dynTables.length) {
+        if (c.dynTables[k].implementation == implementation && c.dynTables[k].dynType == dynType) {
+            return truncate<u32>(k);
+        }
+    }
+    return none();
+}
+
 /// An async function converted to an `async fn(…)` value (ADR 0375 §2.1): one entry of the descriptors a call
 /// through a value of that type may reach, so of the frame the call's awaiter makes room for.
 struct AsyncFunctionValue {
@@ -33,6 +43,7 @@ fn recordAsyncValue(c: borrow mut Checker, function: u32, typ: u32) -> Result<vo
     if (function == none() || functionIsGeneric(c, function) || c.types.isGeneric(typ)) {
         return Ok();
     }
+    noteWholeProgram(c)?;
     for (v in c.asyncValues.view()) {
         if (v.function == function && sameAsyncFunctionFamily(c, v.typ, typ)) {
             return Ok();
@@ -454,16 +465,13 @@ fn coerceToDyn(c: borrow mut Checker, e: u32, expected: u32, span: Span) -> Resu
         c.error(boundNotSatisfied(), span.start, span.end, message)?;
         return c.errorResult(span.start, span.end);
     }
-    var recorded = false;
-    for (t in c.dynTables.view()) {
-        if (t.implementation == implementation && t.dynType == dynType) {
-            recorded = true;
-        }
-    }
+    let known = dynTableOf(c, implementation, dynType);
     // Generic code's coercion needs no table: each instance records its own, for its types (bug B12: a generic table
     // named the uninstantiated type in C).
     let generic = c.types.isGeneric(implementation) || c.types.isGeneric(dynType);
-    if (!recorded && !generic) {
+    if (known != none()) {
+        noteDynTable(c, known as usize)?;
+    } else if (!generic) {
         var members = Vector<DynMember>.create();
         dynMembers(c, bound, mut members)?; // in slot order, supertraits' after (ADR 0086 §2.6)
         var functions = Vector<u32>.create();
@@ -474,6 +482,7 @@ fn coerceToDyn(c: borrow mut Checker, e: u32, expected: u32, span: Span) -> Resu
         }
         let list = c.hir.list(functions.view())?;
         c.dynTables.push(DynTable { implementation: implementation, dynType: dynType, methods: list })?;
+        noteDynTable(c, c.dynTables.length - 1)?;
     }
     return c.expr(HirExpr.Cast(value), expected, span.start, span.end);
 }
@@ -528,18 +537,16 @@ fn coerceToDynFunction(
             }
         }
     }
-    var recorded = false;
-    for (t in c.dynTables.view()) {
-        if (t.implementation == environment && t.dynType == dynType) {
-            recorded = true;
-        }
-    }
+    let known = dynTableOf(c, environment, dynType);
     // Generic code's closure needs no table: each instance of the function records its own, for its types (as the
     // coercion to `dyn I` above and a thread's closure: the table named the uninstantiated closure in C).
-    if (!recorded && !functionIsGeneric(c, body) && !c.types.isGeneric(dynType)) {
+    if (known != none()) {
+        noteDynTable(c, known as usize)?;
+    } else if (!functionIsGeneric(c, body) && !c.types.isGeneric(dynType)) {
         let functions = [body];
         let list = c.hir.list(functions[..])?;
         c.dynTables.push(DynTable { implementation: environment, dynType: dynType, methods: list })?;
+        noteDynTable(c, c.dynTables.length - 1)?;
     }
     return c.expr(HirExpr.Cast(e), expected, span.start, span.end);
 }

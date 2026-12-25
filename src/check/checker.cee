@@ -296,11 +296,16 @@ struct Checker {
     builderTypeAllowed: bool;              // a parameter's type is resolved: `@builder fn` may be written there
     precheckedSyntax: u32;                 // an expression already checked, whose value synth returns (drawStatement)
     precheckedValue: u32;
-    unusedResults: Vector<u32>;                // N0402: (file, start, end) of each call statement whose value is a Result
-    unfinishedAppenders: Vector<u32>;          // N0408: (file, start, end) of each `x.add()…` chain without `done()`
-    copiedChanges: Vector<u32>;                // N0403: (file, start, end, local, name, read later) of each Copy capture a move literal changes
-    recordOut: Vector<RecordedEffects>;        // the recorded packages' functions, each with its package
-    opaquePackages: Vector<bool>;              // by package: a recorded body made what a record cannot hold, or embeds
+    unusedResults: Vector<u32>;         // N0402: (file, start, end) of each call statement whose value is a Result
+    unfinishedAppenders: Vector<u32>;   // N0408: (file, start, end) of each `x.add()…` chain without `done()`
+    copiedChanges: Vector<u32>;         // N0403: (file, start, end, local, name, read later) of each Copy capture a move literal changes
+    recordOut: Vector<RecordedEffects>; // the recorded packages' functions, each with its package
+    /// While records are made (ADR 0444 §2.2): the functions whose bodies made what is the whole program's
+    /// (noteWholeProgram), by function the one whose body made it, and the bodies dependents check for it.
+    wholeProgramMakers: Vector<u32>;
+    bodyMaker: Vector<u32>;
+    keptForProgram: Vector<bool>;
+    embedUses: Vector<EmbedUse>;               // what each `embed` of a package read, each once
     effectsRecorded: bool;                     // the effect checker ran, and recordOut holds what it found
     closureTop: Vector<u32>;                   // by function: a closure's outermost function (placeClosure), or none
     closureOrdinal: Vector<u32>;               // by function: a closure's ordinal in it

@@ -148,3 +148,17 @@ let saved = FileDialog.exportFile(mut window, "Save As", draft, "notes.txt")!;  
     passes, four runs of four.
   - Not verified: several files picked at once on the iPhone, a cloud provider's documents (iCloud Drive, Google
     Drive), a large document, the app's process ended behind a picker on Android, Android before API 30.
+
+## Correction (2026-12-25): the fragment stays out of the activity's saved state
+
+`Picker` is a fragment, for a result needs one, and the system saves an activity's fragments by their class's name.
+The class is in the runtime's own dex, which is loaded after the activity is made. So when the system had ended a
+program in the background, opening it again looked for the class in the app's dex and ended the app with an
+`InstantiationException`; the opening after that worked. The fragment is added by every dialog of §2 and by every
+question about contacts, the microphone, the camera or a permission, so an app that asked once was open to it. Found with
+Marivil on a Moto g35 (Android 15).
+
+`Picker` now takes `android:fragments` out of the state as it is saved (`ActivityLifecycleCallbacks`, once in a
+process). Nothing is lost: an answer is for a program that is no longer there. Seen in Android 7.1 and 17 emulators, the
+process ended in the background and the app opened again: it ended without this, and opens with it. A file picked
+with the system's dialog still comes back.

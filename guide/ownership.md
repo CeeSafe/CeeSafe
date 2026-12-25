@@ -33,7 +33,7 @@ fn main() {
 ```
 
 ```text
-main.cee:11:5: error[N0250]: 'b.size' is used here after it was moved (on at least one path)
+main.cee:11:5: error[N0250]: 'b.size' is used here after it was moved
    |
 11 |     Console.writeLine(b.size);
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^
@@ -308,7 +308,8 @@ may not be:
 - used in any way, if the borrow is exclusive.
 
 The compiler checks this within each function, on every path. A borrow ends at its last use, not at the end of its
-scope.
+scope. An error's notes follow the way of the borrow: where it is made, which variables hold it from where on, and where
+it is used later, "in the next iteration of the loop" if that is the only way there.
 
 <!-- ceesafe: fail N0240 -->
 ```ceesafe

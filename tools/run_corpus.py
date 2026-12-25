@@ -61,6 +61,9 @@ EXPLAIN = {
 
 # `// warning[N0400]` too: a check-pass program may expect warnings (ADR 0073 §2.4), which never fail a build.
 ANNOTATION = re.compile(r"// (?:error|warning)\[(N\d{4})\](?:@(\d+))?")
+# `// note: TEXT` (ADR 0446 §2.7): a note of a diagnostic starts on this line and says TEXT, all of it. In a file with one,
+# every note of every diagnostic must be named so.
+NOTE = re.compile(r"// note: (.*?)(?= // |$)")
 DIRECTIVE = re.compile(r"// expect-(stdout|exit|panic|library-panic):(?: (.*))?$")
 ABORT_EXIT = 134  # 128 + SIGABRT
 # `// stdin: text` (ADR 0106): the program's standard input, the directives' texts joined with nothing between them.
@@ -165,6 +168,25 @@ def annotations(text):
         for m in ANNOTATION.finditer(line):
             result.append((number, m.group(1), int(m.group(2)) if m.group(2) else None))
     return result
+
+
+def match_notes(text, outcome, problems):
+    """Compares the file's `// note:` lines, if it has any, with the notes of the diagnostics in `outcome`."""
+    expected = sorted((number, m.group(1).strip()) for number, line in enumerate(lines_of(text), 1)
+                      for m in NOTE.finditer(line))
+    if not expected:
+        return
+    try:
+        document = json.loads(outcome.stdout)
+    except ValueError:
+        return  # reported by diagnostics_of
+    actual = sorted((note["start"]["line"], note["message"]) for d in document["diagnostics"] for note in d["notes"])
+    for line, message in expected:
+        if (line, message) in actual:
+            actual.remove((line, message))
+        else:
+            problems.append(f"missing note at line {line}: {message}")
+    problems += [f"unexpected note at line {line}: {message}" for line, message in actual]
 
 
 def expectations(text):
@@ -337,6 +359,7 @@ def run_test(runner, family, path, work):
             if not expected:
                 problems.append("a failing test must annotate at least one expected error")
             match_annotations(expected, found, problems)
+            match_notes(text, o, problems)
 
     elif family in ("run-pass", "run-fail", "ffi"):
         exe = os.path.join(work, "program")

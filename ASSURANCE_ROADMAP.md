@@ -227,8 +227,8 @@ there".
 2. **"What is known" in diagnostics.** Rattle prints the facts in scope at an open goal. For CeeSafe: a borrow or
    move error that already lists the conflicting loan could also show the path (which branch, which iteration);
    Phase 2c's failures must show which fact was missing. Tooling only.
-   **State, 2026-12-25:** ADR 0446, proposed: the loop, the variables between and the branch, in the notes of the borrow
-   and move errors.
+   **State, 2026-12-25:** ADR 0446, accepted and built: the loop, the variables between, the part that was moved and the
+   branch without a value, in the notes of the ownership errors (`lifetimes.md` §9).
 3. **Incremental checking.** Rattle aims at under 100 ms from edit to binary. After 0.95.118's fixes Laravel's check
    is about half a minute; the next step is not another search removed but reuse: per-file or per-function results
    keyed by content, starting with the interface records that already exist across packages (ADR 0082). Then

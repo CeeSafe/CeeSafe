@@ -104,7 +104,7 @@ fn main() {
 ```
 
 ```text
-main.cee:16:23: error[N0250]: 'order' is used here after it was moved (on at least one path)
+main.cee:16:23: error[N0250]: 'order' is used here after it was moved
    |
 16 |     Console.writeLine(order.item.view());
    |                       ^^^^^^^^^^^^^^^^^

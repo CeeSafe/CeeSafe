@@ -248,7 +248,7 @@ fn main() {
 ```
 
 ```text
-main.cee:7:12: error[N0250]: 'value' is used here after it was moved (on at least one path)
+main.cee:7:12: error[N0250]: 'value' is used here after it was moved
   |
 7 |     return Pair { first: value, second: value };
   |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

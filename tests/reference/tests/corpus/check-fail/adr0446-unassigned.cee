@@ -1,0 +1,187 @@
+// ADR 0446 §2.5: the last branch that decides whether a variable has a value.
+fn ifFalse(c: bool) {
+    var x: i32;
+    if (c) { // note: 'x' is not assigned when the condition of this 'if' is false
+        x = 1;
+    }
+    Console.writeLine(x); // error[N0212]
+}
+
+fn ifTrue(c: bool) {
+    var x: i32;
+    if (c) { // note: 'x' is not assigned when the condition of this 'if' is true
+        Console.writeLine("nothing");
+    } else {
+        x = 1;
+    }
+    Console.writeLine(x); // error[N0212]
+}
+
+fn both(a: bool, b: bool) {
+    var x: i32;
+    if (a && b) { // note: 'x' is not assigned when the condition of this 'if' is false
+        x = 1;
+    }
+    Console.writeLine(x); // error[N0212]
+}
+
+// The inner one is the last on the way.
+fn inner(a: bool, b: bool) {
+    var x: i32;
+    if (a) {
+        if (b) { // note: 'x' is not assigned when the condition of this 'if' is false
+            x = 1;
+        }
+    } else {
+        x = 2;
+    }
+    Console.writeLine(x); // error[N0212]
+}
+
+// The first may have assigned it: the second does not when it is false.
+fn twice(a: bool, b: bool) {
+    var x: i32;
+    if (a) {
+        x = 1;
+    }
+    if (b) { // note: 'x' may not be assigned when the condition of this 'if' is false
+        x = 2;
+    }
+    Console.writeLine(x); // error[N0212]
+}
+
+fn arm(n: i32) {
+    var x: i32;
+    match (n) { // note: not every arm of this 'match' assigns 'x'
+        0 => { x = 1; }
+        1 => { x = 2; }
+        _ => {}
+    }
+    Console.writeLine(x); // error[N0212]
+}
+
+fn overNothing(n: i32) {
+    var x: i32;
+    for (i in 0..n) { // note: 'x' is not assigned when the body of this loop never runs
+        x = i;
+    }
+    Console.writeLine(x); // error[N0212]
+}
+
+fn overNoValues(v: borrow Vector<i32>) {
+    var x: i32;
+    for (y in v) { // note: 'x' is not assigned when the body of this loop never runs
+        x = y;
+    }
+    Console.writeLine(x); // error[N0212]
+}
+
+fn whileFalse(n: i32) {
+    var x: i32;
+    var k = n;
+    while (k > 0) { // note: 'x' is not assigned when the body of this loop never runs
+        x = k;
+        k -= 1;
+    }
+    Console.writeLine(x); // error[N0212]
+}
+
+// A way that leaves does not count: the branch that decides is the other one.
+fn leaves(a: bool, b: bool) {
+    var x: i32;
+    if (a) { // note: 'x' is not assigned when the condition of this 'if' is false
+        x = 1;
+    }
+    if (b) {
+        return;
+    }
+    Console.writeLine(x); // error[N0212]
+}
+
+// Each turn has a variable of its own.
+fn inALoop(n: i32) {
+    for (i in 0..n) {
+        var x: i32;
+        if (i == 3) {
+            continue;
+        }
+        if (i > 1) { // note: 'x' is not assigned when the condition of this 'if' is false
+            x = i;
+        }
+        Console.writeLine(x); // error[N0212]
+    }
+}
+
+// More than one branch decides it: one of them is named, and only says what is so whatever the other does.
+fn several(a: bool, b: bool, c: bool) {
+    var x: i32;
+    if (a) { // note: 'x' may not be assigned when the condition of this 'if' is false
+        x = 1;
+    } else if (b) {
+        Console.writeLine("b");
+    } else {
+        Console.writeLine("c");
+        if (c) {
+            Console.writeLine("d");
+            if (c) {
+                x = 2;
+            }
+            if (a) {
+                x = 3;
+            }
+            if (b) {
+                Console.writeLine("e");
+            }
+        } else {
+            x = 4;
+        }
+    }
+    Console.writeLine(x); // error[N0212]
+}
+
+// The loop may be left before it assigns.
+fn leftEarly(n: i32) {
+    var x: i32;
+    for (i in 0..n) {
+        if (i == 0) { // note: 'x' may not be assigned when the condition of this 'if' is true
+            break;
+        }
+        x = i;
+    }
+    Console.writeLine(x); // error[N0212]
+}
+
+// A body that always leaves makes no loop, and the first `if` may have assigned it.
+fn atMostOnce(a: bool, b: bool) {
+    var x: i32;
+    if (a) {
+        x = 1;
+    }
+    while (b) { // note: 'x' may not be assigned when the body of this loop never runs
+        x = 2;
+        break;
+    }
+    Console.writeLine(x); // error[N0212]
+}
+
+// The outer loop's own ways back are not the inner one's.
+fn loopInALoop(n: i32, a: bool) {
+    var x: i32;
+    for (i in 0..n) {
+        for (j in 0..i) { // note: 'x' may not be assigned when the body of this loop never runs
+            x = j;
+        }
+        Console.writeLine(x); // error[N0212]
+    }
+}
+
+// No branch decides it: it is never assigned.
+fn never(a: bool) {
+    var x: i32;
+    if (a) {
+        Console.writeLine("nothing");
+    }
+    Console.writeLine(x); // error[N0212]
+}
+
+fn main() {}

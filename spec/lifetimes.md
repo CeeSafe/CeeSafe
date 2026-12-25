@@ -232,3 +232,22 @@ end of the block.
 
 Every borrow error names the conflicting access (primary span) and carries notes for the loan's
 creation point and for a later use of the reference that keeps it live, when one exists.
+
+The notes of the ownership errors follow the way the value or the loan went (ADR 0446), in its order: made, held, used.
+
+- **The loop.** Where the earlier of two places reaches the later one only by an edge back to the start of a loop (an
+  edge to a block that dominates its source), the note says so: "… is borrowed here, in an earlier iteration of the
+  loop", "the value was moved here, in an earlier iteration of the loop" (N0250), "the borrow is used later here, in
+  the next iteration of the loop".
+- **The variables between.** "'shown' holds the borrow from here", for each named variable on a shortest way from the
+  variable the borrow is made in to the one whose use keeps it, or, for N0245, from the parameter to the `return`. Left
+  out are temporaries, a variable set in the statement that makes the borrow or in the one that uses it, and all but the
+  last three.
+- **The part that was moved.** Where the move took a part of what is used, N0250 says "'p' is used here after a part of
+  it was moved", and its note "'p.a' was moved here". Its message ends in "(on at least one path)" only if the value is
+  still there on another path.
+- **The branch without a value.** N0212 names, at its first word, the last `if`, `while`, `for` or `match` on the way to
+  the read that decides it: on one side every path gives the variable a value, on another side some path does not. "'x'
+  is not assigned when the condition of this 'if' is false" (or "is true"), "… when the body of this loop never runs",
+  "not every arm of this 'match' assigns 'x'"; "may not be assigned" where another branch may still have given it one.
+  Where no one branch decides it, or it is another construct (`&&`, `?`, an arm's guard), there is no note.

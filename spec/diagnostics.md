@@ -142,7 +142,7 @@ Semantic checks run only when every file parsed without errors.
 | N0209 | Wrong number of arguments | `two(1)` |
 | N0210 | Not callable, or a function or built-in used as a value | `local()`, `let f = two;` |
 | N0211 | Assignment to an immutable binding (`let`, parameter, constant, function), or an assignment or `borrow mut` of a const parameter (ADR 0083 §2.3) | `param = 3;` |
-| N0212 | Local read before it is definitely assigned | `var x: i32; return x;` |
+| N0212 | Local read before it is definitely assigned; a note names the `if`, `match` or loop that decides it, where one does (`lifetimes.md` §9) | `var x: i32; return x;` |
 | N0213 | End of a non-`void` function is reachable (for a `never` function too, type-system §15.3); the end of the `else` block of a `let … else` is reachable (§15.5, ADR 0117), or of the block of an `a ?? { … };` statement (§8, ADR 0363) | `fn f() -> i32 { }`, `let Some(n) = v else { log(); };` |
 | N0214 | `break`/`continue` outside a loop | `break;` at function level |
 | N0215 | `return` with or without a value contradicts the return type, or `return` in a `never` function | `return 1;` in a `void` function |
@@ -171,7 +171,7 @@ Semantic checks run only when every file parsed without errors.
 ### References and borrows (N0240–N0249; `lifetimes.md`)
 
 N0240–N0245 come from the NIR borrow checker. It runs only on programs that type-check, and its
-errors carry notes ("borrowed here", "the borrow is used later here").
+errors carry notes ("borrowed here", "'shown' holds the borrow from here", "the borrow is used later here"; `lifetimes.md` §9).
 
 | Code | Meaning | Example |
 |---|---|---|
@@ -193,7 +193,7 @@ programs that type-check. A move while borrowed is reported by the borrow checke
 
 | Code | Meaning | Example |
 |---|---|---|
-| N0250 | Use of a value that was moved (on at least one path), including reading a partially moved struct as a whole; a `name @ P` pattern that moves its value while a binding under `P` moves part of it (ADR 0085 §2.5), or `P` takes it apart (ADR 0123 §2.6). A note says where the value was moved (ADR 0114 §2.2) | `consume(r); consume(r);` |
+| N0250 | Use of a value that was moved, on every path or on at least one (the message says which), including reading a partially moved struct as a whole; a `name @ P` pattern that moves its value while a binding under `P` moves part of it (ADR 0085 §2.5), or `P` takes it apart (ADR 0123 §2.6). A note says where the value was moved (ADR 0114 §2.2) | `consume(r); consume(r);` |
 | N0251 | Move out of a place reached through a reference; since ADR 0075 `*r` of a referent that is not Copy; out of an array element that is not Copy (ADR 0198 §2.1: an array is never left with a hole; the message names `replace(mut a[i], …)` and `a[..].swap(i, j)`) | `let a = r.a;` with `r: borrow Pair` and `Pair.a` a move type; `let x = a[0];` with `a: [AtomicU64; 4]` |
 | N0252 | Move of a field out of a value whose type has a `drop` block, by an expression or by a struct pattern that does not take the value apart: one with `..`, one outside the file that declares the struct, or one that tests a field (the message then says to bind every field and test what was bound; ADR 0123 §2.6) | `consume(o.res)` with `struct Owner { res: Res; drop {} }` |
 | N0253 | Move out of a `using` binding | `using u = make(); consume(u);` |

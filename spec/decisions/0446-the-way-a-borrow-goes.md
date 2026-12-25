@@ -1,7 +1,7 @@
 # ADR 0446 — Ownership errors that show the way: the loop, the variables between, the branch
 
-- Status: **Proposed**, 2026-12-25. Phase 4, item 2 of `ASSURANCE_ROADMAP.md`. Nothing is built; the figures marked
-  "tried" come from a throwaway copy (§1.3).
+- Status: **Accepted**, 2026-12-25, by the owner: "I accept ADR 0446 as recommended". Built the same day (§5). Phase 4,
+  item 2 of `ASSURANCE_ROADMAP.md`. The figures marked "tried" come from a throwaway copy (§1.3).
 - Scope: the notes of N0212, N0240–N0243, N0245 and N0250 (`src/nir/borrow.cee`, `move_check.cee`), `lifetimes.md` §9,
   `diagnostics.md`, `tools/run_corpus.py`. No program is accepted or refused that was not before; no code or position
   of an error changes.
@@ -147,3 +147,25 @@ tried; if a rule that is always right proves hard to state, it is left out and t
 2. **Change the message of N0250** as in §2.3 and §2.4? Recommended: yes. The code and place stay; a script that
    matches the text "(on at least one path)" would need the code instead.
 3. **Print the source line under notes?** Recommended: not now.
+
+Accepted as recommended: §2.1 to §2.5 are built, N0250's message changes, and no source line is printed under notes.
+
+## 5. As built
+
+- `src/nir/error_paths.cee` has what the notes ask of the flow: `reachesForward` (§2.1) and `noteUnassigned` (§2.5), over
+  the dominators of `control_flow.cee`. The holders (§2.2) are found in `borrow.cee` (`noteHolders`), which now keeps the
+  statement each loan edge comes from; the parts and the wording of N0250 are in `move_check.cee`.
+- **§2.5 is built, with other words.** A rule could be stated: going back from the read along the ways that leave the
+  variable without a value, the first branch met that has one side from which every way assigns it and another from which
+  some way does not. The note stands at the `if`, `while`, `for` or `match` itself, not at its condition, so it says
+  "when the condition of this 'if' is false", not "when this is false"; for a loop, "when the body of this loop never
+  runs". For a `match` it says "not every arm of this 'match' assigns 'x'", at the `match`: an arm has no position
+  in NIR. "May not be assigned" stands where another branch may still have given the variable a value. Other branches
+  (`&&`, `?`, an arm's guard) get no note.
+- `tools/unassigned_fuzz.py` ("unassigned" in the contract suite and `tests.yml`) goes every way through random
+  functions and compares N0212 and what its note says. It found a defect in the first draft, "is not assigned" for "may
+  not be assigned" at a `while` whose body always leaves; both shapes are in `check-fail/adr0446-unassigned.cee`.
+- Where a `match` takes an enum apart it consumes the enum on every arm (type-system.md §18.4), so N0250 after it says
+  "after it was moved", without "(on at least one path)", though only one arm binds a payload.
+- Over `check-pass` and `check-fail` (3,182 diagnostics), codes, places and fixes are those of the compiler before.
+  57 messages changed, all N0250: 51 lost "(on at least one path)" with nothing else changed, 6 name a part.

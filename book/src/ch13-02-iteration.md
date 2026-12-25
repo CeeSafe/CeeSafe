@@ -314,7 +314,7 @@ main.cee:7:13: error[N0241]: cannot borrow 'v' as mutable while 'v' is borrowed
 7 |             v.push(3)!;
   |             ^
   = note: 'v' is borrowed here (5:15)
-  = note: the borrow is used later here (5:5)
+  = note: the borrow is used later here, in the next iteration of the loop (5:5)
 ```
 
 Loop over the indexes instead: `for (i in 0..v.length)` reads the length once, before the first pass, and

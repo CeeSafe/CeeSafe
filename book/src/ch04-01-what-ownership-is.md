@@ -260,16 +260,16 @@ fn main() {
 ```
 
 ```text
-main.cee:4:23: error[N0250]: 's' is used here after it was moved (on at least one path)
+main.cee:4:23: error[N0250]: 's' is used here after it was moved
   |
 4 |     Console.writeLine(s);
   |                       ^
   = note: the value was moved here (3:5)
 ```
 
-The message points at the use, and its note gives the line and column of the move: `3:5` is `let t = s;`. "On at
-least one path" means the compiler also reports a move that happens only in one branch of an
-`if`, or in an earlier turn of a loop. To fix it, use `t`, or do not move: borrow, or if the program needs two
+The message points at the use, and its note gives the line and column of the move: `3:5` is `let t = s;`. The
+compiler also reports a move that happens only in one branch of an `if`, and then the message ends in "(on at least one
+path)"; a note says so when the move was in an earlier iteration of a loop. To fix it, use `t`, or do not move: borrow, or if the program needs two
 strings, write `let t = s.clone()!;` as Listing 4-5 does.
 
 ::: warning Mistake: passing a value to a function and using it afterwards
@@ -294,7 +294,7 @@ fn main() {
 ```
 
 ```text
-main.cee:9:5: error[N0250]: 's' is used here after it was moved (on at least one path)
+main.cee:9:5: error[N0250]: 's' is used here after it was moved
   |
 9 |     shout(s);
   |     ^^^^^^^^^

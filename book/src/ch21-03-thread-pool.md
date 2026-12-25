@@ -266,7 +266,7 @@ fn main() {
 ```
 
 ```text
-main.cee:7:5: error[N0250]: 'stream' is used here after it was moved (on at least one path)
+main.cee:7:5: error[N0250]: 'stream' is used here after it was moved
   |
 7 |     stream.write("HTTP/1.1 200 OK\r\n\r\n".bytes())!;
   |     ^^^^^^

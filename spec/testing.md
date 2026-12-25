@@ -161,7 +161,9 @@ Runner: `tools/run_corpus.py --compiler out/ceesafec --corpus tests/reference/te
   error recovery.
 - `check-pass/*.cee`: must type-check with no diagnostics. The HIR dump (`ceesafec check --dump-hir`) must equal the
   sibling `.hir` snapshot.
-- `check-fail/*.cee`: must **parse** cleanly and produce exactly the annotated semantic diagnostics.
+- `check-fail/*.cee`: must **parse** cleanly and produce exactly the annotated semantic diagnostics. `// note: TEXT`
+  names a note that starts on its line and says exactly TEXT; in a file that has one, every note of every diagnostic must
+  be named so (ADR 0446).
 - A file with a line `// profile: freestanding` is checked in the freestanding profile (`profiles.md` §4), and one with
   `// option: no-float` as if built with `--no-float` (`type-system.md` §35.9); `// option: out-of-memory panic` is
   `--out-of-memory=panic` (ADR 0261).

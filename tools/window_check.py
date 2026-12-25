@@ -89,7 +89,7 @@ that opened a window would open one on the developer's screen:
    take their script's `dialog` answer and are Ok; the library refuses, without the runtime, a share of nothing, a
    path holding a line break, an empty path, and a link whose scheme is not http, https, mailto or tel (file:,
    javascript:, an app's own), each Unsupported. Haptics (ADR 0270): a scripted window has none, and playing one does
-   nothing. Contacts (ADR 0271): a scripted window's `dialog` answer is the address book (`name:number|...`) or the
+   nothing, as Window.setDarkMode (ADR 0445) does. Contacts (ADR 0271): a scripted window's `dialog` answer is the address book (`name:number|...`) or the
    contact picked. A Google account (ADR 0372): the answer is `name|token`. Voice notes (ADR 0272): a refused microphone is Resources; a file that is not there cannot be
    played (Resources on macOS, Unsupported where there is no player). Permission states (ADR 0331): the script's
    `permission:NAME:STATE` items, a request that takes a `dialog` item only from NotAsked and keeps its answer, the
@@ -2259,6 +2259,9 @@ fn main() -> i32 {
     google(GoogleAccount.authorize(mut window, "s", "me@example.com", "old"));
     google(GoogleAccount.authorize(mut window, "", "", ""));
     show("mail", Launcher.openLink(mut window, "mailto:someone@example.com"));
+    // A dark or a light content (ADR 0445): a scripted window has no bars over it, and the program goes on.
+    window.setDarkMode(true);
+    window.setDarkMode(false);
     // Haptics (ADR 0270): a scripted window has none; a haptic does nothing there.
     Haptics.play(mut window, HapticKind.Success);
     Console.writeLine(if (Haptics.available(window)) "haptics" else "no haptics");

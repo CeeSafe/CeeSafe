@@ -46,6 +46,8 @@ extern "C" {
     @effects()
     fn ceesafe_window_system_buttons(window: *mut void, area: *mut f32);
     @effects()
+    fn ceesafe_window_set_dark_mode(window: *mut void, dark: i32);
+    @effects()
     fn ceesafe_window_set_title_bar(window: *mut void, bar: *f32);
     @effects(sleep)
     fn ceesafe_window_minimize(window: *mut void);
@@ -1099,6 +1101,15 @@ public struct Window {
     /// Safety: the runtime reads the title's bytes during the call only.
     public fn setTitle(borrow mut this, title: StringView) {
         unsafe { ceesafe_window_set_title(this.raw, title.ptr, title.length as u64); }
+    }
+
+    /// Says that the program's content is dark, or light (ADR 0445), so that what Android draws over it can be read:
+    /// light icons in the status and navigation bars over a dark content, dark ones over a light one. Until the first
+    /// call the activity's theme decides. Elsewhere, and in a scripted window, it does nothing: iOS chooses its status
+    /// bar's icons by what is under them. A program calls it when its theme changes; the same value again costs nothing.
+    /// Safety: the runtime only sets a value.
+    public fn setDarkMode(borrow mut this, dark: bool) {
+        unsafe { ceesafe_window_set_dark_mode(this.raw, if (dark) 1 else 0); }
     }
 
     /// Whether the program draws the window's title bar (ADR 0206): it asked for `WindowStyle.ProgramTitleBar`, and

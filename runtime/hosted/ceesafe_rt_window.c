@@ -582,6 +582,7 @@ struct cee_window {
        kind of keyboard the program asked for (WindowTextKind's number). */
     float keyboard;
     int32_t text_kind;
+    int dark_mode; /* Window.setDarkMode (ADR 0445): 0 until the program says, 1 light, 2 dark */
     /* ADR 0206: the program asked to draw the title bar, and the system lets it (`program_bar`); the bar's layout in
        points (its height, then the minimize, maximize, close and menu boxes, x, y, width, height each); whether the
        window is maximized, or tiled or fullscreen (no edge resizes then). */
@@ -689,6 +690,7 @@ void ceesafe_window_set_text_kind(void *window, int32_t kind);
 int32_t ceesafe_window_program_title_bar(void *window);
 void ceesafe_window_system_buttons(void *window, float *area);
 void ceesafe_window_set_title_bar(void *window, const float *bar);
+void ceesafe_window_set_dark_mode(void *window, int32_t dark);
 void ceesafe_window_minimize(void *window);
 void ceesafe_window_toggle_maximized(void *window);
 int32_t ceesafe_window_maximized(void *window);
@@ -13646,6 +13648,9 @@ static struct {
        focus moving from one field to another in one frame) restart the input method rather than vanish. */
     int want_restart;
     int ui_pipe[2];
+    /* The bars' icons (ADR 0445): 0 until the program says, 1 for a light content, 2 for a dark one; `bars_dirty`
+       until the activity's thread has applied it to the activity there is. */
+    int want_dark, bars_dirty;
     int32_t keyboard;
     char *typed;
     size_t typed_length, typed_capacity;
@@ -13684,6 +13689,7 @@ static struct {
     jmethodID access_update, access_announce;
     int access_failed;
 } cee_android = {PTHREAD_MUTEX_INITIALIZER, NULL, NULL, NULL, NULL, 1, 0, NULL, 1.0f, {0, 0, 0, 0}, 0, 0, 0, {-1, -1},
+                 0, 0, /* the bars' icons (ADR 0445) */
                  0, NULL, 0, 0, NULL, NULL, NULL, 0, 0, NULL, 0, 0, NULL, NULL, NULL, 0, NULL, 0,
                  /* accessibility (ADR 0164) */
                  NULL, 0, 0, NULL, 0, {{0, 0}}, 0u, 0, NULL, NULL, NULL, NULL, 0};
@@ -19304,6 +19310,50 @@ static void cee_android_access_give(ANativeActivity *activity) {
     (void)(*env)->PopLocalFrame(env, NULL);
 }
 
+/* Window.setDarkMode (ADR 0445), on the activity's thread: dark icons in the status and navigation bars over a light
+   content, light ones over a dark one. From Android 11 the insets controller sets them; the older flags are set too,
+   as they are all there is before it, and there the theme's own windowLightStatusBar stands in them. */
+static void cee_android_bars(ANativeActivity *activity) {
+    pthread_mutex_lock(&cee_android.lock);
+    int want = cee_android.bars_dirty ? cee_android.want_dark : 0;
+    cee_android.bars_dirty = 0;
+    pthread_mutex_unlock(&cee_android.lock);
+    JNIEnv *env = activity->env;
+    if (want == 0 || env == NULL || activity->clazz == NULL) {
+        return;
+    }
+    if ((*env)->PushLocalFrame(env, 16) != 0) {
+        (*env)->ExceptionClear(env);
+        return;
+    }
+    int light = want == 1;
+    jobject window = cee_android_object(env, activity->clazz, "getWindow", "()Landroid/view/Window;");
+    jobject decor = cee_android_object(env, window, "getDecorView", "()Landroid/view/View;");
+    int32_t flags = 0;
+    if (decor != NULL && cee_android_int(env, decor, "getSystemUiVisibility", &flags)) {
+        /* View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR 0x2000 (Android 6), SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR 0x10 (8). */
+        const int32_t bars = 0x2000 | 0x10;
+        jclass type = (*env)->GetObjectClass(env, decor);
+        jmethodID set = type != NULL ? (*env)->GetMethodID(env, type, "setSystemUiVisibility", "(I)V") : NULL;
+        if (set != NULL) {
+            (*env)->CallVoidMethod(env, decor, set, (jint)(light ? flags | bars : flags & ~bars));
+        }
+        (void)cee_android_failed(env);
+    }
+    if (activity->sdkVersion >= 30) {
+        jobject controller =
+            cee_android_object(env, window, "getInsetsController", "()Landroid/view/WindowInsetsController;");
+        jclass type = controller != NULL ? (*env)->FindClass(env, "android/view/WindowInsetsController") : NULL;
+        jmethodID set = type != NULL ? (*env)->GetMethodID(env, type, "setSystemBarsAppearance", "(II)V") : NULL;
+        if (set != NULL) {
+            /* APPEARANCE_LIGHT_STATUS_BARS 8, APPEARANCE_LIGHT_NAVIGATION_BARS 16. */
+            (*env)->CallVoidMethod(env, controller, set, (jint)(light ? 8 | 16 : 0), (jint)(8 | 16));
+        }
+        (void)cee_android_failed(env);
+    }
+    (void)(*env)->PopLocalFrame(env, NULL);
+}
+
 static int cee_android_ui(int fd, int events, void *data) {
     (void)events;
     (void)data;
@@ -19325,6 +19375,7 @@ static int cee_android_ui(int fd, int events, void *data) {
         cee_android_pick_start(activity);
     }
     cee_android_access_give(activity);
+    cee_android_bars(activity);
     if (!on && cee_android.input_view == NULL) {
         return 1;
     }
@@ -19990,6 +20041,11 @@ __attribute__((visibility("default"))) void ANativeActivity_onCreate(ANativeActi
         (void)fcntl(cee_android.ui_pipe[1], F_SETFL, O_NONBLOCK);
         ALooper_addFd(ui, cee_android.ui_pipe[0], ALOOPER_POLL_CALLBACK, ALOOPER_EVENT_INPUT, cee_android_ui, NULL);
     }
+    /* An activity made anew, in the same process, has the theme's bars: the program's wish goes to it (ADR 0445). */
+    pthread_mutex_lock(&cee_android.lock);
+    cee_android.bars_dirty = cee_android.want_dark != 0;
+    pthread_mutex_unlock(&cee_android.lock);
+    cee_android_bars(activity);
     static int started;
     if (started) {
         return; /* the activity again, in the same process: the program is still running */
@@ -20314,6 +20370,26 @@ static int32_t cee_native_present_boxes(struct cee_window *w, const uint32_t *pi
 
 static void cee_native_cursor(struct cee_window *w) { (void)w; }
 static void cee_native_title(struct cee_window *w, const char *title) { (void)w; (void)title; }
+
+/* From the program's thread (ADR 0445): the wish recorded, and the activity's thread asked to apply it. */
+static void cee_native_dark_mode(struct cee_window *w, int dark) {
+    (void)w;
+    int want = dark ? 2 : 1;
+    pthread_mutex_lock(&cee_android.lock);
+    int fd = -1;
+    if (cee_android.want_dark != want) {
+        cee_android.want_dark = want;
+        cee_android.bars_dirty = 1;
+        fd = cee_android.ui_pipe[1];
+    }
+    pthread_mutex_unlock(&cee_android.lock);
+    if (fd >= 0) {
+        char byte = 1;
+        if (write(fd, &byte, 1) < 0) {
+            /* the pipe is full: the activity's thread will come by */
+        }
+    }
+}
 /* Text input on shows the soft keyboard on the window's input view, off hides it; a new kind of text shows the
    keyboard for it (ADR 0157). */
 /* ---- Accessibility on Android (ADR 0164) ---- */
@@ -27418,6 +27494,21 @@ void ceesafe_window_set_text_kind(void *window, int32_t kind) {
 #elif (defined(__linux__) || defined(__FreeBSD__)) && !defined(__ANDROID__)
     if (!w->scripted && cee_wl_of(w) != NULL && cee_wl_ti.window == w) {
         cee_wl_text_update(); /* Wayland's input method takes the field's kind too (ADR 0205) */
+    }
+#endif
+}
+
+/* Whether the program's content is dark (ADR 0445): for what a phone's system draws over it. */
+void ceesafe_window_set_dark_mode(void *window, int32_t dark) {
+    struct cee_window *w = (struct cee_window *)window;
+    int want = dark != 0 ? 2 : 1;
+    if (w->dark_mode == want) {
+        return;
+    }
+    w->dark_mode = want;
+#if !defined(CEE_WINDOW_NO_NATIVE) && defined(__ANDROID__)
+    if (!w->scripted) {
+        cee_native_dark_mode(w, dark != 0);
     }
 #endif
 }

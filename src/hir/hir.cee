@@ -285,6 +285,10 @@ struct HirFunction {
     /// none. `sharedName` when another interface's impl gives the owner a method of the same name: its C name then
     /// names the interface (c-backend.md §2.1).
     implInterface: u32;
+    /// The interface with its arguments (TypeTable.bounds), and whether the owner has the name from another instance of
+    /// the same interface: its C name then has the arguments too (ADR 0448 §2.4).
+    implBound: u32;
+    sharedArguments: bool;
     sharedName: bool;
     /// A shell (ADR 0440 §2.3): an interface's method with clauses, for one type that implements it, whose body calls
     /// `shellOf`, the impl's method. The generic version's of a generic method; none for every other function.
@@ -566,6 +570,8 @@ struct HirProgram {
             repeatsGeneric: false,
             keepsInterfaceFlows: false,
             implInterface: 0xFFFFFFFF,
+            implBound: 0xFFFFFFFF,
+            sharedArguments: false,
             shellOf: 0xFFFFFFFF,
             sharedName: false,
             captureStores: Vector<u32>.create(),

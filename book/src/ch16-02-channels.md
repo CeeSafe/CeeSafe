@@ -292,7 +292,7 @@ fn main() {
 ```
 
 ```text
-main.cee:8:23: error[N0250]: 'channel' is used here after it was moved (on at least one path)
+main.cee:8:23: error[N0250]: 'channel' is used here after it was moved
   |
 8 |     Console.writeLine(channel.recv() ?? 0);
   |                       ^^^^^^^

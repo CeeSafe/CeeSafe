@@ -523,7 +523,7 @@ fn main() {
 ```
 
 ```text
-main.cee:12:5: error[N0250]: 'm' is used here after it was moved (on at least one path)
+main.cee:12:5: error[N0250]: 'm' is used here after it was moved
    |
 12 |     if (m is Message.Stop) {
    |     ^^^^^^^^^^^^^^^^^^^^^^^^

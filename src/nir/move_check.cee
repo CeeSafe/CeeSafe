@@ -248,15 +248,15 @@ fn movePathsOverlap(d: borrow MoveData, a: u32, b: u32) -> bool {
     return false;
 }
 
-/// Does statement `s` move `path`, a part of it, or a value that holds it?
-fn statementMovesPath(
+/// The move path that statement `s` moves, if it is `path`, a part of it, or a value that holds it; else none.
+fn movedByStatement(
     c: borrow Checker,
     n: borrow NirProgram,
     m: borrow MoveCheck,
     d: borrow MoveData,
     s: u32,
     path: u32,
-) -> Result<bool, AllocError> {
+) -> Result<u32, AllocError> {
     var places = Vector<u32>.create();
     match (n.statements[s as usize]) {
         NirStatement.Assign(_, value) => { movedPlaces(n, value, mut places)?; }
@@ -267,23 +267,30 @@ fn statementMovesPath(
     for (place in places.view()) {
         let moved = movedPath(c, n, n.functions[m.function as usize].locals, d, place);
         if (moved != none() && movePathsOverlap(d, moved, path)) {
-            return Ok(true);
+            return Ok(moved);
         }
     }
-    return Ok(false);
+    return Ok(none());
+}
+
+struct MoveSite {
+    moved: u32; // the move path it moves, or none if no move was found
+    span: Span;
+    block: u32; // a block position
+    index: usize;
 }
 
 /// Where `path` was moved, for N0250's note: the nearest statement, going back from the one being checked along the
-/// blocks where the path may still be moved, that moves it. A span whose start is none if there is none (the move is
-/// in the statement itself).
+/// blocks where the path may still be moved, that moves it. Its `moved` is none if there is none (the move is in the
+/// statement itself).
 fn findMoveSite(
     c: borrow Checker,
     n: borrow NirProgram,
     m: borrow MoveCheck,
     d: borrow MoveData,
     path: u32,
-) -> Result<Span, AllocError> {
-    let nowhere = Span { start: none(), end: none() };
+) -> Result<MoveSite, AllocError> {
+    let nowhere = MoveSite { moved: none(), span: Span { start: none(), end: none() }, block: none(), index: 0 };
     if (!anyMaybeMoved(d, stateBefore(d, m.position, m.index), path)) {
         return Ok(nowhere);
     }
@@ -304,8 +311,16 @@ fn findMoveSite(
         while (i > 0) {
             i -= 1;
             let s = n.functions[m.function as usize].blocks[position].statements[i];
-            if (statementMovesPath(c, n, m, d, s, path)?) {
-                return Ok(n.statementSpans[s as usize]);
+            let moved = movedByStatement(c, n, m, d, s, path)?;
+            if (moved != none()) {
+                return Ok(
+                    MoveSite {
+                        moved: moved,
+                        span: n.statementSpans[s as usize],
+                        block: truncate<u32>(position),
+                        index: i,
+                    },
+                );
             }
         }
         let id = n.functions[m.function as usize].blocks[position].id;
@@ -332,6 +347,30 @@ fn findMoveSite(
     return Ok(nowhere);
 }
 
+/// What N0250 says of `path`, after its name (ADR 0446 §2.3, §2.4): whether it was moved or a part of it, and whether on
+/// every way here.
+fn appendMovedUse(
+    d: borrow MoveData,
+    state: Slice<u64>,
+    path: u32,
+    out: borrow mut Vector<u8>,
+) -> Result<void, AllocError> {
+    var leaves = Vector<u32>.create();
+    moveLeaves(d, path, mut leaves)?;
+    var whole = true;
+    var always = false;
+    for (leaf in leaves.view()) {
+        let i = d.nodes[leaf as usize].leafIndex;
+        if (stateBit(state, maybeUninit, i) && stateBit(state, maybeMoved, i)) {
+            always = always || (!stateBit(state, maybeInit, i) && !stateBit(state, maybeNeverAssigned, i));
+        } else if (!d.nodes[leaf as usize].isBoxAllocation) {
+            whole = false; // a box whose contents were moved is moved, though its allocation is still there
+        }
+    }
+    appendText(out, if (whole) " is used here after it was moved" else " is used here after a part of it was moved")?;
+    return if (always) Ok() else appendText(out, " (on at least one path)");
+}
+
 /// N0250 for `path`, with a note of where it was moved.
 fn movedError(
     c: borrow mut Checker,
@@ -349,10 +388,24 @@ fn movedError(
     m.reported.push(local)?;
     var notes = Vector<DiagnosticNote>.create();
     let site = findMoveSite(c, n, m, d, path)?;
-    if (site.start != none()) {
+    if (site.moved != none()) {
         var note = Vector<u8>.create();
-        appendText(mut note, "the value was moved here")?;
-        notes.push(DiagnosticNote { file: m.file, start: site.start, end: site.end, message: note })?;
+        var part = Vector<u8>.create();
+        var whole = Vector<u8>.create();
+        describeNode(c, n, m, d, site.moved, mut part)?;
+        describeNode(c, n, m, d, path, mut whole)?;
+        if (site.moved != path && isMovePathAncestor(d, path, site.moved) && !sameBytes(part.view(), whole.view())) {
+            appendText(mut note, "'")?;
+            appendBytes(mut note, part.view())?;
+            appendText(mut note, "' was moved here")?;
+        } else {
+            appendText(mut note, "the value was moved here")?;
+        }
+        let at = truncate<u32>(m.position);
+        if (!reachesForward(n.functions[m.function as usize], site.block, site.index, at, m.index)?) {
+            appendText(mut note, ", in an earlier iteration of the loop")?;
+        }
+        notes.push(DiagnosticNote { file: m.file, start: site.span.start, end: site.span.end, message: note })?;
     }
     return c.front.diagnostics.errorWithNotes(useOfMoved(), m.file, span.start, span.end, message, notes);
 }
@@ -451,6 +504,27 @@ fn moveError(
     return c.front.diagnostics.error(code, m.file, span.start, span.end, message);
 }
 
+/// N0212 for `path`, written `name`, with a note of the branch that leaves it without a value (noteUnassigned).
+fn unassignedError(
+    c: borrow mut Checker,
+    n: borrow NirProgram,
+    m: borrow mut MoveCheck,
+    d: borrow MoveData,
+    local: u32,
+    path: u32,
+    name: Slice<u8>,
+    span: Span,
+    message: Vector<u8>,
+) -> Result<void, AllocError> {
+    if (containsU32(m.reported, local)) {
+        return Ok();
+    }
+    m.reported.push(local)?;
+    var notes = Vector<DiagnosticNote>.create();
+    noteUnassigned(c, n, d, m.function, m.file, path, name, m.position, m.index, mut notes)?;
+    return c.front.diagnostics.errorWithNotes(possiblyUnassigned(), m.file, span.start, span.end, message, notes);
+}
+
 /// A read, borrow or move of `place` (CheckUse).
 fn checkUse(
     c: borrow mut Checker,
@@ -483,11 +557,12 @@ fn checkUse(
         appendText(mut message, "'")?;
         appendBytes(mut message, what.view())?;
         if (anyMaybeMoved(d, state, path)) {
-            appendText(mut message, "' is used here after it was moved (on at least one path)")?;
+            appendText(mut message, "'")?;
+            appendMovedUse(d, state, path, mut message)?;
             return movedError(c, n, m, d, local, path, span, message);
         }
         appendText(mut message, "' is read here but may not have been assigned a value")?;
-        return moveError(c, m, local, possiblyUnassigned(), span, message);
+        return unassignedError(c, n, m, d, local, path, what.view(), span, message);
     }
     if (!isMove) {
         return Ok();
@@ -621,19 +696,22 @@ fn checkWrite(
         // As CheckUse: the value that holds the reference or the elements written through must be initialised.
         let root = pathFor(c, n, d, target);
         if (!definitelyInit(d, state, root)) {
+            var what = Vector<u8>.create();
+            if (isOnceEnvironmentLocal(c, locals, local)) {
+                nirLocalName(c, n, m, local, mut what)?;
+            } else {
+                describeNode(c, n, m, d, root, mut what)?;
+            }
             var message = Vector<u8>.create();
             appendText(mut message, "'")?;
-            if (isOnceEnvironmentLocal(c, locals, local)) {
-                nirLocalName(c, n, m, local, mut message)?;
-            } else {
-                describeNode(c, n, m, d, root, mut message)?;
-            }
+            appendBytes(mut message, what.view())?;
             if (anyMaybeMoved(d, state, root)) {
-                appendText(mut message, "' is used here after it was moved (on at least one path)")?;
+                appendText(mut message, "'")?;
+                appendMovedUse(d, state, root, mut message)?;
                 return movedError(c, n, m, d, local, root, span, message);
             }
             appendText(mut message, "' is read here but may not have been assigned a value")?;
-            return moveError(c, m, local, possiblyUnassigned(), span, message);
+            return unassignedError(c, n, m, d, local, root, what.view(), span, message);
         }
         return Ok();
     }

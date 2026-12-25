@@ -801,7 +801,8 @@ struct File {
 ### 14.4 Initialisation (replaces §9's first bullet)
 The analysis runs on NIR move paths (`intermediate-representation.md`):
 - A place must be **definitely initialised** to be read, borrowed or moved. If it may never have
-  been assigned, that is N0212. If it may have been moved, that is N0250, with a note of where it was moved.
+  been assigned, that is N0212. If it may have been moved, that is N0250, with a note of where it was moved,
+  which names the part where only a part was moved (ADR 0446).
   - A place that reads through a reference, into an element or into a string's text (`p.name`'s text in
     `Console.writeLine(p.name)`, `bag.items[0]`, `*h.count`) needs the longest field path it starts with (`p.name`,
     `bag.items`, `h.count`), not the whole of `p`: the other fields may have been moved (ADR 0114 §2.1).
@@ -2444,14 +2445,15 @@ InherentImpl  = 'impl' TypeParams? Type '{' (FunctionDecl | ConstDecl)* '}'
   (N0268, at the impl). A bound `T: B` implies `T: A` (and `T: Copy`): the methods, defaults, constants and
   associated types of `A` are reachable through it, it meets a bound `A`, and the ambiguity rule of §21.2 applies to
   the union. A cycle of supertraits is N0227. `dyn B`'s table holds `A`'s methods after `B`'s, in declaration order
-  (each interface once), so they can be called through it, and `dyn B` implements `A` for bounds as well as `B`
+  (each instance of an interface once, two that declare one name with a slot each), so they can be called through it, and `dyn B` implements `A` for bounds as well as `B`
   (§37.2); there is no conversion from `dyn B` to `dyn A`. `B` is dyn-compatible only if its supertraits are, and
   not if it requires `Copy` (N0331). `Sized`, `Send` and `Sync` are not supertraits.
 - **`impl I for T { … }`** implements interface `I` (with its type arguments, `I<X>`) for a
   type `T`: a struct, an enum, or a built-in type such as `i32`. A **generic impl** (ADR 0054),
   `impl<T: B, U> I<…> for C<…T…, …U…> { … }`, implements `I` for every instance of the generic struct or enum `C` that
   its target matches and whose arguments meet the bounds; each of its type parameters appears in the target or in
-  the interface's arguments (N0267), and the target is a struct or an enum (N0267). Its methods are checked once, with the parameters opaque, and
+  the interface's arguments (N0267), and the target is a struct, an enum or a built-in type with a type argument
+  (N0267; below). Its methods are checked once, with the parameters opaque, and
   instantiated per instance like a generic struct's: a call on the concrete type, a call through a bound and a `dyn`
   table all use the instance. A type with region parameters is implemented with them named, `impl<region r> I for
   S<r>` (§25.3). **A view** (ADR 0253 §2.2), `StringView` or a shared `Slice<T>` whose element type is not scoped,
@@ -2465,28 +2467,42 @@ InherentImpl  = 'impl' TypeParams? Type '{' (FunctionDecl | ConstDecl)* '}'
   - The block must define the interface's methods that have no default, and may define those that have one, each
     with the same receiver kind, parameter types and return type, after the interface's type arguments (and `Self`)
     are substituted (N0267). It may not define other functions.
-  - Each type may implement each interface instantiation at most once (N0267).
+  - **Each type may implement each instance of an interface at most once** (N0267; ADR 0448). `impl Listener<Placed> for
+    Audit` and `impl Listener<Joined> for Audit` are two instances, whose methods are apart as those of two interfaces
+    are; §21.4 says which a call names. Arguments that differ in their regions alone are the same (§25.5). An interface
+    with associated types or constants is implemented once a type, for one argument list (N0228): `T.Name` is the
+    type's, not an instance's.
   - **A parameter the interface chooses** (ADR 0165). `impl<S: Send + Share> Middleware<S> for Cors` names `S` in
     the interface's arguments alone: `Cors` is a `Middleware<S>` for whatever `S` is asked of it. The impl is made
     for the arguments where they are first asked for: a bound (`M: Middleware<St>` with `M = Cors`), a coercion to
     `dyn Middleware<St>`, or a call on the type itself, which infers them from its arguments as a generic
-    function's are (N0265 if they do not determine them: a method that does not mention the parameter is called
-    through a bound or `dyn`). In generic code that names the impl with its own type parameter
+    function's are (N0265 if they do not determine them, whatever other code has asked for: a method that does not
+    mention the parameter is called as `Middleware<St>.label(cors)`, or through a bound or `dyn`). In generic code that names the impl with its own type parameter
     (`Box<dyn Middleware<S>>` from a `Cors`, inside `impl<S> App<S>`) nothing is made: each instance of that code
-    asks with its own arguments. **A type has such an impl for one argument list in a program**: a second,
-    different one is N0267, since a type's methods are one set of names (a type implements a generic interface
-    once). A program with one application state type does not meet the limit.
-  - **Overlap.** Beside a generic impl, no other impl of the same interface may have a target of the same struct or
-    enum, generic or not (N0267): `impl I for Wrap<u8>` and `impl<T> I for Wrap<T>` are refused together. There is no
+    asks with its own arguments. A second argument list makes a second instance (ADR 0448). Such a type
+    says nothing of an argument to infer: `take(cors)` for `fn take<S, M: Middleware<S>>(m: borrow M)` is N0265.
+  - **Generic impls for built-in types** (ADR 0449). `impl<T: B> I for …` may name `Vector<T>`, `T?`, `Result<T, E>`,
+    `[T; N]` (with `const N: usize`), `StableVector<T>`, `SlotMap<T>`, and `Slice<T>` as a view (above). `String` and
+    `StringView` have no type argument and are none of these. The impl applies to each instance whose arguments meet the
+    bounds, nested ones too, and is made where the instance is first asked for it. A call on the value finds the impl's
+    method unless the name is one of the type's built-in methods, as for a vector (ADR 0052 §3.3). `impl<T> I for T`, for
+    every type, is refused (N0267).
+  - **A box** stands for its contents in a call (§18.2), so an impl for `Box<T>` of an interface that has a method, a
+    function with a receiver, is N0267: the method would never be called. An interface of static functions alone may be
+    implemented for a box, `impl<T: FromJson> FromJson for Box<T>` (ADR 0449 §2.3).
+  - **Overlap.** Beside a generic impl, no other impl of the same interface may have a target of the same struct,
+    enum or built-in type, generic or not (N0267): `impl I for Wrap<u8>` and `impl<T> I for Wrap<T>` are refused together. There is no
     specialisation.
   - **The orphan rule.** An impl is written in the package that declares the interface or the target's struct or
     enum (N0267). The built-in types, and everything lib/core and lib/std declare, are the libraries': a program
-    implements its own interfaces for them, and lib/std's interfaces for its own types.
+    implements its own interfaces for them, and lib/std's interfaces for its own types. An impl has no name of its own
+    (ADR 0447): a second one, or one for two other packages' interface and type, is given to a type of the program,
+    `impl Order<Point> for ByX`, which a type argument chooses.
   - An `impl` block's methods are ordinary methods of `T`. `x.area()` works on any `Square`, and
     their names must not clash with `T`'s own methods (its body's, an inherent block's, an enum's block's) or its
     fields and variants (N0228). They may share a name with another interface's impl's methods, with the same
-    signature or another (ADR 0229): §21.4 says which a call names. Two argument lists of one generic interface still
-    clash (N0228, ADR 0165 §7).
+    signature or another (ADR 0229), and with another instance's of the same interface (ADR 0448): §21.4 says which a
+    call names.
 - Interfaces are not types: an interface is a bound (§21.2), and since M13 also the `I` of a `dyn I` type behind a
   pointer, which dispatches at run time (§37; ADR 0015).
 - A method signature may carry an effect list, `@effects() fn visit(borrow mut this);`, which bounds every `impl` of
@@ -2520,7 +2536,7 @@ InherentImpl  = 'impl' TypeParams? Type '{' (FunctionDecl | ConstDecl)* '}'
   `Slice<AtomicU64>`. The methods that copy (`fill`, `copyFrom`, `copyWithin`, `extend`) keep `T: Copy` (N0259);
   `swap`, `sortBy`, `forEach`, `any`, `all` and `partitionPoint` take any `T`.
 
-### 21.4 Methods of one name from several interfaces (ADR 0229)
+### 21.4 Methods of one name from several interfaces (ADR 0229, ADR 0448)
 ```ceesafe
 interface PageSource { fn usableSize(borrow this) -> usize; }
 interface PageSink { fn usableSize(borrow this) -> usize; fn write(borrow mut this, page: u32); }
@@ -2543,15 +2559,19 @@ fn main() {
     pager.write(2);                                      // one 'write': no interface named
 }
 ```
-A type may implement several interfaces that declare methods of the same name (§21.1). Which one a call names:
+A type may implement several interfaces that declare methods of the same name, and several instances of one generic
+interface, `Listener<A>` and `Listener<B>` (§21.1). In this section two instances are two interfaces. Which one a call
+names:
 - **Through a bound** `T: I`, the bound's (two bounds that declare it: N0267, §21.2), and so in **every instance** of
-  the generic code: an instance calls the method of the interface its generic version's call went through (§20.3),
-  whatever other interfaces the type argument has a method of that name from. The same holds for an interface's
+  the generic code: an instance calls the method of the bound its generic version's call went through (§20.3), with the
+  bound's arguments replaced by the instance's (for `L: Listener<E>` and `E = A`, `Listener<A>`'s), whatever other interfaces the type argument has a method of that name from. The same holds for an interface's
   default (`Self` bounded by the interface), a generic impl's methods and a generic struct's or enum's, and for
   static functions called `T.create(…)`.
-- **Through `dyn I`**: the table's slot holds the type's method for `I` (§37.4).
+- **Through `dyn I`**: the table's slot holds the type's method for `I` (§37.4). Where `I` and its supertraits declare the
+  name more than once, `x.m(…)` is N0267, as through a bound, and `A.m(x)` names one.
 - **Qualified**, `I.m(x, a, …)`, or `I<A, …>.m(x, …)` with the interface's arguments: interface `I`'s method `m`
-  (`I`'s own or a supertrait's), with `x` as `this`. `x` is written as an argument to the receiver is: `x` for `this`
+  (`I`'s own or a supertrait's), with `x` as `this`. Without arguments, `I.m(x)` is for a type with one instance of `I`;
+  for one with two it is N0267 (in generic code, one instance among the type parameter's bounds). `x` is written as an argument to the receiver is: `x` for `this`
   (moved or copied) and `borrow this` (a value is borrowed, a reference passed), `mut x` for `borrow mut this` (a
   `borrow mut` reference may be passed as it is); a missing or misplaced `mut` is N0249, with the fix. A value and a
   box are read through as in a method call. The type of `x` implements `I` (with those arguments): a concrete type,
@@ -2562,8 +2582,8 @@ A type may implement several interfaces that declare methods of the same name (�
 - **On the concrete type**, `x.m(…)`: the method, if the type has one of the name. If several interfaces give it
   one, those the call cannot see do not count (an interface file-private to another file, ADR 0109, or not public
   in another package; a method `private` in another file). One left is the call's; two or more are N0267, whose
-  message names each qualified form. When exactly one of them is a method taking as many arguments as the call
-  has, the fix rewrites the call into its form (`pager.label()` → `Labelled.label(pager)`, `mut pager` for a
+  message names each qualified form. When exactly one of them is a method that takes the call's arguments, by
+  their number and by the types of those whose type depends on nothing else (a name, a field), the fix rewrites the call into its form (`pager.label()` → `Labelled.label(pager)`, `mut pager` for a
   `borrow mut this` method; tooling.md §5.2). The choice is never made by the arguments themselves: there is no
   overloading.
 - **A static function on the concrete type**, `Pager.make()` where two interfaces give one: N0267, saying to call it
@@ -5537,7 +5557,7 @@ Diagnostics: none new.
   too), `linkStatusWith`, `createSymbolicLinkWith`, `readSymbolicLinkWith`, `setOwnerWith`, `setTimesWith`,
   `setLinkPermissionsWith`, `removeWith`, `renameWith`, `linkWith`, and `Directory.createWithOptions`, `removeWith`,
   `entriesWith`: the parent is opened refusing links anywhere (macOS `O_NOFOLLOW_ANY`, Linux `openat2`, other POSIX
-  systems one name at a time with `openat(O_NOFOLLOW)`) and the last name is acted on relative to it without following
+  systems and a Linux without `openat2` (a kernel before 5.6) one name at a time with `openat(O_NOFOLLOW)`) and the last name is acted on relative to it without following
   it. A link on the way is `SymbolicLink`. A server that builds paths from names it was given (a file server for a
   virtual machine) never leaves its folder through a link.
 - **Directories and volumes**: `Directory.entries(path) -> Vector<DirectoryEntry>` (`name: OsString`, `kind`, `inode`;
@@ -7977,8 +7997,8 @@ fn main() {
 ### 37.4 Representation (c-backend.md §2)
 - A `borrow dyn I`, a `borrow mut dyn I` and a `Box<dyn I, A>` with a zero-sized `A` are each two words:
   `{ data, vt }`. `data` points at the value, and `vt` points at the table for (`T`, `I`). A slot holds `T`'s
-  method for the slot's interface (`I`, or the supertrait that declares it), whatever other interface gives `T` a
-  method of the same name (§21.4, ADR 0229).
+  method for the slot's interface (`I`, or the supertrait that declares it), whatever other interface or instance gives
+  `T` a method of the same name (§21.4, ADR 0229, ADR 0448).
 - The table is a `static const` struct per pair (`T`, `I`) that a coercion names. It holds the drop glue, the value's
   size and alignment (for a user allocator's `deallocate`), then one function per method of `I`, in declaration
   order. Each function is a generated adapter taking `void *` as its receiver, so no function is called through a

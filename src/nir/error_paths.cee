@@ -1,0 +1,249 @@
+// What the notes of the ownership errors say of the way between two places (ADR 0446; lifetimes.md §9): whether it goes
+// round a loop, and which branch leaves a variable without a value. Asked only once there is an error.
+
+/// Whether statement `fromIndex` of block `from` comes before statement `toIndex` of block `to` on some way that does
+/// not go back to the start of a loop, an edge to a block that dominates where it comes from. True as well where the
+/// flow does not reach either block: nothing is said of a loop there.
+fn reachesForward(
+    function: borrow NirFunction,
+    from: u32,
+    fromIndex: usize,
+    to: u32,
+    toIndex: usize,
+) -> Result<bool, AllocError> {
+    let flow = controlFlowOf(function)?;
+    if ((from == to && fromIndex < toIndex) ||
+        flow.order[from as usize] == none() || flow.order[to as usize] == none()) {
+        return Ok(true);
+    }
+    var seen = Vector<bool>.create();
+    growTo(mut seen, function.blocks.length, false)?;
+    var work = Vector<u32>.create();
+    work.push(from)?;
+    while (work.length > 0) {
+        let block = work.pop()!;
+        var successors = Vector<u32>.create();
+        successorIndices(flow, function, block, mut successors)?;
+        for (next in successors.view()) {
+            if (seen[next as usize] || dominates(flow, next, block)) {
+                continue;
+            }
+            if (next == to) {
+                return Ok(true);
+            }
+            seen[next as usize] = true;
+            work.push(next)?;
+        }
+    }
+    return Ok(false);
+}
+
+/// The ways that lead to one position with a move path still unassigned: found going back from it, along positions
+/// whose state says that the path may be unassigned.
+struct UnassignedWays {
+    leads: Vector<bool>;   // by block: from its start, some way ends at the position with the path unassigned
+    reaches: Vector<bool>; // by block: from its start, some way ends at the position
+    branches: Vector<u32>; // the blocks at whose end the path may be unassigned and goes on so, the nearest first
+}
+
+fn unassignedWays(
+    flow: borrow ControlFlow,
+    d: borrow MoveData,
+    path: u32,
+    position: u32,
+    index: usize,
+) -> Result<UnassignedWays, AllocError> {
+    let count = flow.order.length;
+    var ways = UnassignedWays {
+        leads: Vector<bool>.create(),
+        reaches: Vector<bool>.create(),
+        branches: Vector<u32>.create(),
+    };
+    var anyWay = Vector<bool>.create(); // by block: its end is on a way before the value the path had was given up
+    growTo(mut ways.leads, count, false)?;
+    growTo(mut ways.reaches, count, false)?;
+    growTo(mut anyWay, count, false)?;
+    var blocks = Vector<u32>.create();
+    var given = Vector<bool>.create(); // by block in `blocks`: is the way before that point?
+    blocks.push(position)?;
+    given.push(false)?;
+    var head: usize = 0;
+    while (head < blocks.length) {
+        let block = blocks[head];
+        var before = given[head];
+        var i = if (head == 0) index else d.before[block as usize].length - 1;
+        head += 1;
+        while (i > 0 && !before) {
+            i -= 1;
+            // The statement ended the storage of a value: whatever the ways before it did, the path is unassigned.
+            before = !anyLeafIn(d, stateBefore(d, block as usize, i), maybeUninit, path);
+        }
+        ways.leads[block as usize] = true;
+        for (q in flow.predecessors[block as usize].view()) {
+            if (before) {
+                if (!anyWay[q as usize]) {
+                    anyWay[q as usize] = true;
+                    blocks.push(q)?;
+                    given.push(true)?;
+                }
+            } else if (!containsU32(ways.branches, q) &&
+                anyLeafIn(d, stateBefore(d, q as usize, d.before[q as usize].length - 1), maybeUninit, path)) {
+                ways.branches.push(q)?;
+                blocks.push(q)?;
+                given.push(false)?;
+            }
+        }
+    }
+    var work = Vector<u32>.create();
+    work.push(position)?;
+    while (work.length > 0) {
+        let block = work.pop()!;
+        if (ways.reaches[block as usize]) {
+            continue;
+        }
+        ways.reaches[block as usize] = true;
+        for (q in flow.predecessors[block as usize].view()) {
+            work.push(q)?;
+        }
+    }
+    return Ok(ways);
+}
+
+/// The keyword of the statement at `start` of the source, if it is one noteUnassigned speaks of; else nothing.
+fn branchWord(text: Slice<u8>, start: usize) -> StringView<static> {
+    let words: [StringView<static>; 4] = ["if", "while", "for", "match"];
+    for (word in words) {
+        let end = start + word.length;
+        if (end < text.length && sameBytes(text[start..end], word.bytes()) && !isNameByte(text[end])) {
+            return word;
+        }
+    }
+    return "";
+}
+
+/// Whether no way to the end of `block` leaves `path` a value.
+fn unassignedAtEnd(d: borrow MoveData, path: u32, block: u32) -> bool =>
+    definitelyUninit(d, stateBefore(d, block as usize, d.before[block as usize].length - 1), path);
+
+/// Whether `path` has no value on any way that comes to the loop whose condition ends in `block` and whose body starts
+/// in `body`. The state at the condition says so too, unless the body gives it one and goes back; then the ways that
+/// enter the loop do. A loop is this one's only if all its ways back come out of `body`.
+fn unassignedBeforeLoop(flow: borrow ControlFlow, d: borrow MoveData, path: u32, block: u32, body: u32) -> bool {
+    if (unassignedAtEnd(d, path, block)) {
+        return true;
+    }
+    var start = block;
+    while (!isLoopHeader(flow, start)) {
+        if (start == 0) {
+            return false;
+        }
+        start = flow.idom[start as usize];
+    }
+    for (q in flow.predecessors[start as usize].view()) {
+        if (if (dominates(flow, start, q)) !dominates(flow, body, q) else !unassignedAtEnd(d, path, q)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/// Whether some way from the start of `from` to the block at `position` gives the path of `ways` a value.
+fn assignedFrom(
+    flow: borrow ControlFlow,
+    function: borrow NirFunction,
+    ways: borrow UnassignedWays,
+    from: u32,
+    position: u32,
+) -> Result<bool, AllocError> {
+    var seen = Vector<bool>.create();
+    growTo(mut seen, function.blocks.length, false)?;
+    var work = Vector<u32>.create();
+    work.push(from)?;
+    while (work.length > 0) {
+        let block = work.pop()!;
+        if (seen[block as usize] || !ways.reaches[block as usize]) {
+            continue;
+        }
+        if (!ways.leads[block as usize]) {
+            return Ok(true);
+        }
+        seen[block as usize] = true;
+        if (block != position) {
+            successorIndices(flow, function, block, mut work)?;
+        }
+    }
+    return Ok(false);
+}
+
+/// N0212's note: the last branch on the way to the read, statement `index` of the block at `position`, that decides
+/// whether `path`, written `name`, has a value there: on one side every way assigns it, on the other one does not. Said
+/// of an `if`, a `while`, a `for` or a `match` statement; of another branch, and where no one branch decides it,
+/// nothing.
+fn noteUnassigned(
+    c: borrow Checker,
+    n: borrow NirProgram,
+    d: borrow MoveData,
+    function: u32,
+    file: u32,
+    path: u32,
+    name: Slice<u8>,
+    position: usize,
+    index: usize,
+    notes: borrow mut Vector<DiagnosticNote>,
+) -> Result<void, AllocError> {
+    let body = borrow n.functions[function as usize];
+    let flow = controlFlowOf(body)?;
+    if (flow.order[position] == none()) {
+        return Ok();
+    }
+    let ways = unassignedWays(flow, d, path, truncate<u32>(position), index)?;
+    for (q in ways.branches.view()) {
+        var successors = Vector<u32>.create();
+        successorIndices(flow, body, q, mut successors)?;
+        var without = false;
+        var assigned = false;
+        for (s in successors.view()) {
+            without = without || ways.leads[s as usize];
+            assigned = assigned || (ways.reaches[s as usize] && !ways.leads[s as usize]);
+        }
+        if (!without || !assigned) {
+            continue;
+        }
+        let terminator = body.blocks[q as usize].terminator as usize;
+        let start = n.terminatorSpans[terminator].start;
+        let word = branchWord(c.fileTexts[file as usize].view(), start as usize);
+        // Is it the first side, taken when the condition holds or there is an element, that assigns?
+        let first = !ways.leads[successors[0] as usize];
+        let isIf = sameText(word.bytes(), "if");
+        let isMatch = sameText(word.bytes(), "match");
+        if (word.length == 0 || (!first && !isIf && !isMatch)) {
+            return Ok();
+        }
+        let never = if (isIf || isMatch) unassignedAtEnd(d, path, q) else unassignedBeforeLoop(
+            flow,
+            d,
+            path,
+            q,
+            successors[0],
+        );
+        let side = successors[if (first) successors.length - 1 else 0];
+        let surely = never && !assignedFrom(flow, body, ways, side, truncate<u32>(position))?;
+        var text = Vector<u8>.create();
+        appendText(mut text, if (isMatch) "not every arm of this 'match' assigns '" else "'")?;
+        appendBytes(mut text, name)?;
+        if (isMatch) {
+            appendText(mut text, "'")?;
+        } else {
+            appendText(mut text, if (surely) "' is not assigned " else "' may not be assigned ")?;
+            appendText(
+                mut text,
+                if (!isIf) "when the body of this loop never runs"
+                    else if (first) "when the condition of this 'if' is false"
+                    else "when the condition of this 'if' is true",
+            )?;
+        }
+        let length = truncate<u32>(word.length);
+        return notes.push(DiagnosticNote { file: file, start: start, end: start + length, message: text });
+    }
+    return Ok();
+}

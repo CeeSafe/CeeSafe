@@ -363,11 +363,12 @@ fn main() {
 - The impl is checked once, then compiled for each instance it applies to: `Counted<Counter>` and
   `Counted<Counted<Counter>>` here. An instance whose argument does not meet the bound (`Counted<u8>`) does not
   implement `Source`.
-- Each of the impl's type parameters must appear in its target, and the target is a generic struct or enum.
+- Each of the impl's type parameters must appear in its target, and the target is a generic struct or enum, or a
+  built-in type with a type argument (below).
 - Beside a generic impl, no other impl of the same interface may be written for the same struct or enum: no
   `impl Source for Counted<Counter>` as well.
 - An impl lives in the package that declares the interface or the type (the orphan rule), so two packages never
-  both provide one.
+  both provide one. The [next section](#an-order-with-a-name) shows what to do instead.
 - A struct with region parameters implements an interface with its regions named, `impl<region r> Body for
   RequestBody<r> { … }`, and is used through bounds; it does not convert to `dyn Body`, since a `dyn` value holds no
   loans.
@@ -380,6 +381,178 @@ fn main() {
   first(borrow this) -> T => this.left; }` gives `first` to the pairs of a Copy type, where reading the field is a
   copy, and to no other. `Pair<String>` does not have it (N0268 where it is called), and the other functions of
   `Pair<T>` cannot call it.
+
+### For vectors, optionals and arrays
+
+The target may also be `Vector<T>`, `T?`, `Result<T, E>`, `[T; N]`, `Slice<T>`, `StableVector<T>` or `SlotMap<T>`. One impl
+then covers every vector whose elements qualify, vectors of vectors included:
+
+```ceesafe
+interface Weight {
+    fn weight(borrow this) -> u32;
+}
+
+impl Weight for u32 {
+    fn weight(borrow this) -> u32 => *this;
+}
+
+impl<T: Weight> Weight for Vector<T> {
+    fn weight(borrow this) -> u32 {
+        var sum: u32 = 0;
+        for (item in this.view()) {
+            sum += item.weight();
+        }
+        return sum;
+    }
+}
+
+impl<T: Weight> Weight for T? {
+    fn weight(borrow this) -> u32 => match (this) {
+        Some(item) => item.weight(),
+        null => 0,
+    };
+}
+
+fn main() {
+    var parcel = Vector<u32?>.create();
+    parcel.push(Some(3))!;
+    parcel.push(null)!;
+    parcel.push(Some(4))!;
+    Console.writeLine(parcel.weight());
+}
+```
+
+```text
+7
+```
+
+- The interface must be your package's own: the built-in types belong to the libraries.
+- The generic impl is the only one of its interface for that type. Once `Weight` has it for `Vector<T>`, there can be no
+  other way to weigh a `Vector<u8>`, and taking the impl back breaks its users. Give an exception to a struct that holds
+  the vector.
+- A box needs no impl: a call on a `Box<T>` reaches the `T` in it. An impl of a method for `Box<T>` is N0267.
+
+## One interface, several arguments
+
+`Listener<Placed>` and `Listener<Joined>` are two instances of one interface, and a type may implement both:
+
+```ceesafe
+interface Listener<E> {
+    fn on(borrow this, e: borrow E) -> i32;
+}
+
+struct Placed {
+    total: i32;
+}
+
+struct Joined {
+    age: i32;
+}
+
+struct Audit {}
+
+impl Listener<Placed> for Audit {
+    fn on(borrow this, e: borrow Placed) -> i32 => e.total;
+}
+
+impl Listener<Joined> for Audit {
+    fn on(borrow this, e: borrow Joined) -> i32 => -e.age;
+}
+
+fn send<E, L: Listener<E>>(listener: borrow L, e: borrow E) -> i32 => listener.on(e);
+
+fn main() {
+    let audit = Audit {};
+    let placed = Placed { total: 5 };
+    Console.writeLine(send(audit, placed));
+    Console.writeLine(send(audit, Joined { age: 30 }));
+    Console.writeLine(Listener<Placed>.on(audit, placed));
+}
+```
+
+```text
+5
+-30
+5
+```
+
+- A bound or a `dyn Listener<Placed>` says which instance a call means. On the type itself, `audit.on(placed)` is N0267:
+  there is no overloading, so write `Listener<Placed>.on(audit, placed)`, which the error's fix does.
+- An impl can serve every argument, `impl<S> Middleware<S> for Cors`. It is made for each `S` that the program asks for, and
+  leaves no room for an `impl Middleware<App> for Cors` beside it.
+- An interface with associated types or constants is implemented once a type.
+- In a library, a second instance is a change that callers can notice: a call on the type, or a type argument that was
+  inferred from the only instance, then has to say which it means.
+
+## An order with a name
+
+A type implements an interface once for each argument list, and only in the interface's package or its own. Where a
+program needs a second
+order, another idea of "the same key", or an impl for two other packages' interface and type, it gives the impl to a
+type of its own. The type is the name, and a type argument chooses it:
+
+```ceesafe
+interface Order<T> {
+    fn compare(a: borrow T, b: borrow T) -> i32;
+}
+
+struct Player {
+    score: i32;
+    age: i32;
+}
+
+struct ByScore {}
+struct ByAge {}
+
+impl Order<Player> for ByScore {
+    fn compare(a: borrow Player, b: borrow Player) -> i32 => a.score - b.score;
+}
+
+impl Order<Player> for ByAge {
+    fn compare(a: borrow Player, b: borrow Player) -> i32 => a.age - b.age;
+}
+
+/// Any order, turned round.
+struct Reversed<O> {
+    marker: u8;
+}
+
+impl<T, O: Order<T>> Order<T> for Reversed<O> {
+    fn compare(a: borrow T, b: borrow T) -> i32 => O.compare(b, a);
+}
+
+fn first<T: Copy, O: Order<T>>(values: Slice<T>) -> T {
+    var best = values[0];
+    for (v in values) {
+        if (O.compare(v, best) < 0) {
+            best = v;
+        }
+    }
+    return best;
+}
+
+fn main() {
+    let players = [Player { score: 7, age: 30 }, Player { score: 3, age: 41 }, Player { score: 9, age: 25 }];
+    Console.writeLine(first<Player, ByScore>(players[..]).score);
+    Console.writeLine(first<Player, ByAge>(players[..]).score);
+    Console.writeLine(first<Player, Reversed<ByScore>>(players[..]).score);
+}
+```
+
+```text
+3
+9
+9
+```
+
+- The methods have no receiver, so the types are never made: `ByScore` has no fields, and the call is as direct as any
+  other. The type arguments are written out, since no argument of the call says which order is meant.
+- A struct that takes the order as a parameter, `struct Sorted<T, O: Order<T>>`, has it in its type:
+  `Sorted<Player, ByScore>` is not a `Sorted<Player, ByAge>`, so two values in different orders are never mixed.
+- An order that needs a value, "nearest to 7", has methods with `borrow this` and is passed as an argument, from which
+  its type is inferred.
+- One type can carry the impls for several `T`: `ByLength` may be an `Order<String>` and an `Order<ByteString>`.
+- To sort once, no interface is needed: `values.sortBy((a, b) => a.score - b.score)`.
 
 ## Const parameters
 

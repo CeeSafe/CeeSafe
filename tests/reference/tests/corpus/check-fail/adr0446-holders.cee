@@ -1,0 +1,58 @@
+// ADR 0446 §2.2: the variables a borrow goes through, from where it is made, or from the parameter it is of.
+fn oneBetween(v: borrow mut Vector<String>, which: u32) -> usize {
+    let a = v[0].view(); // note: 'v[0]' is borrowed here
+    var shown: StringView = "none";
+    if (which == 0) {
+        shown = a; // note: 'shown' holds the borrow from here
+    }
+    v.clear();           // error[N0241]
+    return shown.length; // note: the borrow is used later here
+}
+
+struct Reader<region r> {
+    text: StringView<r>;
+}
+
+fn open(s: borrow String) -> Reader => Reader { text: s.view() };
+fn word(r: borrow Reader) -> StringView => r.text;
+
+fn throughCalls() {
+    var s = String.from("a b")!;
+    let r = open(s);      // note: 's' is borrowed here
+    let w = word(r);      // note: 'w' holds the borrow from here
+    s.append("c")!;       // error[N0241]
+    Console.writeLine(w); // note: the borrow is used later here
+}
+
+// The last three of five.
+fn manyBetween() {
+    var s = String.from("a")!;
+    let a = s.view(); // note: 's' is borrowed here
+    let b = a;
+    let c = b;
+    let d = c;            // note: 'd' holds the borrow from here
+    let e = d;            // note: 'e' holds the borrow from here
+    let f = e;            // note: 'f' holds the borrow from here
+    s.append("b")!;       // error[N0241]
+    Console.writeLine(f); // note: the borrow is used later here
+}
+
+// The variable that is used is the one the borrow is made in: nothing between.
+fn noneBetween() {
+    var s = String.from("a")!;
+    let a = s.view();     // note: 's' is borrowed here
+    s.append("b")!;       // error[N0241]
+    Console.writeLine(a); // note: the borrow is used later here
+}
+
+fn returned(a: StringView, b: StringView) -> borrow(a) StringView {
+    var best = a;
+    if (b.length > a.length) {
+        best = b; // note: 'best' holds the borrow from here
+    }
+    return best; // error[N0245]
+}
+
+fn returnedAtOnce(a: StringView, b: StringView) -> borrow(a) StringView => b; // error[N0245]
+
+fn main() {}

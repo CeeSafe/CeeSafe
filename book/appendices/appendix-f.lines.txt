@@ -31,7 +31,7 @@ N0208	An `as` conversion could lose information (`a as u32` with `a: i32`). Use 
 N0209	A call has the wrong number of arguments, or `Ok` or `Err` the wrong number of values. Give exactly what the declaration takes.
 N0210	Something that is not a function is called (`local()`), or a function or built-in is used as a value where it cannot be. Call only functions and closures.
 N0211	An assignment to something that cannot change - a `let` local, a parameter, a constant, or an element of a `let` array. Declare the variable with `var`.
-N0212	A local is read before every path has given it a value (`var x: i32; return x;`). Give it a value at its declaration, or on each path before the read.
+N0212	A local is read before every path has given it a value (`var x: i32; return x;`). A note names the `if`, `match` or loop that decides it, where one does. Give it a value at its declaration, or on each path before the read.
 N0213	A function that returns a value can reach its end without a `return`, or the `else` block of a `let … else` can finish without leaving. End every path with `return`, and make the `else` block leave.
 N0214	`break` or `continue` is outside a loop. Remove it, or move it into the loop.
 N0215	A `return` does not agree with the function's return type - a value in a `void` function, no value in a function that returns one, or any `return` in a `never` function. Change the `return` or the return type.

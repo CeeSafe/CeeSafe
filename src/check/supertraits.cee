@@ -133,10 +133,8 @@ fn superBounds(c: borrow mut Checker, bound: u32, out: borrow mut Vector<u32>, d
 }
 
 fn containsBound(c: borrow Checker, list: borrow Vector<u32>, bound: u32) -> bool {
-    let b = c.types.bounds[bound as usize];
     for (o in list.view()) {
-        let other = c.types.bounds[o as usize];
-        if (other.interfaceEntry == b.interfaceEntry && sameLists(c, other.arguments, b.arguments)) {
+        if (sameBound(c, o, bound)) {
             return true;
         }
     }
@@ -197,7 +195,7 @@ fn boundWithSupers(c: borrow mut Checker, bound: u32, out: borrow mut Vector<u32
 }
 
 /// The methods of `dyn I`'s table in slot order (ADR 0086 §2.6): `I`'s in declaration order, then each supertrait's
-/// (depth first, each interface once).
+/// (depth first, each instance of an interface once). Two that declare one name have a slot each (ADR 0448 §2.2).
 fn dynMembers(c: borrow mut Checker, bound: u32, out: borrow mut Vector<DynMember>) -> Result<void, AllocError> {
     var bounds = Vector<u32>.create();
     boundWithSupers(c, bound, mut bounds)?;
@@ -206,15 +204,7 @@ fn dynMembers(c: borrow mut Checker, bound: u32, out: borrow mut Vector<DynMembe
         for (k in 0..methods.count) {
             let syntax = c.front.ast.at(methods, k);
             let name = c.front.ast.idents[c.front.ast.functions[syntax as usize].name as usize].symbol;
-            var seen = false;
-            for (m in out.view()) {
-                if (m.name == name) {
-                    seen = true;
-                }
-            }
-            if (!seen) {
-                out.push(DynMember { name: name, syntax: syntax, bound: b })?;
-            }
+            out.push(DynMember { name: name, syntax: syntax, bound: b })?;
         }
     }
     return Ok();

@@ -341,14 +341,19 @@ fn declareImplConstant(
 /// Checks the associated types' bounds, once every impl is known and Copy is computed (ADR 0086 §2.5): N0268.
 fn checkPendingAssocBounds(c: borrow mut Checker) -> Result<void, AllocError> {
     let saved = c.file;
-    for (k in 0..c.pendingAssocBounds.length) {
+    var k: usize = 0;
+    while (k < c.pendingAssocBounds.length) {
+        // An open impl that is made for a bound may add its own.
         let p = c.pendingAssocBounds[k];
+        k += 1;
         c.setFile(p.file);
         completeMembers(c, p.assigned, Span { start: p.start, end: p.end })?;
-        var met = if (p.bound == none()) c.types.isCopy(p.assigned) else implements(c, p.assigned, p.bound);
-        if (!met && p.bound != none() && isAnyBound(c, p.bound)) {
-            met = implementAny(c, p.assigned, p.bound)?; // `interface Service: Any` (ADR 0362)
-        }
+        let met = if (p.bound == none()) c.types.isCopy(p.assigned) else implementsOpen(
+            c,
+            p.assigned,
+            p.bound,
+            Span { start: p.start, end: p.end },
+        )?;
         if (!met) {
             var message = Vector<u8>.create();
             appendQuotedType(mut message, c, p.assigned)?;

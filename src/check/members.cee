@@ -362,7 +362,7 @@ fn checkStaticCall(
     let definition = c.types.info(typ).structDef;
     var function = findStructFunction(c, definition, memberIdent.symbol);
     if (function != none()) {
-        function = ownOrShell(c, typ, function, memberIdent.start);
+        function = ownOrShell(c, typ, function, memberIdent.start)?;
     }
     var fromImpl = false;
     if (function == none()) {
@@ -450,6 +450,57 @@ fn checkMethodCall(
     span: Span,
 ) -> Result<u32, AllocError> => checkMethodCallVia(c, target, member, arguments, span, plainCall());
 
+/// Gives the built-in type behind `typ`, a receiver's, its generic impls (ADR 0449), so that every lookup below finds
+/// them. Whether the call is nested too deep for that, and reported (N0266).
+fn attachForCall(c: borrow mut Checker, typ: u32, member: Ident) -> Result<bool, AllocError> {
+    if (c.implTemplates.length == 0) {
+        return Ok(false);
+    }
+    var t = typ;
+    while (c.types.is(t, TypeKind.Reference) && !c.types.isSlice(t) && !c.types.isStringView(t) &&
+        !c.types.isClosure(t)) {
+        t = c.types.info(t).pointee;
+    }
+    if (declarationOf(c, t) != none() || implKey(c, t) == none()) {
+        return Ok(false);
+    }
+    attachBuiltIn(c, t)?;
+    if (instanceDepthHere(c) > 64 && templateDeclares(c, implKey(c, t), member.symbol)) {
+        reportTooDeep(c, member.symbol, Span { start: member.start, end: member.end })?;
+        return Ok(true);
+    }
+    return Ok(false);
+}
+
+/// Does a generic impl found by `key` have the interface method `name`?
+fn templateDeclares(c: borrow Checker, key: u32, name: u32) -> bool {
+    for (t in c.implTemplates.view()) {
+        if (implKey(c, t.target) == key &&
+            interfaceMethod(c, c.types.bounds[t.bound as usize].interfaceEntry, name) != none()) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/// Is a plain call of `member` on an array, stable vector or slot map one of an impl's methods (ADR 0449 §2.4)? As for
+/// a vector (ADR 0052 §3.3): where the name is none of the type's built-in methods, or the call's generic version went
+/// through a bound.
+fn builtInImplCall(c: borrow Checker, typ: u32, member: Ident) -> bool {
+    if (implMethodFor(c, typ, member.symbol) == none()) {
+        return false;
+    }
+    if (recordedInterface(c, c.file, member.start) != none()) {
+        return true;
+    }
+    let text = c.name(member.symbol);
+    if (c.types.is(typ, TypeKind.Array)) {
+        let bytes = c.types.info(typ).element == c.types.u8;
+        return !(isSliceMethodName(text) || (bytes && isBytesTextMethod(text)));
+    }
+    return !isContainerMethodName(c.types.is(typ, TypeKind.SlotMap), text);
+}
+
 /// A method call, or with `via` the qualified call `I.m(x, …)` (ADR 0229 §2.3), whose receiver is `target`: the method
 /// is then `I`'s (or a supertrait's) for the receiver's type, and no built-in method of the type is looked for.
 fn checkMethodCallVia(
@@ -486,12 +537,16 @@ fn checkMethodCallVia(
         checkArgumentsLoosely(c, arguments)?;
         return c.errorResult(span.start, span.end);
     }
+    if (attachForCall(c, c.typeOf(receiver), memberIdent)?) {
+        checkArgumentsLoosely(c, arguments)?;
+        return c.errorResult(span.start, span.end);
+    }
     if (viewImplCall(c, c.typeOf(receiver), memberIdent.symbol, general, memberIdent.start)) {
         // A method of an interface implemented for a view (ADR 0253 §2.2): `this` is the view itself.
         let viewType = c.typeOf(receiver);
         let memberSpan = Span { start: memberIdent.start, end: memberIdent.end };
         if (!general) {
-            let named = qualifiedMethod(c, viewType, via, member, viewType)?;
+            let named = qualifiedMethod(c, viewType, via, member, viewType, arguments)?;
             if (named == none()) {
                 checkArgumentsLoosely(c, arguments)?;
                 return c.errorResult(span.start, span.end);
@@ -499,7 +554,6 @@ fn checkMethodCallVia(
             return passReceiver(c, named, receiver, viewType, viewType, target, member, arguments, span);
         }
         if (reportAmbiguousCall(c, viewType, target, member, arguments, span)?) {
-            checkArgumentsLoosely(c, arguments)?;
             return c.errorResult(span.start, span.end);
         }
         let function = findMethod(c, viewType, memberIdent.symbol, memberSpan)?;
@@ -569,7 +623,8 @@ fn checkMethodCallVia(
             _ => {}
         }
     }
-    if (general && c.types.is(readType, TypeKind.Array) && !c.types.isUnsized(readType)) {
+    if (general && c.types.is(readType, TypeKind.Array) && !c.types.isUnsized(readType) &&
+        !builtInImplCall(c, readType, memberIdent)) {
         // An array's methods are its slice's (ADR 0075 §2.10): `a.m(…)` is `a[..].m(…)`, borrowed mutably for the
         // methods that write or move elements.
         let name = c.name(memberIdent.symbol);
@@ -608,7 +663,8 @@ fn checkMethodCallVia(
         return checkVectorMethod(c, member, arguments, vector, targetSpan, span);
     }
     if (general &&
-        (c.types.is(c.typeOf(vector), TypeKind.SlotMap) || c.types.is(c.typeOf(vector), TypeKind.StableVector))) {
+        (c.types.is(c.typeOf(vector), TypeKind.SlotMap) || c.types.is(c.typeOf(vector), TypeKind.StableVector)) &&
+        !builtInImplCall(c, c.typeOf(vector), memberIdent)) {
         return checkContainerMethod(c, member, arguments, vector, targetSpan, span);
     }
     // A File's, TcpStream's or TcpListener's built-in methods, unless the name is an impl's that is no built-in one, or
@@ -720,27 +776,29 @@ fn checkMethodCallVia(
     if (!general) {
         // `I.m(x, …)` (ADR 0229 §2.3): `I`'s method for the receiver's type, with the receiver written as the
         // argument to `this` is.
-        let named = qualifiedMethod(c, structType, via, member, currentType)?;
+        let named = qualifiedMethod(c, structType, via, member, currentType, arguments)?;
         if (named == none()) {
             checkArgumentsLoosely(c, arguments)?;
             return c.errorResult(span.start, span.end);
         }
         return passReceiver(c, named, receiver, currentType, structType, target, member, arguments, span);
     }
-    if (reportAmbiguousCall(c, structType, target, member, arguments, span)?) {
+    // A method of an impl whose parameters the interface's arguments choose (ADR 0165 §2.3), but not where a bound chose
+    // them in the call's generic version, nor before the type's own method.
+    let definition = c.types.info(structType).structDef;
+    let own = definition != none() && findStructFunction(c, definition, memberIdent.symbol) != none();
+    let open = if (own || recordedInterface(c, c.file, memberSpan.start) != none()) OpenChoice {
+        open: false,
+        function: none(),
+    } else openMethodFor(c, structType, memberIdent.symbol, none(), arguments, memberSpan)?;
+    if (open.open && open.function == none()) {
         checkArgumentsLoosely(c, arguments)?;
         return c.errorResult(span.start, span.end);
     }
-    var function = findMethod(c, structType, memberIdent.symbol, memberSpan)?;
-    if (function == none()) {
-        // A method of an impl whose parameters the interface's arguments choose (ADR 0165 §2.3).
-        var reported = false;
-        function = openMethodFor(c, structType, memberIdent.symbol, arguments, memberSpan, mut reported)?;
-        if (reported) {
-            checkArgumentsLoosely(c, arguments)?;
-            return c.errorResult(span.start, span.end);
-        }
+    if (!open.open && reportAmbiguousCall(c, structType, target, member, arguments, span)?) {
+        return c.errorResult(span.start, span.end);
     }
+    var function = if (open.open) open.function else findMethod(c, structType, memberIdent.symbol, memberSpan)?;
     if (function == none() && sameText(c.name(memberIdent.symbol), "typeId")) {
         // `x.typeId()` on a type that nothing has asked for `Any` yet: lib/core's impl, made now (ADR 0362).
         let any = anyBound(c)?;
@@ -748,7 +806,6 @@ fn checkMethodCallVia(
             function = findMethod(c, structType, memberIdent.symbol, memberSpan)?;
         }
     }
-    let definition = c.types.info(structType).structDef;
     if (function == none() && (!c.types.is(readType, TypeKind.Struct) || c.types.info(readType).structDef == none())) {
         return checkNonStructMethod(c, receiver, readType, member, arguments, span);
     }

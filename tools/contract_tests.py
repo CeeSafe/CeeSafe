@@ -35,7 +35,9 @@
   (tools/never_panics_check.py, ADR 0439), random programs whose removed checks must not be able to fail
   (tools/facts_fuzz.py, ADR 0441), calls accepted by random `requires` run with the clauses checked
   (tools/clauses_fuzz.py, ADR 0440), values of `@linear` types in accepted random programs, none of them dropped
-  (tools/linear_fuzz.py, ADR 0443), the libraries' `@neverPanics` C functions against the runtime's C
+  (tools/linear_fuzz.py, ADR 0443), N0212 and its note against every way through random functions
+  (tools/unassigned_fuzz.py, ADR 0446), which of a type's methods a call names in random programs of interface instances
+  (tools/instances_fuzz.py, ADR 0448), the libraries' `@neverPanics` C functions against the runtime's C
   (tools/runtime_panics_check.py), and the time of a check at two sizes (tools/check_scaling.py, ADR 0444).
 - `extern "C"` blocks generated from C headers, by `ceesafec cbind` and by its oracle tools/cbind.py
   (tools/cbind_check.py; ADR 0095, ADR 0127), and a binding of the system's zlib written afresh, built and run against
@@ -307,6 +309,10 @@ def main():
             ("clauses", py + [f"{HERE}/clauses_fuzz.py", "--compiler", cee]),  # ADR 0440 §2.5
             ("scaling", py + [f"{HERE}/check_scaling.py", "--compiler", cee]),  # ADR 0444 §2.1
             ("linear", py + [f"{HERE}/linear_fuzz.py", "--compiler", cee]),  # ADR 0443 §6
+            ("unassigned", py + [f"{HERE}/unassigned_fuzz.py", "--compiler", cee]),  # ADR 0446 §5
+            ("instances", py + [f"{HERE}/instances_fuzz.py", "--compiler", cee]),  # ADR 0448 §6
+            ("no links", py + [f"{HERE}/no_links_check.py", "--ceesafec", cee]),  # ADR 0299 §2.4, on Linux
+            ("built-in impls", py + [f"{HERE}/built_in_impls_fuzz.py", "--compiler", cee]),  # ADR 0449 §6
             ("cbind", py + [f"{HERE}/cbind_check.py", "--ceesafec", cee]),
             ("cbind zlib", py + [f"{HERE}/cbind_zlib_check.py", "--ceesafec", cee]),
             ("signing", py + [f"{HERE}/signing_check.py", "--ceesafec", cee]),

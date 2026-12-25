@@ -228,8 +228,7 @@ fn otherTextAppend(
     if (view == none() || buffer == none()) {
         return Ok(none());
     }
-    let none0 = Vector<u32>.create();
-    if (!implementsQualified(c, textType, view, none0.view())) {
+    if (!implementsInterface(c, textType, view)?) {
         return Ok(none());
     }
     let owner = c.typeOf(string);
@@ -274,8 +273,7 @@ fn otherTextNeedleSearch(
     if (entry == none()) {
         return Ok(none());
     }
-    let none0 = Vector<u32>.create();
-    if (!implementsQualified(c, needleType, entry, none0.view())) {
+    if (!implementsInterface(c, needleType, entry)?) {
         return Ok(none());
     }
     let viewType = c.typeOf(view);

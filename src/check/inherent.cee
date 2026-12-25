@@ -393,7 +393,7 @@ fn declareEnumMethods(c: borrow mut Checker, index: u32) -> Result<void, AllocEr
         )? else declareFunctionIn(c, m.function, entry.typ, entry.environment)?;
         pushImplMethod(
             c,
-            ImplMethod { typ: entry.typ, name: id.symbol, function: function, interfaceEntry: none() },
+            ImplMethod { typ: entry.typ, name: id.symbol, function: function, interfaceEntry: none(), bound: none() },
         )?;
     }
     c.setFile(savedFile);

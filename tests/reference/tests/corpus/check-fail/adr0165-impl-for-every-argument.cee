@@ -1,5 +1,5 @@
-// ADR 0165: a parameter in neither the target nor the interface; a concrete impl beside the general one; a second
-// argument list for one type (§7, B); a bound the argument does not meet; a call that does not determine it.
+// ADR 0165: a parameter in neither the target nor the interface; a concrete impl beside the general one; a bound
+// the argument does not meet; a call that does not determine it. A second argument list is no error (ADR 0448).
 struct Ctx<S: Send + Share> {
     state: S;
     seen: u32;
@@ -44,7 +44,7 @@ fn main() {
     var first = Ctx { state: 1u64, seen: 0 };
     var second = Ctx { state: true, seen: 0 };
     let a = through(cors, mut first);
-    let b = through(cors, mut second); // error[N0267]
-    let c: borrow dyn Middleware<u16> = borrow cors; // error[N0267]
+    let b = through(cors, mut second);
+    let c: borrow dyn Middleware<u16> = borrow cors;
     let n = cors.name(); // error[N0265]
 }

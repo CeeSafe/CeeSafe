@@ -75,7 +75,7 @@ rect: 20
 
 ::: tip Rule
 `impl I for T` must give every method of `I` that has no default, with the interface's signature. A type
-implements an interface once.
+implements an interface once for each argument list.
 
 *Specification: `type-system.md` §21.1.*
 :::
@@ -352,7 +352,7 @@ fn main() {
 ```
 
 ```text
-main.cee:1:1: error[N0267]: 'impl Iterator<u8> for Vector<u8>' must be written in the package that declares 'Iterator<u8>' or 'Vector<u8>' (the orphan rule, ADR 0054)
+main.cee:1:1: error[N0267]: 'impl Iterator<u8> for Vector<u8>' must be written in the package that declares 'Iterator<u8>' or 'Vector<u8>' (the orphan rule, ADR 0054); or give the impl to a struct of this package that holds the 'Vector<u8>'
   |
 1 | impl Iterator<u8> for Vector<u8> {
   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

@@ -2,7 +2,8 @@
 // temporary folder: a file's status by path and open (size, kind, permissions, inode the same both ways), a symbolic
 // link told apart by linkStatus and read back, a link on the way refused (SymbolicLink) by noSymbolicLinks and by
 // OpenOptions, times set and read, a link's own times kept apart from its target's, OpenOptions' exclusive create
-// (AlreadyExists the second time) and append, directory entries with their kinds, Directory.createWith's mode, and the
+// (AlreadyExists the second time) and append, directory entries with their kinds, a folder listed and a file made with
+// noSymbolicLinks and a folder behind a link not listed, Directory.createWith's mode, and the
 // volume's counts. Where these are Unsupported (the interpreter, Windows) it checks that the status of a path fails so
 // and reports the lines a native run gives, as other host-only services' tests do.
 
@@ -19,6 +20,7 @@ fn sayAll(out: borrow mut Vector<u8>) {
     say(mut out, "exclusive: made, then AlreadyExists");
     say(mut out, "append: hello world");
     say(mut out, "entries: data.txt file, inner directory, link symbolic link, made.txt file");
+    say(mut out, "without links: 4 entries, SymbolicLink behind one; written, then read: strict");
     say(mut out, "createWith: 0700");
     say(mut out, "volume: counted");
 }
@@ -151,7 +153,11 @@ fn run(folder: StringView, out: borrow mut Vector<u8>) -> Result<void, IoError> 
     File.setTimes(data.view(), FileTime.At(when), FileTime.At(when), true)?;
     let after = File.status(data.view())?;
     let linkAfter = File.linkStatus(link.view())?;
-    say(mut out, if (after.modified.seconds == 1000000000 && after.accessed.seconds == 1000000000) "times: set" else "times: not set");
+    say(
+        mut out,
+        if (after.modified.seconds == 1000000000 && after.accessed.seconds == 1000000000) "times: set"
+            else "times: not set",
+    );
     let _ = linkAfter;
 
     let made = join(folder, "made.txt");
@@ -195,6 +201,26 @@ fn run(folder: StringView, out: borrow mut Vector<u8>) -> Result<void, IoError> 
     }
     say(mut out, l6.view());
 
+    let listed = Directory.entriesWith(folder, PathOptions.of().noSymbolicLinks())?;
+    File.createSymbolicLink("..", up.view())?;
+    let behind = match (Directory.entriesWith(up.view(), PathOptions.of().noSymbolicLinks())) {
+        Ok(_) => "followed",
+        Err(e) => errorName(e),
+    };
+    File.remove(up.view())?;
+    let strict = join(inner.view(), "strict.txt");
+    var w = File.openWith(strict.view(), OpenOptions.of().write().create(0o600).exclusive().noSymbolicLinks())?;
+    w.write("strict".bytes())?;
+    var r = File.openWith(strict.view(), OpenOptions.of().read().noSymbolicLinks())?;
+    let m = r.read(mut buffer[..])?;
+    var lw = String.from("without links: ")!;
+    lw.add().number(
+        listed.length as u64,
+    ).text(" entries, ").text(behind).text(" behind one; written, then read: ").done()!;
+    lw.append(StringView.fromUtf8(buffer[..m]) ?? "?")!;
+    say(mut out, lw.view());
+    File.remove(strict.view())?;
+
     let closed = join(folder, "private");
     Directory.createWith(closed.view(), 0o700)?;
     let ps = File.status(closed.view())?;
@@ -203,7 +229,10 @@ fn run(folder: StringView, out: borrow mut Vector<u8>) -> Result<void, IoError> 
     say(mut out, l7.view());
 
     let v = Directory.volume(folder)?;
-    say(mut out, if (v.blocks > 0 && v.blockSize > 0 && v.total >= v.free) "volume: counted" else "volume: not counted");
+    say(
+        mut out,
+        if (v.blocks > 0 && v.blockSize > 0 && v.total >= v.free) "volume: counted" else "volume: not counted",
+    );
 
     Directory.removeWith(closed.view(), PathOptions.of().noSymbolicLinks())?;
     File.remove(made.view())?;
@@ -242,5 +271,6 @@ fn main() {
 // expect-stdout: exclusive: made, then AlreadyExists
 // expect-stdout: append: hello world
 // expect-stdout: entries: data.txt file, inner directory, link symbolic link, made.txt file
+// expect-stdout: without links: 4 entries, SymbolicLink behind one; written, then read: strict
 // expect-stdout: createWith: 0700
 // expect-stdout: volume: counted

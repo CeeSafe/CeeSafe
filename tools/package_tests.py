@@ -92,8 +92,8 @@ r"""Package tests for system libraries in the manifest (ADR 0047), on a copy of 
     dependents' own errors (all-tests); N0400 and N0401 in a dependency's own files are reported by `check --all`
     and fail it with `--deny-warnings`, but not by `check` in its dependant, cold or warm, and the dependency's
     record counts them (all-lints). Each package's tests are a program of their own: three packages' tests making one
-    impl over an interface's argument (ADR 0165) for three state types is no N0267, two in one package's tests is
-    one, at that package's (open-impls).
+    impl over an interface's argument (ADR 0165) for three state types is no N0267, nor is two state types in one
+    package's tests (ADR 0448; open-impls).
 25. Stale records are never used (ADR 0082 §2.7): a record of mid forged to say its functions have no effects is used
     while it holds (app's N0295 change), but not with another banner, after its package's sources change, after a
     dependency's interface changes, when it is writable by the group or others, when it is cut short, when it is a
@@ -726,8 +726,8 @@ def check_all_rounds(compiler, work, problems):
         problems.append(f"check --all: l's failing test hid its dependents' own errors: {found} ({p.returncode})")
 
     # Each package's tests are a program of their own: base's, b's and app's each make base's impl over the
-    # interface's argument (ADR 0165) for their own state type, which is no N0267, while two state types in b's own
-    # tests still are, once, at b's (open-impls).
+    # interface's argument (ADR 0165) for their own state type, which is no N0267, and nor are two state
+    # types in b's own tests (ADR 0448; open-impls).
     opened = os.path.join(work, "open-impls")
     write(os.path.join(opened, "base", "ceesafe.toml"), manifest("base", "library"))
     write(os.path.join(opened, "base", "src", "lib.cee"),
@@ -768,8 +768,8 @@ def check_all_rounds(compiler, work, problems):
                             f"{found}")
     write(os.path.join(opened, "b", "tests", "u.cee"), state_test("Other", "d: u16", "base."))
     found = all_codes(app)
-    if found != ([("b", "N0267")], 1):
-        problems.append(f"check --all: two state types in b's own tests should be one N0267 at b's: {found}")
+    if found != ([], 0):
+        problems.append(f"check --all: two state types in b's own tests should be no error (ADR 0448): {found}")
 
     lints = os.path.join(work, "all-lints")
     shutil.copytree(os.path.join(ROOT, "tests", "packages", "shadowing", "tls"), os.path.join(lints, "tls"))
@@ -3745,7 +3745,7 @@ def c_names_and_private_items(compiler, work, problems):
         qualified = os.path.join(work, "qualified-impls")
         shutil.copytree(os.path.join(ROOT, "tests", "packages", "qualified-impls"), qualified)
         app = os.path.join(qualified, "app")
-        expected = "12\n12\n12\n24\n60\nsquare\n33"
+        expected = "12\n12\n12\n24\n60\nsquare\n33\n2\n9"
         p = run([compiler, "check", "--diagnostics-format=json"], app)
         try:
             found = [d["code"] for d in json.loads(p.stdout)["diagnostics"]]

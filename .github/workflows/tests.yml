@@ -79,7 +79,7 @@ jobs:
           - { name: corpus 5 of 5, steps: corpus, shard: 5/5 }
           - { name: packages, steps: packages }
           - name: tools
-            steps: "library,trust count,audit,fmt snapshots,astjson,habit messages,fix paths,fix kinds,cli,mcp api,mcp package,mcp test,lsp sync,const statics,unused code,never panics,runtime panics,facts,linear,unassigned,instances,scaling,tests"
+            steps: "library,trust count,audit,fmt snapshots,astjson,habit messages,fix paths,fix kinds,cli,mcp api,mcp package,mcp test,lsp sync,const statics,unused code,never panics,runtime panics,facts,linear,unassigned,instances,no links,scaling,tests"
           - { name: specification and guide, steps: "spec,guide" }
           - { name: book, steps: book }
     steps:

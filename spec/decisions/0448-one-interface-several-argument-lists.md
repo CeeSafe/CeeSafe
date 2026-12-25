@@ -1,7 +1,7 @@
 # ADR 0448 — One generic interface for several argument lists
 
-- Status: **Proposed**, 2026-12-25. Asked for by the owner with ADR 0447 (its §6, question 2). Nothing is built. It is
-  option A of ADR 0165 §7.
+- Status: **Accepted**, 2026-12-25, by the owner: "I accept ADR 0448 as recommended", so §7's questions 2 and 3 are
+  answered as recommended too. Built (§8). It is option A of ADR 0165 §7, whose option B it replaces.
 - What §1 and §4 say of ceesafec was tried with the compiler of `main` at 90047d72 and with a try-out of §2 on top of
   it (10 files, 132 lines added, 20 removed; not for merging). §4 says what the try-out covers and what it does not.
 - **Recommended: build it** (§7).
@@ -154,3 +154,26 @@ be called without an error if calls keep their bound's arguments.
 1. Is this ADR accepted as recommended?
 2. `x.on(e)` with two instances: refused with a fix (recommended), or chosen by the argument's type?
 3. `cors.label()`, which today compiles or not by what was made before it: always N0265 (recommended)?
+
+## 8. As built (2026-12-25)
+
+§2 as written. What building it added:
+
+- **Faults that `main` had, found on the way and fixed**, each with a test:
+  - `dyn S` with `interface S: A + B`, where both declare `m`: the table had one slot for the name, so `B.m(d)` called
+    `A`'s method without an error. Each has a slot now, and `d.m()` is N0267, as `t.m()` is for `T: S`;
+  - a generic function that another generic function calls with its own type parameter lost its own bound, and a call
+    in it was N0267 where the caller's parameter had more bounds;
+  - `A<bool>.a(d)` on a `dyn` of a subinterface of `A<u32>` was accepted and called `A<u32>`'s method: the arguments were
+    not looked at. It is N0268;
+  - in an open impl, `this.m(…)` on its own method failed once an instance was made, and a call in generic code on a
+    type with an open impl, or on `G<i32>` where the impl is for `G<T>`, was N0200.
+- An open impl meets a supertrait that another impl requires (it was N0268), and `take(cors)`, whose type argument would
+  come from the instances made so far, is N0265 always (§2.3).
+- An interface with associated types or constants: one N0228 at the second impl, in place of one for each member.
+- `tools/instances_fuzz.py` (§6) writes programs in which every method of every interface has the same name and
+  signature, so that a wrong choice shows only in the number printed. Its first run found the second fault above,
+  the open impl that met no supertrait, and two of this change's own: a supertrait's supertrait with arguments that a
+  `dyn` did not have, and an open impl's inherited default that did not find its method. 400 programs, 12,632 calls and 9,408 refusals, 25 of them built through C too, seed 448:
+  no difference from its oracle. The contract suite runs 50.
+- Not done: `ceesafec doc` and the language server were not looked at beyond their existing tests.

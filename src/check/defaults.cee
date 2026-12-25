@@ -66,18 +66,24 @@ fn writtenInInterfaceImpl(c: borrow Checker, syntax: u32) -> bool {
 /// generic method is its generic version's, which is the one the impl registered. A struct's own method that an empty
 /// impl adopts (ADR 0349) is none: it keeps its own defaults, whichever interfaces adopt it (PR #33's review).
 fn implementedInterface(c: borrow Checker, function: u32) -> u32 {
+    let bound = implementedBound(c, function);
+    return if (bound == none()) none() else c.types.bounds[bound as usize].interfaceEntry;
+}
+
+/// `implementedInterface`, with the arguments the impl gives it (TypeTable.bounds).
+fn implementedBound(c: borrow Checker, function: u32) -> u32 {
     let syntax = c.hir.functions[function as usize].syntax;
     let ofInterface = (syntax as usize) < c.interfaceOfMethod.length && c.interfaceOfMethod[syntax as usize] != none();
     if (ofInterface || writtenInInterfaceImpl(c, syntax)) {
         for (m in c.implMethods.view()) {
             if (m.function == function && m.interfaceEntry != none()) {
-                return m.interfaceEntry;
+                return m.bound;
             }
         }
     }
     let entry = c.hir.functions[function as usize].genericEntry;
     if (entry != none() && c.genericFunctions[entry as usize].generic != function) {
-        return implementedInterface(c, c.genericFunctions[entry as usize].generic);
+        return implementedBound(c, c.genericFunctions[entry as usize].generic);
     }
     return none();
 }
@@ -283,18 +289,7 @@ fn defaultEnvironment(c: borrow mut Checker, function: u32, source: DefaultSourc
         c.interfaceOfMethod[source.syntax as usize] != entry) {
         return Ok(functionEnvironment);
     }
-    let owner = c.hir.functions[function as usize].owner;
-    var arguments = emptyRange();
-    var found = false;
-    for (i in c.implementations.view()) {
-        if (i.typ == owner && i.interfaceEntry == entry) {
-            arguments = i.arguments;
-            found = true;
-        }
-    }
-    if (!found) {
-        return Ok(functionEnvironment);
-    }
+    let arguments = c.types.bounds[implementedBound(c, function) as usize].arguments;
     // The interface's names first, as the default is written with them: its parameters as the implementation gives
     // them, and the interface method's own type parameters as this instance's arguments, by position, however the
     // impl's method names them (`empty<T>` implemented as `empty<U>`), as expectedSignature maps them.

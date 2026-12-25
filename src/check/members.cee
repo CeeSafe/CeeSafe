@@ -362,7 +362,7 @@ fn checkStaticCall(
     let definition = c.types.info(typ).structDef;
     var function = findStructFunction(c, definition, memberIdent.symbol);
     if (function != none()) {
-        function = ownOrShell(c, typ, function, memberIdent.start);
+        function = ownOrShell(c, typ, function, memberIdent.start)?;
     }
     var fromImpl = false;
     if (function == none()) {
@@ -491,7 +491,7 @@ fn checkMethodCallVia(
         let viewType = c.typeOf(receiver);
         let memberSpan = Span { start: memberIdent.start, end: memberIdent.end };
         if (!general) {
-            let named = qualifiedMethod(c, viewType, via, member, viewType)?;
+            let named = qualifiedMethod(c, viewType, via, member, viewType, arguments)?;
             if (named == none()) {
                 checkArgumentsLoosely(c, arguments)?;
                 return c.errorResult(span.start, span.end);
@@ -499,7 +499,6 @@ fn checkMethodCallVia(
             return passReceiver(c, named, receiver, viewType, viewType, target, member, arguments, span);
         }
         if (reportAmbiguousCall(c, viewType, target, member, arguments, span)?) {
-            checkArgumentsLoosely(c, arguments)?;
             return c.errorResult(span.start, span.end);
         }
         let function = findMethod(c, viewType, memberIdent.symbol, memberSpan)?;
@@ -720,27 +719,29 @@ fn checkMethodCallVia(
     if (!general) {
         // `I.m(x, …)` (ADR 0229 §2.3): `I`'s method for the receiver's type, with the receiver written as the
         // argument to `this` is.
-        let named = qualifiedMethod(c, structType, via, member, currentType)?;
+        let named = qualifiedMethod(c, structType, via, member, currentType, arguments)?;
         if (named == none()) {
             checkArgumentsLoosely(c, arguments)?;
             return c.errorResult(span.start, span.end);
         }
         return passReceiver(c, named, receiver, currentType, structType, target, member, arguments, span);
     }
-    if (reportAmbiguousCall(c, structType, target, member, arguments, span)?) {
+    // A method of an impl whose parameters the interface's arguments choose (ADR 0165 §2.3), but not where a bound chose
+    // them in the call's generic version, nor before the type's own method.
+    let definition = c.types.info(structType).structDef;
+    let own = definition != none() && findStructFunction(c, definition, memberIdent.symbol) != none();
+    let open = if (own || recordedInterface(c, c.file, memberSpan.start) != none()) OpenChoice {
+        open: false,
+        function: none(),
+    } else openMethodFor(c, structType, memberIdent.symbol, none(), arguments, memberSpan)?;
+    if (open.open && open.function == none()) {
         checkArgumentsLoosely(c, arguments)?;
         return c.errorResult(span.start, span.end);
     }
-    var function = findMethod(c, structType, memberIdent.symbol, memberSpan)?;
-    if (function == none()) {
-        // A method of an impl whose parameters the interface's arguments choose (ADR 0165 §2.3).
-        var reported = false;
-        function = openMethodFor(c, structType, memberIdent.symbol, arguments, memberSpan, mut reported)?;
-        if (reported) {
-            checkArgumentsLoosely(c, arguments)?;
-            return c.errorResult(span.start, span.end);
-        }
+    if (!open.open && reportAmbiguousCall(c, structType, target, member, arguments, span)?) {
+        return c.errorResult(span.start, span.end);
     }
+    var function = if (open.open) open.function else findMethod(c, structType, memberIdent.symbol, memberSpan)?;
     if (function == none() && sameText(c.name(memberIdent.symbol), "typeId")) {
         // `x.typeId()` on a type that nothing has asked for `Any` yet: lib/core's impl, made now (ADR 0362).
         let any = anyBound(c)?;
@@ -748,7 +749,6 @@ fn checkMethodCallVia(
             function = findMethod(c, structType, memberIdent.symbol, memberSpan)?;
         }
     }
-    let definition = c.types.info(structType).structDef;
     if (function == none() && (!c.types.is(readType, TypeKind.Struct) || c.types.info(readType).structDef == none())) {
         return checkNonStructMethod(c, receiver, readType, member, arguments, span);
     }

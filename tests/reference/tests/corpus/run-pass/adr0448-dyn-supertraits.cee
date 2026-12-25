@@ -1,0 +1,84 @@
+// ADR 0448 §2.2: supertraits that declare methods of one name, two interfaces or two instances of one, have a slot each in
+// a `dyn` table. Until then the second one's calls went to the first's method.
+interface Named {
+    fn id(borrow this) -> i32;
+}
+
+interface Numbered {
+    fn id(borrow this) -> i32;
+}
+
+interface Item: Named + Numbered {
+    fn weight(borrow this) -> i32;
+}
+
+interface Reads<T> {
+    fn width(borrow this) -> i32;
+}
+
+interface Port<T>: Reads<T> + Reads<u8> {
+    fn open(borrow this) -> i32 => Reads<T>.width(this) * 10 + Reads<u8>.width(this);
+}
+
+interface Device: Port<u32> {
+    fn device(borrow this) -> i32;
+}
+
+struct Disk {}
+
+impl Named for Disk {
+    fn id(borrow this) -> i32 => 1;
+}
+
+impl Numbered for Disk {
+    fn id(borrow this) -> i32 => 2;
+}
+
+impl Item for Disk {
+    fn weight(borrow this) -> i32 => 3;
+}
+
+impl Reads<u8> for Disk {
+    fn width(borrow this) -> i32 => 4;
+}
+
+impl Reads<u32> for Disk {
+    fn width(borrow this) -> i32 => 5;
+}
+
+impl Port<u32> for Disk {}
+
+impl Device for Disk {
+    fn device(borrow this) -> i32 => 6;
+}
+
+fn ids<T: Item>(t: borrow T) -> i32 => Named.id(t) * 10 + Numbered.id(t);
+
+// Called with a type parameter that has more bounds than its own: its own chooses.
+fn number<N: Numbered>(n: borrow N) -> i32 => n.id();
+
+fn asked<T: Item>(t: borrow T) -> i32 => number(t);
+
+fn main() {
+    let item: Box<dyn Item> = Box.create(Disk {})!;
+    Console.writeLine(Named.id(item));
+    Console.writeLine(Numbered.id(item));
+    Console.writeLine(item.weight());
+    Console.writeLine(ids(Disk {}));
+    Console.writeLine(asked(Disk {}));
+    let disk = Disk {};
+    let device: borrow dyn Device = borrow disk;
+    Console.writeLine(Reads<u8>.width(device));
+    Console.writeLine(Reads<u32>.width(device));
+    Console.writeLine(device.open());
+    Console.writeLine(device.device());
+}
+// expect-stdout: 1
+// expect-stdout: 2
+// expect-stdout: 3
+// expect-stdout: 12
+// expect-stdout: 2
+// expect-stdout: 4
+// expect-stdout: 5
+// expect-stdout: 54
+// expect-stdout: 6

@@ -645,6 +645,11 @@ fn appendCFunctionName(c: borrow Checker, out: borrow mut Vector<u8>, function: 
         if (viaInterface != none()) {
             appendInterfaceId(c, out, viaInterface)?;
             out.push('_')?;
+            let instance = sharedInstance(c, function);
+            if (instance != none()) {
+                appendMangledArguments(c, out, c.types.bounds[instance as usize].arguments)?;
+                out.push('_')?;
+            }
         }
         if (genericMethod) {
             appendLengthId(out, name)?;
@@ -1025,6 +1030,22 @@ fn sharedImplInterface(c: borrow Checker, function: u32) -> u32 {
         let generic = c.genericFunctions[f.genericEntry as usize].generic;
         if (generic != none() && c.hir.functions[generic as usize].sharedName) {
             return c.hir.functions[generic as usize].implInterface;
+        }
+    }
+    return none();
+}
+
+/// The interface with its arguments whose arguments a method's C name carries after the interface's name (ADR 0448 §2.4):
+/// where another instance of the same interface gives its owner the method too. Else none.
+fn sharedInstance(c: borrow Checker, function: u32) -> u32 {
+    let f = borrow c.hir.functions[function as usize];
+    if (f.sharedArguments) {
+        return f.implBound;
+    }
+    if (!f.sharedName && f.genericEntry != none()) {
+        let generic = c.genericFunctions[f.genericEntry as usize].generic;
+        if (generic != none() && c.hir.functions[generic as usize].sharedArguments) {
+            return c.hir.functions[generic as usize].implBound;
         }
     }
     return none();

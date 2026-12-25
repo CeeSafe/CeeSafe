@@ -75,7 +75,7 @@ rect: 20
 
 ::: tip Rule
 `impl I for T` must give every method of `I` that has no default, with the interface's signature. A type
-implements an interface once.
+implements an interface once for each argument list.
 
 *Specification: `type-system.md` §21.1.*
 :::

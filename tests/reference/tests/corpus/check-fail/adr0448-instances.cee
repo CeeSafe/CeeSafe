@@ -1,0 +1,113 @@
+// ADR 0448: where a call does not say which instance it means, and what a type still implements once.
+interface Listener<E> {
+    fn on(borrow this, e: borrow E) -> i32;
+}
+
+interface Source<T> {
+    fn get(borrow this) -> T;
+    fn make() -> Self;
+}
+
+interface Pair<A>: Listener<A> + Listener<u64> {}
+
+struct Both {}
+
+impl Listener<i32> for Both {
+    fn on(borrow this, e: borrow i32) -> i32 => 1;
+}
+
+impl Listener<u8> for Both {
+    fn on(borrow this, e: borrow u8) -> i32 => 2;
+}
+
+impl Listener<u8> for Both { // error[N0267]
+    fn on(borrow this, e: borrow u8) -> i32 => 3;
+}
+
+impl Source<i32> for Both {
+    fn get(borrow this) -> i32 => 1;
+    fn make() -> Both => Both {};
+}
+
+impl Source<bool> for Both {
+    fn get(borrow this) -> bool => true;
+    fn make() -> Both => Both {};
+}
+
+// Associated types and constants are the type's, so such an interface is implemented once (§3).
+interface Parser<S> {
+    type Out;
+    fn parse(borrow this, s: S) -> i32;
+}
+
+interface Limit<S> {
+    const MOST: i32 = 3;
+}
+
+impl Parser<i32> for Both {
+    type Out = i32;
+    fn parse(borrow this, s: i32) -> i32 => s;
+}
+
+impl Parser<u8> for Both { // error[N0228]
+    type Out = u8;
+    fn parse(borrow this, s: u8) -> i32 => 0;
+}
+
+impl Limit<i32> for Both {}
+impl Limit<u8> for Both {} // error[N0228]
+
+// The type's own method beside an impl that writes one.
+struct Own {
+    fn on(borrow this, e: borrow i32) -> i32 => 1; // error[N0228]
+}
+
+impl Listener<i32> for Own {}
+
+impl Listener<u8> for Own {
+    fn on(borrow this, e: borrow u8) -> i32 => 2;
+}
+
+// An impl for every argument leaves no room for another.
+struct Every {}
+
+impl<E> Listener<E> for Every {
+    fn on(borrow this, e: borrow E) -> i32 => 1;
+}
+
+impl Listener<i32> for Every { // error[N0267]
+    fn on(borrow this, e: borrow i32) -> i32 => 2;
+}
+
+impl<E> Source<E?> for Every {
+    fn get(borrow this) -> E? => null;
+    fn make() -> Every => Every {};
+}
+
+fn take<T, S: Source<T>>(s: borrow S) -> T => s.get();
+
+fn two<L: Pair<i32>>(l: borrow L, d: borrow dyn Pair<i32>, e: borrow i32) -> i32 {
+    let a = l.on(e);          // error[N0267]
+    let b = Listener.on(l, e); // error[N0267]
+    let c = d.on(e);          // error[N0267]
+    let f = Listener.on(d, e); // error[N0267]
+    let g = Listener<bool>.on(d, true); // error[N0268]
+    return a + b + c + f + g + Listener<i32>.on(l, e) + Listener<i32>.on(d, e);
+}
+
+fn main() {
+    let both = Both {};
+    let e = 4;
+    let a = both.on(e);          // error[N0267]
+    let b = Listener.on(both, e); // error[N0267]
+    let c = Listener<i32>.on(both, e);
+    let d = Listener<bool>.on(both, true); // error[N0268]
+    let f = take(both); // error[N0265]
+    let g = take<bool, Both>(both);
+    let h = Both.make(); // error[N0267]
+    let every = Every {};
+    let i = Source<u8?>.get(every);
+    let j = every.get();       // error[N0265]
+    let k = take(every);       // error[N0265]
+    let l = Source.get(every); // error[N0265]
+}

@@ -1,6 +1,6 @@
 // ADR 0229: a call on a type with methods of one name from two interfaces that cannot choose is N0267 (§2.2 4, 5);
 // the qualified form's own errors (§2.3); what stays as it was: an inherent method beside an interface's of the same
-// name (N0228), one generic interface for two argument lists (N0228, ADR 0165 §7), two bounds with the name (N0267).
+// name (N0228), two bounds with the name (N0267). One generic interface for two argument lists is no error (ADR 0448).
 interface PageSource {
     fn usableSize(borrow this) -> usize;
     fn read(borrow this, page: u32) -> u32;
@@ -63,8 +63,8 @@ impl Conv<u8> for Pager {
     fn convert(borrow this, seed: u8) -> u64 => seed as u64;
 }
 
-impl Conv<u16> for Pager {                                    // error[N0267]
-    fn convert(borrow this, seed: u16) -> u64 => seed as u64; // error[N0228]
+impl Conv<u16> for Pager {
+    fn convert(borrow this, seed: u16) -> u64 => seed as u64;
 }
 
 struct Own {

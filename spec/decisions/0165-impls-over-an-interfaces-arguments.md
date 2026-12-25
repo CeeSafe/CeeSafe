@@ -184,6 +184,8 @@ Two ways on, for the owner:
   state types with one filter could not be written. It needs nothing the compiler lacks, and A can lift the
   limit later without changing a program that compiles under B.
 
+**2026-12-25: A is built, ADR 0448.** The limit of B, one argument list a type, is gone.
+
 ## 8. Implementation notes: B (2026-11-18)
 
 The owner: "take B now". What §2 says holds, with §7's limit: **a type has the impl for one argument list.**

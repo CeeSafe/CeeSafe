@@ -1,0 +1,179 @@
+// ADR 0448: a type implements each instance of a generic interface. Through a bound, a default, a supertrait, a `dyn` or
+// `I<A>.m(x)` a call names one instance's method, also where the two methods have the same signature.
+interface Listener<E> {
+    fn on(borrow this, e: borrow E) -> i32;
+    fn rank(borrow this) -> i32;
+    fn twice(borrow this, e: borrow E) -> i32 => this.on(e) * 2 + this.rank();
+}
+
+struct Placed {
+    total: i32;
+}
+
+struct Joined {
+    age: i32;
+}
+
+struct Audit {
+    base: i32;
+}
+
+impl Listener<Placed> for Audit {
+    fn on(borrow this, e: borrow Placed) -> i32 => this.base + e.total;
+    fn rank(borrow this) -> i32 => 1;
+}
+
+impl Listener<Joined> for Audit {
+    fn on(borrow this, e: borrow Joined) -> i32 => this.base - e.age;
+    fn rank(borrow this) -> i32 => 2;
+}
+
+// An instance of this code may be asked for before the code itself is checked, and passes its own parameters on.
+fn outer<E, L: Listener<E>>(l: borrow L, e: borrow E) -> i32 => send(l, e) * 10 + l.rank();
+
+fn send<E, L: Listener<E>>(l: borrow L, e: borrow E) -> i32 => l.on(e);
+
+// One type for both parameters: each call keeps its own bound.
+fn ranks<E, F, L: Listener<E>, M: Listener<F>>(l: borrow L, m: borrow M) -> i32 => l.rank() * 10 + m.rank();
+
+fn both<L: Listener<Placed> + Listener<Joined>>(l: borrow L) -> i32 =>
+    Listener<Joined>.rank(l) * 10 + Listener<Placed>.rank(l);
+
+struct Hub<E, L: Listener<E>> {
+    listener: L;
+    last: E;
+}
+
+impl<E, L: Listener<E>> Hub<E, L> {
+    fn fire(borrow this) -> i32 => this.listener.twice(this.last);
+}
+
+// Values that are owned, and methods with type parameters of their own.
+interface Sink<E> {
+    fn put<T: Copy>(borrow mut this, e: E, tag: T);
+}
+
+struct Log {
+    text: String;
+}
+
+impl Sink<String> for Log {
+    fn put<T: Copy>(borrow mut this, e: String, tag: T) {
+        this.text.append(e)!;
+    }
+}
+
+impl Sink<Vector<u8>> for Log {
+    fn put<T: Copy>(borrow mut this, e: Vector<u8>, tag: T) {
+        for (b in e.view()) {
+            this.text.append("#")!;
+        }
+    }
+}
+
+fn give<E, S: Sink<E>>(s: borrow mut S, e: E) {
+    s.put(e, 1u8);
+}
+
+// One order for two types of key.
+interface Order<T> {
+    fn compare(a: borrow T, b: borrow T) -> i32;
+}
+
+struct Backwards {}
+
+impl Order<i32> for Backwards {
+    fn compare(a: borrow i32, b: borrow i32) -> i32 => b - a;
+}
+
+impl Order<bool> for Backwards {
+    fn compare(a: borrow bool, b: borrow bool) -> i32 => if (a == b) 0 else if (a) -1 else 1;
+}
+
+fn first<T: Copy, O: Order<T>>(a: T, b: T) -> T => if (O.compare(a, b) <= 0) a else b;
+
+// An enum and a built-in type implement them as a struct does, and so does a generic struct.
+enum Side {
+    Left,
+    Right,
+}
+
+interface Code<E> {
+    fn code(borrow this) -> i32;
+}
+
+impl Code<i32> for Side {
+    fn code(borrow this) -> i32 => 1;
+}
+
+impl Code<u8> for Side {
+    fn code(borrow this) -> i32 => 2;
+}
+
+impl Code<i32> for u64 {
+    fn code(borrow this) -> i32 => 3;
+}
+
+impl Code<u8> for u64 {
+    fn code(borrow this) -> i32 => 4;
+}
+
+struct Holder<T> {
+    value: T;
+}
+
+impl<T> Code<i32> for Holder<T> {
+    fn code(borrow this) -> i32 => 5;
+}
+
+impl<T> Code<u8> for Holder<T> {
+    fn code(borrow this) -> i32 => 6;
+}
+
+fn codes<C: Code<i32> + Code<u8>>(c: borrow C) -> i32 => Code<i32>.code(c) * 10 + Code<u8>.code(c);
+
+fn main() {
+    let audit = Audit { base: 100 };
+    let placed = Placed { total: 5 };
+    let joined = Joined { age: 30 };
+    Console.writeLine(outer(audit, placed));
+    Console.writeLine(outer(audit, joined));
+    Console.writeLine(ranks<Placed, Joined, Audit, Audit>(audit, audit));
+    Console.writeLine(ranks<Joined, Placed, Audit, Audit>(audit, audit));
+    Console.writeLine(both(audit));
+    let hub = Hub { listener: Audit { base: 1 }, last: Joined { age: 8 } };
+    Console.writeLine(hub.fire());
+    Console.writeLine(Listener<Placed>.twice(audit, placed));
+    let one: Box<dyn Listener<Placed>> = Box.create(Audit { base: 7 })!;
+    let two: Box<dyn Listener<Joined>> = Box.create(Audit { base: 7 })!;
+    Console.writeLine(one.twice(placed));
+    Console.writeLine(two.twice(joined));
+    var log = Log { text: String.create() };
+    give(mut log, String.from("ab")!);
+    var bytes = Vector<u8>.create();
+    bytes.push(1)!;
+    bytes.push(2)!;
+    give(mut log, bytes);
+    Sink<String>.put(mut log, String.from("c")!, 2u8);
+    Console.writeLine(log.text);
+    Console.writeLine(first<i32, Backwards>(3, 8));
+    Console.writeLine(first<bool, Backwards>(false, true));
+    Console.writeLine(codes(Side.Right));
+    Console.writeLine(codes(9u64));
+    Console.writeLine(codes(Holder { value: true }));
+}
+// expect-stdout: 1051
+// expect-stdout: 702
+// expect-stdout: 12
+// expect-stdout: 21
+// expect-stdout: 21
+// expect-stdout: -12
+// expect-stdout: 211
+// expect-stdout: 25
+// expect-stdout: -44
+// expect-stdout: ab##c
+// expect-stdout: 8
+// expect-stdout: true
+// expect-stdout: 12
+// expect-stdout: 34
+// expect-stdout: 56

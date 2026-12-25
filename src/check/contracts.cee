@@ -194,9 +194,10 @@ fn declareShell(
     forType: u32,
     environment: Range,
     target: u32,
-    interfaceEntry: u32,
+    bound: u32,
     span: Span,
 ) -> Result<u32, AllocError> {
+    let interfaceEntry = c.types.bounds[bound as usize].interfaceEntry;
     let savedFile = c.file;
     {
         let fileToSet = c.interfaces[interfaceEntry as usize].file;
@@ -219,6 +220,7 @@ fn declareShell(
     f.siteStart = span.start;
     f.siteEnd = span.end;
     f.implInterface = interfaceEntry;
+    f.implBound = bound;
     f.shellOf = target;
     return Ok(function);
 }
@@ -233,20 +235,21 @@ fn isShellsTarget(c: borrow Checker, function: u32, callee: u32) -> bool {
 
 /// The shell through which `own`, a function of `typ` itself, answers the interface that a bound gave the call at
 /// `start` in its generic version (ADR 0349, ADR 0229 §2.2); or `own`.
-fn ownOrShell(c: borrow Checker, typ: u32, own: u32, start: u32) -> u32 {
+fn ownOrShell(c: borrow mut Checker, typ: u32, own: u32, start: u32) -> Result<u32, AllocError> {
     if (!locatesRequires(c)) {
-        return own;
+        return Ok(own);
     }
-    let entry = recordedInterface(c, c.file, start);
-    if (entry == none()) {
-        return own;
+    let bound = recordedBound(c, start)?;
+    if (bound == none()) {
+        return Ok(own);
     }
     for (m in c.implMethods.view()) {
-        if (m.typ == typ && m.interfaceEntry == entry && c.hir.functions[m.function as usize].shellOf == own) {
-            return m.function;
+        if (m.typ == typ && m.bound != none() && sameBound(c, m.bound, bound) &&
+            c.hir.functions[m.function as usize].shellOf == own) {
+            return Ok(m.function);
         }
     }
-    return own;
+    return Ok(own);
 }
 
 /// Whether this build checks a `requires`, and so passes the caller's location to a function that has one.

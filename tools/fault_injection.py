@@ -11,17 +11,21 @@ with the panic of `!` on the failed allocation (exit 134), the panic of a task's
 use (ADR 0211 §2.4: "out of memory making a constant Mutex's lock"); a leak, any other panic or a sanitizer report
 fails.
 
+A run that has not ended after 30 s fails too. It is stopped with SIGSEGV, for which the sanitizer writes the stack of
+the thread that got it, and the report names the program, the failure point and what it wrote; the sweep goes on.
+
 With --reference, another ceesafec's build of each program (an earlier one, say) must give the same stdout, stderr
 and status at every point. Both compilers build in the default form (P7), or in P5's with --flat.
 
 usage: python3 tools/fault_injection.py --compiler out/ceesafec [--reference OTHER_CEESAFEC]
-           [--corpus DIR] [--filter TEXT] [--jobs N]
+           [--corpus DIR] [--filter TEXT] [--jobs N] [--time-limit SECONDS]
 """
 import argparse
 import concurrent.futures
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -40,6 +44,7 @@ SANITIZER_CC = "clang" if shutil.which("clang") else "gcc"
 SANITIZERS = ["-O1", "-Werror", "-fsanitize=address,undefined", "-fno-sanitize-recover=all", "-fno-omit-frame-pointer"]
 REPORT = re.compile(r"ceesafe alloc: attempts=(\d+) live=(\d+)")
 MAX_ATTEMPTS = 200
+TIME_LIMIT = 30  # seconds for one run; --time-limit
 
 
 def failure_points(attempts):
@@ -55,15 +60,27 @@ def failure_points(attempts):
 
 
 def run(exe, fail_at):
-    """The program's status, stdout and stderr."""
+    """The program's status (None if it did not end in time), stdout and stderr."""
     env = dict(os.environ, CEESAFE_ALLOC_REPORT="1", CEESAFE_FAIL_ALLOC_AT=str(fail_at))
-    p = subprocess.run([exe], capture_output=True, env=env, timeout=30)
-    status = 128 - p.returncode if p.returncode < 0 else p.returncode  # a signal, as .NET reports it (SIGABRT: 134)
-    return status, p.stdout, p.stderr.decode("utf-8", "replace")
+    p = subprocess.Popen([exe], stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env)
+    try:
+        stdout, stderr = p.communicate(timeout=TIME_LIMIT)
+        status = 128 - p.returncode if p.returncode < 0 else p.returncode  # a signal, as .NET reports it (SIGABRT: 134)
+    except subprocess.TimeoutExpired:
+        status = None
+        p.send_signal(signal.SIGSEGV)  # AddressSanitizer writes where the program is
+        try:
+            stdout, stderr = p.communicate(timeout=10)
+        except subprocess.TimeoutExpired:
+            p.kill()
+            stdout, stderr = p.communicate()
+    return status, stdout, stderr.decode("utf-8", "replace")
 
 
 def problem(outcome):
     status, _, stderr = outcome
+    if status is None:
+        return f"did not end in {TIME_LIMIT} s"
     if "Sanitizer" in stderr or "runtime error" in stderr:
         return "sanitizer report"
     if "ceesafe panic: " in stderr:
@@ -76,6 +93,11 @@ def problem(outcome):
     if not m:
         return f"no allocation report (exit code {status})"
     return None if m.group(2) == "0" else f"{m.group(2)} allocation(s) leaked"
+
+
+def excerpt(outcome):
+    """What a failed run wrote: its start, and more of it for a run that was stopped, whose stack comes last."""
+    return outcome[2][:500] if outcome[0] is not None else outcome[2][-4000:]
 
 
 def build(compiler, corpus, path, out, reference):
@@ -119,6 +141,8 @@ def sweep(arguments):
             if not ok:
                 return path, 0, [f"reference: {error}"]
         baseline = run(exe, 0)
+        if baseline[0] is None:
+            return path, 0, [f"no allocation failing: {problem(baseline)}\nstderr:\n{excerpt(baseline)}"]
         m = REPORT.search(baseline[2])
         if not m:
             return path, 0, [f"baseline: no allocation report; exit code {baseline[0]}\n{baseline[2][:500]}"]
@@ -132,13 +156,14 @@ def sweep(arguments):
             outcome = run(exe, k)
             p = problem(outcome)
             if p:
-                failures.append(f"allocation {k} of {attempts} failing: {p}\nstderr:\n{outcome[2][:500]}")
+                failures.append(f"allocation {k} of {attempts} failing: {p}\nstderr:\n{excerpt(outcome)}")
             if reference_exe and run(reference_exe, k) != outcome:
                 failures.append(f"allocation {k} of {attempts} failing: the reference's run differs")
         return path, attempts, failures
 
 
 def main():
+    global TIME_LIMIT
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--compiler", required=True)
     parser.add_argument("--reference")
@@ -147,7 +172,9 @@ def main():
     parser.add_argument("--filter")
     parser.add_argument("--jobs", type=int, default=os.cpu_count())
     parser.add_argument("--flat", action="store_true", help="build in P5's form (everything off)")
+    parser.add_argument("--time-limit", type=float, default=TIME_LIMIT, help="seconds for one run (default 30)")
     args = parser.parse_args()
+    TIME_LIMIT = args.time_limit
     if args.flat:
         SWITCHES[:] = P5_SWITCHES
     compiler = os.path.abspath(os.path.expanduser(args.compiler))

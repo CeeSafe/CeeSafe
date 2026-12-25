@@ -1,6 +1,7 @@
 # ADR 0449 — Generic impls for the built-in types
 
-- Status: **Proposed**, 2026-12-25. Nothing of it is built.
+- Status: **Accepted**, 2026-12-25, by the owner: "Go ahead", to the proposal and its question 2 as recommended. Built
+  (§8).
 - What §1 and §4 say of ceesafec was tried with the compiler of `fix/nolinks-walk` at ee16e7be (`main` with ADR 0448)
   and with a try-out on top of it (3 files, 45 lines added, 5 removed; not for merging). §4 says what it does not cover.
 - **Recommended: build it** (§7).
@@ -74,7 +75,8 @@ This refuses `impl Show for Box<Q>`, which compiles today and does nothing. None
 
 ### 2.4 Arrays, stable vectors and slot maps
 
-An array's own impl methods are found before the slice's methods, in a direct call and in an instance of generic code.
+An array's own impl methods are found in a direct call and in an instance of generic code, unless a direct call names
+one of the slice's built-in methods, as for a vector (ADR 0052 §3.3).
 A stable vector's and a slot map's
 impl methods are looked for at all. That repairs
 §1.1's first fault for one instance as well.
@@ -130,3 +132,23 @@ accepted today and cannot be called.
 
 1. Is this ADR accepted as recommended?
 2. An impl for a box with a method: refused (recommended), or left as it is, never called?
+
+## 8. As built (2026-12-25)
+
+§2 as written; §2.4 was made precise while building: a built-in method's name stays the built-in one in a direct call, as
+ADR 0052 §3.3 has it for vectors. What building it added:
+
+- **When the impl is made.** At the first bound, `dyn` or call that asks. An answer "no" is not kept, since an impl or the
+  element's own may be read later, so an impl written after its first use is found.
+- **`String` and `StringView`** are built as a vector and a slice of bytes in the compiler and are not targets of
+  `Vector<T>` and `Slice<T>`: an interface may have an impl for `String` beside the generic one.
+- **Nesting without end** (an impl for `Vector<T>` that calls itself on a `Vector<Vector<T>>`) is N0266 at the call, at
+  the same depth of 64 as for generic functions.
+- **A parameter that the interface chooses** (ADR 0165) works with these targets too: `impl<T, E> On<E> for Vector<T>`.
+- `tools/built_in_impls_fuzz.py`, a contract step, writes impls for random built-in types and calls them on random values
+  nested up to three deep. It is a program of its own beside `tools/instances_fuzz.py`, whose programs vary the
+  interface's arguments instead.
+  One longer run: 300 programs, 8211 calls and 7887 refusals, seed 1449, no
+  difference from its oracle.
+- Not done: `v.size()` on a vector whose elements do not qualify says that the vector has no such method (N0200), and does
+  not name the bound, as for a generic struct's instance.

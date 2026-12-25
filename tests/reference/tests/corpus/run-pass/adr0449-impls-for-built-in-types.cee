@@ -1,0 +1,175 @@
+// ADR 0449: a generic impl for each built-in type that has a type argument, reached directly, through a bound, `dyn` and
+// `I.m(x)`, nested, before and after the impl is written; and a static function of an interface for them and for a box.
+interface Size {
+    fn size(borrow this) -> i32;
+    fn twice(borrow this) -> i32 => this.size() * 2;
+}
+
+fn measure<T: Size>(t: borrow T) -> i32 => t.size();
+
+fn both<T: Size>(a: borrow Vector<T>, b: borrow T) -> i32 => measure(a) + b.size();
+
+/// Asked for before the impl for `Vector<T>` is read.
+struct Held<M: Size> {
+    held: M;
+}
+
+struct Node {
+    weight: i32;
+    children: Vector<Node>;
+}
+
+impl Size for Node {
+    fn size(borrow this) -> i32 => this.weight + this.children.size();
+}
+
+impl Size for i32 {
+    fn size(borrow this) -> i32 => *this;
+}
+
+/// A string is no vector of bytes here: it may have an impl of its own beside the vectors'.
+impl Size for String {
+    fn size(borrow this) -> i32 => 7;
+}
+
+impl<T: Size> Size for Vector<T> {
+    fn size(borrow this) -> i32 {
+        var n = 100;
+        for (x in this.view()) {
+            n += x.size();
+        }
+        return n;
+    }
+}
+
+impl<T: Size> Size for T? {
+    fn size(borrow this) -> i32 => match (this) {
+        Some(x) => x.size() + 1000,
+        null => 1,
+    };
+}
+
+impl<T: Size, E: Size> Size for Result<T, E> {
+    fn size(borrow this) -> i32 => match (this) {
+        Ok(x) => x.size(),
+        Err(e) => 0 - e.size(),
+    };
+}
+
+impl<T: Size, const N: usize> Size for [T; N] {
+    fn size(borrow this) -> i32 {
+        var n = 200;
+        for (x in this[..]) {
+            n += x.size();
+        }
+        return n;
+    }
+}
+
+impl<T> Size for StableVector<T> {
+    fn size(borrow this) -> i32 => 300;
+}
+
+impl<T> Size for SlotMap<T> {
+    fn size(borrow this) -> i32 => 400;
+}
+
+interface Count {
+    fn count(this) -> usize;
+}
+
+impl<T> Count for Slice<T> {
+    fn count(this) -> usize => this.length;
+}
+
+fn counted<C: Count>(c: C) -> usize => c.count();
+
+interface Make {
+    fn make() -> Result<Self, AllocError>;
+}
+
+impl Make for i32 {
+    fn make() -> Result<i32, AllocError> => Ok(5);
+}
+
+impl<T: Make> Make for Vector<T> {
+    fn make() -> Result<Vector<T>, AllocError> {
+        var v = Vector<T>.create();
+        v.push(T.make()?)?;
+        v.push(T.make()?)?;
+        return Ok(v);
+    }
+}
+
+impl<T: Make> Make for T? {
+    fn make() -> Result<T?, AllocError> {
+        let t = T.make()?;
+        return Ok(Some(t));
+    }
+}
+
+/// A box is a target where the interface's functions have no receiver.
+impl<T: Make> Make for Box<T> {
+    fn make() -> Result<Box<T>, AllocError> {
+        let t = T.make()?;
+        return Box.create(t);
+    }
+}
+
+fn made<T: Make>() -> Result<T, AllocError> => T.make();
+
+fn say(numbers: Slice<i32>) {
+    var line = String.create();
+    for (n in numbers) {
+        line.format($" {n}")!;
+    }
+    Console.writeLine(line.view().trim());
+}
+
+fn main() {
+    var v = Vector<i32>.create();
+    v.push(3)!;
+    v.push(4)!;
+    let d: borrow dyn Size = borrow v;
+    say([v.size(), measure(v), Size.size(v), d.size(), v.twice(), both(v, 1)][..]);
+    let held = Held<Vector<i32>> { held: v };
+    Console.writeLine(held.held.size());
+
+    var children = Vector<Node>.create();
+    children.push(Node { weight: 20, children: Vector<Node>.create() })!;
+    let node = Node { weight: 1, children: children };
+    Console.writeLine(node.size());
+
+    let some: i32? = Some(5);
+    let nothing: i32? = null;
+    let good: Result<i32, String> = Ok(2);
+    let bad: Result<i32, String> = Err(String.from("no")!);
+    say([some.size(), measure(nothing), good.size(), measure(bad)][..]);
+
+    let array = [1, 2, 3];
+    let square = [[1, 2], [3, 4]];
+    let e: borrow dyn Size = borrow array;
+    say([array.size(), measure(array), square.size(), e.size(), array.twice()][..]);
+
+    let stable = StableVector<bool>.create();
+    let slots = SlotMap<bool>.create();
+    say([stable.size(), measure(stable), slots.size(), measure(slots)][..]);
+    Console.writeLine(array[..].count());
+    Console.writeLine(counted(array[1..]));
+
+    let deep = made<Vector<Vector<i32?>>>()!;
+    let boxed: i32 = made<Box<i32>>()!;
+    let last: i32 = deep[1][1] ?? 0;
+    Console.writeLine(deep.length);
+    say([last, boxed, deep.size()][..]);
+}
+// expect-stdout: 107 107 107 107 214 108
+// expect-stdout: 107
+// expect-stdout: 221
+// expect-stdout: 1005 1 2 -7
+// expect-stdout: 206 206 610 206 412
+// expect-stdout: 300 300 400 400
+// expect-stdout: 3
+// expect-stdout: 2
+// expect-stdout: 2
+// expect-stdout: 5 5 4320

@@ -218,6 +218,7 @@ fn checkProgramWith(
         scopeAllocators: Vector<u32>.create(),
         environments: Vector<EnvironmentRecord>.create(),
         implementations: Vector<Implementation>.create(),
+        attaching: Vector<u32>.create(),
         implTemplates: Vector<ImplTemplate>.create(),
         implMethods: Vector<ImplMethod>.create(),
         lastImplMethod: Map<PairKey, u32>.create(),

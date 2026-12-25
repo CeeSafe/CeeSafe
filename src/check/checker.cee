@@ -176,6 +176,7 @@ struct Checker {
     scopeAllocators: Vector<u32>; // by site: Async.scopeIn's allocator type, or none (§40.5)
     environments: Vector<EnvironmentRecord>;
     implementations: Vector<Implementation>;
+    attaching: Vector<u32>;              // built-in types whose generic impls are being made (ADR 0449)
     implTemplates: Vector<ImplTemplate>; // generic impls (ADR 0054)
     implMethods: Vector<ImplMethod>;
     lastImplMethod: Map<PairKey, u32>;   // (type, name): the last of implMethods, or none

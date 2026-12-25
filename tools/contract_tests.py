@@ -312,6 +312,7 @@ def main():
             ("unassigned", py + [f"{HERE}/unassigned_fuzz.py", "--compiler", cee]),  # ADR 0446 §5
             ("instances", py + [f"{HERE}/instances_fuzz.py", "--compiler", cee]),  # ADR 0448 §6
             ("no links", py + [f"{HERE}/no_links_check.py", "--ceesafec", cee]),  # ADR 0299 §2.4, on Linux
+            ("built-in impls", py + [f"{HERE}/built_in_impls_fuzz.py", "--compiler", cee]),  # ADR 0449 §6
             ("cbind", py + [f"{HERE}/cbind_check.py", "--ceesafec", cee]),
             ("cbind zlib", py + [f"{HERE}/cbind_zlib_check.py", "--ceesafec", cee]),
             ("signing", py + [f"{HERE}/signing_check.py", "--ceesafec", cee]),

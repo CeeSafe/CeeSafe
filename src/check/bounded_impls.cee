@@ -355,13 +355,13 @@ fn attachBoundedFunctions(c: borrow mut Checker, index: u32, isEnum: bool) -> Re
                 c.hir.functions[function as usize].repeatsGeneric = checksABlock;
             }
             if (isEnum) {
-                c.implMethods.push(
+                pushImplMethod(
+                    c,
                     ImplMethod { typ: typ, name: id.symbol, function: function, interfaceEntry: none() },
                 )?;
             } else {
                 let definition = c.types.info(typ).structDef;
-                c.types.structs[definition as usize].functions.push(function)?;
-                c.types.structs[definition as usize].functionNames.push(id.symbol)?;
+                addStructFunction(c, definition, id.symbol, function)?;
             }
         }
     }

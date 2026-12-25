@@ -949,6 +949,9 @@ fn declarePackageNames(c: borrow mut Checker) -> Result<void, AllocError> {
                     imported.parts,
                     1,
                 ) as usize].symbol else none();
+                if (foundIn(c.firstImport, Word { value: file as u64 }) == none()) {
+                    c.firstImport.put(Word { value: file as u64 }, truncate<u32>(c.fileImports.length))?;
+                }
                 c.fileImports.push(FileImport { file: file, package: dependency, item: item })?;
                 if (c.front.ast.units[u].publicImports[k] && package != none()) {
                     c.reexports.push(Reexport {
@@ -1358,9 +1361,15 @@ fn visiblePackageItem(c: borrow Checker, package: u32, symbol: u32) -> Entity {
     // An import of the one item first: it settles its name over the whole-package imports (ADR 0364 §2.4).
     var pass: u32 = 0;
     while (pass < 2) {
-        for (imported in c.fileImports.view()) {
+        let first = foundIn(c.firstImport, Word { value: c.file as u64 });
+        let from = if (first == none()) c.fileImports.length else first as usize;
+        for (k in from..c.fileImports.length) {
+            let imported = c.fileImports[k];
+            if (imported.file != c.file) {
+                break;
+            }
             let wanted = if (pass == 0) imported.item == symbol else imported.item == none();
-            if (imported.file != c.file || !wanted) {
+            if (!wanted) {
                 continue;
             }
             let found = if (imported.item != none()) sharedOrPrivate(c, imported.package, symbol) else exportedEntity(

@@ -1,7 +1,7 @@
 # ADR 0444 — A faster `check`: repeated work removed, whole records used, then results kept per function
 
-- Status: **Proposed**, 2026-12-25. Phase 4, item 3 of `ASSURANCE_ROADMAP.md`. Nothing of it is in the compiler; the
-  figures marked "tried" come from a throwaway copy (§1.4).
+- Status: **Accepted** by the owner, 2026-12-25 ("I accept ADR 0444 as recommended"), with §4 answered as recommended.
+  Phase 4, item 3 of `ASSURANCE_ROADMAP.md`. The figures marked "tried" come from a throwaway copy (§1.4).
 - Scope: `src/check/`, `src/nir/`, `src/host/package_check.cee`, `record_cache.cee`; tooling.md §4.4 and §4.4.1.
   Extends ADR 0082 (stage D, interface records). No change to the language, to a diagnostic or to the C emitted.
 
@@ -148,3 +148,35 @@ less than half, it is not built.
 `sample <pid> 60 2` for the profiles, on a compiler built with `--cflag -g`. "Three lines that depend on Laravel" is a
 package with an empty `main`, Laravel by path, and Laravel's own `[patch]` table. The load of the computer was between 6
 and 50 during the runs.
+
+## 6. As built
+
+### 6.1 Stage A (2026-12-25)
+
+User CPU of a warm check, before and after, one after the other on a computer shared with other work:
+
+| Package | Before | After |
+|---|---|---|
+| Laravel port (944b43e) | 32.9 s | **10.0 s** |
+| `ceesafec` (348d9d3f) | 7.4 s | **2.1 s** |
+| `nats_core` | 5.3 s | **1.8 s** |
+| editor (`app`) | 4.5 s | **1.5 s** |
+| three lines that depend on Laravel | 22.6 s | 7.5 s |
+
+- More than §2.1 lists, each found by a profile or by the new test. The borrow check's liveness (`computeLiveness`)
+  finds what each statement does once, and keeps the positions' sets only when the blocks' are final; it was the
+  largest part left. Also indexed: impls by interface and type, a type's bound methods, a struct's member names, the
+  `@noncopy` declarations, and the locals a function assigns.
+- **Memory.** The try-out kept a state for every visit of a block, which explains its higher peak. States are now kept in
+  one block of words, once the analysis has settled. The peak footprint is the same for Laravel (1,722 MB); for `ceesafec`
+  it is 454 MB against 381, of which 46 MB or more are empty blocks that macOS's allocator keeps: the memory in use is
+  lower (350 MB against 402, by `vmmap`).
+- **The scaling test** compares a size with four times that, and allows 6 times the CPU: at twice the size the constant
+  part hid what is quadratic. Its shapes are calls through bounds, impls, functions of a struct, and imports; they take
+  3.9 to 4.2 times. The compiler before takes 9.5, 11.5 and 9.8 times for the first three. For imports it takes 5.5,
+  so that shape guards less. A function's own statements are not a shape: its states are bits per statement, so one
+  function of 80,000 statements takes 9 times one of 20,000 (0.4 s).
+- **One diagnostic changed**, against "no change to a diagnostic": N0405 looked for a guard at most 16 types deep, a limit
+  that an answer kept per type cannot have. It now finds one at any depth (`check-pass/refcell-await-deep.cee`).
+- **Checked:** the JSON reports of the 599 programs of `check-fail` and `check-pass`, and of Laravel, are byte for byte
+  those of the compiler before; so is the C of `ceesafec` (1,163,475 lines) and of the editor (775,680 lines).

@@ -9,14 +9,76 @@ struct MethodChoice {
     second: u32;
 }
 
+/// The last of `implMethods` for `typ` and `name`, or none; `earlierImplMethod` leads to the others.
+fn lastImplMethodOf(c: borrow Checker, typ: u32, name: u32) -> u32 =>
+    foundIn(c.lastImplMethod, pairKey(typ as u64, name as u64));
+
+/// The indexes in `implMethods` of the methods for `typ` and `name`, in order.
+fn implMethodsOf(c: borrow Checker, typ: u32, name: u32) -> Result<Vector<u32>, AllocError> {
+    var found = Vector<u32>.create();
+    var k = lastImplMethodOf(c, typ, name);
+    while (k != none()) {
+        found.push(k)?;
+        k = c.earlierImplMethod[k as usize];
+    }
+    var low: usize = 0;
+    while (low + low + 1 < found.length) {
+        let high = found.length - 1 - low;
+        let kept = found[low];
+        found[low] = found[high];
+        found[high] = kept;
+        low += 1;
+    }
+    return Ok(found);
+}
+
+fn pushImplMethod(c: borrow mut Checker, m: ImplMethod) -> Result<void, AllocError> {
+    let key = pairKey(m.typ as u64, m.name as u64);
+    c.earlierImplMethod.push(foundIn(c.lastImplMethod, key))?;
+    c.implMethods.push(m)?;
+    c.lastImplMethod.put(key, truncate<u32>(c.implMethods.length - 1))?;
+    return Ok();
+}
+
+/// Removes the methods from `length` on.
+fn truncateImplMethods(c: borrow mut Checker, length: usize) -> Result<void, AllocError> {
+    while (c.implMethods.length > length) {
+        let k = c.implMethods.length - 1;
+        let m = c.implMethods[k];
+        c.lastImplMethod.put(pairKey(m.typ as u64, m.name as u64), c.earlierImplMethod[k])?;
+        c.implMethods.truncate(k);
+        c.earlierImplMethod.truncate(k);
+    }
+    return Ok();
+}
+
+/// Adds a function named `name` to struct `definition`.
+fn addStructFunction(
+    c: borrow mut Checker,
+    definition: u32,
+    name: u32,
+    function: u32,
+) -> Result<void, AllocError> {
+    let key = pairKey(definition as u64, name as u64);
+    if (foundIn(c.structFunctionOf, key) == none()) {
+        let k = c.types.structs[definition as usize].functions.length;
+        c.structFunctionOf.put(key, truncate<u32>(k))?;
+    }
+    c.types.structs[definition as usize].functions.push(function)?;
+    return c.types.structs[definition as usize].functionNames.push(name);
+}
+
 /// The method named `name` that interface `interfaceEntry`'s impl gives `typ`, or none.
 fn implMethodIn(c: borrow Checker, typ: u32, name: u32, interfaceEntry: u32) -> u32 {
-    for (m in c.implMethods.view()) {
-        if (m.typ == typ && m.name == name && m.interfaceEntry == interfaceEntry) {
-            return m.function;
+    var found = none();
+    var k = lastImplMethodOf(c, typ, name);
+    while (k != none()) {
+        if (c.implMethods[k as usize].interfaceEntry == interfaceEntry) {
+            found = c.implMethods[k as usize].function;
         }
+        k = c.earlierImplMethod[k as usize];
     }
-    return none();
+    return found;
 }
 
 /// Is a call of `name` on a value of `typ` one of an interface's methods implemented for a view (ADR 0253 §2.2)? A
@@ -46,21 +108,28 @@ fn viewImplCall(c: borrow Checker, typ: u32, name: u32, general: bool, start: u3
 
 /// The method of `typ` named `name` declared by the function syntax `syntax` (an `@into` method), or none.
 fn implMethodWithSyntax(c: borrow Checker, typ: u32, name: u32, syntax: u32) -> u32 {
-    for (m in c.implMethods.view()) {
-        if (m.typ == typ && m.name == name && c.hir.functions[m.function as usize].syntax == syntax) {
-            return m.function;
+    var found = none();
+    var k = lastImplMethodOf(c, typ, name);
+    while (k != none()) {
+        let function = c.implMethods[k as usize].function;
+        if (c.hir.functions[function as usize].syntax == syntax) {
+            found = function;
         }
+        k = c.earlierImplMethod[k as usize];
     }
-    return none();
+    return found;
 }
 
 /// Would a method `name` of interface `interfaceEntry` clash with one `typ` has (N0228)? Only with one of no
 /// interface (an inherent block's or an enum's function) or of the same interface (ADR 0229 §2.1).
 fn clashingImplMethod(c: borrow Checker, typ: u32, name: u32, interfaceEntry: u32) -> bool {
-    for (m in c.implMethods.view()) {
-        if (m.typ == typ && m.name == name && (m.interfaceEntry == none() || m.interfaceEntry == interfaceEntry)) {
+    var k = lastImplMethodOf(c, typ, name);
+    while (k != none()) {
+        let entry = c.implMethods[k as usize].interfaceEntry;
+        if (entry == none() || entry == interfaceEntry) {
             return true;
         }
+        k = c.earlierImplMethod[k as usize];
     }
     return false;
 }
@@ -75,15 +144,15 @@ fn addImplMethod(
     interfaceEntry: u32,
 ) -> Result<void, AllocError> {
     c.hir.functions[function as usize].implInterface = interfaceEntry;
-    for (k in 0..c.implMethods.length) {
-        let m = c.implMethods[k];
+    for (k in implMethodsOf(c, typ, name)?.view()) {
+        let m = c.implMethods[k as usize];
         if (m.typ == typ && m.name == name && m.interfaceEntry != none() && m.interfaceEntry != interfaceEntry) {
             c.hir.functions[m.function as usize].sharedName = true;
             c.hir.functions[function as usize].sharedName = true;
             c.sharedNames += 1;
         }
     }
-    return c.implMethods.push(ImplMethod { typ: typ, name: name, function: function, interfaceEntry: interfaceEntry });
+    return pushImplMethod(c, ImplMethod { typ: typ, name: name, function: function, interfaceEntry: interfaceEntry });
 }
 
 /// `entry` and the interfaces it has as supertraits, at any depth, each once.
@@ -151,12 +220,7 @@ fn implMethodVisible(c: borrow Checker, m: ImplMethod) -> bool {
 
 /// The interface a bound gave the call whose method name is at `start` in `file`, in its generic version; or none.
 fn recordedInterface(c: borrow Checker, file: u32, start: u32) -> u32 {
-    for (b in c.boundCalls.view()) {
-        if (b.file == file && b.start == start) {
-            return b.interfaceEntry;
-        }
-    }
-    return none();
+    return foundIn(c.boundCalls, fileKey(file, start));
 }
 
 /// The interfaces (and their supertraits) that bound the type parameters the current environment maps to `typ`: in
@@ -216,10 +280,9 @@ fn chooseImplMethod(c: borrow mut Checker, typ: u32, name: u32, span: Span) -> R
         return Ok(MethodChoice { function: implMethodFor(c, typ, name), first: none(), second: none() });
     }
     var candidates = Vector<u32>.create(); // indexes in implMethods
-    for (k in 0..c.implMethods.length) {
-        if (c.implMethods[k].typ == typ && c.implMethods[k].name == name &&
-            !sameFunctionIn(c, candidates.view(), c.implMethods[k].function)) {
-            candidates.push(truncate<u32>(k))?; // an adopted method is one candidate (ADR 0349 §2.1)
+    for (k in implMethodsOf(c, typ, name)?.view()) {
+        if (!sameFunctionIn(c, candidates.view(), c.implMethods[k as usize].function)) {
+            candidates.push(k)?; // an adopted method is one candidate (ADR 0349 §2.1)
         }
     }
     if (candidates.length == 0) {

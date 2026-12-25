@@ -88,7 +88,7 @@ struct Effects {
     dropEffects: Vector<DropEffect>;   // by type
     round: u32;
     holdsAtomic: Vector<u32>; // by type: 0 unknown, 1 no (or being computed), 2 yes
-    holdsGuard: Vector<u32>;  // by type: 0 unknown, 1 no, 2 yes (localHoldsCellGuard)
+    holdsGuard: Vector<u32>;  // by type: 0, or guardNone, guardHeld (holdsCellGuard)
     origins: Vector<Origins>; // by NIR function
     current: u32;             // the NIR function being looked at, or none
     reported: Vector<EffectReport>;
@@ -256,18 +256,25 @@ fn assignedValues(
     locals: borrow mut Vector<u32>,
     values: borrow mut Vector<Vector<u32>>,
 ) -> Result<void, AllocError> {
+    var indexes = Vector<u32>.create(); // by local: its place in `locals`, or none
     for (block in n.functions[function as usize].blocks.view()) {
         for (s in block.statements.view()) {
             match (n.statements[s as usize]) {
                 NirStatement.Assign(target, value) => {
                     let p = n.places[target as usize];
-                    noteAssignment(locals, values, p.local, if (p.projections.count == 0) value else none())?;
+                    noteAssignment(
+                        mut indexes,
+                        locals,
+                        values,
+                        p.local,
+                        if (p.projections.count == 0) value else none(),
+                    )?;
                 }
                 NirStatement.Unpack(_, _, targets) => {
                     for (k in 0..targets.count) {
                         let target = n.at(targets, k);
                         if (target != none()) {
-                            noteAssignment(locals, values, target, none())?;
+                            noteAssignment(mut indexes, locals, values, target, none())?;
                         }
                     }
                 }
@@ -279,16 +286,17 @@ fn assignedValues(
 }
 
 fn noteAssignment(
+    indexes: borrow mut Vector<u32>,
     locals: borrow mut Vector<u32>,
     values: borrow mut Vector<Vector<u32>>,
     local: u32,
     value: u32,
 ) -> Result<void, AllocError> {
-    for (k in 0..locals.length) {
-        if (locals[k] == local) {
-            return values[k].push(value);
-        }
+    growTo(indexes, local as usize + 1, none())?;
+    if (indexes[local as usize] != none()) {
+        return values[indexes[local as usize] as usize].push(value);
     }
+    indexes[local as usize] = truncate<u32>(locals.length);
     locals.push(local)?;
     var list = Vector<u32>.create();
     list.push(value)?;
@@ -1713,7 +1721,7 @@ fn checkFunctionEffects(
     var anyGuard = false;
     if (isAsyncFunction(c, source) && !c.hir.functions[source as usize].library) {
         for (k in 0..localCount) {
-            let holds = localHoldsCellGuard(c, e, n.functions[function as usize].locals[k].typ)?;
+            let holds = holdsCellGuard(c, e, n.functions[function as usize].locals[k].typ)?;
             guards.push(holds)?;
             if (holds) {
                 anyGuard = true;
@@ -1910,66 +1918,89 @@ fn allocatorOperations(
 
 // ---- RefCell guards live across a suspension (ADR 0084 §2.6) ----
 
-/// holdsCellGuard for a local of this type, looked into once for each type: a walk of a large type meets the types in
-/// it again along every path, and an async function's locals are of few types.
-fn localHoldsCellGuard(c: borrow Checker, e: borrow mut Effects, typ: u32) -> Result<bool, AllocError> {
-    growTo(mut e.holdsGuard, c.types.types.length, 0)?;
-    if (e.holdsGuard[typ as usize] == 0) {
-        e.holdsGuard[typ as usize] = if (holdsCellGuard(c, typ, 0)) 2 else 1;
-    }
-    return Ok(e.holdsGuard[typ as usize] == 2);
-}
-
 /// Does a value of this type hold a lib/core `CellRef` or `CellRefMut` (a RefCell guard, type-system.md §41.3): the
 /// guard itself, or a struct (a closure's environment included), enum, optional, array, box, vector or slot map holding
 /// one? A guard reached only through a reference is held by the place the reference points to, a local of its own.
-fn holdsCellGuard(c: borrow Checker, typ: u32, depth: u32) -> bool {
-    if (depth > 16) {
-        return false;
+/// What a walk finds is kept for the types it met (Effects.holdsGuard), since large types share most of theirs.
+fn holdsCellGuard(c: borrow Checker, e: borrow mut Effects, typ: u32) -> Result<bool, AllocError> {
+    growTo(mut e.holdsGuard, c.types.types.length, 0)?;
+    if (e.holdsGuard[typ as usize] == 0) {
+        var met = Vector<u32>.create();
+        let holds = findsCellGuard(c, mut e.holdsGuard, typ, mut met)?;
+        // Without a guard, none of the types met holds one. With one, the walk ended there: it has marked the types
+        // on its way as holding it, and says nothing of the others, which may lead back to those.
+        for (other in met.view()) {
+            if (e.holdsGuard[other as usize] == guardAsked) {
+                e.holdsGuard[other as usize] = if (holds) 0 else guardNone;
+            }
+        }
     }
+    return Ok(e.holdsGuard[typ as usize] == guardHeld);
+}
+
+// What is known of a type: 0 is nothing.
+const guardNone: u32 = 1;
+const guardHeld: u32 = 2;
+const guardAsked: u32 = 3; // met by the walk under way
+
+fn findsCellGuard(
+    c: borrow Checker,
+    known: borrow mut Vector<u32>,
+    typ: u32,
+    met: borrow mut Vector<u32>,
+) -> Result<bool, AllocError> {
+    if (known[typ as usize] != 0) {
+        return Ok(known[typ as usize] == guardHeld);
+    }
+    known[typ as usize] = guardAsked;
+    met.push(typ)?;
     let info = c.types.info(typ);
+    var holds = false;
     if (c.types.is(typ, TypeKind.Struct)) {
         let definition = info.structDef;
         let file = c.types.structs[definition as usize].file;
         let name = c.typeName(typ);
-        if (file != none() && c.fileIsLibrary[file as usize] &&
+        holds = file != none() && c.fileIsLibrary[file as usize] &&
             ((name.length > 8 && sameText(name[0..8], "CellRef<")) ||
-                (name.length > 11 && sameText(name[0..11], "CellRefMut<")))) {
-            return true;
-        }
-        for (field in c.types.structs[definition as usize].fields.view()) {
-            if (holdsCellGuard(c, c.types.fields[field as usize].typ, depth + 1)) {
-                return true;
-            }
-        }
-        return false;
-    }
-    if (c.types.is(typ, TypeKind.Enum)) {
-        let definition = info.enumDef;
-        let option = c.types.enums[definition as usize].optionType;
-        if (option != none()) {
-            return holdsCellGuard(c, option, depth + 1);
-        }
-        for (variant in c.types.enums[definition as usize].variants.view()) {
-            for (field in c.types.variants[variant as usize].payload.view()) {
-                if (holdsCellGuard(c, c.types.fields[field as usize].typ, depth + 1)) {
-                    return true;
+                (name.length > 11 && sameText(name[0..11], "CellRefMut<")));
+        if (!holds) {
+            for (field in c.types.structs[definition as usize].fields.view()) {
+                if (findsCellGuard(c, known, c.types.fields[field as usize].typ, met)?) {
+                    holds = true;
+                    break;
                 }
             }
         }
-        return false;
+    } else if (c.types.is(typ, TypeKind.Enum)) {
+        let definition = info.enumDef;
+        let option = c.types.enums[definition as usize].optionType;
+        if (option != none()) {
+            holds = findsCellGuard(c, known, option, met)?;
+        } else {
+            for (variant in c.types.enums[definition as usize].variants.view()) {
+                for (field in c.types.variants[variant as usize].payload.view()) {
+                    if (!holds && findsCellGuard(c, known, c.types.fields[field as usize].typ, met)?) {
+                        holds = true;
+                    }
+                }
+            }
+        }
+    } else {
+        var inner = none();
+        if (c.types.is(typ, TypeKind.Array) || c.types.is(typ, TypeKind.SlotMap)) {
+            inner = info.element;
+        } else if (c.types.is(typ, TypeKind.Box)) {
+            inner = info.pointee;
+        } else if ((c.types.is(typ, TypeKind.Vector) || c.types.is(typ, TypeKind.StableVector)) &&
+            info.pointee != none()) {
+            inner = c.types.info(info.pointee).element; // the unsized [T]'s T
+        }
+        holds = inner != none() && findsCellGuard(c, known, inner, met)?;
     }
-    if (c.types.is(typ, TypeKind.Array) || c.types.is(typ, TypeKind.SlotMap)) {
-        return info.element != none() && holdsCellGuard(c, info.element, depth + 1);
+    if (holds) {
+        known[typ as usize] = guardHeld;
     }
-    if (c.types.is(typ, TypeKind.Box)) {
-        return info.pointee != none() && holdsCellGuard(c, info.pointee, depth + 1);
-    }
-    if ((c.types.is(typ, TypeKind.Vector) || c.types.is(typ, TypeKind.StableVector)) && info.pointee != none()) {
-        let element = c.types.info(info.pointee).element; // the unsized [T]'s T
-        return element != none() && holdsCellGuard(c, element, depth + 1);
-    }
-    return false;
+    return Ok(holds);
 }
 
 /// N0405, a warning: statement `s` may suspend the task while a guard local is live, so another task resumed meanwhile

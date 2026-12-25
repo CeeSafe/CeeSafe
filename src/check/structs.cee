@@ -253,13 +253,8 @@ fn findField(c: borrow Checker, definition: u32, name: u32) -> u32 {
 
 /// The function named `name` of a struct definition, or none (Functions.TryGetValue).
 fn findStructFunction(c: borrow Checker, definition: u32, name: u32) -> u32 {
-    let d = borrow c.types.structs[definition as usize];
-    for (k in 0..d.functionNames.length) {
-        if (d.functionNames[k] == name) {
-            return d.functions[k];
-        }
-    }
-    return none();
+    let k = foundIn(c.structFunctionOf, pairKey(definition as u64, name as u64));
+    return if (k == none()) none() else c.types.structs[definition as usize].functions[k as usize];
 }
 
 /// Field and payload types: N0246 for a region value or pool box, N0270 for another scoped type without a region.
@@ -338,10 +333,10 @@ fn resolveStructPart(c: borrow mut Checker, index: u32, fields: bool, functions:
     let savedDepth = c.typeDepth;
     c.typeDepth = 0;
     let firstFunction = c.hir.functions.length;
-    var memberNames = Vector<u32>.create();
+    var memberNames = Map<Word, bool>.create();
     if (!fields) {
         for (f in c.types.structs[definition as usize].fields.view()) {
-            memberNames.push(c.types.fields[f as usize].name)?; // resolved when the instance was made
+            memberNames.put(Word { value: c.types.fields[f as usize].name as u64 }, true)?; // resolved when the instance was made
         }
     }
     var unionFirsts = Vector<u32>.create(); // a union's first member: its AST field, then its field (ADR 0041 §3.2)
@@ -372,7 +367,7 @@ fn resolveStructPart(c: borrow mut Checker, index: u32, fields: bool, functions:
         }
         let typ = checkMemberType(c, resolved, typeSpan, "a struct field", "struct", declarationName, hasRegions)?;
         let id = c.front.ast.idents[field.name as usize];
-        if (containsSymbol(memberNames, id.symbol)) {
+        if (memberNames.find(Word { value: id.symbol as u64 }) != null) {
             var message = Vector<u8>.create();
             appendQuotedType(mut message, c, entry.typ)?;
             appendText(mut message, " already has a member named ")?;
@@ -380,7 +375,7 @@ fn resolveStructPart(c: borrow mut Checker, index: u32, fields: bool, functions:
             c.error(duplicateMember(), id.start, id.end, message)?;
             continue;
         }
-        memberNames.push(id.symbol)?;
+        memberNames.put(Word { value: id.symbol as u64 }, true)?;
         let added = addField(c, definition, id.symbol, typ, id.start, id.end)?;
         if (field.unionGroup != none()) {
             var group = added;
@@ -445,10 +440,8 @@ fn resolveStructPart(c: borrow mut Checker, index: u32, fields: bool, functions:
             c.setFile(fileToSet);
         }
         let id = c.front.ast.idents[c.front.ast.functions[f as usize].name as usize];
-        let repeated = containsSymbol(memberNames, id.symbol);
-        if (!repeated) {
-            memberNames.push(id.symbol)?;
-        }
+        let repeated = memberNames.find(Word { value: id.symbol as u64 }) != null;
+        memberNames.put(Word { value: id.symbol as u64 }, true)?;
         if (repeated || implMethodFor(c, entry.typ, id.symbol) != none()) {
             var message = Vector<u8>.create();
             appendQuotedType(mut message, c, entry.typ)?;
@@ -493,8 +486,7 @@ fn resolveStructPart(c: borrow mut Checker, index: u32, fields: bool, functions:
         } else {
             function = declareFunctionIn(c, f, entry.typ, entry.environment)?;
         }
-        c.types.structs[definition as usize].functions.push(function)?;
-        c.types.structs[definition as usize].functionNames.push(id.symbol)?;
+        addStructFunction(c, definition, id.symbol, function)?;
     }
     markInstanceRepeats(c, entry.typ, firstFunction);
     c.typeDepth = savedDepth;

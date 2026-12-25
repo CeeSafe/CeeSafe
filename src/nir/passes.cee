@@ -109,7 +109,11 @@ fn analyzeProgram(c: borrow mut Checker) -> Result<NirProgram, AllocError> {
     for (k in order.view()) {
         let source = n.functions[k].source;
         let unchecked = (source as usize) < c.uncheckedLibrary.length && c.uncheckedLibrary[source as usize];
-        if (!functionIsInstantiation(c, source) && !unchecked) {
+        // A body of a package taken from its record passed these checks when the record was made: it is here for what
+        // dependents compile of it (keepsBody, ADR 0444 §2.1).
+        let file = c.hir.functions[source as usize].file;
+        let proved = file != none() && (file as usize) < c.fileFromRecord.length && c.fileFromRecord[file as usize];
+        if (!functionIsInstantiation(c, source) && !unchecked && !proved) {
             checkInPlace(c, n, truncate<u32>(k))?;
             let before = c.front.diagnostics.items.length;
             checkMoves(c, n, truncate<u32>(k))?;

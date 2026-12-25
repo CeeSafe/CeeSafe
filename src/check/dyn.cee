@@ -47,10 +47,9 @@ fn recordAsyncValue(c: borrow mut Checker, function: u32, typ: u32) -> Result<vo
 /// holds, as a `dyn` call reaches its receiver's method, so it is marked a dyn method in slot 0.
 fn asyncFunctionCallMethod(c: borrow mut Checker, fnType: u32) -> Result<u32, AllocError> {
     let callSymbol = c.intern("call")?;
-    for (m in c.boundMethods.view()) {
-        if (m.typ == fnType && m.bound == none() && m.name == callSymbol) {
-            return Ok(m.function);
-        }
+    let known = unboundMethod(c, fnType, callSymbol);
+    if (known != none()) {
+        return Ok(known);
     }
     let d = c.types.info(fnType);
     let nameIdent = c.front.ast.addIdent(Ident { symbol: callSymbol, start: 0, end: 0, missing: false })?;
@@ -95,7 +94,7 @@ fn asyncFunctionCallMethod(c: borrow mut Checker, fnType: u32) -> Result<u32, Al
         let local = c.hir.addLocal(function, name, t, false, true, 0, 0)?;
         c.hir.functions[function as usize].parameters.push(local)?;
     }
-    c.boundMethods.push(BoundMethod { typ: fnType, bound: none(), name: callSymbol, function: function })?;
+    addBoundMethod(c, fnType, none(), callSymbol, function)?;
     return Ok(function);
 }
 
@@ -333,10 +332,9 @@ fn dynMethod(c: borrow mut Checker, dynType: u32, name: u32) -> Result<u32, Allo
     if (slot == none()) {
         return Ok(none());
     }
-    for (m in c.boundMethods.view()) {
-        if (m.typ == dynType && m.bound == none() && m.name == name) {
-            return Ok(m.function);
-        }
+    let known = unboundMethod(c, dynType, name);
+    if (known != none()) {
+        return Ok(known);
     }
     let member = members[slot as usize];
     let environment = boundEnvironment(c, member.bound)?;
@@ -354,7 +352,7 @@ fn dynMethod(c: borrow mut Checker, dynType: u32, name: u32) -> Result<u32, Allo
     c.hir.functions[function as usize].declaredEffects =
         if (attributes == none()) none() else c.effectAttributes[attributes as usize].declared;
     c.hir.functions[function as usize].neverPanics = declaredNeverPanics(c, signature);
-    c.boundMethods.push(BoundMethod { typ: dynType, bound: none(), name: name, function: function })?;
+    addBoundMethod(c, dynType, none(), name, function)?;
     return Ok(function);
 }
 
@@ -642,10 +640,9 @@ fn sameDyn(c: borrow Checker, a: u32, b: u32) -> bool {
 /// (ADR 0375 §2.2), whose calls are awaited through the table as an async interface method's (ADR 0036).
 fn dynFunctionMethod(c: borrow mut Checker, dynType: u32) -> Result<u32, AllocError> {
     let callSymbol = c.intern("call")?;
-    for (m in c.boundMethods.view()) {
-        if (m.typ == dynType && m.bound == none() && m.name == callSymbol) {
-            return Ok(m.function);
-        }
+    let known = unboundMethod(c, dynType, callSymbol);
+    if (known != none()) {
+        return Ok(known);
     }
     let d = c.types.info(dynType);
     let nameIdent = c.front.ast.addIdent(Ident { symbol: callSymbol, start: 0, end: 0, missing: false })?;
@@ -691,7 +688,7 @@ fn dynFunctionMethod(c: borrow mut Checker, dynType: u32) -> Result<u32, AllocEr
         let local = c.hir.addLocal(function, name, t, false, true, 0, 0)?;
         c.hir.functions[function as usize].parameters.push(local)?;
     }
-    c.boundMethods.push(BoundMethod { typ: dynType, bound: none(), name: callSymbol, function: function })?;
+    addBoundMethod(c, dynType, none(), callSymbol, function)?;
     return Ok(function);
 }
 

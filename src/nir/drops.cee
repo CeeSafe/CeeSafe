@@ -89,15 +89,15 @@ fn dropSequence(
     d: borrow MoveData,
     e: borrow mut Elaboration,
     node: u32,
-    state: borrow InitState,
+    state: Slice<u64>,
     span: Span,
     out: borrow mut Vector<u32>,
 ) -> Result<void, AllocError> {
     let typ = d.nodes[node as usize].typ;
-    if (!c.types.needsDrop(typ) || definitelyUninit(d, state, node)?) {
+    if (!c.types.needsDrop(typ) || definitelyUninit(d, state, node)) {
         return Ok();
     }
-    let isInit = definitelyInit(d, state, node)?;
+    let isInit = definitelyInit(d, state, node);
     if (d.nodes[node as usize].isBoxAllocation) {
         // Only reached for a partially moved box: its contents were handled by the sibling (§18.3).
         let place = movePathPlace(n, d, node)?;
@@ -222,6 +222,7 @@ fn flagUpdates(
 /// Elaborates the drops of `n.functions[function]` (Elaborate).
 fn elaborateDrops(c: borrow Checker, n: borrow mut NirProgram, function: u32) -> Result<void, AllocError> {
     let d = analyzeMoves(c, n, n.functions[function as usize])?;
+    var afterValue = InitState.create(leafCount(d))?;
     var e = Elaboration { function: function, flags: Vector<DropFlag>.create() };
     // Pass 1: decide what each drop point destroys (this may allocate drop flags).
     var edits = Vector<DropEdit>.create();
@@ -242,7 +243,7 @@ fn elaborateDrops(c: borrow Checker, n: borrow mut NirProgram, function: u32) ->
                         let root = d.roots[local as usize];
                         let node = if (onceEnvironment) d.nodes[root as usize].children[0] else root;
                         var drops = Vector<u32>.create();
-                        dropSequence(c, n, d, mut e, node, d.before[position][i], span, mut drops)?;
+                        dropSequence(c, n, d, mut e, node, stateBefore(d, position, i), span, mut drops)?;
                         edits.push(
                             DropEdit {
                                 block: truncate<u32>(position),
@@ -262,7 +263,7 @@ fn elaborateDrops(c: borrow Checker, n: borrow mut NirProgram, function: u32) ->
                         n.functions[function as usize].locals,
                         target,
                     )) {
-                        var afterValue = d.before[position][i].clone()?;
+                        afterValue.load(stateBefore(d, position, i));
                         applyMoves(c, n, n.functions[function as usize].locals, d, value, mut afterValue)?;
                         var drops = Vector<u32>.create();
                         if (!isMovePath(c, n, n.functions[function as usize].locals, target)) {
@@ -270,7 +271,7 @@ fn elaborateDrops(c: borrow Checker, n: borrow mut NirProgram, function: u32) ->
                             drops.push(addStatement(n, NirStatement.Drop(target, none()), span)?)?;
                         } else {
                             let path = pathFor(c, n, d, target);
-                            dropSequence(c, n, d, mut e, path, afterValue, span, mut drops)?;
+                            dropSequence(c, n, d, mut e, path, afterValue.words.view(), span, mut drops)?;
                         }
                         if (drops.length > 0) {
                             let temp = addFunctionLocal(n, function, targetType)?;

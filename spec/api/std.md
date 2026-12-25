@@ -11378,6 +11378,18 @@ public fn setTitle(borrow mut this, title: StringView)
 Sets the title.
 Safety: the runtime reads the title's bytes during the call only.
 
+### Window.setDarkMode
+
+```ceesafe
+public fn setDarkMode(borrow mut this, dark: bool)
+```
+
+Says that the program's content is dark, or light (ADR 0445), so that what Android draws over it can be read:
+light icons in the status and navigation bars over a dark content, dark ones over a light one. Until the first
+call the activity's theme decides. Elsewhere, and in a scripted window, it does nothing: iOS chooses its status
+bar's icons by what is under them. A program calls it when its theme changes; the same value again costs nothing.
+Safety: the runtime only sets a value.
+
 ### Window.programTitleBar
 
 ```ceesafe

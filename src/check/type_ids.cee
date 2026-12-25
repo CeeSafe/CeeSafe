@@ -187,7 +187,7 @@ fn declareAnyBlanket(
     c.anyTemplate = truncate<u32>(c.implTemplates.length - 1);
     let methodsBefore = c.implMethods.length;
     implementFor(c, item, forType, bound, implEnvironment, true)?;
-    c.implMethods.truncate(methodsBefore);
+    truncateImplMethods(c, methodsBefore)?;
     return Ok();
 }
 

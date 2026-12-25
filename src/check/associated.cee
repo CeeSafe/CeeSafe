@@ -590,6 +590,6 @@ fn boundConstant(c: borrow mut Checker, typ: u32, name: u32, span: Span) -> Resu
     let library = isLibraryFile(c);
     let function = c.hir.addFunction(name, typ, constantType, c.file, syntax, library, false)?;
     c.setFile(savedFile);
-    c.boundConstants.push(BoundMethod { typ: typ, bound: bound, name: name, function: function })?;
+    c.boundConstants.push(BoundMethod { typ: typ, bound: bound, name: name, function: function, earlier: none() })?;
     return Ok(function);
 }

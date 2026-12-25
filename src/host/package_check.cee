@@ -64,7 +64,7 @@ struct PackageRun {
     testsChecked: Vector<bool>;         // by package index: its tests are in this check
     effectsRecorded: bool;              // the effect checker ran: what follows holds what it found
     recorded: Vector<bool>;             // by position: its record can be made from this check
-    opaque: Vector<bool>;               // by position: its record would be opaque (madeOpaque, an `embed`)
+    embeds: Vector<EmbedUse>;           // what the packages' `embed`s read, each with its position
     functions: Vector<RecordedEffects>; // the recorded packages' functions, each with its position
     spans: Vector<Vector<Span>>;        // by source: the bodies dependents skip (recordedShapes)
     record: InterfaceRecord;            // the package's own record (dependency mode), once `hasRecord`
@@ -82,6 +82,7 @@ fn blankRecord() -> InterfaceRecord => InterfaceRecord {
     phase: 0,
     opaque: false,
     interfaceHash: Vector<u8>.create(),
+    embeds: Vector<EmbedUse>.create(),
     functions: Vector<RecordedEffects>.create(),
 };
 
@@ -96,12 +97,27 @@ fn copyRecord(r: borrow InterfaceRecord) -> Result<InterfaceRecord, AllocError> 
         phase: r.phase,
         opaque: r.opaque,
         interfaceHash: copyBytes(r.interfaceHash.view())?,
+        embeds: Vector<EmbedUse>.create(),
         functions: Vector<RecordedEffects>.create(),
     };
+    for (e in r.embeds.view()) {
+        copy.embeds.push(copyEmbedUse(e)?)?;
+    }
     for (f in r.functions.view()) {
         copy.functions.push(copyRecordedEffects(f, f.package)?)?;
     }
     return Ok(copy);
+}
+
+fn copyEmbedUse(e: borrow EmbedUse) -> Result<EmbedUse, AllocError> {
+    return Ok(
+        EmbedUse {
+            package: 0,
+            path: copyBytes(e.path.view())?,
+            written: copyBytes(e.written.view())?,
+            digest: copyBytes(e.digest.view())?,
+        },
+    );
 }
 
 fn copyRecordedEffects(f: borrow RecordedEffects, package: u32) -> Result<RecordedEffects, AllocError> {
@@ -109,6 +125,7 @@ fn copyRecordedEffects(f: borrow RecordedEffects, package: u32) -> Result<Record
         package: package,
         path: copyBytes(f.path.view())?,
         offset: f.offset,
+        kept: f.kept,
         effects: f.effects,
         chains: Vector<RecordedChain>.create(),
     };
@@ -613,7 +630,7 @@ fn checkPackageRun(
         testsChecked: Vector<bool>.create(),
         effectsRecorded: false,
         recorded: Vector<bool>.create(),
-        opaque: Vector<bool>.create(),
+        embeds: Vector<EmbedUse>.create(),
         functions: Vector<RecordedEffects>.create(),
         spans: Vector<Vector<Span>>.create(),
         record: blankRecord(),
@@ -758,7 +775,6 @@ fn checkPackageRun(
         for (position in 0..members.length) {
             let m = members[position];
             run.recorded.push(recordWanted[m] && (position == 0 || !useRecord[m]))!;
-            run.opaque.push(false)!;
         }
         run.diagnostics = front.diagnostics;
         run.sources = sources;
@@ -809,7 +825,6 @@ fn checkPackageRun(
         let wanted = recordWanted[members[position]];
         let live = position >= fromRecords.length || !fromRecords[position];
         run.recorded.push(wanted && live)!;
-        run.opaque.push(position < checker.opaquePackages.length && checker.opaquePackages[position])!;
     }
     run.effectsRecorded = checker.effectsRecorded;
     if (recording && checker.effectsRecorded) {
@@ -822,6 +837,7 @@ fn checkPackageRun(
             run.functions.push(reversed.pop()!)!;
         }
     }
+    run.embeds = checker.embedUses;
     run.diagnostics = checker.front.diagnostics;
     run.sources = sources;
     finishRun(mut run, options, dependencyMode, allTests);
@@ -1022,12 +1038,30 @@ fn lookUpRecords(
                 null => { continue; }
             };
             match (lookUpRecord(cache, data.packages[m].info.name.view(), key.view(), profile.view())?) {
-                Some(r) => { records[m] = r; }
+                Some(r) => {
+                    if (embedsHold(data.packages[m].info, r)?) {
+                        records[m] = r;
+                    }
+                }
                 null => {}
             }
         }
     }
     return Ok();
+}
+
+/// Whether every file the package's `embed`s read when `record` was made still reads the same (ADR 0444 §2.2): what a
+/// record says rests on them as on the sources, which its key holds.
+fn embedsHold(package: borrow PackageInfo, record: borrow InterfaceRecord) -> Result<bool, AllocError> {
+    for (e in record.embeds.view()) {
+        let source = joinPath(package.directory.view(), e.path.view())?;
+        let absolute = absolutePath(source.view());
+        let read = readPackageEmbed(package, absolute.view(), e.written.view())?;
+        if (!sameBytes(embedDigest(read)?.view(), e.digest.view())) {
+            return Ok(false);
+        }
+    }
+    return Ok(true);
 }
 
 /// Makes the records `run` can give, level by level, and stores them: of each package checked there in full that
@@ -1067,7 +1101,12 @@ fn makeRecords(
             record.package = copyBytes(data.packages[member].info.name.view())?;
             record.banner = copyBytes(compilerBanner().bytes())?;
             record.profile = profileText(options)?;
-            record.opaque = run.opaque[position] || !run.effectsRecorded;
+            record.opaque = !run.effectsRecorded;
+            for (e in run.embeds.view()) {
+                if (e.package as usize == position) {
+                    record.embeds.push(copyEmbedUse(e)?)?;
+                }
+            }
             if (ownRecord) {
                 record.errors = run.errors;
                 record.warnings = run.warnings;

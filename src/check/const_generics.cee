@@ -216,7 +216,7 @@ fn constAccessor(c: borrow mut Checker, typ: u32, symbol: u32, span: Span) -> Re
     let syntax = truncate<u32>(c.front.ast.functions.length - 1);
     let library = isLibraryFile(c);
     let function = c.hir.addFunction(symbol, typ, valueType, c.file, syntax, library, false)?;
-    c.boundConstants.push(BoundMethod { typ: typ, bound: none(), name: symbol, function: function })?;
+    c.boundConstants.push(BoundMethod { typ: typ, bound: none(), name: symbol, function: function, earlier: none() })?;
     return Ok(function);
 }
 

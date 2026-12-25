@@ -284,7 +284,7 @@ fn findMoveSite(
     path: u32,
 ) -> Result<Span, AllocError> {
     let nowhere = Span { start: none(), end: none() };
-    if (!anyMaybeMoved(d, d.before[m.position][m.index], path)?) {
+    if (!anyMaybeMoved(d, stateBefore(d, m.position, m.index), path)) {
         return Ok(nowhere);
     }
     let blockCount = n.functions[m.function as usize].blocks.length;
@@ -321,7 +321,7 @@ fn findMoveSite(
             }
             if (leads) {
                 let count = n.functions[m.function as usize].blocks[q].statements.length;
-                if (anyMaybeMoved(d, d.before[q][count], path)?) {
+                if (anyMaybeMoved(d, stateBefore(d, q, count), path)) {
                     visited[q] = true;
                     pendingBlocks.push(q)?;
                     pendingIndexes.push(count)?;
@@ -459,7 +459,7 @@ fn checkUse(
     d: borrow MoveData,
     place: u32,
     isMove: bool,
-    state: borrow InitState,
+    state: Slice<u64>,
     span: Span,
 ) -> Result<void, AllocError> {
     let locals = borrow n.functions[m.function as usize].locals;
@@ -472,7 +472,7 @@ fn checkUse(
     let path = pathFor(c, n, d, place);
     // The local of an `old(…)` is set under the condition its uses are under, before every one (ADR 0440 §2.1).
     let isOld = locals[local as usize].name != none() && sameText(c.name(locals[local as usize].name), oldLocalName());
-    if (!isOld && !definitelyInit(d, state, path)?) {
+    if (!isOld && !definitelyInit(d, state, path)) {
         var what = Vector<u8>.create();
         if (hasDeref && !isOnceEnvironmentLocal(c, locals, local)) {
             describeNode(c, n, m, d, path, mut what)?;
@@ -482,7 +482,7 @@ fn checkUse(
         var message = Vector<u8>.create();
         appendText(mut message, "'")?;
         appendBytes(mut message, what.view())?;
-        if (anyMaybeMoved(d, state, path)?) {
+        if (anyMaybeMoved(d, state, path)) {
             appendText(mut message, "' is used here after it was moved (on at least one path)")?;
             return movedError(c, n, m, d, local, path, span, message);
         }
@@ -612,7 +612,7 @@ fn checkWrite(
     m: borrow mut MoveCheck,
     d: borrow MoveData,
     target: u32,
-    state: borrow InitState,
+    state: Slice<u64>,
     span: Span,
 ) -> Result<void, AllocError> {
     let locals = borrow n.functions[m.function as usize].locals;
@@ -620,7 +620,7 @@ fn checkWrite(
     if (!isMovePath(c, n, locals, target)) {
         // As CheckUse: the value that holds the reference or the elements written through must be initialised.
         let root = pathFor(c, n, d, target);
-        if (!definitelyInit(d, state, root)?) {
+        if (!definitelyInit(d, state, root)) {
             var message = Vector<u8>.create();
             appendText(mut message, "'")?;
             if (isOnceEnvironmentLocal(c, locals, local)) {
@@ -628,7 +628,7 @@ fn checkWrite(
             } else {
                 describeNode(c, n, m, d, root, mut message)?;
             }
-            if (anyMaybeMoved(d, state, root)?) {
+            if (anyMaybeMoved(d, state, root)) {
                 appendText(mut message, "' is used here after it was moved (on at least one path)")?;
                 return movedError(c, n, m, d, local, root, span, message);
             }
@@ -669,12 +669,12 @@ fn checkWrite(
             continue;
         }
         let i = d.nodes[leaf as usize].leafIndex;
-        if (InitState.bit(state.maybeUninit, i)) {
+        if (stateBit(state, maybeUninit, i)) {
             anyUninit = true;
-            if (InitState.bit(state.maybeMoved, i)) {
+            if (stateBit(state, maybeMoved, i)) {
                 moved = true;
             }
-            if (InitState.bit(state.maybeNeverAssigned, i)) {
+            if (stateBit(state, maybeNeverAssigned, i)) {
                 neverAssigned = true;
             }
             // The allocation of a box the write goes through: the box was moved, and its contents went with it.
@@ -731,7 +731,7 @@ fn checkMoveRvalue(
     m: borrow mut MoveCheck,
     d: borrow MoveData,
     rvalue: u32,
-    state: borrow InitState,
+    state: Slice<u64>,
     span: Span,
 ) -> Result<void, AllocError> {
     match (n.rvalues[rvalue as usize]) {
@@ -741,17 +741,18 @@ fn checkMoveRvalue(
         NirRvalue.Slice(_, base, _, _) => { checkUse(c, n, m, d, base, false, state, span)?; }
         _ => {}
     }
-    var running = state.clone()?;
+    var running = InitState.create(leafCount(d))?;
+    running.load(state);
     var operands = Vector<u32>.create();
     rvalueOperands(n, rvalue, mut operands)?;
     for (o in operands.view()) {
         match (n.operands[o as usize]) {
             NirOperand.Place(place, isMove) => {
-                checkUse(c, n, m, d, place, isMove, running, span)?;
+                checkUse(c, n, m, d, place, isMove, running.words.view(), span)?;
                 if (isMove) {
                     let moved = movedPath(c, n, n.functions[m.function as usize].locals, d, place);
                     if (moved != none()) {
-                        uninitialize(d, mut running, moved, true)?;
+                        uninitialize(d, mut running, moved, true);
                     }
                 }
             }
@@ -770,6 +771,7 @@ fn checkMoves(c: borrow mut Checker, n: borrow NirProgram, function: u32) -> Res
         position: 0,
         index: 0,
     };
+    var state = InitState.create(leafCount(d))?;
     let blockCount = n.functions[function as usize].blocks.length;
     for (position in 0..blockCount) {
         let statementCount = n.functions[function as usize].blocks[position].statements.length;
@@ -778,15 +780,17 @@ fn checkMoves(c: borrow mut Checker, n: borrow NirProgram, function: u32) -> Res
             let span = n.statementSpans[s as usize];
             m.position = position;
             m.index = i;
-            var state = d.before[position][i].clone()?;
+            state.load(stateBefore(d, position, i));
             match (n.statements[s as usize]) {
                 NirStatement.Assign(target, value) => {
-                    checkMoveRvalue(c, n, mut m, d, value, state, span)?;
+                    checkMoveRvalue(c, n, mut m, d, value, state.words.view(), span)?;
                     applyMoves(c, n, n.functions[function as usize].locals, d, value, mut state)?;
-                    checkWrite(c, n, mut m, d, target, state, span)?;
+                    checkWrite(c, n, mut m, d, target, state.words.view(), span)?;
                 }
-                NirStatement.Eval(value) => { checkMoveRvalue(c, n, mut m, d, value, state, span)?; }
-                NirStatement.Unpack(source, _, _) => { checkUse(c, n, mut m, d, source, true, state, span)?; }
+                NirStatement.Eval(value) => { checkMoveRvalue(c, n, mut m, d, value, state.words.view(), span)?; }
+                NirStatement.Unpack(source, _, _) => {
+                    checkUse(c, n, mut m, d, source, true, state.words.view(), span)?;
+                }
                 _ => {}
             }
         }
@@ -804,7 +808,7 @@ fn checkMoves(c: borrow mut Checker, n: borrow NirProgram, function: u32) -> Res
                     let span = n.terminatorSpans[terminator as usize];
                     m.position = position;
                     m.index = statementCount;
-                    checkUse(c, n, mut m, d, place, isMove, d.before[position][statementCount], span)?;
+                    checkUse(c, n, mut m, d, place, isMove, stateBefore(d, position, statementCount), span)?;
                 }
                 _ => {}
             }

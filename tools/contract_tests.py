@@ -35,8 +35,8 @@
   (tools/never_panics_check.py, ADR 0439), random programs whose removed checks must not be able to fail
   (tools/facts_fuzz.py, ADR 0441), calls accepted by random `requires` run with the clauses checked
   (tools/clauses_fuzz.py, ADR 0440), values of `@linear` types in accepted random programs, none of them dropped
-  (tools/linear_fuzz.py, ADR 0443), and the libraries' `@neverPanics` C functions against the runtime's C
-  (tools/runtime_panics_check.py).
+  (tools/linear_fuzz.py, ADR 0443), the libraries' `@neverPanics` C functions against the runtime's C
+  (tools/runtime_panics_check.py), and the time of a check at two sizes (tools/check_scaling.py, ADR 0444).
 - `extern "C"` blocks generated from C headers, by `ceesafec cbind` and by its oracle tools/cbind.py
   (tools/cbind_check.py; ADR 0095, ADR 0127), and a binding of the system's zlib written afresh, built and run against
   Python's zlib (tools/cbind_zlib_check.py; skipped without clang or zlib.h).
@@ -305,6 +305,7 @@ def main():
             ("never panics", py + [f"{HERE}/never_panics_check.py", "--compiler", cee]),
             ("facts", py + [f"{HERE}/facts_fuzz.py", "--compiler", cee]),  # ADR 0441 §5
             ("clauses", py + [f"{HERE}/clauses_fuzz.py", "--compiler", cee]),  # ADR 0440 §2.5
+            ("scaling", py + [f"{HERE}/check_scaling.py", "--compiler", cee]),  # ADR 0444 §2.1
             ("linear", py + [f"{HERE}/linear_fuzz.py", "--compiler", cee]),  # ADR 0443 §6
             ("cbind", py + [f"{HERE}/cbind_check.py", "--ceesafec", cee]),
             ("cbind zlib", py + [f"{HERE}/cbind_zlib_check.py", "--ceesafec", cee]),

@@ -234,7 +234,7 @@ there".
    method in its Phase 2).
    **State, 2026-12-25:** ADR 0444, accepted. Built: repeated work removed (stage A, Laravel's check from 33 s to 10 s of
    CPU), and records that hold for packages that embed files (stage B, an application on Laravel from 23 s to under 5 s).
-   Results kept per function (stage C) would save at most about half of what is left (§6.3): not built.
+   Results kept per function (stage C) would save at most about half of what is left (§6.3): dropped.
 
 ## Not taken
 

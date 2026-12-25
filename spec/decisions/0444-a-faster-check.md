@@ -1,6 +1,7 @@
 # ADR 0444 — A faster `check`: repeated work removed, whole records used, then results kept per function
 
 - Status: **Accepted** by the owner, 2026-12-25 ("I accept ADR 0444 as recommended"), with §4 answered as recommended.
+  Stages A and B are built (§6); stage C is dropped (§6.3).
   Phase 4, item 3 of `ASSURANCE_ROADMAP.md`. The figures marked "tried" come from a throwaway copy (§1.4).
 - Scope: `src/check/`, `src/nir/`, `src/host/package_check.cee`, `record_cache.cee`; tooling.md §4.4 and §4.4.1.
   Extends ADR 0082 (stage D, interface records). No change to the language, to a diagnostic or to the C emitted.
@@ -205,4 +206,5 @@ mark ignored. Laravel's record names 21 of its 4,673 recorded bodies as checked 
 
 The best stage C could do for Laravel is what its dependents already get: its bodies skipped and its declarations kept.
 That is 4.4 s of the 10.0 s, a saving of 55% before any cost of reading and writing the entries, and only for an edit
-inside one body. By §2.3's rule (at least half), it is at the line at best. It is not built; the owner decides.
+inside one body. By §2.3's rule (at least half), it is at the line at best. **Dropped** by the owner,
+2026-12-25.

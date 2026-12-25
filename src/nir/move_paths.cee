@@ -15,85 +15,73 @@ struct MovePathNode {
     leafIndex: u32; // a leaf's bit, or none for inner nodes
 }
 
-/// Init state at a program point (InitState): three sets of leaves, all "maybe", joined by union.
+// The sets of an init state.
+const maybeInit: usize = 0;
+const maybeUninit: usize = 1;
+const maybeMoved: usize = 2; // may be uninitialised because of a move (N0250 rather than N0212)
+// May never have been assigned on some path (ADR 0422): set where a leaf ends without a move (entry, StorageDead,
+// Drop), cleared by an assignment, left by a move. Not `maybeUninit && !maybeMoved`: a join of a path that never
+// assigned with one that assigned and moved sets both.
+const maybeNeverAssigned: usize = 3;
+
+/// Init state at a program point (InitState): four sets of leaves, all "maybe", joined by union. They are one block of
+/// words, one set after another, since a function has as many states as statements that change one (MoveData.states).
 struct InitState {
-    maybeInit: Vector<u64>;
-    maybeUninit: Vector<u64>;
-    maybeMoved: Vector<u64>; // may be uninitialised because of a move (N0250 rather than N0212)
-    // May never have been assigned on some path (ADR 0422): set where a leaf ends without a move (entry, StorageDead,
-    // Drop), cleared by an assignment, left by a move. Not `maybeUninit && !maybeMoved`: a join of a path that never
-    // assigned with one that assigned and moved sets both.
-    maybeNeverAssigned: Vector<u64>;
+    words: Vector<u64>;
+    changed: bool; // has `set` changed a bit since this was last false?
 
     fn create(leaves: u32) -> Result<InitState, AllocError> {
-        let words = (leaves as usize + 63) / 64;
-        var state = InitState {
-            maybeInit: Vector<u64>.create(),
-            maybeUninit: Vector<u64>.create(),
-            maybeMoved: Vector<u64>.create(),
-            maybeNeverAssigned: Vector<u64>.create(),
-        };
-        for (k in 0..words) {
-            state.maybeInit.push(0)?;
-            state.maybeUninit.push(0)?;
-            state.maybeMoved.push(0)?;
-            state.maybeNeverAssigned.push(0)?;
+        let length = (leaves as usize + 63) / 64 * 4;
+        var words = Vector<u64>.withCapacity(length)?;
+        for (k in 0..length) {
+            words.push(0)?;
         }
-        return Ok(state);
+        return Ok(InitState { words: words, changed: false });
     }
 
-    fn clone(borrow this) -> Result<InitState, AllocError> {
-        var copy = InitState {
-            maybeInit: Vector<u64>.create(),
-            maybeUninit: Vector<u64>.create(),
-            maybeMoved: Vector<u64>.create(),
-            maybeNeverAssigned: Vector<u64>.create(),
-        };
-        for (k in 0..this.maybeInit.length) {
-            copy.maybeInit.push(this.maybeInit[k])?;
-            copy.maybeUninit.push(this.maybeUninit[k])?;
-            copy.maybeMoved.push(this.maybeMoved[k])?;
-            copy.maybeNeverAssigned.push(this.maybeNeverAssigned[k])?;
-        }
-        return Ok(copy);
+    /// Makes this the state `from`, one of as many leaves.
+    fn load(borrow mut this, from: Slice<u64>) {
+        this.words[..].copyFrom(from);
+        this.changed = false;
     }
 
     /// Union with `other`; whether anything changed (JoinFrom).
     fn joinFrom(borrow mut this, other: borrow InitState) -> bool {
         var changed = false;
-        for (k in 0..this.maybeInit.length) {
-            let a = this.maybeInit[k] | other.maybeInit[k];
-            let b = this.maybeUninit[k] | other.maybeUninit[k];
-            let m = this.maybeMoved[k] | other.maybeMoved[k];
-            let never = this.maybeNeverAssigned[k] | other.maybeNeverAssigned[k];
-            if (a != this.maybeInit[k] || b != this.maybeUninit[k] || m != this.maybeMoved[k] ||
-                never != this.maybeNeverAssigned[k]) {
+        for (k in 0..this.words.length) {
+            let joined = this.words[k] | other.words[k];
+            if (joined != this.words[k]) {
+                this.words[k] = joined;
                 changed = true;
             }
-            this.maybeInit[k] = a;
-            this.maybeUninit[k] = b;
-            this.maybeMoved[k] = m;
-            this.maybeNeverAssigned[k] = never;
         }
         return changed;
     }
 
-    fn bit(words: borrow Vector<u64>, i: u32) -> bool => (words[(i / 64) as usize] >> ((i % 64) as u64)) & 1 == 1;
-
-    fn set(words: borrow mut Vector<u64>, i: u32, value: bool) {
+    fn set(borrow mut this, which: usize, i: u32, value: bool) {
         let mask = 1u64 << ((i % 64) as u64);
-        let k = (i / 64) as usize;
-        words[k] = if (value) words[k] | mask else words[k] & (0xFFFFFFFFFFFFFFFF ^ mask);
+        let k = this.words.length / 4 * which + (i / 64) as usize;
+        let word = if (value) this.words[k] | mask else this.words[k] & (0xFFFFFFFFFFFFFFFF ^ mask);
+        if (word != this.words[k]) {
+            this.words[k] = word;
+            this.changed = true;
+        }
     }
 }
+
+/// Is leaf `i` in the set `which` of a state?
+fn stateBit(state: Slice<u64>, which: usize, i: u32) -> bool =>
+    (state[state.length / 4 * which + (i / 64) as usize] >> ((i % 64) as u64)) & 1 == 1;
 
 /// Move paths and init states of one function (MoveData).
 struct MoveData {
     nodes: Vector<MovePathNode>;
-    roots: Vector<u32>;                // by local: its root node, for the locals there were when the analysis ran
-    leaves: Vector<u32>;               // by leaf index
-    blockOf: Vector<u32>;              // block id to its position in the function's blocks, or none
-    before: Vector<Vector<InitState>>; // by block position: the state before each statement, then before the terminator
+    roots: Vector<u32>;            // by local: its root node, for the locals there were when the analysis ran
+    leaves: Vector<u32>;           // by leaf index
+    blockOf: Vector<u32>;          // block id to its position in the function's blocks, or none
+    states: Vector<u64>;           // the words of every state `before` names, one after another
+    before: Vector<Vector<usize>>; // by block position: where in `states` the state before each statement is, and
+    // last the one before the terminator; equal states that follow share one
 }
 
 fn newMoveNode(d: borrow mut MoveData, local: u32, parent: u32, field: u32, typ: u32) -> Result<u32, AllocError> {
@@ -342,7 +330,8 @@ fn analyzeMoves(c: borrow Checker, n: borrow NirProgram, function: borrow NirFun
         roots: Vector<u32>.create(),
         leaves: Vector<u32>.create(),
         blockOf: Vector<u32>.create(),
-        before: Vector<Vector<InitState>>.create(),
+        states: Vector<u64>.create(),
+        before: Vector<Vector<usize>>.create(),
     };
     for (k in 0..function.locals.length) {
         let root = newMoveNode(mut d, truncate<u32>(k), none(), none(), function.locals[k].typ)?;
@@ -383,7 +372,7 @@ fn analyzeMoves(c: borrow Checker, n: borrow NirProgram, function: borrow NirFun
     }
     for (k in 0..function.blocks.length) {
         d.blockOf[function.blocks[k].id as usize] = truncate<u32>(k);
-        d.before.push(Vector<InitState>.create())?;
+        d.before.push(Vector<usize>.create())?;
     }
     computeInit(c, n, function, mut d)?;
     return Ok(d);
@@ -441,66 +430,79 @@ fn movedPath(
     return if (isPayloadOfLocal(n, place)) d.roots[n.places[place as usize].local as usize] else none();
 }
 
-fn initialize(d: borrow MoveData, state: borrow mut InitState, node: u32) -> Result<void, AllocError> {
-    var leaves = Vector<u32>.create();
-    moveLeaves(d, node, mut leaves)?;
-    for (leaf in leaves.view()) {
-        let i = d.nodes[leaf as usize].leafIndex;
-        InitState.set(mut state.maybeInit, i, true);
-        InitState.set(mut state.maybeUninit, i, false);
-        InitState.set(mut state.maybeMoved, i, false);
-        InitState.set(mut state.maybeNeverAssigned, i, false);
+fn initialize(d: borrow MoveData, state: borrow mut InitState, node: u32) {
+    if (!isLeafNode(d, node)) {
+        for (child in d.nodes[node as usize].children.view()) {
+            initialize(d, state, child);
+        }
+        return;
     }
-    return Ok();
+    let i = d.nodes[node as usize].leafIndex;
+    state.set(maybeInit, i, true);
+    state.set(maybeUninit, i, false);
+    state.set(maybeMoved, i, false);
+    state.set(maybeNeverAssigned, i, false);
 }
 
-fn uninitialize(d: borrow MoveData, state: borrow mut InitState, node: u32, moved: bool) -> Result<void, AllocError> {
-    var leaves = Vector<u32>.create();
-    moveLeaves(d, node, mut leaves)?;
-    for (leaf in leaves.view()) {
-        let i = d.nodes[leaf as usize].leafIndex;
-        InitState.set(mut state.maybeInit, i, false);
-        InitState.set(mut state.maybeUninit, i, true);
-        InitState.set(mut state.maybeMoved, i, moved);
-        if (!moved) {
-            InitState.set(mut state.maybeNeverAssigned, i, true);
+fn uninitialize(d: borrow MoveData, state: borrow mut InitState, node: u32, moved: bool) {
+    if (!isLeafNode(d, node)) {
+        for (child in d.nodes[node as usize].children.view()) {
+            uninitialize(d, state, child, moved);
         }
+        return;
     }
-    return Ok();
+    let i = d.nodes[node as usize].leafIndex;
+    state.set(maybeInit, i, false);
+    state.set(maybeUninit, i, true);
+    state.set(maybeMoved, i, moved);
+    if (!moved) {
+        state.set(maybeNeverAssigned, i, true);
+    }
 }
 
-fn definitelyInit(d: borrow MoveData, state: borrow InitState, node: u32) -> Result<bool, AllocError> {
-    var leaves = Vector<u32>.create();
-    moveLeaves(d, node, mut leaves)?;
-    for (leaf in leaves.view()) {
-        if (InitState.bit(state.maybeUninit, d.nodes[leaf as usize].leafIndex)) {
-            return Ok(false);
+/// Is any leaf under `node` in the set `which` of `state`?
+fn anyLeafIn(d: borrow MoveData, state: Slice<u64>, which: usize, node: u32) -> bool {
+    if (isLeafNode(d, node)) {
+        return stateBit(state, which, d.nodes[node as usize].leafIndex);
+    }
+    for (child in d.nodes[node as usize].children.view()) {
+        if (anyLeafIn(d, state, which, child)) {
+            return true;
         }
     }
-    return Ok(true);
+    return false;
 }
 
-fn definitelyUninit(d: borrow MoveData, state: borrow InitState, node: u32) -> Result<bool, AllocError> {
-    var leaves = Vector<u32>.create();
-    moveLeaves(d, node, mut leaves)?;
-    for (leaf in leaves.view()) {
-        if (InitState.bit(state.maybeInit, d.nodes[leaf as usize].leafIndex)) {
-            return Ok(false);
+fn definitelyInit(d: borrow MoveData, state: Slice<u64>, node: u32) -> bool =>
+    !anyLeafIn(d, state, maybeUninit, node);
+
+fn definitelyUninit(d: borrow MoveData, state: Slice<u64>, node: u32) -> bool => !anyLeafIn(d, state, maybeInit, node);
+
+fn anyMaybeMoved(d: borrow MoveData, state: Slice<u64>, node: u32) -> bool {
+    if (isLeafNode(d, node)) {
+        let i = d.nodes[node as usize].leafIndex;
+        return stateBit(state, maybeUninit, i) && stateBit(state, maybeMoved, i);
+    }
+    for (child in d.nodes[node as usize].children.view()) {
+        if (anyMaybeMoved(d, state, child)) {
+            return true;
         }
     }
-    return Ok(true);
+    return false;
 }
 
-fn anyMaybeMoved(d: borrow MoveData, state: borrow InitState, node: u32) -> Result<bool, AllocError> {
-    var leaves = Vector<u32>.create();
-    moveLeaves(d, node, mut leaves)?;
-    for (leaf in leaves.view()) {
-        let i = d.nodes[leaf as usize].leafIndex;
-        if (InitState.bit(state.maybeUninit, i) && InitState.bit(state.maybeMoved, i)) {
-            return Ok(true);
-        }
-    }
-    return Ok(false);
+/// The state before statement `index` of the block at `position`; at the statements' length, before its terminator.
+fn stateBefore(d: borrow MoveData, position: usize, index: usize) -> Slice<u64> {
+    let start = d.before[position][index];
+    return d.states[start..start + (d.leaves.length + 63) / 64 * 4];
+}
+
+/// Keeps `state` in `states`; returns where.
+fn keepState(d: borrow mut MoveData, state: borrow mut InitState) -> Result<usize, AllocError> {
+    let start = d.states.length;
+    d.states.extend(state.words.view())?;
+    state.changed = false;
+    return Ok(start);
 }
 
 /// The moves of an rvalue's operands (ApplyMoves).
@@ -517,7 +519,7 @@ fn applyMoves(
     for (place in places.view()) {
         let path = movedPath(c, n, locals, d, place);
         if (path != none()) {
-            uninitialize(d, state, path, true)?;
+            uninitialize(d, state, path, true);
         }
     }
     return Ok();
@@ -536,18 +538,18 @@ fn applyStatement(
         NirStatement.Assign(target, value) => {
             applyMoves(c, n, locals, d, value, state)?;
             if (isMovePath(c, n, locals, target)) {
-                initialize(d, state, pathFor(c, n, d, target))?;
+                initialize(d, state, pathFor(c, n, d, target));
             }
         }
         NirStatement.Eval(value) => { applyMoves(c, n, locals, d, value, state)?; }
-        NirStatement.StorageDead(local) => { uninitialize(d, state, d.roots[local as usize], false)?; }
-        NirStatement.Drop(place, _) => { uninitialize(d, state, pathFor(c, n, d, place), false)?; }
+        NirStatement.StorageDead(local) => { uninitialize(d, state, d.roots[local as usize], false); }
+        NirStatement.Drop(place, _) => { uninitialize(d, state, pathFor(c, n, d, place), false); }
         NirStatement.Unpack(source, _, targets) => {
-            uninitialize(d, state, d.roots[n.places[source as usize].local as usize], true)?;
+            uninitialize(d, state, d.roots[n.places[source as usize].local as usize], true);
             for (k in 0..targets.count) {
                 let target = n.at(targets, k);
                 if (target != none()) {
-                    initialize(d, state, d.roots[target as usize])?;
+                    initialize(d, state, d.roots[target as usize]);
                 }
             }
         }
@@ -567,16 +569,18 @@ fn computeInit(
     var entry = InitState.create(leafCount(d))?;
     for (k in 0..d.roots.length) {
         if (k < function.parameterCount as usize) {
-            initialize(d, mut entry, d.roots[k])?;
+            initialize(d, mut entry, d.roots[k]);
         } else {
-            uninitialize(d, mut entry, d.roots[k], false)?;
+            uninitialize(d, mut entry, d.roots[k], false);
         }
     }
     var blockIn = Vector<InitState>.create();
     var hasIn = Vector<bool>.create();
+    var distinct = Vector<usize>.create(); // by block: how many states its last visit went through
     for (k in 0..function.blocks.length) {
         blockIn.push(InitState.create(leafCount(d))?)?;
         hasIn.push(false)?;
+        distinct.push(1)?;
     }
     blockIn[0] = entry;
     hasIn[0] = true;
@@ -588,22 +592,25 @@ fn computeInit(
     }
     work.push(0)?;
     queued[0] = true;
+    var state = InitState.create(leafCount(d))?;
     while (head < work.length) {
         let position = work[head];
         head += 1;
         queued[position as usize] = false;
-        var state = blockIn[position as usize].clone()?;
-        var positions = Vector<InitState>.create();
+        state.load(blockIn[position as usize].words.view());
+        var count: usize = 1;
         for (s in function.blocks[position as usize].statements.view()) {
-            positions.push(state.clone()?)?;
             applyStatement(c, n, function.locals, d, s, mut state)?;
+            if (state.changed) {
+                state.changed = false;
+                count += 1;
+            }
         }
-        positions.push(state.clone()?)?;
-        d.before[position as usize] = positions;
+        distinct[position as usize] = count;
         for (successor in function.blocks[position as usize].successors.view()) {
             let next = d.blockOf[successor as usize];
             if (!hasIn[next as usize]) {
-                blockIn[next as usize] = state.clone()?;
+                blockIn[next as usize].load(state.words.view());
                 hasIn[next as usize] = true;
             } else if (!blockIn[next as usize].joinFrom(state)) {
                 continue;
@@ -613,6 +620,26 @@ fn computeInit(
                 work.push(next)?;
             }
         }
+    }
+    // The blocks' first states are final: only now is each statement's kept, once, however often a loop's was visited.
+    var total: usize = 0;
+    for (count in distinct.view()) {
+        total += count;
+    }
+    d.states = Vector<u64>.withCapacity(total * state.words.length)?;
+    for (position in 0..function.blocks.length) {
+        state.load(blockIn[position].words.view());
+        var positions = Vector<usize>.withCapacity(function.blocks[position].statements.length + 1)?;
+        var kept = keepState(d, mut state)?;
+        for (s in function.blocks[position].statements.view()) {
+            positions.push(kept)?;
+            applyStatement(c, n, function.locals, d, s, mut state)?;
+            if (state.changed) {
+                kept = keepState(d, mut state)?;
+            }
+        }
+        positions.push(kept)?;
+        d.before[position] = positions;
     }
     return Ok();
 }

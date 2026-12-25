@@ -1,0 +1,118 @@
+// A RefCell guard live across `await` is warning N0405 however deep in the value it is (type-system.md §41.3; ADR 0444), and
+// in a type that leads back to itself. A type of the same shape without one is not, asked before and after.
+async fn pause() -> Result<void, AsyncError> {
+    await Timer.sleep(1)?;
+    return Ok();
+}
+
+struct Ring<region r> {
+    next: Vector<Ring<r>>;
+    guards: Vector<CellRef<r, u32>>;
+}
+
+struct Plain {
+    next: Vector<Plain>;
+    values: Vector<u32>;
+}
+
+struct D0<region r> {
+    guard: CellRef<r, u32>?;
+}
+
+struct D1<region r> {
+    inner: D0<r>;
+}
+
+struct D2<region r> {
+    inner: D1<r>;
+}
+
+struct D3<region r> {
+    inner: D2<r>;
+}
+
+struct D4<region r> {
+    inner: D3<r>;
+}
+
+struct D5<region r> {
+    inner: D4<r>;
+}
+
+struct D6<region r> {
+    inner: D5<r>;
+}
+
+struct D7<region r> {
+    inner: D6<r>;
+}
+
+struct D8<region r> {
+    inner: D7<r>;
+}
+
+struct D9<region r> {
+    inner: D8<r>;
+}
+
+struct D10<region r> {
+    inner: D9<r>;
+}
+
+struct D11<region r> {
+    inner: D10<r>;
+}
+
+struct D12<region r> {
+    inner: D11<r>;
+}
+
+struct D13<region r> {
+    inner: D12<r>;
+}
+
+struct D14<region r> {
+    inner: D13<r>;
+}
+
+struct D15<region r> {
+    inner: D14<r>;
+}
+
+struct D16<region r> {
+    inner: D15<r>;
+}
+
+struct D17<region r> {
+    inner: D16<r>;
+}
+
+struct D18<region r> {
+    inner: D17<r>;
+}
+
+struct D19<region r> {
+    inner: D18<r>;
+}
+
+async fn plain(p: Plain) -> Result<void, AsyncError> {
+    await pause()?;
+    return Ok();
+}
+
+async fn ring<region r>(v: Ring<r>) -> Result<void, AsyncError> {
+    await pause()?; // warning[N0405]
+    return Ok();
+}
+
+async fn both<region r>(p: Plain, v: D3<r>) -> Result<void, AsyncError> {
+    await pause()?; // warning[N0405]
+    return Ok();
+}
+
+async fn deep<region r>(v: D19<r>) -> Result<void, AsyncError> {
+    await pause()?; // warning[N0405]
+    return Ok();
+}
+
+fn main() {}

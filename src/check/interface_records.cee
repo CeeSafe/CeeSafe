@@ -3,7 +3,7 @@
 // The bodies that stay checked are those a dependent compiles into its own C, or that a dependent's checks read:
 // generic code and its instances, async functions, functions with a closure or function parameter or `@effectsOf`,
 // `@constant` functions, what `@derive` writes, closures (with the body that holds them), C functions and `dyn`
-// methods (keepsBody).
+// methods (keepsBody); and those the record itself names as kept (keepProgramBodies, ADR 0444 §2.2).
 // The record is made by a check of the package itself (`recording`): the effects and the explanation chains of every
 // function whose body its dependents skip.
 
@@ -22,6 +22,7 @@ struct RecordedEffects {
     package: u32; // the package's index in this check (0 the root); set when the record is loaded
     path: Vector<u8>;
     offset: u32;
+    kept: bool; // dependents check its body for what is the whole program's (keepProgramBodies); no more is said of it
     effects: u32;
     chains: Vector<RecordedChain>;
 }
@@ -164,7 +165,11 @@ fn resolveRecordedFunctions(c: borrow mut Checker) -> Result<void, AllocError> {
         let package = c.filePackage[file as usize];
         let key = recordKey(package, c.filePackagePaths[file as usize].view(), declarationStart(c, function))?;
         match (index.get(key)) {
-            Some(w) => { c.recordedFunction[f] = truncate<u32>(w.value); }
+            Some(w) => {
+                if (!c.recordedEffects[truncate<usize>(w.value)].kept) {
+                    c.recordedFunction[f] = truncate<u32>(w.value);
+                }
+            }
             null => {
                 if ((package as usize) < failed.length) {
                     failed[package as usize] = true;
@@ -234,25 +239,100 @@ fn isRecordedHere(c: borrow Checker, function: u32) -> bool {
     return !keepsBody(c, function);
 }
 
-/// Marks the record of `file`'s package opaque (madeOpaque, an `embed`).
-fn markOpaque(c: borrow mut Checker, file: u32) -> Result<void, AllocError> {
-    if (file == none() || (file as usize) >= c.filePackage.length) {
+/// Notes that the body being checked made what belongs to the whole program: a `dyn` table of an interface with an
+/// async method, or an `async fn(…)` value, whose frames, and recursion through `await`, are the program's (§1.5).
+fn noteWholeProgram(c: borrow mut Checker) -> Result<void, AllocError> {
+    if (c.recording && c.function != none() && !containsU32(c.wholeProgramMakers, c.function)) {
+        c.wholeProgramMakers.push(c.function)?;
+    }
+    return Ok();
+}
+
+/// noteWholeProgram for a coercion that uses `dynTables[table]`, if a method of it is async.
+fn noteDynTable(c: borrow mut Checker, table: usize) -> Result<void, AllocError> {
+    let methods = c.dynTables[table].methods;
+    for (m in 0..methods.count) {
+        if (isAsyncFunction(c, c.hir.at(methods, m))) {
+            return noteWholeProgram(c);
+        }
+    }
+    return Ok();
+}
+
+/// Whether `function` is in the program only because some body needs it: an instance, or a closure.
+fn isMadeForBody(c: borrow Checker, function: u32) -> bool {
+    let f = borrow c.hir.functions[function as usize];
+    return f.isClosure || f.asyncInstanceOf != none() || f.methodTemplate != none() ||
+        functionIsInstantiation(c, function);
+}
+
+/// Finds the bodies dependents check though their package has a record (c.keptForProgram): those that make what
+/// noteWholeProgram notes, themselves or through the instances and closures they need. A dependent that checks them
+/// makes the same tables, so it answers as a check of the whole program.
+fn keepProgramBodies(c: borrow mut Checker, n: borrow NirProgram) -> Result<void, AllocError> {
+    c.keptForProgram.truncate(0);
+    growTo(mut c.keptForProgram, c.hir.functions.length, false)?;
+    if (c.wholeProgramMakers.length == 0) {
         return Ok();
     }
-    let package = c.filePackage[file as usize];
-    if (package == 0xFFFFFFFF) {
-        return Ok();
+    var needs = Vector<Vector<u32>>.create(); // by function: the bodies that need it
+    for (f in 0..c.hir.functions.length) {
+        var by = Vector<u32>.create();
+        if (f < c.bodyMaker.length && c.bodyMaker[f] != none()) {
+            by.push(c.bodyMaker[f])?;
+        }
+        needs.push(by)?;
     }
-    while (c.opaquePackages.length <= package as usize) {
-        c.opaquePackages.push(false)?;
+    for (f in n.functions.view()) {
+        for (block in f.blocks.view()) {
+            for (s in block.statements.view()) {
+                let r = match (n.statements[s as usize]) {
+                    NirStatement.Assign(_, value) => value,
+                    NirStatement.Eval(value) => value,
+                    _ => none(),
+                };
+                if (r == none()) {
+                    continue;
+                }
+                let callee = match (n.rvalues[r as usize]) {
+                    NirRvalue.Call(function, _) => function,
+                    NirRvalue.FunctionAddress(function) => function,
+                    _ => none(),
+                };
+                if (callee != none() && isMadeForBody(c, callee)) {
+                    needs[callee as usize].push(f.source)?;
+                }
+            }
+        }
     }
-    c.opaquePackages[package as usize] = true;
+    var seen = Vector<bool>.create();
+    growTo(mut seen, c.hir.functions.length, false)?;
+    var work = Vector<u32>.create();
+    for (maker in c.wholeProgramMakers.view()) {
+        work.push(maker)?;
+    }
+    while (work.length > 0) {
+        let f = work[work.length - 1];
+        work.truncate(work.length - 1);
+        if (seen[f as usize]) {
+            continue;
+        }
+        seen[f as usize] = true;
+        if (isRecordedHere(c, f)) {
+            c.keptForProgram[f as usize] = true;
+        } else if (isMadeForBody(c, f)) {
+            for (by in needs[f as usize].view()) {
+                work.push(by)?;
+            }
+        }
+    }
     return Ok();
 }
 
 /// The records made here (c.recording): every function of a recorded package whose body dependents skip, with its
 /// package, effects and chains. The chains name the packages' files as a dependent names them (`alpha/src/util.cee`).
 fn recordEffects(c: borrow mut Checker, n: borrow NirProgram, e: borrow Effects) -> Result<void, AllocError> {
+    keepProgramBodies(c, n)?;
     var calls = noCallTable();
     var saved = Vector<Vector<u8>>.create();
     let swap = c.recordPaths.length == c.filePaths.length;
@@ -276,10 +356,11 @@ fn recordEffects(c: borrow mut Checker, n: borrow NirProgram, e: borrow Effects)
             package: c.filePackage[file as usize],
             path: copyBytes(c.filePackagePaths[file as usize].view())?,
             offset: declarationStart(c, function),
+            kept: c.keptForProgram[f],
             effects: 0,
             chains: Vector<RecordedChain>.create(),
         };
-        if (f < e.inferred.length && e.inferred[f].present) {
+        if (!entry.kept && f < e.inferred.length && e.inferred[f].present) {
             entry.effects = e.inferred[f].effects;
             if (whatItReads(c, n, mut calls, function)? == 0) {
                 entry.effects = entry.effects | onlyReadsMark();
@@ -309,22 +390,6 @@ fn recordEffects(c: borrow mut Checker, n: borrow NirProgram, e: borrow Effects)
     return Ok();
 }
 
-/// Whether a body just checked made a `dyn` table of an interface with an async method, which a dependent cannot see
-/// from the record: its frames, and recursion through `await`, are the program's (§1.5). Such a package's record says
-/// so (opaque), and dependents check its bodies; as they do a package that embeds a file (checkEmbed), whose contents
-/// are not part of the record's key.
-fn madeOpaque(c: borrow Checker, tablesBefore: usize) -> bool {
-    for (k in tablesBefore..c.dynTables.length) {
-        let methods = c.dynTables[k].methods;
-        for (m in 0..methods.count) {
-            if (isAsyncFunction(c, c.hir.at(methods, m))) {
-                return true;
-            }
-        }
-    }
-    return false;
-}
-
 /// For each file of a recorded package, the byte ranges of the bodies dependents skip, which its interface hash leaves
 /// out (sorted, none inside another), in one pass over the functions.
 fn recordedShapes(c: borrow Checker, spans: borrow mut Vector<Vector<Span>>) -> Result<void, AllocError> {
@@ -335,7 +400,7 @@ fn recordedShapes(c: borrow Checker, spans: borrow mut Vector<Vector<Span>>) -> 
         let function = truncate<u32>(f);
         let file = c.hir.functions[f].file;
         if (file == none() || (file as usize) >= spans.length || c.fileIsLibrary[file as usize] ||
-            c.hir.functions[f].isClosure || !isRecordedHere(c, function)) {
+            c.hir.functions[f].isClosure || !isRecordedHere(c, function) || c.keptForProgram[f]) {
             continue;
         }
         let syntax = borrow c.front.ast.functions[c.hir.functions[f].syntax as usize];

@@ -70,9 +70,14 @@ struct NetSet {
     values: Vector<u32>;
     used: Vector<bool>;
     free: Vector<u32>;
+    changed: bool; // has `add` or `remove` changed it since this was last false?
 
-    fn create() -> NetSet =>
-        NetSet { values: Vector<u32>.create(), used: Vector<bool>.create(), free: Vector<u32>.create() };
+    fn create() -> NetSet => NetSet {
+        values: Vector<u32>.create(),
+        used: Vector<bool>.create(),
+        free: Vector<u32>.create(),
+        changed: false,
+    };
 
     fn slotOf(borrow this, value: u32) -> usize {
         for (k in 0..this.values.length) {
@@ -89,6 +94,7 @@ struct NetSet {
         if (this.contains(value)) {
             return Ok();
         }
+        this.changed = true;
         if (this.free.length > 0) {
             let slot = this.free.pop()!;
             this.values[slot as usize] = value;
@@ -102,6 +108,7 @@ struct NetSet {
     fn remove(borrow mut this, value: u32) -> Result<void, AllocError> {
         let slot = this.slotOf(value);
         if (slot < this.values.length) {
+            this.changed = true;
             this.used[slot] = false;
             this.free.push(truncate<u32>(slot))?;
         }
@@ -1865,18 +1872,102 @@ fn definitions(
     return Ok();
 }
 
-/// Live-in sets per statement position, index `statements.length` the terminator's (ComputeLiveness).
-fn computeLiveness(
+/// What each position of a block does to the live set, going backwards: the locals that end there, then those it uses.
+struct LiveChanges {
+    locals: Vector<u32>;
+    // By position, the terminator's last: where its ended and then its used locals start in `locals`. One more entry
+    // is where the last ones end.
+    ended: Vector<usize>;
+    used: Vector<usize>;
+}
+
+fn liveChanges(
     c: borrow Checker,
     n: borrow NirProgram,
     b: borrow Borrows,
-) -> Result<Vector<Vector<Vector<u32>>>, AllocError> {
+    position: usize,
+) -> Result<LiveChanges, AllocError> {
+    let statementCount = n.functions[b.function as usize].blocks[position].statements.length;
+    var out = LiveChanges {
+        locals: Vector<u32>.create(),
+        ended: Vector<usize>.withCapacity(statementCount + 2)?,
+        used: Vector<usize>.withCapacity(statementCount + 1)?,
+    };
+    var accesses = Vector<Access>.create();
+    for (i in 0..(statementCount + 1)) {
+        out.ended.push(out.locals.length)?;
+        if (i < statementCount) {
+            let s = n.functions[b.function as usize].blocks[position].statements[i];
+            definitions(c, n, b, s, mut out.locals)?;
+            // A holder's earlier loans stay live when it is made again.
+            var kept = out.ended[i];
+            for (k in out.ended[i]..out.locals.length) {
+                if (!isHolder(b, out.locals[k])) {
+                    out.locals[kept] = out.locals[k];
+                    kept += 1;
+                }
+            }
+            out.locals.truncate(kept);
+            holdersStartedBy(n, b, s, mut out.locals)?; // before its scope's body, no child holds anything
+        }
+        out.used.push(out.locals.length)?;
+        accesses.clear();
+        accessesAt(n, b, position, i, mut accesses)?;
+        accessUses(c, n, b, accesses, position, i, mut out.locals)?;
+        if (i < statementCount) {
+            let s = n.functions[b.function as usize].blocks[position].statements[i];
+            holdersUsedBy(n, b, s, mut out.locals)?;
+        }
+    }
+    out.ended.push(out.locals.length)?;
+    return Ok(out);
+}
+
+/// Takes `live`, the set after position `i` of a block, to the set before it.
+fn applyLiveChanges(changes: borrow LiveChanges, i: usize, live: borrow mut NetSet) -> Result<void, AllocError> {
+    for (k in changes.ended[i]..changes.used[i]) {
+        live.remove(changes.locals[k])?;
+    }
+    for (k in changes.used[i]..changes.ended[i + 1]) {
+        live.add(changes.locals[k])?;
+    }
+    return Ok();
+}
+
+/// The live-in sets of a function's positions.
+struct Liveness {
+    sets: Vector<Vector<u32>>;
+    at: Vector<Vector<u32>>; // by block position and statement, the terminator's last: its set, an index in `sets`
+}
+
+/// The set live at the end of the block at `position`: what is live into its successors.
+fn liveAtEnd(
+    n: borrow NirProgram,
+    b: borrow Borrows,
+    liveIn: borrow Vector<NetSet>,
+    position: usize,
+) -> Result<NetSet, AllocError> {
+    var live = NetSet.create();
+    for (successor in n.functions[b.function as usize].blocks[position].successors.view()) {
+        let next = borrow liveIn[b.blockOf[successor as usize] as usize];
+        for (k in 0..next.values.length) {
+            if (next.used[k]) {
+                live.add(next.values[k])?;
+            }
+        }
+    }
+    return Ok(live);
+}
+
+/// Live-in sets per statement position, index `statements.length` the terminator's (ComputeLiveness). What a position
+/// does is found once; the blocks' sets are then computed until nothing changes, and the positions' sets kept last.
+fn computeLiveness(c: borrow Checker, n: borrow NirProgram, b: borrow Borrows) -> Result<Liveness, AllocError> {
     let blockCount = n.functions[b.function as usize].blocks.length;
     var liveIn = Vector<NetSet>.create();
-    var positions = Vector<Vector<Vector<u32>>>.create();
+    var changes = Vector<LiveChanges>.create();
     for (k in 0..blockCount) {
         liveIn.push(NetSet.create())?;
-        positions.push(Vector<Vector<u32>>.create())?;
+        changes.push(liveChanges(c, n, b, k)?)?;
     }
     var changed = true;
     while (changed) {
@@ -1884,61 +1975,40 @@ fn computeLiveness(
         var position = blockCount;
         while (position > 0) {
             position -= 1;
-            var live = NetSet.create();
-            for (successor in n.functions[b.function as usize].blocks[position].successors.view()) {
-                let next = b.blockOf[successor as usize];
-                let members = liveIn[next as usize].members()?;
-                for (local in members.view()) {
-                    live.add(local)?;
-                }
-            }
-            let statementCount = n.functions[b.function as usize].blocks[position].statements.length;
-            var perPosition = Vector<Vector<u32>>.create();
-            for (k in 0..(statementCount + 1)) {
-                perPosition.push(Vector<u32>.create())?;
-            }
-            var accesses = Vector<Access>.create();
-            accessesAt(n, b, position, statementCount, mut accesses)?;
-            var uses = Vector<u32>.create();
-            accessUses(c, n, b, accesses, position, statementCount, mut uses)?;
-            for (local in uses.view()) {
-                live.add(local)?;
-            }
-            perPosition[statementCount] = live.members()?;
-            var i = statementCount;
+            var live = liveAtEnd(n, b, liveIn, position)?;
+            var i = changes[position].used.length;
             while (i > 0) {
                 i -= 1;
-                let s = n.functions[b.function as usize].blocks[position].statements[i];
-                var defined = Vector<u32>.create();
-                definitions(c, n, b, s, mut defined)?;
-                for (local in defined.view()) {
-                    if (!isHolder(b, local)) {
-                        live.remove(local)?; // a holder's earlier loans stay live when it is made again
-                    }
-                }
-                var started = Vector<u32>.create();
-                holdersStartedBy(n, b, s, mut started)?;
-                for (local in started.view()) {
-                    live.remove(local)?; // before its scope's body, no child holds anything
-                }
-                var statementAccesses = Vector<Access>.create();
-                accessesAt(n, b, position, i, mut statementAccesses)?;
-                var used = Vector<u32>.create();
-                accessUses(c, n, b, statementAccesses, position, i, mut used)?;
-                holdersUsedBy(n, b, s, mut used)?;
-                for (local in used.view()) {
-                    live.add(local)?;
-                }
-                perPosition[i] = live.members()?;
+                applyLiveChanges(changes[position], i, mut live)?;
             }
-            positions[position] = perPosition;
             if (!live.setEquals(liveIn[position])) {
                 liveIn[position] = live;
                 changed = true;
             }
         }
     }
-    return Ok(positions);
+    var out = Liveness { sets: Vector<Vector<u32>>.create(), at: Vector<Vector<u32>>.create() };
+    for (position in 0..blockCount) {
+        var live = liveAtEnd(n, b, liveIn, position)?;
+        let count = changes[position].used.length;
+        var at = Vector<u32>.withCapacity(count)?;
+        for (k in 0..count) {
+            at.push(0)?;
+        }
+        live.changed = true;
+        var i = count;
+        while (i > 0) {
+            i -= 1;
+            applyLiveChanges(changes[position], i, mut live)?;
+            if (live.changed) {
+                live.changed = false;
+                out.sets.push(live.members()?)?;
+            }
+            at[i] = truncate<u32>(out.sets.length - 1);
+        }
+        out.at.push(at)?;
+    }
+    return Ok(out);
 }
 
 /// Is position (`position`, `index`) reachable from where `loan` is made (Reached)? A loan does not exist before that,
@@ -2046,9 +2116,19 @@ fn checkConflicts(c: borrow mut Checker, n: borrow NirProgram, b: borrow mut Bor
         for (i in 0..(statementCount + 1)) {
             var accesses = Vector<Access>.create();
             accessesAt(n, b, position, i, mut accesses)?;
+            if (accesses.length == 0) {
+                continue;
+            }
             let span = spanAt(n, b, position, i);
             let created = if (i < statementCount) b.loanAt[position][i] else none();
-            let live = liveLoans(n, b, liveness[position][i], created, truncate<u32>(position), truncate<u32>(i))?;
+            let live = liveLoans(
+                n,
+                b,
+                liveness.sets[liveness.at[position][i] as usize],
+                created,
+                truncate<u32>(position),
+                truncate<u32>(i),
+            )?;
             // An assignment writes its target after the value is computed: loans only used by the value
             // (`a[0] = sum(a[..])`) have ended by then, so the write is judged after the statement.
             var isAssign = false;
@@ -2062,7 +2142,7 @@ fn checkConflicts(c: borrow mut Checker, n: borrow NirProgram, b: borrow mut Bor
             let liveAfter = if (isAssign) liveLoans(
                 n,
                 b,
-                liveness[position][i + 1],
+                liveness.sets[liveness.at[position][i + 1] as usize],
                 created,
                 truncate<u32>(position),
                 truncate<u32>(i),
@@ -2551,7 +2631,7 @@ fn noteDeadUninit(c: borrow Checker, n: borrow NirProgram, b: borrow mut Borrows
             match (n.statements[function.blocks[position].statements[i] as usize]) {
                 NirStatement.StorageDead(local) => {
                     if (tracksLocal(d, local)) {
-                        uninit = definitelyUninit(d, d.before[position][i], d.roots[local as usize])?;
+                        uninit = definitelyUninit(d, stateBefore(d, position, i), d.roots[local as usize]);
                     }
                 }
                 _ => {}

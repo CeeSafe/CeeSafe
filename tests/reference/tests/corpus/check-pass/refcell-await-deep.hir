@@ -1,0 +1,35 @@
+(program
+  (fn pause () -> Result<void, AsyncError>
+    (block
+      (expr (try (await (call Timer.sleep 1:u64):Result<void, AsyncError>):Result<void, AsyncError>):void)
+      (return (Result<void, AsyncError>.Ok))
+    )
+  )
+  (fn plain ((p#0: Plain)) -> Result<void, AsyncError>
+    (block
+      (expr (try (await (call pause):Result<void, AsyncError>):Result<void, AsyncError>):void)
+      (return (Result<void, AsyncError>.Ok))
+    )
+  )
+  (fn ring ((v#0: Ring)) -> Result<void, AsyncError>
+    (block
+      (expr (try (await (call pause):Result<void, AsyncError>):Result<void, AsyncError>):void)
+      (return (Result<void, AsyncError>.Ok))
+    )
+  )
+  (fn both ((p#0: Plain) (v#1: D3)) -> Result<void, AsyncError>
+    (block
+      (expr (try (await (call pause):Result<void, AsyncError>):Result<void, AsyncError>):void)
+      (return (Result<void, AsyncError>.Ok))
+    )
+  )
+  (fn deep ((v#0: D19)) -> Result<void, AsyncError>
+    (block
+      (expr (try (await (call pause):Result<void, AsyncError>):Result<void, AsyncError>):void)
+      (return (Result<void, AsyncError>.Ok))
+    )
+  )
+  (fn main () -> void
+    (block)
+  )
+)

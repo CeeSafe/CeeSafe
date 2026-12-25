@@ -256,6 +256,11 @@ r"""Package tests for system libraries in the manifest (ADR 0047), on a copy of 
 56. call-terms (ADR 0441 §2.2): a call of dep's function is a term in app if a `requires` of dep calls it, a method of a
     generic struct that app never makes among them, and not if none does, if it allocates, or if it calls what no
     `requires` of base calls: the lines of app marked N0374, cold, with the records of both, and with `--whole-program`.
+57. record contents (ADR 0444 §2.2), made here: recursion through `await` that only the application completes, through a
+    `dyn` table a library's body makes, itself or in an instance only it needs, or an `async fn(…)` value it makes, is one N0343 with the library's record
+    as without it, and the record says that body, and no other, is checked by dependents. A file a dependency embeds,
+    changed, made something that is not text (N0361), removed (N0362) and put back, is seen by the next check of its
+    dependent; the record holds its SHA-256, which Python computes.
 
 usage: python3 tools/package_tests.py --compiler out/ceesafec [--jobs N] [--times] [--only CHECK]
 """
@@ -963,11 +968,12 @@ def interface_records(compiler, work, problems):
         if path is None:
             return None
         fields = record_fields(open(path, "rb").read())[:-1]
-        head, rest = fields[:12], fields[12:]
+        functions = 12 + 3 * int(fields[11])  # after the embeds
+        head, rest = fields[:functions + 1], fields[functions + 1:]
         out, k = [], 0
-        for _ in range(int(head[11])):
-            out += [rest[k], rest[k + 1], b"0"]
-            k += 3
+        for _ in range(int(head[functions])):
+            out += [rest[k], rest[k + 1], rest[k + 2], b"0"]
+            k += 4
             for _ in range(4):
                 k += 1 + int(rest[k]) + 3
                 out += [b"0", b"", b"0", b"0"]
@@ -1114,6 +1120,155 @@ def interface_records(compiler, work, problems):
     for name in os.listdir(records) if os.path.isdir(records) else []:
         if (os.stat(os.path.join(records, name)).st_mode & 0o777) != 0o600:
             problems.append(f"records: {name} has mode {oct(os.stat(os.path.join(records, name)).st_mode & 0o777)}")
+
+
+def record_contents(compiler, work, problems):
+    """What a record says of bodies that make what is the whole program's, and of embedded files (ADR 0444 §2.2)."""
+    import hashlib
+    top = os.path.join(work, "record-contents")
+    env = {"CEESAFE_HOME": os.path.join(top, "home")}
+    records = os.path.join(top, "home", "cache", "records")
+
+    keeps = not WINDOWS and not sys.platform.startswith("freebsd")  # records are read and written here
+
+    def write(path, text):
+        path = os.path.join(top, path)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as f:
+            f.write(text if isinstance(text, bytes) else text.encode())
+
+    def package(name, source, dependency=None):
+        write(f"{name}/ceesafe.toml", f'[package]\nname = "{name}"\nversion = "0.1.0"\nkind = "library"\n' +
+              (f'\n[dependencies]\n{dependency} = {{ path = "../{dependency}" }}\n' if dependency else ""))
+        write(f"{name}/src/lib.cee", source)
+
+    def record(name):
+        """The fields of the one record of `name`, or None."""
+        found = [n for n in (os.listdir(records) if os.path.isdir(records) else []) if n.startswith(name + "-")]
+        return record_fields(open(os.path.join(records, found[0]), "rb").read()) if len(found) == 1 else None
+
+    def compare(label, app, codes, *extra):
+        """The check of `app`, twice, against the whole program's, whose codes must be `codes`."""
+        whole = json_check(compiler, app, "--whole-program", *extra, env=env)
+        found = sorted(d["code"] for d in whole[1]["diagnostics"]) if whole[1] else None
+        if found != codes:
+            problems.append(f"record contents: {label}: the whole program's check found {found}, not {codes}")
+            return
+        for run_of in ("first", "second"):
+            status, document = json_check(compiler, app, *extra, env=env)
+            problem = oracle_problem(app, whole[1], document) if document else "no document"
+            if problem or status != whole[0]:
+                problems.append(f"record contents: {label}: the {run_of} check: exit {status}: {problem}")
+
+    # Recursion through `await` that only the application completes, through a `dyn` table that a body of the
+    # library makes, itself or in an instance only it needs. In the freestanding profile no such await is stacked.
+    profile = ("--profile", "freestanding")
+    for way, body in (("itself", "step"), ("in an instance", "asStep(step)")):
+        shutil.rmtree(top, ignore_errors=True)
+        package("steps", """public interface Step {
+    async fn run(borrow this, next: borrow dyn Source) -> u32;
+}
+
+public interface Source {
+    async fn ask(borrow this, step: borrow dyn Step, next: borrow dyn Source) -> u32;
+}
+
+public struct Quiet {
+    public id: u32;
+}
+
+impl Step for Quiet {
+    async fn run(borrow this, next: borrow dyn Source) -> u32 => this.id;
+}
+
+public struct Loud {
+    public id: u32;
+}
+
+impl Step for Loud {
+    async fn run(borrow this, next: borrow dyn Source) -> u32 {
+        let last = Quiet { id: this.id };
+        return await next.ask(last, next);
+    }
+}
+
+fn asStep<T: Step>(step: borrow T) -> borrow dyn Step => step;
+
+public fn start(step: borrow Loud) -> borrow dyn Step => %s;
+
+public fn third(a: u32) -> u32 => a / 3;
+""" % body)
+        package("app", """import steps;
+
+public struct Again {
+    public id: u32;
+}
+
+impl Source for Again {
+    async fn ask(borrow this, step: borrow dyn Step, next: borrow dyn Source) -> u32 => await step.run(next);
+}
+
+public fn asSource(a: borrow Again) -> borrow dyn Source => a;
+""", "steps")
+        app = os.path.join(top, "app")
+        run([compiler, "fetch", "--offline"], app, env)
+        run([compiler, "check", "--package", "steps", "--record", *profile], app, env)
+        if keeps:
+            fields = record("steps")
+            # start is the one body dependents check: the fields are its path, offset, whether it is checked, …
+            kept = fields and [fields[k + 2] for k in range(13, len(fields) - 2) if fields[k] == b"src/lib.cee"]
+            if not fields or fields[9] != b"0" or sorted(kept) != [b"0", b"1"]:
+                problems.append(f"record contents: a table made {way}: the record says {kept} of start and third")
+        compare(f"a table made {way}", app, ["N0343"] * 2, *profile)
+
+    # The same through an `async fn(…)` value, which only a body of the library converts its function to.
+    shutil.rmtree(top, ignore_errors=True)
+    package("steps", """public interface Source {
+    async fn ask(borrow this) -> u32;
+}
+
+async fn first(source: borrow dyn Source) -> u32 => await source.ask();
+
+public fn starter() -> async fn(borrow dyn Source) -> u32 => first;
+""")
+    package("app", """import steps;
+
+public struct Again {
+    public id: u32;
+    public start: async fn(borrow dyn Source) -> u32;
+}
+
+impl Source for Again {
+    async fn ask(borrow this) -> u32 => await this.start(this);
+}
+
+public fn asSource(a: borrow Again) -> borrow dyn Source => a;
+""", "steps")
+    app = os.path.join(top, "app")
+    run([compiler, "fetch", "--offline"], app, env)
+    run([compiler, "check", "--package", "steps", "--record", *profile], app, env)
+    compare("an async fn value", app, ["N0343"] * 2, *profile)
+
+    # An embedded file is part of what a record rests on: changed, no longer text, gone, and back.
+    shutil.rmtree(top, ignore_errors=True)
+    package("words", 'public fn greeting() -> StringView => embedText("../greeting.txt");\n')
+    package("app", "import words;\n\npublic fn size() -> usize => greeting().length;\n", "words")
+    app = os.path.join(top, "app")
+    run([compiler, "fetch", "--offline"], app, env)
+    texts = (("as it was", b"hello", []), ("changed", b"good day", []), ("not text", b"\xff\xfe", ["N0361"]),
+             ("changed back", b"hello", []), ("gone", None, ["N0362"]), ("back", b"hello", []))
+    for label, text, codes in texts:
+        if text is None:
+            os.remove(os.path.join(top, "words", "greeting.txt"))
+        else:
+            write("words/greeting.txt", text)
+        compare(f"an embedded file {label}", app, codes)
+        if codes == [] and keeps:
+            fields = record("words")
+            expected = [b"0", b"src/lib.cee", b"../greeting.txt", hashlib.sha256(text).hexdigest().encode()]
+            if not fields or [fields[9]] + fields[12:15] != expected:
+                problems.append(f"record contents: an embedded file {label}: the record says "
+                                f"{fields and fields[9:15]}, not {expected}")
 
 
 def header_include_dirs(compiler, work, problems):
@@ -3666,7 +3821,7 @@ def c_names_and_private_items(compiler, work, problems):
 
 # Each needs nothing of another's: main runs each in a process and a directory of its own.
 CHECKS = [
-    system_libraries_and_dependencies, units_that_never_merge, documentation_and_embeds, c_names_and_private_items,
+    record_contents, system_libraries_and_dependencies, units_that_never_merge, documentation_and_embeds, c_names_and_private_items,
     impl_bounds_order, region_bounds, qualified_literals, import_name_uses, reexports, impl_statics, impl_order,
     interface_scope, driver_messages, header_include_dirs, interface_records, check_all_rounds,
     windowed_executables, manifest_targets, git_subdirectories, every_file_hashed, leftover_checkout,
@@ -3719,7 +3874,7 @@ def main():
                 print(f"{seconds:7.1f} s  {name}")
 
     skipped = " (interface records skipped: FreeBSD keeps none)" if freebsd else ""
-    print(f"package_tests: 46 checks; {len(problems)} problems{skipped}")
+    print(f"package_tests: {len(CHECKS)} checks; {len(problems)} problems{skipped}")
     for problem in problems:
         print("  FAIL " + problem)
     sys.exit(1 if problems else 0)

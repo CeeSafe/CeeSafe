@@ -220,12 +220,16 @@ fn checkProgramWith(
         implementations: Vector<Implementation>.create(),
         implTemplates: Vector<ImplTemplate>.create(),
         implMethods: Vector<ImplMethod>.create(),
-        boundCalls: Vector<BoundCall>.create(),
+        lastImplMethod: Map<PairKey, u32>.create(),
+        earlierImplMethod: Vector<u32>.create(),
+        structFunctionOf: Map<PairKey, u32>.create(),
+        boundCalls: Map<Word, u32>.create(),
         defaultValues: Vector<DefaultValue>.create(),
         defaultsInProgress: Vector<u64>.create(),
         signatureDefaults: Vector<u32>.create(),
         sharedNames: 0,
         boundMethods: Vector<BoundMethod>.create(),
+        lastBoundMethod: Map<PairKey, u32>.create(),
         implConstants: Vector<ImplConstant>.create(),
         implTypes: Vector<ImplType>.create(),
         projections: Vector<Projection>.create(),
@@ -314,6 +318,7 @@ fn checkProgramWith(
         boundedDraining: false,
         memberConstants: Vector<MemberConstant>.create(),
         reexports: Vector<Reexport>.create(),
+        firstImport: Map<Word, u32>.create(),
         fileImports: Vector<FileImport>.create(),
         fileFromRecord: records.fileFromRecord,
         filePackagePaths: records.filePackagePaths,
@@ -336,7 +341,10 @@ fn checkProgramWith(
         unfinishedAppenders: Vector<u32>.create(),
         copiedChanges: Vector<u32>.create(),
         recordOut: Vector<RecordedEffects>.create(),
-        opaquePackages: Vector<bool>.create(),
+        wholeProgramMakers: Vector<u32>.create(),
+        bodyMaker: Vector<u32>.create(),
+        keptForProgram: Vector<bool>.create(),
+        embedUses: Vector<EmbedUse>.create(),
         effectsRecorded: false,
         closureTop: Vector<u32>.create(),
         closureOrdinal: Vector<u32>.create(),
@@ -344,12 +352,14 @@ fn checkProgramWith(
         staticClosures: 0,
         nirLoopErrors: false,
         instanceErrors: false,
+        nonCopyItems: Map<Word, bool>.create(),
         regionImpls: Vector<u32>.create(),
         declaredFlows: Vector<DeclaredFlows>.create(),
         regionBoundFlows: Vector<RegionBoundFlow>.create(),
         flowsWaiting: Vector<u32>.create(),
         interfaceOfMethod: Vector<u32>.create(),
-        implementationsOf: Map<Word, Vector<u32>>.create(),
+        implementationsOf: Map<PairKey, Vector<u32>>.create(),
+        implementationsForDeclaration: Map<PairKey, Vector<u32>>.create(),
         templatesOf: Map<Word, Vector<u32>>.create(),
         structInstances: Map<Word, Vector<u32>>.create(),
         functionInstances: Map<Word, Vector<u32>>.create(),
@@ -493,17 +503,8 @@ fn checkProgramWith(
         // A C function is defined in C (§28.2).
         // A dependency's body its interface record stands for is not checked again (ADR 0082 §2.7).
         let isExtern = c.front.ast.functions[c.hir.functions[f].syntax as usize].isExtern;
-        if (c.recording && c.hir.functions[f].registered && !c.hir.functions[f].isClosure && !isExtern &&
-            isRecordedHere(c, truncate<u32>(f))) {
-            // A recorded package's body that makes what a record cannot hold makes its record opaque.
-            let tables = c.dynTables.length;
-            let values = c.asyncValues.length;
-            checkFunctionBody(mut c, truncate<u32>(f))?;
-            if (madeOpaque(c, tables) || c.asyncValues.length != values) {
-                let file = c.hir.functions[f].file;
-                markOpaque(mut c, file)?;
-            }
-        } else if (c.hir.functions[f].registered && !c.hir.functions[f].isClosure && !isExtern &&
+        let functionsBefore = c.hir.functions.length;
+        if (c.hir.functions[f].registered && !c.hir.functions[f].isClosure && !isExtern &&
             !bodyFromRecord(c, truncate<u32>(f))) {
             let function = truncate<u32>(f);
             if (repeatsBoundedBlock(c, function)) {
@@ -534,6 +535,10 @@ fn checkProgramWith(
                 // After N0266 a type stands in for the instance that was not made: what else the body finds follows.
                 c.front.diagnostics.keepCause(mark, instantiationTooDeep());
             }
+        }
+        if (c.recording) {
+            growTo(mut c.bodyMaker, functionsBefore, none())?;
+            growTo(mut c.bodyMaker, c.hir.functions.length, truncate<u32>(f))?;
         }
         f += 1;
     }

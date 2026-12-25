@@ -13,9 +13,10 @@
 // other system (Windows included) no record is read or written, and every check is whole.
 //
 // A record is a sequence of fields, each `<length>:<bytes>\n`, in this order: the magic `ceesafe-interface-record`,
-// the format (`2`), the key, the banner, the package, the profile, errors, warnings, the phase of its first error,
-// opaque (`0`/`1`), the interface hash, the number of functions; then per function its path in the package, its
-// declaration's offset, its effects, and for sleep, alloc, suspend and write a chain (the number of steps, the steps,
+// the format (`4`), the key, the banner, the package, the profile, errors, warnings, the phase of its first error,
+// opaque (`0`/`1`), the interface hash, the number of embeds; then per embed the path in the package of the file that
+// says it, the path as written and the SHA-256 of what it read (EmbedUse); the number of functions; then per function
+// its path in the package, its declaration's offset, whether dependents check its body, its effects, and for sleep, alloc, suspend and write a chain (the number of steps, the steps,
 // the end, truncated `0`/`1`, its rank); last, the SHA-256 (hexadecimal) of every byte before that field.
 
 extern "C" {
@@ -35,7 +36,7 @@ extern "C" {
 }
 
 /// The record format; a change to what a record holds or means changes it.
-fn recordFormat() -> StringView => "3";
+fn recordFormat() -> StringView => "4";
 
 /// What a record says of a package (ADR 0082 §2.7).
 struct InterfaceRecord {
@@ -48,6 +49,7 @@ struct InterfaceRecord {
     phase: u32; // of its first error: 0 none, 1 parse, 2 types, 3 per-function NIR checks, 4 instances, 5 later
     opaque: bool;
     interfaceHash: Vector<u8>;
+    embeds: Vector<EmbedUse>;
     functions: Vector<RecordedEffects>;
 }
 
@@ -676,10 +678,17 @@ fn encodeRecord(record: borrow InterfaceRecord) -> Result<Vector<u8>, AllocError
     appendNumberField(mut out, record.phase as u64)?;
     appendNumberField(mut out, if (record.opaque) 1 else 0)?;
     appendField(mut out, record.interfaceHash.view())?;
+    appendNumberField(mut out, record.embeds.length as u64)?;
+    for (e in record.embeds.view()) {
+        appendField(mut out, e.path.view())?;
+        appendField(mut out, e.written.view())?;
+        appendField(mut out, e.digest.view())?;
+    }
     appendNumberField(mut out, record.functions.length as u64)?;
     for (f in record.functions.view()) {
         appendField(mut out, f.path.view())?;
         appendNumberField(mut out, f.offset as u64)?;
+        appendNumberField(mut out, if (f.kept) 1 else 0)?;
         appendNumberField(mut out, f.effects as u64)?;
         for (chain in f.chains.view()) {
             appendNumberField(mut out, chain.steps.length as u64)?;
@@ -768,23 +777,34 @@ fn decodeRecord(bytes: Slice<u8>) -> Result<InterfaceRecord?, AllocError> {
         phase: 0,
         opaque: false,
         interfaceHash: Vector<u8>.create(),
+        embeds: Vector<EmbedUse>.create(),
         functions: Vector<RecordedEffects>.create(),
     };
     let phase = r.number(bytes)?;
     record.phase = truncate<u32>(if (phase > 5) 5 else phase);
     record.opaque = r.number(bytes)? != 0;
     record.interfaceHash = r.next(bytes)?;
-    let count = r.number(bytes)?;
+    let embeds = r.number(bytes)?;
     var k: u64 = 0;
+    while (r.ok && k < embeds) {
+        let path = r.next(bytes)?;
+        let written = r.next(bytes)?;
+        record.embeds.push(EmbedUse { package: 0, path: path, written: written, digest: r.next(bytes)? })?;
+        k += 1;
+    }
+    let count = r.number(bytes)?;
+    k = 0;
     while (r.ok && k < count) {
         var entry = RecordedEffects {
             package: 0,
             path: r.next(bytes)?,
             offset: 0,
+            kept: false,
             effects: 0,
             chains: Vector<RecordedChain>.create(),
         };
         entry.offset = truncate<u32>(r.number(bytes)? & 0xFFFFFFFF);
+        entry.kept = r.number(bytes)? != 0;
         entry.effects = truncate<u32>(r.number(bytes)? & 0xFFFFFFFF);
         for (slot in 0..4usize) {
             var chain = emptyChain();

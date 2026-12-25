@@ -154,6 +154,7 @@ fn processStructAttributes(c: borrow mut Checker, item: u32, s: u32) -> Result<v
             if (entry != none()) {
                 let definition = c.types.info(c.structs[entry as usize].typ).structDef;
                 c.types.structs[definition as usize].isNonCopy = true;
+                c.nonCopyItems.put(Word { value: item as u64 }, true)?;
             }
         }
     }
@@ -325,18 +326,7 @@ fn isNonCopy(c: borrow Checker, definition: u32) -> bool {
         return true;
     }
     let item = c.types.structs[definition as usize].item;
-    if (item == none()) {
-        return false;
-    }
-    for (entry in c.structs.view()) {
-        if (entry.item == item && entry.template == none()) {
-            let template = c.types.info(entry.typ).structDef;
-            if (template != definition && c.types.structs[template as usize].isNonCopy) {
-                return true;
-            }
-        }
-    }
-    return false;
+    return item != none() && c.nonCopyItems.find(Word { value: item as u64 }) != null;
 }
 
 /// Structs declared `@context(atomic)`, and their instances, are atomic contexts (the end of Check, §32.3).

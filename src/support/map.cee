@@ -129,3 +129,15 @@ impl Key<Word> for Word {
 
     fn sameAs(borrow this, other: borrow Word) -> bool => this.value == other.value;
 }
+
+/// Adds `value` to the list `key` has, or gives it one.
+fn addToList<K: Key<K>>(map: borrow mut Map<K, Vector<u32>>, key: K, value: u32) -> Result<void, AllocError> {
+    match (map.getMut(key)) {
+        Some(list) => { return list.push(value); }
+        null => {}
+    }
+    var list = Vector<u32>.create();
+    list.push(value)?;
+    map.put(key, list)?;
+    return Ok();
+}

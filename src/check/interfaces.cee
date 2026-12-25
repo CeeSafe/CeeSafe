@@ -37,18 +37,40 @@ struct ImplMethod {
 
 /// The interface a bound gave a method call in generic code (ADR 0229 §2.2): an instance of the code, where the
 /// receiver is a type with methods of the name from several interfaces, calls the method of this one.
-struct BoundCall {
-    file: u32;
-    start: u32; // the method name's position
-    interfaceEntry: u32;
-}
-
 /// A bound's method declared for a type parameter (the reference's _boundMethods).
 struct BoundMethod {
     typ: u32;
     bound: u32; // TypeTable.bounds
     name: u32;
     function: u32;
+    earlier: u32; // the one before it of the same type and name, an index in boundMethods, or none
+}
+
+fn addBoundMethod(
+    c: borrow mut Checker,
+    typ: u32,
+    bound: u32,
+    name: u32,
+    function: u32,
+) -> Result<void, AllocError> {
+    let key = pairKey(typ as u64, name as u64);
+    let earlier = foundIn(c.lastBoundMethod, key);
+    c.boundMethods.push(BoundMethod { typ: typ, bound: bound, name: name, function: function, earlier: earlier })?;
+    c.lastBoundMethod.put(key, truncate<u32>(c.boundMethods.length - 1))?;
+    return Ok();
+}
+
+/// The method `name` of a `dyn` type or function type, declared by no bound, or none.
+fn unboundMethod(c: borrow Checker, typ: u32, name: u32) -> u32 {
+    var k = foundIn(c.lastBoundMethod, pairKey(typ as u64, name as u64));
+    while (k != none()) {
+        let m = c.boundMethods[k as usize];
+        if (m.bound == none()) {
+            return m.function;
+        }
+        k = m.earlier;
+    }
+    return none();
 }
 
 /// A bound check that waits until every impl is known (the reference's _pendingBoundChecks).
@@ -286,11 +308,11 @@ fn implements(c: borrow Checker, typ: u32, bound: u32) -> bool {
             return true; // `dyn B` implements B's supertraits too (ADR 0086 §2.6)
         }
     }
-    match (c.implementationsOf.get(Word { value: b.interfaceEntry as u64 })) {
+    match (c.implementationsOf.get(pairKey(b.interfaceEntry as u64, typ as u64))) {
         Some(list) => {
             for (k in list.view()) {
                 let i = c.implementations[k as usize];
-                if (i.typ == typ && sameLists(c, i.arguments, b.arguments)) {
+                if (sameLists(c, i.arguments, b.arguments)) {
                     return true;
                 }
             }
@@ -533,9 +555,9 @@ fn processImpl(c: borrow mut Checker, item: u32) -> Result<void, AllocError> {
     // Overlap (ADR 0054 §3.1): with a generic impl on either side, one impl of an interface per struct or enum.
     let constructor = declarationOf(c, forType);
     if (constructor != none()) {
-        // The impls of this interface alone, in their order: a scan of every impl was quadratic.
+        // The impls of this interface for this declaration alone, in their order: a scan of more was quadratic.
         var same = Vector<u32>.create();
-        match (c.implementationsOf.get(Word { value: b.interfaceEntry as u64 })) {
+        match (c.implementationsForDeclaration.get(pairKey(b.interfaceEntry as u64, constructor as u64))) {
             Some(list) => {
                 for (k in list.view()) {
                     same.push(k)?;
@@ -545,17 +567,13 @@ fn processImpl(c: borrow mut Checker, item: u32) -> Result<void, AllocError> {
         }
         for (k in same.view()) {
             let other = c.implementations[k as usize];
-            let sameDeclaration = other.interfaceEntry == b.interfaceEntry && declarationOf(
-                c,
-                other.typ,
-            ) == constructor;
             // An impl whose parameter the interface's arguments choose is generic too, though its target is not
             // (ADR 0165): its arguments name a type parameter.
             let eitherGeneric = parameters.length > 0 || c.types.isGeneric(other.typ) ||
                 listIsGeneric(c, other.arguments);
             let argumentsMayMeet = sameLists(c, other.arguments, b.arguments) || listIsGeneric(c, other.arguments) ||
                 listIsGeneric(c, b.arguments);
-            if (sameDeclaration && eitherGeneric && argumentsMayMeet) {
+            if (eitherGeneric && argumentsMayMeet) {
                 var message = Vector<u8>.create();
                 appendText(mut message, "'impl ")?;
                 boundText(mut message, c, bound)?;
@@ -613,7 +631,7 @@ fn processImpl(c: borrow mut Checker, item: u32) -> Result<void, AllocError> {
             )?;
             k += 1;
         }
-        c.implMethods.truncate(methodsBefore);
+        truncateImplMethods(c, methodsBefore)?;
     }
     return Ok();
 }
@@ -1053,19 +1071,11 @@ fn implementFor(
     let b = c.types.bounds[bound as usize];
     c.implementations.push(Implementation { typ: forType, interfaceEntry: b.interfaceEntry, arguments: b.arguments })?;
     let index = truncate<u32>(c.implementations.length - 1);
-    let key = Word { value: b.interfaceEntry as u64 };
-    var found = false;
-    match (c.implementationsOf.getMut(key)) {
-        Some(list) => {
-            list.push(index)?;
-            found = true;
-        }
-        null => {}
-    }
-    if (!found) {
-        var list = Vector<u32>.create();
-        list.push(index)?;
-        c.implementationsOf.put(key, list)?;
+    let interfaceKey = b.interfaceEntry as u64;
+    addToList(mut c.implementationsOf, pairKey(interfaceKey, forType as u64), index)?;
+    let declaration = declarationOf(c, forType);
+    if (declaration != none()) {
+        addToList(mut c.implementationsForDeclaration, pairKey(interfaceKey, declaration as u64), index)?;
     }
     let interfaceEntry = b.interfaceEntry;
     var arguments = Vector<u32>.create();
@@ -1351,9 +1361,9 @@ fn checkAdoption(c: borrow mut Checker, a: Adoption) -> Result<void, AllocError>
     var adopted = if (definition == none()) none() else findStructFunction(c, definition, a.name);
     if (adopted == none() && c.types.is(a.typ, TypeKind.Enum)) {
         // An enum's functions are impl methods of no interface (ADR 0107).
-        for (m in c.implMethods.view()) {
-            if (m.typ == a.typ && m.name == a.name && m.interfaceEntry == none()) {
-                adopted = m.function;
+        for (m in implMethodsOf(c, a.typ, a.name)?.view()) {
+            if (c.implMethods[m as usize].interfaceEntry == none()) {
+                adopted = c.implMethods[m as usize].function;
             }
         }
     }
@@ -1417,7 +1427,8 @@ fn checkAdoption(c: borrow mut Checker, a: Adoption) -> Result<void, AllocError>
         file: a.file,
         span: a.span,
     })?;
-    return c.implMethods.push(
+    return pushImplMethod(
+        c,
         ImplMethod { typ: a.typ, name: a.name, function: found, interfaceEntry: a.interfaceEntry },
     );
 }
@@ -1574,12 +1585,13 @@ fn declareInterfaceDefaults(c: borrow mut Checker) -> Result<void, AllocError> {
 fn isReservedFloatName(name: Slice<u8>) -> bool => sameText(name, "fromBits") || floatMethod(name) != none();
 
 fn implMethodFor(c: borrow Checker, typ: u32, name: u32) -> u32 {
-    for (m in c.implMethods.view()) {
-        if (m.typ == typ && m.name == name) {
-            return m.function;
-        }
+    var found = none();
+    var k = lastImplMethodOf(c, typ, name);
+    while (k != none()) {
+        found = c.implMethods[k as usize].function;
+        k = c.earlierImplMethod[k as usize];
     }
-    return none();
+    return found;
 }
 
 fn receiverText(kind: ReceiverKind) -> StringView => match (kind) {
@@ -1850,12 +1862,18 @@ fn findMethodVia(c: borrow mut Checker, typ: u32, name: u32, span: Span, via: u3
     let bound = candidates[0];
     let b = c.types.bounds[bound as usize];
     // An instance of this code, whose type may have methods of the name from several interfaces, calls this one's.
-    c.boundCalls.push(BoundCall { file: c.file, start: span.start, interfaceEntry: b.interfaceEntry })?;
-    for (m in c.boundMethods.view()) {
-        if (m.typ == typ && m.name == name && c.types.bounds[m.bound as usize].interfaceEntry == b.interfaceEntry &&
-            sameLists(c, c.types.bounds[m.bound as usize].arguments, b.arguments)) {
-            return Ok(m.function);
+    let call = fileKey(c.file, span.start);
+    if (foundIn(c.boundCalls, call) == none()) {
+        c.boundCalls.put(call, b.interfaceEntry)?;
+    }
+    var k = foundIn(c.lastBoundMethod, pairKey(typ as u64, name as u64));
+    while (k != none()) {
+        let m = c.boundMethods[k as usize];
+        let known = c.types.bounds[m.bound as usize];
+        if (known.interfaceEntry == b.interfaceEntry && sameLists(c, known.arguments, b.arguments)) {
+            return Ok(m.function); // the only one: another is declared only when none is found here
         }
+        k = m.earlier;
     }
     let entry = c.interfaces[b.interfaceEntry as usize];
     let interfaceParameters = match (c.front.ast.items[entry.item as usize].kind) {
@@ -1881,7 +1899,7 @@ fn findMethodVia(c: borrow mut Checker, typ: u32, name: u32, span: Span, via: u3
         true,
     )? else declareSignature(c, signatures[0], typ, environment)?;
     c.setFile(savedFile);
-    c.boundMethods.push(BoundMethod { typ: typ, bound: bound, name: name, function: function })?;
+    addBoundMethod(c, typ, bound, name, function)?;
     return Ok(function);
 }
 

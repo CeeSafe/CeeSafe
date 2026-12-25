@@ -12,11 +12,76 @@ struct EmbeddedFile {
     text: Range;
 }
 
+/// What an `embed` read, for its package's interface record (ADR 0444 §2.2): the file that says it, by its path in the
+/// package; the path as written; and the SHA-256 of the bytes, or nothing if they could not be read. A record holds
+/// while each still reads the same.
+struct EmbedUse {
+    package: u32; // the package's index in this check
+    path: Vector<u8>;
+    written: Vector<u8>;
+    digest: Vector<u8>;
+}
+
+/// The digest of what an `embed` read (EmbedUse).
+fn embedDigest(read: borrow EmbeddedRead) -> Result<Vector<u8>, AllocError> {
+    var digest = Vector<u8>.create();
+    if (read.problem.length == 0) {
+        var sha = Sha256.create();
+        sha.append(read.bytes.view());
+        appendHexDigest(mut digest, sha.finish())?;
+    }
+    return Ok(digest);
+}
+
+/// readEmbedded for an `embed` in a file of `package`: inside its directory and its `[embed] roots`.
+fn readPackageEmbed(
+    package: borrow PackageInfo,
+    source: Slice<u8>,
+    written: Slice<u8>,
+) -> Result<EmbeddedRead, AllocError> {
+    var roots = Vector<Vector<u8>>.create();
+    if (package.directory.length == 0) {
+        return readEmbedded(source, written, roots, "".bytes());
+    }
+    roots.push(copyBytes(package.directory.view())?)?;
+    for (r in package.embedRoots.view()) {
+        roots.push(copyBytes(r.view())?)?;
+    }
+    return readEmbedded(source, written, roots, package.embedBoundary.view());
+}
+
+/// Notes `read` for the record of `package`, once per file and written path, in their order.
+fn noteEmbedUse(
+    uses: borrow mut Vector<EmbedUse>,
+    package: u32,
+    path: Slice<u8>,
+    written: Slice<u8>,
+    read: borrow EmbeddedRead,
+) -> Result<void, AllocError> {
+    var at: usize = 0;
+    while (at < uses.length) {
+        let u = borrow uses[at];
+        var order = if (u.package < package) -1 else if (u.package > package) 1 else compareBytes(u.path.view(), path);
+        if (order == 0) {
+            order = compareBytes(u.written.view(), written);
+        }
+        if (order == 0) {
+            return Ok();
+        }
+        if (order > 0) {
+            break;
+        }
+        at += 1;
+    }
+    let digest = embedDigest(read)?;
+    return uses.insert(
+        at,
+        EmbedUse { package: package, path: copyBytes(path)?, written: copyBytes(written)?, digest: digest },
+    );
+}
+
 /// `embed(path)` (`asText` false) or `embedText(path)`: the path is a string literal or a constant view.
 fn checkEmbed(c: borrow mut Checker, asText: bool, arguments: Range, span: Span) -> Result<u32, AllocError> {
-    // A package that embeds has an opaque interface record: the file's bytes are not part of its key (ADR 0082 §2.7).
-    let embedding = c.file;
-    markOpaque(c, embedding)?;
     if (arguments.count != 1) {
         return builtinArity(
             c,
@@ -48,21 +113,24 @@ fn checkEmbed(c: borrow mut Checker, asText: bool, arguments: Range, span: Span)
     if (file < c.fileDiskPaths.length && !(file < c.fileIsLibrary.length && c.fileIsLibrary[file])) {
         source = copyBytes(c.fileDiskPaths[file].view())?;
     }
-    var roots = Vector<Vector<u8>>.create();
-    var boundary = Vector<u8>.create();
-    if (file < c.filePackage.length) {
-        let package = c.filePackage[file] as usize;
-        if (package < c.packages.length && c.packages[package].directory.length > 0) {
-            roots.push(copyBytes(c.packages[package].directory.view())?)?;
-            boundary = copyBytes(c.packages[package].embedBoundary.view())?;
-            for (r in c.packages[package].embedRoots.view()) {
-                roots.push(copyBytes(r.view())?)?;
-            }
-        }
-    }
+    let package = if (file < c.filePackage.length) c.filePackage[file] as usize else c.packages.length;
     // The file is opened and checked at each use, and its bytes are read then; a file read before in this
     // compilation (the same real path) keeps the bytes it had, so every use of it sees the same ones.
-    let read = readEmbedded(source.view(), writtenBytes.view(), roots, boundary.view())?;
+    let read = if (package < c.packages.length) readPackageEmbed(
+        c.packages[package],
+        source.view(),
+        writtenBytes.view(),
+    )?
+        else readEmbedded(source.view(), writtenBytes.view(), Vector<Vector<u8>>.create(), "".bytes())?;
+    if (package < c.packages.length && file < c.filePackagePaths.length) {
+        noteEmbedUse(
+            mut c.embedUses,
+            truncate<u32>(package),
+            c.filePackagePaths[file].view(),
+            writtenBytes.view(),
+            read,
+        )?;
+    }
     if (read.problem.length > 0) {
         return embedFailed(c, writtenBytes.view(), read.problem.view(), pathSpan, span);
     }

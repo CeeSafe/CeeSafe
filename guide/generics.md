@@ -381,9 +381,62 @@ fn main() {
   copy, and to no other. `Pair<String>` does not have it (N0268 where it is called), and the other functions of
   `Pair<T>` cannot call it.
 
+## One interface, several arguments
+
+`Listener<Placed>` and `Listener<Joined>` are two instances of one interface, and a type may implement both:
+
+```ceesafe
+interface Listener<E> {
+    fn on(borrow this, e: borrow E) -> i32;
+}
+
+struct Placed {
+    total: i32;
+}
+
+struct Joined {
+    age: i32;
+}
+
+struct Audit {}
+
+impl Listener<Placed> for Audit {
+    fn on(borrow this, e: borrow Placed) -> i32 => e.total;
+}
+
+impl Listener<Joined> for Audit {
+    fn on(borrow this, e: borrow Joined) -> i32 => -e.age;
+}
+
+fn send<E, L: Listener<E>>(listener: borrow L, e: borrow E) -> i32 => listener.on(e);
+
+fn main() {
+    let audit = Audit {};
+    let placed = Placed { total: 5 };
+    Console.writeLine(send(audit, placed));
+    Console.writeLine(send(audit, Joined { age: 30 }));
+    Console.writeLine(Listener<Placed>.on(audit, placed));
+}
+```
+
+```text
+5
+-30
+5
+```
+
+- A bound or a `dyn Listener<Placed>` says which instance a call means. On the type itself, `audit.on(placed)` is N0267:
+  there is no overloading, so write `Listener<Placed>.on(audit, placed)`, which the error's fix does.
+- An impl can serve every argument, `impl<S> Middleware<S> for Cors`. It is made for each `S` that the program asks for, and
+  leaves no room for an `impl Middleware<App> for Cors` beside it.
+- An interface with associated types or constants is implemented once a type.
+- In a library, a second instance is a change that callers can notice: a call on the type, or a type argument that was
+  inferred from the only instance, then has to say which it means.
+
 ## An order with a name
 
-A type implements an interface once, and only in the interface's package or its own. Where a program needs a second
+A type implements an interface once for each argument list, and only in the interface's package or its own. Where a
+program needs a second
 order, another idea of "the same key", or an impl for two other packages' interface and type, it gives the impl to a
 type of its own. The type is the name, and a type argument chooses it:
 
@@ -447,7 +500,7 @@ fn main() {
   `Sorted<Player, ByScore>` is not a `Sorted<Player, ByAge>`, so two values in different orders are never mixed.
 - An order that needs a value, "nearest to 7", has methods with `borrow this` and is passed as an argument, from which
   its type is inferred.
-- One type carries such an impl for one `T`: a `ByLength` for `String` and one for `ByteString` are two structs.
+- One type can carry the impls for several `T`: `ByLength` may be an `Order<String>` and an `Order<ByteString>`.
 - To sort once, no interface is needed: `values.sortBy((a, b) => a.score - b.score)`.
 
 ## Const parameters

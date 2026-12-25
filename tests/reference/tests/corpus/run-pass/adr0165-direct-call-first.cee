@@ -48,7 +48,7 @@ fn main() {
     let cors = Cors { add: 2 };
     var ctx = Ctx { state: true, seen: 0 };
     Console.writeLine(cors.before(mut ctx) as u64);
-    Console.writeLine(cors.label() as u64);
+    Console.writeLine(Middleware<bool>.label(cors) as u64);
     var app = App { state: false, chain: Vector<Box<dyn Middleware<bool>>>.create() };
     app.stock();
     app.stock();

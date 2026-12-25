@@ -1,0 +1,86 @@
+// ADR 0448 §2.3: an impl whose parameter the interface's arguments choose (ADR 0165) is made for each argument list that
+// is asked for. A direct call infers the argument, whatever was made before it; `I<A>.m(x)` asks for the instance itself.
+interface Middleware<S> {
+    fn before(borrow this, state: borrow S, left: i32) -> i32;
+    fn label(borrow this) -> i32;
+    fn shown(borrow this) -> i32 => this.label() + 1;
+}
+
+interface Logged<S>: Middleware<S> {
+    fn log(borrow this) -> i32 => Middleware<S>.label(this) * 100;
+}
+
+interface Size {
+    fn size() -> i32;
+}
+
+struct First {}
+struct Second {}
+
+impl Size for First {
+    fn size() -> i32 => 1;
+}
+
+impl Size for Second {
+    fn size() -> i32 => 2;
+}
+
+struct Cors {
+    add: i32;
+}
+
+impl<S: Size> Middleware<S> for Cors {
+    // Its own method, for the same S.
+    fn before(borrow this, state: borrow S, left: i32) -> i32 =>
+        if (left == 0) S.size() else this.before(state, left - 1) + this.add;
+    fn label(borrow this) -> i32 => S.size() * 10;
+}
+
+impl<S: Size> Logged<S> for Cors {}
+
+// `G<T>` for every S: the target gives T, the interface S.
+struct Pair<T> {
+    value: T;
+}
+
+impl<T: Size, S: Size> Middleware<S> for Pair<T> {
+    fn before(borrow this, state: borrow S, left: i32) -> i32 => T.size() * 1000 + S.size() + left;
+    fn label(borrow this) -> i32 => T.size();
+}
+
+fn through<S: Size, M: Middleware<S>>(m: borrow M, state: borrow S) -> i32 => m.before(state, 1);
+
+// Generic code that calls it on the type itself: S is this code's.
+fn direct<Q: Size>(cors: borrow Cors, state: borrow Q) -> i32 =>
+    cors.before(state, 2) + Middleware<Q>.label(cors) + Middleware.before(cors, state, 0);
+
+fn main() {
+    let cors = Cors { add: 5 };
+    let first = First {};
+    let second = Second {};
+    Console.writeLine(Middleware<Second>.label(cors));
+    Console.writeLine(through(cors, first));
+    Console.writeLine(through(cors, second));
+    Console.writeLine(cors.before(first, 0));
+    Console.writeLine(cors.before(second, 0));
+    Console.writeLine(direct(cors, first));
+    Console.writeLine(direct(cors, second));
+    let a: Box<dyn Logged<First>> = Box.create(Cors { add: 1 })!;
+    let b: Box<dyn Logged<Second>> = Box.create(Cors { add: 1 })!;
+    Console.writeLine(a.log() + a.shown());
+    Console.writeLine(b.log() + b.shown());
+    let pair = Pair { value: Second {} };
+    Console.writeLine(pair.before(first, 7));
+    Console.writeLine(pair.before(second, 7));
+}
+// expect-stdout: 20
+// expect-stdout: 6
+// expect-stdout: 7
+// expect-stdout: 1
+// expect-stdout: 2
+// expect-stdout: 22
+// expect-stdout: 34
+// expect-stdout: 1011
+// expect-stdout: 2021
+// expect-stdout: 2008
+// expect-stdout: 2009

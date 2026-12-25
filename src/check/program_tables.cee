@@ -123,7 +123,7 @@ fn finishProgramTables(c: borrow mut Checker) -> Result<void, AllocError> {
             var members = Vector<DynMember>.create();
             dynMembers(c, bound, mut members)?; // supertraits' methods after the interface's (ADR 0086 §2.6)
             for (m in members.view()) {
-                methods.push(dynMethod(c, dyn, m.name)?)?;
+                methods.push(dynMethod(c, dyn, m.name, m.bound)?)?;
             }
         }
         let list = c.hir.list(methods.view())?;

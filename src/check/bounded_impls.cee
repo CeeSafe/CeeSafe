@@ -357,7 +357,7 @@ fn attachBoundedFunctions(c: borrow mut Checker, index: u32, isEnum: bool) -> Re
             if (isEnum) {
                 pushImplMethod(
                     c,
-                    ImplMethod { typ: typ, name: id.symbol, function: function, interfaceEntry: none() },
+                    ImplMethod { typ: typ, name: id.symbol, function: function, interfaceEntry: none(), bound: none() },
                 )?;
             } else {
                 let definition = c.types.info(typ).structDef;

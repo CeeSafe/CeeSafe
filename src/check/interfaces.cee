@@ -27,16 +27,22 @@ struct Implementation {
     arguments: Range; // in TypeTable.lists
 }
 
+/// A method call through a bound in generic code (ADR 0229 §2.2, ADR 0448 §2.2): the bound that declares the method, and
+/// the type parameters in scope, which an instance of the code replaces in the bound's arguments with its own types.
+struct BoundCall {
+    bound: u32;
+    environment: Range; // in Checker.envPairs
+}
+
 /// A method an impl gives a type (the reference's _implMethods), in declaration order.
 struct ImplMethod {
     typ: u32;
     name: u32; // a symbol
     function: u32;
     interfaceEntry: u32; // the impl's interface (Checker.interfaces); none for an inherent block's or an enum's function
+    bound: u32;          // the interface with its arguments (TypeTable.bounds), or none
 }
 
-/// The interface a bound gave a method call in generic code (ADR 0229 §2.2): an instance of the code, where the
-/// receiver is a type with methods of the name from several interfaces, calls the method of this one.
 /// A bound's method declared for a type parameter (the reference's _boundMethods).
 struct BoundMethod {
     typ: u32;
@@ -289,23 +295,23 @@ fn quotedBound(out: borrow mut Vector<u8>, c: borrow Checker, bound: u32) -> Res
 }
 
 /// Is `typ` known to implement `bound` (Implements): an impl, or for a type parameter, its own bounds?
-fn implements(c: borrow Checker, typ: u32, bound: u32) -> bool {
+fn implements(c: borrow mut Checker, typ: u32, bound: u32) -> Result<bool, AllocError> {
     let b = c.types.bounds[bound as usize];
     if (c.types.is(typ, TypeKind.TypeParameter)) {
         for (ownBound in c.types.typeParameters[c.types.info(typ).typeParameter as usize].bounds.view()) {
             let o = c.types.bounds[ownBound as usize];
             if (o.interfaceEntry == b.interfaceEntry && sameLists(c, o.arguments, b.arguments)) {
-                return true;
+                return Ok(true);
             }
         }
-        return false;
+        return Ok(false);
     }
     if (c.types.isDyn(typ)) {
         // `dyn I` implements `I` (ADR 0064 §3.1): each method calls through the value's table. Only behind a reference,
         // since `dyn I` is unsized; a generic that needs `T` by value fails its instance (N0222).
         let dynBound = c.types.info(typ).dynInterface;
-        if (dynBound != none() && boundImplies(c, dynBound, bound, 0)) {
-            return true; // `dyn B` implements B's supertraits too (ADR 0086 §2.6)
+        if (dynBound != none() && boundImplies(c, dynBound, bound)?) {
+            return Ok(true); // `dyn B` implements B's supertraits too (ADR 0086 §2.6)
         }
     }
     match (c.implementationsOf.get(pairKey(b.interfaceEntry as u64, typ as u64))) {
@@ -313,56 +319,23 @@ fn implements(c: borrow Checker, typ: u32, bound: u32) -> bool {
             for (k in list.view()) {
                 let i = c.implementations[k as usize];
                 if (sameLists(c, i.arguments, b.arguments)) {
-                    return true;
+                    return Ok(true);
                 }
             }
         }
         null => {}
     }
-    return false;
+    return Ok(false);
 }
 
-/// Does `have` imply `want`: the same instantiation, or one of its supertraits' (ADR 0086 §2.6)? A supertrait's
-/// argument is compared when it is one of the interface's parameters or a type without parameters.
-fn boundImplies(c: borrow Checker, have: u32, want: u32, depth: u32) -> bool {
-    let h = c.types.bounds[have as usize];
-    let w = c.types.bounds[want as usize];
-    if (h.interfaceEntry == w.interfaceEntry && sameLists(c, h.arguments, w.arguments)) {
-        return true;
+/// Is `want` the bound `have`, or one it implies through supertraits, at any depth and with its arguments put in?
+fn boundImplies(c: borrow mut Checker, have: u32, want: u32) -> Result<bool, AllocError> {
+    if (sameBound(c, have, want)) {
+        return Ok(true);
     }
-    if (depth > 32) {
-        return false;
-    }
-    let supers = c.interfaces[h.interfaceEntry as usize].supertraits;
-    let parameters = c.interfaces[h.interfaceEntry as usize].parameters;
-    for (k in 0..supers.count) {
-        let s = c.types.bounds[c.types.listAt(supers, k) as usize];
-        if (s.interfaceEntry == w.interfaceEntry && s.arguments.count == w.arguments.count) {
-            var same = true;
-            for (a in 0..s.arguments.count) {
-                var argument = c.types.listAt(s.arguments, a);
-                for (p in 0..parameters.count) {
-                    if (c.types.listAt(parameters, p) == argument) {
-                        argument = c.types.listAt(h.arguments, p);
-                    }
-                }
-                if (argument != c.types.listAt(w.arguments, a)) {
-                    same = false;
-                }
-            }
-            if (same) {
-                return true;
-            }
-        }
-    }
-    for (k in 0..supers.count) {
-        let s = c.types.listAt(supers, k);
-        let sameParameters = c.types.bounds[s as usize].arguments.count == 0;
-        if (sameParameters && boundImplies(c, s, want, depth + 1)) {
-            return true;
-        }
-    }
-    return false;
+    var all = Vector<u32>.create();
+    boundWithSupers(c, have, mut all)?;
+    return Ok(containsBound(c, all, want));
 }
 
 fn sameLists(c: borrow Checker, a: Range, b: Range) -> bool {
@@ -549,7 +522,7 @@ fn processImpl(c: borrow mut Checker, item: u32) -> Result<void, AllocError> {
         appendQuotedType(mut message, c, forType)?;
         return c.error(implMismatch(), entry.start, entry.end, message);
     }
-    if (implements(c, forType, bound)) {
+    if (implements(c, forType, bound)?) {
         var message = Vector<u8>.create();
         appendQuotedType(mut message, c, forType)?;
         appendText(mut message, " already implements ")?;
@@ -643,10 +616,10 @@ fn processImpl(c: borrow mut Checker, item: u32) -> Result<void, AllocError> {
 /// Does `typ` implement `bound`, making the impl for it if an impl whose parameters the interface's arguments choose
 /// answers (ADR 0165)? Where `implements` is asked with the checker in hand: a bound of a call or an instance, a
 /// coercion to `dyn`. In generic code, whose arguments are type parameters, such an impl answers without being made:
-/// each instance of that code asks again with its own arguments. A type has the impl for one argument list (§7, B):
-/// a second, different one is N0267 at `span`.
+/// each instance of that code asks again with its own arguments. A second argument list makes a second instance (ADR
+/// 0448), unless the interface has associated types or constants: N0267 at `span`.
 fn implementsOpen(c: borrow mut Checker, typ: u32, bound: u32, span: Span) -> Result<bool, AllocError> {
-    if (implements(c, typ, bound)) {
+    if (implements(c, typ, bound)?) {
         return Ok(true);
     }
     if (isAnyBound(c, bound)) {
@@ -710,12 +683,7 @@ fn implementsOpen(c: borrow mut Checker, typ: u32, bound: u32, span: Span) -> Re
         if (listIsGeneric(c, asked.arguments)) {
             return Ok(true); // generic code: its instances ask with their own arguments
         }
-        var other = none();
-        for (k in 0..c.openImplInstances.length) {
-            if (c.openImplInstances[k].template == t && c.openImplInstances[k].typ == typ) {
-                other = c.openImplInstances[k].bound;
-            }
-        }
+        let other = if (hasAssociated(c, asked.interfaceEntry)) otherInstanceOf(c, typ, bound)? else none();
         if (other != none()) {
             var message = Vector<u8>.create();
             appendQuotedType(mut message, c, typ)?;
@@ -723,10 +691,7 @@ fn implementsOpen(c: borrow mut Checker, typ: u32, bound: u32, span: Span) -> Re
             quotedBound(mut message, c, other)?;
             appendText(mut message, " in this program, so it cannot also be a ")?;
             quotedBound(mut message, c, bound)?;
-            appendText(
-                mut message,
-                ": an impl whose parameter the interface chooses is made for one argument list a type (ADR 0165)",
-            )?;
+            appendText(mut message, onceText())?;
             c.error(implMismatch(), span.start, span.end, message)?;
             return Ok(false);
         }
@@ -761,45 +726,103 @@ fn implementsOpen(c: borrow mut Checker, typ: u32, bound: u32, span: Span) -> Re
         markRepeatsOf(c, typ, firstFunction);
         c.front.diagnostics.keepSince(mark, instantiationTooDeep(), false, mark);
         c.setFile(savedFile);
-        c.openImplInstances.push(OpenImplInstance { template: t, typ: typ, bound: bound })?;
         return Ok(true);
     }
     return Ok(false);
 }
 
-/// The method `name` of `typ` that a call on the type itself names, where `typ` has it only through an impl whose
-/// parameters the interface's arguments choose (ADR 0165 §2.3): they are inferred from the call's arguments, as a
-/// generic function's are, the impl is made for them, and the method is that instance's. None if `typ` has no such
-/// impl with a method of that name, or, with `reported` set, after an error.
+/// What `openMethodFor` finds: the method of an impl whose parameters the interface's arguments choose, if `open`; the
+/// function is none after an error (reported).
+struct OpenChoice {
+    open: bool;
+    function: u32;
+}
+
+/// The method `name` of `typ` that a call on the type itself names, where `typ` has it through an impl whose parameters
+/// the interface's arguments choose (ADR 0165 §2.3): they are inferred from the call's arguments, as a generic
+/// function's are, the impl is made for them, and the method is that instance's. So the call means the same whatever
+/// instances were made before it (ADR 0448 §2.3). With `via` (an interface's entry), only that interface's.
 fn openMethodFor(
     c: borrow mut Checker,
     typ: u32,
     name: u32,
+    via: u32,
     arguments: Range,
     span: Span,
-    reported: borrow mut bool,
-) -> Result<u32, AllocError> {
+) -> Result<OpenChoice, AllocError> {
+    let nothing = OpenChoice { open: false, function: none() };
     var open = none();
+    var rival = none(); // another interface whose impl gives the type the name
     for (k in 0..c.openImplMethods.length) {
-        if (c.openImplMethods[k].typ == typ && c.openImplMethods[k].name == name) {
+        let m = c.openImplMethods[k];
+        if (m.name != name || !openTargetIs(c, m.template, typ)?) {
+            continue;
+        }
+        let entry = openInterface(c, truncate<u32>(k));
+        if (via != none() && entry != via) {
+            continue;
+        }
+        if (open == none()) {
             open = truncate<u32>(k);
-            break;
+        } else if (openInterface(c, open) != entry) {
+            rival = entry;
         }
     }
     if (open == none()) {
-        return Ok(none());
+        return Ok(nothing);
+    }
+    let ownEntry = openInterface(c, open);
+    if (via == none()) {
+        for (k in implMethodsOf(c, typ, name)?.view()) {
+            let m = c.implMethods[k as usize];
+            if (m.interfaceEntry == none()) {
+                return Ok(nothing); // an enum's own function
+            }
+            if (m.interfaceEntry != ownEntry && implMethodVisible(c, m)) {
+                rival = m.interfaceEntry;
+            }
+        }
+    }
+    let failed = OpenChoice { open: true, function: none() };
+    if (rival != none()) {
+        let first = interfaceDisplayName(c, ownEntry)?;
+        let second = interfaceDisplayName(c, rival)?;
+        var message = Vector<u8>.create();
+        ambiguityText(c, typ, name, first.view(), second.view(), false, mut message)?;
+        c.error(implMismatch(), span.start, span.end, message)?;
+        return Ok(failed);
     }
     let method = c.openImplMethods[open as usize];
     let template = c.implTemplates[method.template as usize];
     var parameters = Vector<u32>.create();
     listTypes(c, template.parameters, mut parameters)?;
+    var known = Vector<Found>.create();
+    unify(c, template.target, typ, parameters.view(), mut known)?; // `G<T>`'s own parameters
+    for (p in parameters.view()) {
+        if (foundFor(known, p) == none() && !signatureMentions(c, method.function, p)) {
+            // Every instance has such a method, and they need not be the same (ADR 0165 §2.3).
+            let interfaceName = interfaceDisplayName(c, ownEntry)?;
+            var message = Vector<u8>.create();
+            appendText(mut message, "cannot infer '")?;
+            appendBytes(mut message, c.typeName(p))?;
+            appendText(mut message, "' here, as the parameters of ")?;
+            appendQuotedName(mut message, c, name)?;
+            appendText(mut message, " do not mention it; name the instance: '")?;
+            appendBytes(mut message, interfaceName.view())?;
+            appendText(mut message, "<…>.")?;
+            appendBytes(mut message, c.name(name))?;
+            appendText(mut message, "(value, …)' (type-system.md §21.1)")?;
+            c.error(cannotInferTypeArguments(), span.start, span.end, message)?;
+            return Ok(failed);
+        }
+    }
     var pairs = Vector<InferencePair>.create();
     // The first parameter is the receiver; defaults left out are placed first (ADR 0428).
     inferencePairs(c, method.function, 1, arguments, mut pairs)?;
     var text = Vector<u8>.create();
     appendBytes(mut text, c.name(name))?;
     var found = Vector<u32>.create();
-    let ok = typeArgumentsFor(
+    let ok = typeArgumentsKnowing(
         c,
         text.view(),
         parameters.view(),
@@ -808,31 +831,134 @@ fn openMethodFor(
         false,
         pairs.view(),
         span,
+        known,
         mut found,
     )?;
     if (!ok) {
-        reported = true;
-        return Ok(none());
+        return Ok(failed);
     }
     var map = Vector<TypeMapping>.create();
     for (k in 0..parameters.length) {
         map.push(TypeMapping { from: parameters[k], to: found[k] })?;
     }
-    let original = c.types.bounds[template.bound as usize];
-    var substituted = Vector<u32>.create();
-    for (a in 0..original.arguments.count) {
-        let argumentType = c.types.listAt(original.arguments, a);
-        substituted.push(substitute(c, argumentType, map.view())?)?;
-    }
-    var boundName = Vector<u8>.create();
-    appendBytes(mut boundName, c.types.rangeText(original.name))?;
-    let required = c.types.addBound(original.interfaceEntry, boundName.view(), substituted.view())?;
+    let required = substituteBound(c, template.bound, map.view())?;
     let mark = diagnosticsMark(c);
     if (!implementsOpen(c, typ, required, span)?) {
-        reported = diagnosticsMark(c) != mark;
+        return Ok(OpenChoice { open: diagnosticsMark(c) != mark, function: none() });
+    }
+    return Ok(OpenChoice { open: true, function: methodOfInstance(c, typ, name, required)? });
+}
+
+/// Does a parameter of `function` but its receiver mention type parameter `parameter`?
+fn signatureMentions(c: borrow Checker, function: u32, parameter: u32) -> bool {
+    let f = borrow c.hir.functions[function as usize];
+    for (k in 1..f.parameters.length) {
+        if (typeMentions(c, c.hir.locals[f.parameters[k] as usize].typ, parameter, 0)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/// The interface of open impl method `k` (an index in openImplMethods).
+fn openInterface(c: borrow Checker, k: u32) -> u32 {
+    let template = c.openImplMethods[k as usize].template;
+    return c.types.bounds[c.implTemplates[template as usize].bound as usize].interfaceEntry;
+}
+
+/// Is `typ` the target of impl `template`, or an instance of it?
+fn openTargetIs(c: borrow mut Checker, template: u32, typ: u32) -> Result<bool, AllocError> {
+    let target = c.implTemplates[template as usize].target;
+    if (target == typ) {
+        return Ok(true);
+    }
+    let declaration = declarationOf(c, typ);
+    if (declaration == none() || declaration != declarationOf(c, target)) {
+        return Ok(false);
+    }
+    var parameters = Vector<u32>.create();
+    listTypes(c, c.implTemplates[template as usize].parameters, mut parameters)?;
+    var found = Vector<Found>.create();
+    unify(c, target, typ, parameters.view(), mut found)?;
+    var map = Vector<TypeMapping>.create();
+    for (p in parameters.view()) {
+        let a = foundFor(found, p);
+        if (a != none()) {
+            map.push(TypeMapping { from: p, to: a })?;
+        }
+    }
+    return Ok(substitute(c, target, map.view())? == typ);
+}
+
+/// `typ`'s method `name` for the instance `bound` of an interface it implements, making an open impl for it if nothing has
+/// yet: a bound or a `dyn` asked for a subinterface's. In generic code, whose arguments are type parameters, an open impl
+/// is not made: the interface's own signature stands for it, and each instance asks again.
+fn methodOfInstance(c: borrow mut Checker, typ: u32, name: u32, bound: u32) -> Result<u32, AllocError> {
+    let made = implMethodOf(c, typ, name, bound);
+    if (made != none()) {
+        return Ok(made);
+    }
+    if (listIsGeneric(c, c.types.bounds[bound as usize].arguments)) {
+        return methodOfBound(c, typ, bound, name);
+    }
+    if (!implementsOpen(c, typ, bound, Span { start: 0, end: 0 })?) {
         return Ok(none());
     }
-    return Ok(implMethodIn(c, typ, name, original.interfaceEntry));
+    return Ok(implMethodOf(c, typ, name, bound));
+}
+
+/// `bound` with the types of `map` in its arguments.
+fn substituteBound(c: borrow mut Checker, bound: u32, map: Slice<TypeMapping>) -> Result<u32, AllocError> {
+    let b = c.types.bounds[bound as usize];
+    if (!listIsGeneric(c, b.arguments)) {
+        return Ok(bound);
+    }
+    var arguments = Vector<u32>.create();
+    for (a in 0..b.arguments.count) {
+        let argument = c.types.listAt(b.arguments, a);
+        arguments.push(substitute(c, argument, map)?)?;
+    }
+    var name = Vector<u8>.create();
+    appendBytes(mut name, c.types.rangeText(b.name))?;
+    return c.types.addBound(b.interfaceEntry, name.view(), arguments.view());
+}
+
+/// Has the interface associated types or constants? A type implements such an interface once: `T.Item` names the type's,
+/// not an instance's (ADR 0448 §3).
+fn hasAssociated(c: borrow Checker, entry: u32) -> bool {
+    let parts = interfaceParts(c, entry);
+    return parts.types.count > 0 || parts.constants.count > 0;
+}
+
+fn onceText() -> StringView =>
+    ": an interface with associated types or constants is implemented once a type (ADR 0448 §3)";
+
+/// Another instance of `bound`'s interface that `typ` implements, or none.
+fn otherInstanceOf(c: borrow mut Checker, typ: u32, bound: u32) -> Result<u32, AllocError> {
+    let b = c.types.bounds[bound as usize];
+    var other = emptyRange();
+    var known = false;
+    match (c.implementationsOf.get(pairKey(b.interfaceEntry as u64, typ as u64))) {
+        Some(list) => {
+            for (k in list.view()) {
+                let i = c.implementations[k as usize];
+                if (!known && !sameLists(c, i.arguments, b.arguments)) {
+                    other = i.arguments;
+                    known = true;
+                }
+            }
+        }
+        null => {}
+    }
+    return if (known) boundWith(c, b.interfaceEntry, other) else Ok(none());
+}
+
+/// The bound `I<arguments>` for interface `entry`, by the name a message shows.
+fn boundWith(c: borrow mut Checker, entry: u32, arguments: Range) -> Result<u32, AllocError> {
+    var types = Vector<u32>.create();
+    listTypes(c, arguments, mut types)?;
+    let name = interfaceDisplayName(c, entry)?;
+    return c.types.addBound(entry, name.view(), types.view());
 }
 
 /// A generic impl (ADR 0054): its target names the impl's type parameters.
@@ -853,13 +979,6 @@ struct OpenImplMethod {
     name: u32; // a symbol
     function: u32;
     template: u32;
-}
-
-/// An instance of such an impl: the one argument list its type implements the interface for (ADR 0165 §7, B).
-struct OpenImplInstance {
-    template: u32;
-    typ: u32;
-    bound: u32;
 }
 
 /// The AST item of a user struct's or enum's declaration (a generic one's instances share it), or none.
@@ -993,7 +1112,7 @@ fn attachGenericImpls(c: borrow mut Checker, typ: u32) -> Result<void, AllocErro
         var boundName = Vector<u8>.create();
         appendBytes(mut boundName, c.types.rangeText(original.name))?;
         let required = c.types.addBound(original.interfaceEntry, boundName.view(), substituted.view())?;
-        if (implements(c, typ, required)) {
+        if (implements(c, typ, required)?) {
             continue;
         }
         let mark = diagnosticsMark(c);
@@ -1073,6 +1192,22 @@ fn implementFor(
     first: bool,
 ) -> Result<void, AllocError> {
     let b = c.types.bounds[bound as usize];
+    if (hasAssociated(c, b.interfaceEntry)) {
+        let other = otherInstanceOf(c, forType, bound)?;
+        if (other != none()) {
+            let interfaceSyntax = match (c.front.ast.items[item as usize].kind) {
+                ItemKind.Impl(i, _, _, _, _) => i,
+                _ => none(),
+            };
+            let span = c.front.ast.typeSpans[interfaceSyntax as usize];
+            var message = Vector<u8>.create();
+            appendQuotedType(mut message, c, forType)?;
+            appendText(mut message, " already implements ")?;
+            quotedBound(mut message, c, other)?;
+            appendText(mut message, onceText())?;
+            return c.error(duplicateMember(), span.start, span.end, message);
+        }
+    }
     c.implementations.push(Implementation { typ: forType, interfaceEntry: b.interfaceEntry, arguments: b.arguments })?;
     let index = truncate<u32>(c.implementations.length - 1);
     let interfaceKey = b.interfaceEntry as u64;
@@ -1151,7 +1286,7 @@ fn implementFor(
         )? else declareFunctionIn(c, f, forType, implEnvironment)?;
         // Another interface's method of the name is no clash (ADR 0229 §2.1); the type's own, or this interface's
         // for another argument list (ADR 0165 §7), is.
-        if (clashingImplMethod(c, forType, id.symbol, interfaceEntry) || containsU32(implemented, id.symbol)) {
+        if (clashingImplMethod(c, forType, id.symbol, bound) || containsU32(implemented, id.symbol)) {
             var message = Vector<u8>.create();
             appendQuotedType(mut message, c, forType)?;
             appendText(mut message, " already has a method named ")?;
@@ -1159,7 +1294,7 @@ fn implementFor(
             c.error(duplicateMember(), id.start, id.end, message)?;
             continue;
         }
-        addImplMethod(c, forType, id.symbol, hir, interfaceEntry)?;
+        addImplMethod(c, forType, id.symbol, hir, bound)?;
         implemented.push(id.symbol)?;
         var problem = Vector<u8>.create();
         let ownCount = c.front.ast.functions[signature as usize].typeParameters.count;
@@ -1192,11 +1327,13 @@ fn implementFor(
             }
             if (problem.length == 0 && hasClauses(c, signature) && locatesRequires(c)) {
                 let at = c.front.ast.typeSpans[interfaceSyntax as usize];
-                let shell = declareShell(c, signature, forType, environment, hir, interfaceEntry, at)?;
+                let shell = declareShell(c, signature, forType, environment, hir, bound, at)?;
                 for (m in 0..c.implMethods.length) {
                     if (c.implMethods[m].function == hir && c.implMethods[m].interfaceEntry == interfaceEntry) {
                         c.implMethods[m].function = shell; // what a call finds
                         c.hir.functions[shell as usize].sharedName = c.hir.functions[hir as usize].sharedName;
+                        c.hir.functions[shell as usize].sharedArguments =
+                            c.hir.functions[hir as usize].sharedArguments;
                     }
                 }
             }
@@ -1420,7 +1557,7 @@ fn checkAdoption(c: borrow mut Checker, a: Adoption) -> Result<void, AllocError>
         a.typ,
         a.environment,
         adopted,
-        a.interfaceEntry,
+        a.bound,
         a.span,
     )? else adopted;
     c.adopted.push(AdoptedMethod {
@@ -1433,7 +1570,7 @@ fn checkAdoption(c: borrow mut Checker, a: Adoption) -> Result<void, AllocError>
     })?;
     return pushImplMethod(
         c,
-        ImplMethod { typ: a.typ, name: a.name, function: found, interfaceEntry: a.interfaceEntry },
+        ImplMethod { typ: a.typ, name: a.name, function: found, interfaceEntry: a.interfaceEntry, bound: a.bound },
     );
 }
 
@@ -1475,7 +1612,7 @@ fn inheritDefault(
 ) -> Result<void, AllocError> {
     let name = c.front.ast.idents[c.front.ast.functions[method as usize].name as usize].symbol;
     let interfaceEntry = c.types.bounds[bound as usize].interfaceEntry;
-    if (clashingImplMethod(c, forType, name, interfaceEntry) || ownsFunctionNamed(c, forType, name)) {
+    if (clashingImplMethod(c, forType, name, bound) || ownsFunctionNamed(c, forType, name)) {
         var message = Vector<u8>.create();
         appendQuotedType(mut message, c, forType)?;
         appendText(mut message, " already has a method named ")?;
@@ -1508,7 +1645,7 @@ fn inheritDefault(
     c.hir.functions[function as usize].siteFile = savedFile;
     c.hir.functions[function as usize].siteStart = span.start;
     c.hir.functions[function as usize].siteEnd = span.end;
-    return addImplMethod(c, forType, name, function, interfaceEntry);
+    return addImplMethod(c, forType, name, function, bound);
 }
 
 /// `Self` in an interface's defaults (ADR 0086 §2.1): a type parameter bounded by the interface, with its own
@@ -1775,7 +1912,7 @@ fn verifyUserAllocator(c: borrow mut Checker, typ: u32, span: Span) -> Result<bo
         let deallocateName = c.intern("deallocate")?;
         let allocate = implMethodIn(c, typ, allocateName, entry);
         let deallocate = implMethodIn(c, typ, deallocateName, entry);
-        if (implements(c, typ, bound) && allocate != none() && deallocate != none()) {
+        if (implements(c, typ, bound)? && allocate != none() && deallocate != none()) {
             c.types.structs[definition as usize].allocateMethod = allocate;
             c.types.structs[definition as usize].deallocateMethod = deallocate;
             return Ok(true);
@@ -1795,8 +1932,8 @@ fn verifyUserAllocator(c: borrow mut Checker, typ: u32, span: Span) -> Result<bo
 fn findMethod(c: borrow mut Checker, typ: u32, name: u32, span: Span) -> Result<u32, AllocError> =>
     findMethodVia(c, typ, name, span, none());
 
-/// findMethod, or with `via` (an interface's entry) the method that interface declares (ADR 0229 §2.3): not the
-/// type's own, and through a bound or `dyn` only that interface's.
+/// findMethod, or with `via` (an interface with its arguments, TypeTable.bounds) the method that instance declares (ADR
+/// 0229 §2.3, ADR 0448 §2.2): not the type's own, and through a bound or `dyn` only that instance's.
 fn findMethodVia(c: borrow mut Checker, typ: u32, name: u32, span: Span, via: u32) -> Result<u32, AllocError> {
     completeMembers(c, typ, span)?; // an instance whose functions waited for a use (lazy_instances.cee)
     let definition = c.types.info(typ).structDef;
@@ -1804,13 +1941,13 @@ fn findMethodVia(c: borrow mut Checker, typ: u32, name: u32, span: Span, via: u3
         let ownBound = findStructFunction(c, definition, name);
         if (ownBound != none()) {
             checkMethodVisible(c, ownBound, span)?;
-            return Ok(ownOrShell(c, typ, ownBound, span.start));
+            return ownOrShell(c, typ, ownBound, span.start);
         }
     }
     // Several interfaces may give the type a method of the name (ADR 0229 §2.2).
     var implemented = none();
     if (via != none()) {
-        implemented = implMethodIn(c, typ, name, via);
+        implemented = implMethodOf(c, typ, name, via);
     } else {
         let choice = chooseImplMethod(c, typ, name, span)?;
         if (choice.first != none()) {
@@ -1823,28 +1960,32 @@ fn findMethodVia(c: borrow mut Checker, typ: u32, name: u32, span: Span, via: u3
         checkMethodPrivate(c, implemented, span)?;     // and private to its block's file (ADR 0109)
         return Ok(implemented);
     }
+    var declared = Vector<u32>.create(); // the bounds, or the `dyn`'s interface with its supertraits
     if (c.types.isDyn(typ)) {
         let dynBound = c.types.info(typ).dynInterface;
-        if (via != none() && (dynBound == none() || !interfaceReaches(
-            c,
-            c.types.bounds[dynBound as usize].interfaceEntry,
-            via,
-        ))) {
-            return Ok(none());
+        if (dynBound == none()) {
+            return if (via == none()) dynMethod(c, typ, name, none()) else Ok(none());
         }
-        return dynMethod(c, typ, name);
-    }
-    if (!c.types.is(typ, TypeKind.TypeParameter)) {
+        boundWithSupers(c, dynBound, mut declared)?;
+    } else if (c.types.is(typ, TypeKind.TypeParameter)) {
+        for (bound in c.types.typeParameters[c.types.info(typ).typeParameter as usize].bounds.view()) {
+            declared.push(bound)?;
+        }
+    } else {
         return Ok(none());
     }
     var candidates = Vector<u32>.create(); // bounds
-    var signatures = Vector<u32>.create();
-    for (bound in c.types.typeParameters[c.types.info(typ).typeParameter as usize].bounds.view()) {
-        let signature = interfaceMethod(c, c.types.bounds[bound as usize].interfaceEntry, name);
-        if (signature != none() && (via == none() || c.types.bounds[bound as usize].interfaceEntry == via)) {
+    for (bound in declared.view()) {
+        if (interfaceMethod(c, c.types.bounds[bound as usize].interfaceEntry, name) != none() &&
+            (via == none() || sameBound(c, via, bound))) {
             candidates.push(bound)?;
-            signatures.push(signature)?;
         }
+    }
+    // Generic code that is instantiated for another's type parameter: its own bound chose (ADR 0448 §2.2).
+    let recorded = if (candidates.length > 1) recordedBound(c, span.start)? else none();
+    if (recorded != none() && containsBound(c, candidates, recorded)) {
+        candidates.truncate(0);
+        candidates.push(recorded)?;
     }
     if (candidates.length > 1) {
         var message = Vector<u8>.create();
@@ -1854,7 +1995,7 @@ fn findMethodVia(c: borrow mut Checker, typ: u32, name: u32, span: Span, via: u3
         appendText(mut message, " and ")?;
         quotedBound(mut message, c, candidates[1])?;
         appendText(mut message, " declare it; name the interface: '")?;
-        appendBytes(mut message, c.types.rangeText(c.types.bounds[candidates[0] as usize].name))?;
+        boundText(mut message, c, candidates[0])?;
         appendText(mut message, ".")?;
         appendBytes(mut message, c.name(name))?;
         appendText(mut message, "(value, …)' (type-system.md §21.4)")?;
@@ -1864,17 +2005,31 @@ fn findMethodVia(c: borrow mut Checker, typ: u32, name: u32, span: Span, via: u3
         return Ok(none());
     }
     let bound = candidates[0];
-    let b = c.types.bounds[bound as usize];
+    if (c.types.isDyn(typ)) {
+        return dynMethod(c, typ, name, bound);
+    }
     // An instance of this code, whose type may have methods of the name from several interfaces, calls this one's.
     let call = fileKey(c.file, span.start);
-    if (foundIn(c.boundCalls, call) == none()) {
-        c.boundCalls.put(call, b.interfaceEntry)?;
+    if (foundIn(c.boundCallAt, call) == none()) {
+        var scope = Vector<EnvPair>.create();
+        for (p in c.typeEnvironment.view()) {
+            scope.push(p)?;
+        }
+        let environment = storeEnvironment(c, scope.view())?;
+        c.boundCallAt.put(call, truncate<u32>(c.boundCalls.length))?;
+        c.boundCalls.push(BoundCall { bound: bound, environment: environment })?;
     }
+    return methodOfBound(c, typ, bound, name);
+}
+
+/// Interface instance `bound`'s method `name` as a method of `typ`, which has it through that bound: its signature, once.
+fn methodOfBound(c: borrow mut Checker, typ: u32, bound: u32, name: u32) -> Result<u32, AllocError> {
+    let b = c.types.bounds[bound as usize];
+    let signature = interfaceMethod(c, b.interfaceEntry, name);
     var k = foundIn(c.lastBoundMethod, pairKey(typ as u64, name as u64));
     while (k != none()) {
         let m = c.boundMethods[k as usize];
-        let known = c.types.bounds[m.bound as usize];
-        if (known.interfaceEntry == b.interfaceEntry && sameLists(c, known.arguments, b.arguments)) {
+        if (sameBound(c, m.bound, bound)) {
             return Ok(m.function); // the only one: another is declared only when none is found here
         }
         k = m.earlier;
@@ -1894,14 +2049,14 @@ fn findMethodVia(c: borrow mut Checker, typ: u32, name: u32, span: Span, via: u3
         let fileToSet = entry.file;
         c.setFile(fileToSet);
     }
-    let ownParameters = c.front.ast.functions[signatures[0] as usize].typeParameters.count;
+    let ownParameters = c.front.ast.functions[signature as usize].typeParameters.count;
     let function = if (ownParameters > 0) declareGenericMethod(
         c,
-        signatures[0],
+        signature,
         typ,
         environment,
         true,
-    )? else declareSignature(c, signatures[0], typ, environment)?;
+    )? else declareSignature(c, signature, typ, environment)?;
     c.setFile(savedFile);
     addBoundMethod(c, typ, bound, name, function)?;
     return Ok(function);

@@ -327,7 +327,7 @@ fn resolvePointee(c: borrow mut Checker, syntax: u32) -> Result<u32, AllocError>
 
 /// The method `name` of `dyn I` (DynMethod, §37.3): the interface's signature with the dyn type as its receiver's,
 /// no body. None if `I` has no such method, and for a `dyn fn`, which has no methods (the reference crashes there).
-fn dynMethod(c: borrow mut Checker, dynType: u32, name: u32) -> Result<u32, AllocError> {
+fn dynMethod(c: borrow mut Checker, dynType: u32, name: u32, via: u32) -> Result<u32, AllocError> {
     let bound = c.types.info(dynType).dynInterface;
     if (bound == none()) {
         return Ok(none());
@@ -336,18 +336,22 @@ fn dynMethod(c: borrow mut Checker, dynType: u32, name: u32) -> Result<u32, Allo
     dynMembers(c, bound, mut members)?; // the interface's methods, then its supertraits' (ADR 0086 §2.6)
     var slot = none();
     for (k in 0..members.length) {
-        if (slot == none() && members[k].name == name) {
+        if (slot == none() && members[k].name == name && (via == none() || sameBound(c, via, members[k].bound))) {
             slot = truncate<u32>(k);
         }
     }
     if (slot == none()) {
         return Ok(none());
     }
-    let known = unboundMethod(c, dynType, name);
-    if (known != none()) {
-        return Ok(known);
-    }
     let member = members[slot as usize];
+    var k = foundIn(c.lastBoundMethod, pairKey(dynType as u64, name as u64));
+    while (k != none()) {
+        let m = c.boundMethods[k as usize];
+        if (m.bound != none() && sameBound(c, m.bound, member.bound)) {
+            return Ok(m.function);
+        }
+        k = m.earlier;
+    }
     let environment = boundEnvironment(c, member.bound)?;
     let savedFile = c.file;
     {
@@ -363,7 +367,7 @@ fn dynMethod(c: borrow mut Checker, dynType: u32, name: u32) -> Result<u32, Allo
     c.hir.functions[function as usize].declaredEffects =
         if (attributes == none()) none() else c.effectAttributes[attributes as usize].declared;
     c.hir.functions[function as usize].neverPanics = declaredNeverPanics(c, signature);
-    addBoundMethod(c, dynType, none(), name, function)?;
+    addBoundMethod(c, dynType, member.bound, name, function)?;
     return Ok(function);
 }
 
@@ -439,7 +443,7 @@ fn coerceToDyn(c: borrow mut Checker, e: u32, expected: u32, span: Span) -> Resu
         return coerceToDynFunction(c, value, implementation, dynType, expected, span);
     }
     completeMembers(c, implementation, span)?; // an instance whose impls waited for a use (lazy_instances.cee)
-    if (c.types.isScoped(implementation) && implements(c, implementation, bound) && !expectsReference) {
+    if (c.types.isScoped(implementation) && implements(c, implementation, bound)? && !expectsReference) {
         // A type with region parameters implements interfaces for bounds only (ADR 0054 §3.2): a `dyn` value carries
         // no loans (§37).
         var message = Vector<u8>.create();
@@ -477,8 +481,7 @@ fn coerceToDyn(c: borrow mut Checker, e: u32, expected: u32, span: Span) -> Resu
         var functions = Vector<u32>.create();
         for (m in members.view()) {
             // The type's method for the slot's interface: another may give it one of the same name (ADR 0229).
-            let slotInterface = c.types.bounds[m.bound as usize].interfaceEntry;
-            functions.push(implMethodIn(c, implementation, m.name, slotInterface))?;
+            functions.push(methodOfInstance(c, implementation, m.name, m.bound)?)?;
         }
         let list = c.hir.list(functions.view())?;
         c.dynTables.push(DynTable { implementation: implementation, dynType: dynType, methods: list })?;

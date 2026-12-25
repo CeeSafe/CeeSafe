@@ -875,6 +875,8 @@ fn emitDropGlue(e: borrow mut CEmitter, c: borrow Checker) -> Result<void, Alloc
             appendCFunctionName(c, mut e.buf, dropFunction)?;
             e.t("(p);")?;
             e.emit()?;
+        } else if (lastDroppable(c, c.types.structs[definition as usize].fields) == none()) {
+            e.line("    (void)p;")?; // a `@linear` struct with nothing to free (ADR 0443)
         }
         for (f in c.types.structs[definition as usize].fields.view()) {
             let fieldType = c.types.fields[f as usize].typ;

@@ -14,3 +14,19 @@ public struct Square {
 
 /// The area through a bound: the caller's impl, chosen at compile time.
 public fn areaOf<S: Area>(shape: borrow S) -> u64 => shape.area();
+
+/// An order of `T`, carried by a type that the caller chooses.
+public interface Order<T> {
+    fn before(a: borrow T, b: borrow T) -> bool;
+}
+
+/// The value that comes first in the order `O`.
+public fn first<T: Copy, O: Order<T>>(values: Slice<T>) -> T {
+    var best = values[0];
+    for (v in values) {
+        if (O.before(v, best)) {
+            best = v;
+        }
+    }
+    return best;
+}

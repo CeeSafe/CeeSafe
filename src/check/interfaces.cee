@@ -542,7 +542,11 @@ fn processImpl(c: borrow mut Checker, item: u32) -> Result<void, AllocError> {
         quotedBound(mut message, c, bound)?;
         appendText(mut message, " or ")?;
         appendQuotedType(mut message, c, forType)?;
-        appendText(mut message, " (the orphan rule, ADR 0054)")?;
+        appendText(
+            mut message,
+            " (the orphan rule, ADR 0054); or give the impl to a struct of this package that holds the ",
+        )?;
+        appendQuotedType(mut message, c, forType)?;
         return c.error(implMismatch(), entry.start, entry.end, message);
     }
     if (implements(c, forType, bound)) {

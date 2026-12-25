@@ -1,0 +1,26 @@
+// ADR 0447: the order is part of the type, one that has no other is refused, and an impl of the libraries' interface for
+// the libraries' type belongs to neither (the orphan rule).
+interface Order<T> { fn compare(a: borrow T, b: borrow T) -> i32; }
+
+struct Up {}
+struct Down {}
+
+impl Order<i32> for Up { fn compare(a: borrow i32, b: borrow i32) -> i32 => a - b; }
+impl Order<i32> for Down { fn compare(a: borrow i32, b: borrow i32) -> i32 => b - a; }
+
+struct Sorted<T, O: Order<T>> {
+    items: Vector<T>;
+
+    fn create() -> Sorted<T, O> => Sorted { items: Vector<T>.create() };
+}
+
+fn merge(a: Sorted<i32, Up>, b: Sorted<i32, Up>) {}
+
+impl OrderKey<Slice<u8>> for Slice<u8> { // error[N0267]
+    fn compareKey(borrow this, other: borrow Slice<u8>) -> i32 => 0;
+}
+
+fn main() {
+    merge(Sorted<i32, Up>.create(), Sorted<i32, Down>.create()); // error[N0205]
+    let texts = Sorted<u8, Up>.create();                         // error[N0268]
+}

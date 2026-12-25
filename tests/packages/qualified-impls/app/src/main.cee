@@ -1,6 +1,7 @@
 // `impl dep.I for T` (ADR 0097): a dependency's interface named by qualifying it, plain and generic, beside the
 // same impls through an import, and this package's interface implemented for the dependency's struct. Each is
-// called directly, through a bound and through `dyn`.
+// called directly, through a bound and through `dyn`. Last, two orders for the dependency's struct, by the dependency's
+// interface: the orphan rule holds, since the type that carries each is this package's (ADR 0447).
 import shapes.Area;
 
 struct Rect {
@@ -46,6 +47,17 @@ fn total(shapes: Slice<Box<dyn shapes.Area>>) -> u64 {
     return sum;
 }
 
+struct Smallest {}
+struct Largest {}
+
+impl shapes.Order<shapes.Square> for Smallest {
+    fn before(a: borrow shapes.Square, b: borrow shapes.Square) -> bool => a.side < b.side;
+}
+
+impl shapes.Order<shapes.Square> for Largest {
+    fn before(a: borrow shapes.Square, b: borrow shapes.Square) -> bool => a.side > b.side;
+}
+
 fn main() {
     let rect = Rect { w: 3, h: 4 };
     let circle = Circle { r: 2 };
@@ -59,4 +71,7 @@ fn main() {
     boxes.push(Box.create(Rect { w: 5, h: 6 })!)!;
     boxes.push(Box.create(Circle { r: 1 })!)!;
     Console.writeLine(total(boxes.view()));
+    let squares = [shapes.Square { side: 4 }, shapes.Square { side: 2 }, shapes.Square { side: 9 }];
+    Console.writeLine(shapes.first<shapes.Square, Smallest>(squares[..]).side);
+    Console.writeLine(shapes.first<shapes.Square, Largest>(squares[..]).side);
 }

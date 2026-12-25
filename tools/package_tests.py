@@ -3745,7 +3745,7 @@ def c_names_and_private_items(compiler, work, problems):
         qualified = os.path.join(work, "qualified-impls")
         shutil.copytree(os.path.join(ROOT, "tests", "packages", "qualified-impls"), qualified)
         app = os.path.join(qualified, "app")
-        expected = "12\n12\n12\n24\n60\nsquare\n33"
+        expected = "12\n12\n12\n24\n60\nsquare\n33\n2\n9"
         p = run([compiler, "check", "--diagnostics-format=json"], app)
         try:
             found = [d["code"] for d in json.loads(p.stdout)["diagnostics"]]

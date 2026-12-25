@@ -224,7 +224,7 @@ there".
 1. **Named impls** (`impl Ordered for Point as ByX`). Would ease two recorded gaps: one impl of a generic interface
    per type (N0228) and the orphan rule (N0267). Touches impl lookup, coherence and `dyn` tables: an ADR of its own,
    after ADR 0229's qualified calls (`I.m(x)`), which already name an interface at a call.
-   **State, 2026-12-25:** ADR 0447, proposed: leave them out. A type that carries the impl does the same today, and the
+   **State, 2026-12-25:** ADR 0447, accepted: left out. A type that carries the impl does the same today, and the
    gaps that packages recorded are two others: one generic interface for several argument lists (ADR 0165 §7), and
    generic impls for built-in types.
 2. **"What is known" in diagnostics.** Rattle prints the facts in scope at an open goal. For CeeSafe: a borrow or

@@ -367,7 +367,7 @@ fn main() {
 - Beside a generic impl, no other impl of the same interface may be written for the same struct or enum: no
   `impl Source for Counted<Counter>` as well.
 - An impl lives in the package that declares the interface or the type (the orphan rule), so two packages never
-  both provide one.
+  both provide one. The [next section](#an-order-with-a-name) shows what to do instead.
 - A struct with region parameters implements an interface with its regions named, `impl<region r> Body for
   RequestBody<r> { … }`, and is used through bounds; it does not convert to `dyn Body`, since a `dyn` value holds no
   loans.
@@ -380,6 +380,75 @@ fn main() {
   first(borrow this) -> T => this.left; }` gives `first` to the pairs of a Copy type, where reading the field is a
   copy, and to no other. `Pair<String>` does not have it (N0268 where it is called), and the other functions of
   `Pair<T>` cannot call it.
+
+## An order with a name
+
+A type implements an interface once, and only in the interface's package or its own. Where a program needs a second
+order, another idea of "the same key", or an impl for two other packages' interface and type, it gives the impl to a
+type of its own. The type is the name, and a type argument chooses it:
+
+```ceesafe
+interface Order<T> {
+    fn compare(a: borrow T, b: borrow T) -> i32;
+}
+
+struct Player {
+    score: i32;
+    age: i32;
+}
+
+struct ByScore {}
+struct ByAge {}
+
+impl Order<Player> for ByScore {
+    fn compare(a: borrow Player, b: borrow Player) -> i32 => a.score - b.score;
+}
+
+impl Order<Player> for ByAge {
+    fn compare(a: borrow Player, b: borrow Player) -> i32 => a.age - b.age;
+}
+
+/// Any order, turned round.
+struct Reversed<O> {
+    marker: u8;
+}
+
+impl<T, O: Order<T>> Order<T> for Reversed<O> {
+    fn compare(a: borrow T, b: borrow T) -> i32 => O.compare(b, a);
+}
+
+fn first<T: Copy, O: Order<T>>(values: Slice<T>) -> T {
+    var best = values[0];
+    for (v in values) {
+        if (O.compare(v, best) < 0) {
+            best = v;
+        }
+    }
+    return best;
+}
+
+fn main() {
+    let players = [Player { score: 7, age: 30 }, Player { score: 3, age: 41 }, Player { score: 9, age: 25 }];
+    Console.writeLine(first<Player, ByScore>(players[..]).score);
+    Console.writeLine(first<Player, ByAge>(players[..]).score);
+    Console.writeLine(first<Player, Reversed<ByScore>>(players[..]).score);
+}
+```
+
+```text
+3
+9
+9
+```
+
+- The methods have no receiver, so the types are never made: `ByScore` has no fields, and the call is as direct as any
+  other. The type arguments are written out, since no argument of the call says which order is meant.
+- A struct that takes the order as a parameter, `struct Sorted<T, O: Order<T>>`, has it in its type:
+  `Sorted<Player, ByScore>` is not a `Sorted<Player, ByAge>`, so two values in different orders are never mixed.
+- An order that needs a value, "nearest to 7", has methods with `borrow this` and is passed as an argument, from which
+  its type is inferred.
+- One type carries such an impl for one `T`: a `ByLength` for `String` and one for `ByteString` are two structs.
+- To sort once, no interface is needed: `values.sortBy((a, b) => a.score - b.score)`.
 
 ## Const parameters
 

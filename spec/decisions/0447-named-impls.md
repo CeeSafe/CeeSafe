@@ -1,7 +1,8 @@
 # ADR 0447 — Named impls: a second way for a type to meet an interface
 
-- Status: **Proposed**, 2026-12-25. Phase 4, item 1 of `ASSURANCE_ROADMAP.md`. Nothing is built. What is said of
-  ceesafec was tried with the compiler of `main` at 90047d72; §3 is a design on paper and was not tried.
+- Status: **Accepted**, 2026-12-25, by the owner: "I accept ADR 0447", with yes to §6's questions 2 and 3. Named impls are
+  left out; §4.2's item 1 is built (§7). Phase 4, item 1 of `ASSURANCE_ROADMAP.md`. What is said of ceesafec was tried
+  with the compiler of `main` at 90047d72; §3 is a design on paper and was not tried.
 - **Recommended: do not add `impl … as Name`** (§4). Its use is met by a form that compiles today (§2); the gaps that
   packages did record need two other changes, each an ADR of its own (§1.3, §4.2).
 - Scope, as recommended: the guide's generics page and one corpus program. If §3 is chosen: grammar.md, type-system.md
@@ -186,3 +187,13 @@ orders' types are not one (N0205), and the orphan rule's new text. The guide's e
    try-out of §3.5's identity.
 2. **Write the guide's section, the corpus program and the message** of §4.2's item 1? Recommended: yes.
 3. **Write the ADR of item 2 next** (several argument lists), and item 3's after it? Recommended: yes.
+
+## 7. As built
+
+- The guide's generics page has "An order with a name"; type-system.md §21.1 says that an impl has no name and what to do
+  instead.
+- The orphan rule's message ends "; or give the impl to a struct of this package that holds the 'Vector<u8>'". It names
+  the wrapper, which serves every interface; a type that only carries the impl serves those that take the type as an
+  argument, as `Order<T>` does, and the guide shows it.
+- Tests: `run-pass/adr0447-an-order-with-a-name.cee`, `check-fail/adr0447-named-orders.cee`, and two orders for a
+  dependency's struct by the dependency's interface in `tests/packages/qualified-impls`.

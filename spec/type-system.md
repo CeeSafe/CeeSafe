@@ -2482,7 +2482,9 @@ InherentImpl  = 'impl' TypeParams? Type '{' (FunctionDecl | ConstDecl)* '}'
     specialisation.
   - **The orphan rule.** An impl is written in the package that declares the interface or the target's struct or
     enum (N0267). The built-in types, and everything lib/core and lib/std declare, are the libraries': a program
-    implements its own interfaces for them, and lib/std's interfaces for its own types.
+    implements its own interfaces for them, and lib/std's interfaces for its own types. An impl has no name of its own
+    (ADR 0447): a second one, or one for two other packages' interface and type, is given to a type of the program,
+    `impl Order<Point> for ByX`, which a type argument chooses.
   - An `impl` block's methods are ordinary methods of `T`. `x.area()` works on any `Square`, and
     their names must not clash with `T`'s own methods (its body's, an inherent block's, an enum's block's) or its
     fields and variants (N0228). They may share a name with another interface's impl's methods, with the same

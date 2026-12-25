@@ -1,0 +1,121 @@
+// ADR 0447 §2: an order, or another way to meet an interface, that a program chooses by name. The name is a type, and a
+// type argument chooses it.
+interface Order<T> { fn compare(a: borrow T, b: borrow T) -> i32; }
+
+struct Point { x: i32; y: i32; }
+
+struct ByX {}
+struct ByY {}
+struct Reversed<O> { marker: u8; }
+
+impl Order<Point> for ByX { fn compare(a: borrow Point, b: borrow Point) -> i32 => a.x - b.x; }
+impl Order<Point> for ByY { fn compare(a: borrow Point, b: borrow Point) -> i32 => a.y - b.y; }
+
+impl<T, O: Order<T>> Order<T> for Reversed<O> {
+    fn compare(a: borrow T, b: borrow T) -> i32 => O.compare(b, a);
+}
+
+/// Values in the order of `O`, equal ones as they came.
+struct Sorted<T, O: Order<T>> {
+    items: Vector<T>;
+
+    fn create() -> Sorted<T, O> => Sorted { items: Vector<T>.create() };
+
+    fn add(borrow mut this, item: T) -> Result<void, AllocError> {
+        var i: usize = 0;
+        while (i < this.items.length && O.compare(this.items[i], item) <= 0) {
+            i += 1;
+        }
+        return this.items.insert(i, item);
+    }
+}
+
+fn fill<O: Order<Point>>() {
+    var points = Sorted<Point, O>.create();
+    points.add(Point { x: 2, y: 7 })!;
+    points.add(Point { x: 1, y: 9 })!;
+    points.add(Point { x: 3, y: 8 })!;
+    for (p in points.items) {
+        let x = p.x;
+        Console.write($"{x}");
+    }
+    Console.writeLine("");
+}
+
+/// How keys are told apart: for types that say nothing of it, or something else.
+interface Sameness<K> { fn same(a: borrow K, b: borrow K) -> bool; }
+
+struct AnyCase {}
+struct Bytes4 {}
+
+impl Sameness<String> for AnyCase {
+    fn same(a: borrow String, b: borrow String) -> bool {
+        let x = a.view().bytes();
+        let y = b.view().bytes();
+        if (x.length != y.length) {
+            return false;
+        }
+        for (i in 0..x.length) {
+            if (x[i] | 0x20 != y[i] | 0x20) {
+                return false;
+            }
+        }
+        return true;
+    }
+}
+
+impl Sameness<[u8; 4]> for Bytes4 { fn same(a: borrow [u8; 4], b: borrow [u8; 4]) -> bool => a[..] == b[..]; }
+
+struct Set<K, S: Sameness<K>> {
+    keys: Vector<K>;
+
+    fn create() -> Set<K, S> => Set { keys: Vector<K>.create() };
+
+    /// Whether `key` was not there.
+    fn add(borrow mut this, key: K) -> Result<bool, AllocError> {
+        for (k in this.keys) {
+            if (S.same(k, key)) {
+                return Ok(false);
+            }
+        }
+        this.keys.push(key)?;
+        return Ok(true);
+    }
+}
+
+/// An order that is a value: inferred from the argument, and it may hold state.
+interface Ranking<T> { fn compare(borrow this, a: borrow T, b: borrow T) -> i32; }
+
+struct Nearest { to: i32; }
+
+impl Ranking<i32> for Nearest {
+    fn compare(borrow this, a: borrow i32, b: borrow i32) -> i32 => distance(a, this.to) - distance(b, this.to);
+}
+
+fn distance(a: i32, b: i32) -> i32 => if (a < b) b - a else a - b;
+
+fn least<T: Copy, R: Ranking<T>>(values: Slice<T>, ranking: borrow R) -> T {
+    var best = values[0];
+    for (v in values) {
+        if (ranking.compare(v, best) < 0) {
+            best = v;
+        }
+    }
+    return best;
+}
+
+fn main() {
+    fill<ByX>();           // expect-stdout: 123
+    fill<ByY>();           // expect-stdout: 231
+    fill<Reversed<ByX>>(); // expect-stdout: 321
+    var hosts = Set<String, AnyCase>.create();
+    Console.writeLine(hosts.add(String.from("Host")!)!); // expect-stdout: true
+    Console.writeLine(hosts.add(String.from("HOST")!)!); // expect-stdout: false
+    var addresses = Set<[u8; 4], Bytes4>.create();
+    Console.writeLine(addresses.add([10, 0, 0, 1])!); // expect-stdout: true
+    Console.writeLine(addresses.add([10, 0, 0, 2])!); // expect-stdout: true
+    Console.writeLine(addresses.add([10, 0, 0, 1])!); // expect-stdout: false
+    let values: [i32; 4] = [1, 9, 6, 20];
+    Console.writeLine(least(values[..], Nearest { to: 7 }));  // expect-stdout: 6
+    Console.writeLine(least(values[..], Nearest { to: 30 })); // expect-stdout: 20
+}

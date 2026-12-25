@@ -80,7 +80,7 @@ One C seed for every platform, so every binary is built from the same C and chec
    a feature fails the suite on the commit that adds it; without a stage 0 the step says it was skipped.
    The suite does not have the editors' grammar, which the workflow's `zed` job checks: run
    `python3 tools/tree_sitter_check.py --tree-sitter <tree-sitter 0.27.2> --highlights`, or see that the job
-   `editor grammar` of `tests.yml` passed on the commit. A failure there holds the release back after everything is built.
+   `editor grammar` and `editor extension` of `tests.yml` passed on the commit. A failure there holds the release back after everything is built.
 3. Tag and push: `git tag v<version> && git push origin v<version>`. Only such a tag runs the workflow (there is no
    manual or branch trigger); it builds, checks, signs and notarizes everything and publishes only if every job passes.
 4. Move `main` to the next development version (`<next>-dev`).

@@ -126,9 +126,35 @@ jobs:
           git diff --exit-code -- editors/tree-sitter-ceesafe/src || { echo "::error::editors/tree-sitter-ceesafe/src is not what grammar.js generates: run tree-sitter generate"; exit 1; }
           python3 tools/tree_sitter_check.py --tree-sitter "$(command -v tree-sitter)" --highlights
 
+  extension:
+    # The VS Code extension's tests, as the release's `extension` job runs them (release.yml): one that failed held
+    # back v0.95.124's first run.
+    name: editor extension
+    needs: compiler
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: ceesafec
+          path: compiler
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: The extension's tests, and its package
+        working-directory: editors/vscode
+        run: |
+          npm install --global vite-plus@1.1.0 # release.yml's version
+          tar -xzf ../../compiler/ceesafec.tar.gz -C ../../compiler
+          export CEESAFEC="$GITHUB_WORKSPACE/compiler/ceesafec"
+          vp install
+          vp test
+          vp run package
+
   all:
     name: all tests
-    needs: [compiler, tests, grammar]
+    needs: [compiler, tests, grammar, extension]
     if: always() # a job that is skipped because another failed would count as passed
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -138,6 +164,7 @@ jobs:
           COMPILER: ${{ needs.compiler.result }}
           TESTS: ${{ needs.tests.result }}
           GRAMMAR: ${{ needs.grammar.result }}
+          EXTENSION: ${{ needs.extension.result }}
         run: |
-          echo "compiler: $COMPILER, tests: $TESTS, grammar: $GRAMMAR"
-          [ "$COMPILER" = success ] && [ "$TESTS" = success ] && [ "$GRAMMAR" = success ]
+          echo "compiler: $COMPILER, tests: $TESTS, grammar: $GRAMMAR, extension: $EXTENSION"
+          [ "$COMPILER" = success ] && [ "$TESTS" = success ] && [ "$GRAMMAR" = success ] && [ "$EXTENSION" = success ]

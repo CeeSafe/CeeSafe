@@ -4475,6 +4475,10 @@ Diagnostics: none new.
     thread (the user's touch-feedback setting applies, no permission; `CONFIRM` and `REJECT` from API 30), `available`
     when there is a vibrator; macOS: `NSHapticFeedbackManager` (a Force Touch trackpad). Windows, Linux, FreeBSD and a
     scripted window: nothing, and `available` false.
+  - **A dark or a light content** (ADR 0445): `window.setDarkMode(dark: bool)` says which the program draws, for what
+    Android draws over it: the icons of the status and navigation bars, light over a dark content and dark over a light
+    one (the navigation bar's from Android 8). Until the first call the activity's theme decides. Elsewhere, and in a
+    scripted window, nothing.
   - **Contacts** (ADR 0271): `Contacts.read(window)` is `Result<Vector<Contact>, WindowError>`, every contact of the
     address book after the system's permission (`Resources` when refused, or when the app does not declare why:
     `READ_CONTACTS` on Android, `NSContactsUsageDescription` on iOS and macOS); `Contacts.pick(window)` is

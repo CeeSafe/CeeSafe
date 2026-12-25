@@ -1,0 +1,150 @@
+# ADR 0444 — A faster `check`: repeated work removed, whole records used, then results kept per function
+
+- Status: **Proposed**, 2026-12-25. Phase 4, item 3 of `ASSURANCE_ROADMAP.md`. Nothing of it is in the compiler; the
+  figures marked "tried" come from a throwaway copy (§1.4).
+- Scope: `src/check/`, `src/nir/`, `src/host/package_check.cee`, `record_cache.cee`; tooling.md §4.4 and §4.4.1.
+  Extends ADR 0082 (stage D, interface records). No change to the language, to a diagnostic or to the C emitted.
+
+## 1. Context
+
+### 1.1 What a check costs
+
+Measured on 2026-12-25 on macOS arm64 (8 cores, shared with other work, so user CPU is what to compare), `ceesafec`
+0.95.123 built from 348d9d3f, `ceesafec check` with every dependency's record already made:
+
+| Package | Lines under `src/` | User CPU | Peak memory |
+|---|---|---|---|
+| Laravel port | 100,467 | 30.9 s | 1,387 MB |
+| `ceesafec` itself | 161,929 | 6.0 s | 412 MB |
+| `nats_core` | 113,488 | 4.3 s | 309 MB |
+| editor (`app`) | 49,527 | 4.3 s | 277 MB |
+| `httpserver` | 6,809 | 0.6 s | 89 MB |
+
+A second run costs the same as the first: records save the work of *dependencies*, and nothing is kept for the package
+being edited.
+
+### 1.2 Where it goes
+
+A sampling profile of each run found causes that are not the checking itself:
+
+1. **The initialisation states** (`computeInit`, `src/nir/move_paths.cee`). The state before every statement is copied,
+   each copy four growing vectors, though most statements change nothing. 36 to 44% of `ceesafec`'s and `nats_core`'s
+   check.
+2. **`recordedInterface`** (`src/check/same_name_methods.cee`) searches a list of every call made through a bound, in
+   the whole program, at each method call. Quadratic, and about half of Laravel's check.
+3. **Smaller searches**: a type's methods among all impls' methods (`implMethodFor`, `chooseImplMethod`), a struct's
+   functions by name, a file's imports among all files' (`visiblePackageItem`), and the walk that asks whether a type
+   holds a `RefCell` guard, begun again for each type (`holdsCellGuard`, 10% of what is left of Laravel's).
+4. **Ownership checks of a recorded dependency's kept bodies.** Its generic and async bodies are lowered again for the
+   dependent, which is needed, and then go through the move and borrow checks again, which the record already covers.
+
+### 1.3 Why records do not help Laravel
+
+Laravel's record is *opaque*: dependents ignore it and check all of Laravel. One `embed`, or one body that makes a
+`dyn` table of an interface with an async method, makes the whole package so (ADR 0082 §8.2). An application that
+depends on Laravel therefore pays for all of it on every check: 20.2 s for a three-line program.
+
+### 1.4 What was tried
+
+Causes 1 to 4 were changed in a throwaway copy (16 files, about 220 lines). User CPU:
+
+| Package | Now | Causes 1–4 removed |
+|---|---|---|
+| Laravel port | 30.9 s | **12.9 s** |
+| `ceesafec` itself | 6.0 s | **3.2 s** |
+| `nats_core` | 4.3 s | **2.5 s** |
+| editor (`app`) | 4.3 s | **1.8 s** |
+| three lines that depend on Laravel | 20.2 s | 9.2 s |
+| the same, Laravel's opaque mark ignored | | **4.4 s** |
+
+The copy with causes 1 to 4 removed passes the 545 programs of `check-fail`, and emits the same C for `ceesafec` as
+the compiler it was made from, byte for byte. Its peak memory is higher for `ceesafec` (607 MB against 412) and
+`nats_core` (474 against 309): the cause was not looked for. The last row ignores a mark that is there for soundness,
+so it says what §2.2 can reach and is not a change to make.
+
+With those causes gone, a check divides so:
+
+| | Read, parse, declare | Types of bodies | Lowering | Ownership and drops | Effects |
+|---|---|---|---|---|---|
+| Laravel port | 9% | 28% | 6% | 47% | 4% |
+| editor (`app`) | 19% | 11% | 6% | 56% | 8% |
+| `nats_core` | 13% | 5% | 3% | 71% | 9% |
+
+(The rest is unassigned.) So results kept per function could save most of a check, and could not bring Laravel's
+under about a second: reading, parsing and declaring it is 1.1 s. Rattle's "under 100 ms from edit to binary" is not a
+goal here.
+
+## 2. Proposal
+
+Three stages, each useful alone and released alone.
+
+### 2.1 Stage A: remove the repeated work
+
+- `InitState` is one block of words; a state is stored once and shared by the statements that do not change it.
+- The calls through bounds, the impls' methods, the structs' functions and the files' imports are found through maps,
+  which give the first entry in declaration order, as the searches do.
+- Whether a type holds a guard is remembered for the types met on the way. For recursive types an answer is remembered
+  only once the walk that began it is complete.
+- The move, `@linear` and borrow checks skip a function whose file comes from a valid record.
+- The higher peak memory is explained and brought back to within 10% of today's, or the ADR says why not.
+- **So that it stays so:** `tools/check_scaling.py`, in the contract suite, generates one program at two sizes for each
+  shape that was quadratic (calls through bounds, impls, functions of one struct, imports, statements in a function)
+  and fails when twice the size takes more than three times the CPU.
+
+### 2.2 Stage B: a record is not opaque as a whole
+
+- **`embed`**: the record's key takes the digest of each embedded file. A changed file is then a changed key, and the
+  package is not opaque.
+- **`dyn` tables of interfaces with async methods**: the record lists each one a skipped body makes, by the type and
+  the interface, and the dependent makes the same tables before it checks recursion through `await` (N0343) and frame
+  sizes (N0406).
+- What still cannot be recorded leaves only that function's body to be checked by dependents.
+
+### 2.3 Stage C: results kept for the package being edited
+
+A function whose text and surroundings did not change is not checked again.
+
+- **What is kept**, in one file per package beside the records, for each ordinary function (what `keepsBody` skips) and
+  each non-generic async function that gave **no** diagnostic, warnings included: that it passed, and what its body
+  gives the rest of the program: its own operations and calls (for the effects, `@neverPanics` and recursion through
+  `await`, whose fixed points run again over everything), the instances it asks for, the `dyn` tables and coercions it
+  makes, and the items it names (for unused code).
+- **The key** of an entry: the function's tokens; the package's interface hash and its dependencies' (ADR 0082 §8.5:
+  every token but those of skipped bodies); the profile, the target and the compiler's identity. An edit inside one
+  body checks that body. An edit to a signature, a type, a constant or a generic body checks the package again: coarse,
+  but there is no list of dependencies to get wrong.
+- **Never less sound.** A function with a finding, or whose body gives something the entry cannot hold, is not kept.
+  `check --whole-program` uses no entry and stays the oracle.
+- **The test** is a program that edits: `tools/incremental_check.py` applies random edits (a body, a signature, a type,
+  a moved or removed function, one that adds an error, one that takes it back) to packages of the corpus, and requires
+  the JSON of a check with entries to be byte for byte that of a check without, after each.
+- `build`, `run` and `test` are unchanged: they need every body's code.
+
+Stage C is designed in detail, and its gain measured again, after A and B; if a package of 100,000 lines then gains
+less than half, it is not built.
+
+## 3. Alternatives
+
+- **Results kept first, as the roadmap has it.** It would hide causes 1 to 3 on a second run and leave them in every
+  first run, every signature edit, CI and `build`, which do the same checks. Stage A helps all of these.
+- **The ownership checks on several threads.** They are per function and nearly half of what is left, so Laravel's 13 s
+  might become 8 on eight cores. But they share one table of types that they add to, and an agent's machine often runs
+  several checks at once. Not now; stage A makes it no harder.
+- **A finer key** (the declarations each body names). It would save the re-check after a signature edit, and a missed
+  dependency would accept a wrong program. Not before stage C has run for some releases.
+- **`check --watch`**, a process that keeps the parsed package. It saves at most the 9 to 19% that the first column
+  shows, once stage C exists. Later, if at all.
+
+## 4. Questions for the owner
+
+1. **Build stage A now, and B after it?** Recommended: yes. Both change speed only.
+2. **Stage C only after A and B are measured, by the rule in §2.3?** Recommended: yes.
+3. **Is it right that an edit to a signature checks the whole package again in stage C?** Recommended: yes, for the
+   safety of the simple key.
+
+## 5. How the figures were made
+
+`/usr/bin/time -l ceesafec check`, a warm run after one not counted, with a `$CEESAFE_HOME` of its own;
+`sample <pid> 60 2` for the profiles, on a compiler built with `--cflag -g`. "Three lines that depend on Laravel" is a
+package with an empty `main`, Laravel by path, and Laravel's own `[patch]` table. The load of the computer was between 6
+and 50 during the runs.

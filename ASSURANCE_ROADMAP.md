@@ -232,6 +232,8 @@ there".
    keyed by content, starting with the interface records that already exist across packages (ADR 0082). Then
    `ceesafec check --watch`. Measure first (the owner's `OPTIMIZATION_AND_DX_ROADMAP.md`, not in the repository on 2026-12-22, has a
    method in its Phase 2).
+   **State, 2026-12-25:** measured; ADR 0444 proposes to remove repeated work first (tried: Laravel's check from 31 s to
+   13 s of CPU), then to make records hold for packages that embed files, and only then to keep results per function.
 
 ## Not taken
 

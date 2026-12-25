@@ -148,7 +148,7 @@ fn main() {
 ```
 
 ```text
-main.cee:11:5: error[N0250]: 'first.score' is used here after it was moved (on at least one path)
+main.cee:11:5: error[N0250]: 'first.score' is used here after it was moved
    |
 11 |     Console.writeLine(first.score);
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

@@ -156,6 +156,7 @@ struct Borrows {
     loanAt: Vector<Vector<u32>>;       // by block position and statement: the loan made there, or none
     throughWrites: Vector<ThroughWrite>;
     edges: Vector<LoanEdge>;       // how loans go from local to local, once computeLoans has run
+    edgeAt: Vector<u32>;           // by edge: the statement it comes from, or none
     blockOf: Vector<u32>;          // block id to position
     reached: Vector<Vector<bool>>; // by loan: the blocks reachable from where it is made, once asked
     holders: Vector<u64>;          // (scope site << 32) | local: a spawned child's environment (ADR 0033 §3.2)
@@ -1112,10 +1113,13 @@ fn computeLoans(c: borrow Checker, n: borrow NirProgram, b: borrow mut Borrows) 
     let references = referenceDefinitions(n, b)?;
     let throughs = throughDefinitions(c, n, b)?;
     let blockCount = n.functions[b.function as usize].blocks.length;
+    var previous = none();
     for (position in 0..blockCount) {
         let statementCount = n.functions[b.function as usize].blocks[position].statements.length;
         for (i in 0..statementCount) {
             let s = n.functions[b.function as usize].blocks[position].statements[i];
+            growTo(mut b.edgeAt, edges.length, previous)?;
+            previous = s;
             collectWrites(c, n, b, s, mut edges, references, throughs)?;
             var assignTarget: u32 = none();
             var assignValue: u32 = none();
@@ -1290,6 +1294,7 @@ fn computeLoans(c: borrow Checker, n: borrow NirProgram, b: borrow mut Borrows) 
             }
         }
     }
+    growTo(mut b.edgeAt, edges.length, previous)?;
     // Writes through references reach what the references' loans point to, which depends on the loans computed so
     // far: iterate until nothing changes (§25.7 rule 2).
     while (true) {
@@ -2283,6 +2288,16 @@ fn reportConflict(
     appendText(mut first, " is ")?;
     appendText(mut first, borrowKind)?;
     appendText(mut first, " here")?;
+    let made = b.loans[loan as usize].block;
+    if (made != none() && !reachesForward(
+        n.functions[b.function as usize],
+        made,
+        b.loans[loan as usize].index as usize,
+        position,
+        index as usize,
+    )?) {
+        appendText(mut first, ", in an earlier iteration of the loop")?;
+    }
     notes.push(DiagnosticNote { file: b.file, start: loanSpan.start, end: loanSpan.end, message: first })?;
     // A temporary dies inside the statement that made it, and that statement's own store of its value (a `let`
     // whose initialiser holds the borrow) is not the use a reader looks for: prefer one after the statement.
@@ -2292,13 +2307,23 @@ fn reportConflict(
         end: none(),
     };
     let later = findLaterUse(c, n, b, loan, position, index, ownStatement)?;
-    if (later.start != none()) {
+    if (later.local != none()) {
+        noteHolders(c, n, b, loan, later.local, later.span, mut notes)?;
         var second = Vector<u8>.create();
         appendText(mut second, "the borrow is used later here")?;
-        notes.push(DiagnosticNote { file: b.file, start: later.start, end: later.end, message: second })?;
+        if (!reachesForward(
+            n.functions[b.function as usize],
+            position,
+            index as usize,
+            later.block,
+            later.index as usize,
+        )?) {
+            appendText(mut second, ", in the next iteration of the loop")?;
+        }
+        notes.push(DiagnosticNote { file: b.file, start: later.span.start, end: later.span.end, message: second })?;
     }
     let within = spanWithin(loanSpan, span) ||
-        (later.start != none() && spanWithin(loanSpan, later) && spanWithin(span, later));
+        (later.local != none() && spanWithin(loanSpan, later.span) && spanWithin(span, later.span));
     if (kind == accessRead() && isMutable && within) {
         // A read in an argument of the call that lent the place (lifetimes.md §5, ADR 0252): say which lending waits.
         var third = Vector<u8>.create();
@@ -2312,11 +2337,87 @@ fn reportConflict(
     return c.front.diagnostics.errorWithNotes(code, b.file, span.start, span.end, message, notes);
 }
 
+/// Notes the variables a loan goes through (ADR 0446 §2.2): from the one it is made in, or the parameter it is of, to
+/// `user`, whose use at `used` keeps it, by the shortest way. Said of a named variable, where it takes the borrow; not
+/// where that is the statement that makes the borrow or the one that uses it, and at most of the last three.
+fn noteHolders(
+    c: borrow Checker,
+    n: borrow NirProgram,
+    b: borrow Borrows,
+    loan: u32,
+    user: u32,
+    used: Span,
+    notes: borrow mut Vector<DiagnosticNote>,
+) -> Result<void, AllocError> {
+    let function = borrow n.functions[b.function as usize];
+    let l = borrow b.loans[loan as usize];
+    var first = l.parameterIndex;
+    if (l.block != none()) {
+        match (n.statements[function.blocks[l.block as usize].statements[l.index as usize] as usize]) {
+            NirStatement.Assign(target, _) => { first = n.places[target as usize].local; }
+            _ => {}
+        }
+    }
+    if (first == none() || first == user) {
+        return Ok();
+    }
+    var by = Vector<u32>.create(); // by local: the edge the loan first came by, or none
+    growTo(mut by, function.locals.length, none())?;
+    var work = Vector<u32>.create();
+    work.push(first)?;
+    var head: usize = 0;
+    while (head < work.length && by[user as usize] == none()) {
+        for (e in 0..b.edges.length) {
+            let to = b.edges[e].to;
+            if (b.edges[e].from == work[head] && to != first && by[to as usize] == none() && loansContain(
+                b,
+                to,
+                loan,
+            )) {
+                by[to as usize] = truncate<u32>(e);
+                work.push(to)?;
+            }
+        }
+        head += 1;
+    }
+    if (by[user as usize] == none()) {
+        return Ok();
+    }
+    var found = Vector<DiagnosticNote>.create(); // the last first
+    var local = user;
+    while (local != first && found.length < 3) {
+        let e = by[local as usize] as usize;
+        let at = if (e < b.edgeAt.length) b.edgeAt[e] else none();
+        if (at != none() && function.locals[local as usize].name != none()) {
+            let span = n.statementSpans[at as usize];
+            if (!spanWithin(l.span, span) && !spanWithin(span, used) && !spanWithin(used, span)) {
+                var text = Vector<u8>.create();
+                appendText(mut text, "'")?;
+                appendBytes(mut text, c.name(function.locals[local as usize].name))?;
+                appendText(mut text, "' holds the borrow from here")?;
+                found.push(DiagnosticNote { file: b.file, start: span.start, end: span.end, message: text })?;
+            }
+        }
+        local = b.edges[e].from;
+    }
+    while (found.length > 0) {
+        notes.push(found.pop()!)?;
+    }
+    return Ok();
+}
+
 /// Whether `inner` lies within `outer`.
 fn spanWithin(inner: Span, outer: Span) -> bool => inner.start >= outer.start && inner.end <= outer.end;
 
-/// The first use, strictly after the given position, of a reference that may hold the loan (FindLaterUse); a span
-/// whose start is none if there is none. A use by a statement that contains `within` (when its start is not none)
+/// A use that keeps a loan: the reference used, and where.
+struct LaterUse {
+    local: u32; // or none if there is no use
+    span: Span;
+    block: u32; // a block position
+    index: u32;
+}
+
+/// The first use, strictly after the given position, of a reference that may hold the loan (FindLaterUse). A use by a statement that contains `within` (when its start is not none)
 /// is passed over while another use follows it.
 fn findLaterUse(
     c: borrow Checker,
@@ -2326,8 +2427,8 @@ fn findLaterUse(
     position: u32,
     index: u32,
     within: Span,
-) -> Result<Span, AllocError> {
-    var passedOver = Span { start: none(), end: none() };
+) -> Result<LaterUse, AllocError> {
+    var passedOver = LaterUse { local: none(), span: Span { start: none(), end: none() }, block: none(), index: 0 };
     let blockCount = n.functions[b.function as usize].blocks.length;
     var visited = Vector<bool>.create();
     for (k in 0..blockCount) {
@@ -2350,11 +2451,17 @@ fn findLaterUse(
             accessUses(c, n, b, accesses, block, i, mut uses)?;
             for (local in uses.view()) {
                 if (loansContain(b, local, loan)) {
-                    let found = spanAt(n, b, block, i);
-                    if (within.start == none() || found.start > within.start || found.end < within.end) {
+                    let span = spanAt(n, b, block, i);
+                    let found = LaterUse {
+                        local: local,
+                        span: span,
+                        block: truncate<u32>(block),
+                        index: truncate<u32>(i),
+                    };
+                    if (within.start == none() || span.start > within.start || span.end < within.end) {
                         return Ok(found);
                     }
-                    if (passedOver.start == none()) {
+                    if (passedOver.local == none()) {
                         passedOver = found;
                     }
                 }
@@ -2562,7 +2669,16 @@ fn checkReturns(c: borrow mut Checker, n: borrow NirProgram, b: borrow Borrows) 
                     }
                     appendSendHint(c, returnType, mut message)?;
                 }
-                c.front.diagnostics.error(returnSourceMismatch(), b.file, span.start, span.end, message)?;
+                var notes = Vector<DiagnosticNote>.create();
+                noteHolders(c, n, b, id, n.places[place as usize].local, span, mut notes)?;
+                c.front.diagnostics.errorWithNotes(
+                    returnSourceMismatch(),
+                    b.file,
+                    span.start,
+                    span.end,
+                    message,
+                    notes,
+                )?;
             }
         }
     }
@@ -2656,6 +2772,7 @@ fn checkBorrows(c: borrow mut Checker, n: borrow NirProgram, function: u32) -> R
         loanAt: Vector<Vector<u32>>.create(),
         throughWrites: Vector<ThroughWrite>.create(),
         edges: Vector<LoanEdge>.create(),
+        edgeAt: Vector<u32>.create(),
         blockOf: Vector<u32>.create(),
         reached: Vector<Vector<bool>>.create(),
         holders: Vector<u64>.create(),

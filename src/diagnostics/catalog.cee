@@ -49,7 +49,8 @@ fn summaryOf(number: u32) -> StringView => match (number) {
     210 => "Not callable, or a function or built-in used as a value",
     211 =>
         "Assignment to an immutable binding (`let`, parameter, constant, function), or an assignment or `borrow mut` of a const parameter (ADR 0083 §2.3)",
-    212 => "Local read before it is definitely assigned",
+    212 =>
+        "Local read before it is definitely assigned; a note names the `if`, `match` or loop that decides it, where one does (`lifetimes.md` §9)",
     213 =>
         "End of a non-`void` function is reachable (for a `never` function too, type-system §15.3); the end of the `else` block of a `let … else` is reachable (§15.5, ADR 0117), or of the block of an `a ?? { … };` statement (§8, ADR 0363)",
     214 => "`break`/`continue` outside a loop",
@@ -101,7 +102,7 @@ fn summaryOf(number: u32) -> StringView => match (number) {
     248 => "`borrow mut` (or a `borrow mut this` call) on an immutable place",
     249 => "`mut` argument marker missing or misplaced (the receiver of `I.m(x, …)` too, ADR 0229 §2.3)",
     250 =>
-        "Use of a value that was moved (on at least one path), including reading a partially moved struct as a whole; a `name @ P` pattern that moves its value while a binding under `P` moves part of it (ADR 0085 §2.5), or `P` takes it apart (ADR 0123 §2.6). A note says where the value was moved (ADR 0114 §2.2)",
+        "Use of a value that was moved, on every path or on at least one (the message says which), including reading a partially moved struct as a whole; a `name @ P` pattern that moves its value while a binding under `P` moves part of it (ADR 0085 §2.5), or `P` takes it apart (ADR 0123 §2.6). A note says where the value was moved (ADR 0114 §2.2)",
     251 =>
         "Move out of a place reached through a reference; since ADR 0075 `*r` of a referent that is not Copy; out of an array element that is not Copy (ADR 0198 §2.1: an array is never left with a hole; the message names `replace(mut a[i], …)` and `a[..].swap(i, j)`)",
     252 =>

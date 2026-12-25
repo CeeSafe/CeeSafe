@@ -279,7 +279,7 @@ fn main() {
 ```
 
 ```text
-main.cee:5:23: error[N0250]: 'names' is used here after it was moved (on at least one path)
+main.cee:5:23: error[N0250]: 'names' is used here after it was moved
   |
 5 |     Console.writeLine(names.length);
   |                       ^^^^^^^^^^^^

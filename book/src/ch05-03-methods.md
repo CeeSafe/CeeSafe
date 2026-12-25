@@ -250,7 +250,7 @@ fn main() {
 ```
 
 ```text
-main.cee:15:5: error[N0250]: 'order.quantity' is used here after it was moved (on at least one path)
+main.cee:15:5: error[N0250]: 'order.quantity' is used here after it was moved
    |
 15 |     Console.writeLine(order.quantity);
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^

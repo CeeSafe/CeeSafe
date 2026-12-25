@@ -801,7 +801,8 @@ struct File {
 ### 14.4 Initialisation (replaces §9's first bullet)
 The analysis runs on NIR move paths (`intermediate-representation.md`):
 - A place must be **definitely initialised** to be read, borrowed or moved. If it may never have
-  been assigned, that is N0212. If it may have been moved, that is N0250, with a note of where it was moved.
+  been assigned, that is N0212. If it may have been moved, that is N0250, with a note of where it was moved,
+  which names the part where only a part was moved (ADR 0446).
   - A place that reads through a reference, into an element or into a string's text (`p.name`'s text in
     `Console.writeLine(p.name)`, `bag.items[0]`, `*h.count`) needs the longest field path it starts with (`p.name`,
     `bag.items`, `h.count`), not the whole of `p`: the other fields may have been moved (ADR 0114 §2.1).

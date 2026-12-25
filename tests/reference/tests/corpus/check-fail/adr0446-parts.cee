@@ -1,0 +1,53 @@
+// ADR 0446 §2.3: the part that was moved is named where the move took a part of what is used.
+struct Pair { a: String; b: String; }
+
+fn eat(s: String) {}
+fn show(p: borrow Pair) {}
+fn make() -> Pair => Pair { a: String.from("a")!, b: String.from("b")! };
+
+fn part() {
+    let p = make();
+    eat(p.a); // note: 'p.a' was moved here
+    show(p);  // error[N0250]
+}
+
+fn partOnOneWay(which: bool) {
+    let p = make();
+    if (which) {
+        eat(p.b); // note: 'p.b' was moved here
+    }
+    show(p); // error[N0250]
+}
+
+fn whole() {
+    let p = make();
+    let q = p; // note: the value was moved here
+    eat(p.a);  // error[N0250]
+}
+
+fn wholeOnOneWay(which: bool) {
+    let p = make();
+    if (which) {
+        let q = p; // note: the value was moved here
+    }
+    show(p); // error[N0250]
+}
+
+// Either move will do: the first one in the file is named.
+fn wholeOnBothWays(which: bool) {
+    let s = String.from("s")!;
+    if (which) {
+        eat(s); // note: the value was moved here
+    } else {
+        eat(s);
+    }
+    eat(s); // error[N0250]
+}
+
+fn boxed() {
+    let b = Box.create(make())!;
+    let p: Pair = b; // note: the value was moved here
+    show(b);         // error[N0250]
+}
+
+fn main() {}

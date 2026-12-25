@@ -1,0 +1,111 @@
+// ADR 0446 §2.1: a note says that the way between two places goes round a loop, when there is no other way.
+struct Name { text: String; }
+
+fn eat(n: Name) {}
+fn make() -> Name => Name { text: String.from("x")! };
+
+fn movedEachTime() {
+    let n = make();
+    for (i in 0..2) {
+        eat(n); // error[N0250] // note: the value was moved here, in an earlier iteration of the loop
+    }
+}
+
+fn movedBeforeTheLoop() {
+    let n = make();
+    eat(n); // note: the value was moved here
+    for (i in 0..2) {
+        eat(n); // error[N0250]
+    }
+}
+
+fn movedAboveInTheBody() {
+    for (i in 0..2) {
+        let n = make();
+        eat(n); // note: the value was moved here
+        eat(n); // error[N0250]
+    }
+}
+
+fn movedBelowInTheBody(k: i32) {
+    let n = make();
+    while (k > 0) {
+        Console.writeLine(n.text.view()); // error[N0250]
+        eat(n);                           // note: the value was moved here, in an earlier iteration of the loop
+    }
+}
+
+fn movedUnlessContinued() {
+    var n = make();
+    for (i in 0..5) {
+        if (i == 2) {
+            continue;
+        }
+        if (i == 3) {
+            n = make();
+        }
+        eat(n); // error[N0250] // note: the value was moved here, in an earlier iteration of the loop
+    }
+}
+
+fn movedInAnInnerLoop() {
+    for (i in 0..2) {
+        let n = make();
+        for (j in 0..2) {
+            eat(n); // error[N0250] // note: the value was moved here, in an earlier iteration of the loop
+        }
+    }
+}
+
+fn keptFromTurnToTurn(lines: borrow mut Vector<String>) -> usize {
+    var best: StringView = "";
+    var k: usize = 0;
+    while (k < 3) {
+        lines.push(String.from("more")!)!;   // error[N0241]
+        if (lines[k].length > best.length) { // note: the borrow is used later here
+            best = lines[k].view();          // note: 'lines[_]' is borrowed here, in an earlier iteration of the loop
+        }
+        k += 1;
+    }
+    return best.length;
+}
+
+fn goneOver(v: borrow mut Vector<i32>) {
+    for (x in v) {  // note: 'v' is borrowed here // note: the borrow is used later here, in the next iteration of the loop
+        v.push(1)!; // error[N0241]
+    }
+}
+
+// The condition reads the borrow before each turn.
+fn readByTheCondition() {
+    var s = String.from("aaa")!;
+    let shown = s.view(); // note: 's' is borrowed here
+    var k: usize = 0;
+    while (k < shown.length) { // note: the borrow is used later here, in the next iteration of the loop
+        s.append("b")!;        // error[N0241]
+        k += 1;
+    }
+}
+
+// No loop: a branch that joins is not one.
+fn joined(which: bool) {
+    var shown: StringView = "";
+    if (which) {
+        let s = String.from("abc")!;
+        shown = s.view();     // note: 's' is borrowed here
+    }                         // error[N0243]
+    Console.writeLine(shown); // note: the borrow is used later here
+}
+
+// Borrowed before the loop, changed in it: the use after the change is in the same turn.
+fn usedInTheSameTurn() {
+    var v = Vector<i32>.create();
+    v.push(1)!;
+    let first = borrow v[0]; // note: 'v[0]' is borrowed here
+    for (i in 0..2) {
+        v.push(2)!;               // error[N0241]
+        Console.writeLine(first); // note: the borrow is used later here
+    }
+}
+
+fn main() {}

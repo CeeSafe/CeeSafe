@@ -18,6 +18,7 @@ package org.ceesafe.window;
 import android.Manifest;
 import android.accounts.AccountManager;
 import android.app.Activity;
+import android.app.Application;
 import android.app.Fragment;
 import android.app.FragmentManager;
 import android.content.ClipData;
@@ -33,6 +34,7 @@ import android.graphics.ImageDecoder;
 import android.net.Uri;
 import android.provider.ContactsContract;
 import android.os.Build;
+import android.os.Bundle;
 import android.os.Environment;
 import android.os.ext.SdkExtensions;
 import android.provider.MediaStore;
@@ -93,6 +95,45 @@ public final class Picker extends Fragment {
     private String scope;
     private String stale;
 
+    /** Keeps this fragment out of the state the system saves for the activity. Its class comes from the runtime's own
+        dex, which is loaded after an activity is made; an activity made again from a state that names it, after the
+        system ended the process in the background, looked for the class in the app's and ended the app. There is
+        nothing to bring back: a dialog's answer is for a program that is no longer there. */
+    private static final class Unsaved implements Application.ActivityLifecycleCallbacks {
+        private static boolean watching;
+
+        static void watch(Activity activity) {
+            if (!watching) {
+                watching = true;
+                activity.getApplication().registerActivityLifecycleCallbacks(new Unsaved());
+            }
+        }
+
+        /** At the end of Activity.onSaveInstanceState, which has put the fragments under this name. */
+        @Override
+        public void onActivitySaveInstanceState(Activity activity, Bundle state) {
+            state.remove("android:fragments");
+        }
+
+        @Override
+        public void onActivityCreated(Activity activity, Bundle state) {}
+
+        @Override
+        public void onActivityStarted(Activity activity) {}
+
+        @Override
+        public void onActivityResumed(Activity activity) {}
+
+        @Override
+        public void onActivityPaused(Activity activity) {}
+
+        @Override
+        public void onActivityStopped(Activity activity) {}
+
+        @Override
+        public void onActivityDestroyed(Activity activity) {}
+    }
+
     /** The picker's answer: 1 with the paths of the copies, each followed by a zero byte (none for an export), 0 a
         cancel, -1 a failure. */
     private static native void nativePicked(int status, byte[] paths);
@@ -131,6 +172,7 @@ public final class Picker extends Fragment {
             FragmentManager manager = activity.getFragmentManager();
             Picker picker = (Picker) manager.findFragmentByTag(TAG);
             if (picker == null) {
+                Unsaved.watch(activity);
                 picker = new Picker();
                 manager.beginTransaction().add(picker, TAG).commitAllowingStateLoss();
                 manager.executePendingTransactions();

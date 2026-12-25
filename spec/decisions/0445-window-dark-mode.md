@@ -1,6 +1,6 @@
 # ADR 0445 — `Window.setDarkMode`: Android's bars over a program's content
 
-- Status: **Proposed**, 2026-12-25.
+- Status: **Accepted** by the owner, 2026-12-25 ("Go ahead", asked whether to accept it and merge it). Implemented the same day.
 - Scope: `lib/std/window.cee` (`Window.setDarkMode`), `runtime/hosted/ceesafe_rt_window.c`
   (`ceesafe_window_set_dark_mode`), type-system.md §26.13, `spec/api/std.md`.
 

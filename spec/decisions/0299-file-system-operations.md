@@ -104,6 +104,10 @@ The path operations that a file server runs on names it was given take the same 
 last name relative to it (`fstatat`, `unlinkat`, `renameat`, … with `AT_SYMLINK_NOFOLLOW` where the call follows by
 default); elsewhere `Unsupported` when asked.
 
+*2026-12-25:* FreeBSD, the other POSIX systems and a Linux built without `linux/openat2.h` walk the path one name at a
+time with `openat(O_NOFOLLOW)`. So does, from this date, a Linux whose kernel has no `openat2` (before 5.6), where every
+such call failed; and `entriesWith` can read the folder that a walk reached, which it had opened only to pass through.
+
 ### 2.5 Directories and volumes
 
 - **`Directory.entries(path) -> Vector<DirectoryEntry>`**: `name: OsString`, `kind: FileKind` (the entry's own kind,

@@ -11908,6 +11908,27 @@ static void cee_win32_panel(struct cee_window *w, HWND hwnd) {
     }
 }
 
+/* The program's own icon, for its windows' title bars, the taskbar and Alt+Tab: the first icon group in its .exe,
+   which is the one Explorer shows for the file. NULL when it has none. The icons live as long as the window class.
+   (Not "small": rpcndr.h defines that as char.) */
+struct cee_win32_icons {
+    HICON window, title;
+};
+
+static HICON cee_win32_icon(HMODULE module, LPCWSTR name, int width, int height) {
+    return (HICON)LoadImageW(module, name, IMAGE_ICON, GetSystemMetrics(width), GetSystemMetrics(height),
+                             LR_DEFAULTCOLOR);
+}
+
+static BOOL CALLBACK cee_win32_first_icon(HMODULE module, LPCWSTR type, LPWSTR name, LONG_PTR into) {
+    struct cee_win32_icons *icons = (struct cee_win32_icons *)into;
+    (void)type;
+    /* Each at its own size: a title bar's icon scaled down from the large one is blurred. */
+    icons->window = cee_win32_icon(module, name, SM_CXICON, SM_CYICON);
+    icons->title = cee_win32_icon(module, name, SM_CXSMICON, SM_CYSMICON);
+    return FALSE; /* the first is enough */
+}
+
 static int cee_native_open(struct cee_window *w, const char *title) {
     HINSTANCE instance = GetModuleHandleW(NULL);
     if (!cee_win32_registered) {
@@ -11926,7 +11947,10 @@ static int cee_native_open(struct cee_window *w, const char *title) {
         c.lpfnWndProc = cee_win32_proc;
         c.hInstance = instance;
         c.lpszClassName = cee_win32_class;
-        c.hIcon = LoadIconW(NULL, MAKEINTRESOURCEW(32512)); /* IDI_APPLICATION */
+        struct cee_win32_icons icons = {NULL, NULL};
+        EnumResourceNamesW(instance, MAKEINTRESOURCEW(14) /* RT_GROUP_ICON */, cee_win32_first_icon, (LONG_PTR)&icons);
+        c.hIcon = icons.window != NULL ? icons.window : LoadIconW(NULL, MAKEINTRESOURCEW(32512)); /* IDI_APPLICATION */
+        c.hIconSm = icons.title; /* NULL: Windows makes it from hIcon */
         if (RegisterClassExW(&c) == 0) {
             return CEE_WINDOW_RESOURCES;
         }

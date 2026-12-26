@@ -33,7 +33,8 @@ that opened a window would open one on the developer's screen:
    wakes a real window's waitEvent; with two real windows, a task's wake of the second ends a waitAny, and a click
    posted to the second through the system lands in its queue while only the first window's waitEvent and
    nextEvent run (ADR 0145 §2.2; not on X11, where windows do not share a connection), and ends a waitAny;
-   on Windows the pixels of a real window are those that presentChanged's boxes say (ADR 0070 §7);
+   on Windows the pixels of a real window are those that presentChanged's boxes say (ADR 0070 §7), and its icons are
+   the ones in the program's own .exe, each at its size, or the system's generic one when it has none (ADR 0453);
 8. menus and file dialogs (ADR 0146): a scripted window accepts a menu, hands out the script's `menu` choices of
    enabled items only, answers each FileDialog function from the script's `dialog` items (and cancels without one), and
    a choice alone ends a waitEvent and a waitAny of 20 s; an item before the first menu is Unsupported, a menu id over
@@ -107,6 +108,7 @@ import argparse
 import base64
 import ctypes
 import os
+import struct
 import subprocess
 import sys
 import tempfile
@@ -1001,6 +1003,100 @@ fn main() -> i32 {
     return 0;
 }
 """
+
+ICON = r"""
+extern "C" {
+    @effects()
+    fn window_check_icon(window: u64, title: i32) -> i32;
+}
+
+/// What the window's class has for an icon: 0 none, 1 the system's generic one, else its middle pixel's colour.
+/// Safety: the helper reads the window's class, and the handle is the open window's.
+fn icon(window: borrow Window, title: i32) -> i32 => match (window.nativeHandle()) {
+    WindowHandle.Win32(hwnd, _) => unsafe { window_check_icon(hwnd, title) },
+    _ => 0,
+};
+
+fn main() -> i32 {
+    let window = match (Window.open("window_check icon", 200, 150)) {
+        Ok(w) => w,
+        Err(_) => { Console.writeLine("open failed"); return 1; }
+    };
+    let large = icon(window, 0);
+    let title = icon(window, 1);
+    Console.writeLine($"{large:06x} {title:06x}");
+    return 0;
+}
+"""
+
+ICON_C = r"""/* window_check's helper (ADR 0453): reads the icons of a window's class, on Windows. */
+#include <stdint.h>
+#include <string.h>
+#if defined(_WIN32)
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#if defined(_MSC_VER)
+#pragma comment(lib, "user32.lib")
+#pragma comment(lib, "gdi32.lib")
+#endif
+#endif
+
+int32_t window_check_icon(uint64_t window, int32_t title);
+
+int32_t window_check_icon(uint64_t window, int32_t title) {
+#if defined(_WIN32)
+    HICON icon = (HICON)GetClassLongPtrW((HWND)(uintptr_t)window, title ? GCLP_HICONSM : GCLP_HICON);
+    if (icon == NULL) {
+        return 0;
+    }
+    if (icon == LoadIconW(NULL, MAKEINTRESOURCEW(32512))) { /* IDI_APPLICATION */
+        return 1;
+    }
+    HDC screen = GetDC(NULL);
+    HDC memory = CreateCompatibleDC(screen);
+    HBITMAP bitmap = CreateCompatibleBitmap(screen, 16, 16);
+    HGDIOBJ before = SelectObject(memory, bitmap);
+    DrawIconEx(memory, 0, 0, icon, 16, 16, 0, NULL, DI_NORMAL);
+    COLORREF middle = GetPixel(memory, 8, 8);
+    SelectObject(memory, before);
+    DeleteObject(bitmap);
+    DeleteDC(memory);
+    ReleaseDC(NULL, screen);
+    return (int32_t)(GetRValue(middle) << 16 | GetGValue(middle) << 8 | GetBValue(middle));
+#else
+    (void)window;
+    (void)title;
+    return 0;
+#endif
+}
+"""
+
+
+def add_icon(exe):
+    """Puts an icon into `exe` as a resource compiler would: green up to 24 pixels, red from 32 on, so that a window
+    shows which of its pictures it took."""
+    images = []
+    for size in (16, 20, 24, 32, 40, 48, 64):
+        pixel = b"\x00\xff\x00\xff" if size <= 24 else b"\x00\x00\xff\xff"  # BGRA
+        mask = b"\0" * ((size + 31) // 32 * 4 * size)
+        header = struct.pack("<IiiHHIIiiII", 40, size, size * 2, 1, 32, 0, 0, 0, 0, 0, 0)
+        images.append((size, header + pixel * (size * size) + mask))
+    group = struct.pack("<HHH", 0, 1, len(images))
+    for k, (size, data) in enumerate(images):
+        group += struct.pack("<BBBBHHIH", size, size, 0, 0, 1, 32, len(data), k + 1)
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.BeginUpdateResourceW.restype = ctypes.c_void_p
+    kernel.BeginUpdateResourceW.argtypes = [ctypes.c_wchar_p, ctypes.c_int]
+    kernel.UpdateResourceW.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint16,
+                                       ctypes.c_char_p, ctypes.c_uint32]
+    kernel.EndUpdateResourceW.argtypes = [ctypes.c_void_p, ctypes.c_int]
+    update = kernel.BeginUpdateResourceW(exe, 0)
+    done = bool(update)
+    for kind, name, data in [(3, k + 1, d) for k, (_, d) in enumerate(images)] + [(14, 1, group)]:
+        done = done and kernel.UpdateResourceW(update, kind, name, 0x409, data, len(data)) != 0
+    if not done or kernel.EndUpdateResourceW(update, 0) == 0:
+        sys.exit(f"window_check: adding an icon to {exe} failed: error {ctypes.get_last_error()}")
+
 
 MENU_POST_C = r"""/* window_check's helper (ADR 0146): posts a menu's WM_COMMAND to a window, on Windows. */
 #include <stdint.h>
@@ -5213,6 +5309,16 @@ def main():
                 if r.returncode != 0 or r.stdout.strip() != "16 boxes":
                     problems.append(f"a real window's changed boxes (ADR 0070 §7): expected '16 boxes', got "
                                     f"{r.stdout.strip()!r} (status {r.returncode}) {r.stderr.strip()}")
+                icon = build_package(compiler, ICON, ICON_C, work, "icon")
+                plain = run([icon], {}, work)
+                add_icon(icon)
+                own = run([icon], {}, work)
+                checks += 1
+                got = (plain.stdout.split()[:1], own.stdout.split())
+                if got != (["000001"], ["ff0000", "00ff00"]):
+                    problems.append("a real window's icons (ADR 0453): expected the generic one without an icon in the "
+                                    f".exe, then red and green, got {plain.stdout.strip()!r} and "
+                                    f"{own.stdout.strip()!r} (status {plain.returncode}, {own.returncode})")
             else:
                 fake = os.path.join(work, "fakebin")
                 os.makedirs(fake, exist_ok=True)

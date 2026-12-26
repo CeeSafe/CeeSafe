@@ -5027,7 +5027,9 @@ Diagnostics: none new.
 - **Backends** (`runtime/hosted/ceesafe_rt_window.c`):
   - **macOS:** AppKit through the Objective-C runtime, loaded with `dlopen` at the first `open`, so no program
     links it;
-  - **Windows:** Win32 and GDI;
+  - **Windows:** Win32 and GDI. A window's icon (ADR 0453), in its title bar, the taskbar and Alt+Tab, is the first
+    icon group in the program's own `.exe`, which is the one Explorer shows for the file, or the system's generic one
+    when it has none;
   - **Linux:** Wayland or X11 (ADR 0205), chosen at the first `open` for the process: `CEESAFE_WINDOW_SYSTEM=wayland`
     or `=x11` in the environment chooses; else Wayland when `WAYLAND_DISPLAY` (or `WAYLAND_SOCKET`) names a
     compositor the runtime can connect to, and X11 when not. X11: `libX11.so.6` loaded with `dlopen`. Wayland:

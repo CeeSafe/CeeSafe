@@ -227,6 +227,7 @@ extern "C" {
     fn ceesafe_window_drag_end(window: *mut void, drag: *mut u64) -> i32;
     @effects()
     fn ceesafe_window_set_touches(window: *mut void, on: i32) -> i32;
+    @effects()
     fn ceesafe_window_set_back(window: *mut void, on: i32) -> i32;
     @effects()
     fn ceesafe_window_touch(
@@ -244,6 +245,7 @@ extern "C" {
     fn ceesafe_window_keyboard_inset(window: *mut void, inset: *mut f32);
     @effects()
     fn ceesafe_window_set_text_kind(window: *mut void, kind: i32);
+    @effects()
     fn ceesafe_window_set_return_key(window: *mut void, key: i32);
     fn ceesafe_window_set_access(
         window: *mut void,
@@ -252,9 +254,11 @@ extern "C" {
         text: *u8,
         length: u32,
     ) -> i32;
+    @effects()
     fn ceesafe_window_access_request(window: *mut void, id: *mut u64, action: *mut i32) -> i32;
     @effects()
     fn ceesafe_window_access_active(window: *mut void) -> i32;
+    @effects()
     fn ceesafe_window_announce(window: *mut void, text: *u8, length: u64);
     @effects()
     fn ceesafe_window_app_event(window: *mut void) -> i32;

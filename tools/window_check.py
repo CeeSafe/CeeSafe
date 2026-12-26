@@ -99,6 +99,8 @@ that opened a window would open one on the developer's screen:
    Window.waitAny from another thread, and its changes are written to CEESAFE_STATUS_DUMP. Video views (ADR
    0335): a scripted view refuses a missing file, plays, seeks, pauses and reaches its end; its calls are written to
    CEESAFE_VIDEO_DUMP.
+18. effects (§26.13): every call of a window that the specification says has no effect compiles in a function
+   declared `@effects()`.
 
 usage: python3 tools/window_check.py --compiler out/ceesafec [--display]
 """
@@ -2897,6 +2899,54 @@ ACCESS_DIALOG_SCRIPT = ("1:access:2,press;1:access:701,press;1:access:601,press;
 ACCESS_DIALOG_EXPECTED = ["asked 601 press", "asked 602 focus", "asked 2 press"]
 
 
+# Every call of a window that §26.13 lists as having no effect, in a function declared @effects(): the build is the
+# check (a C function declared without @effects in lib/std/window.cee "may do anything", error N0295).
+EFFECTS = r"""/// Every call of a window that §26.13 says has no effect, in a function that may have none.
+@effects()
+fn quiet(window: borrow mut Window, bar: WindowTitleBar) -> bool {
+    var any = window.nextEvent() != null;
+    any = any || window.nextMenuChoice() != null;
+    any = any || window.dragOver() != null;
+    any = any || window.setTouches(false);
+    any = any || window.setBackWanted(false);
+    any = any || window.nextTouch() != null;
+    any = any || window.size().width == 0;
+    any = any || window.scale() == 0.0;
+    any = any || window.workArea().width == 0.0;
+    any = any || window.safeArea().top > 0.0;
+    any = any || window.keyboardInset() > 0.0;
+    window.setTextInputKind(WindowTextKind.Text);
+    window.setReturnKey(WindowReturnKey.Default);
+    any = any || window.nextAppEvent() != null;
+    any = any || window.takeAccessAction() != null;
+    any = any || window.accessActive();
+    window.announce("");
+    let _ = window.nativeHandle();
+    window.setCursor(WindowCursor.Default);
+    window.setTextInputArea(WindowBox { x: 0, y: 0, width: 1, height: 1 });
+    any = any || window.programTitleBar();
+    window.setTitleBar(bar);
+    any = any || window.maximized();
+    any = any || window.composition().length > 0;
+    any = any || window.compositionCaret() > 0;
+    let waker = window.waker();
+    waker.wake();
+    return any;
+}
+
+fn main() -> i32 {
+    var window = match (Window.open("effects", 64, 64)) {
+        Ok(w) => w,
+        Err(_) => { Console.writeLine("open failed"); return 1; }
+    };
+    let none = WindowArea { x: 0.0, y: 0.0, width: 0.0, height: 0.0 };
+    let bar = WindowTitleBar { height: 0.0, minimize: none, maximize: none, close: none, menu: none };
+    let _ = quiet(mut window, bar);
+    Console.writeLine("no effect ok");
+    return 0;
+}
+"""
+
 # A resize that comes inside the program's wait with no event behind it (another program's: an accessibility
 # client's, a window manager's, a script's) ends that wait with Resized, as an input does. RESIZE_C resizes the window
 # from a run loop timer, in AppKit's wait, as such a resize arrives; the wait is three seconds.
@@ -4975,6 +5025,12 @@ def main():
                 problems.append(f"setAccessNodes, {argument}: expected a panic saying {message!r}, got status "
                                 f"{r.returncode}: {r.stderr.strip()}")
 
+        _, effects = build(compiler, EFFECTS, work, "window_check_effects")
+        r = run([effects], {"CEESAFE_WINDOW_SCRIPT": access_scripts["none"]}, work)
+        if r.returncode != 0 or r.stdout.strip() != "no effect ok":
+            problems.append(f"a window's calls without effect: expected 'no effect ok', got {r.stdout.strip()!r} "
+                            f"(status {r.returncode}) {r.stderr.strip()}")
+
         _, app = build(compiler, APP, work, "window_check_app")
         app_scripts = {}
         for name, content in (("trace", APP_SCRIPT), ("wait", "1:app:memory"), ("unknown", "0:app:sleeping"),
@@ -5115,7 +5171,7 @@ def main():
                 problems.append(f"presentChanged, {steps} steps: the frame shown is not the expected one "
                                 f"(status {r.returncode})")
         checks = (1 + len(cases) + len(surface_cases) + 1 + len(text_cases) + len(wake_cases) + len(any_cases) +
-                  len(menu_cases) + len(drop_cases) + len(touch_cases) + len(safe_cases) + len(keyboard_cases) + len(app_cases) + len(access_cases) + 5 + 1 + 1 + 1 + 8)
+                  len(menu_cases) + len(drop_cases) + len(touch_cases) + len(safe_cases) + len(keyboard_cases) + len(app_cases) + len(access_cases) + 1 + 5 + 1 + 1 + 1 + 8)
         if args.display:
             r = run([surface, "bar"], {}, work)
             checks += 1

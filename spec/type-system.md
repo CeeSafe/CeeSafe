@@ -4916,13 +4916,31 @@ Diagnostics: none new.
     of a `disabled` one), and ends `waitEvent`, `waitFrame` and `Window.waitAny` as an event does. The runtime
     changes nothing: the program does what is asked, and says so in its next list. A window keeps at most 16
     requests not taken; a newer one is dropped.
+  - **`w.takeAccessWrite() -> WindowAccessWrite?`** (`borrow mut`, ADR 0451) is the oldest write not yet taken, or
+    null; it never blocks. A reader, a voice control or a testing tool writes into a text field: its whole text, its
+    selection, or a text in place of the selection. A `WindowAccessWrite` is `id: u64`, `kind:
+    WindowAccessWriteKind` (`Value`, `Selection`, `Insert`) and, for a `Selection`, `caret` and `anchor: u32`: byte
+    offsets into the value the current list gives the element, each at a character's start and not past the
+    value's end (0 for the other kinds). A write is queued when it is asked of an element of the current list
+    whose role is `TextField` and which is not `disabled`, and ends the waits as a request does. The runtime
+    changes nothing: the element's value and selection stay what the list says, and a program that refuses a
+    write (a field of digits only) says its old value in its next list. A window keeps at most 8 writes not taken
+    and a text of at most 65,536 bytes; a write past either is dropped. The order of writes is kept; the order
+    between a write and a request is not, as two methods take them.
+  - **`w.accessWriteText() -> StringView`** (`borrow this`) is the text of the write last taken, a `Value`'s or an
+    `Insert`'s (an empty `Insert` deletes the selection). It is empty for a `Selection` and before a write was
+    taken. The window owns it until the next `takeAccessWrite`.
   - **`w.accessActive() -> bool`** is whether anything has asked the system for the window's elements since it
     opened. A program may leave `setAccessNodes` out while it is false; it does not go back to false.
   - **`w.announce(text: StringView)`** (`borrow mut`) says `text` through a screen reader now, without moving its
     cursor. Nothing happens when none runs.
   - **A scripted window** takes `access:ID,ACTION` (`press`, `focus`, `increment`, `decrement`; `ID` a decimal
     number from 1): a request of element `ID`, queued if the list has it. Its `accessActive` is false, and
-    `announce` does nothing.
+    `announce` does nothing. It takes `write:ID,value:TEXT`, `write:ID,select:CARET,ANCHOR` and
+    `write:ID,insert:TEXT` (ADR 0451): a write to element `ID`, queued as a reader's is. `TEXT` runs to the item's
+    end (it holds no `;` and no line break) and may be empty; `CARET` and `ANCHOR` are byte offsets, brought to a
+    character's start and into the value. An `ID` of 0, another kind and a selection without both numbers are a
+    malformed script.
   - **Backends.** macOS: each node is a `CeeSafeAccessElement`, an `NSAccessibilityElement` whose parent is the
     content view. The view is a group (`AXGroup`) whose `accessibilityChildren` and
     `accessibilityChildrenInNavigationOrder` are the elements in the list's order, which is then the order
@@ -4941,7 +4959,13 @@ Diagnostics: none new.
     text" to VoiceOver: it then reads the field's contents, and says each character the caret passes when
     `AXSelectedTextChanged` is posted, which it is when the caret, the anchor or the value changed. An empty
     field has no value (given an empty string, VoiceOver says the field's name in its place). What changes a
-    field's text and caret is the keyboard, through the program. `accessibilityPerformPress`, `…Increment`, `…Decrement` and `setAccessibilityFocused:` queue the
+    field's text and caret is the program: for the keyboard, and for a write (ADR 0451). The element's
+    `setAccessibilityValue:` queues a `Value`, `setAccessibilitySelectedTextRange:` a `Selection` (the range's
+    UTF-16 units as bytes; the caret is the range's end) and `setAccessibilitySelectedText:` an `Insert`; a string
+    with attributes is its text, and what is no string is not taken. The element keeps the program's value: the
+    runtime's own store of it goes to `NSAccessibilityElement`, a reader's does not. A `secure` field's selection
+    is not taken, since its element has no text to count in. AppKit's setters answer nothing, so a write that is
+    not queued is not reported to the one that asked. The other systems queue no write yet. `accessibilityPerformPress`, `…Increment`, `…Decrement` and `setAccessibilityFocused:` queue the
     requests. The notifications posted are `AXLayoutChanged` on the view when elements came or went,
     `AXValueChanged`, `AXTitleChanged`, `AXSelectedTextChanged` and `AXFocusedUIElementChanged` on an element, and `AXAnnouncementRequested`
     for `announce`. iOS: each node is a `CeeSafeAccessElement`, a `UIAccessibilityElement` whose
@@ -5022,7 +5046,7 @@ Diagnostics: none new.
 - **Effects.** `open`, `openWith`, `openStyled`, `minimize`, `toggleMaximized`, `setVisible`, `setFrame`, `present`, `presentChanged`, `waitFrame`, `waitEvent`, `waitAny` and `setTitle` may
   sleep (`@effects(sleep)`). `setTextInput`, `setRawKeys`, `setClipboardText`, `clipboardText`, `setMenu` and the `FileDialog`
   functions may sleep and allocate. `Menu`'s `addMenu`, `addItem` and `addSeparator`, and `nextDrop` and `setAccessNodes`, allocate.
-  `nextEvent`, `nextMenuChoice`, `dragOver`, `setTouches`, `setBackWanted`, `nextTouch`, `size`, `scale`, `workArea`, `safeArea`, `keyboardInset`, `setTextInputKind`, `setReturnKey`, `nextAppEvent`, `takeAccessAction`, `accessActive`, `announce`, `nativeHandle`, `setCursor`, `setTextInputArea`,
+  `nextEvent`, `nextMenuChoice`, `dragOver`, `setTouches`, `setBackWanted`, `nextTouch`, `size`, `scale`, `workArea`, `safeArea`, `keyboardInset`, `setTextInputKind`, `setReturnKey`, `nextAppEvent`, `takeAccessAction`, `takeAccessWrite`, `accessWriteText`, `accessActive`, `announce`, `nativeHandle`, `setCursor`, `setTextInputArea`,
   `programTitleBar`, `setTitleBar`, `maximized`, `composition`, `compositionCaret`, `waker`, `WindowWaker.wake` and the drop have no effect.
 - **Backends** (`runtime/hosted/ceesafe_rt_window.c`):
   - **macOS:** AppKit through the Objective-C runtime, loaded with `dlopen` at the first `open`, so no program

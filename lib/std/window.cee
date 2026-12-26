@@ -257,6 +257,16 @@ extern "C" {
     @effects()
     fn ceesafe_window_access_request(window: *mut void, id: *mut u64, action: *mut i32) -> i32;
     @effects()
+    fn ceesafe_window_access_write(
+        window: *mut void,
+        id: *mut u64,
+        kind: *mut i32,
+        caret: *mut u32,
+        anchor: *mut u32,
+    ) -> i32;
+    @effects()
+    fn ceesafe_window_access_write_text(window: *mut void, text: *mut (*u8)) -> u64;
+    @effects()
     fn ceesafe_window_access_active(window: *mut void) -> i32;
     @effects()
     fn ceesafe_window_announce(window: *mut void, text: *u8, length: u64);
@@ -678,6 +688,28 @@ public struct WindowAccessRequest {
     public action: WindowAccessAction;
 }
 
+/// What a screen reader, a voice control or an automation tool writes into a text field (§26.13, ADR 0451).
+public enum WindowAccessWriteKind {
+    /// The field's whole text: `Window.accessWriteText` is the new one.
+    Value,
+    /// The field's caret and the other end of its selection: the write's `caret` and `anchor`.
+    Selection,
+    /// A text in place of the selection, or at the caret when nothing is selected: `Window.accessWriteText`. An
+    /// empty one deletes the selection.
+    Insert,
+}
+
+/// A screen reader's write into a text field (§26.13, ADR 0451): `Window.takeAccessWrite`.
+public struct WindowAccessWrite {
+    public id: u64;
+    public kind: WindowAccessWriteKind;
+    /// A `Selection`'s caret and the other end of the selection, as byte offsets into the value the program last
+    /// gave for the element: each at a character's start and not past the value's end, equal when nothing is to be
+    /// selected. 0 for the other kinds.
+    public caret: u32;
+    public anchor: u32;
+}
+
 /// Wakes a window from any thread or async task (§26.13, ADR 0142): `Window.waker()`. It is a plain value, Copy and
 /// `Send`: the window's id in the runtime's list of open windows, never reused for another window.
 public struct WindowWaker {
@@ -1052,6 +1084,50 @@ public struct Window {
             _ => WindowAccessAction.Decrement,
         };
         return WindowAccessRequest { id: id, action: which };
+    }
+
+    /// The oldest write of a screen reader not yet taken, or null; it never blocks (ADR 0451). A write is queued when
+    /// the reader asks it of an element of the current list whose role is `TextField` and which is not `disabled`,
+    /// and ends `waitEvent`, `waitFrame` and `Window.waitAny` as an event does. The program does what is written, or
+    /// does not: the runtime changes nothing, and the element's value stays what the last list said. A window keeps
+    /// at most 8 writes not taken; a newer one is refused, as is a text longer than 65,536 bytes.
+    /// Safety: the runtime writes the write's fields.
+    public fn takeAccessWrite(borrow mut this) -> WindowAccessWrite? {
+        var id: u64 = 0;
+        var kind: i32 = 0;
+        var caret: u32 = 0;
+        var anchor: u32 = 0;
+        let found = unsafe { ceesafe_window_access_write(
+            this.raw,
+            borrow mut id as *mut u64,
+            borrow mut kind as *mut i32,
+            borrow mut caret as *mut u32,
+            borrow mut anchor as *mut u32,
+        ) };
+        if (found == 0) {
+            return null;
+        }
+        let which = match (kind) {
+            0 => WindowAccessWriteKind.Value,
+            1 => WindowAccessWriteKind.Selection,
+            _ => WindowAccessWriteKind.Insert,
+        };
+        return WindowAccessWrite { id: id, kind: which, caret: caret, anchor: anchor };
+    }
+
+    /// The text of the write last taken by `takeAccessWrite`: a `Value`'s or an `Insert`'s (ADR 0451). Empty for a
+    /// `Selection`, and before any write was taken. The window owns it until the next `takeAccessWrite`.
+    /// Safety: the runtime gives its copy of the text, valid UTF-8 of the length it returns, which it replaces only
+    /// in `takeAccessWrite`, a `borrow mut` call that the returned view's loan of `this` rules out while the view
+    /// lives.
+    public fn accessWriteText(borrow this) -> StringView {
+        var text = 0 as *u8;
+        let length = unsafe { ceesafe_window_access_write_text(this.raw, borrow mut text as *mut (*u8)) };
+        if (length == 0) {
+            return "";
+        }
+        let bytes = unsafe { Slice.fromRaw(text, truncate<usize>(length)) };
+        return StringView.fromUtf8(bytes) ?? "";
     }
 
     /// Whether something has asked the system for this window's elements since it opened: a screen reader, a switch,

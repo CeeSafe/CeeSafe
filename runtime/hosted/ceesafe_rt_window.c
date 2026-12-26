@@ -147,6 +147,9 @@ __attribute__((unused)) static void *cee_movie_item(void *url, const char *path)
 /* A scripted request of a screen reader (`access:ID,ACTION`, ADR 0164): never queued as an event, it is queued for
    takeAccessAction if the window's list has the element. */
 #define CEE_SCRIPT_ACCESS 110
+/* A scripted write of a screen reader (`write:ID,value:TEXT`, `write:ID,select:CARET,ANCHOR`,
+   `write:ID,insert:TEXT`, ADR 0451): never queued as an event, it is queued for takeAccessWrite as a reader's is. */
+#define CEE_SCRIPT_WRITE 113
 /* A scripted physical key (`mackey:CODE,DOWN`, `winkey:SCAN,DOWN`, `evdevkey:CODE,DOWN`, ADR 0296): a system's key
    code, turned into its USB HID usage by that system's table when the script is read (field 0); never queued as an
    event, it is a RAW_KEY while raw keys are on, and nothing while they are off. */
@@ -424,6 +427,7 @@ static inline int64_t cee_access_at(const struct cee_access_node *nodes, uint32_
 #define CEE_ACCESS_EXPANDED 16u
 #define CEE_ACCESS_SECURE 32u
 #define CEE_ACCESS_ROLES 21u
+#define CEE_ACCESS_TEXT_FIELD 4u /* WindowAccessRole.TextField: what a reader's write goes to (ADR 0451) */
 /* ADR 0207's roles: Group 11, List 12, Menu 13, MenuBar 14, TabList 15, Table 16, Row 17, Cell 18, ColumnHeader 19;
    ADR 0430's Dialog 20. A container holds others: all of these but ColumnHeader. */
 #define CEE_ACCESS_GROUP 11u
@@ -468,6 +472,21 @@ static int cee_access_whole_row(const struct cee_access_node *nodes, uint32_t co
 struct cee_access_request {
     uint64_t id;
     int32_t action;
+};
+
+/* A screen reader's write into a text field (ADR 0451): the writes not taken, and the longest text of one. */
+#define CEE_ACCESS_WRITES 8u
+#define CEE_ACCESS_WRITE_BYTES 65536u
+#define CEE_ACCESS_WRITE_VALUE 0
+#define CEE_ACCESS_WRITE_SELECTION 1
+#define CEE_ACCESS_WRITE_INSERT 2
+
+struct cee_access_write {
+    uint64_t id;
+    int32_t kind;
+    uint32_t caret, anchor; /* a selection's, in bytes of the element's value */
+    char *text;             /* a value's or an insert's: the runtime's copy, a NUL after it; NULL for a selection */
+    uint32_t length;
 };
 
 struct cee_window {
@@ -605,6 +624,12 @@ struct cee_window {
     uint32_t access_text_length;
     struct cee_access_request access_requests[CEE_ACCESS_QUEUE];
     unsigned access_head, access_requests_count;
+    /* A reader's writes not yet taken (a ring, ADR 0451), and the text of the one last taken, which
+       Window.accessWriteText gives until the next is taken. */
+    struct cee_access_write access_writes[CEE_ACCESS_WRITES];
+    unsigned access_write_head, access_writes_count;
+    char *access_written;
+    uint32_t access_written_length;
     int access_active;
     /* The app's life (ADR 0159): whether the app is in the background, as the last app event queued says; the app
        events not yet taken (a ring); and whether the program took a BACKGROUND and has not waited or polled since,
@@ -701,6 +726,8 @@ void ceesafe_window_set_return_key(void *window, int32_t key);
 int32_t ceesafe_window_app_event(void *window);
 int32_t ceesafe_window_set_access(void *window, const void *nodes, uint32_t count, const uint8_t *text, uint32_t length);
 int32_t ceesafe_window_access_request(void *window, uint64_t *id, int32_t *action);
+int32_t ceesafe_window_access_write(void *window, uint64_t *id, int32_t *kind, uint32_t *caret, uint32_t *anchor);
+uint64_t ceesafe_window_access_write_text(void *window, const uint8_t **text);
 int32_t ceesafe_window_access_active(void *window);
 void ceesafe_window_announce(void *window, const uint8_t *text, uint64_t length);
 
@@ -719,6 +746,64 @@ static int cee_access_ask(struct cee_window *w, uint64_t id, int32_t action) {
             w->access_requests_count++;
             return 1;
         }
+    }
+    return 0;
+}
+
+/* Byte `at` of `value` (`length` bytes of UTF-8), not past its end and not inside a character. */
+static uint32_t cee_access_char_start(const char *value, uint32_t length, uint32_t at) {
+    if (at >= length) {
+        return length;
+    }
+    while (at > 0 && ((unsigned char)value[at] & 0xc0u) == 0x80u) {
+        at--;
+    }
+    return at;
+}
+
+/* A screen reader writes into element `id` (ADR 0451): a `kind` of CEE_ACCESS_WRITE_*, with `length` bytes of UTF-8
+   at `text` for a value or an insert, and `caret` and `anchor` in bytes of the element's value for a selection.
+   Queued if the window's list has the element as a text field that is not disabled, the ring has room, and the text
+   is no longer than a write's may be and there is memory for it. The caller ends the wait, and tells the system
+   that the write failed when this is 0. */
+static int cee_access_write(struct cee_window *w, uint64_t id, int32_t kind, uint32_t caret, uint32_t anchor,
+                            const char *text, size_t length) {
+    if (w->access_writes_count == CEE_ACCESS_WRITES || length > CEE_ACCESS_WRITE_BYTES) {
+        return 0;
+    }
+    for (uint32_t k = 0; k < w->access_count; k++) {
+        const struct cee_access_node *n = &w->access[k];
+        if (n->id != id) {
+            continue;
+        }
+        if (n->role != CEE_ACCESS_TEXT_FIELD || (n->flags & CEE_ACCESS_DISABLED) != 0) {
+            return 0;
+        }
+        struct cee_access_write *r =
+            &w->access_writes[(w->access_write_head + w->access_writes_count) % CEE_ACCESS_WRITES];
+        r->id = id;
+        r->kind = kind;
+        r->caret = 0;
+        r->anchor = 0;
+        r->text = NULL;
+        r->length = 0;
+        if (kind == CEE_ACCESS_WRITE_SELECTION) {
+            const char *value = w->access_text + n->value_start;
+            r->caret = cee_access_char_start(value, n->value_length, caret);
+            r->anchor = cee_access_char_start(value, n->value_length, anchor);
+        } else {
+            r->text = (char *)ceesafe_platform_alloc(length + 1u);
+            if (r->text == NULL) {
+                return 0;
+            }
+            if (length > 0) {
+                memcpy(r->text, text, length);
+            }
+            r->text[length] = 0;
+            r->length = (uint32_t)length;
+        }
+        w->access_writes_count++;
+        return 1;
     }
     return 0;
 }
@@ -2209,6 +2294,38 @@ static int cee_window_script_item(struct cee_window *w, size_t *capacity, const 
         }
         return 0;
     }
+    if (CEE_IS("write")) { /* write:ID,value:TEXT, write:ID,select:CARET,ANCHOR, write:ID,insert:TEXT (ADR 0451) */
+        static const char *const kinds[3] = {"value:", "select:", "insert:"};
+        uint64_t id = 0;
+        size_t at = 0;
+        while (at < args_length && args[at] >= '0' && args[at] <= '9' && id <= 100000000u) {
+            id = id * 10u + (uint64_t)(args[at++] - '0');
+        }
+        if (at == 0 || at == args_length || args[at] != ',' || id == 0) {
+            return 0;
+        }
+        at++;
+        for (int32_t k = 0; k < 3; k++) {
+            size_t name = strlen(kinds[k]);
+            if (args_length - at < name || memcmp(args + at, kinds[k], name) != 0) {
+                continue;
+            }
+            const char *tail = args + at + name;
+            size_t tail_length = args_length - at - name;
+            if (k == CEE_ACCESS_WRITE_SELECTION) {
+                if (cee_window_numbers(tail, tail_length, v, 3) != 2 || v[0] < 0.0 || v[1] < 0.0 ||
+                    v[0] > 2147483647.0 || v[1] > 2147483647.0) {
+                    return 0;
+                }
+                return cee_window_script_add(w, capacity, frame, CEE_SCRIPT_WRITE, (int32_t)id, k, (int32_t)v[0],
+                                             (int32_t)v[1], 0.0, 0.0);
+            }
+            int32_t offset = cee_window_script_text(w, tail, tail_length);
+            return offset >= 0 && cee_window_script_add(w, capacity, frame, CEE_SCRIPT_WRITE, (int32_t)id, k, offset,
+                                                        (int32_t)tail_length, 0.0, 0.0);
+        }
+        return 0;
+    }
     if (CEE_IS("dragleave")) {
         return name_length == rest && cee_window_script_add(w, capacity, frame, CEE_SCRIPT_DRAG, 0, 0, 0, 0, 0.0, 0.0);
     }
@@ -2339,6 +2456,14 @@ static void cee_window_script_pump(struct cee_window *w) {
             cee_window_dropped(w, e.x, e.y, &p); /* out of memory: the paths kept so far */
         } else if (e.kind == CEE_SCRIPT_ACCESS) {
             cee_access_ask(w, (uint64_t)(uint32_t)e.fields[0], e.fields[1]);
+        } else if (e.kind == CEE_SCRIPT_WRITE) {
+            if (e.fields[1] == CEE_ACCESS_WRITE_SELECTION) {
+                cee_access_write(w, (uint64_t)(uint32_t)e.fields[0], e.fields[1], (uint32_t)e.fields[2],
+                                 (uint32_t)e.fields[3], NULL, 0);
+            } else {
+                cee_access_write(w, (uint64_t)(uint32_t)e.fields[0], e.fields[1], 0, 0, w->script_text + e.fields[2],
+                                 (size_t)e.fields[3]);
+            }
         } else if (e.kind == CEE_SCRIPT_TOUCH) {
             uintptr_t key = (uintptr_t)e.fields[0] + 1u;
             uint64_t time = w->frames * (uint64_t)CEE_TOUCH_FRAME_NS;
@@ -6133,6 +6258,7 @@ static struct {
     cee_id (*get_class)(const char *);
     cee_sel (*sel)(const char *);
     cee_fn send;
+    cee_fn send_super; /* objc_msgSendSuper: the element's own keeping of a value (ADR 0451) */
     cee_fn send_stret;
     cee_id (*allocate_class)(cee_id, const char *, size_t);
     signed char (*add_method)(cee_id, cee_sel, cee_fn, const char *);
@@ -7263,13 +7389,104 @@ static cee_id cee_mac_access_text_attributed(cee_id self, cee_sel cmd, cee_range
 }
 
 /* A field's value and selection can be set, which is what makes it "edit text" to VoiceOver, with the characters
-   the caret passes said; what sets them is the keyboard, through the program. */
+   the caret passes said. The keyboard sets them through the program, and so does a reader's write (ADR 0451). */
 static signed char cee_mac_access_text_settable(cee_id self, cee_sel cmd, cee_id attribute) {
     (void)self;
     (void)cmd;
     return cee_send_bool_id(attribute, "isEqualToString:", cee_nsstring("AXValue")) ||
            cee_send_bool_id(attribute, "isEqualToString:", cee_nsstring("AXSelectedTextRange")) ||
+           cee_send_bool_id(attribute, "isEqualToString:", cee_nsstring("AXSelectedText")) ||
            cee_send_bool_id(attribute, "isEqualToString:", cee_nsstring("AXFocused"));
+}
+
+/* The bytes of UTF-8 `text` (`length` of them) that the first `units` UTF-16 units are: cee_utf16_units the other
+   way. A count that ends inside a character past the BMP is that character's start. */
+static uint32_t cee_utf8_bytes(const char *text, uint32_t length, unsigned long units) {
+    unsigned long seen = 0;
+    uint32_t k = 0;
+    while (k < length) {
+        unsigned long step = (unsigned char)text[k] >= 0xf0u ? 2u : 1u;
+        if (units - seen < step) {
+            break;
+        }
+        seen += step;
+        k++;
+        while (k < length && ((unsigned char)text[k] & 0xc0u) == 0x80u) {
+            k++;
+        }
+    }
+    return k;
+}
+
+/* Whether the runtime itself is giving an element its value (cee_mac_access_apply), on the main thread as a
+   reader's write is: `setAccessibilityValue:` is then no write of a reader. */
+static int cee_mac_access_storing;
+
+/* A reader writes `value` into the field as a value or an insert (ADR 0451): queued, and the wait ended. A string
+   with attributes is its text; nil is no text; anything else (a number) is not taken. AppKit's setters answer
+   nothing, so a write that is not queued is not told to the reader. */
+static void cee_mac_access_written(cee_id self, int32_t kind, cee_id value) {
+    uint32_t index = 0;
+    struct cee_window *w = cee_mac_access_owner(self, &index);
+    if (w == NULL) {
+        return;
+    }
+    const char *utf8 = "";
+    if (value != NULL) {
+        if (cee_send_bool_id(value, "isKindOfClass:", cee_mac_cls("NSAttributedString"))) {
+            value = cee_send(value, "string");
+        }
+        if (value == NULL || !cee_send_bool_id(value, "isKindOfClass:", cee_mac_cls("NSString"))) {
+            return;
+        }
+        utf8 = cee_send_get_cstr(value, "UTF8String");
+        if (utf8 == NULL) {
+            return;
+        }
+    }
+    if (cee_access_write(w, w->access[index].id, kind, 0, 0, utf8, strlen(utf8))) {
+        cee_mac_wake_perform(NULL);
+    }
+}
+
+/* `setAccessibilityValue:` of a field's element. The runtime's own call keeps the value in the element, as
+   NSAccessibilityElement does; a reader's is a write for the program, and the element keeps what the list said. */
+static void cee_mac_access_text_set_value(cee_id self, cee_sel cmd, cee_id value) {
+    if (cee_mac_access_storing) {
+        struct {
+            cee_id receiver;
+            cee_id super_class;
+        } super = {self, cee_objc.access_class};
+        if (cee_objc.send_super != NULL) {
+            ((void (*)(void *, cee_sel, cee_id))cee_objc.send_super)(&super, cmd, value);
+        }
+        return;
+    }
+    cee_mac_access_written(self, CEE_ACCESS_WRITE_VALUE, value);
+}
+
+static void cee_mac_access_text_set_selection(cee_id self, cee_sel cmd, cee_id value) {
+    (void)cmd;
+    cee_mac_access_written(self, CEE_ACCESS_WRITE_INSERT, value);
+}
+
+/* `setAccessibilitySelectedTextRange:`: the range's end is the caret, as it is in AppKit's own fields. A secure
+   field gives a reader no text to count in, so its selection is not taken. */
+static void cee_mac_access_text_set_selected(cee_id self, cee_sel cmd, cee_range range) {
+    (void)cmd;
+    uint32_t index = 0;
+    struct cee_window *w = cee_mac_access_owner(self, &index);
+    if (w == NULL || (w->access[index].flags & CEE_ACCESS_SECURE) != 0) {
+        return;
+    }
+    const struct cee_access_node *n = &w->access[index];
+    const char *value = w->access_text + n->value_start;
+    unsigned long end = range.length > ~0ul - range.location ? ~0ul : range.location + range.length;
+    uint32_t from = cee_utf8_bytes(value, n->value_length, range.location);
+    uint32_t to = cee_utf8_bytes(value, n->value_length, end);
+    if (cee_access_write(w, n->id, CEE_ACCESS_WRITE_SELECTION, to, from, NULL, 0)) {
+        cee_mac_wake_perform(NULL);
+    }
 }
 
 static cee_id cee_mac_access_text_selection(cee_id self, cee_sel cmd) {
@@ -7412,7 +7629,9 @@ static void cee_mac_access_apply(cee_id element, const struct cee_access_node *n
     cee_send_v_id(element, "setAccessibilityRole:", cee_nsstring(roles[n->role]));
     cee_send_v_id(element, "setAccessibilitySubrole:", subrole != NULL ? cee_nsstring(subrole) : NULL);
     cee_send_v_id(element, "setAccessibilityLabel:", label);
+    cee_mac_access_storing = 1; /* a field's element takes a reader's write by the same selector (ADR 0451) */
     cee_send_v_id(element, "setAccessibilityValue:", value);
+    cee_mac_access_storing = 0;
     cee_send_v_bool(element, "setAccessibilityEnabled:", (n->flags & CEE_ACCESS_DISABLED) == 0);
     cee_send_v_bool(element, "setAccessibilitySelected:", (n->flags & CEE_ACCESS_SELECTED) != 0);
     if (n->role == 8 || n->role == 9) {
@@ -7636,6 +7855,7 @@ static int cee_mac_load(void) {
     cee_objc.get_class = (cee_id(*)(const char *))cee_mac_symbol(objc, "objc_getClass");
     cee_objc.sel = (cee_sel(*)(const char *))cee_mac_symbol(objc, "sel_registerName");
     cee_objc.send = cee_mac_symbol(objc, "objc_msgSend");
+    cee_objc.send_super = cee_mac_symbol(objc, "objc_msgSendSuper");
 #if defined(__x86_64__)
     cee_objc.send_stret = cee_mac_symbol(objc, "objc_msgSend_stret");
 #endif
@@ -7853,6 +8073,12 @@ static int cee_mac_load(void) {
                             (cee_fn)cee_mac_access_text_attributed, "@@:{_NSRange=QQ}");
         cee_objc.add_method(access_text, cee_mac_sel("accessibilityIsAttributeSettable:"),
                             (cee_fn)cee_mac_access_text_settable, "c@:@");
+        cee_objc.add_method(access_text, cee_mac_sel("setAccessibilityValue:"), (cee_fn)cee_mac_access_text_set_value,
+                            "v@:@");
+        cee_objc.add_method(access_text, cee_mac_sel("setAccessibilitySelectedText:"),
+                            (cee_fn)cee_mac_access_text_set_selection, "v@:@");
+        cee_objc.add_method(access_text, cee_mac_sel("setAccessibilitySelectedTextRange:"),
+                            (cee_fn)cee_mac_access_text_set_selected, "v@:{_NSRange=QQ}");
         cee_objc.add_method(access_text, cee_mac_sel("accessibilityInsertionPointLineNumber"),
                             (cee_fn)cee_mac_access_text_line, "q@:");
         cee_objc.add_method(access_text, cee_mac_sel("accessibilityLineForIndex:"),
@@ -26760,6 +26986,10 @@ void ceesafe_window_close(void *window) {
     ceesafe_platform_free(w->script_text);
     ceesafe_platform_free(w->access);
     ceesafe_platform_free(w->access_text);
+    for (unsigned k = 0; k < w->access_writes_count; k++) {
+        ceesafe_platform_free(w->access_writes[(w->access_write_head + k) % CEE_ACCESS_WRITES].text);
+    }
+    ceesafe_platform_free(w->access_written);
     ceesafe_platform_free(w->clipboard);
     ceesafe_platform_free(w->menu);
     ceesafe_platform_free(w->menu_ids);
@@ -26972,7 +27202,8 @@ void ceesafe_window_wait(void *window) {
     double target = w->last_wait + 1.0 / 60.0, now = cee_window_now();
     if (w->scripted || now >= target || w->count > 0 || w->choice_count > 0 || w->drop_count > 0 || w->drag_changed ||
         w->promise_count > 0 || w->end_count > 0 ||
-        w->touch_count > 0 || w->app_count > 0 || w->access_requests_count > 0 || cee_wake_pending(w)) {
+        w->touch_count > 0 || w->app_count > 0 || w->access_requests_count > 0 || w->access_writes_count > 0 ||
+        cee_wake_pending(w)) {
         w->last_wait = now > target ? now : target;
         cee_wake_take(w);
         return;
@@ -26992,7 +27223,7 @@ void ceesafe_window_wait(void *window) {
    over the window changed (ADR 0150), or nextTouch a touch (ADR 0155), or nextAppEvent an app event (ADR 0159). */
 static int cee_window_has_event(struct cee_window *w) {
     if (w->drop_count > 0 || w->drag_changed || w->touch_count > 0 || w->app_count > 0 ||
-        w->access_requests_count > 0 || w->promise_count > 0 || w->end_count > 0) {
+        w->access_requests_count > 0 || w->access_writes_count > 0 || w->promise_count > 0 || w->end_count > 0) {
         return 1;
     }
     for (unsigned k = 0; k < w->count; k++) {
@@ -37077,6 +37308,44 @@ int32_t ceesafe_window_access_request(void *window, uint64_t *id, int32_t *actio
     *id = r.id;
     *action = r.action;
     return 1;
+}
+
+/* The oldest write not taken (ADR 0451): 1 with its fields, or 0. Its text is then the window's, for
+   ceesafe_window_access_write_text, until the next write is taken. With none queued, the window takes the system's
+   (or its script's) events first, as ceesafe_window_access_request does. */
+int32_t ceesafe_window_access_write(void *window, uint64_t *id, int32_t *kind, uint32_t *caret, uint32_t *anchor) {
+    struct cee_window *w = (struct cee_window *)window;
+    if (w->access_writes_count == 0) {
+        if (w->scripted) {
+            cee_window_script_pump(w);
+        }
+#if !defined(CEE_WINDOW_NO_NATIVE)
+        else {
+            cee_native_pump(w);
+        }
+#endif
+    }
+    if (w->access_writes_count == 0) {
+        return 0;
+    }
+    struct cee_access_write r = w->access_writes[w->access_write_head];
+    w->access_write_head = (w->access_write_head + 1u) % CEE_ACCESS_WRITES;
+    w->access_writes_count--;
+    ceesafe_platform_free(w->access_written);
+    w->access_written = r.text;
+    w->access_written_length = r.length;
+    *id = r.id;
+    *kind = r.kind;
+    *caret = r.caret;
+    *anchor = r.anchor;
+    return 1;
+}
+
+/* The text of the write last taken: its length, and the text at *text (valid until the next write is taken). */
+uint64_t ceesafe_window_access_write_text(void *window, const uint8_t **text) {
+    struct cee_window *w = (struct cee_window *)window;
+    *text = (const uint8_t *)w->access_written;
+    return w->access_written == NULL ? 0u : (uint64_t)w->access_written_length;
 }
 
 int32_t ceesafe_window_access_active(void *window) { return ((struct cee_window *)window)->access_active; }

@@ -100,7 +100,7 @@ public fn presentChanged(borrow mut this, pixels: Slice<u32>, width: u32, height
     else all of it), so a surface is brought up to date only by what changed since it was last shown. Without
     IOSurface.framework, frames are `CGImage`s as before.
   - **Windows:** `StretchDIBits` of each box at 1:1. Its source rectangle's y counts from the bottom row, even for a
-    top-down DIB, as testing on Windows 11 found.
+    top-down DIB, as testing on Windows 11 found. That was not so on every machine: §7.
   - **X11:** `XPutImage` of each box at 1:1.
   - **Scaled windows,** on Windows and X11, draw the whole frame.
   - **Scripted windows** keep the frame and apply the boxes to it.
@@ -118,3 +118,10 @@ public fn presentChanged(borrow mut this, pixels: Slice<u32>, width: u32, height
   - **Windows 11 ARM64** (MSVC): 1600 red pixels at 1:1; scaled after a resize, one square;
   - **Ubuntu on Xvfb** (gcc, strict warnings): 1600 red pixels at 1:1, and 3600 scaled to 600 × 450.
 
+## 7. Amendment (2026-12-26): each box from a DIB of its own rows
+
+On another Windows 11 machine (x64) a box showed another part of the frame: the top of the window was drawn a second
+time at its bottom. The y of a source rectangle in a top-down DIB was not counted from the bottom row there, as §6
+found on ARM64. So the runtime no longer depends on it: `StretchDIBits` gets a top-down DIB that begins at the box's
+first row and is as high as the box. The source's y is 0 and its height the whole height, which is the same rectangle
+counted from either end.

@@ -3223,6 +3223,13 @@ static int64_t cee_win_command_line(cee_str program, const cee_str *arguments, u
     }
     return result;
 }
+
+/* CREATE_NO_WINDOW for a program without a console (a windowed one, ADR 0151), else nothing. Windows gives a console
+ * program that such a program starts a console of its own, and shows it: a black window comes up for as long as the
+ * child runs. With the flag that console has no window. A child of a program with a console shares it, as before. */
+static DWORD cee_win_console_flag(void) {
+    return GetConsoleCP() == 0u ? CREATE_NO_WINDOW : 0u;
+}
 #endif
 
 cee_io_result ceesafe_process_run(cee_str program, const cee_str *arguments, uint64_t count) {
@@ -3264,7 +3271,8 @@ cee_io_result ceesafe_process_run(cee_str program, const cee_str *arguments, uin
             startup.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
             startup.hStdOutput = GetStdHandle(STD_OUTPUT_HANDLE);
             startup.hStdError = GetStdHandle(STD_ERROR_HANDLE);
-            if (!CreateProcessW(application, line, NULL, NULL, TRUE, 0, NULL, NULL, &startup, &process)) {
+            if (!CreateProcessW(application, line, NULL, NULL, TRUE, cee_win_console_flag(), NULL, NULL, &startup,
+                                &process)) {
                 result = ceesafe_io_fail(cee_win_errno(GetLastError()));
             } else {
                 DWORD code = 0;
@@ -5094,8 +5102,9 @@ int64_t ceesafe_host_spawn(void const *arguments, uint64_t count, uint8_t const 
                 startup.hStdInput = in;
                 startup.hStdOutput = out;
                 startup.hStdError = err;
-                if (!CreateProcessW(application, wide_line, NULL, NULL, TRUE, CREATE_UNICODE_ENVIRONMENT, block, NULL,
-                                    &startup, &process)) {
+                if (!CreateProcessW(application, wide_line, NULL, NULL, TRUE,
+                                    CREATE_UNICODE_ENVIRONMENT | cee_win_console_flag(), block, NULL, &startup,
+                                    &process)) {
                     result = -(int64_t)cee_win_errno(GetLastError());
                 } else {
                     DWORD code = 0;
@@ -6199,8 +6208,9 @@ int64_t ceesafe_host_child_start_with(void const *arguments, uint64_t count, uin
         } else if ((streams & 0x15u) != 0u && nothing == INVALID_HANDLE_VALUE) {
             result = -(int64_t)cee_win_errno(GetLastError());
         } else if (!CreateProcessW(application, wide, NULL, NULL, TRUE,
-                                   CREATE_NEW_PROCESS_GROUP | CREATE_UNICODE_ENVIRONMENT | CREATE_SUSPENDED, environment,
-                                   NULL, &startup, &process)) {
+                                   CREATE_NEW_PROCESS_GROUP | CREATE_UNICODE_ENVIRONMENT | CREATE_SUSPENDED
+                                       | cee_win_console_flag(),
+                                   environment, NULL, &startup, &process)) {
             result = -(int64_t)cee_win_errno(GetLastError());
         } else {
             /* Suspended: it is given what it is handed, and a handle of the record, before its first instruction. */

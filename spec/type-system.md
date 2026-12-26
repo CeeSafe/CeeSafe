@@ -3893,6 +3893,9 @@ ADR 0221's; one that names the first twenty-three does not cover `SymbolicLink`:
   - So **writing never fails for want of a console**: on `NUL`, `Console.write`, `writeLine`, `writeBytes`,
     `writeError` and `AsyncConsole`'s writes succeed and go nowhere, as does `Console.flush`, `Console.read` is 0 and
     `readLine` `Ok(false)`; a panic's message is lost, and its exit status kept.
+  - **Its children:** a console program that a program without a console starts (`Process.run`, `capture`, `spawn` and
+    their kin) gets a console without a window, so none comes up while it runs. A child of a program with a console
+    shares that one.
   - On macOS, Linux and FreeBSD, and in a console program, nothing of this happens.
 
 ### 26.4 TCP sockets

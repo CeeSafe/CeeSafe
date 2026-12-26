@@ -12062,20 +12062,21 @@ static int32_t cee_native_present_boxes(struct cee_window *w, const uint32_t *pi
     RECT client;
     GetClientRect(n->hwnd, &client);
     if ((uint32_t)(client.right - client.left) == width && (uint32_t)(client.bottom - client.top) == height) {
-        /* One pixel per pixel: only the boxes. StretchDIBits measures a source rectangle's y from the bottom row,
-           even for a top-down DIB, so the box's source y is height - (y + h). */
+        /* One pixel per pixel: only the boxes. Each is drawn from a top-down DIB of its own rows alone. From the whole
+           frame, StretchDIBits measures the source rectangle's y from the bottom row, but not for a source at (0,0):
+           a box at the left and bottom edges, but not the top one, then showed the frame's first rows (ADR 0070 §7). */
         BITMAPINFO info;
         memset(&info, 0, sizeof info);
         info.bmiHeader.biSize = sizeof info.bmiHeader;
         info.bmiHeader.biWidth = (LONG)width;
-        info.bmiHeader.biHeight = -(LONG)height;
         info.bmiHeader.biPlanes = 1;
         info.bmiHeader.biBitCount = 32;
         info.bmiHeader.biCompression = BI_RGB;
         for (size_t k = 0; k < count; k++) {
             struct cee_window_box b = boxes[k];
-            StretchDIBits(dc, (int)b.x, (int)b.y, (int)b.w, (int)b.h, (int)b.x, (int)(height - b.y - b.h), (int)b.w,
-                          (int)b.h, n->frame, &info, DIB_RGB_COLORS, SRCCOPY);
+            info.bmiHeader.biHeight = -(LONG)b.h;
+            StretchDIBits(dc, (int)b.x, (int)b.y, (int)b.w, (int)b.h, (int)b.x, 0, (int)b.w, (int)b.h,
+                          n->frame + (size_t)b.y * width, &info, DIB_RGB_COLORS, SRCCOPY);
         }
     } else {
         cee_win32_paint(w, dc);

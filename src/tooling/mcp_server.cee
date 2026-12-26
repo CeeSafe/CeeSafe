@@ -1417,6 +1417,7 @@ fn generateCompiled(
         closureSpecialisation: true,
         temporaryForwarding: true,
         fillElision: true,
+        sharedTemporaries: true,
         placement: true,
         bce: true,
         oce: true,

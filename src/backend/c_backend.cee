@@ -42,6 +42,7 @@ struct CBuildOptions {
     closureSpecialisation: bool; // optimisations.md §5 (off: --no-closure-specialisation)
     temporaryForwarding: bool;   // optimisations.md §6 (off: --no-temporary-forwarding)
     fillElision: bool;           // optimisations.md §7 (off: --no-fill-elision)
+    sharedTemporaries: bool;     // optimisations.md §8 (off: --no-shared-temporaries)
     placement: bool;             // memory-model.md §5 (off: --no-placement)
     bce: bool;                   // optimisations.md §2 (off: --no-bce)
     oce: bool;                   // optimisations.md §3 (off: --no-oce)
@@ -95,6 +96,10 @@ fn generateC(
     if (o.fillElision) {
         // An array literal that a counted loop overwrites in full is not written (optimisations.md §7).
         let elided = elideFills(c, n)?;
+    }
+    if (o.sharedTemporaries) {
+        // Large temporaries of one type that are never live together are one C variable (optimisations.md §8).
+        let shared = shareTemporaries(c, n)?;
     }
     // Twice: the location constants come before the code that uses them, and only emitting the code finds them.
     var trial = CEmitter.create(true);

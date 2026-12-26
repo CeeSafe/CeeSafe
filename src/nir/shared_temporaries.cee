@@ -1,0 +1,330 @@
+// Shared temporaries (optimisations.md §8, ADR 0450): large compiler temporaries of one type whose storage is never
+// live together are one variable of the C function. A local's storage is maybe live from a mention to its
+// StorageDead; two temporaries interfere when one is mentioned where the other is maybe live. The NIR's statements do
+// not change: NirFunction.shared says, by local, which local's C variable it is written as. It runs after fill
+// elision, on the NIR that is compiled and the NIR that is interpreted, whose check follows each frame (§8.4).
+
+/// Whether local `k` of function `f` may share a C variable at all (§8.1 rules 1 to 4, 7 and 8): a compiler temporary
+/// that is borrowed, and not a debugAssert's or one a `return` reads (`protected`), not forwarded away, not built in a
+/// box, larger than OUT_OF_LINE_BYTES and declared without an initializer.
+fn shareCandidate(
+    c: borrow Checker,
+    n: borrow NirProgram,
+    f: u32,
+    k: u32,
+    protected: borrow Vector<bool>,
+    partly: borrow Vector<bool>,
+    inPlace: borrow Vector<u32>,
+) -> bool {
+    let function = borrow n.functions[f as usize];
+    if (k < function.parameterCount || protected[k as usize]) {
+        return false;
+    }
+    let local = function.locals[k as usize];
+    if (local.name != none() || local.isUsing || isForwarded(n, f, k) || containsU32(inPlace, k)) {
+        return false;
+    }
+    if (cLayout(c, local.typ).size <= OUT_OF_LINE_BYTES) {
+        return false;
+    }
+    // Declared without an initializer (c-backend.md §5): what a member finds in its variable is never read.
+    return sameText(localZero(c, local.typ).bytes(), "{0}") && !inSet(partly, k);
+}
+
+/// The candidates (by their index in `members`) that one statement or terminator mentions, from `counts`, which the
+/// forwardCount functions filled: each mentioned candidate is pushed to `out`, and its count is cleared.
+fn shareMentions(
+    members: borrow Vector<u32>,
+    counts: borrow mut Vector<u32>,
+    out: borrow mut Vector<u32>,
+) -> Result<void, AllocError> {
+    out.clear();
+    for (i in 0..members.length) {
+        let k = members[i] as usize;
+        if (counts[k] != 0) {
+            counts[k] = 0;
+            out.push(truncate<u32>(i))?;
+        }
+    }
+    return Ok();
+}
+
+/// One step of the dataflow, at one statement or terminator whose mentioned candidates are `mentioned`: with
+/// `interfere`, each of them interferes with each candidate maybe live there and with each other; then they are live.
+fn shareStep(
+    live: borrow mut Vector<bool>,
+    mentioned: borrow Vector<u32>,
+    interfere: borrow mut Vector<bool>,
+    count: usize,
+    record: bool,
+) {
+    if (record) {
+        for (m in mentioned.view()) {
+            for (j in 0..count) {
+                if (j != m as usize && (live[j] || containsU32(mentioned, truncate<u32>(j)))) {
+                    interfere[(m as usize) * count + j] = true;
+                    interfere[j * count + (m as usize)] = true;
+                }
+            }
+        }
+    }
+    for (m in mentioned.view()) {
+        live[m as usize] = true;
+    }
+}
+
+/// Walks block `b` from the live set `live` (its entry's, changed in place to its exit's). With `record`, it notes
+/// which candidates interfere.
+fn shareWalkBlock(
+    n: borrow NirProgram,
+    function: borrow NirFunction,
+    b: usize,
+    members: borrow Vector<u32>,
+    memberOf: borrow Vector<u32>,
+    counts: borrow mut Vector<u32>,
+    live: borrow mut Vector<bool>,
+    interfere: borrow mut Vector<bool>,
+    record: bool,
+) -> Result<void, AllocError> {
+    let count = members.length;
+    var mentioned = Vector<u32>.create();
+    for (s in function.blocks[b].statements.view()) {
+        match (n.statements[s as usize]) {
+            NirStatement.StorageDead(local) => {
+                let i = memberOf[local as usize];
+                if (i != none()) {
+                    live[i as usize] = false;
+                }
+            }
+            _ => {
+                forwardCountStatement(n, s, mut counts);
+                shareMentions(members, mut counts, mut mentioned)?;
+                shareStep(mut live, mentioned, mut interfere, count, record);
+            }
+        }
+    }
+    let terminator = function.blocks[b].terminator;
+    if (terminator != none()) {
+        forwardCountTerminator(n, terminator, mut counts);
+        shareMentions(members, mut counts, mut mentioned)?;
+        shareStep(mut live, mentioned, mut interfere, count, record);
+    }
+    return Ok();
+}
+
+/// Shares the large temporaries of function `f` (§8.1); how many locals are written as another's variable.
+fn shareFunction(c: borrow Checker, n: borrow mut NirProgram, f: u32) -> Result<u32, AllocError> {
+    let localCount = n.functions[f as usize].locals.length;
+    if (localCount < 2 || isAsyncNir(c, n, f) || c.hir.functions[nirFunctionSource(n, f) as usize].usesUnsafe) {
+        return Ok(0);
+    }
+    var protected = Vector<bool>.create();
+    for (k in 0..localCount) {
+        protected.push(false)?;
+    }
+    for (a in n.debugAsserts.view()) {
+        if (a.function == f) {
+            for (k in a.firstTemp..a.endTemp) {
+                if ((k as usize) < localCount) {
+                    protected[k as usize] = true;
+                }
+            }
+        }
+    }
+    // A temporary whose address is never taken keeps its variable (rule 8): a C compiler forwards it or reuses its slot
+    // itself, and one variable for several would stop that.
+    var borrowed = Vector<bool>.create();
+    for (_ in 0..localCount) {
+        borrowed.push(false)?;
+    }
+    for (block in n.functions[f as usize].blocks.view()) {
+        for (s in block.statements.view()) {
+            let r = statementRvalue(n, s);
+            if (r == none()) {
+                continue;
+            }
+            match (n.rvalues[r as usize]) {
+                NirRvalue.Ref(_, place) => { borrowed[n.places[place as usize].local as usize] = true; }
+                NirRvalue.Slice(_, place, _, _) => { borrowed[n.places[place as usize].local as usize] = true; }
+                _ => {}
+            }
+        }
+    }
+    for (k in 0..localCount) {
+        if (!borrowed[k]) {
+            protected[k] = true;
+        }
+    }
+    // A temporary a `return` reads whole keeps its variable (rule 7): a C compiler builds it in the caller's result.
+    for (block in n.functions[f as usize].blocks.view()) {
+        if (block.terminator != none()) {
+            match (n.terminators[block.terminator as usize]) {
+                NirTerminator.Return(value) => {
+                    let k = forwardOperandLocal(n, value);
+                    if (k != none() && (k as usize) < localCount) {
+                        protected[k as usize] = true;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    var partly = Vector<bool>.create();
+    partlyWritten(c, n, f, mut partly)?;
+    var sites = Vector<InPlacePair>.create();
+    inPlaceSites(c, n, f, mut sites)?;
+    var inPlace = Vector<u32>.create();
+    for (pair in sites.view()) {
+        match (n.statements[pair.construction as usize]) {
+            NirStatement.Assign(target, _) => { inPlace.push(placeLocal(n, target))?; }
+            _ => {}
+        }
+    }
+    // The candidates, kept only where another of the same type is one too.
+    var found = Vector<u32>.create();
+    for (k in 0..truncate<u32>(localCount)) {
+        if (shareCandidate(c, n, f, k, protected, partly, inPlace)) {
+            found.push(k)?;
+        }
+    }
+    var members = Vector<u32>.create();
+    for (k in found.view()) {
+        let t = n.functions[f as usize].locals[k as usize].typ;
+        var twin = false;
+        for (j in found.view()) {
+            if (j != k && n.functions[f as usize].locals[j as usize].typ == t) {
+                twin = true;
+            }
+        }
+        if (twin) {
+            members.push(k)?;
+        }
+    }
+    if (members.length < 2) {
+        return Ok(0);
+    }
+    let count = members.length;
+    var memberOf = Vector<u32>.create();
+    var counts = Vector<u32>.create();
+    for (k in 0..localCount) {
+        memberOf.push(none())?;
+        counts.push(0)?;
+    }
+    for (i in 0..count) {
+        memberOf[members[i] as usize] = truncate<u32>(i);
+    }
+    // Blocks by id, and each block's entry set (maybe live), to a fixed point: a mention makes a member live, its
+    // StorageDead dead; a block's entry is the union of its predecessors' exits.
+    let blockCount = n.functions[f as usize].blocks.length;
+    var indexOf = Vector<u32>.create();
+    for (b in 0..blockCount) {
+        let id = n.functions[f as usize].blocks[b].id as usize;
+        while (indexOf.length <= id) {
+            indexOf.push(none())?;
+        }
+        indexOf[id] = truncate<u32>(b);
+    }
+    var entries = Vector<bool>.create();
+    for (_ in 0..(blockCount * count)) {
+        entries.push(false)?;
+    }
+    var interfere = Vector<bool>.create();
+    for (_ in 0..(count * count)) {
+        interfere.push(false)?;
+    }
+    var live = Vector<bool>.create();
+    for (_ in 0..count) {
+        live.push(false)?;
+    }
+    var changed = true;
+    while (changed) {
+        changed = false;
+        for (b in 0..blockCount) {
+            for (i in 0..count) {
+                live[i] = entries[b * count + i];
+            }
+            shareWalkBlock(
+                n,
+                n.functions[f as usize],
+                b,
+                members,
+                memberOf,
+                mut counts,
+                mut live,
+                mut interfere,
+                false,
+            )?;
+            for (id in n.functions[f as usize].blocks[b].successors.view()) {
+                if ((id as usize) >= indexOf.length || indexOf[id as usize] == none()) {
+                    continue;
+                }
+                let next = indexOf[id as usize] as usize;
+                for (i in 0..count) {
+                    if (live[i] && !entries[next * count + i]) {
+                        entries[next * count + i] = true;
+                        changed = true;
+                    }
+                }
+            }
+        }
+    }
+    for (b in 0..blockCount) {
+        for (i in 0..count) {
+            live[i] = entries[b * count + i];
+        }
+        shareWalkBlock(n, n.functions[f as usize], b, members, memberOf, mut counts, mut live, mut interfere, true)?;
+    }
+    // Each member, in the order of its index, joins the first shared temporary of its type it does not interfere with.
+    var slotOf = Vector<u32>.create(); // by member: the member that heads its shared temporary
+    var shared: u32 = 0;
+    for (i in 0..count) {
+        let t = n.functions[f as usize].locals[members[i] as usize].typ;
+        var chosen = truncate<u32>(i);
+        for (head in 0..i) {
+            if (slotOf[head] != truncate<u32>(head) ||
+                n.functions[f as usize].locals[members[head] as usize].typ != t) {
+                continue;
+            }
+            var clash = false;
+            for (j in 0..i) {
+                if (slotOf[j] == truncate<u32>(head) && interfere[i * count + j]) {
+                    clash = true;
+                }
+            }
+            if (!clash) {
+                chosen = truncate<u32>(head);
+                break;
+            }
+        }
+        slotOf.push(chosen)?;
+        if (chosen != truncate<u32>(i)) {
+            shared += 1;
+        }
+    }
+    if (shared == 0) {
+        return Ok(0);
+    }
+    var map = Vector<u32>.create();
+    for (k in 0..truncate<u32>(localCount)) {
+        map.push(k)?;
+    }
+    for (i in 0..count) {
+        map[members[i] as usize] = members[slotOf[i] as usize];
+    }
+    n.functions[f as usize].shared = map;
+    return Ok(shared);
+}
+
+/// Shares the large temporaries of every function (optimisations.md §8); how many locals are written as another's
+/// variable.
+fn shareTemporaries(c: borrow Checker, n: borrow mut NirProgram) -> Result<u32, AllocError> {
+    var total: u32 = 0;
+    for (f in 0..truncate<u32>(n.functions.length)) {
+        total += shareFunction(c, n, f)?;
+    }
+    return Ok(total);
+}
+
+/// The local whose C variable local `local` of `function` is written as (§8.1): itself unless it is shared.
+fn sharedLocal(function: borrow NirFunction, local: u32) -> u32 =>
+    if ((local as usize) < function.shared.length) function.shared[local as usize] else local;

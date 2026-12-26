@@ -1,0 +1,235 @@
+// Shared temporaries (optimisations.md §8, ADR 0450): large compiler temporaries of one type that are never live
+// together are one C variable. Each function is one case; emit-c/shared-temporaries.c shows which temporaries share
+// one (run-pass/shared-temporaries.cee runs them, and the interpreter checks every mention of a shared one).
+
+struct Big {
+    cells: [u64; 256]; // 2,048 bytes
+    marks: u32;
+}
+
+struct Other {
+    cells: [u32; 512]; // 2,048 bytes, another type
+    marks: u32;
+}
+
+struct Mid {
+    cells: [u8; 1024]; // 1,024 bytes: not large
+}
+
+impl Big {
+    @outOfLine
+    fn make(seed: u64) -> Big {
+        var b = Big { cells: [0; 256], marks: 0 };
+        b.cells[0] = seed;
+        b.cells[255] = seed * 2;
+        return b;
+    }
+
+    @outOfLine
+    fn touch(borrow mut this) -> u64 {
+        this.marks += 1;
+        return this.cells[0] + this.cells[255] + (this.marks as u64);
+    }
+
+    @outOfLine
+    fn peek(borrow this) -> u64 => this.cells[0];
+}
+
+impl Other {
+    @outOfLine
+    fn make(seed: u32) -> Other {
+        var o = Other { cells: [0; 512], marks: 0 };
+        o.cells[511] = seed;
+        return o;
+    }
+
+    @outOfLine
+    fn touch(borrow mut this) -> u64 {
+        this.marks += 1;
+        return (this.cells[511] + this.marks) as u64;
+    }
+}
+
+impl Mid {
+    @outOfLine
+    fn make(seed: u8) -> Mid {
+        var m = Mid { cells: [0; 1024] };
+        m.cells[1023] = seed;
+        return m;
+    }
+
+    @outOfLine
+    fn peek(borrow this) -> u64 => this.cells[1023] as u64;
+}
+
+@outOfLine
+fn pair(a: borrow Big, b: borrow Big) -> u64 => a.peek() * 10 + b.peek();
+
+// Shared: one temporary per statement, borrowed by a call and ended at the statement's end.
+@outOfLine
+fn oneAfterAnother(seed: u64) -> u64 {
+    var total: u64 = 0;
+    total += Big.make(seed).touch();
+    total += Big.make(seed + 1).touch();
+    total += Big.make(seed + 2).touch();
+    return total;
+}
+
+// Shared: two temporaries in each iteration of a loop, one after the other.
+@outOfLine
+fn inLoop(rounds: u64) -> u64 {
+    var total: u64 = 0;
+    for (i in 0..rounds) {
+        total += Big.make(i).touch();
+        total += Big.make(i + 100).peek();
+    }
+    return total;
+}
+
+// Shared: one temporary in each arm of an `if`, and one after it.
+@outOfLine
+fn inArms(c: bool) -> u64 {
+    var total: u64 = 0;
+    if (c) {
+        total += Big.make(1).touch();
+    } else {
+        total += Big.make(2).touch();
+    }
+    total += Big.make(3).touch();
+    return total;
+}
+
+// Not shared: two temporaries are arguments of one call, and a closure's two in one expression.
+@outOfLine
+fn oneCall() -> u64 {
+    let g = (seed: u64) => Big.make(seed).touch() * 0 + Big.make(seed + 1).peek();
+    return pair(Big.make(4), Big.make(5)) + g(1);
+}
+
+// Not shared: one statement holds the first temporary until its end, past the second.
+@outOfLine
+fn liveAcross() -> u64 {
+    var total: u64 = 0;
+    total += Big.make(6).touch() + Big.make(7).touch();
+    return total;
+}
+
+// Not shared: temporaries of two types.
+@outOfLine
+fn twoTypes() -> u64 {
+    var total: u64 = 0;
+    total += Big.make(8).touch();
+    total += Other.make(9).touch();
+    return total;
+}
+
+// Not shared: temporaries of 1,024 bytes.
+@outOfLine
+fn notLarge() -> u64 {
+    var total: u64 = 0;
+    total += Mid.make(10).peek();
+    total += Mid.make(11).peek();
+    return total;
+}
+
+// Not shared: named locals, in blocks one after the other.
+@outOfLine
+fn named() -> u64 {
+    var total: u64 = 0;
+    {
+        var a = Big.make(12);
+        total += a.touch();
+    }
+    {
+        var b = Big.make(13);
+        total += b.touch();
+    }
+    return total;
+}
+
+// Not shared: a function with an `unsafe` block.
+/// Safety: the block only adds.
+@outOfLine
+fn withUnsafe() -> u64 {
+    var total: u64 = 0;
+    total += Big.make(14).touch();
+    total += Big.make(15).touch();
+    unsafe {
+        total += 1;
+    }
+    return total;
+}
+
+// Not shared: an async function, whose temporaries are fields of its task's frame.
+async fn later(seed: u64) -> u64 {
+    var total: u64 = 0;
+    total += Big.make(seed).touch();
+    total += Big.make(seed + 1).touch();
+    return total;
+}
+
+@outOfLine
+fn weigh(b: Big) -> u64 => b.peek();
+
+// Not shared: temporaries passed by value, whose address is never taken (a C compiler reuses their slots itself).
+@outOfLine
+fn byValue() -> u64 {
+    var total: u64 = 0;
+    total += weigh(Big.make(18));
+    total += weigh(Big.make(19));
+    return total;
+}
+
+// Not shared: temporaries a `return` reads, which a C compiler builds in the caller's result.
+@outOfLine
+fn pick(c: bool) -> Big {
+    if (c) {
+        return Big.make(20);
+    }
+    return Big.make(21);
+}
+
+// Shared: a closure's own temporaries, one statement after another.
+@outOfLine
+fn inClosure() -> u64 {
+    let f = (seed: u64) => {
+        var t = Big.make(seed).touch();
+        t += Big.make(seed).peek();
+        return t;
+    };
+    var total: u64 = 0;
+    total += f(16);
+    total += f(17);
+    return total;
+}
+
+fn main() {
+    let r1 = oneAfterAnother(1);
+    Console.writeLine($"{r1}");
+    let r2 = inLoop(3);
+    Console.writeLine($"{r2}");
+    let r3 = inArms(true);
+    Console.writeLine($"{r3}");
+    let r4 = inArms(false);
+    Console.writeLine($"{r4}");
+    let r5 = oneCall();
+    Console.writeLine($"{r5}");
+    let r6 = liveAcross();
+    Console.writeLine($"{r6}");
+    let r7 = twoTypes();
+    Console.writeLine($"{r7}");
+    let r8 = notLarge();
+    Console.writeLine($"{r8}");
+    let r9 = named();
+    Console.writeLine($"{r9}");
+    let r10 = withUnsafe();
+    Console.writeLine($"{r10}");
+    let r11 = Async.run(later(18));
+    Console.writeLine($"{r11}");
+    let r12 = inClosure();
+    Console.writeLine($"{r12}");
+    let r13 = byValue();
+    Console.writeLine($"{r13}");
+    let r14 = pick(true).peek() + pick(false).peek();
+    Console.writeLine($"{r14}");
+}

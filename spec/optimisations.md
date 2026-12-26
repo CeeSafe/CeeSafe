@@ -546,3 +546,62 @@ held, never indeterminate memory.
 - **`tests/corpus/emit-c/fill-elision.c`** is a reviewed snapshot: the fill, the fill in an outer loop, the loop to
   `a.length`, and near misses that keep their literal (a loop to `N − 1`, a store at `j + 1`, a store under an `if`,
   a read of `a` in the loop, a `break`). `run-pass/fill-elision.cee` runs the same cases.
+
+## 8. Shared temporaries (ADR 0450)
+
+### 8.1 What changes
+Large compiler temporaries of one type whose storage is never live together are one variable of the C function. Two
+locals `a` and `b` of a sync function share one when all of these hold:
+
+1. **Both are compiler temporaries**: NIR locals without a name, not parameters, not `using` locals, not one of a
+   `debugAssert`'s own temporaries (ADR 0087 §2.5), not taken out by temporary forwarding (§6) and not built in a
+   box's memory by placement (§4).
+2. **They have one type.**
+3. **The type is large**: its C size is more than 1,024 bytes (`OUT_OF_LINE_BYTES`, c-backend.md §4.2).
+4. **Each is declared without an initializer** in C: assigned whole before each read (c-backend.md §5). A local that
+   is partly written keeps its zero initializer and its own variable.
+5. **Their storage is never live together.** A local's storage is *maybe live* at a point when some path from the
+   function's entry to it mentions the local (an operand, a target, the base of a place, a `Drop`, a terminator's
+   operand) and passes no `StorageDead` of it after that mention: a forward dataflow over the function's blocks, a
+   mention making the local live and a `StorageDead` making it dead, joined by union. `a` and `b` interfere when one
+   is mentioned where the other is maybe live; two locals mentioned by one statement or terminator interfere.
+6. **The function uses no `unsafe`**: it is not an `unsafe fn`, its body has no `unsafe` block or expression (one in a
+   closure written in it counts), and it is not a closure written in an `unsafe` block.
+7. **Neither is returned**: no `return` reads either whole. A C compiler builds such a temporary in the caller's
+   result; in a variable that another member also uses inside the function, it cannot, and the frame grows (ADR 0450
+   §8).
+8. **Both are borrowed**: a `Ref` or a `Slice` takes the address of each somewhere in the function. A C compiler
+   forwards a temporary whose address is never taken, or reuses its slot, itself; one variable for several stops it
+   (ADR 0450 §8). A borrowed temporary's address escapes into a call, and only this pass can share its slot.
+
+Locals are taken in the order of their index, and each joins the first shared temporary of its type that it does not
+interfere with, or starts one, so the C is deterministic. A shared temporary is declared once, under the name of its
+first member, and every member is written as that name.
+
+### 8.2 What a program can observe
+Nothing. Within a member's live range the variable holds only that member. Outside it the member has no storage in
+NIR's model: the borrow checker refuses a loan of a local that is live at its `StorageDead`, and the interpreter gives
+the next write a new allocation. Rule 4 means no member reads what its variable held before. Output, exit status,
+panics, drop order and allocation counts are unchanged. A function's frame holds one large temporary of a type at a
+time instead of one per statement.
+
+### 8.3 Switch and diagnostics
+- On by default. `ceesafec build --no-shared-temporaries` and `ceesafec run --no-shared-temporaries` give every
+  temporary its own variable (`CBuildOptions.sharedTemporaries`).
+- It runs on the NIR that is compiled and the NIR that is interpreted, after fill elision (§7)
+  (`shareTemporaries`, src/nir/shared_temporaries.cee; `NirFunction.shared`). The NIR's statements do not change:
+  checks, diagnostics and `--dump-nir` are as before. `--explain-frames` counts a shared temporary as one value
+  (c-backend.md §4.1).
+- Async functions, whose kept locals are fields of the task's frame, and named locals are not shared.
+
+### 8.4 How it is checked
+- **The interpreter** follows, in each frame, which member last mentioned each shared temporary. A mention of a
+  member while another member is maybe live (mentioned since its last `StorageDead`) stops the run with the fault "a
+  shared temporary is in use by another local" (exit status 70), so a mistake in the analysis shows on every program
+  that reaches it.
+- **The run corpus** runs it natively and interpreted, and the fault sweep takes `--no-shared-temporaries` among its
+  switches.
+- **`tests/corpus/emit-c/shared-temporaries.c`** is a reviewed snapshot: temporaries borrowed one statement after
+  another, one made in each iteration of a loop, one in each arm of an `if`, and near misses that keep their own
+  variable (two in one call, two of different types, one of 1,024 bytes, one live across another, two passed by value,
+  two that a `return` reads, a named local, an async function, a function with `unsafe`). `run-pass/shared-temporaries.cee` runs the same cases.

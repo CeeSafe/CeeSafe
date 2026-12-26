@@ -247,6 +247,7 @@ fn finishFunction(f: u32, b: Lowering, parameterCount: u32) -> Result<NirFunctio
         blocks: blocks,
         variant: 0,
         bindings: Vector<u64>.create(),
+        shared: Vector<u32>.create(),
     });
 }
 

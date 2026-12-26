@@ -30,6 +30,9 @@ struct Frame {
     locals: Vector<u64>;
     slotNumbers: Vector<u32>;
     slots: Vector<u64>;
+    /// By the first member of each shared temporary (optimisations.md §8.4): the member mentioned last since its
+    /// StorageDead, or none. Empty when the function shares nothing.
+    holders: Vector<u32>;
 }
 
 struct Interp {
@@ -814,8 +817,14 @@ fn newFrame(
         locals: Vector<u64>.create(),
         slotNumbers: Vector<u32>.create(),
         slots: Vector<u64>.create(),
+        holders: Vector<u32>.create(),
     };
     let count = n.functions[f as usize].locals.length;
+    if (n.functions[f as usize].shared.length > 0) {
+        for (_ in 0..count) {
+            frame.holders.push(none())!;
+        }
+    }
     // A pooled frame's locals, if the function has one (endFrame), taken from the end of its pool.
     var pooled = Vector<u64>.create();
     if (count > 0) {
@@ -1234,6 +1243,23 @@ fn placeProjection(n: borrow NirProgram, place: u32, k: u32) -> NirProjection {
     return n.projections[(p.projections.start + k) as usize];
 }
 
+/// A mention of local `local` in a frame whose function shares temporaries (optimisations.md §8.4): a fault if
+/// another member of its shared temporary was mentioned since that member's StorageDead; else it is the holder.
+fn holdShared(n: borrow NirProgram, frame: borrow mut Frame, local: u32) -> Result<void, Stop> {
+    let head = sharedLocal(n.functions[frame.function as usize], local) as usize;
+    let holder = frame.holders[head];
+    if (holder != none() && holder != local) {
+        var m = copyBytes("a shared temporary is in use by another local (_".bytes())!;
+        appendDecimal(mut m, local as u64)!;
+        appendText(mut m, " while _")!;
+        appendDecimal(mut m, holder as u64)!;
+        m.push(')')!;
+        return Err(faultBytes(m.view()));
+    }
+    frame.holders[head] = local;
+    return Ok();
+}
+
 /// The address of a place. A deref of a slice, vector or stable vector stays at the value itself (its elements'
 /// pointer and length are the value's), as in the generated C (c-backend.md §2).
 fn address(
@@ -1245,6 +1271,9 @@ fn address(
     write: bool,
 ) -> Result<u64, Stop> {
     let p = n.places[place as usize];
+    if (frame.holders.length > 0) {
+        holdShared(n, frame, p.local)?;
+    }
     var base = frame.locals[p.local as usize];
     if (!it.memory.isLive(base)) {
         if (!write) {
@@ -2064,6 +2093,12 @@ fn execute(
             }
         }
         NirStatement.StorageDead(local) => {
+            if (frame.holders.length > 0) {
+                let head = sharedLocal(n.functions[frame.function as usize], local) as usize;
+                if (frame.holders[head] == local) {
+                    frame.holders[head] = none();
+                }
+            }
             let base = frame.locals[local as usize];
             if (it.memory.isLive(base)) {
                 it.memory.end(base);

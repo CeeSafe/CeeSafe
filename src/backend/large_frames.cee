@@ -253,6 +253,13 @@ fn largeFrame(c: borrow Checker, n: borrow NirProgram, f: u32) -> Result<LargeFr
     for (k in 0..count) {
         groups.push(k)?;
     }
+    // The members of a shared temporary are one C variable (optimisations.md §8): one value.
+    for (k in 0..count) {
+        let head = sharedLocal(function, k);
+        if (head != k && large[k as usize] && large[head as usize]) {
+            joinFrameValues(function, mut groups, head, k);
+        }
+    }
     var counts = Vector<u32>.create();
     for (k in 0..count) {
         counts.push(0)?;

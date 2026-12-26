@@ -123,6 +123,9 @@ struct NirFunction {
     blocks: Vector<NirBlock>; // the reachable ones, in the order they were made; blocks[0] is the entry
     variant: u32;             // 0, or a variant closure-call specialisation made (optimisations.md §5)
     bindings: Vector<u64>;    // a variant's bound parameters: (index << 32) | the closure's HIR function, by index
+    /// By local, the local whose C variable it is written as (optimisations.md §8, ADR 0450): itself, or the first
+    /// member of its shared temporary. Empty when nothing of the function is shared.
+    shared: Vector<u32>;
 }
 
 /// The statements [first, end) before `call`, a call of a function of lib/core whose `requires` says what they check: they

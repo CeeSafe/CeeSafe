@@ -69,6 +69,7 @@ fn checkFunctionBody(c: borrow mut Checker, function: u32) -> Result<void, Alloc
     c.hir.functions[function as usize].body = body;
     setBuilderState(c, noBuilder());
     requireSafetyComment(c, c.hir.functions[function as usize].syntax, c.usedUnsafe)?;
+    c.hir.functions[function as usize].usesUnsafe = c.usedUnsafe || syntax.isUnsafe;
     c.unsafeDepth = 0;
     declareStaticLocals(c, function)?;
     analyzeFlow(c, function)?;

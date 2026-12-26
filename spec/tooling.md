@@ -1515,7 +1515,7 @@ for it.
 | `--lib-main` | build, test | build, with `--emit lib` | test: nothing. Without `--emit lib` it is a usage error in both |
 | `--library-diagnostics` | parse, check, build, run, fix, test | check, build, run, fix, test | internal (§12.2). parse: nothing |
 | `--line-directives`, `-g` | build, test | build, test | |
-| `--no-bce`, `--no-closure-specialisation`, `--no-debug-assertions`, `--no-fill-elision`, `--no-oce`, `--no-placement`, `--no-temporary-forwarding` | build, run, test | build, run, test | |
+| `--no-bce`, `--no-closure-specialisation`, `--no-debug-assertions`, `--no-fill-elision`, `--no-oce`, `--no-placement`, `--no-shared-temporaries`, `--no-temporary-forwarding` | build, run, test | build, run, test | |
 | `--out-of-memory=panic`, `--out-of-memory=result` | parse, check, build, run, fix, test | check, build, run, fix, test: the root package's (or the files') setting (§4.1, ADR 0261), over its manifest's | parse: nothing |
 | `--offline` | parse, check, build, run, fix, test | all six, in a package | `fetch` and `index-check` have their own |
 | `--package`, `--record`, `--whole-program` | check | check | |

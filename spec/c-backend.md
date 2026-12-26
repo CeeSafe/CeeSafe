@@ -860,6 +860,11 @@ with side effects are always assigned to temporaries first.
 A temporary that temporary forwarding took out (`optimisations.md` §6; `NirProgram.forwarded`) is declared nowhere: a
 statement is still one call or one copy, written where the value was going.
 
+Large temporaries of one type that are never live together are one C variable (`optimisations.md` §8, ADR 0450;
+`NirFunction.shared`): it is declared once, under its first member's name `t_<n>`, and each member is written as that
+name. So a function that borrows a large temporary in each of several statements holds one of them in its frame, not
+one per statement; a C compiler cannot share them itself, since their addresses escape and they have one C scope.
+
 ## 4.1 Large values in a function's frame (ADR 0163 §2.1)
 
 Every local and temporary of a sync function is a variable of its C function, declared at its start, so a value
@@ -869,7 +874,9 @@ reports it and changes no code for it.
 - **What is counted.** In each sync function that is compiled (not a generic version, not a closure-call variant),
   the locals and temporaries whose type is 4 KiB or more, parameters left out: a large argument is the caller's
   value. Locals that one value passes through whole are **one value**: `a = b` joins `a` and `b` where `b` is moved,
-  is a temporary nothing else reads, or is dead straight after. The locals a function returns are one value too.
+  is a temporary nothing else reads, or is dead straight after. The locals a function returns are one value too. In
+  `--explain-frames` the members of a shared temporary (§4) are one value; N0406, which `check` reports before the C
+  passes run, counts them apart, as it counts the temporaries that forwarding takes out.
   The sum of the values' sizes is the function's **estimate**.
 - **It is an estimate of a release build's frame, not a bound.** An optimising C compiler keeps a value that is
   only passed along in one place, which is what the joining models; it may also give two values that are never

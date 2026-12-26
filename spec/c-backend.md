@@ -860,10 +860,14 @@ with side effects are always assigned to temporaries first.
 A temporary that temporary forwarding took out (`optimisations.md` §6; `NirProgram.forwarded`) is declared nowhere: a
 statement is still one call or one copy, written where the value was going.
 
-Large temporaries of one type that are never live together are one C variable (`optimisations.md` §8, ADR 0450;
+Large temporaries that are never live together are one C variable (`optimisations.md` §8, ADR 0450, ADR 0452;
 `NirFunction.shared`): it is declared once, under its first member's name `t_<n>`, and each member is written as that
-name. So a function that borrows a large temporary in each of several statements holds one of them in its frame, not
-one per statement; a C compiler cannot share them itself, since their addresses escape and they have one C scope.
+name. When the members' types differ (`NirFunction.sharedUnion`), the variable is a union,
+`union { ceeT_A m3; ceeT_B m7; } t_3;`, and member `k` is written `t_3.m<k>`; the union's size and alignment are its
+largest and strictest member's, each member keeps its type's layout, and no member is read before it is written
+whole. So a function that borrows or drops a large temporary in each of several statements holds one of them in its
+frame, not one per statement; a C compiler cannot share them itself, since their addresses escape and they have one C
+scope.
 
 ## 4.1 Large values in a function's frame (ADR 0163 §2.1)
 

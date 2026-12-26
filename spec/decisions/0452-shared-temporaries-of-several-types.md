@@ -129,7 +129,7 @@ A group whose members have several types is a C union, declared once at the top 
 
 C allows this:
 - A union member is an object of its own type. Writing one makes it the union's active member (C11 6.5.2.3, 6.5p6),
-  and each member is written whole before it is read (rule 4).
+  and each member is written whole before it is read (ADR 0450's rule 4).
 - `&t_117.m140` points at that member, an object of type `ceeT_WorkContractScreen`. A callee that reads or writes
   through that pointer uses the member's own type, which 6.5p7 allows.
 - No member is ever read through another member's type: the storage rule makes sure that one member's lifetime ends

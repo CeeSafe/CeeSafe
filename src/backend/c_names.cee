@@ -699,7 +699,13 @@ fn appendLocalName(
         }
         out.push('_')?;
     }
-    return appendDecimal(out, local as u64);
+    appendDecimal(out, local as u64)?;
+    if (sharedIsUnion(function, local)) {
+        // A member of a shared temporary of several types: its own member of the union (ADR 0452 §2.1).
+        appendText(out, ".m")?;
+        appendDecimal(out, written as u64)?;
+    }
+    return Ok();
 }
 
 /// A field's C member (FieldName): its C name, or `f_` and its CeeSafe name (none with a reference C name).

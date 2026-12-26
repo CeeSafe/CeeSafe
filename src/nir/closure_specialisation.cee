@@ -1023,6 +1023,7 @@ fn rewriteFunction(
         variant: variant,
         bindings: bound,
         shared: Vector<u32>.create(),
+        sharedUnion: Vector<bool>.create(),
     });
 }
 

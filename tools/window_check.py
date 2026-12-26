@@ -33,6 +33,7 @@ that opened a window would open one on the developer's screen:
    wakes a real window's waitEvent; with two real windows, a task's wake of the second ends a waitAny, and a click
    posted to the second through the system lands in its queue while only the first window's waitEvent and
    nextEvent run (ADR 0145 §2.2; not on X11, where windows do not share a connection), and ends a waitAny;
+   on Windows the pixels of a real window are those that presentChanged's boxes say (ADR 0070 §7);
 8. menus and file dialogs (ADR 0146): a scripted window accepts a menu, hands out the script's `menu` choices of
    enabled items only, answers each FileDialog function from the script's `dialog` items (and cancels without one), and
    a choice alone ends a waitEvent and a waitAny of 20 s; an item before the first menu is Unsupported, a menu id over
@@ -1020,6 +1021,150 @@ int32_t window_check_post_command(uint32_t kind, uint64_t first, uint32_t comman
     (void)kind;
     (void)first;
     (void)command;
+    return 0;
+#endif
+}
+"""
+
+# The boxes of presentChanged on Windows (ADR 0070 §7), with --display there: each step paints another pattern, says that
+# one box changed, and reads the window's pixels back, which must be the new pattern inside the box and the old one
+# outside. The boxes touch each edge and each corner, and the last ones no edge.
+BOXES = r"""
+extern "C" {
+    @effects()
+    fn window_check_read(kind: u32, first: u64, pixels: *mut u32, width: u32, height: u32) -> i32;
+}
+
+/// Reads the window's content, a pixel's colour in its low 24 bits; false where the helper cannot.
+/// Safety: the helper writes width times height pixels, which is the slice's length.
+fn read(window: borrow Window, pixels: SliceMut<u32>, width: u32, height: u32) -> bool {
+    if (pixels.length != width as usize * height as usize) {
+        return false;
+    }
+    return match (window.nativeHandle()) {
+        WindowHandle.Win32(hwnd, _) => unsafe { window_check_read(2, hwnd, borrow mut pixels[0] as *mut u32, width, height) } != 0,
+        _ => false,
+    };
+}
+
+/// A grey that differs from row to row, from column to column and from step to step.
+fn grey(x: u32, y: u32, step: u32) -> u32 => 0xff000000 | (x * 3 + y * 7 + step * 31) % 251 * 0x10101;
+
+fn main() -> i32 {
+    var window = match (Window.open("window_check boxes", 200, 150)) {
+        Ok(w) => w,
+        Err(_) => { Console.writeLine("open failed"); return 1; }
+    };
+    loop {
+        match (window.nextEvent()) {
+            Some(_) => {}
+            null => { break; }
+        }
+    }
+    let size = window.size();
+    let w = saturatingTruncate<u32>(round<f32>(size.width) * window.scale());
+    let h = saturatingTruncate<u32>(round<f32>(size.height) * window.scale());
+    var pixels = Vector<u32>.create();
+    var want = Vector<u32>.create();
+    var got = Vector<u32>.create();
+    for (y in 0..h) {
+        for (x in 0..w) {
+            pixels.push(grey(x, y, 0))!;
+            want.push(grey(x, y, 0))!;
+            got.push(0)!;
+        }
+    }
+    window.present(pixels[..], w, h)!;
+    let columns = [[0u32, w], [0, w / 3], [w / 3, w / 3], [w - w / 3, w / 3]];
+    let rows = [[0u32, h], [0, h / 3], [h / 3, h / 3], [h - h / 3, h / 3]];
+    var step: u32 = 0;
+    for (row in rows) {
+        for (column in columns) {
+            step += 1;
+            let box = WindowBox { x: column[0], y: row[0], width: column[1], height: row[1] };
+            for (y in 0..h) {
+                for (x in 0..w) {
+                    let i = y as usize * w as usize + x as usize;
+                    pixels[i] = grey(x, y, step);
+                    if (x >= box.x && x - box.x < box.width && y >= box.y && y - box.y < box.height) {
+                        want[i] = pixels[i];
+                    }
+                }
+            }
+            window.presentChanged(pixels[..], w, h, [box][..])!;
+            if (!read(borrow window, mut got[..], w, h)) {
+                Console.writeLine("read unsupported");
+                return 0;
+            }
+            var wrong: u32 = 0;
+            for (i in 0..want.length) {
+                wrong += if (got[i] & 0xffffff == want[i] & 0xffffff) 0 else 1;
+                want[i] = got[i]; // what is shown now, so that a wrong box counts once
+            }
+            if (wrong > 0) {
+                Console.writeLine($"box {box.x},{box.y} {box.width}x{box.height}: {wrong} wrong pixels");
+            }
+        }
+    }
+    Console.writeLine($"{step} boxes");
+    return 0;
+}
+"""
+
+BOXES_C = r"""/* window_check's helper (ADR 0070 §7): reads a window's content back, on Windows. */
+#include <stdint.h>
+#include <string.h>
+#if defined(_WIN32)
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#if defined(_MSC_VER)
+#pragma comment(lib, "user32.lib")
+#pragma comment(lib, "gdi32.lib")
+#endif
+#endif
+
+int32_t window_check_read(uint32_t kind, uint64_t first, uint32_t *pixels, uint32_t width, uint32_t height);
+
+int32_t window_check_read(uint32_t kind, uint64_t first, uint32_t *pixels, uint32_t width, uint32_t height) {
+#if defined(_WIN32)
+    HWND window = (HWND)(uintptr_t)first;
+    BITMAPINFO info;
+    void *bits = NULL;
+    int32_t done = 0;
+    if (kind != 2) {
+        return 0;
+    }
+    memset(&info, 0, sizeof info);
+    info.bmiHeader.biSize = sizeof info.bmiHeader;
+    info.bmiHeader.biWidth = (LONG)width;
+    info.bmiHeader.biHeight = -(LONG)height;
+    info.bmiHeader.biPlanes = 1;
+    info.bmiHeader.biBitCount = 32;
+    info.bmiHeader.biCompression = BI_RGB;
+    HDC shown = GetDC(window);
+    HDC copy = CreateCompatibleDC(shown);
+    HBITMAP bitmap = CreateDIBSection(shown, &info, DIB_RGB_COLORS, &bits, NULL, 0);
+    if (copy != NULL && bitmap != NULL) {
+        HGDIOBJ before = SelectObject(copy, bitmap);
+        done = BitBlt(copy, 0, 0, (int)width, (int)height, shown, 0, 0, SRCCOPY) != 0;
+        GdiFlush();
+        memcpy(pixels, bits, (size_t)width * height * sizeof *pixels);
+        SelectObject(copy, before);
+    }
+    if (bitmap != NULL) {
+        DeleteObject(bitmap);
+    }
+    if (copy != NULL) {
+        DeleteDC(copy);
+    }
+    ReleaseDC(window, shown);
+    return done;
+#else
+    (void)kind;
+    (void)first;
+    (void)pixels;
+    (void)width;
+    (void)height;
     return 0;
 #endif
 }
@@ -5061,6 +5206,12 @@ def main():
                 r = run([post], {}, work)
                 if r.returncode != 0 or r.stdout.strip() != "choices 7 9":
                     problems.append(f"a real window's menu commands: expected 'choices 7 9', got "
+                                    f"{r.stdout.strip()!r} (status {r.returncode}) {r.stderr.strip()}")
+                boxes = build_package(compiler, BOXES, BOXES_C, work, "boxes")
+                r = run([boxes], {}, work)
+                checks += 1
+                if r.returncode != 0 or r.stdout.strip() != "16 boxes":
+                    problems.append(f"a real window's changed boxes (ADR 0070 §7): expected '16 boxes', got "
                                     f"{r.stdout.strip()!r} (status {r.returncode}) {r.stderr.strip()}")
             else:
                 fake = os.path.join(work, "fakebin")

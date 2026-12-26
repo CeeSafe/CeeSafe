@@ -95,7 +95,7 @@ this page.
 
 | Runtime | Files | Lines, to the nearest thousand |
 |---|---|---|
-| C (`runtime/**/*.c`) | 16 | 69000 |
+| C (`runtime/**/*.c`) | 16 | 70000 |
 | C headers (`runtime/**/*.h`) | 4 | 3000 |
 | Java, Android only (`runtime/android`) | 24 | 6000 |
 <!-- trust-count:end -->

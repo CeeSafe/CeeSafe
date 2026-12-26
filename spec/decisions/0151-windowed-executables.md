@@ -168,3 +168,18 @@ So, on Windows, a windowed program:
 ## 7. Implementation and evidence
 
 See ROADMAP §10's row for the tests run.
+
+## 8. Amendment (2026-12-26): the consoles of its children
+
+A windowed program started from Explorer has no console, and Windows gives a console program it starts a new one, with
+a window: a black window came up for as long as the child ran, at every `Process.run`, `capture` or `spawn` (a browser
+that asked `reg` for the time zone; the owner's x64 Windows 11 machine). The runtime's three calls of `CreateProcessW`
+now pass `CREATE_NO_WINDOW` when the program has no console (`GetConsoleCP` is 0): the child's console has no window.
+
+- **A program with a console** starts its children as before: they share it, with its input, its colours and Ctrl+C.
+- **A windowed child** is not touched by the flag, which Windows ignores for one.
+- **`ChildProcess.terminate`** is as it was: a console event reaches only processes of the same console, so it does
+  not reach the child of a program without one, with a window or without.
+- **Not done:** an option of `ChildOptions` that asks for a console window. A program that wants one starts a terminal.
+
+`tools/process_check.py` checks it on Windows (the `windows` workflow).

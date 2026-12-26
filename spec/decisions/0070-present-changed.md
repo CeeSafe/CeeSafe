@@ -100,7 +100,7 @@ public fn presentChanged(borrow mut this, pixels: Slice<u32>, width: u32, height
     else all of it), so a surface is brought up to date only by what changed since it was last shown. Without
     IOSurface.framework, frames are `CGImage`s as before.
   - **Windows:** `StretchDIBits` of each box at 1:1. Its source rectangle's y counts from the bottom row, even for a
-    top-down DIB, as testing on Windows 11 found.
+    top-down DIB, as testing on Windows 11 found. That is not so for a source at (0, 0): §7.
   - **X11:** `XPutImage` of each box at 1:1.
   - **Scaled windows,** on Windows and X11, draw the whole frame.
   - **Scripted windows** keep the frame and apply the boxes to it.
@@ -118,3 +118,16 @@ public fn presentChanged(borrow mut this, pixels: Slice<u32>, width: u32, height
   - **Windows 11 ARM64** (MSVC): 1600 red pixels at 1:1; scaled after a resize, one square;
   - **Ubuntu on Xvfb** (gcc, strict warnings): 1600 red pixels at 1:1, and 3600 scaled to 600 × 450.
 
+## 7. Amendment (2026-12-26): each box from a DIB of its own rows
+
+A box at the left and bottom edges of the window, but not at the top, showed the frame's first rows instead of its own:
+the content area of a program with a bar above it is such a box, so the bar was drawn a second time under itself. The y
+of `StretchDIBits`'s source rectangle counts from the bottom row in a top-down DIB (§6), but not when the rectangle
+begins at (0, 0), which is what the runtime passed for these boxes: Windows then takes the rows from the top.
+
+Measured on Windows 11 x64 (MSVC), in a window of 1000 × 600 pixels and in memory: each of 82 boxes in that corner was
+wrong and none of 638 others was. ARM64 (§6) was not measured again.
+
+So the runtime no longer depends on it: `StretchDIBits` gets a top-down DIB that begins at the box's first row and is as
+high as the box. The source's y is 0 and its height the whole height, which is the same rectangle counted from either
+end. `tools/window_check.py --display` on Windows reads a window's pixels back after boxes at each edge and corner.

@@ -41,6 +41,8 @@ Then, each against what Python's `os` sees:
 - **Finding a program** (ADR 0259). A copy of the program is planted in its working directory as `ceesafe-planted`
   (and on Windows as `cmd.exe`): a bare `ceesafe-planted` is `NotFound` from `run`, `runWith` and `spawn`, `./` (`.\\`)
   runs it, and on Windows `cmd.exe` is System32's, not the planted one.
+- **A child's console** (ADR 0151 §8), on Windows: a windowed program started without a console runs, captures and
+  spawns a console program, which must have no console window; the children of a program with a console have its one.
 
 usage: python3 tools/process_check.py --compiler out/ceesafec [--write DIR]
 """
@@ -584,6 +586,88 @@ COMMAND_LINES = [
 ]
 
 
+# Writes the window of this program's console to the file `path`: `none`, or its handle.
+CONSOLE_WINDOW = r'''extern "C" {
+    fn GetConsoleWindow() -> usize;
+}
+
+/// The handle of this process's console window, or 0.
+///
+/// Safety: the call takes nothing, and its result is only shown, never used as a handle.
+fn consoleWindow() -> usize => unsafe { GetConsoleWindow() };
+
+fn writeWindow(path: StringView) {
+    let window = consoleWindow();
+    let text = if (window == 0) String.from("none")! else String.format($"{window}")!;
+    var file = File.create(path)!;
+    file.write(text.bytes())!;
+}
+'''
+
+# `consolechild FILE`.
+CONSOLE_CHILD = CONSOLE_WINDOW + r'''
+fn main() {
+    writeWindow(Process.argument(1)!);
+}
+'''
+
+# Notes its own console, and starts the child in the three ways:
+# `consoles CHILD OWN-FILE FILE-OF-RUN FILE-OF-CAPTURE FILE-OF-SPAWN`.
+CONSOLE_PARENT = CONSOLE_WINDOW + r'''
+fn only(argument: StringView) -> Vector<StringView> {
+    var list = Vector<StringView>.create();
+    list.push(argument)!;
+    return list;
+}
+
+fn main() {
+    let child = Process.argument(1)!;
+    writeWindow(Process.argument(2)!);
+    let first = Process.run(child, only(Process.argument(3)!))!;
+    let second = Process.capture(child, only(Process.argument(4)!), null)!;
+    var third = Process.spawn(child, only(Process.argument(5)!), ChildOptions.quiet())!;
+    let ended = third.wait()!;
+}
+'''
+
+
+def check_consoles(compiler, work, problems):
+    """On Windows: which console window the children of a program with and without a console have (ADR 0151 §8)."""
+    programs = {}
+    for name, text, options in (("consolechild", CONSOLE_CHILD, []), ("windowed", CONSOLE_PARENT, ["--windowed"]),
+                                ("console", CONSOLE_PARENT, [])):
+        source = os.path.join(work, name + ".cee")
+        programs[name] = os.path.join(work, name + ".exe")
+        with open(source, "w", encoding="utf-8", newline="\n") as f:
+            f.write(text)
+        b = subprocess.run([compiler, "build", *options, source, "-o", programs[name]], capture_output=True, text=True)
+        if b.returncode != 0:
+            problems.append(f"{name}: build failed: {(b.stdout + b.stderr).strip()[:800]}")
+            return 0
+    count = 0
+    # DETACHED_PROCESS: no console, as when Explorer starts a program. The other program has this one's console, or a
+    # new one where this one has none, and its children have the same.
+    for name, flags in (("windowed", subprocess.DETACHED_PROCESS), ("console", 0)):
+        files = [os.path.join(work, f"{name}-{way}.txt") for way in ("own", "run", "capture", "spawn")]
+        r = subprocess.run([programs[name], programs["consolechild"], *files], stdin=subprocess.DEVNULL,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=flags, timeout=60)
+        if r.returncode != 0:
+            problems.append(f"{name}: the program's status was {r.returncode}")
+        windows = []
+        for path in files:
+            got = "<nothing>"
+            if os.path.exists(path):
+                with open(path, encoding="utf-8") as f:
+                    got = f.read()
+            windows.append(got)
+        want = "none" if name == "windowed" else windows[0]
+        for path, got in zip(files, windows):
+            count += 1
+            if got != want or got == "<nothing>":
+                problems.append(f"{os.path.basename(path)}: the console window is {got}, expected {want}")
+    return count
+
+
 def split_like_windows(line):
     """CommandLineToArgvW's split of `line`, by the system itself (ctypes)."""
     import ctypes
@@ -715,6 +799,9 @@ def main():
             if WINDOWS:
                 lines = check_splitter(exe, problems)
                 print(f"process_check: {lines} command lines split as CommandLineToArgvW splits them")
+        if WINDOWS:
+            children = check_consoles(compiler, work, problems)
+            print(f"process_check: the console windows of {children} children")
     for problem in problems[:60]:
         print(f"FAIL {problem}")
     print(f"process_check: {len(want)} lines: {len(problems)} problems")

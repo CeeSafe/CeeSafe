@@ -685,8 +685,9 @@ fn appendLocalName(
     c: borrow Checker,
     out: borrow mut Vector<u8>,
     function: borrow NirFunction,
-    local: u32,
+    written: u32,
 ) -> Result<void, AllocError> {
+    let local = sharedLocal(function, written); // a shared temporary's members are its first's name (§4)
     let name = function.locals[local as usize].name;
     if (name == none()) {
         appendText(out, "t_")?;

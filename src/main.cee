@@ -283,6 +283,10 @@ fn appendUsage(out: borrow mut Vector<u8>) -> Result<void, AllocError> {
     )?;
     appendText(
         out,
+        "  --no-shared-temporaries  (build, run) give every large temporary its own C variable (optimisations.md §8)\n",
+    )?;
+    appendText(
+        out,
         "  --split           (build) write the C as c/<package>/<path>.c per CeeSafe file, each with the declarations it\n",
     )?;
     appendText(
@@ -366,6 +370,7 @@ struct Options {
     closureSpecialisation: bool; // on unless --no-closure-specialisation (optimisations.md §5)
     temporaryForwarding: bool;   // on unless --no-temporary-forwarding (optimisations.md §6)
     fillElision: bool;           // on unless --no-fill-elision (optimisations.md §7)
+    sharedTemporaries: bool;     // on unless --no-shared-temporaries (optimisations.md §8)
     explainClosureCalls: bool;   // --explain-closure-calls
     placement: bool;             // on unless --no-placement (memory-model.md §5)
     explainAllocations: bool;    // --explain-allocations
@@ -602,6 +607,8 @@ fn readOptions(options: borrow mut Options) -> i32 {
             options.temporaryForwarding = false;
         } else if ((options.building || options.running) && arg == "--no-fill-elision") {
             options.fillElision = false;
+        } else if ((options.building || options.running) && arg == "--no-shared-temporaries") {
+            options.sharedTemporaries = false;
         } else if (options.building && arg == "--explain-closure-calls") {
             options.explainClosureCalls = true;
         } else if ((options.building || options.running) && arg == "--no-placement") {
@@ -1101,6 +1108,7 @@ fn parseCommand() -> i32 {
         closureSpecialisation: true,
         temporaryForwarding: true,
         fillElision: true,
+        sharedTemporaries: true,
         explainClosureCalls: false,
         placement: true,
         explainAllocations: false,
@@ -1434,6 +1442,7 @@ fn interpretChecked(
         closureSpecialisation: options.closureSpecialisation,
         temporaryForwarding: options.temporaryForwarding,
         fillElision: options.fillElision,
+        sharedTemporaries: options.sharedTemporaries,
         placement: options.placement,
         bce: options.bce,
         oce: options.oce,
@@ -1540,6 +1549,7 @@ fn defaultOptions(building: bool) -> Options => Options {
     closureSpecialisation: true,
     temporaryForwarding: true,
     fillElision: true,
+    sharedTemporaries: true,
     explainClosureCalls: false,
     placement: true,
     explainAllocations: false,
@@ -1923,6 +1933,7 @@ fn compileFiles(
             closureSpecialisation: options.closureSpecialisation,
             temporaryForwarding: options.temporaryForwarding,
             fillElision: options.fillElision,
+            sharedTemporaries: options.sharedTemporaries,
             placement: options.placement,
             bce: options.bce,
             oce: options.oce,

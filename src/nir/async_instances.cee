@@ -175,6 +175,7 @@ fn asyncInstanceOf(
         blocks: blocks,
         variant: 0,
         bindings: Vector<u64>.create(),
+        shared: Vector<u32>.create(),
     })?;
     a.originals[function as usize] = truncate<u32>(n.functions.length - 1);
     a.instances.push(AsyncInstanceEntry { original: original, bindings: bindings, function: function })?;

@@ -468,6 +468,9 @@ fn checkClosureWith(
     )?;
     c.function = function;
     c.loopDepth = 0;
+    // Whether this body uses `unsafe` (optimisations.md §8.1 rule 6); the enclosing body's flag keeps its own.
+    let savedUnsafe = c.usedUnsafe;
+    c.usedUnsafe = false;
     c.pushScope()?;
     let firstParameter: usize = if (asClosure) 1 else 0;
     let parameterLocals = c.hir.functions[function as usize].parameters.length;
@@ -538,6 +541,8 @@ fn checkClosureWith(
         body = c.hir.addStmt(HirStmt.Block(list), expressionSpan.start, expressionSpan.end)?;
     }
     c.hir.functions[function as usize].body = body;
+    c.hir.functions[function as usize].usesUnsafe = c.usedUnsafe || c.unsafeDepth > 0;
+    c.usedUnsafe = savedUnsafe || c.usedUnsafe;
     c.popScope();
     var captures = Vector<HirCapture>.create();
     let last = c.closureContexts.length - 1;

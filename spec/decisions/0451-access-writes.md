@@ -1,7 +1,8 @@
 # ADR 0451 — What a screen reader writes into a text field
 
-- Status: **Proposed**, 2026-12-26, to the owner, who asked for it ("Yes, go ahead", to "Shall I write the CeeSafe
-  decision record for a reader's writes and build the macOS part"). Asked for by MurshiSoft through the session "CeeUI
+- Status: **Accepted**, 2026-12-26, by the owner: "I accept the ADR", to the record as proposed with step 1 built
+  (§7). The owner had asked for it ("Yes, go ahead", to "Shall I write the CeeSafe decision record for a reader's
+  writes and build the macOS part"). Asked for by MurshiSoft through the session "CeeUI
   SwiftUI compatibility upgrade plan" (their gap G15). It amends ADR 0164 §2.3 ("No text editing protocol") and closes
   the point that ADR 0164 §6 left open: "a reader setting a field's selection or value itself".
 - Scope: `lib/std/window.cee` (`WindowAccessWriteKind`, `WindowAccessWrite`, two methods of `Window`),

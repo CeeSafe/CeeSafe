@@ -12062,9 +12062,9 @@ static int32_t cee_native_present_boxes(struct cee_window *w, const uint32_t *pi
     RECT client;
     GetClientRect(n->hwnd, &client);
     if ((uint32_t)(client.right - client.left) == width && (uint32_t)(client.bottom - client.top) == height) {
-        /* One pixel per pixel: only the boxes. Each is drawn from a top-down DIB of its own rows alone. Drawn from the
-           whole frame, its place there would be the source's y, and for a rectangle of a top-down DIB Windows does not
-           always count that from the same end: a box then showed another part of the frame. */
+        /* One pixel per pixel: only the boxes. Each is drawn from a top-down DIB of its own rows alone. From the whole
+           frame, StretchDIBits measures the source rectangle's y from the bottom row, but not for a source at (0,0):
+           a box at the left and bottom edges, but not the top one, then showed the frame's first rows (ADR 0070 §7). */
         BITMAPINFO info;
         memset(&info, 0, sizeof info);
         info.bmiHeader.biSize = sizeof info.bmiHeader;

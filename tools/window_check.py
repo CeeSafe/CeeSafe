@@ -33,6 +33,7 @@ that opened a window would open one on the developer's screen:
    wakes a real window's waitEvent; with two real windows, a task's wake of the second ends a waitAny, and a click
    posted to the second through the system lands in its queue while only the first window's waitEvent and
    nextEvent run (ADR 0145 §2.2; not on X11, where windows do not share a connection), and ends a waitAny;
+   on Windows the pixels of a real window are those that presentChanged's boxes say (ADR 0070 §7);
 8. menus and file dialogs (ADR 0146): a scripted window accepts a menu, hands out the script's `menu` choices of
    enabled items only, answers each FileDialog function from the script's `dialog` items (and cancels without one), and
    a choice alone ends a waitEvent and a waitAny of 20 s; an item before the first menu is Unsupported, a menu id over
@@ -1098,6 +1099,7 @@ fn main() -> i32 {
             var wrong: u32 = 0;
             for (i in 0..want.length) {
                 wrong += if (got[i] & 0xffffff == want[i] & 0xffffff) 0 else 1;
+                want[i] = got[i]; // what is shown now, so that a wrong box counts once
             }
             if (wrong > 0) {
                 Console.writeLine($"box {box.x},{box.y} {box.width}x{box.height}: {wrong} wrong pixels");

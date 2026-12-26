@@ -1,5 +1,5 @@
-// Shared temporaries (optimisations.md §8, ADR 0450): large compiler temporaries of one type that are never live
-// together are one C variable. Each function is one case; emit-c/shared-temporaries.c shows which share one. The
+// Shared temporaries (optimisations.md §8, ADR 0450, ADR 0452): large compiler temporaries that are never live
+// together are one C variable, a union where their types differ. Each function is one case; emit-c/shared-temporaries.c shows which share one. The
 // interpreter follows which member holds each shared variable, so a wrong analysis would be a fault there. The
 // expected values are those of a model of make, touch and peek in Python (3 * seed + 1 for a fresh touch).
 
@@ -11,6 +11,24 @@ struct Big {
 struct Other {
     cells: [u32; 512]; // 2,048 bytes, another type
     marks: u32;
+}
+
+struct Kept {
+    cells: [u64; 256]; // 2,048 bytes, with a drop block
+    tag: u64;
+
+    drop {
+        Console.writeLine($"kept {this.tag}");
+    }
+}
+
+struct Spare {
+    cells: [u32; 600]; // 2,400 bytes, larger than Kept, with a drop block
+    tag: u64;
+
+    drop {
+        Console.writeLine($"spare {this.tag}");
+    }
 }
 
 struct Mid {
@@ -48,6 +66,24 @@ impl Other {
     fn touch(borrow mut this) -> u64 {
         this.marks += 1;
         return (this.cells[511] + this.marks) as u64;
+    }
+}
+
+impl Kept {
+    @outOfLine
+    fn make(seed: u64) -> Kept {
+        var k = Kept { cells: [0; 256], tag: seed };
+        k.cells[0] = seed;
+        return k;
+    }
+}
+
+impl Spare {
+    @outOfLine
+    fn make(seed: u64) -> Spare {
+        var s = Spare { cells: [0; 600], tag: seed };
+        s.cells[599] = 1;
+        return s;
     }
 }
 
@@ -115,7 +151,7 @@ fn liveAcross() -> u64 {
     return total;
 }
 
-// Not shared: temporaries of two types.
+// Shared, in one union: temporaries of two types (ADR 0452).
 @outOfLine
 fn twoTypes() -> u64 {
     var total: u64 = 0;
@@ -204,6 +240,24 @@ fn inClosure() -> u64 {
     return total;
 }
 
+// Shared, in one union: temporaries of two types, the larger one (Big) second.
+@outOfLine
+fn largestLater() -> u64 {
+    var total: u64 = 0;
+    total += Other.make(24).touch();
+    total += Big.make(25).touch();
+    return total;
+}
+
+// Shared, in one union: results that are discarded, never borrowed but each dropped by its glue, which takes its
+// address (ADR 0452 §2.2), the larger one second.
+@outOfLine
+fn discarded(seed: u64) -> u64 {
+    let _ = Kept.make(seed);
+    let _ = Spare.make(seed + 1);
+    return seed;
+}
+
 fn main() {
     let r1 = oneAfterAnother(1);
     Console.writeLine($"{r1}");
@@ -233,6 +287,10 @@ fn main() {
     Console.writeLine($"{r13}");
     let r14 = pick(true).peek() + pick(false).peek();
     Console.writeLine($"{r14}");
+    let r15 = largestLater();
+    Console.writeLine($"{r15}");
+    let r16 = discarded(30);
+    Console.writeLine($"{r16}");
 }
 
 // expect-stdout: 21
@@ -249,3 +307,7 @@ fn main() {
 // expect-stdout: 134
 // expect-stdout: 37
 // expect-stdout: 41
+// expect-stdout: 101
+// expect-stdout: kept 30
+// expect-stdout: spare 31
+// expect-stdout: 30

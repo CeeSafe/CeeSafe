@@ -260,7 +260,7 @@ struct HirFunction {
     /// whose interface's has (ADR 0439 §2.6). Such code is reached by callers that do not know it.
     neverPanicsByType: bool;
     /// It is an `unsafe fn`, its body has an `unsafe` block or expression (a closure's written in it included), or it is
-    /// a closure written in an `unsafe` block: no temporary of it is shared (optimisations.md §8.1 rule 6).
+    /// a closure written in an `unsafe` block: no temporary of it is shared (optimisations.md §8.1 rule 5).
     usesUnsafe: bool;
     context: u32;                     // `@context`: 0 none, 1 atomic, 2 irq (§32.3)
     effectsOfParameters: Vector<u32>; // the parameters `@effectsOf(…)` names, by index (§32.5)

@@ -204,7 +204,7 @@ tests the analysis on every run.
 
 ## 8. As built (2026-12-26)
 
-Built on branch `adr/0450-shared-temporaries`, as §2 says, with two more rules (optimisations.md §8.1 rules 7 and 8).
+Built on branch `adr/0450-shared-temporaries`, as §2 says, with two more rules (optimisations.md §8.1 rules 7 and 8; rules 6 and 7 since ADR 0452 took out rule 2, and rule 8 now also counts a drop).
 Both make the pass share less, never more, so the argument of §2.2 holds unchanged. Both came from measuring the
 compiler's own C, 26,865 functions, with Apple clang 21 at `-O2 -fstack-usage`:
 

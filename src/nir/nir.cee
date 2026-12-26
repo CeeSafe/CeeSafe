@@ -126,6 +126,9 @@ struct NirFunction {
     /// By local, the local whose C variable it is written as (optimisations.md §8, ADR 0450): itself, or the first
     /// member of its shared temporary. Empty when nothing of the function is shared.
     shared: Vector<u32>;
+    /// By local, true for the first member of a shared temporary whose members have several types: one C union
+    /// (ADR 0452). Empty when no shared temporary of the function is one.
+    sharedUnion: Vector<bool>;
 }
 
 /// The statements [first, end) before `call`, a call of a function of lib/core whose `requires` says what they check: they

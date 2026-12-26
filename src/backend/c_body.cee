@@ -252,6 +252,24 @@ fn emitFunction(
         if (sharedLocal(function, k) != k) {
             continue; // written as another member's variable (optimisations.md §8)
         }
+        if (sharedIsUnion(function, k)) {
+            // A shared temporary of several types (optimisations.md §8, ADR 0452): a union with a member for each
+            // member local, named t_ and its first member's index; no member is read before it is written whole.
+            var text = copyBytes((if (e.lineDirectives) "CEE_UNUSED union { " else "CEE_TEMP union { ").bytes())?;
+            for (m in function.parameterCount..truncate<u32>(function.locals.length)) {
+                if (sharedLocal(function, m) == k) {
+                    appendCTypeName(c, mut text, function.locals[m as usize].typ)?;
+                    appendText(mut text, " m")?;
+                    appendDecimal(mut text, m as u64)?;
+                    appendText(mut text, "; ")?;
+                }
+            }
+            appendText(mut text, "} t_")?;
+            appendDecimal(mut text, k as u64)?;
+            text.push(';')?;
+            declarations.push(text)?;
+            continue;
+        }
         let t = function.locals[k as usize].typ;
         // Zero-initialised: the reference's definite assignment already forbids reading it first (§5).
         let zero = localZero(c, t);

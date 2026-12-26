@@ -1,7 +1,8 @@
 # ADR 0452 — Shared temporaries of several types, and temporaries that are dropped
 
 - Status: **Accepted**, 2026-12-26, by the owner: "Yes, I accept ADR 0452 with those answers", to the proposal and
-  the recommended answer to each question of §7. It was written at the owner's "Go ahead", before anything was built.
+  the recommended answer to each question of §7. It was written at the owner's "Go ahead", before anything was built,
+  and built the same day as written (§8).
   It comes from MurshiSoft's measurements of 0.95.125, relayed by the session "CeeUI SwiftUI compatibility upgrade
   plan". It extends ADR 0450, and its number was agreed with the CeeUI session, which took 0451.
 - §1's numbers come from MurshiSoft's own generated C:
@@ -226,3 +227,28 @@ need no new fact: the storage rule and the interpreter's check are ADR 0450's.
 
 Separately, and not for an ADR: MurshiSoft found that `VectorEditing<T>.remove` takes twice its element on the stack
 (112,192 bytes for a 56,032-byte screen). That is a library function, and it should be looked at in its own change.
+
+## 8. As built (2026-12-26)
+
+Built on branch `adr/0452-temporaries-across-types` as §2 says, with no rule added or changed. ADR 0450's rule 2 is
+gone, so the rules of `optimisations.md` §8.1 are numbered 1 to 7; rule 7 is the one §2.2 widens.
+
+- **The compiler's own C** is byte for byte the same with the pass on and off. None of its frames can change, so the
+  measurement ADR 0450 §8 made has nothing to compare.
+- **663 programs** (run-pass and the benchmarks' CeeSafe sources):
+  - 656 have the same C with the pass on and off. 3 build only with options that the sweep doesn't give.
+  - 4 change: `shared-temporaries` itself, and one library function, `zencCompressOnto` in the zstd encoder, which
+    reaches `zstd-dictionary`, `zstd-encode` and the `codecs` benchmark. Its two `Result` temporaries, of two types,
+    each dropped, are now one union.
+  - In `codecs`, with clang `-O2 -fstack-usage`, `main`'s frame (which inlines that function) goes from 28,336 to
+    23,584 bytes, and no frame grows.
+- **MurshiSoft** (9fb033f, without the `dropAt` workaround, measured by the CeeUI session with clang `-O2`):
+  - `ErpApp_close` goes from 258,064 to 86,352 bytes, as §1.3's hand edit gave.
+  - `ErpApp_open` is unchanged at 150,736, as §2.3 says: its temporaries are passed by value.
+  - One more frame shrinks, ceetls' `ServerConfig_copy`, from 56,336 to 42,816.
+  - None of the app's 30,280 functions has a larger frame.
+- **The interpreter's check** was tested as in ADR 0450 §8, with the interference test turned off: the run stopped at
+  `oneCall` with "a shared temporary is in use by another local (_3 while _1)", exit status 70, where the native build
+  printed 57 for 47.
+
+What was run is in ROADMAP §10's row of the same date.

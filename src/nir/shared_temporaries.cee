@@ -4,9 +4,9 @@
 // not change: NirFunction.shared says, by local, which local's C variable it is written as. It runs after fill
 // elision, on the NIR that is compiled and the NIR that is interpreted, whose check follows each frame (§8.4).
 
-/// Whether local `k` of function `f` may share a C variable at all (§8.1 rules 1 to 4): a compiler temporary that is
-/// not a debugAssert's, not forwarded away, not built in a box, larger than OUT_OF_LINE_BYTES and declared without an
-/// initializer.
+/// Whether local `k` of function `f` may share a C variable at all (§8.1 rules 1 to 4, 7 and 8): a compiler temporary
+/// that is borrowed, and not a debugAssert's or one a `return` reads (`protected`), not forwarded away, not built in a
+/// box, larger than OUT_OF_LINE_BYTES and declared without an initializer.
 fn shareCandidate(
     c: borrow Checker,
     n: borrow NirProgram,
@@ -128,6 +128,44 @@ fn shareFunction(c: borrow Checker, n: borrow mut NirProgram, f: u32) -> Result<
                 if ((k as usize) < localCount) {
                     protected[k as usize] = true;
                 }
+            }
+        }
+    }
+    // A temporary whose address is never taken keeps its variable (rule 8): a C compiler forwards it or reuses its slot
+    // itself, and one variable for several would stop that.
+    var borrowed = Vector<bool>.create();
+    for (_ in 0..localCount) {
+        borrowed.push(false)?;
+    }
+    for (block in n.functions[f as usize].blocks.view()) {
+        for (s in block.statements.view()) {
+            let r = statementRvalue(n, s);
+            if (r == none()) {
+                continue;
+            }
+            match (n.rvalues[r as usize]) {
+                NirRvalue.Ref(_, place) => { borrowed[n.places[place as usize].local as usize] = true; }
+                NirRvalue.Slice(_, place, _, _) => { borrowed[n.places[place as usize].local as usize] = true; }
+                _ => {}
+            }
+        }
+    }
+    for (k in 0..localCount) {
+        if (!borrowed[k]) {
+            protected[k] = true;
+        }
+    }
+    // A temporary a `return` reads whole keeps its variable (rule 7): a C compiler builds it in the caller's result.
+    for (block in n.functions[f as usize].blocks.view()) {
+        if (block.terminator != none()) {
+            match (n.terminators[block.terminator as usize]) {
+                NirTerminator.Return(value) => {
+                    let k = forwardOperandLocal(n, value);
+                    if (k != none() && (k as usize) < localCount) {
+                        protected[k as usize] = true;
+                    }
+                }
+                _ => {}
             }
         }
     }

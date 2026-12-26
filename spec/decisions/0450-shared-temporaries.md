@@ -1,7 +1,7 @@
 # ADR 0450 — Large temporaries that are never live together share one C variable
 
 - Status: **Accepted**, 2026-12-26, by the owner: "I accept ADR 0450 with those answers", to the proposal and the
-  recommended answer to each question of §7. Asked for by MurshiSoft through the
+  recommended answer to each question of §7. Built the same day, with two more rules that share less (§8). Asked for by MurshiSoft through the
   session "CeeUI SwiftUI compatibility upgrade plan" (their gap G7). It is the "coalescing by liveness" that ADR 0162
   §3 left for a later ADR, limited to temporaries.
 - What §1 says of ceesafec was measured with the released 0.95.124 on macOS arm64 (Apple clang 21, Homebrew gcc 16.2),
@@ -201,3 +201,31 @@ tests the analysis on every run.
    keeps the first step's argument to what the borrow checker proves.
 3. **Async frames.** Not in this step (recommended); a later ADR, with a measurement of a task frame that needs it.
 4. **Named locals in disjoint scopes.** Not in this step (recommended); it is the debug-build question of ADR 0162 §3.
+
+## 8. As built (2026-12-26)
+
+Built on branch `adr/0450-shared-temporaries`, as §2 says, with two more rules (optimisations.md §8.1 rules 7 and 8).
+Both make the pass share less, never more, so the argument of §2.2 holds unchanged. Both came from measuring the
+compiler's own C, 26,865 functions, with Apple clang 21 at `-O2 -fstack-usage`:
+
+- **Rule 7: a temporary that a `return` reads is not shared.** With §2 as written, `checkAlone`'s frame went from
+  10,368 to 368 bytes, but `checkInPackage`'s grew from 21,024 to 31,136. Each early `return Err(…)` had its own
+  temporary, which clang built straight in the caller's result. Once those temporaries were one variable, which another
+  path also used inside the function, clang had to give it a slot.
+- **Rule 8: both temporaries must be borrowed** (a `Ref` or `Slice` takes their address). With rule 7 alone, the
+  pass shared 19 more of the compiler's temporaries. No frame got smaller, and `compileInMemoryFrom`'s grew by 848
+  bytes: clang already forwards a temporary that is built, copied once and consumed, or reuses its slot, and one variable
+  for several stopped that. §1.3's argument is about temporaries whose address escapes, which no C compiler can share.
+  Rule 8 limits the pass to those.
+
+With both rules, the compiler's own C and frames are the same as with `--no-shared-temporaries` (283,974 temporaries,
+1,784,064 bytes of frames in all). `frames/large-values` is unchanged: its temporaries are not borrowed. The shape of
+§1.2 is unchanged by both rules: 2,096 bytes with clang 21 and gcc 16 at `-O2`, from 18,544. Building the C of the
+compiler took 14.27 s with the pass and 14.09 s without it, before rules 7 and 8, within the noise of one run each.
+
+The interpreter's check (§3) was tested by building the pass with the interference test turned off:
+`run-pass/shared-temporaries` stopped at `oneCall` with "a shared temporary is in use by another local (_3 while _1)",
+exit status 70, where the native build printed 57 for 47.
+
+What was run is in ROADMAP §10's row of the same date.
+

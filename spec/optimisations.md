@@ -567,6 +567,12 @@ locals `a` and `b` of a sync function share one when all of these hold:
    is mentioned where the other is maybe live; two locals mentioned by one statement or terminator interfere.
 6. **The function uses no `unsafe`**: it is not an `unsafe fn`, its body has no `unsafe` block or expression (one in a
    closure written in it counts), and it is not a closure written in an `unsafe` block.
+7. **Neither is returned**: no `return` reads either whole. A C compiler builds such a temporary in the caller's
+   result; in a variable that another member also uses inside the function, it cannot, and the frame grows (ADR 0450
+   §8).
+8. **Both are borrowed**: a `Ref` or a `Slice` takes the address of each somewhere in the function. A C compiler
+   forwards a temporary whose address is never taken, or reuses its slot, itself; one variable for several stops it
+   (ADR 0450 §8). A borrowed temporary's address escapes into a call, and only this pass can share its slot.
 
 Locals are taken in the order of their index, and each joins the first shared temporary of its type that it does not
 interfere with, or starts one, so the C is deterministic. A shared temporary is declared once, under the name of its
@@ -597,5 +603,5 @@ time instead of one per statement.
   switches.
 - **`tests/corpus/emit-c/shared-temporaries.c`** is a reviewed snapshot: temporaries borrowed one statement after
   another, one made in each iteration of a loop, one in each arm of an `if`, and near misses that keep their own
-  variable (two in one call, two of different types, one of 1,024 bytes, one live across another, one partly written,
-  a named local, an async function, a function with `unsafe`). `run-pass/shared-temporaries.cee` runs the same cases.
+  variable (two in one call, two of different types, one of 1,024 bytes, one live across another, two passed by value,
+  two that a `return` reads, a named local, an async function, a function with `unsafe`). `run-pass/shared-temporaries.cee` runs the same cases.

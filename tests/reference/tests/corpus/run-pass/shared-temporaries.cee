@@ -169,6 +169,27 @@ async fn later(seed: u64) -> u64 {
     return total;
 }
 
+@outOfLine
+fn weigh(b: Big) -> u64 => b.peek();
+
+// Not shared: temporaries passed by value, whose address is never taken (a C compiler reuses their slots itself).
+@outOfLine
+fn byValue() -> u64 {
+    var total: u64 = 0;
+    total += weigh(Big.make(18));
+    total += weigh(Big.make(19));
+    return total;
+}
+
+// Not shared: temporaries a `return` reads, which a C compiler builds in the caller's result.
+@outOfLine
+fn pick(c: bool) -> Big {
+    if (c) {
+        return Big.make(20);
+    }
+    return Big.make(21);
+}
+
 // Shared: a closure's own temporaries, one statement after another.
 @outOfLine
 fn inClosure() -> u64 {
@@ -208,6 +229,10 @@ fn main() {
     Console.writeLine($"{r11}");
     let r12 = inClosure();
     Console.writeLine($"{r12}");
+    let r13 = byValue();
+    Console.writeLine($"{r13}");
+    let r14 = pick(true).peek() + pick(false).peek();
+    Console.writeLine($"{r14}");
 }
 
 // expect-stdout: 21
@@ -222,3 +247,5 @@ fn main() {
 // expect-stdout: 90
 // expect-stdout: 113
 // expect-stdout: 134
+// expect-stdout: 37
+// expect-stdout: 41

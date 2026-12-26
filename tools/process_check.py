@@ -586,8 +586,8 @@ COMMAND_LINES = [
 ]
 
 
-# A console child, which writes the window of its console to the file it is given: `none`, or its handle.
-CONSOLE_CHILD = r'''extern "C" {
+# Writes the window of this program's console to the file `path`: `none`, or its handle.
+CONSOLE_WINDOW = r'''extern "C" {
     fn GetConsoleWindow() -> usize;
 }
 
@@ -596,16 +596,25 @@ CONSOLE_CHILD = r'''extern "C" {
 /// Safety: the call takes nothing, and its result is only shown, never used as a handle.
 fn consoleWindow() -> usize => unsafe { GetConsoleWindow() };
 
-fn main() {
+fn writeWindow(path: StringView) {
     let window = consoleWindow();
     let text = if (window == 0) String.from("none")! else String.format($"{window}")!;
-    var file = File.create(Process.argument(1)!)!;
+    var file = File.create(path)!;
     file.write(text.bytes())!;
 }
 '''
 
-# Starts the child in the three ways. `consoles CHILD FILE-OF-RUN FILE-OF-CAPTURE FILE-OF-SPAWN`.
-CONSOLE_PARENT = r'''fn only(argument: StringView) -> Vector<StringView> {
+# `consolechild FILE`.
+CONSOLE_CHILD = CONSOLE_WINDOW + r'''
+fn main() {
+    writeWindow(Process.argument(1)!);
+}
+'''
+
+# Notes its own console, and starts the child in the three ways:
+# `consoles CHILD OWN-FILE FILE-OF-RUN FILE-OF-CAPTURE FILE-OF-SPAWN`.
+CONSOLE_PARENT = CONSOLE_WINDOW + r'''
+fn only(argument: StringView) -> Vector<StringView> {
     var list = Vector<StringView>.create();
     list.push(argument)!;
     return list;
@@ -613,9 +622,10 @@ CONSOLE_PARENT = r'''fn only(argument: StringView) -> Vector<StringView> {
 
 fn main() {
     let child = Process.argument(1)!;
-    let first = Process.run(child, only(Process.argument(2)!))!;
-    let second = Process.capture(child, only(Process.argument(3)!), null)!;
-    var third = Process.spawn(child, only(Process.argument(4)!), ChildOptions.quiet())!;
+    writeWindow(Process.argument(2)!);
+    let first = Process.run(child, only(Process.argument(3)!))!;
+    let second = Process.capture(child, only(Process.argument(4)!), null)!;
+    var third = Process.spawn(child, only(Process.argument(5)!), ChildOptions.quiet())!;
     let ended = third.wait()!;
 }
 '''
@@ -623,10 +633,6 @@ fn main() {
 
 def check_consoles(compiler, work, problems):
     """On Windows: which console window the children of a program with and without a console have (ADR 0151 §8)."""
-    import ctypes
-
-    ctypes.windll.kernel32.GetConsoleWindow.restype = ctypes.c_void_p
-    own = ctypes.windll.kernel32.GetConsoleWindow()
     programs = {}
     for name, text, options in (("consolechild", CONSOLE_CHILD, []), ("windowed", CONSOLE_PARENT, ["--windowed"]),
                                 ("console", CONSOLE_PARENT, [])):
@@ -639,22 +645,26 @@ def check_consoles(compiler, work, problems):
             problems.append(f"{name}: build failed: {(b.stdout + b.stderr).strip()[:800]}")
             return 0
     count = 0
-    # DETACHED_PROCESS: no console, as when Explorer starts a program.
-    for name, flags, want in (("windowed", subprocess.DETACHED_PROCESS, "none"),
-                              ("console", 0, "none" if not own else str(own))):
-        files = [os.path.join(work, f"{name}-{way}.txt") for way in ("run", "capture", "spawn")]
+    # DETACHED_PROCESS: no console, as when Explorer starts a program. The other program has this one's console, or a
+    # new one where this one has none, and its children have the same.
+    for name, flags in (("windowed", subprocess.DETACHED_PROCESS), ("console", 0)):
+        files = [os.path.join(work, f"{name}-{way}.txt") for way in ("own", "run", "capture", "spawn")]
         r = subprocess.run([programs[name], programs["consolechild"], *files], stdin=subprocess.DEVNULL,
                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=flags, timeout=60)
         if r.returncode != 0:
             problems.append(f"{name}: the program's status was {r.returncode}")
+        windows = []
         for path in files:
-            count += 1
             got = "<nothing>"
             if os.path.exists(path):
                 with open(path, encoding="utf-8") as f:
                     got = f.read()
-            if got != want:
-                problems.append(f"{os.path.basename(path)}: the child's console window is {got}, expected {want}")
+            windows.append(got)
+        want = "none" if name == "windowed" else windows[0]
+        for path, got in zip(files, windows):
+            count += 1
+            if got != want or got == "<nothing>":
+                problems.append(f"{os.path.basename(path)}: the console window is {got}, expected {want}")
     return count
 
 

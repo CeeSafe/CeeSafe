@@ -136,6 +136,7 @@ files named with the `.cee` files are compiled and linked with the program. Taug
 | `--no-closure-specialisation` | none | Keeps every call through a closure indirect. By default a function called with a known closure gets a variant that calls it directly ([13.4](./ch13-04-what-they-cost)). | off |
 | `--no-temporary-forwarding` | none | Keeps every temporary a value passes through. By default a value that is put in a temporary only to be moved on by the statement that follows goes straight to where it is going, so a function's frame holds fewer copies of it. | off |
 | `--no-fill-elision` | none | Writes every array literal. By default a literal such as `[0u64; 32]` that the loop right after it overwrites, element by element, before anything reads it is not written. | off |
+| `--no-shared-temporaries` | none | Gives every large temporary its own C variable. By default temporaries of more than 1 KiB, of one type, that a call borrows and that are never in use at the same time share one, so a function that builds several in turn needs stack for one. | off |
 | `--explain-allocations` | none | Prints, for every allocation site, where its memory comes from and why ([15.1](./ch15-01-box)). | off |
 | `--explain-bounds-checks` | none | Prints each index check and whether it was removed ([13.4](./ch13-04-what-they-cost)). | off |
 | `--explain-overflow-checks` | none | Prints each checked `+`, `-`, `*` and negation and whether its check was removed ([20.4](./ch20-04-arithmetic)). | off |
@@ -161,6 +162,7 @@ in [1.3](./ch01-03-hello-package).
 | `--no-closure-specialisation` | none | Keeps every call through a closure indirect. | off |
 | `--no-temporary-forwarding` | none | Keeps every temporary a value passes through. | off |
 | `--no-fill-elision` | none | Writes every array literal. | off |
+| `--no-shared-temporaries` | none | Gives every large temporary its own C variable; the interpreter then does not check that the temporaries sharing one are never in use together. | off |
 | `--offline` | none | In a package, uses only the dependencies that are already fetched, and never runs `git`. | off |
 | `--diagnostics-format` | `text` or `json` | Chooses how the check's diagnostics are printed. With `json` the document comes on standard output after the program's own output. | `text` |
 
@@ -385,6 +387,7 @@ those of their own tables. Those commands, `publish` and `explain` also accept `
 | `--no-closure-specialisation` | `build`, `run`, `test` |
 | `--no-temporary-forwarding` | `build`, `run`, `test` |
 | `--no-fill-elision` | `build`, `run`, `test` |
+| `--no-shared-temporaries` | `build`, `run`, `test` |
 | `--no-debug-assertions` | `build`, `run`, `test` |
 | `--no-float` | `parse`, `check`, `build`, `run`, `fix`, `test` |
 | `--no-oce` | `build`, `run`, `test` |

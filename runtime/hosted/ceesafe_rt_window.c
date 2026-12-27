@@ -27390,6 +27390,9 @@ void ceesafe_window_set_title(void *window, const uint8_t *title, uint64_t lengt
     ceesafe_platform_free(name);
 }
 
+/* The frame's tick: 1/60 s after the last call returned, or earlier for what is queued. The next one is counted from
+   when this one returned, early or not: counted from when it was due, events that come faster than the ticks would
+   put it further ahead each time, and the window would stand still once they stop. */
 void ceesafe_window_wait(void *window) {
     struct cee_window *w = (struct cee_window *)window;
     cee_window_saved(w);
@@ -27398,15 +27401,14 @@ void ceesafe_window_wait(void *window) {
         w->promise_count > 0 || w->end_count > 0 ||
         w->touch_count > 0 || w->app_count > 0 || w->access_requests_count > 0 || w->access_writes_count > 0 ||
         cee_wake_pending(w)) {
-        w->last_wait = now > target ? now : target;
+        w->last_wait = now;
         cee_wake_take(w);
         return;
     }
 #if !defined(CEE_WINDOW_NO_NATIVE)
     cee_native_wait(w, target - now);
 #endif
-    now = cee_window_now();
-    w->last_wait = now > target ? now : target;
+    w->last_wait = cee_window_now();
     cee_wake_take(w);
 }
 

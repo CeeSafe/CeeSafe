@@ -9935,6 +9935,10 @@ struct cee_win32 {
     uint32_t uia_count;
     struct cee_access_request uia_asked[CEE_ACCESS_QUEUE];
     unsigned uia_asked_count;
+    /* ADR 0451: the values clients set since the last pump, and how many writes the window's queue held after that
+       pump, so that a client's thread knows whether there is room without reading the window's own count. */
+    struct cee_access_write uia_written[CEE_ACCESS_WRITES];
+    unsigned uia_written_count, uia_writes_held;
     int uia_active;
     int uia_focus_told; /* whether clients were told where the focus is since the provider was first given out */
     int nc_tracked; /* ADR 0206: the pointer is over the program's maximize box, a frame area: its leaving is tracked */
@@ -10212,6 +10216,7 @@ static const IID cee_iid_uia_table_item = {0xb9734fa6, 0x771f, 0x4d78, {0x9c, 0x
 #define CEE_UIA_SERVER_SIDE 0x2 /* ProviderOptions_ServerSideProvider (0x1 is a client-side one, whose events go nowhere) */
 #define CEE_UIA_E_NOT_ENABLED ((HRESULT)0x80040200L)
 #define CEE_UIA_E_NOT_AVAILABLE ((HRESULT)0x80040201L)
+#define CEE_UIA_E_INVALID_OPERATION ((HRESULT)0x80131509L)
 #define CEE_UIA_PATTERN_INVOKE 10000
 #define CEE_UIA_PATTERN_VALUE 10002
 #define CEE_UIA_PATTERN_RANGE 10003
@@ -10955,11 +10960,48 @@ static HRESULT STDMETHODCALLTYPE cee_uia_range_read_only(void *self, BOOL *out) 
     return off < 0 ? CEE_UIA_E_NOT_AVAILABLE : S_OK;
 }
 
-/* A field's text is the keyboard's to change, through the program: a client cannot set it. */
+/* A client sets a field's value (ADR 0451): kept for the window's pump, which is woken, and the program changes its
+   text. The client is told of what is not kept: a disabled field, an element that is no text field (a dropdown's
+   value is read-only), a text over CEE_ACCESS_WRITE_BYTES, and a write past the CEE_ACCESS_WRITES not taken. */
 static HRESULT STDMETHODCALLTYPE cee_uia_value_set(void *self, LPCWSTR value) {
-    (void)self;
-    (void)value;
-    return E_NOTIMPL;
+    struct cee_uia_element *e = CEE_UIA_OBJECT(cee_uia_element, value, self);
+    size_t units = 0, length = 0;
+    while (value != NULL && value[units] != 0) {
+        if (++units > CEE_ACCESS_WRITE_BYTES) { /* a UTF-16 unit is one byte of UTF-8 at least */
+            return E_INVALIDARG;
+        }
+    }
+    char *text = cee_win32_utf8(value, units, &length);
+    if (text == NULL) {
+        return E_OUTOFMEMORY;
+    }
+    if (length > CEE_ACCESS_WRITE_BYTES) {
+        ceesafe_platform_free(text);
+        return E_INVALIDARG;
+    }
+    HRESULT result = CEE_UIA_E_NOT_AVAILABLE;
+    EnterCriticalSection(&cee_uia.lock);
+    const struct cee_access_node *n = cee_uia_node(e);
+    struct cee_win32 *m = n != NULL ? (struct cee_win32 *)e->w->native : NULL;
+    if (m != NULL) {
+        if ((n->flags & CEE_ACCESS_DISABLED) != 0) {
+            result = CEE_UIA_E_NOT_ENABLED;
+        } else if (n->role != CEE_ACCESS_TEXT_FIELD ||
+                   m->uia_written_count + m->uia_writes_held >= CEE_ACCESS_WRITES) {
+            result = CEE_UIA_E_INVALID_OPERATION;
+        } else {
+            struct cee_access_write *r = &m->uia_written[m->uia_written_count++];
+            r->id = e->id;
+            r->text = text;
+            r->length = (uint32_t)length;
+            text = NULL;
+            PostMessageW(m->hwnd, WM_NULL, 0, 0); /* a message ends the window's wait */
+            result = S_OK;
+        }
+    }
+    LeaveCriticalSection(&cee_uia.lock);
+    ceesafe_platform_free(text);
+    return result;
 }
 
 static HRESULT STDMETHODCALLTYPE cee_uia_value_get(void *self, BSTR *out) {
@@ -10978,7 +11020,7 @@ static HRESULT STDMETHODCALLTYPE cee_uia_value_get(void *self, BSTR *out) {
     return n == NULL ? CEE_UIA_E_NOT_AVAILABLE : *out != NULL ? S_OK : E_OUTOFMEMORY;
 }
 
-/* A field is not read-only to a reader ("edit"), though a client cannot set it; a dropdown's value is. */
+/* A field's value can be set (cee_uia_value_set), but for a disabled one's; a dropdown's cannot. */
 static HRESULT STDMETHODCALLTYPE cee_uia_value_read_only(void *self, BOOL *out) {
     struct cee_uia_element *e = CEE_UIA_OBJECT(cee_uia_element, value, self);
     if (out == NULL) {
@@ -11691,6 +11733,10 @@ static void cee_uia_close(struct cee_window *w) {
     ceesafe_platform_free(m->uia_elements);
     m->uia_elements = NULL;
     m->uia_count = 0;
+    for (unsigned k = 0; k < m->uia_written_count; k++) {
+        ceesafe_platform_free(m->uia_written[k].text);
+    }
+    m->uia_written_count = 0;
     struct cee_uia_root *root = m->uia_root;
     m->uia_root = NULL;
     if (root != NULL) {
@@ -11756,6 +11802,14 @@ static void cee_uia_pump(struct cee_window *w) {
         cee_access_ask(w, m->uia_asked[k].id, m->uia_asked[k].action);
     }
     m->uia_asked_count = 0;
+    for (unsigned k = 0; k < m->uia_written_count; k++) {
+        struct cee_access_write *r = &m->uia_written[k];
+        cee_access_write(w, r->id, CEE_ACCESS_WRITE_VALUE, 0, 0, r->text, r->length);
+        ceesafe_platform_free(r->text);
+        r->text = NULL;
+    }
+    m->uia_written_count = 0;
+    m->uia_writes_held = w->access_writes_count;
     if (m->uia_active) {
         w->access_active = 1;
     }

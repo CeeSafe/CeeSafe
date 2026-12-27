@@ -227,7 +227,9 @@ fn expandItem(
     var request = deriveRequest(mut f, file, item)?;
     if (!request.equal && isEnum && typeParameters.count == 0 && regionParameters.count == 0 && members.count > 0) {
         // A fieldless enum compares its variants, so it is an element of `==` at any depth (ADR 0456 §2.3).
-        // Not for an enum with a variant named twice (N0228), whose impl would be wrong again.
+        // Not for an enum with a variant named twice (N0228), whose impl would be wrong again. Its tokens are at an
+        // empty span after the name, where whatever else checking it reports is removed: an enum the program got wrong
+        // (N0201, N0267) has only its own errors.
         var fieldless = true;
         for (k in 0..members.count) {
             let v = f.ast.variants[f.ast.at(members, k) as usize];
@@ -244,8 +246,9 @@ fn expandItem(
         if (fieldless) {
             let name = f.ast.idents[f.ast.items[item as usize].name as usize];
             request.equal = true;
-            request.equalStart = name.start;
+            request.equalStart = name.end;
             request.equalEnd = name.end;
+            f.implicitEqualities.push(((file as u64) << 32) | (name.end as u64))?;
         }
     }
     if (!request.equal && !request.hashKey && !request.orderKey) {
@@ -845,8 +848,9 @@ fn noFieldEquality(c: borrow mut Checker, left: u32, t: u32, span: Span) -> Resu
 /// Takes out of the program each fieldless enum's `derivedEqual` that expandItem wrote without a `@derive(Equal)` (ADR
 /// 0456 §2.3) and nothing calls: it is there only for `==` on sequences of the enum, and a program that does not compare
 /// one is printed, lowered and compiled as if it had none. Such a function is the enum's `derivedEqual` whose syntax is
-/// at the enum's name, where a derive's is at its `Equal`.
+/// at one of Frontend.implicitEqualities. What checking such impls reported there is removed too.
 fn dropUnusedEnumEqualities(c: borrow mut Checker) {
+    c.front.diagnostics.removeAtEmptySpans(c.front.implicitEqualities.view());
     var implicit = Vector<bool>.create();
     var any = false;
     for (k in 0..c.hir.functions.length) {
@@ -895,16 +899,19 @@ fn dropUnusedEnumEqualities(c: borrow mut Checker) {
 
 fn isImplicitEnumEquality(c: borrow Checker, k: usize) -> bool {
     let f = borrow c.hir.functions[k];
-    if (!f.registered || f.owner == none() || f.syntax == none() || !isFieldlessEnum(c, f.owner) ||
+    if (!f.registered || f.syntax == none() || c.front.implicitEqualities.length == 0 ||
         !sameText(c.name(f.name), "derivedEqual")) {
         return false;
     }
     let syntax = borrow c.front.ast.functions[f.syntax as usize];
-    let file = f.file;
-    if ((file as usize) >= c.fileTexts.length || (syntax.end as usize) > c.fileTexts[file as usize].length ||
-        syntax.start >= syntax.end) {
+    if (syntax.start != syntax.end) {
         return false;
     }
-    let text = borrow c.fileTexts[file as usize];
-    return !sameText(text[syntax.start as usize..syntax.end as usize], "Equal");
+    let key = ((f.file as u64) << 32) | (syntax.start as u64);
+    for (p in c.front.implicitEqualities.view()) {
+        if (p == key) {
+            return true;
+        }
+    }
+    return false;
 }

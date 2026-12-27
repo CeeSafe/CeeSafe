@@ -307,20 +307,29 @@ fn attachBuiltIn(c: borrow mut Checker, typ: u32) -> Result<void, AllocError> {
     if (typ == none() || c.implTemplates.length == 0 || declarationOf(c, typ) != none() || implKey(c, typ) == none()) {
         return Ok();
     }
+    if (c.implsReady && c.attachedTypes.get(Word { value: typ as u64 }).isSome()) {
+        return Ok(); // made already, and completely
+    }
     for (a in c.attaching.view()) {
         if (a == typ) {
+            c.attachCuts += 1;
             return Ok();
         }
     }
     let depth = instanceDepthHere(c);
     if (depth > 64) {
+        c.attachCuts += 1;
         return Ok(); // the code that asks is nested too deep, and is N0266 where it is instantiated or calls
     }
+    let cuts = c.attachCuts;
     c.attaching.push(typ)?;
     let first = c.hir.functions.length;
     let done = attachGenericImpls(c, typ);
     raiseDepth(c, first, depth);
     let _ = c.attaching.pop();
+    if (done.isOk() && c.implsReady && c.attachCuts == cuts) {
+        c.attachedTypes.put(Word { value: typ as u64 }, Word { value: 1 })?;
+    }
     return done;
 }
 
@@ -1171,6 +1180,7 @@ fn implRegionsOf(c: borrow Checker, f: u32) -> Range {
 fn attachGenericImpls(c: borrow mut Checker, typ: u32) -> Result<void, AllocError> {
     let constructor = implKey(c, typ);
     if (constructor == none() || membersWait(c, typ)) {
+        c.attachCuts += 1;
         return Ok(); // an instance whose functions wait gets its impls with them, at its first use
     }
     // The templates for this declaration alone: every instance asks, so a scan of every template was quadratic.
@@ -1231,6 +1241,7 @@ fn attachGenericImpls(c: borrow mut Checker, typ: u32) -> Result<void, AllocErro
             // once the fields are known (checkPendingThreadBounds; ADR 0131 §2.11).
             c.pendingBounds.truncate(pending);
             c.pendingThreadBounds.truncate(pendingThread);
+            c.attachCuts += 1;
             continue;
         }
         if (!met) {

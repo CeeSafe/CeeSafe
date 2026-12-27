@@ -339,6 +339,34 @@ struct Diagnostics {
         this.items.truncate(kept);
     }
 
+    /// Removes every diagnostic with an empty span at one of `places`, each `(file << 32) | position`.
+    fn removeAtEmptySpans(borrow mut this, places: Slice<u64>) {
+        if (places.length == 0) {
+            return;
+        }
+        var kept: usize = 0;
+        for (i in 0..this.items.length) {
+            let d = borrow this.items[i];
+            var drop = false;
+            if (d.start == d.end) {
+                let key = ((d.file as u64) << 32) | (d.start as u64);
+                for (p in places) {
+                    if (p == key) {
+                        drop = true;
+                    }
+                }
+            }
+            if (drop) {
+                continue;
+            }
+            if (kept != i) {
+                this.items.swap(kept, i);
+            }
+            kept += 1;
+        }
+        this.items.truncate(kept);
+    }
+
     /// Whether any diagnostic so far is in `file`.
     fn anyIn(borrow this, file: u32) -> bool {
         for (i in 0..this.items.length) {

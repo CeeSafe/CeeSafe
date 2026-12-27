@@ -208,6 +208,15 @@ its name.
   program (`registered` false): it is not printed, lowered or compiled. Its new `HirFunction.implicitEquality` keeps
   it out of the HIR dump's closure numbers too. Every emit-c snapshot and HIR dump in the corpus is unchanged (emit-c
   47 of 47, check-pass 55 of 55 on 2026-12-28).
+- The implicit impl never reports anything: its tokens are at an empty span after the enum's name
+  (`Frontend.implicitEqualities`), and what checking it reported there is removed after the bodies. An enum the
+  program got wrong has only its own errors: `enum AllocError { Other }` is N0201 alone, not also N0267 for its
+  impl (`check-fail/results.cee`, found by CI).
+- lib/core's bounded impl for `Vector<T>` gave a vector a second bounded generic impl in every program. ADR 0449's
+  `attachBuiltIn` remembered no answer, so `Vector<Vector<…>>` nested 64 deep, with a bound that fails at each level,
+  redid each level below for each bound: twice per level (`check-fail/adr0449-impls-for-built-in-types.cee` did not
+  finish). It now remembers each built-in type whose impls are all made, once the impls are declared and when no step
+  of it was cut short (a cycle, a depth past 64, a bound put off, members that wait), so that test takes 0.12 s.
 - **§2.4**: `expandDerives` takes the file paths, and `refuseHandWrittenEquality` is not called for `lib/core/` files.
 - N0207's message for a sequence is now "'==' compares slices, arrays and vectors of elements compared by their bytes
   or with '==' of their own, not of …".

@@ -1,0 +1,1623 @@
+// The stack report, `ceesafec stack` (ADR 0455, tooling.md §15): the C compiler's frame sizes (`-fstack-usage`)
+// joined to the call graph of the C that ceesafec wrote, and each root's deepest path against its stack.
+//
+// The sizes are the C compiler's, never an estimate: a `.su` file has a line for each function the compiler emitted.
+// The calls come from the C itself, which ceesafec wrote: a direct call names its callee, and an indirect one carries
+// a comment the backend writes in a `stack` build only (`/*cee:dyn …*/`, `/*cee:fn …*/`, `/*cee:closure …*/`, and
+// `/*cee:addr …*/` before a function whose address is taken), which names the type that decides what it can reach.
+// A comment changes no code the C compiler makes.
+
+/// A function of the program's CeeSafe, by its C name: what the report shows for it.
+struct StackName {
+    c: Vector<u8>;
+    name: Vector<u8>;
+    place: Vector<u8>;
+}
+
+/// What `ceesafec stack` was asked (tooling.md §15).
+struct StackOptions {
+    on: bool;
+    top: u32;
+    limit: u64;
+    limitGiven: bool;
+    json: bool;
+    entries: Vector<Vector<u8>>;
+    names: Vector<StackName>;
+    /// The main thread's stack, 0 when not known (a freestanding program's, but the kernel profile's).
+    mainStack: u64;
+
+    fn create() -> StackOptions => StackOptions {
+        on: false,
+        top: 10,
+        limit: 0,
+        limitGiven: false,
+        json: false,
+        entries: Vector<Vector<u8>>.create(),
+        names: Vector<StackName>.create(),
+        mainStack: 0,
+    };
+}
+
+/// The smallest stack a CeeSafe thread has (c-backend.md §4.3): what a function the C calls is measured against.
+fn threadStackBytes() -> u64 => 524288;
+
+/// The main thread's stack on a hosted system: the usual limit of Linux, macOS, FreeBSD and Android, and what
+/// ceesafec links a Windows program with (`/STACK:8388608`, tooling.md §8.3).
+fn hostedMainStackBytes() -> u64 => 8388608;
+
+/// The kernel profile's stack, shared with interrupts (profiles.md §1).
+fn kernelStackBytes() -> u64 => 16384;
+
+// ---- Reading C ----
+
+fn stackIdent() -> u32 => 1;
+fn stackMarker() -> u32 => 2;    // a `/*cee:…*/` comment
+fn stackPunct() -> u32 => 3;     // one byte
+fn stackLiteral() -> u32 => 4;   // a number, a string or a character
+fn stackDirective() -> u32 => 5; // a preprocessor line
+
+struct StackToken {
+    kind: u32;
+    start: usize;
+    end: usize;
+}
+
+fn isIdentStartByte(b: u8) -> bool => (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || b == '_';
+
+fn isIdentByte(b: u8) -> bool => isIdentStartByte(b) || (b >= '0' && b <= '9');
+
+/// C's tokens, enough to find definitions and calls: comments other than ceesafec's markers, strings and characters
+/// are skipped whole, and a preprocessor line is one token.
+struct StackScanner {
+    at: usize;
+    lineStart: bool;
+
+    fn create() -> StackScanner => StackScanner { at: 0, lineStart: true };
+
+    fn next(borrow mut this, text: Slice<u8>) -> StackToken? {
+        loop {
+            if (this.at >= text.length) {
+                return null;
+            }
+            let start = this.at;
+            let b = text[start];
+            if (b == '\n') {
+                this.lineStart = true;
+                this.at += 1;
+                continue;
+            }
+            if (b == ' ' || b == '\t' || b == '\r' || b == 12 || b == 11) {
+                this.at += 1;
+                continue;
+            }
+            if (b == '#' && this.lineStart) {
+                // To the end of the line, and past a backslash before a newline.
+                var k = start;
+                while (k < text.length && text[k] != '\n') {
+                    if (text[k] == '\\' && k + 1 < text.length && text[k + 1] == '\n') {
+                        k += 2;
+                    } else {
+                        k += 1;
+                    }
+                }
+                this.at = k;
+                return StackToken { kind: stackDirective(), start: start, end: k };
+            }
+            this.lineStart = false;
+            if (b == '/' && start + 1 < text.length && text[start + 1] == '/') {
+                var k = start;
+                while (k < text.length && text[k] != '\n') {
+                    k += 1;
+                }
+                this.at = k;
+                continue;
+            }
+            if (b == '/' && start + 1 < text.length && text[start + 1] == '*') {
+                var k = start + 2;
+                while (k + 1 < text.length && !(text[k] == '*' && text[k + 1] == '/')) {
+                    k += 1;
+                }
+                let end = if (k + 1 < text.length) k + 2 else text.length;
+                this.at = end;
+                if (end - start >= 8 && sameText(text[(start + 2)..(start + 6)], "cee:")) {
+                    return StackToken { kind: stackMarker(), start: start + 6, end: end - 2 };
+                }
+                continue;
+            }
+            if (b == '"' || b == '\'') {
+                var k = start + 1;
+                while (k < text.length && text[k] != b && text[k] != '\n') {
+                    k += if (text[k] == '\\' && k + 1 < text.length) 2 else 1;
+                }
+                this.at = if (k < text.length) k + 1 else k;
+                return StackToken { kind: stackLiteral(), start: start, end: this.at };
+            }
+            if (isIdentStartByte(b)) {
+                var k = start + 1;
+                while (k < text.length && isIdentByte(text[k])) {
+                    k += 1;
+                }
+                this.at = k;
+                return StackToken { kind: stackIdent(), start: start, end: k };
+            }
+            if (b >= '0' && b <= '9') {
+                var k = start + 1;
+                while (k < text.length && (isIdentByte(text[k]) || text[k] == '.')) {
+                    k += 1;
+                }
+                this.at = k;
+                return StackToken { kind: stackLiteral(), start: start, end: k };
+            }
+            this.at = start + 1;
+            return StackToken { kind: stackPunct(), start: start, end: start + 1 };
+        }
+    }
+}
+
+fn isPunct(text: Slice<u8>, t: borrow StackToken, b: u8) -> bool =>
+    t.kind == stackPunct() && text[t.start] == b;
+
+/// A C keyword or operator that is written like a call: never a function.
+fn isCallLikeWord(word: Slice<u8>) -> bool {
+    if (word.length > 10 && sameText(word[..10], "__builtin_")) {
+        return true;
+    }
+    if ((word.length > 9 && sameText(word[..9], "__atomic_")) || (word.length > 7 && sameText(word[..7], "__sync_")) ||
+        (word.length > 12 && sameText(word[..12], "__c11_atomic"))) {
+        return true; // the C compiler's atomic builtins, which it writes in place
+    }
+    let words = [
+        "if", "while", "for", "switch", "return", "sizeof", "_Alignof", "alignof", "_Static_assert", "offsetof",
+        "__attribute__", "__declspec", "_Generic", "__typeof__", "typeof", "__asm__", "asm", "__asm", "defined",
+        "__has_builtin", "__has_attribute", "__has_include", "_Pragma", "__pragma", "do", "else", "case",
+        "void", "char", "short", "int", "long", "unsigned", "signed", "float", "double", "_Bool", "const",
+        "volatile", "struct", "union", "enum", "__volatile__", "__volatile",
+    ];
+    for (w in words) {
+        if (sameText(word, w)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// ---- The graph ----
+
+/// An indirect call, resolved when every file has been read: through a dyn table (`dyn`) or a function or closure
+/// value of the C type `key`.
+struct StackPending {
+    from: u32;
+    key: Vector<u8>;
+    dyn: bool;
+}
+
+struct StackGraph {
+    index: Map<Bytes, u32>;
+    names: Vector<Vector<u8>>;
+    defined: Vector<bool>;
+    frames: Vector<u64>;
+    extra: Vector<u64>;   // the compiler's `.part` and `.cold` pieces, which the function calls
+    framed: Vector<bool>; // a `.su` line was found
+    dynamicFrames: Vector<bool>;
+    suPlaces: Vector<Vector<u8>>; // the `.su` line's place, `file.c:line`
+    edges: Vector<Vector<u32>>;
+    referenced: Vector<bool>;       // its address is used other than in a call
+    slots: Map<Bytes, Vector<u32>>; // "<dyn type> <slot>" → the table entries
+    taken: Map<Bytes, Vector<u32>>; // a function or closure type's C name → the functions taken as one
+    pending: Vector<StackPending>;
+    macros: Map<Bytes, u32>;
+    outside: Map<Bytes, u32>;       // a name called that the C does not define → its number
+    outsideOf: Vector<Vector<u32>>; // by node: the numbers of the outside names it calls, once per call
+    untargeted: Vector<u32>;        // the nodes of indirect calls that reach no function the C takes
+
+    fn create() -> StackGraph => StackGraph {
+        index: Map<Bytes, u32>.create(),
+        names: Vector<Vector<u8>>.create(),
+        defined: Vector<bool>.create(),
+        frames: Vector<u64>.create(),
+        extra: Vector<u64>.create(),
+        framed: Vector<bool>.create(),
+        dynamicFrames: Vector<bool>.create(),
+        suPlaces: Vector<Vector<u8>>.create(),
+        edges: Vector<Vector<u32>>.create(),
+        referenced: Vector<bool>.create(),
+        slots: Map<Bytes, Vector<u32>>.create(),
+        taken: Map<Bytes, Vector<u32>>.create(),
+        pending: Vector<StackPending>.create(),
+        macros: Map<Bytes, u32>.create(),
+        outside: Map<Bytes, u32>.create(),
+        outsideOf: Vector<Vector<u32>>.create(),
+        untargeted: Vector<u32>.create(),
+    };
+
+    fn count(borrow this) -> usize => this.names.length;
+
+    fn lookup(borrow this, name: Slice<u8>) -> Result<u32?, AllocError> {
+        let key = Bytes.from(name)?;
+        return Ok(match (this.index.find(borrow key)) {
+            Some(k) => this.index.values[k],
+            null => null,
+        });
+    }
+
+    fn node(borrow mut this, name: Slice<u8>) -> Result<u32, AllocError> {
+        match (this.lookup(name)?) {
+            Some(n) => { return Ok(n); }
+            null => {}
+        }
+        let id = truncate<u32>(this.names.length);
+        this.index.put(Bytes.from(name)?, id)?;
+        this.names.push(copyBytes(name)?)?;
+        this.defined.push(false)?;
+        this.frames.push(0)?;
+        this.extra.push(0)?;
+        this.framed.push(false)?;
+        this.dynamicFrames.push(false)?;
+        this.suPlaces.push(Vector<u8>.create())?;
+        this.edges.push(Vector<u32>.create())?;
+        this.referenced.push(false)?;
+        this.outsideOf.push(Vector<u32>.create())?;
+        return Ok(id);
+    }
+
+    /// The node of `name` if the C defines it.
+    fn definedNode(borrow this, name: Slice<u8>) -> Result<u32?, AllocError> {
+        return Ok(match (this.lookup(name)?) {
+            Some(n) => if (this.defined[n as usize]) Some(n) else null,
+            null => null,
+        });
+    }
+
+    fn isMacro(borrow this, name: Slice<u8>) -> Result<bool, AllocError> {
+        let key = Bytes.from(name)?;
+        return Ok(this.macros.find(borrow key).isSome());
+    }
+
+    fn frameOf(borrow this, n: u32) -> u64 => this.frames[n as usize] + this.extra[n as usize];
+}
+
+/// The name of the function whose body starts at the `{` after `head`'s last token, a `)`: the identifier before the
+/// last parenthesised group, past attributes written after the parameters (`__attribute__((noreturn))`).
+fn definedName(text: Slice<u8>, head: borrow Vector<StackToken>) -> usize? {
+    if (head.length == 0) {
+        return null;
+    }
+    var k = head.length - 1;
+    loop {
+        if (!isPunct(text, head[k], ')')) {
+            return null;
+        }
+        var level: u32 = 0;
+        loop {
+            if (isPunct(text, head[k], ')')) {
+                level += 1;
+            } else if (isPunct(text, head[k], '(')) {
+                level -= 1;
+                if (level == 0) {
+                    break;
+                }
+            }
+            if (k == 0) {
+                return null;
+            }
+            k -= 1;
+        }
+        if (k == 0) {
+            return null;
+        }
+        let before = head[k - 1];
+        if (before.kind != stackIdent()) {
+            return null;
+        }
+        let word = text[before.start..before.end];
+        if (sameText(word, "__attribute__") || sameText(word, "__declspec")) {
+            if (k < 2) {
+                return null;
+            }
+            k -= 2;
+            continue;
+        }
+        return k - 1;
+    }
+}
+
+/// The first identifier of `text` that starts with `cee`: a C type's name in a marker (`const ceeCK_Q1i64i64 *`).
+fn markerTypeKey(text: Slice<u8>) -> Slice<u8> {
+    var k: usize = 0;
+    while (k < text.length) {
+        if (isIdentStartByte(text[k])) {
+            var e = k + 1;
+            while (e < text.length && isIdentByte(text[e])) {
+                e += 1;
+            }
+            if (e - k > 3 && sameText(text[k..(k + 3)], "cee")) {
+                return text[k..e];
+            }
+            k = e;
+        } else {
+            k += 1;
+        }
+    }
+    return text[0..0];
+}
+
+/// A dyn call's marker, `<the dyn value's C type> <slot>`, as the key its table's entries have: `D5Shape0 0` for
+/// `ceeDR_D5Shape0 0`, the table's type being `ceeDT_D5Shape0`.
+fn dynSlotKey(marker: Slice<u8>) -> Result<Vector<u8>, AllocError> {
+    var space = marker.length;
+    var k = marker.length;
+    while (k > 0) {
+        k -= 1;
+        if (marker[k] == ' ') {
+            space = k;
+            break;
+        }
+    }
+    var key = Vector<u8>.create();
+    if (space == marker.length) {
+        return Ok(key);
+    }
+    let typeName = markerTypeKey(marker[..space]);
+    appendBytes(mut key, if (typeName.length > 6 && sameText(typeName[..6], "ceeDR_")) typeName[6..] else typeName)?;
+    key.push(' ')?;
+    appendBytes(mut key, marker[(space + 1)..])?;
+    return Ok(key);
+}
+
+/// Reads one C file. The first pass (`collect`) finds what it defines and its function-like macros; the second, its
+/// calls, the addresses it takes and its dyn tables' entries.
+fn readStackC(g: borrow mut StackGraph, text: Slice<u8>, collect: bool) -> Result<void, AllocError> {
+    var scanner = StackScanner.create();
+    var head = Vector<StackToken>.create();
+    var depth: u32 = 0;
+    var current = none();            // the function whose body is read
+    var initialiser = false;         // in a definition's initialiser at the top
+    var table = Vector<u8>.create(); // in a dyn table's initialiser: the dyn type (after `ceeDT_`)
+    var slot = Vector<u8>.create();  // the entry `.mK = …` being read: K
+    var afterDot = false;
+    var skipOutside = false; // the next call is the one a marker resolves
+    var takeKey = Vector<u8>.create();
+    var take = false;
+    var token = scanner.next(text);
+    loop {
+        let t = match (token) {
+            Some(t) => t,
+            null => { break; }
+        };
+        let after = scanner.next(text);
+        token = after;
+        var callFollows = match (after) {
+            Some(a) => isPunct(text, a, '('),
+            null => false,
+        };
+        if (callFollows && t.kind == stackIdent()) {
+            // A function pointer's type, `T (*)(…)` in a cast or `T (*name)(…)` in a declaration, is not a call of
+            // T; `f(*p)` is.
+            var peek = StackScanner { at: scanner.at, lineStart: scanner.lineStart };
+            let star = peek.next(text);
+            if (star != null && isPunct(text, star!, '*')) {
+                match (peek.next(text)) {
+                    Some(third) => {
+                        if (isPunct(text, third, ')')) {
+                            callFollows = false;
+                        } else if (third.kind == stackIdent()) {
+                            let close = peek.next(text);
+                            let open = peek.next(text);
+                            if (close != null && isPunct(text, close!, ')') && open != null &&
+                                isPunct(text, open!, '(')) {
+                                callFollows = false;
+                            }
+                        }
+                    }
+                    null => {}
+                }
+            }
+        }
+        if (t.kind == stackDirective()) {
+            if (collect) {
+                // `#define NAME(`: a function-like macro, which a call of it is not.
+                var k = t.start + 1;
+                while (k < t.end && (text[k] == ' ' || text[k] == '\t')) {
+                    k += 1;
+                }
+                if (k + 6 <= t.end && sameText(text[k..(k + 6)], "define")) {
+                    k += 6;
+                    while (k < t.end && (text[k] == ' ' || text[k] == '\t')) {
+                        k += 1;
+                    }
+                    let nameStart = k;
+                    while (k < t.end && isIdentByte(text[k])) {
+                        k += 1;
+                    }
+                    if (k > nameStart && k < t.end && text[k] == '(') {
+                        g.macros.put(Bytes.from(text[nameStart..k])?, 1)?;
+                    }
+                }
+            }
+            continue;
+        }
+        if (depth == 0) {
+            if (isPunct(text, t, '{')) {
+                var assigned = false;
+                for (h in head.view()) {
+                    if (isPunct(text, h, '=')) {
+                        assigned = true;
+                    }
+                }
+                if (assigned) {
+                    initialiser = true;
+                    table.clear();
+                    for (h in head.view()) {
+                        let word = text[h.start..h.end];
+                        if (h.kind == stackIdent() && word.length > 6 && sameText(word[..6], "ceeDT_")) {
+                            appendBytes(mut table, word[6..])?;
+                        }
+                    }
+                } else {
+                    match (definedName(text, head)) {
+                        Some(k) => {
+                            let name = text[head[k].start..head[k].end];
+                            let n = g.node(name)?;
+                            if (collect) {
+                                g.defined[n as usize] = true;
+                            }
+                            current = n;
+                        }
+                        null => {}
+                    }
+                }
+                head.clear();
+                depth = 1;
+                continue;
+            }
+            if (isPunct(text, t, ';') || isPunct(text, t, '}')) {
+                head.clear();
+                continue;
+            }
+            head.push(t)?;
+            continue;
+        }
+        if (isPunct(text, t, '{')) {
+            depth += 1;
+            continue;
+        }
+        if (isPunct(text, t, '}')) {
+            depth -= 1;
+            if (depth == 0) {
+                current = none();
+                initialiser = false;
+                table.clear();
+                slot.clear();
+            }
+            continue;
+        }
+        if (collect) {
+            continue;
+        }
+        let inBody = current != none();
+        if (t.kind == stackMarker()) {
+            let marker = text[t.start..t.end];
+            if (inBody && marker.length > 4 && sameText(marker[..4], "dyn ")) {
+                g.pending.push(StackPending { from: current, key: dynSlotKey(marker[4..])?, dyn: true })?;
+                skipOutside = true;
+            } else if (inBody && marker.length > 3 && sameText(marker[..3], "fn ")) {
+                g.pending.push(
+                    StackPending { from: current, key: copyBytes(markerTypeKey(marker[3..]))?, dyn: false },
+                )?;
+                skipOutside = true;
+            } else if (inBody && marker.length > 8 && sameText(marker[..8], "closure ")) {
+                g.pending.push(
+                    StackPending { from: current, key: copyBytes(markerTypeKey(marker[8..]))?, dyn: false },
+                )?;
+            } else if (marker.length > 5 && sameText(marker[..5], "addr ")) {
+                takeKey = copyBytes(markerTypeKey(marker[5..]))?;
+                take = true;
+            }
+            continue;
+        }
+        if (initialiser) {
+            if (isPunct(text, t, '.')) {
+                afterDot = true;
+                continue;
+            }
+            if (isPunct(text, t, ',')) {
+                slot.clear();
+            }
+            if (t.kind == stackIdent()) {
+                let word = text[t.start..t.end];
+                if (afterDot && table.length > 0 && word.length > 1 && word[0] == 'm' && word[1] >= '0' &&
+                    word[1] <= '9') {
+                    slot = copyBytes(word[1..])?;
+                } else {
+                    match (g.definedNode(word)?) {
+                        Some(n) => {
+                            if (table.length > 0 && slot.length > 0) {
+                                var key = copyBytes(table.view())?;
+                                key.push(' ')?;
+                                appendBytes(mut key, slot.view())?;
+                                addToList(mut g.slots, Bytes { data: key }, n)?;
+                                slot.clear();
+                            } else if (!callFollows) {
+                                g.referenced[n as usize] = true;
+                            }
+                        }
+                        null => {}
+                    }
+                }
+            }
+            afterDot = false;
+            continue;
+        }
+        if (!inBody || t.kind != stackIdent()) {
+            continue;
+        }
+        let word = text[t.start..t.end];
+        if (take) {
+            take = false;
+            match (g.definedNode(word)?) {
+                Some(n) => { addToList(mut g.taken, Bytes { data: copyBytes(takeKey.view())? }, n)?; }
+                null => {}
+            }
+            continue;
+        }
+        if (callFollows) {
+            if (isCallLikeWord(word)) {
+                continue;
+            }
+            match (g.definedNode(word)?) {
+                Some(n) => { g.edges[current as usize].push(n)?; }
+                null => {
+                    if (!skipOutside && !g.isMacro(word)?) {
+                        let key = Bytes.from(word)?;
+                        let number = match (g.outside.find(borrow key)) {
+                            Some(e) => g.outside.values[e],
+                            null => {
+                                let fresh = truncate<u32>(g.outside.count());
+                                g.outside.put(key, fresh)?;
+                                fresh
+                            },
+                        };
+                        g.outsideOf[current as usize].push(number)?;
+                    }
+                }
+            }
+            skipOutside = false;
+            continue;
+        }
+        match (g.definedNode(word)?) {
+            Some(n) => { g.referenced[n as usize] = true; }
+            null => {}
+        }
+    }
+    return Ok();
+}
+
+/// The indirect calls' edges, once every file has been read (ADR 0455 §2.2).
+fn resolveStackCalls(g: borrow mut StackGraph) -> Result<void, AllocError> {
+    for (k in 0..g.pending.length) {
+        let key = Bytes.from(g.pending[k].key.view())?;
+        let from = g.pending[k].from;
+        var targets = Vector<u32>.create();
+        let found = if (g.pending[k].dyn) g.slots.get(borrow key) else g.taken.get(borrow key);
+        match (found) {
+            Some(list) => {
+                for (t in list.view()) {
+                    targets.push(t)?;
+                }
+            }
+            null => {}
+        }
+        if (targets.length == 0) {
+            g.untargeted.push(from)?;
+        }
+        for (t in targets.view()) {
+            g.edges[from as usize].push(t)?;
+        }
+    }
+    return Ok();
+}
+
+/// One `.su` file: `<file>:<line>[:<column>]:<name>\t<bytes>\t<qualifiers>` per line, clang's and gcc's form. gcc's
+/// clones count as their function: a `.part` or `.cold` piece is called by it, so it adds; a specialised copy
+/// (`.constprop`, `.isra`) replaces it, so the larger is taken. A function in two units (a `static` one) takes its
+/// largest frame.
+fn readStackUsage(g: borrow mut StackGraph, text: Slice<u8>, directory: Slice<u8>) -> Result<void, AllocError> {
+    var at: usize = 0;
+    while (at < text.length) {
+        var end = at;
+        while (end < text.length && text[end] != '\n') {
+            end += 1;
+        }
+        let line = text[at..end];
+        at = end + 1;
+        var tab = line.length;
+        for (k in 0..line.length) {
+            if (line[k] == '\t') {
+                tab = k;
+                break;
+            }
+        }
+        if (tab == line.length) {
+            continue;
+        }
+        let location = line[..tab];
+        var colon = location.length;
+        var k = location.length;
+        while (k > 0) {
+            k -= 1;
+            if (location[k] == ':') {
+                colon = k;
+                break;
+            }
+        }
+        if (colon == location.length) {
+            continue;
+        }
+        let full = location[(colon + 1)..];
+        var dot = full.length;
+        for (d in 0..full.length) {
+            if (full[d] == '.') {
+                dot = d;
+                break;
+            }
+        }
+        let base = full[..dot];
+        let suffix = full[dot..];
+        var rest = tab + 1;
+        var bytes: u64 = 0;
+        while (rest < line.length && line[rest] >= '0' && line[rest] <= '9') {
+            bytes = bytes * 10 + (line[rest] - '0') as u64;
+            rest += 1;
+        }
+        while (rest < line.length && line[rest] == '\t') {
+            rest += 1;
+        }
+        let qualifiers = line[rest..];
+        let n = g.node(base)?;
+        let piece = containsBytes(suffix, ".part") || containsBytes(suffix, ".cold");
+        if (piece) {
+            g.extra[n as usize] += bytes;
+        } else if (bytes >= g.frames[n as usize]) {
+            g.frames[n as usize] = bytes;
+            // A place in the build's directory is shown from it: `ceesafe_rt_io.c:3678`.
+            let shown = location[..colon];
+            let inside = shown.length > directory.length + 1 && sameBytes(shown[..directory.length], directory) &&
+                shown[directory.length] == '/';
+            g.suPlaces[n as usize] = copyBytes(if (inside) shown[(directory.length + 1)..] else shown)?;
+        }
+        g.framed[n as usize] = true;
+        if (qualifiers.length >= 7 && sameText(qualifiers[..7], "dynamic") &&
+            !(qualifiers.length >= 15 && sameText(qualifiers[..15], "dynamic,bounded"))) {
+            g.dynamicFrames[n as usize] = true;
+        }
+    }
+    return Ok();
+}
+
+// ---- Paths ----
+
+/// The graph's strongly connected components, in reverse topological order (each after every one it reaches), by
+/// Tarjan's algorithm without recursion: the compiler's own graph is deep.
+struct StackComponents {
+    of: Vector<u32>;              // node → component
+    members: Vector<Vector<u32>>; // component → its nodes
+    cyclic: Vector<bool>;         // more than one node, or a node that calls itself
+}
+
+fn stackComponents(g: borrow StackGraph) -> Result<StackComponents, AllocError> {
+    let count = g.count();
+    var index = Vector<u32>.create();
+    var low = Vector<u32>.create();
+    var onStack = Vector<bool>.create();
+    var result = StackComponents {
+        of: Vector<u32>.create(),
+        members: Vector<Vector<u32>>.create(),
+        cyclic: Vector<bool>.create(),
+    };
+    for (_ in 0..count) {
+        index.push(none())?;
+        low.push(0)?;
+        onStack.push(false)?;
+        result.of.push(none())?;
+    }
+    var stack = Vector<u32>.create();
+    var calls = Vector<u32>.create();       // the call stack of the search: a node
+    var positions = Vector<usize>.create(); // and the next edge it looks at
+    var counter: u32 = 0;
+    for (root in 0..truncate<u32>(count)) {
+        if (index[root as usize] != none()) {
+            continue;
+        }
+        calls.push(root)?;
+        positions.push(0)?;
+        index[root as usize] = counter;
+        low[root as usize] = counter;
+        counter += 1;
+        stack.push(root)?;
+        onStack[root as usize] = true;
+        while (calls.length > 0) {
+            let v = calls[calls.length - 1];
+            let p = positions[positions.length - 1];
+            if (p < g.edges[v as usize].length) {
+                positions[positions.length - 1] = p + 1;
+                let w = g.edges[v as usize][p];
+                if (index[w as usize] == none()) {
+                    index[w as usize] = counter;
+                    low[w as usize] = counter;
+                    counter += 1;
+                    stack.push(w)?;
+                    onStack[w as usize] = true;
+                    calls.push(w)?;
+                    positions.push(0)?;
+                } else if (onStack[w as usize] && index[w as usize] < low[v as usize]) {
+                    low[v as usize] = index[w as usize];
+                }
+                continue;
+            }
+            let _ = calls.pop();
+            let _ = positions.pop();
+            if (calls.length > 0) {
+                let parent = calls[calls.length - 1];
+                if (low[v as usize] < low[parent as usize]) {
+                    low[parent as usize] = low[v as usize];
+                }
+            }
+            if (low[v as usize] == index[v as usize]) {
+                let component = truncate<u32>(result.members.length);
+                var members = Vector<u32>.create();
+                loop {
+                    let w = stack.pop()!;
+                    onStack[w as usize] = false;
+                    result.of[w as usize] = component;
+                    members.push(w)?;
+                    if (w == v) {
+                        break;
+                    }
+                }
+                var cyclic = members.length > 1;
+                if (!cyclic) {
+                    for (w in g.edges[v as usize].view()) {
+                        if (w == v) {
+                            cyclic = true;
+                        }
+                    }
+                }
+                result.members.push(members)?;
+                result.cyclic.push(cyclic)?;
+            }
+        }
+    }
+    return Ok(result);
+}
+
+/// For each component: the size of its deepest path (a cyclic component counts one round, each member once), the
+/// component that path goes on to, and whether a path from it reaches recursion.
+struct StackDepths {
+    best: Vector<u64>;
+    next: Vector<u32>;
+    recursive: Vector<bool>;
+    dynamicFrame: Vector<bool>; // the deepest path has a frame the compiler gave as dynamic
+}
+
+fn stackDepths(g: borrow StackGraph, s: borrow StackComponents) -> Result<StackDepths, AllocError> {
+    var d = StackDepths {
+        best: Vector<u64>.create(),
+        next: Vector<u32>.create(),
+        recursive: Vector<bool>.create(),
+        dynamicFrame: Vector<bool>.create(),
+    };
+    for (c in 0..s.members.length) {
+        var weight: u64 = 0;
+        var dynamic = false;
+        for (m in s.members[c].view()) {
+            weight += g.frameOf(m);
+            if (g.dynamicFrames[m as usize]) {
+                dynamic = true;
+            }
+        }
+        var best: u64 = 0;
+        var next = none();
+        var recursive = s.cyclic[c];
+        var nextDynamic = false;
+        for (m in s.members[c].view()) {
+            for (w in g.edges[m as usize].view()) {
+                let t = s.of[w as usize];
+                if (t as usize == c) {
+                    continue;
+                }
+                if (d.recursive[t as usize]) {
+                    recursive = true;
+                }
+                if (next == none() || d.best[t as usize] > best) {
+                    best = d.best[t as usize];
+                    next = t;
+                    nextDynamic = d.dynamicFrame[t as usize];
+                }
+            }
+        }
+        d.best.push(weight + best)?;
+        d.next.push(next)?;
+        d.recursive.push(recursive)?;
+        d.dynamicFrame.push(dynamic || nextDynamic)?;
+    }
+    return Ok(d);
+}
+
+// ---- The report ----
+
+fn rootMain() -> u32 => 0;
+fn rootEntry() -> u32 => 1;
+fn rootFromC() -> u32 => 2; // a function the C calls: a thread's entry, a callback, a task's poll
+
+/// Where the bound stops being one, counted over the functions the roots reach (ADR 0455 §2.2).
+struct StackOpen {
+    reached: Vector<bool>;
+    outsideCalls: Vector<u64>; // by outside name
+    calls: u64;
+    names: u64;
+    untargeted: u64;
+    dynamic: u64;
+}
+
+struct StackRoot {
+    node: u32;
+    kind: u32;
+    stack: u64; // 0: not known
+}
+
+/// What the report shows for a C function: its CeeSafe name and place when ceesafec wrote it, else its C name and
+/// the `.su` line's place. An async function's pieces (`ceeAR_ceeF_f`) and a closure (`ceeCB_ceeF_f_1`) are named by
+/// the function they belong to.
+fn stackShown(
+    g: borrow StackGraph,
+    table: borrow Vector<StackName>,
+    names: borrow Map<Bytes, u32>,
+    n: u32,
+    name: borrow mut Vector<u8>,
+    place: borrow mut Vector<u8>,
+) -> Result<void, AllocError> {
+    let c = g.names[n as usize].view();
+    let exact = Bytes.from(c)?;
+    match (names.find(borrow exact)) {
+        Some(k) => {
+            let at = names.values[k] as usize;
+            appendBytes(name, table[at].name.view())?;
+            return appendBytes(place, table[at].place.view());
+        }
+        null => {}
+    }
+    var inner: usize = 0;
+    for (k in 1..c.length) {
+        if (k + 3 <= c.length && sameText(c[k..(k + 3)], "cee") && c[k - 1] == '_') {
+            inner = k;
+            break;
+        }
+    }
+    if (inner > 0) {
+        var base = c[inner..];
+        let closure = sameText(c[..inner], "ceeCB_");
+        if (closure) {
+            var end = base.length;
+            while (end > 0 && base[end - 1] >= '0' && base[end - 1] <= '9') {
+                end -= 1;
+            }
+            if (end > 0 && end < base.length && base[end - 1] == '_') {
+                base = base[..(end - 1)];
+            }
+        }
+        let key = Bytes.from(base)?;
+        match (names.find(borrow key)) {
+            Some(k) => {
+                let at = names.values[k] as usize;
+                if (closure) {
+                    appendText(name, "a closure in ")?;
+                }
+                appendBytes(name, table[at].name.view())?;
+                if (!closure) {
+                    appendText(name, " (async, ")?;
+                    appendBytes(name, c[..(inner - 1)])?;
+                    appendText(name, ")")?;
+                }
+                return appendBytes(place, table[at].place.view());
+            }
+            null => {}
+        }
+    }
+    appendBytes(name, c)?;
+    return appendBytes(place, g.suPlaces[n as usize].view());
+}
+
+/// `1234567` as `1,234,567`.
+fn appendGrouped(out: borrow mut Vector<u8>, value: u64) -> Result<void, AllocError> {
+    var digits = Vector<u8>.create();
+    appendDecimal(mut digits, value)?;
+    for (k in 0..digits.length) {
+        if (k > 0 && (digits.length - k) % 3 == 0) {
+            out.push(',')?;
+        }
+        out.push(digits[k])?;
+    }
+    return Ok();
+}
+
+/// A stack's size: `8 MiB`, `512 KiB` or `1,000 bytes`.
+fn appendStackSize(out: borrow mut Vector<u8>, bytes: u64) -> Result<void, AllocError> {
+    if (bytes >= 1048576 && bytes % 1048576 == 0) {
+        appendDecimal(out, bytes / 1048576)?;
+        return appendText(out, " MiB");
+    }
+    if (bytes >= 1024 && bytes % 1024 == 0) {
+        appendDecimal(out, bytes / 1024)?;
+        return appendText(out, " KiB");
+    }
+    appendGrouped(out, bytes)?;
+    return appendText(out, " bytes");
+}
+
+/// `bytes` right-aligned in 10 columns, then the function's name and place.
+fn appendStackRow(
+    out: borrow mut Vector<u8>,
+    bytes: u64,
+    name: Slice<u8>,
+    place: Slice<u8>,
+    note: StringView,
+) -> Result<void, AllocError> {
+    var number = Vector<u8>.create();
+    appendGrouped(mut number, bytes)?;
+    var pad = number.length;
+    while (pad < 10) {
+        out.push(' ')?;
+        pad += 1;
+    }
+    appendBytes(out, number.view())?;
+    appendText(out, "  ")?;
+    appendBytes(out, name)?;
+    if (place.length > 0) {
+        var width = name.length;
+        while (width < 40) {
+            out.push(' ')?;
+            width += 1;
+        }
+        appendText(out, "  ")?;
+        appendBytes(out, place)?;
+    }
+    appendText(out, note)?;
+    return out.push('\n');
+}
+
+/// The nodes of a root's deepest path, in call order; a cyclic component's members follow one another.
+fn stackPath(s: borrow StackComponents, d: borrow StackDepths, root: u32) -> Result<Vector<u32>, AllocError> {
+    var path = Vector<u32>.create();
+    var c = s.of[root as usize];
+    var first = true;
+    while (c != none()) {
+        if (first) {
+            path.push(root)?;
+        }
+        for (m in s.members[c as usize].view()) {
+            if (!(first && m == root)) {
+                path.push(m)?;
+            }
+        }
+        first = false;
+        c = d.next[c as usize];
+    }
+    return Ok(path);
+}
+
+/// Every node `from` reaches, itself included.
+fn stackReach(
+    g: borrow StackGraph,
+    from: borrow Vector<u32>,
+    seen: borrow mut Vector<bool>,
+) -> Result<void, AllocError> {
+    var work = Vector<u32>.create();
+    for (f in from.view()) {
+        if (!seen[f as usize]) {
+            seen[f as usize] = true;
+            work.push(f)?;
+        }
+    }
+    loop {
+        let v = match (work.pop()) {
+            Some(v) => v,
+            null => { break; }
+        };
+        for (w in g.edges[v as usize].view()) {
+            if (!seen[w as usize]) {
+                seen[w as usize] = true;
+                work.push(w)?;
+            }
+        }
+    }
+    return Ok();
+}
+
+/// The `.su` files under `directory`, recursively.
+fn stackUsageFiles(directory: Slice<u8>, out: borrow mut Vector<Vector<u8>>) -> Result<void, AllocError> {
+    let text = match (StringView.fromUtf8(directory)) {
+        Some(t) => t,
+        null => { return Ok(); }
+    };
+    let names = match (Directory.list(text)) {
+        Ok(n) => n,
+        Err(_) => { return Ok(); }
+    };
+    for (k in 0..names.length) {
+        let name = names[k].view().bytes();
+        if (sameText(name, ".") || sameText(name, "..")) {
+            continue;
+        }
+        var path = copyBytes(directory)?;
+        if (path.length == 0 || path[path.length - 1] != '/') {
+            path.push('/')?;
+        }
+        appendBytes(mut path, name)?;
+        if (isDirectory(path.view())) {
+            stackUsageFiles(path.view(), out)?;
+        } else if (name.length > 3 && sameText(name[(name.length - 3)..], ".su")) {
+            out.push(path)?;
+        }
+    }
+    return Ok();
+}
+
+/// The report of a `stack` build (ADR 0455 §2): `texts` are the C it compiled, preprocessed; `directory` holds the
+/// `.su` files. Prints the report; returns 0, or 1 when `--limit` is passed or a file cannot be read.
+fn stackReport(
+    options: borrow StackOptions,
+    program: Slice<u8>,
+    compiler: Slice<u8>,
+    texts: borrow Vector<Vector<u8>>,
+    directory: Slice<u8>,
+) -> Result<i32, AllocError> {
+    var g = StackGraph.create();
+    for (t in texts.view()) {
+        readStackC(mut g, t.view(), true)?;
+    }
+    for (t in texts.view()) {
+        readStackC(mut g, t.view(), false)?;
+    }
+    resolveStackCalls(mut g)?;
+    var usage = Vector<Vector<u8>>.create();
+    stackUsageFiles(directory, mut usage)?;
+    usage.sortBy((a, b) => compareBytes(a.view(), b.view()));
+    if (usage.length == 0) {
+        Console.writeErrorLine(
+            "ceesafec stack: the C compiler wrote no frame sizes (-fstack-usage): use clang or gcc (--cc)",
+        );
+        return Ok(1);
+    }
+    for (path in usage.view()) {
+        match (StringView.fromUtf8(path.view())) {
+            Some(p) => {
+                match (readFile(p)) {
+                    Ok(t) => { readStackUsage(mut g, t.view(), directory)?; }
+                    Err(_) => {
+                        Console.writeError("ceesafec stack: cannot read ");
+                        Console.writeErrorLine(p);
+                        return Ok(1);
+                    }
+                }
+            }
+            null => {}
+        }
+    }
+    let components = stackComponents(g)?;
+    let depths = stackDepths(g, components)?;
+    var names = Map<Bytes, u32>.create();
+    for (k in 0..options.names.length) {
+        names.put(Bytes.from(options.names[k].c.view())?, truncate<u32>(k))?;
+    }
+    // The roots (§2.4): main, the --entry functions, then each function the C calls that nothing of the C reaches.
+    var roots = Vector<StackRoot>.create();
+    match (g.definedNode("main".bytes())?) {
+        Some(m) => { roots.push(StackRoot { node: m, kind: rootMain(), stack: options.mainStack })?; }
+        null => {}
+    }
+    for (entry in options.entries.view()) {
+        var found = g.definedNode(entry.view())?;
+        if (found == null) {
+            for (k in 0..options.names.length) {
+                if (sameBytes(options.names[k].name.view(), entry.view())) {
+                    found = g.definedNode(options.names[k].c.view())?;
+                    if (found != null) {
+                        break;
+                    }
+                }
+            }
+        }
+        match (found) {
+            Some(n) => { roots.push(StackRoot { node: n, kind: rootEntry(), stack: options.mainStack })?; }
+            null => {
+                var message = copyBytes("ceesafec stack: --entry: no function '".bytes())?;
+                appendBytes(mut message, entry.view())?;
+                appendText(mut message, "' in the program's C")?;
+                Console.writeErrorLine(StringView.fromUtf8(message.view())!);
+                return Ok(2);
+            }
+        }
+    }
+    var seen = Vector<bool>.create();
+    for (_ in 0..g.count()) {
+        seen.push(false)?;
+    }
+    var from = Vector<u32>.create();
+    for (r in roots.view()) {
+        from.push(r.node)?;
+    }
+    stackReach(g, from, mut seen)?;
+    var taken = Vector<bool>.create();
+    for (_ in 0..g.count()) {
+        taken.push(false)?;
+    }
+    for (list in g.taken.values.view()) {
+        for (n in list.view()) {
+            taken[n as usize] = true;
+        }
+    }
+    var fromC = Vector<u32>.create();
+    for (n in 0..truncate<u32>(g.count())) {
+        if (g.defined[n as usize] && !seen[n as usize] && (g.referenced[n as usize] || taken[n as usize])) {
+            fromC.push(n)?;
+        }
+    }
+    fromC.sortBy((a, b) => {
+        let da = depths.best[components.of[a as usize] as usize];
+        let db = depths.best[components.of[b as usize] as usize];
+        return if (da > db) -1 else if (da < db) 1 else compareBytes(
+            g.names[a as usize].view(),
+            g.names[b as usize].view(),
+        );
+    });
+    for (n in fromC.view()) {
+        roots.push(StackRoot { node: n, kind: rootFromC(), stack: threadStackBytes() })?;
+    }
+    // What the program can run: what the roots reach. The rest of the C (the runtime's functions the program does not
+    // use, which the link leaves out) is not reported.
+    var open = StackOpen {
+        reached: Vector<bool>.create(),
+        outsideCalls: Vector<u64>.create(),
+        calls: 0,
+        names: 0,
+        untargeted: 0,
+        dynamic: 0,
+    };
+    for (_ in 0..g.count()) {
+        open.reached.push(false)?;
+    }
+    var all = Vector<u32>.create();
+    for (r in roots.view()) {
+        all.push(r.node)?;
+    }
+    stackReach(g, all, mut open.reached)?;
+    for (_ in 0..g.outside.count()) {
+        open.outsideCalls.push(0)?;
+    }
+    for (n in 0..g.count()) {
+        if (!open.reached[n]) {
+            continue;
+        }
+        for (o in g.outsideOf[n].view()) {
+            if (open.outsideCalls[o as usize] == 0) {
+                open.names += 1;
+            }
+            open.outsideCalls[o as usize] += 1;
+            open.calls += 1;
+        }
+        if (g.dynamicFrames[n]) {
+            open.dynamic += 1;
+        }
+    }
+    for (u in g.untargeted.view()) {
+        if (open.reached[u as usize]) {
+            open.untargeted += 1;
+        }
+    }
+    // The largest frames, by size then name.
+    var framed = Vector<u32>.create();
+    for (n in 0..truncate<u32>(g.count())) {
+        if (g.framed[n as usize] && open.reached[n as usize]) {
+            framed.push(n)?;
+        }
+    }
+    framed.sortBy((a, b) => {
+        let fa = g.frameOf(a);
+        let fb = g.frameOf(b);
+        return if (fa > fb) -1 else if (fa < fb) 1 else compareBytes(
+            g.names[a as usize].view(),
+            g.names[b as usize].view(),
+        );
+    });
+    var status: i32 = 0;
+    var problems = Vector<u8>.create();
+    for (r in roots.view()) {
+        let c = components.of[r.node as usize];
+        let bytes = depths.best[c as usize];
+        var name = Vector<u8>.create();
+        var place = Vector<u8>.create();
+        stackShown(g, options.names, names, r.node, mut name, mut place)?;
+        if (options.limitGiven && options.limit > 0 && (bytes > options.limit || depths.recursive[c as usize])) {
+            status = 1;
+            appendText(mut problems, "error: the deepest path from ")?;
+            appendBytes(mut problems, name.view())?;
+            if (depths.recursive[c as usize]) {
+                appendText(mut problems, " reaches recursion, whose depth is not known")?;
+            } else {
+                appendText(mut problems, " takes ")?;
+                appendGrouped(mut problems, bytes)?;
+                appendText(mut problems, " bytes")?;
+            }
+            appendText(mut problems, ", past --limit ")?;
+            appendGrouped(mut problems, options.limit)?;
+            appendText(mut problems, "\n")?;
+        } else if (!options.limitGiven && r.stack > 0 && bytes > r.stack) {
+            appendText(mut problems, "warning: the deepest path from ")?;
+            appendBytes(mut problems, name.view())?;
+            appendText(mut problems, " takes ")?;
+            appendGrouped(mut problems, bytes)?;
+            appendText(mut problems, " bytes, more than its stack of ")?;
+            appendStackSize(mut problems, r.stack)?;
+            appendText(mut problems, " (an upper bound: see the path)\n")?;
+        }
+    }
+    var out = Vector<u8>.create();
+    if (options.json) {
+        stackJson(mut out, options, g, components, depths, names, roots, framed, open, program)?;
+    } else {
+        stackText(mut out, options, g, components, depths, names, roots, framed, open, program, compiler)?;
+        appendBytes(mut out, problems.view())?;
+    }
+    Console.writeBytes(out.view());
+    if (options.json && problems.length > 0) {
+        Console.writeError(StringView.fromUtf8(problems.view())!);
+    }
+    return Ok(status);
+}
+
+fn stackText(
+    out: borrow mut Vector<u8>,
+    options: borrow StackOptions,
+    g: borrow StackGraph,
+    components: borrow StackComponents,
+    depths: borrow StackDepths,
+    names: borrow Map<Bytes, u32>,
+    roots: borrow Vector<StackRoot>,
+    framed: borrow Vector<u32>,
+    open: borrow StackOpen,
+    program: Slice<u8>,
+    compiler: Slice<u8>,
+) -> Result<void, AllocError> {
+    var defined: u64 = 0;
+    for (n in 0..g.count()) {
+        if (g.defined[n] && open.reached[n]) {
+            defined += 1;
+        }
+    }
+    appendText(out, "ceesafec stack: ")?;
+    appendBytes(out, program)?;
+    appendText(out, " (")?;
+    appendBytes(out, compiler)?;
+    appendText(out, "), ")?;
+    appendGrouped(out, defined)?;
+    appendText(out, " functions it can reach, ")?;
+    appendGrouped(out, framed.length as u64)?;
+    appendText(out, " with a frame\n\nlargest frames\n")?;
+    var shown: u32 = 0;
+    for (n in framed.view()) {
+        if (shown >= options.top) {
+            break;
+        }
+        shown += 1;
+        var name = Vector<u8>.create();
+        var place = Vector<u8>.create();
+        stackShown(g, options.names, names, n, mut name, mut place)?;
+        appendStackRow(
+            out,
+            g.frameOf(n),
+            name.view(),
+            place.view(),
+            if (g.dynamicFrames[n as usize]) "  (dynamic)" else "",
+        )?;
+    }
+    var others: u32 = 0;
+    var listed: u32 = 0;
+    for (r in roots.view()) {
+        let c = components.of[r.node as usize];
+        let bytes = depths.best[c as usize];
+        if (r.kind == rootFromC()) {
+            others += 1;
+            if (others == 1) {
+                appendText(
+                    out,
+                    "\nfunctions the C calls (a thread's entry, a callback, a task's poll), on a stack of at least ",
+                )?;
+                appendStackSize(out, threadStackBytes())?;
+                appendText(out, ": deepest paths\n")?;
+            }
+            if (listed < options.top) {
+                listed += 1;
+                var name = Vector<u8>.create();
+                var place = Vector<u8>.create();
+                stackShown(g, options.names, names, r.node, mut name, mut place)?;
+                appendStackRow(
+                    out,
+                    bytes,
+                    name.view(),
+                    place.view(),
+                    if (depths.recursive[c as usize]) "  (reaches recursion)" else "",
+                )?;
+            }
+            continue;
+        }
+        var title = Vector<u8>.create();
+        var unused = Vector<u8>.create();
+        stackShown(g, options.names, names, r.node, mut title, mut unused)?;
+        appendText(out, "\ndeepest path from ")?;
+        appendBytes(out, title.view())?;
+        appendText(out, ": ")?;
+        appendGrouped(out, bytes)?;
+        appendText(out, " bytes (an upper bound")?;
+        if (depths.recursive[c as usize]) {
+            appendText(out, ", for one round of each recursion")?;
+        }
+        appendText(out, ")")?;
+        if (r.stack > 0) {
+            appendText(out, ", of a stack of ")?;
+            appendStackSize(out, r.stack)?;
+        }
+        appendText(out, "\n")?;
+        let path = stackPath(components, depths, r.node)?;
+        var k: usize = 0;
+        while (k < path.length) {
+            let component = components.of[path[k] as usize];
+            var end = k;
+            while (end < path.length && components.of[path[end] as usize] == component) {
+                end += 1;
+            }
+            if (!components.cyclic[component as usize] || end - k <= 4) {
+                for (j in k..end) {
+                    let n = path[j];
+                    var name = Vector<u8>.create();
+                    var place = Vector<u8>.create();
+                    stackShown(g, options.names, names, n, mut name, mut place)?;
+                    let cyclic = components.cyclic[component as usize];
+                    appendStackRow(out, g.frameOf(n), name.view(), place.view(), if (cyclic) "  (recursion)" else "")?;
+                }
+                k = end;
+                continue;
+            }
+            // A recursion of many functions: the one the path enters, then the largest frames, then the rest counted.
+            var members = Vector<u32>.create();
+            for (j in (k + 1)..end) {
+                members.push(path[j])?;
+            }
+            members.sortBy((a, b) => {
+                let fa = g.frameOf(a);
+                let fb = g.frameOf(b);
+                return if (fa > fb) -1 else if (fa < fb) 1 else compareBytes(
+                    g.names[a as usize].view(),
+                    g.names[b as usize].view(),
+                );
+            });
+            var rest: u64 = 0;
+            var restBytes: u64 = 0;
+            for (j in 0..(members.length + 1)) {
+                let n = if (j == 0) path[k] else members[j - 1];
+                if (j <= 3) {
+                    var name = Vector<u8>.create();
+                    var place = Vector<u8>.create();
+                    stackShown(g, options.names, names, n, mut name, mut place)?;
+                    appendStackRow(out, g.frameOf(n), name.view(), place.view(), "  (recursion)")?;
+                } else {
+                    rest += 1;
+                    restBytes += g.frameOf(n);
+                }
+            }
+            var summary = copyBytes("… and ".bytes())?;
+            appendGrouped(mut summary, rest)?;
+            appendText(mut summary, " more functions of this recursion (--format json lists them)")?;
+            appendStackRow(out, restBytes, summary.view(), "".bytes(), "")?;
+            k = end;
+        }
+    }
+    if (others > listed) {
+        appendText(out, "  … and ")?;
+        appendGrouped(out, (others - listed) as u64)?;
+        appendText(out, " more (--top, --format json)\n")?;
+    }
+    // Where the bound stops being one (§2.2).
+    appendText(out, "\nopen ends: ")?;
+    appendGrouped(out, open.calls)?;
+    appendText(out, " calls of ")?;
+    appendGrouped(out, open.names)?;
+    appendText(out, " functions outside the program's C (a C library's, or through a C pointer), counted 0")?;
+    var outside = Vector<usize>.create();
+    for (k in 0..open.outsideCalls.length) {
+        if (open.outsideCalls[k] > 0) {
+            outside.push(k)?;
+        }
+    }
+    outside.sortBy((a, b) => {
+        let ca = open.outsideCalls[a];
+        let cb = open.outsideCalls[b];
+        return if (ca > cb) -1 else if (ca < cb) 1 else compareBytes(
+            g.outside.keys[a].data.view(),
+            g.outside.keys[b].data.view(),
+        );
+    });
+    for (k in 0..outside.length) {
+        if (k >= 5) {
+            appendText(out, ", …")?;
+            break;
+        }
+        appendText(out, if (k == 0) ": " else ", ")?;
+        appendBytes(out, g.outside.keys[outside[k]].data.view())?;
+    }
+    appendText(out, "; ")?;
+    appendGrouped(out, open.untargeted)?;
+    appendText(out, " indirect calls that reach no function the C takes; ")?;
+    appendGrouped(out, open.dynamic)?;
+    appendText(out, " frames the C compiler gave as dynamic\n")?;
+    return Ok();
+}
+
+fn stackJsonNode(
+    json: borrow mut JsonWriter,
+    options: borrow StackOptions,
+    g: borrow StackGraph,
+    names: borrow Map<Bytes, u32>,
+    n: u32,
+) -> Result<void, AllocError> {
+    var name = Vector<u8>.create();
+    var place = Vector<u8>.create();
+    stackShown(g, options.names, names, n, mut name, mut place)?;
+    json.name("c")?;
+    json.stringBytes(g.names[n as usize].view())?;
+    json.name("name")?;
+    json.stringBytes(name.view())?;
+    json.name("place")?;
+    json.stringBytes(place.view())?;
+    json.name("bytes")?;
+    json.number(truncate<i64>(g.frameOf(n)))?;
+    json.name("dynamic")?;
+    return json.boolean(g.dynamicFrames[n as usize]);
+}
+
+fn stackJson(
+    out: borrow mut Vector<u8>,
+    options: borrow StackOptions,
+    g: borrow StackGraph,
+    components: borrow StackComponents,
+    depths: borrow StackDepths,
+    names: borrow Map<Bytes, u32>,
+    roots: borrow Vector<StackRoot>,
+    framed: borrow Vector<u32>,
+    open: borrow StackOpen,
+    program: Slice<u8>,
+) -> Result<void, AllocError> {
+    var json = JsonWriter.create();
+    json.startObject()?;
+    json.name("version")?;
+    json.number(1)?;
+    json.name("ceesafec")?;
+    json.string(compilerBanner())?;
+    json.name("program")?;
+    json.stringBytes(program)?;
+    json.name("frames")?;
+    json.startArray()?;
+    for (n in framed.view()) {
+        json.startObject()?;
+        stackJsonNode(mut json, options, g, names, n)?;
+        json.endObject()?;
+    }
+    json.endArray()?;
+    json.name("roots")?;
+    json.startArray()?;
+    for (r in roots.view()) {
+        let c = components.of[r.node as usize];
+        json.startObject()?;
+        json.name("kind")?;
+        json.string(if (r.kind == rootMain()) "main" else if (r.kind == rootEntry()) "entry" else "c")?;
+        json.name("function")?;
+        json.startObject()?;
+        stackJsonNode(mut json, options, g, names, r.node)?;
+        json.endObject()?;
+        json.name("stack")?;
+        if (r.stack > 0) {
+            json.number(truncate<i64>(r.stack))?;
+        } else {
+            json.nothing()?;
+        }
+        json.name("bytes")?;
+        json.number(truncate<i64>(depths.best[c as usize]))?;
+        json.name("recursive")?;
+        json.boolean(depths.recursive[c as usize])?;
+        json.name("path")?;
+        json.startArray()?;
+        let path = stackPath(components, depths, r.node)?;
+        for (n in path.view()) {
+            json.startObject()?;
+            stackJsonNode(mut json, options, g, names, n)?;
+            json.name("recursion")?;
+            json.boolean(components.cyclic[components.of[n as usize] as usize])?;
+            json.endObject()?;
+        }
+        json.endArray()?;
+        json.endObject()?;
+    }
+    json.endArray()?;
+    json.name("openEnds")?;
+    json.startObject()?;
+    json.name("outside")?;
+    json.startArray()?;
+    for (k in 0..open.outsideCalls.length) {
+        if (open.outsideCalls[k] == 0) {
+            continue;
+        }
+        json.startObject()?;
+        json.name("name")?;
+        json.stringBytes(g.outside.keys[k].data.view())?;
+        json.name("calls")?;
+        json.number(truncate<i64>(open.outsideCalls[k]))?;
+        json.endObject()?;
+    }
+    json.endArray()?;
+    json.name("untargetedCalls")?;
+    json.number(truncate<i64>(open.untargeted))?;
+    json.name("dynamicFrames")?;
+    json.number(truncate<i64>(open.dynamic))?;
+    json.endObject()?;
+    json.name("cycles")?;
+    json.startArray()?;
+    for (c in 0..components.members.length) {
+        if (!components.cyclic[c] || !open.reached[components.members[c][0] as usize]) {
+            continue;
+        }
+        json.startArray()?;
+        for (m in components.members[c].view()) {
+            json.stringBytes(g.names[m as usize].view())?;
+        }
+        json.endArray()?;
+    }
+    json.endArray()?;
+    json.endObject()?;
+    appendBytes(out, json.out.view())?;
+    return out.push('\n');
+}
+
+/// The C name, CeeSafe name and place of each function NIR has: what the report shows (ADR 0455 §2.3).
+fn stackNames(
+    c: borrow Checker,
+    n: borrow NirProgram,
+    sources: borrow Vector<SourceText>,
+) -> Result<Vector<StackName>, AllocError> {
+    var names = Vector<StackName>.create();
+    for (f in n.functions.view()) {
+        var cName = Vector<u8>.create();
+        appendNirFunctionName(c, n, mut cName, f.source, f.variant)?;
+        let h = borrow c.hir.functions[f.source as usize];
+        var name = Vector<u8>.create();
+        var named = f.source;
+        if (h.isClosure && h.writtenIn != none()) {
+            appendText(mut name, "a closure in ")?;
+            named = h.writtenIn;
+        }
+        let shown = borrow c.hir.functions[named as usize];
+        if (shown.owner != none()) {
+            appendBytes(mut name, c.typeName(shown.owner))?;
+            name.push('.')?;
+        }
+        appendBytes(mut name, c.name(shown.name))?;
+        var place = Vector<u8>.create();
+        let file = h.file as usize;
+        if (file < sources.length) {
+            appendBytes(mut place, sources[file].shownPath())?;
+            place.push(':')?;
+            let position = sources[file].position(functionNameStart(c, f.source) as usize);
+            appendDecimal(mut place, position.line as u64)?;
+        }
+        names.push(StackName { c: cName, name: name, place: place })?;
+    }
+    return Ok(names);
+}

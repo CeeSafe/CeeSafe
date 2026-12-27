@@ -25,7 +25,7 @@ allowed or not, and the list below is normative.
 | Threads, `Send`/`Sync` | later | via `cosmo_thread_*` only [PA impl 4] | kernel threads via KThread wrapper (C7) | no |
 | Async (`async fn`, `Async`; type-system.md §40) | yes (L1 A1–A2; `Async.runWorkers`, ADR 0038) | planned (L1 A4) | the freestanding executor over the kernel's hooks (ADR 0039) | the executor over the environment's hooks, §4.2 (ADR 0039) |
 | Native stack value limit | 64 KiB | 64 KiB | **512 B** per value; **2 KiB per frame** (CosmoOS `-Wframe-larger-than=2048`, error) [KA impl 21] | configurable |
-| Whole-call-chain stack budget | — | — | report + error against **16 KiB** (shared with IRQs) [KA §8] | configurable |
+| Whole-call-chain stack budget | report (`ceesafec stack`, tooling.md §15) | report | report + error against **16 KiB** (shared with IRQs) [KA §8]: `ceesafec stack`'s default `--limit` (ADR 0455) | report, `--limit` |
 | Scratch regions | reserved VM | reserved VM via `mmap` | fixed per-thread buffer, explicit checks | fixed buffer |
 | Panic | stderr + `abort()` | stderr + `abort()` via libc | CosmoOS `panic()` | user-provided `ceesafe_panic` |
 | Context effects (`@context`, `@effects`, `sleep`/`alloc`) | checked | checked | checked | checked (C7a, type-system §32: obligations arise only where declared) |
@@ -160,7 +160,7 @@ profile runtime.
 | Checked arithmetic | `static inline` in `rt.h`, no libcalls | same |
 | Allocation | none (allocators are library types over externs) | `kmalloc/kfree`, `kmem_cache_*`, … via bindings |
 | Source locations | static `const` tables | same (in `.rodata`; no relocations beyond the allowed set) |
-| Stack metadata | `-fstack-usage` output parsed by `ceesafec` | call-graph depth check against 16 KiB |
+| Stack metadata | `-fstack-usage` output parsed by `ceesafec stack` (tooling.md §15, ADR 0455) | call-graph depth check against 16 KiB (`stack --kernel cosmoos`) |
 
 The core runtime is ~300 lines of header plus a few C functions. It has **no global
 mutable state** (so no TLS or per-CPU questions) and **no constructors**.

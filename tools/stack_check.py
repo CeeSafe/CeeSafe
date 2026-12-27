@@ -1,0 +1,325 @@
+#!/usr/bin/env python3
+"""`ceesafec stack` (ADR 0455; spec/tooling.md §15).
+
+1. Frames: a program whose functions hold arrays of known sizes. The frames `stack --format json` gives for them are
+   the ones the C compiler gives when this script compiles `build --emit c`'s C itself with `-c -O2 -fstack-usage`
+   and reads the `.su` files: two readings made apart.
+2. Paths: main's deepest path goes through outer, middle and inner in that order, takes at least their three frames,
+   and is the sum of its steps' frames. A call through `dyn Shape` reaches the larger of two impls; a call of a
+   function value reaches the larger of the two functions taken as one; with closure specialisation off, a call of a
+   closure reaches it. A recursion is reported as one, and a path through it says so.
+3. The text form names the functions by their CeeSafe names and lines.
+4. Statuses: --limit below the path (1, with the error), above it (0), past a recursion (1); --entry of a name that is
+   not there (2); --emit c (2); --emit obj, which links nothing, with --entry outer (0, outer's path).
+
+usage: python3 tools/stack_check.py --compiler out/ceesafec [--cc clang]
+"""
+import argparse
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+PROGRAM = """\
+interface Shape {
+    fn area(borrow this, n: u64) -> u64;
+}
+
+struct Small {
+    side: u64;
+}
+
+struct Large {
+    side: u64;
+}
+
+impl Shape for Small {
+    fn area(borrow this, n: u64) -> u64 {
+        var cells = [0u64; 100];
+        cells[truncate<usize>(n % 100)] = this.side;
+        return cells[truncate<usize>((n * 7) % 100)];
+    }
+}
+
+impl Shape for Large {
+    fn area(borrow this, n: u64) -> u64 {
+        var cells = [0u64; 3000];
+        cells[truncate<usize>(n % 3000)] = this.side;
+        return cells[truncate<usize>((n * 7) % 3000)];
+    }
+}
+
+@outOfLine
+fn inner(n: u64) -> u64 {
+    var cells = [0u64; 1500];
+    cells[truncate<usize>(n % 1500)] = n;
+    return cells[truncate<usize>((n * 3) % 1500)];
+}
+
+@outOfLine
+fn middle(n: u64) -> u64 {
+    var cells = [0u64; 1000];
+    cells[truncate<usize>(n % 1000)] = inner(n + 1);
+    return cells[truncate<usize>((n * 5) % 1000)];
+}
+
+@outOfLine
+fn outer(n: u64) -> u64 {
+    var cells = [0u64; 2000];
+    cells[truncate<usize>(n % 2000)] = middle(n + 1);
+    return cells[truncate<usize>((n * 11) % 2000)];
+}
+
+@outOfLine
+fn light(n: u64) -> u64 {
+    var cells = [0u64; 50];
+    cells[truncate<usize>(n % 50)] = n;
+    return cells[truncate<usize>((n * 3) % 50)];
+}
+
+@outOfLine
+fn heavy(n: u64) -> u64 {
+    var cells = [0u64; 2500];
+    cells[truncate<usize>(n % 2500)] = n;
+    return cells[truncate<usize>((n * 3) % 2500)];
+}
+
+@outOfLine
+fn apply(f: fn(u64) -> u64, n: u64) -> u64 => f(n);
+
+@outOfLine
+fn total(shapes: borrow Vector<Box<dyn Shape>>, n: u64) -> u64 {
+    var sum: u64 = 0;
+    for (s in shapes.view()) {
+        sum += s.area(n);
+    }
+    return sum;
+}
+
+@outOfLine
+fn countIf(values: Slice<u64>, keep: borrow fn(u64) -> bool) -> u64 {
+    var count: u64 = 0;
+    for (v in values) {
+        if (keep(v)) {
+            count += 1;
+        }
+    }
+    return count;
+}
+
+@outOfLine
+fn down(n: u64) -> u64 => if (n == 0) 0 else up(n - 1) + 1;
+
+@outOfLine
+fn up(n: u64) -> u64 => if (n == 0) 0 else down(n - 1) + 2;
+
+fn main() {
+    let n = Process.argumentCount() as u64;
+    var shapes = Vector<Box<dyn Shape>>.create();
+    let a: Box<dyn Shape> = Box.create(Small { side: n })!;
+    let b: Box<dyn Shape> = Box.create(Large { side: n + 1 })!;
+    shapes.push(a)!;
+    shapes.push(b)!;
+    var f: fn(u64) -> u64 = light;
+    if (n > 5) {
+        f = heavy;
+    }
+    let limit = n + 2;
+    let values = [1u64, 2, 3, 4, 5];
+    let kept = countIf(values[..], (v) => {
+        var cells = [0u64; 1200];
+        cells[truncate<usize>(v % 1200)] = v;
+        return cells[truncate<usize>((v * 3) % 1200)] > limit;
+    });
+    let o = outer(n);
+    let t = total(shapes, n);
+    let p = apply(f, n);
+    let r = down(n * 3);
+    Console.writeLine($"{o} {t} {p} {kept} {r}");
+}
+"""
+
+
+def run(argv, cwd):
+    return subprocess.run(argv, cwd=cwd, capture_output=True, text=True)
+
+
+def su_frames(directory):
+    """Every `.su` line under `directory`: function name → the largest frame."""
+    frames = {}
+    for root, _, files in os.walk(directory):
+        for name in files:
+            if not name.endswith(".su"):
+                continue
+            with open(os.path.join(root, name)) as f:
+                for line in f:
+                    parts = line.rstrip("\n").split("\t")
+                    if len(parts) < 2:
+                        continue
+                    function = parts[0].rsplit(":", 1)[-1].split(".")[0]
+                    frames[function] = max(frames.get(function, 0), int(parts[1]))
+    return frames
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--compiler", required=True)
+    parser.add_argument("--cc", default=os.environ.get("CC", "cc"))
+    args = parser.parse_args()
+    compiler = os.path.abspath(args.compiler)
+    problems = []
+    work = tempfile.mkdtemp(prefix="stack-check-")
+    try:
+        source = os.path.join(work, "frames.cee")
+        with open(source, "w") as f:
+            f.write(PROGRAM)
+
+        def stack(*extra):
+            return run([compiler, "stack", source, "--cc", args.cc, "--no-closure-specialisation", *extra], work)
+
+        p = stack("--format", "json")
+        if p.returncode != 0:
+            print(f"stack_check: stack failed ({p.returncode}): {p.stderr[-2000:]}")
+            return 1
+        report = json.loads(p.stdout)
+        frames = {f["c"]: f for f in report["frames"]}
+        names = {f["name"]: f for f in report["frames"]}
+
+        # 1. The frames, against the C compiler's own reading of build --emit c's C.
+        c_dir = os.path.join(work, "c")
+        e = run([compiler, "build", source, "--emit", "c", "-o", c_dir, "--no-closure-specialisation"], work)
+        if e.returncode != 0:
+            problems.append(f"build --emit c failed: {e.stderr[-500:]}")
+        else:
+            flags = ["-std=c11", "-O2", "-ffp-contract=off", "-fno-math-errno", "-I", c_dir, "-fstack-usage", "-c"]
+            for name in sorted(os.listdir(c_dir)):
+                if name.endswith(".c"):
+                    path = os.path.join(c_dir, name)
+                    c = run([args.cc, *flags, path, "-o", path + ".o"], c_dir)
+                    if c.returncode != 0:
+                        problems.append(f"{args.cc} -c {name}: {c.stderr[-300:]}")
+            oracle = su_frames(c_dir)
+            for function in ["inner", "middle", "outer", "light", "heavy", "apply", "total", "countIf"]:
+                c_name = f"ceeF_{function}"
+                if c_name not in frames:
+                    problems.append(f"frames: {c_name} is not among the frames main reaches")
+                elif frames[c_name]["bytes"] != oracle.get(c_name):
+                    problems.append(f"frames: {c_name} is {frames[c_name]['bytes']} bytes; "
+                                    f"the C compiler's own .su says {oracle.get(c_name)}")
+            for size, function in [(1500 * 8, "inner"), (1000 * 8, "middle"), (2000 * 8, "outer"),
+                                   (2500 * 8, "heavy")]:
+                got = frames.get(f"ceeF_{function}", {}).get("bytes", 0)
+                if got < size:
+                    problems.append(f"frames: {function} holds {size} bytes of array, its frame is {got}")
+
+        # 2. Paths.
+        main_root = next((r for r in report["roots"] if r["kind"] == "main"), None)
+        if main_root is None:
+            problems.append("roots: no main")
+        else:
+            path = [step["c"] for step in main_root["path"]]
+            order = [c for c in path if c in ("ceeF_outer", "ceeF_middle", "ceeF_inner")]
+            if path[:2] != ["main", "ceeF_main"]:
+                problems.append(f"main's path starts {path[:3]}, not with C's main and then main")
+            total = sum(step["bytes"] for step in main_root["path"])
+            if not main_root["recursive"]:
+                problems.append("main calls down, which calls up: its path should be said to reach recursion")
+            if total != main_root["bytes"]:
+                problems.append(f"main's path is {main_root['bytes']} bytes, its steps' frames add to {total}")
+            if main_root["stack"] != 8 * 1024 * 1024:
+                problems.append(f"main's stack is {main_root['stack']}, not 8 MiB")
+
+        def entry_path(function):
+            q = stack("--format", "json", "--entry", function)
+            if q.returncode != 0:
+                problems.append(f"--entry {function}: status {q.returncode}: {q.stderr[-300:]}")
+                return [], {}
+            doc = json.loads(q.stdout)
+            root = next((r for r in doc["roots"] if r["kind"] == "entry"), None)
+            if root is None:
+                problems.append(f"--entry {function}: no entry root")
+                return [], {}
+            return [step["name"] for step in root["path"]], root
+
+        steps, _ = entry_path("outer")
+        if steps[:3] != ["outer", "middle", "inner"]:
+            problems.append(f"outer's deepest path is {steps[:4]}, not outer, middle, inner")
+        steps, _ = entry_path("total")
+        if "Large.area" not in steps or "Small.area" in steps:
+            problems.append(f"total's deepest path through dyn Shape is {steps[:5]}: it should reach Large.area")
+        steps, _ = entry_path("apply")
+        if steps[:2] != ["apply", "heavy"]:
+            problems.append(f"apply's deepest path through fn(u64) -> u64 is {steps[:3]}: it should reach heavy")
+        steps, _ = entry_path("countIf")
+        if len(steps) < 2 or steps[1] != "a closure in main":
+            problems.append(f"countIf's deepest path through its closure is {steps[:3]}: it should reach the closure")
+        steps, root = entry_path("down")
+        if not root or not root.get("recursive"):
+            problems.append("down and up call each other: the path from down should reach recursion")
+        if not any(sorted(cycle) == ["ceeF_down", "ceeF_up"] for cycle in report["cycles"]):
+            problems.append(f"cycles: {report['cycles']} has no [ceeF_down, ceeF_up]")
+
+        # 3. The text form.
+        t = stack("--top", "5")
+        if t.returncode != 0:
+            problems.append(f"stack (text): status {t.returncode}")
+        else:
+            if not re.search(r"^\s+[\d,]+  outer\s+frames\.cee:\d+$", t.stdout, re.M):
+                problems.append("the text form does not show outer with its place among the largest frames:\n"
+                                + t.stdout[:1500])
+            if "deepest path from main: " not in t.stdout or "open ends: " not in t.stdout:
+                problems.append("the text form has no deepest path from main, or no open ends")
+
+        # 4. Statuses, on the program without its recursive call: a recursion is past any limit.
+        flat = os.path.join(work, "flat.cee")
+        with open(flat, "w") as f:
+            f.write(PROGRAM.replace("    let r = down(n * 3);\n", "    let r: u64 = 0;\n"))
+
+        def flat_stack(*extra):
+            return run([compiler, "stack", flat, "--cc", args.cc, "--no-closure-specialisation", *extra], work)
+
+        d = flat_stack("--format", "json")
+        flat_main = next((r for r in json.loads(d.stdout)["roots"] if r["kind"] == "main"), None) \
+            if d.returncode == 0 else None
+        if flat_main is None or flat_main["recursive"]:
+            problems.append(f"the program without down: no main, or main still reaches recursion ({d.returncode})")
+        else:
+            depth = flat_main["bytes"]
+            low = flat_stack("--limit", str(depth - 1))
+            if low.returncode != 1 or "past --limit" not in low.stdout:
+                problems.append(f"--limit {depth - 1}: status {low.returncode}, {low.stdout[-300:]!r}")
+            high = flat_stack("--limit", str(depth + 1))
+            if high.returncode != 0:
+                problems.append(f"--limit {depth + 1}: status {high.returncode}, {high.stdout[-300:]!r}")
+        recursive = stack("--entry", "down", "--limit", "1000000000")
+        if recursive.returncode != 1 or "reaches recursion" not in recursive.stdout:
+            problems.append(f"--entry down --limit: status {recursive.returncode}: a recursion is past any limit")
+        missing = stack("--entry", "nothingCalledThis")
+        if missing.returncode != 2:
+            problems.append(f"--entry of no function: status {missing.returncode}, not 2")
+        c_out = stack("--emit", "c")
+        if c_out.returncode != 2:
+            problems.append(f"--emit c: status {c_out.returncode}, not 2")
+        obj = stack("--emit", "obj", "--entry", "outer", "--format", "json")
+        if obj.returncode != 0:
+            problems.append(f"--emit obj --entry outer: status {obj.returncode}: {obj.stderr[-300:]}")
+        else:
+            entry = next((r for r in json.loads(obj.stdout)["roots"] if r["kind"] == "entry"), None)
+            steps = [s["name"] for s in entry["path"]] if entry else []
+            if steps[:3] != ["outer", "middle", "inner"]:
+                problems.append(f"--emit obj --entry outer: the path is {steps[:4]}")
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    for problem in problems:
+        print(f"stack_check: {problem}")
+    if problems:
+        return 1
+    print("stack_check: frames, paths, the text form and the statuses agree")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

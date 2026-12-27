@@ -30,7 +30,7 @@
   properties, the freestanding checks;
 - CeeSafe's specification and guide (tools/spec_check.py, tools/guide_check.py), the book (tools/book_check.py,
   Decision 0011), the debugger scripts, the MCP server's name lookup (tools/mcp_api_check.py) and its
-  package source (tools/mcp_package_check.py), `ceesafec audit` (tools/audit_check.py, ADR 0434), its tests and documentation tools (tools/mcp_test_check.py), and each
+  package source (tools/mcp_package_check.py), `ceesafec audit` (tools/audit_check.py, ADR 0434), `ceesafec stack` (tools/stack_check.py, ADR 0455), its tests and documentation tools (tools/mcp_test_check.py), and each
   kind of fix of tooling.md §5.2 (tools/fix_kinds_check.py), and `@neverPanics` against the programs that panic
   (tools/never_panics_check.py, ADR 0439), random programs whose removed checks must not be able to fail
   (tools/facts_fuzz.py, ADR 0441), calls accepted by random `requires` run with the clauses checked
@@ -289,6 +289,7 @@ def main():
             ("trust count", py + [f"{HERE}/trust_count.py", "--check"]),  # spec/threat-model.md §3.1
             ("runtime panics", py + [f"{HERE}/runtime_panics_check.py"]),  # ADR 0439 §2.4
             ("audit", py + [f"{HERE}/audit_check.py", "--compiler", cee]),  # ADR 0434
+            ("stack", py + [f"{HERE}/stack_check.py", "--compiler", cee]),  # ADR 0455
             ("fix paths", py + [f"{HERE}/fix_paths_check.py", "--compiler", cee]),
             ("collections", py + [f"{HERE}/collection_properties.py", "--compiler", cee, "--sweep"]),
             ("freestanding", py + [f"{HERE}/freestanding_check.py", "--compiler", cee, "--corpus", corpus]),

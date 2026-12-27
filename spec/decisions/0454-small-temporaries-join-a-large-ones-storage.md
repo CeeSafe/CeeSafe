@@ -4,7 +4,8 @@
   the recommended answer to each question of §7. It was written at the owner's "Go ahead and write ADR 0454", before
   anything was built.
   **Amended**, 2026-12-27 (§9), at the owner's "Go ahead", after MurshiSoft's measurement of the build in §8 found
-  `ErpApp_close` larger than before. The amendment is proposed for the owner's review; it is built, and not released.
+  `ErpApp_close` larger than before. The owner accepted it, as built and measured in §9.4: "Yes, I accept ADR 0454
+  with the §9 amendment". It is not released.
   It comes from MurshiSoft's measurements of 0.95.126, relayed by the CeeUI session. It extends ADR 0450 and
   ADR 0452. ADR 0452 §7 kept the 1 KiB threshold on the owner's answer to its question 2; this ADR asks for a
   narrower change than lowering it (§7, question 1).

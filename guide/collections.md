@@ -462,7 +462,8 @@ ada
 alan
 ```
 
-- **Keys.** A key type implements `HashKey`; lib/std does for integers, `bool`, `String` and `Vector<u8>`.
+- **Keys.** A key type implements `HashKey`; lib/std does for integers, `bool`, `String`, `Vector<u8>` and an array
+  of keys, `[u8; 16]` or `[[u32; 2]; 4]`, each element in order (`OrderKey` the same, element by element).
 - **The hash.** It is keyed by a random value chosen once per process, so a client cannot send keys that all collide.
 - **Order.** Iteration follows insertion, so a program's output never depends on the hash. A removal moves the last
   entry into the removed one's place.

@@ -102,7 +102,7 @@ means that the compiler reports that diagnostic at the derive's name.
 | A field or payload of type | `Equal` | `HashKey` | `OrderKey` |
 |---|---|---|---|
 | `i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64`, `usize` | yes | yes | yes |
-| `isize` | yes | `N0268`: the library has no `HashKey` for `isize` | yes |
+| `isize` | yes | yes | yes |
 | `bool` | yes | yes | yes: `false` comes before `true` |
 | `f32`, `f64` | yes, by the IEEE rule, so a NaN is not equal to itself | `N0268` | `N0268` |
 | an enum whose variants have no payloads, without any derive of its own | yes | yes: its variant's index is hashed | yes: its variant's index is compared |
@@ -111,7 +111,7 @@ means that the compiler reports that diagnostic at the derive's name.
 | `String` | yes: the same text | yes | yes: by its bytes, and a prefix comes first |
 | `Vector<u8>` | yes: the same length and bytes | yes | yes: by its bytes, and a prefix comes first |
 | `Vector<T>` for any other `T` that has `==` | yes: the same length and equal elements in order | `N0268` | `N0268` |
-| an array `[T; N]` of a `T` that has `==` | yes: equal elements in order | `N0268` | `N0268` |
+| an array `[T; N]` of a `T` that has `==` | yes: equal elements in order | yes when `T` is a `HashKey`: each element in order | yes when `T` is an `OrderKey`: element by element, the first that differs deciding |
 | `StringView` (the struct then has a region parameter, [10.3](./ch10-03-regions)) | yes: the same text | `N0268` | `N0268` |
 | `Slice<r, T>` of a `T` that has `==` | yes: the same length and equal elements in order | `N0268` | `N0268` |
 | an optional `T?` of a `T` that has `==` | yes: two `null`s are equal, and two values are compared | `N0268` | `N0268` |

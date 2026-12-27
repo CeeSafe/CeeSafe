@@ -25,10 +25,11 @@ A package can state the oldest compiler it builds with, as `ceesafec = ">=0.42.0
 compiler then refuses it with a message that names the version it needs.
 [Dependencies and the lock file](./ch07-04-dependencies) covers that line.
 
-## Releases 0.25.0 to 0.95.129
+## Releases 0.25.0 to 0.95.130
 
 | Release | Date | Added | Sections |
 |---|---|---|---|
+| 0.95.130 | 2026-12-27 | On macOS, a secure text field now tells an accessibility client that its selected range cannot be set (ADR 0451 §7). Nothing else changes for programs. | — |
 | 0.95.129 | 2026-12-27 | Temporaries of more than 64 bytes now join the stack of a large temporary that is never in use at the same time, where they had a slot each: a function that drops many values of different sizes in turn, as a list of screens does, needs stack for about its largest one (ADR 0454; `--no-shared-temporaries` gives each its own). | — |
 | 0.95.128 | 2026-12-27 | On Windows, a window shows its program's own icon in its title bar, the taskbar and Alt+Tab: the first icon group in the `.exe`, which is the one Explorer shows for the file. A program without one keeps the system's generic icon (ADR 0453). `ceesafec` does not put an icon in the `.exe` itself; a resource compiler or `UpdateResourceW` does. | — |
 | 0.95.127 | 2026-12-27 | A window takes a screen reader's writes into a text field: `Window.takeAccessWrite` gives the next one (the whole value, a selection, or text put in place of the selection, for the node the write names) and `accessWriteText` its text; the program applies it and gives its nodes again. On macOS so far; the other systems give no write (ADR 0451). `setReturnKey`, `announce`, `setBackWanted` and `takeAccessAction` are declared without effect, as §26.13 lists them, so a function declared `@effects()` can call them. | — |

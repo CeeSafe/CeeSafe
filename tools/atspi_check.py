@@ -4,7 +4,8 @@
 A CeeSafe program opens a real window and gives it one element of each role; this script reads the application from
 the accessibility bus with pyatspi (Orca's library), from another process as a reader does: its frame, each element's
 role, name and states, a field's text and caret, a slider's value, the actions; then it asks for a press and a focus
-through AT-SPI and checks that the program took them (Window.takeAccessAction). With --ping it waits past the
+through AT-SPI and checks that the program took them (Window.takeAccessAction). A second window (window_check's write
+check) takes what a reader writes into its fields (ADR 0451, Window.takeAccessWrite). With --ping it waits past the
 registry's 30 s ping and checks the application is still listed (an unanswered ping hides it).
 
     python3 tools/atspi_check.py --compiler out/ceesafec [--ping]
@@ -257,6 +258,68 @@ def check_tree(exe, expect):
         program.communicate(timeout=10)
 
 
+# A reader's writes into window_check's WRITES window, in a process of its own, since pyatspi reads the desktop when it
+# starts. The window takes nothing for its first six seconds, so eight writes are kept and more are refused; text put
+# at a place, or taken away, is two (a selection and an insert), kept together or not at all.
+WRITER = r"""
+import time
+import pyatspi
+frame = None
+for _ in range(20):
+    for a in pyatspi.Registry.getDesktop(0):
+        for f in (a or []):
+            if f is not None and f.name == "write check":
+                frame = f
+    if frame is not None and frame.childCount == 4:
+        break
+    time.sleep(0.2)
+name, off, go, pin = [frame.getChildAtIndex(k) for k in range(4)]
+print("interfaces", *["EditableText" in pyatspi.listInterfaces(e) for e in (name, off, go, pin)])
+text, edit = name.queryText(), name.queryEditableText()
+print("disabled", off.queryEditableText().setTextContents("no"), off.queryText().setCaretOffset(0))
+print("too long", edit.setTextContents("x" * 65537))
+print("value", edit.setTextContents("a\u00e9\u20ac\U0001f600!"))
+print("caret", text.setCaretOffset(3), text.setCaretOffset(5), text.setCaretOffset(6), text.setCaretOffset(-2))
+print("selection", text.setSelection(0, 1, 3), text.setSelection(0, 3, 1), text.setSelection(1, 1, 3), text.removeSelection(0))
+print("insert", edit.insertText(2, "\u00e9!?", 2))
+print("room for one", edit.deleteText(1, 3), pin.queryText().setSelection(0, 0, 2))
+print("ninth", text.setCaretOffset(0), edit.setTextContents("9"))
+print("clipboard", edit.cutText(0, 1), edit.pasteText(0))
+time.sleep(7)
+print("delete", edit.deleteText(1, 3))
+print("add", text.addSelection(0, 2))
+print("end", text.setCaretOffset(-1))
+print("secure value", pin.queryEditableText().setTextContents("4321"))
+"""
+WRITER_EXPECTED = ["interfaces True True False True", "disabled False False", "too long False", "value True",
+                   "caret True True False False", "selection True True False False", "insert True", "room for one False True",
+                   "ninth False False", "clipboard False False", "delete True", "add True", "end True",
+                   "secure value True"]
+# The field's value is "aé€😀b": its characters start at bytes 0, 1, 3, 6 and 10, and it ends at 11.
+WRITTEN_EXPECTED = ["text []", "wrote 21 value 0 0 11 [aé€😀!]", "wrote 21 select 6 6 0 []",
+                    "wrote 21 select 11 11 0 []", "wrote 21 select 6 1 0 []", "wrote 21 select 1 6 0 []",
+                    "wrote 21 select 3 3 0 []", "wrote 21 insert 0 0 3 [é!]", "wrote 24 select 6 0 0 []",
+                    "wrote 21 select 6 1 0 []", "wrote 21 insert 0 0 0 []", "wrote 21 select 3 0 0 []",
+                    "wrote 21 select 11 11 0 []", "wrote 24 value 0 0 4 [4321]"]
+
+
+def check_writes(compiler, work, expect):
+    """ADR 0451: what a reader writes into the fields arrives in Window.takeAccessWrite."""
+    import window_check
+    writes = window_check.build_package(compiler, window_check.WRITES, window_check.WRITES_C, work, "write_check")
+    program = subprocess.Popen([writes, "late"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+    time.sleep(1.0)
+    try:
+        writer = subprocess.run([sys.executable, "-c", WRITER], capture_output=True, text=True, timeout=60)
+        out, err = program.communicate(timeout=60)
+    finally:
+        program.kill()
+    said = [l for l in writer.stdout.splitlines()]
+    expect("a reader's writes, as it is answered", said == WRITER_EXPECTED, f"{said} {writer.stderr[-800:]}")
+    expect("a reader's writes, as the program takes them", out.splitlines() == WRITTEN_EXPECTED,
+           f"{out.splitlines()} {err[-800:]}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--compiler", required=True)
@@ -381,6 +444,7 @@ def main():
     expect("the program took the focus and the press", asked == ["asked 5 focus", "asked 2 press"], asked)
     expect("accessActive once asked", "active true" in out.splitlines(), out.splitlines()[:4])
     check_tree(exe, expect)
+    check_writes(os.path.abspath(args.compiler), work, expect)
     return report(problems, checks)
 
 

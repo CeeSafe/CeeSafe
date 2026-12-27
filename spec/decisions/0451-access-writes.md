@@ -8,7 +8,8 @@
 - Scope: `lib/std/window.cee` (`WindowAccessWriteKind`, `WindowAccessWrite`, two methods of `Window`),
   `runtime/hosted/ceesafe_rt_window.c`, type-system.md §26.13, `spec/api/std.md` (generated),
   `tools/window_check.py`. No compiler change, no change to the language.
-- Step 1 of §4, the API and macOS, is built with this ADR (§7). Windows, Linux and Android are the steps left.
+- Step 1 of §4, the API and macOS, is built with this ADR (§7). Steps 2 to 4, Windows, Linux with FreeBSD, and
+  Android, followed on 2026-12-27 (§8 to §10).
 
 ## 1. Context
 
@@ -65,7 +66,7 @@ match (window.takeAccessWrite()) {                // what the reader wrote, one 
 
 ### 2.3 What the runtime does
 
-- **It converts.** The system's offsets (UTF-16 units on macOS and Windows, characters on Linux and Android)
+- **It converts.** The system's offsets (UTF-16 units on macOS and Android, characters on Linux)
   become bytes of the element's value in the current list; the system's text becomes UTF-8.
 - **It keeps 8 writes not taken**, and a text of 65,536 bytes at most. A write that finds no room, a longer text, a
   text for which there is no memory, and a write to an element that is not in the list, is no field or is disabled,
@@ -183,3 +184,64 @@ on the first responder, which the keyboard's text already goes through (ADR 0157
   (whether VoiceOver sets a range as its cursor moves in a field) is to be heard before the step is called done
   for readers; for testing tools it is.
 - **The interpreter** has no window, as before: `takeAccessWrite` is null there.
+
+## 8. Step 2 as implemented: Windows
+
+- **`IValueProvider::SetValue`** of a `TextField` queues a `Value`, and `IsReadOnly` is false unless the field is
+  disabled. UI Automation calls it on a thread of its own, so the write is kept beside the providers, under their
+  lock, and the window's pump queues it; the count of writes not taken covers both places, so the ninth is refused
+  at once.
+- **The client is told**: `UIA_E_ELEMENTNOTENABLED` for a disabled field, `E_INVALIDARG` for a text over 65,536
+  bytes, `UIA_E_INVALIDOPERATION` for an element that is no field and for a write that finds no room.
+- **No text pattern**, which §4 left to this step. `ITextProvider` is a text model: ranges that move by character,
+  word, line and page, compare, find text, and give their attributes and rectangles, over a text the runtime has as
+  one string without its layout (§2.4). A provider that did only `Select` would tell a reader that the field can be
+  read by lines and words, and answer wrongly. So on Windows a reader sets a field's whole text, and does not set its
+  selection or replace a part of it. A pattern of its own is another record's decision, and would first serve
+  reading: NVDA reads the characters the caret passes through it.
+- **Checked** (`tools/window_check.py --display` on Windows 11 x64): a UI Automation client in another process sets
+  values with characters of one to four bytes, an empty one and one of 65,536 bytes, which arrive; a text of
+  65,537 bytes, one to a disabled field and the ninth write not taken are refused.
+
+## 9. Step 3 as implemented: Linux and FreeBSD
+
+- **`Text`**: `SetCaretOffset`, `SetSelection` (of selection 0, the one there is), `AddSelection` and
+  `RemoveSelection` queue a `Selection`. The caret is at the end asked and the anchor at the start; -1 is the
+  text's end. An offset outside the text answers false.
+- **`EditableText`**, which a field's `GetInterfaces` now names: `SetTextContents` queues a `Value`. `InsertText`
+  and `DeleteText` name a place of their own, so each is two writes, a `Selection` and then an `Insert`, queued
+  together or not at all.
+- **`CutText`, `PasteText` and `CopyText`** need the clipboard, which is not a reader's through the runtime (§2.4):
+  the first two answer false, and the last, which answers nothing in AT-SPI, is an unknown method.
+- **A secure field** takes a selection here: the list's value, which the program has masked, is what `Text` gives a
+  reader to count in. An offset is into that value, as everywhere.
+- **Every write is answered as it went**: false for a disabled field, a text too long and a ninth write. All of it
+  runs on the program's first thread, from the pump.
+- **Checked** (`tools/atspi_check.py` on Debian 13 under Xvfb, with at-spi2-core 2.56): each call above through
+  pyatspi in another process, with characters of one to four bytes, and what the program then takes.
+- **Found on the way**: `waitFrame` counted its next tick from when the last one was due, not from when it
+  returned. Every early return moved that a tick further ahead, so a window whose events came faster than 60 a second
+  (a reader's questions here, on every system a waker) stood still afterwards, up to a tick for each. The tick is now
+  counted from the return, as §26.13 says it is (`tools/window_check.py`, item 20).
+
+## 10. Step 4 as implemented: Android
+
+- **`ACTION_SET_TEXT`** of a `TextField`'s node queues a `Value` and **`ACTION_SET_SELECTION`** a `Selection`, its
+  end the caret. A disabled field does not name the two actions. Without a start and an end, `ACTION_SET_SELECTION`
+  takes the selection away, as Android defines it. Offsets are UTF-16 units; one inside a pair is at the
+  character's start, and one past the text is refused.
+- **The node gives its selection** (`setTextSelection`), from the list's `caret` and `anchor`, so that a service
+  knows what it replaces.
+- **An `Insert` is never asked.** §1's table named `ACTION_PASTE` and `ACTION_CUT` for it: both are the clipboard's,
+  and the node does not offer them (§2.4). A service sets the whole text.
+- **Across threads**: the view's method runs on the activity's thread and answers whether the write is kept; the
+  program's pump queues it. What is not taken when the window closes is dropped.
+- **Checked** on the emulator (Android API 37) with a `UiAutomation` client in another process: values with
+  characters of one to four bytes, forward and backward selections, an offset inside a pair; refused: a disabled
+  field, a button, an offset past the text, a text of 65,537 bytes and the ninth write. No tool in the repository
+  repeats this.
+
+## 11. Not tried on any system
+
+A reader or a voice control that writes by itself: VoiceOver, Voice Control, Narrator, NVDA, Orca, TalkBack and Voice
+Access. What was tried is each system's API, by a client that asks what they would ask.

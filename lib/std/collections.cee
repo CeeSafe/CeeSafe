@@ -248,14 +248,21 @@ impl HashKey<TypeId> for TypeId {
 impl<T: HashKey<T>, const N: usize> HashKey<[T; N]> for [T; N] {
     @neverPanics
     fn hash(borrow this, h: borrow mut Hasher) {
-        for (k in 0..N) {
-            this[k].hash(h);
+        let elements = this[..];
+        for (k in 0..elements.length) {
+            elements[k].hash(h);
         }
     }
     @neverPanics
     fn sameAs(borrow this, other: borrow [T; N]) -> bool {
-        for (k in 0..N) {
-            if (!this[k].sameAs(borrow other[k])) {
+        // As slices, whose lengths are compared, so that each index is shown in range (@neverPanics).
+        let a = this[..];
+        let b = other[..];
+        if (a.length != b.length) {
+            return false;
+        }
+        for (k in 0..a.length) {
+            if (!a[k].sameAs(borrow b[k])) {
                 return false;
             }
         }

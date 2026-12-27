@@ -1,7 +1,9 @@
 # ADR 0455 — A report of frame sizes and the deepest call path: `ceesafec stack`
 
-- Status: **Proposed**, 2026-12-27, at the owner's "Go ahead" to the recommendation that followed the assurance
-  roadmap's review: "an ADR for a report of real frame sizes and the deepest call path". Nothing is built.
+- Status: **Accepted**, 2026-12-27, by the owner: "Yes, I accept ADR 0455 with those answers", to the proposal and
+  the recommended answer to each question of §7. It was written at the owner's "Go ahead" to the recommendation that
+  followed the assurance roadmap's review, "an ADR for a report of real frame sizes and the deepest call path",
+  before anything was built.
 - It was first offered on 2026-12-26 with ADR 0450, at MurshiSoft's request, relayed by the session "CeeUI SwiftUI
   compatibility upgrade plan" (its G7). It also delivers what `profiles.md` §1 and §3.3 promise the `cosmoos-kernel`
   profile and never built: "`-fstack-usage` output parsed by `ceesafec`", "call-graph depth check against 16 KiB".
@@ -242,3 +244,70 @@ Recommended: accept §2 as written, and answer:
 5. **Which build.** Should the report always measure an optimised build, or the one its options name (`-O2` by
    default, `-g -O0` with `-g`)? Recommended: the one its options name, as `build` would make it, so the report is
    about the build that will actually be run. A `-g` report says it is of an unoptimised build.
+
+## 8. As built (2026-12-27)
+
+`ceesafec stack` is `src/tooling/stack_report.cee`, wired through `src/main.cee` (the command and its options),
+`src/host/build.cee` (the compile and the report) and the C backend (`src/backend/c_body.cee`, the comments).
+`tooling.md` §15 describes it, §12.1 lists its options, and the book's appendix E and the guide's command table
+name it. Where it differs from §2, or settles what §2 left open:
+
+1. **The calls are read from the C after the C compiler's preprocessor** (`-E -P -C`, with the build's flags).
+   §2.2 has the calls come from ceesafec, which emitted them. Reading the C ceesafec wrote gives exactly that, plus
+   the runtime's C, the C files of packages and every helper the backend writes, which NIR does not have. The first
+   version read the raw text. On the compiler itself it took the Windows branches of the runtime's `#if` for calls,
+   and gave roots such as `cee_wsa_start` that no macOS build compiles. The preprocessor removes them, and `-C` keeps
+   ceesafec's comments.
+2. **Indirect calls are marked by comments in a `stack` build only**: `/*cee:dyn <dyn type> <slot>*/`,
+   `/*cee:fn <type>*/`, `/*cee:closure <type>*/`, and `/*cee:addr <type>*/` before a function whose address is taken
+   as a value. A dyn call reaches the entries of that slot in every table of the dyn type (`ceeDT_…` initialisers); a
+   function or closure call reaches every function whose address is taken with the same C type. The comments change
+   no code: `build` writes none, and emit-c's 47 snapshots are unchanged.
+3. **Each C file is compiled apart**, as §2.1 says. One reason found while building it: clang, given several files in
+   one compile-and-link command, writes a single `.su` file that the last one overwrites. gcc names one per file.
+4. **The report counts what the roots reach.** The runtime's functions that the program does not use, which the link
+   leaves out, otherwise led the largest frames of a 30-line program.
+5. **Roots.** "A window's or a callback's entry" (§2.4) is found, not listed: a function whose address the C uses
+   other than to call it, and that no other root reaches, is a root on a CeeSafe thread's stack. That covers thread
+   entries, callbacks and the executor's polls. On the compiler itself it finds 156, led by the closures that
+   `Thread.both` runs for `test --jobs` and `build --split`. `--entry` takes a CeeSafe name too (`Screen.close`).
+6. **The main thread's stack is 8 MiB on every hosted system.** §2.4 said Windows' is the linker's 1 MiB. ceesafec
+   links a Windows program with `/STACK:8388608` (`tooling.md` §8.3), so it is 8 MiB there too. The program's own
+   `getrlimit` is not asked: the report describes the program, not the shell it was built in.
+7. **`--emit obj` and `lib` are measured too**, without a link. That is how a kernel module or a library is built, so
+   §7's answer to question 2 needs it. `--emit c` is a usage error.
+8. **Question 2, as built.** `stack --kernel cosmoos` has a `--limit` of 16 KiB unless one is given, and
+   `--limit 0` checks nothing. `ceesafec build --kernel cosmoos` does not run the check yet. It would need CosmoOS's
+   own kernel code measured first: a recursion anywhere in a module would fail every build, and CosmoOS's ports
+   have not been run through `stack`.
+9. **A recursion of many functions** is printed as the one the path enters, its three largest frames, and one line
+   for the rest. The compiler's checker is one recursion of 360 functions.
+10. **Not built: the MCP tool `ceesafe_stack`** (§2.1). Every tool of the MCP server today interprets code or reads
+    source, and none starts a program. This one would be the first to run the C compiler, from a package's
+    directory, which lib/std's `Process.capture` cannot set. That is the owner's to decide.
+11. **Not built: the place of each call** (§2.3's `calls at src/app.cee:840`). The C has no CeeSafe line at a call
+    unless it is built with `--line-directives`. A path names each function's own line instead.
+
+### 8.1 What was run (2026-12-27, macOS arm64, Apple clang 21)
+
+- `tools/stack_check.py` (in the contract suite as `stack`) passes with clang and with gcc 16. It checks:
+  - the frames of eight functions against the script's own compile of `build --emit c`'s C with `-fstack-usage`;
+  - `main`'s path, as the sum of its steps;
+  - a `dyn Shape` call reaching the larger impl, a function value reaching the larger of two functions, and a
+    closure reached with closure specialisation off;
+  - a recursion of two functions, the text form, `--limit` both ways, `--entry` of no function (2), `--emit c` (2),
+    and `--emit obj` with `--entry`.
+- `cli_check.py` passes with `stack` among its commands: 65 options against the help texts and §12.1.
+- `book_appendix_check.py` passes (appendix E).
+- emit-c is 47 of 47.
+- **On the compiler itself**, `ceesafec stack` takes 108 s.
+  - Its frames are the ones ADR 0454 §8 measured by hand: `checkProgramWith` 26,896, `compileInMemoryFrom` 22,736,
+    `checkInPackage` 20,960.
+  - The largest frame is `packageCheckCommand`'s, 73,840 bytes.
+  - The deepest path from `main` is 335,152 bytes, an upper bound counting the checker's recursion once. It goes
+    through `checkProgramWith` and that recursion to `descriptorBytes` (65,696 bytes: the 64 KiB read buffer of
+    `src/host/embedding.cee`, on the stack).
+- **A freestanding object**, built with `--kernel cosmoos --emit obj` and two `--entry` functions: one path of
+  24,352 bytes is past the 16 KiB limit, so the status is 1 and the error names it; the other passes.
+- **Not run:** MurshiSoft's application, which is the session's own to run; Linux and Windows, on GitHub CI; and
+  CosmoOS's kernel code.

@@ -50,7 +50,9 @@ Conditions that are not memory errors have a defined result instead of undefined
 - **That it never panics.** A checked program may stop at any of the conditions above. The compiler removes a check
   only where it proves the condition cannot occur (`ownership.md` §5).
 - **That the stack suffices.** A hosted program that overflows its stack is stopped by the guard page, not by a
-  check (`ownership.md` §0).
+  check (`ownership.md` §0). `ceesafec stack` (`tooling.md` §15, ADR 0455) reports the C compiler's frame sizes and
+  each root's deepest call path, an upper bound that stops at C the program does not define and at recursion: a
+  report to read, and with `--limit` a check, not a guarantee.
 - **That nothing leaks.** A leak is memory-safe (`ownership.md` §0).
 - **That it runs in constant time.** No rule speaks of timing or of any other side channel.
 - **Anything about C.** The effect check "proves nothing about C code" (`type-system.md` §32.4), and neither does

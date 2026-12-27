@@ -44,6 +44,7 @@ ceesafec <command> [options] <file.cee>... [<file.c>...] [-- <program arguments>
 | `ceesafec doc` | Writes a Markdown page of the public items and their documentation comments. | [3.4](./ch03-04-comments), [14.2](./ch14-02-publishing) |
 | `ceesafec cbind` | Writes an `extern "C"` block for a C header, from clang's syntax tree. | [20.2](./ch20-02-calling-c) |
 | `ceesafec audit` | Lists the trusted code the package and its dependencies bring: `unsafe`, C, linked libraries. | this appendix |
+| `ceesafec stack` | Builds the package and prints its largest frames and each root's deepest call path against its stack. | this appendix |
 | `ceesafec parse` | Lexes and parses the files and reports syntax errors only. | this appendix |
 | `ceesafec agents` | Writes or refreshes the package's instruction files for AI coding agents. | this appendix |
 | `ceesafec lsp` | Serves the Language Server Protocol on standard input and output, for an editor. | this appendix |
@@ -305,6 +306,24 @@ type-check, but a syntax error stops the command.
 | `--write` | `<file>` | Writes a summary for the package to commit, without versions and commits. | off |
 | `--check` | `<file>` | Exits with status 1, and prints the lines that differ, if the file is no longer the summary. | off |
 | `--offline` | none | Fetches nothing: a locked package that is missing is an error. | off |
+
+## `ceesafec stack`
+
+`ceesafec stack [options] [file...]` builds the package, or the files, as `ceesafec build` does and with its
+options, then prints the largest stack frames and each root's deepest call path, and removes what it built. The
+frame sizes are the C compiler's own (`-fstack-usage`), so the C compiler must be clang or gcc. A root is `main`, a
+function given with `--entry`, or a function the C calls, such as a thread's entry. A path's size is an upper bound
+for that compiler and those flags, except where it calls into C that the program does not define. A path that
+reaches recursion says so, since its depth is not known. With `--emit obj` or `lib` nothing is linked, so a kernel
+module or a library is measured from its `--entry` functions. With `--kernel cosmoos` the stack is 16 KiB and a
+deeper path is an error.
+
+| Option | Argument | What it does | Default |
+|---|---|---|---|
+| `--top` | `<n>` | Lists n of the largest frames, and n of the functions the C calls. | 10 |
+| `--entry` | `<function>` | Adds a root, named by its CeeSafe name (`Screen.close`) or its C name. May be repeated. | none |
+| `--limit` | `<bytes>` | Exits with status 1 if a root's deepest path takes more, or reaches recursion. `0` checks nothing. | none; 16 KiB with `--kernel cosmoos` |
+| `--format` | `text` or `json` | Prints the report as text, or as one JSON document with every frame and path. | `text` |
 
 ## `ceesafec cbind`
 

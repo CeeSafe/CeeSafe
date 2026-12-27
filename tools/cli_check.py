@@ -33,11 +33,11 @@ import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OPTION = r"--?[A-Za-z][A-Za-z0-9-]*"
-COMMANDS = ["parse", "check", "build", "run", "fix", "test"]
+COMMANDS = ["parse", "check", "build", "run", "fix", "test", "stack"]
 # A value each option that takes one accepts, so that the reader goes on to the next word.
 VALUES = {"--target": "macos", "--arch": "arm64", "--emit": "exe", "-o": "x", "--exports-header": "x.h", "--cc": "cc", "--cflag": "-O1", "--ld": "ld",
           "--ar": "ar", "--program": "p", "--profile": "hosted", "--kernel": "cosmoos", "--filter": "x",
-          "--jobs": "2", "--timeout": "5", "--sweep": "alloc", "--format": "text", "--ceesafe-harness": "h.cee",
+          "--jobs": "2", "--timeout": "5", "--top": "3", "--limit": "1000", "--entry": "main", "--sweep": "alloc", "--format": "text", "--ceesafe-harness": "h.cee",
           "--package": "p", "--diagnostics-format": "text", "--sign": "-"}
 REPORT = re.compile(r"ceesafe alloc: attempts=(\d+) live=(\d+)")
 
@@ -105,7 +105,7 @@ def nothing_to_work_on(compiler, work, problems):
     write(os.path.join(missing, "src", "main.cee"), "fn main() {\n}\n")
     file_commands = ["parse", "check", "check --all", "check --package x", "check --whole-program", "build",
                      "run --interp", "test", "test --list", "fix", "fmt", "fmt --check", "doc", "doc --missing",
-                     "audit"]
+                     "audit", "stack"]
     cases = []
     if manifest_above(os.path.realpath(empty)):
         problems.append(f"a ceesafe.toml lies above the temporary directory {empty}: the first case cannot be run")

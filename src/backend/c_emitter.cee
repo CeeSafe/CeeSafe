@@ -28,6 +28,7 @@ struct InPlacePair {
 struct CEmitter {
     split: bool;
     lineDirectives: bool;
+    stackMarks: bool; // `ceesafec stack`: the comments its call graph reads (ADR 0455)
     programName: Vector<u8>;
     exportsHeader: Vector<u8>;
     trial: bool;
@@ -85,6 +86,7 @@ struct CEmitter {
     fn create(trial: bool) -> CEmitter => CEmitter {
         split: false,
         lineDirectives: false,
+        stackMarks: false,
         programName: Vector<u8>.create(),
         exportsHeader: Vector<u8>.create(),
         trial: trial,

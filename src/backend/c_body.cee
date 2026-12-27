@@ -2155,6 +2155,14 @@ fn appendRvalue(
             if (function.isDynMethod) {
                 // A call through a dyn value's table (§37.3): the receiver's entry, with its data as `this`.
                 let receiver = operandText(e, c, n, sources, f, n.at(arguments, 0))?;
+                if (e.stackMarks) {
+                    // ADR 0455 §2.2: the table's type and slot, which say what the call can reach.
+                    appendText(out, "/*cee:dyn ")?;
+                    appendCTypeName(c, out, n.operandTypes[n.at(arguments, 0) as usize])?;
+                    out.push(' ')?;
+                    appendDecimal(out, function.dynSlot as u64)?;
+                    appendText(out, "*/")?;
+                }
                 appendBytes(out, receiver.view())?;
                 appendText(out, ".vt->m")?;
                 appendDecimal(out, function.dynSlot as u64)?;
@@ -2332,6 +2340,11 @@ fn appendRvalue(
                 return appendText(out, "0"); // an async closure runs only through its frame (c-backend.md §3a)
             }
             if (c.types.is(t, TypeKind.Function) || c.types.is(t, TypeKind.Closure)) {
+                if (e.stackMarks) {
+                    appendText(out, "/*cee:addr ")?; // ADR 0455 §2.2: what a call of this type can reach
+                    appendCTypeName(c, out, t)?;
+                    appendText(out, "*/")?;
+                }
                 return appendCFunctionName(c, out, function); // a function value (§36.1) or a closure's code (§36.2)
             }
             if (isExternFunction(c, function)) {
@@ -2974,6 +2987,11 @@ fn appendBuiltinRvalue(
     }
     if (b == bfCallFunction()) {
         let callee = operandText(e, c, n, sources, f, n.at(arguments, 0))?;
+        if (e.stackMarks) {
+            appendText(out, "/*cee:fn ")?; // ADR 0455 §2.2: the function type, which says what the call can reach
+            appendCTypeName(c, out, argumentType(n, arguments, 0))?;
+            appendText(out, "*/")?;
+        }
         appendBytes(out, callee.view())?;
         out.push('(')?;
         appendOperandList(e, c, n, sources, f, out, arguments, 1)?;
@@ -2982,6 +3000,11 @@ fn appendBuiltinRvalue(
     if (b == bfCallClosure()) {
         // A closure call passes the closure itself as the environment (§36.2).
         let closure = operandText(e, c, n, sources, f, n.at(arguments, 0))?;
+        if (e.stackMarks) {
+            appendText(out, "/*cee:closure ")?; // ADR 0455 §2.2
+            appendCTypeName(c, out, argumentType(n, arguments, 0))?;
+            appendText(out, "*/")?;
+        }
         appendText(out, "(*")?;
         appendBytes(out, closure.view())?;
         appendText(out, ")(")?;

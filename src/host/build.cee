@@ -151,6 +151,17 @@ fn buildFiles(
         Err(e) => { return failPlain(e.message().bytes()); }
     };
     let workBytes = copyBytes(work.view().bytes())!;
+    if (options.stack.on) {
+        if (compiler.msvc) {
+            removeTree(workBytes.view());
+            return failPlain("stack: cl gives no frame sizes; use clang or gcc (--cc) (ADR 0455 §2.1)".bytes());
+        }
+        // The program is built in the work directory and removed with it: the report is what `stack` makes.
+        output = joinPath(
+            workBytes.view(),
+            (if (library) "ceesafec-stack.a" else if (object) "ceesafec-stack.o" else "ceesafec-stack-program").bytes(),
+        )!;
+    }
     // Archive members carry the program's name (ADR 0088 §2.1): --program, the package's, or the first file's.
     var program = copyBytes(options.programName.view())!;
     if (program.length == 0) {
@@ -188,6 +199,23 @@ fn buildFiles(
         archiver.view(),
         program.view(),
     );
+    if (options.stack.on) {
+        var reported = status;
+        if (status == 0) {
+            reported = match (stackPreprocessed(options, files, workBytes.view(), compiler)) {
+                Some(texts) => stackReport(
+                    options.stack,
+                    program.view(),
+                    compiler.path.view(),
+                    texts,
+                    workBytes.view(),
+                )!,
+                null => 1,
+            };
+        }
+        removeTree(workBytes.view());
+        return reported;
+    }
     removeTree(workBytes.view());
     if (status == 0 && !object) {
         return signExecutable(options, output.view());
@@ -424,6 +452,18 @@ fn compileIn(
     for (flag in options.cflags.view()) {
         pushBytes(mut flags, flag.view())!;
     }
+    if (options.stack.on) {
+        pushText(mut flags, "-fstack-usage")!; // an object's or a library's compiles (ADR 0455 §2.1)
+    }
+    // `ceesafec stack` (ADR 0455 §2.1): each C file compiled apart, as --split does, each with its frame sizes.
+    var cflags = Vector<Vector<u8>>.create();
+    for (flag in options.cflags.view()) {
+        pushBytes(mut cflags, flag.view())!;
+    }
+    if (options.stack.on) {
+        pushText(mut cflags, "-fstack-usage")!;
+    }
+    let apart = options.split || options.stack.on;
     let outcome = if (object) compileObject(
         compiler,
         work,
@@ -442,11 +482,11 @@ fn compileIn(
         files,
         output,
         options.debug,
-        options.cflags,
+        cflags,
         options.freestanding,
         borrow options.native,
-        options.split,
-        if (!options.split) 1 else if (options.jobsGiven) options.testJobs else processorCount(),
+        apart,
+        if (!apart) 1 else if (options.jobsGiven) options.testJobs else processorCount(),
         options.windowed && !options.testing,
         options.lto,
         options.keepUnused,
@@ -490,4 +530,56 @@ fn compileIn(
         return 1;
     }
     return 0;
+}
+
+/// `ceesafec stack` (ADR 0455 §2.2): each C file the build compiled, as the C compiler's preprocessor gives it with the
+/// build's flags (`-E -P -C`, which keeps ceesafec's comments): the text whose calls are read, without the branches of
+/// `#if` that this target does not compile. Null after reporting a failure.
+fn stackPreprocessed(
+    options: borrow Options,
+    files: borrow Vector<CFile>,
+    work: Slice<u8>,
+    compiler: borrow CCompiler,
+) -> Vector<Vector<u8>>? {
+    var sources = Vector<Vector<u8>>.create();
+    for (f in files.view()) {
+        if (isCSourceName(f.name.view())) {
+            sources.push(joinPath(work, f.name.view())!)!;
+        }
+    }
+    for (separate in options.native.separate.view()) {
+        sources.push(copyBytes(separate.path.view())!)!;
+    }
+    let flags = generatedFlags(options.cflags, options.native, false)!;
+    var texts = Vector<Vector<u8>>.create();
+    for (k in 0..sources.length) {
+        var arguments = Vector<Vector<u8>>.create();
+        pushCompileFlags(mut arguments, work, options.debug, flags, options.freestanding)!;
+        pushText(mut arguments, "-E")!;
+        pushText(mut arguments, "-P")!;
+        pushText(mut arguments, "-C")!;
+        pushBytes(mut arguments, sources[k].view())!;
+        var target = copyBytes(work)!;
+        appendText(mut target, "/ceesafec-stack-")!;
+        appendDecimal(mut target, k as u64)!;
+        appendText(mut target, ".i")!;
+        pushText(mut arguments, "-o")!;
+        pushBytes(mut arguments, target.view())!;
+        let outcome = runCompiler(compiler, work, arguments)!;
+        if (!outcome.started || outcome.status != 0) {
+            Console.writeError(StringView.fromUtf8(outcome.stderr.view()) ?? "");
+            var message = copyBytes("stack: the C compiler could not preprocess ".bytes())!;
+            appendBytes(mut message, sources[k].view())!;
+            let _ = failPlain(message.view());
+            return null;
+        }
+        match (readFile(StringView.fromUtf8(target.view())!)) {
+            Ok(t) => { texts.push(t)!; }
+            Err(_) => {
+                let _ = failPlain("stack: cannot read the preprocessed C".bytes());
+                return null;
+            }
+        }
+    }
+    return texts;
 }

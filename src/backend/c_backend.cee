@@ -36,6 +36,7 @@ struct CBuildOptions {
     requireMain: bool;
     freestanding: bool;
     lineDirectives: bool;
+    stackMarks: bool; // `ceesafec stack` (ADR 0455): comments that name an indirect call's type
     split: bool;
     programName: Vector<u8>;
     exportsHeader: Vector<u8>;
@@ -125,6 +126,7 @@ fn generateC(
     emitProgram(mut trial, c, n, sources)?;
     var emitter = CEmitter.create(false);
     emitter.lineDirectives = lineDirectives;
+    emitter.stackMarks = o.stackMarks;
     emitter.split = split;
     emitter.programName = copyBytes(programName)?;
     emitter.exportsHeader = copyBytes(exportsHeaderName)?;

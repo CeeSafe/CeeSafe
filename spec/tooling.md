@@ -1474,55 +1474,61 @@ with this section, with the two help texts and with the exit statuses of §4.4.
 
 ### 12.1 Which command accepts which option
 
-`parse`, `check`, `build`, `run`, `fix` and `test` read their options with one reader, so each of them **accepts**
+`parse`, `check`, `build`, `run`, `fix`, `test` and `stack` read their options with one reader, so each of them **accepts**
 (does not answer `unknown option`) some options that do nothing in it. The table is how the compiler behaves, not
 a promise: an option a command accepts without its doing anything there may become a warning or a usage error in a
 later release, by a decision of its own. A script should give a command only the options the third column names
 for it.
 
 `test` checks the package and then builds its test program as `build` does (§10.2), so it accepts every option of
-`build`.
+`build`. So does `stack` (§15), which builds as `build` does: an option that decides the C or how it is compiled acts
+as in `build`; one that names what a build writes (`-o`, `--sign`, `--ar`, `--exports-header`, `--program`) does
+nothing, since `stack` writes no program, and `--emit c` is a usage error.
 
 | Option | Accepted by | Does its work in | Elsewhere |
 |---|---|---|---|
 | `--all` | check | check | |
-| `--ar` | build, test | build, with `--emit lib` | test: nothing, no library is made. Without `--emit lib` it is a usage error in both |
-| `--arch` | parse, check, build, run, fix, test | check, build, test: the processor the build is for, whose pointer width lays out every type (ADR 0192 §2.1); without it, this machine's | NAME is `arm64`, `x86_64` (64-bit), `armv7` or `x86` (32-bit), and anything else is a usage error. A 32-bit one is accepted only with `--target android`, or `--target linux` for tests; elsewhere it is a usage error, there being nothing to run it on. claywind-pack passes the ABI's: `arm64-v8a` `arm64`, `armeabi-v7a` `armv7`. `--cc` and `--cflag` still choose the C compiler and what it builds for: `--arch x86` on an x86_64 Linux takes `--cflag -m32`, and `--cflag -msse2 --cflag -mfpmath=sse` so that floats are computed in their own precision, which `rt.h` checks (`FLT_EVAL_METHOD == 0`; x87's is refused) |
-| `--cc` | build, test | build, test | |
+| `--ar` | build, test, stack | build, with `--emit lib` | test: nothing, no library is made. Without `--emit lib` it is a usage error in both |
+| `--arch` | parse, check, build, run, fix, test, stack | check, build, test: the processor the build is for, whose pointer width lays out every type (ADR 0192 §2.1); without it, this machine's | NAME is `arm64`, `x86_64` (64-bit), `armv7` or `x86` (32-bit), and anything else is a usage error. A 32-bit one is accepted only with `--target android`, or `--target linux` for tests; elsewhere it is a usage error, there being nothing to run it on. claywind-pack passes the ABI's: `arm64-v8a` `arm64`, `armeabi-v7a` `armv7`. `--cc` and `--cflag` still choose the C compiler and what it builds for: `--arch x86` on an x86_64 Linux takes `--cflag -m32`, and `--cflag -msse2 --cflag -mfpmath=sse` so that floats are computed in their own precision, which `rt.h` checks (`FLT_EVAL_METHOD == 0`; x87's is refused) |
+| `--cc` | build, test, stack | build, test | |
 | `--ceesafe-harness` | run | run | internal (§12.2) |
-| `--cflag` | build, test | build, test | |
-| `--debug-assertions` | build, run, test | build | run, test: nothing, since they evaluate `debugAssert` unless `--no-debug-assertions` is given |
-| `--deny-warnings` | parse, check, build, fix, test | check, build, fix, test | parse: nothing |
-| `--diagnostics-format` | parse, check, build, run, fix, test | all six | `fmt`, `doc`, `fetch`, `publish` and `index-check` take it too; `new`, `agents` and `explain` accept it and have no diagnostics to print |
+| `--cflag` | build, test, stack | build, test | |
+| `--debug-assertions` | build, run, test, stack | build | run, test: nothing, since they evaluate `debugAssert` unless `--no-debug-assertions` is given |
+| `--deny-warnings` | parse, check, build, fix, test, stack | check, build, fix, test | parse: nothing |
+| `--diagnostics-format` | parse, check, build, run, fix, test, stack | all six | `fmt`, `doc`, `fetch`, `publish` and `index-check` take it too; `new`, `agents` and `explain` accept it and have no diagnostics to print |
 | `--dry-run` | fix | fix | |
-| `--dump-ast` | parse, check, build, run, fix, test | parse: `--dump-ast=json` (or `--dump-ast json`) the trees as JSON (§13), `--dump-ast` or `=sexpr` the unspecified S-expressions | check, without files: prints nothing, and the package is checked as `--whole-program` checks it. build, run, fix, test: nothing |
-| `--dump-hir` | parse, check, build, run, fix, test | check | run, fix (in each round) and test (in its check) print the HIR too. build prints nothing. parse: nothing. With it, build, run and test do not report the warnings of a program without errors |
-| `--dump-nir` | build, test | build, test (the test program's) | |
-| `--dump-tokens` | parse, check, build, run, fix, test | parse | internal (§12.2). Elsewhere as `--dump-ast` |
-| `--emit` | build, test | build | test: nothing, the test program is an executable; a value that is not `c`, `exe`, `obj` or `lib` is still a usage error |
-| `--explain-allocations`, `--explain-bounds-checks`, `--explain-closure-calls`, `--explain-frames`, `--explain-overflow-checks` | build, test | build, test (the test program's) | |
-| `--exports-header` | build, test | build, test | |
-| `--target` | parse, check, build, run, fix, test | check, build, test, run: the manifests' `[target.NAME]` tables that apply are the named system's and no other (ADR 0171); without it, this machine's | NAME is `linux`, `macos`, `windows`, `freebsd`, `ios`, `android` or `uefi`, and anything else is a usage error. C's `long`, `CLong`, is that system's: 32 bits for `windows` (type-system.md §28.3, ADR 0438). It chooses no C compiler: `--cc` and `--cflag` choose it and what it builds for. With `run` or `test`, `ios`, `android` and `uefi` are usage errors: this machine cannot run what it builds for a phone or for UEFI. `uefi` is for `--profile freestanding` only (a usage error with a hosted build, from the command line or the manifest), and makes the target LLP64: C's `long`, `CLong`, is 32 bits (type-system.md §28.3, ADR 0327) |
-| `--filter`, `--format`, `--list`, `--scan-freed`, `--show-output`, `--sweep`, `--sweep-strict`, `--timeout` | test | test | |
-| `--flat-c` | build, test | build, test | |
+| `--dump-ast` | parse, check, build, run, fix, test, stack | parse: `--dump-ast=json` (or `--dump-ast json`) the trees as JSON (§13), `--dump-ast` or `=sexpr` the unspecified S-expressions | check, without files: prints nothing, and the package is checked as `--whole-program` checks it. build, run, fix, test: nothing |
+| `--dump-hir` | parse, check, build, run, fix, test, stack | check | run, fix (in each round) and test (in its check) print the HIR too. build prints nothing. parse: nothing. With it, build, run and test do not report the warnings of a program without errors |
+| `--dump-nir` | build, test, stack | build, test (the test program's) | |
+| `--dump-tokens` | parse, check, build, run, fix, test, stack | parse | internal (§12.2). Elsewhere as `--dump-ast` |
+| `--emit` | build, test, stack | build | test: nothing, the test program is an executable; a value that is not `c`, `exe`, `obj` or `lib` is still a usage error |
+| `--entry` | stack | stack: a root of its own, by its C name or its CeeSafe name (§15.2) | |
+| `--explain-allocations`, `--explain-bounds-checks`, `--explain-closure-calls`, `--explain-frames`, `--explain-overflow-checks` | build, test, stack | build, test (the test program's) | |
+| `--exports-header` | build, test, stack | build, test | |
+| `--target` | parse, check, build, run, fix, test, stack | check, build, test, run: the manifests' `[target.NAME]` tables that apply are the named system's and no other (ADR 0171); without it, this machine's | NAME is `linux`, `macos`, `windows`, `freebsd`, `ios`, `android` or `uefi`, and anything else is a usage error. C's `long`, `CLong`, is that system's: 32 bits for `windows` (type-system.md §28.3, ADR 0438). It chooses no C compiler: `--cc` and `--cflag` choose it and what it builds for. With `run` or `test`, `ios`, `android` and `uefi` are usage errors: this machine cannot run what it builds for a phone or for UEFI. `uefi` is for `--profile freestanding` only (a usage error with a hosted build, from the command line or the manifest), and makes the target LLP64: C's `long`, `CLong`, is 32 bits (type-system.md §28.3, ADR 0327) |
+| `--filter`, `--list`, `--scan-freed`, `--show-output`, `--sweep`, `--sweep-strict`, `--timeout` | test | test | |
+| `--format` | test, stack | test, stack: `text` or `json` (§10.2, §15.5) | |
+| `--flat-c` | build, test, stack | build, test | |
 | `--interp` | run, test | run, test | |
-| `--jobs` | build, test | build, with `--split` (without it a usage error); test: the tests run at once, and with `--split` the C files compiled at once | check answers `unknown option`: it is one process |
-| `--keep-unused` | build, run, test | build, with `--emit exe`, and test: the link keeps the code nothing uses (ADR 0360) | run: nothing with `--interp`. With `--emit c`, `obj` or `lib`: nothing, the host's link decides |
-| `--lto` | build | build, with `--split` and `--emit exe` (otherwise a usage error) | test answers `unknown option` |
-| `--kernel`, `--profile`, `--no-float` | parse, check, build, run, fix, test | check, build, fix, test | parse: nothing. run: nothing, the interpreter runs hosted code with floats |
-| `--ld` | build, test | build, with `--emit obj` | test: nothing. With `--emit lib` it is a usage error in both |
-| `--sign` | build, test | build and test: signs the macOS executable with this identity (ADR 0295; §4.1) | with `--emit c`, `obj` or `lib`, or for another `--target`, a usage error |
-| `--lib-main` | build, test | build, with `--emit lib` | test: nothing. Without `--emit lib` it is a usage error in both |
-| `--library-diagnostics` | parse, check, build, run, fix, test | check, build, run, fix, test | internal (§12.2). parse: nothing |
-| `--line-directives`, `-g` | build, test | build, test | |
-| `--no-bce`, `--no-closure-specialisation`, `--no-debug-assertions`, `--no-fill-elision`, `--no-oce`, `--no-placement`, `--no-shared-temporaries`, `--no-temporary-forwarding` | build, run, test | build, run, test | |
-| `--out-of-memory=panic`, `--out-of-memory=result` | parse, check, build, run, fix, test | check, build, run, fix, test: the root package's (or the files') setting (§4.1, ADR 0261), over its manifest's | parse: nothing |
-| `--offline` | parse, check, build, run, fix, test | all six, in a package | `fetch` and `index-check` have their own |
+| `--jobs` | build, test, stack | build, with `--split` (without it a usage error); test: the tests run at once, and with `--split` the C files compiled at once | check answers `unknown option`: it is one process |
+| `--keep-unused` | build, run, test, stack | build, with `--emit exe`, and test: the link keeps the code nothing uses (ADR 0360) | run: nothing with `--interp`. With `--emit c`, `obj` or `lib`: nothing, the host's link decides |
+| `--lto` | build, stack | build, with `--split` and `--emit exe` (otherwise a usage error) | test answers `unknown option` |
+| `--kernel`, `--profile`, `--no-float` | parse, check, build, run, fix, test, stack | check, build, fix, test | parse: nothing. run: nothing, the interpreter runs hosted code with floats |
+| `--ld` | build, test, stack | build, with `--emit obj` | test: nothing. With `--emit lib` it is a usage error in both |
+| `--sign` | build, test, stack | build and test: signs the macOS executable with this identity (ADR 0295; §4.1) | with `--emit c`, `obj` or `lib`, or for another `--target`, a usage error |
+| `--lib-main` | build, test, stack | build, with `--emit lib` | test: nothing. Without `--emit lib` it is a usage error in both |
+| `--library-diagnostics` | parse, check, build, run, fix, test, stack | check, build, run, fix, test | internal (§12.2). parse: nothing |
+| `--limit` | stack | stack: exit 1 past it (§15.4); `--limit 0` checks nothing | |
+| `--line-directives`, `-g` | build, test, stack | build, test | |
+| `--no-bce`, `--no-closure-specialisation`, `--no-debug-assertions`, `--no-fill-elision`, `--no-oce`, `--no-placement`, `--no-shared-temporaries`, `--no-temporary-forwarding` | build, run, test, stack | build, run, test | |
+| `--out-of-memory=panic`, `--out-of-memory=result` | parse, check, build, run, fix, test, stack | check, build, run, fix, test: the root package's (or the files') setting (§4.1, ADR 0261), over its manifest's | parse: nothing |
+| `--offline` | parse, check, build, run, fix, test, stack | all six, in a package | `fetch` and `index-check` have their own |
 | `--package`, `--record`, `--whole-program` | check | check | |
-| `--polls`, `--no-polls` | build, test | build, test (§4.1, ADR 0190): polls on or off for one build, over the root manifest's `polls` | Both, `--no-polls` with a `--cflag` that defines `CEE_POLLS`, and `--polls` with `--profile freestanding` (or in a freestanding package) are usage errors |
-| `--program`, `--split` | build, test | build, test | |
-| `-o` | build, test | build | test: nothing, the test program is `out/<name>-tests` |
-| `--windowed` | build, test | build, with `--emit exe` or `--emit c` in the hosted profile (§4.1) | test: nothing, the test program is a console program. With `--emit obj`, `--emit lib` or `--profile freestanding` it is a usage error in both |
+| `--polls`, `--no-polls` | build, test, stack | build, test (§4.1, ADR 0190): polls on or off for one build, over the root manifest's `polls` | Both, `--no-polls` with a `--cflag` that defines `CEE_POLLS`, and `--polls` with `--profile freestanding` (or in a freestanding package) are usage errors |
+| `--program`, `--split` | build, test, stack | build, test | |
+| `-o` | build, test, stack | build | test: nothing, the test program is `out/<name>-tests` |
+| `--top` | stack | stack: how many frames and functions the C calls are listed (§15.3) | |
+| `--windowed` | build, test, stack | build, with `--emit exe` or `--emit c` in the hosted profile (§4.1) | test: nothing, the test program is a console program. With `--emit obj`, `--emit lib` or `--profile freestanding` it is a usage error in both |
 
 `--help` and `-h`, before any `--`, are every command's (§4.4). The other commands read their own options and
 answer any other with a usage error: `fmt` (`--check`, `--stdout`), `doc` (§1), `fetch` (§4.7), `index-check`
@@ -1796,3 +1802,102 @@ within a version; one is removed or changed only in a new version. A package has
 and for a `--check` that differs; 2 for a usage error and for a file that cannot be read or written, as in §4.4.
 `--write` and `--check` exclude each other, `--list` and `--format json`. `--diagnostics-format=json` is for the
 diagnostics (§5.1). `tools/audit_check.py`, in the contract suite, holds the command to this section.
+
+## 15. Frame sizes and the deepest call path: `ceesafec stack` (ADR 0455)
+
+```text
+ceesafec stack [build's options] [--top N] [--entry FUNCTION]... [--limit BYTES] [--format text|json] [file.cee...]
+```
+
+`stack` builds the package, or the files given, as `build` builds them (§8), with the same options, so the report is
+of the build that would run. It prints the largest frames and each root's deepest call path, then removes what it
+built. It writes no program. With `--emit obj` or `lib` nothing is linked: a kernel module or a library is measured
+from its `--entry` functions (§15.2). `--emit c` is a usage error, and so is a `cl` compiler, which gives no frame
+sizes: `stack: cl gives no frame sizes; use clang or gcc (--cc)`.
+
+### 15.1 What is measured
+
+- **Sizes** are the C compiler's: each C file is compiled apart with `-c` and `-fstack-usage`, as `--split` compiles
+  its units (without `--split`, the files are the ones a build compiles in one command), and each `.su` line gives
+  a function's frame in bytes. A function with no line was inlined into every caller or removed: it costs 0, and
+  what it calls is counted from its callers. A function inlined into some callers and kept for others is counted
+  again on those paths. gcc's pieces of a function (`.part`, `.cold`) add to it; its specialised copies
+  (`.constprop`, `.isra`) count as the function, the larger frame taken.
+- **Calls** are read from the C after the C compiler's preprocessor (`-E -P -C`, with the build's flags), so a branch
+  of `#if` that the target does not compile is not read. A direct call is an edge to the function it names. In a
+  `stack` build the backend writes a comment at each indirect call, `/*cee:dyn …*/`, `/*cee:fn …*/` or
+  `/*cee:closure …*/`, and before each function whose address it takes as a value, `/*cee:addr …*/`. The
+  comments change no code the C compiler makes. A call through `dyn I` reaches every entry for that method in a
+  table of `I`; a call of a function or closure value reaches every function whose address is taken with that C
+  type. That can be more than the program does, which only makes a path deeper.
+- **Open ends.** A call of a name the program's C does not define, other than a C keyword or a function-like macro
+  the C defines, is counted 0: a C library's function, or a call through a C pointer. A frame the C compiler gives
+  as `dynamic` is marked. ceesafec emits no variable-length arrays and no `alloca`, so such a frame comes from C.
+  Past an open end or a `dynamic` frame, a path's size is no bound.
+- **Recursion.** Functions that call one another are one recursion: its depth is not known, a path through it counts
+  each of its functions once, and the report says that the path reaches recursion.
+
+A path's size is an upper bound for that C compiler and those flags, except past an open end or a `dynamic` frame:
+tail calls and frames that a link-time optimiser merges only make the real stack smaller. With `--lto`, the sizes are
+those of the compile, before the link inlines across files, and so too can only be larger than the program's.
+
+### 15.2 Roots and their stacks
+
+- `main`, the C `main` that starts the program, on the main thread's stack: 8 MiB on a hosted system (the usual limit
+  of Linux, macOS, FreeBSD and Android, and what a Windows program is linked with, §8.3). With `--kernel cosmoos` it
+  is 16 KiB (`profiles.md` §1); in another freestanding build it is not known.
+- Each `--entry FUNCTION`, named by its C name or its CeeSafe name (`ErpApp.close`), on the main thread's stack.
+- Each function whose address the C uses other than to call it and that no other root reaches: a thread's entry, a
+  callback, a task's poll. It runs on a stack the C chose: it is measured against a CeeSafe thread's, at least
+  512 KiB (`c-backend.md` §4.3).
+
+The report counts only the functions the roots reach. The runtime's functions that the program does not use, which
+the link leaves out (§8.3), are not reported.
+
+### 15.3 The report
+
+```text
+ceesafec stack: <program> (<C compiler>), <n> functions it can reach, <m> with a frame
+
+largest frames
+    <bytes>  <CeeSafe name, or C name>        <file:line>
+
+deepest path from main: <bytes> bytes (an upper bound), of a stack of 8 MiB
+    <bytes>  <function>                       <file:line>
+    …
+
+functions the C calls (a thread's entry, a callback, a task's poll), on a stack of at least 512 KiB: deepest paths
+    <bytes>  <function>                       <file:line>
+
+open ends: <n> calls of <m> functions outside the program's C (…), counted 0: <names>; <k> indirect calls that reach no
+function the C takes; <d> frames the C compiler gave as dynamic
+```
+
+- `--top N` (10 by default) is how many of the largest frames, and of the functions the C calls, are listed.
+- A function ceesafec wrote is shown by its CeeSafe name (`Type.method`) and the line of its name; a piece of an async
+  function as that function, `(async, ceeAR)`; a closure as `a closure in` its function; anything else by its C name
+  and its `.su` line's place, relative to the build's directory.
+- In a path, a recursion of more than four functions shows the one the path enters and its three largest frames, then
+  one line for the rest: `… and N more functions of this recursion`.
+- A path deeper than its root's stack is a warning after the report: `warning: the deepest path from <f> takes <n>
+  bytes, more than its stack of <s> (an upper bound: see the path)`.
+
+### 15.4 `--limit`
+
+`--limit BYTES` makes a root whose deepest path takes more than BYTES, or reaches recursion, an error, printed after
+the report: `error: the deepest path from <f> takes <n> bytes, past --limit <BYTES>`, or `… reaches recursion, whose
+depth is not known, past --limit <BYTES>`. The exit status is then 1. With `--kernel cosmoos`, the limit is 16 KiB
+unless `--limit` is given; `--limit 0` checks nothing.
+
+### 15.5 `--format json`
+
+One document: `version` (1), `ceesafec` (its banner), `program`; `frames`, the frames the roots reach, largest first,
+each `{"c", "name", "place", "bytes", "dynamic"}`; `roots`, each `{"kind": "main" | "entry" | "c", "function", "stack"
+(bytes, or null when not known), "bytes", "recursive", "path"}`, the path's steps being frames with `"recursion"`;
+`openEnds`, `{"outside": [{"name", "calls"}], "untargetedCalls", "dynamicFrames"}`; and `cycles`, each recursion the
+roots reach as its functions' C names. A warning or error of §15.3 and §15.4 goes to standard error.
+
+### 15.6 Exit statuses
+
+0 for a report; 1 when a root is past `--limit`, when the build fails, or when the C compiler writes no `.su` file; 2
+for a usage error, among them an `--entry` that names no function of the program's C.

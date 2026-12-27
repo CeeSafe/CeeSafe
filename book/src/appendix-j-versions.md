@@ -25,10 +25,11 @@ A package can state the oldest compiler it builds with, as `ceesafec = ">=0.42.0
 compiler then refuses it with a message that names the version it needs.
 [Dependencies and the lock file](./ch07-04-dependencies) covers that line.
 
-## Releases 0.25.0 to 0.95.127
+## Releases 0.25.0 to 0.95.128
 
 | Release | Date | Added | Sections |
 |---|---|---|---|
+| 0.95.128 | 2026-12-27 | On Windows, a window shows its program's own icon in its title bar, the taskbar and Alt+Tab: the first icon group in the `.exe`, which is the one Explorer shows for the file. A program without one keeps the system's generic icon (ADR 0453). `ceesafec` does not put an icon in the `.exe` itself; a resource compiler or `UpdateResourceW` does. | — |
 | 0.95.127 | 2026-12-27 | A window takes a screen reader's writes into a text field: `Window.takeAccessWrite` gives the next one (the whole value, a selection, or text put in place of the selection, for the node the write names) and `accessWriteText` its text; the program applies it and gives its nodes again. On macOS so far; the other systems give no write (ADR 0451). `setReturnKey`, `announce`, `setBackWanted` and `takeAccessAction` are declared without effect, as §26.13 lists them, so a function declared `@effects()` can call them. | — |
 | 0.95.126 | 2026-12-27 | Large temporaries of different types that are never in use at the same time now share stack too, as one C union, and so do temporaries that are dropped rather than lent: a function that builds many large values in turn, each of its own type, needs stack for the largest of them (ADR 0452; `--no-shared-temporaries` gives each its own). | — |
 | 0.95.125 | 2026-12-26 | Large temporaries that are never in use at the same time now share one C variable: a function that builds several values of more than 1 KiB in turn, each lent to a call, as a UI block of rows does, needs stack for one of them (ADR 0450; `--no-shared-temporaries` gives each its own). On Windows, `Window.presentChanged` draws each changed box from its own rows, where a box at the window's top edge showed rows from elsewhere (ADR 0070), and a program built with `--windowed` no longer shows a console window for each console program it runs (ADR 0151). | — |

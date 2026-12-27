@@ -1,12 +1,18 @@
-// Shared temporaries (optimisations.md §8, ADR 0450, ADR 0452): large compiler temporaries whose storage is never
-// live together are one variable of the C function, a union where their types differ. A local's storage is maybe live from a mention to its
+// Shared temporaries (optimisations.md §8, ADR 0450, ADR 0452, ADR 0454): large compiler temporaries whose storage is
+// never live together are one variable of the C function, a union where their types differ; smaller ones may join a
+// large one's. A local's storage is maybe live from a mention to its
 // StorageDead; two temporaries interfere when one is mentioned where the other is maybe live. The NIR's statements do
 // not change: NirFunction.shared says, by local, which local's C variable it is written as. It runs after fill
 // elision, on the NIR that is compiled and the NIR that is interpreted, whose check follows each frame (§8.4).
 
+/// The size a temporary must pass to join a large one's variable (§8.1 rule 2, ADR 0454 §2.3): values of this size or
+/// less, such as a vector, a string or an optional, are left to the C compiler, which may keep them in registers.
+const SHARED_SMALL_BYTES: i64 = 64;
+
 /// Whether local `k` of function `f` may share a C variable at all (§8.1 rules 1 to 3, 6 and 7): a compiler temporary
 /// whose address escapes, and not a debugAssert's or one a `return` reads (`protected`), not forwarded away, not built in a
-/// box, larger than OUT_OF_LINE_BYTES and declared without an initializer.
+/// box, larger than SHARED_SMALL_BYTES and declared without an initializer. Only one larger than OUT_OF_LINE_BYTES starts
+/// a shared temporary (shareFunction).
 fn shareCandidate(
     c: borrow Checker,
     n: borrow NirProgram,
@@ -24,7 +30,7 @@ fn shareCandidate(
     if (local.name != none() || local.isUsing || isForwarded(n, f, k) || containsU32(inPlace, k)) {
         return false;
     }
-    if (cLayout(c, local.typ).size <= OUT_OF_LINE_BYTES) {
+    if (cLayout(c, local.typ).size <= SHARED_SMALL_BYTES) {
         return false;
     }
     // Declared without an initializer (c-backend.md §5): what a member finds in its variable is never read.
@@ -190,14 +196,17 @@ fn shareFunction(c: borrow Checker, n: borrow mut NirProgram, f: u32) -> Result<
             _ => {}
         }
     }
-    // The candidates, of any types (ADR 0452 §2.1), in the order of their index.
+    // The candidates, of any types (ADR 0452 §2.1), in the order of their index. Without a large one there is no
+    // shared temporary for a small one to join (ADR 0454 §2.1), and the function is left as it is.
     var members = Vector<u32>.create();
+    var large = false;
     for (k in 0..truncate<u32>(localCount)) {
         if (shareCandidate(c, n, f, k, protected, partly, inPlace)) {
             members.push(k)?;
+            large = large || cLayout(c, n.functions[f as usize].locals[k as usize].typ).size > OUT_OF_LINE_BYTES;
         }
     }
-    if (members.length < 2) {
+    if (members.length < 2 || !large) {
         return Ok(0);
     }
     let count = members.length;
@@ -272,8 +281,9 @@ fn shareFunction(c: borrow Checker, n: borrow mut NirProgram, f: u32) -> Result<
         shareWalkBlock(n, n.functions[f as usize], b, members, memberOf, mut counts, mut live, mut interfere, true)?;
     }
     // Each member, by decreasing C size and then by index, joins the first shared temporary it does not interfere with,
-    // or starts one (ADR 0452 §2.1): the first member of each is its largest. `clash` holds, by shared temporary, which
-    // members interfere with one of its members.
+    // or starts one (ADR 0452 §2.1): the first member of each is its largest. Only a large member starts one; a small
+    // one that none takes keeps its own variable (ADR 0454 §2.1). `clash` holds, by shared temporary, which members
+    // interfere with one of its members.
     var sizes = Vector<i64>.create();
     var order = Vector<u32>.create();
     for (i in 0..count) {
@@ -300,6 +310,9 @@ fn shareFunction(c: borrow Checker, n: borrow mut NirProgram, f: u32) -> Result<
             }
         }
         if (chosen == none()) {
+            if (sizes[i as usize] <= OUT_OF_LINE_BYTES) {
+                continue;
+            }
             chosen = truncate<u32>(heads.length);
             heads.push(i)?;
             for (_ in 0..count) {
@@ -324,7 +337,9 @@ fn shareFunction(c: borrow Checker, n: borrow mut NirProgram, f: u32) -> Result<
         map.push(k)?;
     }
     for (i in 0..count) {
-        map[members[i] as usize] = members[headOf[i] as usize];
+        if (headOf[i] != none()) {
+            map[members[i] as usize] = members[headOf[i] as usize];
+        }
     }
     // A shared temporary whose members have several types is a C union (ADR 0452 §2.1).
     var unions = Vector<bool>.create();
@@ -333,6 +348,9 @@ fn shareFunction(c: borrow Checker, n: borrow mut NirProgram, f: u32) -> Result<
         unions.push(false)?;
     }
     for (i in 0..count) {
+        if (headOf[i] == none()) {
+            continue;
+        }
         let head = members[headOf[i] as usize];
         if (n.functions[f as usize].locals[members[i] as usize].typ !=
             n.functions[f as usize].locals[head as usize].typ) {

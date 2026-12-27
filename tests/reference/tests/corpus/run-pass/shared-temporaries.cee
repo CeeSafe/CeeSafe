@@ -1,5 +1,5 @@
-// Shared temporaries (optimisations.md §8, ADR 0450, ADR 0452): large compiler temporaries that are never live
-// together are one C variable, a union where their types differ. Each function is one case; emit-c/shared-temporaries.c shows which share one. The
+// Shared temporaries (optimisations.md §8, ADR 0450, ADR 0452, ADR 0454): large compiler temporaries that are never
+// live together are one C variable, a union where their types differ, which smaller ones may join. Each function is one case; emit-c/shared-temporaries.c shows which share one. The
 // interpreter follows which member holds each shared variable, so a wrong analysis would be a fault there. The
 // expected values are those of a model of make, touch and peek in Python (3 * seed + 1 for a fresh touch).
 
@@ -33,6 +33,19 @@ struct Spare {
 
 struct Mid {
     cells: [u8; 1024]; // 1,024 bytes: not large
+}
+
+struct Tiny {
+    cells: [u64; 8]; // 64 bytes: too small to join (ADR 0454 §2.3)
+}
+
+struct Note {
+    cells: [u64; 32]; // 256 bytes and a tag, with a drop block
+    tag: u64;
+
+    drop {
+        Console.writeLine($"note {this.tag}");
+    }
 }
 
 impl Big {
@@ -97,6 +110,23 @@ impl Mid {
 
     @outOfLine
     fn peek(borrow this) -> u64 => this.cells[1023] as u64;
+}
+
+impl Tiny {
+    @outOfLine
+    fn make(seed: u64) -> Tiny {
+        var t = Tiny { cells: [0; 8] };
+        t.cells[7] = seed;
+        return t;
+    }
+
+    @outOfLine
+    fn peek(borrow this) -> u64 => this.cells[7];
+}
+
+impl Note {
+    @outOfLine
+    fn make(seed: u64) -> Note => Note { cells: [0; 32], tag: seed };
 }
 
 @outOfLine
@@ -258,6 +288,35 @@ fn discarded(seed: u64) -> u64 {
     return seed;
 }
 
+// Shared, in one union: one large temporary heads it, and two smaller ones join it, one borrowed and one dropped
+// (ADR 0454 §2.1).
+@outOfLine
+fn smallJoin(seed: u64) -> u64 {
+    var total: u64 = 0;
+    total += Big.make(seed).touch();
+    total += Mid.make(5).peek();
+    let _ = Note.make(seed);
+    return total;
+}
+
+// Not shared: a temporary of 64 bytes stays with the C compiler, so the large one has nothing to share with.
+@outOfLine
+fn tinyStays() -> u64 {
+    var total: u64 = 0;
+    total += Big.make(26).touch();
+    total += Tiny.make(27).peek();
+    return total;
+}
+
+// Shared: the two large temporaries. The smaller one is live with the second, so it keeps its own variable.
+@outOfLine
+fn smallClashes() -> u64 {
+    var total: u64 = 0;
+    total += Big.make(28).touch();
+    total += Big.make(29).touch() + Mid.make(30).peek();
+    return total;
+}
+
 fn main() {
     let r1 = oneAfterAnother(1);
     Console.writeLine($"{r1}");
@@ -291,6 +350,12 @@ fn main() {
     Console.writeLine($"{r15}");
     let r16 = discarded(30);
     Console.writeLine($"{r16}");
+    let r17 = smallJoin(40);
+    Console.writeLine($"{r17}");
+    let r18 = tinyStays();
+    Console.writeLine($"{r18}");
+    let r19 = smallClashes();
+    Console.writeLine($"{r19}");
 }
 
 // expect-stdout: 21
@@ -311,3 +376,7 @@ fn main() {
 // expect-stdout: kept 30
 // expect-stdout: spare 31
 // expect-stdout: 30
+// expect-stdout: note 40
+// expect-stdout: 126
+// expect-stdout: 106
+// expect-stdout: 203

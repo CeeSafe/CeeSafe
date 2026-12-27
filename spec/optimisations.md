@@ -547,17 +547,20 @@ held, never indeterminate memory.
   `a.length`, and near misses that keep their literal (a loop to `N − 1`, a store at `j + 1`, a store under an `if`,
   a read of `a` in the loop, a `break`). `run-pass/fill-elision.cee` runs the same cases.
 
-## 8. Shared temporaries (ADR 0450, ADR 0452)
+## 8. Shared temporaries (ADR 0450, ADR 0452, ADR 0454)
 
 ### 8.1 What changes
 Large compiler temporaries whose storage is never live together are one variable of the C function: a variable of
-their type when they have one, a union when their types differ (ADR 0452). Two locals `a` and `b` of a sync function
-share one when all of these hold:
+their type when they have one, a union when their types differ (ADR 0452). Smaller ones may join a large one's
+variable, but never start one (ADR 0454). Two locals `a` and `b` of a sync function share one when all of these hold:
 
 1. **Both are compiler temporaries**: NIR locals without a name, not parameters, not `using` locals, not one of a
    `debugAssert`'s own temporaries (ADR 0087 §2.5), not taken out by temporary forwarding (§6) and not built in a
    box's memory by placement (§4).
-2. **Each is large**: its type's C size is more than 1,024 bytes (`OUT_OF_LINE_BYTES`, c-backend.md §4.2).
+2. **The shared temporary has a large member**: its first member, the largest, has a C size of more than 1,024
+   bytes (`OUT_OF_LINE_BYTES`, c-backend.md §4.2), and every other member more than 64 bytes. A value of 64 bytes or
+   less, such as a vector, a string or an optional, is left to the C compiler, which may keep it in registers once a
+   call is inlined (ADR 0454 §2.3).
 3. **Each is declared without an initializer** in C: assigned whole before each read (c-backend.md §5). A local that
    is partly written keeps its zero initializer and its own variable.
 4. **Their storage is never live together.** A local's storage is *maybe live* at a point when some path from the
@@ -576,8 +579,10 @@ share one when all of these hold:
    temporary that is only copied or moved, such as one passed by value to a call, keeps its own variable.
 
 Members are taken by decreasing C size, then in the order of their index, and each joins the first shared temporary
-that it does not interfere with, or starts one, so the C is deterministic and each shared temporary's first member is
-its largest. A shared temporary is declared once, under the name of its first member, `t_<n>`. When its members have
+that it does not interfere with, or, if it is larger than 1,024 bytes, starts one; a smaller one that none takes keeps
+its own variable. So the C is deterministic, each shared temporary's first member is its largest, and a function
+without a temporary of more than 1,024 bytes is not changed. A union's size is its largest member's, rounded up to its
+strictest alignment, which is never more than the members' own variables would take (ADR 0454 §2.2). A shared temporary is declared once, under the name of its first member, `t_<n>`. When its members have
 one type, every member is written as that name. When they have several (`NirFunction.sharedUnion`), it is a C union
 with a member `m<k>` for each member local `k`, and member `k` is written `t_<n>.m<k>`.
 
@@ -608,6 +613,8 @@ the largest of them.
   switches.
 - **`tests/corpus/emit-c/shared-temporaries.c`** is a reviewed snapshot: temporaries borrowed one statement after
   another, one made in each iteration of a loop, one in each arm of an `if`, two of different types in one union, a
-  dropped temporary that is never borrowed, a union whose largest member comes after a smaller one, and near misses
-  that keep their own variable (two in one call, one of 1,024 bytes, one live across another, two passed by value,
+  dropped temporary that is never borrowed, a union whose largest member comes after a smaller one, smaller
+  temporaries, borrowed and dropped, that join one large one's union, and near misses that keep their own variable
+  (two in one call, two of 1,024 bytes with no large one, one of 64 bytes, a smaller one live with a large one, one
+  live across another, two passed by value,
   two that a `return` reads, a named local, an async function, a function with `unsafe`). `run-pass/shared-temporaries.cee` runs the same cases.

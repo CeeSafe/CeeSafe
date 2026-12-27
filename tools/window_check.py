@@ -110,7 +110,10 @@ that opened a window would open one on the developer's screen:
    its selected range cannot be set, in the process and to a client in another; AppKit's setters of a field's element
    (its value, its selected range in UTF-16 units, its selected text) arrive as writes in bytes, the element still
    says the program's value, and an accessibility client in another process (built with cc; it needs the
-   accessibility permission) writes all three.
+   accessibility permission) writes all three. With --display on Windows, a UI Automation client in another process
+   sets values with characters of one to four bytes, and is told that a text too long, a disabled field and a ninth
+   write failed. On Linux, tools/atspi_check.py asks AT-SPI's writes.
+20. with --display, a window woken faster than it ticks ticks at 1/60 s again when the wakes stop.
 
 usage: python3 tools/window_check.py --compiler out/ceesafec [--display]
 """
@@ -3153,16 +3156,24 @@ fn main() -> i32 {
         take(mut window);
         return 0;
     }
-    // "hold": the window stays about ten seconds, for another process to write through the system.
-    let hold = Process.argument(1) == Some("hold");
-    for (frame in 0..(if (hold) 600 else 6)) {
+    // "hold": the window stays about ten seconds, for another process to write through the system. "late": the same,
+    // by the clock, and nothing is taken for the first six seconds, so that the ninth write finds no room.
+    let late = Process.argument(1) == Some("late");
+    let hold = late || Process.argument(1) == Some("hold");
+    let opened = Timer.now();
+    for (frame in 0..(if (late) 1000000 else if (hold) 600 else 6)) {
+        if (late && Timer.now() - opened > 14000) {
+            break;
+        }
         loop {
             match (window.nextEvent()) {
                 Some(_) => {}
                 null => { break; }
             }
         }
-        take(mut window);
+        if (!late || Timer.now() - opened > 6000) {
+            take(mut window);
+        }
         match (window.present(pixels[..], 320, 240)) {
             Ok() => {}
             Err(_) => { Console.writeLine("present failed"); return 1; }
@@ -4081,6 +4092,96 @@ WIN_UIA_TREE_EXPECTED = [
     "  50026 Tools",
     "    50000 Go set=1/1",
 ]
+
+# Windows (ADR 0451): a UI Automation client in another process sets the values of the write check's fields. The
+# window's program takes nothing at first, so eight writes are kept and the ninth is refused.
+WIN_UIA_WRITES = r"""#define COBJMACROS
+#include <windows.h>
+#include <ole2.h>
+#include <uiautomation.h>
+#include <stdio.h>
+static const CLSID cuia = {0xff48dba4, 0x60ef, 0x4201, {0xaa, 0x87, 0x54, 0x10, 0x3e, 0xef, 0x59, 0x4e}};
+static const IID iuia = {0x30cbe57d, 0xd9d0, 0x452a, {0xab, 0x13, 0x7a, 0xc5, 0xac, 0x48, 0x25, 0xee}};
+static const IID ivalue = {0xa94cd8b1, 0x0844, 0x4cd6, {0x9d, 0x2d, 0x64, 0x05, 0x37, 0xab, 0x39, 0xe9}};
+static IUIAutomation *ua;
+static IUIAutomationTreeWalker *walker;
+static IUIAutomationValuePattern *field(IUIAutomationElement *root, const wchar_t *name) {
+    IUIAutomationElement *e = NULL, *next = NULL;
+    IUIAutomationTreeWalker_GetFirstChildElement(walker, root, &e);
+    while (e != NULL) {
+        BSTR b = NULL;
+        IUIAutomationElement_get_CurrentName(e, &b);
+        if (b != NULL && wcscmp(b, name) == 0) {
+            IUIAutomationValuePattern *v = NULL;
+            IUIAutomationElement_GetCurrentPatternAs(e, UIA_ValuePatternId, &ivalue, (void **)&v);
+            return v;
+        }
+        next = NULL;
+        IUIAutomationTreeWalker_GetNextSiblingElement(walker, e, &next);
+        e = next;
+    }
+    return NULL;
+}
+static void set(const char *what, IUIAutomationValuePattern *v, const wchar_t *text) {
+    BSTR b = SysAllocString(text);
+    HRESULT r = v == NULL ? E_POINTER : IUIAutomationValuePattern_SetValue(v, b);
+    SysFreeString(b);
+    printf("%s: %08lx\n", what, (unsigned long)r);
+}
+int main(void) {
+    static wchar_t longest[65538], wide[32769];
+    CoInitializeEx(NULL, COINIT_MULTITHREADED);
+    if (FAILED(CoCreateInstance(&cuia, NULL, CLSCTX_INPROC_SERVER, &iuia, (void **)&ua))) {
+        printf("no UI Automation\n");
+        return 1;
+    }
+    HWND window = NULL;
+    for (int k = 0; k < 50 && window == NULL; k++) {
+        window = FindWindowW(NULL, L"write check");
+        if (window == NULL) Sleep(100);
+    }
+    IUIAutomationElement *root = NULL;
+    if (window == NULL || FAILED(IUIAutomation_ElementFromHandle(ua, window, &root)) || root == NULL) {
+        printf("no window\n");
+        return 1;
+    }
+    IUIAutomation_get_RawViewWalker(ua, &walker);
+    IUIAutomationValuePattern *name = field(root, L"Name"), *off = field(root, L"Off"), *pin = field(root, L"Pin");
+    BOOL n = -1, o = -1, p = -1;
+    if (name != NULL) IUIAutomationValuePattern_get_CurrentIsReadOnly(name, &n);
+    if (off != NULL) IUIAutomationValuePattern_get_CurrentIsReadOnly(off, &o);
+    if (pin != NULL) IUIAutomationValuePattern_get_CurrentIsReadOnly(pin, &p);
+    printf("read only %d %d %d, button %s\n", n, o, p, field(root, L"Go") == NULL ? "no value" : "a value");
+    for (int k = 0; k < 65537; k++) longest[k] = L'x';
+    for (int k = 0; k < 32768; k++) wide[k] = L'\x20ac'; /* 98,304 bytes of UTF-8 */
+    set("disabled", off, L"no");
+    set("65537 bytes", name, longest);
+    set("32768 euro signs", name, wide);
+    set("name", name, L"a\x00e9\x20ac\xd83d\xde00!"); /* one to four bytes */
+    set("empty", name, L"");
+    longest[65536] = 0;
+    set("65536 bytes", name, longest);
+    set("secure", pin, L"4321");
+    set("fifth", name, L"5");
+    set("sixth", name, L"6");
+    set("seventh", name, L"7");
+    set("eighth", name, L"8");
+    set("ninth", name, L"9");
+    Sleep(7000); /* the program takes them */
+    set("after", name, L"after");
+    fflush(stdout);
+    return 0;
+}
+"""
+# The disabled field's error is UI Automation's own: it asks whether the value is read-only first.
+WIN_UIA_WRITES_EXPECTED = [
+    "read only 0 1 0, button no value", "disabled: 80131509", "65537 bytes: 80070057", "32768 euro signs: 80070057",
+    "name: 00000000", "empty: 00000000", "65536 bytes: 00000000", "secure: 00000000", "fifth: 00000000",
+    "sixth: 00000000", "seventh: 00000000", "eighth: 00000000", "ninth: 80131509", "after: 00000000"]
+WIN_UIA_WRITTEN_EXPECTED = [
+    "text []", "wrote 21 value 0 0 11 [aé€😀!]", "wrote 21 value 0 0 0 []", "wrote 21 value 0 0 65536 [long]",
+    "wrote 24 value 0 0 4 [4321]", "wrote 21 value 0 0 1 [5]", "wrote 21 value 0 0 1 [6]",
+    "wrote 21 value 0 0 1 [7]", "wrote 21 value 0 0 1 [8]", "wrote 21 value 0 0 5 [after]"]
 
 WIN_DROP_SOURCE = r"""/* window_check's drag source on Windows (ADR 0150): a person's drag, made with the system's mouse input (SendInput)
    and an OLE drag (DoDragDrop) of files (CF_HDROP) or of text (CF_UNICODETEXT). A press on this helper's small window
@@ -5010,6 +5111,30 @@ fn main() {
 """
 
 
+TICK = """// A real window woken faster than it ticks, 2000 times, then left alone: waitFrame's next six ticks are 1/60 s each,
+// and not later by a tick for every wake before them.
+fn main() -> i32 {
+    var window = match (Window.open("tick check", 160, 120)) {
+        Ok(w) => w,
+        Err(_) => { Console.writeLine("open failed"); return 1; }
+    };
+    let waker = window.waker();
+    for (k in 0..2000) {
+        waker.wake();
+        window.waitFrame();
+    }
+    window.waitEvent(300); // what the wakes left in the system's queue
+    window.waitEvent(300);
+    let start = Timer.now();
+    for (k in 0..6) {
+        window.waitFrame();
+    }
+    Console.writeLine(if (Timer.now() - start < 5000) "ticks ok" else "ticks late");
+    return 0;
+}
+"""
+
+
 def build(compiler, source, work, name):
     path = os.path.join(work, name + ".cee")
     with open(path, "w", encoding="utf-8") as f:
@@ -5103,6 +5228,34 @@ def windows_uia_tree(access, work):
         return ["a real window's containers (ADR 0207), as UI Automation reports them: expected\n" +
                 "\n".join(WIN_UIA_TREE_EXPECTED) + f"\ngot (status {r.returncode})\n{r.stdout}{r.stderr}"]
     return []
+
+
+def windows_uia_writes(writes, work):
+    """ADR 0451 on Windows: a UI Automation client in another process sets fields' values (WIN_UIA_WRITES), and the
+    program prints the writes. The problems found."""
+    cc = os.environ.get("CC", "gcc")
+    source, helper = os.path.join(work, "uiawrites.c"), os.path.join(work, "uiawrites.exe")
+    with open(source, "w", encoding="utf-8") as f:
+        f.write(WIN_UIA_WRITES)
+    r = subprocess.run([cc, "-o", helper, source, "-lole32", "-loleaut32", "-luser32"], capture_output=True,
+                       text=True, env=msvc_environment(cc))
+    if r.returncode != 0:
+        return [f"a client sets a field's value (ADR 0451): building the helper failed:\n{r.stderr}"]
+    program = subprocess.Popen([writes, "late"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                               encoding="utf-8", cwd=work)
+    try:
+        asked = subprocess.run([helper], capture_output=True, text=True, timeout=60)
+        out, err = program.communicate(timeout=60)
+    except subprocess.TimeoutExpired:
+        program.kill()
+        return ["a client sets a field's value (ADR 0451): the program or the client did not end"]
+    problems = []
+    for what, got, want, errors in (("the client", asked.stdout, WIN_UIA_WRITES_EXPECTED, asked.stderr),
+                                    ("the program", out, WIN_UIA_WRITTEN_EXPECTED, err)):
+        if got.splitlines() != want:
+            problems.append(f"a client sets a field's value (ADR 0451): {what} expected\n  " + "\n  ".join(want) +
+                            "\ngot\n  " + "\n  ".join(got.splitlines()) + "\n" + errors)
+    return problems
 
 
 def msvc_environment(cc):
@@ -5657,6 +5810,12 @@ def main():
             if r.returncode != 0 or r.stdout.strip() != "real wake ok":
                 problems.append(f"a real window's wake: expected 'real wake ok', got {r.stdout.strip()!r} "
                                 f"(status {r.returncode}) {r.stderr.strip()}")
+            _, tick = build(compiler, TICK, work, "tick")
+            r = run([tick], {}, work)
+            checks += 1
+            if r.returncode != 0 or r.stdout.strip() != "ticks ok":
+                problems.append(f"a real window's ticks after 2000 wakes: expected 'ticks ok', got "
+                                f"{r.stdout.strip()!r} (status {r.returncode}) {r.stderr.strip()}")
             r = run([touch, "real"], {}, work)
             checks += 1
             if r.returncode != 0 or r.stdout.strip() != "touches false":
@@ -5707,6 +5866,8 @@ def main():
             if os.name == "nt":
                 checks += 1
                 problems.extend(windows_uia_tree(access, work))
+                checks += 1
+                problems.extend(windows_uia_writes(writes, work))
             r = run([any_program, "real"], {}, work)
             checks += 1
             if r.returncode != 0 or r.stdout.strip() != "real wake of the second ok":

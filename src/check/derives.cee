@@ -26,8 +26,13 @@ struct DeriveRequest {
     orderEnd: u32;
 }
 
-/// The front end with every `@derive` expanded, and N0290 for a wrong one or an `impl DerivedEqual` written by hand.
-fn expandDerives(front: Frontend, fileTexts: borrow Vector<Vector<u8>>) -> Result<Frontend, AllocError> {
+/// The front end with every `@derive` expanded, each fieldless enum given the impl `@derive(Equal)` would write (ADR
+/// 0456 §2.3), and N0290 for a wrong derive or an `impl DerivedEqual` written outside lib/core (§2.4).
+fn expandDerives(
+    front: Frontend,
+    fileTexts: borrow Vector<Vector<u8>>,
+    filePaths: borrow Vector<Vector<u8>>,
+) -> Result<Frontend, AllocError> {
     var f = front;
     let unitCount = f.ast.units.length;
     for (u in 0..unitCount) {
@@ -35,7 +40,14 @@ fn expandDerives(front: Frontend, fileTexts: borrow Vector<Vector<u8>>) -> Resul
         let items = f.ast.units[u].items;
         for (k in 0..items.count) {
             let item = f.ast.at(items, k);
-            f = refuseHandWrittenEquality(f, file, item)?;
+            // lib/core gives the built-in types theirs, the meaning `==` already has (ADR 0456 §2.2).
+            let core = (file as usize) < filePaths.length && startsWithText(
+                filePaths[file as usize].view(),
+                "lib/core/",
+            );
+            if (!core) {
+                f = refuseHandWrittenEquality(f, file, item)?;
+            }
             f = expandItem(f, file, item, fileTexts)?;
         }
     }
@@ -212,7 +224,33 @@ fn expandItem(
     if (!isStruct && !isEnum) {
         return Ok(f); // `@derive` elsewhere is N0290 from the attribute checks
     }
-    let request = deriveRequest(mut f, file, item)?;
+    var request = deriveRequest(mut f, file, item)?;
+    if (!request.equal && isEnum && typeParameters.count == 0 && regionParameters.count == 0 && members.count > 0) {
+        // A fieldless enum compares its variants, so it is an element of `==` at any depth (ADR 0456 §2.3).
+        // Not for an enum with a variant named twice (N0228), whose impl would be wrong again. Its tokens are at an
+        // empty span after the name, where whatever else checking it reports is removed: an enum the program got wrong
+        // (N0201, N0267) has only its own errors.
+        var fieldless = true;
+        for (k in 0..members.count) {
+            let v = f.ast.variants[f.ast.at(members, k) as usize];
+            if (v.payload.count > 0) {
+                fieldless = false;
+            }
+            for (j in 0..k) {
+                let w = f.ast.variants[f.ast.at(members, j) as usize];
+                if (f.ast.idents[w.name as usize].symbol == f.ast.idents[v.name as usize].symbol) {
+                    fieldless = false;
+                }
+            }
+        }
+        if (fieldless) {
+            let name = f.ast.idents[f.ast.items[item as usize].name as usize];
+            request.equal = true;
+            request.equalStart = name.end;
+            request.equalEnd = name.end;
+            f.implicitEqualities.push(((file as u64) << 32) | (name.end as u64))?;
+        }
+    }
     if (!request.equal && !request.hashKey && !request.orderKey) {
         return Ok(f);
     }
@@ -613,9 +651,11 @@ fn orderKeyText(shape: borrow DeriveShape) -> Result<Vector<u8>, AllocError> {
 
 // ---- `==` on derived types (src/check/equality.cee) ----
 
-/// lib/core's `DerivedEqual` method for `typ`, a struct or enum `@derive(Equal)` gave one; else none.
+/// lib/core's `DerivedEqual` method for `typ`: a struct's or enum's `@derive(Equal)` gave, or for a built-in type,
+/// lib/core's generic impl (ADR 0456 §2.2); else none.
 fn derivedEqualMethod(c: borrow mut Checker, typ: u32, span: Span) -> Result<u32, AllocError> {
     completeMembers(c, typ, span)?; // an instance whose impls waited for a use: the comparison
+    attachBuiltIn(c, typ)?;         // a built-in type's impls are made when first asked for (ADR 0449 §8)
     var found = none();
     for (i in c.implementations.view()) {
         if (i.typ == typ && isDerivedEqualInterface(c, i.interfaceEntry)) {
@@ -683,6 +723,9 @@ fn derivedEquality(
     }
     if (c.types.is(lt, TypeKind.TypeParameter) && inDerivedEqual(c)) {
         return c.expr(HirExpr.BoolConst(false), boolType, span.start, span.end);
+    }
+    if (isFieldlessEnum(c, lt)) {
+        return Ok(none()); // the same variant, compared directly: its impl is for `==` on sequences of it (§2.3)
     }
     if (c.types.isString(lt)) {
         // Two strings compare their text (ADR 0087 §2.3), as `a.view() == b.view()`.
@@ -800,4 +843,75 @@ fn noFieldEquality(c: borrow mut Checker, left: u32, t: u32, span: Span) -> Resu
         c.error(invalidOperandTypes(), span.start, span.end, message)?;
     }
     return c.errorResult(span.start, span.end);
+}
+
+/// Takes out of the program each fieldless enum's `derivedEqual` that expandItem wrote without a `@derive(Equal)` (ADR
+/// 0456 §2.3) and nothing calls: it is there only for `==` on sequences of the enum, and a program that does not compare
+/// one is printed, lowered and compiled as if it had none. Such a function is the enum's `derivedEqual` whose syntax is
+/// at one of Frontend.implicitEqualities. What checking such impls reported there is removed too.
+fn dropUnusedEnumEqualities(c: borrow mut Checker) {
+    c.front.diagnostics.removeAtEmptySpans(c.front.implicitEqualities.view());
+    var implicit = Vector<bool>.create();
+    var any = false;
+    for (k in 0..c.hir.functions.length) {
+        let mine = isImplicitEnumEquality(c, k);
+        any = any || mine;
+        if (implicit.push(mine).isErr()) {
+            return; // out of memory: every function is kept, as it would be without this step
+        }
+    }
+    if (!any) {
+        return;
+    }
+    var called = Vector<bool>.create();
+    for (k in 0..c.hir.functions.length) {
+        if (called.push(false).isErr()) {
+            return;
+        }
+    }
+    for (e in c.hir.exprs.view()) {
+        let target = match (e) {
+            HirExpr.Call(function, _) => function,
+            HirExpr.FunctionAddress(function) => function,
+            _ => none(),
+        };
+        if (target != none() && (target as usize) < called.length) {
+            called[target as usize] = true;
+        }
+    }
+    for (table in c.dynTables.view()) {
+        for (j in 0..table.methods.count) {
+            let method = c.hir.lists[(table.methods.start + j) as usize];
+            if ((method as usize) < called.length) {
+                called[method as usize] = true;
+            }
+        }
+    }
+    for (k in 0..c.hir.functions.length) {
+        if (implicit[k]) {
+            c.hir.functions[k].implicitEquality = true;
+            if (!called[k]) {
+                c.hir.functions[k].registered = false;
+            }
+        }
+    }
+}
+
+fn isImplicitEnumEquality(c: borrow Checker, k: usize) -> bool {
+    let f = borrow c.hir.functions[k];
+    if (!f.registered || f.syntax == none() || c.front.implicitEqualities.length == 0 ||
+        !sameText(c.name(f.name), "derivedEqual")) {
+        return false;
+    }
+    let syntax = borrow c.front.ast.functions[f.syntax as usize];
+    if (syntax.start != syntax.end) {
+        return false;
+    }
+    let key = ((f.file as u64) << 32) | (syntax.start as u64);
+    for (p in c.front.implicitEqualities.view()) {
+        if (p == key) {
+            return true;
+        }
+    }
+    return false;
 }

@@ -4584,8 +4584,8 @@ public interface DerivedEqual<T> {
 ```
 
 The equality `@derive(Equal)` gives a struct or enum: `a == b` on the type calls `a.derivedEqual(b)`, and `a != b`
-negates it. Only the compiler implements it: an `impl` written by hand is N0290, so `==` keeps one meaning
-(language-spec.md §6).
+negates it. Only the compiler and lib/core implement it: lib/core for the built-in types, each as the `==` the type
+already has (ADR 0456 §2.2). An `impl` written elsewhere is N0290, so `==` keeps one meaning (language-spec.md §6).
 
 ## struct DerivedEqualElements
 
@@ -4593,7 +4593,7 @@ negates it. Only the compiler implements it: an `impl` written by hand is N0290,
 public struct DerivedEqualElements<T: DerivedEqual<T>>
 ```
 
-`==` on slices, arrays and vectors of a type `@derive(Equal)` gave equality (ADR 0087 §2.3): the same length, and
+`==` on slices, arrays and vectors of a type with `DerivedEqual` (ADR 0087 §2.3, ADR 0456): the same length, and
 each element equal to the other's, in order. The compiler calls it for `a == b`; a program has no need to.
 
 ### DerivedEqualElements.equal

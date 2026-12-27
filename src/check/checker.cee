@@ -176,7 +176,12 @@ struct Checker {
     scopeAllocators: Vector<u32>; // by site: Async.scopeIn's allocator type, or none (§40.5)
     environments: Vector<EnvironmentRecord>;
     implementations: Vector<Implementation>;
-    attaching: Vector<u32>;              // built-in types whose generic impls are being made (ADR 0449)
+    attaching: Vector<u32>; // built-in types whose generic impls are being made (ADR 0449)
+    /// Built-in types whose generic impls are all made, each a complete answer: none of its steps was cut short (a
+    /// cycle, a depth past 64, a bound put off, members that wait). Asking again would redo every level below, so
+    /// `Vector<Vector<…>>` 64 deep with two bounded impls doubled with each level (ADR 0456 §9).
+    attachedTypes: Map<Word, Word>;
+    attachCuts: u64;                     // how many of those steps were cut short so far
     implTemplates: Vector<ImplTemplate>; // generic impls (ADR 0054)
     implMethods: Vector<ImplMethod>;
     lastImplMethod: Map<PairKey, u32>;   // (type, name): the last of implMethods, or none

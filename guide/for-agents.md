@@ -162,7 +162,9 @@ Name each value, `let (a, b) = (1, 2);`, or declare a struct with named fields t
 
 ### Arrays of structs are not compared with `==`
 
-`==` compares arrays and slices of integers, `bool` and fieldless enums. Arrays of structs are a different matter:
+`==` compares arrays, slices and vectors of integers, `bool`, fieldless enums and `String`, and of arrays, vectors
+and optionals of those, at any depth (`[[i32; 2]; 2]`, `Vector<Vector<u8>>`). A struct is an element only if it
+derives `Equal`; without that, `==` on an array of it is an error:
 
 <!-- ceesafe: fail N0207 -->
 ```ceesafe
@@ -172,13 +174,13 @@ fn same(a: [P; 2], b: [P; 2]) -> bool => a == b;
 ```
 
 ```text
-main.cee:3:42: error[N0207]: '==' compares slices and arrays of integers, bools and fieldless enums, not of 'P' (type-system.md §16.2)
+main.cee:3:42: error[N0207]: '==' compares slices, arrays and vectors of elements compared by their bytes or with '==' of their own, not of 'P' (type-system.md §16.2)
   |
 3 | fn same(a: [P; 2], b: [P; 2]) -> bool => a == b;
   |                                          ^^^^^^
 ```
 
-Compare element by element:
+Give the struct `@derive(Equal)`, so that `a == b` works, or compare element by element:
 
 ```ceesafe
 struct P { x: i32; }

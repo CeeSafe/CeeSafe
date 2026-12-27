@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: GPL-2.0-only WITH Classpath-exception-2.0
-// lib/core: what `@derive(Equal)` writes (ADR 0087 §2.3, type-system.md §28.1). Bundled with ceesafec and part of every
-// package.
+// lib/core: what `@derive(Equal)` writes (ADR 0087 §2.3, type-system.md §28.1), and the built-in types' equality as
+// elements (ADR 0456 §2.2). Bundled with ceesafec and part of every package.
 
 /// The equality `@derive(Equal)` gives a struct or enum: `a == b` on the type calls `a.derivedEqual(b)`, and `a != b`
-/// negates it. Only the compiler implements it: an `impl` written by hand is N0290, so `==` keeps one meaning
-/// (language-spec.md §6).
+/// negates it. Only the compiler and lib/core implement it: lib/core for the built-in types, each as the `==` the type
+/// already has (ADR 0456 §2.2). An `impl` written elsewhere is N0290, so `==` keeps one meaning (language-spec.md §6).
 public interface DerivedEqual<T> {
     /// Whether `other` has the same fields, compared in declaration order; for an enum, the same variant and payloads.
     fn derivedEqual(borrow this, other: borrow T) -> bool;
 }
 
-/// `==` on slices, arrays and vectors of a type `@derive(Equal)` gave equality (ADR 0087 §2.3): the same length, and
+/// `==` on slices, arrays and vectors of a type with `DerivedEqual` (ADR 0087 §2.3, ADR 0456): the same length, and
 /// each element equal to the other's, in order. The compiler calls it for `a == b`; a program has no need to.
 public struct DerivedEqualElements<T: DerivedEqual<T>> {
     /// Whether `a` and `b` have the same length and equal elements.
@@ -26,4 +26,104 @@ public struct DerivedEqualElements<T: DerivedEqual<T>> {
         }
         return true;
     }
+}
+
+// ---- The built-in types' equality as elements (ADR 0456 §2.2): each is the `==` the type already has. ----
+
+/// `==` on `u8`, for sequences whose elements hold one.
+impl DerivedEqual<u8> for u8 {
+    @neverPanics
+    fn derivedEqual(borrow this, other: borrow u8) -> bool => this == other;
+}
+
+/// `==` on `u16`, for sequences whose elements hold one.
+impl DerivedEqual<u16> for u16 {
+    @neverPanics
+    fn derivedEqual(borrow this, other: borrow u16) -> bool => this == other;
+}
+
+/// `==` on `u32`, for sequences whose elements hold one.
+impl DerivedEqual<u32> for u32 {
+    @neverPanics
+    fn derivedEqual(borrow this, other: borrow u32) -> bool => this == other;
+}
+
+/// `==` on `u64`, for sequences whose elements hold one.
+impl DerivedEqual<u64> for u64 {
+    @neverPanics
+    fn derivedEqual(borrow this, other: borrow u64) -> bool => this == other;
+}
+
+/// `==` on `usize`, for sequences whose elements hold one.
+impl DerivedEqual<usize> for usize {
+    @neverPanics
+    fn derivedEqual(borrow this, other: borrow usize) -> bool => this == other;
+}
+
+/// `==` on `i8`, for sequences whose elements hold one.
+impl DerivedEqual<i8> for i8 {
+    @neverPanics
+    fn derivedEqual(borrow this, other: borrow i8) -> bool => this == other;
+}
+
+/// `==` on `i16`, for sequences whose elements hold one.
+impl DerivedEqual<i16> for i16 {
+    @neverPanics
+    fn derivedEqual(borrow this, other: borrow i16) -> bool => this == other;
+}
+
+/// `==` on `i32`, for sequences whose elements hold one.
+impl DerivedEqual<i32> for i32 {
+    @neverPanics
+    fn derivedEqual(borrow this, other: borrow i32) -> bool => this == other;
+}
+
+/// `==` on `i64`, for sequences whose elements hold one.
+impl DerivedEqual<i64> for i64 {
+    @neverPanics
+    fn derivedEqual(borrow this, other: borrow i64) -> bool => this == other;
+}
+
+/// `==` on `isize`, for sequences whose elements hold one.
+impl DerivedEqual<isize> for isize {
+    @neverPanics
+    fn derivedEqual(borrow this, other: borrow isize) -> bool => this == other;
+}
+
+/// `==` on `bool`, for sequences whose elements hold one.
+impl DerivedEqual<bool> for bool {
+    @neverPanics
+    fn derivedEqual(borrow this, other: borrow bool) -> bool => this == other;
+}
+
+/// The same text, byte for byte.
+impl DerivedEqual<String> for String {
+    @neverPanics
+    fn derivedEqual(borrow this, other: borrow String) -> bool => this.view() == other.view();
+}
+
+/// The same elements, in order.
+impl<T: DerivedEqual<T>, const N: usize> DerivedEqual<[T; N]> for [T; N] {
+    @neverPanics
+    fn derivedEqual(borrow this, other: borrow [T; N]) -> bool =>
+        DerivedEqualElements<T>.equal(this[..], other[..]);
+}
+
+/// The same length and the same elements, in order.
+impl<T: DerivedEqual<T>> DerivedEqual<Vector<T>> for Vector<T> {
+    @neverPanics
+    fn derivedEqual(borrow this, other: borrow Vector<T>) -> bool =>
+        DerivedEqualElements<T>.equal(this.view(), other.view());
+}
+
+/// Both `null`, or both a value and the values equal.
+impl<T: DerivedEqual<T>> DerivedEqual<T?> for T? {
+    @neverPanics
+    fn derivedEqual(borrow this, other: borrow (T?)) -> bool => match (this) {
+        Some(a) => match (other) {
+            Some(b) => a.derivedEqual(b),
+            null => false,
+        },
+        null => other.isNull(),
+    };
 }

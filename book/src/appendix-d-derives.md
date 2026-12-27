@@ -110,16 +110,20 @@ means that the compiler reports that diagnostic at the derive's name.
 | a struct, or an enum with payloads, that does not have the derive | `N0207` | `N0268` | `N0268` |
 | `String` | yes: the same text | yes | yes: by its bytes, and a prefix comes first |
 | `Vector<u8>` | yes: the same length and bytes | yes | yes: by its bytes, and a prefix comes first |
-| `Vector<T>` for any other `T` that has `==` | yes: the same length and equal elements in order | `N0268` | `N0268` |
-| an array `[T; N]` of a `T` that has `==` | yes: equal elements in order | yes when `T` is a `HashKey`: each element in order | yes when `T` is an `OrderKey`: element by element, the first that differs deciding |
+| `Vector<T>` for any other element `T` (below) | yes: the same length and equal elements in order | `N0268` | `N0268` |
+| an array `[T; N]` of an element `T` (below) | yes: equal elements in order | yes when `T` is a `HashKey`: each element in order | yes when `T` is an `OrderKey`: element by element, the first that differs deciding |
 | `StringView` (the struct then has a region parameter, [10.3](./ch10-03-regions)) | yes: the same text | `N0268` | `N0268` |
-| `Slice<r, T>` of a `T` that has `==` | yes: the same length and equal elements in order | `N0268` | `N0268` |
+| `Slice<r, T>` of an element `T` (below) | yes: the same length and equal elements in order | `N0268` | `N0268` |
 | an optional `T?` of a `T` that has `==` | yes: two `null`s are equal, and two values are compared | `N0268` | `N0268` |
 | `Box<T>` | yes when `T` has `==`: the boxed values are compared | `N0268` | `N0268` |
 | a borrow, `borrow(r) T` | yes when `T` has `==`: the borrowed values are compared | yes when `T` is a `HashKey` | yes when `T` is an `OrderKey` |
 | a raw pointer, `*T` | yes: the same address | `N0268` | `N0268` |
 | `Cell<T>` of a `T` that has `==` | yes: the contents are compared | `N0268` | `N0268` |
 | a `HashMap`, an `OrderedMap`, a closure or function type | `N0207` | `N0268` | `N0268` |
+
+An *element* is what `==` on a sequence compares (ADR 0456): an integer, `bool`, an enum without payloads, a struct
+or enum with `Equal`, `String`, and an array, vector or optional of an element, at any depth, so `[[i32; 2]; 2]`,
+`Vector<Vector<u8>>`, `[String; 2]` and `Vector<u32?>` all are. Floats, `StringView` and slices are not.
 
 Where the table says `N0268` for a field you need in a key, write that interface's `impl` for the type by hand, as
 the program above does, and leave the field out of it or handle it there.

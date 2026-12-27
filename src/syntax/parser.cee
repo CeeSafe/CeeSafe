@@ -14,11 +14,15 @@ struct Frontend {
     symbols: Interner;
     diagnostics: Diagnostics;
     ast: Ast;
+    /// Where each fieldless enum's implicit `derivedEqual` is (ADR 0456 §2.3), `(file << 32) | position`: its tokens
+    /// are all there, an empty span at the end of the enum's name, so that what is reported there can be removed.
+    implicitEqualities: Vector<u64>;
 
     fn create() -> Frontend => Frontend {
         symbols: Interner.create(),
         diagnostics: Diagnostics.create(),
         ast: Ast.create(),
+        implicitEqualities: Vector<u64>.create(),
     };
 }
 

@@ -99,6 +99,16 @@ that opened a window would open one on the developer's screen:
    Window.waitAny from another thread, and its changes are written to CEESAFE_STATUS_DUMP. Video views (ADR
    0335): a scripted view refuses a missing file, plays, seeks, pauses and reaches its end; its calls are written to
    CEESAFE_VIDEO_DUMP.
+18. effects (§26.13): every call of a window that the specification says has no effect compiles in a function
+   declared `@effects()`.
+19. a reader's writes (ADR 0451): a scripted window's `write` items come from takeAccessWrite in order, with their
+   text from accessWriteText and a selection's offsets brought to a character's start and into the value, when the
+   list has the element as a text field that is not disabled, and not otherwise; the ninth write not taken is
+   dropped, as a text over 65,536 bytes is; a write ends a waitEvent of 20 s; an id of 0, an unknown kind and a
+   selection of one number are malformed scripts. With --display on macOS, AppKit's setters of a field's element
+   (its value, its selected range in UTF-16 units, its selected text) arrive as writes in bytes, the element still
+   says the program's value, and an accessibility client in another process (built with cc; it needs the
+   accessibility permission) writes all three.
 
 usage: python3 tools/window_check.py --compiler out/ceesafec [--display]
 """
@@ -110,6 +120,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import time
 
 EVENTS = r"""
 fn key(k: WindowKey) {
@@ -2897,6 +2908,363 @@ ACCESS_DIALOG_SCRIPT = ("1:access:2,press;1:access:701,press;1:access:601,press;
 ACCESS_DIALOG_EXPECTED = ["asked 601 press", "asked 602 focus", "asked 2 press"]
 
 
+# Every call of a window that §26.13 lists as having no effect, in a function declared @effects(): the build is the
+# check (a C function declared without @effects in lib/std/window.cee "may do anything", error N0295).
+EFFECTS = r"""/// Every call of a window that §26.13 says has no effect, in a function that may have none.
+@effects()
+fn quiet(window: borrow mut Window, bar: WindowTitleBar) -> bool {
+    var any = window.nextEvent() != null;
+    any = any || window.nextMenuChoice() != null;
+    any = any || window.dragOver() != null;
+    any = any || window.setTouches(false);
+    any = any || window.setBackWanted(false);
+    any = any || window.nextTouch() != null;
+    any = any || window.size().width == 0;
+    any = any || window.scale() == 0.0;
+    any = any || window.workArea().width == 0.0;
+    any = any || window.safeArea().top > 0.0;
+    any = any || window.keyboardInset() > 0.0;
+    window.setTextInputKind(WindowTextKind.Text);
+    window.setReturnKey(WindowReturnKey.Default);
+    any = any || window.nextAppEvent() != null;
+    any = any || window.takeAccessAction() != null;
+    any = any || window.takeAccessWrite() != null;
+    any = any || window.accessWriteText().length > 0;
+    any = any || window.accessActive();
+    window.announce("");
+    let _ = window.nativeHandle();
+    window.setCursor(WindowCursor.Default);
+    window.setTextInputArea(WindowBox { x: 0, y: 0, width: 1, height: 1 });
+    any = any || window.programTitleBar();
+    window.setTitleBar(bar);
+    any = any || window.maximized();
+    any = any || window.composition().length > 0;
+    any = any || window.compositionCaret() > 0;
+    let waker = window.waker();
+    waker.wake();
+    return any;
+}
+
+fn main() -> i32 {
+    var window = match (Window.open("effects", 64, 64)) {
+        Ok(w) => w,
+        Err(_) => { Console.writeLine("open failed"); return 1; }
+    };
+    let none = WindowArea { x: 0.0, y: 0.0, width: 0.0, height: 0.0 };
+    let bar = WindowTitleBar { height: 0.0, minimize: none, maximize: none, close: none, menu: none };
+    let _ = quiet(mut window, bar);
+    Console.writeLine("no effect ok");
+    return 0;
+}
+"""
+
+# A reader's writes (ADR 0451): a window with a field whose value has characters of one to four bytes, a disabled
+# field, a button and a secure field. It prints what takeAccessWrite gives: the element, the kind, a selection's caret
+# and anchor, and the text's length and the text. "real" has AppKit write as a reader does (WRITES_C, in this
+# process); "hold" keeps the window for another process to write (WRITES_CLIENT_C).
+WRITES = r"""extern "C" {
+    @effects()
+    fn access_write(step: i32) -> i32;
+}
+
+fn field(id: u64, role: WindowAccessRole, flags: u32, y: f32, label: [u32; 2], value: [u32; 2]) -> WindowAccessNode =>
+    WindowAccessNode {
+        id: id,
+        role: role,
+        flags: flags,
+        x: 10.0,
+        y: y,
+        width: 100.0,
+        height: 18.0,
+        min: 0.0,
+        max: 0.0,
+        now: 0.0,
+        labelStart: label[0],
+        labelLength: label[1],
+        valueStart: value[0],
+        valueLength: value[1],
+        caret: 0,
+        anchor: 0,
+        layer: 0,
+        parent: 0,
+        row: 0,
+        column: 0,
+        rows: 0,
+        columns: 0,
+    };
+
+/// A field whose value has a character of one, two, three and four bytes ("aé€😀b", 11 bytes, 6 UTF-16 units), a
+/// disabled field, a button and a secure field. `changed`: the first field's value is "new".
+fn give(window: borrow mut Window, changed: bool) {
+    //          0   4  7 9  12                    23 24  27
+    let text = "NameOffGoPinaé€😀bx•••new";
+    let nodes = [
+        field(21, WindowAccessRole.TextField, 0, 0.0, [0, 4], if (changed) [33, 3] else [12, 11]),
+        field(22, WindowAccessRole.TextField, WindowAccessNode.disabled(), 20.0, [4, 3], [23, 1]),
+        field(23, WindowAccessRole.Button, 0, 40.0, [7, 2], [0, 0]),
+        field(24, WindowAccessRole.TextField, WindowAccessNode.secure(), 60.0, [9, 3], [24, 9]),
+    ];
+    window.setAccessNodes(nodes[..], text.bytes());
+}
+
+fn take(window: borrow mut Window) {
+    loop {
+        match (window.takeAccessWrite()) {
+            Some(w) => {
+                Console.write("wrote ");
+                Console.write(w.id);
+                Console.write(match (w.kind) {
+                    WindowAccessWriteKind.Value => " value ",
+                    WindowAccessWriteKind.Selection => " select ",
+                    WindowAccessWriteKind.Insert => " insert ",
+                });
+                Console.write(w.caret);
+                Console.write(" ");
+                Console.write(w.anchor);
+                let text = window.accessWriteText();
+                Console.write(" ");
+                Console.write(text.length as u64);
+                Console.write(" [");
+                Console.write(if (text.length <= 64) text else "long");
+                Console.writeLine("]");
+            }
+            null => { break; }
+        }
+    }
+}
+
+/// Safety: the helper only asks AppKit about this process's window.
+fn main() -> i32 {
+    var window = match (Window.open("write check", 320, 240)) {
+        Ok(w) => w,
+        Err(_) => { Console.writeLine("open failed"); return 1; }
+    };
+    let pixels = [0xFF202020u32; 76800];
+    let real = Process.argument(1) == Some("real");
+    Console.write("text [");
+    Console.write(window.accessWriteText());
+    Console.writeLine("]");
+    give(mut window, false);
+    if (Process.argument(1) == Some("wait")) {
+        match (window.present(pixels[..], 320, 240)) {
+            Ok() => {}
+            Err(_) => { Console.writeLine("present failed"); return 1; }
+        }
+        let start = Timer.now();
+        window.waitEvent(20000);
+        Console.writeLine(if (Timer.now() - start < 5000) "ends waitEvent ok" else "ends waitEvent FAILED");
+        take(mut window);
+        return 0;
+    }
+    // "hold": the window stays about ten seconds, for another process to write through the system.
+    let hold = Process.argument(1) == Some("hold");
+    for (frame in 0..(if (hold) 600 else 6)) {
+        loop {
+            match (window.nextEvent()) {
+                Some(_) => {}
+                null => { break; }
+            }
+        }
+        take(mut window);
+        match (window.present(pixels[..], 320, 240)) {
+            Ok() => {}
+            Err(_) => { Console.writeLine("present failed"); return 1; }
+        }
+        if (real && frame == 1) {
+            Console.write("written ");
+            Console.writeLine(unsafe { access_write(1) });
+        }
+        if (real && frame == 3) {
+            give(mut window, true);
+            Console.write("written ");
+            Console.writeLine(unsafe { access_write(2) });
+        }
+        if (!hold) {
+            Console.write("frame ");
+            Console.writeLine(frame);
+        }
+        window.waitFrame();
+    }
+    return 0;
+}
+"""
+
+WRITES_C = r"""/* Writes into the key window's fields as a reader does, through AppKit, in this process. */
+#include <stdint.h>
+#include <stdio.h>
+#if defined(__APPLE__)
+#include <dlfcn.h>
+typedef void *id;
+typedef void *SEL;
+typedef void *Class;
+static void *sym(const char *name) { return dlsym(RTLD_DEFAULT, name); }
+#define objc_msgSend (sym("objc_msgSend"))
+static SEL sel_registerName(const char *n) { return ((SEL(*)(const char *))sym("sel_registerName"))(n); }
+static Class objc_getClass(const char *n) { return ((Class(*)(const char *))sym("objc_getClass"))(n); }
+static id send0(id o, const char *s) { return ((id(*)(id, SEL))objc_msgSend)(o, sel_registerName(s)); }
+static id string(const char *utf8) {
+    return ((id(*)(id, SEL, const char *))objc_msgSend)((id)objc_getClass("NSString"), sel_registerName("stringWithUTF8String:"), utf8);
+}
+static const char *text(id s) {
+    if (s == NULL) return "-";
+    if (!((signed char(*)(id, SEL, Class))objc_msgSend)(s, sel_registerName("isKindOfClass:"), objc_getClass("NSString")))
+        s = send0(s, "description");
+    return ((const char *(*)(id, SEL))objc_msgSend)(s, sel_registerName("UTF8String"));
+}
+typedef struct { unsigned long location, length; } range;
+static void set(id e, const char *selector, id value) { ((void (*)(id, SEL, id))objc_msgSend)(e, sel_registerName(selector), value); }
+static void select_range(id e, unsigned long location, unsigned long length) {
+    range r = {location, length};
+    ((void (*)(id, SEL, range))objc_msgSend)(e, sel_registerName("setAccessibilitySelectedTextRange:"), r);
+}
+static signed char settable(id e, const char *attribute) {
+    return ((signed char (*)(id, SEL, id))objc_msgSend)(e, sel_registerName("accessibilityIsAttributeSettable:"), string(attribute));
+}
+int32_t access_write(int32_t step);
+int32_t access_write(int32_t step) {
+    id app = send0((id)objc_getClass("NSApplication"), "sharedApplication");
+    id windows = send0(app, "windows");
+    id window = ((id(*)(id, SEL, unsigned long))objc_msgSend)(windows, sel_registerName("objectAtIndex:"), 0ul);
+    id children = send0(send0(window, "contentView"), "accessibilityChildren");
+    unsigned long n = ((unsigned long (*)(id, SEL))objc_msgSend)(children, sel_registerName("count"));
+    if (n != 4) return -1;
+    id e[4];
+    for (unsigned long k = 0; k < 4; k++) e[k] = ((id(*)(id, SEL, unsigned long))objc_msgSend)(children, sel_registerName("objectAtIndex:"), k);
+    if (step == 2) { /* the program gave a new list: the element says the program's value */
+        printf("  value %s\n", text(send0(e[0], "accessibilityValue")));
+        fflush(stdout);
+        return 2;
+    }
+    printf("  settable %d %d %d\n", settable(e[0], "AXValue"), settable(e[0], "AXSelectedTextRange"), settable(e[0], "AXSelectedText"));
+    set(e[0], "setAccessibilityValue:", string("Gr\xc3\xbc\xc3\x9f" "e \xf0\x9f\x98\x80"));
+    select_range(e[0], 2, 3);   /* the euro sign and the face: bytes 3 to 10 */
+    select_range(e[0], 4, 1);   /* from inside the face: its start */
+    select_range(e[0], 100, 5); /* past the end */
+    set(e[0], "setAccessibilitySelectedText:", string("\xc3\xa9"));
+    set(e[0], "setAccessibilitySelectedText:", string(""));
+    /* A string with attributes is its text; a number is no text. */
+    id attributed = ((id(*)(id, SEL, id))objc_msgSend)(send0((id)objc_getClass("NSAttributedString"), "alloc"), sel_registerName("initWithString:"), string("bold"));
+    set(e[0], "setAccessibilityValue:", attributed);
+    send0(attributed, "release");
+    set(e[0], "setAccessibilityValue:", ((id(*)(id, SEL, int))objc_msgSend)((id)objc_getClass("NSNumber"), sel_registerName("numberWithInt:"), 7));
+    set(e[1], "setAccessibilityValue:", string("disabled"));
+    set(e[2], "setAccessibilityValue:", string("button"));
+    set(e[3], "setAccessibilityValue:", string("1234"));
+    select_range(e[3], 1, 1);
+    /* The element still says what the program's list said. */
+    printf("  value %s\n", text(send0(e[0], "accessibilityValue")));
+    fflush(stdout);
+    return 1;
+}
+#else
+int32_t access_write(int32_t step) { (void)step; return -1; }
+#endif
+"""
+
+WRITES_CLIENT_C = r"""/* An accessibility client: writes into the first text field of process PID's first window, as a reader does. */
+#include <ApplicationServices/ApplicationServices.h>
+#include <stdio.h>
+#include <stdlib.h>
+static AXUIElementRef child(AXUIElementRef e, CFStringRef role, int which) {
+    CFArrayRef kids = NULL;
+    if (AXUIElementCopyAttributeValue(e, kAXChildrenAttribute, (CFTypeRef *)&kids) != kAXErrorSuccess || kids == NULL) return NULL;
+    int seen = 0;
+    for (CFIndex k = 0; k < CFArrayGetCount(kids); k++) {
+        AXUIElementRef c = (AXUIElementRef)CFArrayGetValueAtIndex(kids, k);
+        CFStringRef r = NULL;
+        AXUIElementCopyAttributeValue(c, kAXRoleAttribute, (CFTypeRef *)&r);
+        if (r != NULL && CFEqual(r, role) && seen++ == which) return c;
+    }
+    return NULL;
+}
+int main(int argc, char **argv) {
+    if (argc < 2) return 2;
+    printf("trusted %d\n", AXIsProcessTrusted());
+    AXUIElementRef app = AXUIElementCreateApplication(atoi(argv[1]));
+    CFArrayRef windows = NULL;
+    AXError e = AXUIElementCopyAttributeValue(app, kAXWindowsAttribute, (CFTypeRef *)&windows);
+    if (e != kAXErrorSuccess || windows == NULL || CFArrayGetCount(windows) == 0) { printf("no window: %d\n", e); return 1; }
+    AXUIElementRef window = (AXUIElementRef)CFArrayGetValueAtIndex(windows, 0);
+    AXUIElementRef group = child(window, CFSTR("AXGroup"), 0);
+    AXUIElementRef field = group != NULL ? child(group, CFSTR("AXTextField"), 0) : NULL;
+    AXUIElementRef off = group != NULL ? child(group, CFSTR("AXTextField"), 1) : NULL;
+    if (field == NULL) { printf("no field\n"); return 1; }
+    Boolean can = 0;
+    AXUIElementIsAttributeSettable(field, kAXValueAttribute, &can); printf("value settable %d\n", can);
+    AXUIElementIsAttributeSettable(field, kAXSelectedTextRangeAttribute, &can); printf("range settable %d\n", can);
+    AXUIElementIsAttributeSettable(field, kAXSelectedTextAttribute, &can); printf("selected text settable %d\n", can);
+    printf("set value: %d\n", AXUIElementSetAttributeValue(field, kAXValueAttribute, CFSTR("By a client")));
+    CFRange r = CFRangeMake(2, 3);
+    AXValueRef range = AXValueCreate(kAXValueCFRangeType, &r);
+    printf("set range: %d\n", AXUIElementSetAttributeValue(field, kAXSelectedTextRangeAttribute, range));
+    printf("set selected text: %d\n", AXUIElementSetAttributeValue(field, kAXSelectedTextAttribute, CFSTR("")));
+    if (off != NULL) printf("set value of the disabled: %d\n", AXUIElementSetAttributeValue(off, kAXValueAttribute, CFSTR("no")));
+    return 0;
+}
+"""
+
+# In "aé€😀b" the letters start at bytes 0, 1, 3, 6 and 10: a selection at 4 (inside the euro sign) is at 3, one at 99
+# at the end. Frame 2's writes to the disabled field, the button and an element the list has not are not queued.
+# Frame 3 has nine: the ninth, at 7, is dropped.
+WRITES_SCRIPT = ("1:write:21,value:Hello there;1:write:21,select:4,1;1:write:21,select:99,11;2:write:21,insert:é!;"
+                 "2:write:21,insert:;2:write:22,value:no;2:write:23,value:no;2:write:99,value:no;"
+                 "3:write:21,select:0,0;3:write:21,select:1,1;3:write:21,select:3,3;3:write:21,select:6,6;"
+                 "3:write:21,select:10,10;3:write:21,select:11,11;3:write:21,select:2,2;3:write:21,select:5,5;"
+                 "3:write:21,select:7,7;4:write:24,value:1234;4:write:24,select:3,3;5:close")
+WRITES_EXPECTED = ["text []", "frame 0", "wrote 21 value 0 0 11 [Hello there]", "wrote 21 select 3 1 0 []",
+                   "wrote 21 select 11 11 0 []", "frame 1", "wrote 21 insert 0 0 3 [é!]", "wrote 21 insert 0 0 0 []",
+                   "frame 2", "wrote 21 select 0 0 0 []", "wrote 21 select 1 1 0 []", "wrote 21 select 3 3 0 []",
+                   "wrote 21 select 6 6 0 []", "wrote 21 select 10 10 0 []", "wrote 21 select 11 11 0 []",
+                   "wrote 21 select 1 1 0 []", "wrote 21 select 3 3 0 []", "frame 3", "wrote 24 value 0 0 4 [1234]",
+                   "wrote 24 select 3 3 0 []", "frame 4", "frame 5"]
+WRITES_LONG_EXPECTED = ["text []", "frame 0", "wrote 21 value 0 0 65536 [long]", "frame 1", "frame 2",
+                        "wrote 21 insert 0 0 2 [ok]", "frame 3", "frame 4", "frame 5"]
+# AppKit's setters, in the process: the value; UTF-16 units 2 to 5 are bytes 3 to 10, the caret at the range's end;
+# a range from inside the face (a pair of units) starts at the face; one past the end is the end; a string with
+# attributes is its text. A number, the disabled field, the button and a secure field's selection are not taken.
+WRITES_REAL_EXPECTED = ["text []", "frame 0", "written   settable 1 1 1", "  value aé€😀b", "1", "frame 1",
+                        "wrote 21 value 0 0 12 [Grüße 😀]", "wrote 21 select 10 3 0 []", "wrote 21 select 10 6 0 []",
+                        "wrote 21 select 11 11 0 []", "wrote 21 insert 0 0 2 [é]", "wrote 21 insert 0 0 0 []",
+                        "wrote 21 value 0 0 4 [bold]", "wrote 24 value 0 0 4 [1234]", "frame 2", "written   value new",
+                        "2", "frame 3", "frame 4", "frame 5"]
+WRITES_CLIENT_EXPECTED = ["text []", "wrote 21 value 0 0 11 [By a client]", "wrote 21 select 10 3 0 []",
+                          "wrote 21 insert 0 0 0 []"]
+
+
+def mac_client_writes(writes, work):
+    """ADR 0451 on macOS from another process: an accessibility client sets a field's value, selected range and
+    selected text, and the program prints the three writes. The problems found."""
+    source = os.path.join(work, "writes-client.c")
+    client = os.path.join(work, "writes-client")
+    with open(source, "w", encoding="utf-8") as f:
+        f.write(WRITES_CLIENT_C)
+    r = subprocess.run(["cc", "-o", client, source, "-framework", "ApplicationServices"], capture_output=True,
+                       text=True)
+    if r.returncode != 0:
+        return [f"a reader's writes from another process: the client did not build:\n{r.stderr}"]
+    program = subprocess.Popen([writes, "hold"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+                               encoding="utf-8", cwd=work)
+    try:
+        time.sleep(2.0)
+        asked = subprocess.run([client, str(program.pid)], capture_output=True, text=True, timeout=30)
+        out, err = program.communicate(timeout=60)
+    except subprocess.TimeoutExpired:
+        program.kill()
+        return ["a reader's writes from another process: the program or the client did not end"]
+    want = ["trusted 1", "value settable 1", "range settable 1", "selected text settable 1", "set value: 0",
+            "set range: 0", "set selected text: 0", "set value of the disabled: 0"]
+    problems = []
+    if asked.stdout.splitlines() != want:
+        problems.append("a reader's writes from another process: the client expected\n  " + "\n  ".join(want) +
+                        "\ngot\n  " + "\n  ".join(asked.stdout.splitlines()) + "\n" + asked.stderr +
+                        ("\n(trusted 0: give the terminal the accessibility permission)"
+                         if "trusted 0" in asked.stdout else ""))
+    if out.splitlines() != WRITES_CLIENT_EXPECTED:
+        problems.append("a reader's writes from another process: expected\n  " + "\n  ".join(WRITES_CLIENT_EXPECTED) +
+                        "\ngot\n  " + "\n  ".join(out.splitlines()) + "\n" + err)
+    return problems
+
+
 # A resize that comes inside the program's wait with no event behind it (another program's: an accessibility
 # client's, a window manager's, a script's) ends that wait with Resized, as an input does. RESIZE_C resizes the window
 # from a run loop timer, in AppKit's wait, as such a resize arrives; the wait is three seconds.
@@ -4975,6 +5343,39 @@ def main():
                 problems.append(f"setAccessNodes, {argument}: expected a panic saying {message!r}, got status "
                                 f"{r.returncode}: {r.stderr.strip()}")
 
+        writes = build_package(compiler, WRITES, WRITES_C, work, "window_check_writes")
+        write_scripts = {}
+        for name, content in (("trace", WRITES_SCRIPT), ("wait", "1:write:21,value:x"),
+                              ("long", "1:write:21,value:" + "x" * 65536 + ";2:write:21,insert:" + "y" * 65537 +
+                               ";3:write:21,insert:ok;5:close"),
+                              ("zero", "1:write:0,value:x"), ("kind", "1:write:21,erase:x"),
+                              ("one", "1:write:21,select:1"), ("bare", "1:write:21")):
+            write_scripts[name] = os.path.join(work, "write-" + name + ".txt")
+            with open(write_scripts[name], "w", encoding="utf-8") as f:
+                f.write(content)
+        write_cases = [
+            ("a screen reader's writes", [writes], "trace", WRITES_EXPECTED, 0),
+            ("a write ends a wait", [writes, "wait"], "wait",
+             ["text []", "ends waitEvent ok", "wrote 21 value 0 0 1 [x]"], 0),
+            ("a write's longest text", [writes], "long", WRITES_LONG_EXPECTED, 0),
+            ("a write to element 0", [errors], "zero", ["4"], 0),
+            ("a write of an unknown kind", [errors], "kind", ["4"], 0),
+            ("a selection of one number", [errors], "one", ["4"], 0),
+            ("a write without a kind", [errors], "bare", ["4"], 0),
+        ]
+        for what, command, name, want, status in write_cases:
+            r = run(command, {"CEESAFE_WINDOW_SCRIPT": write_scripts[name]}, work)
+            got = r.stdout.splitlines()
+            if r.returncode != status or got != want:
+                problems.append(f"{what}: expected\n  " + "\n  ".join(want) + f"\ngot (status {r.returncode})\n  " +
+                                "\n  ".join(got) + "\n" + r.stderr)
+
+        _, effects = build(compiler, EFFECTS, work, "window_check_effects")
+        r = run([effects], {"CEESAFE_WINDOW_SCRIPT": access_scripts["none"]}, work)
+        if r.returncode != 0 or r.stdout.strip() != "no effect ok":
+            problems.append(f"a window's calls without effect: expected 'no effect ok', got {r.stdout.strip()!r} "
+                            f"(status {r.returncode}) {r.stderr.strip()}")
+
         _, app = build(compiler, APP, work, "window_check_app")
         app_scripts = {}
         for name, content in (("trace", APP_SCRIPT), ("wait", "1:app:memory"), ("unknown", "0:app:sleeping"),
@@ -5115,7 +5516,7 @@ def main():
                 problems.append(f"presentChanged, {steps} steps: the frame shown is not the expected one "
                                 f"(status {r.returncode})")
         checks = (1 + len(cases) + len(surface_cases) + 1 + len(text_cases) + len(wake_cases) + len(any_cases) +
-                  len(menu_cases) + len(drop_cases) + len(touch_cases) + len(safe_cases) + len(keyboard_cases) + len(app_cases) + len(access_cases) + 5 + 1 + 1 + 1 + 8)
+                  len(menu_cases) + len(drop_cases) + len(touch_cases) + len(safe_cases) + len(keyboard_cases) + len(app_cases) + len(access_cases) + len(write_cases) + 1 + 5 + 1 + 1 + 1 + 8)
         if args.display:
             r = run([surface, "bar"], {}, work)
             checks += 1
@@ -5182,6 +5583,14 @@ def main():
                 if r.returncode != 0 or r.stdout.splitlines() != want:
                     problems.append("a real window's containers (ADR 0207), as AppKit reports them: expected\n" +
                                     "\n".join(want) + f"\ngot (status {r.returncode})\n{r.stdout}{r.stderr}")
+                r = run([writes, "real"], {}, work)
+                checks += 1
+                want = WRITES_REAL_EXPECTED
+                if r.returncode != 0 or r.stdout.splitlines() != want:
+                    problems.append("a reader's writes through AppKit: expected\n" + "\n".join(want) +
+                                    f"\ngot (status {r.returncode})\n{r.stdout}{r.stderr}")
+                checks += 1
+                problems.extend(mac_client_writes(writes, work))
             if os.name == "nt":
                 checks += 1
                 problems.extend(windows_uia_tree(access, work))

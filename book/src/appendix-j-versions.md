@@ -25,10 +25,11 @@ A package can state the oldest compiler it builds with, as `ceesafec = ">=0.42.0
 compiler then refuses it with a message that names the version it needs.
 [Dependencies and the lock file](./ch07-04-dependencies) covers that line.
 
-## Releases 0.25.0 to 0.95.130
+## Releases 0.25.0 to 0.95.131
 
 | Release | Date | Added | Sections |
 |---|---|---|---|
+| 0.95.131 | 2026-12-27 | A screen reader's writes into a text field (`Window.takeAccessWrite`) arrive on Windows (the whole value), on Linux and FreeBSD (the value, a selection, and text put in or taken out at a place) and on Android (the value and a selection), as on macOS since 0.95.127 (ADR 0451). `Window.waitFrame` counts 1/60 s from when it last returned: a window whose events came faster than that stood still once they stopped. New: `ceesafec stack` says each function's frame size and each root's deepest call path (ADR 0455). An embed whose file's kind cannot be checked says so in N0362. | — |
 | 0.95.130 | 2026-12-27 | On macOS, a secure text field now tells an accessibility client that its selected range cannot be set (ADR 0451 §7). Nothing else changes for programs. | — |
 | 0.95.129 | 2026-12-27 | Temporaries of more than 64 bytes now join the stack of a large temporary that is never in use at the same time, where they had a slot each: a function that drops many values of different sizes in turn, as a list of screens does, needs stack for about its largest one (ADR 0454; `--no-shared-temporaries` gives each its own). | — |
 | 0.95.128 | 2026-12-27 | On Windows, a window shows its program's own icon in its title bar, the taskbar and Alt+Tab: the first icon group in the `.exe`, which is the one Explorer shows for the file. A program without one keeps the system's generic icon (ADR 0453). `ceesafec` does not put an icon in the `.exe` itself; a resource compiler or `UpdateResourceW` does. | — |

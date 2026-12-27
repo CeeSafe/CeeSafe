@@ -234,6 +234,8 @@
 - [struct WindowAccessNode](#struct-windowaccessnode)
 - [enum WindowAccessAction](#enum-windowaccessaction)
 - [struct WindowAccessRequest](#struct-windowaccessrequest)
+- [enum WindowAccessWriteKind](#enum-windowaccesswritekind)
+- [struct WindowAccessWrite](#struct-windowaccesswrite)
 - [struct WindowWaker](#struct-windowwaker)
 - [struct Window](#struct-window)
 - [struct MenuShortcut](#struct-menushortcut)
@@ -11102,6 +11104,31 @@ public struct WindowAccessRequest {
 
 A screen reader's request (§26.13, ADR 0164): `Window.takeAccessAction`.
 
+## enum WindowAccessWriteKind
+
+```ceesafe
+public enum WindowAccessWriteKind {
+    Value,
+    Selection,
+    Insert,
+}
+```
+
+What a screen reader, a voice control or an automation tool writes into a text field (§26.13, ADR 0451).
+
+## struct WindowAccessWrite
+
+```ceesafe
+public struct WindowAccessWrite {
+    public id: u64;
+    public kind: WindowAccessWriteKind;
+    public caret: u32;
+    public anchor: u32;
+}
+```
+
+A screen reader's write into a text field (§26.13, ADR 0451): `Window.takeAccessWrite`.
+
 ## struct WindowWaker
 
 ```ceesafe
@@ -11324,6 +11351,31 @@ when the reader asks it of an element of the current list, and ends `waitEvent`,
 `Window.waitAny` as an event does. The program does what is asked, or does not: the runtime changes nothing.
 A window keeps at most 16 requests not taken; a newer one is dropped.
 Safety: the runtime writes the request's fields.
+
+### Window.takeAccessWrite
+
+```ceesafe
+public fn takeAccessWrite(borrow mut this) -> WindowAccessWrite?
+```
+
+The oldest write of a screen reader not yet taken, or null; it never blocks (ADR 0451). A write is queued when
+the reader asks it of an element of the current list whose role is `TextField` and which is not `disabled`,
+and ends `waitEvent`, `waitFrame` and `Window.waitAny` as an event does. The program does what is written, or
+does not: the runtime changes nothing, and the element's value stays what the last list said. A window keeps
+at most 8 writes not taken; a newer one is refused, as is a text longer than 65,536 bytes.
+Safety: the runtime writes the write's fields.
+
+### Window.accessWriteText
+
+```ceesafe
+public fn accessWriteText(borrow this) -> StringView
+```
+
+The text of the write last taken by `takeAccessWrite`: a `Value`'s or an `Insert`'s (ADR 0451). Empty for a
+`Selection`, and before any write was taken. The window owns it until the next `takeAccessWrite`.
+Safety: the runtime gives its copy of the text, valid UTF-8 of the length it returns, which it replaces only
+in `takeAccessWrite`, a `borrow mut` call that the returned view's loan of `this` rules out while the view
+lives.
 
 ### Window.accessActive
 

@@ -1,8 +1,9 @@
 # CeeSafe Assurance Roadmap: what to take from Rattle
 
 Written 2026-12-22 against `main` at `e7e36233` (ceesafec 0.95.117), and tracked from `d5f4099b` (0.95.118), with
-each phase's state brought up to date (last 2026-12-27, ceesafec 0.95.130: every phase is decided, and all are built
-but 2d, an experiment, and Phase 4's named impls, left out). The ideas come from
+each phase's state brought up to date (last 2026-12-27, ceesafec 0.95.131: every phase is decided, and all are built
+but 2d, an experiment, and Phase 4's named impls, left out; the stack, which Phase 1 leaves out, has a report and a
+check of its own, ADR 0455). The ideas come from
 [anthropics/rattle](https://github.com/anthropics/rattle) (a research preview, Apache-2.0, x86-64 Linux only), read at
 its `README.md`, `rattle/README.md`, `rattle/docs/GUIDE.md` and `rattle/docs/THREAT_MODEL.md`. Its compiler source was
 not read and it was not built. Only ideas are taken: no Rattle code is copied (CeeSafe is GPL-2.0-only with a runtime
@@ -22,6 +23,7 @@ owner's to accept. Sizes are estimates, not measurements.
 | 2 | Contracts, executable first: **built**, 2a to 2c (ADR 0440, 0441, 0.95.124); 2d tried, no decision | `requires { }`, `ensures { }`, invariants | new clauses | 3 to 5 weeks, in four steps |
 | 3 | Linear types: **built** (ADR 0443, 0.95.124; sqlite's `Transaction`) | linear unless `Drop` | one attribute | 2 to 3 weeks |
 | 4 | Smaller items | named impls, open goals, incremental checks | mixed | each its own ADR |
+| 5 | The stack: **built** (ADR 0455; `ceesafec stack` in 0.95.131, the kernel's check and `ceesafe_stack` after it) | none: Rattle leaves it out | none | 1 week |
 
 What CeeSafe keeps that Rattle does not have: seven platforms through C, an interpreter, checked overflow and bounds
 at run time, a package manager. What Rattle has that this roadmap does not chase: machine-checked proofs.
@@ -115,7 +117,8 @@ operation (N0295), and already carries an internal fourth fact, `write`, that no
 3. **What does not count.** The rule must be the specification's, not the optimiser's: an index the *checker* can
    show in bounds by a stated rule (a `for (i in 0..v.length)` index, a constant index into an array) does not count;
    one that only the C compiler happens to remove does.
-4. **Not covered.** Stack overflow and the kernel's out-of-memory kill, as Rattle also says of itself.
+4. **Not covered.** Stack overflow and the kernel's out-of-memory kill, as Rattle also says of itself. (Stack
+   overflow has a report and a check since ADR 0455: Phase 5.)
 
 **Work.**
 - Spec §32 and N-codes (one for the bound, the chain explanation reused); `debugAssert` stays off in release and so
@@ -252,6 +255,28 @@ there".
    **State, 2026-12-25:** ADR 0444, accepted. Built: repeated work removed (stage A, Laravel's check from 33 s to 10 s of
    CPU), and records that hold for packages that embed files (stage B, an application on Laravel from 23 s to under 5 s).
    Results kept per function (stage C) would save at most about half of what is left (§6.3): dropped.
+
+## Phase 5: the stack (not from Rattle)
+
+**State, 2026-12-27.** ADR 0455, accepted and built.
+- `ceesafec stack` (0.95.131, pull request 113) builds as `build` does, with the C compiler's frame sizes
+  (`-fstack-usage`). It prints the largest frames and each root's deepest call path against its stack. The roots
+  are `main`, `@export` functions, `--entry` functions, and functions the C calls such as thread entries.
+- `build --kernel cosmoos` makes the same check at 16 KiB, and `build --limit N` in any profile. Both came after
+  0.95.131, in pull request 114, which also added the MCP tool `ceesafe_stack`.
+- **What it measured.** On ceesafec itself, `main`'s deepest path is 335,152 bytes, counting one round of the
+  checker's recursion. On CosmoOS's 241 kernel ports the deepest path is 4,696 bytes, and 7 ports reach a
+  recursion that their data bounds.
+- **Open.**
+  - CosmoOS builds its ports with `--emit c`, which is not checked: its build would run `stack` itself. That is
+    CosmoOS's change to make.
+  - A path does not name the place of each call.
+  - A recursion's bound cannot be stated, so a kernel recursion is a warning, not an error. An attribute that
+    states it would be an ADR of its own.
+
+**Why.** Phases 0 to 3 say what a checked program does not do. A stack overflow still stops it, with a guard page
+on a hosted system and nothing to stop it in a kernel. The kernel profile already asks for a check of the whole call
+chain against 16 KiB (`spec/profiles.md`).
 
 ## Not taken
 

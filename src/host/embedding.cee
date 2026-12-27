@@ -320,10 +320,10 @@ fn descriptorPath(system: u32, fd: i32) -> Result<Vector<u8>?, AllocError> {
     return Ok(path);
 }
 
-/// What the open descriptor `fd` is: 1 a regular file, 2 a directory, 3 anything else, 0 unknown. On macOS and Linux,
-/// stat(2) of /dev/fd/N or /proc/self/fd/N, which describe the open file itself; on Windows the runtime's openat
-/// opened nothing but a regular file.
-fn descriptorKind(system: u32, fd: i32) -> Result<u32, AllocError> {
+/// What the open descriptor `fd` is: 1 a regular file, 2 a directory, 3 anything else, 0 unknown, when the system did
+/// not say: then `why` holds its reason. On macOS and Linux, stat(2) of /dev/fd/N or /proc/self/fd/N, which describe
+/// the open file itself; on Windows the runtime's openat opened nothing but a regular file.
+fn descriptorKind(system: u32, fd: i32, why: borrow mut Vector<u8>) -> Result<u32, AllocError> {
     if (system == 3) {
         return Ok(1);
     }
@@ -331,7 +331,10 @@ fn descriptorKind(system: u32, fd: i32) -> Result<u32, AllocError> {
         // FreeBSD: kinfo_file's kf_type (1, KF_TYPE_VNODE) and the vnode's type (1 KF_VTYPE_VREG, 2 KF_VTYPE_VDIR).
         let info = match (freeBsdKinfo(fd)?) {
             Some(i) => i,
-            null => { return Ok(0); },
+            null => {
+                why.extend("the system did not describe the open file".bytes())?;
+                return Ok(0);
+            },
         };
         if (info[4] != 1 || info[5] != 0 || info[6] != 0 || info[7] != 0) {
             return Ok(3);
@@ -344,12 +347,14 @@ fn descriptorKind(system: u32, fd: i32) -> Result<u32, AllocError> {
     var path = copyBytes((if (system == 1) "/dev/fd/" else "/proc/self/fd/").bytes())?;
     appendDecimal(mut path, truncate<u64>(fd))?;
     let text = StringView.fromUtf8(path.view())!;
-    return match (File.kind(text)) {
-        Ok(Some(PathKind.File)) => Ok(1),
-        Ok(Some(PathKind.Directory)) => Ok(2),
-        Ok(Some(_)) => Ok(3),
-        _ => Ok(0),
-    };
+    match (File.kind(text)) {
+        Ok(Some(PathKind.File)) => { return Ok(1); }
+        Ok(Some(PathKind.Directory)) => { return Ok(2); }
+        Ok(Some(_)) => { return Ok(3); }
+        Ok(null) => { why.extend(path.view())?; why.extend(" named nothing".bytes())?; }
+        Err(e) => { why.extend(e.message().bytes())?; }
+    }
+    return Ok(0);
 }
 
 /// The bytes of the open regular file `fd`, at most embedLimit() + 1 of them, from its start: more than embedLimit()
@@ -487,7 +492,14 @@ fn checkAndRead(
     if (!inside) {
         return missingOrOutside(alone, confined);
     }
-    let kind = descriptorKind(system, fd)?;
+    var why = Vector<u8>.create();
+    let kind = descriptorKind(system, fd, mut why)?;
+    if (kind == 0) {
+        // Not a fact about the file: what kind it is could not be found out (a failed stat, say under load).
+        var problem = copyBytes("what kind of file it is could not be checked: ".bytes())?;
+        problem.extend(why.view())?;
+        return embedFailure(problem.view());
+    }
     if (kind == 2) {
         return embedFailure("it is a directory".bytes());
     }

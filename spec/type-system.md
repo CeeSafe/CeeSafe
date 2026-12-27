@@ -4969,7 +4969,7 @@ Diagnostics: none new.
     for another process's `AXUIElementIsAttributeSettable`). AppKit's setters answer nothing, so the set call
     itself is answered "done" all the same, as it is for a write to a disabled field, which still says that it can
     be set (VoiceOver calls a field that says otherwise "text", not "edit text"), and for a write that finds no
-    room or is too long. The other systems queue no write yet. `accessibilityPerformPress`, `…Increment`, `…Decrement` and `setAccessibilityFocused:` queue the
+    room or is too long. `accessibilityPerformPress`, `…Increment`, `…Decrement` and `setAccessibilityFocused:` queue the
     requests. The notifications posted are `AXLayoutChanged` on the view when elements came or went,
     `AXValueChanged`, `AXTitleChanged`, `AXSelectedTextChanged` and `AXFocusedUIElementChanged` on an element, and `AXAnnouncementRequested`
     for `announce`. iOS: each node is a `CeeSafeAccessElement`, a `UIAccessibilityElement` whose
@@ -4999,7 +4999,11 @@ Diagnostics: none new.
     A changed list sends `TYPE_WINDOW_CONTENT_CHANGED`; `announce` is `announceForAccessibility`. `accessActive`
     is true once a node was asked for. The list goes from the program's thread to the activity's packed in bytes,
     and requests come back under the runtime's lock. TalkBack's own focus rectangle is not drawn: the window's
-    surface is the program's. A field's `caret` and `anchor` are not used. Windows: UI Automation providers, which NVDA
+    surface is the program's. A field gives its selection from `caret` and `anchor`, in UTF-16 units, and unless
+    it is `disabled` it can be written (ADR 0451): `ACTION_SET_TEXT` queues a `Value`, and `ACTION_SET_SELECTION`
+    a `Selection`, the caret the selection's end (without a start and an end the selection is taken away and
+    the caret stays); a place past the text is refused, and so is what is not queued. An `Insert` is never asked.
+    Windows: UI Automation providers, which NVDA
     and Narrator read. The window answers `WM_GETOBJECT` for UI Automation's root with a fragment root
     (`IRawElementProviderSimple`, `…Fragment`, `…FragmentRoot`) whose host provider is the window's own and whose
     children are the list's elements in its order; the first such question makes `accessActive` true. Each
@@ -5010,8 +5014,11 @@ Diagnostics: none new.
     `ListItem` are selection items (selected when `checked` or `selected`); a `Slider` has a range value, and
     setting it above or below its value asks one step (a slider that gives its value as text, a count, has its own
     range; any other is given as a percentage, 0 to 100, because a reader says a slider's value as a whole number:
-    NVDA says "0" for 0.5 of 0 to 1); a `TextField` and a `Dropdown` have a value, which a client
-    cannot set; a `Dropdown` expands and collapses by a press. `Invoke`, `Toggle`, `Select`, `Expand` and
+    NVDA says "0" for 0.5 of 0 to 1); a `TextField` and a `Dropdown` have a value. A
+    client sets a field's, which queues a `Value` (ADR 0451) and is refused for a `disabled` field
+    (`UIA_E_ELEMENTNOTENABLED`), a text over 65,536 bytes (`E_INVALIDARG`) and a write that finds no room
+    (`UIA_E_INVALIDOPERATION`); a `Dropdown`'s it cannot. There is no text pattern, so a `Selection` and an
+    `Insert` are never asked on Windows. A `Dropdown` expands and collapses by a press. `Invoke`, `Toggle`, `Select`, `Expand` and
     `Collapse` queue `Press`, and a fragment's `SetFocus` queues `Focus`; a `disabled` element answers
     `UIA_E_ELEMENTNOTENABLED`, and one that left the list `UIA_E_ELEMENTNOTAVAILABLE`. While a client listens, a
     changed list raises a structure change of the root and property changes of a control's name, value, range
@@ -5040,7 +5047,12 @@ Diagnostics: none new.
     (extents in screen, window or parent coordinates, the element at a point, `GrabFocus`, which queues `Focus`);
     every node but a `Text`, a field, a slider and an image `Action` (one action, `press`, or `toggle` for a
     checkbox or radio, which queues `Press`); a slider `Value` (read only); a field `Text`, its value in characters with its
-    caret and selection from `caret` and `anchor`, and its characters, words and line. The registry's ping
+    caret and selection from `caret` and `anchor`, and its characters, words and line, and `EditableText`. A
+    field's writes (ADR 0451), in characters: `SetCaretOffset`, `SetSelection`, `AddSelection` and
+    `RemoveSelection` queue a `Selection` (the caret at the end asked, -1 the text's end; a `secure` field's too,
+    counted in the value the list gives it), `SetTextContents` a `Value`, and `InsertText` and `DeleteText` a
+    `Selection` and an `Insert`, both or neither; each answers false when nothing is queued. `CutText` and
+    `PasteText` answer false: the runtime does not use the clipboard for a reader. The registry's ping
     (`org.freedesktop.DBus.Peer`) is answered, and an empty cache (`org.a11y.atspi.Cache.GetItems`), so clients ask
     each object. The signals are `ChildrenChanged` on the frame when elements came or went (and on the root when a
     window opened or closed), `PropertyChange` for a control's name and a slider's value, `TextChanged` and

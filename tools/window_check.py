@@ -110,7 +110,10 @@ that opened a window would open one on the developer's screen:
    its selected range cannot be set, in the process and to a client in another; AppKit's setters of a field's element
    (its value, its selected range in UTF-16 units, its selected text) arrive as writes in bytes, the element still
    says the program's value, and an accessibility client in another process (built with cc; it needs the
-   accessibility permission) writes all three.
+   accessibility permission) writes all three. With --display on Windows, a UI Automation client in another process
+   sets values with characters of one to four bytes, and is told that a text too long, a disabled field and a ninth
+   write failed. On Linux, tools/atspi_check.py asks AT-SPI's writes.
+20. with --display, a window woken faster than it ticks ticks at 1/60 s again when the wakes stop.
 
 usage: python3 tools/window_check.py --compiler out/ceesafec [--display]
 """
@@ -5108,6 +5111,30 @@ fn main() {
 """
 
 
+TICK = """// A real window woken faster than it ticks, 2000 times, then left alone: waitFrame's next six ticks are 1/60 s each,
+// and not later by a tick for every wake before them.
+fn main() -> i32 {
+    var window = match (Window.open("tick check", 160, 120)) {
+        Ok(w) => w,
+        Err(_) => { Console.writeLine("open failed"); return 1; }
+    };
+    let waker = window.waker();
+    for (k in 0..2000) {
+        waker.wake();
+        window.waitFrame();
+    }
+    window.waitEvent(300); // what the wakes left in the system's queue
+    window.waitEvent(300);
+    let start = Timer.now();
+    for (k in 0..6) {
+        window.waitFrame();
+    }
+    Console.writeLine(if (Timer.now() - start < 5000) "ticks ok" else "ticks late");
+    return 0;
+}
+"""
+
+
 def build(compiler, source, work, name):
     path = os.path.join(work, name + ".cee")
     with open(path, "w", encoding="utf-8") as f:
@@ -5783,6 +5810,12 @@ def main():
             if r.returncode != 0 or r.stdout.strip() != "real wake ok":
                 problems.append(f"a real window's wake: expected 'real wake ok', got {r.stdout.strip()!r} "
                                 f"(status {r.returncode}) {r.stderr.strip()}")
+            _, tick = build(compiler, TICK, work, "tick")
+            r = run([tick], {}, work)
+            checks += 1
+            if r.returncode != 0 or r.stdout.strip() != "ticks ok":
+                problems.append(f"a real window's ticks after 2000 wakes: expected 'ticks ok', got "
+                                f"{r.stdout.strip()!r} (status {r.returncode}) {r.stderr.strip()}")
             r = run([touch, "real"], {}, work)
             checks += 1
             if r.returncode != 0 or r.stdout.strip() != "touches false":

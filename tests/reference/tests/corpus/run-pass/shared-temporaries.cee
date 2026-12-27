@@ -35,6 +35,16 @@ struct Mid {
     cells: [u8; 1024]; // 1,024 bytes: not large
 }
 
+struct Quiet {
+    cells: [u64; 256]; // 2,048 bytes and a vector, dropped by glue that prints nothing
+    items: Vector<u8>;
+}
+
+struct Bit {
+    cells: [u64; 16]; // 128 bytes and a vector: small, but more than 64
+    items: Vector<u8>;
+}
+
 struct Tiny {
     cells: [u64; 8]; // 64 bytes: too small to join (ADR 0454 §2.3)
 }
@@ -110,6 +120,24 @@ impl Mid {
 
     @outOfLine
     fn peek(borrow this) -> u64 => this.cells[1023] as u64;
+}
+
+impl Quiet {
+    @outOfLine
+    fn make(seed: u64) -> Quiet {
+        var q = Quiet { cells: [0; 256], items: Vector<u8>.create() };
+        q.cells[0] = seed;
+        return q;
+    }
+}
+
+impl Bit {
+    @outOfLine
+    fn make(seed: u64) -> Bit {
+        var b = Bit { cells: [0; 16], items: Vector<u8>.create() };
+        b.cells[0] = seed;
+        return b;
+    }
 }
 
 impl Tiny {
@@ -317,6 +345,47 @@ fn smallClashes() -> u64 {
     return total;
 }
 
+// Shared, in two unions: 32 large temporaries, each mentioned twice, fill the first with 64 mentions, and the two
+// smaller ones, turned away for want of room, start a second (ADR 0454 §9).
+@outOfLine
+fn manyDropped() -> u64 {
+    let _ = Quiet.make(1);
+    let _ = Quiet.make(2);
+    let _ = Quiet.make(3);
+    let _ = Quiet.make(4);
+    let _ = Quiet.make(5);
+    let _ = Quiet.make(6);
+    let _ = Quiet.make(7);
+    let _ = Quiet.make(8);
+    let _ = Quiet.make(9);
+    let _ = Quiet.make(10);
+    let _ = Quiet.make(11);
+    let _ = Quiet.make(12);
+    let _ = Quiet.make(13);
+    let _ = Quiet.make(14);
+    let _ = Quiet.make(15);
+    let _ = Quiet.make(16);
+    let _ = Quiet.make(17);
+    let _ = Quiet.make(18);
+    let _ = Quiet.make(19);
+    let _ = Quiet.make(20);
+    let _ = Quiet.make(21);
+    let _ = Quiet.make(22);
+    let _ = Quiet.make(23);
+    let _ = Quiet.make(24);
+    let _ = Quiet.make(25);
+    let _ = Quiet.make(26);
+    let _ = Quiet.make(27);
+    let _ = Quiet.make(28);
+    let _ = Quiet.make(29);
+    let _ = Quiet.make(30);
+    let _ = Quiet.make(31);
+    let _ = Quiet.make(32);
+    let _ = Bit.make(33);
+    let _ = Bit.make(34);
+    return 34;
+}
+
 fn main() {
     let r1 = oneAfterAnother(1);
     Console.writeLine($"{r1}");
@@ -356,6 +425,8 @@ fn main() {
     Console.writeLine($"{r18}");
     let r19 = smallClashes();
     Console.writeLine($"{r19}");
+    let r20 = manyDropped();
+    Console.writeLine($"{r20}");
 }
 
 // expect-stdout: 21
@@ -380,3 +451,4 @@ fn main() {
 // expect-stdout: 126
 // expect-stdout: 106
 // expect-stdout: 203
+// expect-stdout: 34

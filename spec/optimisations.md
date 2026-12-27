@@ -579,8 +579,11 @@ variable, but never start one (ADR 0454). Two locals `a` and `b` of a sync funct
    temporary that is only copied or moved, such as one passed by value to a call, keeps its own variable.
 
 Members are taken by decreasing C size, then in the order of their index, and each joins the first shared temporary
-that it does not interfere with, or, if it is larger than 1,024 bytes, starts one; a smaller one that none takes keeps
-its own variable. So the C is deterministic, each shared temporary's first member is its largest, and a function
+that it does not interfere with and that has room for it, or starts one. A shared temporary has room while its
+members' mentions (the statements and terminators that mention them) are 64 or fewer: clang follows at most 100 uses
+of a variable's address, and past that builds each call's result in a slot of its own (ADR 0454 §9). A member larger
+than 1,024 bytes that none takes starts one, and so does a smaller one that one turned away only for want of room;
+any other smaller one keeps its own variable. So the C is deterministic, each shared temporary's first member is its largest, and a function
 without a temporary of more than 1,024 bytes is not changed. A union's size is its largest member's, rounded up to its
 strictest alignment, which is never more than the members' own variables would take (ADR 0454 §2.2). A shared temporary is declared once, under the name of its first member, `t_<n>`. When its members have
 one type, every member is written as that name. When they have several (`NirFunction.sharedUnion`), it is a C union

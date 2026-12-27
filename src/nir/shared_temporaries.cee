@@ -5,6 +5,11 @@
 // not change: NirFunction.shared says, by local, which local's C variable it is written as. It runs after fill
 // elision, on the NIR that is compiled and the NIR that is interpreted, whose check follows each frame (§8.4).
 
+/// The most mentions of its members that one shared temporary has (ADR 0454 §9). A C compiler follows each use of a
+/// variable's address to see whether the address escapes, and clang gives up after 100: past that it can no longer build
+/// a call's result in the variable, and builds it in a slot of its own and copies it.
+const SHARED_MENTIONS_MAX: u32 = 64;
+
 /// The size a temporary must pass to join a large one's variable (§8.1 rule 2, ADR 0454 §2.3): values of this size or
 /// less, such as a vector, a string or an optional, are left to the C compiler, which may keep them in registers.
 const SHARED_SMALL_BYTES: i64 = 64;
@@ -79,8 +84,17 @@ fn shareStep(
     }
 }
 
+/// With `record`, adds one to `uses` for each candidate in `mentioned`.
+fn shareCount(uses: borrow mut Vector<u32>, mentioned: borrow Vector<u32>, record: bool) {
+    if (record) {
+        for (m in mentioned.view()) {
+            uses[m as usize] += 1;
+        }
+    }
+}
+
 /// Walks block `b` from the live set `live` (its entry's, changed in place to its exit's). With `record`, it notes
-/// which candidates interfere.
+/// which candidates interfere, and counts in `uses` the statements and terminators that mention each.
 fn shareWalkBlock(
     n: borrow NirProgram,
     function: borrow NirFunction,
@@ -90,6 +104,7 @@ fn shareWalkBlock(
     counts: borrow mut Vector<u32>,
     live: borrow mut Vector<bool>,
     interfere: borrow mut Vector<bool>,
+    uses: borrow mut Vector<u32>,
     record: bool,
 ) -> Result<void, AllocError> {
     let count = members.length;
@@ -105,6 +120,7 @@ fn shareWalkBlock(
             _ => {
                 forwardCountStatement(n, s, mut counts);
                 shareMentions(members, mut counts, mut mentioned)?;
+                shareCount(mut uses, mentioned, record);
                 shareStep(mut live, mentioned, mut interfere, count, record);
             }
         }
@@ -113,6 +129,7 @@ fn shareWalkBlock(
     if (terminator != none()) {
         forwardCountTerminator(n, terminator, mut counts);
         shareMentions(members, mut counts, mut mentioned)?;
+        shareCount(mut uses, mentioned, record);
         shareStep(mut live, mentioned, mut interfere, count, record);
     }
     return Ok();
@@ -239,8 +256,10 @@ fn shareFunction(c: borrow Checker, n: borrow mut NirProgram, f: u32) -> Result<
         interfere.push(false)?;
     }
     var live = Vector<bool>.create();
+    var uses = Vector<u32>.create(); // by member: the statements and terminators that mention it
     for (_ in 0..count) {
         live.push(false)?;
+        uses.push(0)?;
     }
     var changed = true;
     while (changed) {
@@ -258,6 +277,7 @@ fn shareFunction(c: borrow Checker, n: borrow mut NirProgram, f: u32) -> Result<
                 mut counts,
                 mut live,
                 mut interfere,
+                mut uses,
                 false,
             )?;
             for (id in n.functions[f as usize].blocks[b].successors.view()) {
@@ -278,12 +298,24 @@ fn shareFunction(c: borrow Checker, n: borrow mut NirProgram, f: u32) -> Result<
         for (i in 0..count) {
             live[i] = entries[b * count + i];
         }
-        shareWalkBlock(n, n.functions[f as usize], b, members, memberOf, mut counts, mut live, mut interfere, true)?;
+        shareWalkBlock(
+            n,
+            n.functions[f as usize],
+            b,
+            members,
+            memberOf,
+            mut counts,
+            mut live,
+            mut interfere,
+            mut uses,
+            true,
+        )?;
     }
-    // Each member, by decreasing C size and then by index, joins the first shared temporary it does not interfere with,
-    // or starts one (ADR 0452 §2.1): the first member of each is its largest. Only a large member starts one; a small
-    // one that none takes keeps its own variable (ADR 0454 §2.1). `clash` holds, by shared temporary, which members
-    // interfere with one of its members.
+    // Each member, by decreasing C size and then by index, joins the first shared temporary it does not interfere with
+    // and that has room for its mentions, or starts one (ADR 0452 §2.1): the first member of each is its largest. A
+    // large member starts one, and so does a small one that a shared temporary turned away only for want of room; any
+    // other small one that none takes keeps its own variable (ADR 0454 §2.1, §9). `clash` holds, by shared temporary,
+    // which members interfere with one of its members, and `load` how many mentions its members have.
     var sizes = Vector<i64>.create();
     var order = Vector<u32>.create();
     for (i in 0..count) {
@@ -299,22 +331,28 @@ fn shareFunction(c: borrow Checker, n: borrow mut NirProgram, f: u32) -> Result<
         headOf.push(none())?;
     }
     var heads = Vector<u32>.create();
+    var load = Vector<u32>.create();   // by shared temporary
     var clash = Vector<bool>.create(); // by shared temporary (its place in `heads`), then by member
     var shared: u32 = 0;
     for (i in order.view()) {
         var chosen: u32 = none();
+        var full = false;
         for (g in 0..heads.length) {
             if (!clash[g * count + (i as usize)]) {
-                chosen = truncate<u32>(g);
-                break;
+                if (load[g] + uses[i as usize] <= SHARED_MENTIONS_MAX) {
+                    chosen = truncate<u32>(g);
+                    break;
+                }
+                full = true;
             }
         }
         if (chosen == none()) {
-            if (sizes[i as usize] <= OUT_OF_LINE_BYTES) {
+            if (sizes[i as usize] <= OUT_OF_LINE_BYTES && !full) {
                 continue;
             }
             chosen = truncate<u32>(heads.length);
             heads.push(i)?;
+            load.push(0)?;
             for (_ in 0..count) {
                 clash.push(false)?;
             }
@@ -322,6 +360,7 @@ fn shareFunction(c: borrow Checker, n: borrow mut NirProgram, f: u32) -> Result<
             shared += 1;
         }
         headOf[i as usize] = heads[chosen as usize];
+        load[chosen as usize] += uses[i as usize];
         let base = (chosen as usize) * count;
         for (j in 0..count) {
             if (interfere[(i as usize) * count + j]) {

@@ -3,6 +3,8 @@
 - Status: **Accepted**, 2026-12-27, by the owner: "Yes, I accept ADR 0454 with those answers", to the proposal and
   the recommended answer to each question of §7. It was written at the owner's "Go ahead and write ADR 0454", before
   anything was built.
+  **Amended**, 2026-12-27 (§9), at the owner's "Go ahead", after MurshiSoft's measurement of the build in §8 found
+  `ErpApp_close` larger than before. The amendment is proposed for the owner's review; it is built, and not released.
   It comes from MurshiSoft's measurements of 0.95.126, relayed by the CeeUI session. It extends ADR 0450 and
   ADR 0452. ADR 0452 §7 kept the 1 KiB threshold on the owner's answer to its question 2; this ADR asks for a
   narrower change than lowering it (§7, question 1).
@@ -220,3 +222,73 @@ function whose candidates include none over 1 KiB is left as it is before any in
   written, so only the interpreter showed the mistake.
 
 What was run is in ROADMAP §10's row of the same date.
+
+## 9. Amendment: at most 64 mentions in one shared temporary (2026-12-27)
+
+### 9.1 What MurshiSoft found
+
+The session "CeeUI SwiftUI compatibility upgrade plan" measured §8's build (`ceesafec.w4`, 0.95.127 with ADR 0454)
+on MurshiSoft main a8fbcd3 without `dropAt`, against 0.95.127. It used Apple clang 21, `-O2 -std=c11 -fstack-usage`,
+on arm64.
+
+| Function | 0.95.127 | §8's build |
+|---|---|---|
+| `ErpApp_close` | 86,784 | **113,248** |
+| `ErpApp_open` | 150,928 | 150,928 |
+| `main` | 207,920 | 207,920 |
+
+Two frames shrank: ceetls' `ServerConfig_copy` (by 240 bytes) and sqlclient's `MsSqlConfig_parse` (by 96). The rest
+of the 30,387 functions were the same. `close`'s union now has 102 members, every dropped screen, and its body is
+the same as 0.95.127's apart from the temporaries' names. Clang's frame layout shows two 56,032-byte objects where
+0.95.127 had one: the union, and one slot more.
+
+### 9.2 Why
+
+- **Each member is used twice in the C.** The call builds the temporary (`t_817.m140 = …_remove(…)`), and its drop
+  takes its address (`ceeD_…(&t_817.m140)`). With 102 members, the union has 204 uses.
+- **Clang stops looking after 100 uses.** To build a call's result straight into its destination, clang must know that
+  the callee can't otherwise reach that destination. It finds that out by following every use of the variable's
+  address, and gives up after 100 uses (CaptureTracking, `-capture-tracking-max-uses-to-explore`, default 100).
+- **Past that, it builds and copies.** Once it gives up, clang treats the union as escaping. It builds each result in a
+  slot of its own and copies it in, and those slots share one 56,032-byte slot of their own.
+- **0.95.127's union had 44 members**, 88 uses, under the limit.
+
+Checked on MurshiSoft's own C from §8's build:
+- compiled as it was, `close` takes 113,248 bytes;
+- compiled with `-mllvm -capture-tracking-max-uses-to-explore=5000` and nothing else changed, it takes 58,240.
+
+### 9.3 The amendment
+
+§2.1's placement gains one condition. Each member counts its **mentions**: the statements and terminators that
+mention it, which the storage analysis already walks. A shared temporary takes a member only while its members'
+mentions stay at 64 or fewer (`SHARED_MENTIONS_MAX`). A member that no shared temporary takes starts one in two
+cases:
+- it is larger than 1,024 bytes, as before;
+- or it is smaller, and some shared temporary it doesn't interfere with turned it away only for want of room.
+
+Any other small member keeps its own variable.
+
+Why this works:
+- **The cap.** A mention gives at least one use of the variable in the C, so 64 mentions leave room under clang's
+  100 for the uses a mention adds through a member's fields.
+- **The order.** Members are still taken largest first, so the first shared temporary holds the largest members and
+  the ones after it hold smaller ones. A function's shared temporaries take the sum of their first members.
+- **§2.2 still holds.** Each shared temporary is a union of its own members, so no frame of the function can grow.
+
+From the sizes of `close`'s 102 members (clang's `sizeof`, arm64), taken largest first in turns of 32 members (64
+mentions), the unions' first members add up to 58,432 bytes: 56,032 + 1,560 + 576 + 264. A cap of 16 members would
+give 63,256. Without the cap, and with clang's limit raised, the frame was 58,240.
+
+### 9.4 As built (2026-12-27)
+
+- **The pass.** `src/nir/shared_temporaries.cee` counts each candidate's mentions in the walk that records
+  interference, and the placement keeps a count by shared temporary.
+- **The snapshot.** A new case, `manyDropped`: 32 dropped 2,048-byte temporaries fill one shared temporary with 64
+  mentions, and two 152-byte ones, turned away, start a second. In its C, the first variable has 64 uses. The snapshot
+  is a reviewed edit, recorded in its comment; no other function's C changes.
+- **What else changes.** Nothing, against §8's build:
+  - the compiler's own C is byte for byte the same;
+  - of the 663 programs, only `shared-temporaries` has other C.
+
+  So §8's measurements against 0.95.126 hold for the amended build.
+- **Not yet measured:** MurshiSoft itself, with the amended build, against 0.95.127.

@@ -291,4 +291,20 @@ give 63,256. Without the cap, and with clang's limit raised, the frame was 58,24
   - of the 663 programs, only `shared-temporaries` has other C.
 
   So §8's measurements against 0.95.126 hold for the amended build.
-- **Not yet measured:** MurshiSoft itself, with the amended build, against 0.95.127.
+- **MurshiSoft**, measured by the same session with the amended build (`ceesafec.x2`, commit 5ab91615), the same
+  way as §9.1:
+
+  | Function | 0.95.127 | §8's build | amended |
+  |---|---|---|---|
+  | `ErpApp_close` | 86,784 | 113,248 | **60,640** |
+  | `ErpApp_open` | 150,928 | 150,928 | 150,928 |
+  | `main` | 207,920 | 207,920 | 207,920 |
+
+  - Of the 30,387 frames, none grows. Three shrink: `close`, and the same two as in §9.1.
+  - `close` has four unions, of 32, 32, 32 and 6 members, headed by 56,032, 1,560, 576 and 264 bytes, as §9.3
+    estimated.
+  - Its frame layout also has two slots of 1,015 bytes that are not temporaries of the C. That is about 2 KB above
+    §9.3's estimate, and 0.95.127's frame had the same two. What clang makes them for was not looked at.
+  - The deepest close is still about as deep as with `dropAt`: `VectorEditing<T>.remove` for the largest screen
+    takes 112,192 bytes, twice the screen, on either path. That is a library function, for a change of its own
+    (ADR 0452 §7).

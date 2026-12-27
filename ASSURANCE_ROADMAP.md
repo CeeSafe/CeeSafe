@@ -1,7 +1,8 @@
 # CeeSafe Assurance Roadmap: what to take from Rattle
 
 Written 2026-12-22 against `main` at `e7e36233` (ceesafec 0.95.117), and tracked from `d5f4099b` (0.95.118), with
-Phase 0's state brought up to date. The ideas come from
+each phase's state brought up to date (last 2026-12-27, ceesafec 0.95.130: every phase is decided, and all are built
+but 2d, an experiment, and Phase 4's named impls, left out). The ideas come from
 [anthropics/rattle](https://github.com/anthropics/rattle) (a research preview, Apache-2.0, x86-64 Linux only), read at
 its `README.md`, `rattle/README.md`, `rattle/docs/GUIDE.md` and `rattle/docs/THREAT_MODEL.md`. Its compiler source was
 not read and it was not built. Only ideas are taken: no Rattle code is copied (CeeSafe is GPL-2.0-only with a runtime
@@ -17,9 +18,9 @@ owner's to accept. Sizes are estimates, not measurements.
 | Phase | What | Rattle's form | Language change | Size |
 |---|---|---|---|---|
 | 0 | A threat model: **done**: the page, the count, `ceesafec audit` | `docs/THREAT_MODEL.md` | none | days |
-| 1 | Code that cannot panic | `#[never_panics]` | one attribute | 1 to 2 weeks |
-| 2 | Contracts, executable first | `requires { }`, `ensures { }`, invariants | new clauses | 3 to 5 weeks, in four steps |
-| 3 | Linear types | linear unless `Drop` | one attribute | 2 to 3 weeks |
+| 1 | Code that cannot panic: **built** (ADR 0439, 0.95.124) | `#[never_panics]` | one attribute | 1 to 2 weeks |
+| 2 | Contracts, executable first: **built**, 2a to 2c (ADR 0440, 0441, 0.95.124); 2d tried, no decision | `requires { }`, `ensures { }`, invariants | new clauses | 3 to 5 weeks, in four steps |
+| 3 | Linear types: **built** (ADR 0443, 0.95.124; sqlite's `Transaction`) | linear unless `Drop` | one attribute | 2 to 3 weeks |
 | 4 | Smaller items | named impls, open goals, incremental checks | mixed | each its own ADR |
 
 What CeeSafe keeps that Rattle does not have: seven platforms through C, an interpreter, checked overflow and bounds
@@ -92,6 +93,9 @@ the MCP tool, a guide paragraph.
 its place in `ceesafec audit`, the marks on lib/core and lib/std (type-system.md §32.6), function types and interface
 methods (§36.3, §37.3), and the guide's section (guide/errors.md). The gate's handler is json's `Json.parse`, in a copy
 until a release has the attribute (ADR 0439 §12, which also lists three gaps it showed).
+**2026-12-27:** releases have had the attribute since 0.95.124, so the copy went into json itself as 0.3.1
+(CeeSafeLibs pull request 13): `Json.parse` and `parseWith` are `@neverPanics`, with one claim that `ceesafec audit`
+lists, and its 50 tests pass. §12's three gaps are still open.
 
 **Why.** A panic aborts the process (OD-5). Servers feel it most: Laravel's findings list "a panic stops the whole
 worker", httpserver isolates requests at a measured cost (its S3 and S17). A caller-side guarantee is cheaper than
@@ -183,6 +187,13 @@ Rattle carries proofs to machine code; CeeSafe ends at C. One cheap experiment: 
 the C and run a bounded model checker (CBMC) over one small library (a ring buffer, the json tokenizer). Record what
 it finds and what it costs; decide then. No release depends on it.
 
+**State, 2026-12-26.** Tried, with no change to the compiler; the owner has had the report, and what follows is not
+decided. CBMC on the generated C suits small functions with contracts and no allocation: a ring buffer was proven and
+every bug planted in it found, and the runtime's UTF-8 validator equals RFC 3629 for every length from 1 to 31. It
+does not suit whole libraries: json's parser gave no verdict for one byte of input in 14 GB. What was learned about
+setting it up: one exact length per run, the `requires` taken from the clause and never typed again in the harness,
+`--object-bits 12`, and a memory limit (`ulimit -v`).
+
 **Gate:** corpus families for the clauses (parse, check-fail, run-pass, run-fail with the caller's location), the
 formatter, the tree-sitter grammar, `ceesafec doc`; lib/core's `Vector`, `Slice` and `String` carry contracts; the
 contract suite runs lib's tests with contracts on.
@@ -190,7 +201,8 @@ contract suite runs lib's tests with contracts on.
 ## Phase 3: linear types
 
 **State, 2026-12-24.** ADR 0443, accepted and built, but for sqlite's `Transaction`: `@linear`, and lib/std's
-`FileReplacement`. It answers the hard question below otherwise than this page expected: a
+`FileReplacement`. **2026-12-25:** sqlite's `Transaction` too (sqlite pull request 4, `beginTransaction()`, a
+`@linear` `Transaction` that is committed or rolled back), so the gate is met; sqlite has no async `Transaction` yet. It answers the hard question below otherwise than this page expected: a
 cancelled task is not destroyed where it waits, so a value held across an `await` is not lost.
 
 **Why.** Rattle's values must be consumed exactly once unless the type opts into `Drop`. CeeSafe's default is right

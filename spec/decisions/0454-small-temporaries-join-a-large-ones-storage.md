@@ -183,3 +183,40 @@ none of these grows: a frame of the compiler, a frame of the 663 programs, or a 
 3. **A single large temporary heading a group of small ones.** Allow it (recommended): it is the same rule, with one
    large member, and §2.2 holds as well. The alternative keeps ADR 0452's need for two large candidates first.
 4. **Release.** When it is built and measured, in a release the owner names. MurshiSoft keeps `dropAt` until then.
+
+## 8. As built (2026-12-27)
+
+Built on branch `adr/0454-small-temporaries-join` as §2 says, with no rule added or changed: `SHARED_SMALL_BYTES`
+(64) is the floor, and a candidate of 1,024 bytes or less that no shared temporary takes keeps its own variable. A
+function whose candidates include none over 1 KiB is left as it is before any interference is computed.
+
+- **The compiler's own C** now changes, in 4 of its 8,765 functions. In each one, `Result` temporaries of 1 KiB or
+  less join a large one's union. With clang `-O2 -fstack-usage` on macOS arm64, every one of those frames shrinks and no
+  frame grows:
+
+  | Function | 0.95.126 | ADR 0454 |
+  |---|---|---|
+  | `compileInMemoryFrom` | 24,816 | 22,736 |
+  | `documentSources` | 9,184 | 7,456 |
+  | `checkProgramWith` | 27,808 | 26,896 |
+  | `checkInPackage` | 21,024 | 20,960 |
+  | all 26,898 frames | 1,785,376 | 1,780,592 |
+
+  Emitting the compiler's C took 10.2 s with the pass on and 11.0 s with it off: the time is the same, within noise.
+- **663 programs** (run-pass and the benchmarks' CeeSafe sources), with 0.95.126 against ADR 0454, both with the pass
+  on:
+  - 655 have the same C, and 3 build only with options that the sweep doesn't give.
+  - 5 change. In each, with clang `-O2 -fstack-usage`, no frame grows:
+    - `shared-temporaries`, the test itself;
+    - `zstd-dictionary` (`ZstdWorkspace.compress` 20,832 → 20,672) and `zstd-encode` (`Zstd.compress`
+      20,832 → 20,640);
+    - the `codecs` benchmark (`main` 23,584 → 23,552);
+    - `window-menu`, whose frames don't change.
+- **The snapshot.** For the same source, the C differs from 0.95.126's only in `smallJoin`: `Mid` and `Note` join
+  `Big`'s union. `tinyStays` and `smallClashes` are as 0.95.126 writes them.
+- **The interpreter's check** was tested as before, with small members allowed to ignore interference. The run stopped
+  at `smallClashes`, line 316, with "a shared temporary is in use by another local (_9 while _6)", exit status 70.
+  The native build printed the right value, 203, since the large member's use ended just before the small one was
+  written, so only the interpreter showed the mistake.
+
+What was run is in ROADMAP §10's row of the same date.

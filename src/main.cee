@@ -267,7 +267,7 @@ fn appendUsage(out: borrow mut Vector<u8>) -> Result<void, AllocError> {
     appendText(out, "  --entry <function>  (stack) a root of its own: a library's export, a kernel module's entry\n")?;
     appendText(
         out,
-        "  --limit <bytes>   (stack) exit 1 if a root's deepest path takes more, or reaches recursion (0: no check)\n",
+        "  --limit <bytes>   (build, stack) exit 1 if a root's deepest path takes more, or reaches recursion (0: no check)\n",
     )?;
     appendText(
         out,
@@ -558,7 +558,9 @@ fn readOptions(options: borrow mut Options) -> i32 {
             options.debugAssertions = 1;
         } else if ((options.building || options.running) && arg == "--no-debug-assertions") {
             options.debugAssertions = 2;
-        } else if (options.stack.on && (arg == "--top" || arg == "--limit" || arg == "--entry" || arg == "--format")) {
+        } else if ((options.stack.on &&
+            (arg == "--top" || arg == "--limit" || arg == "--entry" || arg == "--format")) ||
+            (options.building && !options.testing && arg == "--limit")) {
             let value = match (Process.argument(a)) {
                 Some(v) => v,
                 null => {
@@ -938,6 +940,23 @@ fn readTestOption(options: borrow mut Options, arg: StringView, value: StringVie
 }
 
 /// One of `stack`'s own options with its value (ADR 0455 §2.1).
+/// Whether `build` checks its stack (ADR 0455 §8): with `--kernel cosmoos` unless `--limit 0`, or with a `--limit`.
+/// `--emit c` compiles no C, so it has no frame sizes: a `--limit` given with it is a usage error.
+fn buildChecksStack(options: borrow mut Options) -> i32 {
+    let given = options.stack.limitGiven;
+    if ((!given && !options.kernel) || (given && options.stack.limit == 0)) {
+        return 0;
+    }
+    if (sameText(options.emit.view(), "c")) {
+        if (given) {
+            return fail("--limit measures compiled C: --emit c compiles none (ADR 0455 §8)");
+        }
+        return 0;
+    }
+    options.stack.check = true;
+    return 0;
+}
+
 fn readStackOption(stack: borrow mut StackOptions, arg: StringView, value: StringView) -> i32 {
     if (arg == "--entry") {
         stack.entries.push(copyBytes(value.bytes())!)!;
@@ -1976,6 +1995,12 @@ fn compileFiles(
         if (checker.front.diagnostics.hasErrors()) {
             return report(options.json, checker.front.diagnostics, sources);
         }
+        if (!options.stack.on && !options.testing) {
+            let checking = buildChecksStack(mut options);
+            if (checking != 0) {
+                return checking;
+            }
+        }
         // The report is of a fresh specialisation of the checked NIR, made whether or not the C uses it (§5.3).
         var closureReport = ClosureReport {
             calls: Vector<ClosureCall>.create(),
@@ -1998,7 +2023,7 @@ fn compileFiles(
         let requireMain = sameText(options.emit.view(), "exe") && options.cNames.length == 0 && !options.freestanding;
         var files = Vector<CFile>.create();
         let build = CBuildOptions {
-            stackMarks: options.stack.on,
+            stackMarks: options.stack.on || options.stack.check,
             requireMain: requireMain,
             freestanding: options.freestanding,
             lineDirectives: options.lineDirectives,
@@ -2069,14 +2094,17 @@ fn compileFiles(
         while (user + 1 < sources.length && checker.fileIsLibrary[user]) {
             user += 1;
         }
-        if (options.stack.on) {
+        if (options.stack.on || options.stack.check) {
             // ADR 0455: the CeeSafe names of the C functions, and the stacks the roots run on (§2.4).
             options.stack.names = stackNames(checker, nir, sources)!;
             options.stack.mainStack = if (options.kernel) kernelStackBytes()
                 else if (options.freestanding) 0 else hostedMainStackBytes();
+            options.stack.exportStack = if (options.kernel) kernelStackBytes()
+                else if (options.freestanding) 0 else threadStackBytes();
             if (options.kernel && !options.stack.limitGiven) {
                 options.stack.limit = kernelStackBytes(); // the kernel profile checks its stack (§7, question 2)
                 options.stack.limitGiven = true;
+                options.stack.limitDefault = true;
             }
         }
         let status = buildFiles(options, files, sources[user].path.view());

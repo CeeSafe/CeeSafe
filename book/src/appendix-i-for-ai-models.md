@@ -211,6 +211,7 @@ with nothing read from disk, or as `paths`, a list of `.cee` files on disk.
 | `ceesafe_doc` | The Markdown page `ceesafec doc` writes for the package's public items, or the public items that have no doc comment. |
 | `ceesafe_parse` | The syntax tree of each file as JSON, with positions and doc comments, as `ceesafec parse --dump-ast=json` writes it, for a tool or generator that reads CeeSafe source. |
 | `ceesafe_audit` | The trusted code that the package and each locked dependency bring, as `ceesafec audit --format json` writes it: `unsafe` with its `Safety:` text, C declarations, C files and linked libraries. |
+| `ceesafe_stack` | Builds the package from disk and gives its largest stack frames and each root's deepest call path, as `ceesafec stack --format json` writes it. With `limit`, a path past it gives status 1. Unlike the other tools, it runs the C compiler. |
 
 The server also has two prompts, `write-ceesafe` (the guide for agents, then a task) and `port-c-to-ceesafe`, and it
 serves each document embedded in the compiler as a resource whose address starts `ceesafe://docs/`. Those documents

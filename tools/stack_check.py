@@ -11,6 +11,12 @@
 3. The text form names the functions by their CeeSafe names and lines.
 4. Statuses: --limit below the path (1, with the error), above it (0), past a recursion (1); --entry of a name that is
    not there (2); --emit c (2); --emit obj, which links nothing, with --entry outer (0, outer's path).
+5. `build` checks its stack (ADR 0455 §8): with --kernel cosmoos, a library whose @export function's path is past
+   16 KiB fails (1) and is not left built; --limit 0 builds it; a recursion under the kernel's default limit builds,
+   and `stack` warns of it; --emit c is not measured, and a --limit given with it is a usage error (2); a hosted build
+   checks only with --limit.
+6. The MCP tool ceesafe_stack answers the command's document for a package, status 1 past its limit, and refuses
+   `files` (InvalidParams).
 
 usage: python3 tools/stack_check.py --compiler out/ceesafec [--cc clang]
 """
@@ -22,6 +28,36 @@ import shutil
 import subprocess
 import sys
 import tempfile
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from mcp_package_check import content, serve  # noqa: E402
+
+# A kernel module's library (§5): module_entry's path holds leaf's 24 KiB, past the kernel's 16 KiB stack.
+KERNEL = """\
+@outOfLine
+fn leaf(n: u64) -> u64 {
+    var cells = [0u64; 3000];
+    cells[truncate<usize>(n % 3000)] = n;
+    return cells[truncate<usize>((n * 3) % 3000)];
+}
+
+@outOfLine
+fn small(n: u64) -> u64 {
+    var cells = [0u64; 100];
+    cells[truncate<usize>(n % 100)] = n;
+    return cells[truncate<usize>((n * 3) % 100)];
+}
+
+/// A recursion its data bounds, as a page table's levels.
+@outOfLine
+fn level(n: u64, depth: u32) -> u64 => if (depth == 0) small(n) else level(n / 2, depth - 1) + 1;
+
+@export("module_entry")
+fn moduleEntry(n: u64) -> u64 => leaf(n) + small(n);
+
+@export("module_walk")
+fn moduleWalk(n: u64) -> u64 => level(n, truncate<u32>(n % 4));
+"""
 
 PROGRAM = """\
 interface Shape {
@@ -311,13 +347,86 @@ def main():
             steps = [s["name"] for s in entry["path"]] if entry else []
             if steps[:3] != ["outer", "middle", "inner"]:
                 problems.append(f"--emit obj --entry outer: the path is {steps[:4]}")
+
+        # 5. The build's own check.
+        kernel = os.path.join(work, "module.cee")
+        with open(kernel, "w") as f:
+            f.write(KERNEL)
+        walk_only = os.path.join(work, "walk.cee")
+        with open(walk_only, "w") as f:
+            f.write(KERNEL.replace("leaf(n) + small(n)", "small(n)"))
+        built = os.path.join(work, "built", "module.a")
+
+        def build(source, *extra):
+            shutil.rmtree(os.path.dirname(built), ignore_errors=True)
+            return run([compiler, "build", source, "--cc", args.cc, "--kernel", "cosmoos", "-o", built, *extra], work)
+
+        deep = build(kernel, "--emit", "lib")
+        if (deep.returncode != 1 or "module_entry" not in deep.stderr or "kernel's stack of 16,384" not in deep.stderr
+                or os.path.exists(built)):
+            problems.append(f"build --kernel cosmoos past 16 KiB: status {deep.returncode}, built "
+                            f"{os.path.exists(built)}: {deep.stderr[-400:]!r}")
+        off = build(kernel, "--emit", "lib", "--limit", "0")
+        if off.returncode != 0 or not os.path.exists(built):
+            problems.append(f"build --kernel cosmoos --limit 0: status {off.returncode}: {off.stderr[-400:]!r}")
+        bounded = build(walk_only, "--emit", "lib")
+        if bounded.returncode != 0 or not os.path.exists(built) or bounded.stderr.strip():
+            problems.append(f"build --kernel cosmoos with a bounded recursion: status {bounded.returncode}: "
+                            f"{bounded.stderr[-400:]!r}")
+        warned = run([compiler, "stack", walk_only, "--cc", args.cc, "--kernel", "cosmoos", "--emit", "lib"], work)
+        if warned.returncode != 0 or "warning: the deepest path from module_walk reaches recursion" not in warned.stdout:
+            problems.append(f"stack --kernel cosmoos with a bounded recursion: status {warned.returncode}: "
+                            f"{warned.stdout[-400:]!r}")
+        emitted = build(kernel, "--emit", "c")
+        if emitted.returncode != 0:
+            problems.append(f"build --kernel cosmoos --emit c: status {emitted.returncode}: {emitted.stderr[-300:]!r}")
+        limited_c = build(kernel, "--emit", "c", "--limit", "5")
+        if limited_c.returncode != 2 or "--emit c compiles none" not in limited_c.stderr:
+            problems.append(f"build --emit c --limit 5: status {limited_c.returncode}, not 2")
+        program = os.path.join(work, "frames-program")
+        hosted = run([compiler, "build", source, "--cc", args.cc, "-o", program], work)
+        hosted_limited = run([compiler, "build", source, "--cc", args.cc, "-o", program, "--limit", "1000"], work)
+        if hosted.returncode != 0 or hosted.stderr.strip():
+            problems.append(f"a hosted build without --limit: status {hosted.returncode}: {hosted.stderr[-300:]!r}")
+        if hosted_limited.returncode != 1 or "past --limit 1,000" not in hosted_limited.stderr:
+            problems.append(f"a hosted build with --limit 1000: status {hosted_limited.returncode}: "
+                            f"{hosted_limited.stderr[-300:]!r}")
+
+        # 6. The MCP tool, on a package.
+        package = os.path.join(work, "package")
+        os.makedirs(os.path.join(package, "src"))
+        with open(os.path.join(package, "ceesafe.toml"), "w") as f:
+            f.write('[package]\nname = "frames"\n')
+        with open(os.path.join(package, "src", "main.cee"), "w") as f:
+            f.write(PROGRAM)
+        command = run([compiler, "stack", "--format", "json"], package)
+        answers = serve(compiler, package, [
+            ("ceesafe_stack", {"package": "."}),
+            ("ceesafe_stack", {"package": ".", "limit": 1000, "entry": ["outer"]}),
+            ("ceesafe_stack", {"package": ".", "files": [{"path": "src/main.cee", "text": PROGRAM}]}),
+        ])
+        if command.returncode != 0:
+            problems.append(f"stack in the package: status {command.returncode}: {command.stderr[-300:]!r}")
+        else:
+            expected = {r["function"]["c"]: r["bytes"] for r in json.loads(command.stdout)["roots"]}
+            answer, failed = content(answers[0])
+            got = {r["function"]["c"]: r["bytes"] for r in (answer.get("report") or {}).get("roots", [])}
+            if failed or answer.get("status") != 0 or got != expected:
+                problems.append(f"ceesafe_stack: status {answer.get('status')}, roots {got} not {expected}")
+            limited, failed = content(answers[1])
+            kinds = [r["kind"] for r in (limited.get("report") or {}).get("roots", [])]
+            if failed or limited.get("status") != 1 or "entry" not in kinds or "past --limit" not in limited.get(
+                    "messages", ""):
+                problems.append(f"ceesafe_stack with limit and entry: {limited}"[:400])
+        if answers[2].get("error", {}).get("code") != -32602:
+            problems.append(f"ceesafe_stack with files is not InvalidParams: {answers[2]}"[:300])
     finally:
         shutil.rmtree(work, ignore_errors=True)
     for problem in problems:
         print(f"stack_check: {problem}")
     if problems:
         return 1
-    print("stack_check: frames, paths, the text form and the statuses agree")
+    print("stack_check: frames, paths, the text form, the statuses, the build's check and the MCP tool agree")
     return 0
 
 

@@ -70,6 +70,30 @@ fn runTool(program: Slice<u8>, arguments: borrow Vector<Vector<u8>>) -> Result<T
     return runToolWith(program, arguments, none);
 }
 
+/// `runTool` in `directory`: lib/std cannot set a child's working directory (ChildOptions), so on POSIX systems the
+/// program runs through `sh`, which changes to it and then becomes the program, and on Windows its batch file does
+/// (`ceesafe_stack`, ADR 0455 §8).
+fn runToolIn(
+    directory: Slice<u8>,
+    program: Slice<u8>,
+    arguments: borrow Vector<Vector<u8>>,
+) -> Result<ToolOutcome, AllocError> {
+    let none = Vector<Vector<u8>>.create();
+    if (hostIsWindows()) {
+        return runThroughBatch(program, arguments, "".bytes(), none, directory);
+    }
+    var all = Vector<Vector<u8>>.create();
+    all.push(copyBytes("-c".bytes())?)?;
+    all.push(copyBytes("cd -- \"$1\" && shift && exec \"$@\"".bytes())?)?;
+    all.push(copyBytes("sh".bytes())?)?;
+    all.push(copyBytes(directory)?)?;
+    all.push(copyBytes(program)?)?;
+    for (a in arguments.view()) {
+        all.push(copyBytes(a.view())?)?;
+    }
+    return runToolWith("sh".bytes(), all, none);
+}
+
 /// `runTool` with `environment` ("NAME=value" entries) added to the program's environment. lib/std cannot set a
 /// child's environment (§26.9), so on POSIX systems the program runs through `env`, and on Windows, which has no
 /// `env`, its batch file sets them (ClayWind's N2).
@@ -79,7 +103,7 @@ fn runToolWith(
     environment: borrow Vector<Vector<u8>>,
 ) -> Result<ToolOutcome, AllocError> {
     if (hostIsWindows()) {
-        return runThroughBatch(program, arguments, "".bytes(), environment);
+        return runThroughBatch(program, arguments, "".bytes(), environment, "".bytes());
     }
     if (environment.length > 0) {
         var all = Vector<Vector<u8>>.create();
@@ -1362,6 +1386,7 @@ fn runThroughBatch(
     arguments: borrow Vector<Vector<u8>>,
     vcvars: Slice<u8>,
     environment: borrow Vector<Vector<u8>>,
+    workingDirectory: Slice<u8>, // empty: the parent's
 ) -> Result<ToolOutcome, AllocError> {
     let temporary = match (Directory.temporary()) {
         Ok(d) => d,
@@ -1372,6 +1397,11 @@ fn runThroughBatch(
     let outPath = windowsJoin(directory.view(), "out.txt".bytes())?;
     let errPath = windowsJoin(directory.view(), "err.txt".bytes())?;
     var text = copyBytes("@echo off\r\n".bytes())?;
+    if (workingDirectory.length > 0) {
+        appendText(mut text, "cd /d \"")?;
+        appendBatchText(mut text, workingDirectory)?;
+        appendText(mut text, "\" || exit /b 1\r\n")?;
+    }
     if (vcvars.length > 0) {
         appendText(mut text, "call \"")?;
         appendBytes(mut text, vcvars)?;

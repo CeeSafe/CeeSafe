@@ -271,20 +271,41 @@ name it. Where it differs from §2, or settles what §2 left open:
    other than to call it, and that no other root reaches, is a root on a CeeSafe thread's stack. That covers thread
    entries, callbacks and the executor's polls. On the compiler itself it finds 156, led by the closures that
    `Thread.both` runs for `test --jobs` and `build --split`. `--entry` takes a CeeSafe name too (`Screen.close`).
+   Each `@export` function is a root by its C symbol (`"kind": "export"`). Without that, a kernel module or a
+   library had no root unless `--entry` named one, and a check of it checked nothing. It runs on the kernel's
+   16 KiB, on a thread's 512 KiB when hosted, and on a stack not known when otherwise freestanding.
 6. **The main thread's stack is 8 MiB on every hosted system.** §2.4 said Windows' is the linker's 1 MiB. ceesafec
    links a Windows program with `/STACK:8388608` (`tooling.md` §8.3), so it is 8 MiB there too. The program's own
    `getrlimit` is not asked: the report describes the program, not the shell it was built in.
 7. **`--emit obj` and `lib` are measured too**, without a link. That is how a kernel module or a library is built, so
    §7's answer to question 2 needs it. `--emit c` is a usage error.
-8. **Question 2, as built.** `stack --kernel cosmoos` has a `--limit` of 16 KiB unless one is given, and
-   `--limit 0` checks nothing. `ceesafec build --kernel cosmoos` does not run the check yet. It would need CosmoOS's
-   own kernel code measured first: a recursion anywhere in a module would fail every build, and CosmoOS's ports
-   have not been run through `stack`.
+8. **Question 2, as built** (the owner, after the first build: "build the MCP tool and the kernel build check").
+   `stack --kernel cosmoos` has a `--limit` of 16 KiB unless one is given, and `--limit 0` checks nothing.
+   `ceesafec build --kernel cosmoos` makes the same check without the report when it compiles C (`--emit exe`, `obj`
+   or `lib`; `tooling.md` §15.4.1). It prints only what is past the limit, then removes what it built, so that make
+   does not take it for up to date, and exits with status 1. `build --limit N` makes the check in any profile.
+   Two choices came from measuring CosmoOS's kernel code first (§8.1):
+   - **Under the kernel's default, a recursion is a warning, not an error.** 7 of CosmoOS's 241 kernel ports reach a
+     recursion, and every one is bounded by its data: `freeLevel` by a page table's levels (`kernel/iommu/pt.cee`),
+     `csum` and `walkExtentIndex` by an index's depth (cosmofs), `bytesOf` by one call for the keypad
+     (`kernel/tty/contty.cee`), and TCP's send path by its segments. An error there would fail those builds with no
+     way to say the bound. A path past 16 KiB, counting one round of each recursion, is an error either way, and a
+     `--limit` given keeps recursion an error, as §2 says.
+   - **`--emit c` is not checked.** It runs no C compiler, so there are no frame sizes, and CosmoOS builds every
+     port that way, compiling the C in its own make with the kernel's flags. So the default check does not reach
+     CosmoOS's build as it stands. CosmoOS can run `ceesafec stack --kernel cosmoos --emit lib` with its kernel
+     flags, as §8.1 did, which is CosmoOS's change to make. A `--limit` given with `--emit c` is a usage error.
 9. **A recursion of many functions** is printed as the one the path enters, its three largest frames, and one line
    for the rest. The compiler's checker is one recursion of 360 functions.
-10. **Not built: the MCP tool `ceesafe_stack`** (§2.1). Every tool of the MCP server today interprets code or reads
-    source, and none starts a program. This one would be the first to run the C compiler, from a package's
-    directory, which lib/std's `Process.capture` cannot set. That is the owner's to decide.
+10. **The MCP tool `ceesafe_stack`** (§2.1; built on the owner's word, as item 8). It takes `package`, and `entry`,
+    `limit` and `top` as the options. It answers `status`, `report` (the `--format json` document) and `messages`
+    (standard error). It is the only tool that runs the C compiler. The server runs its own executable as
+    `ceesafec stack --format json`, as a child in the package's directory: the report goes to standard output, which
+    in the server carries the protocol, so it cannot run in-process. lib/std's `ChildOptions` cannot set a child's
+    directory, so the child goes through `sh -c 'cd -- "$1" && shift && exec "$@"'` on POSIX systems, as
+    `runToolWith` already goes through `env`, and through its batch file's `cd /d` on Windows (`runToolIn`,
+    `src/host/toolchain.cee`). A working directory in `ChildOptions` would make that direct; it is a lib/std change
+    of its own. `files` and `paths` are refused: the package is built from disk.
 11. **Not built: the place of each call** (§2.3's `calls at src/app.cee:840`). The C has no CeeSafe line at a call
     unless it is built with `--line-directives`. A path names each function's own line instead.
 
@@ -296,7 +317,14 @@ name it. Where it differs from §2, or settles what §2 left open:
   - a `dyn Shape` call reaching the larger impl, a function value reaching the larger of two functions, and a
     closure reached with closure specialisation off;
   - a recursion of two functions, the text form, `--limit` both ways, `--entry` of no function (2), `--emit c` (2),
-    and `--emit obj` with `--entry`.
+    and `--emit obj` with `--entry`;
+  - `build --kernel cosmoos --emit lib` of a module past 16 KiB (1, with nothing left built), with `--limit 0` (0),
+    and of one with only a bounded recursion (0, silent; `stack` warns); `--emit c` (0) and `--emit c --limit 5`
+    (2); a hosted build without `--limit` (0, silent) and with `--limit 1000` (1);
+  - `ceesafe_stack` on a package: the command's roots and bytes, then with `limit` and `entry` status 1 and the
+    error in `messages`, and `files` refused as InvalidParams.
+- `audit_check.py`, `mcp_package_check.py`, `mcp_test_check.py`, `mcp_api_check.py`, `spec_check.py` and
+  `guide_check.py` pass with the 15 tools.
 - `cli_check.py` passes with `stack` among its commands: 65 options against the help texts and §12.1.
 - `book_appendix_check.py` passes (appendix E).
 - emit-c is 47 of 47.
@@ -309,5 +337,18 @@ name it. Where it differs from §2, or settles what §2 left open:
     `src/host/embedding.cee`, on the stack).
 - **A freestanding object**, built with `--kernel cosmoos --emit obj` and two `--entry` functions: one path of
   24,352 bytes is past the 16 KiB limit, so the status is 1 and the error names it; the other passes.
-- **Not run:** MurshiSoft's application, which is the session's own to run; Linux and Windows, on GitHub CI; and
-  CosmoOS's kernel code.
+- **CosmoOS's kernel code** (its `main`, 6ae17e3f, 2026-12-27, copied with `git archive`). The headers were made by its
+  pinned ceesafec 0.95.69 (`scripts/cee-gen.py`). Every port its `cee-gen.py` builds with `--kernel cosmoos` was
+  measured with `stack --profile freestanding --no-float --kernel cosmoos --emit lib`, with Homebrew's clang 21 and
+  the kernel's x86-64 flags from `build/toolchain.mk` (`-O2 -mcmodel=kernel -mno-red-zone -mgeneral-regs-only`, its
+  include directories, and each port's own).
+  - All 241 were measured. 232 used those flags. The other 9 needed more: the architecture's header directory
+    (`kernel/arch/x86_64/include`, and for `kernel/arch/aarch64/spec.cee` the `aarch64` target and its own),
+    `compat/linux` and the `CONFIG_*` macros the kernel's make defines. Every port has its `@export` functions as
+    roots, and 104 of the first 232 also have functions the C calls.
+  - The deepest path of all is 4,696 bytes (`selftest_net_bench`), then `iso_mount` 3,504 and `fw_flush` 3,200.
+    No path is near 16 KiB.
+  - 7 ports reach a recursion, each one bounded by its data, as item 8 lists.
+  - A port's build takes the same time with the check and without it: `tcp.cee`, 1.1 s either way.
+- **Not run:** MurshiSoft's application, which is the session's own to run; and Linux and Windows, which run on
+  GitHub CI.

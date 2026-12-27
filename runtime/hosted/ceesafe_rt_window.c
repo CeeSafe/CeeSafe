@@ -22091,6 +22091,19 @@ static uint32_t cee_atspi_byte(const char *s, uint32_t length, int32_t chars) {
     return length;
 }
 
+/* A reader selects the characters from `from` to `to` of a field, the caret at `to` (ADR 0451): 1 when it is kept for
+   the program. -1 is the text's end, as GetText has it; another place outside the text is refused. */
+static int cee_atspi_select(struct cee_window *w, const struct cee_access_node *n, int32_t from, int32_t to) {
+    const char *text = w->access_text + n->value_start;
+    int32_t count = (int32_t)cee_atspi_chars(text, n->value_length);
+    if (from < -1 || from > count || to < -1 || to > count) {
+        return 0;
+    }
+    uint32_t anchor = from < 0 ? n->value_length : cee_atspi_byte(text, n->value_length, from);
+    uint32_t caret = to < 0 ? n->value_length : cee_atspi_byte(text, n->value_length, to);
+    return cee_access_write(w, n->id, CEE_ACCESS_WRITE_SELECTION, caret, anchor, NULL, 0);
+}
+
 /* The [start, end) characters of a field around `offset` for boundary `kind` (AtspiTextBoundaryType): one character,
    or a word (letters and digits, with what follows up to the next word for WORD_START), or the whole one-line text
    for a sentence or a line. */
@@ -22366,6 +22379,9 @@ static int cee_atspi_property(cee_dbus_iter *out, struct cee_window *w, int64_t 
 static const char *const cee_atspi_accessible_properties[] = {"Name", "Description", "Parent", "ChildCount", "Locale",
                                                               "AccessibleId", "HelpText", "version"};
 
+static int cee_atspi_edit(cee_dbus_message *m, cee_dbus_iter *it, struct cee_window *w, const struct cee_access_node *n,
+                          const char *member);
+
 /* The request `m` to an object of ours: answered, and 1; 0 when it is not one we know (the caller answers
    UnknownMethod). */
 static int cee_atspi_answer(cee_dbus_message *m, cee_dbus_message *r, struct cee_window *w, int64_t index,
@@ -22527,6 +22543,7 @@ static int cee_atspi_answer(cee_dbus_message *m, cee_dbus_message *r, struct cee
                 }
                 if (n != NULL && cee_atspi_texted(n)) {
                     cee_atspi_string(&s, "org.a11y.atspi.Text");
+                    cee_atspi_string(&s, "org.a11y.atspi.EditableText"); /* ADR 0451 */
                 }
                 if (n != NULL && cee_atspi_tabled(n)) {
                     cee_atspi_string(&s, "org.a11y.atspi.Table");
@@ -22730,6 +22747,9 @@ static int cee_atspi_answer(cee_dbus_message *m, cee_dbus_message *r, struct cee
         }
         return 0;
     }
+    if (strcmp(interface, "org.a11y.atspi.EditableText") == 0 && n != NULL && cee_atspi_texted(n)) {
+        return cee_atspi_edit(m, &it, w, n, member);
+    }
     if (strcmp(interface, "org.a11y.atspi.Text") == 0 && n != NULL && cee_atspi_texted(n)) {
         const char *text = w->access_text + n->value_start;
         uint32_t length = n->value_length;
@@ -22770,8 +22790,35 @@ static int cee_atspi_answer(cee_dbus_message *m, cee_dbus_message *r, struct cee
             cee_atspi_int(&it, (int32_t)cee_atspi_chars(text, hi));
             return 1;
         }
+        /* A reader's selection (ADR 0451), for the program to make: the end given last is the caret, as GetSelection
+           has no direction. A field has one selection, number 0; removing it leaves the caret. */
         if (strcmp(member, "SetCaretOffset") == 0) {
-            cee_atspi_bool(&it, 0); /* the program moves its caret; a reader reads where it is */
+            int32_t at = 0;
+            void *args[] = {&at};
+            if (!cee_atspi_args(m, "i", args)) {
+                return 0;
+            }
+            cee_atspi_bool(&it, cee_atspi_select(w, n, at, at));
+            return 1;
+        }
+        if (strcmp(member, "SetSelection") == 0 || strcmp(member, "AddSelection") == 0) {
+            int32_t which = 0, from = 0, to = 0;
+            void *set[] = {&which, &from, &to}, *add[] = {&from, &to};
+            int adds = member[0] == 'A';
+            if (!(adds ? cee_atspi_args(m, "ii", add) : cee_atspi_args(m, "iii", set))) {
+                return 0;
+            }
+            cee_atspi_bool(&it, which == 0 && !(adds && n->caret != n->anchor) && cee_atspi_select(w, n, from, to));
+            return 1;
+        }
+        if (strcmp(member, "RemoveSelection") == 0) {
+            int32_t which = 0;
+            void *args[] = {&which};
+            if (!cee_atspi_args(m, "i", args)) {
+                return 0;
+            }
+            cee_atspi_bool(&it, which == 0 && n->caret != n->anchor &&
+                                    cee_access_write(w, n->id, CEE_ACCESS_WRITE_SELECTION, n->caret, n->caret, NULL, 0));
             return 1;
         }
         if (strcmp(member, "GetCharacterExtents") == 0 || strcmp(member, "GetRangeExtents") == 0) {
@@ -22799,6 +22846,48 @@ static int cee_atspi_answer(cee_dbus_message *m, cee_dbus_message *r, struct cee
             return 1;
         }
         return 0;
+    }
+    return 0;
+}
+
+/* org.a11y.atspi.EditableText, a reader's writes into a field (ADR 0451), as cee_atspi_answer answers. Text put at a
+   place, and text taken away, are a selection there and an insert in its place: both are kept, or neither. The
+   runtime has no clipboard of a reader's (§2.4): a cut and a paste answer false, and CopyText, which has no answer
+   to say so with, is not answered. */
+static int cee_atspi_edit(cee_dbus_message *m, cee_dbus_iter *it, struct cee_window *w, const struct cee_access_node *n,
+                          const char *member) {
+    if (strcmp(member, "SetTextContents") == 0) {
+        const char *text = NULL;
+        void *args[] = {&text};
+        if (!cee_atspi_args(m, "s", args)) {
+            return 0;
+        }
+        cee_atspi_bool(it, cee_access_write(w, n->id, CEE_ACCESS_WRITE_VALUE, 0, 0, text, strlen(text)));
+        return 1;
+    }
+    int inserts = strcmp(member, "InsertText") == 0;
+    if (inserts || strcmp(member, "DeleteText") == 0) {
+        const char *text = "";
+        int32_t from = 0, to = 0, chars = 0;
+        void *put[] = {&from, &text, &chars}, *cut[] = {&from, &to};
+        if (!(inserts ? cee_atspi_args(m, "isi", put) : cee_atspi_args(m, "ii", cut))) {
+            return 0;
+        }
+        size_t length = strlen(text);
+        if (inserts) {
+            to = from;
+            if (length <= CEE_ACCESS_WRITE_BYTES && chars >= 0) {
+                length = cee_atspi_byte(text, (uint32_t)length, chars); /* the first `chars` characters, or all */
+            }
+        }
+        int room = w->access_writes_count + 2u <= CEE_ACCESS_WRITES && length <= CEE_ACCESS_WRITE_BYTES;
+        cee_atspi_bool(it, room && cee_atspi_select(w, n, from, to) &&
+                               cee_access_write(w, n->id, CEE_ACCESS_WRITE_INSERT, 0, 0, text, length));
+        return 1;
+    }
+    if (strcmp(member, "CutText") == 0 || strcmp(member, "PasteText") == 0) {
+        cee_atspi_bool(it, 0);
+        return 1;
     }
     return 0;
 }

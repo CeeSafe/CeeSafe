@@ -82,6 +82,10 @@ public final class AccessView extends View {
     private static final int INCREMENT = 2;
     private static final int DECREMENT = 3;
 
+    // WindowAccessWriteKind's numbers.
+    private static final int WRITE_VALUE = 0;
+    private static final int WRITE_SELECTION = 1;
+
     private long[] ids = new long[0];
     private int[] virtual = new int[0];
     private int[] roles = new int[0];
@@ -89,6 +93,7 @@ public final class AccessView extends View {
     private int[] layers = new int[0];     // 0 the page; higher is drawn over it (ADR 0164 §10)
     private float[] rects = new float[0];   // left, top, width, height of each, in pixels of the view
     private double[] ranges = new double[0]; // min, max, now of each
+    private int[] carets = new int[0];     // a field's caret and anchor, in UTF-16 units of its value
     private String[] labels = new String[0];
     private String[] values = new String[0];
     // Containers (ADR 0207): each element's container as an index here (-1 the view), its place from 1, a
@@ -107,6 +112,9 @@ public final class AccessView extends View {
     /** A screen reader asks `action` of element `id`. */
     private static native void nativeAccess(long id, int action);
 
+    /** A reader writes into the text field `id` (ADR 0451): whether it is kept for the program. */
+    private static native boolean nativeWrite(long id, int kind, int caret, int anchor, byte[] utf8);
+
     /** Something asked for the window's elements. */
     private static native void nativeAccessActive();
 
@@ -118,7 +126,7 @@ public final class AccessView extends View {
 
     /** The program's list, as the runtime packs it: a count, then for each node its id, role, flags, layer,
         container (its index in the list, -1 for the window), row, column, rows, columns, rectangle in pixels, range,
-        and its label and value as UTF-8 with their lengths before them. Little-endian. */
+        caret and anchor in bytes of its value, and its label and value as UTF-8 with their lengths before them. Little-endian. */
     public void update(byte[] packed) {
         ByteBuffer in = ByteBuffer.wrap(packed).order(ByteOrder.LITTLE_ENDIAN);
         int count = in.getInt();
@@ -129,6 +137,7 @@ public final class AccessView extends View {
         int[] newLayers = new int[count];
         float[] newRects = new float[count * 4];
         double[] newRanges = new double[count * 3];
+        int[] newCarets = new int[count * 2];
         String[] newLabels = new String[count];
         String[] newValues = new String[count];
         int[] newUps = new int[count];
@@ -154,6 +163,8 @@ public final class AccessView extends View {
             double min = in.getDouble();
             double max = in.getDouble();
             double now = in.getDouble();
+            int caret = in.getInt();
+            int anchor = in.getInt();
             String label = text(in);
             String value = text(in);
             // A virtual view's id is an int: the element's id folded to 31 bits, so it is the same from list to
@@ -183,6 +194,8 @@ public final class AccessView extends View {
             newRanges[kept * 3] = min;
             newRanges[kept * 3 + 1] = max;
             newRanges[kept * 3 + 2] = now;
+            newCarets[kept * 2] = units(value, caret);
+            newCarets[kept * 2 + 1] = units(value, anchor);
             newLabels[kept] = label;
             newValues[kept] = value;
             kept++;
@@ -194,6 +207,7 @@ public final class AccessView extends View {
         layers = newLayers;
         rects = newRects;
         ranges = newRanges;
+        carets = newCarets;
         labels = newLabels;
         values = newValues;
         ups = newUps;
@@ -240,6 +254,25 @@ public final class AccessView extends View {
         byte[] bytes = new byte[length];
         in.get(bytes);
         return new String(bytes, StandardCharsets.UTF_8);
+    }
+
+    /** The UTF-16 units of `value` that its first `bytes` bytes of UTF-8 are. */
+    private static int units(String value, int bytes) {
+        int at = 0;
+        for (int seen = 0; at < value.length() && seen < bytes; ) {
+            int c = value.codePointAt(at);
+            seen += c < 0x80 ? 1 : c < 0x800 ? 2 : c < 0x10000 ? 3 : 4;
+            at += Character.charCount(c);
+        }
+        return at;
+    }
+
+    /** The bytes of UTF-8 that the first `units` UTF-16 units of `value` are; a place inside a pair is its start. */
+    private static int bytes(String value, int units) {
+        if (units > 0 && units < value.length() && Character.isSurrogatePair(value.charAt(units - 1), value.charAt(units))) {
+            units--;
+        }
+        return value.substring(0, units).getBytes(StandardCharsets.UTF_8).length;
     }
 
     private boolean enabled() {
@@ -418,6 +451,11 @@ public final class AccessView extends View {
                 info.setText(value);
                 info.setEditable(true);
                 info.setPassword((flag & SECURE) != 0);
+                info.setTextSelection(carets[k * 2 + 1], carets[k * 2]);
+                if ((flag & DISABLED) == 0) { // ADR 0451: what a reader writes is the program's to do
+                    info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_TEXT);
+                    info.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_SELECTION);
+                }
             }
             if (role == CHECKBOX || role == RADIO) {
                 info.setCheckable(true);
@@ -472,6 +510,24 @@ public final class AccessView extends View {
                 invalidate();
                 sendFor(number, AccessibilityEvent.TYPE_VIEW_ACCESSIBILITY_FOCUS_CLEARED);
                 return true;
+            }
+            if (action == AccessibilityNodeInfo.ACTION_SET_TEXT && usable && roles[k] == TEXT_FIELD) {
+                CharSequence text = arguments == null ? null : arguments.getCharSequence(
+                    AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE);
+                byte[] utf8 = (text == null ? "" : text.toString()).getBytes(StandardCharsets.UTF_8);
+                return nativeWrite(ids[k], WRITE_VALUE, 0, 0, utf8);
+            }
+            if (action == AccessibilityNodeInfo.ACTION_SET_SELECTION && usable && roles[k] == TEXT_FIELD) {
+                // The end is the caret. Without places the selection is taken away, which leaves the caret.
+                int start = carets[k * 2], end = start;
+                if (arguments != null && arguments.containsKey(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT)) {
+                    start = arguments.getInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_START_INT, -1);
+                    end = arguments.getInt(AccessibilityNodeInfo.ACTION_ARGUMENT_SELECTION_END_INT, -1);
+                }
+                if (start < 0 || end < 0 || start > values[k].length() || end > values[k].length()) {
+                    return false;
+                }
+                return nativeWrite(ids[k], WRITE_SELECTION, bytes(values[k], end), bytes(values[k], start), null);
             }
             if (action == AccessibilityNodeInfo.ACTION_CLICK && usable && !plain(k) && roles[k] != SLIDER) {
                 nativeAccess(ids[k], PRESS);

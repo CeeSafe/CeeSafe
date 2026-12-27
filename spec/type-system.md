@@ -4964,8 +4964,12 @@ Diagnostics: none new.
     UTF-16 units as bytes; the caret is the range's end) and `setAccessibilitySelectedText:` an `Insert`; a string
     with attributes is its text, and what is no string is not taken. The element keeps the program's value: the
     runtime's own store of it goes to `NSAccessibilityElement`, a reader's does not. A `secure` field's selection
-    is not taken, since its element has no text to count in. AppKit's setters answer nothing, so a write that is
-    not queued is not reported to the one that asked. The other systems queue no write yet. `accessibilityPerformPress`, `…Increment`, `…Decrement` and `setAccessibilityFocused:` queue the
+    is not taken, since its element has no text to count in, and the element says so before the write: its
+    selected range cannot be set (`isAccessibilitySelectorAllowed:` for the setter, which is what the system asks
+    for another process's `AXUIElementIsAttributeSettable`). AppKit's setters answer nothing, so the set call
+    itself is answered "done" all the same, as it is for a write to a disabled field, which still says that it can
+    be set (VoiceOver calls a field that says otherwise "text", not "edit text"), and for a write that finds no
+    room or is too long. The other systems queue no write yet. `accessibilityPerformPress`, `…Increment`, `…Decrement` and `setAccessibilityFocused:` queue the
     requests. The notifications posted are `AXLayoutChanged` on the view when elements came or went,
     `AXValueChanged`, `AXTitleChanged`, `AXSelectedTextChanged` and `AXFocusedUIElementChanged` on an element, and `AXAnnouncementRequested`
     for `announce`. iOS: each node is a `CeeSafeAccessElement`, a `UIAccessibilityElement` whose

@@ -144,8 +144,21 @@ on the first responder, which the keyboard's text already goes through (ADR 0157
   text; a value that is no string is not taken.
 - **Not reported on macOS**: AppKit's three setters answer nothing, so the one that asked is told "done" for a
   write to a disabled field and for a ninth write too (seen: `AXUIElementSetAttributeValue` answers
-  `kAXErrorSuccess` for a disabled field, and no write is queued). A field's element could say that a disabled
-  field's value cannot be set; what VoiceOver then calls such a field was not tried, so it is left as it was.
+  `kAXErrorSuccess` for a disabled field, and no write is queued).
+- **Told beforehand by "cannot be set"** (2026-12-27, after MurshiSoft tried its own windows with 0.95.127): a
+  client set a selected range in a `SecureField`, was told "done", and the selected text it set next went to the
+  field's end and not in place of the range. The step as first built left every field's three attributes "can be
+  set", since what VoiceOver calls a field that says otherwise was not tried. A reader that is told nothing after
+  the write has one way to know before it, which is to ask, so a secure field's element now answers that its
+  selected range cannot be set. The system asks `isAccessibilitySelectorAllowed:` with the setter for another
+  process (seen: `accessibilityIsAttributeSettable:` alone changes the answer in the process and not for
+  `AXUIElementIsAttributeSettable`); both say the same. The set call is still answered `kAXErrorSuccess`, and no
+  write is queued.
+- **Heard with VoiceOver** (macOS 27, the same day, the released 0.95.127 beside the change): a secure field is
+  "Pin, secure text field" with the range settable and without, and a plain field "Name, edit text" in both. A
+  disabled field is "Off, dimmed, edit text" while it says that its value can be set, and "Off, dimmed, text"
+  when it says that it cannot: a label's words. So a disabled field keeps saying "can be set", and a write to it
+  stays unreported.
 - **Checked** (`tools/window_check.py`, item 19; 101 checks with `--display` on macOS 27, 83 without):
   - by script: the three kinds in order with their text; offsets inside a character of two, three and four bytes
     and past the end; a disabled field, a button and an unknown element not queued; nine selections in a frame, the

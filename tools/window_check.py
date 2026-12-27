@@ -106,7 +106,8 @@ that opened a window would open one on the developer's screen:
    text from accessWriteText and a selection's offsets brought to a character's start and into the value, when the
    list has the element as a text field that is not disabled, and not otherwise; the ninth write not taken is
    dropped, as a text over 65,536 bytes is; a write ends a waitEvent of 20 s; an id of 0, an unknown kind and a
-   selection of one number are malformed scripts. With --display on macOS, AppKit's setters of a field's element
+   selection of one number are malformed scripts. With --display on macOS, a secure field's element says that
+   its selected range cannot be set, in the process and to a client in another; AppKit's setters of a field's element
    (its value, its selected range in UTF-16 units, its selected text) arrive as writes in bytes, the element still
    says the program's value, and an accessibility client in another process (built with cc; it needs the
    accessibility permission) writes all three.
@@ -3232,6 +3233,8 @@ int32_t access_write(int32_t step) {
         return 2;
     }
     printf("  settable %d %d %d\n", settable(e[0], "AXValue"), settable(e[0], "AXSelectedTextRange"), settable(e[0], "AXSelectedText"));
+    printf("  disabled %d %d %d\n", settable(e[1], "AXValue"), settable(e[1], "AXSelectedTextRange"), settable(e[1], "AXSelectedText"));
+    printf("  secure %d %d %d\n", settable(e[3], "AXValue"), settable(e[3], "AXSelectedTextRange"), settable(e[3], "AXSelectedText"));
     set(e[0], "setAccessibilityValue:", string("Gr\xc3\xbc\xc3\x9f" "e \xf0\x9f\x98\x80"));
     select_range(e[0], 2, 3);   /* the euro sign and the face: bytes 3 to 10 */
     select_range(e[0], 4, 1);   /* from inside the face: its start */
@@ -3284,7 +3287,8 @@ int main(int argc, char **argv) {
     AXUIElementRef group = child(window, CFSTR("AXGroup"), 0);
     AXUIElementRef field = group != NULL ? child(group, CFSTR("AXTextField"), 0) : NULL;
     AXUIElementRef off = group != NULL ? child(group, CFSTR("AXTextField"), 1) : NULL;
-    if (field == NULL) { printf("no field\n"); return 1; }
+    AXUIElementRef secure = group != NULL ? child(group, CFSTR("AXTextField"), 2) : NULL;
+    if (field == NULL || off == NULL || secure == NULL) { printf("no field\n"); return 1; }
     Boolean can = 0;
     AXUIElementIsAttributeSettable(field, kAXValueAttribute, &can); printf("value settable %d\n", can);
     AXUIElementIsAttributeSettable(field, kAXSelectedTextRangeAttribute, &can); printf("range settable %d\n", can);
@@ -3294,7 +3298,16 @@ int main(int argc, char **argv) {
     AXValueRef range = AXValueCreate(kAXValueCFRangeType, &r);
     printf("set range: %d\n", AXUIElementSetAttributeValue(field, kAXSelectedTextRangeAttribute, range));
     printf("set selected text: %d\n", AXUIElementSetAttributeValue(field, kAXSelectedTextAttribute, CFSTR("")));
-    if (off != NULL) printf("set value of the disabled: %d\n", AXUIElementSetAttributeValue(off, kAXValueAttribute, CFSTR("no")));
+    /* A secure field's selection is not taken, and its element says that the range cannot be set. The set call
+       itself still answers 0, as it does for every element of AppKit's protocol, whose setters answer nothing;
+       the program gets no write. A disabled field takes no write and says "can be set", for what VoiceOver
+       calls it. */
+    AXUIElementIsAttributeSettable(off, kAXValueAttribute, &can); printf("disabled value settable %d\n", can);
+    printf("set value of the disabled: %d\n", AXUIElementSetAttributeValue(off, kAXValueAttribute, CFSTR("no")));
+    AXUIElementIsAttributeSettable(secure, kAXValueAttribute, &can); printf("secure value settable %d\n", can);
+    AXUIElementIsAttributeSettable(secure, kAXSelectedTextRangeAttribute, &can); printf("secure range settable %d\n", can);
+    printf("set range of the secure: %d\n", AXUIElementSetAttributeValue(secure, kAXSelectedTextRangeAttribute, range));
+    printf("set value of the secure: %d\n", AXUIElementSetAttributeValue(secure, kAXValueAttribute, CFSTR("4321")));
     return 0;
 }
 """
@@ -3317,14 +3330,16 @@ WRITES_LONG_EXPECTED = ["text []", "frame 0", "wrote 21 value 0 0 65536 [long]",
                         "wrote 21 insert 0 0 2 [ok]", "frame 3", "frame 4", "frame 5"]
 # AppKit's setters, in the process: the value; UTF-16 units 2 to 5 are bytes 3 to 10, the caret at the range's end;
 # a range from inside the face (a pair of units) starts at the face; one past the end is the end; a string with
-# attributes is its text. A number, the disabled field, the button and a secure field's selection are not taken.
-WRITES_REAL_EXPECTED = ["text []", "frame 0", "written   settable 1 1 1", "  value aé€😀b", "1", "frame 1",
+# attributes is its text. A number, the disabled field, the button and a secure field's selection are not taken, and
+# the secure one's selected range says that it cannot be set. The disabled field says that all three can, as before.
+WRITES_REAL_EXPECTED = ["text []", "frame 0", "written   settable 1 1 1", "  disabled 1 1 1", "  secure 1 0 1",
+                        "  value aé€😀b", "1", "frame 1",
                         "wrote 21 value 0 0 12 [Grüße 😀]", "wrote 21 select 10 3 0 []", "wrote 21 select 10 6 0 []",
                         "wrote 21 select 11 11 0 []", "wrote 21 insert 0 0 2 [é]", "wrote 21 insert 0 0 0 []",
                         "wrote 21 value 0 0 4 [bold]", "wrote 24 value 0 0 4 [1234]", "frame 2", "written   value new",
                         "2", "frame 3", "frame 4", "frame 5"]
 WRITES_CLIENT_EXPECTED = ["text []", "wrote 21 value 0 0 11 [By a client]", "wrote 21 select 10 3 0 []",
-                          "wrote 21 insert 0 0 0 []"]
+                          "wrote 21 insert 0 0 0 []", "wrote 24 value 0 0 4 [4321]"]
 
 
 def mac_client_writes(writes, work):
@@ -3348,7 +3363,9 @@ def mac_client_writes(writes, work):
         program.kill()
         return ["a reader's writes from another process: the program or the client did not end"]
     want = ["trusted 1", "value settable 1", "range settable 1", "selected text settable 1", "set value: 0",
-            "set range: 0", "set selected text: 0", "set value of the disabled: 0"]
+            "set range: 0", "set selected text: 0", "disabled value settable 1", "set value of the disabled: 0",
+            "secure value settable 1", "secure range settable 0", "set range of the secure: 0",
+            "set value of the secure: 0"]
     problems = []
     if asked.stdout.splitlines() != want:
         problems.append("a reader's writes from another process: the client expected\n  " + "\n  ".join(want) +

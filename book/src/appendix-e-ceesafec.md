@@ -316,13 +316,14 @@ function given with `--entry`, or a function the C calls, such as a thread's ent
 for that compiler and those flags, except where it calls into C that the program does not define. A path that
 reaches recursion says so, since its depth is not known. With `--emit obj` or `lib` nothing is linked, so a kernel
 module or a library is measured from its `--entry` functions. With `--kernel cosmoos` the stack is 16 KiB and a
-deeper path is an error.
+deeper path is an error. `ceesafec build --kernel cosmoos` checks the same 16 KiB, except with `--emit c`, which
+compiles no C.
 
 | Option | Argument | What it does | Default |
 |---|---|---|---|
 | `--top` | `<n>` | Lists n of the largest frames, and n of the functions the C calls. | 10 |
 | `--entry` | `<function>` | Adds a root, named by its CeeSafe name (`Screen.close`) or its C name. May be repeated. | none |
-| `--limit` | `<bytes>` | Exits with status 1 if a root's deepest path takes more, or reaches recursion. `0` checks nothing. | none; 16 KiB with `--kernel cosmoos` |
+| `--limit` | `<bytes>` | Exits with status 1 if a root's deepest path takes more, or reaches recursion. `0` checks nothing. `build` takes it too and makes the same check without the report. | none; 16 KiB with `--kernel cosmoos`, where a recursion is only a warning |
 | `--format` | `text` or `json` | Prints the report as text, or as one JSON document with every frame and path. | `text` |
 
 ## `ceesafec cbind`

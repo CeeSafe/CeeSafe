@@ -615,7 +615,7 @@ fn diagnosticsSchema(json: borrow mut JsonWriter) {
     json.endObject()!;
 }
 
-fn mcpToolCount() -> usize => 14;
+fn mcpToolCount() -> usize => 15;
 
 fn toolName(k: usize) -> StringView => match (k) {
     0 => "ceesafe_check",
@@ -631,7 +631,8 @@ fn toolName(k: usize) -> StringView => match (k) {
     10 => "ceesafe_test",
     11 => "ceesafe_doc",
     12 => "ceesafe_parse",
-    _ => "ceesafe_audit",
+    13 => "ceesafe_audit",
+    _ => "ceesafe_stack",
 };
 
 fn toolTitle(k: usize) -> StringView => match (k) {
@@ -648,7 +649,8 @@ fn toolTitle(k: usize) -> StringView => match (k) {
     10 => "Run a package's tests",
     11 => "Document a package's public items",
     12 => "Parse CeeSafe into its syntax tree",
-    _ => "List the trusted code of a package",
+    13 => "List the trusted code of a package",
+    _ => "Measure a package's stack frames and deepest call paths",
 };
 
 fn toolDescription(k: usize) -> StringView => match (k) {
@@ -673,6 +675,8 @@ fn toolDescription(k: usize) -> StringView => match (k) {
         "The Markdown page ceesafec doc writes for the package's public items, or with missing the public items without a doc comment.",
     12 =>
         "The syntax tree of each file as JSON, with positions and doc comments, as ceesafec parse --dump-ast=json writes it (tooling.md §13): for code generators and other tools that read CeeSafe source.",
+    14 =>
+        "Build the package on disk as ceesafec build does and report its largest stack frames and each root's deepest call path (main, @export functions, the functions C calls), with the C compiler's frame sizes: ceesafec stack --format json (tooling.md §15). Runs the C compiler; an upper bound, not a guarantee. A path past limit, or one reaching recursion, gives status 1.",
     _ =>
         "The trusted code a package and each of its locked dependencies bring, which the compiler does not check: unsafe blocks and functions with their Safety: text, extern C declarations, C files, linked libraries, trusted = true. Counts and places, no judgement; not a search for known vulnerabilities (ceesafec audit).",
 };
@@ -748,6 +752,18 @@ fn writeInputSchema(json: borrow mut JsonWriter, k: usize) {
     } else if (k == 12 || k == 13) {
         sourceProperties(json);
         schemaEnd(json, "");
+    } else if (k == 14) {
+        json.name("package")!;
+        typeSchema(json, "string", "the package's directory, or one under it: it is built from disk");
+        json.name("entry")!;
+        arrayStart(json);
+        typeSchema(json, "string", "a function, by its CeeSafe name (Screen.close) or its C name");
+        arrayEnd(json, "more roots, as --entry");
+        json.name("limit")!;
+        typeSchema(json, "integer", "bytes a root's deepest path may take, as --limit (0: no check)");
+        json.name("top")!;
+        typeSchema(json, "integer", "how many frames and functions the C calls to list (default 10)");
+        schemaEnd(json, "package");
     } else if (k == 11) {
         sourceProperties(json);
         json.name("missing")!;
@@ -878,6 +894,14 @@ fn writeOutputSchema(json: borrow mut JsonWriter, k: usize) {
         objectSchema(json);
         arrayEnd(json, "the diagnostics, as ceesafe_check gives them");
         schemaEnd(json, "version files diagnostics");
+    } else if (k == 14) {
+        json.name("status")!;
+        typeSchema(json, "integer", "ceesafec stack's: 0, 1 past the limit, 2 a usage error, else the build failed");
+        json.name("report")!;
+        objectSchema(json);
+        json.name("messages")!;
+        typeSchema(json, "string", "its standard error: the build's diagnostics, the limit's errors and warnings");
+        schemaEnd(json, "status messages");
     } else if (k == 13) {
         json.name("version")!;
         typeSchema(json, "integer", "1");
@@ -1019,7 +1043,8 @@ fn runMcpTool(
         10 => testTool(server, doc, arguments),
         11 => docTool(server, doc, arguments),
         12 => parseTool(server, doc, arguments),
-        _ => auditTool(server, doc, arguments),
+        13 => auditTool(server, doc, arguments),
+        _ => stackTool(server, doc, arguments),
     };
 }
 
@@ -1690,6 +1715,72 @@ fn parseTool(server: borrow McpServer, doc: borrow JsonDoc, arguments: u32) -> R
 }
 
 /// `ceesafec audit --format json`'s document (ADR 0434, tooling.md §14.3), never fetching.
+/// ceesafe_stack (ADR 0455 §8): `ceesafec stack --format json`, run by this ceesafec as a child in the package's
+/// directory. The report is on its standard output, which here carries the protocol, so it is not run in-process.
+fn stackTool(server: borrow McpServer, doc: borrow JsonDoc, arguments: u32) -> Result<ToolResult, McpFailure> {
+    let directory = requiredString(doc, arguments, "package")?;
+    if (doc.kind(
+        doc.member(arguments, "files"),
+    ) != jsonNull() || doc.kind(doc.member(arguments, "paths")) != jsonNull()) {
+        return Err(invalidParams(copyBytes("ceesafe_stack builds the package on disk: give 'package' only".bytes())!));
+    }
+    let start = serverPath(server, directory.view());
+    let home = match (findManifestDirectory(start.view())!) {
+        Some(d) => d,
+        null => { return Err(toolFailure(textOf("no ceesafe.toml in '", directory.view(), "' or above it"))); }
+    };
+    let compiler = match (Process.executable()) {
+        Ok(p) => p,
+        Err(e) => { return Err(toolFailure(copyBytes(e.message().bytes())!)); }
+    };
+    var command = Vector<Vector<u8>>.create();
+    for (word in ["stack", "--format", "json"]) {
+        command.push(copyBytes(word.bytes())!)!;
+    }
+    let entries = doc.member(arguments, "entry");
+    if (doc.kind(entries) == jsonArray()) {
+        for (k in 0..doc.childCount(entries)) {
+            command.push(copyBytes("--entry".bytes())!)!;
+            command.push(elementString(doc, doc.child(entries, k))?)!;
+        }
+    }
+    for (option in ["limit", "top"]) {
+        if (doc.kind(doc.member(arguments, option)) != jsonNull()) {
+            let n = mcpInteger(doc, arguments, option, 0)?;
+            command.push(copyBytes((if (option == "limit") "--limit" else "--top").bytes())!)!;
+            var number = Vector<u8>.create();
+            appendDecimal(mut number, n)!;
+            command.push(number)!;
+        }
+    }
+    let outcome = runToolIn(home.view(), compiler.view().bytes(), command)!;
+    if (!outcome.started) {
+        return Err(toolFailure(textOf("ceesafec stack could not be started: ", outcome.error.message().bytes(), "")));
+    }
+    let reported = outcome.status <= 1 && outcome.stdout.length > 0;
+    var json = JsonWriter.create();
+    json.startObject()!;
+    json.name("status")!;
+    json.number(outcome.status as i64)!;
+    json.name("report")!;
+    if (reported) {
+        // One message is one line (§6.1): the document's own line ends go, which no JSON string holds.
+        var document = Vector<u8>.create();
+        for (b in outcome.stdout.view()) {
+            if (b != '\n' && b != '\r') {
+                document.push(b)!;
+            }
+        }
+        json.raw(document.view())!;
+    } else {
+        json.raw("null".bytes())!;
+    }
+    json.name("messages")!;
+    json.string(StringView.fromUtf8(outcome.stderr.view()) ?? "")!;
+    json.endObject()!;
+    return toolResult(json, !reported);
+}
+
 fn auditTool(server: borrow McpServer, doc: borrow JsonDoc, arguments: u32) -> Result<ToolResult, McpFailure> {
     var audit = Audit.create();
     match (optionalString(doc, arguments, "package")?) {

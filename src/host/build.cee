@@ -199,6 +199,23 @@ fn buildFiles(
         archiver.view(),
         program.view(),
     );
+    if (options.stack.check && compiler.msvc) {
+        Console.writeErrorLine(
+            "ceesafec: warning: the stack is not checked: cl gives no frame sizes; build with clang or gcc (--cc) (ADR 0455 §8)",
+        );
+    }
+    if (options.stack.check && !compiler.msvc && status == 0) {
+        let checked = match (stackPreprocessed(options, files, workBytes.view(), compiler)) {
+            Some(texts) => stackReport(options.stack, program.view(), compiler.path.view(), texts, workBytes.view())!,
+            null => 1,
+        };
+        if (checked != 0) {
+            // What failed its check is not left as built: make would take it for up to date and not check it again.
+            removeFile(output.view());
+            removeTree(workBytes.view());
+            return checked;
+        }
+    }
     if (options.stack.on) {
         var reported = status;
         if (status == 0) {
@@ -452,7 +469,9 @@ fn compileIn(
     for (flag in options.cflags.view()) {
         pushBytes(mut flags, flag.view())!;
     }
-    if (options.stack.on) {
+    // `ceesafec stack`, and a build that checks its stack (ADR 0455 §2.1, §8).
+    let measuring = (options.stack.on || options.stack.check) && !compilerFound.msvc;
+    if (measuring) {
         pushText(mut flags, "-fstack-usage")!; // an object's or a library's compiles (ADR 0455 §2.1)
     }
     // `ceesafec stack` (ADR 0455 §2.1): each C file compiled apart, as --split does, each with its frame sizes.
@@ -460,10 +479,10 @@ fn compileIn(
     for (flag in options.cflags.view()) {
         pushBytes(mut cflags, flag.view())!;
     }
-    if (options.stack.on) {
+    if (measuring) {
         pushText(mut cflags, "-fstack-usage")!;
     }
-    let apart = options.split || options.stack.on;
+    let apart = options.split || measuring;
     let outcome = if (object) compileObject(
         compiler,
         work,

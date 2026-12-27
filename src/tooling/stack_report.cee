@@ -12,29 +12,39 @@ struct StackName {
     c: Vector<u8>;
     name: Vector<u8>;
     place: Vector<u8>;
+    exported: Vector<u8>; // an `@export` function's C symbol, which C calls; empty for the others
 }
 
 /// What `ceesafec stack` was asked (tooling.md §15).
 struct StackOptions {
     on: bool;
+    /// `build` measures itself (ADR 0455 §8): `--kernel cosmoos`, or `--limit`; it prints only what is past the limit.
+    check: bool;
     top: u32;
     limit: u64;
     limitGiven: bool;
+    /// The limit is the kernel profile's default, not one given: recursion is a warning, not an error (§8).
+    limitDefault: bool;
     json: bool;
     entries: Vector<Vector<u8>>;
     names: Vector<StackName>;
     /// The main thread's stack, 0 when not known (a freestanding program's, but the kernel profile's).
     mainStack: u64;
+    /// The stack an `@export` function runs on: the kernel profile's, a thread's on a hosted system, else 0.
+    exportStack: u64;
 
     fn create() -> StackOptions => StackOptions {
         on: false,
+        check: false,
         top: 10,
         limit: 0,
         limitGiven: false,
+        limitDefault: false,
         json: false,
         entries: Vector<Vector<u8>>.create(),
         names: Vector<StackName>.create(),
         mainStack: 0,
+        exportStack: 0,
     };
 }
 
@@ -847,7 +857,8 @@ fn stackDepths(g: borrow StackGraph, s: borrow StackComponents) -> Result<StackD
 
 fn rootMain() -> u32 => 0;
 fn rootEntry() -> u32 => 1;
-fn rootFromC() -> u32 => 2; // a function the C calls: a thread's entry, a callback, a task's poll
+fn rootFromC() -> u32 => 2;  // a function the C calls: a thread's entry, a callback, a task's poll
+fn rootExport() -> u32 => 3; // an `@export` function: a kernel module's, a library's entry
 
 /// Where the bound stops being one, counted over the functions the roots reach (ADR 0455 §2.2).
 struct StackOpen {
@@ -1138,6 +1149,28 @@ fn stackReport(
             }
         }
     }
+    // Each `@export` function, which C calls by its symbol: in an object or a library, the roots there are.
+    for (name in options.names.view()) {
+        if (name.exported.length == 0) {
+            continue;
+        }
+        let found = match (g.definedNode(name.exported.view())?) {
+            Some(n) => Some(n),
+            null => g.definedNode(name.c.view())?,
+        };
+        match (found) {
+            Some(n) => {
+                var again = false;
+                for (r in roots.view()) {
+                    again = again || r.node == n;
+                }
+                if (!again) {
+                    roots.push(StackRoot { node: n, kind: rootExport(), stack: options.exportStack })?;
+                }
+            }
+            null => {}
+        }
+    }
     var seen = Vector<bool>.create();
     for (_ in 0..g.count()) {
         seen.push(false)?;
@@ -1237,20 +1270,32 @@ fn stackReport(
         var name = Vector<u8>.create();
         var place = Vector<u8>.create();
         stackShown(g, options.names, names, r.node, mut name, mut place)?;
-        if (options.limitGiven && options.limit > 0 && (bytes > options.limit || depths.recursive[c as usize])) {
+        let recursive = depths.recursive[c as usize];
+        let limited = options.limitGiven && options.limit > 0;
+        if (limited && (bytes > options.limit || (recursive && !options.limitDefault))) {
             status = 1;
             appendText(mut problems, "error: the deepest path from ")?;
             appendBytes(mut problems, name.view())?;
-            if (depths.recursive[c as usize]) {
-                appendText(mut problems, " reaches recursion, whose depth is not known")?;
-            } else {
+            if (bytes > options.limit) {
                 appendText(mut problems, " takes ")?;
                 appendGrouped(mut problems, bytes)?;
                 appendText(mut problems, " bytes")?;
+                if (recursive) {
+                    appendText(mut problems, ", one round of its recursion")?;
+                }
+            } else {
+                appendText(mut problems, " reaches recursion, whose depth is not known")?;
             }
-            appendText(mut problems, ", past --limit ")?;
+            appendText(mut problems, if (options.limitDefault) ", past the kernel's stack of " else ", past --limit ")?;
             appendGrouped(mut problems, options.limit)?;
-            appendText(mut problems, "\n")?;
+            appendText(mut problems, " bytes\n")?;
+        } else if (limited && recursive && !options.check) {
+            // The kernel profile's default: a recursion its data bounds, a page table's levels, is common (§8).
+            appendText(mut problems, "warning: the deepest path from ")?;
+            appendBytes(mut problems, name.view())?;
+            appendText(mut problems, " reaches recursion, whose depth is not known: its ")?;
+            appendGrouped(mut problems, bytes)?;
+            appendText(mut problems, " bytes count one round of it\n")?;
         } else if (!options.limitGiven && r.stack > 0 && bytes > r.stack) {
             appendText(mut problems, "warning: the deepest path from ")?;
             appendBytes(mut problems, name.view())?;
@@ -1260,6 +1305,17 @@ fn stackReport(
             appendStackSize(mut problems, r.stack)?;
             appendText(mut problems, " (an upper bound: see the path)\n")?;
         }
+    }
+    if (options.check) {
+        // `build`: what is past the limit, and nothing when nothing is.
+        if (status != 0) {
+            appendText(
+                mut problems,
+                "note: `ceesafec stack` with the same options prints each path; --limit 0 turns the check off\n",
+            )?;
+            Console.writeError(StringView.fromUtf8(problems.view())!);
+        }
+        return Ok(status);
     }
     var out = Vector<u8>.create();
     if (options.json) {
@@ -1518,7 +1574,12 @@ fn stackJson(
         let c = components.of[r.node as usize];
         json.startObject()?;
         json.name("kind")?;
-        json.string(if (r.kind == rootMain()) "main" else if (r.kind == rootEntry()) "entry" else "c")?;
+        json.string(
+            if (r.kind == rootMain()) "main"
+                else if (r.kind == rootEntry()) "entry"
+                else if (r.kind == rootExport()) "export"
+                else "c",
+        )?;
         json.name("function")?;
         json.startObject()?;
         stackJsonNode(mut json, options, g, names, r.node)?;
@@ -1617,7 +1678,11 @@ fn stackNames(
             let position = sources[file].position(functionNameStart(c, f.source) as usize);
             appendDecimal(mut place, position.line as u64)?;
         }
-        names.push(StackName { c: cName, name: name, place: place })?;
+        var exported = Vector<u8>.create();
+        if (h.exported) {
+            appendBytes(mut exported, c.hir.textOf(h.exportName))?;
+        }
+        names.push(StackName { c: cName, name: name, place: place, exported: exported })?;
     }
     return Ok(names);
 }

@@ -64,6 +64,7 @@ Its tools:
 | `ceesafe_doc` | the Markdown page of the package's public items, or the ones without a doc comment |
 | `ceesafe_parse` | the syntax tree of each file as JSON, with positions and doc comments, for a tool or generator that reads CeeSafe source |
 | `ceesafe_audit` | the trusted code a package and each locked dependency bring: `unsafe` with its `Safety:` text, C declarations, C files, linked libraries. Read it after adding a dependency |
+| `ceesafe_stack` | builds the package from disk and gives its largest stack frames and each root's deepest call path, from the C compiler's frame sizes (`ceesafec stack --format json`); with `limit`, status 1 past it. It runs the C compiler |
 
 The tools that compile take the program as `files` (texts), as `paths` (files on disk, compiled alone as one package),
 or as `package`: a directory, for the package of the nearest `ceesafe.toml` with the dependencies of its lock. In a

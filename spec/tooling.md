@@ -941,6 +941,7 @@ nothing else for them.
 | `ceesafe_test` | `filter` (as `test --filter`), `maxSteps` and `maxOutputBytes` per test (defaults as `ceesafe_run`'s) | the root package's `@test` functions (with `package`, its test directories too), each in a fresh sandboxed interpreter in the order of their names (ADR 0240): `version`, `tests` (each `name`, `outcome`, `steps` the statements it ran, `message`, `stdout`, `stderr`, `truncated`), `passed`, `failed`, `skipped`, as `ceesafec test --interp --format json` gives them. An outcome is one of §10.2's, or `fault`: the interpreter stopped the test (a sandbox refusal, the step budget spent, uninitialised memory), with the end of its standard error as the message; so a test that would time out is a `fault`, and none crashes. Not compiled: `outcome: "not-compiled"` and the diagnostics. A `filter` no name contains is a tool error |
 | `ceesafe_doc` | `missing` (default false) | `markdown`: the page `ceesafec doc` writes for the root package's public items (§1.2), titled with the package's name, or for `files`/`paths` the first file's; with `missing`, `missing`: each public item without a doc comment as `path`, `line`, `kind`, `name` (§1.3). A file that does not parse is a tool error with its diagnostics |
 | `ceesafe_parse` | | the document of `ceesafec parse --dump-ast=json` (§13, ADR 0393) for the root package's files (with `package`) or the files given: `version`, `files` (each `file`, `package`, `role` and its `tree`, or `null` if it does not parse), `diagnostics` |
+| `ceesafe_stack` | `package` (required: it is built from disk; not `files` or `paths`), `entry` (names, as `--entry`), `limit`, `top` | `status`, `report` (the document of `ceesafec stack --format json`, §15.5, or null when the build failed or the options were refused) and `messages` (its standard error). This ceesafec runs `ceesafec stack --format json` in the package's directory, through `sh` (POSIX) or a batch file (Windows), as lib/std cannot set a child's directory; so this tool, unlike the others, runs the C compiler (ADR 0455 §8). A result with no report is a tool error |
 | `ceesafe_audit` | | the document of `ceesafec audit --format json` (§14.3, ADR 0434) for the package and its lock's packages (with `package`), or for the files given as one package: the trusted code each one brings. A `$NAME` of a manifest need not be set. A file that does not parse is a tool error with its diagnostics |
 
 `ceesafe_run` runs the program in the interpreter (`run --interp`) **sandboxed**:
@@ -1518,7 +1519,7 @@ nothing, since `stack` writes no program, and `--emit c` is a usage error.
 | `--sign` | build, test, stack | build and test: signs the macOS executable with this identity (ADR 0295; §4.1) | with `--emit c`, `obj` or `lib`, or for another `--target`, a usage error |
 | `--lib-main` | build, test, stack | build, with `--emit lib` | test: nothing. Without `--emit lib` it is a usage error in both |
 | `--library-diagnostics` | parse, check, build, run, fix, test, stack | check, build, run, fix, test | internal (§12.2). parse: nothing |
-| `--limit` | stack | stack: exit 1 past it (§15.4); `--limit 0` checks nothing | |
+| `--limit` | build, stack | stack: exit 1 past it (§15.4); build: checks its stack (§15.4.1); `--limit 0` checks nothing | |
 | `--line-directives`, `-g` | build, test, stack | build, test | |
 | `--no-bce`, `--no-closure-specialisation`, `--no-debug-assertions`, `--no-fill-elision`, `--no-oce`, `--no-placement`, `--no-shared-temporaries`, `--no-temporary-forwarding` | build, run, test, stack | build, run, test | |
 | `--out-of-memory=panic`, `--out-of-memory=result` | parse, check, build, run, fix, test, stack | check, build, run, fix, test: the root package's (or the files') setting (§4.1, ADR 0261), over its manifest's | parse: nothing |
@@ -1847,6 +1848,9 @@ those of the compile, before the link inlines across files, and so too can only 
   of Linux, macOS, FreeBSD and Android, and what a Windows program is linked with, §8.3). With `--kernel cosmoos` it
   is 16 KiB (`profiles.md` §1); in another freestanding build it is not known.
 - Each `--entry FUNCTION`, named by its C name or its CeeSafe name (`ErpApp.close`), on the main thread's stack.
+- Each `@export` function, by the symbol C calls it by: the roots of an object or a library, a kernel module's
+  among them. It runs on the kernel profile's 16 KiB with `--kernel cosmoos`, on a CeeSafe thread's stack on a
+  hosted system (it may be called from any thread), and on a stack not known in another freestanding build.
 - Each function whose address the C uses other than to call it and that no other root reaches: a thread's entry, a
   callback, a task's poll. It runs on a stack the C chose: it is measured against a CeeSafe thread's, at least
   512 KiB (`c-backend.md` §4.3).
@@ -1885,15 +1889,36 @@ function the C takes; <d> frames the C compiler gave as dynamic
 ### 15.4 `--limit`
 
 `--limit BYTES` makes a root whose deepest path takes more than BYTES, or reaches recursion, an error, printed after
-the report: `error: the deepest path from <f> takes <n> bytes, past --limit <BYTES>`, or `… reaches recursion, whose
-depth is not known, past --limit <BYTES>`. The exit status is then 1. With `--kernel cosmoos`, the limit is 16 KiB
-unless `--limit` is given; `--limit 0` checks nothing.
+the report: `error: the deepest path from <f> takes <n> bytes, past --limit <BYTES> bytes`, or `… reaches recursion,
+whose depth is not known, past --limit <BYTES> bytes`. The exit status is then 1. `--limit 0` checks nothing.
+
+With `--kernel cosmoos` the limit is 16 KiB unless `--limit` is given (`… past the kernel's stack of 16,384 bytes`).
+Under that default a recursion is a warning, not an error: `warning: the deepest path from <f> reaches recursion,
+whose depth is not known: its <n> bytes count one round of it`. A kernel's recursions are mostly ones its data
+bounds, a page table's levels or an index's depth, and the report cannot know the bound (ADR 0455 §8). A path past
+16 KiB, counting one round of each recursion, is an error either way.
+
+### 15.4.1 `build` checks its stack
+
+`ceesafec build` makes the same check, without the report, when it compiles C (`--emit exe`, `obj` or `lib`) and has
+`--kernel cosmoos`, or has `--limit BYTES`. Its C files are compiled apart with `-fstack-usage`, which changes no
+code, and the check runs after they compile. When a root is past the limit the build prints §15.4's errors, then
+`note: \`ceesafec stack\` with the same options prints each path; --limit 0 turns the check off`, removes what it
+built, so that a later make does not take it for up to date, and exits with status 1. Otherwise it prints nothing of
+the check. Warnings are `stack`'s only.
+
+- `--emit c` compiles no C, so it has no frame sizes: the kernel profile's check does not run, and a `--limit` given
+  with it is a usage error (`--limit measures compiled C: --emit c compiles none`). A kernel that compiles the C
+  itself checks it with `ceesafec stack` and the flags it compiles with.
+- With `cl`, which gives no frame sizes, the build warns that its stack is not checked.
+- A hosted build without `--limit` is not checked, and is built as before.
+- `test` does not check.
 
 ### 15.5 `--format json`
 
 One document: `version` (1), `ceesafec` (its banner), `program`; `frames`, the frames the roots reach, largest first,
 each `{"c", "name", "place", "bytes", "dynamic"}`; `roots`, each `{"kind": "main" | "entry" | "c", "function", "stack"
-(bytes, or null when not known), "bytes", "recursive", "path"}`, the path's steps being frames with `"recursion"`;
+(bytes, or null when not known), "bytes", "recursive", "path"}` (`"export"` for an `@export` function), the path's steps being frames with `"recursion"`;
 `openEnds`, `{"outside": [{"name", "calls"}], "untargetedCalls", "dynamicFrames"}`; and `cycles`, each recursion the
 roots reach as its functions' C names. A warning or error of §15.3 and §15.4 goes to standard error.
 

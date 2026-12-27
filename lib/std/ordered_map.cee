@@ -76,6 +76,25 @@ impl OrderKey<Vector<u8>> for Vector<u8> {
     fn compareKey(borrow this, other: borrow Vector<u8>) -> i32 => orderBytes(this.view(), other.view());
 }
 
+/// An array whose elements are keys (ADR 0449 §2.1): element by element, the first that differs deciding.
+impl<T: OrderKey<T>, const N: usize> OrderKey<[T; N]> for [T; N] {
+    @neverPanics
+    fn compareKey(borrow this, other: borrow [T; N]) -> i32 {
+        let a = this[..];
+        let b = other[..];
+        if (a.length != b.length) {
+            return 0; // never: both are [T; N]; the lengths are compared so that each index is shown in range
+        }
+        for (k in 0..a.length) {
+            let c = a[k].compareKey(borrow b[k]);
+            if (c != 0) {
+                return c;
+            }
+        }
+        return 0;
+    }
+}
+
 impl OrderKey<ByteString> for ByteString {
     /// Bytewise, a prefix before the longer text (ADR 0231).
     @neverPanics

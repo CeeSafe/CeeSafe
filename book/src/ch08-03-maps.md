@@ -375,8 +375,8 @@ a `String` in moves it.
 - `remove(key)` returns the value as an optional.
 - A `HashMap` iterates by position in insertion order, but a removal moves the last pair into the gap; an
   `OrderedMap` iterates by cursor in key order.
-- A key type implements `HashKey` or `OrderKey` (`N0268`): integers, `bool`, `String`, `Vector<u8>`, and structs
-  with `@derive(Equal, HashKey, OrderKey)`.
+- A key type implements `HashKey` or `OrderKey` (`N0268`): integers, `bool`, `String`, `Vector<u8>`, arrays of keys
+  such as `[u8; 16]`, and structs with `@derive(Equal, HashKey, OrderKey)`.
 - While a value is borrowed from a map, the map cannot change (`N0241`).
 
 Next: [chapter 9](./ch09-00-error-handling), which explains the `Result` behind every `!` in this chapter.

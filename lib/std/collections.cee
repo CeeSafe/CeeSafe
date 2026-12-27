@@ -243,6 +243,33 @@ impl HashKey<TypeId> for TypeId {
     fn sameAs(borrow this, other: borrow TypeId) -> bool => this == other;
 }
 
+/// An array whose elements are keys, as `[u8; 16]` (ADR 0449 §2.1): each element in order. Its length is its type's, so
+/// no terminator is needed: two arrays of one type always feed the same number of elements.
+impl<T: HashKey<T>, const N: usize> HashKey<[T; N]> for [T; N] {
+    @neverPanics
+    fn hash(borrow this, h: borrow mut Hasher) {
+        let elements = this[..];
+        for (k in 0..elements.length) {
+            elements[k].hash(h);
+        }
+    }
+    @neverPanics
+    fn sameAs(borrow this, other: borrow [T; N]) -> bool {
+        // As slices, whose lengths are compared, so that each index is shown in range (@neverPanics).
+        let a = this[..];
+        let b = other[..];
+        if (a.length != b.length) {
+            return false;
+        }
+        for (k in 0..a.length) {
+            if (!a[k].sameAs(borrow b[k])) {
+                return false;
+            }
+        }
+        return true;
+    }
+}
+
 impl HashKey<Vector<u8>> for Vector<u8> {
     @neverPanics
     fn hash(borrow this, h: borrow mut Hasher) {

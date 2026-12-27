@@ -1,0 +1,5 @@
+// An array is a key only when its elements are (lib/std, ADR 0449 §2.1): f64 has no HashKey or OrderKey.
+fn main() {
+    var counts = HashMap<[f64; 2], u32>.create();     // error[N0268]
+    var ordered = OrderedMap<[f64; 2], u32>.create(); // error[N0268]
+}

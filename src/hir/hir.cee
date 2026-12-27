@@ -252,7 +252,10 @@ struct HirFunction {
     callFile: u32; // a method of a struct or enum instance: where it is first called, or none (§20.4)
     callStart: u32;
     callEnd: u32;
-    registered: bool;       // false for a signature only (an interface method's): not in the reference's _functions
+    registered: bool; // false for a signature only (an interface method's): not in the reference's _functions
+    /// A fieldless enum's `derivedEqual` written without a `@derive` (ADR 0456 §2.3): not counted in the HIR dump's
+    /// closure numbers, and taken out of the program (registered false) when nothing calls it.
+    implicitEquality: bool;
     closureCaptures: Range; // a closure's captures (Hir.captures), once its environment is finished
     declaredEffects: u32;   // `@effects(…)` bits, or none (type-system.md §32.2)
     neverPanics: bool;      // `@neverPanics` (§32.6, ADR 0439)
@@ -555,6 +558,7 @@ struct HirProgram {
             callStart: 0,
             callEnd: 0,
             registered: registered,
+            implicitEquality: false,
             closureCaptures: Range { start: 0, count: 0 },
             declaredEffects: 0xFFFFFFFF,
             neverPanics: false,

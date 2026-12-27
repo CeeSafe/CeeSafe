@@ -688,7 +688,7 @@ struct HirPrinter {
                 // does not change when a library gains a function.
                 var number: u64 = 0;
                 for (k in 0..function as usize) {
-                    if (!hir.functions[k].library) {
+                    if (!hir.functions[k].library && !hir.functions[k].implicitEquality) {
                         number += 1;
                     }
                 }

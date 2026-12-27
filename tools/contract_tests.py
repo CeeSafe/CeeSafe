@@ -92,6 +92,22 @@ KNOWN_GCC_RUN_FAILURES = {"run-pass/nested-patterns.cee"}
 CORPUS_TIMEOUT = 600
 
 
+
+# Every generic impl of lib/ for a built-in type (ADR 0449), each used once, so `--library-diagnostics` checks its
+# body for an instance (ADR 0456 §6). A new such impl in lib/ is added here.
+LIBRARY_INSTANCES = """fn main() {
+    let a: [[u8; 2]; 2] = [[1, 2], [3, 4]];
+    let o: [u8?; 2] = [Some(1), null];
+    let v = Vector<Vector<u8>>.create();
+    let s = [[String.create()]];
+    Console.writeLine(a == a && o == o && v == v && s == s);
+    var hashed = HashMap<[u8; 2], u8>.create();
+    hashed.put(a[0], 1)!;
+    var ordered = OrderedMap<[u8; 2], u8>.create();
+    ordered.put(a[1], 2)!;
+}
+"""
+
 def failure_lines(lines, programs=20, reasons=6):
     """The FAIL lines of a step's output, each with the first of the indented lines after it, which say why."""
     found, left, count = [], 0, 0
@@ -169,6 +185,11 @@ def main():
         empty = os.path.join(work, "empty.cee")
         with open(empty, "w") as f:
             f.write("fn main() {}\n")
+        # A generic impl for a built-in type is made only where something uses it (ADR 0449 §8), so the empty program
+        # never checks its body: this one uses each of lib/'s once (ADR 0456 §6).
+        instances = os.path.join(work, "instances.cee")
+        with open(instances, "w") as f:
+            f.write(LIBRARY_INSTANCES)
         steps = [
             ("fixed point", py + [f"{HERE}/fixed_point.py", "--stage0", cee, "--work", os.path.join(work, "fp"),
                                   "--manifest", os.path.join(work, "fixed-point.json")]),
@@ -192,6 +213,7 @@ def main():
             ("run interp", run_corpus + ["--corpus", corpus, "--family", "run-pass", "--family", "run-fail",
                                          "--interp", "--check-leaks"]),
             ("library", [cee, "check", "--library-diagnostics", empty]),
+            ("library instances", [cee, "check", "--library-diagnostics", instances]),
             # The executor's poll() fallback (L1 A4b): the async programs with CEESAFE_REACTOR_POLL=1.
             ("reactor poll", run_corpus + ["--corpus", corpus, "--family", "run-pass", "--filter", "async",
                                            "--check-leaks"]),

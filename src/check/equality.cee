@@ -22,10 +22,14 @@ fn isFieldlessEnum(c: borrow Checker, t: u32) -> bool {
     return true;
 }
 
-/// An element type whose equality is its bytes': integers, `bool` and fieldless enums (§16.2). Floats are not
-/// (`NaN != NaN`).
-fn isEqualityElement(c: borrow Checker, t: u32) -> bool =>
-    c.types.is(t, TypeKind.Integer) || c.types.is(t, TypeKind.Bool) || isFieldlessEnum(c, t);
+/// An element type whose equality is its bytes': integers, `bool`, fieldless enums, and arrays of them at any depth,
+/// which have no padding (§16.2, ADR 0456 §2.1). Floats are not (`NaN != NaN`).
+fn isEqualityElement(c: borrow Checker, t: u32) -> bool {
+    if (c.types.is(t, TypeKind.Array) && !c.types.isUnsized(t)) {
+        return isEqualityElement(c, c.types.info(t).element);
+    }
+    return c.types.is(t, TypeKind.Integer) || c.types.is(t, TypeKind.Bool) || isFieldlessEnum(c, t);
+}
 
 /// The element type of a slice or vector, or none.
 fn sequenceElement(c: borrow Checker, t: u32) -> u32 {
@@ -153,8 +157,7 @@ fn checkEquality(
         // `[T; 2]` or `Vector<T>` in a generic `derivedEqual`: never compiled, each instance checks its own (§28.7).
         return c.expr(HirExpr.BoolConst(false), boolType, span.start, span.end);
     }
-    let elementMethod = if (isEqualityElement(c, element)) none() else if (c.types.is(element, TypeKind.Struct) ||
-        c.types.is(element, TypeKind.Enum)) derivedEqualMethod(c, element, span)? else none();
+    let elementMethod = if (isEqualityElement(c, element)) none() else derivedEqualMethod(c, element, span)?;
     if (elementMethod != none()) {
         return derivedElementsEquality(c, op, left, right, element, span);
     }
@@ -167,7 +170,7 @@ fn checkEquality(
         appendText(mut message, binaryOpText(op))?;
         appendText(
             mut message,
-            "' compares slices and arrays of integers, bools and fieldless enums, not of ",
+            "' compares slices, arrays and vectors of elements compared by their bytes or with '==' of their own, not of ",
         )?;
         appendQuotedType(mut message, c, element)?;
         appendText(mut message, " (type-system.md §16.2)")?;

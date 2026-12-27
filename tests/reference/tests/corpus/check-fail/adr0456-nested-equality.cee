@@ -1,0 +1,29 @@
+// What `==` on sequences still refuses (ADR 0456 §2.5): floats at any depth (`NaN != NaN`), `StringView` elements,
+// a struct without `Equal`, and a hand-written `DerivedEqual` outside lib/core (§2.4).
+struct P {
+    x: i32;
+}
+
+impl DerivedEqual<P> for P { // error[N0290]
+    fn derivedEqual(borrow this, other: borrow P) -> bool => true;
+}
+
+struct Q {
+    y: i32;
+}
+
+@derive(Equal) // error[N0207]
+struct Plane {
+    points: [[f64; 2]; 2];
+}
+
+fn main() {
+    let f = [[1.0, 2.0], [3.0, 4.0]];
+    Console.writeLine(f == f); // error[N0207]
+    var v = Vector<f64?>.create();
+    Console.writeLine(v == v); // error[N0207]
+    let s = ["a", "b"];
+    Console.writeLine(s == s); // error[N0207]
+    let q = [[Q { y: 1 }], [Q { y: 2 }]];
+    Console.writeLine(q == q); // error[N0207]
+}

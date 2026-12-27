@@ -69,7 +69,7 @@ A scalar type holds one value. Every scalar type is Copy.
 | `u8`, `u16`, `u32`, `u64` | Unsigned integers of 8, 16, 32 and 64 bits, from 0 up. | The bit operators and the shifts take unsigned integers only. A `u8` is a byte. | [3.2](./ch03-02-data-types) |
 | `isize`, `usize` | A signed and an unsigned integer as wide as an address of the target: 64 bits, or 32 on a 32-bit target (`--arch armv7`, `x86`). | `usize` is the type of every length and index. | [3.2](./ch03-02-data-types) |
 | `f32`, `f64` | IEEE 754 floating-point numbers of 32 and 64 bits. | A literal with a point or an exponent is an `f64` when nothing else decides its type. | [3.2](./ch03-02-data-types) |
-| `bool` | `true` and `false`. | Its only methods are those of a key, `sameAs`, `hash` and `compareKey`. `b as u8` is 0 or 1. | [3.2](./ch03-02-data-types) |
+| `bool` | `true` and `false`. | Its only methods are those of a key, `sameAs`, `hash` and `compareKey`, and `derivedEqual`, which `==` on a sequence of it may call (ADR 0456). `b as u8` is 0 or 1. | [3.2](./ch03-02-data-types) |
 | a character literal, `'A'` | An integer, the character's Unicode number. There is no `char` type. | It takes the integer type that is expected, and is a `u32` otherwise. In a `u8` it must be ASCII. | [3.2](./ch03-02-data-types) |
 | `void` | No value. | The success type of a result that carries no value, `Result<void, E>`, whose value is `Ok()`. A function that returns nothing is written without `->`. | [9.2](./ch09-02-result) |
 | `never` | No value. | The return type of a function that does not return, such as `Process.exit`. | [3.3](./ch03-03-functions) |
@@ -259,6 +259,7 @@ A `String` owns UTF-8 text on the heap and can grow. It is a move type. In the r
 | `t.view() -> StringView` | The text of a string as a view that borrows the string. | No | [8.2](./ch08-02-strings) |
 | `t.clear()` | Empties a string. The capacity stays. | No | [8.2](./ch08-02-strings) |
 | `t.truncate(length: usize)`, `t.canTruncate(length: usize) -> bool`, `t.popChar() -> u32?` | Makes a string shorter in place (ADR 0426): `truncate` keeps its first `length` bytes, and panics if that would cut a character in two, which `canTruncate` tells; `popChar` takes off the last character and returns its code point, or null for an empty string. The capacity stays. | No | – |
+| `t.derivedEqual(other: borrow String) -> bool` | What `==` calls for a string that is an element of a sequence, as in `[String; 2] == …` (lib/core's `DerivedEqual`, ADR 0456): the same text. Write `t == other`. | No | – |
 | `t.sameAs(other: borrow String) -> bool`, `t.hash(h: borrow mut Hasher)`, `t.compareKey(other: borrow String) -> i32` | The methods of a string as a key: of a `HashMap` (`HashKey`: the same text, and its bytes fed to the hasher) and of an `OrderedMap` (`OrderKey`: bytewise order, so code point order, a prefix first). | No | – |
 | `t.capacity` | The number of bytes a string has room for before it must grow, a `usize`. | No | – |
 | `t == u`, `t != u` | Whether two strings have the same bytes. A `String` and a `StringView` are compared as `t.view() == s`. | No | [8.2](./ch08-02-strings) |
@@ -405,6 +406,7 @@ A `Vector<T>` owns a growable list of values on the heap. It is a move type. In 
 | `v.reserve(extra: usize) -> Result<void, AllocError>` | Makes room in a vector for `extra` more elements, so that adding them does not allocate. | `Err(AllocError.OutOfMemory)` when the allocation fails; the vector is unchanged | [9.3](./ch09-03-allocation-failure) |
 | `v.clone() -> Result<Vector<T>, AllocError>` | A second vector with a copy of the elements of a vector. `T` is Copy. | `Err(AllocError.OutOfMemory)` when the allocation fails | [8.1](./ch08-01-vectors) |
 | `v.view() -> Slice<T>` | The elements of a vector as a slice that borrows the vector. | No | [8.1](./ch08-01-vectors) |
+| `v.derivedEqual(other: borrow Vector<T>) -> bool` | What `==` calls for a vector that is itself an element of a sequence, as in `Vector<Vector<T>>` (lib/core's `DerivedEqual`, ADR 0456): the same length and equal elements in order. Write `v == other`. | No | – |
 | `v.viewMut() -> SliceMut<T>` | The elements of a vector as an exclusive slice, for `fill` and `copyFrom`. | No | [8.1](./ch08-01-vectors) |
 | `for (x in v) { }` | Runs the body once for each element of a vector: `x` is a copy of a Copy element, and a borrow of any other. | No | [8.1](./ch08-01-vectors) |
 | `v.pushBE(x: N) -> Result<void, AllocError>`, `v.pushLE(x: N) -> Result<void, AllocError>` | Adds the bytes of the fixed-width integer `x` at the end of a `Vector<u8>`, most significant byte first (`BE`) or last (`LE`). | `Err(AllocError.OutOfMemory)` when the allocation fails; the vector is unchanged | – |

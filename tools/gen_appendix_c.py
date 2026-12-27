@@ -495,6 +495,9 @@ TABLES.append(table(
          "Makes a string shorter in place (ADR 0426): `truncate` keeps its first `length` bytes, and panics if that "
          "would cut a character in two, which `canTruncate` tells; `popChar` takes off the last character and returns its code point, or null "
          "for an empty string. The capacity stays.", NO),
+        ("`t.derivedEqual(other: borrow String) -> bool`",
+         "What `==` calls for a string that is an element of a sequence, as in `[String; 2] == …` (lib/core's "
+         "`DerivedEqual`, ADR 0456): the same text. Write `t == other`.", NO, []),
         ("`t.sameAs(other: borrow String) -> bool`, `t.hash(h: borrow mut Hasher)`, "
          "`t.compareKey(other: borrow String) -> i32`",
          "The methods of a string as a key: of a `HashMap` (`HashKey`: the same text, and its bytes fed to the "
@@ -808,6 +811,10 @@ TABLES.append(table(
         ("`v.clone() -> Result<Vector<T>, AllocError>`",
          "A second vector with a copy of the elements of a vector. `T` is Copy.", OOM),
         ("`v.view() -> Slice<T>`", "The elements of a vector as a slice that borrows the vector.", NO),
+        ("`v.derivedEqual(other: borrow Vector<T>) -> bool`",
+         "What `==` calls for a vector that is itself an element of a sequence, as in `Vector<Vector<T>>` "
+         "(lib/core's `DerivedEqual`, ADR 0456): the same length and equal elements in order. Write `v == other`.",
+         NO),
         ("`v.viewMut() -> SliceMut<T>`", "The elements of a vector as an exclusive slice, for `fill` and `copyFrom`.", NO),
         ("`for (x in v) { }`",
          "Runs the body once for each element of a vector: `x` is a copy of a Copy element, and a borrow of any other.",
@@ -1157,7 +1164,7 @@ A scalar type holds one value. Every scalar type is Copy.
 | `u8`, `u16`, `u32`, `u64` | Unsigned integers of 8, 16, 32 and 64 bits, from 0 up. | The bit operators and the shifts take unsigned integers only. A `u8` is a byte. | S32 |
 | `isize`, `usize` | A signed and an unsigned integer as wide as an address of the target: 64 bits, or 32 on a 32-bit target (`--arch armv7`, `x86`). | `usize` is the type of every length and index. | S32 |
 | `f32`, `f64` | IEEE 754 floating-point numbers of 32 and 64 bits. | A literal with a point or an exponent is an `f64` when nothing else decides its type. | S32 |
-| `bool` | `true` and `false`. | Its only methods are those of a key, `sameAs`, `hash` and `compareKey`. `b as u8` is 0 or 1. | S32 |
+| `bool` | `true` and `false`. | Its only methods are those of a key, `sameAs`, `hash` and `compareKey`, and `derivedEqual`, which `==` on a sequence of it may call (ADR 0456). `b as u8` is 0 or 1. | S32 |
 | a character literal, `'A'` | An integer, the character's Unicode number. There is no `char` type. | It takes the integer type that is expected, and is a `u32` otherwise. In a `u8` it must be ASCII. | S32 |
 | `void` | No value. | The success type of a result that carries no value, `Result<void, E>`, whose value is `Ok()`. A function that returns nothing is written without `->`. | S92 |
 | `never` | No value. | The return type of a function that does not return, such as `Process.exit`. | S33 |

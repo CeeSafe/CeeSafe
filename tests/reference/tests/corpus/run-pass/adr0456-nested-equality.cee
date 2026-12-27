@@ -1,0 +1,115 @@
+// `==` on sequences whose elements are themselves compared (ADR 0456): nested arrays by their bytes (§2.1); vectors of
+// vectors, arrays of strings and optionals through lib/core's `DerivedEqual` (§2.2); a fieldless enum without a derive
+// at any depth (§2.3); and a struct whose fields are such sequences derives `Equal`, `HashKey` and `OrderKey` (§2.6).
+enum Mode {
+    Read,
+    Write,
+}
+
+@derive(Equal, HashKey, OrderKey)
+struct Grid {
+    cells: [[i32; 2]; 2];
+}
+
+@derive(Equal)
+struct Board {
+    grid: Grid;
+    modes: Vector<Vector<Mode>>;
+    names: [String; 2];
+}
+
+fn text(t: StringView) -> String {
+    var s = String.create();
+    s.append(t)!;
+    return s;
+}
+
+fn row(modes: Slice<Mode>) -> Vector<Mode> {
+    var v = Vector<Mode>.create();
+    for (m in modes) {
+        v.push(m)!;
+    }
+    return v;
+}
+
+fn main() {
+    let a = [[1, 2], [3, 4]];
+    Console.writeLine(a == [[1, 2], [3, 4]]);
+    Console.writeLine(a != [[1, 2], [3, 5]]);
+    let flags = [[true, false], [false, false]];
+    Console.writeLine(flags == [[true, false], [false, true]]);
+    let m = [[Mode.Read, Mode.Write], [Mode.Write, Mode.Read]];
+    Console.writeLine(m == [[Mode.Read, Mode.Write], [Mode.Write, Mode.Read]]);
+    Console.writeLine(Mode.Read == Mode.Write);
+
+    var bytes = Vector<Vector<u8>>.create();
+    var other = Vector<Vector<u8>>.create();
+    for (k in 0..3) {
+        var r = Vector<u8>.create();
+        r.push(truncate<u8>(k))!;
+        var s = Vector<u8>.create();
+        s.push(truncate<u8>(k))!;
+        bytes.push(r)!;
+        other.push(s)!;
+    }
+    Console.writeLine(bytes == other);
+    other[2].push(9)!;
+    Console.writeLine(bytes == other);
+    Console.writeLine(bytes[..2] == other[..2]);
+
+    let words = [text("hi"), text("there")];
+    Console.writeLine(words == [text("hi"), text("there")]);
+    Console.writeLine(words != [text("hi"), text("here")]);
+
+    let some: [u8?; 3] = [Some(1), null, Some(3)];
+    let same: [u8?; 3] = [Some(1), null, Some(3)];
+    let filled: [u8?; 3] = [Some(1), Some(2), Some(3)];
+    Console.writeLine(some == same);
+    Console.writeLine(some == filled);
+    var held = Vector<u32?>.create();
+    held.push(null)!;
+    var held2 = Vector<u32?>.create();
+    held2.push(Some(0))!;
+    Console.writeLine(held == held2);
+
+    let g = Grid { cells: a };
+    let h = Grid { cells: [[1, 2], [3, 4]] };
+    Console.writeLine(g == h);
+    var map = HashMap<Grid, u32>.create();
+    map.put(g, 7)!;
+    match (map.get(h)) {
+        Some(n) => { Console.writeLine(n); }
+        null => { Console.writeLine("none"); }
+    }
+    var ordered = OrderedMap<Grid, u32>.create();
+    ordered.put(Grid { cells: [[2, 0], [0, 0]] }, 2)!;
+    ordered.put(h, 1)!;
+    Console.writeLine(ordered.length());
+    Console.writeLine(h.compareKey(Grid { cells: [[2, 0], [0, 0]] }));
+
+    var modes = Vector<Vector<Mode>>.create();
+    modes.push(row([Mode.Read][..]))!;
+    var modes2 = Vector<Vector<Mode>>.create();
+    modes2.push(row([Mode.Read][..]))!;
+    let b1 = Board { grid: g, modes: modes, names: [text("x"), text("y")] };
+    let b2 = Board { grid: h, modes: modes2, names: [text("x"), text("y")] };
+    Console.writeLine(b1 == b2);
+}
+// expect-stdout: true
+// expect-stdout: true
+// expect-stdout: false
+// expect-stdout: true
+// expect-stdout: false
+// expect-stdout: true
+// expect-stdout: false
+// expect-stdout: true
+// expect-stdout: true
+// expect-stdout: true
+// expect-stdout: true
+// expect-stdout: false
+// expect-stdout: false
+// expect-stdout: true
+// expect-stdout: 7
+// expect-stdout: 2
+// expect-stdout: -1
+// expect-stdout: true

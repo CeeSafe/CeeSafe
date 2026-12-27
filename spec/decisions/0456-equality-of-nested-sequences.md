@@ -1,7 +1,8 @@
 # ADR 0456 — `==` on arrays, slices and vectors whose elements are themselves compared
 
-- Status: **Proposed**, 2026-12-27. Asked for by the owner: "How can we resolve the gap you hit by fixing the
-  compiler?", then "Go ahead" to writing this ADR.
+- Status: **Accepted**, 2026-12-28 ("I accept ADR 0456."), with §7's recommended answers; built 2026-12-28 (§9).
+  Proposed 2026-12-27. Asked for by the owner: "How can we resolve the gap you hit by fixing the compiler?", then "Go
+  ahead" to writing this ADR.
 - What §1 and §5 say of ceesafec was tried on `main` at fbf955e2 (0.95.131 and pull request 116), with a try-out on
   top of it. The try-out changed 3 lines of the checker and added the lib/core impls of §2.2, and is not for merging;
   §5 says what it covered.
@@ -186,3 +187,27 @@ Build it, with §2.1, §2.2, §2.4 and §2.6, the derive's check and the library
   (N0290, unchanged); a derive with a float array field (N0207 naming the field).
 - `emit-c`: one snapshot showing `[[u32; 2]; 2] == …` as one `cee_mem_eq`.
 - The contract suite's library step of §6.
+
+## 9. As built
+
+Built 2026-12-28 on `main` at fc31459b (pull request 117), with §7's recommended answers: every fieldless enum
+without a derive gets the impl; the integers, `bool`, `String`, arrays, vectors and optionals; `DerivedEqual` keeps
+its name.
+
+- **§2.1**: `isEqualityElement` (`src/check/equality.cee`) is recursive through arrays, so `hasPlainEquality` and the
+  derive follow it.
+- **§2.2**: `checkEquality` asks `derivedEqualMethod` for any element type it does not compare by bytes;
+  `derivedEqualMethod` (`src/check/derives.cee`) first gives a built-in type its generic impls (`attachBuiltIn`). The
+  impls are at the end of `lib/core/equality.cee`. The array impl calls `DerivedEqualElements<T>.equal(this[..],
+  other[..])`, whose index is shown in range (§5).
+- **§2.3**: `expandItem` writes `@derive(Equal)`'s impl for each enum without type or region parameters whose variants
+  have no payloads and no repeated name (an enum with a repeated variant is already N0228, and its impl would be wrong
+  again). `==` on the enum itself still compares the variant directly (`derivedEquality` returns early), so its C is
+  as before. So that no program changes that does not compare sequences of an enum, a pass after the bodies,
+  `dropUnusedEnumEqualities`, takes each such function that nothing calls, names or puts in a `dyn` table out of the
+  program (`registered` false): it is not printed, lowered or compiled. Its new `HirFunction.implicitEquality` keeps
+  it out of the HIR dump's closure numbers too. Every emit-c snapshot and HIR dump in the corpus is unchanged (emit-c
+  47 of 47, check-pass 55 of 55 on 2026-12-28).
+- **§2.4**: `expandDerives` takes the file paths, and `refuseHandWrittenEquality` is not called for `lib/core/` files.
+- N0207's message for a sequence is now "'==' compares slices, arrays and vectors of elements compared by their bytes
+  or with '==' of their own, not of …".

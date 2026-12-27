@@ -1370,8 +1370,13 @@ fn area(s: Shape) -> u32 {
   (ADR 0072).
 - **Equality** (ADR 0072). `a == b` and `a != b` compare two arrays of the same type `[T; N]`, or two slices of the
   same `T` (a `SliceMut<T>`, and a vector's elements, lent as `Slice<T>`): equal lengths and equal elements in order.
-  `T` is an integer type, `bool` or a fieldless enum (§15.1); other element types, floats included (`NaN != NaN`),
-  are N0207, and so are arrays of different lengths. `Slice<u8> == StringView` is N0205: compare `s == t.bytes()`.
+  `T` is compared by its bytes when it is an integer type, `bool`, a fieldless enum (§15.1), or an array of such an
+  element type at any depth (`[[i32; 2]; 2]`), which has no padding (ADR 0456 §2.1). Another `T` compares through
+  lib/core's `DerivedEqual<T>` when it has one (§28.7): a type `@derive(Equal)` gave it, a fieldless enum (which has
+  one without a derive), and lib/core's for `String` and for arrays, vectors and optionals of such a `T`, at any depth
+  (`Vector<Vector<u8>>`, `[String; 2]`, `[u8?; 4]`; ADR 0456 §2.2). Other element types, floats included
+  (`NaN != NaN`), `StringView` and slices, are N0207, and so are arrays of different lengths.
+  `Slice<u8> == StringView` is N0205: compare `s == t.bytes()`.
   The operands are only read. The comparison is not constant-time.
 
 ### 16.3 Indexing and slicing
@@ -6391,14 +6396,16 @@ point at the derive's name in the attribute. A generic type's impl has the type'
   `S` is `a.derivedEqual(b)` and `a != b` its negation, both lending their operands. Each field's type must have
   `==` (N0207 at the attribute, naming the field): what §6 and §16.2 give `==` (integers, `bool`, fieldless enums,
   slices, vectors and arrays of them, `StringView`, raw pointers), floats (IEEE: `NaN != NaN`), `String` (its text),
-  another `Equal` type and slices, arrays and vectors of one (the same length and equal elements in order, through
-  lib/core's `DerivedEqualElements<T>`; `==` on them works outside derives too), a cell whose contents have it
+  another `Equal` type and slices, arrays and vectors of what §16.2 compares, at any depth (the same length and equal
+  elements in order, through lib/core's `DerivedEqualElements<T>`; `==` on them works outside derives too), a cell whose contents have it
   (§41.2), and through `borrow T` and `Box<T>` the referent. A
   field written `T?` compares as two `null`s being equal, or two payloads compared through borrows. A generic type
   has `==` for the instances whose arguments have it, checked at the first `==` on an instance (N0222); in generic
   code over an opaque `T`, `==` stays N0207, and so does a `[T; 2]` or `Vector<T>` field's, each instance checking
-  its element type. `DerivedEqual` is implemented only by `@derive(Equal)`: an `impl` of it
-  in source is N0290, so `==` keeps one meaning (language-spec.md §6: no operator overloading).
+  its element type. `DerivedEqual` is implemented only by `@derive(Equal)`, by the compiler for each fieldless enum
+  without one (the same variant, kept in the program only where something calls it), and by lib/core for the
+  built-in types, each as the `==` the type already has (ADR 0456 §2.2–§2.4): an `impl` of it in other source is
+  N0290, so `==` keeps one meaning (language-spec.md §6: no operator overloading).
 - **`HashKey`** writes `impl HashKey<S> for S` (§24.3) and needs `Equal` (N0290 otherwise). `hash` feeds each field
   in order through lib/std's `deriveHash(field, mut h)`, which needs the field's type to implement `HashKey` (N0268),
   except for a fieldless enum without one, whose variant index is hashed as a `u32`; an enum's variant index, as a

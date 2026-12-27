@@ -7388,15 +7388,40 @@ static cee_id cee_mac_access_text_attributed(cee_id self, cee_sel cmd, cee_range
     return attributed != NULL ? cee_send(attributed, "autorelease") : NULL;
 }
 
+/* Whether the field's selected range can be set: not a secure field's, which gives a reader no text to count in
+   (ADR 0451). AppKit's setters answer nothing, so "cannot be set" is how a reader is told beforehand that this
+   write would not be taken. A disabled field takes no write and still says that all three can be set: saying
+   otherwise makes VoiceOver call it "dimmed, text", as a label, and no longer "dimmed, edit text" (heard). */
+static signed char cee_mac_access_text_selects(cee_id self) {
+    uint32_t index = 0;
+    struct cee_window *w = cee_mac_access_owner(self, &index);
+    return w == NULL || (w->access[index].flags & CEE_ACCESS_SECURE) == 0;
+}
+
 /* A field's value and selection can be set, which is what makes it "edit text" to VoiceOver, with the characters
    the caret passes said. The keyboard sets them through the program, and so does a reader's write (ADR 0451). */
 static signed char cee_mac_access_text_settable(cee_id self, cee_sel cmd, cee_id attribute) {
-    (void)self;
     (void)cmd;
+    if (cee_send_bool_id(attribute, "isEqualToString:", cee_nsstring("AXSelectedTextRange"))) {
+        return cee_mac_access_text_selects(self);
+    }
     return cee_send_bool_id(attribute, "isEqualToString:", cee_nsstring("AXValue")) ||
-           cee_send_bool_id(attribute, "isEqualToString:", cee_nsstring("AXSelectedTextRange")) ||
            cee_send_bool_id(attribute, "isEqualToString:", cee_nsstring("AXSelectedText")) ||
            cee_send_bool_id(attribute, "isEqualToString:", cee_nsstring("AXFocused"));
+}
+
+/* `isAccessibilitySelectorAllowed:`, which is what the system asks for another process: whether an attribute can
+   be set, by its setter. */
+static signed char cee_mac_access_text_allowed(cee_id self, cee_sel cmd, cee_sel selector) {
+    if (selector == cee_mac_sel("setAccessibilitySelectedTextRange:")) {
+        return cee_mac_access_text_selects(self);
+    }
+    struct {
+        cee_id receiver;
+        cee_id super_class;
+    } super = {self, cee_objc.access_class};
+    return cee_objc.send_super == NULL ||
+           ((signed char (*)(void *, cee_sel, cee_sel))cee_objc.send_super)(&super, cmd, selector);
 }
 
 /* The bytes of UTF-8 `text` (`length` of them) that the first `units` UTF-16 units are: cee_utf16_units the other
@@ -8073,6 +8098,8 @@ static int cee_mac_load(void) {
                             (cee_fn)cee_mac_access_text_attributed, "@@:{_NSRange=QQ}");
         cee_objc.add_method(access_text, cee_mac_sel("accessibilityIsAttributeSettable:"),
                             (cee_fn)cee_mac_access_text_settable, "c@:@");
+        cee_objc.add_method(access_text, cee_mac_sel("isAccessibilitySelectorAllowed:"),
+                            (cee_fn)cee_mac_access_text_allowed, "c@::");
         cee_objc.add_method(access_text, cee_mac_sel("setAccessibilityValue:"), (cee_fn)cee_mac_access_text_set_value,
                             "v@:@");
         cee_objc.add_method(access_text, cee_mac_sel("setAccessibilitySelectedText:"),

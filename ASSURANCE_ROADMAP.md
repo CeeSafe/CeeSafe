@@ -274,8 +274,8 @@ there".
   - CosmoOS builds its ports with `--emit c`, which is not checked: its build would run `stack` itself. That is
     CosmoOS's change to make.
   - A path does not name the place of each call.
-  - A recursion's bound cannot be stated, so a kernel recursion is a warning, not an error. An attribute that
-    states it would be an ADR of its own.
+  - A recursion's bound cannot be stated, so a kernel recursion is a warning, not an error. ADR 0458 (proposed
+    2026-12-28) states it: `@recursionDepth(N)`, a claim that `stack` counts and `audit` lists.
 
 **Why.** Phases 0 to 3 say what a checked program does not do. A stack overflow still stops it, with a guard page
 on a hosted system and nothing to stop it in a kernel. The kernel profile already asks for a check of the whole call

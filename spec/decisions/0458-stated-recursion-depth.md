@@ -208,6 +208,9 @@ Built 2026-12-28 on `main` at 526c05bf (0.95.133 and pull request 122), with §6
      bounded by its depth. The warning is for a function that is in no recursion at all, and says so: `'<f>' states
      @recursionDepth, but it is in no recursion: no call in the C reaches it again`.
   4. **The warning's ending.** It reads `…: state its depth with @recursionDepth (type-system.md §32.7)`.
+  5. **N is a literal or a constant's name, not any constant expression** (found 2026-12-28, when CosmoOS stated
+     `walkDir`'s depth). An attribute's argument is parsed as a literal or a name, so `@recursionDepth(CFS_CHECK_NEST
+     + 1)` is N0100; CosmoOS gives the sum a `const`. A C constant's `@cvalue` (`IOMMU_PT_LEVELS`) works.
 - **Tests**, with expected values written by hand:
   - run-pass `adr0458-recursion-depth`: the accepted forms, which change nothing the program does (15);
   - check-fail `adr0458-recursion-depth`: four N0379 and two N0290;

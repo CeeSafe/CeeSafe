@@ -25,10 +25,11 @@ A package can state the oldest compiler it builds with, as `ceesafec = ">=0.42.0
 compiler then refuses it with a message that names the version it needs.
 [Dependencies and the lock file](./ch07-04-dependencies) covers that line.
 
-## Releases 0.25.0 to 0.95.132
+## Releases 0.25.0 to 0.95.133
 
 | Release | Date | Added | Sections |
 |---|---|---|---|
+| 0.95.133 | 2026-12-28 | `?? 0` on what `get` lends: when an optional borrows a Copy value, as `get` on a slice, a vector or a map gives, a fallback that is not a borrow makes the whole a value, the lent one copied out (`v.get(i) ?? 0`); `?? borrow x` and a fallback that leaves still lend, and a value fallback for a type that is not Copy says to lend it or `match` (ADR 0457 §2.1). `@neverPanics` accepts indexing a generic `[T; N]` up to `N` or its length (`for (k in 0..N) a[k]`), in a generic struct's field too (ADR 0457 §2.2). | — |
 | 0.95.132 | 2026-12-28 | `build --kernel cosmoos`, or `build --limit N`, checks the stack: it fails, and leaves no output, when a root's deepest call path passes the kernel's 16 KiB or the limit, or reaches recursion under `--limit`; `@export` functions are roots of `ceesafec stack`; and the MCP server has `ceesafe_stack` (ADR 0455 §8). An array is a `HashMap` or `OrderedMap` key when its elements are (`[u8; 16]`, `[[i32; 2]; 2]`). `==` compares arrays, slices and vectors whose elements are themselves compared: nested arrays by their bytes, and `Vector<Vector<u8>>`, `[String; 2]`, `[u8?; 4]` and sequences of fieldless enums at any depth through lib/core; a struct with such fields derives `Equal` (ADR 0456). | — |
 | 0.95.131 | 2026-12-27 | A screen reader's writes into a text field (`Window.takeAccessWrite`) arrive on Windows (the whole value), on Linux and FreeBSD (the value, a selection, and text put in or taken out at a place) and on Android (the value and a selection), as on macOS since 0.95.127 (ADR 0451). `Window.waitFrame` counts 1/60 s from when it last returned: a window whose events came faster than that stood still once they stopped. New: `ceesafec stack` says each function's frame size and each root's deepest call path (ADR 0455). An embed whose file's kind cannot be checked says so in N0362. | — |
 | 0.95.130 | 2026-12-27 | On macOS, a secure text field now tells an accessibility client that its selected range cannot be set (ADR 0451 §7). Nothing else changes for programs. | — |

@@ -1,0 +1,30 @@
+// `@recursionDepth(N)` (ADR 0458 §2.1): a literal, a `u32` const and a `usize` const; a generic function; a method.
+// The claim changes nothing the program does: `ceesafec stack` and `ceesafec audit` read it.
+const LEVELS: u32 = 4;
+const WIDE: usize = 6;
+
+/// Recursion depth: one frame for each level, LEVELS in all.
+@recursionDepth(LEVELS)
+fn down(level: u32) -> u32 => if (level + 1 < LEVELS) down(level + 1) + 1 else 0;
+
+/// Recursion depth: two, a literal.
+@recursionDepth(2)
+fn twice(n: u32) -> u32 => if (n > 7) twice(n - 1) else n;
+
+/// Recursion depth: a usize const.
+@recursionDepth(WIDE)
+fn wide<T>(n: usize, v: T) -> usize => if (n == 0) 0 else wide(n - 1, v) + 1;
+
+struct Tree {
+    depth: u32;
+
+    /// Recursion depth: the tree's depth, at most 8.
+    @recursionDepth(8)
+    fn walk(borrow this, n: u32) -> u32 => if (n == 0) 0 else this.walk(n - 1) + 1;
+}
+
+fn main() {
+    let t = Tree { depth: 1 };
+    Console.writeLine(down(0) + twice(9) + truncate<u32>(wide(3, true)) + t.walk(2));
+}
+// expect-stdout: 15

@@ -219,6 +219,7 @@ struct Checker {
     instancePlaces: Vector<InstancePlace>;           // where each struct and enum instance was first written
     neverPanicsByInterface: Vector<u32>;             // Ast.functions of impls whose interface's method has it (§37.3)
     neverPanicsClaims: Vector<u32>;                  // Ast.functions declared `@neverPanics(trusted)` (ADR 0439 §2.5)
+    recursionDepths: Map<Word, Word>;                // Ast.function → its `@recursionDepth(N)`'s N (ADR 0458)
     isolatedSpawns: Vector<u32>;                     // the HIR SetSpawn expressions of isolated children (ADR 0175)
     constantFunctions: Vector<u32>;                  // Ast.functions declared `@constant`
     callbacks: Vector<u32>;                          // Ast.functions declared `@callback`

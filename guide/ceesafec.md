@@ -24,7 +24,7 @@ directory or above. Outside one, give the files.
 | `ceesafec doc Type.member` | the library reference's entries for a type or member name, as MCP `ceesafe_api` finds them |
 | `ceesafec cbind --header <h> [-I <dir>] -o <file>` | write the `extern "C"` block for a C header, with clang ([Unsafe code and C](unsafe-and-c.md#generating-the-block-from-the-header)) |
 | `ceesafec audit [--list] [--write file \| --check file]` | the trusted code the package and its dependencies bring: `unsafe`, C, linked libraries ([Unsafe code and C](unsafe-and-c.md#what-a-dependency-brings)) |
-| `ceesafec stack [--top n] [--entry f] [--limit bytes]` | build's build, then the largest stack frames and each root's deepest call path against its stack, from the C compiler's frame sizes (tooling.md §15) |
+| `ceesafec stack [--top n] [--entry f] [--limit bytes]` | build's build, then the largest stack frames and each root's deepest call path against its stack, from the C compiler's frame sizes (tooling.md §15); a recursion is counted at its `@recursionDepth(N)` (type-system.md §32.7) |
 | `ceesafec lsp` | the language server, for [editors](editors.md) |
 | `ceesafec fix [--dry-run]` | apply the fixes the compiler is sure of, and check again until none applies |
 | `ceesafec explain <code>` | what a diagnostic code (`N0249`) means |

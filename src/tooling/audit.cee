@@ -6,7 +6,8 @@ fn siteUnsafeFunction() -> u32 => 1;
 fn siteCFunction() -> u32 => 2;
 fn siteCStatic() -> u32 => 3;
 fn siteThreadSafe() -> u32 => 4;
-fn siteNeverPanics() -> u32 => 5; // `@neverPanics(trusted)` (ADR 0439 §2.5)
+fn siteNeverPanics() -> u32 => 5;    // `@neverPanics(trusted)` (ADR 0439 §2.5)
+fn siteRecursionDepth() -> u32 => 6; // `@recursionDepth(N)` (ADR 0458 §2.4)
 
 /// One place that is trusted.
 struct AuditSite {
@@ -292,6 +293,14 @@ fn auditFile(before: Audit, package: borrow mut AuditPackage, file: AuditFile) -
             claim.name = copyBytes(auditName(ast, symbols, f.name))?;
             if (f.hasDoc) {
                 claim.safety = safetyText(ast.textOf(f.doc), "Never panics:")?;
+            }
+            found.push(claim)?;
+        }
+        if (!f.isExtern && hasAttribute(ast, symbols, f.attributes, "recursionDepth")) {
+            var claim = newSite(siteRecursionDepth(), nameStart(ast, f.name, f.start));
+            claim.name = copyBytes(auditName(ast, symbols, f.name))?;
+            if (f.hasDoc) {
+                claim.safety = safetyText(ast.textOf(f.doc), "Recursion depth:")?;
             }
             found.push(claim)?;
         }
@@ -607,6 +616,7 @@ fn appendAuditSite(out: borrow mut Vector<u8>, s: borrow AuditSite) -> Result<vo
                 else if (s.kind == siteCFunction()) "C function "
                 else if (s.kind == siteCStatic()) "C static "
                 else if (s.kind == siteNeverPanics()) "@neverPanics(trusted) "
+                else if (s.kind == siteRecursionDepth()) "@recursionDepth "
                 else "@threadSafe ",
         )?;
     }
@@ -618,7 +628,12 @@ fn appendAuditSite(out: borrow mut Vector<u8>, s: borrow AuditSite) -> Result<vo
         appendText(mut out, ", states @neverPanics")?;
     }
     if (s.safety.length > 0) {
-        appendText(mut out, if (s.kind == siteNeverPanics()) "; Never panics: " else "; Safety: ")?;
+        appendText(
+            mut out,
+            if (s.kind == siteNeverPanics()) "; Never panics: "
+                else if (s.kind == siteRecursionDepth()) "; Recursion depth: "
+                else "; Safety: ",
+        )?;
         appendBytes(mut out, firstLine(s.safety.view()))?;
     }
     out.push('\n')?;
@@ -651,6 +666,11 @@ fn appendPackage(
     if (claims > 0) {
         appendText(mut out, "  @neverPanics(trusted): ")?;
         appendCount(mut out, claims, "claim\n", "claims\n")?;
+    }
+    let depths = p.count(siteRecursionDepth());
+    if (depths > 0) {
+        appendText(mut out, "  @recursionDepth: ")?;
+        appendCount(mut out, depths, "claim\n", "claims\n")?;
     }
     if (p.externBlocks > 0) {
         appendText(mut out, "  C declarations: ")?;
@@ -771,6 +791,7 @@ fn siteKindName(kind: u32) -> StringView => match (kind) {
     2 => "cFunction",
     3 => "cStatic",
     5 => "neverPanics",
+    6 => "recursionDepth",
     _ => "threadSafe",
 };
 
@@ -808,6 +829,7 @@ fn auditJson(audit: borrow Audit) -> Result<JsonWriter, AllocError> {
         writeCount(mut json, "unsafeBlocks", p.count(siteUnsafeBlock()))?;
         writeCount(mut json, "unsafeFunctions", p.count(siteUnsafeFunction()))?;
         writeCount(mut json, "neverPanicsClaims", p.count(siteNeverPanics()))?;
+        writeCount(mut json, "recursionDepthClaims", p.count(siteRecursionDepth()))?;
         writeCount(mut json, "externBlocks", p.externBlocks)?;
         writeCount(mut json, "cFunctions", p.count(siteCFunction()))?;
         writeCount(mut json, "cFunctionsWithEffects", p.withEffects())?;
@@ -845,7 +867,7 @@ fn auditJson(audit: borrow Audit) -> Result<JsonWriter, AllocError> {
             if (s.kind == siteUnsafeBlock() || s.kind == siteUnsafeFunction()) {
                 writeOptional(mut json, "safety", s.safety.length > 0, s.safety.view())?;
             }
-            if (s.kind == siteNeverPanics()) {
+            if (s.kind == siteNeverPanics() || s.kind == siteRecursionDepth()) {
                 writeOptional(mut json, "reason", s.safety.length > 0, s.safety.view())?;
             }
             json.endObject()?;

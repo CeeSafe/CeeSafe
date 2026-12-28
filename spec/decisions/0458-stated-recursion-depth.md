@@ -1,8 +1,9 @@
 # ADR 0458 — A stated recursion depth: `@recursionDepth(N)`
 
-- Status: **Proposed**, 2026-12-28. The owner asked for it ("Yes"), when told that Phase 5's last open item, a bound
-  for a recursion, would need an ADR of its own.
-- Nothing is built yet. What §1 says of CosmoOS was read from its `origin/main` with `git show` on 2026-12-28. The
+- Status: **Accepted**, 2026-12-28 ("Yes, I accept ADR 0458 with those answers."), with §6's recommended answers;
+  built 2026-12-28 (§8). Proposed 2026-12-28: the owner asked for it ("Yes"), when told that Phase 5's last open
+  item, a bound for a recursion, would need an ADR of its own.
+- Before it was built: What §1 says of CosmoOS was read from its `origin/main` with `git show` on 2026-12-28. The
   counts are from ADR 0455 §8.1.
 - **Recommended:** a claim the compiler does not check, as `@neverPanics(trusted)` is (ADR 0439 §2.5), with its line
   required, `ceesafec audit` listing it, and `ceesafec stack` counting it (§6).
@@ -176,3 +177,48 @@ today: lib/ has none, and the 7 ports' recursions are their own code. threat-mod
 
 §3's checks, with expected values written by hand from the sizes `.su` files give. Each new case in
 `tools/stack_check.py` checks the 0.95.133 behaviour fails it, where there is a behaviour to fail.
+
+## 8. As built
+
+Built 2026-12-28 on `main` at 526c05bf (0.95.133 and pull request 122), with §6's answers:
+- an unbounded recursion stays a warning under the kernel's default;
+- the checked form is left for later;
+- the spelling is `@recursionDepth(N)`.
+
+- **The checker.** `readRecursionDepth` in `src/check/effects.cee`. The attribute is allowed on a function, on a
+  method of a struct or enum, and on an impl's method. N is read with `synth`, and must come out as an integer
+  constant. A parameter's name is refused before that, so it does not look like an unknown name. The depths are
+  kept in `Checker.recursionDepths`, by syntax, so a generic function's instances share them.
+- **The report** (`src/tooling/stack_report.cee`).
+  - `stackStated` reads each C function's depth from `stackNames`.
+  - `stackBounds` decides each recursion, with a depth-first walk for a cycle that avoids the stated functions.
+  - `stackDepths` counts S × W or (S + 1) × W, and carries `unbounded` beside `recursive`, so the checks of §2.3 use
+    it.
+  - `recursionNote` writes the rows' notes.
+- **`audit`** (`src/tooling/audit.cee`): the `@recursionDepth` row, the `--list` line with its reason, and
+  `recursionDepthClaims` and the sites' `reason` in the JSON. `tools/trust_count.py` adds a column, 0 for each
+  library, and threat-model.md §3 has a row for the claim.
+- **Four changes from §2, made while building:**
+  1. **The code is N0379, not N0416.** N04xx are warnings (diagnostics.md), and N0379 is free in the 03xx errors,
+     next to `@neverPanics`'s N0374.
+  2. **Placement is N0290.** A repeated `@recursionDepth`, and one on a C function or an interface method, get the
+     message and code that every attribute gets there. N0379 is for the attribute's own rules.
+  3. **A loop is still a recursion.** §2.2's warning said the C compiler may have made a loop of the recursion.
+     The graph is read from the C before it is optimised, so a self-call that becomes a loop is still a cycle, and is
+     bounded by its depth. The warning is for a function that is in no recursion at all, and says so: `'<f>' states
+     @recursionDepth, but it is in no recursion: no call in the C reaches it again`.
+  4. **The warning's ending.** It reads `…: state its depth with @recursionDepth (type-system.md §32.7)`.
+- **Tests**, with expected values written by hand:
+  - run-pass `adr0458-recursion-depth`: the accepted forms, which change nothing the program does (15);
+  - check-fail `adr0458-recursion-depth`: four N0379 and two N0290;
+  - `tools/stack_check.py`, with a program of its own (`DEPTHS`). It checks:
+    - 4 rounds of `single`;
+    - (3 + 1) rounds of `ping` and `pong`;
+    - `tick` and `tock` unbounded, with the note naming `tock -> tock` and an error with `--limit`;
+    - no error with `--limit` for a bounded one;
+    - the text form;
+    - the warning for `plain`;
+    - JSON version 2 and `cycles[].depth`;
+    - the kernel check silent for the module's `level` once it states 4.
+  - 0.95.133 fails all of the new checks.
+

@@ -256,6 +256,7 @@ fn checkProgramWith(
         effectsOfAttributes: Vector<EffectsOfAttribute>.create(),
         neverPanicsFunctions: Vector<bool>.create(),
         neverPanicsClaims: Vector<u32>.create(),
+        recursionDepths: Map<Word, Word>.create(),
         neverPanicsByInterface: Vector<u32>.create(),
         instancePlaces: Vector<InstancePlace>.create(),
         isolatedSpawns: Vector<u32>.create(),

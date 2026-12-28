@@ -276,6 +276,8 @@ fn summaryOf(number: u32) -> StringView => match (number) {
         "A statement of a builder body whose value cannot be drawn into the body's target (ADR 0357 §2.2; `type-system.md` §36.6): its type has no method `m(this, …: borrow mut T…)` for the target's `@builder(m)`, or that method returns a value. Keep a value without drawing it with `let _ = …;`",
     373 =>
         "A parameter's default written wrongly (ADR 0428; `type-system.md` §8): a parameter without one after a parameter that has one (only the last may go without, when it takes a trailing block), or a default on an impl's method of an interface, whose defaults are the interface's",
+    379 =>
+        "`@recursionDepth` without a `/// Recursion depth:` line in its doc comment, with no argument or more than one, or with an N that is not an integer constant from 1 to 4294967295: a parameter, a value known only at run time, 0 (`type-system.md` §32.7, ADR 0458)",
     374 =>
         "An operation that may panic in a `@neverPanics` function, method or `drop` block, in an impl's method whose interface's has it, or in a function or closure given where a type has it (ADR 0439; `type-system.md` §32.6, §36.3, §37.3): one of its own that the rules do not show to be safe, or a call or drop of something that may panic, with the chain of calls and a note at its end",
     375 =>

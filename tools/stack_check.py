@@ -59,6 +59,68 @@ fn moduleEntry(n: u64) -> u64 => leaf(n) + small(n);
 fn moduleWalk(n: u64) -> u64 => level(n, truncate<u32>(n % 4));
 """
 
+# Stated recursion depths (ADR 0458): one function's, a two-function recursion's stated on one, a three-function
+# recursion with a cycle that avoids its stated function, and a stated function in no recursion.
+DEPTHS = """\
+/// Recursion depth: at most 4, the n % 7 steps down to a multiple of 7.
+@outOfLine
+@recursionDepth(4)
+fn single(n: u64) -> u64 {
+    var cells = [0u64; 100];
+    cells[truncate<usize>(n % 100)] = n;
+    let below = if (n % 7 == 0) 0 else single(n - 1);
+    return cells[truncate<usize>((n * 3) % 100)] + below;
+}
+
+/// Recursion depth: at most 3 frames of ping.
+@outOfLine
+@recursionDepth(3)
+fn ping(n: u64) -> u64 {
+    var cells = [0u64; 60];
+    cells[truncate<usize>(n % 60)] = n;
+    return cells[truncate<usize>((n * 3) % 60)] + (if (n == 0) 0 else pong(n - 1));
+}
+
+@outOfLine
+fn pong(n: u64) -> u64 {
+    var cells = [0u64; 40];
+    cells[truncate<usize>(n % 40)] = n;
+    return cells[truncate<usize>((n * 5) % 40)] + (if (n == 0) 0 else ping(n - 1));
+}
+
+/// Recursion depth: 2 frames of tick, but tock calls itself too.
+@outOfLine
+@recursionDepth(2)
+fn tick(n: u64) -> u64 {
+    var cells = [0u64; 30];
+    cells[truncate<usize>(n % 30)] = n;
+    return cells[truncate<usize>((n * 3) % 30)] + (if (n == 0) 0 else tock(n - 1));
+}
+
+@outOfLine
+fn tock(n: u64) -> u64 {
+    var cells = [0u64; 20];
+    cells[truncate<usize>(n % 20)] = n;
+    let again = if (n % 2 == 0) tock(n / 2) else tick(n - 1);
+    return cells[truncate<usize>((n * 5) % 20)] + (if (n == 0) 0 else again);
+}
+
+/// Recursion depth: 3, though nothing calls it again.
+@outOfLine
+@recursionDepth(3)
+fn plain(n: u64) -> u64 {
+    var cells = [0u64; 10];
+    cells[truncate<usize>(n % 10)] = n;
+    return cells[truncate<usize>((n * 3) % 10)];
+}
+
+fn main() {
+    let n = Process.argumentCount() as u64;
+    let total = single(n + 3) + ping(n) + tick(n) + plain(n);
+    Console.writeLine(total);
+}
+"""
+
 PROGRAM = """\
 interface Shape {
     fn area(borrow this, n: u64) -> u64;
@@ -316,7 +378,8 @@ def main():
         steps, root = entry_path("down")
         if not root or not root.get("recursive"):
             problems.append("down and up call each other: the path from down should reach recursion")
-        if not any(sorted(cycle) == ["ceeF_down", "ceeF_up"] for cycle in report["cycles"]):
+        if not any(sorted(cycle["functions"]) == ["ceeF_down", "ceeF_up"] and cycle["depth"] is None
+                   for cycle in report["cycles"]):
             problems.append(f"cycles: {report['cycles']} has no [ceeF_down, ceeF_up]")
 
         # 3. The text form.
@@ -414,6 +477,67 @@ def main():
         if hosted_limited.returncode != 1 or "past --limit 1,000" not in hosted_limited.stderr:
             problems.append(f"a hosted build with --limit 1000: status {hosted_limited.returncode}: "
                             f"{hosted_limited.stderr[-300:]!r}")
+
+        # 5b. Stated recursion depths (ADR 0458 §2.2 and §2.3).
+        depths = os.path.join(work, "depths.cee")
+        with open(depths, "w") as f:
+            f.write(DEPTHS)
+
+        def depth_stack(*extra):
+            return run([compiler, "stack", depths, "--cc", args.cc, *extra], work)
+
+        def depth_root(function):
+            q = depth_stack("--format", "json", "--entry", function)
+            if q.returncode != 0:
+                problems.append(f"depths: --entry {function}: status {q.returncode}: {q.stderr[-300:]}")
+                return None, {}
+            doc = json.loads(q.stdout)
+            return next((r for r in doc["roots"] if r["kind"] == "entry"), None), doc
+
+        def stated_size(root, rounds, members):
+            # A bounded recursion counts `rounds` rounds of its members' frames, the rest of the path once.
+            steps = root["path"]
+            inside = sum(s["bytes"] for s in steps if s["c"] in members)
+            outside = sum(s["bytes"] for s in steps if s["c"] not in members)
+            return outside + rounds * inside
+
+        root, doc = depth_root("single")
+        if doc.get("version") != 2:
+            problems.append(f"depths: the JSON's version is {doc.get('version')}, not 2")
+        if root is None or not root["recursive"] or not root["bounded"] \
+                or root["bytes"] != stated_size(root, 4, {"ceeF_single"}):
+            problems.append(f"depths: single (depth 4) is not 4 rounds of its frame: {root and root['bytes']}")
+        if {"functions": ["ceeF_single"], "depth": 4} not in doc.get("cycles", []):
+            problems.append(f"depths: cycles {doc.get('cycles')} has no single of depth 4")
+        root, doc = depth_root("ping")
+        if root is None or not root["bounded"] or root["bytes"] != stated_size(root, 4, {"ceeF_ping", "ceeF_pong"}):
+            problems.append(f"depths: ping and pong (3 on ping) are not (3 + 1) rounds: {root and root['bytes']}")
+        root, doc = depth_root("tick")
+        cycle = next((c for c in doc.get("cycles", []) if "ceeF_tick" in c["functions"]), None)
+        if root is None or root["bounded"] or cycle is None or cycle["depth"] is not None:
+            problems.append(f"depths: tick and tock, whose cycle tock -> tock avoids tick, should be unbounded: {cycle}")
+        avoided = depth_stack("--entry", "tick", "--limit", "1000000000")
+        if avoided.returncode != 1 or "the cycle tock -> tock goes through no function with @recursionDepth" \
+                not in avoided.stdout:
+            problems.append(f"depths: --entry tick --limit: status {avoided.returncode}, {avoided.stdout[-400:]!r}")
+        limited = depth_stack("--entry", "single", "--limit", "1000000000")
+        if "error: the deepest path from single" in limited.stdout:
+            problems.append("depths: a stated recursion is an error with --limit, past which it is not")
+        text = depth_stack("--entry", "single")
+        if "with each recursion at its stated depth" not in text.stdout or "(recursion, at most 4)" not in text.stdout:
+            problems.append(f"depths: the text form does not show single's stated depth:\n{text.stdout[:1500]}")
+        if "warning: 'plain' states @recursionDepth, but it is in no recursion" not in text.stdout:
+            problems.append("depths: no warning for plain, which states a depth and is in no recursion")
+        stated_walk = os.path.join(work, "stated.cee")
+        with open(stated_walk, "w") as f:
+            f.write(KERNEL.replace("leaf(n) + small(n)", "small(n)").replace(
+                "/// A recursion its data bounds, as a page table's levels.\n@outOfLine\n",
+                "/// A recursion its data bounds, as a page table's levels.\n"
+                "/// Recursion depth: the depth argument, n % 4, so 4 frames at most.\n@outOfLine\n@recursionDepth(4)\n"))
+        quiet = run([compiler, "stack", stated_walk, "--cc", args.cc, "--kernel", "cosmoos", "--emit", "lib"], work)
+        if quiet.returncode != 0 or "reaches recursion" in quiet.stdout:
+            problems.append(f"stack --kernel cosmoos with a stated depth still warns: status {quiet.returncode}: "
+                            f"{quiet.stdout[-400:]!r}")
 
         # 6. The MCP tool, on a package.
         package = os.path.join(work, "package")

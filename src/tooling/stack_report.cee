@@ -14,6 +14,7 @@ struct StackName {
     name: Vector<u8>;
     place: Vector<u8>;
     exported: Vector<u8>; // an `@export` function's C symbol, which C calls; empty for the others
+    depth: u64;           // its `@recursionDepth(N)`'s N, or 0 (ADR 0458)
 }
 
 /// What `ceesafec stack` was asked (tooling.md §15).
@@ -860,14 +861,115 @@ struct StackDepths {
     best: Vector<u64>;
     next: Vector<u32>;
     recursive: Vector<bool>;
+    unbounded: Vector<bool>;    // the deepest path reaches a recursion with no stated depth (ADR 0458 §2.2)
     dynamicFrame: Vector<bool>; // the deepest path has a frame the compiler gave as dynamic
 }
 
-fn stackDepths(g: borrow StackGraph, s: borrow StackComponents) -> Result<StackDepths, AllocError> {
+/// What the stated depths say of each component (ADR 0458 §2.2): S, the sum of its stated functions' depths, and
+/// whether every cycle of it goes through one of them.
+struct StackBounds {
+    depth: Vector<u64>;
+    bounded: Vector<bool>;
+    avoiding: Vector<Vector<u32>>; // for a cyclic component with stated functions that is not bounded: a cycle of none
+}
+
+/// The stated depth of each node: that of the CeeSafe function its C name is, or 0.
+fn stackStated(
+    g: borrow StackGraph,
+    table: borrow Vector<StackName>,
+    names: borrow Map<Bytes, u32>,
+) -> Result<Vector<u64>, AllocError> {
+    var stated = Vector<u64>.create();
+    for (n in 0..g.count()) {
+        let key = Bytes.from(g.names[n].view())?;
+        stated.push(match (names.get(borrow key)) {
+            Some(k) => table[k as usize].depth,
+            null => 0,
+        })?;
+    }
+    return Ok(stated);
+}
+
+fn stackBounds(
+    g: borrow StackGraph,
+    s: borrow StackComponents,
+    stated: borrow Vector<u64>,
+) -> Result<StackBounds, AllocError> {
+    var b = StackBounds {
+        depth: Vector<u64>.create(),
+        bounded: Vector<bool>.create(),
+        avoiding: Vector<Vector<u32>>.create(),
+    };
+    var state = Vector<u8>.create(); // by node: 0 not seen, 1 on the walk's path, 2 done
+    for (_ in 0..g.count()) {
+        state.push(0)?;
+    }
+    for (c in 0..s.members.length) {
+        var sum: u64 = 0;
+        for (m in s.members[c].view()) {
+            sum = sum.saturatingAdd(stated[m as usize]);
+        }
+        var cycle = Vector<u32>.create();
+        if (s.cyclic[c] && sum > 0) {
+            // A cycle among the members that are not stated, found by a depth-first walk (an explicit stack).
+            for (start in s.members[c].view()) {
+                if (cycle.length > 0 || stated[start as usize] > 0 || state[start as usize] != 0) {
+                    continue;
+                }
+                var walk = Vector<u32>.create();
+                var next = Vector<usize>.create();
+                walk.push(start)?;
+                next.push(0)?;
+                state[start as usize] = 1;
+                while (walk.length > 0 && cycle.length == 0) {
+                    let top = walk.length - 1;
+                    let node = walk[top];
+                    let k = next[top];
+                    if (k >= g.edges[node as usize].length) {
+                        state[node as usize] = 2;
+                        let _ = walk.pop();
+                        let _ = next.pop();
+                        continue;
+                    }
+                    next[top] = k + 1;
+                    let to = g.edges[node as usize][k];
+                    if (s.of[to as usize] as usize != c || stated[to as usize] > 0) {
+                        continue;
+                    }
+                    if (state[to as usize] == 1) {
+                        var from = top;
+                        while (walk[from] != to) {
+                            from -= 1;
+                        }
+                        for (j in from..walk.length) {
+                            cycle.push(walk[j])?;
+                        }
+                        cycle.push(to)?;
+                    } else if (state[to as usize] == 0) {
+                        state[to as usize] = 1;
+                        walk.push(to)?;
+                        next.push(0)?;
+                    }
+                }
+            }
+        }
+        b.depth.push(if (s.cyclic[c]) sum else 0)?;
+        b.bounded.push(s.cyclic[c] && sum > 0 && cycle.length == 0)?;
+        b.avoiding.push(cycle)?;
+    }
+    return Ok(b);
+}
+
+fn stackDepths(
+    g: borrow StackGraph,
+    s: borrow StackComponents,
+    bounds: borrow StackBounds,
+) -> Result<StackDepths, AllocError> {
     var d = StackDepths {
         best: Vector<u64>.create(),
         next: Vector<u32>.create(),
         recursive: Vector<bool>.create(),
+        unbounded: Vector<bool>.create(),
         dynamicFrame: Vector<bool>.create(),
     };
     for (c in 0..s.members.length) {
@@ -879,9 +981,16 @@ fn stackDepths(g: borrow StackGraph, s: borrow StackComponents) -> Result<StackD
                 dynamic = true;
             }
         }
+        if (bounds.bounded[c]) {
+            // ADR 0458 §2.2: S rounds of the component, and one more when it is more than one function, for the
+            // simple path before the first stated frame and between two of them.
+            let rounds = if (s.members[c].length == 1) bounds.depth[c] else bounds.depth[c].saturatingAdd(1);
+            weight = weight.saturatingMul(rounds);
+        }
         var best: u64 = 0;
         var next = none();
         var recursive = s.cyclic[c];
+        var unbounded = s.cyclic[c] && !bounds.bounded[c];
         var nextDynamic = false;
         for (m in s.members[c].view()) {
             for (w in g.edges[m as usize].view()) {
@@ -891,6 +1000,9 @@ fn stackDepths(g: borrow StackGraph, s: borrow StackComponents) -> Result<StackD
                 }
                 if (d.recursive[t as usize]) {
                     recursive = true;
+                }
+                if (d.unbounded[t as usize]) {
+                    unbounded = true;
                 }
                 if (next == none() || d.best[t as usize] > best) {
                     best = d.best[t as usize];
@@ -902,6 +1014,7 @@ fn stackDepths(g: borrow StackGraph, s: borrow StackComponents) -> Result<StackD
         d.best.push(weight + best)?;
         d.next.push(next)?;
         d.recursive.push(recursive)?;
+        d.unbounded.push(unbounded)?;
         d.dynamicFrame.push(dynamic || nextDynamic)?;
     }
     return Ok(d);
@@ -1026,7 +1139,7 @@ fn appendStackRow(
     name: Slice<u8>,
     place: Slice<u8>,
     note: StringView,
-) -> Result<void, AllocError> => appendStackStep(out, bytes, name, place, "".bytes(), note);
+) -> Result<void, AllocError> => appendStackStep(out, bytes, name, place, "".bytes(), note.bytes());
 
 /// A row of a path: `appendStackRow`'s, then `calls at <place>` for the call that leads to the next step, when the C
 /// marked its place (ADR 0455 §2.3).
@@ -1036,7 +1149,7 @@ fn appendStackStep(
     name: Slice<u8>,
     place: Slice<u8>,
     call: Slice<u8>,
-    note: StringView,
+    note: Slice<u8>,
 ) -> Result<void, AllocError> {
     var number = Vector<u8>.create();
     appendGrouped(mut number, bytes)?;
@@ -1066,8 +1179,23 @@ fn appendStackStep(
             appendBytes(out, call)?;
         }
     }
-    appendText(out, note)?;
+    appendBytes(out, note)?;
     return out.push('\n');
+}
+
+/// A path row's note: `  (recursion)`, or `  (recursion, at most N)` with a stated depth (ADR 0458 §2.2).
+fn recursionNote(s: borrow StackComponents, b: borrow StackBounds, component: u32) -> Result<Vector<u8>, AllocError> {
+    var note = Vector<u8>.create();
+    if (!s.cyclic[component as usize]) {
+        return Ok(note);
+    }
+    appendText(mut note, "  (recursion")?;
+    if (b.bounded[component as usize]) {
+        appendText(mut note, ", at most ")?;
+        appendDecimal(mut note, b.depth[component as usize])?;
+    }
+    appendText(mut note, ")")?;
+    return Ok(note);
 }
 
 /// The nodes of a root's deepest path, in call order; a cyclic component's members follow one another.
@@ -1189,11 +1317,13 @@ fn stackReport(
         }
     }
     let components = stackComponents(g)?;
-    let depths = stackDepths(g, components)?;
     var names = Map<Bytes, u32>.create();
     for (k in 0..options.names.length) {
         names.put(Bytes.from(options.names[k].c.view())?, truncate<u32>(k))?;
     }
+    let stated = stackStated(g, options.names, names)?;
+    let bounds = stackBounds(g, components, stated)?;
+    let depths = stackDepths(g, components, bounds)?;
     // The roots (§2.4): main, the --entry functions, then each function the C calls that nothing of the C reaches.
     var roots = Vector<StackRoot>.create();
     match (g.definedNode("main".bytes())?) {
@@ -1344,7 +1474,7 @@ fn stackReport(
         var name = Vector<u8>.create();
         var place = Vector<u8>.create();
         stackShown(g, options.names, names, r.node, mut name, mut place)?;
-        let recursive = depths.recursive[c as usize];
+        let recursive = depths.unbounded[c as usize]; // a recursion with a stated depth is counted (ADR 0458 §2.3)
         let limited = options.limitGiven && options.limit > 0;
         if (limited && (bytes > options.limit || (recursive && !options.limitDefault))) {
             status = 1;
@@ -1369,7 +1499,10 @@ fn stackReport(
             appendBytes(mut problems, name.view())?;
             appendText(mut problems, " reaches recursion, whose depth is not known: its ")?;
             appendGrouped(mut problems, bytes)?;
-            appendText(mut problems, " bytes count one round of it\n")?;
+            appendText(
+                mut problems,
+                " bytes count one round of it: state its depth with @recursionDepth (type-system.md §32.7)\n",
+            )?;
         } else if (!options.limitGiven && r.stack > 0 && bytes > r.stack) {
             appendText(mut problems, "warning: the deepest path from ")?;
             appendBytes(mut problems, name.view())?;
@@ -1378,6 +1511,37 @@ fn stackReport(
             appendText(mut problems, " bytes, more than its stack of ")?;
             appendStackSize(mut problems, r.stack)?;
             appendText(mut problems, " (an upper bound: see the path)\n")?;
+        }
+    }
+    // ADR 0458 §2.2: a recursion whose stated depths a cycle avoids, and a stated function no call reaches again.
+    for (k in 0..components.members.length) {
+        let cycle = borrow bounds.avoiding[k];
+        if (cycle.length == 0) {
+            continue;
+        }
+        appendText(mut problems, "note: a recursion states a depth, but the cycle ")?;
+        for (j in 0..cycle.length) {
+            var name = Vector<u8>.create();
+            var place = Vector<u8>.create();
+            stackShown(g, options.names, names, cycle[j], mut name, mut place)?;
+            if (j > 0) {
+                appendText(mut problems, " -> ")?;
+            }
+            appendBytes(mut problems, name.view())?;
+        }
+        appendText(mut problems, " goes through no function with @recursionDepth, so its depth is not known\n")?;
+    }
+    for (n in 0..g.count()) {
+        if (stated[n] > 0 && g.framed[n] && !components.cyclic[components.of[n] as usize]) {
+            var name = Vector<u8>.create();
+            var place = Vector<u8>.create();
+            stackShown(g, options.names, names, truncate<u32>(n), mut name, mut place)?;
+            appendText(mut problems, "warning: '")?;
+            appendBytes(mut problems, name.view())?;
+            appendText(
+                mut problems,
+                "' states @recursionDepth, but it is in no recursion: no call in the C reaches it again\n",
+            )?;
         }
     }
     if (options.check) {
@@ -1393,9 +1557,9 @@ fn stackReport(
     }
     var out = Vector<u8>.create();
     if (options.json) {
-        stackJson(mut out, options, g, components, depths, names, roots, framed, open, program)?;
+        stackJson(mut out, options, g, components, bounds, depths, names, roots, framed, open, program)?;
     } else {
-        stackText(mut out, options, g, components, depths, names, roots, framed, open, program, compiler)?;
+        stackText(mut out, options, g, components, bounds, depths, names, roots, framed, open, program, compiler)?;
         appendBytes(mut out, problems.view())?;
     }
     Console.writeBytes(out.view());
@@ -1410,6 +1574,7 @@ fn stackText(
     options: borrow StackOptions,
     g: borrow StackGraph,
     components: borrow StackComponents,
+    bounds: borrow StackBounds,
     depths: borrow StackDepths,
     names: borrow Map<Bytes, u32>,
     roots: borrow Vector<StackRoot>,
@@ -1488,8 +1653,10 @@ fn stackText(
         appendText(out, ": ")?;
         appendGrouped(out, bytes)?;
         appendText(out, " bytes (an upper bound")?;
-        if (depths.recursive[c as usize]) {
+        if (depths.unbounded[c as usize]) {
             appendText(out, ", for one round of each recursion")?;
+        } else if (depths.recursive[c as usize]) {
+            appendText(out, ", with each recursion at its stated depth")?; // ADR 0458 §2.2
         }
         appendText(out, ")")?;
         if (r.stack > 0) {
@@ -1511,16 +1678,9 @@ fn stackText(
                     var name = Vector<u8>.create();
                     var place = Vector<u8>.create();
                     stackShown(g, options.names, names, n, mut name, mut place)?;
-                    let cyclic = components.cyclic[component as usize];
                     let call = if (j + 1 < path.length) g.callPlace(n, path[j + 1]) else "".bytes();
-                    appendStackStep(
-                        out,
-                        g.frameOf(n),
-                        name.view(),
-                        place.view(),
-                        call,
-                        if (cyclic) "  (recursion)" else "",
-                    )?;
+                    let note = recursionNote(components, bounds, component)?;
+                    appendStackStep(out, g.frameOf(n), name.view(), place.view(), call, note.view())?;
                 }
                 k = end;
                 continue;
@@ -1546,7 +1706,8 @@ fn stackText(
                     var name = Vector<u8>.create();
                     var place = Vector<u8>.create();
                     stackShown(g, options.names, names, n, mut name, mut place)?;
-                    appendStackRow(out, g.frameOf(n), name.view(), place.view(), "  (recursion)")?;
+                    let note = recursionNote(components, bounds, component)?;
+                    appendStackStep(out, g.frameOf(n), name.view(), place.view(), "".bytes(), note.view())?;
                 } else {
                     rest += 1;
                     restBytes += g.frameOf(n);
@@ -1627,6 +1788,7 @@ fn stackJson(
     options: borrow StackOptions,
     g: borrow StackGraph,
     components: borrow StackComponents,
+    bounds: borrow StackBounds,
     depths: borrow StackDepths,
     names: borrow Map<Bytes, u32>,
     roots: borrow Vector<StackRoot>,
@@ -1637,7 +1799,7 @@ fn stackJson(
     var json = JsonWriter.create();
     json.startObject()?;
     json.name("version")?;
-    json.number(1)?;
+    json.number(2)?; // 2: `cycles` of objects, and a root's `bounded` (ADR 0458 §2.2)
     json.name("ceesafec")?;
     json.string(compilerBanner())?;
     json.name("program")?;
@@ -1676,6 +1838,8 @@ fn stackJson(
         json.number(truncate<i64>(depths.best[c as usize]))?;
         json.name("recursive")?;
         json.boolean(depths.recursive[c as usize])?;
+        json.name("bounded")?;
+        json.boolean(!depths.unbounded[c as usize])?;
         json.name("path")?;
         json.startArray()?;
         let path = stackPath(components, depths, r.node)?;
@@ -1726,11 +1890,20 @@ fn stackJson(
         if (!components.cyclic[c] || !open.reached[components.members[c][0] as usize]) {
             continue;
         }
+        json.startObject()?;
+        json.name("functions")?;
         json.startArray()?;
         for (m in components.members[c].view()) {
             json.stringBytes(g.names[m as usize].view())?;
         }
         json.endArray()?;
+        json.name("depth")?;
+        if (bounds.bounded[c]) {
+            json.number(truncate<i64>(bounds.depth[c]))?;
+        } else {
+            json.nothing()?;
+        }
+        json.endObject()?;
     }
     json.endArray()?;
     json.endObject()?;
@@ -1773,7 +1946,13 @@ fn stackNames(
         if (h.exported) {
             appendBytes(mut exported, c.hir.textOf(h.exportName))?;
         }
-        names.push(StackName { c: cName, name: name, place: place, exported: exported })?;
+        let depth = if (h.isClosure || h.syntax == none()) 0u64 else match (c.recursionDepths.get(
+            borrow Word { value: h.syntax as u64 },
+        )) {
+            Some(w) => w.value,
+            null => 0,
+        };
+        names.push(StackName { c: cName, name: name, place: place, exported: exported, depth: depth })?;
     }
     return Ok(names);
 }

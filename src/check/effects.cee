@@ -66,7 +66,8 @@ fn isAttributeWord(name: Slice<u8>) -> bool =>
         "noncopy",
     ) || sameText(name, "linear") || sameText(name, "placed") || sameText(name, "callback") ||
         sameText(name, "cfg") || sameText(name, "test") || sameText(name, "derive") || sameText(name, "into") ||
-        sameText(name, "builder") || sameText(name, "tracksCaller") || sameText(name, "neverPanics");
+        sameText(name, "builder") || sameText(name, "tracksCaller") || sameText(name, "neverPanics") ||
+        sameText(name, "recursionDepth");
 
 /// Reports repeated attributes and unknown ones (N0290), and returns those named in `known` (KnownAttributes).
 fn knownAttributes(
@@ -238,6 +239,8 @@ fn readEffectAttributes(c: borrow mut Checker, f: u32, attributes: Slice<u32>) -
         let name = attributeName(c, attribute);
         if (sameText(name, "effects")) {
             declared = effectList(c, attribute)?;
+        } else if (sameText(name, "recursionDepth")) {
+            readRecursionDepth(c, f, attribute)?;
         } else if (sameText(name, "neverPanics")) {
             if (isInterfaceDeclaration(c, f)) {
                 bareNeverPanics(
@@ -343,6 +346,73 @@ fn readNeverPanicsClaim(c: borrow mut Checker, f: u32, attribute: u32) -> Result
             "'@neverPanics(trusted)' needs a '/// Never panics:' doc comment saying why no operation here can panic (type-system.md §32.6)",
         )?;
         c.error(missingSafetyComment(), a.start, a.end, message)?;
+    }
+    return Ok();
+}
+
+fn recursionDepthError() -> u32 => 379;
+
+/// `@recursionDepth(N)` on the function `f` (ADR 0458 §2.1): a claim that at most N frames of it are active at once,
+/// which `ceesafec stack` counts and `ceesafec audit` lists. N is an integer constant from 1 to 2^32 - 1, and the doc
+/// comment says why with a `Recursion depth:` line (N0379).
+fn readRecursionDepth(c: borrow mut Checker, f: u32, attribute: u32) -> Result<void, AllocError> {
+    let a = c.front.ast.attributes[attribute as usize];
+    let syntax = c.front.ast.functions[f as usize];
+    if (a.arguments.count != 1) {
+        var message = Vector<u8>.create();
+        appendText(
+            mut message,
+            "'@recursionDepth' takes one constant, the most frames of the function active at once: '@recursionDepth(4)' (type-system.md §32.7)",
+        )?;
+        return c.error(recursionDepthError(), a.start, a.end, message);
+    }
+    let argument = c.front.ast.at(a.arguments, 0);
+    let span = c.front.ast.exprSpans[argument as usize];
+    var parameter = false;
+    match (c.front.ast.exprs[argument as usize]) {
+        ExprNode.Name(n, _) => {
+            let symbol = c.front.ast.idents[n as usize].symbol;
+            for (k in 0..syntax.parameters.count) {
+                let p = c.front.ast.parameters[c.front.ast.at(syntax.parameters, k) as usize];
+                if (c.front.ast.idents[p.name as usize].symbol == symbol) {
+                    parameter = true;
+                }
+            }
+        }
+        _ => {}
+    }
+    var depth: u64 = 0;
+    if (!parameter) {
+        let value = synth(c, argument, none())?;
+        if (c.isBottom(value)) {
+            return Ok();
+        }
+        match (c.hir.exprs[value as usize]) {
+            HirExpr.IntConst(i) => {
+                if (!i.negative && i.magnitude <= 4294967295) {
+                    depth = i.magnitude;
+                }
+            }
+            _ => {}
+        }
+    }
+    if (depth == 0) {
+        var message = Vector<u8>.create();
+        appendText(
+            mut message,
+            "'@recursionDepth' takes an integer constant from 1 to 4294967295: a literal or a 'const', not a parameter or a value known only at run time (type-system.md §32.7)",
+        )?;
+        return c.error(recursionDepthError(), span.start, span.end, message);
+    }
+    c.recursionDepths.put(Word { value: f as u64 }, Word { value: depth })?;
+    let doc = if (syntax.hasDoc) c.front.ast.textOf(syntax.doc) else c.front.ast.textOf(emptyRange());
+    if (!hasLineStarting(doc, "Recursion depth:")) {
+        var message = Vector<u8>.create();
+        appendText(
+            mut message,
+            "'@recursionDepth' needs a '/// Recursion depth:' doc comment saying why no more frames are active at once (type-system.md §32.7)",
+        )?;
+        c.error(recursionDepthError(), a.start, a.end, message)?;
     }
     return Ok();
 }
@@ -520,7 +590,7 @@ fn checkNoPollAttribute(c: borrow mut Checker, known: Slice<u32>) -> Result<void
 
 fn processFunctionAttributesOf(c: borrow mut Checker, f: u32) -> Result<void, AllocError> {
     let words =
-        "export effects effectsOf context callback constant cfg test noPoll outOfLine builder tracksCaller neverPanics";
+        "export effects effectsOf context callback constant cfg test noPoll outOfLine builder tracksCaller neverPanics recursionDepth";
     var known = Vector<u32>.create();
     let attributes = c.front.ast.functions[f as usize].attributes;
     knownAttributes(c, attributes, "a function", words, mut known)?;
@@ -750,7 +820,7 @@ fn processMethodAttributes(c: borrow mut Checker, s: u32) -> Result<void, AllocE
             c.setFile(fileToSet);
         }
         let words =
-            "effects effectsOf context placed constant test into noPoll outOfLine builder tracksCaller neverPanics";
+            "effects effectsOf context placed constant test into noPoll outOfLine builder tracksCaller neverPanics recursionDepth";
         var known = Vector<u32>.create();
         let attributes = c.front.ast.functions[member as usize].attributes;
         knownAttributes(c, attributes, "a method", words, mut known)?;

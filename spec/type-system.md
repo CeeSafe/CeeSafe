@@ -7032,6 +7032,33 @@ fn digit(b: u8) -> u32? {
 - **What it costs.** Nothing where the attribute is not used: the analysis runs for the functions that have it and for
   what they reach.
 
+### 32.7 A stated recursion depth: `@recursionDepth` (ADR 0458)
+
+```ceesafe
+const LEVELS: u32 = 4;
+
+/// Frees `table` and, below the leaf level, every table it points to.
+/// Recursion depth: one frame for each level, from the root's 0 to the leaves' LEVELS - 1.
+@recursionDepth(LEVELS)
+fn freeLevel(table: u64, level: u32) { … }
+```
+
+- `@recursionDepth(N)` on a function or a method claims that at most N frames of it are active at once, on any thread.
+  N is an integer constant expression of any integer type, from 1 to 4294967295: a literal or a `const`.
+- The doc comment must have a `Recursion depth:` line saying why, as a `@neverPanics(trusted)` must have its
+  `Never panics:` line.
+- **N0379** refuses a `@recursionDepth` without that line, with no argument or more than one, or with an N that is
+  0, too large, or not a constant (a parameter, a value known only at run time). As with any attribute, writing it
+  twice, or on a C function, an interface method or a declaration that is not a function, is N0290.
+- **Nothing checks the claim.** It changes nothing the program does, and it is no part of the function's type: callers
+  see no difference, and a generic function's claim holds for each of its instances.
+- **What reads it.**
+  - `ceesafec stack` counts a recursion as bounded when every cycle of it goes through a function that states a depth.
+    It then gives the path a size, where it would have counted one round (tooling.md §15.1).
+  - `ceesafec audit` lists each claim with its reason (tooling.md §14.1).
+- **It costs no memory safety.** A wrong claim makes a stack check pass a path that can overflow: on a hosted system
+  the guard page still stops the program, and in a kernel nothing does (`threat-model.md` §3).
+
 ## 33. C state embedded by value (C7b; ADR 0009 §2)
 
 ```ceesafe

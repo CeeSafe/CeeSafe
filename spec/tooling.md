@@ -1749,6 +1749,7 @@ The root package, then the packages in the lock's order. Each has a heading with
 |---|---|
 | `trusted = true` | the package's `@threadSafe` types (ADR 0025). `not trusted` if it has such types without the field, which `check` rejects (N0290) |
 | `@neverPanics(trusted)` | the functions, methods and `drop` blocks that claim not to panic, which nothing checks (type-system.md §32.6) |
+| `@recursionDepth` | the functions and methods that state how deep their recursion goes, which nothing checks (type-system.md §32.7, ADR 0458) |
 | `unsafe` | `unsafe { }` blocks, as statements and as expressions, a nested one too; and `unsafe fn`, methods and interface methods among them |
 | `C declarations` | the functions its `extern "C"` blocks declare, the blocks, how many functions state `@effects`, how many `@neverPanics` (if any does), and the statics. Both on a C function are claims nothing checks; one without the first is taken to have `sleep` and `alloc` (type-system.md §32.1), and one without the second to panic (§32.6) |
 | `C headers` | the names its `@header`s give |
@@ -1764,7 +1765,8 @@ runtime every program trusts (`threat-model.md` §3.1).
   report is the same on every machine.
 - `--list` adds the C files' paths and each place, by the path a `Location` gives (§4.4.2) and its line: what it is,
   and for `unsafe` the first line of the `Safety:` text of the function or `drop` block it is in, if it has one, and
-  for a claim the first line of its `Never panics:` text (N0283 requires both).
+  for a claim the first line of its `Never panics:` text (N0283 requires both), or of its `Recursion depth:` text
+  (N0379).
 
 **What it does not see:** what a C file includes, what is in a linked library, the flags of one build (`--cflag`,
 `--ld`), and whether a `Safety:` or `Never panics:` text, an `@effects` or a C function's `@neverPanics` is true.
@@ -1836,7 +1838,17 @@ sizes: `stack: cl gives no frame sizes; use clang or gcc (--cc)`.
   as `dynamic` is marked. ceesafec emits no variable-length arrays and no `alloca`, so such a frame comes from C.
   Past an open end or a `dynamic` frame, a path's size is no bound.
 - **Recursion.** Functions that call one another are one recursion: its depth is not known, a path through it counts
-  each of its functions once, and the report says that the path reaches recursion.
+  each of its functions once, and the report says that the path reaches recursion. The calls are the C's as ceesafec
+  wrote it, so a call the C compiler turns into a loop is still one.
+- **A stated depth** (`@recursionDepth(N)`, type-system.md §32.7; ADR 0458). A recursion is bounded when every cycle
+  of it goes through a function that states a depth, each instance of a generic one on its own. With S the sum of
+  those functions' depths and W the sum of the recursion's frames (one round), the path counts S × W for a recursion
+  of one function and (S + 1) × W for one of several: before the first stated frame, and between two of them, the
+  path is a simple path through the others. Otherwise it counts one round, as above.
+  - A recursion that states a depth that a cycle avoids stays unbounded, with `note: a recursion states a depth, but
+    the cycle <f> -> <g> -> <f> goes through no function with @recursionDepth, so its depth is not known`.
+  - A function that states a depth and is in no recursion: `warning: '<f>' states @recursionDepth, but it is in no
+    recursion: no call in the C reaches it again`.
 
 A path's size is an upper bound for that C compiler and those flags, except past an open end or a `dynamic` frame:
 tail calls and frames that a link-time optimiser merges only make the real stack smaller. With `--lto`, the sizes are
@@ -1886,6 +1898,9 @@ function the C takes; <d> frames the C compiler gave as dynamic
   statement whose line differs from the last one written, and the report keeps the first place of each call from one
   function to another. A step has no place when its call is not in its own C: when the C compiler inlined the
   function that makes it, or when it is in the runtime's C (`main.c`'s `main` calling the program's `main`).
+- A path whose recursions are all bounded says `(an upper bound, with each recursion at its stated depth)`, and a
+  bounded recursion's rows `(recursion, at most S)`. One that reaches a recursion without a bound says `(an upper
+  bound, for one round of each recursion)`, and its rows `(recursion)`.
 - In a path, a recursion of more than four functions shows the one the path enters and its three largest frames, then
   one line for the rest: `… and N more functions of this recursion`.
 - A path deeper than its root's stack is a warning after the report: `warning: the deepest path from <f> takes <n>
@@ -1893,15 +1908,17 @@ function the C takes; <d> frames the C compiler gave as dynamic
 
 ### 15.4 `--limit`
 
-`--limit BYTES` makes a root whose deepest path takes more than BYTES, or reaches recursion, an error, printed after
+`--limit BYTES` makes a root whose deepest path takes more than BYTES, or reaches a recursion with no bound
+(§15.1's stated depth), an error, printed after
 the report: `error: the deepest path from <f> takes <n> bytes, past --limit <BYTES> bytes`, or `… reaches recursion,
 whose depth is not known, past --limit <BYTES> bytes`. The exit status is then 1. `--limit 0` checks nothing.
 
 With `--kernel cosmoos` the limit is 16 KiB unless `--limit` is given (`… past the kernel's stack of 16,384 bytes`).
-Under that default a recursion is a warning, not an error: `warning: the deepest path from <f> reaches recursion,
-whose depth is not known: its <n> bytes count one round of it`. A kernel's recursions are mostly ones its data
-bounds, a page table's levels or an index's depth, and the report cannot know the bound (ADR 0455 §8). A path past
-16 KiB, counting one round of each recursion, is an error either way.
+Under that default a recursion with no bound is a warning, not an error: `warning: the deepest path from <f> reaches
+recursion, whose depth is not known: its <n> bytes count one round of it: state its depth with @recursionDepth
+(type-system.md §32.7)`. A kernel's recursions are mostly ones its data bounds, a page table's levels or an index's
+depth, and the report cannot know the bound unless it is stated (ADR 0455 §8, ADR 0458). A path past 16 KiB,
+counting one round of each recursion without a bound and each stated one at its depth, is an error either way.
 
 ### 15.4.1 `build` checks its stack
 
@@ -1921,12 +1938,13 @@ the check. Warnings are `stack`'s only.
 
 ### 15.5 `--format json`
 
-One document: `version` (1), `ceesafec` (its banner), `program`; `frames`, the frames the roots reach, largest first,
+One document: `version` (2; 1 before ADR 0458), `ceesafec` (its banner), `program`; `frames`, the frames the roots reach, largest first,
 each `{"c", "name", "place", "bytes", "dynamic"}`; `roots`, each `{"kind": "main" | "entry" | "c", "function", "stack"
-(bytes, or null when not known), "bytes", "recursive", "path"}` (`"export"` for an `@export` function), the path's steps being frames with `"recursion"` and `"callsAt"` (the
+(bytes, or null when not known), "bytes", "recursive", "bounded", "path"}` (`bounded`: the path reaches no
+recursion without a bound, so `bytes` is a bound) (`"export"` for an `@export` function), the path's steps being frames with `"recursion"` and `"callsAt"` (the
 place of the call to the next step, or null);
 `openEnds`, `{"outside": [{"name", "calls"}], "untargetedCalls", "dynamicFrames"}`; and `cycles`, each recursion the
-roots reach as its functions' C names. A warning or error of §15.3 and §15.4 goes to standard error.
+roots reach as `{"functions", "depth"}`: its functions' C names, and S when it is bounded, else null. A warning or error of §15.3 and §15.4 goes to standard error.
 
 ### 15.6 Exit statuses
 

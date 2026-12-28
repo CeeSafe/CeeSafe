@@ -1,0 +1,32 @@
+// What `@recursionDepth` refuses (ADR 0458 §2.1): no `Recursion depth:` line, 0, a parameter, no constant (N0379);
+// a repeat and a C function, which every attribute refuses (N0290).
+/// No line.
+@recursionDepth(2) // error[N0379]
+fn a(n: u32) -> u32 => if (n == 0) 0 else a(n - 1);
+
+/// Recursion depth: zero.
+@recursionDepth(0) // error[N0379]
+fn b(n: u32) -> u32 => if (n == 0) 0 else b(n - 1);
+
+/// Recursion depth: a parameter.
+@recursionDepth(n) // error[N0379]
+fn c(n: u32) -> u32 => if (n == 0) 0 else c(n - 1);
+
+/// Recursion depth: twice.
+@recursionDepth(2)
+@recursionDepth(3) // error[N0290]
+fn d(n: u32) -> u32 => if (n == 0) 0 else d(n - 1);
+
+extern "C" {
+    /// Recursion depth: C.
+    @recursionDepth(2) // error[N0290]
+    fn abs(n: i32) -> i32;
+}
+
+/// Recursion depth: none given.
+@recursionDepth // error[N0379]
+fn e(n: u32) -> u32 => n;
+
+fn main() {
+    Console.writeLine(a(1) + b(1) + c(1) + d(1) + e(1));
+}

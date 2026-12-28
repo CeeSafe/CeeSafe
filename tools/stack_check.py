@@ -179,6 +179,13 @@ fn main() {
 """
 
 
+def line_of(text):
+    """The line of PROGRAM, from 1, that holds `text`: where a path's step says it calls the next (ADR 0455 §2.3)."""
+    lines = [k + 1 for k, line in enumerate(PROGRAM.splitlines()) if text in line]
+    assert len(lines) == 1, text
+    return lines[0]
+
+
 def run(argv, cwd):
     return subprocess.run(argv, cwd=cwd, capture_output=True, text=True)
 
@@ -280,15 +287,29 @@ def main():
                 return [], {}
             return [step["name"] for step in root["path"]], root
 
-        steps, _ = entry_path("outer")
+        def calls_at(root, step, text):
+            # The place of the call from the path's step `step` to the next: a direct call, through a dyn table and
+            # through a function value.
+            want = f"frames.cee:{line_of(text)}"
+            path = root.get("path", []) if root else []
+            got = path[step].get("callsAt") if step < len(path) else None
+            if got != want:
+                problems.append(f"{path[step]['name'] if step < len(path) else '?'} calls the next step at {got}, "
+                                f"not {want}")
+
+        steps, root = entry_path("outer")
         if steps[:3] != ["outer", "middle", "inner"]:
             problems.append(f"outer's deepest path is {steps[:4]}, not outer, middle, inner")
-        steps, _ = entry_path("total")
+        calls_at(root, 0, "= middle(n + 1);")
+        calls_at(root, 1, "= inner(n + 1);")
+        steps, root = entry_path("total")
         if "Large.area" not in steps or "Small.area" in steps:
             problems.append(f"total's deepest path through dyn Shape is {steps[:5]}: it should reach Large.area")
-        steps, _ = entry_path("apply")
+        calls_at(root, 0, "sum += s.area(n);")
+        steps, root = entry_path("apply")
         if steps[:2] != ["apply", "heavy"]:
             problems.append(f"apply's deepest path through fn(u64) -> u64 is {steps[:3]}: it should reach heavy")
+        calls_at(root, 0, "=> f(n);")
         steps, _ = entry_path("countIf")
         if len(steps) < 2 or steps[1] != "a closure in main":
             problems.append(f"countIf's deepest path through its closure is {steps[:3]}: it should reach the closure")
@@ -306,6 +327,8 @@ def main():
             if not re.search(r"^\s+[\d,]+  outer\s+frames\.cee:\d+$", t.stdout, re.M):
                 problems.append("the text form does not show outer with its place among the largest frames:\n"
                                 + t.stdout[:1500])
+            if not re.search(rf"^\s+[\d,]+  main\s+frames\.cee:\d+\s+calls at frames\.cee:\d+$", t.stdout, re.M):
+                problems.append("the text form's path does not say where main makes its call:\n" + t.stdout[:1500])
             if "deepest path from main: " not in t.stdout or "open ends: " not in t.stdout:
                 problems.append("the text form has no deepest path from main, or no open ends")
 

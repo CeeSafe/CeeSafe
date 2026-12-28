@@ -1867,7 +1867,7 @@ largest frames
     <bytes>  <CeeSafe name, or C name>        <file:line>
 
 deepest path from main: <bytes> bytes (an upper bound), of a stack of 8 MiB
-    <bytes>  <function>                       <file:line>
+    <bytes>  <function>                       <file:line>    calls at <file:line>
     …
 
 functions the C calls (a thread's entry, a callback, a task's poll), on a stack of at least 512 KiB: deepest paths
@@ -1881,6 +1881,11 @@ function the C takes; <d> frames the C compiler gave as dynamic
 - A function ceesafec wrote is shown by its CeeSafe name (`Type.method`) and the line of its name; a piece of an async
   function as that function, `(async, ceeAR)`; a closure as `a closure in` its function; anything else by its C name
   and its `.su` line's place, relative to the build's directory.
+- In a path, a step that calls the next says where: `calls at src/app.cee:840`, the CeeSafe line of the statement that
+  makes the call. In a `stack` build the backend writes `/*cee:at <file:line>*/` on the first C line of each
+  statement whose line differs from the last one written, and the report keeps the first place of each call from one
+  function to another. A step has no place when its call is not in its own C: when the C compiler inlined the
+  function that makes it, or when it is in the runtime's C (`main.c`'s `main` calling the program's `main`).
 - In a path, a recursion of more than four functions shows the one the path enters and its three largest frames, then
   one line for the rest: `… and N more functions of this recursion`.
 - A path deeper than its root's stack is a warning after the report: `warning: the deepest path from <f> takes <n>
@@ -1918,7 +1923,8 @@ the check. Warnings are `stack`'s only.
 
 One document: `version` (1), `ceesafec` (its banner), `program`; `frames`, the frames the roots reach, largest first,
 each `{"c", "name", "place", "bytes", "dynamic"}`; `roots`, each `{"kind": "main" | "entry" | "c", "function", "stack"
-(bytes, or null when not known), "bytes", "recursive", "path"}` (`"export"` for an `@export` function), the path's steps being frames with `"recursion"`;
+(bytes, or null when not known), "bytes", "recursive", "path"}` (`"export"` for an `@export` function), the path's steps being frames with `"recursion"` and `"callsAt"` (the
+place of the call to the next step, or null);
 `openEnds`, `{"outside": [{"name", "calls"}], "untargetedCalls", "dynamicFrames"}`; and `cycles`, each recursion the
 roots reach as its functions' C names. A warning or error of §15.3 and §15.4 goes to standard error.
 

@@ -273,7 +273,7 @@ there".
 - **Open.**
   - CosmoOS builds its ports with `--emit c`, which is not checked: its build would run `stack` itself. That is
     CosmoOS's change to make.
-  - A path does not name the place of each call.
+  - ~~A path does not name the place of each call.~~ Built 2026-12-28 (pull request 122): `calls at src/app.cee:840`.
   - A recursion's bound cannot be stated, so a kernel recursion is a warning, not an error. An attribute that
     states it would be an ADR of its own.
 

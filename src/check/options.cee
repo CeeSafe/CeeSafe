@@ -982,8 +982,14 @@ fn coalesce(
         result = c.types.voidType;
     } else if (rightIsBlock) {
         // `a ?? { … }` (ADR 0138 §2): the block is a branch of type `T`, a value block or one that cannot complete.
-        var branches = branchType(payload);
+        // One that ends in a value that is no borrow, of a lent Copy `T`, is a `T` (ADR 0457 §2.1).
+        let final = blockValue(c, rightSyntax);
+        let copied = final != none() && copiesOut(c, payload, final);
+        var branches = branchType(if (copied) c.types.info(payload).pointee else payload);
         blockFallback = checkBranch(c, rightSyntax, mut branches, 0)?;
+        if (copied) {
+            result = c.types.info(payload).pointee;
+        }
     } else if (c.types.is(payload, TypeKind.Void)) {
         // `o ?? e` with `o` a unit optional (ADR 0394): `e` is a `void` value, evaluated when `o` is null.
         right = synth(c, rightSyntax, none())?;
@@ -996,9 +1002,27 @@ fn coalesce(
         }
         result = c.types.voidType;
     } else {
-        right = synth(c, rightSyntax, payload)?;
-        if (c.typeOf(right) == option) {
+        // A lent Copy value with a fallback that is no borrow (ADR 0457 §2.1): the whole is the value, copied out.
+        let pointee = if (copiesOut(c, payload, rightSyntax)) c.types.info(payload).pointee else none();
+        right = synth(c, rightSyntax, if (pointee != none()) pointee else payload)?;
+        let rightType = c.typeOf(right);
+        if (rightType == option) {
             result = option; // a chain that ends in an optional
+        } else if (pointee != none() && !c.isBottom(right) && !c.types.is(rightType, TypeKind.Reference)) {
+            right = coerce(c, right, pointee, rightSpan)?;
+            result = pointee;
+        } else if (c.types.is(payload, TypeKind.Reference) && !c.isBottom(right) &&
+            rightType == c.types.info(payload).pointee && !c.types.isCopy(rightType)) {
+            // A value of a type that is not Copy cannot be copied out of the borrow (ADR 0457 §2.1).
+            var message = Vector<u8>.create();
+            appendText(mut message, "the optional lends a ")?;
+            appendQuotedType(mut message, c, rightType)?;
+            appendText(
+                mut message,
+                ", which is not Copy, so the fallback must be a borrow too ('?? borrow x'), or take the optional apart with 'match' (ADR 0457)",
+            )?;
+            c.error(typeMismatch(), rightSpan.start, rightSpan.end, message)?;
+            return c.errorResult(span.start, span.end);
         } else {
             right = coerce(c, right, payload, rightSpan)?;
         }
@@ -1027,7 +1051,7 @@ fn coalesce(
         presentBlock = c.hir.addStmt(HirStmt.Block(emptyRange()), leftSpan.start, leftSpan.end)?;
     } else {
         let read = c.expr(HirExpr.LocalRef(local), option, leftSpan.start, leftSpan.end)?;
-        let present = if (result == option) read else c.expr(
+        var present = if (result == option) read else c.expr(
             HirExpr.Unwrap(read),
             payload,
             leftSpan.start,
@@ -1036,6 +1060,9 @@ fn coalesce(
         if (result != option) {
             c.testedUnwraps.put(Word { value: present as u64 }, Word { value: 0 })?;
         }
+        if (result != option && result != payload) {
+            present = c.expr(HirExpr.Deref(present), result, leftSpan.start, leftSpan.end)?; // the copy (§2.1)
+        }
         presentBlock = yieldBlock(c, present, leftSpan)?;
     }
     let choice = c.hir.addStmt(HirStmt.If(test, fallback, presentBlock), span.start, span.end)?;
@@ -1043,6 +1070,23 @@ fn coalesce(
     let list = c.hir.list(statements[..])?;
     let block = c.hir.addStmt(HirStmt.Block(list), span.start, span.end)?;
     return c.expr(HirExpr.StmtValue(block), result, span.start, span.end);
+}
+
+/// Does `a ?? b` copy the value out of `a`'s borrow, when `b` is no reference (ADR 0457 §2.1)? `a`'s payload is a
+/// `borrow T` or `borrow mut T` of a sized Copy `T`, and `b` is not written `borrow …`.
+fn copiesOut(c: borrow Checker, payload: u32, rightSyntax: u32) -> bool {
+    if (!c.types.is(payload, TypeKind.Reference) || c.types.isSlice(payload) || c.types.isStringView(payload) ||
+        c.types.isClosure(payload)) {
+        return false;
+    }
+    let pointee = c.types.info(payload).pointee;
+    if (pointee == none() || c.types.isUnsized(pointee) || !c.types.isCopy(pointee)) {
+        return false;
+    }
+    return match (c.front.ast.exprs[rightSyntax as usize]) {
+        ExprNode.Borrow(_, _) => false,
+        _ => true,
+    };
 }
 
 /// `o == null` and `o != null` (SynthNullTest, §22.1): reads the tag through a shared borrow, so the optional is not

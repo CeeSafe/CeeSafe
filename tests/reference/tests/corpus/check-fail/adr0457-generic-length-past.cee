@@ -1,0 +1,14 @@
+// What ADR 0457 §2.2 leaves refused: an index past what the loop shows of a generic array.
+@neverPanics
+fn next<const N: usize>(a: borrow [u32; N]) -> u32 {
+    var t: u32 = 0;
+    for (k in 0..N) {
+        t = t.wrappingAdd(a[k + 1]); // error[N0374]
+    }
+    return t;
+}
+
+fn main() {
+    let a = [1u32, 2, 3];
+    Console.writeLine(next(a));
+}

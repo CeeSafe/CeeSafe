@@ -2704,6 +2704,12 @@ fn main() {
   With such a block, `a ?? { … };` stands as a statement, whose block must leave (§8, ADR 0363).
   `a` may also be a borrowed optional, a `borrow (T?)` or `borrow mut (T?)` (ADR 0139 §2): it is lent as `a.asBorrow()`
   (or `asBorrowMut()`) lends it, so the value is a `borrow T` (`borrow mut T`) and nothing moves out of the referent.
+  **A value fallback for a lent Copy value** (ADR 0457): when `a`'s payload is a `borrow T` or `borrow mut T` of a sized
+  Copy `T` (as `get` on a slice, a vector or a map gives), and `b` is not written `borrow …`, `b` is checked against `T`;
+  if it is then a value (not a reference, not a `T?` of `a`'s type, not *never*), the whole is a `T`, `a`'s borrowed
+  value copied: `v.get(i) ?? 0`. A block's final value decides the same way. A `b` written `borrow …`, or one that
+  cannot complete (`?? { return; }`, `?? fail("…")`), leaves the whole a `borrow T`, as before. For a `T` that is not
+  Copy, a value `b` of type `T` is N0205, which says to lend it (`?? borrow x`) or to `match`.
   `??` binds less tightly than every other binary operator, `||` included, and is right-associative
   (grammar.md §2.1); beside an unparenthesised `||` or `&&` it is N0100.
 - **`o!`** is the value, or **panics** with "unwrapped null".

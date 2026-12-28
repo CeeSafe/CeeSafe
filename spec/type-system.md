@@ -7044,7 +7044,9 @@ fn freeLevel(table: u64, level: u32) { … }
 ```
 
 - `@recursionDepth(N)` on a function or a method claims that at most N frames of it are active at once, on any thread.
-  N is an integer constant expression of any integer type, from 1 to 4294967295: a literal or a `const`.
+  N is an integer from 1 to 4294967295, of any integer type, written as a literal or as a constant's name (a `const`,
+  or a C constant's `@cvalue`). An attribute's argument is not an expression (grammar.md's `AttributeArg`), so `@recursionDepth(NEST +
+  1)` does not parse: give the sum a `const` of its own.
 - The doc comment must have a `Recursion depth:` line saying why, as a `@neverPanics(trusted)` must have its
   `Never panics:` line.
 - **N0379** refuses a `@recursionDepth` without that line, with no argument or more than one, or with an N that is

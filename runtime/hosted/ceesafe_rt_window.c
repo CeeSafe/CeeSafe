@@ -8543,8 +8543,9 @@ static int cee_mac_translate(struct cee_window *w, cee_id event) {
             }
             return 0;
         }
-        if (down && (modifiers & CEE_MOD_COMMAND) && (key == CEE_KEY_CHARACTER + 'q' || key == CEE_KEY_CHARACTER + 'w')) {
-            cee_window_push(w, CEE_EVENT_CLOSED, 0, 0, 0, 0, 0.0f, 0.0f); /* ⌘Q and ⌘W ask to close */
+        if (down && modifiers == CEE_MOD_COMMAND && (key == CEE_KEY_CHARACTER + 'q' || key == CEE_KEY_CHARACTER + 'w')) {
+            /* ⌘Q and ⌘W ask to close: with Command alone, so ⌥⌘W, ⌃⌘Q and the like stay the program's keys. */
+            cee_window_push(w, CEE_EVENT_CLOSED, 0, 0, 0, 0, 0.0f, 0.0f);
             return 0;
         }
         if (!down && code < 128u && (m->ime_keys[code / 8u] & bit)) {
@@ -9425,7 +9426,7 @@ static void cee_mac_extension(const char *extension, size_t length, void *contex
         if (type == NULL || cee_send_bool(type, "isDynamic")) {
             cee_id package = cee_send_id_id(uttype, "typeWithIdentifier:", cee_nsstring("com.apple.package"));
             cee_id declared = package != NULL
-                                  ? cee_send_id_id_id(uttype, "typeWithFilenameExtension:conformingTo:", text, package)
+                                  ? cee_send_id_id_id(uttype, "typeWithFilenameExtension:conformingToType:", text, package)
                                   : NULL;
             if (declared != NULL && !cee_send_bool(declared, "isDynamic")) {
                 type = declared;

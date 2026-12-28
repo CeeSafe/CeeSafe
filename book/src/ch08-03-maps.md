@@ -270,30 +270,32 @@ or largest key, or for "every key from here to there".
 
 ## Mistakes
 
-::: warning Mistake: a plain value as the fallback of `get`
-`get` returns an optional borrow of the value, not an optional value. `?? -1` offers a value where a borrow is
-expected.
+::: warning Mistake: a value fallback for a value that is not Copy
+`get` returns an optional borrow of the value, not an optional value. For a Copy value such as an `i32`, a plain
+fallback is fine: `stock.get(8) ?? -1` is an `i32`, the stored value copied out or `-1`. A `String` is not Copy, so
+nothing can be copied out of the borrow, and a `String` fallback is refused.
 :::
 
-<span class="listing-caption"><strong>Listing 8-33</strong>, <code>main.cee</code>: The fallback is an <code>i32</code>, and the optional holds a borrow. This does not compile.</span>
+<span class="listing-caption"><strong>Listing 8-33</strong>, <code>main.cee</code>: The fallback is a <code>String</code>, and the optional lends one. This does not compile.</span>
 
 <!-- ceesafe: fail N0205 -->
 ```ceesafe
 fn main() {
-    var stock = HashMap<u32, i32>.create();
-    stock.put(7, 10)!;
-    Console.writeLine(stock.get(8) ?? -1);
+    var names = HashMap<u32, String>.create();
+    names.put(7, String.create())!;
+    let fallback = String.create();
+    Console.writeLine(names.get(8) ?? fallback);
 }
 ```
 
 ```text
-main.cee:4:39: error[N0205]: expected 'borrow i32', found 'i32'
+main.cee:5:39: error[N0205]: the optional lends a 'String', which is not Copy, so the fallback must be a borrow too ('?? borrow x'), or take the optional apart with 'match' (ADR 0457)
   |
-4 |     Console.writeLine(stock.get(8) ?? -1);
-  |                                       ^^
+5 |     Console.writeLine(names.get(8) ?? fallback);
+  |                                       ^^^^^^^^
 ```
 
-Use a `match`, as Listing 8-27 does. `remove` and `put` return the value itself, so `??` works on their results.
+Lend the fallback, `names.get(8) ?? borrow fallback`, or use a `match`, as Listing 8-27 does. `remove` and `put` return the value itself, so `??` works on their results.
 
 ::: warning Mistake: a struct as a key without its derives
 A map does not know how to hash or order a type of yours until you say so.

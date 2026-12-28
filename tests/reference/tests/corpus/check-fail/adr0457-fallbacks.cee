@@ -1,0 +1,7 @@
+// What ADR 0457 §2.1 leaves refused: a value fallback for a lent type that is not Copy.
+fn main() {
+    let names = Vector<String>.create();
+    let empty = String.create();
+    let first = names.get(0) ?? empty; // error[N0205]
+    Console.writeLine(first.length);
+}

@@ -98,8 +98,8 @@ until a release has the attribute (ADR 0439 §12, which also lists three gaps it
 **2026-12-27:** releases have had the attribute since 0.95.124, so the copy went into json itself as 0.3.1
 (CeeSafeLibs pull request 13): `Json.parse` and `parseWith` are `@neverPanics`, with one claim that `ceesafec audit`
 lists, and its 50 tests pass. Of §12's three gaps, ADR 0441 (accepted and built 2026-12-24) closed two, a field's
-length and `range` on text. The third, `get` lending so that `?? 0` is refused, is ADR 0457's (proposed 2026-12-28),
-with the length of a generic `[T; N]` in `@neverPanics` code.
+length and `range` on text. The third, `get` lending so that `?? 0` was refused, is closed by ADR 0457 (accepted and built
+2026-12-28), with the length of a generic `[T; N]` in `@neverPanics` code.
 
 **Why.** A panic aborts the process (OD-5). Servers feel it most: Laravel's findings list "a panic stops the whole
 worker", httpserver isolates requests at a measured cost (its S3 and S17). A caller-side guarantee is cheaper than

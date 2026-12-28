@@ -60,6 +60,9 @@ struct Lowering {
     span: Span;
     cfg: Vector<u8>;      // the `cfg` conditions holding where lowering is (ADR 0080 §3.3), as one C expression
     ensures: Vector<u32>; // the `ensures` of the function, its BuiltinCalls (ADR 0440), checked at each return
+    /// In a generic version, `(parameter << 32) | local` for each const parameter read (ADR 0457 §2.2): one local,
+    /// assigned once at the entry, that a read of `N` and the length of a `[T; N]` both are.
+    constValues: Vector<u64>;
 }
 
 /// NirBuilder.Build: every function but the C functions and the compile-time-only ones, in creation order.
@@ -107,6 +110,7 @@ fn buildNirFunction(c: borrow mut Checker, n: borrow mut NirProgram, f: u32) -> 
         span: Span { start: 0, end: 0 },
         cfg: Vector<u8>.create(),
         ensures: Vector<u32>.create(),
+        constValues: Vector<u64>.create(),
     };
     // HIR locals keep their ids; temporaries are appended after them.
     for (local in c.hir.functions[f as usize].locals.view()) {
@@ -189,7 +193,74 @@ fn buildNirFunction(c: borrow mut Checker, n: borrow mut NirProgram, f: u32) -> 
             },
         )?;
     }
+    assignConstValues(c, n, mut b)?;
     return finishFunction(f, b, parameterCount);
+}
+
+/// The value of the const parameter `parameter` in a generic version (ADR 0457 §2.2): its local, made at the first
+/// read and assigned at the entry by assignConstValues, so every read is one term of the bounds analysis.
+fn constValueOf(
+    c: borrow mut Checker,
+    n: borrow mut NirProgram,
+    b: borrow mut Lowering,
+    parameter: u32,
+) -> Result<u32, AllocError> {
+    var local = none();
+    for (v in b.constValues.view()) {
+        if (truncate<u32>(v >> 32) == parameter) {
+            local = truncate<u32>(v & 0xFFFFFFFF);
+        }
+    }
+    if (local == none()) {
+        // Not one of the statement's temporaries (newTemp): it lives through the whole function.
+        b.locals.push(NirLocal { typ: c.types.constParameterType(parameter), name: none(), isUsing: false })?;
+        local = truncate<u32>(b.locals.length - 1);
+        b.constValues.push(((parameter as u64) << 32) | (local as u64))?;
+    }
+    let place = localPlace(n, local)?;
+    return placeOperand(c, n, b, place);
+}
+
+/// Puts at the start of the entry block, for each const parameter read, `local = N()`: a call of its accessor, a
+/// value the analysis knows nothing of (ADR 0457 §2.2). The local is not assigned again.
+fn assignConstValues(
+    c: borrow mut Checker,
+    n: borrow mut NirProgram,
+    b: borrow mut Lowering,
+) -> Result<void, AllocError> {
+    if (b.constValues.length == 0 || b.blocks.length == 0) {
+        return Ok();
+    }
+    var prologue = Vector<u32>.create();
+    for (k in 0..b.constValues.length) {
+        let v = b.constValues[k];
+        let parameter = truncate<u32>(v >> 32);
+        let local = truncate<u32>(v & 0xFFFFFFFF);
+        var accessor = none();
+        for (m in c.boundConstants.view()) {
+            if (m.typ == parameter && m.bound == none()) {
+                accessor = m.function;
+            }
+        }
+        if (accessor == none()) {
+            // Only a length named it: its accessor is made as a read of `N` would make it.
+            var text = Vector<u8>.create();
+            appendBytes(mut text, c.types.name(parameter))?;
+            let name = c.intern(StringView.fromUtf8(text.view()) ?? "N")?;
+            accessor = constAccessor(c, parameter, name, b.span)?;
+        }
+        let valueType = c.types.constParameterType(parameter);
+        let place = localPlace(n, local)?;
+        let call = n.rvalue(NirRvalue.Call(accessor, emptyRange()), valueType, b.span)?;
+        n.statements.push(NirStatement.Assign(place, call))?;
+        n.statementSpans.push(b.span)?;
+        prologue.push(truncate<u32>(n.statements.length - 1))?;
+    }
+    for (s in b.blocks[0].statements.view()) {
+        prologue.push(s)?;
+    }
+    b.blocks[0].statements = prologue;
+    return Ok();
 }
 
 fn derefProjectionN() -> NirProjection =>
@@ -2460,13 +2531,8 @@ fn lengthOf(
     let typ = placeType(c, n, b, array);
     let usize = c.types.usize;
     if (!c.types.isUnsized(typ) && c.types.info(typ).lengthParameter != none()) {
-        // `[T; N]` in a generic version, which is analysed, never compiled: a length that is no constant.
-        let unknown = newTemp(b, usize)?;
-        let unknownPlace = localPlace(n, unknown)?;
-        let zero = constOperand(n, 0, usize)?;
-        let zeroValue = n.rvalue(NirRvalue.Use(zero), usize, b.span)?;
-        assign(n, b, unknownPlace, zeroValue)?;
-        return placeOperand(c, n, b, unknownPlace);
+        // `[T; N]` in a generic version, which is analysed, never compiled: N's value (ADR 0457 §2.2).
+        return constValueOf(c, n, b, c.types.info(typ).lengthParameter);
     }
     if (!c.types.isUnsized(typ)) {
         return constOperand(n, c.types.info(typ).arrayLength, usize);
@@ -3564,6 +3630,15 @@ fn lowerCall(
 ) -> Result<u32, AllocError> {
     let typ = c.hir.exprTypes[e as usize];
     let span = exprSpan(c, e);
+    if (arguments.count == 0 && functionIsGeneric(c, b.function)) {
+        // An instance's body reads N through its environment, as the number it is.
+        let parameter = accessorParameter(c, callee);
+        if (parameter != none()) {
+            // `N` in a generic version: its one local (ADR 0457 §2.2).
+            let value = constValueOf(c, n, b, parameter)?;
+            return n.rvalue(NirRvalue.Use(value), typ, span);
+        }
+    }
     let syntax = c.hir.functions[callee as usize].syntax;
     // B5 and ADR 0073 §2.2: every mutable borrow of a place among the arguments, the receiver's included (and lib/core's
     // VectorBytes functions', `v.pushBE(x)`, ADR 0071 §2.2), is two-phase: its place (indexes included) is found where

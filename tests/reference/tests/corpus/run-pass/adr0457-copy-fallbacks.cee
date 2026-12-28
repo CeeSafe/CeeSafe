@@ -1,0 +1,44 @@
+// A value fallback for an optional borrow of a Copy type (ADR 0457 §2.1): `?? 0`, a local, a call (run only when the
+// optional is null) and a block, on a slice, a vector, a HashMap and an OrderedMap. A fallback that is a borrow, or
+// that cannot complete, still gives the borrow.
+fn fallback() -> u32 {
+    Console.writeLine("called");
+    return 5;
+}
+
+fn leaving(v: Slice<u32>) -> u32 {
+    let r = v.get(0) ?? { return 0; };
+    let n = v.get(5) ?? {
+        let k: u32 = 3;
+        k + 1
+    };
+    return *r + n;
+}
+
+fn main() {
+    let v = [1u32, 2];
+    let x: u32 = 9;
+    let a = v[..].get(0) ?? 0;
+    let b = v[..].get(7) ?? x;
+    let c = v[..].get(1) ?? fallback();
+    let d = v[..].get(8) ?? fallback();
+    let e = v[..].get(0) ?? borrow x;
+    var w = Vector<u32>.create();
+    w.push(4)!;
+    let f = w.get(0) ?? 0;
+    var m = HashMap<u32, u32>.create();
+    m.put(1, 2)!;
+    let g = m.get(1) ?? 0;
+    let h = m.get(3) ?? 0;
+    var o = OrderedMap<u32, u32>.create();
+    o.put(1, 6)!;
+    let i = o.get(1) ?? 0;
+    Console.writeLine(a + b + c + d + *e + f + g + h + i);
+    Console.writeLine(leaving(v[..]));
+    let none: Slice<u32> = [];
+    Console.writeLine(leaving(none));
+}
+// expect-stdout: called
+// expect-stdout: 30
+// expect-stdout: 5
+// expect-stdout: 0

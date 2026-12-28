@@ -1,6 +1,7 @@
 # ADR 0457 — A value fallback for an optional borrow, and a generic array's length as a term
 
-- Status: **Proposed**, 2026-12-28. Asked for by the owner: "continue", then "Go ahead and write ADR 0457".
+- Status: **Accepted**, 2026-12-28 ("Yes, I accept ADR 0457 with those answers."), with §6's recommended answers;
+  built 2026-12-28 (§8). Proposed 2026-12-28; asked for by the owner: "continue", then "Go ahead and write ADR 0457".
 - What §1 says of ceesafec was tried on `main` at 234218cd (0.95.132), macOS arm64. Nothing is built yet.
 - **Recommended: build both** (§6).
 - Scope: type-system.md §22 (`a ?? b`) and §16 (indexing a `[T; N]`); optimisations.md §2.2 and §2.4 (terms, and where
@@ -149,3 +150,25 @@ Build both, §2.1 and §2.2.
   a generic struct.
 - `bounds-checks`: the generic version's `a[k]` in `0..N` reported as removed by `--explain-bounds-checks`, the
   instance's as today.
+
+## 8. As built
+
+Built 2026-12-28 on `main` at 234218cd, with §6's answers: `??` only; `match` and `if` unchanged; lib's `[T; N]`
+impls left as written.
+
+- **§2.1** is `copiesOut` and two branches of `coalesce` (`src/check/options.cee`): a fallback that is not written
+  `borrow …` is checked against `T`, and when it is a value the present side is `*t!`. A block's final value is looked
+  at the same way. A non-Copy payload with a value of its type gives the new N0205 message.
+- **§2.2** is `constValueOf` and `assignConstValues` (`src/nir/nir_builder.cee`): `lengthOf` of a `[T; N]` and a call
+  of `N`'s accessor in a generic version (`functionIsGeneric`) both read one local, which a prologue at the start of the
+  entry block assigns from the accessor. An instance's body reads `N` through its environment, as the number it is, and
+  is unchanged. The local is not one of a statement's temporaries, so it lives through the function.
+- Two points of §3 and §7 changed in the building:
+  - `let b: u32 = v.get(0) ?? borrow x;` was never N0205: a typed `let` already reads through the borrow, before this
+    ADR too. It is no test.
+  - `--explain-bounds-checks` reports compiled instances only, whose checks were already removed. The generic
+    version's checks show only in what `@neverPanics` accepts, so the tests are run-pass and check-fail, with no
+    bounds-checks snapshot.
+- Tests (output written by hand): run-pass `adr0457-copy-fallbacks` and `adr0457-generic-lengths`, check-fail
+  `adr0457-fallbacks` (N0205) and `adr0457-generic-length-past` (N0374). The two run-pass programs fail with 0.95.132.
+

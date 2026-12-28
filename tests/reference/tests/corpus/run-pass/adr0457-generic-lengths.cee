@@ -1,0 +1,35 @@
+// A generic `[T; N]`'s length is the const parameter's value (ADR 0457 §2.2): `@neverPanics` accepts indexing up to `N`
+// or `a.length`, and up to `N` in a field of a generic struct.
+@neverPanics
+fn total<const N: usize>(a: borrow [u32; N]) -> u32 {
+    var t: u32 = 0;
+    for (k in 0..N) {
+        t = t.wrappingAdd(a[k]);
+    }
+    for (k in 0..a.length) {
+        t = t.wrappingAdd(a[k]);
+    }
+    return t;
+}
+
+struct Cells<const N: usize> {
+    cells: [u8; N];
+
+    @neverPanics
+    fn sum(borrow this) -> u32 {
+        var t: u32 = 0;
+        for (k in 0..N) {
+            t = t.wrappingAdd(this.cells[k] as u32);
+        }
+        return t;
+    }
+}
+
+fn main() {
+    let a = [1u32, 2, 3];
+    Console.writeLine(total(a));
+    let c = Cells<2> { cells: [4, 5] };
+    Console.writeLine(c.sum());
+}
+// expect-stdout: 12
+// expect-stdout: 9

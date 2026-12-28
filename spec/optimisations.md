@@ -40,7 +40,11 @@ The NIR itself is not changed.
 A **term** is an integer the analysis can name at a program point:
 - the current value of a tracked local or path (§2.3);
 - an integer constant;
-- the length of a tracked slice, string view, vector or string, in a local or at a path.
+- the length of a tracked slice, string view, vector or string, in a local or at a path;
+- in a generic version (analysed for `@neverPanics`, never compiled), a const parameter's value: one local per
+  function, assigned once at the entry from the parameter's accessor, which every read of `N` and the length of every
+  `[T; N]` for that `N` are (ADR 0457 §2.2). So `for (k in 0..N) a[k]` and `0..a.length` show each index in range, as
+  they do in an instance, where `N` is a constant.
 
 A **fact** relates two terms: `a = b`, `a ≤ b`, `a < b`, `a ≠ b` (ADR 0100). Terms are mathematical integers and
 facts are integer relations. That is sound because CeeSafe's arithmetic is checked: `+`, `-`, `*` panic rather than wrap (§6), and `as`

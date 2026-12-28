@@ -5,6 +5,7 @@
 // The calls come from the C itself, which ceesafec wrote: a direct call names its callee, and an indirect one carries
 // a comment the backend writes in a `stack` build only (`/*cee:dyn …*/`, `/*cee:fn …*/`, `/*cee:closure …*/`, and
 // `/*cee:addr …*/` before a function whose address is taken), which names the type that decides what it can reach.
+// A `/*cee:at src/app.cee:840*/` before a statement's C names the CeeSafe line of the calls that follow it.
 // A comment changes no code the C compiler makes.
 
 /// A function of the program's CeeSafe, by its C name: what the report shows for it.
@@ -199,6 +200,7 @@ struct StackPending {
     from: u32;
     key: Vector<u8>;
     dyn: bool;
+    at: Vector<u8>; // the call's place, or empty
 }
 
 struct StackGraph {
@@ -216,9 +218,10 @@ struct StackGraph {
     taken: Map<Bytes, Vector<u32>>; // a function or closure type's C name → the functions taken as one
     pending: Vector<StackPending>;
     macros: Map<Bytes, u32>;
-    outside: Map<Bytes, u32>;       // a name called that the C does not define → its number
-    outsideOf: Vector<Vector<u32>>; // by node: the numbers of the outside names it calls, once per call
-    untargeted: Vector<u32>;        // the nodes of indirect calls that reach no function the C takes
+    outside: Map<Bytes, u32>;          // a name called that the C does not define → its number
+    outsideOf: Vector<Vector<u32>>;    // by node: the numbers of the outside names it calls, once per call
+    untargeted: Vector<u32>;           // the nodes of indirect calls that reach no function the C takes
+    callPlaces: Map<Word, Vector<u8>>; // `(from << 32) | to` → the place of the first such call (ADR 0455 §2.3)
 
     fn create() -> StackGraph => StackGraph {
         index: Map<Bytes, u32>.create(),
@@ -238,6 +241,7 @@ struct StackGraph {
         outside: Map<Bytes, u32>.create(),
         outsideOf: Vector<Vector<u32>>.create(),
         untargeted: Vector<u32>.create(),
+        callPlaces: Map<Word, Vector<u8>>.create(),
     };
 
     fn count(borrow this) -> usize => this.names.length;
@@ -284,6 +288,27 @@ struct StackGraph {
     }
 
     fn frameOf(borrow this, n: u32) -> u64 => this.frames[n as usize] + this.extra[n as usize];
+
+    /// An edge from `from` to `to`, made at `at` (empty when no place was marked): the first place is kept.
+    fn edge(borrow mut this, from: u32, to: u32, at: Slice<u8>) -> Result<void, AllocError> {
+        this.edges[from as usize].push(to)?;
+        if (at.length > 0) {
+            let key = Word { value: ((from as u64) << 32) | (to as u64) };
+            if (this.callPlaces.find(borrow key).isNull()) {
+                this.callPlaces.put(key, copyBytes(at)?)?;
+            }
+        }
+        return Ok();
+    }
+
+    /// The place of a call from `from` to `to`, or an empty view.
+    fn callPlace(borrow this, from: u32, to: u32) -> Slice<u8> {
+        let key = Word { value: ((from as u64) << 32) | (to as u64) };
+        return match (this.callPlaces.get(borrow key)) {
+            Some(place) => place.view(),
+            null => "".bytes(),
+        };
+    }
 }
 
 /// The name of the function whose body starts at the `{` after `head`'s last token, a `)`: the identifier before the
@@ -388,6 +413,7 @@ fn readStackC(g: borrow mut StackGraph, text: Slice<u8>, collect: bool) -> Resul
     var skipOutside = false; // the next call is the one a marker resolves
     var takeKey = Vector<u8>.create();
     var take = false;
+    var here = Vector<u8>.create(); // the place the last `/*cee:at …*/` named, in this body
     var token = scanner.next(text);
     loop {
         let t = match (token) {
@@ -447,6 +473,12 @@ fn readStackC(g: borrow mut StackGraph, text: Slice<u8>, collect: bool) -> Resul
             continue;
         }
         if (depth == 0) {
+            if (t.kind == stackMarker() && t.end - t.start > 3 && sameText(text[t.start..(t.start + 3)], "at ")) {
+                // On a function's first line, which its body shares when it is one line (`=> f(n)`).
+                here.clear();
+                appendBytes(mut here, text[(t.start + 3)..t.end])?;
+                continue;
+            }
             if (isPunct(text, t, '{')) {
                 var assigned = false;
                 for (h in head.view()) {
@@ -495,6 +527,7 @@ fn readStackC(g: borrow mut StackGraph, text: Slice<u8>, collect: bool) -> Resul
             depth -= 1;
             if (depth == 0) {
                 current = none();
+                here.clear();
                 initialiser = false;
                 table.clear();
                 slot.clear();
@@ -507,17 +540,37 @@ fn readStackC(g: borrow mut StackGraph, text: Slice<u8>, collect: bool) -> Resul
         let inBody = current != none();
         if (t.kind == stackMarker()) {
             let marker = text[t.start..t.end];
-            if (inBody && marker.length > 4 && sameText(marker[..4], "dyn ")) {
-                g.pending.push(StackPending { from: current, key: dynSlotKey(marker[4..])?, dyn: true })?;
+            if (inBody && marker.length > 3 && sameText(marker[..3], "at ")) {
+                here.clear();
+                appendBytes(mut here, marker[3..])?;
+            } else if (inBody && marker.length > 4 && sameText(marker[..4], "dyn ")) {
+                g.pending.push(
+                    StackPending {
+                        from: current,
+                        key: dynSlotKey(marker[4..])?,
+                        dyn: true,
+                        at: copyBytes(here.view())?,
+                    },
+                )?;
                 skipOutside = true;
             } else if (inBody && marker.length > 3 && sameText(marker[..3], "fn ")) {
                 g.pending.push(
-                    StackPending { from: current, key: copyBytes(markerTypeKey(marker[3..]))?, dyn: false },
+                    StackPending {
+                        from: current,
+                        key: copyBytes(markerTypeKey(marker[3..]))?,
+                        dyn: false,
+                        at: copyBytes(here.view())?,
+                    },
                 )?;
                 skipOutside = true;
             } else if (inBody && marker.length > 8 && sameText(marker[..8], "closure ")) {
                 g.pending.push(
-                    StackPending { from: current, key: copyBytes(markerTypeKey(marker[8..]))?, dyn: false },
+                    StackPending {
+                        from: current,
+                        key: copyBytes(markerTypeKey(marker[8..]))?,
+                        dyn: false,
+                        at: copyBytes(here.view())?,
+                    },
                 )?;
             } else if (marker.length > 5 && sameText(marker[..5], "addr ")) {
                 takeKey = copyBytes(markerTypeKey(marker[5..]))?;
@@ -575,7 +628,7 @@ fn readStackC(g: borrow mut StackGraph, text: Slice<u8>, collect: bool) -> Resul
                 continue;
             }
             match (g.definedNode(word)?) {
-                Some(n) => { g.edges[current as usize].push(n)?; }
+                Some(n) => { g.edge(current, n, here.view())?; }
                 null => {
                     if (!skipOutside && !g.isMacro(word)?) {
                         let key = Bytes.from(word)?;
@@ -620,8 +673,9 @@ fn resolveStackCalls(g: borrow mut StackGraph) -> Result<void, AllocError> {
         if (targets.length == 0) {
             g.untargeted.push(from)?;
         }
+        let at = copyBytes(g.pending[k].at.view())?;
         for (t in targets.view()) {
-            g.edges[from as usize].push(t)?;
+            g.edge(from, t, at.view())?;
         }
     }
     return Ok();
@@ -972,6 +1026,17 @@ fn appendStackRow(
     name: Slice<u8>,
     place: Slice<u8>,
     note: StringView,
+) -> Result<void, AllocError> => appendStackStep(out, bytes, name, place, "".bytes(), note);
+
+/// A row of a path: `appendStackRow`'s, then `calls at <place>` for the call that leads to the next step, when the C
+/// marked its place (ADR 0455 §2.3).
+fn appendStackStep(
+    out: borrow mut Vector<u8>,
+    bytes: u64,
+    name: Slice<u8>,
+    place: Slice<u8>,
+    call: Slice<u8>,
+    note: StringView,
 ) -> Result<void, AllocError> {
     var number = Vector<u8>.create();
     appendGrouped(mut number, bytes)?;
@@ -991,6 +1056,15 @@ fn appendStackRow(
         }
         appendText(out, "  ")?;
         appendBytes(out, place)?;
+        if (call.length > 0) {
+            var placed = place.length;
+            while (placed < 30) {
+                out.push(' ')?;
+                placed += 1;
+            }
+            appendText(out, "  calls at ")?;
+            appendBytes(out, call)?;
+        }
     }
     appendText(out, note)?;
     return out.push('\n');
@@ -1438,7 +1512,15 @@ fn stackText(
                     var place = Vector<u8>.create();
                     stackShown(g, options.names, names, n, mut name, mut place)?;
                     let cyclic = components.cyclic[component as usize];
-                    appendStackRow(out, g.frameOf(n), name.view(), place.view(), if (cyclic) "  (recursion)" else "")?;
+                    let call = if (j + 1 < path.length) g.callPlace(n, path[j + 1]) else "".bytes();
+                    appendStackStep(
+                        out,
+                        g.frameOf(n),
+                        name.view(),
+                        place.view(),
+                        call,
+                        if (cyclic) "  (recursion)" else "",
+                    )?;
                 }
                 k = end;
                 continue;
@@ -1597,11 +1679,20 @@ fn stackJson(
         json.name("path")?;
         json.startArray()?;
         let path = stackPath(components, depths, r.node)?;
-        for (n in path.view()) {
+        for (k in 0..path.length) {
+            let n = path[k];
             json.startObject()?;
             stackJsonNode(mut json, options, g, names, n)?;
             json.name("recursion")?;
             json.boolean(components.cyclic[components.of[n as usize] as usize])?;
+            // The place of the call to the next step, or null: the last step, or a call the C did not mark.
+            json.name("callsAt")?;
+            let call = if (k + 1 < path.length) g.callPlace(n, path[k + 1]) else "".bytes();
+            if (call.length > 0) {
+                json.stringBytes(call)?;
+            } else {
+                json.nothing()?;
+            }
             json.endObject()?;
         }
         json.endArray()?;

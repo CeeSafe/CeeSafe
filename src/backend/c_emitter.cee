@@ -69,9 +69,14 @@ struct CEmitter {
     mappedLine: u32;
     wantedFile: u32; // the line the current statement wants, or none
     wantedLine: u32;
-    pendingLabel: Vector<u8>;      // with directives, a label shares the next statement's line
-    paths: Vector<Vector<u8>>;     // by source: its path, as #line names it
-    unitNames: Vector<Vector<u8>>; // split mode: by source, its unit's name, or empty
+    stackFile: u32;       // a `stack` build: the statement's source, or none (ADR 0455 §2.3)
+    stackLine: u32;       // and its line
+    stackMarkedFile: u32; // the place the last `/*cee:at …*/` named, or none
+    stackMarkedLine: u32;
+    stackPaths: Vector<Vector<u8>>; // by source: its path as the report shows it, empty where none is written
+    pendingLabel: Vector<u8>;       // with directives, a label shares the next statement's line
+    paths: Vector<Vector<u8>>;      // by source: its path, as #line names it
+    unitNames: Vector<Vector<u8>>;  // split mode: by source, its unit's name, or empty
     hasPendingLabel: bool;
     structured: bool;      // c-backend.md §3 (off: --flat-c)
     debugAssertions: bool; // `debugAssert` compiled in (ADR 0087 §2.5)
@@ -127,6 +132,11 @@ struct CEmitter {
         mappedLine: 0,
         wantedFile: none(),
         wantedLine: 0,
+        stackFile: none(),
+        stackLine: 0,
+        stackMarkedFile: none(),
+        stackMarkedLine: 0,
+        stackPaths: Vector<Vector<u8>>.create(),
         pendingLabel: Vector<u8>.create(),
         paths: Vector<Vector<u8>>.create(),
         unitNames: Vector<Vector<u8>>.create(),
@@ -233,6 +243,23 @@ struct CEmitter {
                 text[start] == '\r')) {
                 start += 1;
             }
+        }
+        var first = start;
+        while (first < text.length && (text[first] == ' ' || text[first] == '\t')) {
+            first += 1;
+        }
+        let directive = first < text.length && text[first] == '#'; // a comment before `#if` would end it as one
+        if (code && !directive && this.stackFile != none() && (this.stackFile as usize) < this.stackPaths.length &&
+            this.stackPaths[this.stackFile as usize].length > 0 &&
+            (this.stackFile != this.stackMarkedFile || this.stackLine != this.stackMarkedLine)) {
+            // The place of the calls that follow, for `ceesafec stack`'s paths (ADR 0455 §2.3); a comment, no code.
+            appendText(mut this.files[k].text, "/*cee:at ")?;
+            appendBytes(mut this.files[k].text, this.stackPaths[this.stackFile as usize].view())?;
+            this.files[k].text.push(':')?;
+            appendDecimal(mut this.files[k].text, this.stackLine as u64)?;
+            appendText(mut this.files[k].text, "*/")?;
+            this.stackMarkedFile = this.stackFile;
+            this.stackMarkedLine = this.stackLine;
         }
         appendBytes(mut this.files[k].text, text[start..])?;
         this.files[k].text.push('\n')?;

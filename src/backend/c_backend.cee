@@ -127,6 +127,13 @@ fn generateC(
     var emitter = CEmitter.create(false);
     emitter.lineDirectives = lineDirectives;
     emitter.stackMarks = o.stackMarks;
+    if (o.stackMarks) {
+        // The paths the report shows (ADR 0455 §2.3); one that would end the comment is not written.
+        for (source in sources.view()) {
+            let path = source.shownPath();
+            emitter.stackPaths.push(if (containsBytes(path, "*/")) Vector<u8>.create() else copyBytes(path)?)?;
+        }
+    }
     emitter.split = split;
     emitter.programName = copyBytes(programName)?;
     emitter.exportsHeader = copyBytes(exportsHeaderName)?;

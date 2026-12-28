@@ -306,8 +306,16 @@ name it. Where it differs from §2, or settles what §2 left open:
     `runToolWith` already goes through `env`, and through its batch file's `cd /d` on Windows (`runToolIn`,
     `src/host/toolchain.cee`). A working directory in `ChildOptions` would make that direct; it is a lib/std change
     of its own. `files` and `paths` are refused: the package is built from disk.
-11. **Not built: the place of each call** (§2.3's `calls at src/app.cee:840`). The C has no CeeSafe line at a call
-    unless it is built with `--line-directives`. A path names each function's own line instead.
+11. **The place of each call** (§2.3's `calls at src/app.cee:840`): not built in 0.95.131, built 2026-12-28 (pull
+    request 122). The C has no CeeSafe line at a call unless it is built with `--line-directives`, so a `stack` build
+    writes one more comment, `/*cee:at <file:line>*/`, on the first C line of each statement whose CeeSafe line
+    changes (`CEmitter.writeLine`, `src/backend/c_emitter.cee`; not on a line that is a preprocessor directive, which
+    a comment before `#` would end). The reader keeps the place of the first call from one function to another
+    (`StackGraph.edge`), a function's first line included for a one-line body (`=> f(n)`). The text form says
+    `calls at …` after the place of each step that calls the next, and the JSON gives `callsAt`. A step has no place
+    when its call is not in its own C: when the C compiler inlined the function that makes it, or in the runtime's C.
+    `tools/stack_check.py` checks the places of a direct call, a `dyn` call and a call through a function value, and
+    the text form's. On ceesafec itself (2026-12-28) `main`'s deepest path names a place at 8 of its first 12 steps.
 
 ### 8.1 What was run (2026-12-27, macOS arm64, Apple clang 21)
 

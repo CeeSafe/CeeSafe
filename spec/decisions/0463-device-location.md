@@ -1,7 +1,8 @@
 # ADR 0463 — Where the device is: a position once, while the app is open, and while it shares in the background
 
-- Status: **Proposed** 2026-12-29, for Marivil's CeeUI port: sending one's location, and sharing it live for a time the
-  user chose. The questions of §6 are the owner's. Nothing is implemented.
+- Status: **Accepted** by the owner 2026-12-29, with §6 answered as recommended, for Marivil's CeeUI port: sending one's
+  location, and sharing it live for a time the user chose. `LocateFor.App` is implemented (§7), not yet run on a device;
+  `Sharing` is not.
 - Scope:
   - `lib/std/window.cee`: `Locator`, `Position`, `LocateFor`; a `Location` variant of `Permission` (ADR 0331 §6.1
     left it for the feature that needs it).
@@ -53,13 +54,14 @@ here.stop();
 3. **`LocateFor`** says how long it is to go on:
    - `App`: while the app is in front. In the background it gives nothing, and it goes on when the app is back.
    - `Sharing(title, text)`: in the background too, screen locked or not. It must be started while the app is in front.
-     On Android `title` and `text` are the words of the notification that stays; a tap on it opens the app. iOS shows its
-     own indicator. An app not packed with `--location-background` gets `Unsupported`.
+     On Android `title` and `text` are the words of the notification that stays; a tap on it opens the app. iOS shows
+     its own indicator. An app not packed with `--location-background` gets `Unsupported`.
 4. **`Locator` is `@noncopy`**, and stops when it is dropped. `next()`, `stop()` and `drop` take no window and may be
    called on any one thread, as `CallAudio`'s are: a program that shares sends from a thread of its own, while no frame
    is drawn. `next()` never waits. It gives the newest position measured since the last call, **not** each one between,
-   and never one the system kept from before the start. It is `Err(Resources)` once the permission has been taken
-   away or location switched off, so a program can say so rather than share a place that no longer changes.
+   and never one the system kept from more than ten seconds before the start (§7). It is `Err(Resources)` once the
+   permission has been taken away or location switched off, so a program can say so rather than share a place that no
+   longer changes.
 5. **How often**: as the device moves by about ten metres, and no more than once a second for `App` or once in five
    seconds for `Sharing`. The numbers are the runtime's, not the program's: they decide the battery's use.
 6. **The packer**: `--location TEXT` writes `NSLocationWhenInUseUsageDescription` and Android's two permissions;
@@ -112,7 +114,7 @@ here.stop();
   through those 15 minutes, and that Android's service keeps the process when the activity is destroyed. The result is
   written here before the rest is built.
 
-## 6. Questions for the owner
+## 6. Questions for the owner (answered 2026-12-29: each as recommended)
 
 1. **One API for once, open and in the background** (§2.3), rather than `App` alone now? Recommended: yes. Marivil needs
    both, and `App` can be implemented and released first.
@@ -123,3 +125,26 @@ here.stop();
 4. **The Android notification's Stop button**: a button in it that ends sharing without opening the app, which `next()`
    then reports? Recommended: yes, as part of `Sharing`. It is not in §2 yet, because the button's word must be the
    program's, in the user's language.
+
+## 7. As implemented: `LocateFor.App` (2026-12-29)
+
+Where it differs from the text above:
+
+- **No dialog kind of its own.** `Locator.start` asks through `Permissions.request` (kind 17) and goes on from `Allowed`
+  and `Limited`. The scope's kind 19 is not used.
+- **`LocateFor` has `App` alone.** `Sharing(title, text)` is added with its implementation, and with the Stop button of
+  §6.4. There is no `stop()`: a locator stops at its drop.
+- **No distance filter for `App`**: a position a second at the most, whether or not the device moved. The first positions
+  are inexact, and a filter of ten metres holds back a more exact one of the same place. §2.5's ten metres are for
+  `Sharing`.
+- **`Off` is told before the permission** on every system: with location switched off a permission given would find
+  nothing, and iOS says "denied" for it.
+- **macOS** needs the app's `NSLocationWhenInUseUsageDescription` too: with none no prompt is shown and no answer comes,
+  so the request is `Resources`.
+- **Android 7 to 11** listen to the satellites' provider and the network's, and keep the more exact, until it is ten
+  seconds old. With the approximate permission only, the network's alone.
+- **The script's item** is `position:LAT,LON,METRES`, with commas, as the other items' numbers are.
+- `accuracy` is -1 where Android gives none.
+- **A position from up to ten seconds before the start is given.** For a device that lies still iOS gave one position,
+  measured 0.26 s before the start, and no other for the next 14 s (seen in the iOS 26 Simulator): with none from before
+  the start, a program waited in vain. `at` tells when it was measured.

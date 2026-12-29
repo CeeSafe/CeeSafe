@@ -152,7 +152,7 @@ parameters are still never broken, and take no trailing comma. None of the recor
 - **A `where` clause after the signature**, as Rust has, which moves the bounds out of the list. It is a change to
   the language for a problem of layout, and `where` has been an ordinary name since ADR 0378.
 - **Nothing.** A writer can shorten some headers today by naming a set of bounds once, since an interface may list
-  the interfaces it needs (ADR 0086 §2.6): `interface Stored: ToJson + FromJson {}`. But each type must then
+  the interfaces it needs (ADR 0086 §2.6), and one bound then stands for several. But each type must then
   implement the new interface, and `Send` and `Share`, which most of the four headers' bounds are, are not
   interfaces and cannot be listed so (N0204).
 

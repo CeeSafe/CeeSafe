@@ -749,6 +749,42 @@ fn configuredTypeIn(c: borrow Checker, t: u32, depth: u32) -> u32 {
     return found;
 }
 
+/// Every such type that `t` is or mentions, each once, in the order `configuredTypeIn` meets them.
+fn configuredTypesIn(c: borrow Checker, t: u32, depth: u32, out: borrow mut Vector<u32>) -> Result<void, AllocError> {
+    if (t == none() || depth > 16) {
+        return Ok();
+    }
+    let own = typeCfgOf(c, t);
+    if (own != none()) {
+        for (seen in out.view()) {
+            if (seen == own) {
+                return Ok();
+            }
+        }
+        return out.push(own);
+    }
+    let info = c.types.info(t);
+    configuredTypesIn(c, info.pointee, depth + 1, out)?;
+    configuredTypesIn(c, info.element, depth + 1, out)?;
+    configuredTypesIn(c, c.types.optionType(t), depth + 1, out)?;
+    if (info.structDef != none()) {
+        let list = c.types.structs[info.structDef as usize].typeArguments;
+        for (k in 0..list.count) {
+            configuredTypesIn(c, c.types.listAt(list, k), depth + 1, out)?;
+        }
+    }
+    if (info.enumDef != none()) {
+        let list = c.types.enums[info.enumDef as usize].typeArguments;
+        for (k in 0..list.count) {
+            configuredTypesIn(c, c.types.listAt(list, k), depth + 1, out)?;
+        }
+    }
+    for (k in 0..info.parameters.count) {
+        configuredTypesIn(c, c.types.listAt(info.parameters, k), depth + 1, out)?;
+    }
+    return configuredTypesIn(c, info.result, depth + 1, out);
+}
+
 /// "imported C type 'name' exists only in builds where 'X' holds", for N0350's messages.
 fn appendConfiguredType(c: borrow Checker, out: borrow mut Vector<u8>, entry: u32) -> Result<void, AllocError> {
     appendText(out, "imported C type ")?;
@@ -836,15 +872,19 @@ fn checkConfiguredDeclaration(
     held: Slice<u8>,
     what: Slice<u8>,
     span: Span,
-) -> Result<void, AllocError> {
-    let entry = configuredTypeIn(c, t, 0);
+) -> Result<bool, AllocError> {
+    var entries = Vector<u32>.create();
+    configuredTypesIn(c, t, 0, mut entries)?;
+    var entry = none();
+    for (candidate in entries.view()) {
+        if (entry == none() && !cfgGives(held, c.typeCfgs[candidate as usize].text.view())?) {
+            entry = candidate;
+        }
+    }
     if (entry == none()) {
-        return Ok();
+        return Ok(false);
     }
     let condition = copyBytes(c.typeCfgs[entry as usize].text.view())?;
-    if (cfgGives(held, condition.view())?) {
-        return Ok();
-    }
     var message = Vector<u8>.create();
     appendConfiguredType(c, mut message, entry)?;
     appendText(mut message, ", and ")?;
@@ -854,7 +894,8 @@ fn checkConfiguredDeclaration(
     appendText(mut message, ")', and a function names it inside 'if (cfg(")?;
     appendCfgArguments(mut message, condition.view())?;
     appendText(mut message, ")) { … }' (ADR 0461 §2.2)")?;
-    return c.error(configuredUse(), span.start, span.end, message);
+    c.error(configuredUse(), span.start, span.end, message)?;
+    return Ok(true);
 }
 
 /// Once every type is resolved (ADR 0461 §2.2): a type only some builds have is named by a declaration only under its
@@ -899,7 +940,7 @@ fn checkConfiguredTypeUses(c: borrow mut Checker) -> Result<void, AllocError> {
             let declared = c.types.fields[field as usize];
             let at = if (declared.end > declared.start && (declared.end as usize) <= c.fileTexts[entry.file as usize]
                 .length) Span { start: declared.start, end: declared.end } else span;
-            checkConfiguredDeclaration(c, declared.typ, held.view(), what.view(), at)?;
+            let _ = checkConfiguredDeclaration(c, declared.typ, held.view(), what.view(), at)?;
         }
     }
     for (k in 0..c.enums.length) {
@@ -921,7 +962,13 @@ fn checkConfiguredTypeUses(c: borrow mut Checker) -> Result<void, AllocError> {
                 var what = copyBytes("the variant '".bytes())?;
                 appendBytes(mut what, c.name(c.types.variants[variant as usize].name))?;
                 appendText(mut what, "'")?;
-                checkConfiguredDeclaration(c, c.types.fields[field as usize].typ, "".bytes(), what.view(), span)?;
+                let _ = checkConfiguredDeclaration(
+                    c,
+                    c.types.fields[field as usize].typ,
+                    "".bytes(),
+                    what.view(),
+                    span,
+                )?;
             }
         }
     }
@@ -950,9 +997,9 @@ fn checkConfiguredTypeUses(c: borrow mut Checker) -> Result<void, AllocError> {
         for (p in c.hir.functions[k].parameters.view()) {
             types.push(c.hir.locals[p as usize].typ)?;
         }
+        // Every type of the signature, and one report for the function: the first that its condition does not give.
         for (t in types.view()) {
-            if (configuredTypeIn(c, t, 0) != none()) {
-                checkConfiguredDeclaration(c, t, held.view(), what.view(), span)?;
+            if (checkConfiguredDeclaration(c, t, held.view(), what.view(), span)?) {
                 break;
             }
         }
@@ -975,7 +1022,7 @@ fn checkConfiguredTypeUses(c: borrow mut Checker) -> Result<void, AllocError> {
         var what = copyBytes("'".bytes())?;
         appendBytes(mut what, c.name(id.symbol))?;
         appendText(mut what, "'")?;
-        checkConfiguredDeclaration(c, s.typ, held.view(), what.view(), Span { start: id.start, end: id.end })?;
+        let _ = checkConfiguredDeclaration(c, s.typ, held.view(), what.view(), Span { start: id.start, end: id.end })?;
     }
     for (k in 0..c.constants.length) {
         let entry = c.constants[k];
@@ -989,7 +1036,13 @@ fn checkConfiguredTypeUses(c: borrow mut Checker) -> Result<void, AllocError> {
         var what = copyBytes("the constant '".bytes())?;
         appendBytes(mut what, c.name(id.symbol))?;
         appendText(mut what, "'")?;
-        checkConfiguredDeclaration(c, constant.typ, held.view(), what.view(), Span { start: id.start, end: id.end })?;
+        let _ = checkConfiguredDeclaration(
+            c,
+            constant.typ,
+            held.view(),
+            what.view(),
+            Span { start: id.start, end: id.end },
+        )?;
     }
     return Ok();
 }

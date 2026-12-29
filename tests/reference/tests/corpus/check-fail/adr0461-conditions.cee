@@ -1,8 +1,8 @@
 // ADR 0461: what conditions on C items refuse. A constant or a type under `@cfg` is used where its condition holds
 // (N0350): in no other constant's value, array length or static's initialiser, and a type in no declaration that
-// every build has and as no type argument. One C name has two declarations only when no build has both (N0201). A
-// processor or a C library is named by its condition, not by a compiler's macro (N0292). A tag C reserves is an
-// imported type's to have, not a `@repr(C)` struct's.
+// every build has and as no type argument, written or inferred. One C name has two declarations only when no build
+// has both (N0201). A processor or a C library is named by its condition, not by a compiler's macro (N0292). A tag C
+// reserves is an imported type's to have, not a `@repr(C)` struct's.
 @header("adr0461-conditions.h")
 extern "C" {
     @cfg("HAVE_EXTRA")
@@ -15,6 +15,12 @@ extern "C" {
     }
     @cfg("HAVE_EXTRA")
     enum extra_op: u32;
+    @cfg("HAVE_EXTRA")
+    const EXTRA_COUNT: usize = 4;
+    @cfg("OTHER")
+    struct other_event {
+        events: u32;
+    }
     struct _RESERVED_TAG;
 
     struct holder {
@@ -32,6 +38,10 @@ extern "C" {
     fn elsewhere(out: *mut extra_event) -> i32; // error[N0350]
     @cfg("HAVE_EXTRA", "OTHER")
     fn both(out: *mut extra_event) -> extra_op;
+    @cfg("HAVE_EXTRA") // each type of a signature: the second is under another condition
+    fn mixed(first: *mut extra_event, second: *mut other_event) -> i32; // error[N0350]
+    @cfg("HAVE_EXTRA", "OTHER")
+    fn mixedBoth(first: *mut extra_event, second: *mut other_event) -> i32;
     static plain: *mut extra_event; // error[N0350]
     @cfg("HAVE_EXTRA")
     static fine: *mut extra_event;
@@ -123,6 +133,10 @@ fn main() -> i32 {
         let wrapped = Wrapper<*mut extra_event> { value: inside }; // error[N0350]
         let same = identity(inside); // error[N0350]
         let ops = [1 as extra_op; 4];
+        let sized = [0u8; EXTRA_COUNT]; // error[N0350]
+        let boxed = Box.create(1 as extra_op)!; // error[N0350]
+        let boxedEvent = Box.create(inside)!; // error[N0350]
+        let worker = Thread.spawn(move () => 1 as extra_op)!; // error[N0350]
         let maybe: (*mut extra_event)? = null;
         let more = unsafe { both(inside) }; // error[N0350]
         if (cfg("OTHER")) {

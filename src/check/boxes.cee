@@ -247,6 +247,11 @@ fn checkBoxCreate(
     }
     values.push(value)?;
     ensurePlaced(c, valueType, 0);
+    {
+        // The contents are a type argument, written or not (ADR 0461 §2.2).
+        let contents = [valueType];
+        refuseConfiguredArguments(c, contents[..], c.front.ast.exprSpans[valueSyntax as usize])?;
+    }
     let box = boxOf(c, valueType, allocator)?;
     let allocError = usedAllocError(c);
     let result = resultOf(c, box, allocError)?;

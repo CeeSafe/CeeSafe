@@ -18,6 +18,8 @@ The style, briefly:
   element per line, with a trailing comma;
 - a line that is too long is broken at the outermost place that helps: an expression body, then a list, then an
   initialiser, then an operator;
+- a declaration's type parameters are broken last, one per line between `<` and `>` on lines of their own, when
+  its header fits in no other way; a comma may follow the last one, as in any list;
 - `} else {` on one line, and the blocks of an `if`/`else` chain are broken together;
 - trailing comments on consecutive lines are aligned.
 

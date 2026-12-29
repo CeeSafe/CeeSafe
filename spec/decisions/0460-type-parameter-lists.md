@@ -1,16 +1,18 @@
 # ADR 0460 — Type parameter lists: a trailing comma, and `fmt` breaks a list that does not fit
 
-- Status: **Proposed**, 2026-12-29. The owner asked for the recorded gaps to be fixed ("We need to fix bugs/gaps
-  found in CeeSafe") and picked this one to be written next ("Type parameter lists"). Nothing is built.
+- Status: **Accepted**, 2026-12-29 ("Build it as drafted", with §6's four questions as recommended), and built: §8
+  says where the build differs from the draft. The owner asked for the recorded gaps to be fixed ("We need to fix
+  bugs/gaps found in CeeSafe") and picked this one to be written next ("Type parameter lists").
 - It comes from CeeSafe/laravel's `CEESAFE_GAPS.md`: "A list of type parameters can't span lines: `fn f<\n A,\n B,\n>(`
   and `impl<\n ...\n> I for T` are N0100, and `ceesafec fmt` doesn't wrap one, so a header with three or four bounded
   parameters is one long line."
 - §1's findings are mine: ceesafec built from main `3ee202b7` (0.95.134 with the changes of 2026-12-29), Linux x64.
-- **Recommended:** the grammar takes a comma after the last type parameter, as it does after the last parameter, and
+- **Decided:** the grammar takes a comma after the last type parameter, as it does after the last parameter, and
   `ceesafec fmt` breaks a type parameter list, one parameter to a line, when its line fits in no other way. No file
   that is formatted today changes unless it has such a line (§2.3).
 - Scope:
-  - `spec/grammar.md` §2, one `','?` in `TypeParams`, and the book's Appendix H, which holds the same rule;
+  - `spec/grammar.md` §2, one `','?` in `TypeParams`, and the book's Appendix H and type-system.md §20.1, which hold
+    the same rule;
   - `spec/formatting.md` §3.3 (which lists are broken) and §3.4 (the order);
   - the parser (`parseTypeParameters`, `src/syntax/parser.cee`);
   - the formatter (`fmtWalkTypeParameters`, `src/formatting/formatter.cee`);
@@ -57,8 +59,9 @@ So a writer cannot shorten such a header: the break they write is undone, and th
 ### 1.2 How often
 
 Among the packages read for this (CeeSafe's own `src` and `lib`, the editor, CeeUI, ceessh, httpclient, mailserver,
-CeeDocker, the AWS, MySQL and Redis clients, CeeUsb, CeeSafe.Web, CosmoStore and Laravel), four headers are past 120
-columns because of their type parameters, all in Laravel:
+CeeDocker, the AWS, MySQL and Redis clients, CeeUsb, CeeSafe.Web, CosmoStore and Laravel), four headers stay past 120
+columns after `fmt` because of their type parameters, all in Laravel (§8 has how this was counted again with the
+build):
 
 | Where | Columns |
 |---|---|
@@ -167,7 +170,7 @@ parameters are still never broken, and take no trailing comma. None of the recor
   refuses the comma too. No line of `src` needs it today. One that comes to need it is kept under 120 columns until
   the seed is a version that takes it.
 
-## 6. Recommendation and questions
+## 6. Recommendation and questions (answered 2026-12-29: as recommended)
 
 **Build §2 as written.** Questions for the owner:
 
@@ -186,3 +189,29 @@ parameters are still never broken, and take no trailing comma. None of the recor
 
 §3's, each with its expected output written by hand. The parse-pass and formatting tests fail on main today (N0100,
 and a list joined or left long); the parse-fail test passes before and after.
+
+## 8. As built (2026-12-29)
+
+§2 is built as written: the parser takes the comma (`parseTypeParameters`, `src/syntax/parser.cee`), and the
+formatter makes a declaration's type parameters a list with its own, last, priority (`fmtWalkTypeParameters` and
+`priorityTypeParameters`, `src/formatting/formatter.cee`). Where the build differs from the draft, or adds to it:
+
+1. **One reviewed snapshot changed**, where §3 said that the formatter's other tests give what they gave.
+   `tests/formatting/region-bounds.cee` has a list its author broke, `struct Parser<region scratch,` and
+   `region input: scratch> {` on the next line. `fmt` joined it; by question 4 it is now kept, laid out as a block
+   with its comma. No other file of `tests/formatting` formats differently.
+2. **An author's broken list keeps the author's lines**, as §3.3 says of every list: `A, B,` written on one line of
+   a broken list stays one line. A list that `fmt` breaks has one parameter to a line. A comment inside a list
+   breaks it, as in any list.
+3. **The editors' grammar check does not read `parse-pass`** (`tools/tree_sitter_check.py` parses `src`, `lib` and
+   the corpus programs that compile), so §3's last point is held by a program instead:
+   `run-pass/adr0460-type-parameter-lists.cee`, which also shows that the lists mean what they meant, natively and
+   in the interpreter.
+4. **`<A, B,,>` is in the parse-fail test too**: one comma, not any number.
+5. **§1.2, counted again.** Each `.cee` file of the thirteen packages (2,112 files) was formatted by the compiler
+   before the change and by the one after it. The results are the same text for all but three files, Laravel's
+   `src/feature.cee`, `src/event.cee` and `src/application.cee`, where the four headers of §1.2 and nothing else
+   change. Five more headers with type parameters are past 120 columns as they are written (two in httpclient's
+   tests, one each in the MySQL client's, CeeSafe.Web's and Laravel's): their files are not formatted, and `fmt`
+   shortens each by its parameter list, before and after. Of CeeSafe's own `src`, `lib`, `benchmarks`,
+   `integrations`, `book` and `tests`, only the snapshot of point 1 and this ADR's new tests format differently.

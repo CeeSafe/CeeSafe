@@ -4146,8 +4146,8 @@ struct Parser {
         };
     }
 
-    /// `'<' T (':' Bound ('+' Bound)*)? (',' …)* '>'` after a declaration's name (§20.1, §21). All the parameters,
-    /// region ones included, in order.
+    /// `'<' T (':' Bound ('+' Bound)*)? (',' …)* ','? '>'` after a declaration's name (§20.1, §21). All the
+    /// parameters, region ones included, in order.
     fn parseTypeParameters(borrow mut this) -> Result<Range, AllocError> {
         if (!this.eat(TokenKind.Less)) {
             return Ok(emptyRange());
@@ -4200,7 +4200,8 @@ struct Parser {
             if (!isRegion) {
                 afterTypeParameter = true;
             }
-            if (!this.eat(TokenKind.Comma)) {
+            // A comma may follow the last parameter, as in a parameter list (ADR 0460 §2.1).
+            if (!this.eat(TokenKind.Comma) || this.at(TokenKind.Greater)) {
                 break;
             }
         }

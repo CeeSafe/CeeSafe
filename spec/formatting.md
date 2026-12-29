@@ -91,10 +91,21 @@ author, or by §3.4) is laid out as a block:
   the others follow the element before them after `, `; a list broken by §3.4 has one element per line;
 - the closing delimiter starts its own line at the opening line's indentation;
 - the last element is followed by a comma, where the grammar allows one (grammar.md §2: parameters, arguments, struct
-  field initialisers, array elements, attribute arguments, enum variants, and the arms of a match expression, except
-  an arm whose value is a block). The commas between the arms of a match statement are left as written. Type
-  parameters, generic arguments, closure parameters and function-type parameters are never broken. An interface
+  field initialisers, array elements, attribute arguments, enum variants, type parameters, and the arms of a match
+  expression, except an arm whose value is a block). The commas between the arms of a match statement are left as
+  written. Generic arguments, closure parameters and function-type parameters are never broken. An interface
   method's parameters are broken as a function's are (since 0.65.1; before, they never were).
+- a declaration's type parameters are such a list (ADR 0460): `<` ends its line and `>` starts one, followed by what
+  followed it. On one line the list has no trailing comma. Before, the list was never broken, and an author's break
+  in it was joined.
+
+```ceesafe
+impl<
+    S: RequestScope + Any,
+    F: Flag<S> + Send + Share,
+    H: Handler<AppState> + Send + Share,
+> Handler<AppState> for FeatureRoute<S, F, H> {
+```
 
 ```ceesafe
 let bodies = [
@@ -121,7 +132,10 @@ outermost:
 5. an `if` expression whose then-value is not a block: before each `else` of its chain at once, every `else` one
    level in (an `else if` chain is indented once, not once per `if`);
 6. a binary expression: after its operator, with the right operand indented one level;
-7. a chain of member calls: before a `.`, indented one level.
+7. a chain of member calls: before a `.`, indented one level;
+8. a declaration's type parameters (§3.3; ADR 0460). They are last, so a header's parameter list breaks before its
+   type parameters do, and they break only on a line that nothing else shortens enough: an `impl` header, or a
+   function whose name and type parameters alone do not fit.
 
 ```ceesafe
 @header(

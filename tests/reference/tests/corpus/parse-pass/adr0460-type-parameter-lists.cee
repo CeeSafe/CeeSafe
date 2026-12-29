@@ -1,0 +1,51 @@
+// ADR 0460 §2.1: a comma may follow the last type parameter, in every declaration that has a list, on one line or
+// on several. Region and const parameters are parameters of the same list. The comma means nothing: the tree is the
+// one the list has without it.
+interface Named {
+    fn name(borrow this) -> StringView;
+}
+
+fn one<T,>(value: T) -> T => value;
+
+fn both<
+    A: Named,
+    B: Named,
+>(a: borrow A, b: borrow B) -> usize => a.name().length + b.name().length;
+
+fn pick<region a, region b: a,>(x: StringView<a>, y: StringView<b>) -> StringView<a> => x;
+
+struct Pair<
+    A,
+    B,
+> {
+    first: A;
+    second: B;
+}
+
+struct Buffer<T, const N: usize,> {
+    items: [T; N];
+}
+
+enum Either<A, B,> {
+    Left(A),
+    Right(B),
+}
+
+interface Maker<T,> {
+    fn make<
+        U,
+    >(borrow this, from: U) -> T;
+}
+
+impl<
+    A: Named,
+    B: Named,
+> Named for Pair<A, B> {
+    fn name(borrow this) -> StringView => this.first.name();
+}
+
+impl<A, B,> Pair<A, B> {
+    fn swap<region r, C,>(borrow this, label: StringView<r>, other: C) -> C => other;
+}
+
+fn main() {}

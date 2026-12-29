@@ -1,0 +1,78 @@
+// ADR 0460: a type parameter list with a comma after its last parameter, on one line and broken, is the list it is
+// without the comma. The editors' grammar parses this file too (tools/tree_sitter_check.py).
+// expect-stdout: left right
+// expect-stdout: 9
+// expect-stdout: 3
+// expect-stdout: 7
+interface Named {
+    fn name(borrow this) -> StringView;
+}
+
+struct Left {}
+
+struct Right {}
+
+impl Named for Left {
+    fn name(borrow this) -> StringView => "left";
+}
+
+impl Named for Right {
+    fn name(borrow this) -> StringView => "right";
+}
+
+struct Pair<
+    A: Named,
+    B: Named,
+> {
+    first: A;
+    second: B;
+}
+
+impl<
+    A: Named,
+    B: Named,
+> Named for Pair<A, B> {
+    fn name(borrow this) -> StringView => this.first.name();
+}
+
+impl<A: Named, B: Named,> Pair<A, B> {
+    fn lengths(borrow this) -> usize => this.first.name().length + this.second.name().length;
+}
+
+enum Either<A, B,> {
+    One(A),
+    Other(B),
+}
+
+interface Measure<T,> {
+    fn measure<
+        U: Named,
+    >(borrow this, value: T, other: borrow U) -> usize;
+}
+
+struct Adder {}
+
+impl Measure<usize> for Adder {
+    fn measure<U: Named,>(borrow this, value: usize, other: borrow U) -> usize => value + other.name().length;
+}
+
+fn count<T, const N: usize,>(items: borrow [T; N]) -> usize => N;
+
+fn main() {
+    let pair = Pair { first: Left {}, second: Right {} };
+    let first = pair.name();
+    let second = pair.second.name();
+    Console.writeLine($"{first} {second}");
+    let lengths = pair.lengths();
+    Console.writeLine($"{lengths}");
+    let numbers = [1u8, 2u8, 3u8];
+    let counted = count(borrow numbers);
+    Console.writeLine($"{counted}");
+    let either: Either<usize, bool> = Either.One(2);
+    let two = match (either) {
+        Either.One(n) => n,
+        Either.Other(_) => 0,
+    };
+    let seven = Adder {}.measure(two, borrow Right {});
+    Console.writeLine($"{seven}");
+}

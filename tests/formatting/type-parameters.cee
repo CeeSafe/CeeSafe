@@ -1,0 +1,78 @@
+// Type parameter lists (formatting.md §3.3 and §3.4, ADR 0460).
+interface Named {
+    fn name(borrow this) -> StringView;
+}
+interface Counted {
+    fn count(borrow this) -> usize;
+}
+interface Labelled {
+    fn label(borrow this) -> StringView;
+}
+
+// On one line a list has no trailing comma.
+struct Pair<A, B,> {
+    first: A;
+    second: B;
+}
+enum Either<A, B  ,> {
+    Left(A),
+    Right(B),
+}
+fn one<T,>(value: T) -> T => value;
+
+// An author's broken list is kept, and takes the comma.
+struct Kept<
+    A,
+    B
+> {
+    first: A;
+    second: B;
+}
+fn keptToo<A: Named,
+    B: Named>(a: borrow A, b: borrow B) -> usize => a.name().length + b.name().length;
+// A comment in a list breaks it.
+struct Noted<A, // the first
+    B> {
+    first: A;
+    second: B;
+}
+
+// The parameter list breaks first, and the type parameters then fit.
+fn describeAllOfThem<First: Named + Counted, Second: Named + Counted>(first: borrow First, second: borrow Second, third: usize) -> usize {
+    return first.count() + second.count() + third;
+}
+
+// A header that fits is left as it is.
+fn describe<First: Named + Counted + Labelled, Second: Named + Counted>(first: borrow First, second: borrow Second) {}
+
+// Nothing else is left to break.
+fn describeEveryOneOfTheseValues<First: Named + Counted + Labelled, Second: Named + Counted + Labelled, Third: Named>() -> usize {
+    return 0;
+}
+
+// Both lists break.
+fn describeEveryOneOfTheseValuesToo<First: Named + Counted + Labelled, Second: Named + Counted + Labelled, Third: Named + Counted + Labelled>(first: borrow First, second: borrow Second, third: borrow Third) -> usize {
+    return first.count() + second.count() + third.count();
+}
+
+struct Holder<First, Second, Third> {
+    first: First;
+    second: Second;
+    third: Third;
+}
+
+// An impl has no parameter list: its type parameters are all that can break.
+impl<First: Named + Counted + Labelled, Second: Named + Counted + Labelled, Third: Named + Counted + Labelled> Named for Holder<First, Second, Third> {
+    fn name(borrow this) -> StringView => this.first.name();
+}
+impl<First: Named + Counted + Labelled, Second: Named + Counted + Labelled, Third: Named + Counted + Labelled> Holder<First, Second, Third> {
+    fn total(borrow this) -> usize => this.first.count() + this.second.count() + this.third.count();
+    // A method's list, with a region and a const parameter.
+    fn describeWithEveryKindOfParameter<region scratch, region input: scratch, Value: Named + Counted + Labelled, const N: usize>() {}
+}
+
+interface Describer<Subject: Named + Counted + Labelled, Second: Named + Counted + Labelled, Third: Named + Counted + Labelled> {
+    fn describeWith<Helper: Named + Counted + Labelled, Other: Named + Counted + Labelled, Last: Named + Counted + Labelled>();
+}
+
+fn main() {}

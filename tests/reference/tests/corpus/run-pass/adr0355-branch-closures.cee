@@ -1,0 +1,67 @@
+// A closure literal's environment, and the one a function's name gets when it is lent as a `borrow fn`, ends with the
+// block the literal is written in (type-system.md §36.2), so that `let f = (v) => …;` keeps it. A branch written
+// without braces, `if (c) one else two` or a `match` arm `P => one`, is no block: lowering gave it a scope of its
+// own, and the closure could not be the branch's value (N0243, CeeUI's finding R13). Its block is the one around the
+// `if` or `match` now. (ADR 0355 is where a branch's temporaries got the statement's life.)
+
+fn one(v: i32) -> i32 => v + 1;
+
+fn two(v: i32) -> i32 => v + 2;
+
+fn run(f: borrow fn(i32) -> i32) -> i32 => f(1);
+
+fn twice(f: borrow mut fn(i32)) {
+    f(1);
+    f(2);
+}
+
+struct Held<region r> {
+    step: borrow(r) fn(i32) -> i32;
+}
+
+fn hold<region r>(step: borrow(r) fn(i32) -> i32) -> Held<r> => Held { step: step };
+
+enum Kind {
+    First,
+    Second,
+    Third,
+}
+
+fn pick(kind: Kind, k: i32) -> i32 => run(match (kind) {
+    Kind.First => one,
+    Kind.Second => (v) => v + k,
+    Kind.Third => two,
+});
+
+fn main() {
+    let k = 5;
+    for (strong in [true, false]) {
+        // A function's name, in an argument and in a statement of its own.
+        Console.writeLine(run(if (strong) one else two));
+        // Closures that capture, as an argument.
+        Console.writeLine(run(if (strong) (v) => v + k else (v) => v * k));
+        // Kept in a local to the end of the block.
+        let chosen: borrow fn(i32) -> i32 = if (strong) (v) => v + 10 * k else two;
+        Console.writeLine(chosen(1) + chosen(2));
+        // A value that holds the borrow.
+        let held = if (strong) hold(one) else hold(two);
+        Console.writeLine(held.step(40));
+        // A closure that changes what it captured.
+        var sum = 0;
+        twice(if (strong) (v) => { sum += v; } else (v) => { sum -= v; });
+        Console.writeLine(sum);
+    }
+    Console.writeLine(pick(Kind.First, k) + pick(Kind.Second, k) * 10 + pick(Kind.Third, k) * 100);
+}
+
+// expect-stdout: 2
+// expect-stdout: 6
+// expect-stdout: 103
+// expect-stdout: 41
+// expect-stdout: 3
+// expect-stdout: 3
+// expect-stdout: 5
+// expect-stdout: 7
+// expect-stdout: 42
+// expect-stdout: -3
+// expect-stdout: 362

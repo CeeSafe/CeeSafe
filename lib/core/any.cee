@@ -23,8 +23,10 @@ public struct TypeId {
 /// `Box<dyn Any>`, `borrow dyn Any` and `Box<dyn Any + Send + Share>` hold a value of any such type, and `Downcast`
 /// gets it back, checked.
 public interface Any {
-    /// The id of the value's own type: through `dyn Any`, the type the value had before it became one.
+    /// The id of the value's own type: through `dyn Any`, the type the value had before it became one. It has no
+    /// effects (§32.5), so async code may ask a `dyn Any` its type, and `Downcast` may be used there.
     @neverPanics
+    @effects()
     fn typeId(borrow this) -> TypeId;
 }
 

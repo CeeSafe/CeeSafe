@@ -278,6 +278,15 @@ fn defaultValueOf(c: borrow mut Checker, function: u32, parameter: u32, typ: u32
     return Ok(value);
 }
 
+/// A default's value where a call takes it: the folded value at the call (as a named constant's is at its use,
+/// namedConstantValue), since the value was made where the parameter is declared, which may be another file. What
+/// lowering makes of it for the call (a statement, a loop's poll, a trap's site) is then placed in the caller's file.
+fn defaultValueAt(c: borrow mut Checker, value: u32, span: Span) -> Result<u32, AllocError> {
+    let node = c.hir.exprs[value as usize];
+    let typ = c.hir.exprTypes[value as usize];
+    return c.expr(node, typ, span.start, span.end);
+}
+
 /// The type environment a default of `function` is checked in: the function's own, and when the default is its
 /// interface's (an impl's method, or a body it inherits), the interface's parameters as the implementation gives them,
 /// as the signature check maps them (implementFor).

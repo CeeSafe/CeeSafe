@@ -1,0 +1,79 @@
+// `Any.typeId` has no effects (type-system.md §43.3), so async code asks a `dyn Any` its type and takes it back with
+// `Downcast`: an event kept as a `Box<dyn Any + Send + Share>` is handed to each listener as its own type from an
+// async fn. Without `@effects()` on the interface's method every one of these calls was N0295 ("an interface method
+// without @effects, which may do anything").
+
+struct Created {
+    id: u32;
+}
+
+struct Removed {
+    id: u32;
+    reason: u32;
+}
+
+async fn describe(event: borrow dyn Any) -> u32 {
+    if (Downcast.is<Created>(event)) {
+        return match (Downcast.to<Created>(event)) {
+            Some(c) => c.id,
+            null => 0,
+        };
+    }
+    return match (Downcast.to<Removed>(event)) {
+        Some(r) => r.id + r.reason,
+        null => 0,
+    };
+}
+
+async fn rename(event: borrow mut dyn Any, id: u32) -> bool {
+    match (Downcast.toMut<Created>(event)) {
+        Some(c) => {
+            c.id = id;
+            return true;
+        }
+        null => { return false; }
+    }
+}
+
+async fn sameType(a: borrow dyn Any, b: borrow dyn Any) -> bool => a.typeId() == b.typeId();
+
+async fn unbox(event: Box<dyn Any>) -> u32 => match (Downcast.box<Removed>(event)) {
+    Ok(r) => r.reason,
+    Err(_) => 0,
+};
+
+async fn work() -> Result<[u32; 8], AllocError> {
+    var created = Created { id: 7 };
+    let removed = Removed { id: 30, reason: 12 };
+    let first = await describe(created);
+    let second = await describe(removed);
+    let third = await describe(5u8);
+    let renamed = await rename(mut created, 9);
+    let same = await sameType(created, created);
+    let other = await sameType(created, removed);
+    let boxed: Box<dyn Any> = Box.create(Removed { id: 1, reason: 4 })?;
+    let reason = await unbox(boxed);
+    return Ok(
+        [first, second, third, if (renamed) 1 else 0, created.id, if (same) 1 else 0, if (other) 1 else 0, reason],
+    );
+}
+
+fn main() -> i32 {
+    let found = match (Async.run(work())) {
+        Ok(f) => f,
+        Err(_) => { return 1; }
+    };
+    for (value in found) {
+        Console.writeLine(value);
+    }
+    return 0;
+}
+
+// expect-stdout: 7
+// expect-stdout: 42
+// expect-stdout: 0
+// expect-stdout: 1
+// expect-stdout: 9
+// expect-stdout: 1
+// expect-stdout: 0
+// expect-stdout: 4

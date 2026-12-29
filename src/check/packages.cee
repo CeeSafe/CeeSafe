@@ -1279,10 +1279,34 @@ fn isHarnessLibraryName(name: Slice<u8>) -> bool =>
     sameText(name, "TestRun") || sameText(name, "Process") || sameText(name, "Console") || sameText(name, "Async") ||
         sameText(name, "AsyncError");
 
-/// Whether the function being checked is the test harness's, in a `ceesafec test` build (ADR 0049 §3.4).
-fn inTestHarness(c: borrow Checker) -> bool =>
-    !sameText(c.entryName.view(), "main") && c.function != none() &&
-        isHarnessFunction(c.name(c.hir.functions[c.function as usize].name), c.entryName.view());
+/// Whether the function being checked is the test harness's, in a `ceesafec test` build (ADR 0049 §3.4): one with a
+/// harness function's name, in the generated file. A function of the package's own named `ceesafeTest…` is not.
+fn inTestHarness(c: borrow Checker) -> bool {
+    if (sameText(c.entryName.view(), "main") || c.function == none()) {
+        return false;
+    }
+    let function = borrow c.hir.functions[c.function as usize];
+    return isHarnessFunction(c.name(function.name), c.entryName.view()) &&
+        isHarnessPath(c.filePaths[function.file as usize].view());
+}
+
+/// The generated harness's path: `harness.cee` in a directory `ceesafe-test` (`out/ceesafe-test/harness.cee` on disk,
+/// `ceesafe-test/harness.cee` in a tool's compilation; src/host/test_runner.cee, src/tooling/mcp_server.cee).
+fn isHarnessPath(path: Slice<u8>) -> bool {
+    let tail = "ceesafe-test/harness.cee".bytes();
+    if (path.length < tail.length) {
+        return false;
+    }
+    let end = path[path.length - tail.length..];
+    for (k in 0..tail.length) {
+        let same = end[k] == tail[k] || (tail[k] == '/' && end[k] == '\\');
+        if (!same) {
+            return false;
+        }
+    }
+    return path.length == tail.length || path[path.length - tail.length - 1] == '/' ||
+        path[path.length - tail.length - 1] == '\\';
+}
 
 /// The item a name means in the current file (Item, §2): the file's own private item (ADR 0230); in a test file, the
 /// test scope's (ADR 0382); the package's own;

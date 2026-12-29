@@ -262,9 +262,11 @@ r"""Package tests for system libraries in the manifest (ADR 0047), on a copy of 
     changed, made something that is not text (N0361), removed (N0362) and put back, is seen by the next check of its
     dependent; the record holds its SHA-256, which Python computes.
 60. harness-names (tooling.md §10.3): a library with a `TestRun`, a `Process`, a `Console` and an `AsyncError` of its
-    own, the names the generated harness uses for lib's: `test` builds, natively and with `--interp`, three tests
+    own, the names the generated harness uses for lib's: `test` builds, natively and with `--interp`, four tests
     pass and the one that returns the package's own `AsyncError` fails as `returned Err` (0.95.134 gave N0200 in
-    `out/ceesafe-test/harness.cee` for each, naming no item of the package).
+    `out/ceesafe-test/harness.cee` for each, naming no item of the package). A test that returns the built-in
+    `IoError` still fails with the error's own message, and a test named `ceesafeTest…`, as the harness's functions
+    are, still means the package's `TestRun`.
 61. apple-double (tooling.md §4.1): `._main.cee` and `._more.cee`, as macOS writes them into an archive, beside a
     package's sources and in a directory under them: `check`, `fmt --check` and `build` do not read them, and the
     program runs (0.95.134 read each as a source: N0001 at its first byte).
@@ -668,7 +670,8 @@ def harness_names(compiler, work, problems):
     """60. A package whose own items have the names the test harness uses for lib's (tooling.md §10.3)."""
     root = os.path.join(work, "harness-names")
     shutil.copytree(os.path.join(ROOT, "tests", "packages", "harness-names"), root)
-    wanted = {"startsEmpty": "passed", "hasAScreen": "passed", "arrivesOnTime": "passed", "arrivesLate": "failed"}
+    wanted = {"startsEmpty": "passed", "hasAScreen": "passed", "arrivesOnTime": "passed", "arrivesLate": "failed",
+              "readsNothing": "failed", "ceesafeTestOwnRun": "passed"}
     for form in ([], ["--interp"]):
         label = "test " + " ".join(form) if form else "test"
         p = run([compiler, "test", "--format", "json"] + form, root)
@@ -676,6 +679,7 @@ def harness_names(compiler, work, problems):
             tests = json.loads(p.stdout)["tests"]
             found = {t["name"]: t["outcome"] for t in tests}
             late = next((t.get("message", "") for t in tests if t["name"] == "arrivesLate"), "")
+            nothing = next((t.get("message", "") for t in tests if t["name"] == "readsNothing"), "")
         except (ValueError, KeyError, TypeError):
             problems.append(f"harness-names: {label} printed no report: {p.returncode} {(p.stdout + p.stderr)[-600:]}")
             continue
@@ -683,6 +687,8 @@ def harness_names(compiler, work, problems):
             problems.append(f"harness-names: {label} expected {wanted}: {p.returncode} {found}")
         if "returned Err" not in late:
             problems.append(f"harness-names: {label}: arrivesLate's message is {late!r}")
+        if not nothing or "returned Err" in nothing:  # the built-in IoError's own message, the system's words
+            problems.append(f"harness-names: {label}: readsNothing's message is {nothing!r}")
 
 
 def apple_double(compiler, work, problems):

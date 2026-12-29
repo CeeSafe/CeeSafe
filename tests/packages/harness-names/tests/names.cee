@@ -1,5 +1,6 @@
-// One test of each kind the harness dispatches: no result, lib's TestFailure, and the package's own error enum, whose
-// name is one the harness uses for lib's.
+// One test of each kind the harness dispatches: no result, lib's TestFailure, the built-in IoError, and the package's
+// own error enum, whose name is one the harness uses for lib's. The last has a harness function's kind of name and
+// is the package's own all the same: its `TestRun` is the package's.
 
 @test
 fn startsEmpty() {
@@ -18,3 +19,12 @@ fn arrivesOnTime() -> Result<void, AsyncError> => arrive(0);
 
 @test
 fn arrivesLate() -> Result<void, AsyncError> => arrive(3);
+
+@test
+fn readsNothing() -> Result<void, IoError> => Err(IoError.NotFound);
+
+@test
+fn ceesafeTestOwnRun() {
+    let own = TestRun { count: 2 };
+    assert(own.count + fresh().count == 2);
+}

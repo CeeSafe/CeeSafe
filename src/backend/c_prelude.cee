@@ -89,6 +89,36 @@ fn lastNonSpace(line: Slice<u8>) -> u8 {
     return 0;
 }
 
+/// The last byte of a line's code that is not a space, or 0: the line without the comment that ends it, as in
+/// `typedef struct { … } ceeDR_…; /* dyn Reader */`, whose last byte is the `;`.
+fn lastCodeByte(line: Slice<u8>) -> u8 {
+    var end = line.length;
+    loop {
+        while (end > 0 && isLineSpace(line[end - 1])) {
+            end -= 1;
+        }
+        if (end < 4 || line[end - 2] != '*' || line[end - 1] != '/') {
+            break;
+        }
+        // The comment's start: the last `/*` before its end.
+        var start = end - 2;
+        var found = false;
+        while (start >= 2 && !found) {
+            if (line[start - 2] == '/' && line[start - 1] == '*') {
+                found = true;
+                start -= 2;
+            } else {
+                start -= 1;
+            }
+        }
+        if (!found) {
+            break;
+        }
+        end = start;
+    }
+    return if (end > 0) line[end - 1] else 0;
+}
+
 /// The end of the line starting at `at` (its newline, or the text's end).
 fn lineEnd(text: Slice<u8>, at: usize) -> usize {
     var i = at;
@@ -152,7 +182,9 @@ fn preludeItems(text: Slice<u8>) -> Result<Vector<PreludeItem>, AllocError> {
             depth += braceBalance(l);
             stop = e;
             position = if (e < text.length) e + 1 else e;
-            let last = lastNonSpace(l);
+            // A comment after the `;` does not carry the item on into the next declaration: a `dyn` reference's
+            // typedef ends in one, and joined to the next line it defined that line's name and not its own.
+            let last = lastCodeByte(l);
             if (depth == 0 && (last == ';' || last == '}')) {
                 break;
             }
@@ -192,7 +224,16 @@ fn preludeDefinitions(item: Slice<u8>, out: borrow mut Vector<Range>) -> Result<
             if (previous.count > 0) {
                 let p = rangeText(first, previous);
                 if (sameBytes(p, "struct".bytes()) || sameBytes(p, "union".bytes()) || sameBytes(p, "enum".bytes())) {
-                    out.push(r)?;
+                    // `struct { void *data; … }` has no tag: what follows its brace is a member's type.
+                    var hasTag = true;
+                    for (i in ((previous.start + previous.count) as usize)..(r.start as usize)) {
+                        if (!isLineSpace(first[i])) {
+                            hasTag = false;
+                        }
+                    }
+                    if (hasTag) {
+                        out.push(r)?;
+                    }
                     break;
                 }
             }

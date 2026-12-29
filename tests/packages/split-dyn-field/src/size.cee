@@ -1,0 +1,3 @@
+// Uses `Doc` and no field of it that is a `dyn` value.
+
+fn sizeOf(d: borrow Doc) -> usize => d.size;

@@ -243,6 +243,7 @@ For logs and hashing; `==` is the comparison.
 ```ceesafe
 public interface Any {
     @neverPanics
+    @effects()
     fn typeId(borrow this) -> TypeId;
 }
 ```

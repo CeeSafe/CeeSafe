@@ -4395,7 +4395,8 @@ Diagnostics: none new.
     - **Quit** queues `Closed` in every window of the program.
     - **Shortcuts.** A key down that is the shortcut of an enabled item is that item's choice, and gives no `Key`
       event, nor does its release. A disabled item's shortcut is a `Key`. The menu sees a key before the input method,
-      except while it composes. Without an item that takes them, ⌘Q and ⌘W queue `Closed` in their window.
+      except while it composes. Without an item that takes them, ⌘Q and ⌘W queue `Closed` in their window, with
+      Command alone: with Option, Control or Shift held too (⌥⌘W), the key is a `Key` event, the program's own.
   - **Windows:** the window's own menu bar, destroyed with it.
     - **Shortcuts** are shown only, as text after the title such as "Ctrl+Shift+S" (`command` is "Win"). The key is
       a `Key` event, which the program acts on.

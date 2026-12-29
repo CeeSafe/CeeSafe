@@ -9716,7 +9716,26 @@ int64_t ceesafe_file_read_at(const void *file, uint8_t *buffer, uint64_t length,
    only; elsewhere every call fails with EAFNOSUPPORT (IoError.Unsupported). Accept, read, write, shutdown, close and
    the connection check are TCP's own calls on the descriptor, which never look at its family. ---- */
 #if defined(__linux__) && !defined(CEE_COSMOOS) && !defined(COSMO_AF_INET)
+#if (defined(__has_include) && !__has_include(<linux/vm_sockets.h>)) || defined(CEE_NO_VM_SOCKETS_HEADER)
+/* A C library installed without the kernel's headers beside it (musl in a sysroot of its own) has no
+   <linux/vm_sockets.h>. The address is then declared here as the kernel's ABI fixes it (include/uapi/linux/
+   vm_sockets.h): the family, two reserved bytes, the port, the CID, and zeros up to struct sockaddr's size.
+   CEE_NO_VM_SOCKETS_HEADER takes this way where the header is there, for the tests. */
+struct sockaddr_vm {
+    sa_family_t svm_family;
+    unsigned short svm_reserved1;
+    unsigned int svm_port;
+    unsigned int svm_cid;
+    unsigned char svm_zero[sizeof(struct sockaddr) - sizeof(sa_family_t) - sizeof(unsigned short) -
+                           2 * sizeof(unsigned int)];
+};
+_Static_assert(sizeof(struct sockaddr_vm) == sizeof(struct sockaddr), "sockaddr_vm is the kernel's 16 bytes");
+#ifndef AF_VSOCK
+#define AF_VSOCK 40
+#endif
+#else
 #include <linux/vm_sockets.h>
+#endif
 
 /* A failure's negated errno; a machine with no vsock transport (no virtio socket device: ENODEV) reads as
    unsupported, not as an unknown error. */

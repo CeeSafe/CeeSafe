@@ -4,7 +4,8 @@
 - CeeSafe's corpus (tests/reference/tests/corpus) in every family (and, on POSIX, ffi/imported-enums with its enums
   unsigned, `u32`, as before 0.28.0): annotations, AST/HIR/C snapshots, expected output,
   the optimisation reports; run-pass and run-fail again in the interpreter; run-pass, run-fail and ffi again under
-  -Werror, with `--split --jobs 4` at -O2, and under ASan+UBSan with leak checks; lib/'s own diagnostics (Decision 0008); the async programs again
+  -Werror, with `--split --jobs 4` at -O2, and under ASan+UBSan with leak checks; the virtio sockets' program with the
+  runtime's own declaration of their address (`-DCEE_NO_VM_SOCKETS_HEADER`); lib/'s own diagnostics (Decision 0008); the async programs again
   on the executor's poll() fallback (CEESAFE_REACTOR_POLL=1);
 - the support library's tests with leak checks, and its allocation-failure sweep;
 - the mutation suite, the fault sweep over the corpus, the cancellation sweep over its async programs, the package
@@ -198,6 +199,10 @@ def main():
             # An imported C enum whose integer is unsigned (`enum color: u32`), built and run (POSIX).
             ("unsigned enum", run_corpus + ["--corpus", unsigned_enum_corpus(work), "--family", "ffi",
                                             "--cflag=-Werror"]),
+            # The runtime's own `struct sockaddr_vm`, which it declares where the C library has no
+            # <linux/vm_sockets.h> (musl without the kernel's headers), taken here where the header is there (Linux).
+            ("vsock header", run_corpus + ["--corpus", corpus, "--family", "run-pass", "--filter", "adr0292-vsock",
+                                           "--cflag=-DCEE_NO_VM_SOCKETS_HEADER", "--cflag=-Werror", "--check-leaks"]),
             ("run -Werror", run_corpus + ["--corpus", corpus] + run_families + ["--cflag=-Werror"]),
             # Ubuntu's gcc defines _FORTIFY_SOURCE at -O2, so glibc's warn_unused_result and gcc's flow warnings apply
             # to every build there: the generated C and the runtime pass -O2 -Wall -Werror with it (Linux only).

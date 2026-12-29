@@ -1,0 +1,28 @@
+// A library whose own items have the names that `ceesafec test`'s generated harness uses for lib's (tooling.md
+// §10.3). The harness is written into the package under test, where these would hide lib's: in the harness's own
+// functions the names are lib's all the same, so the package's tests build and run.
+
+public struct TestRun {
+    public count: u32;
+}
+
+public struct Process {
+    public id: u32;
+}
+
+public struct Console {
+    public lines: u32;
+}
+
+public enum AsyncError {
+    Lost,
+    Late(u32),
+}
+
+public fn fresh() -> TestRun => TestRun { count: 0 };
+
+public fn first() -> Process => Process { id: 1 };
+
+public fn screen() -> Console => Console { lines: 24 };
+
+public fn arrive(late: u32) -> Result<void, AsyncError> => if (late == 0) Ok() else Err(AsyncError.Late(late));

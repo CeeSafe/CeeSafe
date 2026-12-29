@@ -1274,6 +1274,40 @@ fn isPublicEntity(c: borrow Checker, entity: Entity) -> bool {
 fn itemIsPublic(c: borrow Checker, item: u32) -> bool =>
     item != none() && isPublicVisibility(c.front.ast.items[item as usize].visibility);
 
+/// The names of lib's items that the generated test harness uses (harnessSource, src/host/test_runner.cee).
+fn isHarnessLibraryName(name: Slice<u8>) -> bool =>
+    sameText(name, "TestRun") || sameText(name, "Process") || sameText(name, "Console") || sameText(name, "Async") ||
+        sameText(name, "AsyncError");
+
+/// Whether the function being checked is the test harness's, in a `ceesafec test` build (ADR 0049 §3.4): one with a
+/// harness function's name, in the generated file. A function of the package's own named `ceesafeTest…` is not.
+fn inTestHarness(c: borrow Checker) -> bool {
+    if (sameText(c.entryName.view(), "main") || c.function == none()) {
+        return false;
+    }
+    let function = borrow c.hir.functions[c.function as usize];
+    return isHarnessFunction(c.name(function.name), c.entryName.view()) &&
+        isHarnessPath(c.filePaths[function.file as usize].view());
+}
+
+/// The generated harness's path: `harness.cee` in a directory `ceesafe-test` (`out/ceesafe-test/harness.cee` on disk,
+/// `ceesafe-test/harness.cee` in a tool's compilation; src/host/test_runner.cee, src/tooling/mcp_server.cee).
+fn isHarnessPath(path: Slice<u8>) -> bool {
+    let tail = "ceesafe-test/harness.cee".bytes();
+    if (path.length < tail.length) {
+        return false;
+    }
+    let end = path[path.length - tail.length..];
+    for (k in 0..tail.length) {
+        let same = end[k] == tail[k] || (tail[k] == '/' && end[k] == '\\');
+        if (!same) {
+            return false;
+        }
+    }
+    return path.length == tail.length || path[path.length - tail.length - 1] == '/' ||
+        path[path.length - tail.length - 1] == '\\';
+}
+
 /// The item a name means in the current file (Item, §2): the file's own private item (ADR 0230); in a test file, the
 /// test scope's (ADR 0382); the package's own;
 /// for a dotted name `dep.X`, the dependency's item; then the file's imports; then lib/core's. Last, a private item of
@@ -1288,6 +1322,19 @@ fn packageItem(c: borrow Checker, symbol: u32) -> Entity {
     let package = currentPackage(c);
     if (package == none()) {
         return foundEntity(c.coreItems, Word { value: symbol as u64 });
+    }
+    if (inTestHarness(c) && isHarnessLibraryName(c.name(symbol))) {
+        // The generated harness means lib's own items by these names (tooling.md §10.3), whatever the package under
+        // test declares by them: its own `TestRun` or `Process` is not what the harness calls.
+        let ofLibrary = foundEntity(c.coreItems, Word { value: symbol as u64 });
+        match (ofLibrary) {
+            Entity.None => {
+                if (c.builtins.find(Word { value: symbol as u64 }) != null) {
+                    return Entity.None; // `Console`, `Process`: the built-in of that name (Checker.lookup)
+                }
+            }
+            _ => { return ofLibrary; }
+        }
     }
     let ofFile = foundEntity(c.fileItems, fileKey(c.file, symbol));
     match (ofFile) {

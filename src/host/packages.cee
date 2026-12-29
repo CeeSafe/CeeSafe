@@ -150,7 +150,7 @@ fn sourceFilesUnder(directory: Slice<u8>, out: borrow mut Vector<Vector<u8>>) ->
         appendBytes(mut path, name)?;
         if (isDirectory(path.view())) {
             sourceFilesUnder(path.view(), out)?;
-        } else if (hasSourceExtension(name)) {
+        } else if (hasSourceExtension(name) && !isAppleDoubleName(name)) {
             out.push(path)?;
         }
     }
@@ -167,5 +167,9 @@ fn lessBytes(a: Slice<u8>, b: Slice<u8>) -> bool {
     }
     return a.length < b.length;
 }
+
+/// `._name`: the file macOS writes beside `name` on a volume, or in an archive, that keeps no extended attributes
+/// (AppleDouble). It is binary and has `name`'s extension, and it is never a source (tooling.md §4.1).
+fn isAppleDoubleName(name: Slice<u8>) -> bool => name.length > 2 && name[0] == '.' && name[1] == '_';
 
 fn hasSourceExtension(name: Slice<u8>) -> bool => name.length > 4 && sameText(name[(name.length - 4)..], ".cee");

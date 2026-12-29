@@ -1666,12 +1666,7 @@ fn checkForeignInterfaces(c: borrow mut Checker) -> Result<void, AllocError> {
                             attribute,
                             "'@cfg' takes the C macro's name as a string: '@cfg(\"CONFIG_DEBUG\")'",
                         )?;
-                    } else if (checkCName(
-                        c,
-                        switchMacro,
-                        Span { start: a.start, end: a.end },
-                        "the configuration macro",
-                    )?) {
+                    } else if (checkCfgName(c, switchMacro, Span { start: a.start, end: a.end })?) {
                         c.fieldCfgs.push(FieldCfg { field: field, text: cfgText })?;
                     }
                     continue;

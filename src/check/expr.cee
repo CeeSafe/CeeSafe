@@ -2089,7 +2089,8 @@ fn checkUserCallPrepared(
                 skip] as usize].typ else none();
         let slot = if (filled) slots[k as usize] else k;
         if ((slot & defaultSlot()) != 0) {
-            values.push(defaultValueOf(c, function, slot & ~defaultSlot(), parameterType)?)?;
+            let made = defaultValueOf(c, function, slot & ~defaultSlot(), parameterType)?;
+            values.push(defaultValueAt(c, made, span)?)?;
             continue;
         }
         let argument = c.front.ast.at(arguments, slot);

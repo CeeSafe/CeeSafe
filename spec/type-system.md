@@ -9480,13 +9480,14 @@ fn main() {
   both `Layout`), so a program compares types with `typeId<T>()`.
 
 ### 43.3 `Any`
-- **`interface Any { fn typeId(borrow this) -> TypeId; }`** (lib/core) is implemented by every type that has a size
+- **`interface Any { @effects() fn typeId(borrow this) -> TypeId; }`** (lib/core) is implemented by every type that has a size
   (§37.2) and holds no loans: every type with an id but `void` and the `dyn` types. `dyn Any` implements it as any
   `dyn I` implements `I` (§37.2), through its table. lib/core's `impl<T> Any for T`, whose `typeId` is
   `typeId<T>()`, is the one impl: the compiler makes it for a type when the type is asked for `Any` (a bound
   `T: Any`, a coercion to `dyn Any`, a call `x.typeId()`, a supertrait `interface Service: Any`), as it makes a generic impl's for an instance (§20.4,
   ADR 0165). A type parameter implements `Any` only through a bound `T: Any`. In generic code a type that names type
-  parameters (`Vector<T>`) is taken to implement it, and each instance asks again with its own types.
+  parameters (`Vector<T>`) is taken to implement it, and each instance asks again with its own types. `typeId` has no
+  effects (§32.5), so a `dyn Any` is asked its type in async code too, and `Downcast`'s functions are called there.
 - An `impl Any for X` in a program is **N0411**: the type id a `dyn Any` gives is always its value's type's, and the
   downcasts trust it. A type that holds loans does not implement `Any`; asked for it, as a bound or by a coercion, it
   is N0268.

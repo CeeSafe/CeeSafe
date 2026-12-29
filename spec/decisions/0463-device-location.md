@@ -1,7 +1,8 @@
 # ADR 0463 — Where the device is: a position once, while the app is open, and while it shares in the background
 
 - Status: **Accepted** by the owner 2026-12-29, with §6 answered as recommended, for Marivil's CeeUI port: sending one's
-  location, and sharing it live for a time the user chose. `LocateFor.App` is implemented (§7), not yet run on a device;
+  location, and sharing it live for a time the user chose. `LocateFor.App` is implemented (§7), run in the iOS
+  Simulator and an Android emulator but not yet on a device;
   `Sharing` is not.
 - Scope:
   - `lib/std/window.cee`: `Locator`, `Position`, `LocateFor`; a `Location` variant of `Permission` (ADR 0331 §6.1
@@ -148,3 +149,5 @@ Where it differs from the text above:
 - **A position from up to ten seconds before the start is given.** For a device that lies still iOS gave one position,
   measured 0.26 s before the start, and no other for the next 14 s (seen in the iOS 26 Simulator): with none from before
   the start, a program waited in vain. `at` tells when it was measured.
+- **Android with the approximate permission alone** lowers the request to low power and one position in ten minutes,
+  from the Wi-Fi and the cells. The emulator has no such provider and gave none, so this is still to be seen on a phone.

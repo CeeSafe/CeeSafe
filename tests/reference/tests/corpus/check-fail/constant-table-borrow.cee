@@ -1,0 +1,16 @@
+// A constant array is a value, not a place (type-system.md §10): a borrow or a slice of it lasts for the statement
+// it is written in, though the compiler reads the constant's one object there (ADR 0459 §2.2, §6 question 3). Kept
+// past the statement it is N0243, as it was when the use was the literal; a `static` is the table with an address.
+const TABLE: [u32; 4] = [3, 5, 8, 13];
+
+static PLACED: [u32; 4] = [3, 5, 8, 13];
+
+fn first(values: Slice<u32>) -> u32 => values[0];
+
+fn main() {
+    let total = first(TABLE[..]) + first(TABLE[1..]); // for its statement: accepted
+    let kept = borrow PLACED;                         // a static has an address
+    let r = borrow TABLE;                             // error[N0243]
+    let s = TABLE[1..];                               // error[N0243]
+    Console.writeLine(total + r[1] + s[0] + kept[0]);
+}

@@ -538,7 +538,9 @@ fn namedConstantValue(c: borrow mut Checker, k: u32, span: Span) -> Result<u32, 
         _ => false,
     };
     if (isArray) {
-        return constantArrayAt(c, value, span); // the whole array's value (§10)
+        let whole = constantArrayAt(c, value, span)?; // the whole array's value (§10)
+        noteConstantUse(c, k, whole)?;
+        return Ok(whole);
     }
     let t = c.hir.constants[c.constants[k as usize].hir as usize].typ;
     match (c.hir.exprs[value as usize]) {
@@ -551,7 +553,9 @@ fn namedConstantValue(c: borrow mut Checker, k: u32, span: Span) -> Result<u32, 
                 return copiedCString(c, value, span); // ADR 0087 §2.4
             }
             // A plain struct's folded value (ADR 0180), at the use: its fields are constants, shared.
-            return c.expr(HirExpr.StructLiteral(fields), t, span.start, span.end);
+            let whole = c.expr(HirExpr.StructLiteral(fields), t, span.start, span.end)?;
+            noteConstantUse(c, k, whole)?;
+            return Ok(whole);
         }
         HirExpr.BuiltinCall(b, arguments) => {
             if (b == bfLanesOf()) {

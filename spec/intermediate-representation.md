@@ -339,7 +339,10 @@ same layout the generated C asserts. Pointers are 8-byte addresses, and null is 
 |---|---|---|
 | local | a function's entry (every local, zero-filled, as the C locals are) | `StorageDead`, or the function's return |
 | heap | `ceesafe_alloc` | `ceesafe_free` |
-| static | a string literal (read-only), the empty-vector sentinel (size 0) | never |
+| static | a string literal (read-only), a constant's object (read-only, optimisations.md §9), the empty-vector sentinel (size 0) | never |
+
+A temporary that temporary forwarding or constant tables took out (optimisations.md §6, §9) is mentioned nowhere,
+and has no bytes in a frame.
 
 `StorageDead` ends a local's allocation. The next write to that local (a whole assignment, or a
 write or borrow through one of its fields) gives it a *new* allocation, so an old reference to it

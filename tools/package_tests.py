@@ -281,6 +281,12 @@ r"""Package tests for system libraries in the manifest (ADR 0047), on a copy of 
 62. c-failure-note (tooling.md §8.4): a build whose C compiler fails in the runtime's `rt.h`, a file of the temporary
     directory `ceesafec` removes, ends with a note naming `build --emit c -o <directory>`; one that fails in a C file
     of the program's own has none (0.95.134 said only "failed (exit code 1)", and the C was gone).
+63. constant-tables (optimisations.md §9, ADR 0459): `app` names a constant array of its dependency `primes` in two
+    files, a constant of its own in both, and has a private `TABLE` in each. The program prints the same lines
+    interpreted and built, whole and `--split`, each with `--no-constant-tables` too. The C holds each constant's
+    values once, in its object (`ceeS_0const_…`), which every use reads, in the split build as well; with
+    `--no-constant-tables` there is no object and the dependency's values are in the C once for each use, as in
+    0.95.134.
 
 usage: python3 tools/package_tests.py --compiler out/ceesafec [--jobs N] [--times] [--only CHECK]
 """
@@ -794,6 +800,78 @@ def c_failure_note(compiler, work, problems):
         problems.append(f"c-failure-note: broken.c should fail the build: {p.returncode} {p.stderr[-300:]}")
     elif note in p.stderr:
         problems.append(f"c-failure-note: a note for the program's own C file: {p.stderr[-400:]}")
+
+
+def constant_tables(compiler, work, problems):
+    """63. A constant array's values are in the C once, and every use reads that object (ADR 0459)."""
+    copy = os.path.join(work, "constant-tables")
+    shutil.copytree(os.path.join(ROOT, "tests", "packages", "constant-tables"), copy)
+    root = os.path.join(copy, "app")
+    expected = ["16", "200", "55", "83", "41"]
+    exe = os.path.join(root, "out", "app.exe" if WINDOWS else "app")
+    for switch in ([], ["--no-constant-tables"]):
+        label = " ".join(switch) if switch else "the default"
+        p = run([compiler, "run", "--interp"] + switch, root)
+        if p.returncode != 0 or p.stdout.split() != expected:
+            problems.append(f"constant-tables: run --interp ({label}) printed {p.stdout.strip()!r} ({p.returncode}) "
+                            f"{p.stderr[-300:]}")
+        for form in ([], ["--split"]):
+            shutil.rmtree(os.path.join(root, "out"), ignore_errors=True)
+            p = run([compiler, "build"] + form + switch, root)
+            if p.returncode != 0:
+                problems.append(f"constant-tables: build {form} ({label}) failed: {p.stderr.strip()[-600:]}")
+                continue
+            out = run([exe], root).stdout.split()
+            if out != expected:
+                problems.append(f"constant-tables: build {form} ({label}): the program printed {out!r}")
+
+    def c_of(options, name):
+        """The C files `build --emit c` writes with `options`, by path."""
+        out = os.path.join(root, name)
+        p = run([compiler, "build", "--emit", "c", "-o", out] + options, root)
+        if p.returncode != 0:
+            problems.append(f"constant-tables: --emit c {options} failed: {p.stderr.strip()[-400:]}")
+            return {}
+        files = {}
+        for directory, _, names in os.walk(out):
+            for file in names:
+                if file.endswith((".c", ".h")):
+                    with open(os.path.join(directory, file), encoding="utf-8") as f:
+                        files[os.path.relpath(os.path.join(directory, file), out).replace(os.sep, "/")] = f.read()
+        return files
+
+    values = "((uint32_t)7), ((uint32_t)11), ((uint32_t)13)"  # the end of primes.PRIMES, as the C writes it
+    objects = ["ceeS_0const_primes_PRIMES", "ceeS_0const_primes_TABLE", "ceeS_0const_SHARED", "ceeS_0const_TABLE",
+               "ceeS_0const_TABLE_2"]
+    for options, name in (([], "c-whole"), (["--split"], "c-split")):
+        files = c_of(options, name)
+        text = "".join(files.values())
+        if not files:
+            continue
+        if text.count(values) != 1:
+            problems.append(f"constant-tables: {name}: primes.PRIMES' values are in the C {text.count(values)} times, "
+                            "not once")
+        for symbol in objects:
+            defined = len(re.findall(rf"\b{symbol} = \{{", text))
+            if defined != 1:
+                problems.append(f"constant-tables: {name}: {symbol} is defined {defined} times")
+        if text.count("&ceeS_0const_primes_PRIMES)") != 4:
+            problems.append(f"constant-tables: {name}: primes.PRIMES' four uses should each read its object: "
+                            f"{text.count('&ceeS_0const_primes_PRIMES)')}")
+        if name == "c-split":
+            # Each file's functions read the objects from their own unit; ceesafe_instances.c defines them.
+            for unit, symbol in (("c/app/src/main.c", "&ceeS_0const_TABLE)"), ("c/app/src/other.c", "&ceeS_0const_TABLE_2)"),
+                                 ("c/app/src/other.c", "&ceeS_0const_SHARED)"), ("c/app/src/main.c", "&ceeS_0const_SHARED)"),
+                                 ("c/primes/src/lib.c", "&ceeS_0const_primes_TABLE)")):
+                if symbol not in files.get(unit, ""):
+                    problems.append(f"constant-tables: {name}: {unit} does not read {symbol[1:-1]}")
+            if values not in files.get("ceesafe_instances.c", ""):
+                problems.append(f"constant-tables: {name}: ceesafe_instances.c does not define primes.PRIMES' object")
+    files = c_of(["--no-constant-tables"], "c-off")
+    text = "".join(files.values())
+    if files and ("0const_" in text or text.count(values) != 4):
+        problems.append(f"constant-tables: --no-constant-tables: the C should hold no object and primes.PRIMES' values "
+                        f"at each of its four uses: {text.count('0const_')} names, {text.count(values)} times")
 
 
 def interface_scope(compiler, work, problems):
@@ -3970,7 +4048,7 @@ CHECKS = [
     dependency_patch, taken_patches, manifest_frameworks, library_build_default, polls_from_manifest,
     file_private_names, test_scope, caller_locations, never_panics, contracts, call_terms, test_dependencies, out_of_memory_setting,
     default_other_file, split_dyn_field,
-    harness_names, apple_double, c_failure_note,
+    harness_names, apple_double, c_failure_note, constant_tables,
 ]
 
 

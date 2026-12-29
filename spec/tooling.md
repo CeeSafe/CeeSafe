@@ -1531,7 +1531,7 @@ nothing, since `stack` writes no program, and `--emit c` is a usage error.
 | `--library-diagnostics` | parse, check, build, run, fix, test, stack | check, build, run, fix, test | internal (§12.2). parse: nothing |
 | `--limit` | build, stack | stack: exit 1 past it (§15.4); build: checks its stack (§15.4.1); `--limit 0` checks nothing | |
 | `--line-directives`, `-g` | build, test, stack | build, test | |
-| `--no-bce`, `--no-closure-specialisation`, `--no-debug-assertions`, `--no-fill-elision`, `--no-oce`, `--no-placement`, `--no-shared-temporaries`, `--no-temporary-forwarding` | build, run, test, stack | build, run, test | |
+| `--no-bce`, `--no-closure-specialisation`, `--no-constant-tables`, `--no-debug-assertions`, `--no-fill-elision`, `--no-oce`, `--no-placement`, `--no-shared-temporaries`, `--no-temporary-forwarding` | build, run, test, stack | build, run, test | |
 | `--out-of-memory=panic`, `--out-of-memory=result` | parse, check, build, run, fix, test, stack | check, build, run, fix, test: the root package's (or the files') setting (§4.1, ADR 0261), over its manifest's | parse: nothing |
 | `--offline` | parse, check, build, run, fix, test, stack | all six, in a package | `fetch` and `index-check` have their own |
 | `--package`, `--record`, `--whole-program` | check | check | |

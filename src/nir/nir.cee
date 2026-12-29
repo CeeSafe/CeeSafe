@@ -213,6 +213,9 @@ struct NirProgram {
     /// counted loop overwrites in full. The C writes nothing for one; the interpreter marks `a`'s bytes uninitialised.
     /// Empty when the pass did not run.
     elidedFills: Vector<bool>;
+    /// The Use rvalues that copy a constant's value from its object (ADR 0459 §2.3), rising: `T = copy (*P)`, with
+    /// `P` a temporary assigned the object's address just before. Constant tables read `T`'s uses in place.
+    constantReads: Vector<u32>;
 
     fn create() -> NirProgram => NirProgram {
         functions: Vector<NirFunction>.create(),
@@ -239,6 +242,7 @@ struct NirProgram {
         isolatedStarts: Vector<u32>.create(),
         forwarded: Vector<u64>.create(),
         elidedFills: Vector<bool>.create(),
+        constantReads: Vector<u32>.create(),
     };
 
     fn list(borrow mut this, ids: Slice<u32>) -> Result<Range, AllocError> {

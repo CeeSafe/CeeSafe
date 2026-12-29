@@ -329,6 +329,13 @@ never `0`, and in a name written with its length with a single `0` then a length
 names C itself gives (an extern function's C symbol, an `@export` name, a `@repr` type's C interface name) have no
 mark: those stay one namespace (N0201).
 
+**Constants' objects** (ADR 0459 §2.1): the hidden static that holds a constant array's values is `ceeS_0const_`
+and the constant's name with its package's, `ceeS_0const_TABLE`, `ceeS_0const_primes_PRIMES`, and `_2`, `_3` after
+it for a private constant of a name that another file's has. It is `static const` data, defined and declared as a
+static is (in a split build, in `ceesafe_instances.c`), and written only where compiled code reads it. No item's
+name starts with a digit, so no static's C name is one of these. An `@export`ed constant's object is its exported C
+data, under the exported name.
+
 **Test items** (ADR 0382): the items of a package's test scope (`type-system.md` §2) that are not private have `0t_`
 where a private item has its file's mark, `ceeF_0t_contains`, `ceeT_0t_Failure`, `ceeS_0t_COUNT`, so a test helper
 and a package item of one name never meet in C. No other name has `0t` there: a private item's mark is `00`, a

@@ -463,6 +463,9 @@ fn staticIsConst(c: borrow Checker, k: u32) -> bool {
     if (s.mutable || c.types.holdsRawCell(s.typ)) {
         return false;
     }
+    if (isConstantObject(c, s.name)) {
+        return true; // a constant's object (ADR 0459 §2.1): nothing writes it
+    }
     return (s.exported && !typeHoldsAtomic(c, s.typ)) || (c.types.isCObject(s.typ) && !holdsAtomicMember(c, s.typ)) ||
         isScalarData(c, s.typ);
 }
@@ -539,6 +542,18 @@ fn emitStatics(e: borrow mut CEmitter, c: borrow Checker, definitions: bool) -> 
     }
     var emitted: usize = 0;
     for (k in 0..c.hir.statics.length) {
+        if (!definitions && staticEmitted(e, k) && isConstantObject(c, c.hir.statics[k].name) &&
+            c.hir.statics[k].imported) {
+            // An `@export`ed constant's object is the constant's C data (ADR 0459 §2.1), which
+            // ceesafe_instances.c defines: the units that read it declare it.
+            for (known in c.hir.constantObjects.view()) {
+                if (known.object as usize == k) {
+                    appendExportedConstantDeclarator(c, mut e.buf, known.constant)?;
+                    e.t(";")?;
+                    e.emit()?;
+                }
+            }
+        }
         if (!staticEmitted(e, k) || c.hir.statics[k].imported) {
             continue; // C defines an imported static, and its header declares it (ADR 0080 §3.2)
         }

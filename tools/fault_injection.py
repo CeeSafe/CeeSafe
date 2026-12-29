@@ -37,7 +37,7 @@ ALLOCATION_CALLS = ("ceesafe_alloc(", "ceesafe_alloc_zeroed(", "ceesafe_region_a
                     "ceesafe_async_spawn(",  # a scope's child (type-system.md §40.5): its task and frame
                     "ceesafe_async_stack_push(")  # a stacked await's frame (ADR 0056)
 P5_SWITCHES = ["--flat-c", "--no-closure-specialisation", "--no-temporary-forwarding", "--no-fill-elision",
-               "--no-shared-temporaries", "--no-placement", "--no-bce", "--no-oce"]
+               "--no-shared-temporaries", "--no-constant-tables", "--no-placement", "--no-bce", "--no-oce"]
 SWITCHES = []  # the default form; --flat sets P5_SWITCHES
 # The sanitizers are clang's, or GCC's where there is no clang (the Linux box: ROADMAP L1 A2's gate).
 SANITIZER_CC = "clang" if shutil.which("clang") else "gcc"

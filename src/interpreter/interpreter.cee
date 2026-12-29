@@ -596,6 +596,15 @@ fn pointerAt(it: borrow Interp, address: u64) -> Result<u64, Stop> => it.memory.
 
 // ---- Calls and frames (§5.3) ----
 
+/// The bytes local `local` of a frame of `f` takes: its type's, or none for a temporary that forwarding or constant
+/// tables took out (optimisations.md §6, §9), which nothing mentions.
+fn frameLocalSize(c: borrow Checker, n: borrow NirProgram, f: u32, local: u32) -> Result<usize, Stop> {
+    if (isForwarded(n, f, local)) {
+        return Ok(0);
+    }
+    return typeSize(c, n.functions[f as usize].locals[local as usize].typ);
+}
+
 fn newFrameLocal(
     it: borrow mut Interp,
     c: borrow Checker,
@@ -604,7 +613,7 @@ fn newFrameLocal(
     local: u32,
 ) -> Result<u64, Stop> {
     let l = n.functions[f as usize].locals[local as usize];
-    let size = typeSize(c, l.typ)?;
+    let size = frameLocalSize(c, n, f, local)?;
     var what = copyBytes(if (l.name == none()) "temporary _".bytes() else "local _".bytes())!;
     appendDecimal(mut what, local as u64)!;
     return it.memory.allocate(allocationLocal(), size, true, what.view());
@@ -712,7 +721,7 @@ fn frameLocal(
     pooled: u64,
 ) -> Result<u64, Stop> {
     if (pooled != 0) {
-        let size = typeSize(c, n.functions[f as usize].locals[k as usize].typ)?;
+        let size = frameLocalSize(c, n, f, k)?;
         if (it.memory.revive(pooled, size)) {
             return Ok(pooled);
         }
@@ -2156,6 +2165,9 @@ fn initialiseStatics(it: borrow mut Interp, c: borrow Checker) -> Result<void, S
         let addr = it.memory.allocate(allocationHeap(), if (size == 0) 1 else size, false, what.view())?;
         let value = staticValue(it, c, item.value, item.typ)?;
         it.memory.store(addr, value)?;
+        if (isConstantObject(c, item.name)) {
+            it.memory.freeze(addr); // a constant's object is read-only: a write to it is a fault (ADR 0459 §2.7)
+        }
         it.statics.push(addr)!;
     }
     return Ok();

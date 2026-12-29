@@ -143,6 +143,9 @@ widen one to make a comparison pass.
 ## Evidence discipline
 
 - Cite sources: `file:line` for code, sections for docs.
+- Run the full test suite once, on the new code only. Do not run it on the old code first, as a baseline or to show that a
+  new test fails there. If a test fails and it is unclear whether the change caused it, run only that test on the old code.
+  (The fixed point and `run_corpus.py --reference` compare two compilers as part of the check: they stay.)
 - Keep tests that were run (date, command, result) apart from tests that are only proposed. Record work in ROADMAP §10.
 - Never regenerate expected results from CeeSafe to make a comparison pass; an intended change to an expectation is a
   reviewed edit, recorded where the change is.

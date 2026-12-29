@@ -1,0 +1,14 @@
+// ADR 0460 §2.1: one comma may follow the last type parameter. A list still names at least one parameter, and a
+// comma still follows a parameter: each of these is one N0100.
+fn none<>() {} // error[N0100]
+
+fn leading<, A>(a: A) {} // error[N0100]
+
+fn doubled<A,, B>(a: A, b: B) {} // error[N0100]
+
+struct TwoCommas<A, B,,> { // error[N0100]
+    first: A;
+    second: B;
+}
+
+fn main() {}

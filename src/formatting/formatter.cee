@@ -13,6 +13,7 @@ fn priorityInitializer() -> u32 => 3;
 fn priorityElse() -> u32 => 4;
 fn priorityBinary() -> u32 => 5;
 fn priorityChain() -> u32 => 6;
+fn priorityTypeParameters() -> u32 => 7;
 
 /// A delimited list or body that is laid out on one line or broken (formatting.md §3.2–§3.3). A `lines` container
 /// holds statements, members, variants or match arms, one per line when broken; the others (arguments, parameters,
@@ -156,10 +157,26 @@ struct FmtLayout {
     }
 
     fn addContainer(borrow mut this, open: u32, lines: bool, commas: bool, priority: u32) -> Result<u32, AllocError> {
+        let close = this.matching[open as usize];
+        if (close == none()) {
+            this.failed = true;
+        }
+        return this.addContainerTo(open, close, lines, commas, priority);
+    }
+
+    /// A container whose close is given: `<` and `>` are operators too, so the lexer matches none (ADR 0460).
+    fn addContainerTo(
+        borrow mut this,
+        open: u32,
+        close: u32,
+        lines: bool,
+        commas: bool,
+        priority: u32,
+    ) -> Result<u32, AllocError> {
         this.containers.push(
             FmtContainer {
                 open: open,
-                close: this.matching[open as usize],
+                close: close,
                 lines: lines,
                 priority: priority,
                 commas: commas,
@@ -172,9 +189,6 @@ struct FmtLayout {
                 group: none(),
             },
         )?;
-        if (this.matching[open as usize] == none()) {
-            this.failed = true;
-        }
         return Ok(truncate<u32>(this.containers.length - 1));
     }
 
@@ -473,7 +487,8 @@ fn fmtWalkAttributes(l: borrow mut FmtLayout, ast: borrow Ast, attributes: Range
     return Ok();
 }
 
-/// Region and type parameters after a name: `<'r, T: I>`.
+/// Region and type parameters after a name: `<region r, T: I>`. A list of formatting.md §3.3, and the last thing a
+/// long line breaks (§3.4, ADR 0460).
 fn fmtWalkTypeParameters(
     l: borrow mut FmtLayout,
     ast: borrow Ast,
@@ -487,29 +502,39 @@ fn fmtWalkTypeParameters(
     let open = nameToken + 1;
     l.glueBeforeAt(open);
     l.glueAfterAt(open);
-    var end: u32 = 0;
+    // The parameters in the order they are written: the tree keeps the regions and the others apart.
+    var parameters = Vector<u32>.create();
     for (r in 0..2) {
         let range = if (r == 0) regions else types;
         for (k in 0..range.count) {
-            let p = borrow ast.typeParameters[ast.at(range, k) as usize];
-            if (p.end > end) {
-                end = p.end;
+            let parameter = ast.at(range, k);
+            parameters.push(parameter)?;
+            var j = parameters.length - 1;
+            while (j > 0 && ast.typeParameters[parameters[j - 1] as usize].start >
+                ast.typeParameters[parameter as usize].start) {
+                parameters[j] = parameters[j - 1];
+                j -= 1;
             }
+            parameters[j] = parameter;
         }
     }
-    let close = l.last(end) + 1;
+    let end = ast.typeParameters[parameters[parameters.length - 1] as usize].end;
+    let afterLast = l.last(end) + 1;
+    let close = if (l.isKind(afterLast, TokenKind.Comma)) afterLast + 1 else afterLast;
+    if ((close as usize) >= l.tokens.length || !l.isKind(close, TokenKind.Greater)) {
+        l.failed = true;
+        return Ok();
+    }
     l.glueBeforeAt(close);
-    for (r in 0..2) {
-        let range = if (r == 0) regions else types;
-        for (k in 0..range.count) {
-            let bounds = ast.typeParameters[ast.at(range, k) as usize].bounds;
-            for (b in 0..bounds.count) {
-                fmtWalkType(l, ast, ast.at(bounds, b))?;
-            }
-            let valueType = ast.typeParameters[ast.at(range, k) as usize].valueType;
-            if (valueType != none()) {
-                fmtWalkType(l, ast, valueType)?; // `const N: T` (ADR 0083)
-            }
+    let list = l.addContainerTo(open, close, false, true, priorityTypeParameters())?;
+    for (parameter in parameters.view()) {
+        let p = borrow ast.typeParameters[parameter as usize];
+        l.addElement(list, l.first(p.start), l.last(p.end))?;
+        for (b in 0..p.bounds.count) {
+            fmtWalkType(l, ast, ast.at(p.bounds, b))?;
+        }
+        if (p.valueType != none()) {
+            fmtWalkType(l, ast, p.valueType)?; // `const N: T` (ADR 0083)
         }
     }
     return Ok();

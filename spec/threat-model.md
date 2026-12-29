@@ -159,17 +159,20 @@ passes.
 ### 4.4 Safe programs that use freed memory
 
 The borrow checker does not follow these, so a program without `unsafe` passes `check` and reads freed memory (ADR 0131
-§10, where they are described; known since 0.42.1 and open in 0.95.135). `tools/ownership_fuzz.py` has a program for
-each.
+§10 and ADR 0462 §1, where they are described; known since 0.42.1 and open in 0.95.135). `tools/ownership_fuzz.py` has a
+program for each.
 
 - **A built-in that stores a borrow:** `replace`, `swap`, `fill`, `copyFrom`, `extend` and `resize` record no store, so a
   view of a local may be put into a place that outlives the local. An assignment or a `push` is checked.
 - **What `replace` returns** carries no loan, so a view taken out with it may outlive what it views.
 - **A `borrow mut` inside a value passed by value:** a function that stores a borrow through it stores where its caller
   does not see it.
+- **A type parameter that stands for a `borrow mut`, a `SliceMut` or a value that holds one:** a generic function may bring
+  it together with a borrow that is then stored through it.
 
 A program that uses none of the six built-ins on values that hold a borrow, and passes no struct that holds a
-`borrow mut` by value to a function that stores a borrow through it, is not affected.
+`borrow mut` by value to a function that stores a borrow through it, nor gives such a type to generic code, is not
+affected.
 
 ## 5. Using this page
 

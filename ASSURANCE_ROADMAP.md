@@ -24,7 +24,7 @@ owner's to accept. Sizes are estimates, not measurements.
 | 3 | Linear types: **built** (ADR 0443, 0.95.124; sqlite's `Transaction`) | linear unless `Drop` | one attribute | 2 to 3 weeks |
 | 4 | Smaller items | named impls, open goals, incremental checks | mixed | each its own ADR |
 | 5 | The stack: **built** (ADR 0455; `ceesafec stack` in 0.95.131, the kernel's check and `ceesafe_stack` after it) | none: Rattle leaves it out | none | 1 week |
-| 6 | Testing the borrow checker: **6a built** (`tools/ownership_fuzz.py`); 6b to 6e proposed, 6b first | how it tests itself: `THREAT_MODEL_DETAILS.md` | none | each its own |
+| 6 | Testing the borrow checker: **6a built** (`tools/ownership_fuzz.py`); 6b to 6e proposed, 6b first (ADR 0462) | how it tests itself: `THREAT_MODEL_DETAILS.md` | none | each its own |
 
 What CeeSafe keeps that Rattle does not have: seven platforms through C, an interpreter, checked overflow and bounds
 at run time, a package manager. What Rattle has that this roadmap does not chase: machine-checked proofs.
@@ -309,12 +309,13 @@ cells, boxes or `defer`; those are the next forms to add.
 
 ### 6b. Close ADR 0131 §10
 
-**The first thing to do.** Eight small programs without `unsafe` use freed memory in 0.95.135: a store by `swap`,
-`replace`, `fill`, `copyFrom`, `extend` or `resize`, what `replace` returns, and a `borrow mut` in a value passed by
-value. They have been known since 0.42.1 (ADR 0131 §10). The fix, the fourth round, was reverted for 0.43.0 because a
-review found a regression in it; it is on the branch `fix/interface-result-loans`, with a fifth round after it. The
-eight are `KNOWN` in the fuzzer, which leaves their forms out and fails when one of them is closed, so that the fix takes
-its entry away. Needs an ADR, or 0131's amended: it refuses programs that compile today.
+**The first thing to do:** ADR 0462, proposed 2026-12-29. Ten small programs without `unsafe` use freed memory in
+0.95.135: a store by `swap`, `replace`, `fill`, `copyFrom`, `extend` or `resize`, what `replace` returns, a `borrow
+mut` in a value passed by value (ADR 0131 §10, known since 0.42.1), and two of a type parameter that stands for such a
+value. The fix, the fourth round, was reverted for 0.43.0 because a review found a regression in it; it is on the
+branch `fix/interface-result-loans`, with a fifth round after it. The ten are `KNOWN` in the fuzzer, which leaves
+their forms out and fails when one of them is closed, so that the fix takes its entry away. It refuses programs that
+compile today.
 
 **Gate:** `KNOWN` is empty, the forms are generated without `--known`, and the fuzzer finds nothing in an hour.
 

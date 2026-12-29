@@ -210,6 +210,37 @@ fn main() {
     Console.writeLine(keep[0]);
 }
 '''),
+    ("two type parameters in one value", "ADR 0462 §1.3", '''struct Pr<A, B> { a: A; b: B; }
+fn mk<A, B>(a: A, b: B, f: fn(Pr<A, B>)) { f(Pr<A, B> { a: a, b: b }); }
+fn store(p: Pr<SliceMut<StringView>, StringView>) { p.a[0] = p.b; }
+fn main() {
+    var keep = Vector<StringView>.create();
+    keep.push("init")!;
+    if (true) {
+        let t = String.from("a local's text, long enough")!;
+        mk<SliceMut<StringView>, StringView>(keep.viewMut(), t.view(), store);
+    }
+    Console.writeLine(keep[0]);
+}
+'''),
+    ("a type parameter with two bounds", "ADR 0462 §1.3", '''interface Acc<T> { fn add(borrow mut this, v: T); }
+interface Do { fn run(borrow mut this); }
+struct D<region r> { out: SliceMut<r, StringView<r>>; have: StringView<r>; }
+impl<region r> Acc<StringView<r>> for D<r> { fn add(borrow mut this, v: StringView<r>) { this.have = v; } }
+impl<region r> Do for D<r> { fn run(borrow mut this) { this.out[0] = this.have; } }
+fn go<X: Acc<StringView> + Do>(d: X) {
+    let t = String.from("a local's text, long enough")!;
+    var m = d;
+    m.add(t.view());
+    m.run();
+}
+fn main() {
+    var keep = Vector<StringView>.create();
+    keep.push("init")!;
+    go<D>(D { out: keep.viewMut(), have: "x" });
+    Console.writeLine(keep[0]);
+}
+'''),
 ]
 
 # Kinds: S String, L Vector<u64>, O Owner; s StringView, l a lent list, i Slice<u64>, o a lent owner, v View, e Lent,

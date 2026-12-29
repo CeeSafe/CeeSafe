@@ -261,6 +261,26 @@ r"""Package tests for system libraries in the manifest (ADR 0047), on a copy of 
     as without it, and the record says that body, and no other, is checked by dependents. A file a dependency embeds,
     changed, made something that is not text (N0361), removed (N0362) and put back, is seen by the next check of its
     dependent; the record holds its SHA-256, which Python computes.
+58. default-other-file (ADR 0428): calls in src/main.cee leave out arguments whose defaults src/zother.cee, a longer
+    file, declares (`null`, an enum's variant, text, a struct constant), in loops' tests and bodies: `check` is clean
+    and the program prints what it should, in the interpreter and compiled (0.95.134 stopped with "index out of
+    bounds" at both, placing the default's value in main.cee's text at zother.cee's offset).
+59. split-dyn-field (ADR 0082 §2.2): src/size.cee names a struct with a `Box<dyn Reader>?` field and uses no `dyn`
+    value: `build --split` compiles and the program prints what it should (0.95.134's unit for size.cee lacked the
+    `dyn` reference's C type: its typedef ends in a comment, so the prelude read it and the next declaration as one,
+    under the next one's name).
+60. harness-names (tooling.md §10.3): a library with a `TestRun`, a `Process`, a `Console` and an `AsyncError` of its
+    own, the names the generated harness uses for lib's: `test` builds, natively and with `--interp`, four tests
+    pass and the one that returns the package's own `AsyncError` fails as `returned Err` (0.95.134 gave N0200 in
+    `out/ceesafe-test/harness.cee` for each, naming no item of the package). A test that returns the built-in
+    `IoError` still fails with the error's own message, and a test named `ceesafeTest…`, as the harness's functions
+    are, still means the package's `TestRun`.
+61. apple-double (tooling.md §4.1): `._main.cee` and `._more.cee`, as macOS writes them into an archive, beside a
+    package's sources and in a directory under them: `check`, `fmt --check` and `build` do not read them, and the
+    program runs (0.95.134 read each as a source: N0001 at its first byte).
+62. c-failure-note (tooling.md §8.4): a build whose C compiler fails in the runtime's `rt.h`, a file of the temporary
+    directory `ceesafec` removes, ends with a note naming `build --emit c -o <directory>`; one that fails in a C file
+    of the program's own has none (0.95.134 said only "failed (exit code 1)", and the C was gone).
 
 usage: python3 tools/package_tests.py --compiler out/ceesafec [--jobs N] [--times] [--only CHECK]
 """
@@ -652,6 +672,128 @@ def impl_order(compiler, work, problems):
         out = run([exe], app).stdout.split()
         if out != ["42", "12"]:
             problems.append(f"impl-order: the program printed {out!r}")
+
+
+def default_other_file(compiler, work, problems):
+    """58. A default declared in another, longer file than the call that takes it (ADR 0428)."""
+    root = os.path.join(work, "default-other-file")
+    shutil.copytree(os.path.join(ROOT, "tests", "packages", "default-other-file"), root)
+    expected = ["3", "5", "2", "11"]
+    status, document = json_check(compiler, root)
+    found = [d["code"] for d in document["diagnostics"]] if document else ["no document"]
+    if status != 0 or found:
+        problems.append(f"default-other-file: check should be clean: {status} {found}")
+    p = run([compiler, "run", "--interp"], root)
+    if p.returncode != 0 or p.stdout.split() != expected:
+        problems.append(f"default-other-file: run --interp printed {p.stdout.strip()!r} ({p.returncode}) "
+                        f"{p.stderr[-300:]}")
+    p = run([compiler, "build"], root)
+    exe = os.path.join(root, "out", "default_other_file.exe" if WINDOWS else "default_other_file")
+    if p.returncode != 0:
+        problems.append(f"default-other-file: build failed: {p.stderr.strip()[-600:]}")
+    else:
+        out = run([exe], root).stdout.split()
+        if out != expected:
+            problems.append(f"default-other-file: the program printed {out!r}")
+
+
+def split_dyn_field(compiler, work, problems):
+    """59. A unit of a split build that names a struct with an optional boxed `dyn` field (ADR 0082 §2.2)."""
+    root = os.path.join(work, "split-dyn-field")
+    shutil.copytree(os.path.join(ROOT, "tests", "packages", "split-dyn-field"), root)
+    expected = ["3", "4", "0", "7"]
+    exe = os.path.join(root, "out", "split_dyn_field.exe" if WINDOWS else "split_dyn_field")
+    for form in ([], ["--split"]):
+        shutil.rmtree(os.path.join(root, "out"), ignore_errors=True)
+        p = run([compiler, "build"] + form, root)
+        label = "build " + " ".join(form) if form else "build"
+        if p.returncode != 0:
+            problems.append(f"split-dyn-field: {label} failed: {p.stderr.strip()[-600:]}")
+            continue
+        out = run([exe], root).stdout.split()
+        if out != expected:
+            problems.append(f"split-dyn-field: after {label} the program printed {out!r}")
+def harness_names(compiler, work, problems):
+    """60. A package whose own items have the names the test harness uses for lib's (tooling.md §10.3)."""
+    root = os.path.join(work, "harness-names")
+    shutil.copytree(os.path.join(ROOT, "tests", "packages", "harness-names"), root)
+    wanted = {"startsEmpty": "passed", "hasAScreen": "passed", "arrivesOnTime": "passed", "arrivesLate": "failed",
+              "readsNothing": "failed", "ceesafeTestOwnRun": "passed"}
+    for form in ([], ["--interp"]):
+        label = "test " + " ".join(form) if form else "test"
+        p = run([compiler, "test", "--format", "json"] + form, root)
+        try:
+            tests = json.loads(p.stdout)["tests"]
+            found = {t["name"]: t["outcome"] for t in tests}
+            late = next((t.get("message", "") for t in tests if t["name"] == "arrivesLate"), "")
+            nothing = next((t.get("message", "") for t in tests if t["name"] == "readsNothing"), "")
+        except (ValueError, KeyError, TypeError):
+            problems.append(f"harness-names: {label} printed no report: {p.returncode} {(p.stdout + p.stderr)[-600:]}")
+            continue
+        if p.returncode != 1 or found != wanted:
+            problems.append(f"harness-names: {label} expected {wanted}: {p.returncode} {found}")
+        if "returned Err" not in late:
+            problems.append(f"harness-names: {label}: arrivesLate's message is {late!r}")
+        if not nothing or "returned Err" in nothing:  # the built-in IoError's own message, the system's words
+            problems.append(f"harness-names: {label}: readsNothing's message is {nothing!r}")
+
+
+def apple_double(compiler, work, problems):
+    """61. macOS's `._name` files beside a package's sources are not sources (tooling.md §4.1)."""
+    root = os.path.join(work, "apple-double")
+
+    def write(path, data):
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as f:
+            f.write(data)
+
+    write(os.path.join(root, "ceesafe.toml"), b'[package]\nname = "apple_double"\nkind = "executable"\n')
+    write(os.path.join(root, "src", "main.cee"), b"fn main() {\n    Console.writeLine(more());\n}\n")
+    write(os.path.join(root, "src", "part", "more.cee"), b"fn more() -> u32 => 42;\n")
+    # An AppleDouble file's head: its magic number, its version, and "Mac OS X" as the home file system.
+    double = b"\x00\x05\x16\x07\x00\x02\x00\x00Mac OS X        " + bytes(64)
+    write(os.path.join(root, "src", "._main.cee"), double)
+    write(os.path.join(root, "src", "part", "._more.cee"), double)
+    status, document = json_check(compiler, root)
+    found = [(d["code"], d["file"]) for d in document["diagnostics"]] if document else ["no document"]
+    if status != 0 or found:
+        problems.append(f"apple-double: check should be clean: {status} {found}")
+    p = run([compiler, "fmt", "--check"], root)
+    if p.returncode != 0 or p.stdout.strip():
+        problems.append(f"apple-double: fmt --check should list nothing: {p.returncode} {(p.stdout + p.stderr)[-300:]}")
+    p = run([compiler, "build"], root)
+    exe = os.path.join(root, "out", "apple_double.exe" if WINDOWS else "apple_double")
+    if p.returncode != 0:
+        problems.append(f"apple-double: build failed: {p.stderr.strip()[-600:]}")
+    else:
+        out = run([exe], root).stdout.split()
+        if out != ["42"]:
+            problems.append(f"apple-double: the program printed {out!r}")
+
+
+def c_failure_note(compiler, work, problems):
+    """62. A failed C compiler that names the generated C gets a note on how to keep that C (tooling.md §8.4)."""
+    root = os.path.join(work, "c-failure-note")
+    os.makedirs(root)
+    with open(os.path.join(root, "main.cee"), "w", newline="\n") as f:
+        f.write("fn main() {\n    var v = Vector<u32>.create();\n    v.push(3)!;\n    Console.writeLine(v.length);\n}\n")
+    with open(os.path.join(root, "broken.c"), "w", newline="\n") as f:
+        f.write("int broken(void) { return 1 +; }\n")
+    note = "ceesafec: note: the C that message names was in ceesafec's temporary directory"
+    # The runtime's allocator, defined away: the C compiler stops in rt.h, a file of the temporary directory.
+    p = run([compiler, "build", "main.cee", "-o", "program", "--cflag", "-Dceesafe_alloc=)"], root)
+    lines = p.stderr.splitlines()
+    failed = [k for k, line in enumerate(lines) if line.startswith("ceesafec: the C compiler '") and "failed" in line]
+    if p.returncode == 0 or len(failed) != 1:
+        problems.append(f"c-failure-note: the build should fail in the C compiler: {p.returncode} {p.stderr[-300:]}")
+    elif failed[0] + 1 >= len(lines) or not lines[failed[0] + 1].startswith(note) or "--emit c -o" not in lines[-1]:
+        problems.append(f"c-failure-note: no note after the failure: {lines[failed[0]:]}")
+    # A C file of the program's own that does not compile: the message names it where it is, and there is no note.
+    p = run([compiler, "build", "main.cee", "broken.c", "-o", "program"], root)
+    if p.returncode == 0 or "broken.c" not in p.stderr or "failed (exit code" not in p.stderr:
+        problems.append(f"c-failure-note: broken.c should fail the build: {p.returncode} {p.stderr[-300:]}")
+    elif note in p.stderr:
+        problems.append(f"c-failure-note: a note for the program's own C file: {p.stderr[-400:]}")
 
 
 def interface_scope(compiler, work, problems):
@@ -3827,6 +3969,8 @@ CHECKS = [
     windowed_executables, manifest_targets, git_subdirectories, every_file_hashed, leftover_checkout,
     dependency_patch, taken_patches, manifest_frameworks, library_build_default, polls_from_manifest,
     file_private_names, test_scope, caller_locations, never_panics, contracts, call_terms, test_dependencies, out_of_memory_setting,
+    default_other_file, split_dyn_field,
+    harness_names, apple_double, c_failure_note,
 ]
 
 

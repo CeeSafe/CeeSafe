@@ -241,7 +241,8 @@ the test does nothing, and the run log says which debugger ran.
 ### 4.1 The manifest
 
 A package is a directory with `ceesafe.toml`. Its sources are the `.cee` files under the directories `sources` names
-(default `src`), in ordinal path order. The manifest is a subset of TOML: `[table]` headers, `key = value` lines
+(default `src`), in ordinal path order. A file whose name starts with `._` is not one: macOS writes `._name` beside
+`name` (AppleDouble) on a volume, or into an archive, that keeps no extended attributes, and it is not text. The manifest is a subset of TOML: `[table]` headers, `key = value` lines
 whose value is a string, a boolean, an array of strings or an inline table of strings, and `#` comments.
 
 ```toml
@@ -1127,6 +1128,12 @@ and links in one command, since the objects are removed with the build directory
 The executable is `out/<name>` in a package, or `-o <path>`. On Windows, a path without an extension gets `.exe`, so
 `ceesafec build` makes `out\hello.exe`. The output's directory is created if it does not exist.
 
+The C is written to a temporary directory, compiled there and removed with it, whether the C compiler succeeds or
+fails. A C compiler's message is at a `.cee` line where the C has one (`c-backend.md` §7); when a failed compiler
+names a file of that directory instead (the generated C between two such lines, or the runtime's `rt.h`; not the
+copy of a C file of the program's own, which is the program's to read where it is), `ceesafec` adds a note after its
+own "failed (exit code N)" line: `build --emit c -o <directory>` writes the same C and runtime, to keep and read.
+
 ## 9. Porting C to CeeSafe: `c2cee`
 
 CosmoOS's roadmap 2.0 moves kernel C into CeeSafe one file at a time (SA2, SA3), and
@@ -1322,7 +1329,10 @@ Each test's outcome:
 ### 10.3 The harness protocol (version 1)
 
 The generated function `ceesafeTestMain` is the harness's entry. An executable package's own `main` is checked and
-compiled but not run.
+compiled but not run. The harness is written into the package under test, and in its functions (`ceesafeTestMain` and
+`ceesafeTest…`) the names `TestRun`, `Process`, `Console`, `Async` and `AsyncError` are lib's items, whatever the
+package declares by them: a package with a `TestRun` or a `Process` of its own is tested like any other. A test whose
+error type is the package's own enum of one of those names is reported as `returned Err`, without the variant.
 
 - **Listing.** `--ceesafe-list` prints `ceesafe-test 1` and then one name a line.
 - **Running.** `--ceesafe-test <name> <fail-alloc-at> <cancel-at> <timeout-ms> [1]` runs one test (0: none for the

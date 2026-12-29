@@ -1,0 +1,29 @@
+// A struct with an optional boxed `dyn` field. src/size.cee only names the struct, and its unit of a split build
+// (ADR 0082 §2.2) still needs the `dyn` reference's C type, which the field's optional holds.
+
+interface Reader {
+    fn read(borrow this) -> usize;
+}
+
+struct Doc {
+    reader: Box<dyn Reader>?;
+    size: usize;
+}
+
+struct Fixed {
+    count: usize;
+}
+
+impl Reader for Fixed {
+    fn read(borrow this) -> usize => this.count;
+}
+
+fn docOf(count: usize, size: usize) -> Result<Doc, AllocError> {
+    let reader: Box<dyn Reader> = Box.create(Fixed { count: count })?;
+    return Ok(Doc { reader: Some(reader), size: size });
+}
+
+fn readOf(d: borrow Doc) -> usize => match (borrow d.reader) {
+    Some(r) => r.read(),
+    null => 0,
+};

@@ -41,7 +41,9 @@ Lowering facts the checker relies on:
   (M15 S2): its temporaries end once it is evaluated, before the branch, and each evaluation of a
   `while` condition ends its own. A borrow taken in a condition therefore does not reach the body. A branch's value
   is part of the statement around the `if` or `match` expression (ADR 0355): its temporaries join that statement's
-  and end with it, maybe-initialised there, since only the branch that ran made them.
+  and end with it, maybe-initialised there, since only the branch that ran made them. A closure's environment is no
+  temporary: it ends with the block its literal is written in, which for a branch without braces is the block around
+  the `if` or `match`, and for a block branch that block.
 - User locals get `StorageDead` at the end of their block, and on `break`/`continue` for the
   blocks being left. (`return` ends every local; references escaping through `return` are §7's job.)
 - A use of a `borrow mut T` operand at a call argument, an initialiser or a return is lowered as

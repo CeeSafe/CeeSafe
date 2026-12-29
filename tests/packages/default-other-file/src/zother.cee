@@ -1,0 +1,71 @@
+// The functions whose defaults src/main.cee's calls take. The comment below only makes this file longer than
+// main.cee, so that an offset in it is past main.cee's end: a place of this file read in main.cee's text was a
+// panic of the compiler ("index out of bounds"), at the poll of a loop whose test took a default.
+//
+//  1. filler, filler, filler, filler, filler, filler, filler, filler, filler, filler, filler, filler.
+//  2. filler, filler, filler, filler, filler, filler, filler, filler, filler, filler, filler, filler.
+//  3. filler, filler, filler, filler, filler, filler, filler, filler, filler, filler, filler, filler.
+//  4. filler, filler, filler, filler, filler, filler, filler, filler, filler, filler, filler, filler.
+//  5. filler, filler, filler, filler, filler, filler, filler, filler, filler, filler, filler, filler.
+//  6. filler, filler, filler, filler, filler, filler, filler, filler, filler, filler, filler, filler.
+//  7. filler, filler, filler, filler, filler, filler, filler, filler, filler, filler, filler, filler.
+//  8. filler, filler, filler, filler, filler, filler, filler, filler, filler, filler, filler, filler.
+//  9. filler, filler, filler, filler, filler, filler, filler, filler, filler, filler, filler, filler.
+// 10. filler, filler, filler, filler, filler, filler, filler, filler, filler, filler, filler, filler.
+// 11. filler, filler, filler, filler, filler, filler, filler, filler, filler, filler, filler, filler.
+// 12. filler, filler, filler, filler, filler, filler, filler, filler, filler, filler, filler, filler.
+// 13. filler, filler, filler, filler, filler, filler, filler, filler, filler, filler, filler, filler.
+// 14. filler, filler, filler, filler, filler, filler, filler, filler, filler, filler, filler, filler.
+// 15. filler, filler, filler, filler, filler, filler, filler, filler, filler, filler, filler, filler.
+// 16. filler, filler, filler, filler, filler, filler, filler, filler, filler, filler, filler, filler.
+// 17. filler, filler, filler, filler, filler, filler, filler, filler, filler, filler, filler, filler.
+// 18. filler, filler, filler, filler, filler, filler, filler, filler, filler, filler, filler, filler.
+// 19. filler, filler, filler, filler, filler, filler, filler, filler, filler, filler, filler, filler.
+// 20. filler, filler, filler, filler, filler, filler, filler, filler, filler, filler, filler, filler.
+// 21. filler, filler, filler, filler, filler, filler, filler, filler, filler, filler, filler, filler.
+// 22. filler, filler, filler, filler, filler, filler, filler, filler, filler, filler, filler, filler.
+// 23. filler, filler, filler, filler, filler, filler, filler, filler, filler, filler, filler, filler.
+// 24. filler, filler, filler, filler, filler, filler, filler, filler, filler, filler, filler, filler.
+// 25. filler, filler, filler, filler, filler, filler, filler, filler, filler, filler, filler, filler.
+// 26. filler, filler, filler, filler, filler, filler, filler, filler, filler, filler, filler, filler.
+// 27. filler, filler, filler, filler, filler, filler, filler, filler, filler, filler, filler, filler.
+// 28. filler, filler, filler, filler, filler, filler, filler, filler, filler, filler, filler, filler.
+// 29. filler, filler, filler, filler, filler, filler, filler, filler, filler, filler, filler, filler.
+// 30. filler, filler, filler, filler, filler, filler, filler, filler, filler, filler, filler, filler.
+// 31. filler, filler, filler, filler, filler, filler, filler, filler, filler, filler, filler, filler.
+// 32. filler, filler, filler, filler, filler, filler, filler, filler, filler, filler, filler, filler.
+// 33. filler, filler, filler, filler, filler, filler, filler, filler, filler, filler, filler, filler.
+// 34. filler, filler, filler, filler, filler, filler, filler, filler, filler, filler, filler, filler.
+// 35. filler, filler, filler, filler, filler, filler, filler, filler, filler, filler, filler, filler.
+// 36. filler, filler, filler, filler, filler, filler, filler, filler, filler, filler, filler, filler.
+// 37. filler, filler, filler, filler, filler, filler, filler, filler, filler, filler, filler, filler.
+// 38. filler, filler, filler, filler, filler, filler, filler, filler, filler, filler, filler, filler.
+// 39. filler, filler, filler, filler, filler, filler, filler, filler, filler, filler, filler, filler.
+// 40. filler, filler, filler, filler, filler, filler, filler, filler, filler, filler, filler, filler.
+
+enum Pace {
+    Slow,
+    Fast,
+}
+
+struct Limits {
+    low: u32;
+    high: u32;
+}
+
+const WIDE: Limits = Limits { low: 2, high: 5 };
+
+/// An optional that is `null` by default.
+fn below(k: u32, end: u32? = null) -> bool => k < (end ?? 3);
+
+/// An enum's variant by default.
+fn goesOn(steps: u32, pace: Pace = Pace.Fast) -> bool => match (pace) {
+    Pace.Slow => steps < 1,
+    Pace.Fast => steps < 5,
+};
+
+/// Text by default.
+fn named(i: u32, name: StringView = "ab") -> bool => (i as usize) < name.length;
+
+/// A struct constant by default.
+fn within(total: u32, limits: Limits = WIDE) -> u32 => if (total < limits.high) limits.low else limits.high;

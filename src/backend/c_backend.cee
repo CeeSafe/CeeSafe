@@ -44,6 +44,7 @@ struct CBuildOptions {
     temporaryForwarding: bool;   // optimisations.md §6 (off: --no-temporary-forwarding)
     fillElision: bool;           // optimisations.md §7 (off: --no-fill-elision)
     sharedTemporaries: bool;     // optimisations.md §8 (off: --no-shared-temporaries)
+    constantTables: bool;        // optimisations.md §9 (off: --no-constant-tables)
     placement: bool;             // memory-model.md §5 (off: --no-placement)
     bce: bool;                   // optimisations.md §2 (off: --no-bce)
     oce: bool;                   // optimisations.md §3 (off: --no-oce)
@@ -93,6 +94,10 @@ fn generateC(
     if (o.temporaryForwarding) {
         // A value is not copied through a temporary it only passes through (optimisations.md §6).
         let forwarded = forwardTemporaries(n)?;
+    }
+    if (o.constantTables) {
+        // A constant array is read where it is, not copied to a temporary first (optimisations.md §9).
+        let inPlace = readConstantsInPlace(c, n)?;
     }
     if (o.fillElision) {
         // An array literal that a counted loop overwrites in full is not written (optimisations.md §7).

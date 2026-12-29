@@ -353,6 +353,22 @@ struct HirDebugAssert {
 /// The name of the local an `old(…)` sets, which no identifier has.
 fn oldLocalName() -> StringView => "0old";
 
+/// A constant's object (ADR 0459 §2.1): the hidden static that holds a constant's value once.
+struct HirConstantObject {
+    constant: u32; // HirProgram.constants
+    object: u32;   // HirProgram.statics, or none: this constant has no object, and each use is its literal
+}
+
+/// A use of a constant that has an object (ADR 0459 §2.2): `expr` is the constant's value placed at the use, a
+/// literal that only this use holds.
+struct HirConstantUse {
+    expr: u32;
+    object: u32; // HirProgram.statics
+}
+
+/// What a constant's object is named with (ADR 0459 §2.1): a name no item has, as `oldLocalName()`.
+fn constantObjectPrefix() -> StringView => "0const_";
+
 struct HirStatic {
     name: u32;
     typ: u32;
@@ -392,6 +408,12 @@ struct HirProgram {
     registeredFunctions: u32; // the reference's _functions.Count: ids count registered functions only
     constants: Vector<HirConstant>;
     statics: Vector<HirStatic>;
+    /// The constants that were asked for an object, each once (ADR 0459 §2.1).
+    constantObjects: Vector<HirConstantObject>;
+    /// The uses of constants that have an object, by rising `expr` (ADR 0459 §2.2): lowering reads the object there.
+    constantUses: Vector<HirConstantUse>;
+    /// On unless `--no-constant-tables` (optimisations.md §9): off, lowering places every constant as its literal.
+    constantTables: bool;
     /// The conditions of `if (cfg("X"))` statements (ADR 0080 §3.3): each a `false` HIR condition and its macro text.
     cfgConditions: Vector<HirCfg>;
     /// The `debugAssert` calls (ADR 0087 §2.5).
@@ -417,9 +439,28 @@ struct HirProgram {
         registeredFunctions: 0,
         constants: Vector<HirConstant>.create(),
         statics: Vector<HirStatic>.create(),
+        constantObjects: Vector<HirConstantObject>.create(),
+        constantUses: Vector<HirConstantUse>.create(),
+        constantTables: true,
         cfgConditions: Vector<HirCfg>.create(),
         debugAsserts: Vector<HirDebugAssert>.create(),
     };
+
+    /// The object of the constant whose value expression `e` is, at a use (ADR 0459 §2.2); none for any other.
+    fn constantObjectAt(borrow this, e: u32) -> u32 {
+        var low: usize = 0;
+        var high = this.constantUses.length;
+        while (low < high) {
+            let mid = low + (high - low) / 2;
+            if (this.constantUses[mid].expr < e) {
+                low = mid + 1;
+            } else {
+                high = mid;
+            }
+        }
+        return if (low < this.constantUses.length && this.constantUses[low].expr == e) this.constantUses[low].object
+            else none();
+    }
 
     fn list(borrow mut this, ids: Slice<u32>) -> Result<Range, AllocError> {
         let start = truncate<u32>(this.lists.length);

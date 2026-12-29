@@ -1,0 +1,9 @@
+// A library's constant array (ADR 0459): the packages that name it read its one object.
+
+/// The first primes.
+public const PRIMES: [u32; 6] = [2, 3, 5, 7, 11, 13];
+
+private const TABLE: [u32; 3] = [100, 200, 300];
+
+/// The library's own use of its private table.
+public fn hundred(n: usize) -> u32 => TABLE[n];

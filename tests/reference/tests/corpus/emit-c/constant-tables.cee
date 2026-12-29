@@ -1,0 +1,53 @@
+// A constant array's values are in the C once, in the constant's object, `ceeS_0const_` and its name (ADR 0459 §2.1).
+// An index, a `for` and a shared slice read the object through a pointer to it; a local bound to the constant, and
+// what `mut` lends of it, are copies made from the object, and only the copy is written (§2.3). KEY is a struct that
+// holds an array, with an object of its own (§2.5); PAIR holds none, and stays the literal at its use.
+
+struct Key {
+    id: u32;
+    data: [u8; 4];
+}
+
+struct Pair {
+    low: u32;
+    high: u32;
+}
+
+const TABLE: [u32; 4] = [3, 5, 8, 13];
+const KEY: Key = Key { id: 7, data: [1, 2, 3, 4] };
+const PAIR: Pair = Pair { low: 1, high: 2 };
+
+fn at(n: usize) -> u32 => TABLE[n];
+
+fn total() -> u32 {
+    var sum: u32 = 0;
+    for (v in TABLE) {
+        sum += v;
+    }
+    return sum;
+}
+
+fn first(values: Slice<u32>) -> u32 => values[0];
+
+fn sliced(n: usize) -> u32 => first(TABLE[n..]);
+
+fn byte(n: usize) -> u8 => KEY.data[n];
+
+fn copied() -> u32 {
+    var local = TABLE;
+    local[0] = 21;
+    return local[0];
+}
+
+fn set(values: SliceMut<u32>) -> u32 {
+    values[0] = 34;
+    return values[0];
+}
+
+fn lent() -> u32 => set(mut TABLE[..]);
+
+fn main() -> i32 {
+    let n = Process.argumentCount();
+    let sum = at(n) + total() + sliced(n) + byte(n) as u32 + copied() + lent() + PAIR.high;
+    return if (sum == 98) 0 else 1;
+}

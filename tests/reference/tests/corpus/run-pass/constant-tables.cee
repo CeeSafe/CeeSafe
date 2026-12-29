@@ -1,0 +1,133 @@
+// A constant array has one object in the program, and a use that only reads it reads it there (ADR 0459): an index,
+// a field of the element, a `for`, a shared slice or a shared borrow for the statement it is written in. Any other
+// use copies the value from the object, so a program sees what it saw when each use was the literal: this passes
+// with `--no-constant-tables` too (constant-tables-off.cee), and in the interpreter.
+// expect-stdout: 5
+// expect-stdout: 2.5
+// expect-stdout: 0.25
+// expect-stdout: false
+// expect-stdout: 98
+// expect-stdout: two
+// expect-stdout: 100
+// expect-stdout: 4
+// expect-stdout: 2
+// expect-stdout: 10
+// expect-stdout: 0
+// expect-stdout: -1
+// expect-stdout: 29
+// expect-stdout: one
+// expect-stdout: two
+// expect-stdout: three
+// expect-stdout: 8
+// expect-stdout: 26
+// expect-stdout: 29
+// expect-stdout: 105
+// expect-stdout: 3
+// expect-stdout: 13
+// expect-stdout: 88
+// expect-stdout: 14
+// expect-stdout: 4
+// expect-stdout: 4
+// expect-stdout: 16
+// expect-stdout: true
+// expect-stdout: 42
+
+struct Row {
+    low: u32;
+    high: u32;
+}
+
+struct Key {
+    id: u32;
+    data: [u8; 4];
+}
+
+struct Deep {
+    key: Key;
+    rows: [Row; 2];
+}
+
+const TABLE: [u32; 4] = [3, 5, 8, 13];
+const FLOATS: [f64; 3] = [1.5, 2.5, 4.0];
+const HALVES: [f32; 2] = [0.5, 0.25];
+const FLAGS: [bool; 3] = [true, false, true];
+const LETTERS: [CChar; 3] = [97u8 as CChar, 98u8 as CChar, 99u8 as CChar];
+const NAMES: [StringView; 3] = ["one", "two", "three"];
+const WORDS: [Slice<u8>; 2] = ["ab".bytes(), "cde".bytes()];
+const ROWS: [Row; 2] = [Row { low: 1, high: 2 }, Row { low: 3, high: 4 }];
+const KEY: Key = Key { id: 7, data: [1, 2, 3, 4] };
+const DEEP: Deep = Deep { key: KEY, rows: ROWS };
+const ZEROS: [u8; 64] = [0; 64];
+const SIGNED: [i16; 3] = [-1, 0, 1];
+const SAME: [u32; 4] = TABLE;
+
+fn first(values: Slice<u32>) -> u32 => values[0];
+
+fn sum(values: borrow [u32; 4]) -> u32 {
+    var total: u32 = 0;
+    for (v in values) {
+        total += v;
+    }
+    return total;
+}
+
+// A value parameter is the function's own: writing it writes no constant.
+fn byValue(values: [u32; 4]) -> u32 {
+    var mine = values;
+    mine[0] = 100;
+    return mine[0] + mine[1];
+}
+
+fn generic<T: Copy>(value: T, n: usize) -> u32 => TABLE[n];
+
+// A local bound to the constant is a copy: the constant still reads 8.
+fn changes() -> u32 {
+    var local = TABLE;
+    local[2] = 80;
+    return local[2] + TABLE[2];
+}
+
+// What `mut` lends of a constant is a copy too.
+fn fill(values: SliceMut<u32>) -> u32 {
+    values[0] = 16;
+    return values[0];
+}
+
+fn main() {
+    let n = Process.argumentCount(); // 1: no index here is a constant the compiler could fold
+    Console.writeLine(TABLE[n]);
+    Console.writeLine(FLOATS[n]);
+    Console.writeLine(HALVES[n] as f64);
+    Console.writeLine(FLAGS[n]);
+    Console.writeLine(LETTERS[n] as u8);
+    Console.writeLine(NAMES[n]);
+    Console.writeLine(WORDS[n][n]);
+    Console.writeLine(ROWS[n].high);
+    Console.writeLine(KEY.data[n]);
+    Console.writeLine(DEEP.rows[n].low + DEEP.key.id);
+    Console.writeLine(ZEROS[n + 60]);
+    Console.writeLine(SIGNED[n - 1]);
+    var total: u32 = 0;
+    for (v in TABLE) {
+        total += v;
+    }
+    Console.writeLine(total);
+    for (name in NAMES) {
+        Console.writeLine(name);
+    }
+    Console.writeLine(first(TABLE[..]) + first(TABLE[n..]));
+    Console.writeLine(first(TABLE[n..3]) + first(SAME[2..]) + first(TABLE[3..]));
+    Console.writeLine(sum(borrow TABLE));
+    Console.writeLine(byValue(TABLE));
+    Console.writeLine(TABLE[0]);
+    Console.writeLine(generic<u8>(1, n) + generic<bool>(true, 2));
+    Console.writeLine(changes());
+    let pick = (i: usize) => TABLE[i] + ROWS[0].low;
+    Console.writeLine(pick(3));
+    let copy = ROWS;
+    Console.writeLine(copy[1].high);
+    Console.writeLine(TABLE.length);
+    Console.writeLine(fill(mut TABLE[..]));
+    Console.writeLine(TABLE == SAME && TABLE[0] == 3);
+    Console.writeLine(DEEP.rows[0].low + DEEP.rows[1].high + KEY.id + KEY.data[3] as u32 + sum(borrow SAME) - 3);
+}

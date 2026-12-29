@@ -468,8 +468,10 @@ flexible literal is typed as `u32`. Other mismatches are N0207.
   §2.3), `bool`, `StringView`, `Slice<u8>` (static bytes, below) or a plain struct (ADR 0180), and
   `e` an array literal `[e1, …, eN]` or repeat `[v; N]` of constant expressions. A use is the whole array's value,
   like an array literal: it can be indexed and iterated, its `.length` read (ADR 0072), and bound to a local to be
-  sliced or borrowed. A table to
-  be sliced where it is named is a `static` instead (§39.2, ADR 0066). Arrays of other types, and of arrays, are
+  sliced or borrowed. The values are in the program once: a use that only reads the array, such as an index, a
+  `for` or a shared slice for its statement, reads them there, and any other use copies them (optimisations.md §9,
+  ADR 0459), so a table costs the same as a `const` and as a `static`. A table whose
+  slice or borrow is kept past its statement is a `static` instead (§39.2, ADR 0066): a constant has no address. Arrays of other types, and of arrays, are
   N0216 (a plain struct may hold an array).
 - **Constant views** (ADR 0064 §2): `T` may be `StringView` (or an array of them, above), with string literals as
   the constant expressions. The value is static data, so a constant view holds no loans. The other reference types a

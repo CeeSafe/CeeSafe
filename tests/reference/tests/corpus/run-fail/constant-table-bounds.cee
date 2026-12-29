@@ -1,0 +1,16 @@
+// An index past a constant array's end panics where it did when the use was the array's literal (ADR 0459 §2.4):
+// the check is the same check against the same length, before the object is read.
+const TABLE: [u32; 4] = [3, 5, 8, 13];
+
+struct Key {
+    id: u32;
+    data: [u8; 4];
+}
+
+const KEY: Key = Key { id: 7, data: [1, 2, 3, 4] };
+
+fn main() {
+    let n = Process.argumentCount() + 3;
+    Console.writeLine(KEY.data[n - 1]); // expect-stdout: 4
+    Console.writeLine(TABLE[n]);        // expect-panic: index out of bounds
+}

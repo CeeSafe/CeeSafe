@@ -1,0 +1,27 @@
+// A call that leaves out an argument takes the parameter's default (ADR 0428), which is made where the parameter is
+// declared: here in zother.cee, a longer file than this one. What the call makes of the value is placed in this file.
+
+fn main() {
+    var k: u32 = 0;
+    while (below(k)) {
+        k += 1;
+    }
+    Console.writeLine(k);
+    var steps: u32 = 0;
+    while (goesOn(steps)) {
+        steps += 1;
+    }
+    Console.writeLine(steps);
+    var count: u32 = 0;
+    for (i in 0u32..4) {
+        if (named(i)) {
+            count += 1;
+        }
+    }
+    Console.writeLine(count);
+    var total: u32 = 0;
+    while (total < 10) {
+        total += within(total);
+    }
+    Console.writeLine(total);
+}

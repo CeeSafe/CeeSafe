@@ -1,0 +1,12 @@
+fn main() -> i32 {
+    let empty = Doc { reader: null, size: 3 };
+    let full = match (docOf(7, 4)) {
+        Ok(d) => d,
+        Err(_) => { return 1; }
+    };
+    Console.writeLine(sizeOf(borrow empty));
+    Console.writeLine(sizeOf(borrow full));
+    Console.writeLine(readOf(borrow empty));
+    Console.writeLine(readOf(borrow full));
+    return 0;
+}

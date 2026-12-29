@@ -1,0 +1,3 @@
+[package]
+name = "default_other_file"
+kind = "executable"

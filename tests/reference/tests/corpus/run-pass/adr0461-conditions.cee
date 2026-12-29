@@ -1,0 +1,117 @@
+// ADR 0461: conditions for the processor (§2.4), conditions of several names (§2.5) and `target.glibc`. The output is
+// the same on every host: exactly one processor holds; a condition of several names holds where each does, and its
+// `else` is where one does not; `target.glibc` is Linux. A macro's name no build defines is 0, here and in the
+// interpreter, which answers the target and processor conditions for the machine it runs on.
+fn processors() -> u32 {
+    var count: u32 = 0;
+    if (cfg("arch.x86_64")) {
+        count += 1;
+    }
+    if (cfg("arch.arm64")) {
+        count += 1;
+    }
+    if (cfg("arch.x86")) {
+        count += 1;
+    }
+    if (cfg("arch.armv7")) {
+        count += 1;
+    }
+    return count;
+}
+
+/// A condition of two names is the two nested, and its `else` the rest.
+fn severalAreNested() -> bool {
+    var together = false;
+    var nested = false;
+    var otherwise = false;
+    if (cfg("target.unix", "!arch.x86")) {
+        together = true;
+    } else {
+        otherwise = true;
+    }
+    if (cfg("target.unix")) {
+        if (cfg("!arch.x86")) {
+            nested = true;
+        }
+    }
+    return together == nested && together != otherwise;
+}
+
+/// No build is two systems, or a system and not that system.
+fn excluded() -> u32 {
+    var count: u32 = 0;
+    if (cfg("target.linux", "target.macos")) {
+        count += 1;
+    }
+    if (cfg("target.windows", "target.unix")) {
+        count += 1;
+    }
+    if (cfg("arch.arm64", "!arch.arm64")) {
+        count += 1;
+    }
+    if (cfg("arch.x86_64", "arch.arm64")) {
+        count += 1;
+    }
+    return count;
+}
+
+/// `target.glibc` is Linux with the GNU C library, so it is Linux and Unix; on Linux, it or its negation holds.
+fn glibcIsLinux() -> bool {
+    var consistent = true;
+    if (cfg("target.glibc")) {
+        var linux = false;
+        if (cfg("target.linux", "target.unix")) {
+            linux = true;
+        }
+        consistent = linux;
+    }
+    var gnu = false;
+    var other = false;
+    if (cfg("target.linux", "target.glibc")) {
+        gnu = true;
+    }
+    if (cfg("target.linux", "!target.glibc")) {
+        other = true;
+    }
+    var linux = false;
+    if (cfg("target.linux")) {
+        linux = true;
+    }
+    return consistent && (gnu != other) == linux;
+}
+
+/// Macros no build defines: `X` is 0 and `!X` is not, in a condition of several names too. The block that returns
+/// has its test inverted by the back end, which stays the preprocessor's.
+fn macros(early: bool) -> i32 {
+    var r: i32 = 0;
+    if (cfg("!CEESAFE_TEST_NOT_DEFINED_A", "!CEESAFE_TEST_NOT_DEFINED_B")) {
+        r += 1;
+        if (early) {
+            return r + 10;
+        }
+    } else {
+        r += 100;
+    }
+    if (cfg("CEESAFE_TEST_NOT_DEFINED_A", "!CEESAFE_TEST_NOT_DEFINED_B")) {
+        r += 1000;
+    } else if (cfg("!CEESAFE_TEST_NOT_DEFINED_A")) {
+        r += 2;
+    }
+    if (cfg("!CEESAFE_TEST_NOT_DEFINED_A", "CEESAFE_TEST_NOT_DEFINED_B")) {
+        return -1;
+    }
+    return r;
+}
+
+fn main() {
+    Console.writeLine(processors());
+    Console.writeLine(severalAreNested());
+    Console.writeLine(excluded());
+    Console.writeLine(glibcIsLinux());
+    Console.writeLine(macros(true) * 100 + macros(false));
+}
+// expect-stdout: 1
+// expect-stdout: true
+// expect-stdout: 0
+// expect-stdout: true
+// expect-stdout: 1103

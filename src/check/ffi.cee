@@ -364,13 +364,7 @@ fn declareExternBlock(c: borrow mut Checker, item: u32) -> Result<void, AllocErr
     var blockCfg = Vector<u8>.create();
     for (attribute in known.view()) {
         if (sameText(attributeName(c, attribute), "cfg")) {
-            let a = c.front.ast.attributes[attribute as usize];
-            let text = attributeString(c, attribute)?;
-            if (text.length == 0) {
-                attributeError(c, attribute, "'@cfg' takes the condition as a string: '@cfg(\"target.macos\")'")?;
-            } else if (checkCfgName(c, withoutBang(text.view()), Span { start: a.start, end: a.end })?) {
-                blockCfg = text;
-            }
+            blockCfg = attributeCfg(c, attribute, "'@cfg' takes the condition as a string: '@cfg(\"target.macos\")'")?;
         } else {
             header = attribute;
         }
@@ -450,27 +444,9 @@ fn declareExternBlock(c: borrow mut Checker, item: u32) -> Result<void, AllocErr
     }
     for (k in 0..structs.count) {
         let member = c.front.ast.at(structs, k);
-        if (blockCfg.length > 0) {
-            // A configured block brings in functions and statics only: C types, enums and constants are checked against
-            // their header in every build (§31.3), and this header exists in some (ADR 0179).
-            let isStatic = match (c.front.ast.items[member as usize].kind) {
-                ItemKind.Static(_, _, _) => true,
-                _ => false,
-            };
-            if (!isStatic) {
-                let id = c.front.ast.idents[c.front.ast.items[member as usize].name as usize];
-                c.error(
-                    invalidAttribute(),
-                    id.start,
-                    id.end,
-                    copyBytes(
-                        "a configured 'extern' block ('@cfg') imports C functions and statics only: C types, enums and constants are checked against their header in every build (ADR 0179)".bytes(),
-                    )?,
-                )?;
-                continue;
-            }
-        }
-        declareExternConstant(c, member)?;
+        // A configured block's types and constants are its condition's too (ADR 0461 §2.1, §2.2): their checks against
+        // the header are written where it holds.
+        declareExternConstant(c, member, blockCfg.view())?;
         declareExternStatic(c, member, blockCfg.view())?;
     }
     for (k in 0..functions.count) {
@@ -527,22 +503,20 @@ fn declareExternBlock(c: borrow mut Checker, item: u32) -> Result<void, AllocErr
         for (attribute in fnKnown.view()) {
             if (sameText(attributeName(c, attribute), "cfg")) {
                 // `@cfg("X")` (ADR 0080 §3.3): a C function some builds lack; its uses must be where `X` holds.
-                let cfgText = attributeString(c, attribute)?;
-                let switchMacro = withoutBang(cfgText.view());
-                let a = c.front.ast.attributes[attribute as usize];
+                let cfgText = attributeCfg(
+                    c,
+                    attribute,
+                    "'@cfg' takes the C macro's name as a string: '@cfg(\"CONFIG_DEBUG\")'",
+                )?;
                 if (cfgText.length == 0) {
-                    attributeError(
-                        c,
-                        attribute,
-                        "'@cfg' takes the C macro's name as a string: '@cfg(\"CONFIG_DEBUG\")'",
-                    )?;
+                    // reported
                 } else if (blockCfg.length > 0) {
                     attributeError(
                         c,
                         attribute,
                         "this function is in a configured 'extern' block, whose '@cfg' it has already: one condition per item (ADR 0179)",
                     )?;
-                } else if (checkCfgName(c, switchMacro, Span { start: a.start, end: a.end })?) {
+                } else {
                     c.hir.functions[function as usize].cfgName = c.hir.addText(cfgText.view())?;
                 }
                 continue;
@@ -574,7 +548,7 @@ fn declareExternBlock(c: borrow mut Checker, item: u32) -> Result<void, AllocErr
 
 /// A struct in an `extern "C"` block (DeclareImportedStruct, §31.1): a C type imported from a header, with no the reference
 /// layout.
-fn declareImportedStruct(c: borrow mut Checker, item: u32) -> Result<void, AllocError> {
+fn declareImportedStruct(c: borrow mut Checker, item: u32, blockCfg: Slice<u8>) -> Result<void, AllocError> {
     let entry = c.front.ast.items[item as usize];
     let s = match (entry.kind) {
         ItemKind.Struct(index) => c.front.ast.structs[index as usize],
@@ -620,8 +594,17 @@ fn declareImportedStruct(c: borrow mut Checker, item: u32) -> Result<void, Alloc
     appendText(mut spelling, if (s.isUnion) "union " else "struct ")?;
     appendBytes(mut spelling, c.name(id.symbol))?;
     var known = Vector<u32>.create();
-    knownAttributes(c, entry.attributes, "an imported C type", "ctype", mut known)?;
+    knownAttributes(c, entry.attributes, "an imported C type", "ctype cfg", mut known)?;
+    // `@cfg("X")` (ADR 0461 §2.2): a type only some systems' headers define.
+    var cfgText = copyBytes(blockCfg)?;
     for (attribute in known.view()) {
+        if (sameText(attributeName(c, attribute), "cfg")) {
+            let condition = importedTypeCfg(c, attribute, blockCfg)?;
+            if (condition.length > 0) {
+                cfgText = condition;
+            }
+            continue;
+        }
         let a = c.front.ast.attributes[attribute as usize];
         var text = Range { start: 0, count: 0xFFFFFFFF };
         if (a.arguments.count == 1) {
@@ -636,19 +619,438 @@ fn declareImportedStruct(c: borrow mut Checker, item: u32) -> Result<void, Alloc
         }
         var name = Vector<u8>.create();
         appendBytes(mut name, c.front.ast.textOf(text))?;
-        if (checkCName(c, name.view(), Span { start: a.start, end: a.end }, "the C type name")?) {
+        // The header defines the name, so it may be one C reserves (ADR 0461 §2.2), as an imported function's.
+        if (checkImportedCName(c, name.view(), Span { start: a.start, end: a.end }, "the C type name")?) {
             spelling = name;
         }
+    }
+    if (cfgText.length > 0) {
+        spelling = configureImportedType(c, c.structs[index as usize].typ, id.symbol, cfgText, spelling, none())?;
     }
     c.types.structs[definition as usize].hasCSpelling = true;
     c.types.structs[definition as usize].cSpelling = c.types.addName(spelling)?;
     return Ok();
 }
 
+/// The `@cfg` of an imported type (ADR 0461 §2.2), or empty when it is refused: a type in a configured block has the
+/// block's.
+fn importedTypeCfg(c: borrow mut Checker, attribute: u32, blockCfg: Slice<u8>) -> Result<Vector<u8>, AllocError> {
+    let text = attributeCfg(c, attribute, "'@cfg' takes the condition as a string: '@cfg(\"target.linux\")'")?;
+    if (text.length > 0 && blockCfg.length > 0) {
+        attributeError(
+            c,
+            attribute,
+            "this type is in a configured 'extern' block, whose '@cfg' it has already: one condition per item (ADR 0179)",
+        )?;
+        return Ok(Vector<u8>.create());
+    }
+    return Ok(text);
+}
+
+/// Records that the imported type `typ` exists where `condition` holds (ADR 0461 §2.2), and gives the name the
+/// generated C spells it with: one every build's C defines, as the header's type where the condition holds and as a
+/// stand-in elsewhere, so that a pointer to it is C in every build.
+fn configureImportedType(
+    c: borrow mut Checker,
+    typ: u32,
+    symbol: u32,
+    condition: Vector<u8>,
+    spelling: Vector<u8>,
+    integer: u32,
+) -> Result<Vector<u8>, AllocError> {
+    var alias = copyBytes("ceeI_".bytes())?;
+    appendBytes(mut alias, c.name(symbol))?;
+    alias.push('_')?;
+    appendDecimal(mut alias, c.typeCfgs.length as u64)?;
+    let used = copyBytes(alias.view())?;
+    c.typeCfgs.push(TypeCfg { typ: typ, text: condition, spelling: spelling, alias: alias, integer: integer })?;
+    return Ok(used);
+}
+
+/// The condition an `extern` block's `@cfg` gives, as written: its names are checked by declareExternBlock.
+fn blockCfgText(c: borrow Checker, item: u32) -> Result<Vector<u8>, AllocError> {
+    var text = Vector<u8>.create();
+    let attributes = c.front.ast.items[item as usize].attributes;
+    for (k in 0..attributes.count) {
+        let attribute = c.front.ast.at(attributes, k);
+        if (!sameText(attributeName(c, attribute), "cfg")) {
+            continue;
+        }
+        let a = c.front.ast.attributes[attribute as usize];
+        for (j in 0..a.arguments.count) {
+            match (c.front.ast.exprs[c.front.ast.at(a.arguments, j) as usize]) {
+                ExprNode.StringLiteral(t) => {
+                    if (text.length > 0) {
+                        appendText(mut text, " && ")?;
+                    }
+                    appendBytes(mut text, c.front.ast.textOf(t))?;
+                }
+                _ => {}
+            }
+        }
+    }
+    return Ok(text);
+}
+
+/// The entry of `t` among the imported types only some builds have (ADR 0461 §2.2), or none.
+fn typeCfgOf(c: borrow Checker, t: u32) -> u32 {
+    for (k in 0..c.typeCfgs.length) {
+        if (c.typeCfgs[k].typ == t) {
+            return truncate<u32>(k);
+        }
+    }
+    return none();
+}
+
+/// The first such type that `t` is or mentions: behind a pointer or reference, as an element, a type argument, or a
+/// parameter or result of a function type.
+fn configuredTypeIn(c: borrow Checker, t: u32, depth: u32) -> u32 {
+    if (t == none() || depth > 16) {
+        return none();
+    }
+    let own = typeCfgOf(c, t);
+    if (own != none()) {
+        return own;
+    }
+    let info = c.types.info(t);
+    var found = configuredTypeIn(c, info.pointee, depth + 1);
+    if (found == none()) {
+        found = configuredTypeIn(c, info.element, depth + 1);
+    }
+    if (found == none()) {
+        found = configuredTypeIn(c, c.types.optionType(t), depth + 1);
+    }
+    if (found == none() && info.structDef != none()) {
+        let list = c.types.structs[info.structDef as usize].typeArguments;
+        for (k in 0..list.count) {
+            if (found == none()) {
+                found = configuredTypeIn(c, c.types.listAt(list, k), depth + 1);
+            }
+        }
+    }
+    if (found == none() && info.enumDef != none()) {
+        let list = c.types.enums[info.enumDef as usize].typeArguments;
+        for (k in 0..list.count) {
+            if (found == none()) {
+                found = configuredTypeIn(c, c.types.listAt(list, k), depth + 1);
+            }
+        }
+    }
+    if (found == none()) {
+        for (k in 0..info.parameters.count) {
+            if (found == none()) {
+                found = configuredTypeIn(c, c.types.listAt(info.parameters, k), depth + 1);
+            }
+        }
+    }
+    if (found == none()) {
+        found = configuredTypeIn(c, info.result, depth + 1);
+    }
+    return found;
+}
+
+/// Every such type that `t` is or mentions, each once, in the order `configuredTypeIn` meets them.
+fn configuredTypesIn(c: borrow Checker, t: u32, depth: u32, out: borrow mut Vector<u32>) -> Result<void, AllocError> {
+    if (t == none() || depth > 16) {
+        return Ok();
+    }
+    let own = typeCfgOf(c, t);
+    if (own != none()) {
+        for (seen in out.view()) {
+            if (seen == own) {
+                return Ok();
+            }
+        }
+        return out.push(own);
+    }
+    let info = c.types.info(t);
+    configuredTypesIn(c, info.pointee, depth + 1, out)?;
+    configuredTypesIn(c, info.element, depth + 1, out)?;
+    configuredTypesIn(c, c.types.optionType(t), depth + 1, out)?;
+    if (info.structDef != none()) {
+        let list = c.types.structs[info.structDef as usize].typeArguments;
+        for (k in 0..list.count) {
+            configuredTypesIn(c, c.types.listAt(list, k), depth + 1, out)?;
+        }
+    }
+    if (info.enumDef != none()) {
+        let list = c.types.enums[info.enumDef as usize].typeArguments;
+        for (k in 0..list.count) {
+            configuredTypesIn(c, c.types.listAt(list, k), depth + 1, out)?;
+        }
+    }
+    for (k in 0..info.parameters.count) {
+        configuredTypesIn(c, c.types.listAt(info.parameters, k), depth + 1, out)?;
+    }
+    return configuredTypesIn(c, info.result, depth + 1, out);
+}
+
+/// "imported C type 'name' exists only in builds where 'X' holds", for N0350's messages.
+fn appendConfiguredType(c: borrow Checker, out: borrow mut Vector<u8>, entry: u32) -> Result<void, AllocError> {
+    appendText(out, "imported C type ")?;
+    appendQuotedType(out, c, c.typeCfgs[entry as usize].typ)?;
+    appendText(out, " exists only in builds where ")?;
+    var terms = Vector<Vector<u8>>.create();
+    cfgTerms(c.typeCfgs[entry as usize].text.view(), mut terms)?;
+    for (k in 0..terms.length) {
+        if (k > 0) {
+            appendText(out, if (k + 1 == terms.length) " and " else ", ")?;
+        }
+        appendText(out, "'")?;
+        appendBytes(out, terms[k].view())?;
+        appendText(out, "'")?;
+    }
+    return appendText(out, if (terms.length == 1) " holds" else " hold");
+}
+
+/// A type named in a function's body (ADR 0461 §2.2): one only some builds have is named inside `cfg` blocks of its
+/// condition (N0350).
+fn checkConfiguredTypeNamed(c: borrow mut Checker, t: u32, span: Span) -> Result<void, AllocError> {
+    let entry = typeCfgOf(c, t);
+    if (entry == none()) {
+        return Ok();
+    }
+    let condition = copyBytes(c.typeCfgs[entry as usize].text.view())?;
+    if (cfgHolds(c, condition.view())?) {
+        return Ok();
+    }
+    var message = Vector<u8>.create();
+    appendConfiguredType(c, mut message, entry)?;
+    appendText(mut message, ", so it is named only inside 'if (cfg(")?;
+    appendCfgArguments(mut message, condition.view())?;
+    appendText(mut message, ")) { … }' and in C declarations under that condition (ADR 0461 §2.2)")?;
+    return c.error(configuredUse(), span.start, span.end, message);
+}
+
+/// A built-in generic type's argument, written at `syntax` (ADR 0461 §2.2): `Vector<T>`, `Box<T>`, `Slice<T>` and the
+/// others are compiled in every build, so no argument is or mentions a type only some builds have (N0350).
+fn refuseConfiguredElement(c: borrow mut Checker, element: u32, syntax: u32) -> Result<void, AllocError> {
+    if (c.typeCfgs.length == 0) {
+        return Ok();
+    }
+    let entry = configuredTypeIn(c, element, 0);
+    if (entry == none()) {
+        return Ok();
+    }
+    let span = c.front.ast.typeSpans[syntax as usize];
+    var message = Vector<u8>.create();
+    appendConfiguredType(c, mut message, entry)?;
+    appendText(
+        mut message,
+        ", so it is no type argument: a generic type's and function's code is compiled in every build (ADR 0461 §2.2)",
+    )?;
+    return c.error(configuredUse(), span.start, span.end, message);
+}
+
+/// The type arguments of an instance being made (ADR 0461 §2.2), as refuseConfiguredArgument.
+fn refuseConfiguredArguments(c: borrow mut Checker, arguments: Slice<u32>, span: Span) -> Result<void, AllocError> {
+    if (c.typeCfgs.length == 0) {
+        return Ok();
+    }
+    for (a in arguments) {
+        let entry = configuredTypeIn(c, a, 0);
+        if (entry == none()) {
+            continue;
+        }
+        var message = Vector<u8>.create();
+        appendConfiguredType(c, mut message, entry)?;
+        appendText(
+            mut message,
+            ", so it is no type argument: a generic type's and function's code is compiled in every build (ADR 0461 §2.2)",
+        )?;
+        c.error(configuredUse(), span.start, span.end, message)?;
+        return Ok();
+    }
+    return Ok();
+}
+
+/// N0350 for a declaration that names a type only some builds have, where `held` is the declaration's own condition
+/// (empty for none): it must give the type's (ADR 0461 §2.2).
+fn checkConfiguredDeclaration(
+    c: borrow mut Checker,
+    t: u32,
+    held: Slice<u8>,
+    what: Slice<u8>,
+    span: Span,
+) -> Result<bool, AllocError> {
+    var entries = Vector<u32>.create();
+    configuredTypesIn(c, t, 0, mut entries)?;
+    var entry = none();
+    for (candidate in entries.view()) {
+        if (entry == none() && !cfgGives(held, c.typeCfgs[candidate as usize].text.view())?) {
+            entry = candidate;
+        }
+    }
+    if (entry == none()) {
+        return Ok(false);
+    }
+    let condition = copyBytes(c.typeCfgs[entry as usize].text.view())?;
+    var message = Vector<u8>.create();
+    appendConfiguredType(c, mut message, entry)?;
+    appendText(mut message, ", and ")?;
+    appendBytes(mut message, what)?;
+    appendText(mut message, " is in every build: a C declaration names it under '@cfg(")?;
+    appendCfgArguments(mut message, condition.view())?;
+    appendText(mut message, ")', and a function names it inside 'if (cfg(")?;
+    appendCfgArguments(mut message, condition.view())?;
+    appendText(mut message, ")) { … }' (ADR 0461 §2.2)")?;
+    c.error(configuredUse(), span.start, span.end, message)?;
+    return Ok(true);
+}
+
+/// Once every type is resolved (ADR 0461 §2.2): a type only some builds have is named by a declaration only under its
+/// condition. That is a parameter or result of a configured C function, a configured C static's or constant's type,
+/// and a field of a configured imported type or a configured field. A CeeSafe function, struct, enum, static and
+/// constant is in every build.
+fn checkConfiguredTypeUses(c: borrow mut Checker) -> Result<void, AllocError> {
+    if (c.typeCfgs.length == 0) {
+        return Ok();
+    }
+    for (k in 0..c.structs.length) {
+        let entry = c.structs[k];
+        let definition = c.types.info(entry.typ).structDef;
+        if (definition == none() || entry.item == none() ||
+            c.types.structs[definition as usize].typeArguments.count > 0) {
+            continue; // a generic struct names its fields' types once, in its template
+        }
+        {
+            let fileToSet = entry.file;
+            c.setFile(fileToSet);
+        }
+        let own = typeCfgOf(c, entry.typ);
+        let span = identSpan(c, c.front.ast.items[entry.item as usize].name);
+        for (j in 0..c.types.structs[definition as usize].fields.length) {
+            let field = c.types.structs[definition as usize].fields[j];
+            var held = Vector<u8>.create();
+            if (own != none()) {
+                appendBytes(mut held, c.typeCfgs[own as usize].text.view())?;
+            }
+            for (f in 0..c.fieldCfgs.length) {
+                if (c.fieldCfgs[f].field == field) {
+                    if (held.length > 0) {
+                        appendText(mut held, " && ")?;
+                    }
+                    appendBytes(mut held, c.fieldCfgs[f].text.view())?;
+                }
+            }
+            var what = copyBytes("the field '".bytes())?;
+            appendBytes(mut what, c.name(c.types.fields[field as usize].name))?;
+            appendText(mut what, "'")?;
+            // At the field, when it is written in this file (an anonymous union's members are, too).
+            let declared = c.types.fields[field as usize];
+            let at = if (declared.end > declared.start && (declared.end as usize) <= c.fileTexts[entry.file as usize]
+                .length) Span { start: declared.start, end: declared.end } else span;
+            let _ = checkConfiguredDeclaration(c, declared.typ, held.view(), what.view(), at)?;
+        }
+    }
+    for (k in 0..c.enums.length) {
+        let entry = c.enums[k];
+        let definition = c.types.info(entry.typ).enumDef;
+        if (definition == none() || entry.item == none() ||
+            c.types.enums[definition as usize].typeArguments.count > 0) {
+            continue;
+        }
+        {
+            let fileToSet = entry.file;
+            c.setFile(fileToSet);
+        }
+        let span = identSpan(c, c.front.ast.items[entry.item as usize].name);
+        for (v in 0..c.types.enums[definition as usize].variants.length) {
+            let variant = c.types.enums[definition as usize].variants[v];
+            for (p in 0..c.types.variants[variant as usize].payload.length) {
+                let field = c.types.variants[variant as usize].payload[p];
+                var what = copyBytes("the variant '".bytes())?;
+                appendBytes(mut what, c.name(c.types.variants[variant as usize].name))?;
+                appendText(mut what, "'")?;
+                let _ = checkConfiguredDeclaration(
+                    c,
+                    c.types.fields[field as usize].typ,
+                    "".bytes(),
+                    what.view(),
+                    span,
+                )?;
+            }
+        }
+    }
+    for (k in 0..c.hir.functions.length) {
+        if (c.hir.functions[k].isClosure || c.hir.functions[k].syntax == none() || functionIsInstantiation(
+            c,
+            truncate<u32>(k),
+        )) {
+            continue; // a closure's types are written in a body; an instance's are its generic function's
+        }
+        {
+            let fileToSet = c.hir.functions[k].file;
+            c.setFile(fileToSet);
+        }
+        let decl = c.front.ast.functions[c.hir.functions[k].syntax as usize];
+        let span = identSpan(c, decl.name);
+        var held = Vector<u8>.create();
+        if (decl.isExtern && !c.hir.functions[k].exported) {
+            appendBytes(mut held, c.hir.textOf(c.hir.functions[k].cfgName))?;
+        }
+        var what = copyBytes((if (decl.isExtern) "C function '" else "function '").bytes())?;
+        appendBytes(mut what, c.name(c.front.ast.idents[decl.name as usize].symbol))?;
+        appendText(mut what, if (held.length > 0) "' is under another condition, or" else "'")?;
+        var types = Vector<u32>.create();
+        types.push(c.hir.functions[k].returnType)?;
+        for (p in c.hir.functions[k].parameters.view()) {
+            types.push(c.hir.locals[p as usize].typ)?;
+        }
+        // Every type of the signature, and one report for the function: the first that its condition does not give.
+        for (t in types.view()) {
+            if (checkConfiguredDeclaration(c, t, held.view(), what.view(), span)?) {
+                break;
+            }
+        }
+    }
+    for (k in 0..c.statics.length) {
+        let entry = c.statics[k];
+        if (entry.item == none()) {
+            continue;
+        }
+        {
+            let fileToSet = entry.file;
+            c.setFile(fileToSet);
+        }
+        let s = c.hir.statics[entry.hir as usize];
+        var held = Vector<u8>.create();
+        if (s.imported || s.cInitializer.count > 0) {
+            appendBytes(mut held, c.hir.textOf(s.cfgName))?;
+        }
+        let id = c.front.ast.idents[c.front.ast.items[entry.item as usize].name as usize];
+        var what = copyBytes("'".bytes())?;
+        appendBytes(mut what, c.name(id.symbol))?;
+        appendText(mut what, "'")?;
+        let _ = checkConfiguredDeclaration(c, s.typ, held.view(), what.view(), Span { start: id.start, end: id.end })?;
+    }
+    for (k in 0..c.constants.length) {
+        let entry = c.constants[k];
+        {
+            let fileToSet = entry.file;
+            c.setFile(fileToSet);
+        }
+        let constant = c.hir.constants[entry.hir as usize];
+        let held = copyBytes(c.hir.textOf(constant.cfgName))?;
+        let id = c.front.ast.idents[c.front.ast.items[entry.item as usize].name as usize];
+        var what = copyBytes("the constant '".bytes())?;
+        appendBytes(mut what, c.name(id.symbol))?;
+        appendText(mut what, "'")?;
+        let _ = checkConfiguredDeclaration(
+            c,
+            constant.typ,
+            held.view(),
+            what.view(),
+            Span { start: id.start, end: id.end },
+        )?;
+    }
+    return Ok();
+}
+
 /// `enum name: I;` in an `extern "C"` block (ADR 0079, §31.6): an imported C enum, an integer type of its own.
 /// `const NAME: T = v;` in an `extern "C"` block (ADR 0080 §3.1, type-system.md §28.2): an ordinary constant, whose
 /// value the generated C asserts against C's `NAME`, or against the C expression of its `@cvalue`.
-fn declareExternConstant(c: borrow mut Checker, item: u32) -> Result<void, AllocError> {
+fn declareExternConstant(c: borrow mut Checker, item: u32, blockCfg: Slice<u8>) -> Result<void, AllocError> {
     let entry = c.front.ast.items[item as usize];
     var typ = none();
     var value = none();
@@ -661,11 +1063,33 @@ fn declareExternConstant(c: borrow mut Checker, item: u32) -> Result<void, Alloc
     }
     let id = c.front.ast.idents[entry.name as usize];
     var known = Vector<u32>.create();
-    knownAttributes(c, entry.attributes, "a C constant", "cvalue", mut known)?;
+    knownAttributes(c, entry.attributes, "a C constant", "cvalue cfg", mut known)?;
     var expression = Vector<u8>.create();
     appendBytes(mut expression, c.name(id.symbol))?;
     var byName = true;
+    // `@cfg("X")` (ADR 0461 §2.1): a constant only some systems' headers have. C reads or asserts it where `X` holds,
+    // and it is read only inside `cfg` blocks of `X` (N0350).
+    var cfgText = copyBytes(blockCfg)?;
     for (attribute in known.view()) {
+        if (sameText(attributeName(c, attribute), "cfg")) {
+            let text = attributeCfg(c, attribute, "'@cfg' takes the condition as a string: '@cfg(\"target.linux\")'")?;
+            if (text.length == 0) {
+                return Ok();
+            }
+            if (blockCfg.length > 0) {
+                attributeError(
+                    c,
+                    attribute,
+                    "this constant is in a configured 'extern' block, whose '@cfg' it has already: one condition per item (ADR 0179)",
+                )?;
+                return Ok();
+            }
+            cfgText = text;
+            continue;
+        }
+        if (!sameText(attributeName(c, attribute), "cvalue")) {
+            continue;
+        }
         let a = c.front.ast.attributes[attribute as usize];
         var text = Range { start: 0, count: 0xFFFFFFFF };
         if (a.arguments.count == 1) {
@@ -710,6 +1134,9 @@ fn declareExternConstant(c: borrow mut Checker, item: u32) -> Result<void, Alloc
         }
         let k = c.hir.statics.length - 1;
         c.hir.statics[k].cInitializer = c.hir.addText(expression.view())?; // C data, even if refused below
+        if (cfgText.length > 0) {
+            c.hir.statics[k].cfgName = c.hir.addText(cfgText.view())?;
+        }
         let t = c.hir.statics[k].typ;
         let pointer = c.types.is(t, TypeKind.RawPointer) && c.types.is(c.types.info(t).pointee, TypeKind.CChar);
         if (!c.types.is(t, TypeKind.Integer) && !c.types.is(t, TypeKind.Bool) && !pointer && t != c.types.error) {
@@ -740,6 +1167,9 @@ fn declareExternConstant(c: borrow mut Checker, item: u32) -> Result<void, Alloc
     }
     c.hir.constants[k].checked = true;
     c.hir.constants[k].cExpression = c.hir.addText(expression.view())?;
+    if (cfgText.length > 0) {
+        c.hir.constants[k].cfgName = c.hir.addText(cfgText.view())?;
+    }
     return Ok();
 }
 
@@ -797,13 +1227,8 @@ fn declareExternStatic(c: borrow mut Checker, item: u32, blockCfg: Slice<u8>) ->
         if (!sameText(attributeName(c, attribute), "cfg")) {
             continue;
         }
-        let a = c.front.ast.attributes[attribute as usize];
-        let text = attributeString(c, attribute)?;
+        let text = attributeCfg(c, attribute, "'@cfg' takes the condition as a string: '@cfg(\"target.macos\")'")?;
         if (text.length == 0) {
-            attributeError(c, attribute, "'@cfg' takes the condition as a string: '@cfg(\"target.macos\")'")?;
-            return Ok();
-        }
-        if (!checkCfgName(c, withoutBang(text.view()), Span { start: a.start, end: a.end })?) {
             return Ok();
         }
         if (blockCfg.length > 0) {
@@ -880,7 +1305,7 @@ fn declareExternStatic(c: borrow mut Checker, item: u32, blockCfg: Slice<u8>) ->
     return Ok();
 }
 
-fn declareImportedEnum(c: borrow mut Checker, item: u32) -> Result<void, AllocError> {
+fn declareImportedEnum(c: borrow mut Checker, item: u32, blockCfg: Slice<u8>) -> Result<void, AllocError> {
     let entry = c.front.ast.items[item as usize];
     let base = match (entry.kind) {
         ItemKind.ImportedEnum(t) => t,
@@ -889,13 +1314,27 @@ fn declareImportedEnum(c: borrow mut Checker, item: u32) -> Result<void, AllocEr
     let id = c.front.ast.idents[entry.name as usize];
     var name = Vector<u8>.create();
     appendBytes(mut name, c.name(id.symbol))?;
-    let nameIsC = checkCName(c, name.view(), Span { start: id.start, end: id.end }, "an imported C enum's name")?;
+    // The header defines the name, so it may be one C reserves (ADR 0461 §2.2), as an imported function's.
+    let nameIsC = checkImportedCName(
+        c,
+        name.view(),
+        Span { start: id.start, end: id.end },
+        "an imported C enum's name",
+    )?;
     var spelling = Vector<u8>.create();
     appendText(mut spelling, "enum ")?;
     appendBytes(mut spelling, name.view())?;
     var known = Vector<u32>.create();
-    knownAttributes(c, entry.attributes, "an imported C enum", "ctype", mut known)?;
+    knownAttributes(c, entry.attributes, "an imported C enum", "ctype cfg", mut known)?;
+    var cfgText = copyBytes(blockCfg)?;
     for (attribute in known.view()) {
+        if (sameText(attributeName(c, attribute), "cfg")) {
+            let condition = importedTypeCfg(c, attribute, blockCfg)?;
+            if (condition.length > 0) {
+                cfgText = condition;
+            }
+            continue;
+        }
         let a = c.front.ast.attributes[attribute as usize];
         var text = Range { start: 0, count: 0xFFFFFFFF };
         if (a.arguments.count == 1) {
@@ -910,7 +1349,7 @@ fn declareImportedEnum(c: borrow mut Checker, item: u32) -> Result<void, AllocEr
         }
         var cname = Vector<u8>.create();
         appendBytes(mut cname, c.front.ast.textOf(text))?;
-        if (checkCName(c, cname.view(), Span { start: a.start, end: a.end }, "the C type name")?) {
+        if (checkImportedCName(c, cname.view(), Span { start: a.start, end: a.end }, "the C type name")?) {
             spelling = cname;
         }
     }
@@ -942,7 +1381,13 @@ fn declareImportedEnum(c: borrow mut Checker, item: u32) -> Result<void, AllocEr
         c.error(duplicateItem(), id.start, id.end, message)?;
         return Ok();
     }
+    let headerSpelling = copyBytes(spelling.view())?;
     let t = c.types.importedEnum(name.view(), resolved, spelling)?;
+    if (cfgText.length > 0) {
+        // A type only some builds have (ADR 0461 §2.2): the C spells it with a name every build defines.
+        let alias = configureImportedType(c, t, id.symbol, cfgText, headerSpelling, resolved)?;
+        c.types.setImportedSpelling(t, alias)?;
+    }
     ownItem(c, id.symbol, Entity.Type(t))?;
     c.importedEnums.push(ImportedEnum { typ: t, file: c.file, start: id.start })?;
     return Ok();
@@ -1307,6 +1752,21 @@ fn isEffectsAlias(c: borrow Checker, a: u32, b: u32) -> bool {
     return true;
 }
 
+/// Two claims of one C name that no build has both of (ADR 0461 §2.3): C functions or exports of one package, whose
+/// `@cfg` conditions exclude each other.
+fn claimsExclude(c: borrow Checker, a: borrow CNameClaim, b: borrow CNameClaim) -> Result<bool, AllocError> {
+    if (a.function == none() || b.function == none() || a.isType || b.isType ||
+        packageOfFile(c, a.file) != packageOfFile(c, b.file)) {
+        return Ok(false);
+    }
+    let ca = c.hir.functions[a.function as usize].cfgName;
+    let cb = c.hir.functions[b.function as usize].cfgName;
+    if (ca.count == 0 || cb.count == 0) {
+        return Ok(false);
+    }
+    return cfgExcludes(c.hir.textOf(ca), c.hir.textOf(cb));
+}
+
 /// N0201 for each claim of a C name that another claim owns (type-system.md §28.2; ADR 0081 §2.2): reported at the
 /// declaration that clashes (a dependant's own, or the later in a package's file order), with a note at the owner's.
 /// When the owner is an extern declaration of a dependency, a hint says to call it through its package, and a fix
@@ -1314,9 +1774,24 @@ fn isEffectsAlias(c: borrow Checker, a: u32, b: u32) -> bool {
 fn reportCNameClashes(c: borrow mut Checker, claims: borrow Vector<CNameClaim>) -> Result<void, AllocError> {
     let owners = cNameOwners(c, claims)?;
     for (i in 0..claims.length) {
-        let owner = owners[i];
+        var owner = owners[i];
         if (owner == i) {
             continue;
+        }
+        if (claimsExclude(c, claims[i], claims[owner])?) {
+            // One C name declared for each system (ADR 0461 §2.3): no build has this declaration and the owner's. It
+            // may still meet another of the name's declarations, each pair reported once, at the later.
+            owner = i;
+            for (j in 0..claims.length) {
+                if (j != i && j != owners[i] && sameBytes(claims[j].name.view(), claims[i].name.view()) &&
+                    claimBefore(c, claims[j], claims[i]) && !claimsExclude(c, claims[i], claims[j])?) {
+                    owner = j;
+                    break;
+                }
+            }
+            if (owner == i) {
+                continue;
+            }
         }
         let mine = borrow claims[i];
         let theirs = borrow claims[owner];
@@ -1345,6 +1820,13 @@ fn reportCNameClashes(c: borrow mut Checker, claims: borrow Vector<CNameClaim>) 
         } else {
             if (mine.isType || theirs.isType) {
                 appendText(mut message, " is already used by another C type or declaration (type-system.md §28.5)")?;
+            } else if (mine.function != none() && theirs.function != none() &&
+                c.hir.functions[mine.function as usize].cfgName.count > 0 &&
+                c.hir.functions[theirs.function as usize].cfgName.count > 0) {
+                appendText(
+                    mut message,
+                    " is already used by another C function or export, and their conditions do not exclude each other: some build may have both (ADR 0461 §2.3; type-system.md §28.2)",
+                )?;
             } else {
                 appendText(mut message, " is already used by another C function or export (type-system.md §28.2)")?;
             }
@@ -1635,7 +2117,8 @@ fn checkForeignInterfaces(c: borrow mut Checker) -> Result<void, AllocError> {
         var name = Vector<u8>.create();
         appendBytes(mut name, c.name(c.front.ast.idents[item.name as usize].symbol))?;
         let nameSpan = identSpan(c, item.name);
-        checkCName(c, name.view(), nameSpan, "the C struct name")?;
+        // The header defines the name, so it may be one C reserves (ADR 0461 §2.2), as an imported function's.
+        checkImportedCName(c, name.view(), nameSpan, "the C struct name")?;
         let s = match (item.kind) {
             ItemKind.Struct(index) => c.front.ast.structs[index as usize],
             _ => { continue; }
@@ -1658,15 +2141,12 @@ fn checkForeignInterfaces(c: borrow mut Checker) -> Result<void, AllocError> {
                 let a = c.front.ast.attributes[attribute as usize];
                 if (sameText(attributeName(c, attribute), "cfg")) {
                     // `@cfg("X")` (ADR 0080 §3.3): a member some builds' C struct lacks; used only where `X` holds.
-                    let cfgText = attributeString(c, attribute)?;
-                    let switchMacro = withoutBang(cfgText.view());
-                    if (cfgText.length == 0) {
-                        attributeError(
-                            c,
-                            attribute,
-                            "'@cfg' takes the C macro's name as a string: '@cfg(\"CONFIG_DEBUG\")'",
-                        )?;
-                    } else if (checkCfgName(c, switchMacro, Span { start: a.start, end: a.end })?) {
+                    let cfgText = attributeCfg(
+                        c,
+                        attribute,
+                        "'@cfg' takes the C macro's name as a string: '@cfg(\"CONFIG_DEBUG\")'",
+                    )?;
+                    if (cfgText.length > 0) {
                         c.fieldCfgs.push(FieldCfg { field: field, text: cfgText })?;
                     }
                     continue;
@@ -1879,6 +2359,7 @@ fn checkForeignInterfaces(c: borrow mut Checker) -> Result<void, AllocError> {
     }
     reportCNameClashes(c, claims)?;
     reportCNameClashes(c, tagClaims)?;
+    checkConfiguredTypeUses(c)?;
     c.setFile(saved);
     return Ok();
 }

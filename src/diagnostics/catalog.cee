@@ -74,7 +74,7 @@ fn summaryOf(number: u32) -> StringView => match (number) {
     227 =>
         "Struct contains itself by value (infinite size); reported at the field that closes the cycle. Also an interface that is its own supertrait (ADR 0086 §2.6)",
     228 =>
-        "Duplicate member (field or function) in a struct, an associated constant named like a field, method, variant or another constant of its type (ADR 0074 §2.7), or a function of an enum's `impl` named like a variant, another function or an interface's method of the enum (ADR 0107); an impl's method (an inherited default too) named like the type's own method, or like another impl's of the same interface (ADR 0229 §2.1: two interfaces may each give a method of one name)",
+        "Duplicate member (field or function) in a struct, an associated constant named like a field, method, variant or another constant of its type (ADR 0074 §2.7), or a function of an enum's `impl` named like a variant, another function or an interface's method of the enum (ADR 0107); an impl's method (an inherited default too) named like the type's own method, or like another impl's of the same instance of an interface (ADR 0229 §2.1, ADR 0448: two interfaces, or two instances of one, may each give a method of one name); a second instance of an interface that has associated types or constants (ADR 0448 §3)",
     229 =>
         "Struct literal does not initialise every field; a struct pattern without `..` does not name every field (ADR 0123)",
     230 =>
@@ -155,7 +155,7 @@ fn summaryOf(number: u32) -> StringView => match (number) {
     291 =>
         "A type that cannot cross the C boundary in an extern declaration, an export, or a `@repr(C)` struct's field; a `drop` on a `@repr(C)` struct that holds C state (ADR 0029)",
     292 =>
-        "A C name that is not a valid C identifier, is a C keyword (or `bool`, `true`, `false`, `NULL`, `main`), is reserved by C where the program defines it (an import may name a reserved symbol, ADR 0328), or starts with `ceesafe_`, `cee_`, `CEE_` or `cee` and an uppercase letter",
+        "A C name that is not a valid C identifier, is a C keyword (or `bool`, `true`, `false`, `NULL`, `main`), is reserved by C where the program defines it (an import may name a reserved symbol, ADR 0328, or type, ADR 0461), or starts with `ceesafe_`, `cee_`, `CEE_` or `cee` and an uppercase letter",
     293 =>
         "A hosted-only name (`Console`, `Process`, `File`, the heap allocators and every collection or box that needs them, …) a call of a library function whose signature names one, a float method that is a C library function (`x.exp()`, type-system.md §35.8, ADR 0218), or a `main` function in a package built with `--profile freestanding` (`profiles.md` §4.1)",
     294 =>
@@ -230,7 +230,7 @@ fn summaryOf(number: u32) -> StringView => match (number) {
     349 =>
         "A task set's child that captures a value holding a loan (a reference, a slice, a `StringView`, a struct with region parameters, the set itself): it may outlive the code that started it (`type-system.md` §40.5, ADR 0053 §3.2)",
     350 =>
-        "A configured item used where its condition may not hold: a C function, an imported field or an export declared `@cfg(\"X\")` used outside `if (cfg(\"X\")) { … }` and outside an export configured so (type-system.md §28.4, ADR 0080 §3.3)",
+        "A configured item used where its condition may not hold: a C function, static or constant, an imported field or an export declared `@cfg(\"X\")` used outside `if (cfg(\"X\")) { … }` and outside an export configured so (type-system.md §28.4, ADR 0080 §3.3); an imported type declared so that is named outside such a block and outside a C declaration under the condition, or as a type argument (type-system.md §31.1, ADR 0461 §2.2). With several names, `@cfg(\"X\", \"Y\")`, each must hold",
     351 =>
         "A cell of a loan-holding type: `RawCell<T>`, `Cell<T>` or `RefCell<T>`, directly or inside a generic struct, with a `T` that holds loans (a reference, view, closure or other scoped type), whose contents could then outlive what they borrow (`type-system.md` §41.1, ADR 0084 §2.1)",
     352 =>
@@ -253,7 +253,7 @@ fn summaryOf(number: u32) -> StringView => match (number) {
         "A `debugAssert` whose condition or message may change what exists before the call, which release builds would not do: an assignment, `mut` loan, move or drop of a place declared outside the arguments, a write through a raw pointer or to a `static mut`, I/O or another `sleep` or `suspend` operation, a call of a C function (even one declared `@effects()`) or through a closure, function value or `dyn` method, an early exit (`?`), a `break` or `continue` out of the arguments, a process exit, or a call or drop that does one of these at any depth; the message names the chain of calls (`type-system.md` §8, ADR 0087 §2.5)",
     361 => "An `embedText` file whose bytes are not UTF-8 (`type-system.md` §10.1, ADR 0087 §2.8)",
     362 =>
-        "An `embed` or `embedText` path that cannot be embedded: not a string literal or constant view; empty, absolute, or holding `\\`, `:`, `$`, `%` or a leading `~`; no file there, or a real path (every symbolic link resolved, of the file opened) outside the package's directory and its `[embed] roots`, which one message names without telling the two apart; a directory or not a regular file; larger than 16 MiB; or a source with no file on disk (`type-system.md` §10.1, ADR 0087 §2.8)",
+        "An `embed` or `embedText` path that cannot be embedded: not a string literal or constant view; empty, absolute, or holding `\\`, `:`, `$`, `%` or a leading `~`; no file there, or a real path (every symbolic link resolved, of the file opened) outside the package's directory and its `[embed] roots`, which one message names without telling the two apart; a directory or not a regular file; a file whose kind the system could not tell (a failed stat of the open file, whose reason the message gives); larger than 16 MiB; or a source with no file on disk (`type-system.md` §10.1, ADR 0087 §2.8)",
     363 =>
         "Two CeeSafe files of a `build --split` whose C units' paths, `c/<package>/<path in the package>.c`, differ only in letter case: on macOS's and Windows's file systems they would be one file (`c-backend.md` §2.4, ADR 0082 §2.1). Reported at the later file",
     364 =>
@@ -276,8 +276,6 @@ fn summaryOf(number: u32) -> StringView => match (number) {
         "A statement of a builder body whose value cannot be drawn into the body's target (ADR 0357 §2.2; `type-system.md` §36.6): its type has no method `m(this, …: borrow mut T…)` for the target's `@builder(m)`, or that method returns a value. Keep a value without drawing it with `let _ = …;`",
     373 =>
         "A parameter's default written wrongly (ADR 0428; `type-system.md` §8): a parameter without one after a parameter that has one (only the last may go without, when it takes a trailing block), or a default on an impl's method of an interface, whose defaults are the interface's",
-    379 =>
-        "`@recursionDepth` without a `/// Recursion depth:` line in its doc comment, with no argument or more than one, or with an N that is not an integer constant from 1 to 4294967295: a parameter, a value known only at run time, 0 (`type-system.md` §32.7, ADR 0458)",
     374 =>
         "An operation that may panic in a `@neverPanics` function, method or `drop` block, in an impl's method whose interface's has it, or in a function or closure given where a type has it (ADR 0439; `type-system.md` §32.6, §36.3, §37.3): one of its own that the rules do not show to be safe, or a call or drop of something that may panic, with the chain of calls and a note at its end",
     375 =>
@@ -288,6 +286,8 @@ fn summaryOf(number: u32) -> StringView => match (number) {
         "A value of a linear type that would be dropped (ADR 0443; `type-system.md` §14.8): it goes out of scope on some way out, is a temporary nothing takes, is assigned over, is left out by a pattern, or is a `using` local. End it on every way with a function that takes it by value, which the message names; a function that only borrows it may leave with `?`",
     378 =>
         "`@linear` where it cannot be, or a linear type where a value may be dropped (ADR 0443; `type-system.md` §14.8): `@linear` on an enum or on a struct with a `drop` block; a struct with a linear field that is not `@linear` (with a fix); a static of a linear type; a linear type as a type argument, in a container, or given to `replace` or `swap`; a `move` closure that captures a linear value; a `Box` of one made a `Box<dyn I>`; an interface's default body that takes `this` by value, inherited by one",
+    379 =>
+        "`@recursionDepth` without a `/// Recursion depth:` line in its doc comment, with no argument or more than one, or with an N that is not an integer constant from 1 to 4294967295: a parameter, a value known only at run time, 0 (`type-system.md` §32.7, ADR 0458)",
     400 =>
         "A string literal's text has `{name}`, `name` bound where the literal stands (a local, a parameter, `this`, a constant or a static): a plain literal is printed as written. An interpolated string, `$\"x = {x}\"`, shows the value (`grammar.md` §1.6, ADR 0352); `\\{` means the brace and does not warn",
     401 =>

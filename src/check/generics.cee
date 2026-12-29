@@ -858,6 +858,7 @@ fn instantiateStruct(
     var parameterTypes = Vector<u32>.create();
     listTypes(c, parameters, mut parameterTypes)?;
     checkBounds(c, parameterTypes.view(), arguments, span)?;
+    refuseConfiguredArguments(c, arguments, span)?; // ADR 0461 §2.2
     if (c.types.structs[definition as usize].isInteriorMutable) {
         for (a in arguments) {
             if (c.types.isScoped(a)) {
@@ -968,6 +969,7 @@ fn instantiateEnum(c: borrow mut Checker, template: u32, arguments: Slice<u32>, 
     var parameterTypes = Vector<u32>.create();
     listTypes(c, parameters, mut parameterTypes)?;
     checkBounds(c, parameterTypes.view(), arguments, span)?;
+    refuseConfiguredArguments(c, arguments, span)?; // ADR 0461 §2.2
     let known = instancesOf(c.enumInstances, template)?;
     for (k in known.view()) {
         let e = c.enums[k as usize];
@@ -1082,6 +1084,7 @@ fn instantiateFunction(c: borrow mut Checker, g: u32, arguments: Slice<u32>, spa
     var parameterTypes = Vector<u32>.create();
     listTypes(c, entry.parameters, mut parameterTypes)?;
     checkBounds(c, parameterTypes.view(), arguments, span)?;
+    refuseConfiguredArguments(c, arguments, span)?; // ADR 0461 §2.2
     let known = knownFunctionInstance(c, g, arguments);
     if (known != none()) {
         return Ok(known);

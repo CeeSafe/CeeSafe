@@ -303,6 +303,7 @@ fn checkPoolElement(c: borrow mut Checker, element: u32, span: Span) -> Result<b
 fn resolvePoolType(c: borrow mut Checker, isBox: bool, arguments: Range) -> Result<u32, AllocError> {
     let elementSyntax = c.front.ast.at(arguments, 0);
     let pooled = c.resolveType(elementSyntax, false)?;
+    refuseConfiguredElement(c, pooled, elementSyntax)?; // ADR 0461 §2.2
     let elementSpan = c.front.ast.typeSpans[elementSyntax as usize];
     if (c.types.isBottom(pooled) || !checkPoolElement(c, pooled, elementSpan)?) {
         return Ok(c.types.error);

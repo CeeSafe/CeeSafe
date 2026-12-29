@@ -1,0 +1,81 @@
+// ADR 0461: where the C of configured items is written. A constant's value (`ceeS_EPOLL_CLOEXEC`) and its assertion
+// (`MSG_NOSIGNAL`, `SYS_ppoll`) are inside `#if`; an imported type only some builds have (`epoll_event`,
+// `EPOLL_EVENTS`) is spelled with a name that every build defines, the header's type inside `#if` and a stand-in
+// outside, and its checks are inside `#if`; `poll` has a prototype for each system, each inside its own; a condition
+// of several names is one `#if`, and the processor and the C library have their tests.
+@header("poll.h")
+extern "C" {
+    struct pollfd {
+        fd: i32;
+        events: i16;
+        revents: i16;
+    }
+    @cfg("target.glibc")
+    @cname("poll")
+    fn pollGnu(entries: *mut pollfd, count: CULong, timeout: i32) -> i32;
+    @cfg("target.linux", "!target.glibc")
+    @cname("poll")
+    fn pollLinux(entries: *mut pollfd, count: CULong, timeout: i32) -> i32;
+    @cfg("target.macos")
+    @cname("poll")
+    fn pollMac(entries: *mut pollfd, count: u32, timeout: i32) -> i32;
+}
+
+@cfg("target.linux")
+@header("sys/epoll.h", "sys/socket.h")
+extern "C" {
+    struct epoll_event {
+        events: u32;
+    }
+    const EPOLL_CLOEXEC: i32;
+    const MSG_NOSIGNAL: i32 = 0x4000;
+    fn epoll_wait(fd: i32, events: *mut epoll_event, count: i32, timeout: i32) -> i32;
+}
+
+@cfg("target.glibc")
+@header("sys/epoll.h")
+extern "C" {
+    enum EPOLL_EVENTS: u32;
+}
+
+@cfg("target.linux", "arch.x86_64")
+@header("sys/syscall.h")
+extern "C" {
+    const SYS_ppoll: isize = 271;
+}
+
+/// Safety: the buffers are aligned and large enough for the C types, and the calls write inside them.
+fn main() -> i32 {
+    var failures: i32 = 0;
+    var storage = [0u64; 2];
+    if (cfg("target.linux")) {
+        let events = borrow mut storage[0] as *mut u64 as *mut epoll_event;
+        if (unsafe { epoll_wait(-1, events, 1, 0) } != -1 || EPOLL_CLOEXEC == 0 || MSG_NOSIGNAL != 0x4000) {
+            failures += 1;
+        }
+        let first = unsafe { Ptr.toBorrow(events as *epoll_event) };
+        if (first.events != 0) {
+            failures += 1;
+        }
+        if (cfg("arch.x86_64")) {
+            if (SYS_ppoll != 271) {
+                failures += 1;
+            }
+        }
+    }
+    if (cfg("target.glibc")) {
+        let readable: EPOLL_EVENTS = 1;
+        if (readable != 1) {
+            failures += 1;
+        }
+    }
+    let entries = borrow mut storage[0] as *mut u64 as *mut pollfd;
+    if (cfg("target.glibc")) {
+        failures += unsafe { pollGnu(entries, 0, 0) };
+    } else if (cfg("target.linux")) {
+        failures += unsafe { pollLinux(entries, 0, 0) };
+    } else if (cfg("target.macos")) {
+        failures += unsafe { pollMac(entries, 0, 0) };
+    }
+    return failures;
+}

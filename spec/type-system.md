@@ -6073,7 +6073,7 @@ An item may be preceded by attributes `@name` or `@name(arguments)` (grammar §2
 | `@linear` | a struct | a move type whose values are never dropped: a function ends each (§14.8, ADR 0443; **N0378** where it cannot be) |
 | `@threadSafe` | a struct of the libraries, or of a package whose `ceesafe.toml` says `trusted = true` (ADR 0025) | the type is `Send` and `Share` by declaration (§38.3); N0290 in any other package |
 | `@interiorMutable` | lib/core's `RawCell` | its contents change through a shared loan (§41.1; ADR 0084 §2.1); N0290 anywhere else |
-| `@cfg("NAME")`, `@cfg("!NAME")` | an `@export` function; an `extern "C"` function, or a field of an imported struct or union (ADR 0080) | its C symbol only in builds where the C macro `NAME` is non-zero (ADR 0043); a C function or member that only those builds have, used only inside `if (cfg("NAME"))` (N0350), §28.4 |
+| `@cfg("NAME")`, `@cfg("!NAME")`, `@cfg("A", "B")` | an `@export` function; an `extern "C"` function, static, constant, imported type or block, or a field of an imported struct or union (ADR 0080, ADR 0179, ADR 0461) | its C symbol only in builds where the C macro `NAME` is non-zero (ADR 0043); a C item or member that only those builds have, used only inside `if (cfg("NAME"))` (N0350), §28.4. Several names hold where each does |
 | `@test` | a top-level function with no parameters, not generic, not exported, returning `void` or `Result<void, E>` | a test that `ceesafec test` runs (ADR 0049; tooling.md §10); `build` leaves it out, and only the generated harness may call it (**N0348** otherwise) |
 | `@builder(m)` | a struct | a builder target: a builder body's statement draws its value `v` into a target of this type with `v.m(mut target)` (§36.6, ADR 0357) |
 | `@builder` | a function or method; a parameter's function type, before `fn` | a builder body: its statements' values are drawn into its target, its one `borrow mut` parameter of a builder target's type; on a parameter's type, a closure literal given for it is one (§36.6, ADR 0357). Elsewhere N0371 |
@@ -6093,8 +6093,10 @@ attribute twice is N0290.
   `cee_`, `CEE_`, or `cee` and an uppercase letter; c-backend §2.1): N0292. A name C reserves (starting with `__`,
   or `_` and an uppercase letter) is allowed for an extern function or an imported static (§39.6), by its name or
   its `@cname`: an import defines no symbol, it names one the platform defines, such as a linker script's section
-  bounds (`__start_data`) or a C implementation's helpers (ADR 0328). Every name a program *defines* stays
-  unreserved: an `@export`'s symbol, a static's, a C type's or struct's name, a member, a `@cfg` macro (N0292).
+  bounds (`__start_data`) or a C implementation's helpers (ADR 0328). So is the name of an imported C type (§31),
+  its tag or its `@ctype`: the header defines it (`struct _STARTUPINFOW`; ADR 0461 §2.2). Every name a program
+  *defines* stays unreserved: an `@export`'s symbol, a static's, a `@repr(C)` struct's or `@repr` enum's name, a
+  member, a `@cfg` macro (N0292).
   Two declarations, or a declaration and an `@export`, with one C name are N0201, even in different packages: a C
   name has one declaration, which other packages call through its package (`sys.strlen`) when it is `public` (ADR
   0081 §2.1). Of the declarations of one C name, one owns it and N0201 is reported at each of the others, after the
@@ -6118,6 +6120,20 @@ attribute twice is N0290.
   variadic or neither, both `unsafe` or neither. `ioctl` for its blocking requests and, as
   `@cname("ioctl") @effects() fn ioctlPrompt(…)`, for the ones that return at once. Each call has its declaration's
   effects; the C is one symbol. Any other second declaration of the name is N0201, as above.
+- **One C name, a declaration for each system** (ADR 0461 §2.3). C functions of one package may have one C name when
+  their `@cfg` conditions **exclude each other**, so that no build has two of them: each has its own CeeSafe name and
+  a `@cname`, its own parameter and result types, and is called inside the `cfg` blocks of its condition (§28.4).
+  `poll`'s count is `unsigned long` on Linux and `unsigned int` on macOS:
+  `@cfg("target.linux") @cname("poll") fn pollLinux(entries: *mut pollfd, count: usize, timeout: i32) -> i32;` beside
+  `@cfg("target.macos") @cname("poll") fn pollMac(entries: *mut pollfd, count: u32, timeout: i32) -> i32;`. Each
+  prototype is written inside its `#if`. Two conditions exclude each other when their names show it: `"NAME"` and
+  `"!NAME"`; two different systems of `target.linux`, `target.android`, `target.macos`, `target.ios`,
+  `target.windows` and `target.freebsd`; `target.windows` and `target.unix`; a name and the negation of one it
+  implies (`target.linux` and `"!target.unix"`); two different processors (`arch.x86_64` and `arch.arm64`); and two
+  conditions of several names when a name of one excludes a name of the other. `target.glibc` counts as
+  `target.linux`. Any other pair is N0201, and the message says that the conditions do not exclude each other
+  (`"HAVE_EPOLL"` and `"HAVE_KQUEUE"`: nothing shows that no build defines both). Every pair of the name's
+  declarations is compared.
 - **C constants** (ADR 0080 §3.1; grammar.md §2's `ExternConst`). In a block with a `@header`:
   - `const NAME: T = v;` is an ordinary constant (§10) with that value, which the generated C asserts equal to C's
     `NAME` (an object-like macro or an enumerator): `_Static_assert((NAME) == v, "…")`, naming the declaration's file
@@ -6128,6 +6144,12 @@ attribute twice is N0290.
   - `const NAME: T;` imports C's value: a read-only static (§39) whose C initialiser is `NAME` (or the `@cvalue`
     expression), so it is read at run time and is not a constant expression. `T` is an integer, `bool` or `*CChar` (a
     string macro; N0291). The interpreter cannot run a program that has one (a fault at start).
+  - **A constant only some builds have** (ADR 0461 §2.1). `@cfg("NAME")` on either form, or the `@cfg` of its block,
+    is for a name that only some systems' headers define (`O_PATH`, `SYS_ppoll`): the first form's assertion and the
+    second's static are written inside `#if` (§28.4), and the constant is **configured code**, read only inside a
+    `cfg` block of its condition (N0350). So it is in no other constant's value, array length or static's
+    initialiser: those are evaluated for every build. Without `@cfg`, C names the constant in
+    every build, and a system whose headers lack it does not compile.
 - A function that a `@header` defines `static inline` may be declared and called (ADR 0030): the generated prototype
   has no storage class, so it takes the definition's internal linkage (C11 §6.2.2p4–5). CosmoOS's `list.h` helpers are
   called so (lib/kernel's `List`).
@@ -6235,14 +6257,21 @@ another width fails to compile.
 - **Configured code** (ADR 0080 §3.3). What only some builds' C has is used only where it exists:
   - `@cfg("NAME")` (or `"!NAME"`) on an `extern "C"` function, for one a header declares only in some builds: its
     prototype and wrapper are emitted inside `#if NAME`. On a field of an imported struct or union, for a member only
-    some builds' struct has: its `_Generic` and `sizeof` checks (§31.3) are inside `#if NAME`.
-  - `if (cfg("NAME")) { … } else { … }`, whose condition is the call `cfg` of one string literal (`"NAME"` or
-    `"!NAME"`, a C identifier or a target condition below: N0292) while nothing the program declares is named `cfg`,
+    some builds' struct has: its `_Generic` and `sizeof` checks (§31.3) are inside `#if NAME`. On a C constant
+    (§28.2) and on an imported C type (§31.1), for a name only some builds' headers define (ADR 0461).
+  - `if (cfg("NAME")) { … } else { … }`, whose condition is the call `cfg` of string literals (each `"NAME"` or
+    `"!NAME"`, a C identifier or a target or processor condition below: N0292) while nothing the program declares is named `cfg`,
     is C's `#if NAME` … `#else` … `#endif`: the blocks are compiled in the builds where the condition holds, or does not. `else if (cfg(…))` chains
     and `cfg` blocks nest. It is a statement: `cfg` as a value (`let x = if (cfg("X")) 1 else 2;`) is an unknown
     function (N0200). Both blocks are checked in every build, as one program.
-  - A configured C function or field may be used only inside a `cfg` block of its own condition (N0350), so every
-    build's C compiles. A configured export is not configured CeeSafe code: its CeeSafe function exists in every build.
+  - A configured C function, field, static, constant or type may be used only inside a `cfg` block of its own
+    condition (N0350), so every build's C compiles. A configured export is not configured CeeSafe code: its CeeSafe
+    function exists in every build.
+  - **Several names** (ADR 0461 §2.5). `cfg("A", "B")` and `@cfg("A", "B")` hold where every name holds: C's
+    `#if A && B`, each name with its own `!`. In the block of `if (cfg("A", "B"))` each name holds, as in two nested
+    blocks; in its `else` nothing is known of any one of them. An item under `@cfg("A", "B")` is used where both hold:
+    inside `if (cfg("A", "B"))`, or inside nested blocks that give each name. Every argument is a string (N0290 for
+    an attribute's).
   - A macro the build does not define is 0, as in C's `#if`. The emitted test is written `#if defined(NAME) && NAME`
     (`#if !(defined(NAME) && NAME)` for `"!NAME"`), here and for a configured export, which is `#if NAME` without
     `-Wundef`'s warning (c-backend.md §1) in a build that leaves the macro undefined.
@@ -6258,10 +6287,23 @@ another width fails to compile.
     `__APPLE__`…) is N0292 with the target condition that replaces it, since those differ by compiler and mix Android
     with Linux and iOS with macOS. A block of `"target.linux"` (or any Unix target) may use what is configured for
     `"target.unix"`.
-  - **Configured C blocks** (ADR 0179). `@cfg("NAME")` on an `extern "C"` block configures every function and static
-    in it, and its `@header` includes, which are emitted inside `#if` (in the generated C and in `ceesafe_exports.h`):
-    a header that only some systems have (`<IOKit/IOKitLib.h>`). Such a block declares functions and statics only
-    (a struct, enum or constant there is N0290), and a member's own `@cfg` there is N0290.
+  - **The C library** (ADR 0461 §2.5). `"target.glibc"` is Linux with the GNU C library: `target.linux`'s test and
+    `defined(__GLIBC__) && !defined(__UCLIBC__)`, which the library's headers answer (`rt.h` includes them). A block
+    of it may use what is configured for `"target.linux"` and `"target.unix"`. There is no condition for musl, which
+    defines no macro for itself: `@cfg("target.linux", "!target.glibc")` is Linux with another library. `__GLIBC__`
+    itself is N0292, with the condition. (`ioctl`'s request is `unsigned long` in the GNU library and `int` in
+    musl: two declarations of the one name, §28.2.)
+  - **Processor conditions** (ADR 0461 §2.4). `"arch.x86_64"`, `"arch.arm64"`, `"arch.x86"` and `"arch.armv7"`, each
+    also with `!`, name the processor the C is compiled for, by the names `--arch` takes: `__x86_64__` or `_M_X64`;
+    `__aarch64__` or `_M_ARM64`; `__i386__` or `_M_IX86`; `__arm__` or `_M_ARM`. They are allowed wherever a `cfg`
+    name is. Another `arch.` name is N0292 with the list, and a compiler's own macro for a processor (`__x86_64__`,
+    `_M_ARM64`) is N0292 with the condition that replaces it. The interpreter answers for the machine it runs on,
+    which is x86-64 or arm64.
+  - **Configured C blocks** (ADR 0179). `@cfg("NAME")` on an `extern "C"` block configures everything in it: its
+    functions and statics, its constants and imported types (ADR 0461 §2.1, §2.2), and its `@header` includes, which
+    are emitted inside `#if` (in the generated C and in `ceesafe_exports.h`): a header that only some systems have
+    (`<IOKit/IOKitLib.h>`, `<sys/epoll.h>`). An item's own `@cfg` there is N0290: one condition per item, the
+    block's, which may have several names.
   - **Configured statics** (ADR 0179). `@cfg("NAME")` on a C static (§39.4), or its block's, makes it configured
     code as a configured function is (N0350 outside a `cfg` block of its condition). It is read-only: a configured
     `static mut` is N0290. Its address is taken where it is used, inside the `#if`.
@@ -6701,6 +6743,20 @@ fn copyOut(info: borrow cosmoboot_info, out: borrow mut bootinfo_framebuffer) {
   and no two fields may have the same C name (N0228). `@cname` anywhere else is N0290.
 - An imported struct has no methods, `drop` block, type or region parameters, or other attributes
   (N0290). Its visibility is that of a struct.
+- **A type only some builds have** (ADR 0461 §2.2). `@cfg("NAME")` on an imported struct, union or enum (§31.6), or
+  its block's `@cfg`, is for a type that only some systems' headers define (`struct epoll_event` of `sys/epoll.h`).
+  Its checks against the header (§31.3) are written inside `#if`, and it is **configured code** (§28.4), named in two
+  places only (N0350 elsewhere):
+  - in a C declaration under a condition that gives the type's: a parameter or result of a configured C function,
+    the type of a configured C static or constant, a field of another configured imported type, or a field that has
+    the `@cfg` itself;
+  - in a function's body, inside a `cfg` block of the condition: a local's type, a cast, a closure's parameter.
+  It is no parameter or result of a CeeSafe function (an `@export` and a `@callback` among them), no field of a
+  CeeSafe struct or payload of an enum, no other static's or constant's type, and no type argument, written or
+  inferred (`Vector<*mut epoll_event>`, `identity(event)`): each of those is C that every build compiles. Its fields
+  are read and written only inside a `cfg` block of the condition (N0350). A buffer for such a type is bytes, or
+  integers for the alignment, cast to a pointer inside the block; its size is a configured constant with
+  `@cvalue("sizeof(struct epoll_event)")` (§28.2).
 
 ### 31.2 Use
 - CeeSafe never knows an imported type's size, alignment or field offsets: they are the C compiler's,
@@ -6735,7 +6791,11 @@ fn copyOut(info: borrow cosmoboot_info, out: borrow mut bootinfo_framebuffer) {
 - The generated C includes every `@header`, after `ceesafe/rt.h`, once each, in the order the blocks
   appear (files in command-line order); `ceesafe_exports.h` includes them too.
 - CeeSafe emits no definition, typedef or layout assertion for an imported type, and names it by its
-  C spelling. A field place is C's member access (`(*p).f`). Pointer fields are converted through
+  C spelling. A type only some builds have (§31.1, ADR 0461 §2.2) is the exception: the C names it by a name of its
+  own, `ceeI_<name>_<n>`, which every build's C defines after the headers, as the header's type where the condition
+  holds and as a stand-in where it does not (a struct of one byte; for an enum, its integer). So a pointer to it, and
+  a variable of an imported enum, is C in every build, and what needs the header's type (a field, the checks) is
+  inside `#if`. A field place is C's member access (`(*p).f`). Pointer fields are converted through
   `uintptr_t` when read and written, as at exports (c-backend.md §2.3), so that `const` in the
   header's member type causes no warning.
 - For every declared field `f` of type `F` (C type `CF`), the generated C asserts both
@@ -6772,7 +6832,8 @@ N0294 (an imported type used where CeeSafe would need its size, or a borrow of a
 - Inside an `extern "C"` block, `enum name: I;` imports a **C enum type** (grammar.md §2's `ExternEnum`), where `I` is
   `u8`, `u16`, `u32`, `u64`, `i8`, `i16`, `i32` or `i64`: the integer type the C compiler gives the enum. Any other
   type is N0291. Its C spelling is `enum name`, or with `@ctype("cname")` (its one attribute; any other is N0290)
-  `cname`, for a typedef. Both names must be valid, unreserved C identifiers (N0292). The block needs a `@header`
+  `cname`, for a typedef. Both names must be valid C identifiers (N0292); the header defines them, so either may be
+  one C reserves (ADR 0461 §2.2). `@cfg` on it is §31.1's. The block needs a `@header`
   (N0290). The name is declared in the item scope as a struct's is; its visibility is a struct's.
 - **It is an integer type of its own**: `I`'s width and signedness, and every rule of integers (§13: literals,
   arithmetic, comparison, the checked, wrapping and saturating operations, integer patterns), but a type distinct

@@ -531,6 +531,17 @@ fn appendTypeBound(out: borrow mut Vector<u8>, t: TypeInfo, max: bool) -> Result
 
 /// A constant's value where it is named: its folded literal, or the whole array (§10).
 fn namedConstantValue(c: borrow mut Checker, k: u32, span: Span) -> Result<u32, AllocError> {
+    let configured = c.hir.constants[c.constants[k as usize].hir as usize].cfgName;
+    if (configured.count > 0) {
+        // A C constant only some builds have (ADR 0461 §2.1): read where its condition holds, so in a function, and
+        // in no other constant's value, array length or static's initialiser.
+        var what = copyBytes("C constant '".bytes())?;
+        let declared = c.front.ast.items[c.constants[k as usize].item as usize].name;
+        appendBytes(mut what, c.name(c.front.ast.idents[declared as usize].symbol))?;
+        appendText(mut what, "'")?;
+        let condition = copyBytes(c.hir.textOf(configured))?;
+        checkConfiguredUse(c, condition.view(), what.view(), span)?;
+    }
     let value = evaluateConstant(c, k)?;
     let isArray = match (c.hir.exprs[value as usize]) {
         HirExpr.ArrayLiteral(_) => true,

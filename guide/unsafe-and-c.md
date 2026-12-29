@@ -561,6 +561,86 @@ fn defaultMode() -> bool {
 
 Link the frameworks such a block needs with `frameworks` in `[target.macos]` ([Packages](packages.md)).
 
+**Names only one system has.** A constant or a type that only some systems' headers define takes `@cfg` too, alone
+or from its block: C checks it where the condition holds, and CeeSafe uses it only inside the condition's `cfg`
+blocks (N0350). A type under `@cfg` is named in C declarations under the condition and inside those blocks, and
+nowhere else: no parameter of a CeeSafe function, no field of a CeeSafe struct, no type argument. A buffer for it is
+integers cast to a pointer inside the block, and its size a constant with `@cvalue`. A condition may have several
+names, all of which must hold: `"arch.x86_64"`, `"arch.arm64"`, `"arch.x86"` and `"arch.armv7"` name the processor,
+and `"target.glibc"` is Linux with the GNU C library
+([ADR 0461](../spec/decisions/0461-conditions-on-c-items.md)):
+
+<!-- ceesafe: check -->
+```ceesafe
+@cfg("target.linux")
+@header("sys/epoll.h")
+extern "C" {
+    struct epoll_event {
+        events: u32;
+    }
+    const EPOLL_CLOEXEC: i32;
+    @cvalue("sizeof(struct epoll_event)")
+    const EPOLL_EVENT_SIZE: usize;
+    fn epoll_create1(flags: i32) -> i32;
+    fn epoll_wait(fd: i32, events: *mut epoll_event, count: i32, timeout: i32) -> i32;
+}
+
+@cfg("target.linux", "arch.x86_64")
+@header("sys/syscall.h")
+extern "C" {
+    const SYS_ppoll: isize = 271;
+}
+
+/// Safety: the buffer is aligned for an epoll_event and holds one, and epoll_wait writes at most one.
+fn firstEvent() -> u32 {
+    var storage = [0u64; 2];
+    if (cfg("target.linux")) {
+        let events = borrow mut storage[0] as *mut u64 as *mut epoll_event;
+        let fd = unsafe { epoll_create1(EPOLL_CLOEXEC) };
+        if (EPOLL_EVENT_SIZE <= 16 && unsafe { epoll_wait(fd, events, 1, 0) } == 1) {
+            return unsafe { Ptr.toBorrow(events as *epoll_event) }.events;
+        }
+    }
+    return 0;
+}
+```
+
+**One C function, another type on each system.** `poll`'s count is `unsigned long` on Linux and `unsigned int` on
+macOS, and `ioctl`'s request is `unsigned long` in the GNU C library and `int` in musl. Declare the function once for
+each, under its own CeeSafe name with `@cname`, when the conditions exclude each other (two systems, a name and its
+`!`, two processors); the compiler refuses two that some build could have both of (N0201):
+
+<!-- ceesafe: check -->
+```ceesafe
+@header("poll.h")
+extern "C" {
+    struct pollfd {
+        fd: i32;
+        events: i16;
+        revents: i16;
+    }
+    @cfg("target.linux")
+    @cname("poll")
+    fn pollLinux(entries: *mut pollfd, count: CULong, timeout: i32) -> i32;
+    @cfg("target.macos")
+    @cname("poll")
+    fn pollMac(entries: *mut pollfd, count: u32, timeout: i32) -> i32;
+}
+
+/// Safety: `entries` points to `count` entries.
+unsafe fn wait(entries: *mut pollfd, count: u32, timeout: i32) -> i32 {
+    if (cfg("target.linux")) {
+        return pollLinux(entries, count as CULong, timeout);
+    } else if (cfg("target.macos")) {
+        return pollMac(entries, count, timeout);
+    }
+    return -1;
+}
+```
+
+`ceesafec check` compiles no C, on any system: that a declaration fits a system's headers shows in a build for that
+system.
+
 **Effects of C you call.** A call into C counts as sleeping and allocating unless its declaration says otherwise
 (`@effects()`), so async code cannot make it. When one C function has calls of both kinds, declare it a second time
 under its own name, with `@cname` and its own effects. A C function pointer type takes an effect list too: a COM

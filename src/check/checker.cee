@@ -29,6 +29,15 @@ struct FieldCfg {
     text: Vector<u8>;
 }
 
+/// An imported C type that only some builds' headers define (ADR 0461 §2.2): `@cfg("X")` on it or on its block.
+struct TypeCfg {
+    typ: u32;
+    text: Vector<u8>;     // the condition
+    spelling: Vector<u8>; // the header's name for it: `struct name`, `union name`, `enum name`, or its `@ctype`
+    alias: Vector<u8>;    // the name the generated C spells it with, which every build's C defines (c-backend.md §5)
+    integer: u32;         // an imported enum's integer; none for a struct or union
+}
+
 struct ImportedEnum {
     typ: u32;
     file: u32;
@@ -245,6 +254,7 @@ struct Checker {
     importedEnums: Vector<ImportedEnum>;             // in declaration order (ADR 0079)
     cfgStack: Vector<Vector<u8>>;                    // the `cfg` conditions holding where the checker is (ADR 0080 §3.3)
     fieldCfgs: Vector<FieldCfg>;                     // configured fields of imported structs (ADR 0080 §3.3)
+    typeCfgs: Vector<TypeCfg>;                       // configured imported types (ADR 0461 §2.2)
     builtinUses: Vector<u8>;                         // per built-in item (AllocError, IoError, SystemHeap, FailingAllocator): 1 used, 2 by a library
     programStructs: Vector<u32>;                     // HirProgram.Structs: the emitted struct, environment and enum types, in order
     dynSignatures: Vector<DynSignature>;             // HirProgram.DynSignatures
@@ -772,6 +782,11 @@ struct Checker {
                     appendText(mut message, "'void' can only be used as a function return type")?;
                     this.error(voidNotAllowed(), span.start, span.end, message)?;
                     return Ok(this.types.error);
+                }
+                if (this.typeCfgs.length > 0 && this.function != none()) {
+                    // A type only some builds have, named in a body (ADR 0461 §2.2): inside its `cfg` blocks.
+                    // Declarations are checked once every type is resolved (checkConfiguredTypeUses).
+                    checkConfiguredTypeNamed(this, found, span)?;
                 }
                 // `CChar` by value is C's `char` (ADR 0080 §3.5): `b as CChar` and `c as u8` convert.
                 return Ok(found);

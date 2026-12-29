@@ -1,0 +1,24 @@
+// A closure's environment ends with the block its literal is written in (type-system.md §36.2). A branch without
+// braces is written in the block around the `if` (run-pass/adr0355-branch-closures.cee); a block branch is a block:
+// a closure written in one, capturing its local or not, or kept in a local of it, cannot be the branch's value.
+fn one(v: i32) -> i32 => v + 1;
+
+fn run(f: borrow fn(i32) -> i32) -> i32 => f(1);
+
+fn main() {
+    let flag = Process.argumentCount() > 0;
+    let a = run(if (flag) {
+        let base = 3;
+        (v) => v + base
+    } else one); // error[N0243] // error[N0243]
+    let b = run(if (flag) {
+        let kept: borrow fn(i32) -> i32 = (v) => v + 2;
+        kept
+    } else one); // error[N0243]
+    var blocks = 0;
+    let c = run(if (flag) {
+        blocks += 1;
+        (v) => v + 1
+    } else one); // error[N0243]
+    Console.writeLine(a + b + c + blocks);
+}

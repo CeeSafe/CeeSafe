@@ -47,6 +47,9 @@ struct Lowering {
     blocks: Vector<NirBlock>; // every block made, by id
     loops: Vector<LoopTarget>;
     scopes: Vector<Vector<ScopeItem>>;
+    /// The scopes (indices into `scopes`, rising) that no block of the source opened: an expression branch's and a
+    /// `match` arm's. A closure's environment made in one belongs to the block around it (`closureScope`).
+    unwrittenScopes: Vector<u32>;
     tempLists: Vector<Vector<u32>>;
     statementTemps: u32; // tempLists, or none
     openTemps: Vector<OpenTemps>;
@@ -99,6 +102,7 @@ fn buildNirFunction(c: borrow mut Checker, n: borrow mut NirProgram, f: u32) -> 
         blocks: Vector<NirBlock>.create(),
         loops: Vector<LoopTarget>.create(),
         scopes: Vector<Vector<ScopeItem>>.create(),
+        unwrittenScopes: Vector<u32>.create(),
         tempLists: Vector<Vector<u32>>.create(),
         statementTemps: none(),
         openTemps: Vector<OpenTemps>.create(),
@@ -545,6 +549,50 @@ fn endStatementTemps(n: borrow mut NirProgram, b: borrow mut Lowering, saved: u3
     return Ok();
 }
 
+/// The scope a closure's environment made now belongs to: the innermost one that a block of the source opened (a
+/// function's body, a `{ … }`, a loop's), so the block the literal is written in (type-system.md §36.2). An expression
+/// branch (`if (c) one else two`) and a `match` arm open scopes of their own that are no block of the source.
+fn closureScope(b: borrow Lowering) -> usize {
+    var k = b.scopes.length - 1;
+    var u = b.unwrittenScopes.length;
+    while (k > 0 && u > 0 && b.unwrittenScopes[u - 1] as usize == k) {
+        k -= 1;
+        u -= 1;
+    }
+    return k;
+}
+
+/// Opens a scope that no block of the source opens (`unwrittenScopes`).
+fn pushUnwrittenScope(b: borrow mut Lowering) -> Result<void, AllocError> {
+    b.unwrittenScopes.push(truncate<u32>(b.scopes.length))?;
+    return b.scopes.push(Vector<ScopeItem>.create());
+}
+
+/// Closes the innermost scope, written or not.
+fn popScope(b: borrow mut Lowering) {
+    b.scopes.truncate(b.scopes.length - 1);
+    let u = b.unwrittenScopes.length;
+    if (u > 0 && b.unwrittenScopes[u - 1] as usize >= b.scopes.length) {
+        b.unwrittenScopes.truncate(u - 1);
+    }
+}
+
+/// Is the block `s` an expression branch's (`if (c) a else b`, an arm `P => a`): the one statement the checker wraps
+/// such a value in (`yieldBlock`), with the value's own span, where a block of the source has its braces'?
+fn isExpressionBranch(c: borrow Checker, s: u32, statements: Range) -> bool {
+    if (statements.count != 1) {
+        return false;
+    }
+    let only = c.hir.at(statements, 0);
+    let isYield = match (c.hir.stmts[only as usize]) {
+        HirStmt.Yield(_) => true,
+        _ => false,
+    };
+    let outer = stmtSpan(c, s);
+    let inner = stmtSpan(c, only);
+    return isYield && outer.start == inner.start && outer.end == inner.end;
+}
+
 fn addToScope(b: borrow mut Lowering, local: u32) -> Result<void, AllocError> {
     let top = b.scopes.length - 1;
     for (item in b.scopes[top].view()) {
@@ -676,7 +724,11 @@ fn lowerStmt(
     b.span = stmtSpan(c, s);
     match (c.hir.stmts[s as usize]) {
         HirStmt.Block(statements) => {
-            b.scopes.push(Vector<ScopeItem>.create())?;
+            if (isExpressionBranch(c, s, statements)) {
+                pushUnwrittenScope(b)?;
+            } else {
+                b.scopes.push(Vector<ScopeItem>.create())?;
+            }
             for (k in 0..statements.count) {
                 let statement = c.hir.at(statements, k);
                 lowerStmt(c, n, b, statement)?;
@@ -687,7 +739,7 @@ fn lowerStmt(
                 let depth = truncate<u32>(b.scopes.length - 1);
                 emitStorageDead(c, n, b, depth)?;
             }
-            b.scopes.truncate(b.scopes.length - 1);
+            popScope(b);
         }
         HirStmt.LocalDecl(local, initializer) => {
             addToScope(b, nirLocalOf(c, local))?;
@@ -1035,7 +1087,7 @@ fn lowerMatch(
         let arm = c.hir.arms[c.hir.at(arms, k) as usize];
         b.current = armBlocks[k as usize];
         let depth = truncate<u32>(b.scopes.length);
-        b.scopes.push(Vector<ScopeItem>.create())?;
+        pushUnwrittenScope(b)?;
         if (consumes && arm.listsPayloads) {
             // Every payload moves out: into its binding, or into a hidden local of the arm. Hidden locals come last in
             // the arm's scope, so they are destroyed first when the arm ends.
@@ -1070,7 +1122,7 @@ fn lowerMatch(
                 terminate(n, b, NirTerminator.Goto(join))?;
                 joinReached = true;
             }
-            b.scopes.truncate(b.scopes.length - 1);
+            popScope(b);
             continue;
         }
         for (j in 0..arm.bindings.count) {
@@ -1098,7 +1150,7 @@ fn lowerMatch(
             terminate(n, b, NirTerminator.Goto(join))?;
             joinReached = true;
         }
-        b.scopes.truncate(b.scopes.length - 1);
+        popScope(b);
     }
     b.current = if (joinReached) join else none();
     return Ok();
@@ -1152,7 +1204,7 @@ fn lowerNestedMatch(
         expandAlternatives(c, arm.pattern, mut alternatives)?;
         let body = if (alternatives.length > 1) newBlock(b)? else none();
         let depth = truncate<u32>(b.scopes.length);
-        b.scopes.push(Vector<ScopeItem>.create())?;
+        pushUnwrittenScope(b)?;
         var entered = false;
         for (j in 0..alternatives.length) {
             let alternative = alternatives[j];
@@ -1199,7 +1251,7 @@ fn lowerNestedMatch(
             terminate(n, b, NirTerminator.Goto(join))?;
             joinReached = true;
         }
-        b.scopes.truncate(b.scopes.length - 1);
+        popScope(b);
         b.current = next;
     }
     if (b.current != none()) {
@@ -1359,7 +1411,7 @@ fn lowerSwitchMatch(
         b.current = armBlocks[k as usize];
         b.span = Span { start: arm.start, end: arm.end };
         let depth = truncate<u32>(b.scopes.length);
-        b.scopes.push(Vector<ScopeItem>.create())?;
+        pushUnwrittenScope(b)?;
         bindPattern(c, n, b, arm.pattern, place, byReference)?;
         lowerStmt(c, n, b, arm.body)?;
         if (b.current != none()) {
@@ -1367,7 +1419,7 @@ fn lowerSwitchMatch(
             terminate(n, b, NirTerminator.Goto(join))?;
             joinReached = true;
         }
-        b.scopes.truncate(b.scopes.length - 1);
+        popScope(b);
     }
     b.current = if (joinReached) join else none();
     return Ok();
@@ -2939,7 +2991,12 @@ fn lowerClosure(
         operands.push(readPlace(c, n, b, referencePlace)?)?;
     }
     let local = newLocal(b, environment)?;
-    addToScope(b, local)?; // ends with the block, not the statement: the closure may be kept in a local
+    // It ends with the block, not the statement: the closure may be kept in a local. The block is the one the literal
+    // is written in, which for an expression branch or a `match` arm without braces is the block around the `if` or
+    // `match`: `run(if (c) one else two)` and `let f = if (c) (v) => v + k else two;` lend an environment made in a
+    // branch (CeeUI's finding R13). One written in a block branch ends with that block, as before.
+    let scope = closureScope(b);
+    b.scopes[scope].push(ScopeItem { isDefer: false, value: local })?;
     let localPlaceIndex = localPlace(n, local)?;
     let list = n.list(operands.view())?;
     let aggregate = n.rvalue(NirRvalue.Aggregate(list), environment, b.span)?;

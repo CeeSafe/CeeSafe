@@ -1205,7 +1205,11 @@ ValueBlock = '{' Statement* Expr '}'        (* the last Expr without ';', ADR 00
   expression's, live until the end of the statement that holds the `if` or `match` expression, as that statement's
   own do (`lifetimes.md` §6; ADR 0355): `total(if (c) make(2)[..] else make(3)[..])` is valid. Only the branch that
   ran made any, and only those are destroyed then, in the reverse of the order they were made. A block branch's
-  locals end with the block, so a reference to one cannot be the branch's value (N0243).
+  locals end with the block, so a reference to one cannot be the branch's value (N0243). A branch written
+  without braces (`if (c) a else b`, a `match` arm `P => a`) is no block: a closure literal there, and a function's
+  name lent there as a `borrow fn`, is written in the block around the `if` or `match` and lives to its end (§36.2), so
+  `run(if (c) one else two)` and `let f: borrow fn(i32) -> i32 = if (c) (v) => v + k else two;` are valid. One
+  written in a block branch ends with that block, and cannot be the branch's value (N0243).
 
 ### 15.4 `e is P`: patterns as conditions (ADR 0085 §2.8)
 ```text

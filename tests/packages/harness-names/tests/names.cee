@@ -1,0 +1,20 @@
+// One test of each kind the harness dispatches: no result, lib's TestFailure, and the package's own error enum, whose
+// name is one the harness uses for lib's.
+
+@test
+fn startsEmpty() {
+    assert(fresh().count == 0);
+    assert(first().id == 1);
+}
+
+@test
+fn hasAScreen() -> Result<void, TestFailure> {
+    Check.equalU64(24, screen().lines as u64)?;
+    return Ok();
+}
+
+@test
+fn arrivesOnTime() -> Result<void, AsyncError> => arrive(0);
+
+@test
+fn arrivesLate() -> Result<void, AsyncError> => arrive(3);

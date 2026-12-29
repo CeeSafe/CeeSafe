@@ -20,8 +20,9 @@ fn variantPatterns(c: borrow Checker, t: u32) -> Result<Vector<Vector<u8>>, Allo
     }
     let e = borrow c.types.enums[definition as usize];
     let name = c.typeName(t);
-    if (e.item == none() || e.typeArguments.count > 0 || containsText(name, ".") || containsText(name, "<")) {
-        return Ok(out);
+    if (e.item == none() || e.typeArguments.count > 0 || containsText(name, ".") || containsText(name, "<") ||
+        isHarnessLibraryName(name)) {
+        return Ok(out); // in the harness such a name is lib's item (packageItem), not the test's own enum
     }
     for (v in e.variants.view()) {
         let variant = borrow c.types.variants[v as usize];
@@ -53,11 +54,13 @@ fn testEntries(c: borrow Checker) -> Result<Vector<TestEntry>, AllocError> {
         var kind: u32 = 0;
         var variants = Vector<Vector<u8>>.create();
         if (parts.length == 2) {
+            // lib's own error types, by what they are: a package's own `AsyncError` is another type (4).
             let name = c.typeName(parts[1]);
-            kind = if (sameText(name, "TestFailure")) 1 else if (sameText(name, "IoError")) 2 else if (sameText(
+            let ofLibrary = isLibraryType(c, parts[1]);
+            kind = if (ofLibrary && sameText(name, "TestFailure")) 1 else if (ofLibrary && sameText(
                 name,
-                "AsyncError",
-            )) 3 else 4;
+                "IoError",
+            )) 2 else if (ofLibrary && sameText(name, "AsyncError")) 3 else 4;
             if (kind == 4) {
                 variants = variantPatterns(c, parts[1])?;
             }

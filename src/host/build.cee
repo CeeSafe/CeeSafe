@@ -546,10 +546,41 @@ fn compileIn(
         appendText(mut message, ")")!;
         Console.writeError("ceesafec: ");
         Console.writeErrorLine(StringView.fromUtf8(message.view())!);
+        if (namesWorkDirectory(outcome, work)) {
+            // What the tool named is gone when this returns (tooling.md §8.4): say how to have the C to read.
+            Console.writeErrorLine(
+                "ceesafec: note: the C that message names was in ceesafec's temporary directory, which is removed: 'ceesafec build --emit c -o <directory>' writes the same C and runtime, to keep",
+            );
+        }
         return 1;
     }
     return 0;
 }
+
+/// Did the tool that failed name a file in the build's temporary directory, the generated C or the runtime's, in what
+/// it printed? A message at a `.cee` line (the C's `#line`s) names none, and a C file of the program's own, copied
+/// under the directory's `c/`, is the program's to read where it is.
+fn namesWorkDirectory(outcome: borrow ToolOutcome, work: Slice<u8>) -> bool =>
+    namesGeneratedC(outcome.stderr.view(), work) || namesGeneratedC(outcome.stdout.view(), work);
+
+fn namesGeneratedC(text: Slice<u8>, work: Slice<u8>) -> bool {
+    if (work.length == 0 || work.length > text.length) {
+        return false;
+    }
+    for (k in 0..text.length - work.length + 1) {
+        if (!sameBytes(text[k..k + work.length], work)) {
+            continue;
+        }
+        let after = text[k + work.length..];
+        let ownC = after.length >= 3 && isPathSeparator(after[0]) && after[1] == 'c' && isPathSeparator(after[2]);
+        if (!ownC) {
+            return true;
+        }
+    }
+    return false;
+}
+
+fn isPathSeparator(byte: u8) -> bool => byte == '/' || byte == '\\';
 
 /// `ceesafec stack` (ADR 0455 §2.2): each C file the build compiled, as the C compiler's preprocessor gives it with the
 /// build's flags (`-E -P -C`, which keeps ceesafec's comments): the text whose calls are read, without the branches of

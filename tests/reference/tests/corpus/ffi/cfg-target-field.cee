@@ -1,0 +1,45 @@
+// A target condition on a field of an imported struct (type-system.md §28.4, ADR 0179): a member that only some
+// systems' struct has, as `struct termios` has `c_line` on Linux alone. Its checks against the header are under the
+// condition's `#if`, and it is used inside a `cfg` block of that condition, `target.unix` held by a Unix system's own.
+
+@header("cfg-target-field.types.h")
+extern "C" {
+    struct modes {
+        flags: u32;
+        @cfg("target.unix")
+        unix_only: u32;
+        @cfg("target.windows")
+        windows_only: u32;
+        @cfg("!target.windows")
+        not_windows: u8;
+    }
+    fn the_modes() -> *mut modes;
+}
+
+/// Safety: the_modes returns C's modes.
+fn run() -> u32 {
+    let modes = unsafe { Ptr.toBorrowMut(the_modes()) };
+    var r = modes.flags;
+    if (cfg("target.unix")) {
+        modes.unix_only = 7;
+        r += modes.unix_only;
+    }
+    if (cfg("target.windows")) {
+        modes.windows_only = 107;
+        r += modes.windows_only;
+    } else {
+        modes.not_windows = 100;
+        r += modes.not_windows as u32;
+    }
+    if (cfg("target.linux")) {
+        r += modes.unix_only;
+    } else {
+        r += 7;
+    }
+    return r;
+}
+
+fn main() {
+    Console.writeLine(run());
+}
+// expect-stdout: 124

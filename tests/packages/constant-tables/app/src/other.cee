@@ -1,0 +1,7 @@
+// The second file: its own private TABLE, the package's SHARED and the dependency's PRIMES again.
+
+private const TABLE: [u32; 2] = [60, 70];
+
+fn first(values: Slice<u32>) -> u32 => values[0];
+
+fn others(n: usize) -> u32 => TABLE[n] + SHARED[n + 1] + first(primes.PRIMES[n + 1..]);

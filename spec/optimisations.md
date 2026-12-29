@@ -625,3 +625,65 @@ the largest of them.
   (two in one call, two of 1,024 bytes with no large one, one of 64 bytes, a smaller one live with a large one, one
   live across another, two passed by value,
   two that a `return` reads, a named local, an async function, a function with `unsafe`). `run-pass/shared-temporaries.cee` runs the same cases.
+
+## 9. Constant tables (ADR 0459)
+
+### 9.1 What changes
+A constant that holds an array has one object in the program, and a use that only reads it reads it there. A use is
+still the array's value (type-system.md §10); what changes is where the value comes from.
+
+1. **The object.** A constant whose type is an array, or a plain struct that holds an array at any depth, has a
+   hidden static (type-system.md §39.2) with the constant's folded value, made the first time a function names the
+   constant. Its name is `0const_` and the constant's, which no item's is. A struct constant that holds no array has
+   none, and stays its literal at each use. An `@export`ed constant is C data already (§28.4): that data is its
+   object, and no second one is made.
+2. **A use copies from the object.** Where a function names the constant, lowering takes the object's address into
+   a temporary `P` and reads the value through it, `copy (*P)`, in place of the literal. A local bound to the
+   constant, an argument, a result, an operand of `==` and what `mut` lends of it are that copy (ADR 0459 §2.3).
+3. **A temporary that is only read gives way to the object.** After the checks, where a compiler temporary `T`
+   holds such a copy and all of these hold, each place `T…` becomes `(*P)…`, and the copy, `T` and the
+   `StorageDead`s of `T` and `P` go:
+   - `T` is a NIR local without a name, not a parameter, not a `using` local and not one of a `debugAssert`'s own
+     temporaries (ADR 0087 §2.5), and the copy is its only assignment.
+   - Every other mention of `T` reads a part of it (an operand that is an element or a field, `TABLE[i]`,
+     `ROWS[i].high`, `KEY.data[i]`, which is also how a `for` over it reads), lends it or a part of it shared (a
+     `Ref` or a `Slice` that is not `mut`: `total(TABLE[..])`, `sum(borrow TABLE)`), or is its `Length`.
+   - No mention reads `T` whole as an operand, lends it `mut`, writes a part of it, drops or unpacks it, or gives it
+     or a part of it that is an array or a struct to a built-in, which may write through it.
+
+So an index, a `for` and a shared slice or borrow read the object and copy nothing but what they read, and every
+other use is one copy from it. No size, no count of uses and no guess about loops enters it.
+
+### 9.2 What a program can observe
+Nothing. An element read from the object is the element of the value the program would have built. The bounds check
+is the same `BoundsCheck` against the same length, before the read. Element types need no drop, and no allocation is
+made or left out. The checks run before step 3, on a temporary that holds the value, so what is accepted does not
+change: a borrow or a slice of a constant lasts for its statement, and `let r = borrow TABLE;` used later is N0243
+as before. The object is never written: a use that writes has its own copy (step 2).
+
+### 9.3 Switch and diagnostics
+- On by default. `ceesafec build --no-constant-tables` and `ceesafec run --no-constant-tables` place the literal at
+  every use, as 0.95.134 did (`HirProgram.constantTables`, `CBuildOptions.constantTables`): the C then has no
+  constant's object.
+- The checker records each use (`HirProgram.constantUses`, `noteConstantUse` in src/check/consts.cee); lowering
+  reads the object there (`lowerConstantRead`, `NirProgram.constantReads`); step 3 is `readConstantsInPlace`
+  (src/nir/constant_tables.cee), which runs on the NIR that is compiled and the NIR that is interpreted, after
+  temporary forwarding (§6). The temporaries that went are in `NirProgram.forwarded`, with forwarding's.
+- `check --dump-hir` shows a use as `(constant NAME)`, where it showed the literal. `build --dump-nir` shows the
+  reads of `(*P)`.
+- A constant's object is written in the C only where compiled code reads it, as a library's static is.
+
+### 9.4 How it is checked
+- **The interpreter** makes each object once, when the program starts, in read-only memory: a write to it is the
+  fault "write to static memory" (exit status 70) on every program it runs. A temporary that went has no bytes in a
+  frame, so a read of one that step 3 missed is a fault too.
+- **`run-pass/constant-tables.cee`** has each use, for each element type §10 allows, a struct constant with an
+  array, a generic function and a closure; **`run-pass/constant-tables-off.cee`** is the same program with
+  `--no-constant-tables`. Both run natively and interpreted. `run-fail/constant-table-bounds.cee` panics where it
+  did, and `check-fail/constant-table-borrow.cee` holds N0243.
+- **`tests/corpus/emit-c/constant-tables.c`** is a reviewed snapshot: the object once, an index, a `for` and a slice
+  that read it, a local and a `mut` slice that copy from it, and a struct constant without an array that has none.
+- **`tests/packages/constant-tables`** (`tools/package_tests.py`, check 63): a dependency's constant named in two
+  files, two private constants of one name, whole and `--split`, each with the switch off too; the C holds each
+  constant's values once.
+- The fault sweep takes `--no-constant-tables` among its switches.

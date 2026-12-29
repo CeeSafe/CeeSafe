@@ -746,7 +746,8 @@ fn buildSemanticIndex(
         }
     }
     for (item in c.hir.statics.view()) {
-        if (item.value != none() && (item.file as usize) < sources.length &&
+        // A constant's object (ADR 0459) holds the constant's value, walked above.
+        if (item.value != none() && !isConstantObject(c, item.name) && (item.file as usize) < sources.length &&
             sameBytes(sources[item.file as usize].path.view(), sources[file as usize].path.view())) {
             walkExpression(mut index, c, sources, item.value)?;
         }

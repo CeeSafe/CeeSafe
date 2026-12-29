@@ -753,3 +753,146 @@ fn constLanes(
         _ => { return Ok(false); }
     }
 }
+
+// ---- Constant tables (ADR 0459) ----
+
+/// Does a value of type `t` hold an array, at any depth (ADR 0459 §2.1, §2.5)? An array, or a plain struct with one.
+fn holdsArray(c: borrow Checker, t: u32, depth: u32) -> bool {
+    if (c.types.is(t, TypeKind.Array)) {
+        return true;
+    }
+    let definition = if (c.types.is(t, TypeKind.Struct)) c.types.info(t).structDef else none();
+    if (definition == none() || depth > 32) {
+        return false;
+    }
+    for (field in c.types.structs[definition as usize].fields.view()) {
+        if (holdsArray(c, c.types.fields[field as usize].typ, depth + 1)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/// Is `e`, a constant's folded value, one a static's initialiser may be as it stands (§39.4)? Numbers, bools, string
+/// literals and their bytes, and the plain structs and arrays of these.
+fn isObjectValue(c: borrow Checker, e: u32, depth: u32) -> bool {
+    if (depth > 32) {
+        return false;
+    }
+    match (c.hir.exprs[e as usize]) {
+        HirExpr.IntConst(_) => { return true; }
+        HirExpr.BoolConst(_) => { return true; }
+        HirExpr.FloatConst(_) => { return true; }
+        HirExpr.StringConst(_) => { return true; }
+        HirExpr.Cast(inner) => {
+            // A string literal's bytes (ADR 0087 §2.8).
+            return isStaticBytesValue(c, e) && match (c.hir.exprs[inner as usize]) {
+                HirExpr.StringConst(_) => true,
+                _ => false,
+            };
+        }
+        HirExpr.StructLiteral(fields) => {
+            if (isCStringValue(c, e)) {
+                return false; // a use copies it (ADR 0087 §2.4)
+            }
+            for (k in 0..fields.count) {
+                if (!isObjectValue(c, c.hir.fieldValues[(fields.start + k) as usize].value, depth + 1)) {
+                    return false;
+                }
+            }
+            return true;
+        }
+        HirExpr.ArrayLiteral(elements) => {
+            for (k in 0..elements.count) {
+                if (!isObjectValue(c, c.hir.at(elements, k), depth + 1)) {
+                    return false;
+                }
+            }
+            return elements.count > 0;
+        }
+        HirExpr.ArrayRepeat(value) => { return isObjectValue(c, value, depth + 1); }
+        _ => { return false; }
+    }
+}
+
+/// Is the static named `name` a constant's object (ADR 0459 §2.1)? Its name starts as no item's does.
+fn isConstantObject(c: borrow Checker, name: u32) -> bool {
+    let text = c.name(name);
+    let prefix = constantObjectPrefix().bytes();
+    return text.length > prefix.length && sameBytes(text[..prefix.length], prefix);
+}
+
+/// The object of constant `k` (ADR 0459 §2.1): a hidden static with the constant's value, made the first time a
+/// function names the constant; none for a constant that holds no array, and for one whose value a static does not
+/// hold as it stands. Its name is `0const_` and the constant's, which no item's is, with a number after it when
+/// another constant's object has that name already (a private constant of another file, ADR 0230).
+fn constantObject(c: borrow mut Checker, k: u32) -> Result<u32, AllocError> {
+    let constant = c.constants[k as usize].hir;
+    for (known in c.hir.constantObjects.view()) {
+        if (known.constant == constant) {
+            return Ok(known.object);
+        }
+    }
+    let entry = c.hir.constants[constant as usize];
+    var object = none();
+    if (entry.value != none() && holdsArray(c, entry.typ, 0) && c.types.isCopy(entry.typ) &&
+        isObjectValue(c, entry.value, 0)) {
+        var base = Vector<u8>.create();
+        appendText(mut base, constantObjectPrefix())?;
+        for (b in c.name(entry.name)) {
+            base.push(if ((b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9')) b else '_')?;
+        }
+        var text = copyBytes(base.view())?;
+        var number: u64 = 1;
+        var taken = true;
+        while (taken) {
+            taken = false;
+            for (known in c.hir.constantObjects.view()) {
+                if (known.object != none() &&
+                    sameBytes(c.name(c.hir.statics[known.object as usize].name), text.view())) {
+                    taken = true;
+                }
+            }
+            if (taken) {
+                number += 1;
+                text = copyBytes(base.view())?;
+                text.push('_')?;
+                appendDecimal(mut text, number)?;
+            }
+        }
+        let symbol = c.front.symbols.intern(text.view())?.id;
+        c.hir.statics.push(
+            HirStatic {
+                name: symbol,
+                typ: entry.typ,
+                mutable: false,
+                file: entry.file,
+                start: entry.start,
+                end: entry.end,
+                value: entry.value,
+                // An `@export`ed constant is C data already (§28.4): that object serves, as C's own data does.
+                cName: if (entry.exported) entry.exportName else emptyRange(),
+                imported: entry.exported,
+                exported: false,
+                cInitializer: emptyRange(),
+                cfgName: emptyRange(),
+            },
+        )?;
+        object = truncate<u32>(c.hir.statics.length - 1);
+    }
+    c.hir.constantObjects.push(HirConstantObject { constant: constant, object: object })?;
+    return Ok(object);
+}
+
+/// Notes that `use`, the value of constant `k` placed where a function names it, may be read from the constant's
+/// object (ADR 0459 §2.2).
+fn noteConstantUse(c: borrow mut Checker, k: u32, use: u32) -> Result<void, AllocError> {
+    if (c.function == none() || c.inStaticInitializer || isErrorExpr(c, use)) {
+        return Ok();
+    }
+    let object = constantObject(c, k)?;
+    if (object != none()) {
+        c.hir.constantUses.push(HirConstantUse { expr: use, object: object })?;
+    }
+    return Ok();
+}

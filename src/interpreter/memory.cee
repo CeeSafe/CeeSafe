@@ -304,6 +304,12 @@ struct Memory {
         return Ok(base);
     }
 
+    /// Makes the allocation at `address` read-only from here on, as a string literal's bytes are: a write is a fault.
+    fn freeze(borrow mut this, address: u64) {
+        let id = ((address >> 32) - 1) as usize;
+        this.allocations[id].kind = allocationStatic();
+    }
+
     /// Ends an allocation (its memory may no longer be used).
     fn end(borrow mut this, address: u64) {
         let id = ((address >> 32) - 1) as usize;

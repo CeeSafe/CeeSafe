@@ -3313,6 +3313,30 @@ fn errorReached(c: borrow mut Checker, b: borrow Lowering, span: Span) -> Result
     return Ok();
 }
 
+/// A constant's value where a function names it, copied from the constant's object (ADR 0459 §2.3): `P = &object`
+/// and `copy (*P)`, with `P` a temporary of its own. The checks see a temporary that holds the value, as they see
+/// the literal's; constant tables then read that temporary's uses in place (readConstantsInPlace).
+fn lowerConstantRead(
+    c: borrow mut Checker,
+    n: borrow mut NirProgram,
+    b: borrow mut Lowering,
+    object: u32,
+    typ: u32,
+    span: Span,
+) -> Result<u32, AllocError> {
+    let reference = c.types.referenceTo(typ, false)?;
+    let address = n.rvalue(NirRvalue.StaticAddress(object), reference, span)?;
+    let pointer = newTemp(b, reference)?;
+    let target = localPlace(n, pointer)?;
+    assign(n, b, target, address)?;
+    let held = localPlace(n, pointer)?;
+    let place = projectPlace(n, held, derefProjectionN())?;
+    let operand = n.operand(NirOperand.Place(place, false), typ)?;
+    let read = n.rvalue(NirRvalue.Use(operand), typ, span)?;
+    n.constantReads.push(read)?;
+    return Ok(read);
+}
+
 fn lowerRvalueCore(
     c: borrow mut Checker,
     n: borrow mut NirProgram,
@@ -3324,6 +3348,12 @@ fn lowerRvalueCore(
     if (isErrorExpr(c, e)) {
         errorReached(c, b, span)?;
         return Ok(none());
+    }
+    if (c.hir.constantTables) {
+        let object = c.hir.constantObjectAt(e);
+        if (object != none() && c.hir.statics[object as usize].typ == typ) {
+            return lowerConstantRead(c, n, b, object, typ, span);
+        }
     }
     match (c.hir.exprs[e as usize]) {
         HirExpr.IntConst(_) => { return operandRvalue(c, n, b, e); }

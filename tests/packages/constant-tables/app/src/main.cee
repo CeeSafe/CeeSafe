@@ -1,0 +1,21 @@
+// A constant array of a dependency, one of this package used from two files, and two private constants of one name
+// (ADR 0459 §2.1): each has one object, whose values the C holds once, in a `--split` build too.
+
+const SHARED: [u32; 4] = [3, 5, 8, 13];
+
+private const TABLE: [u32; 2] = [40, 50];
+
+fn mine(n: usize) -> u32 => TABLE[n] + SHARED[n];
+
+fn main() {
+    let n = Process.argumentCount(); // 1
+    Console.writeLine(primes.PRIMES[n] + primes.PRIMES[n + 4]);
+    Console.writeLine(primes.hundred(n));
+    Console.writeLine(mine(n));
+    Console.writeLine(others(n));
+    var sum: u32 = 0;
+    for (p in primes.PRIMES) {
+        sum += p;
+    }
+    Console.writeLine(sum);
+}

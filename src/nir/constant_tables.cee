@@ -1,0 +1,479 @@
+// Constant tables (optimisations.md §9, ADR 0459): a constant array is read where it is. Lowering copies a constant
+// that has an object out of it, `P = &object; T = copy (*P)` (lowerConstantRead), and the checks see the temporary
+// `T` as they see a literal's. Here, after the checks, a `T` that is only read gives way to the object: each place
+// `T…` becomes `(*P)…`, and the copy and `T` go (NirProgram.forwarded). A `T` that is written, passed as a whole,
+// borrowed as mutable or a built-in's receiver keeps its copy (ADR 0459 §2.3). It runs after temporary forwarding, on
+// the NIR that is compiled and the NIR that is interpreted; checks and `--dump-nir` see the NIR before it.
+
+/// What the pass knows of each local of one function.
+struct TableLocals {
+    def: Vector<u32>;     // the statement `T = copy (*P)` that is a constant's read, or none
+    pointer: Vector<u32>; // that statement's `P`
+    defs: Vector<u32>;    // how many statements assign the whole local
+    kept: Vector<bool>;   // a mention that needs the copy
+}
+
+/// A read of place `place`: its indices are operands that are read too.
+fn tableReadPlace(n: borrow NirProgram, place: u32, l: borrow mut TableLocals) {
+    let p = n.places[place as usize];
+    for (k in 0..p.projections.count) {
+        tableOperand(n, n.projections[(p.projections.start + k) as usize].index, mut l);
+    }
+}
+
+/// A use of place `place` that needs the local it starts from to be the program's own copy.
+fn tableKeepPlace(n: borrow NirProgram, place: u32, l: borrow mut TableLocals) {
+    l.kept[n.places[place as usize].local as usize] = true;
+    tableReadPlace(n, place, mut l);
+}
+
+/// An operand: a place read as a whole local is a copy the constant's use asked for (§2.3); a part of one is read
+/// where it is.
+fn tableOperand(n: borrow NirProgram, operand: u32, l: borrow mut TableLocals) {
+    if (operand == none()) {
+        return;
+    }
+    match (n.operands[operand as usize]) {
+        NirOperand.Place(place, moved) => {
+            let p = n.places[place as usize];
+            if (p.projections.count == 0 || moved) {
+                l.kept[p.local as usize] = true;
+            }
+            tableReadPlace(n, place, mut l);
+        }
+        _ => {}
+    }
+}
+
+fn tableOperands(n: borrow NirProgram, operands: Range, l: borrow mut TableLocals) {
+    for (k in 0..operands.count) {
+        tableOperand(n, n.at(operands, k), mut l);
+    }
+}
+
+fn tableRvalue(c: borrow Checker, n: borrow NirProgram, r: u32, l: borrow mut TableLocals) {
+    match (n.rvalues[r as usize]) {
+        NirRvalue.Use(a) => { tableOperand(n, a, mut l); }
+        NirRvalue.Binary(_, a, b) => {
+            tableOperand(n, a, mut l);
+            tableOperand(n, b, mut l);
+        }
+        NirRvalue.Unary(_, a) => { tableOperand(n, a, mut l); }
+        NirRvalue.Cast(a) => { tableOperand(n, a, mut l); }
+        NirRvalue.Truncate(a) => { tableOperand(n, a, mut l); }
+        NirRvalue.FloatToInt(a, _) => { tableOperand(n, a, mut l); }
+        NirRvalue.Ref(mutable, place) => {
+            if (mutable) {
+                tableKeepPlace(n, place, mut l);
+            } else {
+                tableReadPlace(n, place, mut l);
+            }
+        }
+        NirRvalue.Discriminant(place) => { tableReadPlace(n, place, mut l); }
+        NirRvalue.EnumAggregate(_, operands) => { tableOperands(n, operands, mut l); }
+        NirRvalue.Aggregate(operands) => { tableOperands(n, operands, mut l); }
+        NirRvalue.Array(operands) => { tableOperands(n, operands, mut l); }
+        NirRvalue.ArrayRepeat(a) => { tableOperand(n, a, mut l); }
+        NirRvalue.Slice(mutable, place, low, high) => {
+            if (mutable) {
+                tableKeepPlace(n, place, mut l);
+            } else {
+                tableReadPlace(n, place, mut l);
+            }
+            tableOperand(n, low, mut l);
+            tableOperand(n, high, mut l);
+        }
+        NirRvalue.Length(place) => { tableReadPlace(n, place, mut l); }
+        NirRvalue.Call(_, operands) => { tableOperands(n, operands, mut l); }
+        NirRvalue.Builtin(_, operands) => {
+            // A built-in may take an array or a struct as the place it writes through (a receiver): that one needs
+            // the copy. A number, a bool, a view or a slice is a value it reads.
+            for (k in 0..operands.count) {
+                let operand = n.at(operands, k);
+                let t = n.operandTypes[operand as usize];
+                let value = !c.types.is(t, TypeKind.Array) &&
+                    (!c.types.is(t, TypeKind.Struct) || c.types.isStringView(t) || c.types.isSlice(t));
+                if (value) {
+                    tableOperand(n, operand, mut l);
+                } else {
+                    match (n.operands[operand as usize]) {
+                        NirOperand.Place(place, _) => { tableKeepPlace(n, place, mut l); }
+                        _ => {}
+                    }
+                }
+            }
+        }
+        NirRvalue.FunctionAddress(_) => {}
+        NirRvalue.StaticAddress(_) => {}
+    }
+}
+
+/// Is rvalue `r` a constant's read (NirProgram.constantReads, rising)?
+fn isConstantRead(n: borrow NirProgram, r: u32) -> bool {
+    var low: usize = 0;
+    var high = n.constantReads.length;
+    while (low < high) {
+        let mid = low + (high - low) / 2;
+        if (n.constantReads[mid] < r) {
+            low = mid + 1;
+        } else {
+            high = mid;
+        }
+    }
+    return low < n.constantReads.length && n.constantReads[low] == r;
+}
+
+/// The temporary `P` a constant's read `r` copies through: the local of `copy (*P)`.
+fn constantReadPointer(n: borrow NirProgram, r: u32) -> u32 {
+    match (n.rvalues[r as usize]) {
+        NirRvalue.Use(operand) => {
+            match (n.operands[operand as usize]) {
+                NirOperand.Place(place, _) => { return n.places[place as usize].local; }
+                _ => {}
+            }
+        }
+        _ => {}
+    }
+    return none();
+}
+
+fn tableStatement(c: borrow Checker, n: borrow NirProgram, statement: u32, l: borrow mut TableLocals) {
+    match (n.statements[statement as usize]) {
+        NirStatement.StorageDead(_) => {}
+        NirStatement.Drop(place, _) => { tableKeepPlace(n, place, mut l); }
+        NirStatement.Assign(target, r) => {
+            let t = n.places[target as usize];
+            if (t.projections.count == 0) {
+                l.defs[t.local as usize] = l.defs[t.local as usize].wrappingAdd(1);
+                if (isConstantRead(n, r)) {
+                    l.def[t.local as usize] = statement;
+                    l.pointer[t.local as usize] = constantReadPointer(n, r);
+                }
+                tableReadPlace(n, target, mut l);
+            } else {
+                tableKeepPlace(n, target, mut l); // a part of it is written
+            }
+            tableRvalue(c, n, r, mut l);
+        }
+        NirStatement.BoundsCheck(a, b) => {
+            tableOperand(n, a, mut l);
+            tableOperand(n, b, mut l);
+        }
+        NirStatement.RangeCheck(low, high, length, text) => {
+            tableOperand(n, low, mut l);
+            tableOperand(n, high, mut l);
+            tableOperand(n, length, mut l);
+            if (text != none()) {
+                tableReadPlace(n, text, mut l);
+            }
+        }
+        NirStatement.LengthCheck(a, b) => {
+            tableOperand(n, a, mut l);
+            tableOperand(n, b, mut l);
+        }
+        NirStatement.Unpack(source, _, targets) => {
+            tableKeepPlace(n, source, mut l);
+            for (k in 0..targets.count) {
+                let target = n.at(targets, k);
+                if (target != none()) {
+                    l.kept[target as usize] = true;
+                }
+            }
+        }
+        NirStatement.BoxFree(place, _) => { tableKeepPlace(n, place, mut l); }
+        NirStatement.Eval(r) => { tableRvalue(c, n, r, mut l); }
+    }
+}
+
+fn tableTerminator(n: borrow NirProgram, terminator: u32, l: borrow mut TableLocals) {
+    match (n.terminators[terminator as usize]) {
+        NirTerminator.Branch(condition, _, _) => { tableOperand(n, condition, mut l); }
+        NirTerminator.Switch(value, _, _) => { tableOperand(n, value, mut l); }
+        NirTerminator.Return(value) => { tableOperand(n, value, mut l); }
+        NirTerminator.Exit(code) => { tableOperand(n, code, mut l); }
+        _ => {}
+    }
+}
+
+/// Makes place `place` read the object when it starts from a temporary that gives way: `T…` becomes `(*P)…`. A
+/// place is a node that a closure-specialised variant of the function shares (rewriteFunction), so it is changed
+/// where it is, once: afterwards it starts from `P`, which is no such temporary.
+fn tableRedirectPlace(
+    n: borrow mut NirProgram,
+    place: u32,
+    pointerOf: borrow Vector<u32>,
+) -> Result<void, AllocError> {
+    let p = n.places[place as usize];
+    for (k in 0..p.projections.count) {
+        tableRedirectOperand(n, n.projections[(p.projections.start + k) as usize].index, pointerOf)?;
+    }
+    let pointer = pointerOf[p.local as usize];
+    if (pointer == none()) {
+        return Ok();
+    }
+    let start = truncate<u32>(n.projections.length);
+    n.projections.push(NirProjection { kind: ProjectionKind.Deref, field: none(), variant: none(), index: none() })?;
+    for (k in 0..p.projections.count) {
+        let projection = n.projections[(p.projections.start + k) as usize];
+        n.projections.push(projection)?;
+    }
+    n.places[place as usize] = NirPlace {
+        local: pointer,
+        projections: Range { start: start, count: p.projections.count + 1 },
+    };
+    return Ok();
+}
+
+fn tableRedirectOperand(
+    n: borrow mut NirProgram,
+    operand: u32,
+    pointerOf: borrow Vector<u32>,
+) -> Result<void, AllocError> {
+    if (operand == none()) {
+        return Ok();
+    }
+    match (n.operands[operand as usize]) {
+        NirOperand.Place(place, _) => { tableRedirectPlace(n, place, pointerOf)?; }
+        _ => {}
+    }
+    return Ok();
+}
+
+fn tableRedirectOperands(
+    n: borrow mut NirProgram,
+    operands: Range,
+    pointerOf: borrow Vector<u32>,
+) -> Result<void, AllocError> {
+    for (k in 0..operands.count) {
+        tableRedirectOperand(n, n.at(operands, k), pointerOf)?;
+    }
+    return Ok();
+}
+
+fn tableRedirectRvalue(n: borrow mut NirProgram, r: u32, pointerOf: borrow Vector<u32>) -> Result<void, AllocError> {
+    match (n.rvalues[r as usize]) {
+        NirRvalue.Use(a) => { tableRedirectOperand(n, a, pointerOf)?; }
+        NirRvalue.Binary(_, a, b) => {
+            tableRedirectOperand(n, a, pointerOf)?;
+            tableRedirectOperand(n, b, pointerOf)?;
+        }
+        NirRvalue.Unary(_, a) => { tableRedirectOperand(n, a, pointerOf)?; }
+        NirRvalue.Cast(a) => { tableRedirectOperand(n, a, pointerOf)?; }
+        NirRvalue.Truncate(a) => { tableRedirectOperand(n, a, pointerOf)?; }
+        NirRvalue.FloatToInt(a, _) => { tableRedirectOperand(n, a, pointerOf)?; }
+        NirRvalue.Ref(_, place) => { tableRedirectPlace(n, place, pointerOf)?; }
+        NirRvalue.Discriminant(place) => { tableRedirectPlace(n, place, pointerOf)?; }
+        NirRvalue.EnumAggregate(_, operands) => { tableRedirectOperands(n, operands, pointerOf)?; }
+        NirRvalue.Aggregate(operands) => { tableRedirectOperands(n, operands, pointerOf)?; }
+        NirRvalue.Array(operands) => { tableRedirectOperands(n, operands, pointerOf)?; }
+        NirRvalue.ArrayRepeat(a) => { tableRedirectOperand(n, a, pointerOf)?; }
+        NirRvalue.Slice(_, place, low, high) => {
+            tableRedirectPlace(n, place, pointerOf)?;
+            tableRedirectOperand(n, low, pointerOf)?;
+            tableRedirectOperand(n, high, pointerOf)?;
+        }
+        NirRvalue.Length(place) => { tableRedirectPlace(n, place, pointerOf)?; }
+        NirRvalue.Call(_, operands) => { tableRedirectOperands(n, operands, pointerOf)?; }
+        NirRvalue.Builtin(_, operands) => { tableRedirectOperands(n, operands, pointerOf)?; }
+        NirRvalue.FunctionAddress(_) => {}
+        NirRvalue.StaticAddress(_) => {}
+    }
+    return Ok();
+}
+
+fn tableRedirectStatement(
+    n: borrow mut NirProgram,
+    statement: u32,
+    pointerOf: borrow Vector<u32>,
+) -> Result<void, AllocError> {
+    match (n.statements[statement as usize]) {
+        NirStatement.StorageDead(_) => {}
+        NirStatement.Drop(place, _) => { tableRedirectPlace(n, place, pointerOf)?; }
+        NirStatement.Assign(target, r) => {
+            tableRedirectPlace(n, target, pointerOf)?;
+            tableRedirectRvalue(n, r, pointerOf)?;
+        }
+        NirStatement.BoundsCheck(a, b) => {
+            tableRedirectOperand(n, a, pointerOf)?;
+            tableRedirectOperand(n, b, pointerOf)?;
+        }
+        NirStatement.RangeCheck(low, high, length, text) => {
+            tableRedirectOperand(n, low, pointerOf)?;
+            tableRedirectOperand(n, high, pointerOf)?;
+            tableRedirectOperand(n, length, pointerOf)?;
+            if (text != none()) {
+                tableRedirectPlace(n, text, pointerOf)?;
+            }
+        }
+        NirStatement.LengthCheck(a, b) => {
+            tableRedirectOperand(n, a, pointerOf)?;
+            tableRedirectOperand(n, b, pointerOf)?;
+        }
+        NirStatement.Unpack(source, _, _) => { tableRedirectPlace(n, source, pointerOf)?; }
+        NirStatement.BoxFree(place, _) => { tableRedirectPlace(n, place, pointerOf)?; }
+        NirStatement.Eval(r) => { tableRedirectRvalue(n, r, pointerOf)?; }
+    }
+    return Ok();
+}
+
+fn tableRedirectTerminator(
+    n: borrow mut NirProgram,
+    terminator: u32,
+    pointerOf: borrow Vector<u32>,
+) -> Result<void, AllocError> {
+    match (n.terminators[terminator as usize]) {
+        NirTerminator.Branch(condition, _, _) => { tableRedirectOperand(n, condition, pointerOf)?; }
+        NirTerminator.Switch(value, _, _) => { tableRedirectOperand(n, value, pointerOf)?; }
+        NirTerminator.Return(value) => { tableRedirectOperand(n, value, pointerOf)?; }
+        NirTerminator.Exit(code) => { tableRedirectOperand(n, code, pointerOf)?; }
+        _ => {}
+    }
+    return Ok();
+}
+
+/// Reads the constants of function `f` in place; the temporaries that went are added to `gone` as
+/// `(f << 32) | local`, rising.
+fn tablesOfFunction(
+    c: borrow Checker,
+    n: borrow mut NirProgram,
+    f: u32,
+    gone: borrow mut Vector<u64>,
+) -> Result<u32, AllocError> {
+    let localCount = n.functions[f as usize].locals.length;
+    let blockCount = n.functions[f as usize].blocks.length;
+    // Most functions name no such constant.
+    var any = false;
+    for (b in 0..blockCount) {
+        for (s in n.functions[f as usize].blocks[b].statements.view()) {
+            match (n.statements[s as usize]) {
+                NirStatement.Assign(_, r) => {
+                    if (isConstantRead(n, r)) {
+                        any = true;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    if (!any) {
+        return Ok(0);
+    }
+    var l = TableLocals {
+        def: Vector<u32>.create(),
+        pointer: Vector<u32>.create(),
+        defs: Vector<u32>.create(),
+        kept: Vector<bool>.create(),
+    };
+    for (k in 0..localCount) {
+        l.def.push(none())?;
+        l.pointer.push(none())?;
+        l.defs.push(0)?;
+        l.kept.push(false)?;
+    }
+    // A debugAssert's own temporaries (ADR 0087 §2.5) stay: its statements are compiled conditionally.
+    for (a in n.debugAsserts.view()) {
+        if (a.function == f) {
+            for (k in a.firstTemp..a.endTemp) {
+                if ((k as usize) < localCount) {
+                    l.kept[k as usize] = true;
+                }
+            }
+        }
+    }
+    for (b in 0..blockCount) {
+        for (s in n.functions[f as usize].blocks[b].statements.view()) {
+            tableStatement(c, n, s, mut l);
+        }
+        let terminator = n.functions[f as usize].blocks[b].terminator;
+        if (terminator != none()) {
+            tableTerminator(n, terminator, mut l);
+        }
+    }
+    // The temporaries that give way: the compiler's own, assigned once, by a constant's read, and only read in part.
+    var pointerOf = Vector<u32>.create();
+    var freed = Vector<bool>.create(); // the temporaries that went, and the pointers that outlive their statement
+    var total: u32 = 0;
+    for (k in 0..localCount) {
+        pointerOf.push(none())?;
+        freed.push(false)?;
+    }
+    for (k in 0..localCount) {
+        let local = n.functions[f as usize].locals[k];
+        let pointer = l.pointer[k];
+        if (l.def[k] == none() || l.defs[k] != 1 || l.kept[k] || local.name != none() || local.isUsing ||
+            k < (n.functions[f as usize].parameterCount as usize) || pointer == none() ||
+            (pointer as usize) >= localCount || l.defs[pointer as usize] != 1 || l.kept[pointer as usize]) {
+            continue;
+        }
+        pointerOf[k] = pointer;
+        freed[k] = true;
+        freed[pointer as usize] = true;
+        total += 1;
+    }
+    if (total == 0) {
+        return Ok(0);
+    }
+    for (b in 0..blockCount) {
+        // The copies and the StorageDeads go: the object is never dead, so neither is the pointer to it.
+        var kept = Vector<u32>.create();
+        for (s in n.functions[f as usize].blocks[b].statements.view()) {
+            var dropped = false;
+            match (n.statements[s as usize]) {
+                NirStatement.StorageDead(local) => { dropped = freed[local as usize]; }
+                NirStatement.Assign(target, _) => {
+                    let t = n.places[target as usize];
+                    dropped = t.projections.count == 0 && pointerOf[t.local as usize] != none() &&
+                        l.def[t.local as usize] == s;
+                }
+                _ => {}
+            }
+            if (!dropped) {
+                kept.push(s)?;
+            }
+        }
+        for (s in kept.view()) {
+            tableRedirectStatement(n, s, pointerOf)?;
+        }
+        let terminator = n.functions[f as usize].blocks[b].terminator;
+        if (terminator != none()) {
+            tableRedirectTerminator(n, terminator, pointerOf)?;
+        }
+        n.functions[f as usize].blocks[b].statements = kept;
+    }
+    for (k in 0..localCount) {
+        if (pointerOf[k] != none()) {
+            gone.push(((f as u64) << 32) | (k as u64))?;
+        }
+    }
+    return Ok(total);
+}
+
+/// Reads every function's constants in place (optimisations.md §9); how many temporaries went.
+fn readConstantsInPlace(c: borrow Checker, n: borrow mut NirProgram) -> Result<u32, AllocError> {
+    if (n.constantReads.length == 0) {
+        return Ok(0);
+    }
+    var gone = Vector<u64>.create();
+    var total: u32 = 0;
+    for (f in 0..n.functions.length) {
+        total += tablesOfFunction(c, n, truncate<u32>(f), mut gone)?;
+    }
+    if (total == 0) {
+        return Ok(0);
+    }
+    // With the temporaries forwarding took out, rising (isForwarded): the C declares none of them.
+    var merged = Vector<u64>.create();
+    var i: usize = 0;
+    var j: usize = 0;
+    while (i < n.forwarded.length || j < gone.length) {
+        if (j >= gone.length || (i < n.forwarded.length && n.forwarded[i] <= gone[j])) {
+            merged.push(n.forwarded[i])?;
+            i += 1;
+        } else {
+            merged.push(gone[j])?;
+            j += 1;
+        }
+    }
+    n.forwarded = merged;
+    return Ok(total);
+}

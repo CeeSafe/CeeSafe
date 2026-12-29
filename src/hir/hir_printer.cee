@@ -596,6 +596,15 @@ struct HirPrinter {
         symbols: borrow Interner,
         id: u32,
     ) -> Result<void, AllocError> {
+        let object = hir.constantObjectAt(id);
+        if (object != none()) {
+            // A constant that has an object, at a use (ADR 0459 §2.6): its name, not its value once more.
+            let name = symbols.name(Symbol { id: hir.statics[object as usize].name });
+            this.text("(constant ")?;
+            this.bytes(name[constantObjectPrefix().bytes().length..])?;
+            this.text(")")?;
+            return this.typed(hir, types, id);
+        }
         match (hir.exprs[id as usize]) {
             HirExpr.StmtValue(statement) => {
                 this.text("(value ")?;

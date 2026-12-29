@@ -1444,6 +1444,7 @@ fn generateCompiled(
         temporaryForwarding: true,
         fillElision: true,
         sharedTemporaries: true,
+        constantTables: true,
         placement: true,
         bce: true,
         oce: true,

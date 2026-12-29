@@ -159,6 +159,9 @@ def compile_options(text):
         options.append("--no-bce")
     if "// option: no-oce" in stripped:
         options.append("--no-oce")
+    # A constant array as its literal at every use (optimisations.md §9): the form constant tables agree with.
+    if "// option: no-constant-tables" in stripped:
+        options.append("--no-constant-tables")
     return options
 
 
@@ -381,8 +384,8 @@ def run_test(runner, family, path, work):
             # --interp: the same program in the interpreter, held to the same expectations (testing.md §1).
             given = stdin_of(text)
             variables = env_of(text)
-            run = (runner.execute([runner.compiler, "run", "--interp"] + options + inputs, given, variables,
-                                  interp_timeout_of(text)) if interp
+            interpreted = [runner.compiler, "run", "--interp"] + options + runner.args.run_option + inputs
+            run = (runner.execute(interpreted, given, variables, interp_timeout_of(text)) if interp
                    else runner.execute(exe, given, variables))
             outcomes.append(run)
             if run.status == "timeout":  # its output was not kept, so there is nothing to compare
@@ -504,6 +507,9 @@ def main():
     parser.add_argument("--cflag", action="append", default=[], help="extra C flag for builds (repeatable)")
     parser.add_argument("--build-option", action="append", default=[],
                         help="extra compiler option for builds, e.g. --build-option=--split (repeatable)")
+    parser.add_argument("--run-option", action="append", default=[],
+                        help="extra compiler option for interpreted runs, e.g. --run-option=--no-constant-tables "
+                             "(repeatable)")
     parser.add_argument("--interp", action="store_true",
                         help="run run-pass and run-fail programs with `run --interp` instead of building them")
     parser.add_argument("--check-leaks", action="store_true",

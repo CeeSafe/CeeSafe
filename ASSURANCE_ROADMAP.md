@@ -24,6 +24,7 @@ owner's to accept. Sizes are estimates, not measurements.
 | 3 | Linear types: **built** (ADR 0443, 0.95.124; sqlite's `Transaction`) | linear unless `Drop` | one attribute | 2 to 3 weeks |
 | 4 | Smaller items | named impls, open goals, incremental checks | mixed | each its own ADR |
 | 5 | The stack: **built** (ADR 0455; `ceesafec stack` in 0.95.131, the kernel's check and `ceesafe_stack` after it) | none: Rattle leaves it out | none | 1 week |
+| 6 | Testing the borrow checker: **6a built** (`tools/ownership_fuzz.py`); 6b to 6e proposed, 6b first | how it tests itself: `THREAT_MODEL_DETAILS.md` | none | each its own |
 
 What CeeSafe keeps that Rattle does not have: seven platforms through C, an interpreter, checked overflow and bounds
 at run time, a package manager. What Rattle has that this roadmap does not chase: machine-checked proofs.
@@ -283,6 +284,58 @@ there".
 on a hosted system and nothing to stop it in a kernel. The kernel profile already asks for a check of the whole call
 chain against 16 KiB (`spec/profiles.md`).
 
+## Phase 6: testing the borrow checker (proposed)
+
+**State, 2026-12-29.** 6a is built. 6b to 6e are proposals: none is accepted.
+
+**Why.** Phases 1 to 5 took language features from Rattle. What it does about its own mistakes was not looked at: it
+compared its front end with a second compiler on about 26,000 generated programs, had its parts attacked, and does not
+trust its borrow checker, whose output a proof checker checks (`rattle/docs/THREAT_MODEL_DETAILS.md`, "How it has been
+tested"; `rattle/compiler/borrowck/README.md`; read at `3237c149`). CeeSafe's worst faults have been programs without
+`unsafe` that pass `check` and use freed memory: ADR 0131's families, found by reviews, and issues 13 and 76, found by
+people writing other programs. The random tests looked at removed checks, clauses, `@linear`, method choice and unassigned
+variables, and the mutation suite's oracle is for straight-line code. None looked for a loan that the checker loses.
+
+### 6a. An ownership fuzzer: built
+
+`tools/ownership_fuzz.py`, a step of the contract suite (`ownership`) and of the pull requests' workflow. It writes
+random programs of owners, loans, regions, methods, generic functions and closures; takes out the lines that `check`
+refuses until it accepts the rest; and runs that in the interpreter. A fault is a hole, and so is a value that changes
+while an immutable variable borrows it. What it finds is reduced to a few lines.
+
+It is worth what it can find, so it was run on releases with known holes: ROADMAP §10 has the numbers. It finds
+issue 76 in 0.95.120, by both signs, and ADR 0131's holes in 0.37.0. It does not write async code, threads, `Rc`, `Arc`,
+cells, boxes or `defer`; those are the next forms to add.
+
+### 6b. Close ADR 0131 §10
+
+**The first thing to do.** Eight small programs without `unsafe` use freed memory in 0.95.135: a store by `swap`,
+`replace`, `fill`, `copyFrom`, `extend` or `resize`, what `replace` returns, and a `borrow mut` in a value passed by
+value. They have been known since 0.42.1 (ADR 0131 §10). The fix, the fourth round, was reverted for 0.43.0 because a
+review found a regression in it; it is on the branch `fix/interface-result-loans`, with a fifth round after it. The
+eight are `KNOWN` in the fuzzer, which leaves their forms out and fails when one of them is closed, so that the fix takes
+its entry away. Needs an ADR, or 0131's amended: it refuses programs that compile today.
+
+**Gate:** `KNOWN` is empty, the forms are generated without `--known`, and the fuzzer finds nothing in an hour.
+
+### 6c. Loans in the interpreter
+
+The interpreter knows what is live and not what is lent (`threat-model.md` §4.1), so a write behind a shared loan that
+stays in live memory passes. 6a sees that only where a program compares hashes, and `unsafe` code gets no help. Rattle has
+no aliasing model to take (`rattle/logic/semantics/README.md`); the design would be CeeSafe's own, and needs an ADR.
+
+### 6d. A review of each change to the rules of loans
+
+ADR 0131's rounds were each broken by an independent review of the one before. A release that changes `src/nir/borrow.cee`,
+`src/check/references.cee` or lifetimes.md would have one that tries to break it, with 6a run for an hour. A line in
+`docs/release.md`; no code.
+
+### 6e. A second, small checker: decide after 6b
+
+In Rattle a mistake in the borrow checker cannot make a false theorem, since something smaller checks what it says. The
+same shape here: the borrow checker writes down each loan and where it ends, and a small separate pass checks that against
+the NIR. Worth it only if 6a goes on finding holes after 6b.
+
 ## Not taken
 
 | Rattle feature | Why not |
@@ -296,7 +349,7 @@ chain against 16 KiB (`spec/profiles.md`).
 
 ## Suggested order
 
-Phase 0, then Phase 1, then 2a and 2b together, then Phase 3, then 2c; 2d and Phase 4 whenever there is a free
+Phase 6, in its own order (6b first), comes before anything still open in the others. For those: Phase 0, then Phase 1, then 2a and 2b together, then Phase 3, then 2c; 2d and Phase 4 whenever there is a free
 week. Phases 1 and 3 do not depend on Phase 2 and can be swapped. One release per phase, each with its ROADMAP §10
 row and the usual gate: contract suite, fixed point, the five branch workflows.
 

@@ -112,8 +112,7 @@ added there is not an edit here. The table counts code, not risk: one block may 
 ## 4. Known holes
 
 What is known today to be weaker than §2 reads. An entry leaves this list when the rule or the check that closes it
-is in a release. On 2026-12-22 the repository had no open issue, so none that reports a memory error in a safe
-program.
+is in a release.
 
 ### 4.1 Unsafe code that the tools do not catch
 
@@ -156,6 +155,21 @@ passes.
   is there. A file changed in the cache before the fetch is locked as it is.
 - **A C flag the build adds** (`--cflag`, `tooling.md`) goes to the C compiler as given. One that breaks the rules
   the generated C is written for (`c-backend.md` §1), `-ffast-math` for one, is accepted without a word.
+
+### 4.4 Safe programs that use freed memory
+
+The borrow checker does not follow these, so a program without `unsafe` passes `check` and reads freed memory (ADR 0131
+§10, where they are described; known since 0.42.1 and open in 0.95.135). `tools/ownership_fuzz.py` has a program for
+each.
+
+- **A built-in that stores a borrow:** `replace`, `swap`, `fill`, `copyFrom`, `extend` and `resize` record no store, so a
+  view of a local may be put into a place that outlives the local. An assignment or a `push` is checked.
+- **What `replace` returns** carries no loan, so a view taken out with it may outlive what it views.
+- **A `borrow mut` inside a value passed by value:** a function that stores a borrow through it stores where its caller
+  does not see it.
+
+A program that uses none of the six built-ins on values that hold a borrow, and passes no struct that holds a
+`borrow mut` by value to a function that stores a borrow through it, is not affected.
 
 ## 5. Using this page
 

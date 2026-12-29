@@ -1,12 +1,14 @@
 # ADR 0461 — Conditions on C items: constants and types of one system, one C name declared per system, and conditions for the processor
 
-- Status: **Proposed**, 2026-12-29. The owner asked for the recorded gaps to be fixed ("We need to fix bugs/gaps
-  found in CeeSafe") and picked this one to be written next ("Conditions on C items"). Nothing is built.
+- Status: **Accepted**, 2026-12-29 ("Build it", to "Should I build ADR 0461 as drafted and open a pull request,
+  which is public?", with §6's six questions as recommended), and built: §8 says where the build differs from the
+  draft. The owner asked for the recorded gaps to be fixed ("We need to fix bugs/gaps found in CeeSafe") and picked
+  this one to be written next ("Conditions on C items").
 - It comes from two lists: CeeSafe/ceessh's `CEESAFE_GAPS.md`, numbers 3, 4, 10, 11 and 12, and CeeSafe/RexCee's
   `CEESAFE_FINDINGS.md` (read at `40f05b4d`), numbers 1, 2, 11 and 13. Both packages talk to the system's C on Linux,
   macOS and Windows from one source, and both met the same wall.
 - §1's findings are mine: ceesafec 0.95.135 (main `cb20b75a`), Linux x64.
-- **Recommended:** four additions to configured code (type-system.md §28.4), each small and each on ADR 0179's
+- **Decided:** four additions to configured code (type-system.md §28.4), each small and each on ADR 0179's
   model, where every build checks the whole program and only the C differs:
   1. `@cfg` on a C constant and on an imported C type, alone or in a configured block;
   2. one C name declared once per system, when the declarations' conditions exclude each other;
@@ -235,7 +237,7 @@ extern "C" {
 - The checker's list of what excludes what (§2.3) is small and fixed. Two conditions that exclude each other for a
   reason it cannot see (`"HAVE_EPOLL"` and `"HAVE_KQUEUE"`) stay N0201.
 
-## 6. Recommendation and questions
+## 6. Recommendation and questions (answered 2026-12-29: as recommended)
 
 **Build §2.1 to §2.5 as written.** Each part stands without the others, so any may be left out. Questions for the
 owner:
@@ -254,3 +256,63 @@ owner:
 ## 7. Tests
 
 §3's. The check-fail and run-pass programs for §2.1 to §2.5 are each refused by 0.95.135 with the messages of §1.2.
+
+## 8. As built (2026-12-29)
+
+§2.1, §2.3, §2.4 and §2.5 are built as written, and §2.2's rule is the draft's; its C is not. Where the build
+differs from the draft, or adds to it:
+
+1. **A type only some builds have is spelled with a name every build defines**, where §2.2 said that the back end
+   writes a local of such a type, and every temporary whose C type names it, inside the type's `#if`. A function's
+   locals are declared at its start, away from the code that uses them; temporaries of several types share a union;
+   an async function's are fields of its frame, and a closure's captures fields of its environment. Each would have
+   needed its own `#if`. Instead the C names the type `ceeI_<name>_<n>`, and after the headers defines that name:
+   the header's type where the condition holds, and where it does not a stand-in, a struct of one byte or the
+   enum's integer (c-backend.md §2.3). A pointer to the type and a variable of the enum are then C in every build,
+   wherever they are declared, and question 2's untried case, a local that lives across an `await`, needs nothing.
+   What needs the header's type stays inside `#if`: its checks, and its fields, which point 3 keeps there.
+2. **§2.2's "a local's type, a literal, a cast, `sizeof`" is less than it reads.** An imported struct is never a
+   value (type-system.md §31.2), with or without a condition: a local is a pointer or a reference to it, there is
+   no literal, and its size is a C constant with `@cvalue("sizeof(struct name)")`, which §2.1 lets a build have.
+   An imported enum is a value, and a local of it is allowed inside the block. A buffer for a configured struct is
+   bytes, or integers for the alignment, cast inside the block; the guide shows one.
+3. **A field of a configured type is configured code**: read and written inside a `cfg` block of the type's
+   condition (N0350), as a field with its own `@cfg` is. The draft did not say it; point 1 rests on it.
+4. **Type arguments are refused where a generic is instantiated**, written or inferred: a generic struct, enum or
+   function, and the built-in `Vector`, `Box`, `Slice`, `SliceMut`, `Result`, `Pool`, `PoolBox`, `SlotMap`,
+   `StableVector`, `Handle` and `Thread`. An array or an optional of a pointer to the type, or of the enum, is no
+   type argument and is allowed inside the block. A `@callback` function is a CeeSafe function, so it takes
+   `*mut void` and casts inside its block.
+5. **A declaration is checked once every type is resolved**, and a body where the type is written. So an
+   `extern "C"` function is under a condition that *gives* the type's: the same name, one that implies it, or a
+   condition of several names that holds it. A field with its own `@cfg` may name the type in a struct every
+   build has.
+6. **§2.3 compares every pair of a name's declarations**, not each with the first: `four` under
+   `target.windows`, under `target.linux` and under `target.unix` is refused for the last two. It is for the
+   functions of one package, as written. Two imported statics of one C name were never refused (a static claims no
+   C name), so "the same holds for C statics" needed no change.
+7. **In a configured block an item's own `@cfg` stays N0290** (ADR 0179's one condition per item), for a constant
+   and a type as for a function; the block's condition may have several names. One existing test changed with the
+   rule: `check-fail/adr0179-configured-c.cee` expected N0290 for a constant in a configured block, which is now
+   that block's constant, used inside its `cfg` block and N0350 outside.
+8. **What a condition gives.** `target.glibc` gives `target.linux` and `target.unix`, and `!X` gives `!Y` when `Y`
+   gives `X`: inside `if (cfg("!target.unix"))`, an item under `@cfg("!target.linux")` may be used. `target.glibc`'s
+   C test repeats `target.linux`'s, so that the first is never true without the second. In the `else` of a
+   condition of several names nothing holds, as §2.5 says.
+9. **The interpreter** answers `arch.x86_64` and `arch.arm64` for the machine it runs on, and `arch.x86` and
+   `arch.armv7` as false, since ceesafec itself runs on the two 64-bit processors. For `target.glibc` it asks the C
+   library: `confstr(_CS_GNU_LIBC_VERSION)` begins with "glibc" there, and musl answers nothing.
+10. **`@cfg` on an `@export`** (ADR 0043) takes several names too: the attribute is read in one place.
+11. **Messages.** N0292 for `__GLIBC__` says that the macro is the C library's own; N0201 for two declarations
+    whose conditions do not exclude each other says so; N0350 names every name of a condition and writes the `cfg`
+    call that holds them.
+12. **A limit that is not new.** A closure written inside a `cfg` block is compiled in every build: 0.95.135
+    accepts `if (cfg("X")) { let f = () => unsafe { onlyWithX() }; }` and its C fails where `X` does not hold. A
+    configured constant, or a field of a configured type, in such a closure fails the same way. This change leaves
+    that as it found it; it is recorded for the owner.
+13. **What was tried, and what was not.** Linux x64, GCC 13.3 and Clang 18.1. No other system's C compiler read the
+    C here, which §3 asked the change's record to say. In its place the tests have an absent half: items under a
+    macro no build defines, and a block whose header does not exist (`ffi/adr0461-configured-items.cee`), so that
+    the C where a condition does not hold is compiled in the same build as the C where it does. A pull request's
+    workflow is Linux x64 as well. The workflows of a release's tag build corpus programs on Windows, on FreeBSD and
+    for 32-bit x86; none runs them on macOS.

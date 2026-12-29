@@ -2515,19 +2515,84 @@ fn runMainSteps(it: borrow mut Interp, c: borrow Checker, n: borrow NirProgram, 
     return Ok(code);
 }
 
-/// Whether a configured branch's target condition (ADR 0179, `!` for its negation) holds on the system the interpreter
-/// runs on; null for a macro's name, which the interpreter takes as 0 (ADR 0080 §3.3).
+/// Whether a configured branch's condition holds on the machine the interpreter runs on: a target condition (ADR
+/// 0179) or a processor condition (ADR 0461 §2.4), `!` for its negation. Null for a macro's name, which the
+/// interpreter takes as 0 (ADR 0080 §3.3). A condition of several names (ADR 0461 §2.5) holds when each does, a
+/// macro's name being 0 there too.
 fn hostTargetHolds(cfg: Slice<u8>) -> bool? {
+    if (!cfgHasSeveralNames(cfg)) {
+        return hostNameHolds(cfg);
+    }
+    let separator = " && ".bytes();
+    var holds = true;
+    var start: usize = 0;
+    var i: usize = 0;
+    while (i <= cfg.length) {
+        let atEnd = i == cfg.length;
+        if (atEnd || (i + separator.length <= cfg.length && sameBytes(cfg[i..i + separator.length], separator))) {
+            let term = cfg[start..i];
+            match (hostNameHolds(term)) {
+                Some(answer) => {
+                    if (!answer) {
+                        holds = false;
+                    }
+                }
+                null => {
+                    if (!(term.length > 0 && term[0] == '!')) {
+                        holds = false;
+                    }
+                }
+            }
+            if (atEnd) {
+                break;
+            }
+            i += separator.length;
+            start = i;
+        } else {
+            i += 1;
+        }
+    }
+    return Some(holds);
+}
+
+/// One name of a condition on this machine, or null for a macro's.
+fn hostNameHolds(cfg: Slice<u8>) -> bool? {
     let negated = cfg.length > 0 && cfg[0] == '!';
     let name = if (negated) cfg[1..] else cfg;
+    if (name.length > 5 && sameText(name[0..5], "arch.")) {
+        // ceesafec runs on x86-64 and arm64, so the interpreted program is on neither 32-bit processor.
+        let holds = (sameText(name, "arch.x86_64") && Target.isX86_64()) ||
+            (sameText(name, "arch.arm64") && Target.isAArch64());
+        return Some(holds != negated);
+    }
     if (!(name.length > 7 && sameText(name[0..7], "target."))) {
         return null;
     }
     let system = hostSystem(); // 1 macOS, 2 Linux, 3 Windows, 4 FreeBSD
     let holds = (sameText(name, "target.macos") && system == 1) || (sameText(name, "target.linux") && system == 2) ||
         (sameText(name, "target.windows") && system == 3) || (sameText(name, "target.freebsd") && system == 4) ||
-        (sameText(name, "target.unix") && (system == 1 || system == 2 || system == 4));
+        (sameText(name, "target.unix") && (system == 1 || system == 2 || system == 4)) ||
+        (sameText(name, "target.glibc") && system == 2 && hostIsGlibc());
     return Some(holds != negated);
+}
+
+extern "C" {
+    // confstr(3), which every Unix has. Its C name is the CeeSafe one, so no `@cname`: a condition per name is
+    // ADR 0461's, which the release stage 0 does not have.
+    @cfg("target.unix")
+    fn confstr(name: i32, buffer: *mut u8, size: usize) -> usize;
+}
+
+/// Whether this Linux has the GNU C library (ADR 0461 §2.5): it answers confstr(_CS_GNU_LIBC_VERSION), which is 2,
+/// with "glibc" and its version; musl and Android's library answer 0.
+/// Safety: confstr writes at most the 64 bytes given, ending in NUL, during the call only.
+fn hostIsGlibc() -> bool {
+    var text = [0u8; 64];
+    var length: usize = 0;
+    if (cfg("target.unix")) {
+        length = unsafe { confstr(2, borrow mut text[0] as *mut u8, 64) };
+    }
+    return length > 5 && length <= 64 && sameBytes(text[..5], "glibc".bytes());
 }
 
 /// The byte order of two texts (ADR 0383): -1, 0 or 1, the shorter first when one begins the other.

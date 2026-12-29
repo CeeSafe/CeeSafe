@@ -204,6 +204,36 @@ fn emitProgram(
             e.line("#endif")?;
         }
     }
+    for (k in 0..c.typeCfgs.length) {
+        // An imported type only some builds' headers define (ADR 0461 §2.2) has a name of its own in the C: the
+        // header's type where its condition holds, and elsewhere a stand-in, a struct of one byte or the enum's
+        // integer. So a pointer to it, and a variable of the enum, is C in every build; its fields are named only
+        // inside `#if`, where the checker keeps them (N0350).
+        let item = borrow c.typeCfgs[k];
+        e.t("#if ")?;
+        appendCfgTest(mut e.buf, item.text.view())?;
+        e.emit()?;
+        e.t("typedef ")?;
+        e.b(item.spelling.view())?;
+        e.t(" ")?;
+        e.b(item.alias.view())?;
+        e.t(";")?;
+        e.emit()?;
+        e.line("#else")?;
+        if (item.integer != none()) {
+            e.t("typedef ")?;
+            appendCTypeName(c, mut e.buf, item.integer)?;
+            e.t(" ")?;
+        } else {
+            e.t("typedef struct ")?;
+            e.b(item.alias.view())?;
+            e.t(" { char absent; } ")?;
+        }
+        e.b(item.alias.view())?;
+        e.t(";")?;
+        e.emit()?;
+        e.line("#endif")?;
+    }
     if (e.headerStructs.length > 0) {
         // The @repr(C) structs are defined once, in the exports header, which a @header may include too (ADR 0030).
         e.t("#include \"")?;
@@ -521,6 +551,9 @@ fn emitStatics(e: borrow mut CEmitter, c: borrow Checker, definitions: bool) -> 
                 if (!staticEmitted(e, j) || c.hir.statics[j].imported) {
                     continue;
                 }
+                if (c.hir.statics[j].cfgName.count > 0) {
+                    continue; // a C constant of some builds (ADR 0461 §2.1): no static holds its address
+                }
                 if (!e.split && !c.hir.statics[j].exported) {
                     e.t("static CEE_UNUSED ")?;
                 } else {
@@ -562,6 +595,13 @@ fn emitStatics(e: borrow mut CEmitter, c: borrow Checker, definitions: bool) -> 
         var name = Vector<u8>.create();
         appendStaticName(c, mut name, truncate<u32>(k))?;
         let isConst = staticIsConst(c, truncate<u32>(k));
+        // A C constant only some builds' headers have (ADR 0461 §2.1): declared and defined where its condition holds.
+        let configured = item.cfgName.count > 0;
+        if (configured) {
+            e.t("#if ")?;
+            appendCfgTest(mut e.buf, c.hir.textOf(item.cfgName))?;
+            e.emit()?;
+        }
         if (!definitions) {
             e.t(if (isConst) "extern const " else "extern ")?;
             appendStaticCType(c, mut e.buf, truncate<u32>(k))?;
@@ -569,6 +609,9 @@ fn emitStatics(e: borrow mut CEmitter, c: borrow Checker, definitions: bool) -> 
             e.b(name.view())?;
             e.t(";")?;
             e.emit()?;
+            if (configured) {
+                e.line("#endif")?;
+            }
             if (!item.exported) {
                 insertSorted(mut e.splitData, name)?; // an `@export` keeps its C name (c-backend.md §2.4)
             }
@@ -612,6 +655,9 @@ fn emitStatics(e: borrow mut CEmitter, c: borrow Checker, definitions: bool) -> 
         e.b(initializer.view())?;
         e.t(";")?;
         e.emit()?;
+        if (configured) {
+            e.line("#endif")?;
+        }
     }
     if (emitted > 0) {
         e.line("")?;
@@ -1599,8 +1645,14 @@ fn emitImportedFieldChecks(e: borrow mut CEmitter, c: borrow Checker) -> Result<
         if (!k.checked || k.value == none()) {
             continue;
         }
-        // A C constant (ADR 0080 §3.1): C's value is the one CeeSafe compiles with.
+        // A C constant (ADR 0080 §3.1): C's value is the one CeeSafe compiles with. One of some builds (ADR 0461
+        // §2.1) is asserted in those.
         any = true;
+        if (k.cfgName.count > 0) {
+            e.t("#if ")?;
+            appendCfgTest(mut e.buf, c.hir.textOf(k.cfgName))?;
+            e.emit()?;
+        }
         var value = Vector<u8>.create();
         appendExportedScalar(c, mut value, k.value)?;
         e.t("_Static_assert((")?;
@@ -1619,6 +1671,9 @@ fn emitImportedFieldChecks(e: borrow mut CEmitter, c: borrow Checker) -> Result<
         appendCMessageLiteral(mut e.buf, message.view())?;
         e.t(");")?;
         e.emit()?;
+        if (k.cfgName.count > 0) {
+            e.line("#endif")?;
+        }
     }
     for (t in [c.types.clong, c.types.culong]) {
         if (t as usize >= e.usedTypes.length || !e.usedTypes[t as usize]) {
@@ -1635,7 +1690,16 @@ fn emitImportedFieldChecks(e: borrow mut CEmitter, c: borrow Checker) -> Result<
     }
     for (imported in c.importedEnums.view()) {
         any = true;
-        let spelling = c.types.rangeText(c.types.info(imported.typ).cSpelling);
+        // One only some builds have (ADR 0461 §2.2) is checked in those, by the header's name for it.
+        let configured = typeCfgOf(c, imported.typ);
+        if (configured != none()) {
+            e.t("#if ")?;
+            appendCfgTest(mut e.buf, c.typeCfgs[configured as usize].text.view())?;
+            e.emit()?;
+        }
+        let spelling = if (configured != none()) c.typeCfgs[configured as usize].spelling.view() else c.types.rangeText(
+            c.types.info(imported.typ).cSpelling,
+        );
         var integer = Vector<u8>.create();
         appendText(mut integer, if (c.types.info(imported.typ).signed) "int" else "uint")?;
         appendDecimal(mut integer, c.types.info(imported.typ).bits as u64)?;
@@ -1666,6 +1730,9 @@ fn emitImportedFieldChecks(e: borrow mut CEmitter, c: borrow Checker) -> Result<
         appendCMessageLiteral(mut e.buf, message.view())?;
         e.t(");")?;
         e.emit()?;
+        if (configured != none()) {
+            e.line("#endif")?;
+        }
     }
     for (t in c.programStructs.view()) {
         let s = c.types.info(t).structDef;
@@ -1673,7 +1740,15 @@ fn emitImportedFieldChecks(e: borrow mut CEmitter, c: borrow Checker) -> Result<
             continue;
         }
         any = true;
-        let spelling = c.types.rangeText(c.types.structs[s as usize].cSpelling);
+        // One only some builds have (ADR 0461 §2.2) is checked in those, by the header's name for it.
+        let configuredType = typeCfgOf(c, t);
+        if (configuredType != none()) {
+            e.t("#if ")?;
+            appendCfgTest(mut e.buf, c.typeCfgs[configuredType as usize].text.view())?;
+            e.emit()?;
+        }
+        let spelling = if (configuredType != none()) c.typeCfgs[configuredType as usize].spelling.view()
+            else c.types.rangeText(c.types.structs[s as usize].cSpelling);
         let file = c.types.structs[s as usize].file;
         for (f in c.types.structs[s as usize].fields.view()) {
             let field = c.types.fields[f as usize];
@@ -1827,6 +1902,9 @@ fn emitImportedFieldChecks(e: borrow mut CEmitter, c: borrow Checker) -> Result<
             if (cfgText.length > 0) {
                 e.line("#endif")?;
             }
+        }
+        if (configuredType != none()) {
+            e.line("#endif")?;
         }
     }
     if (any) {

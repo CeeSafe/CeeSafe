@@ -1,0 +1,159 @@
+// ADR 0461: what conditions on C items refuse. A constant or a type under `@cfg` is used where its condition holds
+// (N0350): in no other constant's value, array length or static's initialiser, and a type in no declaration that
+// every build has and as no type argument. One C name has two declarations only when no build has both (N0201). A
+// processor or a C library is named by its condition, not by a compiler's macro (N0292). A tag C reserves is an
+// imported type's to have, not a `@repr(C)` struct's.
+@header("adr0461-conditions.h")
+extern "C" {
+    @cfg("HAVE_EXTRA")
+    const EXTRA_LIMIT: i32;
+    @cfg("HAVE_EXTRA")
+    const EXTRA_FLAG: u32 = 0x40;
+    @cfg("HAVE_EXTRA")
+    struct extra_event {
+        events: u32;
+    }
+    @cfg("HAVE_EXTRA")
+    enum extra_op: u32;
+    struct _RESERVED_TAG;
+
+    struct holder {
+        event: *mut extra_event; // error[N0350]
+        @cfg("HAVE_EXTRA")
+        other: *mut extra_event;
+    }
+    @cfg("HAVE_EXTRA")
+    struct inner {
+        event: *mut extra_event;
+    }
+
+    fn everywhere(out: *mut extra_event) -> i32; // error[N0350]
+    @cfg("OTHER")
+    fn elsewhere(out: *mut extra_event) -> i32; // error[N0350]
+    @cfg("HAVE_EXTRA", "OTHER")
+    fn both(out: *mut extra_event) -> extra_op;
+    static plain: *mut extra_event; // error[N0350]
+    @cfg("HAVE_EXTRA")
+    static fine: *mut extra_event;
+    const OP_EVERYWHERE: extra_op = 1; // error[N0350]
+
+    @cfg("target.linux")
+    @cname("twice")
+    fn twiceLinux(n: CULong) -> i32;
+    @cfg("target.unix")
+    @cname("twice")
+    fn twiceUnix(n: i32) -> i32; // error[N0201]
+    @cfg("A")
+    @cname("thrice")
+    fn thriceA(n: CULong) -> i32;
+    @cfg("B")
+    @cname("thrice")
+    fn thriceB(n: i32) -> i32; // error[N0201]
+    @cfg("target.windows")
+    @cname("four")
+    fn fourWindows(n: CULong) -> i32;
+    @cfg("target.linux")
+    @cname("four")
+    fn fourLinux(n: i32) -> i32;
+    @cfg("target.glibc", "arch.arm64")
+    @cname("four")
+    fn fourGnu(n: i32) -> i32; // error[N0201]
+    @cfg("target.macos", "arch.arm64")
+    @cname("four")
+    fn fourMacArm(n: i32) -> i32;
+    @cfg("target.macos", "arch.x86_64")
+    @cname("four")
+    fn fourMacIntel(n: i32) -> i32;
+    @cfg("target.freebsd", 4) // error[N0290]
+    fn wrongShape() -> i32;
+    @cfg("target.linux")
+    fn onLinux() -> i32;
+    @cfg("!target.linux")
+    fn offLinux() -> i32;
+}
+
+@cfg("HAVE_EXTRA")
+@header("adr0461-conditions.h")
+extern "C" {
+    @cfg("OTHER") // error[N0290]
+    const TWO_CONDITIONS: i32;
+    @cfg("OTHER") // error[N0290]
+    struct two_conditions;
+    const BLOCK_LIMIT: i32;
+}
+
+@repr(C)
+struct _Reserved { // error[N0292]
+    x: i32;
+}
+
+struct Keeps {
+    event: *mut extra_event; // error[N0350]
+}
+
+enum Either { // error[N0350]
+    One(*mut extra_event),
+    None,
+}
+
+struct Wrapper<T> {
+    value: T;
+}
+
+fn identity<T>(value: T) -> T => value;
+
+fn takes(event: *mut extra_event) -> i32 => 0; // error[N0350]
+
+fn returns() -> extra_op => 1; // error[N0350]
+
+const DOUBLE: u32 = EXTRA_FLAG * 2; // error[N0350]
+static LIMIT: i32 = EXTRA_LIMIT; // error[N0350]
+
+/// Safety: `both` is called where this file's errors are; nothing runs.
+fn main() -> i32 {
+    let a = EXTRA_LIMIT; // error[N0350]
+    let b = EXTRA_FLAG; // error[N0350]
+    let c = BLOCK_LIMIT; // error[N0350]
+    let buffer = [0u8; EXTRA_FLAG as usize]; // error[N0350]
+    let outside = 0 as *mut extra_event; // error[N0350]
+    if (cfg("HAVE_EXTRA")) {
+        let inside = 0 as *mut extra_event;
+        let limit = EXTRA_LIMIT + BLOCK_LIMIT;
+        let list = Vector<*mut extra_event>.create(); // error[N0350]
+        let wrapped = Wrapper<*mut extra_event> { value: inside }; // error[N0350]
+        let same = identity(inside); // error[N0350]
+        let ops = [1 as extra_op; 4];
+        let maybe: (*mut extra_event)? = null;
+        let more = unsafe { both(inside) }; // error[N0350]
+        if (cfg("OTHER")) {
+            let most = unsafe { both(inside) };
+        }
+    }
+    if (cfg("HAVE_EXTRA", "OTHER")) {
+        let most = unsafe { both(0 as *mut extra_event) };
+    } else {
+        let none = EXTRA_LIMIT; // error[N0350]
+    }
+    if (cfg("!HAVE_EXTRA")) {
+        let wrong = EXTRA_FLAG; // error[N0350]
+    }
+    if (cfg("target.glibc")) {
+        let linux = unsafe { onLinux() }; // the GNU C library is Linux's
+    }
+    if (cfg("!target.unix")) {
+        let other = unsafe { offLinux() }; // no Unix, so not Linux
+    }
+    if (cfg("target.unix")) {
+        let unix = unsafe { onLinux() }; // error[N0350]
+    }
+    if (cfg("!target.glibc")) {
+        let other = unsafe { offLinux() }; // error[N0350]
+    }
+    if (cfg("arch.riscv")) {} // error[N0292] // error[N0200]
+    if (cfg("__x86_64__")) {} // error[N0292] // error[N0200]
+    if (cfg("_M_ARM64")) {} // error[N0292] // error[N0200]
+    if (cfg("__GLIBC__")) {} // error[N0292] // error[N0200]
+    if (cfg("target.musl")) {} // error[N0292] // error[N0200]
+    if (cfg("target.linux", "__linux__")) {} // error[N0292] // error[N0200]
+    return 0;
+}

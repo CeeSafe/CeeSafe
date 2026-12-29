@@ -2916,15 +2916,34 @@ fn joinedCfg(outer: Slice<u8>, inner: Slice<u8>) -> Result<Vector<u8>, AllocErro
     return Ok(joined);
 }
 
-/// `!X` for `X`, `X` for `!X`.
+/// `!X` for `X`, `X` for `!X`; `!(X && Y)` for a condition of several names (ADR 0461 §2.5).
 fn negatedCfgText(text: Slice<u8>) -> Result<Vector<u8>, AllocError> {
+    var negated = Vector<u8>.create();
+    if (cfgHasSeveralNames(text)) {
+        appendText(mut negated, "!(")?;
+        appendBytes(mut negated, text)?;
+        appendText(mut negated, ")")?;
+        return Ok(negated);
+    }
     if (text.length > 0 && text[0] == '!') {
         return copyBytes(text[1..]);
     }
-    var negated = Vector<u8>.create();
     negated.push('!')?;
     appendBytes(mut negated, text)?;
     return Ok(negated);
+}
+
+/// Is a `cfg` condition one of several names, `X && Y` (ADR 0461 §2.5)?
+fn cfgHasSeveralNames(text: Slice<u8>) -> bool {
+    let separator = " && ".bytes();
+    var i: usize = 0;
+    while (i + separator.length <= text.length) {
+        if (sameBytes(text[i..i + separator.length], separator)) {
+            return true;
+        }
+        i += 1;
+    }
+    return false;
 }
 
 // ---- Closures ----

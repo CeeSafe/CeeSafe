@@ -1,0 +1,166 @@
+// ADR 0461: C items that only some builds have. A constant (§2.1) and a type (§2.2) under `@cfg`, alone or in a
+// configured block, are checked against the header where the condition holds and used inside its `cfg` blocks; one C
+// name has a declaration for each build when their conditions exclude each other (§2.3); a condition may have several
+// names (§2.5). CFG_ON is 1 and CFG_OFF 0 (adr0461-configured-items.types.h), so what CFG_OFF guards is in no header
+// here: its C must not be compiled, and the program is checked all the same.
+
+@header("adr0461-configured-items.types.h")
+extern "C" {
+    const COMMON: i32;
+
+    @cfg("CFG_ON")
+    const ON_LIMIT: i32;
+    @cfg("CFG_ON")
+    const ON_FLAG: u32 = 0x40;
+    @cfg("CFG_OFF")
+    const OFF_LIMIT: i32;
+    @cfg("CFG_OFF")
+    const OFF_FLAG: u32 = 0x80;
+
+    @cfg("CFG_ON")
+    struct on_event {
+        events: u32;
+        data: u64;
+    }
+    @cfg("CFG_ON")
+    @ctype("on_pair_t")
+    struct OnPair {
+        a: i32;
+        b: i32;
+    }
+    @cfg("CFG_ON")
+    enum on_op: u32;
+    @cfg("CFG_ON")
+    const ON_ADD: on_op = 1;
+    @cfg("CFG_ON")
+    @cvalue("sizeof(struct on_event)")
+    const ON_EVENT_SIZE: usize;
+    @cfg("CFG_ON")
+    fn on_wait(out: *mut on_event, count: i32) -> i32;
+    @cfg("CFG_ON")
+    fn on_sum(pair: *OnPair) -> i32;
+    @cfg("CFG_ON")
+    fn on_next(op: on_op) -> on_op;
+
+    @cfg("CFG_OFF")
+    struct off_event {
+        events: u64;
+    }
+    @cfg("CFG_OFF")
+    fn off_wait(out: *mut off_event) -> i32;
+
+    // One C name, declared for each build with that build's types.
+    @cfg("CFG_ON")
+    @cname("pick")
+    fn pickLong(n: CULong) -> i32;
+    @cfg("!CFG_ON")
+    @cname("pick")
+    fn pickInt(n: i32) -> i32;
+
+    // An imported type's tag may be one C reserves: the header defines it.
+    struct _RESERVED_TAG {
+        x: i32;
+    }
+    fn the_reserved() -> *mut _RESERVED_TAG;
+}
+
+// A header only some builds have: its types and constants are the block's condition's.
+@cfg("CFG_OFF")
+@header("adr0461-no-such-header.h")
+extern "C" {
+    struct absent_thing {
+        x: i32;
+    }
+    enum absent_kind: i32;
+    const ABSENT_LIMIT: i32;
+    const ABSENT_FLAG: u32 = 2;
+    fn absent_call(thing: *mut absent_thing, kind: absent_kind) -> i32;
+}
+
+/// Safety: the buffers are large enough and aligned for the C types, and the C functions write inside them.
+fn present() -> u64 {
+    var total: u64 = 0;
+    if (cfg("CFG_ON")) {
+        var storage = [0u64; 8];
+        let events = borrow mut storage[0] as *mut u64 as *mut on_event;
+        let n = unsafe { on_wait(events, 3) };
+        for (i in 0..n) {
+            let event: borrow on_event = unsafe { Ptr.toBorrow(events.add(truncate<usize>(i)) as *on_event) };
+            total += event.data + (event.events as u64);
+        }
+        var pairStorage = [0u64; 1];
+        let pair = borrow mut pairStorage[0] as *mut u64 as *mut OnPair;
+        let fields = unsafe { Ptr.toBorrowMut(pair) };
+        fields.a = 4;
+        fields.b = 5;
+        total += truncate<u64>(unsafe { on_sum(pair as *OnPair) });
+        let op: on_op = unsafe { on_next(ON_ADD) };
+        total += op as u64;
+        total += ON_EVENT_SIZE as u64;
+        total += truncate<u64>(ON_LIMIT) + (ON_FLAG as u64);
+    }
+    return total;
+}
+
+/// What no header here has: checked, and compiled in no build of this test.
+/// Safety: the calls are in builds whose headers declare them.
+fn absent() -> i32 {
+    var total: i32 = COMMON;
+    if (cfg("CFG_OFF")) {
+        var storage = [0u64; 1];
+        let event = borrow mut storage[0] as *mut u64 as *mut off_event;
+        total += unsafe { off_wait(event) } + OFF_LIMIT + truncate<i32>(OFF_FLAG);
+        let seen = unsafe { Ptr.toBorrow(event as *off_event) };
+        total += truncate<i32>(seen.events);
+        var thingStorage = [0u32; 1];
+        let thing = borrow mut thingStorage[0] as *mut u32 as *mut absent_thing;
+        let kind: absent_kind = 1;
+        total += unsafe { absent_call(thing, kind) } + ABSENT_LIMIT + truncate<i32>(ABSENT_FLAG);
+    }
+    return total;
+}
+
+/// Safety: `pick` takes a number in each build, of that build's type.
+fn picked() -> i32 {
+    if (cfg("CFG_ON")) {
+        return unsafe { pickLong(5 as CULong) };
+    } else {
+        return unsafe { pickInt(4) };
+    }
+}
+
+/// A condition of several names holds where each does; where it does not, nothing is known of any one of them.
+fn several(early: bool) -> i32 {
+    var r: i32 = 0;
+    if (cfg("CFG_ON", "!CFG_OFF")) {
+        r += ON_LIMIT;
+        if (early) {
+            return r + 100;
+        }
+    } else {
+        r -= 1;
+    }
+    if (cfg("CFG_ON", "CFG_OFF")) {
+        r += OFF_LIMIT;
+    } else if (cfg("CFG_ON")) {
+        r += truncate<i32>(ON_FLAG);
+    }
+    if (cfg("!CFG_ON", "!CFG_OFF")) {
+        return -5;
+    }
+    return r;
+}
+
+/// Safety: the_reserved returns C's object.
+fn main() {
+    Console.writeLine(present());
+    Console.writeLine(absent());
+    Console.writeLine(picked());
+    Console.writeLine(several(true) * 1000 + several(false));
+    Console.writeLine(unsafe { Ptr.toBorrow(the_reserved() as *_RESERVED_TAG) }.x);
+}
+// expect-stdout: 164
+// expect-stdout: 3
+// expect-stdout: 10
+// expect-stdout: 107071
+// expect-stdout: 5

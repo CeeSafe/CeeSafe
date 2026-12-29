@@ -815,6 +815,12 @@ struct TypeTable {
         return this.add(info);
     }
 
+    /// The C spelling of an imported enum, when the generated C names it otherwise than its header (ADR 0461 §2.2).
+    fn setImportedSpelling(borrow mut this, t: u32, spelling: Vector<u8>) -> Result<void, AllocError> {
+        this.types[t as usize].cSpelling = this.addName(spelling)?;
+        return Ok();
+    }
+
     /// Whether `t` is an imported C enum (ADR 0079).
     fn isImportedEnum(borrow this, t: u32) -> bool => this.types[t as usize].cSpelling.count > 0;
 

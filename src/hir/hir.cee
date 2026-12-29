@@ -320,6 +320,9 @@ struct HirConstant {
     /// name, or its `@cvalue`) has this value.
     checked: bool;
     cExpression: Range;
+    /// Its `@cfg` condition (ADR 0461 §2.1; Hir.text, empty for none): C asserts the value only in the builds where
+    /// it holds, and the constant is read only inside `cfg` blocks of it.
+    cfgName: Range;
 }
 
 /// `if (cfg("X"))` (ADR 0080 §3.3): the condition's HIR expression and its macro text (`X` or `!X`, Hir.text).

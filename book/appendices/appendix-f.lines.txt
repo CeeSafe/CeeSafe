@@ -137,7 +137,7 @@ N0346	A member of an imported C union has a type some bit patterns of which are 
 N0347	An argument that goes through the `...` of a C variadic function has a type C would change or cannot take, such as `u8`, `bool` or `f32`. Convert it to `i32`, `u32`, `i64`, `u64`, `isize`, `usize`, `f64` or a raw pointer.
 N0348	A `@test` function of the wrong shape - a method, with parameters, generic, exported, or returning anything but `void` or `Result<void, E>` - or a test called from the program's own code. Write `@test fn name()`.
 N0349	A child spawned into a task set captures a value that holds a borrow - a borrow, a slice, a `StringView` - and may outlive the code that started it. Give the child owned values.
-N0350	Something declared `@cfg("X")` - a C function, an imported field or an export - is used outside an `if (cfg("X")) { … }` block. Put the use inside one.
+N0350	Something declared `@cfg("X")` - a C function, static, constant or type, an imported field or an export - is used outside an `if (cfg("X")) { … }` block. Put the use inside one. A type declared so is also named in C declarations under `@cfg("X")`, and is no type argument.
 N0351	A `Cell`, `RefCell` or `RawCell` holds a type that holds borrows (`RefCell<StringView>`), so its contents could outlive what they borrow. Put an owned type in the cell.
 N0352	A const parameter has a type it cannot have (`fn f<const X: f64>()`). Use `bool`, an integer type or an enum without payloads.
 N0353	A const argument or an array length is not a constant - a local, a parameter, a call, or an expression over a const parameter (`[u8; N + 1]`). Use a literal, a constant, or the const parameter alone.

@@ -2066,7 +2066,7 @@ fn main() {
 
 ### 20.1 Declarations
 ```text
-TypeParams = '<' TypeParam (',' TypeParam)* '>'
+TypeParams = '<' TypeParam (',' TypeParam)* ','? '>'
 TypeParam  = 'region' Identifier | 'const' Identifier ':' Type | Identifier (':' Type ('+' Type)*)?
 FunctionDecl = 'fn' Identifier TypeParams? '(' … ')' …
 StructDecl   = 'struct' Identifier TypeParams? '{' … '}'

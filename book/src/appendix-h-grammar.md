@@ -156,7 +156,7 @@ ExternStatic = Attribute* Visibility? 'static' 'mut'? Identifier ':' Type ';'   
 AnonymousUnion = 'union' '{' ExternField+ '}'                               (* ADR 0041: a C11 anonymous union member *)
 ExternField = Attribute* FieldDecl                                           (* C9: @cname; type-system.md §31.1 *)
 ExternFn   = Attribute* Visibility? 'fn' Identifier '(' (Param (',' Param)* (',' '...')? ','?)? ')' ('->' Type)? ';'   (* `...`: ADR 0041 *)
-TypeParams = '<' TypeParam (',' TypeParam)* '>'               (* M6a; type-system.md §20 *)
+TypeParams = '<' TypeParam (',' TypeParam)* ','? '>'          (* M6a; type-system.md §20; ','?: ADR 0460 *)
 InterfaceDecl = 'interface' Identifier TypeParams? (':' Type ('+' Type)*)? '{' (MethodSig | InterfaceConst | AssocTypeDecl)* '}'
                                             (* M6b; §21; supertraits: ADR 0086 §2.6 *)
 InterfaceConst = 'const' Identifier ':' Type ('=' Expr)? ';'   (* ADR 0086 §2.4: the value is a default *)

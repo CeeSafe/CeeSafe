@@ -855,6 +855,18 @@ fn newClosureFunction(
     c.hir.functions[function as usize].environment = environment;
     c.hir.functions[function as usize].isClosure = true;
     c.hir.functions[function as usize].writtenIn = c.function;
+    if (c.cfgStack.length > 0) {
+        // Written inside `if (cfg("X"))`: its body may name what only those builds have, so it is theirs alone.
+        var held = Vector<u8>.create();
+        for (term in c.cfgStack.view()) {
+            if (held.length > 0) {
+                appendText(mut held, " && ")?;
+            }
+            appendBytes(mut held, term.view())?;
+        }
+        let text = c.hir.addText(held.view())?;
+        c.hir.functions[function as usize].configured = text;
+    }
     placeClosure(c, function)?;
     if (withEnvironment) {
         // Named by its place (placeClosure), the same in every check.

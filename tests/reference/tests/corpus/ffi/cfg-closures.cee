@@ -1,0 +1,293 @@
+// A closure written inside `if (cfg("X"))` is that block's code (ADR 0080 §3.3): its body is C only where X holds, so
+// it may name what only those builds have, as the block itself does. CLO_ON is 1 and CLO_OFF 0
+// (cfg-closures.types.h): what CLO_OFF guards is in no header here, so a closure body that named it in this build's C
+// would not compile. Each shape is written for both, and the CLO_ON half runs.
+
+@header("cfg-closures.types.h")
+extern "C" {
+    @cfg("CLO_ON")
+    const ON_STEP: i32;
+    @cfg("CLO_ON")
+    struct on_counter {
+        count: i32;
+    }
+    @cfg("CLO_ON")
+    fn on_twice(n: i32) -> i32;
+
+    @cfg("CLO_OFF")
+    const OFF_STEP: i32;
+    @cfg("CLO_OFF")
+    struct off_counter {
+        count: i32;
+    }
+    @cfg("CLO_OFF")
+    fn off_twice(n: i32) -> i32;
+}
+
+fn apply(f: borrow fn(i32) -> i32, n: i32) -> i32 => f(n);
+
+fn applyTwice<T>(f: borrow fn(T) -> T, value: T) -> T => f(f(value));
+
+/// A closure with no captures, one with a copied and one with a borrowed capture.
+/// Safety: the C functions take a number.
+fn plain() -> i32 {
+    var total: i32 = 0;
+    if (cfg("CLO_ON")) {
+        let twice = (n: i32) => unsafe { on_twice(n) };
+        let step = 3;
+        let stepped = (n: i32) => n + step + ON_STEP;
+        total += twice(4) + stepped(1);
+        let add = (n: i32) => { total += n + ON_STEP; };
+        add(100);
+    }
+    if (cfg("CLO_OFF")) {
+        let twice = (n: i32) => unsafe { off_twice(n) };
+        let step = 3;
+        let stepped = (n: i32) => n + step + OFF_STEP;
+        total += twice(4) + stepped(1);
+        let add = (n: i32) => { total += n + OFF_STEP; };
+        add(100);
+    }
+    return total;
+}
+
+/// Passed to a function, which the compiler may specialise for it, and to a generic one.
+/// Safety: the C functions take a number.
+fn passed() -> i32 {
+    var total: i32 = 0;
+    if (cfg("CLO_ON")) {
+        total += apply((n: i32) => unsafe { on_twice(n) } + ON_STEP, 5);
+        total += applyTwice<i32>((n: i32) => n + ON_STEP, 1);
+    }
+    if (cfg("CLO_OFF")) {
+        total += apply((n: i32) => unsafe { off_twice(n) } + OFF_STEP, 5);
+        total += applyTwice<i32>((n: i32) => n + OFF_STEP, 1);
+    }
+    return total;
+}
+
+/// A closure in a closure, and a field of a type only some builds have.
+/// Safety: the storage is large enough and aligned for the C struct.
+fn nested() -> i32 {
+    var total: i32 = 0;
+    if (cfg("CLO_ON")) {
+        var storage = [0u32; 1];
+        let counter = unsafe { Ptr.toBorrowMut(borrow mut storage[0] as *mut u32 as *mut on_counter) };
+        counter.count = 2;
+        let outer = (n: i32) => {
+            let inner = (m: i32) => m * ON_STEP + counter.count;
+            return inner(n) + 1;
+        };
+        total += outer(3);
+    }
+    if (cfg("CLO_OFF")) {
+        var storage = [0u32; 1];
+        let counter = unsafe { Ptr.toBorrowMut(borrow mut storage[0] as *mut u32 as *mut off_counter) };
+        counter.count = 2;
+        let outer = (n: i32) => {
+            let inner = (m: i32) => m * OFF_STEP + counter.count;
+            return inner(n) + 1;
+        };
+        total += outer(3);
+    }
+    return total;
+}
+
+/// A closure that outlives its block: called where no condition holds, through the variable.
+fn kept() -> i32 {
+    var f: fn(i32) -> i32 = (n: i32) => n;
+    if (cfg("CLO_ON")) {
+        f = (n: i32) => n + ON_STEP;
+    }
+    if (cfg("CLO_OFF")) {
+        f = (n: i32) => n + OFF_STEP;
+    }
+    return f(1);
+}
+
+/// The block's `else` leaves, so what follows runs only where the condition holds, and is C in every build.
+fn afterElse() -> i32 {
+    var f: fn(i32) -> i32 = (n: i32) => n;
+    if (cfg("CLO_OFF")) {
+        f = (n: i32) => n + OFF_STEP;
+    } else {
+        return -1;
+    }
+    return f(1);
+}
+
+/// `!X`, an `else`, and a condition of several names: each closure is its block's.
+fn others() -> i32 {
+    var total: i32 = 0;
+    if (cfg("!CLO_OFF")) {
+        let f = (n: i32) => n + 1;
+        total += f(1);
+    } else {
+        let f = (n: i32) => n + OFF_STEP;
+        total += f(1);
+    }
+    if (cfg("CLO_OFF")) {
+        let f = (n: i32) => n + OFF_STEP;
+        total += f(1);
+    } else {
+        let f = (n: i32) => n + 10;
+        total += f(1);
+    }
+    if (cfg("CLO_ON", "!CLO_OFF")) {
+        let f = (n: i32) => n + ON_STEP;
+        total += f(100);
+    }
+    if (cfg("CLO_ON", "CLO_OFF")) {
+        let f = (n: i32) => n + ON_STEP + OFF_STEP;
+        total += f(1000);
+    }
+    return total;
+}
+
+struct Holder {
+    base: i32;
+
+    /// In a method, capturing `this`.
+    fn sum(borrow this) -> i32 {
+        var total = this.base;
+        if (cfg("CLO_ON")) {
+            let f = (n: i32) => n + this.base + ON_STEP;
+            total += f(1);
+        }
+        if (cfg("CLO_OFF")) {
+            let f = (n: i32) => n + this.base + OFF_STEP;
+            total += f(1);
+        }
+        return total;
+    }
+}
+
+enum Late {
+    late,
+}
+
+async fn child(n: i32) -> Result<i32, Late> => Ok(n);
+
+/// An async closure: its resume function's code is the block's too.
+async fn awaited() -> i32 {
+    var total: i32 = 0;
+    if (cfg("CLO_ON")) {
+        let r = await Async.timeout(5000, Late.late, async () => {
+            let n = await child(ON_STEP)?;
+            return Ok(n + ON_STEP);
+        });
+        let Ok(value) = r else { return -1; };
+        total += value;
+    }
+    if (cfg("CLO_OFF")) {
+        let r = await Async.timeout(5000, Late.late, async () => {
+            let n = await child(OFF_STEP)?;
+            return Ok(n + OFF_STEP);
+        });
+        let Ok(value) = r else { return -1; };
+        total += value;
+    }
+    return total;
+}
+
+/// A thread's closure.
+/// Safety: the C functions take a number.
+fn threaded() -> i32 {
+    var total: i32 = 0;
+    if (cfg("CLO_ON")) {
+        let handle = Thread.spawn(move () => unsafe { on_twice(ON_STEP) })!;
+        total += handle.join();
+    }
+    if (cfg("CLO_OFF")) {
+        let handle = Thread.spawn(move () => unsafe { off_twice(OFF_STEP) })!;
+        total += handle.join();
+    }
+    return total;
+}
+
+/// In a generic function, each instance's closures are its blocks'.
+fn inGeneric<T>(value: T, f: borrow fn(T) -> i32) -> i32 {
+    var total: i32 = f(value);
+    if (cfg("CLO_ON")) {
+        let g = (n: i32) => n + ON_STEP;
+        total += applyTwice<i32>(g, total);
+    }
+    if (cfg("CLO_OFF")) {
+        let g = (n: i32) => n + OFF_STEP;
+        total += applyTwice<i32>(g, total);
+    } else {
+        let g = (n: i32) => n + 1000;
+        total = g(total);
+    }
+    return total;
+}
+
+/// A scope's child, whose thunk only the block's builds name.
+async fn scoped() -> Result<i32, Late> {
+    var total: i32 = 0;
+    if (cfg("CLO_ON")) {
+        var a: i32 = 0;
+        await Async.scope(Late.late, (s) => {
+            s.spawn(async () => { a = ON_STEP; return Ok(); });
+        })?;
+        total += a;
+    }
+    if (cfg("CLO_OFF")) {
+        var a: i32 = 0;
+        await Async.scope(Late.late, (s) => {
+            s.spawn(async () => { a = OFF_STEP; return Ok(); });
+        })?;
+        total += a;
+    }
+    return Ok(total);
+}
+
+/// Called by a `defer`.
+fn deferred() -> i32 {
+    var total: i32 = 0;
+    {
+        if (cfg("CLO_ON")) {
+            let add = (n: i32) => { total += n + ON_STEP; };
+            defer add(1);
+            add(10);
+        }
+        if (cfg("CLO_OFF")) {
+            let add = (n: i32) => { total += n + OFF_STEP; };
+            defer add(1);
+            add(10);
+        }
+    }
+    return total;
+}
+
+fn main() {
+    Console.writeLine(plain());
+    Console.writeLine(passed());
+    Console.writeLine(nested());
+    Console.writeLine(kept());
+    Console.writeLine(afterElse());
+    Console.writeLine(others());
+    Console.writeLine(Holder { base: 20 }.sum());
+    Console.writeLine(Async.run(awaited()));
+    Console.writeLine(threaded());
+    Console.writeLine(inGeneric<i32>(1, (n: i32) => n + 1));
+    Console.writeLine(inGeneric<u8>(1, (n: u8) => n as i32 + 2));
+    match (Async.run(scoped())) {
+        Ok(n) => { Console.writeLine(n); }
+        Err(_) => { Console.writeLine("late"); }
+    }
+    Console.writeLine(deferred());
+}
+// expect-stdout: 126
+// expect-stdout: 32
+// expect-stdout: 24
+// expect-stdout: 8
+// expect-stdout: -1
+// expect-stdout: 120
+// expect-stdout: 48
+// expect-stdout: 14
+// expect-stdout: 14
+// expect-stdout: 1018
+// expect-stdout: 1020
+// expect-stdout: 7
+// expect-stdout: 25

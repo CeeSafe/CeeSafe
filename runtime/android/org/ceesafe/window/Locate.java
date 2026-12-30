@@ -28,6 +28,9 @@ final class Locate implements LocationListener, Executor {
     private static final long STALE = 10_000_000_000L;
     /** How long before the start a position may have been measured, in nanoseconds (CEE_LOCATE_KEPT). */
     private static final long KEPT = 10_000_000_000L;
+    /** The same with the approximate permission alone, for which the system measures once in ten minutes at the most and
+        gives what it had meanwhile: a place within kilometres is as true then. */
+    private static final long KEPT_COARSE = 600_000_000_000L;
     /** How often it is looked at whether the permission and the switch are still there, in nanoseconds. */
     private static final long LOOK = 1_000_000_000L;
 
@@ -36,12 +39,14 @@ final class Locate implements LocationListener, Executor {
     private final LocationManager manager;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final long started = SystemClock.elapsedRealtimeNanos();
+    private final long kept;
     private Location last;
     private boolean fresh;
     private long looked;
 
-    private Locate(LocationManager manager) {
+    private Locate(LocationManager manager, boolean fine) {
         this.manager = manager;
+        this.kept = fine ? KEPT : KEPT_COARSE;
     }
 
     /** Whether location is switched on for the device. */
@@ -73,7 +78,9 @@ final class Locate implements LocationListener, Executor {
         if (manager == null || !allowed(context) || !on(context)) {
             return false;
         }
-        Locate made = new Locate(manager);
+        // The satellites' provider takes the exact permission only (before Android 12).
+        boolean fine = granted(context, Manifest.permission.ACCESS_FINE_LOCATION);
+        Locate made = new Locate(manager, fine);
         boolean any = false;
         try {
             if (Build.VERSION.SDK_INT >= 31 && manager.hasProvider(LocationManager.FUSED_PROVIDER)) {
@@ -82,8 +89,6 @@ final class Locate implements LocationListener, Executor {
                 manager.requestLocationUpdates(LocationManager.FUSED_PROVIDER, request, made, made);
                 any = true;
             } else {
-                // The satellites' provider takes the exact permission only (before Android 12).
-                boolean fine = granted(context, Manifest.permission.ACCESS_FINE_LOCATION);
                 String[] providers = {LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER};
                 for (String provider : providers) {
                     if ((fine || !provider.equals(LocationManager.GPS_PROVIDER))
@@ -101,7 +106,27 @@ final class Locate implements LocationListener, Executor {
             return false;
         }
         running = made;
+        if (!fine) {
+            made.takeKept();
+        }
         return true;
+    }
+
+    /** What the system knows already, for the approximate permission: it may not measure again for minutes. */
+    private void takeKept() {
+        for (String provider : manager.getProviders(true)) {
+            if (provider.equals(LocationManager.GPS_PROVIDER)) {
+                continue; // before Android 12 the exact permission's
+            }
+            try {
+                Location known = manager.getLastKnownLocation(provider);
+                if (known != null) {
+                    take(this, known);
+                }
+            } catch (SecurityException refused) {
+                // this provider is not for the approximate permission
+            }
+        }
     }
 
     static synchronized void stop() {
@@ -136,7 +161,7 @@ final class Locate implements LocationListener, Executor {
     }
 
     private static synchronized void take(Locate from, Location found) {
-        if (from != running || found.getElapsedRealtimeNanos() < from.started - KEPT) {
+        if (from != running || found.getElapsedRealtimeNanos() < from.started - from.kept) {
             return; // stopped meanwhile, or one the system had kept from long before
         }
         Location last = from.last;

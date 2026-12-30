@@ -2,8 +2,7 @@
 
 - Status: **Accepted** by the owner 2026-12-29, with §6 answered as recommended, for Marivil's CeeUI port: sending one's
   location, and sharing it live for a time the user chose. `LocateFor.App` is implemented (§7), run in the iOS
-  Simulator and an Android emulator but not yet on a device;
-  `Sharing` is not.
+  Simulator, an Android emulator and on a Moto g35; `Sharing` is not.
 - Scope:
   - `lib/std/window.cee`: `Locator`, `Position`, `LocateFor`; a `Location` variant of `Permission` (ADR 0331 §6.1
     left it for the feature that needs it).
@@ -149,5 +148,7 @@ Where it differs from the text above:
 - **A position from up to ten seconds before the start is given.** For a device that lies still iOS gave one position,
   measured 0.26 s before the start, and no other for the next 14 s (seen in the iOS 26 Simulator): with none from before
   the start, a program waited in vain. `at` tells when it was measured.
-- **Android with the approximate permission alone** lowers the request to low power and one position in ten minutes,
-  from the Wi-Fi and the cells. The emulator has no such provider and gave none, so this is still to be seen on a phone.
+- **Android with the approximate permission alone** lowers the request to low power and one position in ten minutes, from
+  the Wi-Fi and the cells, and hands over the one it had as the request is made. Under the rule of ten seconds a Moto g35
+  therefore gave none in 50 s. There a position from up to ten minutes before the start is given, and the last one the
+  system knows is asked for at the start: the same phone then gave one at once, within 2000 m.

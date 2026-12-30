@@ -4552,9 +4552,10 @@ Diagnostics: none new.
   - **Where the device is** (ADR 0463): `Locator.start(window, LocateFor.App)` is `Result<Locator, WindowError>`: the
     permission (once), then a position a second at the most while the app is in front; `Resources` when it is refused or
     not declared, location is switched off, or another locator runs. `next()` is `Result<Position?, WindowError>` and
-    never waits: the newest position since the last call, never one measured more than ten seconds before the start, null
-    for none, and `Resources` when there will be no more. A `Position` is `latitude` and `longitude` (degrees, WGS 84), `accuracy` (metres, -1 when
-    not known) and `at` (milliseconds since 1970). A locator may be read on another thread than the window's, and stops at
+    never waits: the newest position since the last call, never one measured more than ten seconds before the start (ten
+    minutes on Android with the approximate permission alone, for which the system measures no more often), null for
+    none, and `Resources` when there will be no more. A `Position` is `latitude` and `longitude` (degrees, WGS 84),
+    `accuracy` (metres, -1 when not known) and `at` (milliseconds since 1970). A locator may be read on another thread than the window's, and stops at
     its drop. iOS and macOS: `CLLocationManager` (the app's `NSLocationWhenInUseUsageDescription`); Android:
     `LocationManager`, its fused provider from Android 12, else the satellites' and the network's. Windows, Linux and
     FreeBSD: `Unsupported`. A scripted window gives its `position:LAT,LON,METRES` items, one a call, `at` a second apart

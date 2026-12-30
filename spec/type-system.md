@@ -3601,7 +3601,9 @@ With one loan set per value:
    parameter is no reference: "if 'T' never holds one, bound it: 'T: Send'". A raw pointer is no loan (§27.1):
    `*mut T` carries none, and what is read through it is `unsafe` code's to answer for.
 6. Destroying a value that is scoped and needs drop is a use of its loans: its `drop` may read
-   them, so they must still be live (N0243 otherwise). The end of the storage of a local that is certainly not
+   them, so they must still be live (N0243 otherwise). So it is for a value with such a part: a field, an
+   array's or a vector's element. In generic code a value of a type parameter's type counts as one, unless the
+   parameter's bound says that it holds no loan (`T: Send`). The end of the storage of a local that is certainly not
    initialised there (never assigned on any path to it, moved out of, or ended already: the move analysis's init
    states, `ownership.md` §4) destroys nothing and is no use (ADR 0160 §3): `let held = lease(owner)?;` in a loop
    does not keep the last turn's loan of `owner` live through the path where `?` returns.

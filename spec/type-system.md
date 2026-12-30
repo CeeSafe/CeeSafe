@@ -6278,7 +6278,9 @@ another width fails to compile.
     `"!NAME"`, a C identifier or a target or processor condition below: N0292) while nothing the program declares is named `cfg`,
     is C's `#if NAME` … `#else` … `#endif`: the blocks are compiled in the builds where the condition holds, or does not. `else if (cfg(…))` chains
     and `cfg` blocks nest. It is a statement: `cfg` as a value (`let x = if (cfg("X")) 1 else 2;`) is an unknown
-    function (N0200). Both blocks are checked in every build, as one program.
+    function (N0200). Both blocks are checked in every build, as one program. A closure written in a `cfg` block
+    is that block's code: its body is compiled in the builds where the conditions around its literal hold, so it
+    names what only those builds have as the block does, and only they make the closure.
   - A configured C function, field, static, constant or type may be used only inside a `cfg` block of its own
     condition (N0350), so every build's C compiles. A configured export is not configured CeeSafe code: its CeeSafe
     function exists in every build.

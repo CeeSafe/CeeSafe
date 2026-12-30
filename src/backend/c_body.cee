@@ -329,6 +329,15 @@ fn emitFunction(
         }
     }
     emitChunkDeclarations(e, c)?;
+    // A closure written inside `cfg` blocks (ADR 0080 §3.3): its code is C where their conditions hold, as theirs is.
+    // The function itself, with its locals, is in every build, so whatever names it is C in every build too; only
+    // the block that makes the closure reaches it, and that block is not compiled where the body is not.
+    let configured = c.hir.textOf(c.hir.functions[source as usize].configured);
+    if (configured.length > 0) {
+        e.t("#if ")?;
+        appendCfgTest(mut e.buf, configured)?;
+        e.emitNoCode()?;
+    }
     if (e.polls.entry) {
         emitPollAt(e, c, n, sources, f, nameStart)?; // it may recurse (ADR 0186 §2.2)
     }
@@ -340,10 +349,16 @@ fn emitFunction(
         Some(s) => { printTree(e, c, n, sources, s, s.root, 1)?; }
         null => { emitFlatBody(e, c, n, sources, f)?; }
     }
-    if (!c.types.is(c.hir.functions[source as usize].returnType, TypeKind.Void) && hasConfiguredCode(function)) {
+    if (configured.length > 0) {
+        e.t("#endif")?;
+        e.emitNoCode()?;
+    }
+    if (!c.types.is(c.hir.functions[source as usize].returnType, TypeKind.Void) &&
+        (hasConfiguredCode(function) || configured.length > 0)) {
         // Every path returns in every build, but a build may compile no `return` at all: code after a `cfg` block
-        // that never exits (a thread's endless loop) is reached only through `#else`. GCC then warns that a static
-        // function has no return statement (-Wreturn-type). The end is unreachable in every build, and says so.
+        // that never exits (a thread's endless loop) is reached only through `#else`, and a closure written in a
+        // `cfg` block has no code where its conditions do not hold. GCC then warns that a static function has no
+        // return statement (-Wreturn-type). The end is unreachable in every build, and says so.
         e.line("    CEE_UNREACHABLE_END();")?;
     }
     e.line("}")?;

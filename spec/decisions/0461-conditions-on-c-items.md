@@ -309,7 +309,9 @@ differs from the draft, or adds to it:
 12. **A limit that is not new.** A closure written inside a `cfg` block is compiled in every build: 0.95.135
     accepts `if (cfg("X")) { let f = () => unsafe { onlyWithX() }; }` and its C fails where `X` does not hold. A
     configured constant, or a field of a configured type, in such a closure fails the same way. This change leaves
-    that as it found it; it is recorded for the owner.
+    that as it found it; it is recorded for the owner. Since 2026-12-30 such a closure's body is compiled where
+    the conditions around its literal hold, as the block is (type-system.md §28.4, c-backend.md §5;
+    `ffi/cfg-closures.cee`).
 13. **What was tried, and what was not.** Linux x64, GCC 13.3 and Clang 18.1. No other system's C compiler read the
     C here, which §3 asked the change's record to say. In its place the tests have an absent half: items under a
     macro no build defines, and a block whose header does not exist (`ffi/adr0461-configured-items.cee`), so that

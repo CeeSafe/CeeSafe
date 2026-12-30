@@ -1193,8 +1193,10 @@ ValueBlock = '{' Statement* Expr '}'        (* the last Expr without ';', ADR 00
   Value arms are separated by commas; a block arm needs none.
 - **Type.**
   - With an expected type (§5), every expression branch is checked against it, and the whole has that type.
-  - Without one, the first expression branch that is neither flexible (§5) nor `null` is checked first, and its
-    type is the type of the whole; the other branches are checked against it. If every branch is flexible, the
+  - Without one, the first expression branch that is neither flexible (§5), `null` nor `[]` is checked first, and
+    its type is the type of the whole; the other branches are checked against it. A `[]` branch (§16.2, ADR 0466)
+    has no type of its own: it is the empty slice when that type is a `Slice<T>` or a `SliceMut<T>`, and N0259
+    when it is another type or no branch gives one. If every branch is flexible, the
     type is its literals' default: `f64` if any is a float literal (§35.2), else `i32`. A branch of type *never* (and every block branch) fits any type. If no branch is an
     expression, the whole has type *never*.
 - **Evaluation.** The condition (or scrutinee) is evaluated once, then exactly one branch. `match` expressions
@@ -1364,8 +1366,9 @@ fn area(s: Shape) -> u32 {
   expected type (`let words: [AtomicU64; 4] = arrayFrom((i) => AtomicU64.create(key.word(i)));`); with neither it
   is N0265. A panic in `f` aborts (OD-5), so no half-built array is ever observed or destroyed. Effects: `f`'s.
 - `[]` (ADR 0075 §2.9) is the empty slice, where a `Slice<T>` or `SliceMut<T>` is expected (an initialiser, an
-  argument, a return): no array is behind it, and its address is `T`'s alignment, never null and never read.
-  Elsewhere it is N0259. There is no zero-length array type: C has no zero-sized object, so `[T; 0]` would be laid
+  argument, a return, or a branch of an `if` or `match` expression whose other branches have that type, §15.3 and
+  ADR 0466): no array is behind it, and its address is `T`'s alignment, never null and never read. Elsewhere it
+  is N0259. There is no zero-length array type: C has no zero-sized object, so `[T; 0]` would be laid
   out differently in C and in CeeSafe (N0259).
 - **An array's methods are its slice's** (ADR 0075 §2.10): `a.m(…)`, for a method an array does not have, is
   `a[..].m(…)`, mutably for the methods that write or move elements (`writeLE`, `copyFrom`, `fill`, `swap`, `sortBy`,

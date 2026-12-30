@@ -2394,8 +2394,9 @@ fn checkBranch(
         ExprNode.Block(block) => {
             let final = blockValue(c, value);
             if (final != none()) {
-                // A value block (ADR 0073 §2.3); a flexible or `null` value waits for the type, as a value branch does.
-                if (branches.typ == none() && (isFlexible(c, final) || isNullExpr(c, final))) {
+                // A value block (ADR 0073 §2.3); a flexible, `null` or `[]` value waits for the type, as a value
+                // branch does.
+                if (branches.typ == none() && (isFlexible(c, final) || isNullExpr(c, final) || isEmptyList(c, final))) {
                     deferBranch(c, branches, index, value)?;
                     return c.hir.addStmt(HirStmt.Block(emptyRange()), span.start, span.end);
                 }
@@ -2419,7 +2420,7 @@ fn checkBranch(
         ExprNode.NullLiteral => true,
         _ => false,
     };
-    if (branches.typ == none() && (isFlexible(c, value) || isNull)) {
+    if (branches.typ == none() && (isFlexible(c, value) || isNull || isEmptyList(c, value))) {
         deferBranch(c, branches, index, value)?; // checked once a later branch fixes it
         return c.hir.addStmt(HirStmt.Block(emptyRange()), span.start, span.end);
     }
@@ -2457,6 +2458,13 @@ fn isNullExpr(c: borrow Checker, e: u32) -> bool => match (c.front.ast.exprs[unp
     _ => false,
 };
 
+/// Whether `e` is written `[]`, the empty slice (ADR 0075 §2.9): it has no type of its own, so as a branch it waits
+/// for the others' (ADR 0466), as a flexible branch and `null` do.
+fn isEmptyList(c: borrow Checker, e: u32) -> bool => match (c.front.ast.exprs[unparenthesized(c, e) as usize]) {
+    ExprNode.ArrayLiteral(elements) => elements.count == 0,
+    _ => false,
+};
+
 /// Checks a value block whose value has `branches.typ` when known, and fixes it otherwise (ADR 0073 §2.3). The
 /// block's statements are checked in its scope; its last one, StmtNode.Value, yields.
 fn checkValueBlock(c: borrow mut Checker, block: u32, branches: borrow mut BranchType) -> Result<u32, AllocError> {
@@ -2483,7 +2491,8 @@ fn yieldBlock(c: borrow mut Checker, hir: u32, span: Span) -> Result<u32, AllocE
 }
 
 /// The deferred branches, checked now that the type is known (FinishBranches); if they alone have values, their
-/// literals' default type: f64 if one is a float literal, else i32 (§5, §35.2). Each result's `value` is its block.
+/// literals' default type: f64 if one is a float literal, else i32 (§5, §35.2). A `[]` among them with no slice type
+/// to take is N0259 there (ADR 0466). Each result's `value` is its block.
 fn finishBranches(
     c: borrow mut Checker,
     branches: borrow mut BranchType,

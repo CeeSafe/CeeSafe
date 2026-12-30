@@ -156,6 +156,11 @@ fn checkExpr(c: borrow mut Checker, e: u32, expected: u32) -> Result<u32, AllocE
                 c.hir.exprSpans[value as usize] = span;
                 return Ok(value);
             }
+            // `([])` is `[]` where a slice is expected, as it is in an argument (ADR 0466 §8).
+            let slice = expected != none() && c.types.isSlice(expected) && !c.types.isStringView(expected);
+            if (slice && isEmptyList(c, inner)) {
+                return emptySlice(c, expected, span);
+            }
         }
         ExprNode.Closure(closure) => {
             if (c.front.ast.closures[closure as usize].isMove) {

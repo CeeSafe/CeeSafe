@@ -1004,7 +1004,9 @@ fn emptySlice(c: borrow mut Checker, expected: u32, span: Span) -> Result<u32, A
     let element = c.types.info(c.types.info(expected).pointee).element;
     let mutable = c.types.info(expected).mutableReference;
     let usize = c.types.usize;
-    let align = c.types.layoutOf(element).align;
+    // A generic version's element has no layout, and its body is checked, never compiled; each instance is checked
+    // again and has its element's own (ADR 0466 §2.2).
+    let align = if (c.types.isGeneric(element)) 1u32 else c.types.layoutOf(element).align;
     let address = c.expr(
         HirExpr.IntConst(IntValue { negative: false, magnitude: align as u64 }),
         usize,

@@ -1,0 +1,15 @@
+// A value of a type parameter's type may own text and view another's, so one that is made from another borrows from it, though
+// both are a `T` (type-system.md §25.7 rule 3; ADR 0462 §2.1).
+struct P<region r> {
+    own: String;
+    text: StringView<r>;
+}
+fn put<T>(a: borrow mut T, b: T, f: fn(borrow T) -> T) {
+    let old = replace(mut a, f(b)); // error[N0272]
+}
+fn mk(p: borrow P) -> P => P { own: String.create(), text: p.own.view() };
+fn main() {
+    var keep = P { own: String.create(), text: "static" };
+    put(mut keep, P { own: String.from("a local's text, long enough to be on the heap")!, text: "s" }, mk);
+    Console.writeLine(keep.text);
+}

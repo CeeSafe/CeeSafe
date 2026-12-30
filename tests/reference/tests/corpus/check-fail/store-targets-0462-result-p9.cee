@@ -1,0 +1,13 @@
+// ADR 0462 §2.2: a value that a call made, or that holds a view beside a reference, is stored through itself.
+fn local() -> String => String.from("local local local local local local local local")!;
+struct Bag<region r> { items: Vector<SliceMut<r, StringView<r>>>; }
+fn put<region r>(s: Vector<SliceMut<r, StringView<r>>>, v: StringView<r>) { s[0][0] = v; }
+fn putBag<region r>(s: Bag<r>, v: StringView<r>) { s.items[0][0] = v; }
+fn run(arr: SliceMut<StringView>) { let t = local(); var o = t.view(); swap(mut arr[0], mut o); } // error[N0272]
+fn main() {
+    var a = Vector<StringView>.create();
+    a.push("static")!;
+    run(a.viewMut());
+    let fresh = String.from("FRESH FRESH FRESH FRESH FRESH FRESH FRESH FRESH!")!;
+    Console.writeLine(a[0]);
+}

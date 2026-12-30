@@ -1,0 +1,86 @@
+// ADR 0462 §2.2: a parameter put into a value that is passed on. The value holds one reference, the reborrow, though
+// the parameter's own loan comes with it: nothing in the value is stored through anything else in it.
+// expect-stdout: 7
+// expect-stdout: x
+// expect-stdout: y
+// expect-stdout: 1
+struct Exchange<region r> {
+    parts: Vector<StringView<r>>;
+    body: borrow mut(r) Vector<u8>;
+}
+
+struct Socket<region r> {
+    exchange: borrow mut(r) Exchange<r>;
+}
+
+struct Session<region r> {
+    exchange: borrow mut(r) Exchange<r>;
+    name: StringView<r>;
+    sent: u32;
+}
+
+struct Outer<region r> {
+    inner: borrow mut(r) Exchange<r>;
+    depth: u32;
+}
+
+struct Holder<region r> {
+    outer: borrow mut(r) Outer<r>;
+}
+
+enum Place<region r> {
+    To(borrow mut(r) Exchange<r>),
+    Nowhere,
+}
+
+fn send(s: Socket) {
+    s.exchange.parts.push("x")!;
+    s.exchange.body.push(1)!;
+}
+
+fn talk(s: Session) {
+    s.exchange.parts.push("y")!;
+}
+
+fn deliver(t: Place) {
+    match (t) {
+        Place.To(e) => { e.parts.push("e")!; }
+        Place.Nowhere => {}
+    }
+}
+
+fn deep(h: Holder) {
+    h.outer.inner.parts.push("d")!;
+}
+
+// One after the other: nothing stays borrowed after the first call.
+fn handle(exchange: borrow mut Exchange) {
+    send(Socket { exchange: exchange });
+    talk(Session { exchange: exchange, name: "n", sent: 0 });
+    let copy = exchange;
+    send(Socket { exchange: copy });
+    send(Socket { exchange: copy });
+    deliver(Place.To(copy));
+    deliver(Place.Nowhere);
+}
+
+fn handleOuter(outer: borrow mut Outer) {
+    deep(Holder { outer: outer });
+    deep(Holder { outer: outer });
+}
+
+fn main() {
+    var body = Vector<u8>.create();
+    var exchange = Exchange { parts: Vector<StringView>.create(), body: borrow mut body };
+    handle(mut exchange);
+    if (true) {
+        var outer = Outer { inner: borrow mut exchange, depth: 1 };
+        handleOuter(mut outer);
+    }
+    Console.writeLine(exchange.parts.length);
+    Console.writeLine(exchange.parts[0]);
+    Console.writeLine(exchange.parts[1]);
+    exchange.body.clear();
+    exchange.body.push(9)!;
+    Console.writeLine(exchange.body.length);
+}

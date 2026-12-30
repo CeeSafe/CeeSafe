@@ -1,0 +1,77 @@
+// What ADR 0462 §2.2 must not refuse: values that hold a reference that is written through, used as they are meant.
+// expect-stdout: a
+// expect-stdout: 1
+// expect-stdout: x
+// expect-stdout: 2
+// expect-stdout: z
+struct Sink<region r> {
+    out: borrow mut(r) Vector<StringView<r>>;
+}
+
+struct Context<region r> {
+    out: borrow mut(r) Vector<StringView<r>>;
+    scratch: borrow mut(r) Vector<u8>;
+}
+
+struct Writer<region r> {
+    out: borrow mut(r) Vector<StringView<r>>;
+
+    fn add(borrow mut this, v: StringView<r>) {
+        this.out.push(v)!;
+    }
+}
+
+struct Log<region r> {
+    list: Vector<StringView<r>>;
+    count: i32;
+
+    fn writer(borrow mut this) -> Writer => Writer { out: borrow mut this.list };
+}
+
+struct Node<region r> {
+    v: StringView<r>;
+    next: (borrow mut(r) Node<r>)?;
+}
+
+fn work(c: Context) {
+    c.scratch.push(1)!;
+    c.out.push("x")!;
+}
+
+// A buffer of the function's own beside the caller's list: no view of the one can get into the other.
+fn withScratch(out: borrow mut Vector<StringView>) -> usize {
+    var scratch = Vector<u8>.create();
+    work(Context { out: out, scratch: borrow mut scratch });
+    return scratch.length;
+}
+
+fn main() {
+    var keep = Vector<StringView>.create();
+    keep.push("a")!;
+    if (true) {
+        // Taken out of an optional: the list is not borrowed for longer than the sink lives.
+        var o: Sink? = Some(Sink { out: borrow mut keep });
+        let s = o.take();
+    }
+    Console.writeLine(keep[0]);
+    Console.writeLine(withScratch(mut keep));
+    Console.writeLine(keep[1]);
+    // A value made by a call from a local, more than once.
+    var log = Log { list: Vector<StringView>.create(), count: 0 };
+    var first = log.writer();
+    first.add("one");
+    log.count += 1;
+    var second = log.writer();
+    second.add("two");
+    Console.writeLine(log.list.length);
+    // A cursor.
+    var node = Node { v: "n", next: null };
+    if (true) {
+        var cursor: (borrow mut Node)? = Some(borrow mut node);
+        while (cursor.isSome()) {
+            let c = cursor.take()!;
+            c.v = "z";
+        }
+    }
+    Console.writeLine(node.v);
+}

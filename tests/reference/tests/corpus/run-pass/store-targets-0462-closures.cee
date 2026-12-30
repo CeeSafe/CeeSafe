@@ -1,0 +1,49 @@
+// ADR 0462 §2.2: a value that holds closures and could be stored through: what a closure captured is no place its holder writes to.
+struct Ui<region r> {
+    names: Vector<StringView<r>>;
+    n: i32;
+}
+struct People {
+    calls: i32;
+    name: String;
+}
+struct Stack<region r, region u> {
+    block: (borrow mut(r) fn(borrow mut Ui<u>))?;
+    tap: (borrow mut(r) fn())?;
+    name: StringView<r>?;
+    one: (borrow mut(r) Vector<StringView<r>>)?;
+    fn on(this, f: borrow mut(r) fn()) -> Stack<r, u> {
+        var s = this;
+        s.tap = Some(f);
+        return s;
+    }
+    fn draw(this, ui: borrow mut Ui<u>) {
+        if (this.block.isSome()) {
+            let b = this.block!;
+            b(ui);
+        }
+        if (this.tap.isSome()) {
+            let t = this.tap!;
+            t();
+        }
+    }
+}
+fn stack<region r, region u>(b: borrow mut(r) fn(borrow mut Ui<u>)) -> Stack<r, u> =>
+    Stack { block: Some(b), tap: null, name: null, one: null };
+fn text<region r, region u>(ui: borrow mut Ui<u>, t: StringView<r>) {
+    ui.n += 1;
+}
+fn two(app: borrow mut People, ui: borrow mut Ui) {
+    stack((inner) => {
+        stack((most) => { text(most, "Chats"); }).on(() => { app.calls = 0; }).draw(inner);
+        stack((most) => { text(most, app.name.view()); }).draw(inner);
+    }).draw(ui);
+}
+fn main() {
+    var ui = Ui { names: Vector<StringView>.create(), n: 0 };
+    var app = People { calls: 1, name: String.from("x")! };
+    two(mut app, mut ui);
+    Console.writeLine(ui.n);
+}
+
+// expect-stdout: 2

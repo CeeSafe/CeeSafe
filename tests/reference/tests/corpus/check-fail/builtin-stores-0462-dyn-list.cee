@@ -1,0 +1,36 @@
+// A `push` into a list of `borrow dyn`: what is stored may be stored through again, by an implementation that keeps it in a
+// `StableVector` through `borrow this`. So the list is not one that holds views only, and the loans are followed into all
+// that its elements refer to (type-system.md §25.7 rule 3; ADR 0462 §2.1).
+interface AccR<T> {
+    fn get(borrow this) -> T;
+    fn hold(borrow this, v: T);
+}
+struct S<region r> {
+    list: StableVector<StringView<r>>;
+}
+impl<region r> AccR<StringView<r>> for S<r> {
+    fn get(borrow this) -> StringView<r> => this.list[0];
+    fn hold(borrow this, v: StringView<r>) {
+        this.list.push(v)!;
+    }
+}
+fn finish(d: StringView) {
+    let fresh = String.from("FRESH FRESH FRESH FRESH FRESH FRESH FRESH FRESH!")!;
+    Console.writeLine(d);
+    Console.writeLine(fresh.view());
+}
+fn main() {
+    var keep = S { list: StableVector<StringView>.create() };
+    if (true) {
+        let t = String.from("a local's text, long enough to be on the heap")!;
+        let s = S { list: StableVector<StringView>.create() };
+        s.list.push(t.view())!;
+        let m = borrow mut keep;
+        var v = Vector<borrow dyn AccR<StringView>>.create();
+        v.push(m)!;
+        let s2: borrow dyn AccR<StringView> = borrow s;
+        v.push(s2)!;
+        v[0].hold(v[1].get());
+    } // error[N0243] // error[N0243]
+    finish(keep.list[0]); // error[N0242] // error[N0242]
+}

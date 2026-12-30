@@ -1,0 +1,17 @@
+// A list passed by value ends with the function, so a view of what it owns may not be kept, though the signature lets
+// what its elements hold flow there (type-system.md §25.7 rule 2).
+struct P<region r> {
+    own: String;
+    text: StringView<r>;
+}
+fn put<region r>(keep: borrow mut Vector<StringView<r>>, tmp: Vector<P<r>>) {
+    keep.push(tmp[0].text)!;
+    keep.push(tmp[0].own.view())!; // error[N0272]
+}
+fn main() {
+    var keep = Vector<StringView>.create();
+    var tmp = Vector<P>.create();
+    tmp.push(P { own: String.from("a local's text, long enough to be on the heap")!, text: "s" })!;
+    put(mut keep, tmp);
+    Console.writeLine(keep[0]);
+}

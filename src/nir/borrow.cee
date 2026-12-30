@@ -1467,10 +1467,12 @@ fn readsThroughLocalReference(c: borrow Checker, n: borrow NirProgram, b: borrow
     p.projections.count > 0 && isDerefProjectionN(n.projections[p.projections.start as usize]) &&
         isReferenceType(c, localType(n, b, p.local)) && !beyondReference(c, n, b, p);
 
-/// The parameter index if the place starts with a deref of a reference parameter; none otherwise (DerefOfParameter).
+/// The parameter index if the place starts with a deref of a reference parameter; none otherwise (DerefOfParameter): an
+/// element of a `Vector` passed by value is the function's own, and ends with it.
 fn derefOfParameter(c: borrow Checker, n: borrow NirProgram, b: borrow Borrows, p: PlaceRef) -> u32 =>
     if (p.local < b.parameterCount && holdsLoans(c, n, b, p.local) && p.projections.count > 0 &&
-        isDerefProjectionN(n.projections[p.projections.start as usize])) p.local else none();
+        isDerefProjectionN(n.projections[p.projections.start as usize]) &&
+        isReferenceType(c, localType(n, b, p.local))) p.local else none();
 
 fn loanOrigin(c: borrow Checker, n: borrow NirProgram, b: borrow Borrows, loan: borrow Loan) -> u32 =>
     if (!loan.hasPlace) loan.parameterIndex else derefOfParameter(c, n, b, loan.place);

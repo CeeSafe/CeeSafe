@@ -114,6 +114,8 @@ that opened a window would open one on the developer's screen:
    sets values with characters of one to four bytes, and is told that a text too long, a disabled field and a ninth
    write failed. On Linux, tools/atspi_check.py asks AT-SPI's writes.
 20. with --display, a window woken faster than it ticks ticks at 1/60 s again when the wakes stop.
+21. with --display on X11, the wheel turned by XTEST's buttons 4 to 7 gives `Wheel` positive up and to the left, as
+    the other systems do (type-system.md §26.13).
 
 usage: python3 tools/window_check.py --compiler out/ceesafec [--display]
 """
@@ -4532,6 +4534,99 @@ fn main() {
 }
 """
 
+# The wheel's turns on X11 (--display): each `Wheel` event as `DX DY`, until the fourth.
+WHEEL = r"""
+fn main() {
+    var w = Window.open("window_check wheel", 300, 200)!;
+    match (w.nativeHandle()) {
+        WindowHandle.Xlib(_, xid) => {
+            Console.writeLine(xid);
+            Console.flush(); // the checker waits for it
+        }
+        _ => { Console.writeLine("not X11"); return; }
+    }
+    var seen = 0;
+    let start = Timer.now();
+    while (Timer.now() - start < 60000) {
+        w.waitEvent(100);
+        while (w.nextEvent() is Some(e)) {
+            match (e) {
+                WindowEvent.Wheel(dx, dy) => {
+                    Console.writeLine($"{dx} {dy}");
+                    seen += 1;
+                    if (seen == 4) {
+                        return;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    Console.writeLine("no fourth turn");
+}
+"""
+
+# The person: the pointer put over the program's window, then XTEST's buttons 4 (a turn up), 5 (down), 6 (to the
+# left) and 7 (to the right), each pressed and let go.
+X11_WHEEL = r"""
+#include <X11/Xlib.h>
+#include <dlfcn.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <unistd.h>
+
+int main(int argc, char **argv) {
+    Display *display = XOpenDisplay(NULL);
+    void *xtst = dlopen("libXtst.so.6", RTLD_NOW);
+    if (argc < 2 || display == NULL || xtst == NULL) {
+        printf("%s\n", display == NULL ? "no display" : "no XTEST");
+        return 3;
+    }
+    int (*button)(Display *, unsigned int, int, unsigned long) =
+        (int (*)(Display *, unsigned int, int, unsigned long))dlsym(xtst, "XTestFakeButtonEvent");
+    Window target = (Window)strtoul(argv[1], NULL, 0);
+    XWindowAttributes a = {0};
+    for (int k = 0; k < 100 && a.map_state != IsViewable; k++) {
+        usleep(20000);
+        XGetWindowAttributes(display, target, &a);
+    }
+    XRaiseWindow(display, target);
+    XWarpPointer(display, None, target, 0, 0, 0, 0, 100, 80);
+    XSync(display, False);
+    usleep(200000);
+    for (unsigned int b = 4; b <= 7; b++) {
+        button(display, b, 1, 0);
+        button(display, b, 0, 0);
+        XSync(display, False);
+        usleep(50000);
+    }
+    return 0;
+}
+"""
+WHEEL_EXPECTED = ["0 1", "0 -1", "1 0", "-1 0"]
+
+
+def x11_wheel(exe, work, helper):
+    """A turn of the wheel up and one to the left are positive, on X11 as elsewhere (type-system.md §26.13,
+    `Wheel`). A list of problems."""
+    p = subprocess.Popen([exe], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, cwd=work)
+    try:
+        window = p.stdout.readline().strip()
+        r = subprocess.run([helper, window], capture_output=True, text=True, timeout=60)
+        if r.returncode == 3:
+            print(f"window_check: the wheel on X11 not checked: {r.stdout.strip()}")
+            return []
+        out, _ = p.communicate(timeout=90)
+    except subprocess.TimeoutExpired:
+        return ["the wheel on X11: no answer in time"]
+    finally:
+        p.kill()
+    got = out.splitlines()
+    if p.returncode != 0 or got != WHEEL_EXPECTED:
+        return [f"the wheel on X11: expected {WHEEL_EXPECTED!r}, got {got!r} (status {p.returncode})"]
+    return []
+
+
 # The person: XTEST's keys, and the focus given to the program's window or to one of this helper's.
 X11_KEYS = r"""
 #include <X11/Xlib.h>
@@ -6014,6 +6109,14 @@ def main():
                 r = subprocess.run([cc, "-o", helper, helper + ".c", "-lX11", "-ldl"], capture_output=True, text=True)
                 problems.extend([f"building the key helper failed:\n{r.stderr}"] if r.returncode != 0 else
                                 x11_keys(keys, work, helper))
+                checks += 1
+                _, wheel = build(compiler, WHEEL, work, "wheel")
+                helper = os.path.join(work, "xwheel")
+                with open(helper + ".c", "w", encoding="utf-8") as f:
+                    f.write(X11_WHEEL)
+                r = subprocess.run([cc, "-o", helper, helper + ".c", "-lX11", "-ldl"], capture_output=True, text=True)
+                problems.extend([f"building the wheel helper failed:\n{r.stderr}"] if r.returncode != 0 else
+                                x11_wheel(wheel, work, helper))
             _, display = build(compiler, DISPLAY, work, "display")
             r = run([display], {}, work)
             checks += 1

@@ -26630,7 +26630,9 @@ static void cee_native_pump(struct cee_window *w) {
             float x = (float)e.input.x, y = (float)e.input.y;
             if (b >= 4 && b <= 7) {
                 if (e.type == 4) {
-                    float dx = b == 6 ? -1.0f : b == 7 ? 1.0f : 0.0f, dy = b == 4 ? 1.0f : b == 5 ? -1.0f : 0.0f;
+                    /* A WHEEL's dx and dy are positive up and to the left, as on the other systems: button 4 is a
+                       turn up, 5 down, 6 to the left and 7 to the right. */
+                    float dx = b == 6 ? 1.0f : b == 7 ? -1.0f : 0.0f, dy = b == 4 ? 1.0f : b == 5 ? -1.0f : 0.0f;
                     cee_window_push(w, CEE_EVENT_WHEEL, 0, 0, cee_x_modifiers(e.input.state), 0, dx, dy);
                 }
             } else if (b >= 1 && b <= 3) {

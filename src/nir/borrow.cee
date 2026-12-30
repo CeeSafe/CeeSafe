@@ -55,6 +55,15 @@ struct ThroughWrite {
     /// argument given, which `sources` replaces by what it refers into (ADR 0210).
     origins: Vector<u32>;
     shared: bool;
+    /// For a built-in, which writes the place its receiver refers to and nothing beyond: the locals that place is found
+    /// in, by way of references (directWrite). Empty: whatever the holder's loans reach.
+    direct: Vector<u32>;
+    /// May a `SliceMut` parameter's flows allow it? Only a store that ADR 0462 §2.1 records first: any other into one
+    /// is refused whatever the signature says, until the checker knows what a view stored there was made of (§2.2).
+    bySlice: bool;
+    /// What the values stored are made of (TypeTable.madeOf), or none if not known: no loan of storage that is made of
+    /// the same comes with them.
+    value: u32;
     span: Span;
 }
 
@@ -62,6 +71,7 @@ struct LoanEdge {
     from: u32;
     to: u32;
     dropOuter: u32; // a parameter whose outer placeholder the edge does not carry (ADR 0074 §2.4), or none
+    value: u32;     // what is carried is made of this (ThroughWrite.value), or none
 }
 
 /// A set of locals that enumerates as .NET's HashSet<T> does: entries in slot order, a removed entry's slot reused
@@ -155,10 +165,15 @@ struct Borrows {
     pointsToBits: Vector<Vector<u64>>; // by local: membership, sized when every loan is known
     loanAt: Vector<Vector<u32>>;       // by block position and statement: the loan made there, or none
     throughWrites: Vector<ThroughWrite>;
+    madeOf: Vector<u32>;           // by loan: what the storage it borrows is made of (loanMadeOf); empty if not asked
+    views: Vector<u32>;            // by local: the place it is defined to borrow or to be a slice of (referenceDefinitions)
+    unclassified: bool;            // a built-in that `builtinLoans` does not know was met
     edges: Vector<LoanEdge>;       // how loans go from local to local, once computeLoans has run
     edgeAt: Vector<u32>;           // by edge: the statement it comes from, or none
     blockOf: Vector<u32>;          // block id to position
     reached: Vector<Vector<bool>>; // by loan: the blocks reachable from where it is made, once asked
+    seenAt: Vector<u32>;           // by loan: the number of the last liveLoans that met it
+    seen: u32;                     // how often liveLoans has run
     holders: Vector<u64>;          // (scope site << 32) | local: a spawned child's environment (ADR 0033 §3.2)
     /// By local: is it a shared reference, view or slice? Nothing is written through one, so a `borrow mut`
     /// parameter's placeholder reaches it as its shared twin (§25.7 rule 2).
@@ -419,11 +434,11 @@ fn addPointsTo(b: borrow mut Borrows, local: u32, loan: u32) -> Result<bool, All
 }
 
 fn addEdge(edges: borrow mut Vector<LoanEdge>, from: u32, to: u32) -> Result<void, AllocError> =>
-    edges.push(LoanEdge { from: from, to: to, dropOuter: none() });
+    edges.push(LoanEdge { from: from, to: to, dropOuter: none(), value: none() });
 
 /// An edge that carries what parameter `parameter` refers to, not the loan of the parameter itself (ADR 0074 §2.4).
 fn addDeepEdge(edges: borrow mut Vector<LoanEdge>, from: u32, to: u32, parameter: u32) -> Result<void, AllocError> =>
-    edges.push(LoanEdge { from: from, to: to, dropOuter: parameter });
+    edges.push(LoanEdge { from: from, to: to, dropOuter: parameter, value: none() });
 
 /// Does the parameter have two placeholders, its own loan and its referent's (ADR 0074 §2.4)? A reference parameter
 /// that is not a view: a view's loans are those of the data it views.
@@ -527,6 +542,9 @@ fn recordWrite(
                 drops: drops,
                 origins: origins,
                 shared: shared,
+                direct: Vector<u32>.create(),
+                bySlice: false,
+                value: none(),
                 span: span,
             },
         )?;
@@ -595,6 +613,9 @@ fn recordStore(
                 drops: drops,
                 origins: origins,
                 shared: false,
+                direct: Vector<u32>.create(),
+                bySlice: false,
+                value: none(),
                 span: span,
             },
         )?;
@@ -602,10 +623,12 @@ fn recordStore(
     return Ok();
 }
 
-/// Is there an edge that carries at least what one from `from` to `to` without `dropOuter`'s outer placeholder does?
-fn hasEdgeDropping(edges: borrow Vector<LoanEdge>, from: u32, to: u32, dropOuter: u32) -> bool {
+/// Is there an edge that carries at least what one from `from` to `to` without `dropOuter`'s outer placeholder, for
+/// values made of `value`, does?
+fn hasEdgeDropping(edges: borrow Vector<LoanEdge>, from: u32, to: u32, dropOuter: u32, value: u32) -> bool {
     for (edge in edges.view()) {
-        if (edge.from == from && edge.to == to && (edge.dropOuter == dropOuter || edge.dropOuter == none())) {
+        if (edge.from == from && edge.to == to && (edge.dropOuter == dropOuter || edge.dropOuter == none()) &&
+            (edge.value == value || edge.value == none())) {
             return true;
         }
     }
@@ -615,6 +638,179 @@ fn hasEdgeDropping(edges: borrow Vector<LoanEdge>, from: u32, to: u32, dropOuter
 fn operandPlaceLocal(n: borrow NirProgram, operand: u32) -> u32 {
     let place = operandPlace(n, operand);
     return if (place == none()) none() else n.places[place as usize].local;
+}
+
+// ---- What each built-in does with loans (type-system.md §25.7 rule 3, ADR 0462 §2.1) ----
+
+/// Stores nothing; its result carries what the operands it reads carry.
+fn loansRead() -> u32 => 0;
+/// Stores its other operands through its first (`push`, `insert`, `extend`, `resize`, `fill`, `copyFrom`).
+fn loansStore() -> u32 => 1;
+/// Exchanges what its two operands refer to: `swap`, and `replace` and `o.take()`, which are a `swap` with a temporary.
+fn loansExchange() -> u32 => 2;
+/// Its effect on loans has not been decided: ceesafec's own defect, said where the built-in is used (N0216).
+fn loansUnclassified() -> u32 => 3;
+
+/// The built-ins up to this one, and the async ones up to the next, have been classified. A new built-in takes the next
+/// number, so it is unclassified until somebody decides what it does with loans, adds it to `builtinLoans` if it
+/// stores, and raises the bound.
+fn lastClassifiedBuiltin() -> u32 => 209;       // PanicAt
+fn lastClassifiedAsyncBuiltin() -> u32 => 1011; // AsyncSetAllocator
+
+/// Raw pointers' writes (`write`, `fromRaw` and the like) are `loansRead`: a raw pointer carries no loan (§27.1). A
+/// thread's or a task's closure holds no loan either, or is accounted for where it is made (§36.2, §40.4).
+fn builtinLoans(f: u32) -> u32 {
+    if (f == bfVectorPush() || f == bfSlotMapInsert() || f == bfStableVectorPush() || f == bfVectorExtend()) {
+        return loansStore();
+    }
+    if (f == bfVectorResize() || f == bfSliceFill() || f == bfSliceCopy()) {
+        return loansStore();
+    }
+    if (f == bfSwap() || f == bfReplace()) {
+        return loansExchange();
+    }
+    let known = f <= lastClassifiedBuiltin() || (f >= bfAsyncPark() && f <= lastClassifiedAsyncBuiltin());
+    return if (known) loansRead() else loansUnclassified();
+}
+
+/// The locals in which the place that `receiver` refers to is found, for a built-in that writes that place: its own
+/// (`o` for `t = &mut o`), and those of the references it is reached by (`r = &mut o; t = &mut *r`). Empty if that is not
+/// known, or if the place is behind a reference that a value holds.
+fn directWrite(
+    c: borrow Checker,
+    n: borrow NirProgram,
+    b: borrow Borrows,
+    receiver: u32,
+) -> Result<Vector<u32>, AllocError> {
+    var locals = Vector<u32>.create();
+    var at = receiver;
+    for (depth in 0..64) {
+        let definition = b.views[at as usize];
+        if (definition == none()) {
+            // A parameter, which is never assigned: what it refers to, and nothing that was stored there.
+            if (at < b.parameterCount && isReferenceType(c, localType(n, b, at))) {
+                locals.push(at)?;
+                return Ok(locals);
+            }
+            break;
+        }
+        let place = toPlaceRef(n, definition);
+        locals.push(place.local)?;
+        if (!derefsReference(c, n, b, place)) {
+            return Ok(locals);
+        }
+        // Only `*r`, and parts of it: not a place behind a reference that is in there.
+        if (!isDerefProjectionN(n.projections[place.projections.start as usize]) ||
+            !isReferenceType(c, localType(n, b, place.local)) || derefsAgain(c, n, b, place)) {
+            break;
+        }
+        at = place.local;
+    }
+    return Ok(Vector<u32>.create());
+}
+
+/// Is a reference followed in the place after its first projection?
+fn derefsAgain(c: borrow Checker, n: borrow NirProgram, b: borrow Borrows, p: PlaceRef) -> bool {
+    var typ = applyNirProjection(c, localType(n, b, p.local), n.projections[p.projections.start as usize]);
+    for (k in 1..p.projections.count) {
+        let projection = n.projections[(p.projections.start + k) as usize];
+        if (isDerefProjectionN(projection) && isReferenceType(c, typ)) {
+            return true;
+        }
+        typ = applyNirProjection(c, typ, projection);
+    }
+    return false;
+}
+
+/// Does the write reach what `loan`, one of its holder's, borrows?
+fn reachesLoan(write: borrow ThroughWrite, loan: borrow Loan) -> bool =>
+    write.direct.length == 0 || containsU32(write.direct, if (loan.hasPlace) loan.place.local else loan.parameterIndex);
+
+/// A write of operand `source` through the reference or slice `receiver`. A source that is itself a reference or a
+/// slice of values gives what it refers to holds, and not its own loan: its elements or its referent are what is copied
+/// in (`extend`, `copyFrom`, `swap`), so the receiver does not come to borrow the source.
+fn storeThrough(
+    c: borrow Checker,
+    n: borrow NirProgram,
+    b: borrow mut Borrows,
+    edges: borrow mut Vector<LoanEdge>,
+    throughs: borrow Vector<u32>,
+    receiver: u32,
+    source: u32,
+    copied: bool, // what the source refers to is stored, not the source
+    shared: bool,
+    span: Span,
+) -> Result<void, AllocError> {
+    let given = operandPlaceLocal(n, source);
+    if (given == none() || !mayHoldLoans(c, n.operandTypes[source as usize]) || !holdsLoans(c, n, b, given)) {
+        return Ok();
+    }
+    if (!copied) {
+        var operands = Vector<u32>.create();
+        operands.push(source)?;
+        let sources = carriers(c, n, b, operands)?;
+        return recordWrite(b, edges, receiver, sources, true, shared, span);
+    }
+    // What is copied must be able to hold a loan: bytes copied into a `Vector<u8>` bring none.
+    if (!referentMayHoldLoans(c, n.operandTypes[source as usize])) {
+        return Ok();
+    }
+    var deep = Vector<LoanEdge>.create();
+    deepSourceEdge(c, n, b, mut deep, b.views, throughs, given, receiver, 0)?;
+    var sources = Vector<u32>.create();
+    var drops = Vector<u32>.create();
+    var origins = Vector<u32>.create();
+    for (edge in deep.view()) {
+        edges.push(LoanEdge { from: edge.from, to: edge.to, dropOuter: edge.dropOuter, value: none() })?;
+        sources.push(edge.from)?;
+        drops.push(edge.dropOuter)?;
+    }
+    if (sources.length == 0) {
+        return Ok();
+    }
+    origins.push(given)?;
+    return b.throughWrites.push(
+        ThroughWrite {
+            holder: receiver,
+            sources: sources,
+            drops: drops,
+            origins: origins,
+            shared: shared,
+            direct: Vector<u32>.create(),
+            bySlice: false,
+            value: none(),
+            span: span,
+        },
+    );
+}
+
+/// Notes for the writes from `firstWrite` and the edges from `firstEdge` on, all made by one built-in or one flow, what
+/// is stored: values of what the receiver, a reference or a slice of type `receiver`, refers to.
+fn setValue(
+    c: borrow Checker,
+    b: borrow mut Borrows,
+    edges: borrow mut Vector<LoanEdge>,
+    receiver: u32,
+    firstWrite: usize,
+    firstEdge: usize,
+) {
+    let value = c.types.madeOf(c.types.info(receiver).pointee);
+    for (w in firstWrite..b.throughWrites.length) {
+        b.throughWrites[w].value = value;
+    }
+    for (e in firstEdge..edges.length) {
+        edges[e].value = value;
+    }
+}
+
+/// Can what a reference or a slice of type `t` refers to hold a loan? An unsized `[T]` can where a `T` can.
+fn referentMayHoldLoans(c: borrow Checker, t: u32) -> bool {
+    let pointee = c.types.info(t).pointee;
+    if (pointee == none()) {
+        return true;
+    }
+    let element = c.types.info(pointee).element;
+    return mayHoldLoans(c, pointee) || (element != none() && mayHoldLoans(c, element));
 }
 
 /// Writes that store loans somewhere other than a fresh local (CollectWrites, §25.7 rules 1–4): into a place of a
@@ -679,15 +875,49 @@ fn collectWrites(
                 }
             }
         }
-        // Rule 3: collection writes store their argument through the receiver.
+        // Rule 3: a built-in that writes stores what it is given through its receiver.
         NirRvalue.Builtin(function, arguments) => {
-            if (function == bfVectorPush() || function == bfSlotMapInsert() || function == bfStableVectorPush()) {
+            let effect = builtinLoans(function);
+            let before = b.throughWrites.length;
+            let firstEdge = edges.length;
+            if (effect == loansUnclassified()) {
+                b.unclassified = true;
+            } else if (effect == loansStore() && arguments.count > 0) {
                 let receiver = operandPlaceLocal(n, n.at(arguments, 0));
                 if (receiver != none()) {
-                    var operands = Vector<u32>.create();
-                    operands.push(n.at(arguments, 1))?;
-                    let sources = carriers(c, n, b, operands)?;
-                    recordWrite(b, edges, receiver, sources, true, function == bfStableVectorPush(), span)?;
+                    let copied = function == bfVectorExtend() || function == bfSliceCopy();
+                    let shared = function == bfStableVectorPush();
+                    for (k in 1..arguments.count) {
+                        storeThrough(c, n, b, edges, throughs, receiver, n.at(arguments, k), copied, shared, span)?;
+                    }
+                }
+            } else if (effect == loansExchange() && arguments.count == 2) {
+                let first = operandPlaceLocal(n, n.at(arguments, 0));
+                let second = operandPlaceLocal(n, n.at(arguments, 1));
+                if (first != none() && second != none()) {
+                    storeThrough(c, n, b, edges, throughs, first, n.at(arguments, 1), true, false, span)?;
+                    storeThrough(c, n, b, edges, throughs, second, n.at(arguments, 0), true, false, span)?;
+                }
+            }
+            // `push` and `insert` were stores before the others were, and reach all that their receiver's loans do. That
+            // is narrowed only for a collection in a local that holds views and nothing else, so that no program that
+            // was refused, if in the wrong place, is accepted for it (ADR 0462 §2.2).
+            let widely = function == bfVectorPush() || function == bfSlotMapInsert() ||
+                function == bfStableVectorPush();
+            if (!widely && b.throughWrites.length > before) {
+                setValue(c, b, edges, n.operandTypes[n.at(arguments, 0) as usize], before, firstEdge);
+            }
+            for (w in before..b.throughWrites.length) {
+                b.throughWrites[w].bySlice = !widely;
+                let direct = directWrite(c, n, b, b.throughWrites[w].holder)?;
+                var narrow = true;
+                for (local in direct.view()) {
+                    if (widely && !c.types.holdsOnlyViews(localType(n, b, local), 0)) {
+                        narrow = false;
+                    }
+                }
+                if (narrow) {
+                    b.throughWrites[w].direct = direct;
                 }
             }
         }
@@ -695,6 +925,8 @@ fn collectWrites(
         NirRvalue.Call(callee, arguments) => {
             let count = c.hir.functions[callee as usize].mutableFlows.length;
             for (k in 0..count) {
+                let before = b.throughWrites.length;
+                let firstEdge = edges.length;
                 let flow = c.hir.functions[callee as usize].mutableFlows[k];
                 let target = flowTarget(flow);
                 let source = flowSource(flow);
@@ -709,7 +941,9 @@ fn collectWrites(
                         var sources = Vector<u32>.create();
                         var drops = Vector<u32>.create();
                         for (edge in deep.view()) {
-                            edges.push(LoanEdge { from: edge.from, to: edge.to, dropOuter: edge.dropOuter })?;
+                            edges.push(
+                                LoanEdge { from: edge.from, to: edge.to, dropOuter: edge.dropOuter, value: none() },
+                            )?;
                             sources.push(edge.from)?;
                             drops.push(edge.dropOuter)?;
                         }
@@ -723,6 +957,9 @@ fn collectWrites(
                                     drops: drops,
                                     origins: origins,
                                     shared: false,
+                                    direct: Vector<u32>.create(),
+                                    bySlice: false,
+                                    value: none(),
                                     span: span,
                                 },
                             )?;
@@ -732,6 +969,14 @@ fn collectWrites(
                         operands.push(n.at(arguments, source))?;
                         let sources = carriers(c, n, b, operands)?;
                         recordWrite(b, edges, receiver, sources, true, false, span)?;
+                    }
+                    let into = c.hir.functions[callee as usize].parameters[target as usize];
+                    let slice = c.types.isSlice(c.hir.locals[into as usize].typ);
+                    for (w in before..b.throughWrites.length) {
+                        b.throughWrites[w].bySlice = slice;
+                    }
+                    if (slice) {
+                        setValue(c, b, edges, n.operandTypes[n.at(arguments, target) as usize], before, firstEdge);
                     }
                 }
             }
@@ -784,7 +1029,7 @@ fn noteCaptureStores(c: borrow mut Checker, n: borrow NirProgram, b: borrow Borr
             // Only a mutable loan is written through (a shared one under a shared write, §25.7 rule 2): the holder
             // also holds what was stored into it, such as a view of another capture.
             if (!loan.hasPlace || loan.place.local != 0 || loan.place.projections.count < 2 ||
-                !(loan.isMutable || write.shared)) {
+                !(loan.isMutable || write.shared) || !reachesLoan(write, loan)) {
                 continue;
             }
             let k = captureOfPlace(c, n, definition, loan.place);
@@ -1029,6 +1274,18 @@ fn storesFromCapture(c: borrow Checker, closure: u32, receiver: u32, from: u32) 
 /// LoanEdge.dropOuter for an edge that carries no parameter's own loan (its outer placeholder), whichever it is.
 fn everyOuter() -> u32 => 0xFFFFFFFE;
 
+/// Is `loan` one that no value made of `value` can hold, since what it borrows is made of the same? Text views, and
+/// lists of them, own no text that one of them could be a view of (ADR 0462 §2.1).
+fn cannotLend(b: borrow Borrows, loan: u32, value: u32) -> bool => value != none() && b.madeOf[loan as usize] == value;
+
+/// What the storage that a loan borrows is made of; none for the placeholder of what a parameter's referent holds.
+fn loanMadeOf(c: borrow Checker, n: borrow NirProgram, b: borrow Borrows, loan: borrow Loan) -> u32 {
+    if (loan.hasPlace) {
+        return c.types.madeOf(placeRefType(c, n, b, loan.place));
+    }
+    return if (loan.outer) c.types.madeOf(c.types.info(localType(n, b, loan.parameterIndex)).pointee) else none();
+}
+
 fn propagate(b: borrow mut Borrows, edges: borrow Vector<LoanEdge>) -> Result<void, AllocError> {
     var changed = true;
     while (changed) {
@@ -1042,6 +1299,9 @@ fn propagate(b: borrow mut Borrows, edges: borrow Vector<LoanEdge>) -> Result<vo
                 var loan = b.pointsTo[edge.from as usize][k];
                 if (edge.dropOuter != none() && b.loans[loan as usize].outer &&
                     (edge.dropOuter == everyOuter() || b.loans[loan as usize].parameterIndex == edge.dropOuter)) {
+                    continue;
+                }
+                if (cannotLend(b, loan, edge.value)) {
                     continue;
                 }
                 if (b.readOnly[edge.to as usize]) {
@@ -1110,7 +1370,8 @@ fn computeLoans(c: borrow Checker, n: borrow NirProgram, b: borrow mut Borrows) 
         }
     }
     var edges = Vector<LoanEdge>.create();
-    let references = referenceDefinitions(n, b)?;
+    let references = referenceDefinitions(n, b, false)?;
+    b.views = referenceDefinitions(n, b, true)?;
     let throughs = throughDefinitions(c, n, b)?;
     let blockCount = n.functions[b.function as usize].blocks.length;
     var previous = none();
@@ -1276,7 +1537,7 @@ fn computeLoans(c: borrow Checker, n: borrow NirProgram, b: borrow mut Borrows) 
                     } else if (closureCall && o == sources[0] && p.projections.count == 0 &&
                         !hasOuterPlaceholder(c, n, b, p.local) && references[p.local as usize] == none()) {
                         // A copy of a reference to a closure: every loan it holds but a parameter's own.
-                        edges.push(LoanEdge { from: p.local, to: t.local, dropOuter: everyOuter() })?;
+                        edges.push(LoanEdge { from: p.local, to: t.local, dropOuter: everyOuter(), value: none() })?;
                     } else if ((stored || (closureCall && o == sources[0])) && p.projections.count == 0 &&
                         isReferenceType(c, localType(n, b, p.local)) &&
                         !c.types.isSlice(localType(n, b, p.local)) && !c.types.isStringView(localType(n, b, p.local))) {
@@ -1295,6 +1556,16 @@ fn computeLoans(c: borrow Checker, n: borrow NirProgram, b: borrow mut Borrows) 
         }
     }
     growTo(mut b.edgeAt, edges.length, previous)?;
+    var anyValue = false; // is what each loan borrows made of asked at all (cannotLend)?
+    for (write in b.throughWrites.view()) {
+        anyValue = anyValue || write.value != none();
+    }
+    if (anyValue) {
+        for (k in 0..b.loans.length) {
+            let made = loanMadeOf(c, n, b, b.loans[k]);
+            b.madeOf.push(made)?;
+        }
+    }
     // Writes through references reach what the references' loans point to, which depends on the loans computed so
     // far: iterate until nothing changes (§25.7 rule 2).
     while (true) {
@@ -1306,15 +1577,16 @@ fn computeLoans(c: borrow Checker, n: borrow NirProgram, b: borrow mut Borrows) 
             let loanCount = b.pointsTo[holder as usize].length;
             for (k in 0..loanCount) {
                 let loan = borrow b.loans[b.pointsTo[holder as usize][k] as usize];
-                if (!loan.hasPlace || !(loan.isMutable || shared)) {
+                if (!loan.hasPlace || !(loan.isMutable || shared) || !reachesLoan(b.throughWrites[w], loan)) {
                     continue;
                 }
                 let to = loan.place.local;
                 for (j in 0..b.throughWrites[w].sources.length) {
                     let source = b.throughWrites[w].sources[j];
                     let dropOuter = b.throughWrites[w].drops[j];
-                    if (!hasEdgeDropping(edges, source, to, dropOuter)) {
-                        edges.push(LoanEdge { from: source, to: to, dropOuter: dropOuter })?;
+                    let value = b.throughWrites[w].value;
+                    if (!hasEdgeDropping(edges, source, to, dropOuter, value)) {
+                        edges.push(LoanEdge { from: source, to: to, dropOuter: dropOuter, value: value })?;
                         added = true;
                     }
                 }
@@ -1329,7 +1601,8 @@ fn computeLoans(c: borrow Checker, n: borrow NirProgram, b: borrow mut Borrows) 
 }
 
 /// The place each local is defined to borrow (`t = &p` or `t = &mut p`, its only assignment), or none.
-fn referenceDefinitions(n: borrow NirProgram, b: borrow Borrows) -> Result<Vector<u32>, AllocError> {
+/// `slices`: a slice of a place (`t = p[a..b]`) too.
+fn referenceDefinitions(n: borrow NirProgram, b: borrow Borrows, slices: bool) -> Result<Vector<u32>, AllocError> {
     var places = Vector<u32>.create();
     var assigned = Vector<u32>.create();
     for (k in 0..n.functions[b.function as usize].locals.length) {
@@ -1345,6 +1618,11 @@ fn referenceDefinitions(n: borrow NirProgram, b: borrow Borrows) -> Result<Vecto
                     if (n.places[target as usize].projections.count == 0) {
                         match (n.rvalues[value as usize]) {
                             NirRvalue.Ref(_, place) => { places[local as usize] = place; }
+                            NirRvalue.Slice(_, base, _, _) => {
+                                if (slices) {
+                                    places[local as usize] = base;
+                                }
+                            }
                             _ => {}
                         }
                     }
@@ -1492,6 +1770,15 @@ fn appendLocalNameOr(
     return appendBytes(out, c.name(name));
 }
 
+/// Is parameter `target` a slice that this store cannot be allowed into (ThroughWrite.bySlice)?
+fn refusedInto(
+    c: borrow Checker,
+    n: borrow NirProgram,
+    b: borrow Borrows,
+    target: u32,
+    write: borrow ThroughWrite,
+) -> bool => !write.bySlice && c.types.isSlice(localType(n, b, target));
+
 /// N0272 (§25.7 rule 2): a write that reaches memory a `borrow mut` parameter refers to may only store loans of
 /// parameters that the signature lets flow into that parameter (CheckParameterWrites).
 fn checkParameterWrites(c: borrow mut Checker, n: borrow NirProgram, b: borrow Borrows) -> Result<void, AllocError> {
@@ -1501,7 +1788,7 @@ fn checkParameterWrites(c: borrow mut Checker, n: borrow NirProgram, b: borrow B
         var targets = Vector<u32>.create();
         for (id in b.pointsTo[write.holder as usize].view()) {
             let loan = borrow b.loans[id as usize];
-            if (!(loan.isMutable || write.shared)) {
+            if (!(loan.isMutable || write.shared) || !reachesLoan(write, loan)) {
                 continue;
             }
             let p = loanOrigin(c, n, b, loan);
@@ -1517,7 +1804,7 @@ fn checkParameterWrites(c: borrow mut Checker, n: borrow NirProgram, b: borrow B
             for (id in b.pointsTo[write.sources[k] as usize].view()) {
                 let dropped = write.drops[k] != none() && b.loans[id as usize].outer &&
                     b.loans[id as usize].parameterIndex == write.drops[k];
-                if (!dropped && !containsU32(stored, id)) {
+                if (!dropped && !cannotLend(b, id, write.value) && !containsU32(stored, id)) {
                     stored.push(id)?;
                 }
             }
@@ -1539,7 +1826,10 @@ fn checkParameterWrites(c: borrow mut Checker, n: borrow NirProgram, b: borrow B
                     b,
                     storedLoan.place,
                 ) else storedLoan.outer;
-                let allowed = from != none() && (containsU64(c.hir.functions[source as usize].mutableFlows, flow) ||
+                let allowed = from != none() && !refusedInto(c, n, b, target, write) && (containsU64(
+                    c.hir.functions[source as usize].mutableFlows,
+                    flow,
+                ) ||
                     (!itself && containsU64(c.hir.functions[source as usize].mutableFlows, flow | deepFlowBit())));
                 if (!ownContents && !allowed) {
                     foreign = id;
@@ -2070,15 +2360,19 @@ fn liveLoans(
     index: u32,
 ) -> Result<Vector<u32>, AllocError> {
     var out = Vector<u32>.create();
-    var seen = Vector<u32>.create();
+    while (b.seenAt.length < b.loans.length) {
+        b.seenAt.push(0)?;
+    }
+    b.seen += 1;
+    let now = b.seen;
     for (local in live.view()) {
         let count = b.pointsTo[local as usize].length;
         for (k in 0..count) {
             let id = b.pointsTo[local as usize][k];
-            if (containsU32(seen, id)) {
+            if (b.seenAt[id as usize] == now) {
                 continue;
             }
-            seen.push(id)?;
+            b.seenAt[id as usize] = now;
             if (b.loans[id as usize].hasPlace && id != created && loanReached(n, b, id, position, index)?) {
                 out.push(id)?;
             }
@@ -2773,10 +3067,15 @@ fn checkBorrows(c: borrow mut Checker, n: borrow NirProgram, function: u32) -> R
         pointsToBits: Vector<Vector<u64>>.create(),
         loanAt: Vector<Vector<u32>>.create(),
         throughWrites: Vector<ThroughWrite>.create(),
+        madeOf: Vector<u32>.create(),
+        views: Vector<u32>.create(),
+        unclassified: false,
         edges: Vector<LoanEdge>.create(),
         edgeAt: Vector<u32>.create(),
         blockOf: Vector<u32>.create(),
         reached: Vector<Vector<bool>>.create(),
+        seenAt: Vector<u32>.create(),
+        seen: 0,
         holders: Vector<u64>.create(),
         readOnly: Vector<bool>.create(),
         sharedTwins: Vector<u32>.create(),
@@ -2808,6 +3107,14 @@ fn checkBorrows(c: borrow mut Checker, n: borrow NirProgram, function: u32) -> R
     }
     computeLoans(c, n, mut b)?;
     noteCaptureStores(c, n, b)?;
+    if (b.unclassified) {
+        var message = Vector<u8>.create();
+        appendText(
+            mut message,
+            "ceesafec's internal check: this function uses a built-in whose effect on loans is not decided (builtinLoans, ADR 0462 §2.1), so its borrows cannot be checked; please report this",
+        )?;
+        c.front.diagnostics.error(unsupported(), b.file, 0, 1, message)?;
+    }
     collectHolders(c, n, mut b)?;
     for (k in 0..b.loans.length) {
         b.reached.push(Vector<bool>.create())?;

@@ -1,7 +1,9 @@
 # ADR 0462 — Stores the borrow checker does not see
 
-- Status: **Proposed**, 2026-12-29. Nothing here is built. The owner asked for the draft ("Yes", to "commit this … and
-  then draft the ADR for closing the eight holes"); §1.3 has a ninth family, which the question did not know of.
+- Status: **Accepted**, 2026-12-29 (the owner: "I accept ADR 0462 with those 4 recommendations", §6). **The plan changed on
+  2026-12-30**: §2.1 is built and goes out by itself (§8). §2.2 was built with it, reviewed four times, and taken out again:
+  callers guessed what a function stores, and each review found a hole in the guess. ADR 0464, proposed, takes its place
+  (the owner: "Go ahead", to a separate §2.1 and a redesign of §2.2 for review). §2.3 comes after that.
 - It closes ADR 0131 §10, open since 0.42.1, and what that ADR's fifth round left open. It is Phase 6b of
   `ASSURANCE_ROADMAP.md`.
 - §1's findings are of 2026-12-29, with 0.95.135 and ceesafec built from its sources, macOS arm64.
@@ -192,3 +194,36 @@ tested by two rounds, and most of the open programs are theirs.
 ## 7. Tests
 
 As §3. None of it has been run but §1's measurements.
+
+## 8. As built: §2.1 (2026-12-30)
+
+- **The table** is `builtinLoans` (`src/nir/borrow.cee`), by the built-in's number: stores, exchanges, reads. A built-in past
+  the last one classified is N0216 in the function that uses it.
+- **A built-in writes the place its receiver names** (`directWrite`), not all that the receiver's local has loans of. Without
+  that, `o.take()` and a list taken out of its place and changed were refused. `push`, `insert` and `append` were stores
+  already and reach further; that is narrowed only for a local that holds views and nothing else (`TypeTable.holdsOnlyViews`),
+  since some programs that are wrong for §2.2's reason are refused today for this one.
+- **A `SliceMut<T>` parameter is a target of flows**, which §2.1 did not foresee: `fn fillAll<T: Copy>(d: SliceMut<T>, v: T)` is
+  how one wraps `fill`. Only these built-ins and calls use it. `d[0] = v` into one is N0272 as before.
+- **What is stored does not borrow from storage made of the same** (`TypeTable.madeOf`): a `StringView`, or a struct of them and
+  numbers, is no view of a list of such. Without that, `keep.extend(s)` borrowed the list behind `s` when `s` was one of two
+  slices. It was first said of a type parameter too, which is wrong: a `T` may own text that another `T` views.
+
+**Three reviews' worth of programs** were kept from the work on §2.2, and §2.1 had its own review, in two rounds. The first
+found two programs that were refused before and accepted then, ten sound ones newly refused, and a function of 800
+`replace` that took 54 s to check. The second refuted the rule for type parameters. All are fixed but these, which stay refused:
+
+- a closure that resizes or fills a captured list with a captured view, and a generic impl's method that stores its argument
+  in a `SliceMut`: `push` is refused in the same places today;
+- `fn count<T: Copy>(s: SliceMut<T>, v: T, …)` that only reads: its signature says that `v` may flow into `s`;
+- `swap(mut h.left[0], mut h.right[0])` for the halves of a `SliceMut<T>` in generic code: bound it, `T: Send`;
+- `swap(mut list, mut old)` where `old` gets a view later in the function: `replace` is the way to write it.
+
+**Found on the way, and fixed**: a view of what an element of a `Vector` *passed by value* owns could be stored where the
+elements' region may flow, though the list ends with the function (`derefOfParameter`). It has nothing to do with the built-ins.
+**Found and left** to ADR 0464: a `borrow StableVector` parameter is no target of flows.
+
+**Measured** (macOS arm64, 2026-12-30, the candidate against 0.95.135): `check` of 1,119 packages gives the same errors in
+each; the outputs of the corpus's 665 `run-pass` programs do not differ; `check` of the compiler takes 25.50 G instructions
+against 26.20 G; an hour of `tools/ownership_fuzz.py` (560 files of 16 programs, `--seed 40000`) found no hole but the five
+`KNOWN` ones.

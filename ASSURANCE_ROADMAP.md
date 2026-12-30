@@ -24,7 +24,7 @@ owner's to accept. Sizes are estimates, not measurements.
 | 3 | Linear types: **built** (ADR 0443, 0.95.124; sqlite's `Transaction`) | linear unless `Drop` | one attribute | 2 to 3 weeks |
 | 4 | Smaller items | named impls, open goals, incremental checks | mixed | each its own ADR |
 | 5 | The stack: **built** (ADR 0455; `ceesafec stack` in 0.95.131, the kernel's check and `ceesafe_stack` after it) | none: Rattle leaves it out | none | 1 week |
-| 6 | Testing the borrow checker: **6a built** (`tools/ownership_fuzz.py`); 6b to 6e proposed, 6b first (ADR 0462) | how it tests itself: `THREAT_MODEL_DETAILS.md` | none | each its own |
+| 6 | Testing the borrow checker: **6a built** (`tools/ownership_fuzz.py`); 6b in parts (ADR 0462 §2.1 built; ADR 0464 proposed); 6c to 6e proposed | how it tests itself: `THREAT_MODEL_DETAILS.md` | none | each its own |
 
 What CeeSafe keeps that Rattle does not have: seven platforms through C, an interpreter, checked overflow and bounds
 at run time, a package manager. What Rattle has that this roadmap does not chase: machine-checked proofs.
@@ -286,7 +286,8 @@ chain against 16 KiB (`spec/profiles.md`).
 
 ## Phase 6: testing the borrow checker (proposed)
 
-**State, 2026-12-29.** 6a is built. 6b to 6e are proposals: none is accepted.
+**State, 2026-12-30.** 6a is built. Of 6b, ADR 0462 is accepted and its §2.1 is built; ADR 0464 is proposed. 6c to 6e are
+proposals: none is accepted.
 
 **Why.** Phases 1 to 5 took language features from Rattle. What it does about its own mistakes was not looked at: it
 compared its front end with a second compiler on about 26,000 generated programs, had its parts attacked, and does not
@@ -309,13 +310,17 @@ cells, boxes or `defer`; those are the next forms to add.
 
 ### 6b. Close ADR 0131 §10
 
-**The first thing to do:** ADR 0462, proposed 2026-12-29. Ten small programs without `unsafe` use freed memory in
+**The first thing to do:** ADR 0462, accepted 2026-12-29. Ten small programs without `unsafe` use freed memory in
 0.95.135: a store by `swap`, `replace`, `fill`, `copyFrom`, `extend` or `resize`, what `replace` returns, a `borrow
 mut` in a value passed by value (ADR 0131 §10, known since 0.42.1), and two of a type parameter that stands for such a
 value. The fix, the fourth round, was reverted for 0.43.0 because a review found a regression in it; it is on the
 branch `fix/interface-result-loans`, with a fifth round after it. The ten are `KNOWN` in the fuzzer, which leaves
 their forms out and fails when one of them is closed, so that the fix takes its entry away. It refuses programs that
 compile today.
+
+**2026-12-30:** the built-ins (seven of the ten) are closed by ADR 0462 §2.1. The rest, a `borrow mut` inside a value, was
+built as §2.2 and not released: four reviews each found a hole in what a caller may assume of a function. ADR 0464,
+proposed, works out from a function's body what it stores.
 
 **Gate:** `KNOWN` is empty, the forms are generated without `--known`, and the fuzzer finds nothing in an hour.
 

@@ -159,20 +159,21 @@ passes.
 ### 4.4 Safe programs that use freed memory
 
 The borrow checker does not follow these, so a program without `unsafe` passes `check` and reads freed memory (ADR 0131
-§10 and ADR 0462 §1, where they are described; known since 0.42.1 and open in 0.95.135). `tools/ownership_fuzz.py` has a
-program for each.
+§10, ADR 0462 §1 and ADR 0464 §1, where they are described; known since 0.42.1). `tools/ownership_fuzz.py` has a program for
+each. Two more, a store by `replace`, `swap`, `fill`, `copyFrom`, `extend` or `resize` and what `replace` returns, are closed
+by ADR 0462 §2.1.
 
-- **A built-in that stores a borrow:** `replace`, `swap`, `fill`, `copyFrom`, `extend` and `resize` record no store, so a
-  view of a local may be put into a place that outlives the local. An assignment or a `push` is checked.
-- **What `replace` returns** carries no loan, so a view taken out with it may outlive what it views.
-- **A `borrow mut` inside a value passed by value:** a function that stores a borrow through it stores where its caller
-  does not see it.
+- **A `StableVector` lent as a parameter**, `fn put(l: borrow StableVector<StringView>, v: StringView)`: its `push` takes
+  `borrow this`, and nothing holds the store to the signature or tells the caller of it.
+- **A `borrow mut`, a `SliceMut` or a `StableVector` lent inside a value** that is given to a function, a method, a closure
+  or a `dyn`, or that has a `drop`: what stores a borrow through it stores where its caller does not see it. So does a
+  function that is given a value with both a `borrow mut` and a view, or two of the first, and stores one through the
+  other; and one that makes a view of what a `borrow mut` it was given refers to and stores that.
 - **A type parameter that stands for a `borrow mut`, a `SliceMut` or a value that holds one:** a generic function may bring
   it together with a borrow that is then stored through it.
 
-A program that uses none of the six built-ins on values that hold a borrow, and passes no struct that holds a
-`borrow mut` by value to a function that stores a borrow through it, nor gives such a type to generic code, is not
-affected.
+A program that keeps no `borrow mut` or `SliceMut` of something that can hold a borrow in a struct, an enum, an optional or a
+collection, nor gives generic code one as a type argument, and lends no `StableVector` of such things, is not affected.
 
 ## 5. Using this page
 

@@ -1,0 +1,29 @@
+// ADR 0462 §2.2: the same as two parameters.
+interface Kept<T> {
+    fn keep(borrow mut this, v: T);
+}
+interface Sub: Kept<StringView> {
+    fn other(borrow this);
+}
+struct Log<region r> {
+    text: StringView<r>;
+}
+impl<region r> Kept<StringView<r>> for Log<r> {
+    fn keep(borrow mut this, v: StringView<r>) {
+        this.text = v;
+    }
+}
+impl<region r> Sub for Log<r> {
+    fn other(borrow this) {}
+}
+fn go(to: borrow mut dyn Sub, v: StringView) {
+    to.keep(v); // error[N0272]
+}
+fn main() {
+    var log = Log { text: "init" };
+    if (true) {
+        let t = String.from("a local's text, long enough")!;
+        go(mut log, t.view());
+    }
+    Console.writeLine(log.text);
+}

@@ -22,7 +22,7 @@ every run would find them again; --known puts them in. Each is also checked by i
 run fails, so that its entry, and the form that is left out, are taken away with the fix.
 
 --expect-holes is the test of the fuzzer itself: it fails when no hole is found. Run it on a release that has one, such
-as 0.95.120 (issue 76), or with --known.
+as 0.95.120 (issue 76) or 0.95.135 (ADR 0462 §2.1), or with --known.
 
 Not generated: async code, threads, `Rc`, `Arc`, `Cell` and `RefCell`, boxes, enums of the program's own, `defer`, C."""
 
@@ -123,81 +123,7 @@ fn either<region a>(c: bool, x: StringView<a>, y: StringView<a>) -> StringView<a
 '''
 
 # What is known to be a hole and is not closed: a name, where it is written, and the program.
-VIEW = 'struct H<region r> { text: StringView<r>; }\n'
 KNOWN = [
-    ("swap", "ADR 0131 §10, 1", VIEW + '''fn main() {
-    var outer = H { text: "init" };
-    if (true) {
-        let t = String.from("a local's text, long enough")!;
-        var inner = H { text: t.view() };
-        swap(mut outer, mut inner);
-    }
-    Console.writeLine(outer.text);
-}
-'''),
-    ("replace, the store", "ADR 0131 §10, 1", VIEW + '''fn main() {
-    var outer = H { text: "init" };
-    if (true) {
-        let t = String.from("a local's text, long enough")!;
-        let old = replace(mut outer, H { text: t.view() });
-        Console.writeLine(old.text);
-    }
-    Console.writeLine(outer.text);
-}
-'''),
-    ("extend", "ADR 0131 §10, 1", '''fn main() {
-    var keep = Vector<StringView>.create();
-    if (true) {
-        let t = String.from("a local's text, long enough")!;
-        var views = Vector<StringView>.create();
-        views.push(t.view())!;
-        keep.extend(views[..])!;
-    }
-    Console.writeLine(keep[0]);
-}
-'''),
-    ("resize", "ADR 0131 §10, 1", '''fn main() {
-    var keep = Vector<StringView>.create();
-    if (true) {
-        let t = String.from("a local's text, long enough")!;
-        keep.resize(2, t.view())!;
-    }
-    Console.writeLine(keep[0]);
-}
-'''),
-    ("fill", "ADR 0131 §10, 1", '''fn main() {
-    var keep = Vector<StringView>.create();
-    keep.push("init")!;
-    if (true) {
-        let t = String.from("a local's text, long enough")!;
-        keep.viewMut().fill(t.view());
-    }
-    Console.writeLine(keep[0]);
-}
-'''),
-    ("copyFrom", "ADR 0131 §10, 1", '''fn main() {
-    var keep = Vector<StringView>.create();
-    keep.push("init")!;
-    if (true) {
-        let t = String.from("a local's text, long enough")!;
-        var views = Vector<StringView>.create();
-        views.push(t.view())!;
-        keep.viewMut().copyFrom(views[..]);
-    }
-    Console.writeLine(keep[0]);
-}
-'''),
-    ("replace, the result", "ADR 0131 §10, 2", VIEW + '''fn main() {
-    var keep: StringView = "init";
-    if (true) {
-        let t = String.from("a local's text, long enough")!;
-        var x = H { text: t.view() };
-        let old = replace(mut x, H { text: "s" });
-        keep = old.text;
-    }
-    Console.writeLine(keep);
-}
-'''),
     ("a borrow mut in a value passed by value", "ADR 0131 §10, 3",
      '''struct Sink<region r> { out: borrow mut(r) Vector<StringView<r>>; }
 fn put(s: Sink, v: StringView) { s.out.push(v)!; }
@@ -206,6 +132,35 @@ fn main() {
     if (true) {
         let t = String.from("a local's text, long enough")!;
         put(Sink { out: borrow mut keep }, t.view());
+    }
+    Console.writeLine(keep[0]);
+}
+'''),
+    ("a view made and stored by the function called", "ADR 0462 §2.2",
+     '''struct Log<region r> { lines: borrow mut(r) Vector<StringView<r>>; body: (borrow mut(r) String)?; }
+fn add<region r>(b: borrow mut Vector<StringView<r>>, m: borrow mut(r) String) { b.push(m.view())!; }
+fn record<region r>(l: borrow mut Log<r>) { add(l.lines, l.body.take()!); }
+fn main() {
+    var keep = Vector<StringView>.create();
+    if (true) {
+        var t = String.from("a local's text, long enough")!;
+        var l = Log { lines: borrow mut keep, body: Some(borrow mut t) };
+        record(mut l);
+    }
+    Console.writeLine(keep[0]);
+}
+'''),
+    ("a value stored through itself behind a dyn", "ADR 0462 §2.2",
+     '''struct Two<region r> { out: borrow mut(r) Vector<StringView<r>>; text: StringView<r>; }
+interface Flush { fn flush(borrow mut this); }
+impl<region r> Flush for Two<r> { fn flush(borrow mut this) { let v = this.text; this.out.push(v)!; } }
+fn run(d: borrow mut dyn Flush) { d.flush(); }
+fn main() {
+    var keep = Vector<StringView>.create();
+    if (true) {
+        let t = String.from("a local's text, long enough")!;
+        var two = Two { out: borrow mut keep, text: t.view() };
+        run(mut two);
     }
     Console.writeLine(keep[0]);
 }
@@ -480,11 +435,11 @@ class Gen:
             if p is None or v is None:
                 return None
             forms = [f"{p}.push({v})!;", f"pushAny<StringView>(mut {p}, {v});", f"{p}.insert(0, {v})!;"]
-            if self.known:
-                forms += [f"{p}.resize(3, {v})!;", f"{p}.viewMut().fill({v});"]
-                other = self.place(sc, "A")
-                if other != p:
-                    forms += [f"{p}.extend({other}[..])!;", f"swap(mut {p}, mut {other});"]
+            forms += [f"{p}.resize(3, {v})!;", f"{p}.viewMut().fill({v});"]
+            other = self.place(sc, "A")
+            if other != p:
+                forms += [f"{p}.extend({other}[..])!;", f"swap(mut {p}, mut {other});",
+                          f"if ({p}.length > 0 && {other}.length > 0) {{ {p}.viewMut()[0..1].copyFrom({other}[0..1]); }}"]
             return r.choice(forms)
         if pick in (7, 8):
             some = [n for n in sc.of("svqW") if n[2] or n[0] == "W"]
@@ -494,8 +449,10 @@ class Gen:
             if k in "vW" and r.random() < 0.7:
                 v = self.value(sc, "s")
                 forms = [f"{x}.text = {v};", f"{x}.keep({v});", f"keepAny<StringView, View>(mut {x}, {v});"]
-                if self.known:
-                    forms.append(f"let {self.name('x')} = replace(mut {x}, View {{ text: {v} }});")
+                if v and r.random() < 0.3:
+                    old = self.name("x")
+                    sc.names.append(("v", old, False))
+                    return f"let {old} = replace(mut {x}, View {{ text: {v} }});"
                 return v and r.choice(forms)
             v = self.value(sc, "v" if k == "W" else k)
             return v and f"{x} = {v};"

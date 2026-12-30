@@ -1,0 +1,47 @@
+// ADR 0462 §2.1: a `SliceMut` parameter takes what its signature lets into its elements, as a `borrow mut Vector` does
+// (type-system.md §25.6), so the caller of a wrapper of `fill` or of `copyFrom` is told of the store. An assignment and a
+// `push` into one stay refused whatever the signature says.
+// `source` itself is not borrowed after `copyAll`: a `StringView` cannot be a view of a list of them, only `t` ends too soon.
+fn fillAll<T: Copy>(d: SliceMut<T>, v: T) {
+    d.fill(v);
+}
+fn copyAll<T: Copy>(d: SliceMut<T>, v: Slice<T>) {
+    d.copyFrom(v);
+}
+fn setFirst<region r>(d: SliceMut<StringView<r>>, v: StringView<r>) {
+    d[0] = v; // error[N0272]
+}
+fn setElided(d: SliceMut<StringView>, v: StringView) {
+    d[0] = v; // error[N0272]
+}
+fn addFirst<region r>(d: SliceMut<Vector<StringView<r>>>, v: StringView<r>) {
+    d[0].push(v)!; // error[N0272]
+}
+fn passOn(d: borrow mut Vector<StringView>, v: StringView) {
+    fillAll(d.viewMut(), v); // error[N0272]
+}
+fn local() -> String => String.from("a local's text, long enough to be on the heap")!;
+fn main() {
+    var one = Vector<StringView>.create();
+    one.push("static")!;
+    if (true) {
+        let t = local();
+        fillAll(one.viewMut(), t.view());
+    } // error[N0243]
+    Console.writeLine(one[0]);
+    var two = Vector<StringView>.create();
+    two.push("static")!;
+    if (true) {
+        let t = local();
+        let source = [t.view()];
+        copyAll(two.viewMut(), source[..]);
+    } // error[N0243]
+    Console.writeLine(two[0]);
+    var three = Vector<StringView>.create();
+    three.push("static")!;
+    if (true) {
+        let t = local();
+        setFirst(three.viewMut(), t.view());
+    } // error[N0243]
+    Console.writeLine(three[0]);
+}

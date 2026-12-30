@@ -1,0 +1,108 @@
+// What the built-ins that store do not store, and where they do not (type-system.md §25.7 rule 3; ADR 0462 §2.1): a list's
+// own loan does not come with the views copied out of it, and a store writes the place that is named, not what the value
+// stored was made with.
+
+/// Two halves of one slice: an element goes back into the slice that it came from. The bound says that a `T` borrows from
+/// nothing; without it a `T` could be a view into another (N0272, builtin-stores-0462-own-kind).
+fn swapFar<T: Send>(s: SliceMut<T>, i: usize) {
+    let h = s.splitAtMut(i);
+    swap(mut h.left[0], mut h.right[0]);
+}
+fn shift<T: Copy + Send>(s: SliceMut<T>) {
+    let h = s.splitAtMut(1);
+    h.left.copyFrom(h.right[0..1]);
+}
+/// The value comes from a closure, into which nothing is stored.
+fn renew<T>(s: borrow mut T, f: borrow mut fn() -> T) -> T => replace(mut s, f());
+fn update<T>(s: borrow mut (T?), f: borrow mut fn(T) -> T) {
+    if (s.take() is Some(v)) {
+        let old = replace(mut s, Some(f(v)));
+    }
+}
+fn mapAll<T: Copy>(s: SliceMut<T>, f: borrow mut fn(T) -> T) {
+    for (i in 0..s.length) {
+        let x = f(s[i]);
+        s[i..i + 1].fill(x);
+    }
+}
+/// After the call neither list is borrowed.
+fn swapRanges<T>(a: SliceMut<T>, b: SliceMut<T>) {
+    for (i in 0..a.length) {
+        swap(mut a[i], mut b[i]);
+    }
+}
+fn grow<region r>(a: borrow mut Vector<StringView<r>>, b: borrow Vector<StringView<r>>) {
+    a.resize(3, b[0])!;
+}
+fn words<region r>(text: StringView<r>) -> Vector<StringView<r>> {
+    var list = Vector<StringView>.create();
+    for (w in text.split(" ")) {
+        list.push(w)!;
+    }
+    return list;
+}
+/// The slice is one of two lists', or moves along one; the lists end before what is copied out of them.
+fn chosen(text: StringView, first: bool) {
+    var keep = Vector<StringView>.create();
+    if (true) {
+        let w = words(text);
+        let u = words(text[6..text.length]);
+        let s = if (first) w[..] else u[..];
+        keep.extend(s)!;
+    }
+    Console.writeLine(keep[0]);
+}
+fn chunks(text: StringView) {
+    var keep = Vector<StringView>.create();
+    if (true) {
+        let w = words(text);
+        var s = w[..];
+        while (s.length > 0) {
+            keep.extend(s[0..1])!;
+            s = s[1..];
+        }
+    }
+    Console.writeLine(keep[2]);
+}
+
+fn main() {
+    let text = String.from("alpha beta gamma")!;
+    var numbers = Vector<i32>.create();
+    for (k in 1..4) {
+        numbers.push(k)!;
+    }
+    swapFar(numbers.viewMut(), 2);
+    Console.writeLine(numbers[0]);
+    shift(numbers.viewMut());
+    Console.writeLine(numbers[0]);
+    var n = 4;
+    Console.writeLine(renew(mut n, () => 5));
+    var o: i32? = Some(1);
+    update(mut o, (x) => x + 1);
+    Console.writeLine(o!);
+    var some = Vector<i32>.create();
+    some.push(3)!;
+    mapAll(some.viewMut(), (x) => x + 1);
+    Console.writeLine(some[0]);
+    var a = words("beta alpha");
+    var b = words(text.view());
+    swapRanges(a.viewMut(), b.viewMut());
+    Console.writeLine(a[0]);
+    Console.writeLine(b[0]);
+    var c = Vector<StringView>.create();
+    grow(mut c, b);
+    Console.writeLine(c[2]);
+    chosen(text.view(), false);
+    chunks(text.view());
+}
+
+// expect-stdout: 3
+// expect-stdout: 2
+// expect-stdout: 4
+// expect-stdout: 2
+// expect-stdout: 4
+// expect-stdout: alpha
+// expect-stdout: beta
+// expect-stdout: beta
+// expect-stdout: beta
+// expect-stdout: gamma

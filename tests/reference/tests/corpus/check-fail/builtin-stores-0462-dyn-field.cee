@@ -1,0 +1,32 @@
+// As builtin-stores-0462-dyn-list, with the `borrow dyn` in a field of the list's elements.
+interface AccR<T> {
+    fn hold(borrow this, v: T);
+}
+struct S<region r> {
+    list: StableVector<StringView<r>>;
+}
+struct E<region r> {
+    d: borrow(r) dyn AccR<StringView<r>>;
+    t: StringView<r>;
+}
+impl<region r> AccR<StringView<r>> for S<r> {
+    fn hold(borrow this, v: StringView<r>) {
+        this.list.push(v)!;
+    }
+}
+fn finish(d: StringView) {
+    let fresh = String.from("FRESH FRESH FRESH FRESH FRESH FRESH FRESH FRESH!")!;
+    Console.writeLine(d);
+    Console.writeLine(fresh.view());
+}
+fn main() {
+    var keep = S { list: StableVector<StringView>.create() };
+    if (true) {
+        let t = String.from("a local's text, long enough to be on the heap")!;
+        let m = borrow mut keep;
+        var v = Vector<E>.create();
+        v.push(E { d: m, t: t.view() })!;
+        v[0].d.hold(v[0].t);
+    } // error[N0243]
+    finish(keep.list[0]); // error[N0242] // error[N0242]
+}

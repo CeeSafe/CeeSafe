@@ -25,11 +25,13 @@ final class Permits {
     static final int NOTIFICATIONS = 2;
     static final int PHOTOS = 3;
     static final int CONTACTS = 4;
+    static final int LOCATION = 5;
     /** lib/std's PermissionState, by number. */
     static final int ALLOWED = 0;
     static final int LIMITED = 1;
     static final int NOT_ASKED = 2;
     static final int BLOCKED = 3;
+    static final int OFF = 5;
 
     private static final String STORE = "ceesafe.permits";
     private static final String NOTIFY = "android.permission.POST_NOTIFICATIONS";
@@ -48,6 +50,10 @@ final class Permits {
                 return new String[] {Manifest.permission.CAMERA};
             case CONTACTS:
                 return new String[] {Manifest.permission.READ_CONTACTS};
+            case LOCATION:
+                // Together: from Android 12 the exact one is not asked alone, and the user may give the coarse one only.
+                return new String[] {Manifest.permission.ACCESS_FINE_LOCATION,
+                    Manifest.permission.ACCESS_COARSE_LOCATION};
             case NOTIFICATIONS:
                 return Build.VERSION.SDK_INT >= 33 ? new String[] {NOTIFY} : new String[0];
             case PHOTOS:
@@ -69,8 +75,9 @@ final class Permits {
         editor.apply();
     }
 
-    /** The state of `which`, from each of its permissions. Never Off: Android 12's microphone and camera switches have
-        no public API that reads them (only supportsSensorToggle), so a switched-off sensor reads as allowed. */
+    /** The state of `which`, from each of its permissions. Off is location's alone: Android 12's microphone and camera
+        switches have no public API that reads them (only supportsSensorToggle), so a switched-off sensor reads as
+        allowed. */
     static int state(Context context, int which) {
         if (which == NOTIFICATIONS && Build.VERSION.SDK_INT < 33) {
             return Notify.enabled(context) ? ALLOWED : BLOCKED; // switched in the settings only: no prompt
@@ -79,6 +86,16 @@ final class Permits {
                 && context.checkSelfPermission(MEDIA_IMAGES) != PackageManager.PERMISSION_GRANTED
                 && context.checkSelfPermission(MEDIA_CHOSEN) == PackageManager.PERMISSION_GRANTED) {
             return LIMITED; // the photos the user chose, should the app have asked for them
+        }
+        if (which == LOCATION) {
+            if (!Locate.on(context)) {
+                return OFF; // for every app: a permission given now would find nothing
+            }
+            if (context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED
+                    && context.checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION)
+                        == PackageManager.PERMISSION_GRANTED) {
+                return LIMITED; // the approximate place only
+            }
         }
         String[] permissions = of(which);
         SharedPreferences store = context.getSharedPreferences(STORE, Context.MODE_PRIVATE);

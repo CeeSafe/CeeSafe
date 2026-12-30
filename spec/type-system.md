@@ -2668,7 +2668,8 @@ fn main() {
     §2.5): equal when both are `null`, or both hold equal values (`T`'s own `==`, an optional's again for `T??`). The
     right operand is checked against the left's type, so `o == Some(5)` needs no annotation. Neither is consumed: a
     Copy optional is copied, and one of a `T` that is not Copy (`String?`) is lent as by `asBorrow()`, a temporary
-    held by the comparison; `a == Some(name)` then lends `name` too. A `String` value and a `StringView` one compare
+    held by the comparison; `a == Some(name)` then lends `name` too, and `a == Some(Place.Quick)`, of a variant
+    without a payload, holds that value as it holds any other. A `String` value and a `StringView` one compare
     (§22.2): `names == Some("a")`. So does a `ByteStringView` value with a `StringView`, `String` or
     `ByteStringView` one (§22.5, ADR 0251 §2.6): against a `ByteStringView?`, `Some(t)` of a `StringView` (a literal
     included) is a `StringView?`, `o == Some("abc")` and `Some("abc") != o`; `Some(s)` of a `String` there is N0205.
@@ -4533,20 +4534,33 @@ Diagnostics: none new.
     is a token to forget first. `Resources` without a connection or when Google does not know the app (its package and
     signing certificate), `Unsupported` with an empty scope and on every other system. A scripted window's `dialog`
     answer is `name|token`.
-  - **Permission states** (ADR 0331): `Permission` is `Microphone`, `Camera`, `Notifications`, `Photos` or `Contacts`;
+  - **Permission states** (ADR 0331): `Permission` is `Microphone`, `Camera`, `Notifications`, `Photos`, `Contacts`
+    or `Location`;
     `PermissionState` is `Allowed`, `Limited`, `NotAsked`, `Blocked`, `Restricted` or `Off`.
     `Permissions.state(window, permission)` is `Result<PermissionState, WindowError>` and shows nothing;
     `Permissions.request(window, permission)` is the same type and shows the system's prompt only from `NotAsked`
     (`Resources` when an iOS app does not say why it asks); `Permissions.openSettings(window)` is
     `Result<void, WindowError>`, the app's page in the system's settings (iOS `app-settings:`, Android
     `ACTION_APPLICATION_DETAILS_SETTINGS`; macOS and Windows the privacy settings; `Unsupported` on Linux and FreeBSD).
-    iOS and macOS: `AVCaptureDevice`'s, `PHPhotoLibrary`'s (read-write) and `CNContactStore`'s statuses; Android: the
+    iOS and macOS: `AVCaptureDevice`'s, `PHPhotoLibrary`'s (read-write), `CNContactStore`'s and `CLLocationManager`'s
+    statuses (location switched off for the device is `Off`, there and on Android); Android: the
     permissions, with the runtime's record of those it has requested (a requested one denied with no rationale is
     `Blocked`); Windows: the consent store's microphone and camera switches (`Off`), the rest `Allowed`; Linux and
     FreeBSD: `Allowed`. The notifications' state is `ceesafe_rt_notify.c`'s (`Unsupported` where `Notifications`
     is). Dialog kinds 16 and 17. A scripted window answers `state` from its `permission:NAME:STATE` items
     (`NotAsked` without one), a request from `NotAsked` from its next `dialog` item (`granted`, `limited`, else
     `Blocked`), and `openSettings` takes its next `dialog` item.
+  - **Where the device is** (ADR 0463): `Locator.start(window, LocateFor.App)` is `Result<Locator, WindowError>`: the
+    permission (once), then a position a second at the most while the app is in front; `Resources` when it is refused or
+    not declared, location is switched off, or another locator runs. `next()` is `Result<Position?, WindowError>` and
+    never waits: the newest position since the last call, never one measured more than ten seconds before the start (ten
+    minutes on Android with the approximate permission alone, for which the system measures no more often), null for
+    none, and `Resources` when there will be no more. A `Position` is `latitude` and `longitude` (degrees, WGS 84),
+    `accuracy` (metres, -1 when not known) and `at` (milliseconds since 1970). A locator may be read on another thread than the window's, and stops at
+    its drop. iOS and macOS: `CLLocationManager` (the app's `NSLocationWhenInUseUsageDescription`); Android:
+    `LocationManager`, its fused provider from Android 12, else the satellites' and the network's. Windows, Linux and
+    FreeBSD: `Unsupported`. A scripted window gives its `position:LAT,LON,METRES` items, one a call, `at` a second apart
+    from 1000.
   - **Voice notes** (ADR 0272): `AudioRecorder.start(window, path)` is `Result<AudioRecorder, WindowError>`: the
     microphone's permission (once; `Resources` when refused), then AAC at 44.1 kHz, mono, in an MPEG-4 file at `path`;
     `level()` is `f32` (0 to 1), `stop()` `Result<u64, WindowError>` (milliseconds), `cancel()` deletes the file, and a
@@ -5169,6 +5183,7 @@ Diagnostics: none new.
     - `menu:ID` (ADR 0146), ID a decimal `u32`: the user chooses the item ID. `nextMenuChoice` hands the choice out
       only if the window's menu then has an enabled item ID, and drops it otherwise, since the system never delivers
       a choice of a missing or disabled item. `setMenu` is accepted on a scripted window;
+    - `position:LAT,LON,METRES` (ADR 0463) is, from FRAME, where the device is, for the program's `Locator`.
     - `dialog:PATH|PATH…` (ADR 0146) is, from FRAME, an answer for the window's file dialogs: the paths, of which a
       dialog for one path takes the first. `dialog`, without a colon, is a cancel. Each dialog takes the earliest
       answer that is due, and is cancelled when none is;

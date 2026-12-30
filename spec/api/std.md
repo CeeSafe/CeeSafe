@@ -255,6 +255,9 @@
 - [enum Permission](#enum-permission)
 - [enum PermissionState](#enum-permissionstate)
 - [struct Permissions](#struct-permissions)
+- [struct Position](#struct-position)
+- [enum LocateFor](#enum-locatefor)
+- [struct Locator](#struct-locator)
 - [struct AudioRecorder](#struct-audiorecorder)
 - [struct AudioPlayer](#struct-audioplayer)
 - [enum PdfError](#enum-pdferror)
@@ -12394,6 +12397,7 @@ public enum Permission {
     Notifications,
     Photos,
     Contacts,
+    Location,
 }
 ```
 
@@ -12455,8 +12459,8 @@ public fn request(window: borrow mut Window, permission: Permission) -> Result<P
 
 The system's prompt when the state is `NotAsked`, then the state; in any other state the state, and nothing is
 shown (the system would show nothing either). The app declares the permission as the feature needs it (the
-packer's `--microphone`, `--camera`, `--contacts`, `--photos`); without the usage description iOS would end
-the app, so the request is `Resources` and asks nothing.
+packer's `--microphone`, `--camera`, `--contacts`, `--photos`, `--location`); without the usage description iOS
+would end the app, so the request is `Resources` and asks nothing.
 
 ### Permissions.openSettings
 
@@ -12467,6 +12471,77 @@ public fn openSettings(window: borrow mut Window) -> Result<void, WindowError>
 Opens this app's page in the system's settings (iOS, Android), or the system's privacy settings (macOS,
 Windows); `Unsupported` on Linux and FreeBSD. It returns when the page is open: a program asks `state` again as
 its window comes back to the front.
+
+## struct Position
+
+```ceesafe
+public struct Position {
+    public latitude: f64;
+    public longitude: f64;
+    public accuracy: f64;
+    public at: i64;
+}
+```
+
+Where the device is, as `Locator` measured it (ADR 0463).
+
+## enum LocateFor
+
+```ceesafe
+public enum LocateFor {
+    App,
+}
+```
+
+How long a `Locator` is to go on (ADR 0463).
+
+## struct Locator
+
+```ceesafe
+@noncopy
+public struct Locator {
+    drop { … }
+}
+```
+
+Where the device is (§26.13, ADR 0463). iOS and macOS: CLLocationManager (the app's
+`NSLocationWhenInUseUsageDescription`, on macOS too); Android: LocationManager (`ACCESS_FINE_LOCATION` and
+`ACCESS_COARSE_LOCATION`, declared by the packer), without Google Play's services. Windows, Linux and FreeBSD:
+`Unsupported`. One at a time in a program; dropped, it stops.
+
+```
+var here = Locator.start(mut window, LocateFor.App)?;
+match (here.next()?) { // each frame: it never waits
+    Some(p) => {} // p.latitude, p.longitude, within p.accuracy metres
+    null => {} // nothing new: the first may take many seconds
+}
+```
+
+The first positions may be off by kilometres, and the next ones are more exact: a program waits for one that is good
+enough, for as long as its user will. A scripted window gives its script's `position:LAT,LON,METRES` items.
+
+### Locator.start
+
+```ceesafe
+public fn start(window: borrow mut Window, how: LocateFor) -> Result<Locator, WindowError>
+```
+
+Asks the permission when it was not asked yet, and starts, giving a position a second at the most. `Resources`
+when the permission is refused or not declared, location is switched off for the device (`Permissions.state`
+tells which), or another locator runs.
+Safety: the runtime reads the window during the call only; the locator it gives is given back once (drop).
+
+### Locator.next
+
+```ceesafe
+public fn next(borrow mut this) -> Result<Position?, WindowError>
+```
+
+The newest position measured since the last call, or null when there is none; never one measured more than ten
+seconds before the start (ten minutes on Android with the approximate permission alone, for which the system
+measures no more often). It does not wait. `Resources` when there will be no more: the permission was taken back,
+or location switched off.
+Safety: the runtime writes four numbers.
 
 ## struct AudioRecorder
 

@@ -2491,9 +2491,10 @@ struct TypeTable {
         return false;
     }
 
-    /// Can destroying a value read the loans it holds (DropReadsLoans, §25.7 rule 6)?
+    /// Can destroying a value read the loans it holds (DropReadsLoans, §25.7 rule 6)? In generic code a value of a type
+    /// parameter's type may: its argument may be a scoped type with a `drop`.
     fn dropReadsLoans(borrow this, id: u32, visiting: borrow mut Vector<u32>) -> Result<bool, AllocError> {
-        if (!this.isScoped(id) || !this.needsDrop(id)) {
+        if (!(this.isScoped(id) || this.mentionsParameterOutsideDyn(id)) || !this.needsDrop(id)) {
             return Ok(false);
         }
         for (v in visiting.view()) {
@@ -2528,10 +2529,10 @@ struct TypeTable {
         if (isKind(t.kind, TypeKind.Vector) || isKind(t.kind, TypeKind.StableVector)) {
             return this.dropReadsLoans(this.types[t.pointee as usize].element, visiting);
         }
-        if (isKind(t.kind, TypeKind.SlotMap)) {
+        if (isKind(t.kind, TypeKind.SlotMap) || isKind(t.kind, TypeKind.Array)) {
             return this.dropReadsLoans(t.element, visiting);
         }
-        return Ok(false);
+        return Ok(isKind(t.kind, TypeKind.TypeParameter));
     }
 
     fn forSuffix(borrow this, suffix: IntSuffix) -> u32 => match (suffix) {

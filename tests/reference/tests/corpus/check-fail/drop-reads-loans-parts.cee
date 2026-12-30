@@ -1,0 +1,70 @@
+// The `drop` of an array's element, and of a value whose type is a type parameter, may read the loans it holds, so they
+// must still be live where it runs (type-system.md §25.7 rule 6). Each of these read a text that had ended.
+struct Note<region r> {
+    text: StringView<r>;
+
+    drop {
+        Console.writeLine(this.text);
+    }
+}
+
+struct Holder<T> {
+    value: T;
+}
+
+fn local() -> String => String.from("a local text, long enough to be on the heap")!;
+
+fn array() {
+    var notes = [Note { text: "first" }];
+    let text = local();
+    notes[0].text = text.view();
+} // error[N0243]
+
+fn arrayOfArrays() {
+    var notes = [[Note { text: "first" }]];
+    let text = local();
+    notes[0][0].text = text.view();
+} // error[N0243]
+
+fn arrayInOptional() {
+    var notes: [Note; 1]? = null;
+    let text = local();
+    notes = Some([Note { text: text.view() }]);
+} // error[N0243]
+
+fn arraysInVector() {
+    var notes = Vector<[Note; 1]>.create();
+    let text = local();
+    notes.push([Note { text: text.view() }])!;
+} // error[N0243]
+
+fn parameter<region r, T>(first: T, make: fn(StringView<r>) -> T) {
+    var value = first;
+    let text = local();
+    value = make(text.view());
+} // error[N0243]
+
+fn inStruct<region r, T>(first: T, make: fn(StringView<r>) -> T) {
+    var held = Holder { value: first };
+    let text = local();
+    held = Holder { value: make(text.view()) };
+} // error[N0243]
+
+fn inVector<region r, T>(first: T, make: fn(StringView<r>) -> T) {
+    var values = Vector<T>.create();
+    values.push(first)!;
+    let text = local();
+    values.push(make(text.view()))!;
+} // error[N0243]
+
+fn note(text: StringView) -> Note => Note { text: text };
+
+fn main() {
+    array();
+    arrayOfArrays();
+    arrayInOptional();
+    arraysInVector();
+    parameter(note("first"), note);
+    inStruct(note("first"), note);
+    inVector(note("first"), note);
+}

@@ -1,0 +1,53 @@
+// What §25.7 rule 6 leaves alone: a text that outlives the array or the value, elements whose drop reads no loan, and a
+// type parameter that holds none (`T: Send`).
+struct Note<region r> {
+    text: StringView<r>;
+
+    drop {
+        Console.writeLine(this.text);
+    }
+}
+
+struct Plain<region r> {
+    text: StringView<r>;
+    bytes: Vector<u8>;
+}
+
+fn array() {
+    let text = String.from("an array's note")!;
+    var notes = [Note { text: "first" }];
+    notes[0].text = text.view();
+}
+
+fn dropReadsNothing() {
+    var plain = [Plain { text: "first", bytes: Vector<u8>.create() }];
+    let text = String.from("a plain text")!;
+    plain[0].text = text.view();
+    Console.writeLine(plain[0].text);
+}
+
+fn made<region r, T>(make: fn(StringView<r>) -> T) {
+    let text = String.from("a made note")!;
+    let value = make(text.view());
+}
+
+fn counted<region r, T: Send>(first: T, make: fn(StringView<r>) -> T) {
+    var value = first;
+    let text = String.from("four")!;
+    value = make(text.view());
+}
+
+fn note(text: StringView) -> Note => Note { text: text };
+
+fn length(text: StringView) -> usize => text.length;
+
+fn main() {
+    array();
+    dropReadsNothing();
+    made(note);
+    counted(0usize, length);
+}
+
+// expect-stdout: an array's note
+// expect-stdout: a plain text
+// expect-stdout: a made note

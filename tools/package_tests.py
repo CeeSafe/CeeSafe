@@ -176,7 +176,7 @@ r"""Package tests for system libraries in the manifest (ADR 0047), on a copy of 
     naming both directories. `publish` in a subdirectory writes `dir`, `index-check` accepts the entry, and an
     application using it from that index runs, its lock recording `dir`.
 42. dependency-patch (ADR 0174, tooling.md §4.1, §4.2): app depends on extra and shapes by path, extra on shapes by
-    another path: `fetch` is N0326. With `[patch] shapes = { path = "../shapes-local" }`, `fetch` locks one shapes,
+    another path: `fetch` is N0326, whose message names `[patch]`. With `[patch] shapes = { path = "../shapes-local" }`, `fetch` locks one shapes,
     from the patch, `check` is clean and the program prints the patched package's values, in the interpreter and
     compiled. A patch that names no package of the build, and one given as a version requirement, are N0321; a
     dependency's own [patch] is not read.
@@ -2064,8 +2064,9 @@ def dependency_patch(compiler, work, problems):
     # Two sources for shapes: N0326.
     write(os.path.join(app, "ceesafe.toml"), dependencies)
     p = run([compiler, "fetch"], app)
-    if p.returncode == 0 or fetch_codes(p) != ["N0326"]:
-        problems.append(f"patch: without it, N0326: {p.returncode} {fetch_codes(p)} {p.stderr[:300]!r}")
+    if p.returncode == 0 or fetch_codes(p) != ["N0326"] or "under '[patch]' in the root package's" not in p.stderr:
+        problems.append(f"patch: without it, N0326 that names [patch]: {p.returncode} {fetch_codes(p)} "
+                        f"{p.stderr[:300]!r}")
 
     # The root's patch: one shapes, from it, for extra too.
     write(os.path.join(app, "ceesafe.toml"), dependencies + '\n[patch]\nshapes = { path = "../shapes-local" }\n')

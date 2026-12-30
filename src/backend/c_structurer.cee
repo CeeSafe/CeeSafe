@@ -790,6 +790,14 @@ fn negateCondition(condition: Slice<u8>, out: borrow mut Vector<u8>) -> Result<v
         // A `cfg` condition (ADR 0080 §3.3) stays one, its macro test negated: `#if !X` for `#if X`.
         out.push(cfgMark())?;
         let test = condition[1..];
+        if (test.length > 2 && test[0] == '!' && test[1] == '(') {
+            return appendBytes(out, test[2..test.length - 1]); // `X && Y` for `!(X && Y)` (ADR 0461 §2.5)
+        }
+        if (cfgHasSeveralNames(test)) {
+            appendText(out, "!(")?;
+            appendBytes(out, test)?;
+            return appendText(out, ")");
+        }
         if (test.length > 0 && test[0] == '!') {
             return appendBytes(out, test[1..]);
         }

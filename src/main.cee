@@ -339,7 +339,14 @@ fn appendUsage(out: borrow mut Vector<u8>) -> Result<void, AllocError> {
         out,
         "                    --profile freestanding: C's long is 32 bits, ADR 0327). It chooses the manifests'\n",
     )?;
-    appendText(out, "                    [target.<system>] tables; default: this machine's\n")?;
+    appendText(
+        out,
+        "                    [target.<system>] tables; default: this machine's. check compiles no C: that an\n",
+    )?;
+    appendText(
+        out,
+        "                    extern \"C\" declaration fits that system's headers shows in a build there\n",
+    )?;
     appendText(
         out,
         "  --arch <name>      the processor the build is for: arm64, x86_64, or the 32-bit armv7 and x86 (with\n",

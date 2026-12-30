@@ -34,7 +34,8 @@ fn boxOf(c: borrow mut Checker, contents: u32, allocator: u32) -> Result<u32, Al
 /// `Box<T>` and `Box<T, A>`.
 fn resolveBoxType(c: borrow mut Checker, arguments: Range) -> Result<u32, AllocError> {
     let contentsSyntax = c.front.ast.at(arguments, 0);
-    let contents = resolvePointee(c, contentsSyntax)?; // C-laid-out contents (§33.1): S7; or a `dyn I` (§37.1)
+    let contents = resolvePointee(c, contentsSyntax)?;     // C-laid-out contents (§33.1): S7; or a `dyn I` (§37.1)
+    refuseConfiguredElement(c, contents, contentsSyntax)?; // ADR 0461 §2.2
     if (c.types.isScoped(contents)) {
         let span = c.front.ast.typeSpans[contentsSyntax as usize];
         var message = Vector<u8>.create();
@@ -246,6 +247,11 @@ fn checkBoxCreate(
     }
     values.push(value)?;
     ensurePlaced(c, valueType, 0);
+    {
+        // The contents are a type argument, written or not (ADR 0461 §2.2).
+        let contents = [valueType];
+        refuseConfiguredArguments(c, contents[..], c.front.ast.exprSpans[valueSyntax as usize])?;
+    }
     let box = boxOf(c, valueType, allocator)?;
     let allocError = usedAllocError(c);
     let result = resultOf(c, box, allocError)?;

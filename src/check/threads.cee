@@ -91,6 +91,10 @@ fn checkThreadSpawnLiteral(
             c.error(notSend(), boxedSpan.start, boxedSpan.end, message)?;
             return c.errorResult(span.start, span.end);
         }
+        {
+            let results = [result]; // a thread's result is a type argument (ADR 0461 §2.2)
+            refuseConfiguredArguments(c, results[..], boxedSpan)?;
+        }
         let thread = c.types.threadOf(result)?;
         let resultType = resultOf(c, thread, spawnError)?;
         let values = [boxed];
@@ -181,6 +185,10 @@ fn checkThreadSpawnLiteral(
         let functions = [function];
         let list = c.hir.list(functions[..])?;
         c.dynTables.push(DynTable { implementation: environmentType, dynType: dynType, methods: list })?;
+    }
+    {
+        let results = [result]; // a thread's result is a type argument (ADR 0461 §2.2)
+        refuseConfiguredArguments(c, results[..], span)?;
     }
     let thread = c.types.threadOf(result)?;
     let resultType = resultOf(c, thread, spawnError)?;

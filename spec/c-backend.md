@@ -422,6 +422,18 @@ its bytes never take a stack slot, which no wipe would reach once the frame is g
   that names the struct, the field and the CeeSafe declaration's file and line. A member of an imported enum spelled
   `enum name` is matched through its address (`enum name *`), since Clang targeting Windows reads `enum name:` as an
   enum with a fixed underlying type (type-system.md §31.3).
+- **Imported types and constants only some builds have (ADR 0461; type-system.md §28.2, §31.1)**: a type under
+  `@cfg` is spelled `ceeI_<name>_<n>` everywhere in the generated C (`n` counts such types, so two packages' types of
+  one name differ). After the `@header` includes, each has
+  `#if <condition>` / `typedef <the header's spelling> ceeI_<name>_<n>;` / `#else` /
+  `typedef struct ceeI_<name>_<n> { char absent; } ceeI_<name>_<n>;` / `#endif`, the `#else` line being
+  `typedef <the enum's integer> ceeI_<name>_<n>;` for an imported enum. Locals, temporaries, frames and
+  environments that hold a pointer to the type, or the enum, are therefore C in every build, and need no `#if` of
+  their own. The type's `_Static_assert`s are inside `#if <condition>` and name the header's spelling. A constant
+  under `@cfg` has its `_Static_assert`, or its `static const` definition and (split output) `extern` declaration,
+  inside `#if <condition>`; it is read through its address where it is used, inside the `cfg` block's `#if`, as a
+  configured static is (ADR 0179). A condition of several names is one `#if (A) && (B)`, and where it does not hold
+  `#if !((A) && (B))`.
 - **C arrays in imported types (C9, ADR 0014)**: a field `f: [E; N]` is reached through its innermost element,
   `((CE *)(uintptr_t)&p->f)[i]`, borrowed as that pointer, and read or written whole as bytes (§1, ADR 0250): no
   copy otherwise, and every array operation works on it. Its checks are

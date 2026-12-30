@@ -2,7 +2,7 @@
 
 - Status: **Accepted** by the owner 2026-12-29, with §6 answered as recommended, for Marivil's CeeUI port: sending one's
   location, and sharing it live for a time the user chose. `LocateFor.App` is implemented (§7), run in the iOS
-  Simulator, an Android emulator and on a Moto g35; `Sharing` is not.
+  Simulator and an Android emulator, and on a Moto g35 and an iPhone 14 Plus; `Sharing` is not.
 - Scope:
   - `lib/std/window.cee`: `Locator`, `Position`, `LocateFor`; a `Location` variant of `Permission` (ADR 0331 §6.1
     left it for the feature that needs it).

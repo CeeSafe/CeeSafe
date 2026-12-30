@@ -707,14 +707,17 @@ fn processFunctionAttributesOf(c: borrow mut Checker, f: u32) -> Result<void, Al
             continue;
         }
         let a = c.front.ast.attributes[attribute as usize];
-        var text = Range { start: 0, count: 0xFFFFFFFF };
-        if (a.arguments.count == 1) {
-            match (c.front.ast.exprs[c.front.ast.at(a.arguments, 0) as usize]) {
-                ExprNode.StringLiteral(t) => { text = t; }
-                _ => {}
+        var strings = a.arguments.count > 0;
+        for (k in 0..a.arguments.count) {
+            let isString = match (c.front.ast.exprs[c.front.ast.at(a.arguments, k) as usize]) {
+                ExprNode.StringLiteral(_) => true,
+                _ => false,
+            };
+            if (!isString) {
+                strings = false;
             }
         }
-        if (text.count == 0xFFFFFFFF) {
+        if (!strings) {
             attributeError(c, attribute, "'@cfg' takes the C macro's name as a string: '@cfg(\"CONFIG_DEBUG\")'")?;
             continue;
         }
@@ -726,11 +729,13 @@ fn processFunctionAttributesOf(c: borrow mut Checker, f: u32) -> Result<void, Al
             )?;
             continue;
         }
-        var switchName = Vector<u8>.create();
-        appendBytes(mut switchName, c.front.ast.textOf(text))?;
-        // `@cfg("!X")` for the builds where `X` is zero (ADR 0080 §3.3).
-        let switchMacro = withoutBang(switchName.view());
-        if (!checkCfgName(c, switchMacro, Span { start: a.start, end: a.end })?) {
+        // `@cfg("!X")` for the builds where `X` is zero (ADR 0080 §3.3); several names, where each holds (ADR 0461).
+        let switchName = attributeCfg(
+            c,
+            attribute,
+            "'@cfg' takes the C macro's name as a string: '@cfg(\"CONFIG_DEBUG\")'",
+        )?;
+        if (switchName.length == 0) {
             continue;
         }
         match (ownEntity(c, name)) {

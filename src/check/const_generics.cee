@@ -739,7 +739,11 @@ fn boundAccessorIn(c: borrow Checker, e: u32) -> bool => match (c.hir.exprs[e as
 /// A named `usize` constant as an array length (§2.7): checked as an expression and folded.
 fn namedLength(c: borrow mut Checker, e: u32) -> Result<ArrayLengthValue, AllocError> {
     let usize = c.types.usize;
+    // A constant context, as `constantLength`'s is: a C constant only some builds have is no length (ADR 0461 §2.1).
+    let saved = c.inConstantInitializer;
+    c.inConstantInitializer = true;
     let checked = checkExpr(c, e, usize)?;
+    c.inConstantInitializer = saved;
     if (c.isBottom(checked)) {
         return Ok(reportedLength());
     }

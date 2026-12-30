@@ -27,6 +27,7 @@ fn resolveVectorType(c: borrow mut Checker, isString: bool, arguments: Range) ->
     if (!isString) {
         let elementSyntax = c.front.ast.at(arguments, 0);
         element = c.resolveElementType(elementSyntax)?;
+        refuseConfiguredElement(c, element, elementSyntax)?; // ADR 0461 §2.2
     }
     let allocatorIndex: u32 = if (isString) 0 else 1;
     var allocator = usedSystemHeap(c);

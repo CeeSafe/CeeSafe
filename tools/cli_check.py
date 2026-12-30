@@ -3,7 +3,8 @@
 
 1. Nothing to work on: every command that works on files or a package, run with no files outside a package, in a
    package without sources, and in a package whose manifest names a C file that is not there, is a usage error:
-   exit status 2, the message and then the usage text on standard error.
+   exit status 2, the message and then the usage text on standard error. `agents` in a directory with a package
+   directly below it writes its files there (§7.3), and beside such a package it is the usage error.
 2. The help texts: every option src/main.cee reads is at the start of a line of `ceesafec --help` or of
    `ceesafec test --help`, or is one of §12.2's internal options; no internal option is in a help text.
 3. The table of §12.1: for each option, the commands that accept it (that do not answer `unknown option`) are
@@ -121,6 +122,23 @@ def nothing_to_work_on(compiler, work, problems):
         if p.returncode != 2 or words not in first or "\nusage: ceesafec" not in p.stderr or p.stdout:
             problems.append(f"'{command}' in {os.path.basename(directory)}: status {p.returncode}, not 2 with "
                             f"'{words}' and the usage text: {p.stderr[:160]!r}")
+    # `agents` in a directory that holds packages (§7.3): no package here or above, one directly below. It writes its
+    # files there, says so, and prints no usage text.
+    root = os.path.join(work, "several")
+    write(os.path.join(root, "one", "ceesafe.toml"), '[package]\nname = "one"\n')
+    write(os.path.join(root, "one", "src", "main.cee"), "fn main() {\n}\n")
+    os.makedirs(os.path.join(root, "notes"))
+    if not manifest_above(os.path.realpath(root)):
+        p = run([compiler, "agents"], root)
+        if (p.returncode != 0 or p.stdout or "usage: ceesafec" in p.stderr or "AGENTS.md: wrote" not in p.stderr
+                or not os.path.exists(os.path.join(root, "AGENTS.md"))
+                or os.path.exists(os.path.join(root, "one", "AGENTS.md"))):
+            problems.append(f"'agents' above a package: status {p.returncode}, not 0 with AGENTS.md written there: "
+                            f"{p.stderr[:200]!r}")
+        p = run([compiler, "agents"], os.path.join(root, "notes"))
+        if p.returncode != 2 or "no package directly below" not in p.stderr.split("\n")[0]:
+            problems.append(f"'agents' beside a package: status {p.returncode}, not 2: {p.stderr[:200]!r}")
+        cases += [None, None]
     return len(cases)
 
 

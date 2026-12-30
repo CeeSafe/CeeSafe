@@ -538,8 +538,9 @@ source = "path+../geometry"
   command that works on files or on a package (`parse`, `check` with any of its options, `build`, `run`, `fix`,
   `test`, `fmt`, `doc`):
   - no file arguments and no `ceesafe.toml` in the current directory or above it: `no CeeSafe input files, and no
-    ceesafe.toml here or above` (`fmt` and `doc`: `no CeeSafe input files`; `fetch`, `publish` and `agents`, which
-    take no files: `no ceesafe.toml here or above`);
+    ceesafe.toml here or above` (`fmt` and `doc`: `no CeeSafe input files`; `fetch` and `publish`, which take no
+    files: `no ceesafe.toml here or above`; `agents`: `no ceesafe.toml here or above, and no package directly
+    below`, since it also works in a directory that holds packages, §7.3);
   - a package with no `.cee` file under its source directories: `package '<name>' has no .cee files under <dirs>`;
   - a C file that cannot be read, or two of one name, whether the command line names it or the manifest's `c` does.
 
@@ -1016,6 +1017,11 @@ In a package, `ceesafec agents [--agent …]` writes the chosen agents' files (d
 - an MCP configuration that exists is left as it is, and the command says so: it may hold the authors' other servers.
 
 It prints what it wrote and what it left. Run it after updating `ceesafec`, so the instructions match the compiler.
+
+In a directory that is no package and lies in none, but has a package directly below it (a directory with a
+`ceesafe.toml`), it writes the same files in that directory: a root that keeps several packages side by side has
+one set of them, for the agents that work on all its packages. With no package there either, it is the usage error
+of §4.4.
 
 ## 8. The C compiler (`ceesafec build`)
 

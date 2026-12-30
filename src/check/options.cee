@@ -231,6 +231,8 @@ fn resolveGenericType(
     if (sameText(n, "Result") && arguments.count == 2) {
         let ok = c.resolveType(c.front.ast.at(arguments, 0), true)?;
         let err = c.resolveElementType(c.front.ast.at(arguments, 1))?;
+        refuseConfiguredElement(c, ok, c.front.ast.at(arguments, 0))?; // ADR 0461 §2.2
+        refuseConfiguredElement(c, err, c.front.ast.at(arguments, 1))?;
         // A result holding a reference or slice is itself scoped (§19.1).
         if (c.types.isBottom(ok) || c.types.isBottom(err)) {
             return Ok(c.types.error);
@@ -279,6 +281,7 @@ fn resolveGenericType(
     }
     if (sameText(n, "Thread") && arguments.count == 1) {
         let result = c.resolveType(c.front.ast.at(arguments, 0), true)?;
+        refuseConfiguredElement(c, result, c.front.ast.at(arguments, 0))?;                    // ADR 0461 §2.2
         return if (c.types.isBottom(result)) Ok(c.types.error) else c.types.threadOf(result); // §38.2
     }
     var message = Vector<u8>.create();
@@ -1337,6 +1340,17 @@ fn checkBorrowedOptionalOperand(c: borrow mut Checker, syntax: u32, leftType: u3
         let payload = checkArgument(c, argument, shared)?;
         if (c.isBottom(payload)) {
             return Ok(payload);
+        }
+        match (c.hir.exprs[payload as usize]) {
+            HirExpr.BorrowTemp(_, value) => {
+                // Written as a place and not one: `Place.Quick`, a variant without a payload, or a constant. A borrow
+                // of that temporary would end with the comparison's first statement, so it is a value, as `Some(e)`
+                // of any other value is: a `T?` of the comparison's own, which lentOperand holds and lends.
+                let owned = optionOf(c, referent)?;
+                let someOwned = variantAt(c, owned, 1);
+                return enumValue(c, someOwned, value, owned, span);
+            }
+            _ => {}
         }
         let option = optionOf(c, shared)?;
         let some = variantAt(c, option, 1);

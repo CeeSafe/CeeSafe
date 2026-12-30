@@ -64,6 +64,16 @@ fn resolveField(c: borrow mut Checker, typ: u32, name: u32) -> Result<u32, Alloc
     let field = findField(c, definition, ident.symbol);
     if (field != none()) {
         checkPrivate(c, definition, field, span)?;
+        if (c.typeCfgs.length > 0 && typeCfgOf(c, typ) != none()) {
+            // A field of a type only some builds have (ADR 0461 §2.2): C knows the field where the condition holds.
+            let entry = typeCfgOf(c, typ);
+            let condition = copyBytes(c.typeCfgs[entry as usize].text.view())?;
+            var what = Vector<u8>.create();
+            appendText(mut what, "the field '")?;
+            appendBytes(mut what, c.name(ident.symbol))?;
+            appendText(mut what, "' of an imported C type that")?;
+            checkConfiguredUse(c, condition.view(), what.view(), span)?;
+        }
         for (k in 0..c.fieldCfgs.length) {
             if (c.fieldCfgs[k].field == field) {
                 // A configured member (ADR 0080 §3.3): only where its condition holds.

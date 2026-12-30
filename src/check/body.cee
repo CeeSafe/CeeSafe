@@ -722,16 +722,30 @@ fn checkIf(c: borrow mut Checker, stmt: u32) -> Result<u32, AllocError> {
                     // `if (cfg("X"))` (ADR 0080 §3.3): C's `#if X`. The HIR condition is what the interpreter takes,
                     // where every macro is 0: false for `X`, true for `!X`. Both blocks are checked, the then-block
                     // where the condition holds and what follows where it does not.
+                    // A condition of several names (ADR 0461 §2.5) holds where each does: the then-block has them all.
+                    // Where it does not hold, nothing is known of any one of them, so what follows has none.
                     let span = c.front.ast.exprSpans[condition as usize];
-                    let test = c.expr(HirExpr.BoolConst(configured[0] == '!'), boolType, span.start, span.end)?;
+                    var terms = Vector<Vector<u8>>.create();
+                    cfgTerms(configured.view(), mut terms)?;
+                    var allNegated = true;
+                    for (term in terms.view()) {
+                        if (term.length == 0 || term[0] != '!') {
+                            allNegated = false;
+                        }
+                    }
+                    let test = c.expr(HirExpr.BoolConst(allNegated), boolType, span.start, span.end)?;
                     let text = c.hir.addText(configured.view())?;
                     c.hir.cfgConditions.push(HirCfg { expr: test, text: text })?;
                     conditions.push(test)?;
-                    c.cfgStack.push(copyBytes(configured.view())?)?;
+                    for (term in terms.view()) {
+                        c.cfgStack.push(copyBytes(term.view())?)?;
+                    }
                     thens.push(checkBlock(c, then)?)?;
-                    c.cfgStack.truncate(c.cfgStack.length - 1);
-                    c.cfgStack.push(negatedCfg(configured.view())?)?;
-                    negated += 1;
+                    c.cfgStack.truncate(c.cfgStack.length - terms.length);
+                    if (terms.length == 1) {
+                        c.cfgStack.push(negatedCfg(configured.view())?)?;
+                        negated += 1;
+                    }
                 } else {
                     c.pushScope()?; // what the condition's `is` tests bind, seen by the then-block (ADR 0085 §2.8)
                     conditions.push(checkCondition(c, condition)?)?;
@@ -769,7 +783,8 @@ fn checkIf(c: borrow mut Checker, stmt: u32) -> Result<u32, AllocError> {
 }
 
 /// `cfg("X")` or `cfg("!X")` as an `if` statement's whole condition (ADR 0080 §3.3), when nothing the program declares
-/// is named `cfg`: the text, or empty. `X` must be a C identifier (N0292).
+/// is named `cfg`: the text, or empty. `X` must be a C identifier (N0292). With several names, `cfg("X", "!Y")`, the
+/// condition holds where each does (ADR 0461 §2.5): the text is `X && !Y`.
 fn cfgConditionText(c: borrow mut Checker, condition: u32) -> Result<Vector<u8>, AllocError> {
     var text = Vector<u8>.create();
     var callee = none();
@@ -785,21 +800,95 @@ fn cfgConditionText(c: borrow mut Checker, condition: u32) -> Result<Vector<u8>,
         ExprNode.Name(ident, typeArguments) => if (typeArguments.count == 0) ident else none(),
         _ => none(),
     };
-    if (name == none() || arguments.count != 1) {
+    if (name == none() || arguments.count == 0) {
         return Ok(text);
     }
     let id = c.front.ast.idents[name as usize];
     if (!sameText(c.name(id.symbol), "cfg") || c.lookupLocal(id.symbol)? != none() || isDeclared(c, id.symbol)) {
         return Ok(text);
     }
-    let argument = c.front.ast.at(arguments, 0);
-    match (c.front.ast.exprs[argument as usize]) {
-        ExprNode.StringLiteral(t) => { appendBytes(mut text, c.front.ast.textOf(t))?; }
-        _ => {}
+    var valid = true;
+    for (k in 0..arguments.count) {
+        let argument = c.front.ast.at(arguments, k);
+        var term = Vector<u8>.create();
+        match (c.front.ast.exprs[argument as usize]) {
+            ExprNode.StringLiteral(t) => { appendBytes(mut term, c.front.ast.textOf(t))?; }
+            _ => {}
+        }
+        let span = c.front.ast.exprSpans[argument as usize];
+        if (!checkCfgName(c, withoutBang(term.view()), Span { start: span.start, end: span.end })?) {
+            valid = false;
+        }
+        if (k > 0) {
+            appendText(mut text, " && ")?;
+        }
+        appendBytes(mut text, term.view())?;
     }
-    let span = c.front.ast.exprSpans[argument as usize];
-    let switchMacro = withoutBang(text.view());
-    if (!checkCfgName(c, switchMacro, Span { start: span.start, end: span.end })?) {
+    if (!valid) {
+        return Ok(Vector<u8>.create());
+    }
+    return Ok(text);
+}
+
+/// The names of a condition, each with its `!` (ADR 0461 §2.5): `X` and `!Y` of `X && !Y`.
+fn cfgTerms(text: Slice<u8>, out: borrow mut Vector<Vector<u8>>) -> Result<void, AllocError> {
+    let separator = " && ".bytes();
+    var start: usize = 0;
+    var i: usize = 0;
+    while (i + separator.length <= text.length) {
+        if (sameBytes(text[i..i + separator.length], separator)) {
+            out.push(copyBytes(text[start..i])?)?;
+            i += separator.length;
+            start = i;
+        } else {
+            i += 1;
+        }
+    }
+    return out.push(copyBytes(text[start..])?);
+}
+
+/// The condition an attribute gives, `@cfg("X")` or `@cfg("X", "!Y")` (ADR 0461 §2.5), as `cfgConditionText` makes
+/// it; empty, and reported, when an argument is not a string (`shape` is that message) or is no condition's name.
+fn attributeCfg(c: borrow mut Checker, attribute: u32, shape: StringView) -> Result<Vector<u8>, AllocError> {
+    var text = Vector<u8>.create();
+    let a = c.front.ast.attributes[attribute as usize];
+    var strings = a.arguments.count > 0;
+    for (k in 0..a.arguments.count) {
+        let isString = match (c.front.ast.exprs[c.front.ast.at(a.arguments, k) as usize]) {
+            ExprNode.StringLiteral(t) => t.count > 0,
+            _ => false,
+        };
+        if (!isString) {
+            strings = false;
+        }
+    }
+    if (!strings) {
+        attributeError(c, attribute, shape)?;
+        return Ok(text);
+    }
+    var valid = true;
+    for (k in 0..a.arguments.count) {
+        let argument = c.front.ast.at(a.arguments, k);
+        var term = Vector<u8>.create();
+        match (c.front.ast.exprs[argument as usize]) {
+            ExprNode.StringLiteral(t) => { appendBytes(mut term, c.front.ast.textOf(t))?; }
+            _ => {}
+        }
+        // One name: the attribute's span, as before ADR 0461. Several: each at its own string.
+        var span = Span { start: a.start, end: a.end };
+        if (a.arguments.count > 1) {
+            let own = c.front.ast.exprSpans[argument as usize];
+            span = Span { start: own.start, end: own.end };
+        }
+        if (!checkCfgName(c, withoutBang(term.view()), span)?) {
+            valid = false;
+        }
+        if (k > 0) {
+            appendText(mut text, " && ")?;
+        }
+        appendBytes(mut text, term.view())?;
+    }
+    if (!valid) {
         return Ok(Vector<u8>.create());
     }
     return Ok(text);
@@ -810,7 +899,17 @@ fn cfgConditionText(c: borrow mut Checker, condition: u32) -> Result<Vector<u8>,
 fn isTargetCondition(name: Slice<u8>) -> bool =>
     sameText(name, "target.linux") || sameText(name, "target.macos") || sameText(name, "target.windows") ||
         sameText(name, "target.freebsd") || sameText(name, "target.ios") || sameText(name, "target.android") ||
-        sameText(name, "target.unix");
+        sameText(name, "target.unix") || sameText(name, "target.glibc");
+
+/// A processor condition (ADR 0461 §2.4): the processor the build is for, named as `--arch` names it.
+fn isArchCondition(name: Slice<u8>) -> bool =>
+    sameText(name, "arch.x86_64") || sameText(name, "arch.arm64") || sameText(name, "arch.x86") ||
+        sameText(name, "arch.armv7");
+
+/// One of the systems a build is for, no two of which one build is (ADR 0461 §2.3).
+fn isSystemCondition(name: Slice<u8>) -> bool =>
+    sameText(name, "target.linux") || sameText(name, "target.macos") || sameText(name, "target.windows") ||
+        sameText(name, "target.freebsd") || sameText(name, "target.ios") || sameText(name, "target.android");
 
 /// The target condition a compiler's own OS macro means, to suggest instead of it (ADR 0179), or "".
 fn targetConditionFor(name: Slice<u8>) -> StringView {
@@ -832,6 +931,23 @@ fn targetConditionFor(name: Slice<u8>) -> StringView {
     if (sameText(name, "__unix__") || sameText(name, "__unix")) {
         return "target.unix";
     }
+    if (sameText(name, "__GLIBC__") || sameText(name, "__GNU_LIBRARY__")) {
+        return "target.glibc"; // ADR 0461 §2.5
+    }
+    // A processor's macro (ADR 0461 §2.4): each C compiler has its own.
+    if (sameText(name, "__x86_64__") || sameText(name, "__x86_64") || sameText(name, "__amd64__") ||
+        sameText(name, "__amd64") || sameText(name, "_M_X64") || sameText(name, "_M_AMD64")) {
+        return "arch.x86_64";
+    }
+    if (sameText(name, "__aarch64__") || sameText(name, "__arm64__") || sameText(name, "_M_ARM64")) {
+        return "arch.arm64";
+    }
+    if (sameText(name, "__i386__") || sameText(name, "__i386") || sameText(name, "_M_IX86")) {
+        return "arch.x86";
+    }
+    if (sameText(name, "__arm__") || sameText(name, "_M_ARM")) {
+        return "arch.armv7";
+    }
     return "";
 }
 
@@ -847,8 +963,18 @@ fn checkCfgName(c: borrow mut Checker, name: Slice<u8>, span: Span) -> Result<bo
         appendBytes(mut message, name)?;
         appendText(
             mut message,
-            "': cfg takes target.linux, target.macos, target.windows, target.freebsd, target.ios, target.android or target.unix (ADR 0179)",
+            "': cfg takes target.linux, target.macos, target.windows, target.freebsd, target.ios, target.android, target.unix or target.glibc (ADR 0179, ADR 0461)",
         )?;
+        c.error(invalidCName(), span.start, span.end, message)?;
+        return Ok(false);
+    }
+    if (name.length > 5 && sameText(name[0..5], "arch.")) {
+        if (isArchCondition(name)) {
+            return Ok(true);
+        }
+        var message = copyBytes("unknown processor condition '".bytes())?;
+        appendBytes(mut message, name)?;
+        appendText(mut message, "': cfg takes arch.x86_64, arch.arm64, arch.x86 or arch.armv7 (ADR 0461 §2.4)")?;
         c.error(invalidCName(), span.start, span.end, message)?;
         return Ok(false);
     }
@@ -856,24 +982,126 @@ fn checkCfgName(c: borrow mut Checker, name: Slice<u8>, span: Span) -> Result<bo
     if (suggestion.length > 0) {
         var message = copyBytes("the configuration macro '".bytes())?;
         appendBytes(mut message, name)?;
-        appendText(mut message, "' is the C compiler's own, which C reserves: write '")?;
+        appendText(
+            mut message,
+            if (suggestion == "target.glibc") "' is the C library's own, which C reserves: write '"
+                else "' is the C compiler's own, which C reserves: write '",
+        )?;
         appendText(mut message, suggestion)?;
-        appendText(mut message, "', the target condition (ADR 0179)")?;
+        if (isArchCondition(suggestion.bytes())) {
+            appendText(mut message, "', the processor condition (ADR 0461 §2.4)")?;
+        } else if (suggestion == "target.glibc") {
+            appendText(mut message, "', the target condition (ADR 0461 §2.5)")?;
+        } else {
+            appendText(mut message, "', the target condition (ADR 0179)")?;
+        }
         c.error(invalidCName(), span.start, span.end, message)?;
         return Ok(false);
     }
     return checkCName(c, name, span, "the configuration macro");
 }
 
-/// Does the condition `held` (one in force where the checker is) imply `wanted`? The same text, or a Unix system for
-/// `target.unix` (ADR 0179).
+/// Does the condition `held` (one name in force where the checker is) imply the name `wanted`? The same text; a
+/// Unix system for `target.unix` (ADR 0179); `target.glibc` for `target.linux` and `target.unix` (ADR 0461 §2.5);
+/// and `!X` for `!Y` when `Y` implies `X`.
 fn cfgImplies(held: Slice<u8>, wanted: Slice<u8>) -> bool {
     if (sameBytes(held, wanted)) {
         return true;
     }
+    if (held.length > 0 && held[0] == '!') {
+        return wanted.length > 0 && wanted[0] == '!' && cfgImplies(wanted[1..], held[1..]);
+    }
+    if (sameText(wanted, "target.linux")) {
+        return sameText(held, "target.glibc");
+    }
     return sameText(wanted, "target.unix") &&
         (sameText(held, "target.linux") || sameText(held, "target.macos") || sameText(held, "target.freebsd") ||
-            sameText(held, "target.ios") || sameText(held, "target.android"));
+            sameText(held, "target.ios") || sameText(held, "target.android") || sameText(held, "target.glibc"));
+}
+
+/// Can no build have both of two names (ADR 0461 §2.3)? `X` and `!X`, or what `X` implies; two systems; Windows and
+/// Unix; two processors. Each side is taken with what it implies: `target.glibc` is Linux, and Linux is Unix.
+fn cfgNamesExclude(a: Slice<u8>, b: Slice<u8>) -> bool {
+    let aNegated = a.length > 0 && a[0] == '!';
+    let bNegated = b.length > 0 && b[0] == '!';
+    if (aNegated && bNegated) {
+        return false;
+    }
+    if (aNegated) {
+        return cfgImplies(b, a[1..]);
+    }
+    if (bNegated) {
+        return cfgImplies(a, b[1..]);
+    }
+    if (isArchCondition(a) && isArchCondition(b)) {
+        return !sameBytes(a, b);
+    }
+    let systemA = if (sameText(a, "target.glibc")) "target.linux".bytes() else a;
+    let systemB = if (sameText(b, "target.glibc")) "target.linux".bytes() else b;
+    if (isSystemCondition(systemA) && isSystemCondition(systemB)) {
+        return !sameBytes(systemA, systemB);
+    }
+    let unixA = sameText(a, "target.unix");
+    let unixB = sameText(b, "target.unix");
+    return (unixA && sameText(systemB, "target.windows")) || (unixB && sameText(systemA, "target.windows"));
+}
+
+/// Do two conditions exclude each other (ADR 0461 §2.3): a name of one and a name of the other that no build has both
+/// of? An item without a condition is in every build, and excludes none.
+fn cfgExcludes(a: Slice<u8>, b: Slice<u8>) -> Result<bool, AllocError> {
+    if (a.length == 0 || b.length == 0) {
+        return Ok(false);
+    }
+    var termsA = Vector<Vector<u8>>.create();
+    var termsB = Vector<Vector<u8>>.create();
+    cfgTerms(a, mut termsA)?;
+    cfgTerms(b, mut termsB)?;
+    for (x in termsA.view()) {
+        for (y in termsB.view()) {
+            if (cfgNamesExclude(x.view(), y.view())) {
+                return Ok(true);
+            }
+        }
+    }
+    return Ok(false);
+}
+
+/// Does `held`, a condition a declaration is under, give every name of `wanted` (ADR 0461 §2.2)?
+fn cfgGives(held: Slice<u8>, wanted: Slice<u8>) -> Result<bool, AllocError> {
+    if (held.length == 0) {
+        return Ok(false);
+    }
+    var have = Vector<Vector<u8>>.create();
+    var need = Vector<Vector<u8>>.create();
+    cfgTerms(held, mut have)?;
+    cfgTerms(wanted, mut need)?;
+    for (n in need.view()) {
+        var found = false;
+        for (h in have.view()) {
+            if (cfgImplies(h.view(), n.view())) {
+                found = true;
+            }
+        }
+        if (!found) {
+            return Ok(false);
+        }
+    }
+    return Ok(true);
+}
+
+/// A condition as `cfg`'s arguments: `"X", "!Y"` for `X && !Y`.
+fn appendCfgArguments(out: borrow mut Vector<u8>, text: Slice<u8>) -> Result<void, AllocError> {
+    var terms = Vector<Vector<u8>>.create();
+    cfgTerms(text, mut terms)?;
+    for (k in 0..terms.length) {
+        if (k > 0) {
+            appendText(out, ", ")?;
+        }
+        out.push('"')?;
+        appendBytes(out, terms[k].view())?;
+        out.push('"')?;
+    }
+    return Ok();
 }
 
 /// The condition that holds where `text` does not: `X` for `!X`, `!X` for `X`.
@@ -890,19 +1118,64 @@ fn negatedCfg(text: Slice<u8>) -> Result<Vector<u8>, AllocError> {
 /// A configured item (ADR 0080 §3.3) used at `span`: N0350 unless its condition `text` holds there, inside a `cfg`
 /// block of that condition. (An export's own `@cfg` does not count: its body is compiled in every build, ADR 0043.)
 fn checkCfgUse(c: borrow mut Checker, text: Slice<u8>, what: Slice<u8>, span: Span) -> Result<void, AllocError> {
-    for (held in c.cfgStack.view()) {
-        if (cfgImplies(held.view(), text)) {
-            return Ok();
-        }
+    if (cfgHolds(c, text)?) {
+        return Ok();
     }
+    var terms = Vector<Vector<u8>>.create();
+    cfgTerms(text, mut terms)?;
     var message = Vector<u8>.create();
     appendBytes(mut message, what)?;
-    appendText(mut message, " exists only in builds where '")?;
-    appendBytes(mut message, text)?;
-    appendText(mut message, "' holds, so it is used only inside 'if (cfg(\"")?;
-    appendBytes(mut message, text)?;
-    appendText(mut message, "\")) { … }' (ADR 0080 §3.3)")?;
+    appendText(mut message, " exists only in builds where ")?;
+    for (k in 0..terms.length) {
+        if (k > 0) {
+            appendText(mut message, if (k + 1 == terms.length) " and " else ", ")?;
+        }
+        appendText(mut message, "'")?;
+        appendBytes(mut message, terms[k].view())?;
+        appendText(mut message, "'")?;
+    }
+    appendText(mut message, if (terms.length == 1) " holds" else " hold")?;
+    appendText(mut message, ", so it is used only inside 'if (cfg(")?;
+    appendCfgArguments(mut message, text)?;
+    appendText(mut message, ")) { … }' (ADR 0080 §3.3)")?;
     return c.error(configuredUse(), span.start, span.end, message);
+}
+
+/// A configured item named at `span`, as `checkCfgUse`, where a constant's value or a static's initialiser may be
+/// what is checked: those are evaluated for every build, so no condition holds in them (ADR 0461 §2.1).
+fn checkConfiguredUse(c: borrow mut Checker, text: Slice<u8>, what: Slice<u8>, span: Span) -> Result<void, AllocError> {
+    if (c.function != none() && !c.inConstantInitializer && !c.inStaticInitializer) {
+        return checkCfgUse(c, text, what, span);
+    }
+    let saved = c.cfgStack.length;
+    var held = Vector<Vector<u8>>.create();
+    for (k in 0..saved) {
+        held.push(copyBytes(c.cfgStack[k].view())?)?;
+    }
+    c.cfgStack.truncate(0);
+    checkCfgUse(c, text, what, span)?;
+    for (k in 0..saved) {
+        c.cfgStack.push(copyBytes(held[k].view())?)?;
+    }
+    return Ok();
+}
+
+/// Does each name of the condition `text` hold where the checker is, inside `cfg` blocks that give it (ADR 0461 §2.5)?
+fn cfgHolds(c: borrow Checker, text: Slice<u8>) -> Result<bool, AllocError> {
+    var terms = Vector<Vector<u8>>.create();
+    cfgTerms(text, mut terms)?;
+    for (term in terms.view()) {
+        var found = false;
+        for (held in c.cfgStack.view()) {
+            if (cfgImplies(held.view(), term.view())) {
+                found = true;
+            }
+        }
+        if (!found) {
+            return Ok(false);
+        }
+    }
+    return Ok(true);
 }
 
 fn configuredUse() -> u32 => 350;

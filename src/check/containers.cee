@@ -30,6 +30,7 @@ fn containerType(c: borrow mut Checker, isMap: bool, element: u32, allocator: u3
 fn resolveContainerType(c: borrow mut Checker, isMap: bool, arguments: Range) -> Result<u32, AllocError> {
     let elementSyntax = c.front.ast.at(arguments, 0);
     let element = c.resolveElementType(elementSyntax)?;
+    refuseConfiguredElement(c, element, elementSyntax)?; // ADR 0461 §2.2
     var allocator = usedSystemHeap(c);
     if (arguments.count > 1) {
         let allocatorSyntax = c.front.ast.at(arguments, 1);
@@ -64,6 +65,7 @@ fn resolveContainerType(c: borrow mut Checker, isMap: bool, arguments: Range) ->
 fn resolveHandleType(c: borrow mut Checker, arguments: Range) -> Result<u32, AllocError> {
     let handledSyntax = c.front.ast.at(arguments, 0);
     let handled = c.resolveElementType(handledSyntax)?;
+    refuseConfiguredElement(c, handled, handledSyntax)?; // ADR 0461 §2.2
     if (c.types.isBottom(handled)) {
         return Ok(c.types.error);
     }

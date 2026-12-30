@@ -1,7 +1,7 @@
 # ADR 0464 — What a function stores, worked out from its body
 
 - Status: **Accepted**, 2026-12-30 (the owner: "I accept ADR 0464 with those 3 recommendations", §7). Its first step
-  (§3), the prototype that refuses nothing, is done and found no hole in the design (§8). Nothing is refused yet.
+  (§3), the prototype that refuses nothing, is done and found no hole in the design (§8). Step 3, the callers, is written (§9).
 - It takes the place of ADR 0462 §2.2, which was built, reviewed four times and not released (§1.2). ADR 0462 §2.1, the
   built-ins, goes on by itself. §2.5 says what becomes of ADR 0462 §2.3, generic code.
 - **It refuses programs that compile today**: those that use freed memory, and some that do not (§5).
@@ -97,6 +97,11 @@ and its caller is told.
 - A view made of a taken-out handle (`conv(p.b.take()!)`) is **lends** when it is stored, wherever it is stored: in the
   body, or in a function that the body hands the handle to. This is the hole that review 4 found, and here it needs no
   rule of its own.
+
+- **What was stored lasts as long as the body.** Once the body, or what it calls, has stored a loan of what a parameter reaches
+  through that parameter, the caller may read it after the call. So the loan is live to the end of the body, and
+  `tie(h); h.name.append("…")` is an error there (N0241). Added in step 3 (§9): the first text of this ADR did not say it. The owner
+  agreed to go on with it (2026-12-30): one local rule, which leaves the summaries as they are, and not the hole of §3 that ends the design.
 
 ### 2.4 Where the body is not known
 
@@ -208,3 +213,27 @@ What it taught, which §2 does not say or says too narrowly:
 **Found on the way, and not of this design:** `TypeTable.dropReadsLoans` does not look into arrays, so the `drop` of an element may read
 a text that has ended: `var a = [R { v: "s" }]; let t = …; a[0].v = t.view();`. It is so in 0.95.138.
 
+## 9. Step 3: the callers (2026-12-30)
+
+`checkBorrows` adds the loans that a summary tells of to what the caller's locals hold (`applyStores`), and its own rules find what
+ends or changes too soon. A package's record has the summaries of the bodies that its dependents skip, and its interface hash covers
+them, so a body that begins to store has its dependents checked again. Measured on macOS arm64 against `main` at c89cdffa:
+
+| Programs | Result |
+|---|---|
+| `holes/` (14) | all refused, at the caller |
+| `sound/` (14) | all accepted |
+| the programs of the reviews that `main` accepts and that fault (191) | 190 refused; the last (`review1/d5`) is generic code (§2.5) |
+| those that `main` refuses (388) | all still refused |
+| packages (1,366) | no new error |
+| `check` of ceesafec | 26.94 G instructions, and 26.97 G before |
+
+**Correct programs that are refused now.** Of 13 newly refused programs that did not fault, ten do store what dangles or aliases. Three
+are correct:
+
+- `link(Two { a: borrow mut x, b: borrow mut y })`, which stores `b` in `a.next`, and then `x.next` is used: a summary does not say
+  which handle went where (§4 has the finer form). Two parameters with a shared region say it.
+- A closure that stores a field which is given a shorter-lived view only after the closure's last call: loans do not know the order.
+- A `dyn` method that takes `borrow this` and stores its argument in a `StableVector`: no signature says so, and it is N0298.
+
+**Open:** generic code (§2.5), the note in messages (§2.6), the fuzzer (step 4) and the independent review (step 5).

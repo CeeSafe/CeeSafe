@@ -1981,7 +1981,6 @@ fn compileFiles(
     if (!checker.front.diagnostics.hasErrors()) {
         checker.hir.constantTables = options.constantTables;
         nir = analyzeProgram(mut checker)!;
-        workOutStores(checker, nir)!; // its cost, for ADR 0464 §3 step 2
         if (options.dumpStores) {
             var stores = Vector<u8>.create();
             printStores(checker, nir, false, mut stores)!;

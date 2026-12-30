@@ -1,0 +1,13 @@
+// ADR 0464: a call stores what an argument holds through what it holds; what is stored ends, or changes, too soon.
+interface Kept<T> { fn keep(borrow this, v: T); }
+struct Log<region r> { items: StableVector<StringView<r>>; }
+impl<region r> Kept<StringView<r>> for Log<r> {
+    fn keep(borrow this, v: StringView<r>) { let i = this.items.push(v)!; }
+}
+fn main() {
+    let keep = Log { items: StableVector<StringView>.create() };
+    let t = String.from("a local text, long enough to be on the heap")!;
+    let d: borrow dyn Kept<StringView> = borrow keep; // error[N0298]
+    d.keep(t.view());
+    Console.writeLine(keep.items[0]);
+}

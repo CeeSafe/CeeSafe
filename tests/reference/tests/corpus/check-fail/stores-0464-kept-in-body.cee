@@ -1,0 +1,16 @@
+// ADR 0464: a call stores what an argument holds through what it holds; what is stored ends, or changes, too soon.
+struct H<region r> { v: borrow mut(r) Vector<StringView<r>>; name: borrow mut(r) String; }
+struct W<region r> { h: borrow mut(r) H<r>; }
+fn wrap<region r>(h: borrow mut(r) H<r>) -> W<r> => W { h: h };
+fn tie<region r>(w: W<r>) { w.h.v.push(w.h.name.view())!; }
+fn outer(h: borrow mut H) {
+    tie(wrap(h));
+    h.name.append(" more, so that it is moved to another place")!; // error[N0241]
+    Console.writeLine(h.v[0]);
+}
+fn main() {
+    var v = Vector<StringView>.create();
+    var s = String.from("a text long enough to be on the heap")!;
+    var h = H { v: borrow mut v, name: borrow mut s };
+    outer(mut h);
+}

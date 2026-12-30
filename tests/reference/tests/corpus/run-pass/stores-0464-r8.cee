@@ -1,0 +1,19 @@
+// ADR 0464: a call stores what an argument holds through what it holds; what is stored lives long enough.
+struct Two<region r> { a: borrow mut(r) Vector<StringView<r>>; b: StringView<r>; }
+struct Po<region r> { a: borrow mut(r) Vector<StringView<r>>; b: (borrow mut(r) String)?; }
+fn local() -> String => String.from("a local text, long enough to be on the heap")!;
+fn other() -> String => String.from("FRESH FRESH FRESH FRESH FRESH FRESH FRESH FRESH!")!;
+fn conv<region r>(y: borrow mut(r) String) -> StringView<r> => y.view();
+// two regions to keep them apart
+struct Env<region e, region r> {
+    errors: borrow mut(e) Vector<StringView<e>>;
+    file: StringView<r>;
+    fn fail(borrow mut this, m: StringView<e>) { this.errors.push(m)!; }
+}
+fn main() {
+    var errs = Vector<StringView>.create();
+    for (i in 0..3) { let t = local(); var e = Env { errors: borrow mut errs, file: t.view() }; e.fail("bad"); }
+    Console.writeLine(errs.length);
+}
+
+// expect-stdout: 3

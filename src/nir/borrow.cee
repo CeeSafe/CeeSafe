@@ -184,6 +184,9 @@ struct Borrows {
     /// initialised (never assigned on the way, moved out, or its storage already ended)? No drop runs there, so it
     /// reads no loan (§25.7 rule 6). Empty when no local of the function has a drop that reads loans.
     deadUninit: Vector<Vector<bool>>;
+    /// Loans of what a parameter reaches that the body stored through a parameter (ADR 0464 §2.3): the caller may read
+    /// them after the call, so they are live to the function's end.
+    kept: Vector<u32>;
 }
 
 /// A scope's children hold what their environments captured until the scope returns (type-system.md §40.5, ADR 0033
@@ -1566,6 +1569,13 @@ fn computeLoans(c: borrow Checker, n: borrow NirProgram, b: borrow mut Borrows) 
             b.madeOf.push(made)?;
         }
     }
+    settleLoans(b, mut edges)?;
+    b.edges = edges;
+    return Ok();
+}
+
+/// Carries the loans over the edges until nothing changes.
+fn settleLoans(b: borrow mut Borrows, edges: borrow mut Vector<LoanEdge>) -> Result<void, AllocError> {
     // Writes through references reach what the references' loans point to, which depends on the loans computed so
     // far: iterate until nothing changes (§25.7 rule 2).
     while (true) {
@@ -1596,7 +1606,6 @@ fn computeLoans(c: borrow Checker, n: borrow NirProgram, b: borrow mut Borrows) 
             break;
         }
     }
-    b.edges = edges;
     return Ok();
 }
 
@@ -2350,6 +2359,26 @@ fn loanReached(
     return Ok(b.reached[loan as usize][position as usize]);
 }
 
+fn addLiveLoan(
+    n: borrow NirProgram,
+    b: borrow mut Borrows,
+    id: u32,
+    created: u32,
+    position: u32,
+    index: u32,
+    now: u32,
+    out: borrow mut Vector<u32>,
+) -> Result<void, AllocError> {
+    if (b.seenAt[id as usize] == now) {
+        return Ok();
+    }
+    b.seenAt[id as usize] = now;
+    if (b.loans[id as usize].hasPlace && id != created && loanReached(n, b, id, position, index)?) {
+        out.push(id)?;
+    }
+    return Ok();
+}
+
 /// The live loans at a position (LiveLoans): those of its live locals, without the loan made there.
 fn liveLoans(
     n: borrow NirProgram,
@@ -2369,14 +2398,12 @@ fn liveLoans(
         let count = b.pointsTo[local as usize].length;
         for (k in 0..count) {
             let id = b.pointsTo[local as usize][k];
-            if (b.seenAt[id as usize] == now) {
-                continue;
-            }
-            b.seenAt[id as usize] = now;
-            if (b.loans[id as usize].hasPlace && id != created && loanReached(n, b, id, position, index)?) {
-                out.push(id)?;
-            }
+            addLiveLoan(n, b, id, created, position, index, now, mut out)?;
         }
+    }
+    for (k in 0..b.kept.length) {
+        let id = b.kept[k];
+        addLiveLoan(n, b, id, created, position, index, now, mut out)?;
     }
     return Ok(out);
 }
@@ -3055,7 +3082,12 @@ fn noteDeadUninit(c: borrow Checker, n: borrow NirProgram, b: borrow mut Borrows
     return Ok();
 }
 
-fn checkBorrows(c: borrow mut Checker, n: borrow NirProgram, function: u32) -> Result<void, AllocError> {
+fn checkBorrows(
+    c: borrow mut Checker,
+    n: borrow NirProgram,
+    stores: borrow mut Stores,
+    function: u32,
+) -> Result<void, AllocError> {
     let localCount = n.functions[function as usize].locals.length;
     let blockCount = n.functions[function as usize].blocks.length;
     var b = Borrows {
@@ -3080,6 +3112,7 @@ fn checkBorrows(c: borrow mut Checker, n: borrow NirProgram, function: u32) -> R
         readOnly: Vector<bool>.create(),
         sharedTwins: Vector<u32>.create(),
         deadUninit: Vector<Vector<bool>>.create(),
+        kept: Vector<u32>.create(),
     };
     for (k in 0..localCount) {
         b.pointsTo.push(Vector<u32>.create())?;
@@ -3106,6 +3139,7 @@ fn checkBorrows(c: borrow mut Checker, n: borrow NirProgram, function: u32) -> R
         b.blockOf[n.functions[function as usize].blocks[position].id as usize] = truncate<u32>(position);
     }
     computeLoans(c, n, mut b)?;
+    applyStores(c, n, stores, mut b)?;
     noteCaptureStores(c, n, b)?;
     if (b.unclassified) {
         var message = Vector<u8>.create();
@@ -3121,6 +3155,7 @@ fn checkBorrows(c: borrow mut Checker, n: borrow NirProgram, function: u32) -> R
     }
     checkParameterWrites(c, n, b)?;
     checkStaticWrites(c, n, b)?;
+    checkStores(c, n, stores, b)?;
     noteDeadUninit(c, n, mut b)?;
     checkConflicts(c, n, mut b)?;
     return checkReturns(c, n, b);

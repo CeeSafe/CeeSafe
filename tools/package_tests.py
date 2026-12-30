@@ -1197,6 +1197,8 @@ def interface_records(compiler, work, problems):
             for _ in range(4):
                 k += 1 + int(rest[k]) + 3
                 out += [b"0", b"", b"0", b"0"]
+            k += 2 + int(rest[k + 1])  # whether its stores are known, and they (ADR 0464)
+            out += [b"0", b"0"]
         with open(path, "wb") as f:
             f.write(record_bytes(head + out + [b""]))
         os.chmod(path, 0o600)
@@ -1340,6 +1342,65 @@ def interface_records(compiler, work, problems):
     for name in os.listdir(records) if os.path.isdir(records) else []:
         if (os.stat(os.path.join(records, name)).st_mode & 0o777) != 0o600:
             problems.append(f"records: {name} has mode {oct(os.stat(os.path.join(records, name)).st_mode & 0o777)}")
+
+
+def recorded_stores(compiler, work, problems):
+    """ADR 0464: what a dependency's function stores through what its argument holds is in the dependency's record, so a
+    check that skips the body refuses the caller all the same; and a body that begins to store has the packages that
+    use it checked again, through another package too."""
+    base = os.path.join(work, "recorded_stores")
+    env = {"CEESAFE_HOME": os.path.join(base, "home")}
+    alpha = """public struct Two<region r> {
+    public out: borrow mut(r) Vector<StringView<r>>;
+    public text: StringView<r>;
+}
+
+public fn give(t: Two) {
+    t.out.push(%s)!;
+}
+"""
+    beta = """import alpha;
+
+public fn hand(t: Two) {
+    give(t);
+}
+"""
+    app = """import alpha;
+import beta;
+
+fn main() {
+    var keep = Vector<StringView>.create();
+    if (true) {
+        let t = String.from("a text")!;
+        hand(Two { out: borrow mut keep, text: t.view() });
+    }
+    Console.writeLine(keep[0]);
+}
+"""
+    for name, kind, dependencies, text in (
+            ("alpha", "library", (), alpha % '"a literal"'), ("beta", "library", ("alpha",), beta),
+            ("app", "executable", ("alpha", "beta"), app)):
+        directory = os.path.join(base, name)
+        os.makedirs(os.path.join(directory, "src"))
+        with open(os.path.join(directory, "ceesafe.toml"), "w") as out:
+            out.write(f'[package]\nname = "{name}"\nversion = "0.1.0"\nkind = "{kind}"\n\n[dependencies]\n')
+            out.writelines(f'{d} = {{ path = "../{d}" }}\n' for d in dependencies)
+        with open(os.path.join(directory, "src", "main.cee" if name == "app" else "lib.cee"), "w") as out:
+            out.write(text)
+    directory = os.path.join(base, "app")
+    p = run([compiler, "fetch", "--offline"], directory, env)
+    if p.returncode != 0:
+        problems.append(f"recorded stores: fetch: {p.stdout[:200]} {p.stderr[:200]}")
+        return
+    source = os.path.join(base, "alpha", "src", "lib.cee")
+    for stored, expected in (('"a literal"', []), ("t.text", ["N0243"]), ('"a literal"', [])):
+        with open(source, "w") as out:
+            out.write(alpha % stored)
+        for turn in ("made", "used"):  # the records
+            _, document = json_check(compiler, directory, env=env)
+            codes = [d["code"] for d in document["diagnostics"]] if document else None
+            if codes != expected:
+                problems.append(f"recorded stores: {stored}, records {turn}: {codes}, not {expected}")
 
 
 def record_contents(compiler, work, problems):
@@ -4042,7 +4103,7 @@ def c_names_and_private_items(compiler, work, problems):
 
 # Each needs nothing of another's: main runs each in a process and a directory of its own.
 CHECKS = [
-    record_contents, system_libraries_and_dependencies, units_that_never_merge, documentation_and_embeds, c_names_and_private_items,
+    recorded_stores, record_contents, system_libraries_and_dependencies, units_that_never_merge, documentation_and_embeds, c_names_and_private_items,
     impl_bounds_order, region_bounds, qualified_literals, import_name_uses, reexports, impl_statics, impl_order,
     interface_scope, driver_messages, header_include_dirs, interface_records, check_all_rounds,
     windowed_executables, manifest_targets, git_subdirectories, every_file_hashed, leftover_checkout,

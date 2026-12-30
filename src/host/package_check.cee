@@ -128,7 +128,12 @@ fn copyRecordedEffects(f: borrow RecordedEffects, package: u32) -> Result<Record
         kept: f.kept,
         effects: f.effects,
         chains: Vector<RecordedChain>.create(),
+        storesKnown: f.storesKnown,
+        stores: Vector<u64>.create(),
     };
+    for (store in f.stores.view()) {
+        copy.stores.push(store)?;
+    }
     for (chain in f.chains.view()) {
         var steps = Vector<Vector<u8>>.create();
         for (step in chain.steps.view()) {

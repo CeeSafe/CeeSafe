@@ -80,12 +80,34 @@ struct AtomSet {
     }
 }
 
-/// A store into a local that a call made: for `--dump-stores`.
+/// A store that no signature tells of, for the borrow checker (applyStores): a loan of `from` goes into what `into`
+/// holds, by a call, by a closure where it is made, by a `dyn` where it is, or by a `drop`.
 struct CallStore {
+    function: u32;       // NirProgram.functions
+    into: u32;           // a local
+    intoParameter: bool; // into what the parameter `into` refers to, or its handles do
+    from: u32;           // a local or a parameter
+    fromParameter: bool; // what came with the parameter, of the kind `kind`; else a loan of the local's own storage
+    kind: u32;
+    mutable: bool;  // the loan is a mutable one
+    callee: u32;    // a HIR function, or none: the body itself
+    statement: u32; // or none: a `drop` where the local `ended` ends
+    ended: u32;
+}
+
+/// A store between two parameters that a function whose summary nobody reads makes by a call: its signature must allow it.
+struct StoreEscape {
     function: u32; // NirProgram.functions
-    into: u32;     // a local
-    from: u32;     // a local
-    callee: u32;   // a HIR function
+    effect: u64;
+    callee: u32;
+    statement: u32;
+}
+
+/// A function, a closure or a `dyn`'s method taken as a value though it stores what its type does not tell.
+struct StoreValue {
+    function: u32; // NirProgram.functions
+    taken: u32;    // a HIR function
+    statement: u32;
 }
 
 struct Stores {
@@ -94,7 +116,13 @@ struct Stores {
     reaches: Vector<u8>;            // by type: 0 unknown, 1 no, 2 yes (reachesStore)
     holds: Vector<u8>;              // by type: 0 unknown, else 1 | 2 (a view) | 4 (a handle)
     calls: Vector<CallStore>;
-    values: Vector<u64>; // (function << 32) | HIR function: taken as a value though it stores
+    escapes: Vector<StoreEscape>;
+    values: Vector<StoreValue>;
+    known: Vector<bool>;  // by HIR function: its summary says what it stores, worked out here or in its record
+    worked: Vector<bool>; // by NIR function: storesOfFunction ran
+    dropsStore: bool;     // some `drop` stores
+    statement: u32;       // where storesOfFunction is
+    ended: u32;
     looked: Vector<u32>; // NirProgram.functions: those looked at
     rounds: u32;
 }
@@ -514,12 +542,19 @@ fn storeInto(
                         continue; // it was there already
                     }
                     let target = if (outer) storeOuter() else storeHandles();
-                    noteEffect(n, s, b, storeEffect(target, to, what, v / storeKinds()))?;
+                    let effect = storeEffect(target, to, what, v / storeKinds());
+                    noteEffect(n, s, b, effect)?;
+                    let source = n.functions[b.function as usize].source;
+                    if (callee != none() && !s.known[source as usize] && !effectIsDeclared(c, source, effect)) {
+                        noteEscape(s, b.function, effect, callee)?;
+                    }
+                    // A loan of what the parameter reaches, kept in what outlives the call: it lasts as long as the
+                    // body (§2.3).
+                    if (what != storeViews() && (!outer || callee != none())) {
+                        noteCallStore(s, b, to, true, v, callee)?;
+                    }
                 } else {
-                    noteCallStore(
-                        s,
-                        CallStore { function: b.function, into: to, from: atomLocal(b, v), callee: callee },
-                    )?;
+                    noteCallStore(s, b, to, true, v, callee)?;
                 }
             }
             continue;
@@ -533,12 +568,7 @@ fn storeInto(
         if (callee != none()) {
             let taken = fitting.members()?;
             for (v in taken.view()) {
-                if (!isParameterAtom(b, v) && !b.held[local as usize].has(v)) {
-                    noteCallStore(
-                        s,
-                        CallStore { function: b.function, into: local, from: atomLocal(b, v), callee: callee },
-                    )?;
-                }
+                noteCallStore(s, b, local, false, v, callee)?;
             }
         }
         if (b.held[local as usize].addAll(fitting)) {
@@ -548,14 +578,60 @@ fn storeInto(
     return Ok();
 }
 
-fn noteCallStore(s: borrow mut Stores, store: CallStore) -> Result<void, AllocError> {
+fn noteCallStore(
+    s: borrow mut Stores,
+    b: borrow StoreBody,
+    into: u32,
+    intoParameter: bool,
+    atom: u32,
+    callee: u32,
+) -> Result<void, AllocError> {
+    let fromParameter = isParameterAtom(b, atom);
+    let kind = if (fromParameter) atom % storeKinds() else 0;
+    let from = if (fromParameter) atom / storeKinds() else atomLocal(b, atom);
+    let mutable = if (fromParameter) (kind == storeOuter() || kind == storeHandles()) else atomIsMutable(b, atom);
     for (known in s.calls.view()) {
-        if (known.function == store.function && known.into == store.into && known.from == store.from &&
-            known.callee == store.callee) {
+        if (known.function == b.function && known.into == into && known.intoParameter == intoParameter &&
+            known.from == from && known.fromParameter == fromParameter && known.kind == kind &&
+            known.mutable == mutable && known.callee == callee && known.statement == s.statement &&
+            known.ended == s.ended) {
             return Ok();
         }
     }
-    return s.calls.push(store);
+    return s.calls.push(
+        CallStore {
+            function: b.function,
+            into: into,
+            intoParameter: intoParameter,
+            from: from,
+            fromParameter: fromParameter,
+            kind: kind,
+            mutable: mutable,
+            callee: callee,
+            statement: s.statement,
+            ended: s.ended,
+        },
+    );
+}
+
+fn noteEscape(s: borrow mut Stores, function: u32, effect: u64, callee: u32) -> Result<void, AllocError> {
+    for (known in s.escapes.view()) {
+        if (known.function == function && known.effect == effect && known.statement == s.statement) {
+            return Ok();
+        }
+    }
+    return s.escapes.push(
+        StoreEscape { function: function, effect: effect, callee: callee, statement: s.statement },
+    );
+}
+
+fn noteStoreValue(s: borrow mut Stores, function: u32, taken: u32) -> Result<void, AllocError> {
+    for (known in s.values.view()) {
+        if (known.function == function && known.taken == taken && known.statement == s.statement) {
+            return Ok();
+        }
+    }
+    return s.values.push(StoreValue { function: function, taken: taken, statement: s.statement });
 }
 
 fn noteEffect(
@@ -803,7 +879,9 @@ fn applySummary(
             effectInto(effect),
             true,
         )?;
-        storeInto(c, n, s, b, target, what, callee)?;
+        // What the signature says, the borrow checker applies already (§25.6).
+        let said = effectInto(effect) == storeOuter() && effectIsDeclared(c, callee, effect);
+        storeInto(c, n, s, b, target, what, if (said) none() else callee)?;
     }
     return Ok(result);
 }
@@ -855,7 +933,7 @@ fn applySignature(
             var seenInto = Vector<u32>.create();
             let toType = storeParameterType(c, callee, truncate<u32>(to));
             reachByType(c, n, s, b, values[to], toType, true, mut seenInto, mut into, mut handles)?;
-            storeInto(c, n, s, b, handles, what, callee)?;
+            storeInto(c, n, s, b, handles, what, none())?;
         }
     }
     return Ok(result);
@@ -948,8 +1026,7 @@ fn rvalueAtoms(
             for (k in 0..arguments.count) {
                 values.push(operandValue(c, n, s, b, n.at(arguments, k))?)?;
             }
-            let known = (callee as usize) < s.nirOf.length && s.nirOf[callee as usize] != none();
-            out = if (known) applySummary(c, n, s, b, callee, values, false)? else applySignature(
+            out = if (s.known[callee as usize]) applySummary(c, n, s, b, callee, values, false)? else applySignature(
                 c,
                 n,
                 s,
@@ -959,9 +1036,8 @@ fn rvalueAtoms(
             )?;
         }
         NirRvalue.FunctionAddress(function) => {
-            let key = ((n.functions[b.function as usize].source as u64) << 32) | (function as u64);
-            if (storesUnsaid(c, s, function) && !containsU64(s.values, key)) {
-                s.values.push(key)?;
+            if (storesUnsaid(c, s, function)) {
+                noteStoreValue(s, b.function, function)?;
             }
         }
         NirRvalue.Cast(operand) => {
@@ -974,7 +1050,11 @@ fn rvalueAtoms(
                 if (table != none()) {
                     let methods = c.dynTables[table as usize].methods;
                     for (k in 0..methods.count) {
-                        applySelf(c, n, s, b, c.hir.at(methods, k), out, false)?;
+                        let method = c.hir.at(methods, k);
+                        applySelf(c, n, s, b, method, out, false)?;
+                        if (storesBetween(c, s, method)) {
+                            noteStoreValue(s, b.function, method)?;
+                        }
                     }
                 }
             }
@@ -1008,7 +1088,7 @@ fn rvalueAtoms(
             }
             if (function == bfCallClosure() && arguments.count > 0) {
                 let closure = closureOfType(c, n.operandTypes[n.at(arguments, 0) as usize]);
-                if (closure != none() && s.nirOf[closure as usize] != none()) {
+                if (closure != none() && s.known[closure as usize]) {
                     var values = Vector<AtomSet>.create();
                     for (k in 0..arguments.count) {
                         values.push(operandValue(c, n, s, b, n.at(arguments, k))?)?;
@@ -1088,6 +1168,7 @@ fn storesOfFunction(
 ) -> Result<bool, AllocError> {
     let source = n.functions[function as usize].source as usize;
     let before = s.summaries[source].length;
+    s.worked[function as usize] = true;
     let localCount = truncate<u32>(n.functions[function as usize].locals.length);
     let parameterCount = n.functions[function as usize].parameterCount;
     var b = StoreBody {
@@ -1156,7 +1237,8 @@ fn storesOfFunction(
         b.changed = false;
         for (position in 0..n.functions[function as usize].blocks.length) {
             for (i in 0..n.functions[function as usize].blocks[position].statements.length) {
-                storesOfStatement(c, n, s, mut b, n.functions[function as usize].blocks[position].statements[i])?;
+                s.statement = n.functions[function as usize].blocks[position].statements[i];
+                storesOfStatement(c, n, s, mut b, s.statement)?;
             }
             let terminator = n.functions[function as usize].blocks[position].terminator;
             if (terminator == none()) {
@@ -1182,7 +1264,10 @@ fn storesOfFunction(
             for (d in 0..drops[k as usize].length) {
                 var held = AtomSet.create(b.atoms)?;
                 held.addAll(b.held[k as usize]);
+                s.statement = none();
+                s.ended = k;
                 applySelf(c, n, s, mut b, drops[k as usize][d], held, true)?;
+                s.ended = none();
             }
         }
     }
@@ -1273,17 +1358,35 @@ fn workOutStores(c: borrow Checker, n: borrow NirProgram) -> Result<Stores, Allo
         reaches: Vector<u8>.create(),
         holds: Vector<u8>.create(),
         calls: Vector<CallStore>.create(),
-        values: Vector<u64>.create(),
+        escapes: Vector<StoreEscape>.create(),
+        values: Vector<StoreValue>.create(),
+        known: Vector<bool>.create(),
+        worked: Vector<bool>.create(),
+        dropsStore: false,
+        statement: none(),
+        ended: none(),
         looked: Vector<u32>.create(),
         rounds: 0,
     };
     for (k in 0..c.hir.functions.length) {
         s.summaries.push(Vector<u64>.create())?;
         s.nirOf.push(none())?;
+        // A body that a package's record stands for: its summary is the record's (§2.4).
+        let recorded = recordedEntryOf(c, truncate<u32>(k));
+        let known = recorded != none() && c.recordedEffects[recorded as usize].storesKnown;
+        s.known.push(known)?;
+        if (known) {
+            for (e in c.recordedEffects[recorded as usize].stores.view()) {
+                s.summaries[k].push(e)?;
+            }
+        }
     }
     for (k in 0..n.functions.length) {
-        if (looksInside(c, n, mut s, truncate<u32>(k))?) {
-            s.nirOf[n.functions[k].source as usize] = truncate<u32>(k);
+        s.worked.push(false)?;
+        let source = n.functions[k].source;
+        if (!bodyFromRecord(c, source) && looksInside(c, n, mut s, truncate<u32>(k))?) {
+            s.nirOf[source as usize] = truncate<u32>(k);
+            s.known[source as usize] = true;
             s.looked.push(truncate<u32>(k))?;
         }
     }
@@ -1298,7 +1401,102 @@ fn workOutStores(c: borrow Checker, n: borrow NirProgram) -> Result<Stores, Allo
             }
         }
     }
+    for (k in 0..c.types.structs.length) {
+        let drop = c.types.structs[k].dropFunction;
+        if (drop != none() && storesByItself(s, drop)) {
+            s.dropsStore = true;
+        }
+    }
     return Ok(s);
+}
+
+/// Does the function store what one parameter, its first, holds through what that holds (applySelf)?
+fn storesByItself(s: borrow Stores, function: u32) -> bool {
+    for (e in s.summaries[function as usize].view()) {
+        if (effectInto(e) == storeHandles() && effectTo(e) == 0 && effectFrom(e) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/// Does a method store what a caller that has only its interface cannot know of, beside what its receiver holds alone?
+fn storesBetween(c: borrow Checker, s: borrow Stores, method: u32) -> bool {
+    for (e in s.summaries[method as usize].view()) {
+        if (!effectIsDeclared(c, method, e) && !(effectTo(e) == 0 && effectFrom(e) == 0)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/// Can a store that no signature tells of happen in the function, by what it calls or makes?
+fn meetsStores(c: borrow Checker, n: borrow NirProgram, s: borrow Stores, function: u32) -> bool {
+    if (s.dropsStore) {
+        return true;
+    }
+    for (block in n.functions[function as usize].blocks.view()) {
+        for (statement in block.statements.view()) {
+            let value = match (n.statements[statement as usize]) {
+                NirStatement.Assign(_, v) => v,
+                NirStatement.Eval(v) => v,
+                _ => none(),
+            };
+            if (value == none()) {
+                continue;
+            }
+            let found = match (n.rvalues[value as usize]) {
+                NirRvalue.Call(callee, _) => storesUntold(c, s, callee),
+                NirRvalue.FunctionAddress(taken) => storesUnsaid(c, s, taken),
+                NirRvalue.Aggregate(_) => storesWhereMade(s, closureOfType(c, n.rvalueTypes[value as usize])),
+                NirRvalue.Builtin(builtin, arguments) => builtin == bfCallClosure() && arguments.count > 0 &&
+                    storesWhereCalled(c, s, closureOfType(c, n.operandTypes[n.at(arguments, 0) as usize])),
+                NirRvalue.Cast(operand) => storesWhereCoerced(
+                    c,
+                    s,
+                    n.operandTypes[operand as usize],
+                    n.rvalueTypes[value as usize],
+                ),
+                _ => false,
+            };
+            if (found) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+/// Has the function an effect that the borrow checker does not apply for its signature?
+fn storesUntold(c: borrow Checker, s: borrow Stores, function: u32) -> bool {
+    for (e in s.summaries[function as usize].view()) {
+        if (effectInto(e) == storeHandles() || !effectIsDeclared(c, function, e)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+fn storesWhereMade(s: borrow Stores, closure: u32) -> bool => closure != none() && storesByItself(s, closure);
+
+fn storesWhereCalled(c: borrow Checker, s: borrow Stores, closure: u32) -> bool =>
+    closure != none() && storesUntold(c, s, closure);
+
+fn storesWhereCoerced(c: borrow Checker, s: borrow Stores, from: u32, to: u32) -> bool {
+    if (!c.types.isDynReference(to) || !c.types.is(from, TypeKind.Reference)) {
+        return false;
+    }
+    let table = dynTableOf(c, c.types.info(from).pointee, c.types.info(to).pointee);
+    if (table == none()) {
+        return false;
+    }
+    let methods = c.dynTables[table as usize].methods;
+    for (k in 0..methods.count) {
+        if (storesUntold(c, s, c.hir.at(methods, k))) {
+            return true;
+        }
+    }
+    return false;
 }
 
 // ---- Printing ----
@@ -1405,6 +1603,9 @@ fn printStores(
     }
     for (call in s.calls.view()) {
         let function = n.functions[call.function as usize].source;
+        if (call.fromParameter) {
+            continue;
+        }
         if (!all && c.hir.functions[function as usize].library) {
             continue;
         }
@@ -1421,12 +1622,244 @@ fn printStores(
         appendText(out, "\n")?;
     }
     for (v in s.values.view()) {
-        let taken = truncate<u32>(v & 0xFFFFFFFF);
         appendText(out, "value ")?;
-        appendStoreFunction(c, taken, out)?;
+        appendStoreFunction(c, v.taken, out)?;
         appendText(out, " in ")?;
-        appendStoreFunction(c, truncate<u32>(v >> 32), out)?;
+        appendStoreFunction(c, n.functions[v.function as usize].source, out)?;
         appendText(out, "\n")?;
     }
     return Ok();
+}
+
+// ---- For the borrow checker (ADR 0464 §2.2) ----
+
+/// Keeps the summaries with the functions, for a package's record.
+fn keepStores(c: borrow mut Checker, s: borrow Stores) -> Result<void, AllocError> {
+    for (k in 0..s.known.length) {
+        if (!s.known[k]) {
+            continue;
+        }
+        c.hir.functions[k].storesKnown = true;
+        for (e in s.summaries[k].view()) {
+            c.hir.functions[k].stores.push(e)?;
+        }
+    }
+    return Ok();
+}
+
+/// The locals that a loan stored by `call` may come by: what the statement reads, or what ends, and what those borrow.
+fn storeRoots(
+    n: borrow NirProgram,
+    b: borrow Borrows,
+    call: borrow CallStore,
+) -> Result<Vector<u32>, AllocError> {
+    var out = Vector<u32>.create();
+    if (call.statement == none()) {
+        out.push(call.ended)?;
+    } else {
+        var accesses = Vector<Access>.create();
+        statementAccesses(n, call.statement, mut accesses)?;
+        for (a in accesses.view()) {
+            if (!containsU32(out, a.place.local)) {
+                out.push(a.place.local)?;
+            }
+        }
+    }
+    var next: usize = 0;
+    while (next < out.length) {
+        for (id in b.pointsTo[out[next] as usize].view()) {
+            let loan = borrow b.loans[id as usize];
+            if (loan.hasPlace && !containsU32(out, loan.place.local)) {
+                out.push(loan.place.local)?;
+            }
+        }
+        next += 1;
+    }
+    return Ok(out);
+}
+
+/// The loan as a shared one: a view made of what a mutable loan borrows.
+fn sharedTwinOf(b: borrow mut Borrows, id: u32) -> Result<u32, AllocError> {
+    if (!b.loans[id as usize].isMutable) {
+        return Ok(id);
+    }
+    while (b.sharedTwins.length <= id as usize) {
+        b.sharedTwins.push(none())?;
+    }
+    if (b.sharedTwins[id as usize] != none()) {
+        return Ok(b.sharedTwins[id as usize]);
+    }
+    let old = borrow b.loans[id as usize];
+    let twin = addLoan(
+        b,
+        Loan {
+            isMutable: false,
+            hasPlace: old.hasPlace,
+            outer: old.outer,
+            place: old.place,
+            block: old.block,
+            index: old.index,
+            span: old.span,
+            parameterIndex: old.parameterIndex,
+        },
+    )?;
+    if (b.madeOf.length > 0) {
+        let made = b.madeOf[id as usize];
+        b.madeOf.push(made)?;
+    }
+    b.sharedTwins[id as usize] = twin;
+    return Ok(twin);
+}
+
+/// Adds to what each local holds the loans that calls store there though no signature tells of it.
+fn applyStores(
+    c: borrow Checker,
+    n: borrow NirProgram,
+    s: borrow mut Stores,
+    b: borrow mut Borrows,
+) -> Result<void, AllocError> {
+    if (!s.worked[b.function as usize]) {
+        if (!meetsStores(c, n, s, b.function)) {
+            return Ok();
+        }
+        storesOfFunction(c, n, s, b.function)?;
+    }
+    var edges = replace(mut b.edges, Vector<LoanEdge>.create());
+    var changed = true;
+    while (changed) {
+        changed = false;
+        for (k in 0..s.calls.length) {
+            let call = borrow s.calls[k];
+            if (call.function != b.function || (call.intoParameter && !call.fromParameter)) {
+                continue;
+            }
+            let roots = storeRoots(n, b, call)?;
+            let count = b.loans.length;
+            for (pass in 0..2) {
+                var any = false;
+                for (id in 0..count) {
+                    let loan = borrow b.loans[id];
+                    var found = false;
+                    let placed = loan.hasPlace && loan.place.local == call.from && (loan.isMutable || !call.mutable);
+                    if (call.intoParameter) {
+                        if (placed) {
+                            for (root in roots.view()) {
+                                found = found || loansContain(b, root, truncate<u32>(id));
+                            }
+                        }
+                    } else if (call.fromParameter && !loan.hasPlace) {
+                        let outer = call.kind == storeOuter() || call.kind == storeOuterShared();
+                        found = loan.parameterIndex == call.from &&
+                            (loan.outer == outer || !hasOuterPlaceholder(c, n, b, call.from));
+                    } else if (placed) {
+                        // The loans that the call was given; if none is known, whichever there is.
+                        found = pass == 1;
+                        for (root in roots.view()) {
+                            found = found || loansContain(b, root, truncate<u32>(id));
+                        }
+                    }
+                    if (!found) {
+                        continue;
+                    }
+                    any = true;
+                    let given = if (call.mutable) truncate<u32>(id) else sharedTwinOf(b, truncate<u32>(id))?;
+                    if (call.intoParameter) {
+                        if (!containsU32(b.kept, given)) {
+                            b.kept.push(given)?;
+                        }
+                    } else if (addPointsTo(b, call.into, given)?) {
+                        changed = true;
+                    }
+                }
+                if (any) {
+                    break;
+                }
+            }
+        }
+        settleLoans(b, mut edges)?;
+    }
+    b.edges = edges;
+    return Ok();
+}
+
+fn storeSpan(n: borrow NirProgram, function: u32, statement: u32, ended: u32) -> Span {
+    if (statement != none()) {
+        return n.statementSpans[statement as usize];
+    }
+    for (block in n.functions[function as usize].blocks.view()) {
+        for (at in block.statements.view()) {
+            let ends = match (n.statements[at as usize]) {
+                NirStatement.StorageDead(local) => local == ended,
+                _ => false,
+            };
+            if (ends) {
+                return n.statementSpans[at as usize];
+            }
+        }
+    }
+    return Span { start: 0, end: 1 };
+}
+
+/// N0272 and N0298 for the stores that the function's own callers could not know of.
+fn checkStores(
+    c: borrow mut Checker,
+    n: borrow NirProgram,
+    s: borrow Stores,
+    b: borrow Borrows,
+) -> Result<void, AllocError> {
+    for (call in s.calls.view()) {
+        if (call.function != b.function || !call.intoParameter || call.fromParameter) {
+            continue;
+        }
+        var message = Vector<u8>.create();
+        appendText(mut message, "this stores a value borrowed from '")?;
+        appendLocalNameOr(c, n, b, call.from, "a temporary", mut message)?;
+        appendText(mut message, "' into what '")?;
+        appendLocalNameOr(c, n, b, call.into, "?", mut message)?;
+        appendText(mut message, "' refers to, which outlives this call")?;
+        appendStoredBy(c, call.callee, mut message)?;
+        let span = storeSpan(n, b.function, call.statement, call.ended);
+        c.front.diagnostics.error(foreignLoanStored(), b.file, span.start, span.end, message)?;
+    }
+    for (escape in s.escapes.view()) {
+        if (escape.function != b.function) {
+            continue;
+        }
+        var message = Vector<u8>.create();
+        appendText(mut message, "this stores a value borrowed from parameter '")?;
+        appendLocalNameOr(c, n, b, effectFrom(escape.effect), "?", mut message)?;
+        appendText(mut message, "' into what '")?;
+        appendLocalNameOr(c, n, b, effectTo(escape.effect), "?", mut message)?;
+        appendText(
+            mut message,
+            "' refers to, which outlives this call; the signature must let it flow there, e.g. with a shared region (type-system.md §25.6)",
+        )?;
+        appendStoredBy(c, escape.callee, mut message)?;
+        let span = storeSpan(n, b.function, escape.statement, none());
+        c.front.diagnostics.error(foreignLoanStored(), b.file, span.start, span.end, message)?;
+    }
+    for (value in s.values.view()) {
+        if (value.function != b.function) {
+            continue;
+        }
+        var message = Vector<u8>.create();
+        appendText(mut message, "'")?;
+        appendStoreFunction(c, value.taken, mut message)?;
+        appendText(
+            mut message,
+            "' cannot be used as a value: it stores what one of its arguments holds through what an argument holds, which its type does not tell a caller (type-system.md §25.6)",
+        )?;
+        let span = storeSpan(n, b.function, value.statement, none());
+        c.front.diagnostics.error(notAFunctionValue(), b.file, span.start, span.end, message)?;
+    }
+    return Ok();
+}
+
+fn appendStoredBy(c: borrow Checker, callee: u32, out: borrow mut Vector<u8>) -> Result<void, AllocError> {
+    if (callee == none()) {
+        return Ok();
+    }
+    appendText(out, "; '")?;
+    appendStoreFunction(c, callee, out)?;
+    return appendText(out, "' stores what its argument holds through what an argument holds");
 }

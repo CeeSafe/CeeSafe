@@ -25,6 +25,8 @@ struct RecordedEffects {
     kept: bool; // dependents check its body for what is the whole program's (keepProgramBodies); no more is said of it
     effects: u32;
     chains: Vector<RecordedChain>;
+    storesKnown: bool;   // `stores` says what it stores through what its parameters hold; else its signature does
+    stores: Vector<u64>; // its summary (ADR 0464 §2.1; storeEffect)
 }
 
 /// What a check takes from the records of its dependencies, and whether it makes its own.
@@ -359,7 +361,15 @@ fn recordEffects(c: borrow mut Checker, n: borrow NirProgram, e: borrow Effects)
             kept: c.keptForProgram[f],
             effects: 0,
             chains: Vector<RecordedChain>.create(),
+            storesKnown: false,
+            stores: Vector<u64>.create(),
         };
+        if (!entry.kept && c.hir.functions[f].storesKnown) {
+            entry.storesKnown = true;
+            for (store in c.hir.functions[f].stores.view()) {
+                entry.stores.push(store)?;
+            }
+        }
         if (!entry.kept && f < e.inferred.length && e.inferred[f].present) {
             entry.effects = e.inferred[f].effects;
             if (whatItReads(c, n, mut calls, function)? == 0) {

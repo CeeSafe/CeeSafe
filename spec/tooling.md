@@ -614,8 +614,9 @@ server sees a change at its next check. Within one compilation each file is read
   only while each reads the same, by the rules of `type-system.md` §10.1; otherwise it is a miss. The interface hash
   covers the list, so a changed file is a changed key for every dependent.
 - **The record** says whether the package checked and the stage of its first error; and for each function whose body
-  dependents skip, where it is declared, its inferred effects (`type-system.md` §32.1) and the explanation of each
-  (the steps an N0295 or N0360 names through it, and its rank).
+  dependents skip, where it is declared, its inferred effects (`type-system.md` §32.1), the explanation of each
+  (the steps an N0295 or N0360 names through it, and its rank), and what it stores through what its parameters hold
+  (ADR 0464).
 - **The interface hash** covers the package's tokens, with those skipped bodies left out, what the record says, and
   its dependencies' interface hashes. It holds no position: a comment, a blank line, or a declaration moved leaves it,
   and so every dependent's key, as it was, while the diagnostics, made from the sources as they are, keep their

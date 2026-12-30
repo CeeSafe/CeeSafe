@@ -36,7 +36,7 @@ extern "C" {
 }
 
 /// The record format; a change to what a record holds or means changes it.
-fn recordFormat() -> StringView => "4";
+fn recordFormat() -> StringView => "5";
 
 /// What a record says of a package (ADR 0082 §2.7).
 struct InterfaceRecord {
@@ -699,6 +699,11 @@ fn encodeRecord(record: borrow InterfaceRecord) -> Result<Vector<u8>, AllocError
             appendNumberField(mut out, if (chain.truncated) 1 else 0)?;
             appendNumberField(mut out, chain.length as u64)?;
         }
+        appendNumberField(mut out, if (f.storesKnown) 1 else 0)?;
+        appendNumberField(mut out, f.stores.length as u64)?;
+        for (store in f.stores.view()) {
+            appendNumberField(mut out, store)?;
+        }
     }
     var sha = Sha256.create();
     sha.append(out.view());
@@ -802,6 +807,8 @@ fn decodeRecord(bytes: Slice<u8>) -> Result<InterfaceRecord?, AllocError> {
             kept: false,
             effects: 0,
             chains: Vector<RecordedChain>.create(),
+            storesKnown: false,
+            stores: Vector<u64>.create(),
         };
         entry.offset = truncate<u32>(r.number(bytes)? & 0xFFFFFFFF);
         entry.kept = r.number(bytes)? != 0;
@@ -818,6 +825,13 @@ fn decodeRecord(bytes: Slice<u8>) -> Result<InterfaceRecord?, AllocError> {
             chain.truncated = r.number(bytes)? != 0;
             chain.length = truncate<u32>(r.number(bytes)? & 0xFFFFFFFF);
             entry.chains.push(chain)?;
+        }
+        entry.storesKnown = r.number(bytes)? != 0;
+        let stores = r.number(bytes)?;
+        var stored: u64 = 0;
+        while (r.ok && stored < stores) {
+            entry.stores.push(r.number(bytes)?)?;
+            stored += 1;
         }
         record.functions.push(entry)?;
         k += 1;

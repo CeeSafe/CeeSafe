@@ -1,0 +1,52 @@
+// ADR 0462 §2.2: a buffer lent through a local reference, or through another made of it, beside the caller's list. What
+// the reference was reborrowed from is no second reference in the value, and no view of the buffer gets into the list.
+// expect-stdout: 3
+// expect-stdout: 3
+// expect-stdout: 3
+struct Context<region r> {
+    out: borrow mut(r) Vector<StringView<r>>;
+    scratch: borrow mut(r) Vector<u8>;
+}
+
+struct Exchange<region r> {
+    parts: Vector<StringView<r>>;
+    body: borrow mut(r) Vector<u8>;
+}
+
+struct Session<region r> {
+    exchange: borrow mut(r) Exchange<r>;
+    name: StringView<r>;
+}
+
+fn work(c: Context) {
+    c.scratch.push(1)!;
+    c.out.push("x")!;
+}
+
+fn talk(s: Session) {
+    s.exchange.parts.push("y")!;
+}
+
+fn run(out: borrow mut Vector<StringView>) -> usize {
+    var buffer = Vector<u8>.create();
+    let r = borrow mut buffer;
+    work(Context { out: out, scratch: r });
+    work(Context { out: out, scratch: r });
+    let q = r;
+    work(Context { out: out, scratch: q });
+    return buffer.length;
+}
+
+fn main() {
+    var keep = Vector<StringView>.create();
+    Console.writeLine(run(mut keep));
+    Console.writeLine(keep.length);
+    var body = Vector<u8>.create();
+    var exchange = Exchange { parts: Vector<StringView>.create(), body: borrow mut body };
+    let r = borrow mut exchange;
+    talk(Session { exchange: r, name: "n" });
+    let q = r;
+    talk(Session { exchange: q, name: "n" });
+    talk(Session { exchange: q, name: "n" });
+    Console.writeLine(exchange.parts.length);
+}

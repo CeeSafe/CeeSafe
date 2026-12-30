@@ -1,0 +1,18 @@
+// ADR 0462 §2.2: a closure stores what a capture holds through that capture.
+enum Bad { Memory, Late }
+struct Sink<region r> { out: borrow mut(r) Vector<StringView<r>>; }
+
+async fn go(keep: borrow mut Vector<StringView>) {
+    let t = String.from("a local text, long enough to be on the heap")!;
+    let v = t.view();
+    var s = Sink { out: keep };
+    let r: Result<void, Bad> = await Async.scope(Bad.Memory, (g) => {
+        g.spawn(async () => { let w = v; s.out.push(w)!; return Ok(); }); // error[N0272]
+    });
+}
+fn main() {
+    var keep = Vector<StringView>.create();
+    Async.run(go(mut keep));
+    let fresh = String.from("FRESH FRESH FRESH FRESH FRESH FRESH FRESH FRESH!")!;
+    Console.writeLine(keep[0]);
+}

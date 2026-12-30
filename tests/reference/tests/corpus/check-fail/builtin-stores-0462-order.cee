@@ -1,0 +1,12 @@
+// ADR 0462 §2.1: loans are not told apart by when a local holds them, so a list that gets a view after a `swap` counts as
+// having it at the `swap` (type-system.md §25.7): `replace` gives the old list as a local of its own.
+fn renew(list: borrow mut Vector<StringView>, v: StringView) -> usize {
+    var old = Vector<StringView>.create();
+    swap(mut list, mut old); // error[N0272]
+    old.push(v)!;
+    return old.length;
+}
+fn main() {
+    var keep = Vector<StringView>.create();
+    let n = renew(mut keep, "text");
+}

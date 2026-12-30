@@ -1,0 +1,35 @@
+// ADR 0462 §2.2: the same out of a parameter.
+struct Three<region r> {
+    out: borrow mut(r) Vector<StringView<r>>;
+    f: borrow mut(r) fn();
+    text: StringView<r>;
+}
+struct X<region r> {
+    a: Vector<StringView<r>>;
+    b: i32;
+    c: Vector<StringView<r>>;
+}
+fn join(t: Three) {
+    t.out.push(t.text)!;
+    t.f();
+}
+struct Has<region r> {
+    n: i32;
+    opt: (borrow mut(r) Vector<StringView<r>>)?;
+}
+fn go<region r>(x: borrow mut Has<r>, v: StringView<r>) {
+    let taken = x.opt.take();
+    let f = () => { x.n += 1; };
+    if (taken.isSome()) {
+        join(Three { out: taken!, f: f, text: v });
+    }
+}
+fn main() {
+    var keep = Vector<StringView>.create();
+    if (true) {
+        let t = String.from("a local's text, long enough")!;
+        var h = Has { n: 0, opt: Some(borrow mut keep) };
+        go(mut h, t.view());
+    } // error[N0243]
+    Console.writeLine(keep[0]);
+}

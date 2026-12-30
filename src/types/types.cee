@@ -156,6 +156,18 @@ struct InterfaceBound {
     arguments: Range; // types, in TypeTable.lists
 }
 
+/// TypeTable.madeOf for text views, and within it for scalars, which lend nothing.
+fn madeOfText() -> u32 => 0xFFFFFFFD;
+fn madeOfScalars() -> u32 => 0xFFFFFFFC;
+
+/// What a value with a part made of `a` and one made of `b` is made of.
+fn joinMadeOf(a: u32, b: u32) -> u32 {
+    if (a == madeOfScalars() || a == b) {
+        return b;
+    }
+    return if (b == madeOfScalars()) a else 0xFFFFFFFF;
+}
+
 /// A type parameter's bounds and marker bounds.
 struct TypeParameterInfo {
     bounds: Vector<u32>; // TypeTable.bounds
@@ -600,6 +612,110 @@ struct TypeTable {
             if (found != 0xFFFFFFFF) {
                 return found;
             }
+        }
+        return 0xFFFFFFFF;
+    }
+
+    /// Is it certain that nothing is stored through a value of this type, for every loan in it is that of a view: of a
+    /// `StringView`, or of a shared slice or reference to such values? Not for a mutable reference, a `StableVector`
+    /// (its `push` takes `borrow this`), a type parameter, or anything else that is not looked into.
+    fn holdsOnlyViews(borrow this, id: u32, depth: u32) -> bool {
+        if (id == 0xFFFFFFFF || (id != this.error && !this.isScoped(id) && !this.mentionsParameterOutsideDyn(id))) {
+            return true; // it can hold no loan
+        }
+        if (depth > 8 || id == this.error) {
+            return false;
+        }
+        let t = this.types[id as usize];
+        if (isKind(t.kind, TypeKind.Reference)) {
+            if (t.mutableReference) {
+                return false;
+            }
+            if (this.isStringView(id)) {
+                return true;
+            }
+            // Of an implementation or a closure, its type does not say what it holds or stores.
+            let kind = this.types[t.pointee as usize].kind;
+            if (isKind(kind, TypeKind.Dyn) || isKind(kind, TypeKind.Function) || isKind(kind, TypeKind.Closure)) {
+                return false;
+            }
+            return this.holdsOnlyViews(
+                if (this.isSlice(id)) this.types[t.pointee as usize].element else t.pointee,
+                depth + 1,
+            );
+        }
+        if (isKind(t.kind, TypeKind.Array)) {
+            return this.holdsOnlyViews(t.element, depth + 1);
+        }
+        if (isKind(t.kind, TypeKind.Vector)) {
+            return this.holdsOnlyViews(this.types[t.pointee as usize].element, depth + 1);
+        }
+        if (t.structDef != 0xFFFFFFFF) {
+            let fields = borrow this.structs[t.structDef as usize].fields;
+            for (f in fields.view()) {
+                if (!this.holdsOnlyViews(this.fields[f as usize].typ, depth + 1)) {
+                    return false;
+                }
+            }
+            return fields.length > 0;
+        }
+        if (t.enumDef != 0xFFFFFFFF) {
+            for (v in this.enums[t.enumDef as usize].variants.view()) {
+                for (f in this.variants[v as usize].payload.view()) {
+                    if (!this.holdsOnlyViews(this.fields[f as usize].typ, depth + 1)) {
+                        return false;
+                    }
+                }
+            }
+            return true;
+        }
+        return false;
+    }
+
+    /// What a value of this type is made of, where that shows that it cannot borrow from storage made of the same: `text`
+    /// for `StringView`s, and for structs, enums, arrays and lists of nothing but them and scalars that are no bytes.
+    /// Otherwise none: for a struct with a `drop`, which may own text by an address, and for a type parameter, since a
+    /// `T` may own text and view another's.
+    fn madeOf(borrow this, id: u32) -> u32 {
+        let found = this.madeOfWithin(id, 0);
+        return if (found == madeOfScalars()) 0xFFFFFFFF else found;
+    }
+
+    fn madeOfWithin(borrow this, id: u32, depth: u32) -> u32 {
+        if (id == 0xFFFFFFFF || id == this.error || depth > 8) {
+            return 0xFFFFFFFF;
+        }
+        let t = this.types[id as usize];
+        if (this.isStringView(id)) {
+            return madeOfText();
+        }
+        if (isKind(t.kind, TypeKind.Bool) || isKind(t.kind, TypeKind.Float) ||
+            (isKind(t.kind, TypeKind.Integer) && t.bits != 8)) {
+            return madeOfScalars();
+        }
+        if (isKind(t.kind, TypeKind.Array)) {
+            return this.madeOfWithin(t.element, depth + 1);
+        }
+        if (isKind(t.kind, TypeKind.Vector)) {
+            return this.madeOfWithin(this.types[t.pointee as usize].element, depth + 1);
+        }
+        var all = madeOfScalars();
+        if (t.structDef != 0xFFFFFFFF) {
+            if (this.structs[t.structDef as usize].dropFunction != 0xFFFFFFFF) {
+                return 0xFFFFFFFF;
+            }
+            for (f in this.structs[t.structDef as usize].fields.view()) {
+                all = joinMadeOf(all, this.madeOfWithin(this.fields[f as usize].typ, depth + 1));
+            }
+            return all;
+        }
+        if (t.enumDef != 0xFFFFFFFF) {
+            for (v in this.enums[t.enumDef as usize].variants.view()) {
+                for (f in this.variants[v as usize].payload.view()) {
+                    all = joinMadeOf(all, this.madeOfWithin(this.fields[f as usize].typ, depth + 1));
+                }
+            }
+            return all;
         }
         return 0xFFFFFFFF;
     }

@@ -3513,7 +3513,10 @@ parameter without `static`. A function's **flows** are then:
   (next), the result flows from `j` too. The checker keeps one loan set for what a reference refers to, so the old
   value that `fn put(borrow mut this, key: K, value: V) -> V?` takes out of a map holds what `key` put in;
 - **parameter `i` ← parameter `j`**, for `i` of type `borrow mut T` whose `T` shares a flow name
-  with `j`: the callee may store `j`'s loans into what `i` refers to. A `borrow mut dyn I` is such a parameter
+  with `j`: the callee may store `j`'s loans into what `i` refers to. A `SliceMut<T>` is such a parameter too, for what
+  the built-ins `fill`, `copyFrom`, `swap`, `replace`, `extend` and `resize` store in it, and a call of a function with
+  such a parameter (ADR 0462 §2.1): `fn fillAll<T: Copy>(d: SliceMut<T>, v: T) { d.fill(v); }`. An assignment to an
+  element (`d[0] = v`) and a `push` into one are N0272 there whatever the signature says. A `borrow mut dyn I` is such a parameter
   whatever `I` is: its referent may be a scoped implementation (§37.2).
   A flow that only a bound gives (`it: borrow mut I` into `out: borrow mut Vector<T>` under `I: Stream<T>`: the two
   share `T` through the bound alone) is a **deep flow** when `j` is a reference that is not a view (ADR 0131): the
@@ -3557,9 +3560,20 @@ With one loan set per value:
    refers to, so a local it is stored into is not what `p` refers to. So a closure's body may keep a view of a
    capture in a vector of its own (`views.push(text.view())`, its environment being the `borrow mut` parameter);
    storing that view into the environment, into another capture, or into either through a local, is N0272.
-3. `push`, `insert` and `append` write their argument through their receiver (rule 2).
-4. At a call, an argument that flows into a `borrow mut` parameter adds its loans to what that
-   argument refers to.
+3. **A built-in that writes stores what it is given through its receiver** (rule 2, ADR 0462 §2.1): `push`, `insert`,
+   `append`, `resize` and `fill` their argument; `extend` and `copyFrom` what the slice they are given holds, not the
+   loan of the slice itself; `swap` what each place holds, into the other; and `replace`, with `o.take()` and the other
+   ways to take a value out of its place, the new value into the place, its result carrying what the place held.
+   It writes the place its receiver names and nothing beyond, so `old.push(v)` for an `old` taken out of `p.list` is no
+   store into `p`. (For `push`, `insert` and `append` that holds where the local of the collection holds nothing but
+   views; where it also holds a `borrow mut`, a `SliceMut`, a `StableVector` or a value of a type parameter's type, the
+   store counts for all that these refer to.) A value that is made of nothing but text views and scalars wider than a byte,
+   in structs without a `drop`, enums, arrays or lists, brings no loan of storage made of the same, which owns no text that it
+   could be a view of. So `keep.extend(s)` does not
+   borrow the list that `s` is a slice of, whichever that is. `push`, `insert` and `append` do not use this. Which local holds what is not told apart by time: a list that gets a
+   view after a `swap` with it counts as having it at the `swap`.
+4. At a call, an argument that flows into a `borrow mut` parameter, or into a `SliceMut` one, adds its loans to what
+   that argument refers to.
    A value carries loans only if its type can hold one (a scoped type, or rule 5's): a `bool` or a `usize` read
    through a reference, `entry.flag`, is a copy that lends nothing wherever it is written, so
    `return Lease { owner: owner, flag: entry.flag };` borrows from `owner` alone, as it does when the field is read

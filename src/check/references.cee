@@ -986,12 +986,13 @@ fn resolveFlows(c: borrow mut Checker, f: u32, function: u32, owner: u32) -> Res
         // What a `borrow mut dyn I` refers to may be a scoped implementation, which is a `dyn` value only behind a
         // reference (§37.2): a method may store a loan in it, as in any other referent that may hold one.
         let pointeeType = c.types.info(t).pointee;
-        if (!mayHoldLoans(c, pointeeType) && !c.types.isDyn(pointeeType)) {
+        if (!mayHoldLoans(c, pointeeType) && !c.types.isDyn(pointeeType) && !isSliceOfLoans(c, t)) {
             continue;
         }
         var target = Vector<u64>.create();
         var targetWritten: usize = 0;
-        if (i < receiverOffset) {
+        // A `SliceMut<…>` is not written as a reference: its names are its type's.
+        if (i < receiverOffset || c.types.isSlice(t)) {
             for (n in c.flowNames[i].view()) {
                 target.push(n)?;
             }
@@ -1230,7 +1231,7 @@ fn missingDeclaredFlows(c: borrow mut Checker, f: u32, function: u32, add: bool)
             continue;
         }
         let pointee = c.types.info(t).pointee;
-        if (!mayHoldLoans(c, pointee) && !c.types.isDyn(pointee)) {
+        if (!mayHoldLoans(c, pointee) && !c.types.isDyn(pointee) && !isSliceOfLoans(c, t)) {
             continue;
         }
         let plain = flow & (deepFlowBit() ^ 0xFFFFFFFFFFFFFFFF);
@@ -1253,6 +1254,16 @@ fn missingDeclaredFlows(c: borrow mut Checker, f: u32, function: u32, add: bool)
         }
     }
     return Ok(missing);
+}
+
+/// Is `t` a slice whose elements can hold a loan? Its pointee is the unsized `[T]`, which is asked by its element.
+fn isSliceOfLoans(c: borrow Checker, t: u32) -> bool {
+    let pointee = c.types.info(t).pointee;
+    if (!c.types.isSlice(t) || pointee == none()) {
+        return false;
+    }
+    let element = c.types.info(pointee).element;
+    return element != none() && mayHoldLoans(c, element);
 }
 
 fn inheritFlows(c: borrow mut Checker, f: u32, function: u32) -> Result<void, AllocError> {

@@ -1,0 +1,14 @@
+// ADR 0462 §2.2: what a `dyn` method gives out is stored through.
+interface Src { fn out(borrow mut this) -> borrow mut Vector<StringView>; }
+struct Log<region r> { items: Vector<StringView<r>>; }
+impl<region r> Src for Log<r> { fn out(borrow mut this) -> borrow mut Vector<StringView> => borrow mut this.items; }
+fn go(d: borrow mut dyn Src, v: StringView) { d.out().push(v)!; } // error[N0272]
+fn main() {
+    var keep = Log { items: Vector<StringView>.create() };
+    if (true) {
+        let t = String.from("a local text, long enough to be on the heap")!;
+        go(mut keep, t.view());
+    }
+    let fresh = String.from("FRESH FRESH FRESH FRESH FRESH FRESH FRESH FRESH!")!;
+    Console.writeLine(keep.items[0]);
+}

@@ -300,6 +300,9 @@ sound iterator, `for`, collect, callbacks, a with-resource function under `T: Se
 
 ## 10. Known not to be covered by 0.42.1 and 0.43.0
 
+(2026-12-30: ADR 0462 §2.1 closes 1 and 2, after 0.95.136. 3 is open, and so is a fourth family, ADR 0462 §1.3: ADR 0464,
+proposed.)
+
 The third review found three more families of programs without `unsafe` that pass `check` and read freed memory.
 None needs a type parameter, an interface or a closure: they are in plain code, 0.42.0 accepts them too, and
 0.42.1 was released without their fix so that the fix above was not held back. 0.42.2 follows with it.

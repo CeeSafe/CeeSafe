@@ -1,0 +1,1432 @@
+// What each function stores, worked out from its body (ADR 0464 §2.1), as a prototype (§3 step 1): it reports nothing,
+// and `--dump-stores` prints it. For each function, what its locals may hold is kept as a set of atoms: loans of the
+// function's own locals, and, for what comes from a parameter, only which kind of thing it is. The sets only grow, over
+// the statements of a function and over the calls between functions, until nothing changes.
+
+/// The kinds of an atom of parameter p.
+fn storeOuter() -> u32 => 0;       // the parameter's own reference, which can be written through
+fn storeOuterShared() -> u32 => 1; // a shared borrow of what the parameter's reference refers to
+fn storeViews() -> u32 => 2;       // a view that the parameter holds
+fn storeHandles() -> u32 => 3;     // a handle that the parameter holds: a `borrow mut`, a `SliceMut`, a lent StableVector
+fn storeLends() -> u32 => 4;       // a view of what a handle in the parameter refers to
+fn storeKinds() -> u32 => 5;
+fn storeResult() -> u32 => 7; // as a target: the function's result
+
+/// Of the memory behind a parameter: what its own reference refers to, what its views do, and what its handles do.
+fn memoryOuter() -> u32 => 0;
+fn memoryViews() -> u32 => 1;
+fn memoryHandles() -> u32 => 2;
+fn memoryKinds() -> u32 => 3;
+
+/// A store: `kind` of parameter `from` goes through `into` of parameter `to`, or into the result.
+fn storeEffect(into: u32, to: u32, kind: u32, from: u32) -> u64 =>
+    ((into as u64) << 48) | ((to as u64) << 32) | ((kind as u64) << 16) | (from as u64);
+
+fn effectInto(e: u64) -> u32 => truncate<u32>((e >> 48) & 0xFFFF);
+fn effectTo(e: u64) -> u32 => truncate<u32>((e >> 32) & 0xFFFF);
+fn effectKind(e: u64) -> u32 => truncate<u32>((e >> 16) & 0xFFFF);
+fn effectFrom(e: u64) -> u32 => truncate<u32>(e & 0xFFFF);
+
+/// A set of atoms, as bits.
+struct AtomSet {
+    words: Vector<u64>;
+
+    fn create(count: usize) -> Result<AtomSet, AllocError> {
+        var words = Vector<u64>.create();
+        for (k in 0..((count + 63) / 64)) {
+            words.push(0)?;
+        }
+        return Ok(AtomSet { words: words });
+    }
+
+    fn has(borrow this, atom: u32) -> bool => ((this.words[(atom / 64) as usize] >> (atom % 64)) & 1) == 1;
+
+    fn add(borrow mut this, atom: u32) -> bool {
+        let bit = 1u64 << (atom % 64);
+        let word = (atom / 64) as usize;
+        if ((this.words[word] & bit) != 0) {
+            return false;
+        }
+        this.words[word] = this.words[word] | bit;
+        return true;
+    }
+
+    fn addAll(borrow mut this, other: borrow AtomSet) -> bool {
+        var changed = false;
+        for (k in 0..this.words.length) {
+            let joined = this.words[k] | other.words[k];
+            if (joined != this.words[k]) {
+                this.words[k] = joined;
+                changed = true;
+            }
+        }
+        return changed;
+    }
+
+    fn members(borrow this) -> Result<Vector<u32>, AllocError> {
+        var out = Vector<u32>.create();
+        for (k in 0..this.words.length) {
+            var word = this.words[k];
+            var bit: u32 = 0;
+            while (word != 0) {
+                if ((word & 1) == 1) {
+                    out.push(truncate<u32>(k * 64) + bit)?;
+                }
+                word = word >> 1;
+                bit += 1;
+            }
+        }
+        return Ok(out);
+    }
+}
+
+/// A store into a local that a call made: for `--dump-stores`.
+struct CallStore {
+    function: u32; // NirProgram.functions
+    into: u32;     // a local
+    from: u32;     // a local
+    callee: u32;   // a HIR function
+}
+
+struct Stores {
+    summaries: Vector<Vector<u64>>; // by HIR function
+    nirOf: Vector<u32>;             // by HIR function: its NIR function, if it is looked at (looksInside), or none
+    reaches: Vector<u8>;            // by type: 0 unknown, 1 no, 2 yes (reachesStore)
+    holds: Vector<u8>;              // by type: 0 unknown, else 1 | 2 (a view) | 4 (a handle)
+    calls: Vector<CallStore>;
+    values: Vector<u64>; // (function << 32) | HIR function: taken as a value though it stores
+    looked: Vector<u32>; // NirProgram.functions: those looked at
+    rounds: u32;
+}
+
+/// One function while it is looked at.
+struct StoreBody {
+    function: u32;
+    parameterCount: u32;
+    localCount: u32;
+    atoms: usize;
+    held: Vector<AtomSet>; // by local, then by parameter and memory kind (memoryOf)
+    through: Vector<bool>; // by parameter: does it hold a handle that a loan can be stored through (reachesStore)?
+    changed: bool;
+}
+
+fn parameterAtom(p: u32, kind: u32) -> u32 => p * storeKinds() + kind;
+fn localAtom(b: borrow StoreBody, local: u32, mutable: bool) -> u32 =>
+    b.parameterCount * storeKinds() + local * 2 + (if (mutable) 1u32 else 0u32);
+fn memoryOf(b: borrow StoreBody, p: u32, memory: u32) -> usize => (b.localCount + p * memoryKinds() + memory) as usize;
+fn isParameterAtom(b: borrow StoreBody, atom: u32) -> bool => atom < b.parameterCount * storeKinds();
+fn atomLocal(b: borrow StoreBody, atom: u32) -> u32 => (atom - b.parameterCount * storeKinds()) / 2;
+fn atomIsMutable(b: borrow StoreBody, atom: u32) -> bool => ((atom - b.parameterCount * storeKinds()) % 2) == 1;
+
+// ---- What a type can hold ----
+
+fn changesThroughShared(c: borrow Checker, typ: u32) -> Result<bool, AllocError> {
+    var path = Vector<u32>.create();
+    return c.types.reachesSharedChange(typ, mut path);
+}
+
+/// What a value of the type holds itself, not behind a reference: 2 a view, 4 a handle.
+fn heldKinds(c: borrow Checker, s: borrow mut Stores, typ: u32) -> Result<u8, AllocError> {
+    if (typ == none()) {
+        return Ok(0);
+    }
+    while (s.holds.length < c.types.types.length) {
+        s.holds.push(0)?;
+    }
+    if (s.holds[typ as usize] != 0) {
+        return Ok(s.holds[typ as usize]);
+    }
+    s.holds[typ as usize] = 1; // a recursive type adds nothing
+    var kinds: u8 = 1;
+    let t = c.types.info(typ);
+    match (t.kind) {
+        TypeKind.Reference => {
+            if (t.mutableReference) {
+                kinds = 5;
+            } else if (t.pointee != none() && (c.types.isDyn(t.pointee) || changesThroughShared(c, t.pointee)?)) {
+                kinds = 7;
+            } else {
+                kinds = 3;
+            }
+        }
+        TypeKind.TypeParameter => { kinds = if (mayHoldLoans(c, typ)) 7 else 1; }
+        TypeKind.Closure => { kinds = 7; }
+        TypeKind.Dyn => { kinds = 7; }
+        TypeKind.Struct => {
+            for (k in 0..c.types.structs[t.structDef as usize].fields.length) {
+                let field = c.types.structs[t.structDef as usize].fields[k];
+                kinds = kinds | heldKinds(c, s, c.types.fields[field as usize].typ)?;
+            }
+            for (k in 0..c.types.structs[t.structDef as usize].typeArguments.count) {
+                // A type may hide what it holds behind a raw pointer, as lib/core's collections do.
+                kinds = kinds | heldKinds(
+                    c,
+                    s,
+                    c.types.listAt(c.types.structs[t.structDef as usize].typeArguments, k),
+                )?;
+            }
+        }
+        TypeKind.Enum => {
+            for (v in 0..c.types.enums[t.enumDef as usize].variants.length) {
+                let variant = c.types.enums[t.enumDef as usize].variants[v];
+                for (k in 0..c.types.variants[variant as usize].payload.length) {
+                    let field = c.types.variants[variant as usize].payload[k];
+                    kinds = kinds | heldKinds(c, s, c.types.fields[field as usize].typ)?;
+                }
+            }
+        }
+        TypeKind.Box => { kinds = heldKinds(c, s, t.pointee)? | 1; }
+        TypeKind.Vector => { kinds = heldKinds(c, s, c.types.containerElement(typ))? | 1; }
+        TypeKind.StableVector => { kinds = heldKinds(c, s, c.types.containerElement(typ))? | 1; }
+        TypeKind.SlotMap => { kinds = heldKinds(c, s, t.element)? | 1; }
+        TypeKind.Array => { kinds = heldKinds(c, s, t.element)? | 1; }
+        TypeKind.Region => { kinds = 3; }
+        _ => {}
+    }
+    if (kinds == 1 && mayHoldLoans(c, typ)) {
+        kinds = 7; // it says that it holds loans, and not where
+    }
+    s.holds[typ as usize] = kinds;
+    return Ok(kinds);
+}
+
+/// What a value of the type holds, behind its references too.
+fn reachedKinds(
+    c: borrow Checker,
+    s: borrow mut Stores,
+    typ: u32,
+    seen: borrow mut Vector<u32>,
+) -> Result<u8, AllocError> {
+    if (typ == none() || containsU32(seen, typ)) {
+        return Ok(1);
+    }
+    seen.push(typ)?;
+    var kinds = heldKinds(c, s, typ)?;
+    var parts = Vector<u32>.create();
+    var open = false;
+    storageParts(c, typ, mut parts, mut open)?;
+    for (p in parts.view()) {
+        if (c.types.is(p, TypeKind.Reference)) {
+            let pointee = c.types.info(p).pointee;
+            if (pointee != none()) {
+                let element = c.types.info(pointee).element;
+                kinds = kinds | reachedKinds(c, s, if (c.types.isUnsized(pointee) &&
+                    element != none()) element else pointee, seen)?;
+            }
+        }
+    }
+    return Ok(kinds);
+}
+
+/// The types a value stores in itself: its fields, elements and what its boxes own; not what its references refer to.
+/// `open`: a part of it is not known by its type.
+fn storageParts(
+    c: borrow Checker,
+    typ: u32,
+    out: borrow mut Vector<u32>,
+    open: borrow mut bool,
+) -> Result<void, AllocError> {
+    if (typ == none() || containsU32(out, typ)) {
+        return Ok();
+    }
+    out.push(typ)?;
+    let t = c.types.info(typ);
+    match (t.kind) {
+        TypeKind.Struct => {
+            if (c.types.structs[t.structDef as usize].isInteriorMutable) {
+                *open = true;
+            }
+            for (k in 0..c.types.structs[t.structDef as usize].fields.length) {
+                let field = c.types.structs[t.structDef as usize].fields[k];
+                storageParts(c, c.types.fields[field as usize].typ, out, open)?;
+            }
+        }
+        TypeKind.Enum => {
+            for (v in 0..c.types.enums[t.enumDef as usize].variants.length) {
+                let variant = c.types.enums[t.enumDef as usize].variants[v];
+                for (k in 0..c.types.variants[variant as usize].payload.length) {
+                    let field = c.types.variants[variant as usize].payload[k];
+                    storageParts(c, c.types.fields[field as usize].typ, out, open)?;
+                }
+            }
+        }
+        TypeKind.Box => { storageParts(c, t.pointee, out, open)?; }
+        TypeKind.Vector => { storageParts(c, c.types.containerElement(typ), out, open)?; }
+        TypeKind.StableVector => { storageParts(c, c.types.containerElement(typ), out, open)?; }
+        TypeKind.SlotMap => { storageParts(c, t.element, out, open)?; }
+        TypeKind.Array => { storageParts(c, t.element, out, open)?; }
+        TypeKind.RawPointer => { *open = true; }
+        TypeKind.TypeParameter => { *open = true; }
+        TypeKind.Dyn => { *open = true; }
+        TypeKind.Closure => { *open = true; }
+        TypeKind.Region => { *open = true; }
+        TypeKind.Resource => { *open = true; }
+        TypeKind.Thread => { *open = true; }
+        _ => {}
+    }
+    return Ok();
+}
+
+/// Bytes, by whatever name: text, and what text is made of.
+fn isByteStorage(c: borrow Checker, typ: u32) -> bool {
+    let t = c.types.info(typ);
+    return t.isStr || (c.types.is(typ, TypeKind.Integer) && t.bits == 8);
+}
+
+/// Can a value of type `into` hold a loan of something of type `from`, or of a part of it?
+fn loanFits(c: borrow Checker, into: u32, from: u32, mutable: bool) -> Result<bool, AllocError> {
+    var holders = Vector<u32>.create();
+    var openInto = false;
+    storageParts(c, into, mut holders, mut openInto)?;
+    if (openInto && mayHoldLoans(c, into)) {
+        return Ok(true);
+    }
+    var parts = Vector<u32>.create();
+    var open = false;
+    storageParts(c, from, mut parts, mut open)?;
+    for (h in holders.view()) {
+        if (!c.types.is(h, TypeKind.Reference)) {
+            continue;
+        }
+        let r = c.types.info(h);
+        if (c.types.isClosure(h)) {
+            return Ok(true); // what it captures is not in its type, and a `borrow fn` is lent as a `borrow mut fn`
+        }
+        if (r.mutableReference && !mutable && !changesThroughShared(c, from)?) {
+            continue;
+        }
+        if (open || r.pointee == none() || c.types.isDyn(r.pointee) || c.types.is(r.pointee, TypeKind.TypeParameter)) {
+            return Ok(true);
+        }
+        let element = c.types.info(r.pointee).element;
+        let unsized = c.types.isUnsized(r.pointee) && element != none();
+        for (p in parts.view()) {
+            if (p == r.pointee || (unsized && p == element) || (isByteStorage(
+                c,
+                if (unsized) element else r.pointee,
+            ) && isByteStorage(c, p))) {
+                return Ok(true);
+            }
+        }
+    }
+    return Ok(false);
+}
+
+// ---- Places and values ----
+
+/// The atoms' memory: what is found behind each.
+fn addContents(b: borrow StoreBody, atoms: borrow AtomSet, out: borrow mut AtomSet) -> Result<void, AllocError> {
+    let every = atoms.members()?;
+    for (atom in every.view()) {
+        if (!isParameterAtom(b, atom)) {
+            out.addAll(b.held[atomLocal(b, atom) as usize]);
+            continue;
+        }
+        let p = atom / storeKinds();
+        let kind = atom % storeKinds();
+        let memory = if (kind == storeOuter() || kind == storeOuterShared()) memoryOuter() else if (kind ==
+            storeViews()) memoryViews() else memoryHandles();
+        out.addAll(b.held[memoryOf(b, p, memory)]);
+    }
+    return Ok();
+}
+
+/// Takes out what a value of type `typ` cannot hold.
+fn keepFitting(
+    c: borrow Checker,
+    n: borrow NirProgram,
+    s: borrow mut Stores,
+    b: borrow StoreBody,
+    typ: u32,
+    atoms: borrow AtomSet,
+) -> Result<AtomSet, AllocError> {
+    var out = AtomSet.create(b.atoms)?;
+    let kinds = heldKinds(c, s, typ)?;
+    let every = atoms.members()?;
+    for (atom in every.view()) {
+        if (isParameterAtom(b, atom)) {
+            let kind = atom % storeKinds();
+            let handle = kind == storeOuter() || kind == storeHandles();
+            if ((handle && (kinds & 4) != 0) || (!handle && (kinds & 2) != 0)) {
+                out.add(atom);
+            }
+        } else {
+            let from = n.functions[b.function as usize].locals[atomLocal(b, atom) as usize].typ;
+            if (mayHoldLoans(c, typ) && loanFits(c, typ, from, atomIsMutable(b, atom))?) {
+                out.add(atom);
+            }
+        }
+    }
+    return Ok(out);
+}
+
+/// Where a place is: the atoms of the references it is reached by, or the local itself (`own`).
+struct PlaceFound {
+    own: bool;
+    local: u32;
+    atoms: AtomSet;
+    typ: u32;
+}
+
+fn findPlace(
+    c: borrow Checker,
+    n: borrow NirProgram,
+    s: borrow mut Stores,
+    b: borrow StoreBody,
+    place: u32,
+) -> Result<PlaceFound, AllocError> {
+    let p = n.places[place as usize];
+    var typ = n.functions[b.function as usize].locals[p.local as usize].typ;
+    var own = true;
+    var atoms = AtomSet.create(b.atoms)?;
+    for (k in 0..p.projections.count) {
+        let projection = n.projections[(p.projections.start + k) as usize];
+        if (isDerefProjectionN(projection)) {
+            if (c.types.is(typ, TypeKind.Reference)) {
+                var next = AtomSet.create(b.atoms)?;
+                if (own) {
+                    next.addAll(b.held[p.local as usize]);
+                    own = false;
+                } else {
+                    addContents(b, atoms, mut next)?;
+                }
+                atoms = keepFitting(c, n, s, b, typ, next)?;
+            } else if (c.types.is(typ, TypeKind.RawPointer)) {
+                own = false;
+                atoms = AtomSet.create(b.atoms)?; // a raw pointer carries no loan (§27.1)
+            }
+        }
+        typ = applyNirProjection(c, typ, projection);
+    }
+    return Ok(PlaceFound { own: own, local: p.local, atoms: atoms, typ: typ });
+}
+
+/// What the value at a place holds.
+fn placeValue(
+    c: borrow Checker,
+    n: borrow NirProgram,
+    s: borrow mut Stores,
+    b: borrow StoreBody,
+    place: u32,
+) -> Result<AtomSet, AllocError> {
+    let found = findPlace(c, n, s, b, place)?;
+    var out = AtomSet.create(b.atoms)?;
+    if (found.typ == none() || !mayHoldLoans(c, found.typ)) {
+        return Ok(out);
+    }
+    if (found.own) {
+        out.addAll(b.held[found.local as usize]);
+    } else {
+        addContents(b, found.atoms, mut out)?;
+    }
+    return keepFitting(c, n, s, b, found.typ, out);
+}
+
+fn operandValue(
+    c: borrow Checker,
+    n: borrow NirProgram,
+    s: borrow mut Stores,
+    b: borrow StoreBody,
+    operand: u32,
+) -> Result<AtomSet, AllocError> {
+    let place = operandPlace(n, operand);
+    return if (place == none()) AtomSet.create(b.atoms) else placeValue(c, n, s, b, place);
+}
+
+/// A borrow of a place: a loan of the local, or what a borrow through the place's references is.
+fn borrowOf(
+    c: borrow Checker,
+    n: borrow NirProgram,
+    s: borrow mut Stores,
+    b: borrow StoreBody,
+    place: u32,
+    mutable: bool,
+) -> Result<AtomSet, AllocError> {
+    let found = findPlace(c, n, s, b, place)?;
+    var out = AtomSet.create(b.atoms)?;
+    if (found.own) {
+        out.add(localAtom(b, found.local, mutable));
+        return Ok(out);
+    }
+    let handle = mutable || (found.typ != none() && changesThroughShared(c, found.typ)?);
+    let reached = found.atoms.members()?;
+    for (atom in reached.view()) {
+        if (handle) {
+            out.add(atom);
+        }
+        if (!mutable) {
+            out.add(sharedAtom(b, atom));
+        }
+    }
+    return Ok(out);
+}
+
+/// What a shared borrow through the atom is.
+fn sharedAtom(b: borrow StoreBody, atom: u32) -> u32 {
+    if (!isParameterAtom(b, atom)) {
+        return localAtom(b, atomLocal(b, atom), false);
+    }
+    let kind = atom % storeKinds();
+    let shared = if (kind == storeOuter()) storeOuterShared() else if (kind == storeHandles()) storeLends() else kind;
+    return parameterAtom(atom / storeKinds(), shared);
+}
+
+// ---- Stores ----
+
+/// Stores `values` through each of `into`. A store into a parameter's memory is an effect of the function.
+fn storeInto(
+    c: borrow Checker,
+    n: borrow NirProgram,
+    s: borrow mut Stores,
+    b: borrow mut StoreBody,
+    into: borrow AtomSet,
+    values: borrow AtomSet,
+    callee: u32,
+) -> Result<void, AllocError> {
+    let from = values.members()?;
+    if (from.length == 0) {
+        return Ok();
+    }
+    let targets = into.members()?;
+    for (atom in targets.view()) {
+        if (isParameterAtom(b, atom)) {
+            let kind = atom % storeKinds();
+            if (kind == storeViews() || kind == storeLends()) {
+                continue; // nothing is written through a view: the handle beside it is what a StableVector's is
+            }
+            let to = atom / storeKinds();
+            let outer = kind == storeOuter() || kind == storeOuterShared();
+            if (outer && !refersToHolder(c, n.functions[b.function as usize].locals[to as usize].typ)) {
+                continue;
+            }
+            if (!outer && !b.through[to as usize]) {
+                continue;
+            }
+            let memory = memoryOf(b, to, if (outer) memoryOuter() else memoryHandles());
+            if (b.held[memory].addAll(values)) {
+                b.changed = true;
+            }
+            for (v in from.view()) {
+                if (isParameterAtom(b, v)) {
+                    let own = v / storeKinds() == to && outer;
+                    let what = v % storeKinds();
+                    if (own && (what == storeViews() || what == storeHandles())) {
+                        continue; // it was there already
+                    }
+                    let target = if (outer) storeOuter() else storeHandles();
+                    noteEffect(n, s, b, storeEffect(target, to, what, v / storeKinds()))?;
+                } else {
+                    noteCallStore(
+                        s,
+                        CallStore { function: b.function, into: to, from: atomLocal(b, v), callee: callee },
+                    )?;
+                }
+            }
+            continue;
+        }
+        let local = atomLocal(b, atom);
+        let typ = n.functions[b.function as usize].locals[local as usize].typ;
+        if (!mayHoldLoans(c, typ)) {
+            continue;
+        }
+        let fitting = keepFitting(c, n, s, b, typ, values)?;
+        if (callee != none()) {
+            let taken = fitting.members()?;
+            for (v in taken.view()) {
+                if (!isParameterAtom(b, v) && !b.held[local as usize].has(v)) {
+                    noteCallStore(
+                        s,
+                        CallStore { function: b.function, into: local, from: atomLocal(b, v), callee: callee },
+                    )?;
+                }
+            }
+        }
+        if (b.held[local as usize].addAll(fitting)) {
+            b.changed = true;
+        }
+    }
+    return Ok();
+}
+
+fn noteCallStore(s: borrow mut Stores, store: CallStore) -> Result<void, AllocError> {
+    for (known in s.calls.view()) {
+        if (known.function == store.function && known.into == store.into && known.from == store.from &&
+            known.callee == store.callee) {
+            return Ok();
+        }
+    }
+    return s.calls.push(store);
+}
+
+fn noteEffect(
+    n: borrow NirProgram,
+    s: borrow mut Stores,
+    b: borrow mut StoreBody,
+    effect: u64,
+) -> Result<void, AllocError> {
+    let function = n.functions[b.function as usize].source as usize;
+    if (!containsU64(s.summaries[function], effect)) {
+        s.summaries[function].push(effect)?;
+        b.changed = true;
+    }
+    return Ok();
+}
+
+/// A value put into a place.
+fn storeAt(
+    c: borrow Checker,
+    n: borrow NirProgram,
+    s: borrow mut Stores,
+    b: borrow mut StoreBody,
+    place: u32,
+    values: borrow AtomSet,
+) -> Result<void, AllocError> {
+    let found = findPlace(c, n, s, b, place)?;
+    if (!found.own) {
+        return storeInto(c, n, s, b, found.atoms, values, none());
+    }
+    if (b.held[found.local as usize].addAll(values)) {
+        b.changed = true;
+    }
+    return Ok();
+}
+
+// ---- Calls ----
+
+/// Everything that is reached from `atoms`: the atoms, what they refer to holds, and so on.
+fn reachedFrom(b: borrow StoreBody, atoms: borrow AtomSet) -> Result<AtomSet, AllocError> {
+    var out = AtomSet.create(b.atoms)?;
+    out.addAll(atoms);
+    var more = true;
+    while (more) {
+        var next = AtomSet.create(b.atoms)?;
+        addContents(b, out, mut next)?;
+        more = out.addAll(next);
+    }
+    return Ok(out);
+}
+
+/// Does what the atom refers to change through it?
+fn isHandleAtom(c: borrow Checker, n: borrow NirProgram, b: borrow StoreBody, atom: u32) -> Result<bool, AllocError> {
+    if (isParameterAtom(b, atom)) {
+        let kind = atom % storeKinds();
+        if (kind == storeOuterShared()) {
+            let typ = n.functions[b.function as usize].locals[(atom / storeKinds()) as usize].typ;
+            let pointee = c.types.info(typ).pointee;
+            return if (pointee == none()) Ok(false) else refersToChange(c, typ);
+        }
+        return Ok(kind == storeOuter() || kind == storeHandles());
+    }
+    if (atomIsMutable(b, atom)) {
+        return Ok(true);
+    }
+    let typ = n.functions[b.function as usize].locals[atomLocal(b, atom) as usize].typ;
+    return if (closureOfType(c, typ) != none()) Ok(true) else changesThroughShared(c, typ);
+}
+
+/// What a value of type `typ` that holds `value` gives to a function, by its type: in `all` everything that is reached from
+/// it, and in `targets` what can be stored through. A `borrow mut` behind a shared borrow is not one (`writable`).
+fn reachByType(
+    c: borrow Checker,
+    n: borrow NirProgram,
+    s: borrow mut Stores,
+    b: borrow StoreBody,
+    value: borrow AtomSet,
+    typ: u32,
+    writable: bool,
+    seen: borrow mut Vector<u32>,
+    all: borrow mut AtomSet,
+    targets: borrow mut AtomSet,
+) -> Result<void, AllocError> {
+    let held = keepFitting(c, n, s, b, typ, value)?;
+    all.addAll(held);
+    let repeated = containsU32(seen, typ);
+    if (!repeated) {
+        seen.push(typ)?;
+    }
+    var parts = Vector<u32>.create();
+    var open = false;
+    storageParts(c, typ, mut parts, mut open)?;
+    if (repeated || (open && mayHoldLoans(c, typ) && !c.types.is(typ, TypeKind.Reference))) {
+        // A type within itself, or one that does not say what it holds: whatever is reached.
+        let rest = reachedFrom(b, held)?;
+        all.addAll(rest);
+        let atoms = rest.members()?;
+        for (atom in atoms.view()) {
+            if (isHandleAtom(c, n, b, atom)?) {
+                targets.add(atom);
+            }
+        }
+        return Ok();
+    }
+    for (p in parts.view()) {
+        if (!c.types.is(p, TypeKind.Reference)) {
+            continue;
+        }
+        let through = keepFitting(c, n, s, b, p, held)?;
+        if (!refersToHolder(c, p) && !c.types.isClosure(p)) {
+            continue;
+        }
+        let r = c.types.info(p);
+        let shared = !r.mutableReference && refersToChange(c, p)?;
+        if ((r.mutableReference && writable) || shared) {
+            targets.addAll(through);
+        }
+        var contents = AtomSet.create(b.atoms)?;
+        addContents(b, through, mut contents)?;
+        if (c.types.isDyn(r.pointee) || c.types.isClosure(p)) {
+            let rest = reachedFrom(b, contents)?;
+            all.addAll(rest);
+            let atoms = rest.members()?;
+            for (atom in atoms.view()) {
+                if (isHandleAtom(c, n, b, atom)?) {
+                    targets.add(atom);
+                }
+            }
+            continue;
+        }
+        let element = c.types.info(r.pointee).element;
+        let inside = if (c.types.isUnsized(r.pointee) && element != none()) element else r.pointee;
+        reachByType(c, n, s, b, contents, inside, writable && r.mutableReference, seen, all, targets)?;
+    }
+    return Ok();
+}
+
+/// What `kind` of a callee's parameter of type `typ` is, for the argument that holds `value` (§2.2). `inside`: `value` is
+/// what the parameter's reference refers to holds. `target`: it is stored through, not stored.
+fn actualOf(
+    c: borrow Checker,
+    n: borrow NirProgram,
+    s: borrow mut Stores,
+    b: borrow StoreBody,
+    value: borrow AtomSet,
+    typ: u32,
+    inside: bool,
+    kind: u32,
+    target: bool,
+) -> Result<AtomSet, AllocError> {
+    var out = AtomSet.create(b.atoms)?;
+    if (kind == storeOuter() || kind == storeOuterShared()) {
+        if (kind == storeOuter()) {
+            out.addAll(value);
+            return Ok(out);
+        }
+        let given = value.members()?;
+        for (atom in given.view()) {
+            out.add(sharedAtom(b, atom));
+        }
+        return Ok(out);
+    }
+    var all = AtomSet.create(b.atoms)?;
+    var targets = AtomSet.create(b.atoms)?;
+    var seen = Vector<u32>.create();
+    if (hasOwnLoan(c, typ)) {
+        var contents = AtomSet.create(b.atoms)?;
+        if (inside) {
+            contents.addAll(value);
+        } else {
+            addContents(b, value, mut contents)?;
+        }
+        let r = c.types.info(typ);
+        if (c.types.isDyn(r.pointee)) {
+            all = reachedFrom(b, contents)?;
+            targets.addAll(all);
+        } else {
+            reachByType(c, n, s, b, contents, r.pointee, r.mutableReference, mut seen, mut all, mut targets)?;
+        }
+    } else {
+        reachByType(c, n, s, b, value, typ, true, mut seen, mut all, mut targets)?;
+    }
+    let within = if (target) targets.members()? else all.members()?;
+    for (atom in within.view()) {
+        let handle = isHandleAtom(c, n, b, atom)?;
+        if (kind == storeHandles() && handle) {
+            out.add(atom);
+        } else if (kind == storeLends() && handle) {
+            out.add(sharedAtom(b, atom));
+        } else if (kind == storeViews() && sharedAtom(b, atom) == atom) {
+            out.add(atom);
+        }
+    }
+    return Ok(out);
+}
+
+/// Is the parameter a reference with a loan of its own: not a view or a slice, whose loan is that of the data?
+fn hasOwnLoan(c: borrow Checker, typ: u32) -> bool =>
+    c.types.is(typ, TypeKind.Reference) && !c.types.isStringView(typ) &&
+        (!c.types.isSlice(typ) || c.types.info(typ).mutableReference);
+
+/// Applies the summary of `callee` to the values of its arguments, and gives what the result holds.
+fn applySummary(
+    c: borrow Checker,
+    n: borrow NirProgram,
+    s: borrow mut Stores,
+    b: borrow mut StoreBody,
+    callee: u32,
+    values: borrow Vector<AtomSet>,
+    onlySelf: bool,
+) -> Result<AtomSet, AllocError> {
+    var result = AtomSet.create(b.atoms)?;
+    for (k in 0..s.summaries[callee as usize].length) {
+        let effect = s.summaries[callee as usize][k];
+        let from = effectFrom(effect);
+        let to = effectTo(effect);
+        if (from as usize >= values.length || (onlySelf && to != from)) {
+            continue;
+        }
+        let what = actualOf(
+            c,
+            n,
+            s,
+            b,
+            values[from as usize],
+            storeParameterType(c, callee, from),
+            false,
+            effectKind(effect),
+            false,
+        )?;
+        if (effectInto(effect) == storeResult()) {
+            result.addAll(what);
+            continue;
+        }
+        if (to as usize >= values.length) {
+            continue;
+        }
+        let target = actualOf(
+            c,
+            n,
+            s,
+            b,
+            values[to as usize],
+            storeParameterType(c, callee, to),
+            false,
+            effectInto(effect),
+            true,
+        )?;
+        storeInto(c, n, s, b, target, what, callee)?;
+    }
+    return Ok(result);
+}
+
+fn storeParameterType(c: borrow Checker, function: u32, p: u32) -> u32 =>
+    c.hir.locals[c.hir.functions[function as usize].parameters[p as usize] as usize].typ;
+
+/// A function whose body is not here: what its signature allows (§25.6).
+fn applySignature(
+    c: borrow Checker,
+    n: borrow NirProgram,
+    s: borrow mut Stores,
+    b: borrow mut StoreBody,
+    callee: u32,
+    values: borrow Vector<AtomSet>,
+) -> Result<AtomSet, AllocError> {
+    var result = AtomSet.create(b.atoms)?;
+    for (k in 0..c.hir.functions[callee as usize].returnSources.length) {
+        let source = c.hir.functions[callee as usize].returnSources[k] as usize;
+        if (source < values.length) {
+            var all = AtomSet.create(b.atoms)?;
+            var unused = AtomSet.create(b.atoms)?;
+            var seen = Vector<u32>.create();
+            let typ = storeParameterType(c, callee, truncate<u32>(source));
+            reachByType(c, n, s, b, values[source], typ, true, mut seen, mut all, mut unused)?;
+            result.addAll(all);
+            let sources = all.members()?;
+            for (atom in sources.view()) {
+                result.add(sharedAtom(b, atom));
+            }
+        }
+    }
+    for (k in 0..c.hir.functions[callee as usize].mutableFlows.length) {
+        let flow = c.hir.functions[callee as usize].mutableFlows[k];
+        let to = flowTarget(flow) as usize;
+        let from = flowSource(flow) as usize;
+        if (to < values.length && from < values.length) {
+            var what = AtomSet.create(b.atoms)?;
+            var unused = AtomSet.create(b.atoms)?;
+            var seen = Vector<u32>.create();
+            let fromType = storeParameterType(c, callee, truncate<u32>(from));
+            reachByType(c, n, s, b, values[from], fromType, true, mut seen, mut what, mut unused)?;
+            let given = what.members()?;
+            for (atom in given.view()) {
+                what.add(sharedAtom(b, atom));
+            }
+            var into = AtomSet.create(b.atoms)?;
+            var handles = AtomSet.create(b.atoms)?;
+            var seenInto = Vector<u32>.create();
+            let toType = storeParameterType(c, callee, truncate<u32>(to));
+            reachByType(c, n, s, b, values[to], toType, true, mut seenInto, mut into, mut handles)?;
+            storeInto(c, n, s, b, handles, what, callee)?;
+        }
+    }
+    return Ok(result);
+}
+
+/// The closure whose environment the type is, or a reference to it, else none.
+fn closureOfType(c: borrow Checker, typ: u32) -> u32 {
+    var t = typ;
+    if (c.types.is(t, TypeKind.Reference) && c.types.info(t).pointee != none()) {
+        t = c.types.info(t).pointee;
+    }
+    let definition = c.types.info(t).structDef;
+    if (definition == none() || !c.types.structs[definition as usize].isClosureEnvironment) {
+        return none();
+    }
+    return c.types.structs[definition as usize].closureFunction;
+}
+
+/// What `function` does with what one parameter, its first, holds, done to `value`: a closure where it is made, a method
+/// where its type becomes a `dyn`, a `drop` where the value ends. `inside`: `value` is what the parameter refers to
+/// holds, and not the reference.
+fn applySelf(
+    c: borrow Checker,
+    n: borrow NirProgram,
+    s: borrow mut Stores,
+    b: borrow mut StoreBody,
+    function: u32,
+    value: borrow AtomSet,
+    inside: bool,
+) -> Result<void, AllocError> {
+    for (k in 0..s.summaries[function as usize].length) {
+        let effect = s.summaries[function as usize][k];
+        if (effectInto(effect) != storeHandles() || effectTo(effect) != 0 || effectFrom(effect) != 0) {
+            continue;
+        }
+        let typ = storeParameterType(c, function, 0);
+        let target = actualOf(c, n, s, b, value, typ, inside, storeHandles(), true)?;
+        let what = actualOf(c, n, s, b, value, typ, inside, effectKind(effect), false)?;
+        storeInto(c, n, s, b, target, what, function)?;
+    }
+    return Ok();
+}
+
+/// The `drop`s that run when a value of the type ends, or is written over behind a mutable reference in it.
+fn dropsOf(
+    c: borrow Checker,
+    typ: u32,
+    seen: borrow mut Vector<u32>,
+    out: borrow mut Vector<u32>,
+) -> Result<void, AllocError> {
+    if (typ == none()) {
+        return Ok();
+    }
+    var parts = Vector<u32>.create();
+    var open = false;
+    storageParts(c, typ, mut parts, mut open)?;
+    for (p in parts.view()) {
+        if (containsU32(seen, p)) {
+            continue;
+        }
+        seen.push(p)?;
+        let t = c.types.info(p);
+        if (c.types.is(p, TypeKind.Struct)) {
+            let drop = c.types.structs[t.structDef as usize].dropFunction;
+            if (drop != none() && !containsU32(out, drop)) {
+                out.push(drop)?;
+            }
+        } else if (c.types.is(p, TypeKind.Reference) && t.mutableReference) {
+            dropsOf(c, t.pointee, seen, out)?;
+        }
+    }
+    return Ok();
+}
+
+// ---- A function ----
+
+fn rvalueAtoms(
+    c: borrow Checker,
+    n: borrow NirProgram,
+    s: borrow mut Stores,
+    b: borrow mut StoreBody,
+    value: u32,
+) -> Result<AtomSet, AllocError> {
+    var out = AtomSet.create(b.atoms)?;
+    match (n.rvalues[value as usize]) {
+        NirRvalue.Ref(mutable, place) => { return borrowOf(c, n, s, b, place, mutable); }
+        NirRvalue.Slice(mutable, base, _, _) => { return borrowOf(c, n, s, b, base, mutable); }
+        NirRvalue.Call(callee, arguments) => {
+            var values = Vector<AtomSet>.create();
+            for (k in 0..arguments.count) {
+                values.push(operandValue(c, n, s, b, n.at(arguments, k))?)?;
+            }
+            let known = (callee as usize) < s.nirOf.length && s.nirOf[callee as usize] != none();
+            out = if (known) applySummary(c, n, s, b, callee, values, false)? else applySignature(
+                c,
+                n,
+                s,
+                b,
+                callee,
+                values,
+            )?;
+        }
+        NirRvalue.FunctionAddress(function) => {
+            let key = ((n.functions[b.function as usize].source as u64) << 32) | (function as u64);
+            if (storesUnsaid(c, s, function) && !containsU64(s.values, key)) {
+                s.values.push(key)?;
+            }
+        }
+        NirRvalue.Cast(operand) => {
+            out = operandValue(c, n, s, b, operand)?;
+            // At the coercion to a `dyn`, all that the type's methods for the interface do to one value (§2.4).
+            let to = n.rvalueTypes[value as usize];
+            let from = n.operandTypes[operand as usize];
+            if (c.types.isDynReference(to) && c.types.is(from, TypeKind.Reference)) {
+                let table = dynTableOf(c, c.types.info(from).pointee, c.types.info(to).pointee);
+                if (table != none()) {
+                    let methods = c.dynTables[table as usize].methods;
+                    for (k in 0..methods.count) {
+                        applySelf(c, n, s, b, c.hir.at(methods, k), out, false)?;
+                    }
+                }
+            }
+            return Ok(out); // a `dyn` holds what its value does
+        }
+        NirRvalue.Builtin(function, arguments) => {
+            let effect = builtinLoans(function);
+            if (effect == loansStore() && arguments.count > 0) {
+                let receiver = operandValue(c, n, s, b, n.at(arguments, 0))?;
+                for (k in 1..arguments.count) {
+                    var given = operandValue(c, n, s, b, n.at(arguments, k))?;
+                    if (function == bfVectorExtend() || function == bfSliceCopy()) {
+                        if (!referentMayHoldLoans(c, n.operandTypes[n.at(arguments, k) as usize])) {
+                            continue; // numbers bring no loan
+                        }
+                        var contents = AtomSet.create(b.atoms)?;
+                        addContents(b, given, mut contents)?;
+                        given = contents;
+                    }
+                    storeInto(c, n, s, b, receiver, given, none())?;
+                }
+            } else if (effect == loansExchange() && arguments.count == 2) {
+                let first = operandValue(c, n, s, b, n.at(arguments, 0))?;
+                let second = operandValue(c, n, s, b, n.at(arguments, 1))?;
+                var inFirst = AtomSet.create(b.atoms)?;
+                var inSecond = AtomSet.create(b.atoms)?;
+                addContents(b, first, mut inFirst)?;
+                addContents(b, second, mut inSecond)?;
+                storeInto(c, n, s, b, first, inSecond, none())?;
+                storeInto(c, n, s, b, second, inFirst, none())?;
+            }
+            if (function == bfCallClosure() && arguments.count > 0) {
+                let closure = closureOfType(c, n.operandTypes[n.at(arguments, 0) as usize]);
+                if (closure != none() && s.nirOf[closure as usize] != none()) {
+                    var values = Vector<AtomSet>.create();
+                    for (k in 0..arguments.count) {
+                        values.push(operandValue(c, n, s, b, n.at(arguments, k))?)?;
+                    }
+                    out = applySummary(c, n, s, b, closure, values, false)?;
+                    return keepFitting(c, n, s, b, n.rvalueTypes[value as usize], out);
+                }
+            }
+            for (k in 0..arguments.count) {
+                let given = operandValue(c, n, s, b, n.at(arguments, k))?;
+                out.addAll(given);
+                addContents(b, given, mut out)?;
+            }
+        }
+        _ => {
+            var operands = Vector<u32>.create();
+            rvalueOperands(n, value, mut operands)?;
+            for (o in operands.view()) {
+                let given = operandValue(c, n, s, b, o)?;
+                out.addAll(given);
+            }
+            return Ok(out);
+        }
+    }
+    return keepFitting(c, n, s, b, n.rvalueTypes[value as usize], out);
+}
+
+fn storesOfStatement(
+    c: borrow Checker,
+    n: borrow NirProgram,
+    s: borrow mut Stores,
+    b: borrow mut StoreBody,
+    statement: u32,
+) -> Result<void, AllocError> {
+    match (n.statements[statement as usize]) {
+        NirStatement.Assign(target, value) => {
+            let atoms = rvalueAtoms(c, n, s, b, value)?;
+            storeAt(c, n, s, b, target, atoms)?;
+            // A closure, where it is made: what its body does with its captures.
+            let local = n.places[target as usize].local;
+            let made = match (n.rvalues[value as usize]) {
+                NirRvalue.Aggregate(_) => closureOfType(c, n.functions[b.function as usize].locals[local as usize].typ),
+                _ => none(),
+            };
+            if (made != none() && n.places[target as usize].projections.count == 0) {
+                var held = AtomSet.create(b.atoms)?;
+                held.addAll(b.held[local as usize]);
+                applySelf(c, n, s, b, made, held, true)?;
+            }
+        }
+        NirStatement.Eval(value) => { rvalueAtoms(c, n, s, b, value)?; }
+        NirStatement.Unpack(source, _, targets) => {
+            let atoms = placeValue(c, n, s, b, source)?;
+            for (k in 0..targets.count) {
+                let payload = n.at(targets, k);
+                if (payload == none()) {
+                    continue;
+                }
+                let typ = n.functions[b.function as usize].locals[payload as usize].typ;
+                let fitting = keepFitting(c, n, s, b, typ, atoms)?;
+                if (b.held[payload as usize].addAll(fitting)) {
+                    b.changed = true;
+                }
+            }
+        }
+        _ => {}
+    }
+    return Ok();
+}
+
+/// Looks at a function's body until nothing changes. True if its summary grew.
+fn storesOfFunction(
+    c: borrow Checker,
+    n: borrow NirProgram,
+    s: borrow mut Stores,
+    function: u32,
+) -> Result<bool, AllocError> {
+    let source = n.functions[function as usize].source as usize;
+    let before = s.summaries[source].length;
+    let localCount = truncate<u32>(n.functions[function as usize].locals.length);
+    let parameterCount = n.functions[function as usize].parameterCount;
+    var b = StoreBody {
+        function: function,
+        parameterCount: parameterCount,
+        localCount: localCount,
+        atoms: (parameterCount * storeKinds() + localCount * 2) as usize,
+        held: Vector<AtomSet>.create(),
+        through: Vector<bool>.create(),
+        changed: true,
+    };
+    var any = false;
+    for (k in 0..localCount) {
+        any = any || mayHoldLoans(c, n.functions[function as usize].locals[k as usize].typ);
+    }
+    if (!any) {
+        return Ok(false);
+    }
+    for (k in 0..(localCount + parameterCount * memoryKinds())) {
+        b.held.push(AtomSet.create(b.atoms)?)?;
+    }
+    for (p in 0..parameterCount) {
+        let typ = n.functions[function as usize].locals[p as usize].typ;
+        if (!mayHoldLoans(c, typ)) {
+            b.through.push(false)?;
+            continue;
+        }
+        if (hasOwnLoan(c, typ)) {
+            let kind = if (c.types.info(typ).mutableReference) storeOuter() else storeOuterShared();
+            b.held[p as usize].add(parameterAtom(p, kind));
+        } else {
+            let kinds = heldKinds(c, s, typ)?;
+            if ((kinds & 2) != 0) {
+                b.held[p as usize].add(parameterAtom(p, storeViews()));
+            }
+            if ((kinds & 4) != 0) {
+                b.held[p as usize].add(parameterAtom(p, storeHandles()));
+            }
+        }
+        var seen = Vector<u32>.create();
+        let own = hasOwnLoan(c, typ);
+        let inside = c.types.info(typ).pointee;
+        let within = if (own) reachedKinds(c, s, inside, mut seen)? else reachedKinds(c, s, typ, mut seen)?;
+        for (memory in 0..memoryKinds()) {
+            let at = memoryOf(b, p, memory);
+            if ((within & 2) != 0) {
+                b.held[at].add(parameterAtom(p, storeViews()));
+            }
+            if ((within & 4) != 0) {
+                b.held[at].add(parameterAtom(p, storeHandles()));
+            }
+        }
+        b.through.push(reachesStore(c, s, if (own) inside else typ)?)?;
+    }
+    var drops = Vector<Vector<u32>>.create(); // by local
+    for (k in 0..localCount) {
+        var seen = Vector<u32>.create();
+        var out = Vector<u32>.create();
+        let typ = n.functions[function as usize].locals[k as usize].typ;
+        if (mayHoldLoans(c, typ)) {
+            dropsOf(c, typ, mut seen, mut out)?;
+        }
+        drops.push(out)?;
+    }
+    while (b.changed) {
+        b.changed = false;
+        for (position in 0..n.functions[function as usize].blocks.length) {
+            for (i in 0..n.functions[function as usize].blocks[position].statements.length) {
+                storesOfStatement(c, n, s, mut b, n.functions[function as usize].blocks[position].statements[i])?;
+            }
+            let terminator = n.functions[function as usize].blocks[position].terminator;
+            if (terminator == none()) {
+                continue;
+            }
+            match (n.terminators[terminator as usize]) {
+                NirTerminator.Return(operand) => {
+                    if (operand != none()) {
+                        let given = operandValue(c, n, s, b, operand)?;
+                        let returned = given.members()?;
+                        for (atom in returned.view()) {
+                            if (isParameterAtom(b, atom)) {
+                                let e = storeEffect(storeResult(), 0, atom % storeKinds(), atom / storeKinds());
+                                noteEffect(n, s, mut b, e)?;
+                            }
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+        for (k in 0..localCount) {
+            for (d in 0..drops[k as usize].length) {
+                var held = AtomSet.create(b.atoms)?;
+                held.addAll(b.held[k as usize]);
+                applySelf(c, n, s, mut b, drops[k as usize][d], held, true)?;
+            }
+        }
+    }
+    return Ok(s.summaries[source].length > before);
+}
+
+/// Can what a reference of type `typ` refers to hold a loan? A `dyn` does not say, so it can: a type that holds loans is
+/// lent as one (§37.2).
+fn refersToHolder(c: borrow Checker, typ: u32) -> bool {
+    let pointee = c.types.info(typ).pointee;
+    return referentMayHoldLoans(c, typ) || (pointee != none() && c.types.isDyn(pointee));
+}
+
+/// Does what the reference refers to change through it?
+fn refersToChange(c: borrow Checker, typ: u32) -> Result<bool, AllocError> {
+    let r = c.types.info(typ);
+    return if (r.mutableReference || (r.pointee != none() && c.types.isDyn(r.pointee))) Ok(true)
+        else changesThroughShared(c, r.pointee);
+}
+
+/// Does a value of the type hold a handle of something that can hold a loan? Only through one can a store go that the
+/// signature does not tell.
+fn reachesStore(c: borrow Checker, s: borrow mut Stores, typ: u32) -> Result<bool, AllocError> {
+    if (typ == none()) {
+        return Ok(false);
+    }
+    while (s.reaches.length < c.types.types.length) {
+        s.reaches.push(0)?;
+    }
+    if (s.reaches[typ as usize] != 0) {
+        return Ok(s.reaches[typ as usize] == 2);
+    }
+    s.reaches[typ as usize] = 1;
+    if (!mayHoldLoans(c, typ)) {
+        return Ok(false);
+    }
+    var parts = Vector<u32>.create();
+    var open = false;
+    storageParts(c, typ, mut parts, mut open)?;
+    var found = false;
+    for (p in parts.view()) {
+        if (found || !c.types.is(p, TypeKind.Reference)) {
+            continue;
+        }
+        let r = c.types.info(p);
+        if (r.pointee == none() || !refersToHolder(c, p)) {
+            continue;
+        }
+        found = refersToChange(c, p)? || reachesStore(c, s, r.pointee)?;
+    }
+    if (found) {
+        s.reaches[typ as usize] = 2;
+    }
+    return Ok(found);
+}
+
+/// Can the function store through what a parameter holds? Of any other the signature says all (§25.6).
+fn looksInside(
+    c: borrow Checker,
+    n: borrow NirProgram,
+    s: borrow mut Stores,
+    function: u32,
+) -> Result<bool, AllocError> {
+    if (functionIsGeneric(c, n.functions[function as usize].source)) {
+        return Ok(false);
+    }
+    for (p in 0..n.functions[function as usize].parameterCount) {
+        let typ = n.functions[function as usize].locals[p as usize].typ;
+        let at = if (hasOwnLoan(c, typ)) c.types.info(typ).pointee else typ;
+        if (hasOwnLoan(
+            c,
+            typ,
+        ) && !c.types.info(typ).mutableReference && refersToHolder(c, typ) && refersToChange(c, typ)?) {
+            return Ok(true); // a lent StableVector: a handle that no signature tells of (§2.2)
+        }
+        if (reachesStore(c, s, at)?) {
+            return Ok(true);
+        }
+    }
+    return Ok(false);
+}
+
+/// The summaries of every function that is here (§2.1): a fixed point over the calls.
+fn workOutStores(c: borrow Checker, n: borrow NirProgram) -> Result<Stores, AllocError> {
+    var s = Stores {
+        summaries: Vector<Vector<u64>>.create(),
+        nirOf: Vector<u32>.create(),
+        reaches: Vector<u8>.create(),
+        holds: Vector<u8>.create(),
+        calls: Vector<CallStore>.create(),
+        values: Vector<u64>.create(),
+        looked: Vector<u32>.create(),
+        rounds: 0,
+    };
+    for (k in 0..c.hir.functions.length) {
+        s.summaries.push(Vector<u64>.create())?;
+        s.nirOf.push(none())?;
+    }
+    for (k in 0..n.functions.length) {
+        if (looksInside(c, n, mut s, truncate<u32>(k))?) {
+            s.nirOf[n.functions[k].source as usize] = truncate<u32>(k);
+            s.looked.push(truncate<u32>(k))?;
+        }
+    }
+    var again = true;
+    while (again) {
+        again = false;
+        s.rounds += 1;
+        for (k in 0..s.looked.length) {
+            let function = s.looked[k];
+            if (storesOfFunction(c, n, mut s, function)?) {
+                again = true;
+            }
+        }
+    }
+    return Ok(s);
+}
+
+// ---- Printing ----
+
+fn storeKindName(kind: u32) -> StringView => match (kind) {
+    0 => "itself",
+    1 => "a view of it",
+    2 => "views",
+    3 => "handles",
+    4 => "lends",
+    _ => "?",
+};
+
+fn appendStoreFunction(c: borrow Checker, function: u32, out: borrow mut Vector<u8>) -> Result<void, AllocError> {
+    let owner = c.hir.functions[function as usize].owner;
+    if (owner != none()) {
+        appendBytes(out, c.typeName(owner))?;
+        appendText(out, ".")?;
+    }
+    return appendBytes(out, c.name(c.hir.functions[function as usize].name));
+}
+
+fn appendStoreLocal(
+    c: borrow Checker,
+    n: borrow NirProgram,
+    function: u32,
+    local: u32,
+    out: borrow mut Vector<u8>,
+) -> Result<void, AllocError> {
+    let name = n.functions[function as usize].locals[local as usize].name;
+    return if (name == none()) appendText(out, "a temporary") else appendBytes(out, c.name(name));
+}
+
+/// Does the function store what no caller that has only its type can know of? What a closure does with its captures
+/// alone is known where it is made.
+fn storesUnsaid(c: borrow Checker, s: borrow Stores, function: u32) -> bool {
+    let closure = c.hir.functions[function as usize].closureEnvironment != none(); // else its first parameter is its own
+    for (e in s.summaries[function as usize].view()) {
+        if (effectIsDeclared(c, function, e) || (closure && effectTo(e) == 0 && effectFrom(e) == 0)) {
+            continue;
+        }
+        return true;
+    }
+    return false;
+}
+
+/// Is it what the signature says already: a flow into a `borrow mut` parameter (§25.6)?
+fn effectIsDeclared(c: borrow Checker, function: u32, effect: u64) -> bool {
+    if (effectInto(effect) == storeResult()) {
+        return true;
+    }
+    for (flow in c.hir.functions[function as usize].mutableFlows.view()) {
+        if (flowTarget(flow) == effectTo(effect) && flowSource(flow) == effectFrom(effect)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/// What the signatures do not say, by function, and the stores that calls make into locals. The program's own functions
+/// only, unless `all`.
+fn printStores(
+    c: borrow Checker,
+    n: borrow NirProgram,
+    all: bool,
+    out: borrow mut Vector<u8>,
+) -> Result<void, AllocError> {
+    var s = workOutStores(c, n)?;
+    appendText(out, "looked at ")?;
+    appendDecimal(out, s.looked.length as u64)?;
+    appendText(out, " of ")?;
+    appendDecimal(out, n.functions.length as u64)?;
+    appendText(out, " functions, rounds ")?;
+    appendDecimal(out, s.rounds as u64)?;
+    appendText(out, "\n")?;
+    // What the callers come to hold, which the borrow checker will find by its own loans (§2.2).
+    for (k in 0..n.functions.length) {
+        if (s.nirOf[n.functions[k].source as usize] == none() && !functionIsGeneric(c, n.functions[k].source)) {
+            storesOfFunction(c, n, mut s, truncate<u32>(k))?;
+        }
+    }
+    for (k in 0..n.functions.length) {
+        let function = n.functions[k].source;
+        if (!all && c.hir.functions[function as usize].library) {
+            continue;
+        }
+        for (e in s.summaries[function as usize].view()) {
+            if (effectIsDeclared(c, function, e)) {
+                continue;
+            }
+            let looked = s.nirOf[function as usize] != none();
+            appendText(out, if (looked) "effect " else "refused in ")?;
+            appendStoreFunction(c, function, out)?;
+            appendText(out, ": ")?;
+            appendText(out, storeKindName(effectKind(e)))?;
+            appendText(out, " of ")?;
+            appendStoreLocal(c, n, truncate<u32>(k), effectFrom(e), out)?;
+            appendText(out, " into ")?;
+            appendText(out, storeKindName(effectInto(e)))?;
+            appendText(out, " of ")?;
+            appendStoreLocal(c, n, truncate<u32>(k), effectTo(e), out)?;
+            appendText(out, "\n")?;
+        }
+    }
+    for (call in s.calls.view()) {
+        let function = n.functions[call.function as usize].source;
+        if (!all && c.hir.functions[function as usize].library) {
+            continue;
+        }
+        appendText(out, "store in ")?;
+        appendStoreFunction(c, function, out)?;
+        appendText(out, ": ")?;
+        appendStoreLocal(c, n, call.function, call.into, out)?;
+        appendText(out, " takes a loan of ")?;
+        appendStoreLocal(c, n, call.function, call.from, out)?;
+        if (call.callee != none()) {
+            appendText(out, ", by ")?;
+            appendStoreFunction(c, call.callee, out)?;
+        }
+        appendText(out, "\n")?;
+    }
+    for (v in s.values.view()) {
+        let taken = truncate<u32>(v & 0xFFFFFFFF);
+        appendText(out, "value ")?;
+        appendStoreFunction(c, taken, out)?;
+        appendText(out, " in ")?;
+        appendStoreFunction(c, truncate<u32>(v >> 32), out)?;
+        appendText(out, "\n")?;
+    }
+    return Ok();
+}

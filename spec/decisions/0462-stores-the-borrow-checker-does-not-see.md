@@ -2,7 +2,7 @@
 
 - Status: **Accepted**, 2026-12-29 (the owner: "I accept ADR 0462 with those 4 recommendations", §6). **The plan changed on
   2026-12-30**: §2.1 is built and goes out by itself (§8). §2.2 was built with it, reviewed four times, and taken out again:
-  callers guessed what a function stores, and each review found a hole in the guess. ADR 0464, proposed, takes its place
+  callers guessed what a function stores, and each review found a hole in the guess. ADR 0464, accepted, takes its place
   (the owner: "Go ahead", to a separate §2.1 and a redesign of §2.2 for review). §2.3 comes after that.
 - It closes ADR 0131 §10, open since 0.42.1, and what that ADR's fifth round left open. It is Phase 6b of
   `ASSURANCE_ROADMAP.md`.

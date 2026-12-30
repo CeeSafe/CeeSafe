@@ -1,6 +1,7 @@
 # ADR 0464 — What a function stores, worked out from its body
 
-- Status: **Proposed**, 2026-12-30. Nothing of it is built. §7 has the questions for the owner.
+- Status: **Accepted**, 2026-12-30 (the owner: "I accept ADR 0464 with those 3 recommendations", §7). Its first step
+  (§3), the prototype that refuses nothing, is done and found no hole in the design (§8). Nothing is refused yet.
 - It takes the place of ADR 0462 §2.2, which was built, reviewed four times and not released (§1.2). ADR 0462 §2.1, the
   built-ins, goes on by itself. §2.5 says what becomes of ADR 0462 §2.3, generic code.
 - **It refuses programs that compile today**: those that use freed memory, and some that do not (§5).
@@ -176,3 +177,34 @@ each expectation read again.
    that holds a handle and a view? The second is simpler and refuses sound code.
 3. **Stop as §3 says?** A prototype that decides nothing comes first, and a hole found in the design, not in the code, ends
    it (recommended).
+
+## 8. Step 1: the prototype (2026-12-30)
+
+`src/nir/stores.cee` works the summaries out, and `check --dump-stores` prints them. It refuses nothing. Measured on macOS arm64 against
+0.95.138:
+
+| Programs | Result |
+|---|---|
+| `holes/` (14) | each has an effect, and the store that faults is found at the caller |
+| `sound/` (14) | six have no such store; in the other eight what is stored outlives the place it goes to |
+| the programs of the reviews that 0.95.138 accepts and that fault (194) | the store is found in 192. The other two are another hole (below) |
+| packages (730, of which 649 could be looked at) | no function has an effect that its signature does not tell |
+| `check` of ceesafec | 6 of 9,335 functions are looked at; the cost is not measurable |
+
+The other 79 packages did not check, for reasons that were there before, so nothing is known of them.
+
+What it taught, which §2 does not say or says too narrowly:
+
+- **Only a function with a parameter that holds a handle of something that can hold a loan is looked at.** Of any other the signature
+  says all. The first prototype looked at every function and took 4.5 times as long as the whole check.
+- **A lent `dyn` is a handle**, as a lent `StableVector` is (§2.2): one may be behind it. `fn go(d: borrow dyn Src, v: StringView)`
+  that pushes `v` into `d.out()` is a store of `v` into `d`.
+- **What an argument gives follows the parameter's type.** A list of byte slices leads to nothing that can be written, whatever the
+  slices were made of, and a `borrow mut` behind a shared borrow is not written through. Without that, nearly every method of a type
+  with a `borrow mut dyn` in it seemed to store.
+- **A function or a closure taken as a value** (§2.4) is refused for an effect between two of its parameters too, not only for one
+  within a parameter: `(s, v) => { s.out.push(v)!; }`.
+
+**Found on the way, and not of this design:** `TypeTable.dropReadsLoans` does not look into arrays, so the `drop` of an element may read
+a text that has ended: `var a = [R { v: "s" }]; let t = …; a[0].v = t.view();`. It is so in 0.95.138.
+

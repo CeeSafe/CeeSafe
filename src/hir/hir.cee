@@ -224,6 +224,9 @@ struct HirFunction {
     typeArguments: Range;    // TypeTable.lists
     isClosure: bool;
     writtenIn: u32; // a closure: the function its literal is in, or none
+    /// A closure written inside `cfg` blocks: the conditions that hold where its literal is, as one C `#if` expression
+    /// (`X && !Y`), else empty. Its body is C only where they hold, as the block's own code is (ADR 0080 §3.3).
+    configured: Range;
     closureEnvironment: u32;
     isDynMethod: bool;
     dynSlot: u32;
@@ -579,6 +582,7 @@ struct HirProgram {
             typeArguments: emptyRange(),
             isClosure: false,
             writtenIn: 0xFFFFFFFF,
+            configured: emptyRange(),
             closureEnvironment: none(),
             isDynMethod: false,
             dynSlot: 0,

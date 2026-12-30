@@ -103,12 +103,14 @@ fn emitScopeStruct(e: borrow mut CEmitter, c: borrow Checker, site: u32, result:
 }
 
 /// The child's thunk: runs it, and once it returns records an `Err` as its scope's first error (§40.5).
+/// `configured`: the spawn is in code only some builds compile (ADR 0080 §3.3), where the others never name the thunk.
 fn emitChildThunk(
     e: borrow mut CEmitter,
     c: borrow Checker,
     n: borrow NirProgram,
     site: u32,
     child: u32,
+    configured: bool,
 ) -> Result<void, AllocError> {
     let result = c.hir.functions[child as usize].returnType;
     if (ownsEnvironment(c, child)) {
@@ -135,7 +137,8 @@ fn emitChildThunk(
             e.emit()?;
         }
     }
-    e.t(if (e.split) "static CEE_UNUSED bool " else "static bool ")?; // split: in the header every unit includes
+    // split: in the header every unit includes
+    e.t(if (e.split || configured) "static CEE_UNUSED bool " else "static bool ")?;
     appendAsyncName(c, mut e.buf, "ceeAC_", child)?;
     e.t("(void *frame, ceesafe_scope *scope) {")?;
     e.emit()?;
@@ -644,12 +647,19 @@ fn emitJoinStruct(e: borrow mut CEmitter, c: borrow Checker, n: borrow NirProgra
 
 /// The join's two children run here: each result is kept, the first to return is noted, and the other child is
 /// cancelled when the first returns (race) or when one returns an `Err` (all) (type-system.md §40.4).
-fn emitJoinThunks(e: borrow mut CEmitter, c: borrow Checker, n: borrow NirProgram, r: u32) -> Result<void, AllocError> {
+/// `configured`: the join is in code only some builds compile (ADR 0080 §3.3), where the others never name its thunks.
+fn emitJoinThunks(
+    e: borrow mut CEmitter,
+    c: borrow Checker,
+    n: borrow NirProgram,
+    r: u32,
+    configured: bool,
+) -> Result<void, AllocError> {
     let site = constArgument(n, r, 0);
     let isRace = constArgument(n, r, 1) != 0; // a timeout (2) is a race (ADR 0046)
     for (k in 0..2u32) {
         let child = constArgument(n, r, 2 + 2 * k);
-        e.t(if (e.split) "static CEE_UNUSED bool ceeAJ" else "static bool ceeAJ")?;
+        e.t(if (e.split || configured) "static CEE_UNUSED bool ceeAJ" else "static bool ceeAJ")?;
         e.d(site as u64)?;
         e.t("_")?;
         e.d(k as u64)?;
@@ -985,28 +995,38 @@ fn emitAsyncDeclarations(e: borrow mut CEmitter, c: borrow Checker, n: borrow Ni
         e.emit()?;
     }
     for (f in asyncs.view()) {
+        let inConfigured = c.hir.functions[nirFunctionSource(n, f) as usize].configured.count > 0;
         for (block in n.functions[f as usize].blocks.view()) {
             for (s in block.statements.view()) {
                 let r = statementRvalue(n, s);
                 if (r != none() && builtinOf(n, r) == bfAsyncSpawn()) {
-                    emitChildThunk(e, c, n, constArgument(n, r, 0), constArgument(n, r, 1))?;
+                    emitChildThunk(
+                        e,
+                        c,
+                        n,
+                        constArgument(n, r, 0),
+                        constArgument(n, r, 1),
+                        inConfigured || block.cfg.length > 0,
+                    )?;
                 }
                 if (r != none() && builtinOf(n, r) == bfAsyncJoin()) {
-                    emitJoinThunks(e, c, n, r)?;
+                    emitJoinThunks(e, c, n, r, inConfigured || block.cfg.length > 0)?;
                 }
                 if (r != none() && builtinOf(n, r) == bfAsyncBlocking()) {
-                    emitBlockingThunk(e, c, n, r)?;
+                    emitBlockingThunk(e, c, n, r, inConfigured || block.cfg.length > 0)?;
                 }
             }
         }
     }
     // A task set's children (ADR 0053), started from any function: `trySpawn` needs no await.
     for (f in 0..n.functions.length) {
+        let inConfigured = c.hir.functions[n.functions[f].source as usize].configured.count > 0;
         for (block in n.functions[f].blocks.view()) {
             for (s in block.statements.view()) {
                 let r = statementRvalue(n, s);
                 if (r != none() && builtinOf(n, r) == bfAsyncSetSpawn()) {
-                    emitChildThunk(e, c, n, none(), constArgument(n, r, 0))?;
+                    let configured = inConfigured || block.cfg.length > 0;
+                    emitChildThunk(e, c, n, none(), constArgument(n, r, 0), configured)?;
                 }
             }
         }
@@ -1136,6 +1156,14 @@ fn emitAsyncFunction(
         e.t(")")?;
         e.emit()?;
     }
+    // An async closure written inside `cfg` blocks: its code is C where their conditions hold (emitFunction).
+    let configured = c.hir.textOf(c.hir.functions[source as usize].configured);
+    if (configured.length > 0) {
+        e.line("    (void)cee_frame;")?; // named by nothing in the builds that have no code here
+        e.t("#if ")?;
+        appendCfgTest(mut e.buf, configured)?;
+        e.emitNoCode()?;
+    }
     // One case per suspension point, numbered as emitFlatBody numbers them (block order). A point in a block of
     // `if (cfg("X"))` (ADR 0080 §3.3, ADR 0179) has its label inside that block's `#if`, so its case is under it too.
     if (e.polls.entry) {
@@ -1173,6 +1201,11 @@ fn emitAsyncFunction(
     e.statementStart = nameStart;
     emitFlatBody(e, c, n, sources, f)?;
     e.inAsync = false;
+    if (configured.length > 0) {
+        e.t("#endif")?;
+        e.emitNoCode()?;
+        e.line("    CEE_UNREACHABLE_END();")?; // no build without the conditions resumes it (emitFunction)
+    }
     for (k in 0..truncate<u32>(function.locals.length)) {
         if (!inFrame[k as usize]) {
             continue;
@@ -1838,10 +1871,11 @@ fn emitBlockingThunk(
     c: borrow Checker,
     n: borrow NirProgram,
     r: u32,
+    configured: bool,
 ) -> Result<void, AllocError> {
     let site = constArgument(n, r, 0);
     let body = constArgument(n, r, 1);
-    e.t(if (e.split) "static CEE_UNUSED void *ceeABT_" else "static void *ceeABT_")?;
+    e.t(if (e.split || configured) "static CEE_UNUSED void *ceeABT_" else "static void *ceeABT_")?;
     e.d(site as u64)?;
     e.t("(void *arg) {")?;
     e.emit()?;

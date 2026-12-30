@@ -2431,6 +2431,55 @@ fn main() -> i32 {
 }
 """
 
+# Where the device is (ADR 0463): refused, then allowed; one at a time; the script's positions, one a call, read on
+# another thread than the window's; and another locator once the first is dropped.
+LOCATE = r"""
+fn say(r: Result<Position?, WindowError>) {
+    match (r) {
+        Ok(Some(p)) => {
+            var line = String.create();
+            let _ = line.format("{} {} {} {}", p.latitude, p.longitude, p.accuracy, p.at);
+            Console.writeLine(line.view());
+        }
+        Ok(null) => { Console.writeLine("nothing new"); }
+        Err(WindowError.Resources) => { Console.writeLine("ended"); }
+        Err(_) => { Console.writeLine("another error"); }
+    }
+}
+
+fn failure(r: Result<Locator, WindowError>) {
+    Console.writeLine(match (r) {
+        Ok(_) => "started",
+        Err(WindowError.Resources) => "Resources",
+        Err(_) => "another error",
+    });
+}
+
+fn main() -> i32 {
+    var window = match (Window.open("window_check locate", 40, 30)) {
+        Ok(w) => w,
+        Err(_) => { Console.writeLine("open failed"); return 1; }
+    };
+    failure(Locator.start(mut window, LocateFor.App));
+    let pixels = [0u32; 1200];
+    let _ = window.present(pixels[..], 40, 30);
+    var here = match (Locator.start(mut window, LocateFor.App)) {
+        Ok(l) => l,
+        Err(_) => { Console.writeLine("not started"); return 1; }
+    };
+    failure(Locator.start(mut window, LocateFor.App));
+    say(here.next());
+    let reader = Thread.spawn(move () => {
+        var mine = here;
+        say(mine.next());
+        say(mine.next());
+    })!;
+    let _ = reader.join();
+    failure(Locator.start(mut window, LocateFor.App));
+    return 0;
+}
+"""
+
 
 SHARE = r"""
 fn show(what: StringView, r: Result<void, WindowError>) {
@@ -5728,6 +5777,19 @@ def main():
             problems.append("permission states: expected\n  " + "\n  ".join(want) + "\nand the dump 'state state'" +
                             f"\ngot (status {r.returncode})\n  " + "\n  ".join(r.stdout.splitlines()) +
                             f"\nand the dump {dumped}\n" + r.stderr)
+
+        # Where the device is (ADR 0463).
+        _, locate = build(compiler, LOCATE, work, "window_check_locate")
+        want = ["Resources", "Resources", "24.713552 46.675296 12 1000", "-33.856784 151.215297 2400 2000", "nothing new",
+                "started"]
+        locate_script = os.path.join(work, "locate_script.txt")
+        with open(locate_script, "w", encoding="utf-8") as f:
+            f.write("0:permission:location:blocked;1:permission:location:limited;1:position:24.713552,46.675296,12;"
+                    "1:position:-33.856784,151.215297,2400")
+        r = run([locate], {"CEESAFE_WINDOW_SCRIPT": locate_script}, work)
+        if r.returncode != 0 or r.stdout.splitlines() != want:
+            problems.append("the device's location: expected\n  " + "\n  ".join(want) +
+                            f"\ngot (status {r.returncode})\n  " + "\n  ".join(r.stdout.splitlines()) + "\n" + r.stderr)
 
         # Status items (ADR 0334): scripted, as a program with CEESAFE_WINDOW_SCRIPT has them.
         _, status = build(compiler, STATUS, work, "window_check_status")

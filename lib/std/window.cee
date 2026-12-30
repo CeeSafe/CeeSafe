@@ -119,6 +119,9 @@ extern "C" {
     fn ceesafe_window_can_capture(video: i32) -> i32;
     fn ceesafe_window_haptic(window: *mut void, kind: i32) -> i32;
     fn ceesafe_window_has_haptics(window: *mut void) -> i32;
+    fn ceesafe_locator_start(window: *mut void) -> i64;
+    fn ceesafe_locator_next(handle: i64, position: *mut f64) -> i32;
+    fn ceesafe_locator_stop(handle: i64);
     fn ceesafe_audio_record_start(path: *u8, length: u64) -> i64;
     fn ceesafe_audio_record_level(handle: i64) -> i32;
     fn ceesafe_audio_record_stop(handle: i64, cancel: i32) -> i64;
@@ -2516,13 +2519,16 @@ public enum Permission {
     Photos,
     /// `Contacts.read`.
     Contacts,
+    /// `Locator`. `Limited` is the approximate place only.
+    Location,
 }
 
 /// What the user has allowed of a `Permission` (ADR 0331).
 public enum PermissionState {
     /// Allowed; also where the system gates nothing (Linux, FreeBSD; Android's photos from Android 10).
     Allowed,
-    /// Allowed in part: the photos (iOS 14, Android 14) or the contacts (iOS 18) the user chose.
+    /// Allowed in part: the photos (iOS 14, Android 14) or the contacts (iOS 18) the user chose, or the approximate
+    /// place (iOS 14, Android 12).
     Limited,
     /// Not asked yet: the system will still show its prompt (`Permissions.request`).
     NotAsked,
@@ -2530,7 +2536,7 @@ public enum PermissionState {
     Blocked,
     /// Not the user's to give: parental controls, or the device's management.
     Restricted,
-    /// Turned off for every app on this device (Windows' privacy switches, Android 12's microphone and camera toggles).
+    /// Turned off for every app on this device (Windows' privacy switches; location on iOS, macOS and Android).
     Off,
 }
 
@@ -2562,8 +2568,8 @@ public struct Permissions {
 
     /// The system's prompt when the state is `NotAsked`, then the state; in any other state the state, and nothing is
     /// shown (the system would show nothing either). The app declares the permission as the feature needs it (the
-    /// packer's `--microphone`, `--camera`, `--contacts`, `--photos`); without the usage description iOS would end
-    /// the app, so the request is `Resources` and asks nothing.
+    /// packer's `--microphone`, `--camera`, `--contacts`, `--photos`, `--location`); without the usage description iOS
+    /// would end the app, so the request is `Resources` and asks nothing.
     public fn request(window: borrow mut Window, permission: Permission) -> Result<PermissionState, WindowError> {
         return match (permission) {
             Permission.Notifications => Permissions.requestNotifications(),
@@ -2589,6 +2595,7 @@ public struct Permissions {
             Permission.Notifications => "2",
             Permission.Photos => "3",
             Permission.Contacts => "4",
+            Permission.Location => "5",
         };
         var answer = Vector<String>.create();
         FileDialog.run(window, kind, what, name, "", mut answer)?;
@@ -2609,6 +2616,85 @@ public struct Permissions {
         5 => Ok(PermissionState.Off),
         _ => Err(WindowError.Resources),
     };
+}
+
+/// Where the device is, as `Locator` measured it (ADR 0463).
+public struct Position {
+    /// In degrees (WGS 84): north and east are above 0.
+    public latitude: f64;
+    public longitude: f64;
+    /// How far from there the device may be, in metres (the system is about 68 % sure of it); -1 when it is not known.
+    public accuracy: f64;
+    /// When it was measured, in milliseconds since 1970.
+    public at: i64;
+}
+
+/// How long a `Locator` is to go on (ADR 0463).
+public enum LocateFor {
+    /// While the app is in front.
+    App,
+}
+
+/// Where the device is (§26.13, ADR 0463). iOS and macOS: CLLocationManager (the app's
+/// `NSLocationWhenInUseUsageDescription`, on macOS too); Android: LocationManager (`ACCESS_FINE_LOCATION` and
+/// `ACCESS_COARSE_LOCATION`, declared by the packer), without Google Play's services. Windows, Linux and FreeBSD:
+/// `Unsupported`. One at a time in a program; dropped, it stops.
+///
+/// ```
+/// var here = Locator.start(mut window, LocateFor.App)?;
+/// match (here.next()?) { // each frame: it never waits
+///     Some(p) => {} // p.latitude, p.longitude, within p.accuracy metres
+///     null => {} // nothing new: the first may take many seconds
+/// }
+/// ```
+///
+/// The first positions may be off by kilometres, and the next ones are more exact: a program waits for one that is good
+/// enough, for as long as its user will. A scripted window gives its script's `position:LAT,LON,METRES` items.
+@noncopy
+public struct Locator {
+    handle: i64;
+
+    /// Asks the permission when it was not asked yet, and starts, giving a position a second at the most. `Resources`
+    /// when the permission is refused or not declared, location is switched off for the device (`Permissions.state`
+    /// tells which), or another locator runs.
+    /// Safety: the runtime reads the window during the call only; the locator it gives is given back once (drop).
+    public fn start(window: borrow mut Window, how: LocateFor) -> Result<Locator, WindowError> {
+        match (how) {
+            LocateFor.App => {}
+        }
+        match (Permissions.request(window, Permission.Location)?) {
+            PermissionState.Allowed => {}
+            PermissionState.Limited => {}
+            _ => { return Err(WindowError.Resources); }
+        }
+        let handle = unsafe { ceesafe_locator_start(window.raw) };
+        if (handle < 0) {
+            return Err(Window.errorOf(truncate<i32>(0 - handle)));
+        }
+        return Ok(Locator { handle: handle });
+    }
+
+    /// The newest position measured since the last call, or null when there is none; never one measured more than ten
+    /// seconds before the start (ten minutes on Android with the approximate permission alone, for which the system
+    /// measures no more often). It does not wait. `Resources` when there will be no more: the permission was taken back,
+    /// or location switched off.
+    /// Safety: the runtime writes four numbers.
+    public fn next(borrow mut this) -> Result<Position?, WindowError> {
+        var p = [0.0f64; 4];
+        let r = unsafe { ceesafe_locator_next(this.handle, borrow mut p[0] as *mut f64) };
+        if (r < 0) {
+            return Err(Window.errorOf(0 - r));
+        }
+        if (r == 0) {
+            return Ok(null);
+        }
+        return Ok(Some(Position { latitude: p[0], longitude: p[1], accuracy: p[2], at: truncate<i64>(p[3]) }));
+    }
+
+    /// Safety: the locator is the one the runtime gave, given back once.
+    drop {
+        unsafe { ceesafe_locator_stop(this.handle); }
+    }
 }
 
 /// A voice note being recorded (§26.13, ADR 0272): AAC in an MPEG-4 file (.m4a) from the microphone. iOS and macOS:

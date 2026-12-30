@@ -2668,7 +2668,8 @@ fn main() {
     §2.5): equal when both are `null`, or both hold equal values (`T`'s own `==`, an optional's again for `T??`). The
     right operand is checked against the left's type, so `o == Some(5)` needs no annotation. Neither is consumed: a
     Copy optional is copied, and one of a `T` that is not Copy (`String?`) is lent as by `asBorrow()`, a temporary
-    held by the comparison; `a == Some(name)` then lends `name` too. A `String` value and a `StringView` one compare
+    held by the comparison; `a == Some(name)` then lends `name` too, and `a == Some(Place.Quick)`, of a variant
+    without a payload, holds that value as it holds any other. A `String` value and a `StringView` one compare
     (§22.2): `names == Some("a")`. So does a `ByteStringView` value with a `StringView`, `String` or
     `ByteStringView` one (§22.5, ADR 0251 §2.6): against a `ByteStringView?`, `Some(t)` of a `StringView` (a literal
     included) is a `StringView?`, `o == Some("abc")` and `Some("abc") != o`; `Some(s)` of a `String` there is N0205.

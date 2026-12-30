@@ -635,7 +635,9 @@ fn drain(
                     m.t(" (from '")?;
                     let dependentName = w.dependentName(dependent)?;
                     m.b(dependentName.view())?;
-                    m.t("')")?;
+                    m.t(
+                        "'); to choose one for the whole build, name it under '[patch]' in the root package's ceesafe.toml",
+                    )?;
                     w.error(report, 326, dependent, spec, m.out)?;
                 }
                 continue;

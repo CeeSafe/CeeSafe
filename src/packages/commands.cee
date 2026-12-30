@@ -192,17 +192,44 @@ fn agentsCommand(arguments: borrow Vector<Vector<u8>>) -> i32 {
         Some(a) => a,
         null => { return fail(StringView.fromUtf8(error.view())!); }
     };
-    let directory = match (currentManifestDirectory()) {
-        Some(d) => d,
-        null => { return fail("no ceesafe.toml here or above: run ceesafec agents in a package"); }
-    };
     let cwd = match (currentDirectory()) {
         Ok(d) => d,
         Err(_) => { return fail("cannot read the current directory"); }
     };
+    let directory = match (currentManifestDirectory()) {
+        Some(d) => d,
+        null => {
+            // A directory that keeps several packages side by side: the agents that work on all of them read its
+            // files, so they are written there.
+            if (!hasPackageBelow(cwd.view())) {
+                return fail(
+                    "no ceesafe.toml here or above, and no package directly below: run ceesafec agents in a package, or in the directory that holds your packages",
+                );
+            }
+            writeAgentFiles(cwd.view(), "".bytes(), agents)!;
+            return 0;
+        }
+    };
     let shown = relativePath(cwd.view(), directory.view())!;
     writeAgentFiles(directory.view(), shown.view(), agents)!;
     return 0;
+}
+
+/// Whether a directory directly below `directory` is a package: has a ceesafe.toml.
+fn hasPackageBelow(directory: Slice<u8>) -> bool {
+    match (Directory.list(StringView.fromUtf8(directory)!)) {
+        Ok(names) => {
+            for (n in names.view()) {
+                let below = joinPath(directory, n.view().bytes())!;
+                let manifest = joinPath(below.view(), "ceesafe.toml".bytes())!;
+                if (isDirectory(below.view()) && fileExists(manifest.view())) {
+                    return true;
+                }
+            }
+        }
+        Err(_) => {}
+    }
+    return false;
 }
 
 /// `ceesafec new <name> [--lib] [--agent …] [--no-agent]` (tooling.md §4.4): a manifest and a first source file.

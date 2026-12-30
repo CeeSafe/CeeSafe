@@ -1,0 +1,48 @@
+// `==` on an optional of an enum that is not Copy, against `Some(…)` of a variant without a payload (type-system.md
+// §13.3, ADR 0251 §2.5). `Place.Quick` is written as a member, like a place, and is a value: the comparison holds it
+// as it holds any other value, where it once lent a temporary that ended with its first statement (N0243; number 20
+// of CeeSafe/RexCee's findings). Each expected line is worked out by hand.
+@derive(Equal)
+enum Place {
+    Session(String),
+    Quick,
+}
+
+fn placeOf(x: u32) -> Place? => if (x == 0) Some(Place.Quick) else if (x == 1) Some(
+    Place.Session(String.from("a")!),
+) else null;
+
+fn main() {
+    let quick = placeOf(0);
+    let session = placeOf(1);
+    let nothing = placeOf(2);
+    Console.writeLine(quick == Some(Place.Quick));
+    Console.writeLine(session == Some(Place.Quick));
+    Console.writeLine(nothing == Some(Place.Quick));
+    Console.writeLine(quick != Some(Place.Quick));
+    Console.writeLine(session != Some(Place.Quick));
+    Console.writeLine(nothing != Some(Place.Quick));
+    // Both operands temporaries, in both orders, and beside a variant with a payload.
+    Console.writeLine(placeOf(0) == Some(Place.Quick));
+    Console.writeLine(Some(Place.Quick) == placeOf(0));
+    Console.writeLine(placeOf(1) == Some(Place.Session(String.from("a")!)));
+    Console.writeLine(placeOf(1) == Some(Place.Quick));
+    // A place in `Some(…)` is still lent, and still usable.
+    let held = Place.Quick;
+    Console.writeLine(quick == Some(held));
+    Console.writeLine(session == Some(held));
+    Console.writeLine(held == Place.Quick);
+}
+// expect-stdout: true
+// expect-stdout: false
+// expect-stdout: false
+// expect-stdout: false
+// expect-stdout: true
+// expect-stdout: true
+// expect-stdout: true
+// expect-stdout: true
+// expect-stdout: true
+// expect-stdout: false
+// expect-stdout: true
+// expect-stdout: false
+// expect-stdout: true

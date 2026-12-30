@@ -47,6 +47,8 @@ is given at the call, and a payload is a field.
 3. **What does not lend stays as it was.** A variant that holds a `StringView<u>`, a reference under `u`, or a
    function type that returns something under `u` means the enum does not lend `u`. Nor does any struct that holds
    the enum. The depth limit (8) and imported types (never lent) are as for structs.
+4. Since ADR 0465 an enum, like a struct, lends a region only when some payload names it: a region that no payload
+   names is the enum's own, and a flow name.
 
 ## 3. Options not taken
 

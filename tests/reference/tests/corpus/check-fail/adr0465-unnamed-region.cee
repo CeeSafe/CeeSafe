@@ -1,0 +1,52 @@
+// A region that no field names is the type's own (ADR 0465), so its flows are declared and a caller is held to them:
+// a value of the type under one region does not go into what another region's `borrow mut` refers to, nor into a
+// result under another region. A region that is lent for real, put into a type that holds the region, is as it was
+// (ADR 0465 §1.4).
+struct Mark<region u> {
+    id: i32;
+    label: StringView;
+}
+
+struct Ui<region u> {
+    names: Vector<StringView<u>>;
+}
+
+fn draw<region u>(m: Mark<u>, ui: borrow mut Ui<u>) {
+    ui.names.push(m.label)!;
+}
+
+fn elided(m: Mark, ui: borrow mut Ui) {
+    draw(m, mut ui); // error[N0272]
+}
+
+fn local<region u>(ui: borrow mut Ui<u>) {
+    let s = String.from("temp")!;
+    draw(Mark { id: 1, label: s.view() }, mut ui); // error[N0272]
+}
+
+fn other<region u, region v>(m: Mark<u>) -> StringView<v> => m.label; // error[N0245]
+
+struct Frame<region f> {
+    depth: i32;
+}
+
+struct Cb<region r> {
+    run: fn(borrow mut Frame<r>);
+}
+
+struct TextV<region r> {
+    text: StringView<r>;
+}
+
+enum One<region r> {
+    Text(TextV<r>),
+    Action(Cb<r>),
+}
+
+struct Holder<region r> {
+    one: One<r>?;
+}
+
+fn wrap<region r>(c: Cb<r>) -> Holder<r> => Holder { one: Some(One.Action(c)) }; // error[N0245]
+
+fn main() {}

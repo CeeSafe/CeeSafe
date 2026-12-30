@@ -177,6 +177,10 @@ The probe's `VStack(c).spacing(2).draw(mut ui)` then checks: `this: Stack<r, f>`
 Everything else of §25.6 stands. The same reasoning holds for a type parameter used only in parameter positions; it
 is not in this ADR.
 
+Since ADR 0465 a region is lent only when some field names it: "every field's type names `f` only in the parameter
+types" held of a region that no field names at all, of which the reasoning above says nothing (a field may omit its
+region, §25.2). Such a region is not lent.
+
 ## 3. Consequences
 
 - CeeUI can offer SwiftUI's vocabulary (`VStack`, `HStack`, `ZStack`, `Text`, `Button`, `.padding`, `.background`,

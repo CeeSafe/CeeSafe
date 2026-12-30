@@ -1,0 +1,156 @@
+// A region that no field names is the type's own, not lent (ADR 0465). A value of such a type goes where its region
+// says: into a result under the region, through an interface or not, and into what a `borrow mut` under the same
+// region refers to. A field that omits its region (§25.2) is given out under the type's region. A region that fields
+// name only in a closure's parameter types is lent as before (ADR 0357 §2.6).
+interface Boxed<region r> {
+    fn boxed(this) -> Holder<r>;
+}
+
+enum One<region r> {
+    Text(TextV<r>),
+    Shape(ShapeV<r>),
+    Mark(Marker<r>),
+}
+
+struct Holder<region r> {
+    one: One<r>?;
+
+    fn kind(this) -> i32 {
+        return match (this.one) {
+            Some(One.Text(t)) => truncate<i32>(t.text.length),
+            Some(One.Shape(s)) => s.kind,
+            Some(One.Mark(m)) => 100 + m.shape.kind,
+            None => -1,
+        };
+    }
+}
+
+struct TextV<region r> {
+    text: StringView<r>;
+}
+
+/// No field names `r`: the value holds nothing, and is one of the views a `One<r>` holds.
+struct ShapeV<region r> {
+    kind: i32;
+
+    fn doubled(this) -> ShapeV<r> {
+        var s = this;
+        s.kind *= 2;
+        return s;
+    }
+
+    fn held(this) -> Holder<r> => Holder { one: Some(One.Shape(this)) };
+}
+
+/// A type that holds such a type holds the region.
+struct Marker<region r> {
+    shape: ShapeV<r>;
+
+    fn held(this) -> Holder<r> => Holder { one: Some(One.Mark(this)) };
+}
+
+impl<region r> Boxed<r> for TextV<r> {
+    fn boxed(this) -> Holder<r> => Holder { one: Some(One.Text(this)) };
+}
+
+impl<region r> Boxed<r> for ShapeV<r> {
+    fn boxed(this) -> Holder<r> => Holder { one: Some(One.Shape(this)) };
+}
+
+fn wrap<region r>(s: ShapeV<r>) -> Holder<r> => Holder { one: Some(One.Shape(s)) };
+
+fn through<region r, T: Boxed<r>>(v: T) -> Holder<r> => v.boxed();
+
+/// An enum with a region that no payload names.
+enum Level<region r> {
+    Low,
+    High(i32),
+}
+
+struct Levels<region r> {
+    level: Level<r>;
+}
+
+fn levelOf<region r>(l: Level<r>) -> Levels<r> => Levels { level: l };
+
+/// A field that omits its region: `u` is the one name a signature has for what `label` holds.
+struct Mark<region u> {
+    id: i32;
+    label: StringView;
+}
+
+struct Ui<region u> {
+    names: Vector<StringView<u>>;
+}
+
+fn label<region u>(m: Mark<u>) -> StringView<u> => m.label;
+
+fn keeps<region u>(m: Mark<u>, ui: borrow mut Ui<u>) {
+    ui.names.push(m.label)!;
+}
+
+fn named<region u>(m: Mark<u>, ui: borrow mut Ui<u>) {
+    keeps(m, mut ui);
+}
+
+/// A region lent for real, beside them: `f` is named only in a closure's parameter type.
+struct Frame<region f> {
+    depth: i32;
+    names: Vector<StringView<f>>;
+}
+
+struct Stack<region r, region f> {
+    content: borrow mut(r) fn(borrow mut Frame<f>);
+
+    fn draw(this, frame: borrow mut Frame<f>) {
+        (this.content)(mut frame);
+    }
+}
+
+fn frames<region f>(frame: borrow mut Frame<f>) -> i32 {
+    var calls = 0;
+    Stack { content: (x) => { calls += 1; x.depth += 1; } }.draw(mut frame);
+    return calls + frame.depth;
+}
+
+fn main() {
+    let shape: ShapeV<static> = ShapeV { kind: 3 };
+    Console.writeLine(shape.boxed().kind());
+    Console.writeLine(shape.held().kind());
+    Console.writeLine(wrap(shape.doubled()).kind());
+    Console.writeLine(through(shape).kind());
+    Console.writeLine(Marker { shape: shape }.held().kind());
+
+    let owner = String.from("hello")!;
+    Console.writeLine(through(TextV { text: owner.view() }).kind());
+
+    let level = levelOf(Level.High(9));
+    Console.writeLine(match (level.level) {
+        Level.High(n) => n,
+        Level.Low => 0,
+    });
+
+    var ui = Ui { names: Vector<StringView>.create() };
+    let m = Mark { id: 1, label: owner.view() };
+    Console.writeLine(label(m));
+    keeps(m, mut ui);
+    named(Mark { id: 2, label: "static" }, mut ui);
+    Console.writeLine(ui.names.length);
+    Console.writeLine(ui.names[0]);
+    Console.writeLine(ui.names[1]);
+
+    var frame = Frame { depth: 0, names: Vector<StringView>.create() };
+    Console.writeLine(frames(mut frame));
+}
+// expect-stdout: 3
+// expect-stdout: 3
+// expect-stdout: 6
+// expect-stdout: 3
+// expect-stdout: 103
+// expect-stdout: 5
+// expect-stdout: 9
+// expect-stdout: hello
+// expect-stdout: 2
+// expect-stdout: hello
+// expect-stdout: static
+// expect-stdout: 2

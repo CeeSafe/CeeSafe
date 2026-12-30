@@ -3434,15 +3434,21 @@ Each parameter and the result of a function have **flow names**:
   function value gives its result, so a parameter `f: fn(StringView) -> U` flows to a result `U` (ADR 0131); a
   `borrow fn` then is a deep source: its result holds what the closure's captures hold. Through a `borrow mut fn`
   nothing is stored: it is no target of flows;
-- **lent regions** (ADR 0357 §2.6): a region parameter of a struct that every field's type names only in the
-  parameter types of function or closure types (`content: borrow mut(r) fn(borrow mut Frame<f>)` lends `f`), or as a
-  region another struct lends, is **lent**. A value of the struct holds no loan under it: a closure's loans are its
-  environment's, under the closure reference's own region, and a call through a function type stores nothing between
-  its arguments (§36.1). So a lent region is no flow name of a parameter, receiver or result of the struct's type, nor
-  of `Self` in the struct's functions. A region named in a function type's result, or by a field anywhere else, is
-  not lent. An enum lends a region in the same way, when every variant's payload names it only there (ADR 0424):
+- **lent regions** (ADR 0357 §2.6): a region parameter of a struct that some field's type names, and that every
+  field's type that names it names only in the parameter types of function or closure types
+  (`content: borrow mut(r) fn(borrow mut Frame<f>)` lends `f`), or as a region another struct lends, is **lent**. A
+  value of the struct holds no loan under it: a closure's loans are its environment's, under the closure reference's
+  own region, and a call through a function type stores nothing between its arguments (§36.1). So a lent region is no
+  flow name of a parameter, receiver or result of the struct's type, nor of `Self` in the struct's functions. A region
+  named in a function type's result, or by a field anywhere else, is not lent. An enum lends a region in the same
+  way, when some variant's payload names it and every payload that does names it only there (ADR 0424):
   `enum Content<region r, region u> { Block(borrow mut(r) fn(borrow mut Ui<u>)), Empty }` lends `u`, and a struct
-  field of type `Content<r, u>` names `u` as a region that another type lends;
+  field of type `Content<r, u>` names `u` as a region that another type lends. **A region that no field names is not
+  lent** (ADR 0465): it is a region of the type as any other, and so a flow name. A field may omit its region and is
+  then not checked (§25.2), so `struct Mark<region u> { id: i32; label: StringView; }` may hold a view that only `u`
+  can name: `fn label<region u>(m: Mark<u>) -> StringView<u> => m.label;` has the flow it is written with. So has a
+  type that holds nothing and names the region of the family it belongs to (`struct Shape<region r> { kind: i32; }`
+  as a payload of `enum One<region r>`): `fn boxed(this) -> One<r> => One.Shape(this);` checks;
 - `Self` in a struct's or an enum's own function has the type's parameters and regions (less those it lends);
 - for what a `borrow dyn I<T>` or `borrow mut dyn I<T>` refers to: the names of `I`'s arguments, since it may be a
   scoped implementation (§37.2). An owned `dyn` value (`Box<dyn I<T>>`) and a `dyn I + Send` have none;

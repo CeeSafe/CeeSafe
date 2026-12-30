@@ -495,7 +495,7 @@ public enum WindowEvent {
     PointerMoved(f32, f32),
     /// The button, whether it went down, x, y.
     PointerButton(WindowButton, bool, f32, f32),
-    /// dx, dy in lines; positive dy scrolls up.
+    /// dx, dy in lines; positive dy is a turn away from the user (scrolling up), positive dx a turn to the left.
     Wheel(f32, f32),
     /// The key, whether it went down, whether it is the system's repeat, the modifiers.
     Key(WindowKey, bool, bool, WindowModifiers),

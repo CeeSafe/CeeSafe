@@ -4309,7 +4309,8 @@ Diagnostics: none new.
   - `PointerMoved(x, y)` and `PointerButton(WindowButton, down, x, y)`. `WindowButton` is `Primary`, `Secondary`
     or `Middle`. Positions are `f32` points from the content's top left; a pointer outside the window during a
     drag gives coordinates outside the size;
-  - `Wheel(dx, dy)`, in lines, positive `dy` away from the user (scrolling up);
+  - `Wheel(dx, dy)`, in lines, positive `dy` away from the user (scrolling up) and positive `dx` to the left, on
+    every system;
   - `Key(WindowKey, down, repeat, WindowModifiers)`. `WindowModifiers` has `shift`, `control`, `alt` and `command`:
     `command` is ⌘ on macOS and the Windows key elsewhere. `repeat` is for a press of a key that was held already: a
     key let go in another window is not held any more, and one pressed there and still held is;

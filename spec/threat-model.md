@@ -94,11 +94,11 @@ this page.
 |---|---|---|---|---|---|---|---|---|---|---|
 | `lib/core` | 28 | 101 | 10 | 4 | 62 | 62 | 62 | 6 | 55 | 0 |
 | `lib/kernel` | 7 | 37 | 12 | 7 | 34 | 32 | 0 | 5 | 0 | 0 |
-| `lib/std` | 39 | 578 | 1 | 26 | 424 | 320 | 213 | 5 | 61 | 0 |
+| `lib/std` | 39 | 582 | 1 | 26 | 428 | 324 | 216 | 5 | 61 | 0 |
 
 | Runtime | Files | Lines, to the nearest thousand |
 |---|---|---|
-| C (`runtime/**/*.c`) | 16 | 71000 |
+| C (`runtime/**/*.c`) | 17 | 71000 |
 | C headers (`runtime/**/*.h`) | 4 | 3000 |
 | Java, Android only (`runtime/android`) | 25 | 6000 |
 <!-- trust-count:end -->

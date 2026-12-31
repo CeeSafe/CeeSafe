@@ -16,6 +16,7 @@ names and signatures are the compiler's. With the MCP server, `ceesafe_api` look
 | `Console.read(mut buffer)` | `Result<usize, IoError>`; `0` at the end of input |
 | `Console.readLine(mut line)` | `Result<bool, IoError>`: the next line of input in `line`, a `String`, without its `\n` or `\r\n`; `false` at the end of input |
 | `Console.isTerminal(ConsoleStream.Input)` | `bool`: whether a person types at the stream (`Input`, `Output` or `Error`); `false` for a pipe or a file |
+| `Console.terminalSize(ConsoleStream.Output)` | `TerminalSize?`: the `columns` and `rows` of the stream's terminal; `null` for a pipe or a file (ADR 0468) |
 
 A shell prompts only when its input is a terminal, and reads a script silently otherwise:
 
@@ -90,6 +91,53 @@ fn main() {
 true
 numbers, one a line:
 0 lines, total 0
+```
+
+## The terminal: `RawTerminal`
+
+A program that fills its terminal, an editor or a pager, asks for the size and then for keys as they are typed.
+`RawTerminal.open()` makes standard input's terminal raw until its value is dropped: nothing is echoed, a key comes
+at once and not with its line, and Ctrl+C is the byte 3. One wait gives what was typed, a new size, or the terminal's
+end:
+
+| Expression | Result |
+|---|---|
+| `RawTerminal.open()` | `Result<RawTerminal, IoError>`: `Unsupported` when standard input is no terminal (and in the interpreter), `AlreadyExists` while another lives |
+| `t.read(mut buffer)` | `TerminalInput`, waiting for it: `Bytes(n)` (`n` bytes at the buffer's start), `Resized(size)` or `Closed` |
+| `t.readTimeout(mut buffer, ms)`, `t.poll(mut buffer)` | `TerminalInput?`: `null` when nothing came within `ms` milliseconds, or is there now |
+| `await t.readAsync(mut buffer)` | `Result<TerminalInput, AsyncError>`, for a task |
+| `t.size()` | `TerminalSize`, the size now |
+
+The bytes are what the terminal sends: UTF-8 for characters, escape sequences for arrows and the other keys. While
+the terminal is raw a line ends `\r\n`. The drop puts the terminal back as it was, and so do `Process.exit` and a
+panic.
+
+```ceesafe
+fn main() {
+    let width = if (Console.terminalSize(ConsoleStream.Output) is Some(size)) size.columns else 80;
+    Console.writeLine($"{width} columns");
+    let Ok(opened) = RawTerminal.open() else {
+        Console.writeLine("no terminal: reading lines instead");
+        return;
+    };
+    var terminal = opened;
+    var keys = [0u8; 32];
+    loop {
+        match (terminal.read(mut keys[..])) {
+            TerminalInput.Bytes(n) => {
+                if (n > 0 && keys[0] == 'q') { break; }
+                Console.write($"{n} bytes\r\n");
+            }
+            TerminalInput.Resized(size) => { Console.write($"{size.columns} by {size.rows}\r\n"); }
+            TerminalInput.Closed => { break; }
+        }
+    }
+}
+```
+
+```text
+80 columns
+no terminal: reading lines instead
 ```
 
 ## `Process` and program arguments

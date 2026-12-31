@@ -125,6 +125,15 @@ exits 0 (built, with each reactor the host has); a server of threads does the sa
 subscription's drop, is ended by the next; and a program with no subscription is ended at once.
 `--write DIR` writes the programs, to try by hand where there is no `os.kill` (Windows: Ctrl+C in a console).
 
+`tools/raw_terminal_check.py` (ADR 0468, type-system.md §26.35; in the contract suite and the pull request's tools
+job; POSIX) runs a program on a pseudo-terminal, which is its controlling terminal, and types, resizes and closes
+it: `Console.terminalSize` for a stream that is the terminal and for a pipe; a second `open` (`AlreadyExists`); `poll`
+and `readTimeout` with nothing typed; a key, Ctrl+C, an arrow key and a two-byte character as bytes; thirteen bytes
+into a buffer of eight; a new size, the same size told again, and two sizes nobody took as one; the terminal's end
+(`Closed`, twice); `readAsync` against a timer; the terminal's settings while raw, and equal to those from before
+after a drop, after `Process.exit` and after a panic; a second `open` after the drop; and, with standard input a
+pipe and under `run --interp`, `Unsupported`. `--write DIR` writes the program, to try by hand in a Windows console.
+
 `tools/test_command_check.py` runs `ceesafec test` (ADR 0049) on `tests/packages/test-command`, whose tests have every
 outcome, and compares each with `expected.tsv` (reviewed by hand), natively and with `--interp`; it also checks
 `--list`, both sweeps against the harness's own counts, and that `build` leaves the tests out.

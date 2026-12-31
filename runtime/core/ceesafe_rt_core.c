@@ -397,6 +397,10 @@ static _Noreturn void panic_end(const ceesafe_panic_info *info) {
             rt_panic_hook(rt_panic_context, info);
         }
     }
+    /* A raw terminal is put back before the line is printed, so the line ends as a line does (ADR 0468 §2.4). */
+    if (ceesafe_exit_hook != NULL) {
+        ceesafe_exit_hook();
+    }
     write_panic_line(info);
     ceesafe_platform_abort();
 }

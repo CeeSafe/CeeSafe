@@ -138,13 +138,24 @@ void ceesafe_platform_write_stderr(const uint8_t *bytes, size_t length) {
     (void)fwrite(bytes, 1u, length, stderr);
 }
 
+/* ADR 0468 §2.4: set while a terminal is raw, and called once on the way out of the process. */
+void (*ceesafe_exit_hook)(void);
+
+static void cee_run_exit_hook(void) {
+    void (*hook)(void) = ceesafe_exit_hook;
+    if (hook != NULL) hook();
+}
+
 _Noreturn void ceesafe_platform_exit(int32_t code) {
+    (void)fflush(stdout); /* what was written is seen before the terminal's settings change back */
+    cee_run_exit_hook();
     exit((int)code); /* flushes stdio */
 }
 
 _Noreturn void ceesafe_platform_abort(void) {
     (void)fflush(stdout);
     (void)fflush(stderr);
+    cee_run_exit_hook();
 #ifdef _WIN32
     _exit(134); /* the status abort() gives on Linux and macOS (128 + SIGABRT); Windows' abort() gives 3 */
 #else

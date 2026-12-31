@@ -2206,6 +2206,9 @@ fn checkBuiltinMemberCall(
     if (owner == builtinConsole() && sameText(m, "isTerminal") && !c.freestanding) {
         return checkHostService(c, member, arguments, span); // lib/std's HostServices.isTerminal (ADR 0221 §2.3)
     }
+    if (owner == builtinConsole() && sameText(m, "terminalSize") && !c.freestanding) {
+        return checkHostService(c, member, arguments, span); // lib/std's HostServices.terminalSize (ADR 0468 §2.1)
+    }
     if (owner == builtinConsole() && !c.freestanding &&
         (sameText(m, "input") || sameText(m, "output") || sameText(m, "error"))) {
         return checkHostService(c, member, arguments, span); // lib/std's HostServices (ADR 0349 §2.3)

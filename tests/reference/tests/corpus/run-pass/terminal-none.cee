@@ -1,0 +1,25 @@
+// Console.terminalSize and RawTerminal (ADR 0468) where there is no terminal: the corpus runner gives every program
+// pipes (or the interpreter's captured streams), and `// stdin:` makes standard input a pipe too. No stream has a
+// size, and nothing can be made raw. tools/raw_terminal_check.py runs the rest on a pseudo-terminal.
+// stdin:
+fn told(size: TerminalSize?) -> StringView => if (size.isNull()) "none" else "a size";
+
+fn main() {
+    Console.writeLine(told(Console.terminalSize(ConsoleStream.Input)));
+    Console.writeLine(told(Console.terminalSize(ConsoleStream.Output)));
+    Console.writeLine(told(Console.terminalSize(ConsoleStream.Error)));
+    match (RawTerminal.open()) {
+        Ok(_) => { Console.writeLine("opened"); }
+        Err(e) => { Console.writeLine(if (e is IoError.Unsupported) "unsupported" else "another error"); }
+    }
+    let size = TerminalSize { columns: 132, rows: 40 };
+    Console.writeLine(size.columns * size.rows);
+    let input = TerminalInput.Resized(size);
+    Console.writeLine(if (input is TerminalInput.Resized(s) && s.rows == 40) "resized" else "not resized");
+}
+// expect-stdout: none
+// expect-stdout: none
+// expect-stdout: none
+// expect-stdout: unsupported
+// expect-stdout: 5280
+// expect-stdout: resized

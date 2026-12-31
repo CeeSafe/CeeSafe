@@ -4689,6 +4689,44 @@ int64_t ceesafe_host_is_terminal(uint32_t stream) {
 #endif
 }
 
+/* `Console.terminalSize(stream)` (ADR 0468 §2.1): columns << 32 | rows of the terminal the stream is, or 0 when it is
+   none or the terminal tells no size (0 by 0, as some pseudo-terminals give). Windows: the console's window, not its
+   buffer, which may be longer. */
+#if !defined(_WIN32) && !defined(CEE_COSMOOS)
+#include <sys/ioctl.h>
+#endif
+int64_t ceesafe_host_terminal_size(uint32_t stream) {
+    if (stream > 2u) return 0;
+#if defined(CEE_COSMOOS)
+    return 0;
+#elif defined(_WIN32)
+    DWORD which = stream == 0u ? STD_INPUT_HANDLE : stream == 1u ? STD_OUTPUT_HANDLE : STD_ERROR_HANDLE;
+    HANDLE h = GetStdHandle(which);
+    DWORD mode = 0;
+    CONSOLE_SCREEN_BUFFER_INFO info;
+    if (h == NULL || h == INVALID_HANDLE_VALUE || !GetConsoleMode(h, &mode)) return 0;
+    if (stream == 0u) {
+        /* The input's handle has no screen: the console's active one is asked. */
+        HANDLE screen = CreateFileW(L"CONOUT$", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
+                                    OPEN_EXISTING, 0, NULL);
+        if (screen == INVALID_HANDLE_VALUE) return 0;
+        BOOL told = GetConsoleScreenBufferInfo(screen, &info);
+        (void)CloseHandle(screen);
+        if (!told) return 0;
+    } else if (!GetConsoleScreenBufferInfo(h, &info)) {
+        return 0;
+    }
+    if (info.srWindow.Right < info.srWindow.Left || info.srWindow.Bottom < info.srWindow.Top) return 0;
+    return ((int64_t)(info.srWindow.Right - info.srWindow.Left + 1) << 32) |
+           (int64_t)(info.srWindow.Bottom - info.srWindow.Top + 1);
+#else
+    struct winsize size;
+    if (!isatty((int)stream) || ioctl((int)stream, TIOCGWINSZ, &size) != 0) return 0;
+    if (size.ws_col == 0 || size.ws_row == 0) return 0;
+    return ((int64_t)size.ws_col << 32) | (int64_t)size.ws_row;
+#endif
+}
+
 /* `File.setPermissions(path, mode)` (ADR 0077): chmod. Windows has only the read-only attribute: it is set when the
    owner may not write (mode & 0200 clear). */
 int64_t ceesafe_host_set_permissions(uint8_t const *path, uint64_t length, uint32_t mode) {

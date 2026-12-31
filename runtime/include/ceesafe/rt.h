@@ -1348,11 +1348,14 @@ void ceesafe_platform_write_stdout(const uint8_t *bytes, size_t length);
 void ceesafe_platform_write_stderr(const uint8_t *bytes, size_t length);
 _Noreturn void ceesafe_platform_exit(int32_t code);
 _Noreturn void ceesafe_platform_abort(void);
-/* What the hosted runtime calls, if it is set, before the process ends by ceesafe_platform_exit or
-   ceesafe_platform_abort, and before a panic that ends the process prints its line: the open terminal's settings are
-   put back there (ADR 0468 §2.4; ceesafe_rt_terminal.c sets it while a terminal is open). It may run on any thread
-   and more than once, and must only do what a signal handler may. */
-extern void (*ceesafe_exit_hook)(void);
+/* The exit hook (ADR 0468 §2.4): the address of a `void (void)` function, or 0. ceesafe_run_exit_hook calls it, if
+   it is set; the hosted runtime does so before the process ends by ceesafe_platform_exit or ceesafe_platform_abort,
+   and before a panic that ends the process prints its line. The open terminal's settings are put back there
+   (ceesafe_rt_terminal.c sets it while a terminal is open). The function may run on any thread and more than once,
+   and must only do what a signal handler may. The address is read and written with ceesafe_atomic_load_u64 and
+   ceesafe_atomic_store_u64 only: a thread may panic while another opens or drops the terminal. */
+extern uint64_t ceesafe_exit_hook;
+void ceesafe_run_exit_hook(void);
 /* Heap memory; NULL on failure. Aligned to CEE_HEAP_ALIGN, max(16, alignof(max_align_t)): max_align_t is aligned to 8
    on macOS arm64 and under MSVC, and the runtime lays out 16-aligned task frames and slots in these blocks (ADR 0088
    §1.9, §2.5). Hosted, they come from the host's allocator when ceesafe_init installed one, else from the C library. */

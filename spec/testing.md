@@ -128,9 +128,10 @@ subscription's drop, is ended by the next; and a program with no subscription is
 `tools/raw_terminal_check.py` (ADR 0468, type-system.md §26.35; in the contract suite and the pull request's tools
 job; POSIX) runs a program on a pseudo-terminal, which is its controlling terminal, and types, resizes and closes
 it: `Console.terminalSize` for a stream that is the terminal and for a pipe; a second `open` (`AlreadyExists`); `poll`
-and `readTimeout` with nothing typed; a key, Ctrl+C, an arrow key and a two-byte character as bytes; thirteen bytes
-into a buffer of eight; a new size, the same size told again, and two sizes nobody took as one; the terminal's end
-(`Closed`, twice); `readAsync` against a timer; the terminal's settings while raw, and equal to those from before
+and `readTimeout` with nothing typed; a key, Ctrl+C, an arrow key and a two-byte character as bytes (bytes typed
+together may come in one wait or in several: the check joins them); thirteen bytes into a buffer of eight; a new
+size, the same size told again, and two sizes nobody took as one; the terminal's end (`Closed`, twice); `readAsync`
+against a timer, and the `readAsync` of a task cancelled while a key waits, which leaves the key; the terminal's settings while raw, and equal to those from before
 after a drop, after `Process.exit` and after a panic; a second `open` after the drop; and, with standard input a
 pipe and under `run --interp`, `Unsupported`. `--write DIR` writes the program, to try by hand in a Windows console.
 

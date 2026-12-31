@@ -5787,7 +5787,8 @@ public async fn readAsync(borrow mut this, into: SliceMut<u8>) -> Result<Termina
 ```
 
 Waits as `read`, parking the task: other tasks run meanwhile. `Err(AsyncError.Cancelled)` if the task is
-cancelled first; what was typed is then still there for the next wait. It does not flush standard output.
+cancelled, at once and also when input waits; what was typed is then still there for the next wait. It does
+not flush standard output.
 
 ## struct VolumeSpace
 

@@ -151,9 +151,16 @@ static void *cee_terminal_watch(void *arg) {
                 const KEY_EVENT_RECORD *key = &records[i].Event.KeyEvent;
                 uint32_t unit = (uint32_t)(uint16_t)key->uChar.UnicodeChar;
                 /* A character comes with a key's press; one typed by its number with Alt held, with Alt's release. */
-                if (unit == 0u || (!key->bKeyDown && key->wVirtualKeyCode != VK_MENU)) continue;
+                if (!key->bKeyDown && (unit == 0u || key->wVirtualKeyCode != VK_MENU)) continue;
+                /* A record without a character is a key that has none (Shift alone, a lock key), but for the
+                   character NUL, which Ctrl+Space and Ctrl+2 (Ctrl+@) type: a terminal sends the byte 0 for them. */
+                if (unit == 0u &&
+                    !((key->dwControlKeyState & (LEFT_CTRL_PRESSED | RIGHT_CTRL_PRESSED)) != 0u &&
+                      (key->wVirtualKeyCode == VK_SPACE || key->wVirtualKeyCode == 0x32))) {
+                    continue;
+                }
                 for (WORD n = 0; n < (key->wRepeatCount == 0 ? 1 : key->wRepeatCount) && sent; n++) {
-                    sent = cee_terminal_send_unit(channel, unit, &high);
+                    sent = unit == 0u ? cee_terminal_send(channel, 0u) : cee_terminal_send_unit(channel, unit, &high);
                 }
             }
         }
@@ -209,7 +216,7 @@ int64_t ceesafe_terminal_open(void *channel) {
     }
     ceesafe_chan_retain(channel);
     cee_terminal_channel = channel;
-    ceesafe_exit_hook = cee_terminal_restore;
+    ceesafe_atomic_store_u64(&ceesafe_exit_hook, (uint64_t)(uintptr_t)cee_terminal_restore);
     cee_terminal_leave();
     return 0;
 }
@@ -220,7 +227,7 @@ void ceesafe_terminal_close(void *channel) {
         cee_terminal_leave();
         return;
     }
-    ceesafe_exit_hook = NULL;
+    ceesafe_atomic_store_u64(&ceesafe_exit_hook, 0u);
     cee_terminal_restore();
     ceesafe_atomic_store_u32(&cee_terminal_stop, 1u);
     ceesafe_chan_close(channel); /* a thread that waits for room in the channel ends */
@@ -350,7 +357,7 @@ int64_t ceesafe_terminal_open(void *channel) {
     }
     ceesafe_chan_retain(channel);
     cee_terminal_channel = channel;
-    ceesafe_exit_hook = cee_terminal_restore;
+    ceesafe_atomic_store_u64(&ceesafe_exit_hook, (uint64_t)(uintptr_t)cee_terminal_restore);
     struct sigaction action;
     memset(&action, 0, sizeof action);
     action.sa_handler = cee_terminal_handler;
@@ -368,7 +375,7 @@ void ceesafe_terminal_close(void *channel) {
         return; /* not the open terminal's channel: nothing to put back */
     }
     (void)sigaction(SIGWINCH, &cee_terminal_action_before, NULL);
-    ceesafe_exit_hook = NULL;
+    ceesafe_atomic_store_u64(&ceesafe_exit_hook, 0u);
     cee_terminal_restore();
     ceesafe_atomic_store_u32(&cee_terminal_stop, 1u);
     ceesafe_chan_close(channel); /* a thread that waits for room in the channel ends */

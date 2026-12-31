@@ -6,14 +6,15 @@ resizes the terminal and closes it, and reads the terminal's settings before, wh
 
 1. sizes: `Console.terminalSize` is the terminal's size for a stream that is the terminal and `null` for a pipe.
 2. keys: a second `open` is `AlreadyExists`; `poll` and `readTimeout` give `null` while nothing is typed; a key, Ctrl+C
-   (the byte 3: the program lives), an arrow key and a two-byte character come as bytes; thirteen bytes come as eight
-   and five to a buffer of eight; a new size comes as `Resized` with it, also when it is the size the terminal had;
+   (the byte 3: the program lives), an arrow key and a two-byte character come as bytes, in one wait or divided
+   between several; thirteen bytes come in waits of eight at most to a buffer of eight; a new size comes as `Resized` with it, also when it is the size the terminal had;
    two new sizes that nobody took are one, with the newer. While the program runs the terminal neither echoes nor
    takes signals from keys nor changes what is written; after it, its settings are those from before.
 3. closed: the terminal goes away: `Closed`, and `Closed` again.
 4. exit, panic: `Process.exit` and a panic while the terminal is raw leave its settings as they were before.
 5. async: `readAsync` raced against a timer loses to it while nothing is typed, and the next `readAsync` gives the key
-   typed after that.
+   typed after that; the `readAsync` of a task that is cancelled while a key waits leaves the key (type-system.md
+   §40.7), and the next gives it.
 6. reopen: after the drop the terminal is as before, and can be opened again.
 7. none: with standard input a pipe, `open` is `Unsupported`.
 8. interpreted (`ceesafec run --interp`): `Console.terminalSize` is `null` and `open` is `Unsupported` (ADR 0468 §2.6).
@@ -118,10 +119,28 @@ async fn soon() -> Result<u32, AsyncError> {
     return Ok(2000);
 }
 
+// Sleeps past the race's other task, so it is cancelled before it reads: its `readAsync` must not take the key that
+// waits by then.
+async fn late(terminal: borrow mut RawTerminal) -> Result<u32, AsyncError> {
+    let slept = await Timer.sleep(60000);
+    if (slept is Ok(_)) {
+        return Ok(3000);
+    }
+    return await typed(terminal);
+}
+
 async fn raced(terminal: borrow mut RawTerminal) -> Result<u32, AsyncError> {
     let first = await Async.race(async () => await typed(terminal), async () => await soon())?;
     await AsyncConsole.writeErrorLine(if (first.winner == 1) "the timer first" else "a key first")?;
     await AsyncConsole.writeErrorLine("ready")?;
+    let key = await typed(terminal)?;
+    await AsyncConsole.writeErrorLine(if (key == 'k' as u32) "the key" else "not the key")?;
+    // The checker types `z` now; the timer ends 300 ms later, when `z` has long arrived.
+    let second = await Async.race(async () => await late(terminal), async () => {
+        await Timer.sleep(300)?;
+        return Ok(2000);
+    })?;
+    await AsyncConsole.writeErrorLine(if (second.winner == 1) "the timer again" else "the cancelled task read")?;
     return await typed(terminal);
 }
 
@@ -145,7 +164,7 @@ fn main() {
     if (mode == "async") {
         Console.writeErrorLine("ready");
         match (Async.run(raced(borrow mut terminal))) {
-            Ok(last) => { Console.writeErrorLine(if (last == 'k' as u32) "the key" else "not the key"); }
+            Ok(last) => { Console.writeErrorLine(if (last == 'z' as u32) "kept" else "not kept"); }
             Err(_) => { Console.writeErrorLine("an async error"); }
         }
         return;
@@ -176,12 +195,15 @@ class Run:
                                         stderr=subprocess.PIPE, preexec_fn=own_terminal)
         self.slave = slave
         self.seen = b""
+        self.longest = 0  # the most bytes one wait gave (as far as a line arrived whole in one read of the pipe)
 
     def expect(self, text, seconds=20.0):
-        """Reads standard error until `text` has come; false if it does not come in time or the program ends."""
-        wanted = text.encode()
+        """Reads standard error until `text` has come; false if it does not come in time or the program ends. Bytes
+        that were typed together may come in one wait or divided between several, as the program's thread and the
+        runtime's take turns, so `bytes` lines that follow each other count as one line, here and in `text`."""
+        wanted = joined(text.encode())
         deadline = time.time() + seconds
-        while wanted not in self.seen:
+        while wanted not in joined(self.seen):
             left = deadline - time.time()
             if left <= 0:
                 return False
@@ -192,7 +214,11 @@ class Run:
             if not more:
                 return False
             self.seen += more
-        self.seen = self.seen[self.seen.index(wanted) + len(wanted):]
+            for line in more.split(b"\n"):
+                if line.startswith(b"bytes "):
+                    self.longest = max(self.longest, len(line.split()) - 1)
+        whole = joined(self.seen)
+        self.seen = whole[whole.index(wanted) + len(wanted):]
         return True
 
     def type(self, data):
@@ -234,6 +260,18 @@ class Run:
             self.process.wait()
         if self.process.stderr is not None:
             self.process.stderr.close()
+
+
+def joined(text):
+    """`text` with each run of `bytes` lines as one line: b"bytes 27\\nbytes 91 65\\n" is b"bytes 27 91 65\\n"."""
+    lines = text.split(b"\n")
+    out = []
+    for line in lines[:-1]:
+        if line.startswith(b"bytes ") and out and out[-1].startswith(b"bytes "):
+            out[-1] += line[5:]
+        else:
+            out.append(line)
+    return b"".join(one + b"\n" for one in out) + lines[-1]
 
 
 def check(problems, name, condition, what):
@@ -296,6 +334,7 @@ def case_keys(problems, argv, name):
         if ok:
             check(problems, name, run.end() == 0, f"did not end with 0 (seen {run.seen!r})")
             check(problems, name, b"resized" not in run.seen, f"two sizes nobody took were not one (seen {run.seen!r})")
+            check(problems, name, 0 < run.longest <= 8, f"a wait gave {run.longest} bytes to a buffer of eight")
             check(problems, name, run.settings() == run.before, "the terminal's settings are not those from before")
     finally:
         run.close()
@@ -338,7 +377,7 @@ def case_async(problems, argv, name):
     try:
         if steps(problems, name, run, [
                 ("expect", "ready\n"), ("expect", "the timer first\nready\n"), ("type", b"k"),
-                ("expect", "the key\n")]):
+                ("expect", "the key\n"), ("type", b"z"), ("expect", "the timer again\nkept\n")]):
             check(problems, name, run.end() == 0, f"did not end with 0 (seen {run.seen!r})")
             check(problems, name, run.settings() == run.before, "the terminal's settings are not those from before")
     finally:

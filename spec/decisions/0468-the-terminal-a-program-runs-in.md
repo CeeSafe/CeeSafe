@@ -293,15 +293,29 @@ Where the build differs from the draft:
    The bytes the thread had taken are; those the terminal still held are left, so that what a person types ahead
    while a program ends reaches the shell, as it does after any other program.
 
+After the automatic review of the pull request (149), four things changed, all of them the review's findings:
+
+1. **A cancelled task's `readAsync` takes nothing.** It returned what was held or queued without looking at the
+   task's flag, which type-system.md §40.7 forbids: a cancelled task's next waiting operation is `Cancelled` at once.
+   It now asks first, as `Channel.recvAsync` does. The check has the case, and fails on the code before the fix.
+2. **The exit hook is an address read and written atomically** (`ceesafe_exit_hook`, a `uint64_t`;
+   `ceesafe_run_exit_hook` loads it once and calls what it loaded): a thread may panic while another opens or drops
+   the terminal, and the plain pointer was a data race in C.
+3. **Windows: the character NUL.** A key record without a character was skipped, and so were Ctrl+Space and Ctrl+2,
+   which a terminal sends as the byte 0. Those two are now sent. Compiled, not run, as the rest of the Windows half.
+4. **The check does not depend on how bytes are divided between waits.** The runtime's thread sends bytes one at a
+   time, so three bytes typed together may come as one wait or as two. The check now joins `bytes` lines that follow
+   each other, and asks only that no wait gives more than the buffer holds.
+
 What was tried, Linux x64, with the compiler built from this tree:
 
 - `tools/raw_terminal_check.py`, ten cases on a pseudo-terminal: the size for a terminal and for a pipe; a second
   `open`; `poll` and `readTimeout` with nothing typed; a key, Ctrl+C, an arrow key and a two-byte character; thirteen
-  bytes into a buffer of eight; a new size, the same size told again, and two sizes nobody took as one; the
-  terminal's end, twice; `Process.exit` and a panic while raw, with the settings afterwards equal to those from
-  before; `readAsync` against a timer, with each reactor; a second `open` after the drop; and `Unsupported` with a
-  pipe and under `run --interp`.
-- The runtime's three changed files and the new one compile without a warning under gcc and clang with strict
+  bytes into a buffer of eight; a new size, the same size told again, and two sizes nobody took as one; the terminal's
+  end, twice; `Process.exit` and a panic while raw, with the settings afterwards equal to those from before;
+  `readAsync` against a timer, and of a task cancelled while a key waits, with each reactor; a second `open` after the
+  drop; and `Unsupported` with a pipe and under `run --interp`.
+- The runtime's four changed files and the new one compile without a warning under gcc and clang with strict
   warnings, and under a Windows cross-compiler (mingw-w64, gcc 13).
 
 Not tried: any run on Windows, macOS or FreeBSD. On Windows nothing of §2.2's modes, of `ReadConsoleInputW` or of

@@ -5991,8 +5991,10 @@ word of a new size in the same wait. Hosted only.
   - `t.read(mut buffer)` blocks the thread until one of them comes, and `t.readTimeout(mut buffer, ms)` for `ms`
     milliseconds at most, then giving `null`. Both flush standard output first, so that what was drawn is seen, and
     both are N0295 in async code. `t.poll(mut buffer)` gives what is there or `null` at once. `await
-    t.readAsync(mut buffer)` parks the task (`Result<TerminalInput, AsyncError>`; `Cancelled` loses nothing). `poll`
-    and `readAsync` do not flush: a task writes with `AsyncConsole` (§40.4), which holds nothing back.
+    t.readAsync(mut buffer)` parks the task (`Result<TerminalInput, AsyncError>`). A cancelled task's `readAsync` is
+    `Err(AsyncError.Cancelled)` at once (§40.7), also while input waits, and takes nothing: what was typed is there
+    for the next wait. `poll` and `readAsync` do not flush: a task writes with `AsyncConsole` (§40.4), which holds
+    nothing back.
   - **Bytes** are what the terminal sent, in order: UTF-8 for characters, escape sequences for the other keys, the
     mouse and pasted text. A wait takes all that is there, as far as the buffer has room; the rest waits. A
     character or a sequence may be divided between two waits. Turning them into keys is a package's work, not

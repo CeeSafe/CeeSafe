@@ -1265,9 +1265,10 @@ Heap (M3b):
     thread-local buffer, since a message built at run time lives in a frame the re-entry line outlives), and calls the
     host's hook with the original, if `ceesafe_init` installed one; several threads may be in the hook at once; if
     the hook returns, or on a later panic of that thread, it prints the line and calls `ceesafe_platform_abort`, which
-    nothing else calls. `ceesafe_exit_hook` (`rt.h`), set while a terminal is raw (ADR 0468 §2.4), is called before
-    the line is printed, and by `ceesafe_platform_exit` and `ceesafe_platform_abort` before the process ends: it puts
-    the terminal's settings back. The runtime still registers no `atexit` handler (ADR 0088). The executor's three aborts (its bookkeeping out of memory, a task waiting on a descriptor and
+    nothing else calls. `ceesafe_exit_hook` (`rt.h`), a function's address that is set while a terminal is raw (ADR 0468 §2.4) and read
+    and written atomically, is called through `ceesafe_run_exit_hook` before the line is printed, and by
+    `ceesafe_platform_exit` and `ceesafe_platform_abort` before the process ends: it puts the terminal's settings
+    back. The runtime still registers no `atexit` handler (ADR 0088). The executor's three aborts (its bookkeeping out of memory, a task waiting on a descriptor and
     a wake, every task parked with nothing to wake it) are `ceesafe_panic_runtime(CEE_PANIC_ASYNC, message)`, printed
     as `ceesafe panic: <message>`.
   - **The host's allocator** (ADR 0088 §2.5). The hosted platform functions (`ceesafe_platform_alloc`, `_alloc_zeroed`,

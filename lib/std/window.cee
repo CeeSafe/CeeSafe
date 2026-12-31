@@ -119,7 +119,17 @@ extern "C" {
     fn ceesafe_window_can_capture(video: i32) -> i32;
     fn ceesafe_window_haptic(window: *mut void, kind: i32) -> i32;
     fn ceesafe_window_has_haptics(window: *mut void) -> i32;
-    fn ceesafe_locator_start(window: *mut void) -> i64;
+    fn ceesafe_locator_start(
+        window: *mut void,
+        sharing: i32,
+        title: *u8,
+        titleLength: u64,
+        text: *u8,
+        textLength: u64,
+        stop: *u8,
+        stopLength: u64,
+    ) -> i64;
+    fn ceesafe_locator_stopped(handle: i64) -> i32;
     fn ceesafe_locator_next(handle: i64, position: *mut f64) -> i32;
     fn ceesafe_locator_stop(handle: i64);
     fn ceesafe_audio_record_start(path: *u8, length: u64) -> i64;
@@ -2630,15 +2640,23 @@ public struct Position {
 }
 
 /// How long a `Locator` is to go on (ADR 0463).
-public enum LocateFor {
+public enum LocateFor<region r> {
     /// While the app is in front.
     App,
+    /// In the background too, with the screen locked or not, until it is dropped or the program ends: to share where
+    /// the device is with someone. It must be started while the app is in front. A position is given once in five
+    /// seconds at the most, when the device has moved by ten metres, or its place is known more exactly by as much.
+    /// The three texts are for the notification that Android shows meanwhile: its title, its text, and the name of its
+    /// button that ends the sharing (`Locator.stopped`); a tap on it opens the app. iOS shows its own indicator, and macOS nothing: a Mac's app in the background
+    /// still runs. The app must be packed for it (ceeui-pack's `--location-background`), or it is `Unsupported`.
+    Sharing(StringView<r>, StringView<r>, StringView<r>),
 }
 
 /// Where the device is (§26.13, ADR 0463). iOS and macOS: CLLocationManager (the app's
 /// `NSLocationWhenInUseUsageDescription`, on macOS too); Android: LocationManager (`ACCESS_FINE_LOCATION` and
 /// `ACCESS_COARSE_LOCATION`, declared by the packer), without Google Play's services. Windows, Linux and FreeBSD:
-/// `Unsupported`. One at a time in a program; dropped, it stops.
+/// `Unsupported`. One at a time in a program; dropped, it stops. `next`, `stopped` and the drop may be on any one thread:
+/// a program that shares in the background reads it on one of its own, while no frame is drawn.
 ///
 /// ```
 /// var here = Locator.start(mut window, LocateFor.App)?;
@@ -2657,17 +2675,36 @@ public struct Locator {
     /// Asks the permission when it was not asked yet, and starts, giving a position a second at the most. `Resources`
     /// when the permission is refused or not declared, location is switched off for the device (`Permissions.state`
     /// tells which), or another locator runs.
-    /// Safety: the runtime reads the window during the call only; the locator it gives is given back once (drop).
+    /// Safety: the runtime reads the window and the texts during the call only; the locator it gives is given back once (drop).
     public fn start(window: borrow mut Window, how: LocateFor) -> Result<Locator, WindowError> {
+        var sharing = 0i32;
+        var title = "";
+        var text = "";
+        var stop = "";
         match (how) {
             LocateFor.App => {}
+            LocateFor.Sharing(t, x, s) => {
+                sharing = 1;
+                title = t;
+                text = x;
+                stop = s;
+            }
         }
         match (Permissions.request(window, Permission.Location)?) {
             PermissionState.Allowed => {}
             PermissionState.Limited => {}
             _ => { return Err(WindowError.Resources); }
         }
-        let handle = unsafe { ceesafe_locator_start(window.raw) };
+        let handle = unsafe { ceesafe_locator_start(
+            window.raw,
+            sharing,
+            title.ptr,
+            title.length as u64,
+            text.ptr,
+            text.length as u64,
+            stop.ptr,
+            stop.length as u64,
+        ) };
         if (handle < 0) {
             return Err(Window.errorOf(truncate<i32>(0 - handle)));
         }
@@ -2677,7 +2714,7 @@ public struct Locator {
     /// The newest position measured since the last call, or null when there is none; never one measured more than ten
     /// seconds before the start (ten minutes on Android with the approximate permission alone, for which the system
     /// measures no more often). It does not wait. `Resources` when there will be no more: the permission was taken back,
-    /// or location switched off.
+    /// or location switched off, or the user ended a sharing (`stopped`).
     /// Safety: the runtime writes four numbers.
     public fn next(borrow mut this) -> Result<Position?, WindowError> {
         var p = [0.0f64; 4];
@@ -2690,6 +2727,11 @@ public struct Locator {
         }
         return Ok(Some(Position { latitude: p[0], longitude: p[1], accuracy: p[2], at: truncate<i64>(p[3]) }));
     }
+
+    /// Whether the user ended a sharing with the button in its notification (Android), once `next` has given
+    /// `Resources`. The program drops the locator then.
+    /// Safety: a plain call.
+    public fn stopped(borrow this) -> bool => unsafe { ceesafe_locator_stopped(this.handle) } != 0;
 
     /// Safety: the locator is the one the runtime gave, given back once.
     drop {

@@ -4599,7 +4599,12 @@ Diagnostics: none new.
     its drop. iOS and macOS: `CLLocationManager` (the app's `NSLocationWhenInUseUsageDescription`); Android:
     `LocationManager`, its fused provider from Android 12, else the satellites' and the network's. Windows, Linux and
     FreeBSD: `Unsupported`. A scripted window gives its `position:LAT,LON,METRES` items, one a call, `at` a second apart
-    from 1000.
+    from 1000. `LocateFor.Sharing(title, text, stop)` goes on in the background, the screen locked or not, once started
+    while the app is in front: a position once in five seconds at the most, when the device has moved by ten metres or
+    its place is known more exactly by as much, and the newest one that was held back when its turn comes. The app is
+    packed for it (iOS: the background mode `location`; Android: the service `org.ceesafe.LocationService`, of the type
+    `location`), else `Unsupported`; macOS needs nothing. Android shows a notification with the three texts meanwhile:
+    its title, its text and its button, which ends the sharing: `next()` is then `Resources` and `stopped()` true.
   - **Voice notes** (ADR 0272): `AudioRecorder.start(window, path)` is `Result<AudioRecorder, WindowError>`: the
     microphone's permission (once; `Resources` when refused), then AAC at 44.1 kHz, mono, in an MPEG-4 file at `path`;
     `level()` is `f32` (0 to 1), `stop()` `Result<u64, WindowError>` (milliseconds), `cancel()` deletes the file, and a
@@ -5226,6 +5231,7 @@ Diagnostics: none new.
       only if the window's menu then has an enabled item ID, and drops it otherwise, since the system never delivers
       a choice of a missing or disabled item. `setMenu` is accepted on a scripted window;
     - `position:LAT,LON,METRES` (ADR 0463) is, from FRAME, where the device is, for the program's `Locator`.
+    - `stopsharing` (ADR 0463) presses, from FRAME, the button in the notification of a `Locator` that shares.
     - `dialog:PATH|PATH…` (ADR 0146) is, from FRAME, an answer for the window's file dialogs: the paths, of which a
       dialog for one path takes the first. `dialog`, without a colon, is a cancel. Each dialog takes the earliest
       answer that is due, and is cancelled when none is;

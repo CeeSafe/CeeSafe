@@ -29960,14 +29960,16 @@ static struct {
 static int cee_share_moved(const double *a, const double *b) {
     double degree = 111195.0; /* metres */
     double x = a[0] * 0.017453292519943295, xx = x * x;
-    double cosine = 1.0 - xx / 2.0 + xx * xx / 24.0 - xx * xx * xx / 720.0; /* no libm here; within 0.001 to the poles */
+/* No libm here. The series ends in a term above 0, so this is never less than the cosine (2.5e-5 more at a pole,
+       and less elsewhere): a movement counts too much there, and is never left out. */
+    double cosine = 1.0 - xx / 2.0 * (1.0 - xx / 12.0 * (1.0 - xx / 30.0 * (1.0 - xx / 56.0)));
     double east = b[1] - a[1];
     if (east > 180.0) {
         east -= 360.0;
     } else if (east < -180.0) {
         east += 360.0;
     }
-    double dy = (b[0] - a[0]) * degree, dx = east * degree * (cosine > 0.0 ? cosine : 0.0);
+    double dy = (b[0] - a[0]) * degree, dx = east * degree * cosine;
     return dx * dx + dy * dy >= CEE_SHARE_METRES * CEE_SHARE_METRES;
 }
 

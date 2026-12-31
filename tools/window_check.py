@@ -2468,6 +2468,10 @@ int main(void) {
     at(5, NULL);
     at(11, near);
     at(12, exact);
+    /* A quarter of the way round, near the pole: 1.7 km. */
+    const double north[4] = {89.99, 0, 0, 5}, round[4] = {89.99, 90, 0, 6};
+    at(20, north);
+    at(30, round);
     return 0;
 }
 """
@@ -5970,7 +5974,7 @@ def main():
         r = run([os.environ.get("CC", "gcc" if os.name == "nt" else "cc"), share_c, "-o", share], {}, work)
         if r.returncode == 0:
             r = run([share], {}, work)
-        want = ["0 gives 1", "4 gives 0", "4 gives 0", "5 gives 2", "11 gives 0", "12 gives 4"]
+        want = ["0 gives 1", "4 gives 0", "4 gives 0", "5 gives 2", "11 gives 0", "12 gives 4", "20 gives 5", "30 gives 6"]
         if r.returncode != 0 or r.stdout.splitlines() != want:
             problems.append("a sharing's positions: expected\n  " + "\n  ".join(want) + f"\ngot (status {r.returncode})\n  " +
                             "\n  ".join(r.stdout.splitlines()) + "\n" + r.stderr)

@@ -1,0 +1,178 @@
+// ADR 0467: a struct or an enum that lends every region it declares (ADR 0357 §2.6), and has no field that may hold
+// a loan, holds no loan. A value of it goes into what holds the region, as a result, through a `borrow mut`, from
+// two parameters, from a method that consumes `this`, in an optional, in a vector and in a generic struct with a
+// plain type argument. Each function held is called at the end, so the values are the ones that were given.
+struct Frame<region f> {
+    depth: i32;
+}
+
+struct Cb<region r> {
+    run: fn(borrow mut Frame<r>);
+}
+
+enum One<region r> {
+    Text(StringView<r>),
+    Action(Cb<r>),
+    Maybe(Cb<r>?),
+    Many(Vector<Cb<r>>),
+}
+
+struct Holder<region r> {
+    one: One<r>?;
+}
+
+struct Two<region r> {
+    first: Cb<r>;
+    second: Cb<r>;
+}
+
+// An enum that lends its region too: `Skip` names nothing.
+enum Act<region r> {
+    Run(Cb<r>),
+    Skip,
+}
+
+struct Tagged<region r, T> {
+    run: fn(borrow mut Frame<r>);
+    tag: T;
+}
+
+impl<region r> Cb<r> {
+    fn into(this) -> One<r> => One.Action(this);
+
+    fn addTo(this, out: borrow mut Vector<One<r>>) {
+        out.push(One.Action(this))!;
+    }
+}
+
+fn up(f: borrow mut Frame) {
+    f.depth += 1;
+}
+
+fn twice(f: borrow mut Frame) {
+    f.depth *= 2;
+}
+
+fn ten(f: borrow mut Frame) {
+    f.depth += 10;
+}
+
+fn wrap<region r>(c: Cb<r>) -> Holder<r> => Holder { one: Some(One.Action(c)) };
+
+fn put<region r>(c: Cb<r>, out: borrow mut Vector<One<r>>) {
+    out.push(One.Action(c))!;
+}
+
+// The regions omitted: the parameter has no name, and needs none.
+fn putElided(c: Cb, out: borrow mut Vector<One>) {
+    out.push(One.Action(c))!;
+}
+
+fn pick<region r>(a: Cb<r>, b: Cb<r>, first: bool) -> Cb<r> => if (first) a else b;
+
+fn pair<region r>(a: Cb<r>, b: Cb<r>) -> Two<r> => Two { first: a, second: b };
+
+fn maybe<region r>(c: Cb<r>?) -> One<r> => One.Maybe(c);
+
+fn many<region r>(c: Vector<Cb<r>>) -> One<r> => One.Many(c);
+
+fn act<region r>(a: Act<r>, out: borrow mut Vector<Act<r>>) {
+    out.push(a)!;
+}
+
+fn tagged<region r>(t: Tagged<r, i32>, out: borrow mut Vector<Tagged<r, i32>>) {
+    out.push(t)!;
+}
+
+// ADR 0357 §2.6's shape stays: what is handed over and what it is called with share no name.
+fn call<region r>(c: Cb<r>, f: borrow mut Frame<r>) {
+    c.run(mut f);
+}
+
+fn show(c: Cb, f: borrow mut Frame) {
+    call(c, mut f);
+}
+
+fn show2<region a, region b>(c: Cb<a>, f: borrow mut Frame<b>) {
+    call(c, mut f);
+}
+
+fn runOne<region r>(one: borrow One<r>, f: borrow mut Frame<r>) {
+    match (one) {
+        One.Action(c) => { c.run(mut f); }
+        One.Maybe(Some(c)) => { c.run(mut f); }
+        One.Maybe(null) => {}
+        One.Many(list) => {
+            for (i in 0..list.length) {
+                list[i].run(mut f);
+            }
+        }
+        One.Text(_) => {}
+    }
+}
+
+fn main() {
+    var f = Frame { depth: 1 };
+    var all = Vector<One>.create();
+
+    put(Cb { run: up }, mut all);
+    putElided(Cb { run: up }, mut all);
+    put(pick(Cb { run: up }, Cb { run: twice }, false), mut all);
+    all.push(One.Text("x"))!;
+    all.push(Cb { run: ten }.into())!;
+    Cb { run: up }.addTo(mut all);
+    all.push(maybe(Some(Cb { run: twice })))!;
+    all.push(maybe(null))!;
+    var list = Vector<Cb>.create();
+    list.push(Cb { run: up })!;
+    list.push(Cb { run: ten })!;
+    all.push(many(list))!;
+    let h = wrap(Cb { run: up });
+    match (h.one) {
+        Some(One.Action(c)) => { put(c, mut all); }
+        _ => {}
+    }
+    let two = pair(Cb { run: twice }, Cb { run: up });
+    put(two.first, mut all);
+    put(two.second, mut all);
+
+    for (i in 0..all.length) {
+        runOne(borrow all[i], mut f);
+        Console.writeLine(f.depth);
+    }
+
+    var acts = Vector<Act>.create();
+    act(Act.Run(Cb { run: ten }), mut acts);
+    act(Act.Skip, mut acts);
+    for (i in 0..acts.length) {
+        match (acts[i]) {
+            Act.Run(c) => { c.run(mut f); }
+            Act.Skip => { f.depth -= 1; }
+        }
+    }
+    Console.writeLine(f.depth);
+
+    var tags = Vector<Tagged<i32>>.create();
+    tagged(Tagged { run: twice, tag: 7 }, mut tags);
+    tags[0].run(mut f);
+    Console.writeLine(f.depth + tags[0].tag);
+
+    show(Cb { run: up }, mut f);
+    show2(Cb { run: up }, mut f);
+    Console.writeLine(f.depth);
+}
+// expect-stdout: 2
+// expect-stdout: 3
+// expect-stdout: 6
+// expect-stdout: 6
+// expect-stdout: 16
+// expect-stdout: 17
+// expect-stdout: 34
+// expect-stdout: 34
+// expect-stdout: 45
+// expect-stdout: 46
+// expect-stdout: 92
+// expect-stdout: 93
+// expect-stdout: 102
+// expect-stdout: 211
+// expect-stdout: 206

@@ -2107,17 +2107,32 @@ static int cee_window_script_item(struct cee_window *w, size_t *capacity, const 
         return cee_window_script_add(w, capacity, frame, CEE_EVENT_WHEEL, 0, 0, count == 3 ? (int32_t)v[2] : 0, 0,
                                      v[0], v[1]);
     }
-    if (CEE_IS("key") || CEE_IS("keydown") || CEE_IS("keyup")) {
+    if (CEE_IS("key") || CEE_IS("keydown") || CEE_IS("keyup")) { /* NAME[,M]: M the modifiers held, as a click's */
         int32_t key = 0;
-        if (!cee_window_key_name(args, args_length, &key)) {
+        int32_t modifiers = 0;
+        size_t name_end = args_length;
+        for (size_t k = 1; k < args_length; k++) { /* from 1: the name may be the key "," itself */
+            if (args[k] == ',') {
+                name_end = k;
+                break;
+            }
+        }
+        if (name_end < args_length) {
+            if (cee_window_numbers(args + name_end + 1, args_length - name_end - 1, v, 2) != 1 ||
+                !cee_window_script_modifiers(v[0])) {
+                return 0;
+            }
+            modifiers = (int32_t)v[0];
+        }
+        if (!cee_window_key_name(args, name_end, &key)) {
             return 0;
         }
         int ok = 1;
         if (!CEE_IS("keyup")) {
-            ok = cee_window_script_add(w, capacity, frame, CEE_EVENT_KEY, key, 1, 0, 0, 0.0, 0.0);
+            ok = cee_window_script_add(w, capacity, frame, CEE_EVENT_KEY, key, 1, 0, modifiers, 0.0, 0.0);
         }
         if (ok && !CEE_IS("keydown")) {
-            ok = cee_window_script_add(w, capacity, frame, CEE_EVENT_KEY, key, 0, 0, 0, 0.0, 0.0);
+            ok = cee_window_script_add(w, capacity, frame, CEE_EVENT_KEY, key, 0, 0, modifiers, 0.0, 0.0);
         }
         return ok;
     }
@@ -2381,9 +2396,22 @@ static int cee_window_script_item(struct cee_window *w, size_t *capacity, const 
     return 0;
 }
 
+/* Says on standard error why a scripted window does not open: the script's file, and the item that was not
+   understood if it was read. One line; a test's author sees what to fix (`open` itself is `Resources`). */
+static void cee_window_script_complain(const char *path, const char *item, size_t length) {
+    if (item == NULL) {
+        fprintf(stderr, "CEESAFE_WINDOW_SCRIPT: cannot read '%s'\n", path);
+    } else {
+        fprintf(stderr, "CEESAFE_WINDOW_SCRIPT: '%s': the item '%.*s%s' is not understood\n", path,
+                (int)(length > 80 ? 80 : length), item, length > 80 ? "..." : "");
+    }
+    fflush(stderr);
+}
+
 static int cee_window_script_load(struct cee_window *w, const char *path) {
     FILE *f = fopen(path, "rb");
     if (f == NULL) {
+        cee_window_script_complain(path, NULL, 0);
         return 0;
     }
     size_t capacity = 0, used = 0;
@@ -2420,6 +2448,9 @@ static int cee_window_script_load(struct cee_window *w, const char *path) {
             }
             if (b > a) {
                 ok = cee_window_script_item(w, &items, text + a, b - a);
+                if (!ok) {
+                    cee_window_script_complain(path, text + a, b - a);
+                }
             }
             start = k + 1;
         }
@@ -29914,13 +29945,14 @@ static void cee_locate_native_stop(void) {}
 #endif
 
 /* What a sharing gives (ADR 0463 §2.5): the newest position, once CEE_SHARE_EVERY has passed since the one given
-   before, and when the device has moved by CEE_SHARE_METRES or the position is more exact by as much. One that does not
+   before (by this process's clock: a device that lies still measures nothing later), and when the device has moved by CEE_SHARE_METRES or the position is more exact by as much. One that does not
    pass is kept until a newer one takes its place: a device that stops moves no more, and its last place must still
    come. Used by the locator's one thread. */
-#define CEE_SHARE_EVERY 5000.0
+#define CEE_SHARE_EVERY 5.0 /* seconds */
 #define CEE_SHARE_METRES 10.0
 static struct {
     double waiting[4], given[4];
+    double given_at; /* cee_window_now's */
     int has_waiting, has_given;
 } cee_share;
 
@@ -29952,15 +29984,16 @@ static int32_t cee_share_next(double *out) {
         return 0;
     }
     const double *now = cee_share.waiting, *last = cee_share.given;
+    double at = cee_window_now();
     if (cee_share.has_given) {
-        double passed = now[3] - last[3]; /* below 0 when the device's clock was set back */
         int exacter = now[2] >= 0.0 && (last[2] < 0.0 || now[2] + CEE_SHARE_METRES <= last[2]);
-        if ((passed >= 0.0 && passed < CEE_SHARE_EVERY) || !(exacter || cee_share_moved(last, now))) {
+        if (at - cee_share.given_at < CEE_SHARE_EVERY || !(exacter || cee_share_moved(last, now))) {
             return 0;
         }
     }
     memcpy(cee_share.given, now, sizeof cee_share.given);
     memcpy(out, now, sizeof cee_share.given);
+    cee_share.given_at = at;
     cee_share.has_given = 1;
     cee_share.has_waiting = 0;
     return 1;

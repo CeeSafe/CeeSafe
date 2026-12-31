@@ -1,0 +1,74 @@
+// What a `cfg` block's name gives (type-system.md §28.4): the negation of every name that no build has together
+// with it. A Mac is no Windows, so a block of one system, or of `target.unix`, may use what is configured for
+// `"!target.windows"`; a block of `target.windows` what is configured for `"!target.unix"`; a block of one processor
+// what is configured for another's negation; and a declaration under `target.unix` may name a type that is
+// configured for `"!target.windows"`. (CeeSafe/RexCee's CEESAFE_FINDINGS.md, 44: N0350 before.) Every system's
+// build prints the same: one block of the first group is compiled, and the processors' blocks add nothing.
+
+@header("cfg-systems-exclude.types.h")
+extern "C" {
+    @cfg("!target.windows")
+    fn not_windows(x: i32) -> i32;
+    @cfg("!target.unix")
+    fn not_unix(x: i32) -> i32;
+    @cfg("!arch.arm64")
+    fn not_arm64(x: i32) -> i32;
+    @cfg("!arch.x86_64")
+    fn not_x86_64(x: i32) -> i32;
+
+    @cfg("!target.windows")
+    struct unix_pair {
+        a: i32;
+        b: i32;
+    }
+    @cfg("!target.windows")
+    fn the_pair() -> *unix_pair;
+    @cfg("target.unix")
+    fn pair_sum(pair: *unix_pair) -> i32;
+}
+
+/// Safety: the C functions only read their arguments, and C's pair is a static of its own.
+fn run() -> i32 {
+    var r = 0;
+    if (cfg("target.linux")) {
+        r += unsafe { not_windows(0) };
+    }
+    if (cfg("target.macos")) {
+        r += unsafe { not_windows(0) };
+    }
+    if (cfg("target.freebsd")) {
+        r += unsafe { not_windows(0) };
+    }
+    if (cfg("target.ios")) {
+        r += unsafe { not_windows(0) };
+    }
+    if (cfg("target.android")) {
+        r += unsafe { not_windows(0) };
+    }
+    if (cfg("target.glibc")) {
+        r += unsafe { not_windows(0) };
+    }
+    if (cfg("target.windows")) {
+        r += unsafe { not_unix(0) };
+    }
+    if (cfg("target.unix")) {
+        r += unsafe { not_windows(pair_sum(the_pair())) };
+    } else {
+        r += unsafe { not_unix(10) };
+    }
+    if (cfg("arch.x86_64")) {
+        r += unsafe { not_arm64(0) };
+    }
+    if (cfg("arch.arm64")) {
+        r += unsafe { not_x86_64(0) };
+    }
+    if (cfg("arch.x86")) {
+        r += unsafe { not_arm64(0) + not_x86_64(0) };
+    }
+    return r;
+}
+
+fn main() {
+    Console.writeLine(run());
+}
+// expect-stdout: 10

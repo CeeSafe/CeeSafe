@@ -5211,7 +5211,10 @@ Diagnostics: none new.
     - each of these four may end with one more number, M, the modifiers held (ADR 0429): a whole number from 0 to 15,
       1 Shift, 2 Control, 4 Alt and 8 Command added up, as `down:0,X,Y,1` for a Shift-press. None is 0;
     - `key:NAME` (down then up), `keydown:NAME` and `keyup:NAME`; NAME `back` is the system's Back (ADR 0233),
-      which, when the program does not want it as the item is delivered, is `Closed` (its release nothing);
+      which, when the program does not want it as the item is delivered, is `Closed` (its release nothing). Each may
+      end with `,M`, the modifiers held, as the four above: `key:a,2` is Control with A, and the `Key` events carry
+      them. A modifier key alone is no key and has no name (`keydown:control` is no item); the key `,` is `key:,`,
+      and with modifiers `key:,,M`;
     - `type:TEXT`: one `Text` per character;
     - `resize:W,H`, `focus:0|1` and `close`;
     - `scale:S`, with S above 0 and at most 16: a `Resized` at the current size when S is a new scale;
@@ -5249,7 +5252,9 @@ Diagnostics: none new.
     for a wake or its timeout, as an idle window does (ADR 0142). `Window.waitAny` returns at once while any
     scripted window's script still holds events, and otherwise waits as `waitEvent` does, for every window
     (ADR 0145). Every window opened while the variable is set reads the same file.
-  - **Errors.** A script that cannot be read or parsed makes `open` `Resources`.
+  - **Errors.** A script that cannot be read or parsed makes `open` `Resources`, and one line on standard error
+    names the file and, when it was read, the first item that was not understood:
+    `CEESAFE_WINDOW_SCRIPT: 'FILE': the item '0:keydown:control' is not understood`.
 - **Hosted only.** In freestanding code these types are not defined (N0200). The interpreter answers `Unsupported`
   to `open` and `openWith`, so no window is open there and no call on a `Window` is reached, the file dialogs, drops
   and drags included. A `Menu`, a `WindowDrop` and a `WindowDragOver` are built there as natively. `Window.waitAny`, which
@@ -6348,7 +6353,13 @@ another width fails to compile.
     `if (cfg(…))`). Another `target.` name is N0292 with the list. A compiler's own macro (`__linux__`, `_WIN32`,
     `__APPLE__`…) is N0292 with the target condition that replaces it, since those differ by compiler and mix Android
     with Linux and iOS with macOS. A block of `"target.linux"` (or any Unix target) may use what is configured for
-    `"target.unix"`.
+    `"target.unix"`. A block of a name may also use what is configured for the negation of a name that no build has
+    together with it (the pairs that exclude each other, above): a Mac is no Windows, so a block of `"target.macos"`,
+    of `"target.linux"` or of `"target.unix"` may use what is configured for `"!target.windows"`, a block of
+    `"target.windows"` what is configured for `"!target.unix"`, and a block of `"arch.x86_64"` what is configured for
+    `"!arch.arm64"`. Not the other way: a block of `"!target.macos"` may be compiled for Windows, and a block of
+    `"target.linux"` may have the GNU C library, so what is configured for `"!target.windows"` in the first and for
+    `"!target.glibc"` in the second is N0350.
   - **The C library** (ADR 0461 §2.5). `"target.glibc"` is Linux with the GNU C library: `target.linux`'s test and
     `defined(__GLIBC__) && !defined(__UCLIBC__)`, which the library's headers answer (`rt.h` includes them). A block
     of it may use what is configured for `"target.linux"` and `"target.unix"`. There is no condition for musl, which

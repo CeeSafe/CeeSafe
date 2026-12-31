@@ -1,0 +1,56 @@
+// type-system.md §20.3: a cell that is itself the type argument, and the whole of a field, is counted once, as any type
+// argument is: 24 of them in each other are no polymorphic recursion (N0266).
+struct Wrap<T> {
+    value: T;
+}
+
+fn wrapped<T>(value: T) -> Wrap<RawCell<T>> => Wrap<RawCell<T>> { value: RawCell<T>.create(value) };
+
+fn main() {
+    let x = wrapped(
+        wrapped(
+            wrapped(
+                wrapped(
+                    wrapped(
+                        wrapped(
+                            wrapped(
+                                wrapped(
+                                    wrapped(
+                                        wrapped(
+                                            wrapped(
+                                                wrapped(
+                                                    wrapped(
+                                                        wrapped(
+                                                            wrapped(
+                                                                wrapped(
+                                                                    wrapped(
+                                                                        wrapped(
+                                                                            wrapped(
+                                                                                wrapped(
+                                                                                    wrapped(
+                                                                                        wrapped(wrapped(wrapped(1))),
+                                                                                    ),
+                                                                                ),
+                                                                            ),
+                                                                        ),
+                                                                    ),
+                                                                ),
+                                                            ),
+                                                        ),
+                                                    ),
+                                                ),
+                                            ),
+                                        ),
+                                    ),
+                                ),
+                            ),
+                        ),
+                    ),
+                ),
+            ),
+        ),
+    );
+    Console.writeLine("ok");
+}
+
+// expect-stdout: ok

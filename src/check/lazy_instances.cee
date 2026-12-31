@@ -395,7 +395,8 @@ fn weightEdges(c: borrow Checker, typ: u32, edges: borrow mut Vector<u32>) -> Re
         if (p == none()) {
             continue;
         }
-        let member = withoutCell(c, p)?;
+        // A cell that is itself the type argument is that; else a cell counts as what it holds.
+        let member = if (containsU32(named, p)) p else withoutCell(c, p)?;
         if (containsU32(named, member) && !containsU32(used, member)) {
             used.push(member)?;
             continue;

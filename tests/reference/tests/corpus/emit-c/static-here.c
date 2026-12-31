@@ -17,16 +17,18 @@
 
 _Static_assert(sizeof(void *) * 8 == 64, "ceesafec: generated for a 64-bit target");
 
-static CEE_UNUSED const char cee_file_0[] = "lib/kernel/sync.cee";
-static CEE_UNUSED const char cee_file_1[] = "emit-c/static-here.cee";
+static CEE_UNUSED const char cee_file_0[] = "lib/core/cells.cee";
+static CEE_UNUSED const char cee_file_1[] = "lib/kernel/sync.cee";
+static CEE_UNUSED const char cee_file_2[] = "emit-c/static-here.cee";
 
-static CEE_UNUSED const cee_loc ceeL_0 = { cee_file_1, 17u, 5u };
+static CEE_UNUSED const cee_loc ceeL_0 = { cee_file_2, 17u, 5u };
 
 typedef struct ceeT_AtomicU64 ceeT_AtomicU64;
 typedef struct ceeT_AtomicUSize ceeT_AtomicUSize;
 typedef struct ceeT_Table ceeT_Table;
 typedef struct ceeT_5Mutex1S5Table ceeT_5Mutex1S5Table;
 typedef struct ceeT_11ObjectCache1S5Table ceeT_11ObjectCache1S5Table;
+typedef struct ceeT_7RawCell1S5Table ceeT_7RawCell1S5Table;
 typedef struct ceeT_10MutexGuard1S5Table ceeT_10MutexGuard1S5Table;
 typedef void (*ceeP_F1MS12quiesce_headv)(struct quiesce_head *);
 typedef void (*ceeP_F1MS7kobjectv)(struct kobject *);
@@ -52,10 +54,17 @@ _Static_assert(sizeof(ceeT_Table) == 8, "ceesafec layout: sizeof(Table)");
 _Static_assert(_Alignof(ceeT_Table) == 8, "ceesafec layout: alignof(Table)");
 _Static_assert(offsetof(ceeT_Table, f_count) == 0, "ceesafec layout: Table.count");
 
+struct ceeT_7RawCell1S5Table {
+    ceeT_Table f_value;
+};
+_Static_assert(sizeof(ceeT_7RawCell1S5Table) == 8, "ceesafec layout: sizeof(RawCell<Table>)");
+_Static_assert(_Alignof(ceeT_7RawCell1S5Table) == 8, "ceesafec layout: alignof(RawCell<Table>)");
+_Static_assert(offsetof(ceeT_7RawCell1S5Table, f_value) == 0, "ceesafec layout: RawCell<Table>.value");
+
 struct ceeT_5Mutex1S5Table {
     struct mutex f_raw;
     char * f_name;
-    ceeT_Table f_data;
+    ceeT_7RawCell1S5Table f_data;
 };
 
 struct ceeT_11ObjectCache1S5Table {
@@ -102,12 +111,13 @@ static CEE_UNUSED void ceeC_mutex_unlock(struct mutex * a0) {
 
 uint64_t sh_bump(void);
 static CEE_UNUSED char ceeSC_0[] = "safe.table\000";
-static CEE_UNUSED ceeT_5Mutex1S5Table ceeS_TABLE = { .f_raw = MUTEX_INIT_AT((&ceeS_TABLE.f_raw), ceeSC_0), .f_name = ceeSC_0, .f_data = { .f_count = ((uint64_t)0) } };
+static CEE_UNUSED ceeT_5Mutex1S5Table ceeS_TABLE = { .f_raw = MUTEX_INIT_AT((&ceeS_TABLE.f_raw), ceeSC_0), .f_name = ceeSC_0, .f_data = { .f_value = { .f_count = ((uint64_t)0) } } };
 static CEE_UNUSED ceeT_11ObjectCache1S5Table ceeS_CACHE = { .f_cache = { .f_inner = { .f_value = ((uint64_t)0) } } };
 
 static CEE_UNUSED uint64_t ceeF_bump(void);
 static CEE_UNUSED ceeT_10MutexGuard1S5Table ceeM_S5Mutex1S5Table_lock(const ceeT_5Mutex1S5Table *);
 static CEE_UNUSED struct mutex * ceeM_S5Mutex1S5Table_cLock(const ceeT_5Mutex1S5Table *);
+static CEE_UNUSED ceeT_Table * ceeM_S7RawCell1S5Table_pointer(const ceeT_7RawCell1S5Table *);
 static CEE_UNUSED void ceeM_S10MutexGuard1S5Table_drop(ceeT_10MutexGuard1S5Table *);
 static CEE_UNUSED ceeT_Table * ceeM_S10MutexGuard1S5Table_data(ceeT_10MutexGuard1S5Table *);
 static CEE_UNUSED void ceeD_S10MutexGuard1S5Table(ceeT_10MutexGuard1S5Table *);
@@ -153,6 +163,18 @@ static struct mutex * ceeM_S5Mutex1S5Table_cLock(CEE_UNUSED const ceeT_5Mutex1S5
     return t_4;
 }
 
+static ceeT_Table * ceeM_S7RawCell1S5Table_pointer(CEE_UNUSED const ceeT_7RawCell1S5Table * v_this_0) {
+    CEE_TEMP const ceeT_Table * t_1 = NULL;
+    CEE_TEMP ceeT_Table * t_2 = 0;
+    CEE_TEMP ceeT_Table * t_3 = 0;
+    CEE_TEMP ceeT_Table * t_4 = 0;
+    t_1 = &(*v_this_0).f_value;
+    t_2 = ((ceeT_Table *)(uintptr_t)t_1);
+    t_3 = ((ceeT_Table *)(uintptr_t)t_2);
+    t_4 = t_3;
+    return t_4;
+}
+
 static void ceeM_S10MutexGuard1S5Table_drop(CEE_UNUSED ceeT_10MutexGuard1S5Table * v_this_0) {
     CEE_TEMP struct mutex * t_1 = 0;
     t_1 = ceeM_S5Mutex1S5Table_cLock((*v_this_0).f_lock);
@@ -161,17 +183,15 @@ static void ceeM_S10MutexGuard1S5Table_drop(CEE_UNUSED ceeT_10MutexGuard1S5Table
 }
 
 static ceeT_Table * ceeM_S10MutexGuard1S5Table_data(CEE_UNUSED ceeT_10MutexGuard1S5Table * v_this_0) {
-    CEE_TEMP const ceeT_Table * t_1 = NULL;
+    CEE_TEMP const ceeT_7RawCell1S5Table * t_1 = NULL;
     CEE_TEMP ceeT_Table * t_2 = 0;
-    CEE_TEMP ceeT_Table * t_3 = 0;
+    CEE_TEMP ceeT_Table * t_3 = NULL;
     CEE_TEMP ceeT_Table * t_4 = NULL;
-    CEE_TEMP ceeT_Table * t_5 = NULL;
     t_1 = &(*(*v_this_0).f_lock).f_data;
-    t_2 = ((ceeT_Table *)(uintptr_t)t_1);
-    t_3 = ((ceeT_Table *)(uintptr_t)t_2);
+    t_2 = ceeM_S7RawCell1S5Table_pointer(t_1);
+    t_3 = t_2;
     t_4 = t_3;
-    t_5 = t_4;
-    return t_5;
+    return t_4;
 }
 
 static void ceeD_S10MutexGuard1S5Table(ceeT_10MutexGuard1S5Table *p) {

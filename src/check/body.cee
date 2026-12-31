@@ -1003,13 +1003,17 @@ fn checkCfgName(c: borrow mut Checker, name: Slice<u8>, span: Span) -> Result<bo
 
 /// Does the condition `held` (one name in force where the checker is) imply the name `wanted`? The same text; a
 /// Unix system for `target.unix` (ADR 0179); `target.glibc` for `target.linux` and `target.unix` (ADR 0461 §2.5);
-/// and `!X` for `!Y` when `Y` implies `X`.
+/// `!X` for `!Y` when `Y` implies `X`; and a name for `!Y` when no build has both it and `Y` (`cfgNamesExclude`):
+/// a Mac is no Windows, so `target.macos` gives `!target.windows`.
 fn cfgImplies(held: Slice<u8>, wanted: Slice<u8>) -> bool {
     if (sameBytes(held, wanted)) {
         return true;
     }
     if (held.length > 0 && held[0] == '!') {
         return wanted.length > 0 && wanted[0] == '!' && cfgImplies(wanted[1..], held[1..]);
+    }
+    if (wanted.length > 1 && wanted[0] == '!') {
+        return wanted[1] != '!' && cfgNamesExclude(held, wanted[1..]);
     }
     if (sameText(wanted, "target.linux")) {
         return sameText(held, "target.glibc");

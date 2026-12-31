@@ -2103,17 +2103,32 @@ static int cee_window_script_item(struct cee_window *w, size_t *capacity, const 
         return cee_window_script_add(w, capacity, frame, CEE_EVENT_WHEEL, 0, 0, count == 3 ? (int32_t)v[2] : 0, 0,
                                      v[0], v[1]);
     }
-    if (CEE_IS("key") || CEE_IS("keydown") || CEE_IS("keyup")) {
+    if (CEE_IS("key") || CEE_IS("keydown") || CEE_IS("keyup")) { /* NAME[,M]: M the modifiers held, as a click's */
         int32_t key = 0;
-        if (!cee_window_key_name(args, args_length, &key)) {
+        int32_t modifiers = 0;
+        size_t name_end = args_length;
+        for (size_t k = 1; k < args_length; k++) { /* from 1: the name may be the key "," itself */
+            if (args[k] == ',') {
+                name_end = k;
+                break;
+            }
+        }
+        if (name_end < args_length) {
+            if (cee_window_numbers(args + name_end + 1, args_length - name_end - 1, v, 2) != 1 ||
+                !cee_window_script_modifiers(v[0])) {
+                return 0;
+            }
+            modifiers = (int32_t)v[0];
+        }
+        if (!cee_window_key_name(args, name_end, &key)) {
             return 0;
         }
         int ok = 1;
         if (!CEE_IS("keyup")) {
-            ok = cee_window_script_add(w, capacity, frame, CEE_EVENT_KEY, key, 1, 0, 0, 0.0, 0.0);
+            ok = cee_window_script_add(w, capacity, frame, CEE_EVENT_KEY, key, 1, 0, modifiers, 0.0, 0.0);
         }
         if (ok && !CEE_IS("keydown")) {
-            ok = cee_window_script_add(w, capacity, frame, CEE_EVENT_KEY, key, 0, 0, 0, 0.0, 0.0);
+            ok = cee_window_script_add(w, capacity, frame, CEE_EVENT_KEY, key, 0, 0, modifiers, 0.0, 0.0);
         }
         return ok;
     }
@@ -2373,9 +2388,22 @@ static int cee_window_script_item(struct cee_window *w, size_t *capacity, const 
     return 0;
 }
 
+/* Says on standard error why a scripted window does not open: the script's file, and the item that was not
+   understood if it was read. One line; a test's author sees what to fix (`open` itself is `Resources`). */
+static void cee_window_script_complain(const char *path, const char *item, size_t length) {
+    if (item == NULL) {
+        fprintf(stderr, "CEESAFE_WINDOW_SCRIPT: cannot read '%s'\n", path);
+    } else {
+        fprintf(stderr, "CEESAFE_WINDOW_SCRIPT: '%s': the item '%.*s%s' is not understood\n", path,
+                (int)(length > 80 ? 80 : length), item, length > 80 ? "..." : "");
+    }
+    fflush(stderr);
+}
+
 static int cee_window_script_load(struct cee_window *w, const char *path) {
     FILE *f = fopen(path, "rb");
     if (f == NULL) {
+        cee_window_script_complain(path, NULL, 0);
         return 0;
     }
     size_t capacity = 0, used = 0;
@@ -2412,6 +2440,9 @@ static int cee_window_script_load(struct cee_window *w, const char *path) {
             }
             if (b > a) {
                 ok = cee_window_script_item(w, &items, text + a, b - a);
+                if (!ok) {
+                    cee_window_script_complain(path, text + a, b - a);
+                }
             }
             start = k + 1;
         }

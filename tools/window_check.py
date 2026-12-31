@@ -5057,7 +5057,10 @@ fn main() -> i32 {
 SCRIPT = ("0:move:10,20;0:click:5,6,1;1:key:a;1:keydown:f5;1:keyup:f5;1:type:Hé✓;2:wheel:0,-1,4;2:wheel:1.5,0;"
           "3:down:1,7,8,10;3:up:2,9,10;4:resize:40,30;4:resize:32,24;4:scale:1;5:focus:1;5:focus:0;5:scale:2;5:scale:2;"
           "5:key:tab;6:key:enter;"
-          "6:key:pagedown;6:key:f12;6:key:Z;7:type:ok;8:close;9:move:1,1")
+          "6:key:pagedown;6:key:f12;6:key:Z;"
+          # A key with the modifiers held, as a click has them (ADR 0429); the key "," alone and with them.
+          "6:key:a,2;6:keydown:tab,1;6:keyup:tab,9;6:key:,;6:key:,,3;6:key:f5,15;6:key:b,0;"
+          "7:type:ok;8:close;9:move:1,1")
 
 NAMED = {"tab": "tab", "enter": "enter", "escape": "escape", "backspace": "backspace", "delete": "delete",
          "left": "left", "right": "right", "up": "up", "down": "down", "home": "home", "end": "end",
@@ -5101,11 +5104,13 @@ def expected(script, width, height):
             held = int(nums[2]) if len(nums) == 3 else 0
             events.append((frame, order, f"wheel {number(nums[0])} {number(nums[1])} {held}"))
         elif what in ("key", "keydown", "keyup"):
-            name = key_name(args)
+            comma = args.find(",", 1)  # from 1: the name may be the key "," itself
+            held = int(args[comma + 1:]) if comma > 0 else 0
+            name = key_name(args[:comma] if comma > 0 else args)
             if what != "keyup":
-                events.append((frame, order, f"key {name} 1 0 0"))
+                events.append((frame, order, f"key {name} 1 0 {held}"))
             if what != "keydown":
-                events.append((frame, order, f"key {name} 0 0 0"))
+                events.append((frame, order, f"key {name} 0 0 {held}"))
         elif what == "type":
             for ch in args:
                 events.append((frame, order, f"text {ord(ch)}"))
@@ -5502,6 +5507,17 @@ def main():
             if r.returncode != 0 or r.stdout.strip() != answer:
                 problems.append(f"{what}: expected {answer}, got {r.stdout.strip()!r} (status {r.returncode}) "
                                 f"{r.stderr.strip()}")
+        # A script that is not understood, or is not there, is named on standard error: the file, and the item.
+        said_cases = [
+            ("a malformed script's line", bad, "the item '0:jump:1,2' is not understood"),
+            ("a missing script's line", os.path.join(work, "none.txt"), "cannot read"),
+        ]
+        for what, path, word in said_cases:
+            r = run([errors], {"CEESAFE_WINDOW_SCRIPT": path}, work)
+            said = [line for line in r.stderr.splitlines() if line.startswith("CEESAFE_WINDOW_SCRIPT: ")]
+            if len(said) != 1 or word not in said[0] or path not in said[0]:
+                problems.append(f"{what}: expected one line on standard error with {word!r} and the file, got "
+                                f"{r.stderr.strip()!r}")
 
         surface_source, surface = build(compiler, SURFACE, work, "surface")
         surface_cases = [
@@ -5536,7 +5552,8 @@ def main():
                             f"{r.returncode})\n  " + "\n  ".join(got) + "\n" + r.stderr)
         malformed = {}
         for name, item in (("inside", "0:compose:1:é"), ("nocaret", "0:compose:かな"), ("held16", "0:click:1,2,16"),
-                           ("heldhalf", "0:down:0,1,2,1.5")):
+                           ("heldhalf", "0:down:0,1,2,1.5"), ("key16", "0:key:a,16"), ("keynone", "0:key:a,"),
+                           ("keyname", "0:keydown:control"), ("keytwo", "0:key:a,1,2")):
             malformed[name] = os.path.join(work, name + ".txt")
             with open(malformed[name], "w", encoding="utf-8") as f:
                 f.write(item)
@@ -5546,6 +5563,10 @@ def main():
             # ADR 0429: modifiers are a whole number from 0 to 15.
             ("modifiers past 15", [errors], {"CEESAFE_WINDOW_SCRIPT": malformed["held16"]}, "4"),
             ("modifiers not whole", [errors], {"CEESAFE_WINDOW_SCRIPT": malformed["heldhalf"]}, "4"),
+            ("a key's modifiers past 15", [errors], {"CEESAFE_WINDOW_SCRIPT": malformed["key16"]}, "4"),
+            ("a key's comma without modifiers", [errors], {"CEESAFE_WINDOW_SCRIPT": malformed["keynone"]}, "4"),
+            ("a modifier's name as a key", [errors], {"CEESAFE_WINDOW_SCRIPT": malformed["keyname"]}, "4"),
+            ("a key with two numbers", [errors], {"CEESAFE_WINDOW_SCRIPT": malformed["keytwo"]}, "4"),
             ("text input in the interpreter", [compiler, "run", "--interp", text_source],
              {"CEESAFE_WINDOW_SCRIPT": text_script}, "open failed"),
         ]

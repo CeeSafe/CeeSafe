@@ -344,6 +344,25 @@ fn knownWeight(c: borrow Checker, typ: u32) -> u64 {
     }
 }
 
+/// A `RawCell<T>` (type-system.md §41.1) as a member is counted as the `T` it holds: it is that `T`, marked as one that changes while it is
+/// shared. Counted for itself, a lock's data would be there twice, and locks in locks would double it each time.
+fn withoutCell(c: borrow Checker, typ: u32) -> Result<u32, AllocError> {
+    var at = typ;
+    while (at != none() && c.types.info(at).structDef != none()) {
+        let s = borrow c.types.structs[c.types.info(at).structDef as usize];
+        if (!s.isInteriorMutable) {
+            break;
+        }
+        var held = Vector<u32>.create();
+        listTypes(c, s.typeArguments, mut held)?;
+        if (held.length != 1) {
+            break;
+        }
+        at = held[0];
+    }
+    return Ok(at);
+}
+
 /// The types `typ` names and holds, once for each place it does (typeWeight): its fields' and payloads' types, except
 /// a type argument at its first use as one's whole type, then the types it names.
 fn weightEdges(c: borrow Checker, typ: u32, edges: borrow mut Vector<u32>) -> Result<void, AllocError> {
@@ -376,11 +395,12 @@ fn weightEdges(c: borrow Checker, typ: u32, edges: borrow mut Vector<u32>) -> Re
         if (p == none()) {
             continue;
         }
-        if (containsU32(named, p) && !containsU32(used, p)) {
-            used.push(p)?;
+        let member = withoutCell(c, p)?;
+        if (containsU32(named, member) && !containsU32(used, member)) {
+            used.push(member)?;
             continue;
         }
-        edges.push(p)?;
+        edges.push(member)?;
     }
     for (p in named.view()) {
         if (p != none()) {

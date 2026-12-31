@@ -1,0 +1,75 @@
+// type-system.md §20.3: a cell counts as what it holds, so 24 cells in each other are 25 types, and not 2^24 (N0266).
+fn same<T>(value: T) -> T => value;
+
+fn main() {
+    let c0 = RefCell<u32>.create(7);
+    let c1 = RefCell<RefCell<u32>>.create(c0);
+    let c2 = RefCell<RefCell<RefCell<u32>>>.create(c1);
+    let c3 = RefCell<RefCell<RefCell<RefCell<u32>>>>.create(c2);
+    let c4 = RefCell<RefCell<RefCell<RefCell<RefCell<u32>>>>>.create(c3);
+    let c5 = RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<u32>>>>>>.create(c4);
+    let c6 = RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<u32>>>>>>>.create(c5);
+    let c7 = RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<u32>>>>>>>>.create(c6);
+    let c8 = RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<u32>>>>>>>>>.create(c7);
+    let c9 = RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<u32>>>>>>>>>>.create(c8);
+    let c10 =
+        RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<u32>>>>>>>>>>>.create(
+            c9,
+        );
+    let c11 =
+        RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<u32>>>>>>>>>>>>.create(
+            c10,
+        );
+    let c12 =
+        RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<u32>>>>>>>>>>>>>.create(
+            c11,
+        );
+    let c13 =
+        RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<u32>>>>>>>>>>>>>>.create(
+            c12,
+        );
+    let c14 =
+        RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<u32>>>>>>>>>>>>>>>.create(
+            c13,
+        );
+    let c15 =
+        RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<u32>>>>>>>>>>>>>>>>.create(
+            c14,
+        );
+    let c16 =
+        RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<u32>>>>>>>>>>>>>>>>>.create(
+            c15,
+        );
+    let c17 =
+        RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<u32>>>>>>>>>>>>>>>>>>.create(
+            c16,
+        );
+    let c18 =
+        RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<u32>>>>>>>>>>>>>>>>>>>.create(
+            c17,
+        );
+    let c19 =
+        RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<u32>>>>>>>>>>>>>>>>>>>>.create(
+            c18,
+        );
+    let c20 =
+        RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<u32>>>>>>>>>>>>>>>>>>>>>.create(
+            c19,
+        );
+    let c21 =
+        RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<u32>>>>>>>>>>>>>>>>>>>>>>.create(
+            c20,
+        );
+    let c22 =
+        RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<u32>>>>>>>>>>>>>>>>>>>>>>>.create(
+            c21,
+        );
+    let c23 =
+        RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<RefCell<u32>>>>>>>>>>>>>>>>>>>>>>>>.create(
+            c22,
+        );
+    let last = same(c23);
+    Console.writeLine("done");
+}
+
+// expect-stdout: done

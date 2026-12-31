@@ -1,7 +1,7 @@
 // What stays N0259 when `[]` is a branch (ADR 0466 §2.3): the other branches must give a `Slice<T>` or a
 // `SliceMut<T>`. No branch gives a type; the literals' default is `i32`; `null` names no type; an array is not a
-// slice, and neither is a `StringView`; an argument's `if` is checked with nothing expected; and an array literal's
-// first element gives its element type.
+// slice, and neither is a `StringView`; and an argument's `if` is checked with nothing expected. (`[[], all]` was
+// here until ADR 0469, which lets it check.)
 fn takes(s: Slice<i32>) -> usize => s.length;
 
 fn both(c: bool) -> i32 {
@@ -53,10 +53,5 @@ fn arms(n: i32) -> i32 {
 }
 
 fn argument(c: bool) -> usize => takes(if (c) [] else []); // error[N0259] // error[N0259]
-
-fn element(all: Slice<i32>) -> usize {
-    let x = [[], all]; // error[N0259]
-    return x[1].length;
-}
 
 fn main() {}

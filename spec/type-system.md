@@ -1347,15 +1347,20 @@ fn area(s: Shape) -> u32 {
   unsized array type that only exists behind a slice. That is why every reference rule applies.
 
 ### 16.2 Values
-- `[e1, …, en]`: all elements have the same type (the expected element type, or the first
-  element's), n ≥ 1. The expected element type is that of an expected array type `[T; N]`, or (ADR 0226 §2.1) of an
-  expected slice type `Slice<T>`: a literal sliced where a slice is expected (`[1, 2][..]` returned as a
-  `Slice<u64>`) or passed for a `Slice<T>` parameter (`sum([1, 2][..])`); and a literal indexed where a number type
-  `T` is expected has `T` elements (`let g: u64 = [7, 8][i];`). An array passed for a slice parameter
+- `[e1, …, en]`: all elements have the same type (the expected element type, or that of the first element written
+  neither `[]` nor `null`; ADR 0469), n ≥ 1. The expected element type is that of an expected array type `[T; N]`,
+  or (ADR 0226 §2.1) of an expected slice type `Slice<T>`: a literal sliced where a slice is expected (`[1, 2][..]`
+  returned as a `Slice<u64>`) or passed for a `Slice<T>` parameter (`sum([1, 2][..])`); and a literal indexed where a
+  number type `T` is expected has `T` elements (`let g: u64 = [7, 8][i];`). An array passed for a slice parameter
   without `[..]` is N0205, whose sure fix writes `[..]`. A literal with no expected type takes the first element's:
   `let a = [1, 2];` is `[i32; 2]`, as `let x = 1;` is an `i32` (§4), however `a` is used later; an N0205 on one of its
   elements says to give the type where it is declared (`let a: [u64; 2] = [1, 2];`) or a suffix to the first element
-  (`[1u64, 2]`).
+  (`[1u64, 2]`). An element written `[]` or `null`, in parentheses or not, has no type of its own and does not give
+  it (ADR 0469): the first element that is neither does, and every other element is checked against its type, those
+  before it too. So `[[], all]` is an array of `Slice<i32>` for an `all: Slice<i32>`, as `[all, []]` is, and
+  `[null, x]` is a `[i32?; 2]` for an `x: i32?`. Where no element gives a type (`[[], []]`, `[null, null]`,
+  `[[], null]`), the `[]` is N0259 and the `null` N0260, as each is alone. A number literal has its default type and
+  gives it: `[1, big]` for a `big: i64` is N0205.
 - `[v; N]`: N copies of `v`. For a Copy `v`, `v` is evaluated once and copied. For a non-Copy `v` (ADR 0198
   §2.2), `v` must be a static initialiser (§39.4: a `@constant` call such as `AtomicU64.constant(0)`, or a struct
   literal of them), which has no effects and no drop, so its value is laid down `N` times and once or `N`

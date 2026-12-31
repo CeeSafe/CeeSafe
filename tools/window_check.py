@@ -2478,6 +2478,20 @@ fn main() -> i32 {
     })!;
     let _ = reader.join();
     failure(Locator.start(mut window, LocateFor.App));
+    // To share it: the texts are the program's own, and the script presses the notification's Stop button.
+    let title = String.from("Sharing your location")!;
+    var shared = match (Locator.start(mut window, LocateFor.Sharing(title.view(), "Tap to open", ""))) {
+        Ok(l) => l,
+        Err(_) => { Console.writeLine("not started"); return 1; }
+    };
+    let _ = window.present(pixels[..], 40, 30);
+    let _ = window.nextEvent();
+    say(shared.next());
+    Console.writeLine(if (shared.stopped()) "stopped" else "goes on");
+    let _ = window.present(pixels[..], 40, 30);
+    let _ = window.nextEvent();
+    say(shared.next());
+    Console.writeLine(if (shared.stopped()) "stopped" else "goes on");
     return 0;
 }
 """
@@ -5876,11 +5890,11 @@ def main():
         # Where the device is (ADR 0463).
         _, locate = build(compiler, LOCATE, work, "window_check_locate")
         want = ["Resources", "Resources", "24.713552 46.675296 12 1000", "-33.856784 151.215297 2400 2000", "nothing new",
-                "started"]
+                "started", "1.5 2.5 9 3000", "goes on", "ended", "stopped"]
         locate_script = os.path.join(work, "locate_script.txt")
         with open(locate_script, "w", encoding="utf-8") as f:
             f.write("0:permission:location:blocked;1:permission:location:limited;1:position:24.713552,46.675296,12;"
-                    "1:position:-33.856784,151.215297,2400")
+                    "1:position:-33.856784,151.215297,2400;1:stopsharing;2:position:1.5,2.5,9;3:stopsharing")
         r = run([locate], {"CEESAFE_WINDOW_SCRIPT": locate_script}, work)
         if r.returncode != 0 or r.stdout.splitlines() != want:
             problems.append("the device's location: expected\n  " + "\n  ".join(want) +

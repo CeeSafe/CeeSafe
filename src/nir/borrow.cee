@@ -2128,8 +2128,7 @@ fn accessUses(
                 continue;
             }
             // The end of the storage of a local that holds nothing runs no drop: it reads no loan.
-            if (position < b.deadUninit.length && index < b.deadUninit[position].length &&
-                b.deadUninit[position][index]) {
+            if (endsUninit(b, position, index)) {
                 continue;
             }
         }
@@ -2381,6 +2380,45 @@ fn liveLoans(
     return Ok(out);
 }
 
+/// Does destroying the value at `ended` run a `drop` that can change what is loaned at `loaned` (lifetimes.md §5)? It can when a
+/// struct with a `drop` holds the `borrow mut` that the loaned path goes through. A shared reference on the path, at any depth,
+/// keeps what is beyond it from being changed.
+fn dropReaches(
+    c: borrow Checker,
+    n: borrow NirProgram,
+    b: borrow Borrows,
+    ended: PlaceRef,
+    loaned: PlaceRef,
+) -> bool {
+    if (ended.local != loaned.local) {
+        return false;
+    }
+    var typ = localType(n, b, loaned.local);
+    var hasDrop = false;
+    var reaches = false; // is the path past the first reference that the destroyed value holds?
+    for (k in 0..loaned.projections.count) {
+        let projection = n.projections[(loaned.projections.start + k) as usize];
+        if (k >= ended.projections.count && typ != none()) {
+            if (isDerefProjectionN(projection) && isReferenceType(c, typ)) {
+                if (!isMutableReferenceType(c, typ) || !(reaches || hasDrop)) {
+                    return false;
+                }
+                reaches = true;
+            } else if (!reaches) {
+                let definition = c.types.info(typ).structDef;
+                hasDrop = hasDrop ||
+                    (definition != none() && c.types.structs[definition as usize].dropFunction != none());
+            }
+        }
+        typ = applyNirProjection(c, typ, projection);
+    }
+    return reaches;
+}
+
+/// Is the local whose storage ends at the statement certainly not initialised there (`deadUninit`)? Then no `drop` runs.
+fn endsUninit(b: borrow Borrows, position: usize, index: usize) -> bool =>
+    position < b.deadUninit.length && index < b.deadUninit[position].length && b.deadUninit[position][index];
+
 fn checkConflicts(c: borrow mut Checker, n: borrow NirProgram, b: borrow mut Borrows) -> Result<void, AllocError> {
     var anyPlaced = false;
     for (loan in b.loans.view()) {
@@ -2459,10 +2497,15 @@ fn checkConflicts(c: borrow mut Checker, n: borrow NirProgram, b: borrow mut Bor
                     // A reference going out of scope does not end what it refers to.
                     var throughReference = access.kind == accessDead() &&
                         (derefsReference(c, n, b, loanPlace) || containsU32(returned, id));
+                    // But a `drop` may change it before (lifetimes.md §5).
+                    let destroys = (access.kind == accessDead() && !endsUninit(b, position, i)) ||
+                        access.kind == accessWrite();
+                    let changed = destroys && dropReaches(c, n, b, access.place, loanPlace);
                     // Overwriting a reference is not a use of its referent (lifetimes.md §5, M11).
                     if (access.kind == accessWrite() && referenceOnTheWay(c, n, b, access.place, loanPlace)) {
                         throughReference = true;
                     }
+                    throughReference = throughReference && !changed;
                     if (!throughReference && overlap(c, n, loanPlace, access.place) &&
                         conflicts(b.loans[id as usize], access.kind) && !containsU32(reported, id)) {
                         reported.push(id)?;

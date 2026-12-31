@@ -45,6 +45,17 @@ struct Owner {
     text: String;
     list: Vector<u64>;
 }
+struct Closing<region r> {
+    body: borrow mut(r) String;
+    drop { this.body.append(" and more, so that it moves to a larger room")!; }
+}
+struct Open1<region r> {
+    body: borrow mut(r) String;
+}
+struct Within<region r> {
+    inner: Closing<r>;
+    count: u32;
+}
 struct View<region r> {
     text: StringView<r>;
 }
@@ -532,10 +543,36 @@ class Gen:
                 out.append(Block(f"let {g} = (y: StringView) => {{", [Line(f"{p}.push(y)!;")], "};"))
                 sc.names.append(("p", g, False))
 
+    def closing(self, out):
+        """A view got through a value whose `drop` changes the text (lifetimes.md §5): the value ends, or is overwritten, and the
+        view is read."""
+        r = self.r
+        t, v, w = self.name("t"), self.name("v"), self.name("w")
+        kind = r.choice(["Closing", "Closing", "Within", "List", "Some", "Open1"])
+        out += [Line(f'var {t} = text("a local\'s text, long enough to be on the heap");'), Line(f'var {v}: StringView = "early";')]
+        closing = f"Closing {{ body: borrow mut {t} }}"
+        if kind == "Some":
+            body = [Line(f"let {w}: Closing? = Some({closing});"), Block(f"if ({w} is Some({w}i)) {{", [Line(f"{v} = {w}i.body.view();")])]
+        else:
+            made, seen = {"Closing": (closing, "body"), "Open1": (closing.replace("Closing", "Open1"), "body"),
+                          "Within": (f"Within {{ inner: {closing}, count: 1 }}", "inner.body"),
+                          "List": (None, None)}[kind]
+            if kind == "List":
+                body = [Line(f"var {w} = Vector<Closing>.create();"), Line(f"{w}.push({closing})!;"), Line(f"{v} = {w}[0].body.view();")]
+            else:
+                body = [Line(f"let {w} = {made};"), Line(f"{v} = {w}.{seen}.view();")]
+        if r.random() < 0.3:
+            body.append(Line(f"show(hashText({v}));"))
+        out.append(Block("if (true) {", body))
+        out.append(Line('let _ = text("fresh text that takes the room of the first one");'))
+        out.append(Line(f"show(hashText({v}));"))
+
     def statements(self, sc, count, depth):
         r, out = self.r, []
         first = len(sc.names)
         for _ in range(count):
+            if r.random() < 0.03:
+                self.closing(out)
             pick = r.random()
             if pick < 0.14:
                 self.disturb(sc, out)

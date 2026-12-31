@@ -1348,6 +1348,14 @@ void ceesafe_platform_write_stdout(const uint8_t *bytes, size_t length);
 void ceesafe_platform_write_stderr(const uint8_t *bytes, size_t length);
 _Noreturn void ceesafe_platform_exit(int32_t code);
 _Noreturn void ceesafe_platform_abort(void);
+/* The exit hook (ADR 0468 §2.4): the address of a `void (void)` function, or 0. ceesafe_run_exit_hook calls it, if
+   it is set; the hosted runtime does so before the process ends by ceesafe_platform_exit or ceesafe_platform_abort,
+   and before a panic that ends the process prints its line. The open terminal's settings are put back there
+   (ceesafe_rt_terminal.c sets it while a terminal is open). The function may run on any thread and more than once,
+   and must only do what a signal handler may. The address is read and written with ceesafe_atomic_load_u64 and
+   ceesafe_atomic_store_u64 only: a thread may panic while another opens or drops the terminal. */
+extern uint64_t ceesafe_exit_hook;
+void ceesafe_run_exit_hook(void);
 /* Heap memory; NULL on failure. Aligned to CEE_HEAP_ALIGN, max(16, alignof(max_align_t)): max_align_t is aligned to 8
    on macOS arm64 and under MSVC, and the runtime lays out 16-aligned task frames and slots in these blocks (ADR 0088
    §1.9, §2.5). Hosted, they come from the host's allocator when ceesafe_init installed one, else from the C library. */
@@ -1507,6 +1515,19 @@ void ceesafe_thread_watchdog(uint64_t ms);
  * thread. */
 int64_t ceesafe_signal_subscribe(void *channel);
 void ceesafe_signal_unsubscribe(void *channel);
+
+/* ---- The terminal a program runs in (ADR 0468; type-system.md §26.35; runtime/hosted/ceesafe_rt_terminal.c) ------
+ * ceesafe_terminal_open keeps the settings of standard input's terminal and makes it raw (no echo, no line, no
+ * signals from keys, nothing done to what is written; on Windows the console's modes, with keys as escape
+ * sequences). Until ceesafe_terminal_close a thread of the runtime sends into `channel`, a ceesafe_chan of u32 the
+ * runtime takes a count of: each byte typed as its value, 0x100 when the terminal was given a size, 0x101 at the end
+ * of its input. It waits for room: no value is dropped. One 0x100 stands for every change since the last
+ * ceesafe_terminal_resize_taken, which lib/std calls when it takes one. 0, or a negated errno: EEXIST while a terminal
+ * is open, EOPNOTSUPP when standard input is no terminal. Closing puts the settings back, closes the channel, ends the
+ * thread and gives the count back; it does nothing if `channel` is not the open terminal's. */
+int64_t ceesafe_terminal_open(void *channel);
+void ceesafe_terminal_close(void *channel);
+void ceesafe_terminal_resize_taken(void);
 
 /* ---- Threads and mutexes (type-system.md §38; runtime/hosted/ceesafe_rt_thread.c), and atomics (here) ---------- */
 
@@ -2046,6 +2067,10 @@ int64_t ceesafe_host_file_test_lock(void const *file, uint32_t kind, uint64_t st
 /* ADR 0221 §2.3: 1 if standard input (0), output (1) or error (2) is a terminal (isatty; GetConsoleMode on
    Windows), else 0. */
 int64_t ceesafe_host_is_terminal(uint32_t stream);
+/* ADR 0468 §2.1: the size of the terminal that standard input (0), output (1) or error (2) is, as columns << 32 |
+   rows (TIOCGWINSZ; the window of GetConsoleScreenBufferInfo on Windows), or 0 when the stream is no terminal or the
+   terminal tells no size. */
+int64_t ceesafe_host_terminal_size(uint32_t stream);
 /* ADR 0232: a shared mapping of bytes offset .. offset + length - 1 of an open File (its first field is the
    descriptor), for reading and writing; the file is first extended to cover them, never shortened. out[0] the
    address of byte `offset`, out[1] and out[2] what was mapped (from a page or granule boundary), out[3] the Windows

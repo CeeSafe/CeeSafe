@@ -1083,6 +1083,13 @@ Heap (M3b):
     `SIGTERM`, `SIGHUP` (ADR 0140), `SIGUSR1` and `SIGUSR2` (ADR 0326), a handler that only sets a bit and writes a byte to a pipe, and a thread that sends what the bits say
     into the channel; Windows: `SetConsoleCtrlHandler`, whose handler thread sends. Nothing is installed until a
     program subscribes.
+  - The raw terminal (ADR 0468; type-system.md §26.35): `ceesafe_terminal_open(channel)`, `ceesafe_terminal_close(channel)`
+    and `ceesafe_terminal_resize_taken()`, in `ceesafe_rt_terminal.c`, linked only when the generated C calls one of
+    them. A thread, which exists while the terminal is open, sends each byte typed into the channel as a value below
+    0x100, 0x100 for a new size (one for all that nobody took), and 0x101 for the terminal's end; it waits for room,
+    so no key is dropped. `close` closes the channel, joins the thread and puts the settings back.
+    `ceesafe_host_terminal_size(stream)` (`Console.terminalSize`) is in `ceesafe_rt_io.c`: columns in the high 32
+    bits, rows in the low, 0 for none.
   - Readiness (A2d): a task waits for a descriptor to be readable or writable (`ceesafe_async_wait_readable`,
     `_wait_writable`; for a program's own descriptor through lib/std's `AsyncFd`, ADR 0183, with
     `ceesafe_async_fd_waits`, 0 on Windows and on a CosmoOS without `SYS_poll` (ADR 0353), and `ceesafe_async_fd_closing`, the close epoch moved); `poll()` is the reactor on every POSIX host, with any number of descriptors. Sockets are
@@ -1258,7 +1265,10 @@ Heap (M3b):
     thread-local buffer, since a message built at run time lives in a frame the re-entry line outlives), and calls the
     host's hook with the original, if `ceesafe_init` installed one; several threads may be in the hook at once; if
     the hook returns, or on a later panic of that thread, it prints the line and calls `ceesafe_platform_abort`, which
-    nothing else calls. The executor's three aborts (its bookkeeping out of memory, a task waiting on a descriptor and
+    nothing else calls. `ceesafe_exit_hook` (`rt.h`), a function's address that is set while a terminal is raw (ADR 0468 §2.4) and read
+    and written atomically, is called through `ceesafe_run_exit_hook` before the line is printed, and by
+    `ceesafe_platform_exit` and `ceesafe_platform_abort` before the process ends: it puts the terminal's settings
+    back. The runtime still registers no `atexit` handler (ADR 0088). The executor's three aborts (its bookkeeping out of memory, a task waiting on a descriptor and
     a wake, every task parked with nothing to wake it) are `ceesafe_panic_runtime(CEE_PANIC_ASYNC, message)`, printed
     as `ceesafe panic: <message>`.
   - **The host's allocator** (ADR 0088 §2.5). The hosted platform functions (`ceesafe_platform_alloc`, `_alloc_zeroed`,

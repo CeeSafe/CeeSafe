@@ -75,6 +75,17 @@ extern "C" {
     @effects()
     @neverPanics
     fn ceesafe_signal_unsubscribe(channel: *mut void);
+    @effects(alloc)
+    fn ceesafe_terminal_open(channel: *mut void) -> i64;
+    @effects()
+    @neverPanics
+    fn ceesafe_terminal_close(channel: *mut void);
+    @effects()
+    @neverPanics
+    fn ceesafe_terminal_resize_taken();
+    @effects()
+    @neverPanics
+    fn ceesafe_host_terminal_size(stream: u32) -> i64;
     @effects(sleep)
     @neverPanics
     fn ceesafe_host_console_flush() -> i64;
@@ -1137,6 +1148,168 @@ public struct ProcessSignals {
     }
 }
 
+/// A terminal's size in character cells (`Console.terminalSize`, `RawTerminal.size`; type-system.md §26.35, ADR 0468).
+public struct TerminalSize {
+    /// The cells of a line.
+    public columns: u32;
+    /// The lines.
+    public rows: u32;
+}
+
+/// What a wait on a `RawTerminal` gives (type-system.md §26.35, ADR 0468).
+public enum TerminalInput {
+    /// So many bytes were written to the start of the buffer: what was typed, as the terminal sends it. Characters
+    /// are UTF-8; the other keys, the mouse and pasted text are escape sequences, which may be divided between two
+    /// waits.
+    Bytes(usize),
+    /// The terminal was given a size: the size it has now. Several changes that nobody took are one, and a terminal
+    /// that is given the size it had tells of it too, which is how one asks to be drawn anew.
+    Resized(TerminalSize),
+    /// The terminal is gone, or its input has ended. Every later wait gives this again.
+    Closed,
+}
+
+/// The terminal the program runs in, while keys come as they are typed (type-system.md §26.35, ADR 0468): unprinted,
+/// without waiting for Enter, and Ctrl+C is the byte 3, not a request to end the process. What the program writes
+/// reaches the terminal unchanged, so a line ends `\r\n`. One wait gives what was typed, a new size, or the end:
+/// `poll` asks without waiting, `read` blocks a thread, `readTimeout` for a time at most, and `readAsync` parks a
+/// task. There is one for the process at a time. Its drop puts the terminal back as it was; so do `Process.exit` and
+/// a panic. A signal that ends the process does not: a program that may be ended by one subscribes with
+/// `ProcessSignals` and drops this first. Nothing is written to the terminal: another screen, a hidden cursor and
+/// the mouse are escape sequences the program writes, and takes back, itself. While it lives, `Console.read` and
+/// `Console.readLine` are not for the same bytes. Hosted only.
+@noncopy
+public struct RawTerminal {
+    private queue: Channel<u32>;
+    /// A value that was taken from the queue and not given yet: what came after the bytes of the last wait, or a
+    /// byte the buffer had no room for. `none()` if there is none.
+    private held: u32;
+    private closed: bool;
+
+    /// No value held: the runtime sends bytes (below 0x100), 0x100 for a new size and 0x101 for the end.
+    fn none() -> u32 => 0xFFFFFFFF;
+
+    /// Makes the terminal raw. `Err(IoError.Unsupported)` when standard input is no terminal, or where there are no
+    /// terminals; `Err(IoError.AlreadyExists)` while another `RawTerminal` lives.
+    /// Safety: the runtime takes its own count of the channel, and gives it back when the terminal is closed, which
+    /// is this value's drop.
+    public fn open() -> Result<RawTerminal, IoError> {
+        let queue = match (Channel<u32>.create(4096)) {
+            Ok(q) => q,
+            Err(_) => { return Err(IoError.OutOfMemory); }
+        };
+        let result = unsafe { ceesafe_terminal_open(queue.handle()) };
+        if (result < 0) {
+            return Err(HostServices.hostError(result));
+        }
+        return Ok(RawTerminal { queue: queue, held: RawTerminal.none(), closed: false });
+    }
+
+    /// The terminal's size now: standard output's terminal, or standard input's when output is redirected. 80 by 24
+    /// for a terminal that tells none.
+    @neverPanics
+    public fn size(borrow this) -> TerminalSize => HostServices.terminalSize(
+        ConsoleStream.Output,
+    ) ?? HostServices.terminalSize(ConsoleStream.Input) ?? TerminalSize { columns: 80, rows: 24 };
+
+    /// What is there, or `null` at once if nothing is. It never waits, so async code may call it; it does not flush
+    /// standard output.
+    public fn poll(borrow mut this, into: SliceMut<u8>) -> TerminalInput? {
+        if (this.closed) {
+            return Some(TerminalInput.Closed);
+        }
+        let first = this.taken() ?? { return null; };
+        return Some(this.given(first, mut into));
+    }
+
+    /// Waits for bytes, a new size or the end, blocking the thread; standard output is flushed first, so that what
+    /// was drawn is seen. In async code use `readAsync` (N0295).
+    public fn read(borrow mut this, into: SliceMut<u8>) -> TerminalInput {
+        Console.flush();
+        if (this.closed) {
+            return TerminalInput.Closed;
+        }
+        let first = this.taken() ?? (this.queue.recv() ?? 0x101);
+        return this.given(first, mut into);
+    }
+
+    /// As `read`, waiting `ms` milliseconds at most: `null` if nothing came in that time.
+    public fn readTimeout(borrow mut this, into: SliceMut<u8>, ms: u64) -> TerminalInput? {
+        Console.flush();
+        if (this.closed) {
+            return Some(TerminalInput.Closed);
+        }
+        let first = match (this.taken()) {
+            Some(value) => value,
+            null => match (this.queue.recvTimeout(ms)) {
+                Ok(value) => value ?? 0x101,
+                Err(_) => { return null; }
+            },
+        };
+        return Some(this.given(first, mut into));
+    }
+
+    /// Waits as `read`, parking the task: other tasks run meanwhile. `Err(AsyncError.Cancelled)` if the task is
+    /// cancelled, at once and also when input waits; what was typed is then still there for the next wait. It does
+    /// not flush standard output.
+    public async fn readAsync(borrow mut this, into: SliceMut<u8>) -> Result<TerminalInput, AsyncError> {
+        if (AsyncControl<u8>.isCancelled()) {
+            return Err(AsyncError.Cancelled);
+        }
+        if (this.closed) {
+            return Ok(TerminalInput.Closed);
+        }
+        let first = match (this.taken()) {
+            Some(value) => value,
+            null => (await this.queue.recvAsync()?) ?? 0x101,
+        };
+        return Ok(this.given(first, mut into));
+    }
+
+    /// The value held back, or the queue's next without waiting.
+    fn taken(borrow mut this) -> u32? {
+        if (this.held != RawTerminal.none()) {
+            let value = this.held;
+            this.held = RawTerminal.none();
+            return Some(value);
+        }
+        return this.queue.tryRecv();
+    }
+
+    /// What `first` is: the end, a new size, or bytes: `first` and those that wait behind it, as far as the buffer
+    /// has room. What cannot be given now is held for the next wait.
+    /// Safety: the runtime only clears a flag.
+    fn given(borrow mut this, first: u32, into: SliceMut<u8>) -> TerminalInput {
+        if (first == 0x101) {
+            this.closed = true;
+            return TerminalInput.Closed;
+        }
+        if (first == 0x100) {
+            unsafe { ceesafe_terminal_resize_taken(); }
+            return TerminalInput.Resized(this.size());
+        }
+        var count: usize = 0;
+        var value = first;
+        loop {
+            if (value >= 0x100 || count == into.length) {
+                this.held = value;
+                break;
+            }
+            into[count] = truncate<u8>(value);
+            count += 1;
+            value = this.queue.tryRecv() ?? { break; };
+        }
+        return TerminalInput.Bytes(count);
+    }
+
+    /// Puts the terminal back as it was and ends the runtime's thread; what was typed and not read is dropped.
+    /// Safety: the runtime closes the terminal only if it is this value's channel, which it holds a count of.
+    @neverPanics
+    drop {
+        unsafe { ceesafe_terminal_close(this.queue.handle()); }
+    }
+}
+
 /// Directories (type-system.md §26.10).
 /// A volume's bytes (`Directory.space`, ADR 0077).
 public struct VolumeSpace {
@@ -1827,6 +2000,25 @@ public struct HostServices {
             ConsoleStream.Error => 2,
         };
         return unsafe { ceesafe_host_is_terminal(which) } == 1;
+    }
+
+    /// `Console.terminalSize(stream)` (ADR 0468 §2.1): the columns and rows of the terminal the standard stream is,
+    /// or `null` when the stream is no terminal or the terminal tells no size (0 by 0, as some pseudo-terminals
+    /// give). It changes nothing. On Windows it is the console's window, not its buffer.
+    /// Safety: the runtime only asks the system.
+    @neverPanics
+    public fn terminalSize(stream: ConsoleStream) -> TerminalSize? {
+        let which: u32 = match (stream) {
+            ConsoleStream.Input => 0,
+            ConsoleStream.Output => 1,
+            ConsoleStream.Error => 2,
+        };
+        let packed = unsafe { ceesafe_host_terminal_size(which) };
+        if (packed <= 0) {
+            return null;
+        }
+        let bits = truncate<u64>(packed);
+        return Some(TerminalSize { columns: truncate<u32>(bits >> 32), rows: truncate<u32>(bits & 0xFFFFFFFF) });
     }
 
     /// `Console.readLine(mut line)` (ADR 0106): reads the next line of standard input into `line`, replacing what it

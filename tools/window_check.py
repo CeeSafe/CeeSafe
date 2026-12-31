@@ -2435,6 +2435,43 @@ fn main() -> i32 {
 
 # Where the device is (ADR 0463): refused, then allowed; one at a time; the script's positions, one a call, read on
 # another thread than the window's; and another locator once the first is dropped.
+SHARE_BEFORE = """#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+static double clock_now;
+static double cee_window_now(void) { return clock_now; }
+static const double *measured;
+static int32_t cee_locate_native_next(double *out) {
+    if (measured == NULL) { return 0; }
+    memcpy(out, measured, 4 * sizeof *out);
+    measured = NULL;
+    return 1;
+}
+"""
+
+SHARE_AFTER = """
+static void at(double seconds, const double *position) {
+    double out[4] = {0, 0, 0, 0};
+    clock_now = seconds;
+    measured = position;
+    int32_t r = cee_share_next(out);
+    printf("%g gives %g\\n", seconds, r == 1 ? out[3] : 0.0);
+}
+int main(void) {
+    /* The last number, when it was measured, names the position. The second comes 4 s after the first, and the device
+       lies still from then on: it is given all the same, when its turn comes. */
+    const double first[4] = {24.5, 46.5, 10, 1}, second[4] = {24.501, 46.5, 10, 2};
+    const double near[4] = {24.50101, 46.5, 10, 3}, exact[4] = {24.50101, 46.5, 0, 4};
+    at(0, first);
+    at(4, second);
+    at(4, NULL);
+    at(5, NULL);
+    at(11, near);
+    at(12, exact);
+    return 0;
+}
+"""
+
 LOCATE = r"""
 fn say(r: Result<Position?, WindowError>) {
     match (r) {
@@ -2478,6 +2515,20 @@ fn main() -> i32 {
     })!;
     let _ = reader.join();
     failure(Locator.start(mut window, LocateFor.App));
+    // To share it: the texts are the program's own, and the script presses the notification's Stop button.
+    let title = String.from("Sharing your location")!;
+    var shared = match (Locator.start(mut window, LocateFor.Sharing(title.view(), "Tap to open", ""))) {
+        Ok(l) => l,
+        Err(_) => { Console.writeLine("not started"); return 1; }
+    };
+    let _ = window.present(pixels[..], 40, 30);
+    let _ = window.nextEvent();
+    say(shared.next());
+    Console.writeLine(if (shared.stopped()) "stopped" else "goes on");
+    let _ = window.present(pixels[..], 40, 30);
+    let _ = window.nextEvent();
+    say(shared.next());
+    Console.writeLine(if (shared.stopped()) "stopped" else "goes on");
     return 0;
 }
 """
@@ -5897,15 +5948,32 @@ def main():
         # Where the device is (ADR 0463).
         _, locate = build(compiler, LOCATE, work, "window_check_locate")
         want = ["Resources", "Resources", "24.713552 46.675296 12 1000", "-33.856784 151.215297 2400 2000", "nothing new",
-                "started"]
+                "started", "1.5 2.5 9 3000", "goes on", "ended", "stopped"]
         locate_script = os.path.join(work, "locate_script.txt")
         with open(locate_script, "w", encoding="utf-8") as f:
             f.write("0:permission:location:blocked;1:permission:location:limited;1:position:24.713552,46.675296,12;"
-                    "1:position:-33.856784,151.215297,2400")
+                    "1:position:-33.856784,151.215297,2400;1:stopsharing;2:position:1.5,2.5,9;3:stopsharing")
         r = run([locate], {"CEESAFE_WINDOW_SCRIPT": locate_script}, work)
         if r.returncode != 0 or r.stdout.splitlines() != want:
             problems.append("the device's location: expected\n  " + "\n  ".join(want) +
                             f"\ngot (status {r.returncode})\n  " + "\n  ".join(r.stdout.splitlines()) + "\n" + r.stderr)
+
+        # What a sharing gives of the positions that a system measures (ADR 0463 §8): the runtime's own lines, over a
+        # clock and a system of the check's.
+        source = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "runtime", "hosted", "ceesafe_rt_window.c"), encoding="utf-8").read()
+        begin = source.index("#define CEE_SHARE_EVERY")
+        end = source.index("int64_t ceesafe_locator_start(", begin)
+        share_c = os.path.join(work, "share.c")
+        with open(share_c, "w", encoding="utf-8") as f:
+            f.write(SHARE_BEFORE + source[begin:end] + SHARE_AFTER)
+        share = os.path.join(work, "share.exe" if os.name == "nt" else "share")
+        r = run([os.environ.get("CC", "gcc" if os.name == "nt" else "cc"), share_c, "-o", share], {}, work)
+        if r.returncode == 0:
+            r = run([share], {}, work)
+        want = ["0 gives 1", "4 gives 0", "4 gives 0", "5 gives 2", "11 gives 0", "12 gives 4"]
+        if r.returncode != 0 or r.stdout.splitlines() != want:
+            problems.append("a sharing's positions: expected\n  " + "\n  ".join(want) + f"\ngot (status {r.returncode})\n  " +
+                            "\n  ".join(r.stdout.splitlines()) + "\n" + r.stderr)
 
         # Status items (ADR 0334): scripted, as a program with CEESAFE_WINDOW_SCRIPT has them.
         _, status = build(compiler, STATUS, work, "window_check_status")

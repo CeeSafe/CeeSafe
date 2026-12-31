@@ -298,7 +298,10 @@ differs from the draft, or adds to it:
 8. **What a condition gives.** `target.glibc` gives `target.linux` and `target.unix`, and `!X` gives `!Y` when `Y`
    gives `X`: inside `if (cfg("!target.unix"))`, an item under `@cfg("!target.linux")` may be used. `target.glibc`'s
    C test repeats `target.linux`'s, so that the first is never true without the second. In the `else` of a
-   condition of several names nothing holds, as §2.5 says.
+   condition of several names nothing holds, as §2.5 says. Since 2026-12-31 a name also gives `!Y` when no build has
+   both it and `Y`, by §2.3's pairs (CeeSafe/RexCee's `CEESAFE_FINDINGS.md`, 44): inside
+   `if (cfg("target.macos"))` an item under `@cfg("!target.windows")` may be used, which was N0350 though §2.3
+   already knew that no build is both (type-system.md §28.4; `ffi/cfg-systems-exclude.cee`).
 9. **The interpreter** answers `arch.x86_64` and `arch.arm64` for the machine it runs on, and `arch.x86` and
    `arch.armv7` as false, since ceesafec itself runs on the two 64-bit processors. For `target.glibc` it asks the C
    library: `confstr(_CS_GNU_LIBC_VERSION)` begins with "glibc" there, and musl answers nothing.

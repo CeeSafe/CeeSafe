@@ -3451,7 +3451,19 @@ Each parameter and the result of a function have **flow names**:
   then not checked (§25.2), so `struct Mark<region u> { id: i32; label: StringView; }` may hold a view that only `u`
   can name: `fn label<region u>(m: Mark<u>) -> StringView<u> => m.label;` has the flow it is written with. So has a
   type that holds nothing and names the region of the family it belongs to (`struct Shape<region r> { kind: i32; }`
-  as a payload of `enum One<region r>`): `fn boxed(this) -> One<r> => One.Shape(this);` checks;
+  as a payload of `enum One<region r>`): `fn boxed(this) -> One<r> => One.Shape(this);` checks.
+  **A type that lends every region it declares, and holds nothing else that may hold a loan, holds no loan**
+  (ADR 0467): a struct or an enum that declares at least one region, lends each of them, and whose every field's or
+  payload's type is one that is not scoped or one that holds no loan by this rule; and `T?`, `Result<T, E>`, an
+  array, a `Vector` and a `StableVector` of what holds none. A plain function
+  value is a code address (§36.1), so `struct Cb<region r> { run: fn(borrow mut Frame<r>); }` has no reference in it
+  at any depth, and `r` says only what `run` may be called with. A value of such a type is to the borrow checker
+  what a `usize` is: a parameter of the type has no elided name and is no source of a result, a result of the type
+  has no sources, and storing one is no flow, so `fn put<region r>(c: Cb<r>, out: borrow mut Vector<One<r>>)` may
+  push `One.Action(c)`. The type is still scoped (§25.3). A field that omits its region is a scoped type, a closure
+  reference is a loan, and a region that no field names is not lent: a type with any of these may hold a loan as
+  before, and so may, in generic code, one that mentions a type parameter (§25.7 rule 5). A type of this kind does
+  not keep what a function made it from borrowed: a token that must do that declares a region that no field names;
 - `Self` in a struct's or an enum's own function has the type's parameters and regions (less those it lends);
 - for what a `borrow dyn I<T>` or `borrow mut dyn I<T>` refers to: the names of `I`'s arguments, since it may be a
   scoped implementation (§37.2). An owned `dyn` value (`Box<dyn I<T>>`) and a `dyn I + Send` have none;
@@ -3583,7 +3595,8 @@ With one loan set per value:
    view after a `swap` with it counts as having it at the `swap`.
 4. At a call, an argument that flows into a `borrow mut` parameter, or into a `SliceMut` one, adds its loans to what
    that argument refers to.
-   A value carries loans only if its type can hold one (a scoped type, or rule 5's): a `bool` or a `usize` read
+   A value carries loans only if its type can hold one (a scoped type, or rule 5's, and not a type that holds no
+   loan, §25.6, ADR 0467): a `bool` or a `usize` read
    through a reference, `entry.flag`, is a copy that lends nothing wherever it is written, so
    `return Lease { owner: owner, flag: entry.flag };` borrows from `owner` alone, as it does when the field is read
    into a local first.

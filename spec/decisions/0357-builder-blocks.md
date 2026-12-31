@@ -181,6 +181,10 @@ Since ADR 0465 a region is lent only when some field names it: "every field's ty
 types" held of a region that no field names at all, of which the reasoning above says nothing (a field may omit its
 region, §25.2). Such a region is not lent.
 
+Since ADR 0467 a struct or an enum that lends every region it declares, and has no field that may hold a loan, holds
+no loan at all: a value of it is stored and returned without a flow. The reasoning above already says that it holds
+none under a lent region; that ADR adds that nothing else in it can hold one.
+
 ## 3. Consequences
 
 - CeeUI can offer SwiftUI's vocabulary (`VStack`, `HStack`, `ZStack`, `Text`, `Button`, `.padding`, `.background`,

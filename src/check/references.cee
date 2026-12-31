@@ -693,9 +693,91 @@ fn overlaps(a: borrow Vector<u64>, b: borrow Vector<u64>) -> bool {
 /// Can a value of this type carry loans (MayHoldLoans)? Scoped types, and in generic code anything mentioning a type
 /// parameter (§25.7).
 /// §25.7 rule 5: a scoped type, or in generic code one that mentions a type parameter, except inside a `dyn` type,
-/// which carries no loans of its own (§37.2; bug B8: a `Box<dyn I<S>>` parameter could not be stored).
+/// which carries no loans of its own (§37.2; bug B8: a `Box<dyn I<S>>` parameter could not be stored). Not a type
+/// that holds no loan (ADR 0467, §25.6).
 fn mayHoldLoans(c: borrow Checker, typ: u32) -> bool =>
-    c.types.isScoped(typ) || c.types.mentionsParameterOutsideDyn(typ);
+    (c.types.isScoped(typ) || c.types.mentionsParameterOutsideDyn(typ)) && !holdsNoLoan(c, typ, 0);
+
+/// ADR 0467 (§25.6): a struct or an enum that declares regions, lends every one of them (ADR 0357 §2.6, ADR 0424)
+/// and has no field or payload whose type may hold a loan holds none: a plain function value is a code address
+/// (§36.1), and its parameters' regions say only what it may be called with. So `struct Cb<region r> { run:
+/// fn(borrow mut Frame<r>); }` goes into what holds `r` without a flow. Through `?`, a result, an array and a vector
+/// of such. A region that no field names is the type's own (ADR 0465) and not lent, so a type with one may hold a
+/// loan, as may one with a field that omits its region (a scoped type) and, in generic code, one that mentions a
+/// type parameter (rule 5). A type that is not scoped holds no loan: the question is asked of fields here.
+fn holdsNoLoan(c: borrow Checker, typ: u32, depth: u32) -> bool {
+    if (depth > 16 || c.types.mentionsParameterOutsideDyn(typ)) {
+        return false;
+    }
+    if (!c.types.isScoped(typ)) {
+        return true;
+    }
+    let t = c.types.info(typ);
+    if (c.types.is(typ, TypeKind.Vector) || c.types.is(typ, TypeKind.StableVector)) {
+        let inner = c.types.info(t.pointee).element;
+        return inner != none() && holdsNoLoan(c, inner, depth + 1);
+    }
+    if (c.types.is(typ, TypeKind.Array)) {
+        return t.element != none() && holdsNoLoan(c, t.element, depth + 1);
+    }
+    if (t.structDef != none()) {
+        let s = borrow c.types.structs[t.structDef as usize];
+        if (s.isClosureEnvironment || s.item == none() || !s.hasRegionParameters) {
+            return false;
+        }
+        let k = match (c.front.ast.items[s.item as usize].kind) {
+            ItemKind.Struct(index) => index,
+            _ => none(),
+        };
+        if (k == none()) {
+            return false;
+        }
+        for (r in 0..c.front.ast.structs[k as usize].regionParameters.count) {
+            if (!lendsRegion(c, k, r, 0)) {
+                return false;
+            }
+        }
+        for (f in s.fields.view()) {
+            if (!holdsNoLoan(c, c.types.fields[f as usize].typ, depth + 1)) {
+                return false;
+            }
+        }
+        return true;
+    }
+    if (t.enumDef != none()) {
+        let e = borrow c.types.enums[t.enumDef as usize];
+        if (e.optionType != none()) {
+            return holdsNoLoan(c, e.optionType, depth + 1);
+        }
+        if (e.resultOk != none()) {
+            return holdsNoLoan(c, e.resultOk, depth + 1) && holdsNoLoan(c, e.resultErr, depth + 1);
+        }
+        if (e.item == none() || !e.hasRegionParameters) {
+            return false;
+        }
+        let regions = match (c.front.ast.items[e.item as usize].kind) {
+            ItemKind.Enum(_, _, regionParameters) => regionParameters.count,
+            _ => 0,
+        };
+        if (regions == 0) {
+            return false;
+        }
+        for (r in 0..regions) {
+            if (!lendsEnumRegion(c, e.item, r, 0)) {
+                return false;
+            }
+        }
+        for (v in e.variants.view()) {
+            for (f in c.types.variants[v as usize].payload.view()) {
+                if (!holdsNoLoan(c, c.types.fields[f as usize].typ, depth + 1)) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+    return false;
+}
 
 /// The type parameters of `list` that are flow names (ADR 0168): every one but those bounded by `Send` or `Share`.
 /// A value of such a type holds no loan (§25.7 rule 5, by the same test: the bound written on the parameter), so

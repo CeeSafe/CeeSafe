@@ -113,7 +113,7 @@ fn wrap<region r>(c: Cb<r>) -> Holder<r> => Holder { one: Some(One.Action(c)) };
 
 `Cb<r>` holds no loan under `r`, and `Holder<r>` holds `r` through its other variant, so the result names `r` and
 the parameter does not. No package's list records it. §4 says what would take it away and why that is not proposed
-here.
+here. ADR 0467 took it away since.
 
 ## 2. Decision
 
@@ -185,7 +185,9 @@ Measured on 2026-12-30 with a copy of the compiler that had §2.1's rule and not
 3. **Say that a type which lends all its regions holds no loan**, so that the borrow checker gives such a parameter
    nothing to carry. It reads well for `Cb<r>` and for a marker. It is wrong for `Mark<u>`: a field may omit its
    region (§25.2), so "no field names a region" does not mean "no field holds a loan". It would need every field's
-   type looked through for an omitted region. Not tried.
+   type looked through for an omitted region. Not tried. (ADR 0467 is this rule with that look: every field's type
+   must be one that may hold no loan, and a region that no field names is not lent, so `Mark<u>` is outside it. It
+   takes §1.4's case away.)
 4. **Refuse a region parameter that no field names** (a new error). It would break the library's seven holders and
    CeeUI's two markers, which are written on purpose.
 

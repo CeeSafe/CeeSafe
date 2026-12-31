@@ -1,0 +1,48 @@
+// ADR 0467: only a type that lends every region it declares and has no field that may hold a loan holds none. A
+// field that omits its region, a type argument that holds a loan and a closure reference each keep the type a loan
+// holder, with the flows its signature gives. A token whose region no field names (ADR 0465) keeps what it was made
+// from borrowed.
+struct Frame<region f> {
+    depth: i32;
+}
+
+struct Named<region r> {
+    run: fn(borrow mut Frame<r>);
+    label: StringView;
+}
+
+fn keep<region r>(n: Named<r>, out: borrow mut Vector<StringView<r>>) {
+    out.push(n.label)!; // error[N0272]
+}
+
+fn label<region r>(n: Named<r>) -> StringView<r> => n.label; // error[N0245]
+
+struct Tagged<region r, T> {
+    run: fn(borrow mut Frame<r>);
+    tag: T;
+}
+
+fn held<region r, region s>(t: Tagged<r, StringView<s>>) -> StringView<r> => t.tag; // error[N0245]
+
+struct Stack<region r, region f> {
+    content: borrow mut(r) fn(borrow mut Frame<f>);
+}
+
+fn other<region r, region f, region q>(s: Stack<r, f>) -> Stack<q, f> => s; // error[N0245]
+
+struct Guard<region r> {
+    index: usize;
+}
+
+fn lock<region r>(v: borrow mut(r) Vector<i32>) -> Guard<r> => Guard { index: v.length };
+
+fn use(g: Guard) -> usize => g.index;
+
+fn token() -> usize {
+    var v = Vector<i32>.create();
+    let g = lock(mut v);
+    v.push(1)!; // error[N0241]
+    return use(g);
+}
+
+fn main() {}

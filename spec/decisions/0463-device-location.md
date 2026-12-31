@@ -152,3 +152,37 @@ Where it differs from the text above:
   the Wi-Fi and the cells, and hands over the one it had as the request is made. Under the rule of ten seconds a Moto g35
   therefore gave none in 50 s. There a position from up to ten minutes before the start is given, and the last one the
   system knows is asked for at the start: the same phone then gave one at once, within 2000 m.
+
+## 8. As implemented: `LocateFor.Sharing` (2026-12-31)
+
+What §5 asked to be found out first, with a program that reads its locator on a thread of its own and connects to a
+server every ten seconds:
+
+- **A Moto g35 (Android 16), 23 minutes on, 16 of them from the lock of its screen**, carried about, on its battery, the
+  last 8 of the 16 in deep Doze (`dumpsys deviceidle force-idle`): the thread, which wakes each half second, was never
+  late by more than some milliseconds while the screen was locked, and 28 positions came. No wake lock is needed. Its
+  network failed for 6 minutes, out of the Wi-Fi's reach on a phone without a SIM card, and came back by itself.
+- **An iPhone 14 Plus (iOS 27.3), 22 minutes in the background in two stretches**, the screen locked for parts of both,
+  the longest less than 9 minutes: no gap, and each connection made. An unbroken 15 minutes was not had.
+- **A program that keeps the processor busy may be stopped by iOS.** The first one drew without end (100 % of a core, for
+  which iOS wrote a `cpu_resource` report), and half a minute after the lock it ran no more, though its process was
+  there. The same program with an idle window went on. The cause was not proved further.
+- **Android's service does not keep a program whose activity is destroyed**: the window gets `Closed`, and the program
+  ends, as it does without a service. Swiped away, the app ended, and the notification went with it. In the background
+  the activity stays.
+
+Where it differs from the text above:
+
+- **`Sharing(title, text, stop)`**: the third text is the name of the notification's button (§6.4). Pressed, `next()` is
+  `Err(Resources)`, and `Locator.stopped()` tells that it was the button. An empty name gives no button.
+- **How often** (§2.5): the runtime gives a position when five seconds have passed since the one before and the device has
+  moved by ten metres, *or its place is known more exactly by as much*: the first positions are inexact, and a filter of
+  distance alone holds back a better one of the same place. One held back is kept, not dropped: a device that stops
+  gives no other. The systems' own distance filters are not used.
+- **The service's class** is `org.ceesafe.LocationService`. It and `Locate.java`, which have different class loaders, tell
+  each other how the sharing is in the system property `ceesafe.location`.
+- **The notification's channel** has the notification's title as its name, the only words there are in the user's
+  language, and makes no sound.
+- **Without `POST_NOTIFICATIONS`** (Android 13) the sharing goes on, and its notification does not show in the shade: a
+  program that relies on the button asks for that permission first.
+- **A scripted window** takes the item `stopsharing` for a press of the button, and does not ask how the app is packed.

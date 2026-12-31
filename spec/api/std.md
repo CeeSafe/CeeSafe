@@ -12602,8 +12602,9 @@ Where the device is, as `Locator` measured it (ADR 0463).
 ## enum LocateFor
 
 ```ceesafe
-public enum LocateFor {
+public enum LocateFor<region r> {
     App,
+    Sharing(StringView<r>, StringView<r>, StringView<r>),
 }
 ```
 
@@ -12621,7 +12622,8 @@ public struct Locator {
 Where the device is (§26.13, ADR 0463). iOS and macOS: CLLocationManager (the app's
 `NSLocationWhenInUseUsageDescription`, on macOS too); Android: LocationManager (`ACCESS_FINE_LOCATION` and
 `ACCESS_COARSE_LOCATION`, declared by the packer), without Google Play's services. Windows, Linux and FreeBSD:
-`Unsupported`. One at a time in a program; dropped, it stops.
+`Unsupported`. One at a time in a program; dropped, it stops. `next`, `stopped` and the drop may be on any one thread:
+a program that shares in the background reads it on one of its own, while no frame is drawn.
 
 ```
 var here = Locator.start(mut window, LocateFor.App)?;
@@ -12643,7 +12645,7 @@ public fn start(window: borrow mut Window, how: LocateFor) -> Result<Locator, Wi
 Asks the permission when it was not asked yet, and starts, giving a position a second at the most. `Resources`
 when the permission is refused or not declared, location is switched off for the device (`Permissions.state`
 tells which), or another locator runs.
-Safety: the runtime reads the window during the call only; the locator it gives is given back once (drop).
+Safety: the runtime reads the window and the texts during the call only; the locator it gives is given back once (drop).
 
 ### Locator.next
 
@@ -12654,8 +12656,18 @@ public fn next(borrow mut this) -> Result<Position?, WindowError>
 The newest position measured since the last call, or null when there is none; never one measured more than ten
 seconds before the start (ten minutes on Android with the approximate permission alone, for which the system
 measures no more often). It does not wait. `Resources` when there will be no more: the permission was taken back,
-or location switched off.
+or location switched off, or the user ended a sharing (`stopped`).
 Safety: the runtime writes four numbers.
+
+### Locator.stopped
+
+```ceesafe
+public fn stopped(borrow this) -> bool
+```
+
+Whether the user ended a sharing with the button in its notification (Android), once `next` has given
+`Resources`. The program drops the locator then.
+Safety: a plain call.
 
 ## struct AudioRecorder
 

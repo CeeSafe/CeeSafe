@@ -2,7 +2,7 @@
 
 - Status: **Proposed** 2026-12-22 and **implemented** on branch `feat/window-input-order`, after the owner's "Go ahead"
   to the proposal (number every touch and every window event from one counter per window, and let a program read the
-  number). Not released. Found by CeeUI: on a phone, a tap made between two typed letters in one slow frame cannot be
+  number). Released in ceesafec 0.95.119 (pull request 48). Found by CeeUI: on a phone, a tap made between two typed letters in one slow frame cannot be
   placed among them, so the letters after the tap can go to the field that had the focus before it.
 - Scope: type-system.md §26.13 (`std/window`), lib/std `window.cee` (`Window.eventOrder`, `Window.touchOrder`), the
   hosted runtime's two queues and Android's typed text (`runtime/hosted/ceesafe_rt_window.c`), and

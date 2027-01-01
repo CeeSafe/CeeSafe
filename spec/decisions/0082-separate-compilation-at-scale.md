@@ -11,8 +11,8 @@
   regenerates it.
 - Release: stage A ships in 0.24.3, with ADR 0081's diagnostics and the bug of §4. Stages B–F are tooling work, with
   no language change, that can land with any later release; D first. **Stage D is implemented** (branch `impl/0082d`,
-  2026-11-10, not yet released): per-package `check` with interface records and `check --all` (§8). **Stage B's
-  preludes (§2.2) are implemented** (2026-11-24, branch `dx/roadmap-phase0`, not released; §9), and **its content
+  2026-11-10, released in 0.28.0): per-package `check` with interface records and `check --all` (§8). **Stage B's
+  preludes (§2.2) are implemented** (2026-11-24, branch `dx/roadmap-phase0`, released in 0.95.8; §9), and **its content
   names and stage F's `--lto`** (§10); per-package instances (§2.3) are not.
 - Scope: c-backend.md §2.1 (names), §2.4 (split output), §7 (location tables); tooling.md §4.4 (commands), §5.1 (the
   JSON diagnostics), §8.3 (flags); type-system.md §32.1 (effects across packages); the C backend (`c_split.cee`,

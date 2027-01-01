@@ -1,0 +1,124 @@
+// An array literal with no expected element type takes the type of its first element that is written neither `[]`
+// nor `null`, and checks the others against it (ADR 0469): `[]` first, several of them, in parentheses, for a
+// `SliceMut`, in generic code, nested, beside an `if`, in a `for`, and `null` first for an optional number and an
+// optional slice. `[all, []]` and a typed `let` checked before and still do.
+fn count(s: Slice<i32>) -> i32 => truncate<i32>(s.length);
+
+fn first(all: Slice<i32>) -> i32 {
+    let b = [[], all];
+    return count(b[0]) * 10 + count(b[1]);
+}
+
+fn second(all: Slice<i32>) -> i32 {
+    let a = [all, []];
+    return count(a[0]) * 10 + count(a[1]);
+}
+
+fn several(all: Slice<i32>) -> i32 {
+    let c = [[], ([]), all, []];
+    return count(c[0]) * 1000 + count(c[1]) * 100 + count(c[2]) * 10 + count(c[3]);
+}
+
+fn mutable(all: SliceMut<i32>) -> i32 {
+    let m = [[], all];
+    m[1][0] = 9;
+    return truncate<i32>(m[0].length) * 10 + m[1][0];
+}
+
+fn generic<T>(all: Slice<T>) -> usize {
+    let g = [[], all];
+    return g[0].length * 10 + g[1].length;
+}
+
+fn nested(all: Slice<i32>) -> i32 {
+    let n = [[[], all], [all, []]];
+    return count(n[0][0]) * 1000 + count(n[0][1]) * 100 + count(n[1][0]) * 10 + count(n[1][1]);
+}
+
+fn texts(words: Slice<String>) -> usize {
+    let t = [[], words];
+    return t[0].length * 10 + t[1].length;
+}
+
+fn inIf(all: Slice<i32>, c: bool) -> i32 {
+    let v = [[], if (c) all else []];
+    return count(v[0]) * 10 + count(v[1]);
+}
+
+fn loops(all: Slice<i32>) -> i32 {
+    var total = 0;
+    for (s in [[], all, []]) {
+        total += count(s) + 1;
+    }
+    return total;
+}
+
+fn nulls(x: i32?) -> i32 {
+    let o = [null, x, null];
+    return (o[0] ?? 7) * 100 + (o[1] ?? 8) * 10 + (o[2] ?? 9);
+}
+
+fn wrapped(x: i32) -> i32 {
+    let o = [null, Some(x)];
+    return (o[0] ?? 7) * 10 + (o[1] ?? 8);
+}
+
+fn mixed(all: Slice<i32>?) -> usize {
+    let o = [null, all];
+    let a = match (o[0]) {
+        Some(s) => s.length,
+        null => 7usize,
+    };
+    let b = match (o[1]) {
+        Some(s) => s.length,
+        null => 7usize,
+    };
+    return a * 10 + b;
+}
+
+fn typed(all: Slice<i32>) -> i32 {
+    let t: [Slice<i32>; 2] = [[], all];
+    return count(t[0]) * 10 + count(t[1]);
+}
+
+fn main() {
+    var data = [1, 2, 3];
+    Console.writeLine(first(data[..]));
+    Console.writeLine(second(data[..]));
+    Console.writeLine(several(data[..]));
+    Console.writeLine(mutable(mut data[..]));
+    Console.writeLine(data[0]);
+    Console.writeLine(generic<i32>(data[..]));
+    Console.writeLine(nested(data[..]));
+    let names = [String.from("a")!, String.from("b")!];
+    Console.writeLine(texts(names[..]));
+    Console.writeLine(generic<String>(names[..]));
+    Console.writeLine(inIf(data[..], true));
+    Console.writeLine(inIf(data[..], false));
+    Console.writeLine(loops(data[..]));
+    Console.writeLine(nulls(5));
+    Console.writeLine(nulls(null));
+    Console.writeLine(wrapped(4));
+    Console.writeLine(mixed(data[..]));
+    Console.writeLine(mixed(null));
+    Console.writeLine(typed(data[..]));
+}
+
+// expect-stdout: 3
+// expect-stdout: 30
+// expect-stdout: 30
+// expect-stdout: 9
+// expect-stdout: 9
+// expect-stdout: 3
+// expect-stdout: 330
+// expect-stdout: 2
+// expect-stdout: 2
+// expect-stdout: 3
+// expect-stdout: 0
+// expect-stdout: 6
+// expect-stdout: 759
+// expect-stdout: 789
+// expect-stdout: 74
+// expect-stdout: 73
+// expect-stdout: 77
+// expect-stdout: 3

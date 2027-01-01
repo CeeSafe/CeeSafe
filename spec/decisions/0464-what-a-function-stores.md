@@ -313,11 +313,20 @@ does this); a view of an allocation that a loop makes anew each time, and a stru
 references that is assigned again on a branch while a view got through the first one is kept: loans do not know which assignment a
 later use follows.
 
-**Open, 2026-12-31** (the whole corpus on this build, macOS arm64: 1,816 of 1,818 pass):
+**2026-12-31: the two corpus files that failed.** The whole corpus on the build of steps 4 and 5 (macOS arm64) passed but for two:
 
-- `run-pass/adr0210-capture-store-sources` is refused (N0272): the captures of a closure are one parameter here, its environment, so
-  `local.keep(v)` in its body seems to store `v` through every capture that can hold it, `into` among them. ADR 0210 told the captures
-  apart; its record (`captureStoreSources`) cannot be used here, since it does not see the stores a summary adds. To do: each capture a
-  parameter of its own in the closure's summary.
-- `check-fail/store-targets-e4-sink-mut-param` has a second error, N0243 at the caller, for the store that is N0272 in `put`: a store
-  of a body that is wrong already is applied at its callers. To do: not applied, as `checkStores` does not report it.
+- `run-pass/adr0210-capture-store-sources` was refused (N0272): the captures of a closure were one parameter, its environment, so
+  `local.keep(v)` in its body seemed to store `v` through every capture that can hold it, `into` among them. ADR 0210 told the
+  captures apart; its record (`captureStoreSources`) could not be used, since it does not see the stores a summary adds. Now, where
+  a closure is made, its body is looked at once more with each capture a parameter of its own (`captureEffects`, `applyMade`): a
+  store between two captures goes between those two. What goes through the environment as a whole, a borrow of a capture itself or
+  a write to it, is applied as before, through every capture. Its summary, which calls and values read, is unchanged. The captures
+  are taken by the stricter rules (`plain` is false for them), so none of the rules that accept more (§10) applies to them anew.
+- `check-fail/store-targets-e4-sink-mut-param` had a second error, N0243 at the caller, for the store that is N0272 in `put`. A store
+  of a body that has an error already is not applied at its callers (`applyStores`), as `checkStores` does not report it.
+
+Checked: of the 1,520 review programs kept in the worktree and the 1,818 of the corpus, the change accepts one that the build before
+refuses, `adr0210-capture-store-sources`, and refuses none that it accepts.
+On this build, macOS arm64, 2026-12-31: the whole corpus with leak checks, 1,818 files, 0 failures; the compiler builds itself, and
+its C is the same built again; `tools/ownership_fuzz.py --seconds 3600 --seed 41000`, 2,032 files, no hole but the one known
+(a type parameter with two bounds, §2.5).

@@ -1,0 +1,8 @@
+// lifetimes.md §5: no `drop` can change what is still borrowed here.
+fn local() -> String => String.from("a local text, long enough to be on the heap")!;
+struct Rd<region r> { h: borrow(r) String; drop { Console.writeLine(this.h.length > 0); } }
+fn get(s: borrow String) -> StringView { let w = Rd { h: s }; return w.h.view(); }
+fn main() { let s = local(); let v = get(s); let f = local(); Console.writeLine(v); }
+
+// expect-stdout: true
+// expect-stdout: a local text, long enough to be on the heap

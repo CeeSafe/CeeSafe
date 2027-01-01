@@ -137,6 +137,13 @@ protected by the loans the new reference inherited from `r` when it was made (§
 This accepts a cursor walking a list, `node = cursor!; … cursor = next_of(node);`, and a temporary that is reassigned
 in each iteration of a loop while a reference made through the previous value lives on.
 
+**But a `drop` may change it.** A value whose struct has a `drop` runs that code when it is destroyed: at the end of its storage, or when it is
+overwritten. If the struct holds a `borrow mut`, in itself or in a field, the `drop` may write through it. So **Dead** and **Write** of such a
+value do conflict with a loan whose place goes through that `borrow mut`: `let w = Closing { text: borrow mut s }; v = w.text.view();` keeps
+`w` from being destroyed while `v` is used (N0243, or N0240 for the write). It is no conflict where the path passes a shared reference, since
+nothing beyond that can be changed through it; where the `drop` belongs to a value beside the reference, not one that holds it; or where the
+local is certainly not initialised (`type-system.md` §25.7 rule 6). What the `drop` does is not looked at.
+
 **Writes happen after the value (M2d).** In `Assign(p, rvalue)` the rvalue is evaluated first and
 `p` is written last. The **Write** access is therefore checked against the loans live *after*
 the statement; the rvalue's own accesses use the loans live before it. This accepts

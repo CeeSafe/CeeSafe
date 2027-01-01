@@ -1,0 +1,20 @@
+// ADR 0464, the review of 2027-01-01: As own-swap, by Vector.extend.
+struct Two<region r> { a: borrow mut(r) Vector<StringView<r>>; b: StringView<r>; }
+fn join(t: Two) { t.a.push(t.b)!; }
+fn local() -> String => String.from("a local text, long enough to be on the heap")!;
+async fn go(keep: borrow mut Vector<StringView>) {
+    let t = local();
+    var vs = Vector<StringView>.create();
+    vs.push(t.view())!;
+    var ms = Vector<StringView>.create();
+    let r: Result<void, AsyncError> = await Async.timeout(500, AsyncError.TimedOut, async move () => { // error[N0272]
+        ms.extend(vs.view())!;
+        join(Two { a: keep, b: ms[0] });
+        return Ok();
+    });
+}
+fn main() {
+    var keep = Vector<StringView>.create();
+    Async.run(go(mut keep));
+    Console.writeLine(keep[0]);
+}

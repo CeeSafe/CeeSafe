@@ -985,8 +985,12 @@ fn findPlaceOf(
     var capture = capturePlaced(n, b, p);
     if (capture != none() && storage) {
         var through = false;
+        // Of a reference only: what an owner (a box, a vector, a string) refers to is the environment's own storage.
+        var at = bodyParameterType(b, b.captureBase + capture);
         for (k in 2..p.projections.count) {
-            through = through || isDerefProjectionN(n.projections[(p.projections.start + k) as usize]);
+            let step = n.projections[(p.projections.start + k) as usize];
+            through = through || (isDerefProjectionN(step) && c.types.is(at, TypeKind.Reference));
+            at = applyNirProjection(c, at, step);
         }
         if (!through) {
             capture = none();
@@ -1168,7 +1172,8 @@ fn storeInto(
                 if (isParameterAtom(b, v)) {
                     let own = v / storeKinds() == to && outer;
                     let what = v % storeKinds();
-                    if (own && (what == storeViews() || isHandleKind(what))) {
+                    // Not so of the environment where its captures are told apart: what was in one goes into another.
+                    if (own && (b.captureBase == none() || to != 0) && (what == storeViews() || isHandleKind(what))) {
                         continue; // it was there already
                     }
                     let target = if (outer) storeOuter() else storeHandles();
@@ -1838,7 +1843,7 @@ fn applyMade(
         _ => { return applySelf(c, n, s, b, made, whole, true, local); }
     };
     if (!any || environment == none() || body == none() || body == b.function ||
-        fields.count as usize != c.types.structs[environment as usize].fields.length) {
+        fields.count as usize != c.types.structs[environment as usize].fields.length || ownsCapture(c, environment)) {
         return applySelf(c, n, s, b, made, whole, true, local);
     }
     noteRead(s, made)?;
@@ -1870,6 +1875,18 @@ fn applyMade(
     }
     applyEffects(c, n, s, b, made, between, types, values, false, false)?;
     return Ok();
+}
+
+/// Does the closure own a capture: is one not a reference or a view? Then its captures are not told apart: what it owns is the
+/// environment's own storage, which a view of it, or a store into it, reaches as the environment's (the review of 2027-01-01).
+fn ownsCapture(c: borrow Checker, environment: u32) -> bool {
+    for (k in 1..c.types.structs[environment as usize].fields.length) {
+        let field = c.types.structs[environment as usize].fields[k];
+        if (!c.types.is(c.types.fields[field as usize].typ, TypeKind.Reference)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 /// The struct of a closure's environment, or none.

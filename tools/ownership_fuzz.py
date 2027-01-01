@@ -230,6 +230,22 @@ fn main() {
     Console.writeLine(keep[0]);
 }
 '''),
+    ("an async move closure's own storage lent into a local of the function that makes it", "ADR 0464 §10, the review of 2027-01-01",
+     '''struct Two<region r> { a: borrow mut(r) Vector<StringView<r>>; b: StringView<r>; }
+fn join(t: Two) { t.a.push(t.b)!; }
+fn local() -> String => String.from("a local text, long enough to be on the heap")!;
+async fn go() -> String {
+    var keep = Vector<StringView>.create();
+    let k = borrow mut keep;
+    let t = local();
+    let r: Result<void, AsyncError> = await Async.timeout(500, AsyncError.TimedOut, async move () => {
+        join(Two { a: k, b: t.view() });
+        return Ok();
+    });
+    return String.from(keep[0])!;
+}
+fn main() { Console.writeLine(Async.run(go())); }
+'''),
 ]
 
 # Kinds: S String, L Vector<u64>, O Owner; s StringView, l a lent list, i Slice<u64>, o a lent owner, v View, e Lent,

@@ -330,3 +330,27 @@ refuses, `adr0210-capture-store-sources`, and refuses none that it accepts.
 On this build, macOS arm64, 2026-12-31: the whole corpus with leak checks, 1,818 files, 0 failures; the compiler builds itself, and
 its C is the same built again; `tools/ownership_fuzz.py --seconds 3600 --seed 41000`, 2,032 files, no hole but the one known
 (a type parameter with two bounds, §2.5).
+
+**The review of 2027-01-01** (one independent reviewer, on the build above; about 24,100 programs, 24,026 of them generated) found the
+change unsound: 295 programs that the build before refuses were accepted and used ended memory. All have a closure that **owns** a
+capture (`async move`, given to `Async.timeout`, `Async.all` or a `spawn`) and holds a loan to store through; in closures that capture
+by reference it found nothing. Two causes, both in the new code: a deref of an owner (a `String`, a `Vector`, a `Box`) was taken for one
+of a reference, so a view of what the closure owns was not the environment's; and a store from the environment into the environment
+was left out as "there already", which it is not once captures are told apart.
+
+As the owner decided ("B"), the rule is **narrowed, not repaired**: captures are told apart only where the closure owns none, each
+being a reference or a view (`ownsCapture`); a closure that owns one is as before, its environment one parameter. The two corrections
+the reviewer proposed are kept as well, since each only sends more to the rule before. The eight reduced programs are in the corpus
+(`check-fail/stores-0464-owned-*`), refused with the error and at the place of the build before. If one more review finds a hole in
+this rule, it goes, and `adr0210-capture-store-sources` is refused again.
+
+**Found by the review, and older than this change:** an `async move` closure's own storage lent into a local of the function that makes
+it is accepted by both builds and faults. It is in the fuzzer's `KNOWN` now; not closed here. Correct programs that both builds refuse:
+a built-in `push` into a captured local, the same for a `StableVector`, a view of a capture by reference assigned into a captured
+holder's field, and a store between captures of a closure made in a closure.
+
+Checked on the narrowed rule, macOS arm64, 2027-01-01: of 28,026 programs (the review's 24,680, the 1,520 kept of the rounds before,
+the corpus), it accepts 1,589 that the build before the change refuses, and every one of them runs without a fault; it refuses none
+that the build before accepts, and the 295 are refused. The whole corpus with leak checks, 1,826 files, 0 failures; the compiler
+builds itself, and its C is the same built again; `tools/ownership_fuzz.py --seconds 3600 --seed 42000`, 1,984 files, no hole but the
+two known.

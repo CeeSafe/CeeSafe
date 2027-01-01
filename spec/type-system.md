@@ -3619,10 +3619,10 @@ With one loan set per value:
      value too: it may end, but not change or move, while the view is held.
    - **An arena** (`Arena.alloc`) holds what is put in it, and what it gives holds that too.
    - **A closure** does so where it is made, for its captures; **a `dyn`** where a value becomes one, for all methods of the
-     interface; a **`drop`** where the value ends. Where a closure is made its captures are told apart (§36.2): its body is
-     looked at with each capture as a parameter of its own, so a store of one capture through another goes through that one
-     alone. What goes through the environment as a whole (a borrow of a capture itself, or a write to it) goes through every
-     capture.
+     interface; a **`drop`** where the value ends. Where a closure that owns no capture (each is a reference or a view) is made,
+     its captures are told apart (§36.2): its body is looked at with each capture as a parameter of its own, so a store of one
+     capture through another goes through that one alone. What goes through the environment as a whole (a borrow of a capture
+     itself, or a write to it) goes through every capture, and so does all of it for a closure that owns a capture.
    - **In the body** such a store is no error. What is stored of what a parameter's handles refer to is live to the end of the
      body, since the caller may read it afterwards.
    - Through a deep flow (§25.6) goes what the source's referent holds, and no view of its own storage: that is N0272.

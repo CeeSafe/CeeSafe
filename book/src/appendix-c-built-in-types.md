@@ -492,6 +492,7 @@ A range is written `lo..hi` and is not a value: it cannot be stored in a variabl
 | `Console.read(mut buffer) -> Result<usize, IoError>` | Reads bytes from standard input into `buffer`, a `SliceMut<u8>`, and returns how many; 0 at the end of the input. | `Err(IoError)` when the read fails | – |
 | `Console.readLine(mut line) -> Result<bool, IoError>` | Reads the next line of standard input into `line`, a `String` it empties first, without the line end; `false` at the end of the input. | `Err(IoError.InvalidInput)` for a line that is not UTF-8 | [2](./ch02-00-guessing-game) |
 | `Console.isTerminal(stream: ConsoleStream) -> bool` | Whether standard input, output or error (`ConsoleStream.Input`, `Output`, `Error`) is a terminal a person types at; `false` for a pipe or a file. | No | – |
+| `Console.terminalSize(stream: ConsoleStream) -> TerminalSize?` | The `columns` and `rows` of the terminal that the standard stream is; `null` for a pipe, a file, or a terminal that tells no size. | No | – |
 
 ## `Process`
 

@@ -5315,6 +5315,8 @@ Diagnostics: none new.
   program asks or waits; on Windows it sees Ctrl+C and Ctrl+Break only, and `SIGHUP`, `SIGUSR1` and `SIGUSR2` on POSIX hosts. It runs one thread at a time (§38): while a
   thread waits in `signals.wait()`, no other thread runs.
 - Hosted only: in freestanding code these types are not defined (N0200).
+- `SIGWINCH`, a terminal's new size, is no `ProcessSignal`: it ends no process, and Windows tells of a new size with
+  the keys. A `RawTerminal`'s wait gives it (§26.35, ADR 0468).
 
 ### 26.16 Child processes (ADR 0169)
 - `Process.spawn(program, arguments, options)`: `Result<ChildProcess, IoError>`. It starts `program` (an
@@ -5972,6 +5974,76 @@ the whole replacement in one `Async.blocking`.
 - The new file has a created file's permissions (§26.3), not those of the file it replaces;
   `File.setPermissions(r.temporaryPath(), mode)` before the first `write` gives it others. A symbolic link at the path
   is itself replaced. A crash before the end leaves the new file under its own name.
+
+### 26.35 The terminal a program runs in: `Console.terminalSize` and `RawTerminal` (ADR 0468)
+
+lib/std gives a program that fills its terminal what it needs of it: the terminal's size, keys as they are typed, and
+word of a new size in the same wait. Hosted only.
+
+- `Console.terminalSize(stream)`: `TerminalSize?`, the `columns` and `rows` (`u32` each) of the terminal that the
+  standard stream is (`ConsoleStream.Input`, `Output` or `Error`, §26.9), or `null` when the stream is no terminal or
+  the terminal tells no size. It changes nothing: a program that only wraps its lines asks it and is done. On Windows
+  it is the console's window, not its buffer.
+- `RawTerminal.open()`: `Result<RawTerminal, IoError>`. Standard input's terminal is made raw: no echo, no line
+  editing, no flow control, and no signals from keys, so Ctrl+C is the byte 3 and not `ProcessSignal.Interrupt`
+  (§26.15). What the program writes reaches the terminal unchanged: a line ends `\r\n`. On Windows the console gives
+  keys as the escape sequences a Unix terminal sends, and heeds those a program writes. `Err(IoError.Unsupported)`
+  when standard input is no terminal, on CosmoOS and in the interpreter; `Err(IoError.AlreadyExists)` while another
+  `RawTerminal` lives: there is one for the process at a time. The value is `@noncopy`. Nothing is written to the
+  terminal: another screen, a hidden cursor, the mouse and marks around pasted text are escape sequences the program
+  writes, and takes back, itself.
+- The waits give a `TerminalInput`: `Bytes(n)`, the `n` bytes written to the start of the buffer; `Resized(size)`;
+  or `Closed`.
+  - `t.read(mut buffer)` blocks the thread until one of them comes, and `t.readTimeout(mut buffer, ms)` for `ms`
+    milliseconds at most, then giving `null`. Both flush standard output first, so that what was drawn is seen, and
+    both are N0295 in async code. `t.poll(mut buffer)` gives what is there or `null` at once. `await
+    t.readAsync(mut buffer)` parks the task (`Result<TerminalInput, AsyncError>`). A cancelled task's `readAsync` is
+    `Err(AsyncError.Cancelled)` at once (§40.7), also while input waits, and takes nothing: what was typed is there
+    for the next wait. `poll` and `readAsync` do not flush: a task writes with `AsyncConsole` (§40.4), which holds
+    nothing back.
+  - **Bytes** are what the terminal sent, in order: UTF-8 for characters, escape sequences for the other keys, the
+    mouse and pasted text. A wait takes all that is there, as far as the buffer has room; the rest waits. A
+    character or a sequence may be divided between two waits. Turning them into keys is a package's work, not
+    lib/std's: the sequences depend on the terminal and on what the program asked of it.
+  - **Resized** carries the size the terminal has when the wait returns. Several changes that nobody took are one. A
+    terminal that is given the size it had tells of it too, which is how one asks to be drawn anew. `t.size()` gives
+    the size at any time: standard output's terminal, or standard input's when output is redirected, and 80 by 24
+    for a terminal that tells none.
+  - **Closed** comes when the terminal is gone or its input has ended, and again on every later wait.
+- **Putting the terminal back.** The value's drop puts the terminal's settings back as they were. What was typed
+  and not read may be lost with it: what the runtime had taken from the terminal is dropped, and what the terminal
+  still held stays for whoever reads next. `Process.exit` and a panic put them back too (a panic after its line is
+  printed). A signal that ends the process does not, as in C: a program that may be ended by `SIGTERM` or `SIGHUP`
+  subscribes with `ProcessSignals` (§26.15) and drops its `RawTerminal` when it is asked to end. A child made by
+  `Process.spawn` (§26.16) inherits the terminal as it is.
+- While a `RawTerminal` lives the program reads its keys from it: which of it and `Console.read` or
+  `Console.readLine` a byte reaches is not defined.
+- **The runtime** (`ceesafe_rt_terminal.c`, linked into a program that opens one): a thread, which exists only while
+  the terminal is open, sends each byte into a channel lib/std made, and waits for room, so no key is dropped. POSIX:
+  `termios` on descriptor 0; `SIGWINCH`, whose handler only writes a byte to a pipe the thread waits on, as the
+  signal subscription's does. Windows: `SetConsoleMode` (`ENABLE_VIRTUAL_TERMINAL_INPUT` with `ENABLE_WINDOW_INPUT`;
+  for output `ENABLE_VIRTUAL_TERMINAL_PROCESSING` and `DISABLE_NEWLINE_AUTO_RETURN`) and `ReadConsoleInputW`, whose
+  records hold the keys and each new size.
+- **The interpreter** makes no terminal raw and asks none for its size: `open` is `Unsupported` and
+  `Console.terminalSize` is `null` under `run --interp`.
+
+```ceesafe
+fn main() {
+    let Ok(opened) = RawTerminal.open() else { return; };
+    var terminal = opened;
+    var keys = [0u8; 64];
+    loop {
+        match (terminal.read(mut keys[..])) {
+            TerminalInput.Bytes(n) => {
+                if (n > 0 && keys[0] == 'q') { break; }
+                Console.write($"{n} bytes\r\n");
+            }
+            TerminalInput.Resized(size) => { Console.write($"{size.columns} by {size.rows}\r\n"); }
+            TerminalInput.Closed => { break; }
+        }
+    }
+}
+```
 
 ## 27. Raw pointers and `unsafe` (M8a)
 

@@ -108,6 +108,9 @@
 - [struct ProcessMemory](#struct-processmemory)
 - [enum ProcessSignal](#enum-processsignal)
 - [struct ProcessSignals](#struct-processsignals)
+- [struct TerminalSize](#struct-terminalsize)
+- [enum TerminalInput](#enum-terminalinput)
+- [struct RawTerminal](#struct-rawterminal)
 - [struct VolumeSpace](#struct-volumespace)
 - [struct Directory](#struct-directory)
 - [struct HostServices](#struct-hostservices)
@@ -5688,6 +5691,105 @@ public async fn waitAsync(borrow this) -> Result<ProcessSignal, AsyncError>
 Waits for a request, parking the task: other tasks run meanwhile. `Err(AsyncError.Cancelled)` if the task is
 cancelled first; a request is then still there for the next call.
 
+## struct TerminalSize
+
+```ceesafe
+public struct TerminalSize {
+    public columns: u32;
+    public rows: u32;
+}
+```
+
+A terminal's size in character cells (`Console.terminalSize`, `RawTerminal.size`; type-system.md §26.35, ADR 0468).
+
+## enum TerminalInput
+
+```ceesafe
+public enum TerminalInput {
+    Bytes(usize),
+    Resized(TerminalSize),
+    Closed,
+}
+```
+
+What a wait on a `RawTerminal` gives (type-system.md §26.35, ADR 0468).
+
+## struct RawTerminal
+
+```ceesafe
+@noncopy
+public struct RawTerminal {
+    drop { … }
+}
+```
+
+The terminal the program runs in, while keys come as they are typed (type-system.md §26.35, ADR 0468): unprinted,
+without waiting for Enter, and Ctrl+C is the byte 3, not a request to end the process. What the program writes
+reaches the terminal unchanged, so a line ends `\r\n`. One wait gives what was typed, a new size, or the end:
+`poll` asks without waiting, `read` blocks a thread, `readTimeout` for a time at most, and `readAsync` parks a
+task. There is one for the process at a time. Its drop puts the terminal back as it was; so do `Process.exit` and
+a panic. A signal that ends the process does not: a program that may be ended by one subscribes with
+`ProcessSignals` and drops this first. Nothing is written to the terminal: another screen, a hidden cursor and
+the mouse are escape sequences the program writes, and takes back, itself. While it lives, `Console.read` and
+`Console.readLine` are not for the same bytes. Hosted only.
+
+### RawTerminal.open
+
+```ceesafe
+public fn open() -> Result<RawTerminal, IoError>
+```
+
+Makes the terminal raw. `Err(IoError.Unsupported)` when standard input is no terminal, or where there are no
+terminals; `Err(IoError.AlreadyExists)` while another `RawTerminal` lives.
+Safety: the runtime takes its own count of the channel, and gives it back when the terminal is closed, which
+is this value's drop.
+
+### RawTerminal.size
+
+```ceesafe
+@neverPanics
+public fn size(borrow this) -> TerminalSize
+```
+
+The terminal's size now: standard output's terminal, or standard input's when output is redirected. 80 by 24
+for a terminal that tells none.
+
+### RawTerminal.poll
+
+```ceesafe
+public fn poll(borrow mut this, into: SliceMut<u8>) -> TerminalInput?
+```
+
+What is there, or `null` at once if nothing is. It never waits, so async code may call it; it does not flush
+standard output.
+
+### RawTerminal.read
+
+```ceesafe
+public fn read(borrow mut this, into: SliceMut<u8>) -> TerminalInput
+```
+
+Waits for bytes, a new size or the end, blocking the thread; standard output is flushed first, so that what
+was drawn is seen. In async code use `readAsync` (N0295).
+
+### RawTerminal.readTimeout
+
+```ceesafe
+public fn readTimeout(borrow mut this, into: SliceMut<u8>, ms: u64) -> TerminalInput?
+```
+
+As `read`, waiting `ms` milliseconds at most: `null` if nothing came in that time.
+
+### RawTerminal.readAsync
+
+```ceesafe
+public async fn readAsync(borrow mut this, into: SliceMut<u8>) -> Result<TerminalInput, AsyncError>
+```
+
+Waits as `read`, parking the task: other tasks run meanwhile. `Err(AsyncError.Cancelled)` if the task is
+cancelled, at once and also when input waits; what was typed is then still there for the next wait. It does
+not flush standard output.
+
 ## struct VolumeSpace
 
 ```ceesafe
@@ -6146,6 +6248,18 @@ public fn isTerminal(stream: ConsoleStream) -> bool
 `Console.isTerminal(stream)` (ADR 0221 §2.3): whether the standard stream is a terminal a person types at or
 reads (`isatty`; on Windows a console, by `GetConsoleMode`, so `NUL` is not one). A pipe, a file or a closed
 stream is `false`.
+Safety: the runtime only asks the system.
+
+### HostServices.terminalSize
+
+```ceesafe
+@neverPanics
+public fn terminalSize(stream: ConsoleStream) -> TerminalSize?
+```
+
+`Console.terminalSize(stream)` (ADR 0468 §2.1): the columns and rows of the terminal the standard stream is,
+or `null` when the stream is no terminal or the terminal tells no size (0 by 0, as some pseudo-terminals
+give). It changes nothing. On Windows it is the console's window, not its buffer.
 Safety: the runtime only asks the system.
 
 ### HostServices.readLine

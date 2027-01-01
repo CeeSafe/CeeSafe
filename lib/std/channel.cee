@@ -342,7 +342,7 @@ public struct Channel<T: Send> {
 @noncopy
 public struct AsyncMutex<T: Send> {
     private token: Channel<u8>;
-    private data: T;
+    private data: RawCell<T>; // changed through the guard while the mutex is shared (type-system.md §41.1)
     /// 1 once an isolated task that held the lock trapped (ADR 0175 §2.6), until `heal`.
     private poisoned: AtomicU32;
 
@@ -353,7 +353,7 @@ public struct AsyncMutex<T: Send> {
             Ok() => {}
             Err(_) => {}
         }
-        return Ok(AsyncMutex { token: token, data: data, poisoned: AtomicU32.create(0) });
+        return Ok(AsyncMutex { token: token, data: RawCell<T>.create(data), poisoned: AtomicU32.create(0) });
     }
 
     /// Waits for the lock; `Err(AsyncError.Cancelled)` if the task is cancelled first. It panics
@@ -404,7 +404,7 @@ public struct AsyncMutexGuard<region r, T: Send> {
     /// guard's drop.
     @neverPanics
     public fn data(borrow mut this) -> borrow mut T =>
-        unsafe { Ptr.toBorrowMut(borrow this.lock.data as *T as *mut T) };
+        unsafe { Ptr.toBorrowMut(this.lock.data.pointer()) };
 
     /// Whether an isolated task that held the lock trapped, and nothing has healed it since (ADR 0175 §2.6).
     @neverPanics

@@ -15,6 +15,10 @@ fn writeOutsideGuard() {
     COUNTS[0] = 1; // error[N0211]
 }
 
-fn readOutsideGuard() -> u64 => TABLE.data.count; // error[N0296]
+fn readOutsideGuard() {
+    let data = borrow TABLE.data; // error[N0296]
+}
 
-fn perCpuWithoutGuard() -> u64 => TICKS.values[0]; // error[N0296]
+fn perCpuWithoutGuard() {
+    let values = borrow TICKS.values; // error[N0296]
+}

@@ -63,18 +63,18 @@ public struct SpinLock<T: Send> {
     private raw: spinlock_t;
     /// The lockdep class name: a static string ending in a zero byte (spinlock_init keeps the pointer).
     private name: *CChar;
-    private data: T;
+    private data: RawCell<T>; // changed through the guard while the lock is shared (type-system.md §41.1)
 
     /// A lock for a static (type-system.md §39): `static TABLE: SpinLock<Table> = SpinLock.constant("table\0".ptr as
     /// *CChar, Table.empty());`. SPINLOCK_INIT leaves it as `init` would.
     @constant
     public fn constant(name: *CChar, data: T) -> SpinLock<T> =>
-        SpinLock { raw: SPINLOCK_INIT(name), name: name, data: data };
+        SpinLock { raw: SPINLOCK_INIT(name), name: name, data: RawCell<T>.constant(data) };
 
     /// Makes one in a KernelHeap box, initialised in place before this returns (type-system.md §33.3). `name` is its
     /// lockdep class name: a static string ending in a zero byte.
     public fn create(name: *CChar, data: T) -> Result<Box<SpinLock<T>, KernelHeap>, AllocError> =>
-        Box.createIn(KernelHeap {}, SpinLock { name: name, data: data });
+        Box.createIn(KernelHeap {}, SpinLock { name: name, data: RawCell<T>.create(data) });
 
     /// Safety: runs once, at the lock's final address, before anything else can see it (type-system.md §33.3).
     @placed
@@ -103,7 +103,7 @@ public struct SpinGuard<region r, T: Send> {
     /// through a guard, and a second guard cannot exist meanwhile (spin_lock does not return, and panics on the
     /// same CPU).
     public fn data(borrow mut this) -> borrow mut T =>
-        unsafe { Ptr.toBorrowMut(borrow this.lock.data as *T as *mut T) };
+        unsafe { Ptr.toBorrowMut(this.lock.data.pointer()) };
 
     /// Safety: the guard holds the lock, which it took in `lock`.
     drop {
@@ -117,17 +117,17 @@ public struct SpinGuard<region r, T: Send> {
 public struct IrqSpinLock<T: Send> {
     private raw: spinlock_t;
     private name: *CChar;
-    private data: T;
+    private data: RawCell<T>; // changed through the guard while the lock is shared (type-system.md §41.1)
 
     /// A lock for a static, as SpinLock.constant.
     @constant
     public fn constant(name: *CChar, data: T) -> IrqSpinLock<T> =>
-        IrqSpinLock { raw: SPINLOCK_INIT(name), name: name, data: data };
+        IrqSpinLock { raw: SPINLOCK_INIT(name), name: name, data: RawCell<T>.constant(data) };
 
     /// Makes one in a KernelHeap box, initialised in place before this returns (type-system.md §33.3). `name` is its
     /// lockdep class name: a static string ending in a zero byte.
     public fn create(name: *CChar, data: T) -> Result<Box<IrqSpinLock<T>, KernelHeap>, AllocError> =>
-        Box.createIn(KernelHeap {}, IrqSpinLock { name: name, data: data });
+        Box.createIn(KernelHeap {}, IrqSpinLock { name: name, data: RawCell<T>.create(data) });
 
     /// Safety: as SpinLock.init.
     @placed
@@ -152,7 +152,7 @@ public struct IrqSpinGuard<region r, T: Send> {
 
     /// Safety: as SpinGuard.data.
     public fn data(borrow mut this) -> borrow mut T =>
-        unsafe { Ptr.toBorrowMut(borrow this.lock.data as *T as *mut T) };
+        unsafe { Ptr.toBorrowMut(this.lock.data.pointer()) };
 
     /// Safety: the guard holds the lock and the interrupt state spin_lock_irqsave returned.
     drop {
@@ -167,18 +167,18 @@ public struct IrqSpinGuard<region r, T: Send> {
 public struct Mutex<T: Send> {
     private raw: mutex;
     private name: *CChar;
-    private data: T;
+    private data: RawCell<T>; // changed through the guard while the lock is shared (type-system.md §41.1)
 
     /// A mutex for a static (type-system.md §39): `static TABLE: Mutex<Table> = Mutex.constant("table\0".ptr as *CChar,
     /// Table.empty());`. MUTEX_INIT_AT, given the mutex's own address, leaves it as `init` would (ADR 0027).
     @constant
     public fn constant(name: *CChar, data: T) -> Mutex<T> =>
-        Mutex { raw: MUTEX_INIT_AT(here, name), name: name, data: data };
+        Mutex { raw: MUTEX_INIT_AT(here, name), name: name, data: RawCell<T>.constant(data) };
 
     /// Makes one in a KernelHeap box, initialised in place before this returns (type-system.md §33.3). `name` is its
     /// lockdep class name: a static string ending in a zero byte.
     public fn create(name: *CChar, data: T) -> Result<Box<Mutex<T>, KernelHeap>, AllocError> =>
-        Box.createIn(KernelHeap {}, Mutex { name: name, data: data });
+        Box.createIn(KernelHeap {}, Mutex { name: name, data: RawCell<T>.create(data) });
 
     /// Safety: as SpinLock.init.
     @placed
@@ -202,7 +202,7 @@ public struct MutexGuard<region r, T: Send> {
 
     /// Safety: as SpinGuard.data, for the mutex.
     public fn data(borrow mut this) -> borrow mut T =>
-        unsafe { Ptr.toBorrowMut(borrow this.lock.data as *T as *mut T) };
+        unsafe { Ptr.toBorrowMut(this.lock.data.pointer()) };
 
     /// Safety: the guard holds the mutex, which it took in `lock`.
     drop {
@@ -254,12 +254,12 @@ public const MAX_CPUS: usize = 64;
 @threadSafe
 @noncopy
 public struct PerCpu<T: Copy + Send> {
-    private values: [T; 64];
+    private values: RawCell<[T; 64]>; // changed through a PerCpuRef while this is shared (type-system.md §41.1)
     private lent: [bool; 64];
 
     /// A per-CPU value for a static: `v` on every CPU.
     @constant
-    public fn constant(v: T) -> PerCpu<T> => PerCpu { values: [v; 64], lent: [false; 64] };
+    public fn constant(v: T) -> PerCpu<T> => PerCpu { values: RawCell<[T; 64]>.constant([v; 64]), lent: [false; 64] };
 
     /// This CPU's value, lent until the PerCpuRef drops, which also drops `guard` and so turns interrupts back on:
     /// `TICKS.local(IrqGuard.enter())`.
@@ -287,7 +287,7 @@ public struct PerCpuRef<region r, T: Copy + Send> {
     /// The value, for as long as this is borrowed.
     /// Safety: as PerCpu.local: this loan is the only way to the value while it lives.
     public fn get(borrow mut this) -> borrow mut T =>
-        unsafe { Ptr.toBorrowMut(borrow this.owner.values[this.cpu] as *T as *mut T) };
+        unsafe { Ptr.toBorrowMut((this.owner.values.pointer() as *mut T).add(this.cpu)) };
 
     /// Safety: this loan set `lent` in PerCpu.local and is its only holder.
     drop {

@@ -2184,7 +2184,7 @@ EnumDecl     = 'enum' Identifier TypeParams? '{' … '}'
     the number of types and members it is made of: 1 for itself, plus that of each type it names (a pointee, an
     element, type arguments, a function type's parameters and result) and of each field's or payload's type, counted
     where it occurs, except that a type argument's first use as a field's or payload's whole type is the argument
-    itself. A new instantiation of a function, struct or enum whose type arguments together are more than 1048576,
+    itself. A `RawCell<T>` (§41.1) that is a field or a payload is counted as its `T`. A new instantiation of a function, struct or enum whose type arguments together are more than 1048576,
     or the first use of a waiting instance that is itself more than that, is N0266.
   - After N0266 the declaration's own type stands in for an instance that was not made, and the other diagnostics
     of that body are not reported: they follow from it.

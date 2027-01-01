@@ -1,0 +1,7 @@
+// lifetimes.md §5: a `drop` that holds a `borrow mut` may change what that refers to, so no loan through it may be live.
+fn local() -> String => String.from("a local text, long enough to be on the heap")!;
+fn wipe(s: borrow mut String) { s.clear(); s.append("a very different text, and longer than the first one was, by far")!; }
+struct Wd<region r> { h: borrow mut(r) String; n: i32; fn text(borrow this) -> StringView => this.h.view(); drop { wipe(this.h); } }
+struct Hx<region r> { w: Wd<r>; k: i32; }
+fn f<region r>(x: borrow mut Hx<r>, w: Wd<r>) { let v = x.w.h.view(); x.w = w; let f = local(); Console.writeLine(v); } // error[N0240]
+fn main() { var s = local(); var t = local(); var x = Hx { w: Wd { h: borrow mut s, n: 1 }, k: 1 }; f(mut x, Wd { h: borrow mut t, n: 1 }); }

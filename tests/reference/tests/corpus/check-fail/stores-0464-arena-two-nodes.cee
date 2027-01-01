@@ -1,0 +1,15 @@
+// ADR 0464: a call stores what an argument holds through what it holds; what is stored ends, or changes, too soon.
+struct Nd<region r> { h: borrow mut(r) String; v: StringView<r>; fn text(borrow this) -> StringView => this.h.view(); }
+struct Ln<region r> { p: borrow mut(r) Nd<r>; v: StringView<r>; }
+fn set(l: Ln) { let v = l.v; l.p.v = v; }
+fn main() {
+    var s = String.from("a local text, long enough to be on the heap")!;
+    var z = String.from("a second text, long enough to be on the heap")!;
+    let ar = Arena.create(SystemHeap {}, 256u64);
+    let p = ar.alloc(Nd { h: borrow mut z, v: "" })!;
+    let q = ar.alloc(Nd { h: borrow mut s, v: "" })!;
+    set(Ln { p: p, v: q.text() });
+    q.h.append(" more and more and more and more and more and more and more text")!; // error[N0241]
+    let f = String.from("FRESH FRESH FRESH FRESH FRESH FRESH FRESH FRESH!")!;
+    Console.writeLine(p.v);
+}

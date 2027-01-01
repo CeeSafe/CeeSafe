@@ -1,0 +1,9 @@
+// ADR 0464 §10: correct, and refused: what a `dyn` holds is not in its type, so the exceptions do not apply to it.
+fn local(t: StringView) -> String => String.from(t)!;
+interface Ob { fn hit(borrow this) -> i32; }
+struct Aa { k: i32; }
+impl Ob for Aa { fn hit(borrow this) -> i32 => this.k; }
+struct Sl<region r> { o: (borrow(r) dyn Ob)?; }
+struct Pu<region r> { s: borrow mut(r) Sl<r>; o: borrow(r) dyn Ob; }
+fn pu(p: Pu) { let o = p.o; p.s.o = Some(o); }
+fn main() { let a = Aa { k: 1 }; let b = Aa { k: 2 }; let ar = Arena.create(SystemHeap {}, 256u64); let s = ar.alloc(Sl { o: null })!; pu(Pu { s: s, o: borrow a }); pu(Pu { s: s, o: borrow b }); if (s.o is Some(x)) { Console.writeLine(x.hit()); } } // error[N0241]

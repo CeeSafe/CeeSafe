@@ -1,0 +1,11 @@
+// ADR 0464: a view got through a guard is stored by a call. The guard was lent by what a parameter refers to: it is needed as long as what it gave.
+fn other() -> String => String.from("FRESH FRESH FRESH FRESH FRESH FRESH FRESH FRESH!")!;
+fn local() -> String => String.from("a local text, long enough to be on the heap")!;
+struct Two<region r> { a: borrow mut(r) Vector<StringView<r>>; b: StringView<r>; }
+fn join(t: Two) { t.a.push(t.b)!; }
+fn wipe(h: borrow mut String) { *h = String.create(); }
+fn go(v: borrow Vector<RefCell<String>>) {
+    var l = Vector<StringView>.create(); if (true) { var g = v[0].write(); join(Two { a: borrow mut l, b: g.data().view() }); } // error[N0243]
+    if (true) { var w = v[0].write(); wipe(w.data()); } let f = other(); Console.writeLine(l[0]);
+}
+fn main() { var v = Vector<RefCell<String>>.create(); v.push(RefCell<String>.create(local()))!; go(borrow v); }

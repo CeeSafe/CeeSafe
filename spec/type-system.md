@@ -3607,6 +3607,28 @@ With one loan set per value:
    initialised there (never assigned on any path to it, moved out of, or ended already: the move analysis's init
    states, `ownership.md` §4) destroys nothing and is no use (ADR 0160 §3): `let held = lease(owner)?;` in a loop
    does not keep the last turn's loan of `owner` live through the path where `?` returns.
+7. **What a function stores through what its parameters hold** (ADR 0464). A value may hold a **handle**, through which
+   something can be stored: a `borrow mut`, a `SliceMut`, a lent `StableVector`, or a lent `dyn`. A signature says nothing of
+   a store through a handle inside a parameter, nor of one through a parameter that is a lent `StableVector`, so the compiler
+   works it out from the body: does it store views that a parameter holds, handles that it holds, or views of what those
+   refer to, and through which parameter's handles? What a function calls counts as its own.
+   - **At a call** those loans of the arguments are added to what the handles refer to, as in rule 4:
+     `struct Two<region r> { out: borrow mut(r) Vector<StringView<r>>; text: StringView<r>; }` and
+     `fn join(t: Two) { t.out.push(t.text)!; }` make `join(Two { out: borrow mut keep, text: s.view() })` a loan of `s` in
+     `keep`. Which handle was stored through which is not told apart. A view got through a handle that a value holds is a loan of that
+     value too: it may end, but not change or move, while the view is held.
+   - **An arena** (`Arena.alloc`) holds what is put in it, and what it gives holds that too.
+   - **A closure** does so where it is made, for its captures; **a `dyn`** where a value becomes one, for all methods of the
+     interface; a **`drop`** where the value ends.
+   - **In the body** such a store is no error. What is stored of what a parameter's handles refer to is live to the end of the
+     body, since the caller may read it afterwards.
+   - Through a deep flow (§25.6) goes what the source's referent holds, and no view of its own storage: that is N0272.
+   - A store of a local's loan, or between two parameters where neither the signature nor the summary tells the caller, is
+     N0272. A function, closure or `dyn` method that stores what one argument holds through another, unsaid by its
+     signature, cannot be taken as a value: N0298.
+   - The package's interface record (`tooling.md` §4.4.1) tells dependents.
+   - **Not followed yet:** in generic code, what a bound's method stores through a value of a type parameter's type
+     (`threat-model.md` §4.4).
 
 Diagnostics: N0270, N0272, N0273, N0274 (`diagnostics.md`).
 

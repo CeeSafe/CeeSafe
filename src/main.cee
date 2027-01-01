@@ -383,7 +383,7 @@ struct Options {
     dumpAst: bool;
     dumpAstJson: bool; // --dump-ast=json (ADR 0393, tooling.md §13)
     dumpHir: bool;
-    dumpStores: bool; // --dump-stores: the prototype of ADR 0464 §3
+    dumpStores: bool; // --dump-stores (tooling.md §12.2)
     noFloat: bool;
     outOfMemory: u32;            // --out-of-memory: 0 not given, 1 result, 2 panic (ADR 0261), over the root's manifest
     denyWarnings: bool;          // --deny-warnings (check, build, test): warnings are errors (ADR 0073 §2.4)

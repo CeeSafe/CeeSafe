@@ -1,0 +1,9 @@
+// ADR 0464: a call stores what an argument holds through what it holds; what is stored lives long enough.
+struct Two<region r> { a: borrow mut(r) Vector<StringView<r>>; b: StringView<r>; }
+fn join(t: Two) { t.a.push(t.b)!; }
+fn local() -> String => String.from("a local text, long enough to be on the heap")!;
+fn other() -> String => String.from("FRESH FRESH FRESH FRESH FRESH FRESH FRESH FRESH!")!;
+struct G<region r, T: Copy> { a: borrow mut(r) Vector<StringView<r>>; b: StringView<r>; x: T; drop { let v = this.b; let a = Two { a: this.a, b: v }; join(a); } }
+fn main() { var keep = Vector<StringView>.create(); let l = local(); if (true) { let g = G { a: borrow mut keep, b: l.view(), x: 1 }; } Console.writeLine(keep[0]); }
+
+// expect-stdout: a local text, long enough to be on the heap

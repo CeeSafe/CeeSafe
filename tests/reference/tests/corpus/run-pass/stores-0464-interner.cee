@@ -1,0 +1,8 @@
+// ADR 0464: a call stores what an argument holds through what it holds; what is stored lives long enough.
+fn local(t: StringView) -> String => String.from(t)!;
+struct In<region r> { ar: borrow(r) Arena; l: borrow mut(r) Vector<StringView<r>>; }
+fn intern(i: In, t: StringView) { let b = i.ar.allocArray(t.length, 0u8)!; let s = t.bytes(); for (k in 0..t.length) { b[k] = s[k]; } i.l.push(StringView.fromUtf8(b)!)!; }
+fn main() { let ar = Arena.create(SystemHeap {}, 256u64); var l = Vector<StringView>.create(); if (true) { let s = local("abc"); intern(In { ar: borrow ar, l: borrow mut l }, s.view()); intern(In { ar: borrow ar, l: borrow mut l }, "de"); } Console.writeLine(l[0]); Console.writeLine(l[1]); }
+
+// expect-stdout: abc
+// expect-stdout: de

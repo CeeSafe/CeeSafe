@@ -1,0 +1,16 @@
+// ADR 0464: a call stores what an argument holds through what it holds; what is stored ends, or changes, too soon.
+struct Two<region r> { a: borrow mut(r) Vector<StringView<r>>; b: StringView<r>; }
+fn join(t: Two) { t.a.push(t.b)!; }
+fn local() -> String => String.from("a local text, long enough to be on the heap")!;
+fn other() -> String => String.from("FRESH FRESH FRESH FRESH FRESH FRESH FRESH FRESH!")!;
+struct Bx<region r> { v: StringView<r>; }
+struct Tu<region r> { a: borrow mut(r) Vector<Slice<r, u32>>; b: Slice<r, u32>; }
+fn ju(t: Tu) { t.a.push(t.b)!; }
+interface Ob { fn hit(borrow this) -> usize; }
+struct Kd<region r> { l: borrow mut(r) Vector<borrow(r) dyn Ob>; b: borrow(r) dyn Ob; }
+fn kd(k: Kd) { k.l.push(k.b)!; }
+struct Ho<region r> { h: (borrow mut(r) String)?; }
+struct Q<region r> { a: borrow mut(r) Vector<StringView<r>>; x: borrow mut(r) Ho<r>; }
+struct Ap<region r> { h: borrow mut(r) String; drop { this.h.append(" more and more and more and more and more and more and more")!; } }
+fn go(q: Q) { let h = replace(mut q.x.h, null)!; join(Two { a: q.a, b: h.view() }); h.append(" more and more and more and more and more and more and more")!; } // error[N0241]
+fn main() { var l = Vector<StringView>.create(); var s = local(); var x = Ho { h: Some(borrow mut s) }; go(Q { a: borrow mut l, x: borrow mut x }); let f = other(); Console.writeLine(l[0]); }

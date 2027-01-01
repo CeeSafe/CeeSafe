@@ -106,6 +106,8 @@ fn analyzeProgram(c: borrow mut Checker) -> Result<NirProgram, AllocError> {
             order.push(k)?;
         }
     }
+    keepStorage(c)?;
+    keepRegionTypes(c, n)?;
     var stores = workOutStores(c, n)?; // ADR 0464: what each function stores through what its parameters hold
     keepStores(c, stores)?;
     for (k in order.view()) {
@@ -134,8 +136,11 @@ fn analyzeProgram(c: borrow mut Checker) -> Result<NirProgram, AllocError> {
                 checkDebugAssertMoves(c, n, truncate<u32>(k))?;
             }
             checkBorrows(c, n, mut stores, truncate<u32>(k))?;
+            stores.checked[source as usize] = true;
+            stores.refused[source as usize] = c.front.diagnostics.items.length > before;
         }
     }
+    checkStores(c, n, stores)?;
     checkLinearArguments(c)?; // N0378 (§14.8)
     checkLinearStatics(c)?;
     c.nirLoopErrors = c.front.diagnostics.hasErrors();

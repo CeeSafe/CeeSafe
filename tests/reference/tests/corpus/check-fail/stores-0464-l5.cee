@@ -16,6 +16,6 @@ fn main() {
     var body = local();
     var c = Conn { log: borrow mut log, body: Some(borrow mut body) };
     c.record();
-    body = other(); // error[N0240] // error[N0240]
+    body = other(); // error[N0240]
     Console.writeLine(log[0]);
 }

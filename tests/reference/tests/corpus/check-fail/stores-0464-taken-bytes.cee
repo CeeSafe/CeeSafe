@@ -1,0 +1,13 @@
+// ADR 0464: a call stores what an argument holds through what it holds; what is stored ends, or changes, too soon.
+fn local() -> String => String.from("a local text, long enough to be on the heap")!;
+fn other() -> String => String.from("FRESH FRESH FRESH FRESH FRESH FRESH FRESH FRESH!")!;
+struct Hn<region r> { v: borrow mut(r) String; fn text(borrow this) -> StringView => this.v.view(); }
+struct Bx<region r> { v: StringView<r>; }
+struct Nd<region r> { v: StringView<r>; nx: (borrow mut(r) Nd<r>)?; }
+struct K<region r> { a: borrow mut(r) Vector<StringView<r>>; v: StringView<r>; }
+fn pk(k: K) { k.a.push(k.v)!; }
+struct C<region r> { k: borrow mut(r) Vector<Slice<r, u32>>; v: Slice<r, u32>; }
+fn p2(c: C) { c.k.push(c.v)!; }
+struct O<region r> { b: (borrow mut(r) [u8; 64])?; }
+fn go(o: O) { var k = Vector<Slice<u32>>.create(); let b = o.b!; let f = FixedBufferAllocator.over(mut *b); let s = f.allocArray(4usize, 7u32)!; p2(C { k: borrow mut k, v: s }); for (i in 0..64) { b[i] = 1; } Console.writeLine(k[0][0]); } // error[N0240]
+fn main() { var st = [0u8; 64]; go(O { b: Some(borrow mut st) }); }

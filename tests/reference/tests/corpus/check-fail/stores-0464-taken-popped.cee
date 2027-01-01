@@ -1,0 +1,15 @@
+// ADR 0464: a call stores what an argument holds through what it holds; what is stored ends, or changes, too soon.
+struct Two<region r> { a: borrow mut(r) Vector<StringView<r>>; b: StringView<r>; }
+fn join(t: Two) { t.a.push(t.b)!; }
+fn local() -> String => String.from("a local text, long enough to be on the heap")!;
+fn other() -> String => String.from("FRESH FRESH FRESH FRESH FRESH FRESH FRESH FRESH!")!;
+struct Bx<region r> { v: StringView<r>; }
+struct Tu<region r> { a: borrow mut(r) Vector<Slice<r, u32>>; b: Slice<r, u32>; }
+fn ju(t: Tu) { t.a.push(t.b)!; }
+interface Ob { fn hit(borrow this) -> usize; }
+struct Kd<region r> { l: borrow mut(r) Vector<borrow(r) dyn Ob>; b: borrow(r) dyn Ob; }
+fn kd(k: Kd) { k.l.push(k.b)!; }
+struct Ho<region r> { h: (borrow mut(r) String)?; }
+struct Bs<region r> { open: Vector<borrow mut(r) String>; log: borrow mut(r) Vector<StringView<r>>; }
+fn done(b: borrow mut Bs) { let o = b.open.pop()!; join(Two { a: b.log, b: o.view() }); o.append(" closed, and a long enough text to make the string grow again")!; } // error[N0241]
+fn main() { var l = Vector<StringView>.create(); var s = local(); if (true) { var b = Bs { open: Vector<borrow mut String>.create(), log: borrow mut l }; b.open.push(borrow mut s)!; done(mut b); } let f = other(); Console.writeLine(l[0]); }

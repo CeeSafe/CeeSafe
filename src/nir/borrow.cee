@@ -37,6 +37,9 @@ struct Loan {
     /// A reference parameter (not a view) has two placeholders (ADR 0074 §2.4): the loan of the reference itself
     /// (`outer`), and the loans of what it refers to. A value read through the reference carries only the second.
     outer: bool;
+    /// What is viewed lies behind a reference that the place holds (`t.s[i].view()` got from `o` by a call, §25.7 rule 7):
+    /// the place may end, as a reference may, but may not be changed or moved.
+    behind: bool;
     place: PlaceRef;
     block: u32; // a block position, or none for a placeholder
     index: u32;
@@ -180,6 +183,7 @@ struct Borrows {
     readOnly: Vector<bool>;
     /// By loan: a mutable placeholder's shared twin, or none (readOnly).
     sharedTwins: Vector<u32>;
+    behindTwins: Vector<u32>;
     /// By block position and statement: is it the end of a local's storage where the local is certainly not
     /// initialised (never assigned on the way, moved out, or its storage already ended)? No drop runs there, so it
     /// reads no loan (§25.7 rule 6). Empty when no local of the function has a drop that reads loans.
@@ -187,6 +191,14 @@ struct Borrows {
     /// Loans of what a parameter reaches that the body stored through a parameter (ADR 0464 §2.3): the caller may read
     /// them after the call, so they are live to the function's end.
     kept: Vector<u32>;
+    failed: bool;                    // the body's stores have an error (checkParameterWrites)
+    storedLoans: Vector<StoredLoan>; // what callees stored, for the notes (ADR 0464 §2.6)
+}
+
+struct StoredLoan {
+    loan: u32;
+    callee: u32;    // a HIR function, or none: the body itself
+    statement: u32; // where, or none
 }
 
 /// A scope's children hold what their environments captured until the scope returns (type-system.md §40.5, ADR 0033
@@ -1332,6 +1344,7 @@ fn placeholderLoan(parameter: u32, isMutable: bool, outer: bool) -> Loan => Loan
     isMutable: isMutable,
     hasPlace: false,
     outer: outer,
+    behind: false,
     place: barePlace(parameter),
     block: none(),
     index: none(),
@@ -1437,6 +1450,7 @@ fn computeLoans(c: borrow Checker, n: borrow NirProgram, b: borrow mut Borrows) 
                         isMutable: loanMutable,
                         hasPlace: true,
                         outer: false,
+                        behind: false,
                         place: place,
                         block: truncate<u32>(position),
                         index: truncate<u32>(i),
@@ -2408,7 +2422,23 @@ fn liveLoans(
     return Ok(out);
 }
 
-fn checkConflicts(c: borrow mut Checker, n: borrow NirProgram, b: borrow mut Borrows) -> Result<void, AllocError> {
+/// May the loan's place end though the loan lives: what is viewed lies behind a reference the place holds, and no `drop` of the
+/// place reaches it?
+fn mayEndBehind(c: borrow Checker, n: borrow NirProgram, b: borrow Borrows, id: u32) -> Result<bool, AllocError> {
+    let loan = borrow b.loans[id as usize];
+    if (!loan.behind) {
+        return Ok(false);
+    }
+    var visiting = Vector<u32>.create();
+    return Ok(!c.types.dropReadsLoans(localType(n, b, loan.place.local), mut visiting)?);
+}
+
+fn checkConflicts(
+    c: borrow mut Checker,
+    n: borrow NirProgram,
+    stores: borrow Stores,
+    b: borrow mut Borrows,
+) -> Result<void, AllocError> {
     var anyPlaced = false;
     for (loan in b.loans.view()) {
         if (loan.hasPlace) {
@@ -2485,7 +2515,12 @@ fn checkConflicts(c: borrow mut Checker, n: borrow NirProgram, b: borrow mut Bor
                     let loanPlace = b.loans[id as usize].place;
                     // A reference going out of scope does not end what it refers to.
                     var throughReference = access.kind == accessDead() &&
-                        (derefsReference(c, n, b, loanPlace) || containsU32(returned, id));
+                        (derefsReference(
+                            c,
+                            n,
+                            b,
+                            loanPlace,
+                        ) || mayEndBehind(c, n, b, id)? || containsU32(returned, id));
                     // Overwriting a reference is not a use of its referent (lifetimes.md §5, M11).
                     if (access.kind == accessWrite() && referenceOnTheWay(c, n, b, access.place, loanPlace)) {
                         throughReference = true;
@@ -2493,7 +2528,7 @@ fn checkConflicts(c: borrow mut Checker, n: borrow NirProgram, b: borrow mut Bor
                     if (!throughReference && overlap(c, n, loanPlace, access.place) &&
                         conflicts(b.loans[id as usize], access.kind) && !containsU32(reported, id)) {
                         reported.push(id)?;
-                        reportConflict(c, n, b, id, access, span, truncate<u32>(position), truncate<u32>(i))?;
+                        reportConflict(c, n, stores, b, id, access, span, truncate<u32>(position), truncate<u32>(i))?;
                     }
                 }
             }
@@ -2552,6 +2587,7 @@ fn appendQuotedPlace(
 fn reportConflict(
     c: borrow mut Checker,
     n: borrow NirProgram,
+    stores: borrow Stores,
     b: borrow Borrows,
     loan: u32,
     access: Access,
@@ -2559,6 +2595,9 @@ fn reportConflict(
     position: u32,
     index: u32,
 ) -> Result<void, AllocError> {
+    if (b.failed && hasStoredLoan(b, loan)) {
+        return Ok(); // the store itself is refused already
+    }
     let loanPlace = b.loans[loan as usize].place;
     let isMutable = b.loans[loan as usize].isMutable;
     let loanSpan = b.loans[loan as usize].span;
@@ -2656,6 +2695,7 @@ fn reportConflict(
         )?;
         notes.push(DiagnosticNote { file: b.file, start: span.start, end: span.end, message: third })?;
     }
+    noteStoredLoan(c, n, stores, b, loan, mut notes)?;
     noteRegionBounds(c, n, b, loan, mut notes)?; // a callee's region bound that keeps the borrow (§25.8)
     return c.front.diagnostics.errorWithNotes(code, b.file, span.start, span.end, message, notes);
 }
@@ -3111,8 +3151,11 @@ fn checkBorrows(
         holders: Vector<u64>.create(),
         readOnly: Vector<bool>.create(),
         sharedTwins: Vector<u32>.create(),
+        behindTwins: Vector<u32>.create(),
         deadUninit: Vector<Vector<bool>>.create(),
         kept: Vector<u32>.create(),
+        failed: false,
+        storedLoans: Vector<StoredLoan>.create(),
     };
     for (k in 0..localCount) {
         b.pointsTo.push(Vector<u32>.create())?;
@@ -3153,10 +3196,11 @@ fn checkBorrows(
     for (k in 0..b.loans.length) {
         b.reached.push(Vector<bool>.create())?;
     }
+    let errors = c.front.diagnostics.items.length;
     checkParameterWrites(c, n, b)?;
     checkStaticWrites(c, n, b)?;
-    checkStores(c, n, stores, b)?;
+    b.failed = c.front.diagnostics.items.length > errors;
     noteDeadUninit(c, n, mut b)?;
-    checkConflicts(c, n, mut b)?;
+    checkConflicts(c, n, stores, mut b)?;
     return checkReturns(c, n, b);
 }

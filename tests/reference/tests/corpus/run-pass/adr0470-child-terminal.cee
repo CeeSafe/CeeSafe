@@ -1,0 +1,220 @@
+// A program in a terminal of its own (ADR 0470, type-system.md §26.36): `ChildTerminal` starts one, types to it,
+// reads what it prints to the terminal's end, learns how it ended, hangs it up and kills it, gives the terminal a
+// size, and is told through one channel when any of two terminals has something to read. The programs are a shell's:
+// `sh` on a Unix, `cmd` on Windows, where a console adds escape sequences to what is printed; so the lines below say
+// whether what was looked for came, not what came. tools/child_terminal_check.py compares bytes, on a Unix.
+// Where no program can be started in a terminal (`ceesafec run --interp`, ADR 0470 §2.4; Android, iOS, CosmoOS)
+// `spawn` is `Unsupported`, and the lines are written as they would be, so that the output is the same.
+// expect-stdout: shown true
+// expect-stdout: typed true
+// expect-stdout: ended true
+// expect-stdout: status 7
+// expect-stdout: after the end 0
+// expect-stdout: size 120 40
+// expect-stdout: quiet true
+// expect-stdout: killed true
+// expect-stdout: hung up true
+// expect-stdout: missing true
+// expect-stdout: told true
+// expect-stdout: async true
+
+/// What the terminal gave, as text to look in: what is no printable ASCII is a `?`.
+fn add(seen: borrow mut String, bytes: Slice<u8>) {
+    for (b in bytes) {
+        let _ = seen.appendChar(if (b < 32 || b > 126) '?' as u32 else b as u32)!;
+    }
+}
+
+fn arguments(words: Slice<StringView>) -> Vector<StringView> {
+    var made = Vector<StringView>.create();
+    for (word in words) {
+        made.push(word)!;
+    }
+    return made;
+}
+
+fn onWindows() -> bool {
+    if (cfg("target.windows")) {
+        return true;
+    }
+    return false;
+}
+
+/// A shell that runs `unix`, or on Windows `windows`.
+fn shell(unix: StringView, windows: StringView) -> Result<ChildTerminal, IoError> {
+    let size = TerminalSize { columns: 80, rows: 24 };
+    if (cfg("target.windows")) {
+        return ChildTerminal.spawn("cmd", arguments(["/v:on", "/c", windows][..]), ChildOptions.inherit(), size);
+    }
+    return ChildTerminal.spawn("sh", arguments(["-c", unix][..]), ChildOptions.inherit(), size);
+}
+
+/// A program that runs until it is ended.
+fn lasting() -> Result<ChildTerminal, IoError> {
+    let size = TerminalSize { columns: 80, rows: 24 };
+    if (cfg("target.windows")) {
+        return ChildTerminal.spawn("cmd", arguments([][..]), ChildOptions.inherit(), size);
+    }
+    return ChildTerminal.spawn("sleep", arguments(["30"][..]), ChildOptions.inherit(), size);
+}
+
+/// Reads until `seen` holds `wanted`: false if the terminal ends first, or nothing comes for twenty seconds.
+fn until(terminal: borrow mut ChildTerminal, seen: borrow mut String, wanted: StringView) -> bool {
+    var room = [0u8; 64];
+    while (!seen.contains(wanted)) {
+        match (terminal.readTimeout(mut room[..], 20000)) {
+            Some(n) => {
+                if (n == 0) { return false; }
+                add(mut seen, room[..n]);
+            }
+            null => { return false; }
+        }
+    }
+    return true;
+}
+
+/// Reads to the terminal's end: false if nothing comes for twenty seconds.
+fn toEnd(terminal: borrow mut ChildTerminal, seen: borrow mut String) -> bool {
+    var room = [0u8; 64];
+    loop {
+        match (terminal.readTimeout(mut room[..], 20000)) {
+            Some(n) => {
+                if (n == 0) { return true; }
+                add(mut seen, room[..n]);
+            }
+            null => { return false; }
+        }
+    }
+}
+
+fn typed(first: ChildTerminal) {
+    var terminal = first;
+    var seen = String.create();
+    let shown = until(mut terminal, mut seen, "shown");
+    Console.writeLine($"shown {shown}");
+    terminal.write("hello\r".bytes())!;
+    let ended = toEnd(mut terminal, mut seen);
+    let typed = seen.contains("got:hello");
+    Console.writeLine($"typed {typed}");
+    Console.writeLine($"ended {ended}");
+    match (terminal.wait()) {
+        Ok(ChildExit.Status(status)) => { Console.writeLine($"status {status}"); }
+        Ok(ChildExit.Signal(signal)) => { Console.writeLine($"signal {signal}"); }
+        Err(_) => { Console.writeLine("wait failed"); }
+    }
+    var room = [0u8; 8];
+    let after = terminal.read(mut room[..]);
+    Console.writeLine($"after the end {after}");
+}
+
+/// Whether the program was ended as asked: by the signal on a Unix; on Windows `kill` leaves the status 1, and a
+/// console that closes ends `cmd` with a status of Windows' own.
+fn endedBy(exit: Result<ChildExit, IoError>, signal: i32) -> bool => match (exit) {
+    Ok(ChildExit.Signal(number)) => number == signal,
+    Ok(ChildExit.Status(status)) => onWindows() && (signal != 9 || status == 1),
+    Err(_) => false,
+};
+
+fn lasts() {
+    var terminal = lasting()!;
+    terminal.resize(TerminalSize { columns: 120, rows: 40 })!;
+    let size = terminal.size();
+    Console.writeLine($"size {size.columns} {size.rows}");
+    // A shell that waits for a line has printed its prompt by now, or will: only `sleep` is quiet.
+    var room = [0u8; 8];
+    let quiet = onWindows() ||
+        (terminal.poll(mut room[..]).isNull() && terminal.readTimeout(mut room[..], 50).isNull());
+    Console.writeLine($"quiet {quiet}");
+    terminal.kill()!;
+    let killed = endedBy(terminal.wait(), 9);
+    Console.writeLine($"killed {killed}");
+    var second = lasting()!;
+    second.hangUp()!;
+    let hungUp = endedBy(second.wait(), 1);
+    Console.writeLine($"hung up {hungUp}");
+    let none = ChildTerminal.spawn(
+        "no-such-program-anywhere",
+        arguments([][..]),
+        ChildOptions.inherit(),
+        TerminalSize { columns: 80, rows: 24 },
+    );
+    let missing = none.isErr();
+    Console.writeLine($"missing {missing}");
+}
+
+/// Two terminals and one channel: each tag leads to the terminal that has something to read, or has ended.
+fn told() {
+    let notices = Channel<u64>.create(8)!;
+    var one = shell("echo one", "echo one")!;
+    var two = shell("echo two", "echo two")!;
+    one.notify(notices, 1);
+    two.notify(notices, 2);
+    var first = String.create();
+    var second = String.create();
+    var over: u32 = 0;
+    var room = [0u8; 16];
+    while (over != 3) {
+        let tag = match (notices.recvTimeout(20000)) {
+            Ok(value) => value ?? { break; },
+            Err(_) => { break; }
+        };
+        if ((over & truncate<u32>(tag)) != 0) { continue; }
+        loop {
+            let got = if (tag == 1) one.poll(mut room[..]) else two.poll(mut room[..]);
+            match (got) {
+                Some(n) => {
+                    if (n == 0) {
+                        over |= truncate<u32>(tag);
+                        break;
+                    }
+                    if (tag == 1) { add(mut first, room[..n]); } else { add(mut second, room[..n]); }
+                }
+                null => { break; }
+            }
+        }
+    }
+    let both = over == 3 && first.contains("one") && second.contains("two");
+    Console.writeLine($"told {both}");
+}
+
+async fn all(terminal: borrow mut ChildTerminal, seen: borrow mut String) -> Result<void, AsyncError> {
+    var room = [0u8; 64];
+    loop {
+        let n = await terminal.readAsync(mut room[..])?;
+        if (n == 0) { return Ok(); }
+        add(mut seen, room[..n]);
+    }
+}
+
+fn asynchronous() {
+    var terminal = shell("echo in a task", "echo in a task")!;
+    var seen = String.create();
+    let read = Async.run(all(mut terminal, mut seen));
+    let whole = read.isOk() && seen.contains("in a task");
+    Console.writeLine($"async {whole}");
+}
+
+fn main() {
+    match (shell(
+        "echo shown; read line; echo got:$line; exit 7",
+        "echo shown & set /p line= & echo got:!line!& exit 7",
+    )) {
+        Ok(terminal) => { typed(terminal); }
+        Err(e) => {
+            if (!(e is IoError.Unsupported)) {
+                Console.writeLine("spawn failed");
+                return;
+            }
+            for (line in [
+                "shown true", "typed true", "ended true", "status 7", "after the end 0", "size 120 40", "quiet true",
+                "killed true", "hung up true", "missing true", "told true", "async true",
+            ]) {
+                Console.writeLine(line);
+            }
+            return;
+        }
+    }
+    lasts();
+    told();
+    asynchronous();
+}

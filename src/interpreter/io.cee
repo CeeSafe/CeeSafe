@@ -1507,6 +1507,30 @@ fn cLibraryShape(name: Slice<u8>) -> StringView? {
     if (sameText(name, "ceesafe_terminal_resize_taken")) {
         return ":-";
     }
+    if (sameText(name, "ceesafe_host_terminal_start")) {
+        return "PsPPsuuuPP:l"; // ADR 0470
+    }
+    if (sameText(name, "ceesafe_terminal_child_open")) {
+        return "PPP:l";
+    }
+    if (sameText(name, "ceesafe_terminal_child_write")) {
+        return "sPs:l";
+    }
+    if (sameText(name, "ceesafe_terminal_child_resize")) {
+        return "suu:l";
+    }
+    if (sameText(name, "ceesafe_terminal_child_signal")) {
+        return "ssu:l";
+    }
+    if (sameText(name, "ceesafe_terminal_child_notify")) {
+        return "sPs:-";
+    }
+    if (sameText(name, "ceesafe_terminal_child_idle")) {
+        return "s:-";
+    }
+    if (sameText(name, "ceesafe_terminal_child_close")) {
+        return "ss:-";
+    }
     if (sameText(name, "ceesafe_host_raise_open_files")) {
         return "sP:l";
     }
@@ -3055,6 +3079,17 @@ fn callC(
         return Ok(hostFailure(errnoFor(hostErrnos(), 95, 102, 130))); // EOPNOTSUPP
     }
     if (sameText(n0, "ceesafe_terminal_close") || sameText(n0, "ceesafe_terminal_resize_taken")) {
+        return Ok(null);
+    }
+    if (sameText(n0, "ceesafe_host_terminal_start") || sameText(n0, "ceesafe_terminal_child_open") ||
+        sameText(n0, "ceesafe_terminal_child_write") || sameText(n0, "ceesafe_terminal_child_resize") ||
+        sameText(n0, "ceesafe_terminal_child_signal")) {
+        // ADR 0470 §2.4: the interpreter starts no program, in a terminal or on pipes (ADR 0169, above):
+        // `ChildTerminal.spawn` is IoError.Unsupported, so the terminal's other calls are never reached with one.
+        return Ok(hostFailure(errnoFor(hostErrnos(), 95, 102, 130))); // EOPNOTSUPP
+    }
+    if (sameText(n0, "ceesafe_terminal_child_notify") || sameText(n0, "ceesafe_terminal_child_idle") ||
+        sameText(n0, "ceesafe_terminal_child_close")) {
         return Ok(null);
     }
     if (sameText(n0, "ceesafe_async_isolate_next") || sameText(n0, "ceesafe_async_isolated_last") ||

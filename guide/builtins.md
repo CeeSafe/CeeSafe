@@ -16,6 +16,7 @@ names and signatures are the compiler's. With the MCP server, `ceesafe_api` look
 | `Console.read(mut buffer)` | `Result<usize, IoError>`; `0` at the end of input |
 | `Console.readLine(mut line)` | `Result<bool, IoError>`: the next line of input in `line`, a `String`, without its `\n` or `\r\n`; `false` at the end of input |
 | `Console.isTerminal(ConsoleStream.Input)` | `bool`: whether a person types at the stream (`Input`, `Output` or `Error`); `false` for a pipe or a file |
+| `Console.terminalSize(ConsoleStream.Output)` | `TerminalSize?`: the `columns` and `rows` of the stream's terminal; `null` for a pipe or a file (ADR 0468) |
 
 A shell prompts only when its input is a terminal, and reads a script silently otherwise:
 
@@ -91,6 +92,103 @@ true
 numbers, one a line:
 0 lines, total 0
 ```
+
+## The terminal: `RawTerminal`
+
+A program that fills its terminal, an editor or a pager, asks for the size and then for keys as they are typed.
+`RawTerminal.open()` makes standard input's terminal raw until its value is dropped: nothing is echoed, a key comes
+at once and not with its line, and Ctrl+C is the byte 3. One wait gives what was typed, a new size, or the terminal's
+end:
+
+| Expression | Result |
+|---|---|
+| `RawTerminal.open()` | `Result<RawTerminal, IoError>`: `Unsupported` when standard input is no terminal (and in the interpreter), `AlreadyExists` while another lives |
+| `t.read(mut buffer)` | `TerminalInput`, waiting for it: `Bytes(n)` (`n` bytes at the buffer's start), `Resized(size)` or `Closed` |
+| `t.readTimeout(mut buffer, ms)`, `t.poll(mut buffer)` | `TerminalInput?`: `null` when nothing came within `ms` milliseconds, or is there now |
+| `await t.readAsync(mut buffer)` | `Result<TerminalInput, AsyncError>`, for a task |
+| `t.size()` | `TerminalSize`, the size now |
+
+The bytes are what the terminal sends: UTF-8 for characters, escape sequences for arrows and the other keys. While
+the terminal is raw a line ends `\r\n`. The drop puts the terminal back as it was, and so do `Process.exit` and a
+panic.
+
+```ceesafe
+fn main() {
+    let width = if (Console.terminalSize(ConsoleStream.Output) is Some(size)) size.columns else 80;
+    Console.writeLine($"{width} columns");
+    let Ok(opened) = RawTerminal.open() else {
+        Console.writeLine("no terminal: reading lines instead");
+        return;
+    };
+    var terminal = opened;
+    var keys = [0u8; 32];
+    loop {
+        match (terminal.read(mut keys[..])) {
+            TerminalInput.Bytes(n) => {
+                if (n > 0 && keys[0] == 'q') { break; }
+                Console.write($"{n} bytes\r\n");
+            }
+            TerminalInput.Resized(size) => { Console.write($"{size.columns} by {size.rows}\r\n"); }
+            TerminalInput.Closed => { break; }
+        }
+    }
+}
+```
+
+```text
+80 columns
+no terminal: reading lines instead
+```
+
+## A program in a terminal of its own: `ChildTerminal`
+
+A terminal window, a multiplexer or an SSH server starts each shell in a terminal that it holds the other end of.
+`ChildTerminal.spawn` does that: the program it starts sees a terminal, and the value types to it and reads what it
+prints.
+
+| Expression | Result |
+|---|---|
+| `ChildTerminal.spawn(program, arguments, options, size)` | `Result<ChildTerminal, IoError>`: `program` runs in a new terminal of `size`, found on `PATH` as by `Process.spawn`; `Unsupported` where there are no such terminals (and in the interpreter) |
+| `t.write(bytes)` | `Result<void, IoError>`: the bytes are typed; Enter is `\r` |
+| `t.read(mut buffer)` | `usize`: how many bytes the program printed, waiting for some; 0 once the terminal has ended |
+| `t.readTimeout(mut buffer, ms)`, `t.poll(mut buffer)` | `usize?`: `null` when nothing came within `ms` milliseconds, or is there now |
+| `await t.readAsync(mut buffer)` | `Result<usize, AsyncError>`, for a task |
+| `t.resize(size)`, `t.size()` | a new size for the terminal, which the program is told of; the size last given |
+| `t.exited()`, `t.wait()` | `Result<ChildExit?, IoError>` at once, `Result<ChildExit, IoError>` waiting: how the program ended |
+| `t.hangUp()`, `t.kill()` | as closing the terminal's window; ending the program at once |
+| `t.notify(notices, tag)` | `tag` is sent to the `Channel<u64>` whenever the terminal has something to read, and at its end |
+
+What is read is what a terminal shows: a line ends `\r\n`, what was typed is echoed, and colours are escape
+sequences. A program with many terminals gives each the same channel and its own tag with `notify`, waits on the
+channel, and on a tag calls that terminal's `poll` until it gives `null`. Dropping the value hangs up and closes the
+terminal.
+
+```ceesafe
+fn main() {
+    var arguments = Vector<StringView>.create();
+    arguments.push("-c")!;
+    arguments.push("read name; echo hello, $name")!;
+    let size = TerminalSize { columns: 80, rows: 24 };
+    let Ok(started) = ChildTerminal.spawn("sh", arguments, ChildOptions.inherit(), size) else {
+        Console.writeLine("no terminals here: the interpreter starts no program");
+        return;
+    };
+    var terminal = started;
+    terminal.write("world\r".bytes())!;
+    var shown = [0u8; 256];
+    loop {
+        let n = terminal.read(mut shown[..]);
+        if (n == 0) { break; }
+        Console.writeBytes(shown[..n]);
+    }
+}
+```
+
+```text
+no terminals here: the interpreter starts no program
+```
+
+Built, the program prints `world` (the terminal's echo of what was typed) and `hello, world`.
 
 ## `Process` and program arguments
 

@@ -40,6 +40,7 @@ FILES = (
     ("ceesafe_rt_vnet.c", "hosted/ceesafe_rt_vnet.c"),
     ("ceesafe_rt_vz.c", "hosted/ceesafe_rt_vz.c"),
     ("ceesafe_rt_usb.c", "hosted/ceesafe_rt_usb.c"),
+    ("ceesafe_rt_terminal.c", "hosted/ceesafe_rt_terminal.c"),
 )
 
 

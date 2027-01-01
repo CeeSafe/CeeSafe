@@ -1,7 +1,7 @@
 # ADR 0358 — Socket options on CosmoOS through `SYS_setsockopt`
 
 - Status: **Accepted** by the owner, 2026-12-15 ("Yes, I accept ADR 0357 as proposed", under its first number: 0357 was taken), both questions of §5 as
-  proposed.
+  proposed; **implemented** and released in ceesafec 0.95.96.
 - Raised by CeeVM (`~/dev/CeeSafeApps/CeeVM`), whose NAT runs on CosmoOS as an `Async.run` executor (ADR 0353), and
   by `integrations/cosmoos/c1.py --corpus`: `async-tcp-reset` and `async-tcp-vectored-reset` fail in the CosmoOS
   guest at `setLinger(Some(0))`, which is `Unsupported` there, before any reset happens. A NAT also wants

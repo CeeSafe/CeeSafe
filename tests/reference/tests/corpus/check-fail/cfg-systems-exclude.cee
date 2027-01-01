@@ -1,0 +1,60 @@
+// What a `cfg` block's name does not give (type-system.md §28.4): only the negation of a name that no build has
+// together with it. A build that is no Mac may be for Windows, Linux may have the GNU C library, and one macro says
+// nothing of another, so each of these is used outside its condition (N0350). ffi/cfg-systems-exclude.cee has what
+// the same rule accepts.
+@header("t.h")
+extern "C" {
+    @cfg("!target.windows")
+    fn not_windows(x: i32) -> i32;
+    @cfg("target.windows")
+    fn windows_only(x: i32) -> i32;
+    @cfg("!target.linux")
+    fn not_linux(x: i32) -> i32;
+    @cfg("!target.glibc")
+    fn not_glibc(x: i32) -> i32;
+    @cfg("!target.unix")
+    fn not_unix(x: i32) -> i32;
+    @cfg("!HAVE_B")
+    fn without_b(x: i32) -> i32;
+    @cfg("!arch.arm64")
+    fn not_arm64(x: i32) -> i32;
+}
+
+/// Safety: the C functions only read their arguments.
+unsafe fn uses() -> i32 {
+    var r = 0;
+    if (cfg("!target.macos")) {
+        r += not_windows(1); // error[N0350]
+    }
+    if (cfg("target.macos")) {
+        r += windows_only(1); // error[N0350]
+        r += not_windows(1);
+        r += not_linux(1);
+        r += not_glibc(1);
+    }
+    if (cfg("target.linux")) {
+        r += not_linux(1); // error[N0350]
+        r += not_glibc(1); // error[N0350]
+        r += not_unix(1);  // error[N0350]
+    }
+    if (cfg("target.glibc")) {
+        r += not_linux(1); // error[N0350]
+        r += not_windows(1);
+    }
+    if (cfg("target.unix")) {
+        r += not_linux(1); // error[N0350]
+    }
+    if (cfg("HAVE_A")) {
+        r += without_b(1); // error[N0350]
+    }
+    if (cfg("target.macos")) {
+        r += not_arm64(1); // error[N0350]
+    }
+    if (cfg("arch.x86_64")) {
+        r += not_arm64(1);
+        r += not_windows(1); // error[N0350]
+    }
+    return r;
+}
+
+fn main() {}

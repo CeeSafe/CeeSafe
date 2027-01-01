@@ -156,6 +156,11 @@ fn checkExpr(c: borrow mut Checker, e: u32, expected: u32) -> Result<u32, AllocE
                 c.hir.exprSpans[value as usize] = span;
                 return Ok(value);
             }
+            // `([])` is `[]` where a slice is expected, as it is in an argument (ADR 0466 §8).
+            let slice = expected != none() && c.types.isSlice(expected) && !c.types.isStringView(expected);
+            if (slice && isEmptyList(c, inner)) {
+                return emptySlice(c, expected, span);
+            }
         }
         ExprNode.Closure(closure) => {
             if (c.front.ast.closures[closure as usize].isMove) {
@@ -2200,6 +2205,9 @@ fn checkBuiltinMemberCall(
     }
     if (owner == builtinConsole() && sameText(m, "isTerminal") && !c.freestanding) {
         return checkHostService(c, member, arguments, span); // lib/std's HostServices.isTerminal (ADR 0221 §2.3)
+    }
+    if (owner == builtinConsole() && sameText(m, "terminalSize") && !c.freestanding) {
+        return checkHostService(c, member, arguments, span); // lib/std's HostServices.terminalSize (ADR 0468 §2.1)
     }
     if (owner == builtinConsole() && !c.freestanding &&
         (sameText(m, "input") || sameText(m, "output") || sameText(m, "error"))) {

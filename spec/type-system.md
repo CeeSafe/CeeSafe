@@ -1193,8 +1193,10 @@ ValueBlock = '{' Statement* Expr '}'        (* the last Expr without ';', ADR 00
   Value arms are separated by commas; a block arm needs none.
 - **Type.**
   - With an expected type (§5), every expression branch is checked against it, and the whole has that type.
-  - Without one, the first expression branch that is neither flexible (§5) nor `null` is checked first, and its
-    type is the type of the whole; the other branches are checked against it. If every branch is flexible, the
+  - Without one, the first expression branch that is neither flexible (§5), `null` nor `[]` is checked first, and
+    its type is the type of the whole; the other branches are checked against it. A `[]` branch (§16.2, ADR 0466)
+    has no type of its own: it is the empty slice when that type is a `Slice<T>` or a `SliceMut<T>`, and N0259
+    when it is another type or no branch gives one. If every branch is flexible, the
     type is its literals' default: `f64` if any is a float literal (§35.2), else `i32`. A branch of type *never* (and every block branch) fits any type. If no branch is an
     expression, the whole has type *never*.
 - **Evaluation.** The condition (or scrutinee) is evaluated once, then exactly one branch. `match` expressions
@@ -1345,15 +1347,20 @@ fn area(s: Shape) -> u32 {
   unsized array type that only exists behind a slice. That is why every reference rule applies.
 
 ### 16.2 Values
-- `[e1, …, en]`: all elements have the same type (the expected element type, or the first
-  element's), n ≥ 1. The expected element type is that of an expected array type `[T; N]`, or (ADR 0226 §2.1) of an
-  expected slice type `Slice<T>`: a literal sliced where a slice is expected (`[1, 2][..]` returned as a
-  `Slice<u64>`) or passed for a `Slice<T>` parameter (`sum([1, 2][..])`); and a literal indexed where a number type
-  `T` is expected has `T` elements (`let g: u64 = [7, 8][i];`). An array passed for a slice parameter
+- `[e1, …, en]`: all elements have the same type (the expected element type, or that of the first element written
+  neither `[]` nor `null`; ADR 0469), n ≥ 1. The expected element type is that of an expected array type `[T; N]`,
+  or (ADR 0226 §2.1) of an expected slice type `Slice<T>`: a literal sliced where a slice is expected (`[1, 2][..]`
+  returned as a `Slice<u64>`) or passed for a `Slice<T>` parameter (`sum([1, 2][..])`); and a literal indexed where a
+  number type `T` is expected has `T` elements (`let g: u64 = [7, 8][i];`). An array passed for a slice parameter
   without `[..]` is N0205, whose sure fix writes `[..]`. A literal with no expected type takes the first element's:
   `let a = [1, 2];` is `[i32; 2]`, as `let x = 1;` is an `i32` (§4), however `a` is used later; an N0205 on one of its
   elements says to give the type where it is declared (`let a: [u64; 2] = [1, 2];`) or a suffix to the first element
-  (`[1u64, 2]`).
+  (`[1u64, 2]`). An element written `[]` or `null`, in parentheses or not, has no type of its own and does not give
+  it (ADR 0469): the first element that is neither does, and every other element is checked against its type, those
+  before it too. So `[[], all]` is an array of `Slice<i32>` for an `all: Slice<i32>`, as `[all, []]` is, and
+  `[null, x]` is a `[i32?; 2]` for an `x: i32?`. Where no element gives a type (`[[], []]`, `[null, null]`,
+  `[[], null]`), the `[]` is N0259 and the `null` N0260, as each is alone. A number literal has its default type and
+  gives it: `[1, big]` for a `big: i64` is N0205.
 - `[v; N]`: N copies of `v`. For a Copy `v`, `v` is evaluated once and copied. For a non-Copy `v` (ADR 0198
   §2.2), `v` must be a static initialiser (§39.4: a `@constant` call such as `AtomicU64.constant(0)`, or a struct
   literal of them), which has no effects and no drop, so its value is laid down `N` times and once or `N`
@@ -1364,8 +1371,9 @@ fn area(s: Shape) -> u32 {
   expected type (`let words: [AtomicU64; 4] = arrayFrom((i) => AtomicU64.create(key.word(i)));`); with neither it
   is N0265. A panic in `f` aborts (OD-5), so no half-built array is ever observed or destroyed. Effects: `f`'s.
 - `[]` (ADR 0075 §2.9) is the empty slice, where a `Slice<T>` or `SliceMut<T>` is expected (an initialiser, an
-  argument, a return): no array is behind it, and its address is `T`'s alignment, never null and never read.
-  Elsewhere it is N0259. There is no zero-length array type: C has no zero-sized object, so `[T; 0]` would be laid
+  argument, a return, or a branch of an `if` or `match` expression whose other branches have that type, §15.3 and
+  ADR 0466): no array is behind it, and its address is `T`'s alignment, never null and never read. Elsewhere it
+  is N0259. There is no zero-length array type: C has no zero-sized object, so `[T; 0]` would be laid
   out differently in C and in CeeSafe (N0259).
 - **An array's methods are its slice's** (ADR 0075 §2.10): `a.m(…)`, for a method an array does not have, is
   `a[..].m(…)`, mutably for the methods that write or move elements (`writeLE`, `copyFrom`, `fill`, `swap`, `sortBy`,
@@ -2176,7 +2184,7 @@ EnumDecl     = 'enum' Identifier TypeParams? '{' … '}'
     the number of types and members it is made of: 1 for itself, plus that of each type it names (a pointee, an
     element, type arguments, a function type's parameters and result) and of each field's or payload's type, counted
     where it occurs, except that a type argument's first use as a field's or payload's whole type is the argument
-    itself. A new instantiation of a function, struct or enum whose type arguments together are more than 1048576,
+    itself. A `RawCell<T>` (§41.1) that is a field or a payload is counted as its `T`. A new instantiation of a function, struct or enum whose type arguments together are more than 1048576,
     or the first use of a waiting instance that is itself more than that, is N0266.
   - After N0266 the declaration's own type stands in for an instance that was not made, and the other diagnostics
     of that body are not reported: they follow from it.
@@ -3434,15 +3442,33 @@ Each parameter and the result of a function have **flow names**:
   function value gives its result, so a parameter `f: fn(StringView) -> U` flows to a result `U` (ADR 0131); a
   `borrow fn` then is a deep source: its result holds what the closure's captures hold. Through a `borrow mut fn`
   nothing is stored: it is no target of flows;
-- **lent regions** (ADR 0357 §2.6): a region parameter of a struct that every field's type names only in the
-  parameter types of function or closure types (`content: borrow mut(r) fn(borrow mut Frame<f>)` lends `f`), or as a
-  region another struct lends, is **lent**. A value of the struct holds no loan under it: a closure's loans are its
-  environment's, under the closure reference's own region, and a call through a function type stores nothing between
-  its arguments (§36.1). So a lent region is no flow name of a parameter, receiver or result of the struct's type, nor
-  of `Self` in the struct's functions. A region named in a function type's result, or by a field anywhere else, is
-  not lent. An enum lends a region in the same way, when every variant's payload names it only there (ADR 0424):
+- **lent regions** (ADR 0357 §2.6): a region parameter of a struct that some field's type names, and that every
+  field's type that names it names only in the parameter types of function or closure types
+  (`content: borrow mut(r) fn(borrow mut Frame<f>)` lends `f`), or as a region another struct lends, is **lent**. A
+  value of the struct holds no loan under it: a closure's loans are its environment's, under the closure reference's
+  own region, and a call through a function type stores nothing between its arguments (§36.1). So a lent region is no
+  flow name of a parameter, receiver or result of the struct's type, nor of `Self` in the struct's functions. A region
+  named in a function type's result, or by a field anywhere else, is not lent. An enum lends a region in the same
+  way, when some variant's payload names it and every payload that does names it only there (ADR 0424):
   `enum Content<region r, region u> { Block(borrow mut(r) fn(borrow mut Ui<u>)), Empty }` lends `u`, and a struct
-  field of type `Content<r, u>` names `u` as a region that another type lends;
+  field of type `Content<r, u>` names `u` as a region that another type lends. **A region that no field names is not
+  lent** (ADR 0465): it is a region of the type as any other, and so a flow name. A field may omit its region and is
+  then not checked (§25.2), so `struct Mark<region u> { id: i32; label: StringView; }` may hold a view that only `u`
+  can name: `fn label<region u>(m: Mark<u>) -> StringView<u> => m.label;` has the flow it is written with. So has a
+  type that holds nothing and names the region of the family it belongs to (`struct Shape<region r> { kind: i32; }`
+  as a payload of `enum One<region r>`): `fn boxed(this) -> One<r> => One.Shape(this);` checks.
+  **A type that lends every region it declares, and holds nothing else that may hold a loan, holds no loan**
+  (ADR 0467): a struct or an enum that declares at least one region, lends each of them, and whose every field's or
+  payload's type is one that is not scoped or one that holds no loan by this rule; and `T?`, `Result<T, E>`, an
+  array, a `Vector` and a `StableVector` of what holds none. A plain function
+  value is a code address (§36.1), so `struct Cb<region r> { run: fn(borrow mut Frame<r>); }` has no reference in it
+  at any depth, and `r` says only what `run` may be called with. A value of such a type is to the borrow checker
+  what a `usize` is: a parameter of the type has no elided name and is no source of a result, a result of the type
+  has no sources, and storing one is no flow, so `fn put<region r>(c: Cb<r>, out: borrow mut Vector<One<r>>)` may
+  push `One.Action(c)`. The type is still scoped (§25.3). A field that omits its region is a scoped type, a closure
+  reference is a loan, and a region that no field names is not lent: a type with any of these may hold a loan as
+  before, and so may, in generic code, one that mentions a type parameter (§25.7 rule 5). A type of this kind does
+  not keep what a function made it from borrowed: a token that must do that declares a region that no field names;
 - `Self` in a struct's or an enum's own function has the type's parameters and regions (less those it lends);
 - for what a `borrow dyn I<T>` or `borrow mut dyn I<T>` refers to: the names of `I`'s arguments, since it may be a
   scoped implementation (§37.2). An owned `dyn` value (`Box<dyn I<T>>`) and a `dyn I + Send` have none;
@@ -3574,7 +3600,8 @@ With one loan set per value:
    view after a `swap` with it counts as having it at the `swap`.
 4. At a call, an argument that flows into a `borrow mut` parameter, or into a `SliceMut` one, adds its loans to what
    that argument refers to.
-   A value carries loans only if its type can hold one (a scoped type, or rule 5's): a `bool` or a `usize` read
+   A value carries loans only if its type can hold one (a scoped type, or rule 5's, and not a type that holds no
+   loan, §25.6, ADR 0467): a `bool` or a `usize` read
    through a reference, `entry.flag`, is a copy that lends nothing wherever it is written, so
    `return Lease { owner: owner, flag: entry.flag };` borrows from `owner` alone, as it does when the field is read
    into a local first.
@@ -4327,7 +4354,8 @@ Diagnostics: none new.
   - `PointerMoved(x, y)` and `PointerButton(WindowButton, down, x, y)`. `WindowButton` is `Primary`, `Secondary`
     or `Middle`. Positions are `f32` points from the content's top left; a pointer outside the window during a
     drag gives coordinates outside the size;
-  - `Wheel(dx, dy)`, in lines, positive `dy` away from the user (scrolling up);
+  - `Wheel(dx, dy)`, in lines, positive `dy` away from the user (scrolling up) and positive `dx` to the left, on
+    every system;
   - `Key(WindowKey, down, repeat, WindowModifiers)`. `WindowModifiers` has `shift`, `control`, `alt` and `command`:
     `command` is ⌘ on macOS and the Windows key elsewhere. `repeat` is for a press of a key that was held already: a
     key let go in another window is not held any more, and one pressed there and still held is;
@@ -4600,7 +4628,12 @@ Diagnostics: none new.
     its drop. iOS and macOS: `CLLocationManager` (the app's `NSLocationWhenInUseUsageDescription`); Android:
     `LocationManager`, its fused provider from Android 12, else the satellites' and the network's. Windows, Linux and
     FreeBSD: `Unsupported`. A scripted window gives its `position:LAT,LON,METRES` items, one a call, `at` a second apart
-    from 1000.
+    from 1000. `LocateFor.Sharing(title, text, stop)` goes on in the background, the screen locked or not, once started
+    while the app is in front: a position once in five seconds at the most, when the device has moved by ten metres or
+    its place is known more exactly by as much, and the newest one that was held back when its turn comes. The app is
+    packed for it (iOS: the background mode `location`; Android: the service `org.ceesafe.LocationService`, of the type
+    `location`), else `Unsupported`; macOS needs nothing. Android shows a notification with the three texts meanwhile:
+    its title, its text and its button, which ends the sharing: `next()` is then `Resources` and `stopped()` true.
   - **Voice notes** (ADR 0272): `AudioRecorder.start(window, path)` is `Result<AudioRecorder, WindowError>`: the
     microphone's permission (once; `Resources` when refused), then AAC at 44.1 kHz, mono, in an MPEG-4 file at `path`;
     `level()` is `f32` (0 to 1), `stop()` `Result<u64, WindowError>` (milliseconds), `cancel()` deletes the file, and a
@@ -5207,7 +5240,10 @@ Diagnostics: none new.
     - each of these four may end with one more number, M, the modifiers held (ADR 0429): a whole number from 0 to 15,
       1 Shift, 2 Control, 4 Alt and 8 Command added up, as `down:0,X,Y,1` for a Shift-press. None is 0;
     - `key:NAME` (down then up), `keydown:NAME` and `keyup:NAME`; NAME `back` is the system's Back (ADR 0233),
-      which, when the program does not want it as the item is delivered, is `Closed` (its release nothing);
+      which, when the program does not want it as the item is delivered, is `Closed` (its release nothing). Each may
+      end with `,M`, the modifiers held, as the four above: `key:a,2` is Control with A, and the `Key` events carry
+      them. A modifier key alone is no key and has no name (`keydown:control` is no item); the key `,` is `key:,`,
+      and with modifiers `key:,,M`;
     - `type:TEXT`: one `Text` per character;
     - `resize:W,H`, `focus:0|1` and `close`;
     - `scale:S`, with S above 0 and at most 16: a `Resized` at the current size when S is a new scale;
@@ -5224,6 +5260,7 @@ Diagnostics: none new.
       only if the window's menu then has an enabled item ID, and drops it otherwise, since the system never delivers
       a choice of a missing or disabled item. `setMenu` is accepted on a scripted window;
     - `position:LAT,LON,METRES` (ADR 0463) is, from FRAME, where the device is, for the program's `Locator`.
+    - `stopsharing` (ADR 0463) presses, from FRAME, the button in the notification of a `Locator` that shares.
     - `dialog:PATH|PATH…` (ADR 0146) is, from FRAME, an answer for the window's file dialogs: the paths, of which a
       dialog for one path takes the first. `dialog`, without a colon, is a cancel. Each dialog takes the earliest
       answer that is due, and is cancelled when none is;
@@ -5244,7 +5281,9 @@ Diagnostics: none new.
     for a wake or its timeout, as an idle window does (ADR 0142). `Window.waitAny` returns at once while any
     scripted window's script still holds events, and otherwise waits as `waitEvent` does, for every window
     (ADR 0145). Every window opened while the variable is set reads the same file.
-  - **Errors.** A script that cannot be read or parsed makes `open` `Resources`.
+  - **Errors.** A script that cannot be read or parsed makes `open` `Resources`, and one line on standard error
+    names the file and, when it was read, the first item that was not understood:
+    `CEESAFE_WINDOW_SCRIPT: 'FILE': the item '0:keydown:control' is not understood`.
 - **Hosted only.** In freestanding code these types are not defined (N0200). The interpreter answers `Unsupported`
   to `open` and `openWith`, so no window is open there and no call on a `Window` is reached, the file dialogs, drops
   and drags included. A `Menu`, a `WindowDrop` and a `WindowDragOver` are built there as natively. `Window.waitAny`, which
@@ -5305,6 +5344,8 @@ Diagnostics: none new.
   program asks or waits; on Windows it sees Ctrl+C and Ctrl+Break only, and `SIGHUP`, `SIGUSR1` and `SIGUSR2` on POSIX hosts. It runs one thread at a time (§38): while a
   thread waits in `signals.wait()`, no other thread runs.
 - Hosted only: in freestanding code these types are not defined (N0200).
+- `SIGWINCH`, a terminal's new size, is no `ProcessSignal`: it ends no process, and Windows tells of a new size with
+  the keys. A `RawTerminal`'s wait gives it (§26.35, ADR 0468).
 
 ### 26.16 Child processes (ADR 0169)
 - `Process.spawn(program, arguments, options)`: `Result<ChildProcess, IoError>`. It starts `program` (an
@@ -5963,6 +6004,157 @@ the whole replacement in one `Async.blocking`.
   `File.setPermissions(r.temporaryPath(), mode)` before the first `write` gives it others. A symbolic link at the path
   is itself replaced. A crash before the end leaves the new file under its own name.
 
+### 26.35 The terminal a program runs in: `Console.terminalSize` and `RawTerminal` (ADR 0468)
+
+lib/std gives a program that fills its terminal what it needs of it: the terminal's size, keys as they are typed, and
+word of a new size in the same wait. Hosted only.
+
+- `Console.terminalSize(stream)`: `TerminalSize?`, the `columns` and `rows` (`u32` each) of the terminal that the
+  standard stream is (`ConsoleStream.Input`, `Output` or `Error`, §26.9), or `null` when the stream is no terminal or
+  the terminal tells no size. It changes nothing: a program that only wraps its lines asks it and is done. On Windows
+  it is the console's window, not its buffer.
+- `RawTerminal.open()`: `Result<RawTerminal, IoError>`. Standard input's terminal is made raw: no echo, no line
+  editing, no flow control, and no signals from keys, so Ctrl+C is the byte 3 and not `ProcessSignal.Interrupt`
+  (§26.15). What the program writes reaches the terminal unchanged: a line ends `\r\n`. On Windows the console gives
+  keys as the escape sequences a Unix terminal sends, and heeds those a program writes. `Err(IoError.Unsupported)`
+  when standard input is no terminal, on CosmoOS and in the interpreter; `Err(IoError.AlreadyExists)` while another
+  `RawTerminal` lives: there is one for the process at a time. The value is `@noncopy`. Nothing is written to the
+  terminal: another screen, a hidden cursor, the mouse and marks around pasted text are escape sequences the program
+  writes, and takes back, itself.
+- The waits give a `TerminalInput`: `Bytes(n)`, the `n` bytes written to the start of the buffer; `Resized(size)`;
+  or `Closed`.
+  - `t.read(mut buffer)` blocks the thread until one of them comes, and `t.readTimeout(mut buffer, ms)` for `ms`
+    milliseconds at most, then giving `null`. Both flush standard output first, so that what was drawn is seen, and
+    both are N0295 in async code. `t.poll(mut buffer)` gives what is there or `null` at once. `await
+    t.readAsync(mut buffer)` parks the task (`Result<TerminalInput, AsyncError>`). A cancelled task's `readAsync` is
+    `Err(AsyncError.Cancelled)` at once (§40.7), also while input waits, and takes nothing: what was typed is there
+    for the next wait. `poll` and `readAsync` do not flush: a task writes with `AsyncConsole` (§40.4), which holds
+    nothing back.
+  - **Bytes** are what the terminal sent, in order: UTF-8 for characters, escape sequences for the other keys, the
+    mouse and pasted text. A wait takes all that is there, as far as the buffer has room; the rest waits. A
+    character or a sequence may be divided between two waits. Turning them into keys is a package's work, not
+    lib/std's: the sequences depend on the terminal and on what the program asked of it.
+  - **Resized** carries the size the terminal has when the wait returns. Several changes that nobody took are one. A
+    terminal that is given the size it had tells of it too, which is how one asks to be drawn anew. `t.size()` gives
+    the size at any time: standard output's terminal, or standard input's when output is redirected, and 80 by 24
+    for a terminal that tells none.
+  - **Closed** comes when the terminal is gone or its input has ended, and again on every later wait.
+- **Putting the terminal back.** The value's drop puts the terminal's settings back as they were. What was typed
+  and not read may be lost with it: what the runtime had taken from the terminal is dropped, and what the terminal
+  still held stays for whoever reads next. `Process.exit` and a panic put them back too (a panic after its line is
+  printed). A signal that ends the process does not, as in C: a program that may be ended by `SIGTERM` or `SIGHUP`
+  subscribes with `ProcessSignals` (§26.15) and drops its `RawTerminal` when it is asked to end. A child made by
+  `Process.spawn` (§26.16) inherits the terminal as it is.
+- While a `RawTerminal` lives the program reads its keys from it: which of it and `Console.read` or
+  `Console.readLine` a byte reaches is not defined.
+- **The runtime** (`ceesafe_rt_terminal.c`, linked into a program that opens one): a thread, which exists only while
+  the terminal is open, sends each byte into a channel lib/std made, and waits for room, so no key is dropped. POSIX:
+  `termios` on descriptor 0; `SIGWINCH`, whose handler only writes a byte to a pipe the thread waits on, as the
+  signal subscription's does. Windows: `SetConsoleMode` (`ENABLE_VIRTUAL_TERMINAL_INPUT` with `ENABLE_WINDOW_INPUT`;
+  for output `ENABLE_VIRTUAL_TERMINAL_PROCESSING` and `DISABLE_NEWLINE_AUTO_RETURN`) and `ReadConsoleInputW`, whose
+  records hold the keys and each new size.
+- **The interpreter** makes no terminal raw and asks none for its size: `open` is `Unsupported` and
+  `Console.terminalSize` is `null` under `run --interp`.
+
+```ceesafe
+fn main() {
+    let Ok(opened) = RawTerminal.open() else { return; };
+    var terminal = opened;
+    var keys = [0u8; 64];
+    loop {
+        match (terminal.read(mut keys[..])) {
+            TerminalInput.Bytes(n) => {
+                if (n > 0 && keys[0] == 'q') { break; }
+                Console.write($"{n} bytes\r\n");
+            }
+            TerminalInput.Resized(size) => { Console.write($"{size.columns} by {size.rows}\r\n"); }
+            TerminalInput.Closed => { break; }
+        }
+    }
+}
+```
+
+### 26.36 A program in a terminal of its own: `ChildTerminal` (ADR 0470)
+
+§26.16 starts a program whose streams are pipes, and §26.35 is the terminal a program runs in. A `ChildTerminal` is
+what a terminal window, a multiplexer or an SSH server holds for each shell: a program that was started in a new
+terminal, and that terminal's other end. Hosted only.
+
+- `ChildTerminal.spawn(program, arguments, options, size)`: `Result<ChildTerminal, IoError>`. `program` is found on
+  `PATH` as `Process.spawn` finds it (§26.16), and `spawnOs` takes arguments that are OS strings. The new terminal has
+  `size` (a `TerminalSize`, §26.35; each side from 1 to 32,767 cells, and a side outside that is the nearest of the
+  two) and is the program's standard input, output and error. So the program sees what it would in a window:
+  `Console.isTerminal` is true, `Console.terminalSize` is `size`, and what is typed is echoed, made into lines, and
+  Ctrl+C is a signal, until the program sets the terminal otherwise, as a `RawTerminal` does. The environment is this
+  process's with the changes of `options`; the streams of `options` are not used, and a `TERM` is the caller's to
+  set. On Unix the program leads a session of its own whose controlling terminal the new terminal is, every signal
+  is as a new process has it, and it has no descriptor of this process's. `Err(IoError.NotFound)` when there is no
+  such program; `Err(IoError.Unsupported)` on Android, iOS and CosmoOS, on a Windows before 10 1809, and in the
+  interpreter. The value is `@noncopy`.
+- `t.write(bytes)`: `Result<void, IoError>`. The bytes are typed: the program reads them as keys, through the
+  terminal. Enter is `\r`, and Ctrl+C is the byte 3, which the terminal makes a signal to the programs in front. It
+  waits while the terminal's input is full, so it is N0295 in async code, which calls it through `Async.blocking`.
+  What is typed to a terminal that nothing has any more is lost, or an `Err`, as the system has it.
+- The reads give what the program printed, as the terminal sends it: a line ends `\r\n`, and colours and the cursor
+  are escape sequences. Each gives the count of bytes written to the start of the buffer, as many as there are and
+  the buffer has room for, and **0 once the terminal has ended** and all it printed was read; a buffer without room
+  gives 0 too. `t.read(mut buffer)` blocks the thread until there is something, and `t.readTimeout(mut buffer, ms)`
+  for `ms` milliseconds at most, then giving `null`; both are N0295 in async code. `t.poll(mut buffer)` gives what is
+  there, or `null` at once. `await t.readAsync(mut buffer)` parks the task (`Result<usize, AsyncError>`); a cancelled
+  task's `readAsync` is `Err(AsyncError.Cancelled)` at once (§40.7), also while output waits, and takes nothing. A
+  program that is not read is held back when the terminal is full, as by a full pipe: nothing it prints is dropped.
+- **The program's end and the terminal's are two things.** `t.exited()` (`Result<ChildExit?, IoError>`, at once) and
+  `t.wait()` (`Result<ChildExit, IoError>`, blocking) tell how the program ended, as `ChildProcess.poll` and `wait`
+  do (§26.16). On Unix the terminal ends when every process that had it has closed it: a shell may end and leave a
+  program behind that still prints, and the reads go on until that one is done. On Windows the terminal ends when the
+  program has ended. `t.id()` is the system's id of the program's process.
+- `t.resize(size)` gives the terminal a new size, and `t.size()` is the size it was last given. The programs in front
+  are told: SIGWINCH on Unix, which a `RawTerminal` there gives as `TerminalInput.Resized`.
+- `t.hangUp()` hangs up, as closing a terminal's window does. Unix: SIGHUP to the program's process group and to
+  the group in front of the terminal, which a program may catch or ignore; the terminal stays, and what they still
+  print can be read. Windows: the console is closed, which tells what is attached to it to end, and ends the
+  terminal. `t.kill()` ends the program at once (SIGKILL, and the group in front with it; `TerminateProcess`, and
+  the console is closed). Once the program's exit was seen neither signals its process, whose id may be another's
+  by then.
+- **Many terminals, one wait.** `t.notify(notices, tag)` has the `u64` `tag` sent to the `Channel<u64>` `notices`:
+  once at once, then whenever the program has printed something after a read found nothing, and when the terminal
+  has ended. A program gives each of its terminals the same channel and a tag of its own, waits with the channel's
+  `recv`, `recvTimeout` or `recvAsync` (§38, §40), and on a tag calls that terminal's `poll` until it gives `null`
+  or 0. Other things it waits for can send into the same channel. The runtime waits while the channel is full, and
+  the terminal's output with it; a channel with room for two notices of each terminal never makes one wait. A
+  second `notify` names another channel or tag from then on.
+- **The drop** hangs up as `hangUp` does and closes the terminal; what was printed and not read is dropped. It does
+  not wait for the program: one that still runs goes on without a terminal, and the runtime forgets it when it has
+  ended, as a dropped `ChildProcess` (§26.16). A program that is to outlive its starter is started with
+  `Process.spawn`.
+- **The runtime** (`ceesafe_host_terminal_start` in `ceesafe_rt_io.c`; the terminal's other end in
+  `ceesafe_rt_terminal.c`, linked into a program that has one). POSIX: `posix_openpt`, then `fork`; the child calls
+  `setsid`, opens the terminal and takes it with `TIOCSCTTY`, and `execve`s; a pipe that closes on `execve` carries
+  `errno` back when that fails, so a program that does not exist is an `Err` of `spawn` and not a child that ends
+  with 127. Windows: `CreatePseudoConsole`, and a wait on the child that closes the console when it has ended, since
+  a console's output ends only then. A thread for each terminal reads what is printed and sends it into a channel
+  lib/std made, and waits for room.
+- **The interpreter** starts no program: `spawn` is `Unsupported` under `run --interp`, as `Process.spawn` is.
+
+```ceesafe
+fn main() {
+    var arguments = Vector<StringView>.create();
+    arguments.push("-c")!;
+    arguments.push("read name; echo hello, $name")!;
+    let size = TerminalSize { columns: 80, rows: 24 };
+    let Ok(started) = ChildTerminal.spawn("sh", arguments, ChildOptions.inherit(), size) else { return; };
+    var terminal = started;
+    terminal.write("world\r".bytes())!;
+    var shown = [0u8; 256];
+    loop {
+        let n = terminal.read(mut shown[..]);
+        if (n == 0) { break; }
+        Console.writeBytes(shown[..n]);
+    }
+    if (terminal.wait() is Ok(ChildExit.Status(status))) { Console.writeLine(status); }
+}
+```
+
 ## 27. Raw pointers and `unsafe` (M8a)
 
 The contract that unsafe code must keep, and what the compiler and the interpreter check, is in
@@ -6343,7 +6535,13 @@ another width fails to compile.
     `if (cfg(…))`). Another `target.` name is N0292 with the list. A compiler's own macro (`__linux__`, `_WIN32`,
     `__APPLE__`…) is N0292 with the target condition that replaces it, since those differ by compiler and mix Android
     with Linux and iOS with macOS. A block of `"target.linux"` (or any Unix target) may use what is configured for
-    `"target.unix"`.
+    `"target.unix"`. A block of a name may also use what is configured for the negation of a name that no build has
+    together with it (the pairs that exclude each other, above): a Mac is no Windows, so a block of `"target.macos"`,
+    of `"target.linux"` or of `"target.unix"` may use what is configured for `"!target.windows"`, a block of
+    `"target.windows"` what is configured for `"!target.unix"`, and a block of `"arch.x86_64"` what is configured for
+    `"!arch.arm64"`. Not the other way: a block of `"!target.macos"` may be compiled for Windows, and a block of
+    `"target.linux"` may have the GNU C library, so what is configured for `"!target.windows"` in the first and for
+    `"!target.glibc"` in the second is N0350.
   - **The C library** (ADR 0461 §2.5). `"target.glibc"` is Linux with the GNU C library: `target.linux`'s test and
     `defined(__GLIBC__) && !defined(__UCLIBC__)`, which the library's headers answer (`rt.h` includes them). A block
     of it may use what is configured for `"target.linux"` and `"target.unix"`. There is no condition for musl, which

@@ -1,7 +1,7 @@
 # ADR 0236 — A string's bytes without a copy: `s.intoBytes()`, `String.fromUtf8(v)`, `ByteString.fromString(s)`
 
 - Status: **Proposed — implemented** 2026-11-24 on the branch `fix/findings3-text`, at the owner's instruction (finding
-  39 of the SQLite port, `CeeSafeApps/sqlite/CEESAFE_FINDINGS.md`). Not released. §8's questions are the owner's.
+  39 of the SQLite port, `CeeSafeApps/sqlite/CEESAFE_FINDINGS.md`). Released in ceesafec 0.95.5. §8's questions are the owner's.
 - Scope: lib/core `text.cee` (`StringBytes`, new) and `bytestring.cee` (`ByteString.fromString`, `intoString`);
   `src/check/vectors.cee` (the two calls on `String`, and the libraries' `releaseBuffer`/`adoptBuffer` on a string);
   `src/documentation/doc_generator.cee` (`ceesafec doc` of a name); type-system.md §22.4, §23.2; tooling.md §1;

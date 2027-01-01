@@ -287,6 +287,12 @@ fn generateC(
         if (containsBytes(mainText.view(), "ceesafe_usb_")) {
             out.push(runtimeFile(19, "")?)?; // the host's USB devices (type-system.md §26.29, ADR 0322)
         }
+        if (containsBytes(mainText.view(), "ceesafe_terminal_")) {
+            // A raw terminal (type-system.md §26.35, ADR 0468) and the other end of a child's terminal (§26.36,
+            // ADR 0470: the `ceesafe_terminal_child_` calls). Their threads and channels are the thread and async
+            // runtimes', which a program with a `RawTerminal` or a `ChildTerminal` has for its `Channel`.
+            out.push(runtimeFile(20, "")?)?;
+        }
     }
     if (hasHeader) {
         out.push(CFile { name: copyBytes(exportsHeaderName)?, text: header })?;

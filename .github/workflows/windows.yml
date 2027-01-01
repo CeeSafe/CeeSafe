@@ -9,7 +9,8 @@ name: windows
 # So are values of types nested past MSVC's limit on initializers (ADR 0247), which only cl refuses: gcc is on the
 # runner's PATH too, so the corpus program is built with --cc cl. So is a TCP stream's waiting peek (ADR 0344), whose
 # completion-port path (a zero-byte WSARecv) no other machine of the project's runs. So are the vectors of lanes
-# (ADR 0333), which are structs only where the C compiler is neither gcc nor clang.
+# (ADR 0333), which are structs only where the C compiler is neither gcc nor clang. So is a program in a terminal of
+# its own (ADR 0470): the pseudo console's part of the runtime is run by no other machine of the project's.
 #
 # Like checks.yml it runs when a release is tagged and when started by hand ("Run workflow"), not on pushes: it reports
 # on the release's commit and does not hold the release back.
@@ -157,6 +158,12 @@ jobs:
         if: always()
         shell: bash
         run: python tools/child_check.py --compiler seed/ceesafec.exe
+      - name: A program in a terminal of its own, a pseudo console (ADR 0470), built with cl
+        if: always()
+        shell: bash
+        run: |
+          python tools/run_corpus.py --compiler seed/ceesafec.exe --corpus tests/reference/tests/corpus \
+            --family run-pass --filter adr0470 --cc cl --check-leaks
       - name: What a child receives from Process.run, capture and spawn (type-system.md §26.5)
         if: always()
         shell: bash

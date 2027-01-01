@@ -114,6 +114,8 @@ that opened a window would open one on the developer's screen:
    sets values with characters of one to four bytes, and is told that a text too long, a disabled field and a ninth
    write failed. On Linux, tools/atspi_check.py asks AT-SPI's writes.
 20. with --display, a window woken faster than it ticks ticks at 1/60 s again when the wakes stop.
+21. with --display on X11, the wheel turned by XTEST's buttons 4 to 7 gives `Wheel` positive up and to the left, as
+    the other systems do (type-system.md §26.13).
 
 usage: python3 tools/window_check.py --compiler out/ceesafec [--display]
 """
@@ -2433,6 +2435,43 @@ fn main() -> i32 {
 
 # Where the device is (ADR 0463): refused, then allowed; one at a time; the script's positions, one a call, read on
 # another thread than the window's; and another locator once the first is dropped.
+SHARE_BEFORE = """#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+static double clock_now;
+static double cee_window_now(void) { return clock_now; }
+static const double *measured;
+static int32_t cee_locate_native_next(double *out) {
+    if (measured == NULL) { return 0; }
+    memcpy(out, measured, 4 * sizeof *out);
+    measured = NULL;
+    return 1;
+}
+"""
+
+SHARE_AFTER = """
+static void at(double seconds, const double *position) {
+    double out[4] = {0, 0, 0, 0};
+    clock_now = seconds;
+    measured = position;
+    int32_t r = cee_share_next(out);
+    printf("%g gives %g\\n", seconds, r == 1 ? out[3] : 0.0);
+}
+int main(void) {
+    /* The last number, when it was measured, names the position. The second comes 4 s after the first, and the device
+       lies still from then on: it is given all the same, when its turn comes. */
+    const double first[4] = {24.5, 46.5, 10, 1}, second[4] = {24.501, 46.5, 10, 2};
+    const double near[4] = {24.50101, 46.5, 10, 3}, exact[4] = {24.50101, 46.5, 0, 4};
+    at(0, first);
+    at(4, second);
+    at(4, NULL);
+    at(5, NULL);
+    at(11, near);
+    at(12, exact);
+    return 0;
+}
+"""
+
 LOCATE = r"""
 fn say(r: Result<Position?, WindowError>) {
     match (r) {
@@ -2476,6 +2515,20 @@ fn main() -> i32 {
     })!;
     let _ = reader.join();
     failure(Locator.start(mut window, LocateFor.App));
+    // To share it: the texts are the program's own, and the script presses the notification's Stop button.
+    let title = String.from("Sharing your location")!;
+    var shared = match (Locator.start(mut window, LocateFor.Sharing(title.view(), "Tap to open", ""))) {
+        Ok(l) => l,
+        Err(_) => { Console.writeLine("not started"); return 1; }
+    };
+    let _ = window.present(pixels[..], 40, 30);
+    let _ = window.nextEvent();
+    say(shared.next());
+    Console.writeLine(if (shared.stopped()) "stopped" else "goes on");
+    let _ = window.present(pixels[..], 40, 30);
+    let _ = window.nextEvent();
+    say(shared.next());
+    Console.writeLine(if (shared.stopped()) "stopped" else "goes on");
     return 0;
 }
 """
@@ -4532,6 +4585,99 @@ fn main() {
 }
 """
 
+# The wheel's turns on X11 (--display): each `Wheel` event as `DX DY`, until the fourth.
+WHEEL = r"""
+fn main() {
+    var w = Window.open("window_check wheel", 300, 200)!;
+    match (w.nativeHandle()) {
+        WindowHandle.Xlib(_, xid) => {
+            Console.writeLine(xid);
+            Console.flush(); // the checker waits for it
+        }
+        _ => { Console.writeLine("not X11"); return; }
+    }
+    var seen = 0;
+    let start = Timer.now();
+    while (Timer.now() - start < 60000) {
+        w.waitEvent(100);
+        while (w.nextEvent() is Some(e)) {
+            match (e) {
+                WindowEvent.Wheel(dx, dy) => {
+                    Console.writeLine($"{dx} {dy}");
+                    seen += 1;
+                    if (seen == 4) {
+                        return;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    Console.writeLine("no fourth turn");
+}
+"""
+
+# The person: the pointer put over the program's window, then XTEST's buttons 4 (a turn up), 5 (down), 6 (to the
+# left) and 7 (to the right), each pressed and let go.
+X11_WHEEL = r"""
+#include <X11/Xlib.h>
+#include <dlfcn.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <unistd.h>
+
+int main(int argc, char **argv) {
+    Display *display = XOpenDisplay(NULL);
+    void *xtst = dlopen("libXtst.so.6", RTLD_NOW);
+    if (argc < 2 || display == NULL || xtst == NULL) {
+        printf("%s\n", display == NULL ? "no display" : "no XTEST");
+        return 3;
+    }
+    int (*button)(Display *, unsigned int, int, unsigned long) =
+        (int (*)(Display *, unsigned int, int, unsigned long))dlsym(xtst, "XTestFakeButtonEvent");
+    Window target = (Window)strtoul(argv[1], NULL, 0);
+    XWindowAttributes a = {0};
+    for (int k = 0; k < 100 && a.map_state != IsViewable; k++) {
+        usleep(20000);
+        XGetWindowAttributes(display, target, &a);
+    }
+    XRaiseWindow(display, target);
+    XWarpPointer(display, None, target, 0, 0, 0, 0, 100, 80);
+    XSync(display, False);
+    usleep(200000);
+    for (unsigned int b = 4; b <= 7; b++) {
+        button(display, b, 1, 0);
+        button(display, b, 0, 0);
+        XSync(display, False);
+        usleep(50000);
+    }
+    return 0;
+}
+"""
+WHEEL_EXPECTED = ["0 1", "0 -1", "1 0", "-1 0"]
+
+
+def x11_wheel(exe, work, helper):
+    """A turn of the wheel up and one to the left are positive, on X11 as elsewhere (type-system.md §26.13,
+    `Wheel`). A list of problems."""
+    p = subprocess.Popen([exe], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, cwd=work)
+    try:
+        window = p.stdout.readline().strip()
+        r = subprocess.run([helper, window], capture_output=True, text=True, timeout=60)
+        if r.returncode == 3:
+            print(f"window_check: the wheel on X11 not checked: {r.stdout.strip()}")
+            return []
+        out, _ = p.communicate(timeout=90)
+    except subprocess.TimeoutExpired:
+        return ["the wheel on X11: no answer in time"]
+    finally:
+        p.kill()
+    got = out.splitlines()
+    if p.returncode != 0 or got != WHEEL_EXPECTED:
+        return [f"the wheel on X11: expected {WHEEL_EXPECTED!r}, got {got!r} (status {p.returncode})"]
+    return []
+
+
 # The person: XTEST's keys, and the focus given to the program's window or to one of this helper's.
 X11_KEYS = r"""
 #include <X11/Xlib.h>
@@ -4962,7 +5108,10 @@ fn main() -> i32 {
 SCRIPT = ("0:move:10,20;0:click:5,6,1;1:key:a;1:keydown:f5;1:keyup:f5;1:type:Hé✓;2:wheel:0,-1,4;2:wheel:1.5,0;"
           "3:down:1,7,8,10;3:up:2,9,10;4:resize:40,30;4:resize:32,24;4:scale:1;5:focus:1;5:focus:0;5:scale:2;5:scale:2;"
           "5:key:tab;6:key:enter;"
-          "6:key:pagedown;6:key:f12;6:key:Z;7:type:ok;8:close;9:move:1,1")
+          "6:key:pagedown;6:key:f12;6:key:Z;"
+          # A key with the modifiers held, as a click has them (ADR 0429); the key "," alone and with them.
+          "6:key:a,2;6:keydown:tab,1;6:keyup:tab,9;6:key:,;6:key:,,3;6:key:f5,15;6:key:b,0;"
+          "7:type:ok;8:close;9:move:1,1")
 
 NAMED = {"tab": "tab", "enter": "enter", "escape": "escape", "backspace": "backspace", "delete": "delete",
          "left": "left", "right": "right", "up": "up", "down": "down", "home": "home", "end": "end",
@@ -5006,11 +5155,13 @@ def expected(script, width, height):
             held = int(nums[2]) if len(nums) == 3 else 0
             events.append((frame, order, f"wheel {number(nums[0])} {number(nums[1])} {held}"))
         elif what in ("key", "keydown", "keyup"):
-            name = key_name(args)
+            comma = args.find(",", 1)  # from 1: the name may be the key "," itself
+            held = int(args[comma + 1:]) if comma > 0 else 0
+            name = key_name(args[:comma] if comma > 0 else args)
             if what != "keyup":
-                events.append((frame, order, f"key {name} 1 0 0"))
+                events.append((frame, order, f"key {name} 1 0 {held}"))
             if what != "keydown":
-                events.append((frame, order, f"key {name} 0 0 0"))
+                events.append((frame, order, f"key {name} 0 0 {held}"))
         elif what == "type":
             for ch in args:
                 events.append((frame, order, f"text {ord(ch)}"))
@@ -5407,6 +5558,17 @@ def main():
             if r.returncode != 0 or r.stdout.strip() != answer:
                 problems.append(f"{what}: expected {answer}, got {r.stdout.strip()!r} (status {r.returncode}) "
                                 f"{r.stderr.strip()}")
+        # A script that is not understood, or is not there, is named on standard error: the file, and the item.
+        said_cases = [
+            ("a malformed script's line", bad, "the item '0:jump:1,2' is not understood"),
+            ("a missing script's line", os.path.join(work, "none.txt"), "cannot read"),
+        ]
+        for what, path, word in said_cases:
+            r = run([errors], {"CEESAFE_WINDOW_SCRIPT": path}, work)
+            said = [line for line in r.stderr.splitlines() if line.startswith("CEESAFE_WINDOW_SCRIPT: ")]
+            if len(said) != 1 or word not in said[0] or path not in said[0]:
+                problems.append(f"{what}: expected one line on standard error with {word!r} and the file, got "
+                                f"{r.stderr.strip()!r}")
 
         surface_source, surface = build(compiler, SURFACE, work, "surface")
         surface_cases = [
@@ -5441,7 +5603,8 @@ def main():
                             f"{r.returncode})\n  " + "\n  ".join(got) + "\n" + r.stderr)
         malformed = {}
         for name, item in (("inside", "0:compose:1:é"), ("nocaret", "0:compose:かな"), ("held16", "0:click:1,2,16"),
-                           ("heldhalf", "0:down:0,1,2,1.5")):
+                           ("heldhalf", "0:down:0,1,2,1.5"), ("key16", "0:key:a,16"), ("keynone", "0:key:a,"),
+                           ("keyname", "0:keydown:control"), ("keytwo", "0:key:a,1,2")):
             malformed[name] = os.path.join(work, name + ".txt")
             with open(malformed[name], "w", encoding="utf-8") as f:
                 f.write(item)
@@ -5451,6 +5614,10 @@ def main():
             # ADR 0429: modifiers are a whole number from 0 to 15.
             ("modifiers past 15", [errors], {"CEESAFE_WINDOW_SCRIPT": malformed["held16"]}, "4"),
             ("modifiers not whole", [errors], {"CEESAFE_WINDOW_SCRIPT": malformed["heldhalf"]}, "4"),
+            ("a key's modifiers past 15", [errors], {"CEESAFE_WINDOW_SCRIPT": malformed["key16"]}, "4"),
+            ("a key's comma without modifiers", [errors], {"CEESAFE_WINDOW_SCRIPT": malformed["keynone"]}, "4"),
+            ("a modifier's name as a key", [errors], {"CEESAFE_WINDOW_SCRIPT": malformed["keyname"]}, "4"),
+            ("a key with two numbers", [errors], {"CEESAFE_WINDOW_SCRIPT": malformed["keytwo"]}, "4"),
             ("text input in the interpreter", [compiler, "run", "--interp", text_source],
              {"CEESAFE_WINDOW_SCRIPT": text_script}, "open failed"),
         ]
@@ -5781,15 +5948,32 @@ def main():
         # Where the device is (ADR 0463).
         _, locate = build(compiler, LOCATE, work, "window_check_locate")
         want = ["Resources", "Resources", "24.713552 46.675296 12 1000", "-33.856784 151.215297 2400 2000", "nothing new",
-                "started"]
+                "started", "1.5 2.5 9 3000", "goes on", "ended", "stopped"]
         locate_script = os.path.join(work, "locate_script.txt")
         with open(locate_script, "w", encoding="utf-8") as f:
             f.write("0:permission:location:blocked;1:permission:location:limited;1:position:24.713552,46.675296,12;"
-                    "1:position:-33.856784,151.215297,2400")
+                    "1:position:-33.856784,151.215297,2400;1:stopsharing;2:position:1.5,2.5,9;3:stopsharing")
         r = run([locate], {"CEESAFE_WINDOW_SCRIPT": locate_script}, work)
         if r.returncode != 0 or r.stdout.splitlines() != want:
             problems.append("the device's location: expected\n  " + "\n  ".join(want) +
                             f"\ngot (status {r.returncode})\n  " + "\n  ".join(r.stdout.splitlines()) + "\n" + r.stderr)
+
+        # What a sharing gives of the positions that a system measures (ADR 0463 §8): the runtime's own lines, over a
+        # clock and a system of the check's.
+        source = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "runtime", "hosted", "ceesafe_rt_window.c"), encoding="utf-8").read()
+        begin = source.index("#define CEE_SHARE_EVERY")
+        end = source.index("int64_t ceesafe_locator_start(", begin)
+        share_c = os.path.join(work, "share.c")
+        with open(share_c, "w", encoding="utf-8") as f:
+            f.write(SHARE_BEFORE + source[begin:end] + SHARE_AFTER)
+        share = os.path.join(work, "share.exe" if os.name == "nt" else "share")
+        r = run([os.environ.get("CC", "gcc" if os.name == "nt" else "cc"), share_c, "-o", share], {}, work)
+        if r.returncode == 0:
+            r = run([share], {}, work)
+        want = ["0 gives 1", "4 gives 0", "4 gives 0", "5 gives 2", "11 gives 0", "12 gives 4"]
+        if r.returncode != 0 or r.stdout.splitlines() != want:
+            problems.append("a sharing's positions: expected\n  " + "\n  ".join(want) + f"\ngot (status {r.returncode})\n  " +
+                            "\n  ".join(r.stdout.splitlines()) + "\n" + r.stderr)
 
         # Status items (ADR 0334): scripted, as a program with CEESAFE_WINDOW_SCRIPT has them.
         _, status = build(compiler, STATUS, work, "window_check_status")
@@ -6014,6 +6198,14 @@ def main():
                 r = subprocess.run([cc, "-o", helper, helper + ".c", "-lX11", "-ldl"], capture_output=True, text=True)
                 problems.extend([f"building the key helper failed:\n{r.stderr}"] if r.returncode != 0 else
                                 x11_keys(keys, work, helper))
+                checks += 1
+                _, wheel = build(compiler, WHEEL, work, "wheel")
+                helper = os.path.join(work, "xwheel")
+                with open(helper + ".c", "w", encoding="utf-8") as f:
+                    f.write(X11_WHEEL)
+                r = subprocess.run([cc, "-o", helper, helper + ".c", "-lX11", "-ldl"], capture_output=True, text=True)
+                problems.extend([f"building the wheel helper failed:\n{r.stderr}"] if r.returncode != 0 else
+                                x11_wheel(wheel, work, helper))
             _, display = build(compiler, DISPLAY, work, "display")
             r = run([display], {}, work)
             checks += 1

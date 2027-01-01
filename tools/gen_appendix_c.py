@@ -988,6 +988,9 @@ TABLES.append(table(
         ("`Console.isTerminal(stream: ConsoleStream) -> bool`",
          "Whether standard input, output or error (`ConsoleStream.Input`, `Output`, `Error`) is a terminal a person "
          "types at; `false` for a pipe or a file.", NO),
+        ("`Console.terminalSize(stream: ConsoleStream) -> TerminalSize?`",
+         "The `columns` and `rows` of the terminal that the standard stream is; `null` for a pipe, a file, or a "
+         "terminal that tells no size.", NO),
     ],
     first="Function",
 ))

@@ -3,7 +3,7 @@
 - Status: **Accepted** by the owner, 2026-11-24 ("I accept ADRs 0215–0217"), §6's questions as recommended: the
   appender with the proposed names (`add()`, `text`, `char`, `number`, `signed`, `hex`, `padded`, `fixed`, `done()`),
   for `String` and `Vector<u8>` (both in lib/std, §7.1); a warning for an appender left without `done()`; no
-  interpolation and no format strings. **Implemented** the same day (§7), not released. Proposed 2026-11-23 at the owner's instruction ("continue
+  interpolation and no format strings. **Implemented** the same day (§7), released in ceesafec 0.95.8. Proposed 2026-11-23 at the owner's instruction ("continue
   with 3.9": the optimization and DX roadmap's Phase 3, item 9).
 - Scope: lib/std's `String` and lib/core's `Vector<u8>` text helpers (ADR 0087 §2.9, ADR 0138 §6); diagnostics.md
   N0400; the guide's collections page, where strings are.

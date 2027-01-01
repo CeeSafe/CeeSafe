@@ -1,0 +1,57 @@
+// What stays N0259 when `[]` is a branch (ADR 0466 §2.3): the other branches must give a `Slice<T>` or a
+// `SliceMut<T>`. No branch gives a type; the literals' default is `i32`; `null` names no type; an array is not a
+// slice, and neither is a `StringView`; and an argument's `if` is checked with nothing expected. (`[[], all]` was
+// here until ADR 0469, which lets it check.)
+fn takes(s: Slice<i32>) -> usize => s.length;
+
+fn both(c: bool) -> i32 {
+    let s = if (c) [] else []; // error[N0259] // error[N0259]
+    return 0;
+}
+
+fn number(c: bool) -> i32 {
+    let s = if (c) [] else 1; // error[N0259]
+    return s;
+}
+
+fn nullSecond(c: bool) -> i32 {
+    let s = if (c) [] else null; // error[N0259]
+    return 0;
+}
+
+fn nullFirst(c: bool) -> i32 {
+    let s = if (c) null else []; // error[N0260] // error[N0259]
+    return 0;
+}
+
+fn array(c: bool, a: [i32; 2]) -> i32 {
+    let s = if (c) [] else a; // error[N0259]
+    return 0;
+}
+
+fn literal(c: bool) -> i32 {
+    let s = if (c) [] else [1, 2]; // error[N0259]
+    return 0;
+}
+
+fn text(c: bool) -> i32 {
+    let s = if (c) [] else "abc"; // error[N0259]
+    return 0;
+}
+
+fn leaves(c: bool) -> i32 {
+    let s = if (c) [] else { return 1; }; // error[N0259]
+    return 0;
+}
+
+fn arms(n: i32) -> i32 {
+    let s = match (n) {
+        0 => [], // error[N0259]
+        _ => [], // error[N0259]
+    };
+    return 0;
+}
+
+fn argument(c: bool) -> usize => takes(if (c) [] else []); // error[N0259] // error[N0259]
+
+fn main() {}

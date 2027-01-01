@@ -1,0 +1,144 @@
+// `[]` as a branch of an `if` or a `match` expression that has no expected type takes the other branches' type,
+// whichever comes first (ADR 0466): as an `if`'s first branch, as a `match`'s first and last arm, in an `else if`
+// chain, as a value block's value, in an argument, before a member access, for a `SliceMut` and in generic code.
+// `[]` for a `Slice<T>` of a type parameter's elements is the empty slice in every instance (ADR 0466 §2.2), and
+// `([])` is `[]` where a slice is expected (§8).
+fn count(s: Slice<i32>) -> i32 => truncate<i32>(s.length);
+
+fn first(c: bool, all: Slice<i32>) -> i32 {
+    let s = if (c) [] else all;
+    return count(s);
+}
+
+fn inMatch(n: i32, all: Slice<i32>) -> i32 {
+    let s = match (n) {
+        0 => [],
+        1 => all,
+        _ => [],
+    };
+    return count(s);
+}
+
+fn chain(c: bool, d: bool, all: Slice<i32>) -> i32 {
+    let s = if (c) [] else if (d) [] else all;
+    return count(s);
+}
+
+fn blocks(c: bool, all: Slice<i32>) -> i32 {
+    let s = if (c) { [] } else { all };
+    return count(s);
+}
+
+fn parenthesized(c: bool, all: Slice<i32>) -> i32 {
+    let s = if (c) ([]) else all;
+    return count(s);
+}
+
+fn wrapped() -> i32 {
+    let s: Slice<i32> = ([]);
+    return count(s);
+}
+
+fn leaves(c: bool, d: bool, all: Slice<i32>) -> i32 {
+    let s = if (c) [] else if (d) { return -1; } else all;
+    return count(s);
+}
+
+fn argument(c: bool, all: Slice<i32>) -> i32 => count(if (c) [] else all);
+
+fn member(c: bool, all: Slice<i32>) -> i32 => truncate<i32>((if (c) [] else all).length);
+
+fn writable(c: bool, all: SliceMut<i32>) -> i32 {
+    let s = if (c) [] else all;
+    for (i in 0..s.length) {
+        s[i] = s[i] + 1;
+    }
+    return truncate<i32>(s.length);
+}
+
+fn generic<T>(c: bool, all: Slice<T>) -> i32 {
+    let s = if (c) [] else all;
+    return truncate<i32>(s.length);
+}
+
+fn none<T>(c: bool, all: Slice<T>) -> Slice<T> {
+    if (c) {
+        return [];
+    }
+    return all;
+}
+
+fn typed<T>(all: Slice<T>) -> i32 {
+    let s: Slice<T> = [];
+    return truncate<i32>(s.length + all.length);
+}
+
+fn either<T>(c: bool, all: Slice<T>) -> Slice<T> => if (c) [] else all;
+
+fn main() {
+    var a = [1, 2, 3];
+    Console.writeLine(first(true, borrow a[..]));
+    Console.writeLine(first(false, borrow a[..]));
+    Console.writeLine(inMatch(0, borrow a[..]));
+    Console.writeLine(inMatch(1, borrow a[..]));
+    Console.writeLine(inMatch(2, borrow a[..]));
+    Console.writeLine(chain(true, false, borrow a[..]));
+    Console.writeLine(chain(false, true, borrow a[..]));
+    Console.writeLine(chain(false, false, borrow a[..]));
+    Console.writeLine(blocks(true, borrow a[..]));
+    Console.writeLine(blocks(false, borrow a[..]));
+    Console.writeLine(parenthesized(true, borrow a[..]));
+    Console.writeLine(parenthesized(false, borrow a[..]));
+    Console.writeLine(wrapped());
+    Console.writeLine(leaves(true, false, borrow a[..]));
+    Console.writeLine(leaves(false, true, borrow a[..]));
+    Console.writeLine(leaves(false, false, borrow a[..]));
+    Console.writeLine(argument(true, borrow a[..]));
+    Console.writeLine(argument(false, borrow a[..]));
+    Console.writeLine(member(true, borrow a[..]));
+    Console.writeLine(member(false, borrow a[..]));
+    Console.writeLine(writable(true, borrow mut a[..]));
+    Console.writeLine(writable(false, borrow mut a[..]));
+    Console.writeLine(a[0]);
+    Console.writeLine(a[2]);
+    Console.writeLine(generic<u8>(true, "ab".bytes()));
+    Console.writeLine(generic<u8>(false, "ab".bytes()));
+    Console.writeLine(truncate<i32>(none<i32>(true, borrow a[..]).length));
+    Console.writeLine(truncate<i32>(none<i32>(false, borrow a[..]).length));
+    Console.writeLine(typed<String>([]));
+    Console.writeLine(typed<i32>(borrow a[..]));
+    Console.writeLine(truncate<i32>(either<u8>(true, "abcd".bytes()).length));
+    Console.writeLine(truncate<i32>(either<u8>(false, "abcd".bytes()).length));
+}
+// expect-stdout: 0
+// expect-stdout: 3
+// expect-stdout: 0
+// expect-stdout: 3
+// expect-stdout: 0
+// expect-stdout: 0
+// expect-stdout: 0
+// expect-stdout: 3
+// expect-stdout: 0
+// expect-stdout: 3
+// expect-stdout: 0
+// expect-stdout: 3
+// expect-stdout: 0
+// expect-stdout: 0
+// expect-stdout: -1
+// expect-stdout: 3
+// expect-stdout: 0
+// expect-stdout: 3
+// expect-stdout: 0
+// expect-stdout: 3
+// expect-stdout: 0
+// expect-stdout: 3
+// expect-stdout: 2
+// expect-stdout: 4
+// expect-stdout: 0
+// expect-stdout: 2
+// expect-stdout: 0
+// expect-stdout: 3
+// expect-stdout: 0
+// expect-stdout: 3
+// expect-stdout: 0
+// expect-stdout: 4

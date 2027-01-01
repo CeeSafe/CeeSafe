@@ -1495,6 +1495,42 @@ fn cLibraryShape(name: Slice<u8>) -> StringView? {
     if (sameText(name, "ceesafe_signal_unsubscribe")) {
         return "P:-";
     }
+    if (sameText(name, "ceesafe_host_terminal_size")) {
+        return "u:l"; // ADR 0468 §2.1
+    }
+    if (sameText(name, "ceesafe_terminal_open")) {
+        return "P:l"; // ADR 0468
+    }
+    if (sameText(name, "ceesafe_terminal_close")) {
+        return "P:-";
+    }
+    if (sameText(name, "ceesafe_terminal_resize_taken")) {
+        return ":-";
+    }
+    if (sameText(name, "ceesafe_host_terminal_start")) {
+        return "PsPPsuuuPP:l"; // ADR 0470
+    }
+    if (sameText(name, "ceesafe_terminal_child_open")) {
+        return "PPP:l";
+    }
+    if (sameText(name, "ceesafe_terminal_child_write")) {
+        return "sPs:l";
+    }
+    if (sameText(name, "ceesafe_terminal_child_resize")) {
+        return "suu:l";
+    }
+    if (sameText(name, "ceesafe_terminal_child_signal")) {
+        return "ssu:l";
+    }
+    if (sameText(name, "ceesafe_terminal_child_notify")) {
+        return "sPs:-";
+    }
+    if (sameText(name, "ceesafe_terminal_child_idle")) {
+        return "s:-";
+    }
+    if (sameText(name, "ceesafe_terminal_child_close")) {
+        return "ss:-";
+    }
     if (sameText(name, "ceesafe_host_raise_open_files")) {
         return "sP:l";
     }
@@ -3031,6 +3067,30 @@ fn callC(
     }
     if (sameText(n0, "ceesafe_signal_subscribe") || sameText(n0, "ceesafe_signal_unsubscribe")) {
         return signalService(it, n0, arguments); // ADR 0125
+    }
+    if (sameText(n0, "ceesafe_host_terminal_size")) {
+        // ADR 0468 §2.6: the interpreter asks no terminal for its size (it runs no C, and has no `ioctl` of its own):
+        // `Console.terminalSize` is null.
+        return Ok(hostResult(0));
+    }
+    if (sameText(n0, "ceesafe_terminal_open")) {
+        // The interpreter makes no terminal raw: IoError.Unsupported, so close and resize_taken are never reached
+        // with an open one.
+        return Ok(hostFailure(errnoFor(hostErrnos(), 95, 102, 130))); // EOPNOTSUPP
+    }
+    if (sameText(n0, "ceesafe_terminal_close") || sameText(n0, "ceesafe_terminal_resize_taken")) {
+        return Ok(null);
+    }
+    if (sameText(n0, "ceesafe_host_terminal_start") || sameText(n0, "ceesafe_terminal_child_open") ||
+        sameText(n0, "ceesafe_terminal_child_write") || sameText(n0, "ceesafe_terminal_child_resize") ||
+        sameText(n0, "ceesafe_terminal_child_signal")) {
+        // ADR 0470 §2.4: the interpreter starts no program, in a terminal or on pipes (ADR 0169, above):
+        // `ChildTerminal.spawn` is IoError.Unsupported, so the terminal's other calls are never reached with one.
+        return Ok(hostFailure(errnoFor(hostErrnos(), 95, 102, 130))); // EOPNOTSUPP
+    }
+    if (sameText(n0, "ceesafe_terminal_child_notify") || sameText(n0, "ceesafe_terminal_child_idle") ||
+        sameText(n0, "ceesafe_terminal_child_close")) {
+        return Ok(null);
     }
     if (sameText(n0, "ceesafe_async_isolate_next") || sameText(n0, "ceesafe_async_isolated_last") ||
         sameText(n0, "ceesafe_async_run_bound") || sameText(n0, "ceesafe_async_isolate_bound") ||

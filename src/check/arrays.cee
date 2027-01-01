@@ -253,14 +253,29 @@ fn synthArrayLiteral(c: borrow mut Checker, elements: Range, expected: u32, span
         return emptySlice(c, expected, span);
     }
     let elementExpected = expectedElement(c, expected);
-    let firstSyntax = c.front.ast.at(elements, 0);
+    // With no expected type the first element gives the elements' type (§16.2). `[]` and `null` have none of their
+    // own, so the first element that is neither gives it, and they are checked against it (ADR 0469).
+    var giver: u32 = 0;
+    if (elementExpected == none()) {
+        for (k in 0..elements.count) {
+            let candidate = c.front.ast.at(elements, k);
+            if (!isEmptyList(c, candidate) && !isNullExpr(c, candidate)) {
+                giver = k;
+                break;
+            }
+        }
+    }
+    let firstSyntax = c.front.ast.at(elements, giver);
     let first = arrayElement(c, firstSyntax, elementExpected)?;
     let elementType = if (elementExpected != none()) elementExpected else c.typeOf(first);
     var checked = Vector<u32>.create();
-    checked.push(first)?;
-    for (k in 1..elements.count) {
-        let element = c.front.ast.at(elements, k);
-        checked.push(checkExpr(c, element, elementType)?)?;
+    for (k in 0..elements.count) {
+        if (k == giver) {
+            checked.push(first)?;
+        } else {
+            let element = c.front.ast.at(elements, k);
+            checked.push(checkExpr(c, element, elementType)?)?;
+        }
     }
     let firstSpan = c.front.ast.exprSpans[firstSyntax as usize];
     let typ = arrayType(c, elementType, elements.count as i64, firstSpan)?;
@@ -1004,7 +1019,9 @@ fn emptySlice(c: borrow mut Checker, expected: u32, span: Span) -> Result<u32, A
     let element = c.types.info(c.types.info(expected).pointee).element;
     let mutable = c.types.info(expected).mutableReference;
     let usize = c.types.usize;
-    let align = c.types.layoutOf(element).align;
+    // A generic version's element has no layout, and its body is checked, never compiled; each instance is checked
+    // again and has its element's own (ADR 0466 §2.2).
+    let align = if (c.types.isGeneric(element)) 1u32 else c.types.layoutOf(element).align;
     let address = c.expr(
         HirExpr.IntConst(IntValue { negative: false, magnitude: align as u64 }),
         usize,

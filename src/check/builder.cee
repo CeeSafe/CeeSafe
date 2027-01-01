@@ -323,9 +323,11 @@ fn warnViewNotDrawn(c: borrow mut Checker, value: u32, span: Span) -> Result<voi
 
 // ---- lent regions (ADR 0357 §2.6) ----
 
-/// Whether the AST struct `k` lends its region parameter number `index`: every field's type names it only in the
-/// parameter types of function or closure types, or as a region that another struct lends. A value of the struct then
-/// holds no loan under that region, so it is no flow name of a parameter of the struct's type (type-system.md §25.6).
+/// Whether the AST struct `k` lends its region parameter number `index`: some field's type names it, and every field's
+/// type that names it does so only in the parameter types of function or closure types, or as a region that another
+/// struct lends. A value of the struct then holds no loan under that region, so it is no flow name of a parameter of
+/// the struct's type (type-system.md §25.6). A region that no field names is not lent (ADR 0465): a field may omit its
+/// region (§25.2), so it is the one name a signature has for what such a value holds.
 fn lendsRegion(c: borrow Checker, k: u32, index: u32, depth: u32) -> bool {
     let s = c.front.ast.structs[k as usize];
     if (index >= s.regionParameters.count || depth > 8 || s.isImported) {
@@ -333,18 +335,74 @@ fn lendsRegion(c: borrow Checker, k: u32, index: u32, depth: u32) -> bool {
     }
     let p = c.front.ast.typeParameters[c.front.ast.at(s.regionParameters, index) as usize];
     let symbol = c.front.ast.idents[p.name as usize].symbol;
+    var named = false;
     for (f in 0..s.fields.count) {
         let field = c.front.ast.fields[c.front.ast.at(s.fields, f) as usize];
         if (namesRegionOutsideParameters(c, field.typ, symbol, depth)) {
             return false;
         }
+        if (namesRegionAnywhere(c, field.typ, symbol)) {
+            named = true;
+        }
     }
-    return true;
+    return named;
 }
 
-/// Whether the AST enum item `item` lends its region parameter number `index` (ADR 0424): every variant's payload
-/// names it only in the parameter types of function or closure types, or as a region that a struct or enum lends, as
-/// a struct's fields must (`lendsRegion`). A value of the enum then holds no loan under that region.
+/// Whether the type syntax `typ` names the region `symbol` anywhere: as a type argument, among a reference's sources, or
+/// in a function type's parameters or result (ADR 0465).
+fn namesRegionAnywhere(c: borrow Checker, typ: u32, symbol: u32) -> bool {
+    if (typ == none()) {
+        return false;
+    }
+    match (c.front.ast.types[typ as usize]) {
+        TypeNode.Named(q) => {
+            return q.parts.count >= 1 && c.front.ast.idents[c.front.ast.at(q.parts, 0) as usize].symbol == symbol;
+        }
+        TypeNode.Missing => { return false; }
+        TypeNode.Constant(_) => { return false; }
+        TypeNode.Optional(inner) => { return namesRegionAnywhere(c, inner, symbol); }
+        TypeNode.Array(element, _) => { return namesRegionAnywhere(c, element, symbol); }
+        TypeNode.Pointer(_, pointee) => { return namesRegionAnywhere(c, pointee, symbol); }
+        TypeNode.Dyn(inner, _, _) => { return namesRegionAnywhere(c, inner, symbol); }
+        TypeNode.Reference(_, _, sources, pointee) => {
+            for (s in 0..sources.count) {
+                if (c.front.ast.idents[c.front.ast.at(sources, s) as usize].symbol == symbol) {
+                    return true;
+                }
+            }
+            return namesRegionAnywhere(c, pointee, symbol);
+        }
+        TypeNode.Function(_, parameters, result, _) => {
+            for (p in 0..parameters.count) {
+                if (namesRegionAnywhere(c, c.front.ast.at(parameters, p), symbol)) {
+                    return true;
+                }
+            }
+            return namesRegionAnywhere(c, result, symbol);
+        }
+        TypeNode.FunctionPointer(_, parameters, result, _) => {
+            for (p in 0..parameters.count) {
+                if (namesRegionAnywhere(c, c.front.ast.at(parameters, p), symbol)) {
+                    return true;
+                }
+            }
+            return namesRegionAnywhere(c, result, symbol);
+        }
+        TypeNode.Generic(_, arguments) => {
+            for (a in 0..arguments.count) {
+                if (namesRegionAnywhere(c, c.front.ast.at(arguments, a), symbol)) {
+                    return true;
+                }
+            }
+            return false;
+        }
+    }
+}
+
+/// Whether the AST enum item `item` lends its region parameter number `index` (ADR 0424): some variant's payload
+/// names it, and every payload that names it does so only in the parameter types of function or closure types, or as
+/// a region that a struct or enum lends, as a struct's fields must (`lendsRegion`). A value of the enum then holds no
+/// loan under that region. A region that no payload names is not lent (ADR 0465).
 fn lendsEnumRegion(c: borrow Checker, item: u32, index: u32, depth: u32) -> bool {
     if (item == none() || depth > 8) {
         return false;
@@ -356,15 +414,19 @@ fn lendsEnumRegion(c: borrow Checker, item: u32, index: u32, depth: u32) -> bool
             }
             let p = c.front.ast.typeParameters[c.front.ast.at(regionParameters, index) as usize];
             let symbol = c.front.ast.idents[p.name as usize].symbol;
+            var named = false;
             for (v in 0..variants.count) {
                 let variant = c.front.ast.variants[c.front.ast.at(variants, v) as usize];
                 for (t in 0..variant.payload.count) {
                     if (namesRegionOutsideParameters(c, c.front.ast.at(variant.payload, t), symbol, depth)) {
                         return false;
                     }
+                    if (namesRegionAnywhere(c, c.front.ast.at(variant.payload, t), symbol)) {
+                        named = true;
+                    }
                 }
             }
-            return true;
+            return named;
         }
         _ => { return false; }
     }

@@ -138,13 +138,25 @@ void ceesafe_platform_write_stderr(const uint8_t *bytes, size_t length) {
     (void)fwrite(bytes, 1u, length, stderr);
 }
 
+/* ADR 0468 §2.4: set while a terminal is raw, and called on the way out of the process. One atomic load, so the
+   function that is called is the one that was read, whatever another thread stores meanwhile. */
+uint64_t ceesafe_exit_hook;
+
+void ceesafe_run_exit_hook(void) {
+    uint64_t hook = ceesafe_atomic_load_u64(&ceesafe_exit_hook);
+    if (hook != 0u) ((void (*)(void))(uintptr_t)hook)();
+}
+
 _Noreturn void ceesafe_platform_exit(int32_t code) {
+    (void)fflush(stdout); /* what was written is seen before the terminal's settings change back */
+    ceesafe_run_exit_hook();
     exit((int)code); /* flushes stdio */
 }
 
 _Noreturn void ceesafe_platform_abort(void) {
     (void)fflush(stdout);
     (void)fflush(stderr);
+    ceesafe_run_exit_hook();
 #ifdef _WIN32
     _exit(134); /* the status abort() gives on Linux and macOS (128 + SIGABRT); Windows' abort() gives 3 */
 #else

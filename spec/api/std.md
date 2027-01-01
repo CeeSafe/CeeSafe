@@ -108,6 +108,10 @@
 - [struct ProcessMemory](#struct-processmemory)
 - [enum ProcessSignal](#enum-processsignal)
 - [struct ProcessSignals](#struct-processsignals)
+- [struct TerminalSize](#struct-terminalsize)
+- [enum TerminalInput](#enum-terminalinput)
+- [struct RawTerminal](#struct-rawterminal)
+- [struct ChildTerminal](#struct-childterminal)
 - [struct VolumeSpace](#struct-volumespace)
 - [struct Directory](#struct-directory)
 - [struct HostServices](#struct-hostservices)
@@ -5688,6 +5692,305 @@ public async fn waitAsync(borrow this) -> Result<ProcessSignal, AsyncError>
 Waits for a request, parking the task: other tasks run meanwhile. `Err(AsyncError.Cancelled)` if the task is
 cancelled first; a request is then still there for the next call.
 
+## struct TerminalSize
+
+```ceesafe
+public struct TerminalSize {
+    public columns: u32;
+    public rows: u32;
+}
+```
+
+A terminal's size in character cells (`Console.terminalSize`, `RawTerminal.size`; type-system.md §26.35, ADR 0468).
+
+## enum TerminalInput
+
+```ceesafe
+public enum TerminalInput {
+    Bytes(usize),
+    Resized(TerminalSize),
+    Closed,
+}
+```
+
+What a wait on a `RawTerminal` gives (type-system.md §26.35, ADR 0468).
+
+## struct RawTerminal
+
+```ceesafe
+@noncopy
+public struct RawTerminal {
+    drop { … }
+}
+```
+
+The terminal the program runs in, while keys come as they are typed (type-system.md §26.35, ADR 0468): unprinted,
+without waiting for Enter, and Ctrl+C is the byte 3, not a request to end the process. What the program writes
+reaches the terminal unchanged, so a line ends `\r\n`. One wait gives what was typed, a new size, or the end:
+`poll` asks without waiting, `read` blocks a thread, `readTimeout` for a time at most, and `readAsync` parks a
+task. There is one for the process at a time. Its drop puts the terminal back as it was; so do `Process.exit` and
+a panic. A signal that ends the process does not: a program that may be ended by one subscribes with
+`ProcessSignals` and drops this first. Nothing is written to the terminal: another screen, a hidden cursor and
+the mouse are escape sequences the program writes, and takes back, itself. While it lives, `Console.read` and
+`Console.readLine` are not for the same bytes. Hosted only.
+
+### RawTerminal.open
+
+```ceesafe
+public fn open() -> Result<RawTerminal, IoError>
+```
+
+Makes the terminal raw. `Err(IoError.Unsupported)` when standard input is no terminal, or where there are no
+terminals; `Err(IoError.AlreadyExists)` while another `RawTerminal` lives.
+Safety: the runtime takes its own count of the channel, and gives it back when the terminal is closed, which
+is this value's drop.
+
+### RawTerminal.size
+
+```ceesafe
+@neverPanics
+public fn size(borrow this) -> TerminalSize
+```
+
+The terminal's size now: standard output's terminal, or standard input's when output is redirected. 80 by 24
+for a terminal that tells none.
+
+### RawTerminal.poll
+
+```ceesafe
+public fn poll(borrow mut this, into: SliceMut<u8>) -> TerminalInput?
+```
+
+What is there, or `null` at once if nothing is. It never waits, so async code may call it; it does not flush
+standard output.
+
+### RawTerminal.read
+
+```ceesafe
+public fn read(borrow mut this, into: SliceMut<u8>) -> TerminalInput
+```
+
+Waits for bytes, a new size or the end, blocking the thread; standard output is flushed first, so that what
+was drawn is seen. In async code use `readAsync` (N0295).
+
+### RawTerminal.readTimeout
+
+```ceesafe
+public fn readTimeout(borrow mut this, into: SliceMut<u8>, ms: u64) -> TerminalInput?
+```
+
+As `read`, waiting `ms` milliseconds at most: `null` if nothing came in that time.
+
+### RawTerminal.readAsync
+
+```ceesafe
+public async fn readAsync(borrow mut this, into: SliceMut<u8>) -> Result<TerminalInput, AsyncError>
+```
+
+Waits as `read`, parking the task: other tasks run meanwhile. `Err(AsyncError.Cancelled)` if the task is
+cancelled, at once and also when input waits; what was typed is then still there for the next wait. It does
+not flush standard output.
+
+## struct ChildTerminal
+
+```ceesafe
+@noncopy
+public struct ChildTerminal {
+    drop { … }
+}
+```
+
+A program that runs in a terminal of its own, and that terminal's other end (type-system.md §26.36, ADR 0470):
+what a terminal window, a multiplexer or an SSH server holds for each shell. The program's three streams are the
+terminal, so it sees what it would in a window: `Console.isTerminal` is true there, it is given a size and told of
+a new one, and what is typed is echoed, made into lines, and Ctrl+C is a signal, until the program sets the
+terminal otherwise (as `RawTerminal` does). `write` types; the four reads give what the program prints, as the
+terminal sends it: a line ends `\r\n`, and colours and the cursor are escape sequences. `poll` asks without
+waiting, `read` blocks a thread, `readTimeout` for a time at most, and `readAsync` parks a task.
+
+The program's end and the terminal's are two things. `exited` and `wait` tell how the program ended. The reads
+give 0 once the terminal has ended and all it printed was read: on Unix that is when every process that had the
+terminal has closed it, which a program the first one left behind may do later; on Windows, when the program has
+ended.
+
+A program with many terminals gives each the same channel with `notify`, and waits there.
+
+Dropping it hangs up, as closing a window does, and closes the terminal; it does not wait for the program to end.
+Hosted only: `Err(IoError.Unsupported)` from `spawn` on Android, iOS and CosmoOS, on a Windows before 10 1809,
+and under `ceesafec run --interp`.
+
+### ChildTerminal.spawn
+
+```ceesafe
+public fn spawn(
+    program: OsStringView,
+    arguments: borrow Vector<StringView>,
+    options: borrow ChildOptions,
+    size: TerminalSize,
+) -> Result<ChildTerminal, IoError>
+```
+
+Starts `program`, found on `PATH` as `Process.spawn` finds it, with `arguments`, in a new terminal of `size`
+(each side from 1 to 32767 cells). The terminal is the program's standard input, output and error, and on
+Unix the program leads a session of its own whose controlling terminal it is, with every signal as a new
+process has it. Its environment is this process's with the changes of `options`; the streams of `options`
+are not used, and a `TERM` is the caller's to set. `Err(IoError.NotFound)` when there is no such program.
+
+### ChildTerminal.spawnOs
+
+```ceesafe
+public fn spawnOs(
+    program: OsStringView,
+    arguments: borrow Vector<OsStringView>,
+    options: borrow ChildOptions,
+    size: TerminalSize,
+) -> Result<ChildTerminal, IoError>
+```
+
+`spawn` with arguments that are OS strings.
+
+### ChildTerminal.id
+
+```ceesafe
+@neverPanics
+public fn id(borrow this) -> u64
+```
+
+The system's id of the program's process.
+
+### ChildTerminal.write
+
+```ceesafe
+@neverPanics(trusted)
+public fn write(borrow mut this, bytes: Slice<u8>) -> Result<void, IoError>
+```
+
+Types `bytes`: the program reads them as keys, through the terminal. Enter is `\r`; Ctrl+C is the byte 3, which
+the terminal makes a signal to the programs in front. It waits while the terminal's input is full: async
+code calls it through `Async.blocking`. What is typed to a terminal that nothing has any more is lost, or an
+`Err`, as the system has it.
+Safety: the runtime reads at most the slice's length.
+
+Never panics: each step takes at most the bytes it is given, so `at` is at most the length.
+
+### ChildTerminal.poll
+
+```ceesafe
+public fn poll(borrow mut this, into: SliceMut<u8>) -> usize?
+```
+
+What the program printed and nobody read yet, as much as `into` has room for: how many bytes, 0 once the
+terminal has ended, or `null` at once if there is nothing now. It never waits, so async code may call it.
+
+### ChildTerminal.read
+
+```ceesafe
+public fn read(borrow mut this, into: SliceMut<u8>) -> usize
+```
+
+Waits until the program has printed something, blocking the thread: how many bytes were written to the start
+of `into`, or 0 once the terminal has ended. In async code use `readAsync` (N0295).
+
+### ChildTerminal.readTimeout
+
+```ceesafe
+public fn readTimeout(borrow mut this, into: SliceMut<u8>, ms: u64) -> usize?
+```
+
+As `read`, waiting `ms` milliseconds at most: `null` if nothing came in that time.
+
+### ChildTerminal.readAsync
+
+```ceesafe
+public async fn readAsync(borrow mut this, into: SliceMut<u8>) -> Result<usize, AsyncError>
+```
+
+Waits as `read`, parking the task: other tasks run meanwhile. `Err(AsyncError.Cancelled)` if the task is
+cancelled, at once and also when output waits; what the program printed is then still there for the next
+read.
+
+### ChildTerminal.resize
+
+```ceesafe
+@neverPanics
+public fn resize(borrow mut this, size: TerminalSize) -> Result<void, IoError>
+```
+
+Gives the terminal a new size (each side from 1 to 32767 cells). The programs in front are told: SIGWINCH on
+Unix, which a `RawTerminal` there gives as `TerminalInput.Resized`.
+Safety: the runtime gives the terminal this value holds a size.
+
+### ChildTerminal.size
+
+```ceesafe
+@neverPanics
+public fn size(borrow this) -> TerminalSize
+```
+
+The size the terminal was last given, by `spawn` or `resize`.
+
+### ChildTerminal.exited
+
+```ceesafe
+@neverPanics
+public fn exited(borrow mut this) -> Result<ChildExit?, IoError>
+```
+
+How the program ended, if it has: at once, without waiting.
+Safety: the handle is the one the runtime gave for this child, which this value alone holds.
+
+### ChildTerminal.wait
+
+```ceesafe
+@neverPanics
+public fn wait(borrow mut this) -> Result<ChildExit, IoError>
+```
+
+Waits for the program to end, blocking the thread. In async code, `exited` after `readAsync` gave 0, or on a
+timer (N0295). A program that prints more than the terminal holds waits to be read, and does not end before.
+Safety: as `exited`.
+
+### ChildTerminal.hangUp
+
+```ceesafe
+@neverPanics
+public fn hangUp(borrow this) -> Result<void, IoError>
+```
+
+Hangs up, as closing a terminal's window does. Unix: SIGHUP to the program's process group and to the group
+in front of the terminal, which a program may catch or ignore; the terminal stays, and what they still
+print can be read. Windows: the console is closed, which tells what is attached to it to end, and ends the
+terminal.
+Safety: the runtime signals only the groups of the terminal this value holds.
+
+### ChildTerminal.kill
+
+```ceesafe
+@neverPanics
+public fn kill(borrow this) -> Result<void, IoError>
+```
+
+Ends the program at once, and on Unix the group in front of the terminal with it: SIGKILL;
+`TerminateProcess`, and the console is closed.
+Safety: as `hangUp`.
+
+### ChildTerminal.notify
+
+```ceesafe
+@neverPanics
+public fn notify(borrow mut this, notices: borrow Channel<u64>, tag: u64)
+```
+
+Has `tag` sent to `notices`: once now, then whenever the program has printed something after a read found
+nothing, and when the terminal has ended. So a program with many terminals gives them one channel and a tag
+each, waits with the channel's `recv`, `recvTimeout` or `recvAsync`, and on a tag calls that terminal's
+`poll` until it gives `null` (or 0, the end). Other things the program waits for can send into the same
+channel. The runtime's thread waits while the channel is full, and the terminal's output with it: a channel
+with room for two notices of each terminal never makes one wait. A second call names another channel or tag
+from then on.
+Safety: the runtime takes its own count of the channel, and gives it back when another is named or the
+terminal is closed.
+
 ## struct VolumeSpace
 
 ```ceesafe
@@ -6146,6 +6449,18 @@ public fn isTerminal(stream: ConsoleStream) -> bool
 `Console.isTerminal(stream)` (ADR 0221 §2.3): whether the standard stream is a terminal a person types at or
 reads (`isatty`; on Windows a console, by `GetConsoleMode`, so `NUL` is not one). A pipe, a file or a closed
 stream is `false`.
+Safety: the runtime only asks the system.
+
+### HostServices.terminalSize
+
+```ceesafe
+@neverPanics
+public fn terminalSize(stream: ConsoleStream) -> TerminalSize?
+```
+
+`Console.terminalSize(stream)` (ADR 0468 §2.1): the columns and rows of the terminal the standard stream is,
+or `null` when the stream is no terminal or the terminal tells no size (0 by 0, as some pseudo-terminals
+give). It changes nothing. On Windows it is the console's window, not its buffer.
 Safety: the runtime only asks the system.
 
 ### HostServices.readLine
@@ -12488,8 +12803,9 @@ Where the device is, as `Locator` measured it (ADR 0463).
 ## enum LocateFor
 
 ```ceesafe
-public enum LocateFor {
+public enum LocateFor<region r> {
     App,
+    Sharing(StringView<r>, StringView<r>, StringView<r>),
 }
 ```
 
@@ -12507,7 +12823,8 @@ public struct Locator {
 Where the device is (§26.13, ADR 0463). iOS and macOS: CLLocationManager (the app's
 `NSLocationWhenInUseUsageDescription`, on macOS too); Android: LocationManager (`ACCESS_FINE_LOCATION` and
 `ACCESS_COARSE_LOCATION`, declared by the packer), without Google Play's services. Windows, Linux and FreeBSD:
-`Unsupported`. One at a time in a program; dropped, it stops.
+`Unsupported`. One at a time in a program; dropped, it stops. `next`, `stopped` and the drop may be on any one thread:
+a program that shares in the background reads it on one of its own, while no frame is drawn.
 
 ```
 var here = Locator.start(mut window, LocateFor.App)?;
@@ -12529,7 +12846,7 @@ public fn start(window: borrow mut Window, how: LocateFor) -> Result<Locator, Wi
 Asks the permission when it was not asked yet, and starts, giving a position a second at the most. `Resources`
 when the permission is refused or not declared, location is switched off for the device (`Permissions.state`
 tells which), or another locator runs.
-Safety: the runtime reads the window during the call only; the locator it gives is given back once (drop).
+Safety: the runtime reads the window and the texts during the call only; the locator it gives is given back once (drop).
 
 ### Locator.next
 
@@ -12540,8 +12857,18 @@ public fn next(borrow mut this) -> Result<Position?, WindowError>
 The newest position measured since the last call, or null when there is none; never one measured more than ten
 seconds before the start (ten minutes on Android with the approximate permission alone, for which the system
 measures no more often). It does not wait. `Resources` when there will be no more: the permission was taken back,
-or location switched off.
+or location switched off, or the user ended a sharing (`stopped`).
 Safety: the runtime writes four numbers.
+
+### Locator.stopped
+
+```ceesafe
+public fn stopped(borrow this) -> bool
+```
+
+Whether the user ended a sharing with the button in its notification (Android), once `next` has given
+`Resources`. The program drops the locator then.
+Safety: a plain call.
 
 ## struct AudioRecorder
 

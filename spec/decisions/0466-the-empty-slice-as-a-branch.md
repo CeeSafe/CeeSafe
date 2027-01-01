@@ -127,7 +127,8 @@ version is checked and never compiled or run; each instance computes its own ele
   one element or more. Write `borrow a[..]`.
 - `if (c) [] else "abc"`: a `StringView` is not written `[]`; write `""`.
 - `takes(if (c) [] else [])`: an argument's `if` is still checked with nothing expected (§1.2).
-- `[[], all]`: an array literal's first element gives its element type (§6, question 2).
+- `[[], all]`: an array literal's first element gives its element type (§6, question 2). Since ADR 0469 a `[]`
+  element waits for the first element that has a type, and `[[], all]` checks.
 
 ### 2.4 Why nothing that checks today changes
 
@@ -177,6 +178,7 @@ The recommendation was to build both parts as one change, and each question's re
 1. **Both parts together** (recommended): part 1 makes part 2's panic easy to reach, and part 2 alone is four lines.
 2. **`[[], all]`**, an array literal whose first element is `[]`, is N0259 for the same kind of reason (the first
    element gives the element type). It is left (recommended): nobody has reported it, and it is a rule of its own.
+   ADR 0469 is that rule: the owner picked the case on 2026-12-31 ("Empty list in a list").
 3. **`takes(if (c) [] else [])`** stays N0259 (recommended; alternative 2).
 4. **N0259's wording** is kept for a branch (recommended): "needs a `Slice<T>` or `SliceMut<T>` expected here" is
    still true where no branch gives one.

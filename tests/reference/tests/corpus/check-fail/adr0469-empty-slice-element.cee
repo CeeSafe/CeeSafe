@@ -1,0 +1,50 @@
+// What stays refused in an array literal with no expected element type (ADR 0469 §2.2 and §2.3): no element has a
+// type; the element that has one is no slice or no optional; two elements have different types; an `if` of only
+// `[]` is not written `[]`; and a list's integers are `i32`, which do not wait.
+fn allEmpty() -> usize {
+    let a = [[], []]; // error[N0259] // error[N0259]
+    return a.length;
+}
+
+fn allNull() -> usize {
+    let a = [null, null]; // error[N0260]
+    return a.length;
+}
+
+fn emptyAndNull() -> usize {
+    let a = [[], null]; // error[N0259]
+    return a.length;
+}
+
+fn withNumber() -> usize {
+    let a = [[], 1]; // error[N0259]
+    return a.length;
+}
+
+fn withArray() -> usize {
+    let data = [1, 2, 3];
+    let a = [[], data]; // error[N0259]
+    return a.length;
+}
+
+fn twoTypes(x: Slice<i32>, y: Slice<i64>) -> usize {
+    let a = [[], x, y]; // error[N0205]
+    return a.length;
+}
+
+fn nullWithPlain(x: i32) -> usize {
+    let a = [null, x]; // error[N0260]
+    return a.length;
+}
+
+fn ifFirst(c: bool, all: Slice<i32>) -> usize {
+    let a = [if (c) [] else [], all]; // error[N0259] // error[N0259]
+    return a.length;
+}
+
+fn numbers(big: i64) -> usize {
+    let n = [1, big]; // error[N0205]
+    return n.length;
+}
+
+fn main() {}

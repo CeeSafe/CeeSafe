@@ -86,6 +86,42 @@ extern "C" {
     @effects()
     @neverPanics
     fn ceesafe_host_terminal_size(stream: u32) -> i64;
+    // ADR 0470: a child in a terminal of its own. `start` makes the terminal and the child; the others are the
+    // terminal's other end (ceesafe_rt_terminal.c).
+    @effects(alloc)
+    @neverPanics
+    fn ceesafe_host_terminal_start(
+        arguments: *void,
+        count: u64,
+        environment: *void,
+        environmentKinds: *u8,
+        changes: u64,
+        clear: u32,
+        columns: u32,
+        rows: u32,
+        handle: *mut u64,
+        ends: *mut u64,
+    ) -> i64;
+    @effects(alloc)
+    fn ceesafe_terminal_child_open(ends: *u64, channel: *mut void, terminal: *mut u64) -> i64;
+    @effects(sleep)
+    @neverPanics
+    fn ceesafe_terminal_child_write(terminal: u64, bytes: *u8, length: u64) -> i64;
+    @effects()
+    @neverPanics
+    fn ceesafe_terminal_child_resize(terminal: u64, columns: u32, rows: u32) -> i64;
+    @effects()
+    @neverPanics
+    fn ceesafe_terminal_child_signal(terminal: u64, child: u64, kill: u32) -> i64;
+    @effects()
+    @neverPanics
+    fn ceesafe_terminal_child_notify(terminal: u64, notices: *mut void, tag: u64);
+    @effects()
+    @neverPanics
+    fn ceesafe_terminal_child_idle(terminal: u64);
+    @effects()
+    @neverPanics
+    fn ceesafe_terminal_child_close(terminal: u64, child: u64);
     @effects(sleep)
     @neverPanics
     fn ceesafe_host_console_flush() -> i64;
@@ -1307,6 +1343,374 @@ public struct RawTerminal {
     @neverPanics
     drop {
         unsafe { ceesafe_terminal_close(this.queue.handle()); }
+    }
+}
+
+/// A program that runs in a terminal of its own, and that terminal's other end (type-system.md §26.36, ADR 0470):
+/// what a terminal window, a multiplexer or an SSH server holds for each shell. The program's three streams are the
+/// terminal, so it sees what it would in a window: `Console.isTerminal` is true there, it is given a size and told of
+/// a new one, and what is typed is echoed, made into lines, and Ctrl+C is a signal, until the program sets the
+/// terminal otherwise (as `RawTerminal` does). `write` types; the four reads give what the program prints, as the
+/// terminal sends it: a line ends `\r\n`, and colours and the cursor are escape sequences. `poll` asks without
+/// waiting, `read` blocks a thread, `readTimeout` for a time at most, and `readAsync` parks a task.
+///
+/// The program's end and the terminal's are two things. `exited` and `wait` tell how the program ended. The reads
+/// give 0 once the terminal has ended and all it printed was read: on Unix that is when every process that had the
+/// terminal has closed it, which a program the first one left behind may do later; on Windows, when the program has
+/// ended.
+///
+/// A program with many terminals gives each the same channel with `notify`, and waits there.
+///
+/// Dropping it hangs up, as closing a window does, and closes the terminal; it does not wait for the program to end.
+/// Hosted only: `Err(IoError.Unsupported)` from `spawn` on Android, iOS and CosmoOS, on a Windows before 10 1809,
+/// and under `ceesafec run --interp`.
+@noncopy
+public struct ChildTerminal {
+    private queue: Channel<u64>;
+    /// The runtime's hold on the terminal's end.
+    private terminal: u64;
+    /// The runtime's hold on the child, as a `ChildProcess` has one.
+    private handle: u64;
+    private pid: u64;
+    /// The exit, once `exited` or `wait` has seen it: the system reports it once.
+    private ended: ChildExit?;
+    /// A word that was taken from the queue and not given whole yet: the bytes of it the last buffer had no room
+    /// for, or the end that came behind bytes. 0 if there is none.
+    private held: u64;
+    /// The terminal's end was given: every later read gives 0.
+    private closed: bool;
+    private cells: TerminalSize;
+
+    /// The word the runtime sends when the terminal has ended. Any other holds one to seven bytes: their count in
+    /// its top byte, the first byte in its lowest.
+    fn over() -> u64 => 0xFF00000000000000;
+
+    /// Starts `program`, found on `PATH` as `Process.spawn` finds it, with `arguments`, in a new terminal of `size`
+    /// (each side from 1 to 32767 cells). The terminal is the program's standard input, output and error, and on
+    /// Unix the program leads a session of its own whose controlling terminal it is, with every signal as a new
+    /// process has it. Its environment is this process's with the changes of `options`; the streams of `options`
+    /// are not used, and a `TERM` is the caller's to set. `Err(IoError.NotFound)` when there is no such program.
+    public fn spawn(
+        program: OsStringView,
+        arguments: borrow Vector<StringView>,
+        options: borrow ChildOptions,
+        size: TerminalSize,
+    ) -> Result<ChildTerminal, IoError> {
+        let texts = HostServices.programTexts(program, arguments)?;
+        return ChildTerminal.start(texts, options, size);
+    }
+
+    /// `spawn` with arguments that are OS strings.
+    public fn spawnOs(
+        program: OsStringView,
+        arguments: borrow Vector<OsStringView>,
+        options: borrow ChildOptions,
+        size: TerminalSize,
+    ) -> Result<ChildTerminal, IoError> {
+        let texts = HostServices.programTextsOs(program, arguments)?;
+        return ChildTerminal.start(texts, options, size);
+    }
+
+    /// Safety: the runtime reads the texts and the environment's texts and kinds during the first call only, and
+    /// writes the handle and the ends it gives; the second call takes the ends, also when it fails, and a count of
+    /// the channel, which it gives back when the terminal is closed: this value's drop.
+    fn start(
+        texts: Vector<HostServicesText>,
+        options: borrow ChildOptions,
+        size: TerminalSize,
+    ) -> Result<ChildTerminal, IoError> {
+        let environment = HostServices.environmentTexts(options)?;
+        let queue = match (Channel<u64>.create(1024)) {
+            Ok(q) => q,
+            Err(_) => { return Err(IoError.OutOfMemory); }
+        };
+        var handle: u64 = 0;
+        var ends = [0u64; 4];
+        let pid = unsafe { ceesafe_host_terminal_start(
+            texts.view().ptr as *void,
+            texts.length as u64,
+            environment.texts.view().ptr as *void,
+            environment.kinds.view().ptr,
+            environment.count,
+            environment.clear,
+            size.columns,
+            size.rows,
+            borrow mut handle as *mut u64,
+            borrow mut ends[0] as *mut u64,
+        ) };
+        if (pid < 0) {
+            return Err(HostServices.hostError(pid));
+        }
+        var terminal: u64 = 0;
+        let opened = unsafe { ceesafe_terminal_child_open(
+            borrow ends[0] as *u64,
+            queue.handle(),
+            borrow mut terminal as *mut u64,
+        ) };
+        if (opened < 0) {
+            // The runtime closed the terminal, which hangs the child up; the child is left to it, as a dropped
+            // ChildProcess is.
+            unsafe { ceesafe_host_child_forget(handle, 0); }
+            return Err(HostServices.hostError(opened));
+        }
+        return Ok(
+            ChildTerminal {
+                queue: queue,
+                terminal: terminal,
+                handle: handle,
+                pid: truncate<u64>(pid),
+                ended: null,
+                held: 0,
+                closed: false,
+                cells: ChildTerminal.within(size),
+            },
+        );
+    }
+
+    /// `size` with each side from 1 to 32767, as the terminal is given it.
+    fn within(size: TerminalSize) -> TerminalSize => TerminalSize {
+        columns: if (size.columns < 1) 1u32 else if (size.columns > 32767) 32767u32 else size.columns,
+        rows: if (size.rows < 1) 1u32 else if (size.rows > 32767) 32767u32 else size.rows,
+    };
+
+    /// The system's id of the program's process.
+    @neverPanics
+    public fn id(borrow this) -> u64 => this.pid;
+
+    /// Types `bytes`: the program reads them as keys, through the terminal. Enter is `\r`; Ctrl+C is the byte 3, which
+    /// the terminal makes a signal to the programs in front. It waits while the terminal's input is full: async
+    /// code calls it through `Async.blocking`. What is typed to a terminal that nothing has any more is lost, or an
+    /// `Err`, as the system has it.
+    /// Safety: the runtime reads at most the slice's length.
+    ///
+    /// Never panics: each step takes at most the bytes it is given, so `at` is at most the length.
+    @neverPanics(trusted)
+    public fn write(borrow mut this, bytes: Slice<u8>) -> Result<void, IoError> {
+        var at: usize = 0;
+        while (at < bytes.length) {
+            let rest = bytes[at..];
+            let n = unsafe { ceesafe_terminal_child_write(this.terminal, rest.ptr, rest.length as u64) };
+            if (n < 0) {
+                return Err(HostServices.hostError(n));
+            }
+            at += truncate<usize>(n);
+        }
+        return Ok();
+    }
+
+    /// What the program printed and nobody read yet, as much as `into` has room for: how many bytes, 0 once the
+    /// terminal has ended, or `null` at once if there is nothing now. It never waits, so async code may call it.
+    public fn poll(borrow mut this, into: SliceMut<u8>) -> usize? {
+        if (this.closed || into.length == 0) {
+            return Some(0);
+        }
+        let first = this.taken() ?? { return null; };
+        return Some(this.given(first, mut into));
+    }
+
+    /// Waits until the program has printed something, blocking the thread: how many bytes were written to the start
+    /// of `into`, or 0 once the terminal has ended. In async code use `readAsync` (N0295).
+    public fn read(borrow mut this, into: SliceMut<u8>) -> usize {
+        if (this.closed || into.length == 0) {
+            return 0;
+        }
+        let first = this.taken() ?? (this.queue.recv() ?? ChildTerminal.over());
+        return this.given(first, mut into);
+    }
+
+    /// As `read`, waiting `ms` milliseconds at most: `null` if nothing came in that time.
+    public fn readTimeout(borrow mut this, into: SliceMut<u8>, ms: u64) -> usize? {
+        if (this.closed || into.length == 0) {
+            return Some(0);
+        }
+        let first = match (this.taken()) {
+            Some(word) => word,
+            null => match (this.queue.recvTimeout(ms)) {
+                Ok(word) => word ?? ChildTerminal.over(),
+                Err(_) => { return null; }
+            },
+        };
+        return Some(this.given(first, mut into));
+    }
+
+    /// Waits as `read`, parking the task: other tasks run meanwhile. `Err(AsyncError.Cancelled)` if the task is
+    /// cancelled, at once and also when output waits; what the program printed is then still there for the next
+    /// read.
+    public async fn readAsync(borrow mut this, into: SliceMut<u8>) -> Result<usize, AsyncError> {
+        if (AsyncControl<u8>.isCancelled()) {
+            return Err(AsyncError.Cancelled);
+        }
+        if (this.closed || into.length == 0) {
+            return Ok(0);
+        }
+        let first = match (this.taken()) {
+            Some(word) => word,
+            null => (await this.queue.recvAsync()?) ?? ChildTerminal.over(),
+        };
+        return Ok(this.given(first, mut into));
+    }
+
+    /// The word held back, or the queue's next without waiting. When the queue is empty the runtime is told, so
+    /// that it sends a notice for what comes next (`notify`), and the queue is looked at once more: what came
+    /// before the runtime was told is found by that look.
+    /// Safety: the runtime only clears a flag of the terminal this value holds.
+    fn taken(borrow mut this) -> u64? {
+        if (this.held != 0) {
+            let word = this.held;
+            this.held = 0;
+            return Some(word);
+        }
+        match (this.queue.tryRecv()) {
+            Some(word) => { return Some(word); }
+            null => {}
+        }
+        unsafe { ceesafe_terminal_child_idle(this.terminal); }
+        return this.queue.tryRecv();
+    }
+
+    /// The bytes of `first` and of the words that wait behind it, as far as `into` has room: how many. What cannot
+    /// be given now is held for the next read. 0 only for the terminal's end, with nothing before it.
+    fn given(borrow mut this, first: u64, into: SliceMut<u8>) -> usize {
+        var count: usize = 0;
+        var word = first;
+        loop {
+            if (word == ChildTerminal.over()) {
+                if (count == 0) {
+                    this.closed = true;
+                } else {
+                    this.held = word;
+                }
+                break;
+            }
+            var bytes = word & 0x00FFFFFFFFFFFFFF;
+            var left = truncate<usize>(word >> 56);
+            while (left > 0 && count < into.length) {
+                into[count] = truncate<u8>(bytes & 0xFF);
+                bytes = bytes >> 8;
+                count += 1;
+                left -= 1;
+            }
+            if (left > 0) {
+                this.held = ((left as u64) << 56) | bytes;
+                break;
+            }
+            if (count == into.length) {
+                break;
+            }
+            word = this.queue.tryRecv() ?? { break; };
+        }
+        return count;
+    }
+
+    /// Gives the terminal a new size (each side from 1 to 32767 cells). The programs in front are told: SIGWINCH on
+    /// Unix, which a `RawTerminal` there gives as `TerminalInput.Resized`.
+    /// Safety: the runtime gives the terminal this value holds a size.
+    @neverPanics
+    public fn resize(borrow mut this, size: TerminalSize) -> Result<void, IoError> {
+        let cells = ChildTerminal.within(size);
+        let status = unsafe { ceesafe_terminal_child_resize(this.terminal, cells.columns, cells.rows) };
+        if (status < 0) {
+            return Err(HostServices.hostError(status));
+        }
+        this.cells = cells;
+        return Ok();
+    }
+
+    /// The size the terminal was last given, by `spawn` or `resize`.
+    @neverPanics
+    public fn size(borrow this) -> TerminalSize => this.cells;
+
+    /// How the program ended, if it has: at once, without waiting.
+    /// Safety: the handle is the one the runtime gave for this child, which this value alone holds.
+    @neverPanics
+    public fn exited(borrow mut this) -> Result<ChildExit?, IoError> {
+        if (this.ended.isSome()) {
+            return Ok(this.ended);
+        }
+        let status = unsafe { ceesafe_host_child_poll(this.handle, 0) };
+        return this.seen(status);
+    }
+
+    /// Waits for the program to end, blocking the thread. In async code, `exited` after `readAsync` gave 0, or on a
+    /// timer (N0295). A program that prints more than the terminal holds waits to be read, and does not end before.
+    /// Safety: as `exited`.
+    @neverPanics
+    public fn wait(borrow mut this) -> Result<ChildExit, IoError> {
+        match (this.ended) {
+            Some(exit) => { return Ok(exit); }
+            null => {}
+        }
+        let status = unsafe { ceesafe_host_child_wait(this.handle) };
+        return match (this.seen(status)?) {
+            Some(exit) => Ok(exit),
+            null => Err(IoError.Other(0)),
+        };
+    }
+
+    /// What the runtime's poll said: nothing yet, an exit (kept), or an error.
+    fn seen(borrow mut this, status: i64) -> Result<ChildExit?, IoError> {
+        if (status < 0) {
+            return Err(HostServices.hostError(status));
+        }
+        if (status == 0) {
+            return Ok(null);
+        }
+        let bits = truncate<u64>(status);
+        let value = truncate<i32>(bits & 0xFFFFFFFF);
+        let exit = if ((bits >> 32) == 2) ChildExit.Signal(value) else ChildExit.Status(value);
+        this.ended = Some(exit);
+        return Ok(this.ended);
+    }
+
+    /// The child's handle for a signal: 0 once its exit was seen, so that an id the system has given to another
+    /// process is never signalled.
+    fn signalled(borrow this) -> u64 => if (this.ended.isSome()) 0u64 else this.handle;
+
+    /// Hangs up, as closing a terminal's window does. Unix: SIGHUP to the program's process group and to the group
+    /// in front of the terminal, which a program may catch or ignore; the terminal stays, and what they still
+    /// print can be read. Windows: the console is closed, which tells what is attached to it to end, and ends the
+    /// terminal.
+    /// Safety: the runtime signals only the groups of the terminal this value holds.
+    @neverPanics
+    public fn hangUp(borrow this) -> Result<void, IoError> {
+        let status = unsafe { ceesafe_terminal_child_signal(this.terminal, this.signalled(), 0) };
+        return if (status < 0) Err(HostServices.hostError(status)) else Ok();
+    }
+
+    /// Ends the program at once, and on Unix the group in front of the terminal with it: SIGKILL;
+    /// `TerminateProcess`, and the console is closed.
+    /// Safety: as `hangUp`.
+    @neverPanics
+    public fn kill(borrow this) -> Result<void, IoError> {
+        let status = unsafe { ceesafe_terminal_child_signal(this.terminal, this.signalled(), 1) };
+        return if (status < 0) Err(HostServices.hostError(status)) else Ok();
+    }
+
+    /// Has `tag` sent to `notices`: once now, then whenever the program has printed something after a read found
+    /// nothing, and when the terminal has ended. So a program with many terminals gives them one channel and a tag
+    /// each, waits with the channel's `recv`, `recvTimeout` or `recvAsync`, and on a tag calls that terminal's
+    /// `poll` until it gives `null` (or 0, the end). Other things the program waits for can send into the same
+    /// channel. The runtime's thread waits while the channel is full, and the terminal's output with it: a channel
+    /// with room for two notices of each terminal never makes one wait. A second call names another channel or tag
+    /// from then on.
+    /// Safety: the runtime takes its own count of the channel, and gives it back when another is named or the
+    /// terminal is closed.
+    @neverPanics
+    public fn notify(borrow mut this, notices: borrow Channel<u64>, tag: u64) {
+        unsafe { ceesafe_terminal_child_notify(this.terminal, notices.handle(), tag); }
+    }
+
+    /// Hangs up as `hangUp` does, closes the terminal and ends the runtime's thread; what the program printed and
+    /// nobody read is dropped. It does not wait for the program: one that still runs goes on without a terminal, and
+    /// the runtime forgets it when it has ended, as a dropped `ChildProcess`.
+    /// Safety: the terminal and the handle are the ones the runtime gave, which this value alone holds and does not
+    /// use after this.
+    @neverPanics
+    drop {
+        unsafe {
+            ceesafe_terminal_child_close(this.terminal, this.signalled());
+            ceesafe_host_child_forget(this.handle, if (this.ended.isSome()) 1u32 else 0u32);
+        }
     }
 }
 

@@ -25,6 +25,8 @@ import trust_count  # noqa: E402  (its reading of CeeSafe text)
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 EXEMPT = {
     "ceesafe_hook_block": "stops for a host's allocator that breaks its contract, which §32.6 leaves out (ADR 0088)",
+    "cee_terminal_child": "runs in the forked child only, before execve: its _exit ends that child, which is not "
+                          "the program yet, and never the process that called (ADR 0470 §7)",
 }
 # A host's allocator, set before the program starts: called through a pointer, and by its contract it does not call back.
 HOST_ALLOCATOR = {"ceesafe_platform_alloc", "ceesafe_platform_alloc_zeroed", "ceesafe_platform_realloc",

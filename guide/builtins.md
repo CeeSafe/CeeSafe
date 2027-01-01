@@ -140,6 +140,56 @@ fn main() {
 no terminal: reading lines instead
 ```
 
+## A program in a terminal of its own: `ChildTerminal`
+
+A terminal window, a multiplexer or an SSH server starts each shell in a terminal that it holds the other end of.
+`ChildTerminal.spawn` does that: the program it starts sees a terminal, and the value types to it and reads what it
+prints.
+
+| Expression | Result |
+|---|---|
+| `ChildTerminal.spawn(program, arguments, options, size)` | `Result<ChildTerminal, IoError>`: `program` runs in a new terminal of `size`, found on `PATH` as by `Process.spawn`; `Unsupported` where there are no such terminals (and in the interpreter) |
+| `t.write(bytes)` | `Result<void, IoError>`: the bytes are typed; Enter is `\r` |
+| `t.read(mut buffer)` | `usize`: how many bytes the program printed, waiting for some; 0 once the terminal has ended |
+| `t.readTimeout(mut buffer, ms)`, `t.poll(mut buffer)` | `usize?`: `null` when nothing came within `ms` milliseconds, or is there now |
+| `await t.readAsync(mut buffer)` | `Result<usize, AsyncError>`, for a task |
+| `t.resize(size)`, `t.size()` | a new size for the terminal, which the program is told of; the size last given |
+| `t.exited()`, `t.wait()` | `Result<ChildExit?, IoError>` at once, `Result<ChildExit, IoError>` waiting: how the program ended |
+| `t.hangUp()`, `t.kill()` | as closing the terminal's window; ending the program at once |
+| `t.notify(notices, tag)` | `tag` is sent to the `Channel<u64>` whenever the terminal has something to read, and at its end |
+
+What is read is what a terminal shows: a line ends `\r\n`, what was typed is echoed, and colours are escape
+sequences. A program with many terminals gives each the same channel and its own tag with `notify`, waits on the
+channel, and on a tag calls that terminal's `poll` until it gives `null`. Dropping the value hangs up and closes the
+terminal.
+
+```ceesafe
+fn main() {
+    var arguments = Vector<StringView>.create();
+    arguments.push("-c")!;
+    arguments.push("read name; echo hello, $name")!;
+    let size = TerminalSize { columns: 80, rows: 24 };
+    let Ok(started) = ChildTerminal.spawn("sh", arguments, ChildOptions.inherit(), size) else {
+        Console.writeLine("no terminals here: the interpreter starts no program");
+        return;
+    };
+    var terminal = started;
+    terminal.write("world\r".bytes())!;
+    var shown = [0u8; 256];
+    loop {
+        let n = terminal.read(mut shown[..]);
+        if (n == 0) { break; }
+        Console.writeBytes(shown[..n]);
+    }
+}
+```
+
+```text
+no terminals here: the interpreter starts no program
+```
+
+Built, the program prints `world` (the terminal's echo of what was typed) and `hello, world`.
+
 ## `Process` and program arguments
 
 | Function | Type |

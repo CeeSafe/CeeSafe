@@ -230,6 +230,23 @@ fn main() {
     Console.writeLine(keep[0]);
 }
 '''),
+    ("a closure called twice that stores a loan of what it changes", "ADR 0464 §10, the second review of 2027-01-01",
+     '''// NOT from this change (bin/old accepts it too): twice-view without the bystander `into`.
+struct Two<region r> { a: borrow mut(r) Vector<StringView<r>>; b: StringView<r>; }
+fn join(t: Two) { t.a.push(t.b)!; }
+fn local() -> String => String.from("a local text, long enough to be on the heap")!;
+fn main() {
+    var s = local();
+    var keep = Vector<StringView>.create();
+    let f = () => {
+        s.append(" and more, and more, and more, and more, and more, and more, and more")!;
+        join(Two { a: borrow mut keep, b: s.view() });
+    };
+    f();
+    f();
+    Console.writeLine(keep[0]);
+}
+'''),
     ("an async move closure's own storage lent into a local of the function that makes it", "ADR 0464 §10, the review of 2027-01-01",
      '''struct Two<region r> { a: borrow mut(r) Vector<StringView<r>>; b: StringView<r>; }
 fn join(t: Two) { t.a.push(t.b)!; }

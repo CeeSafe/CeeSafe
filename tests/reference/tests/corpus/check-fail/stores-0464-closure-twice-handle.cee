@@ -1,0 +1,23 @@
+// ADR 0464, the second review of 2027-01-01: A closure called twice stores the same `borrow mut` twice: two mutable references to one String live at once.
+// No bystander is needed here: bin/old refuses it for a store of `p` into what `p` refers to, which is not made.
+struct Pair<region r> { a: (borrow mut(r) String)?; b: (borrow mut(r) String)?; }
+struct Put<region r> { p: borrow mut(r) Pair<r>; s: borrow mut(r) String; }
+fn put(t: Put) {
+    t.p.b = replace(mut t.p.a, null);
+    t.p.a = Some(t.s);
+}
+fn twice<region r>(p: borrow mut Pair<r>, s: borrow mut(r) String) {
+    let f = () => { put(Put { p: p, s: s }); }; // error[N0272]
+    f();
+    f();
+}
+fn main() {
+    var s = String.from("a text that is long enough to be on the heap")!;
+    var p = Pair { a: null, b: null };
+    twice(mut p, mut s);
+    let a = replace(mut p.a, null)!;
+    let b = replace(mut p.b, null)!;
+    let v = a.view();
+    b.append(" and more, and more, and more, and more, and more, and more, and more")!;
+    Console.writeLine(v);
+}

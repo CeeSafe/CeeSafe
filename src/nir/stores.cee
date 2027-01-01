@@ -169,19 +169,7 @@ struct StoreBody {
     through: Vector<bool>; // by parameter: does it hold a handle that a loan can be stored through (reachesStore)?
     plain: Vector<bool>;   // by parameter: isPlain; of another, no handle is taken as one that does not lend its holder
     changed: bool;
-    types: Vector<u32>; // by parameter: its type
-    // A closure's body looked at with each capture a parameter of its own (captureEffects), after its own parameters; else none.
-    captureBase: u32;
-    captureFields: Vector<u32>; // by capture: its field in the environment
-    pairs: Vector<u64>;         // with captureBase: the effects, as storeEffect
 }
-
-/// The type of parameter `p` of the body, a capture's too.
-fn bodyParameterType(b: borrow StoreBody, p: u32) -> u32 => b.types[p as usize];
-
-/// Where the value of a capture is held, as a local's is.
-fn captureSlot(b: borrow StoreBody, capture: u32) -> u32 =>
-    b.localCount + b.parameterCount * memoryKinds() + capture;
 
 fn parameterAtom(p: u32, kind: u32) -> u32 => p * storeKinds() + kind;
 fn localAtom(b: borrow StoreBody, local: u32, mutable: bool) -> u32 =>
@@ -671,7 +659,7 @@ fn keepFitting(
             // A region gives mutable references to what is in it through a shared one to itself.
             let region = kind == storeOuterShared() && isLentRegion(
                 c,
-                bodyParameterType(b, atom / storeKinds()),
+                n.functions[b.function as usize].locals[(atom / storeKinds()) as usize].typ,
             );
             if (isInRegion(b, atom) && (!c.regionsPlain || reachesBytes(c, n, b, atom)?)) {
                 // As for a local, whatever the types: a region was made over it.
@@ -719,7 +707,7 @@ fn keepFitting(
 /// Can a region have been made over what the parameter's atom refers to?
 fn reachesBytes(c: borrow Checker, n: borrow NirProgram, b: borrow StoreBody, atom: u32) -> Result<bool, AllocError> {
     let kind = atom % storeKinds();
-    let typ = bodyParameterType(b, atom / storeKinds());
+    let typ = n.functions[b.function as usize].locals[(atom / storeKinds()) as usize].typ;
     if (kind == storeOuter() || kind == storeOuterShared()) {
         return Ok(holdsBytes(c, referredType(c, typ)));
     }
@@ -756,7 +744,7 @@ fn viewFits(
     atom: u32,
 ) -> Result<bool, AllocError> {
     let kind = atom % storeKinds();
-    let from = bodyParameterType(b, atom / storeKinds());
+    let from = n.functions[b.function as usize].locals[(atom / storeKinds()) as usize].typ;
     if (kind == storeOuterShared()) {
         return loanFits(c, typ, referredType(c, from), false);
     }
@@ -777,9 +765,9 @@ fn lendsNow(
     values: borrow AtomSet,
     v: u32,
 ) -> bool {
-    let from = if (isParameterAtom(b, v)) bodyParameterType(b, v / storeKinds())
-        else n.functions[b.function as usize].locals[atomLocal(b, v) as usize].typ;
-    return s.lending && (values.has(v) || !c.regionsPlain || !isPlain(c, from));
+    let from = if (isParameterAtom(b, v)) v / storeKinds() else atomLocal(b, v);
+    return s.lending &&
+        (values.has(v) || !c.regionsPlain || !isPlain(c, n.functions[b.function as usize].locals[from as usize].typ));
 }
 
 /// The type that a store into a parameter of type `typ` goes into: what its own reference refers to.
@@ -796,7 +784,7 @@ fn keptIn(
     to: u32,
     atom: u32,
 ) -> Result<bool, AllocError> {
-    let into = storedIn(c, bodyParameterType(b, to));
+    let into = storedIn(c, n.functions[b.function as usize].locals[to as usize].typ);
     var seen = Vector<u32>.create();
     if (!isParameterAtom(b, atom)) {
         let from = n.functions[b.function as usize].locals[atomLocal(b, atom) as usize].typ;
@@ -809,7 +797,7 @@ fn keptIn(
         return Ok(true);
     }
     let kind = atom % storeKinds();
-    let from = bodyParameterType(b, atom / storeKinds());
+    let from = n.functions[b.function as usize].locals[(atom / storeKinds()) as usize].typ;
     if (kind == storeOuterShared()) {
         return couldKeep(c, into, referredType(c, from), false, mut seen);
     }
@@ -948,7 +936,6 @@ fn couldKeep(
 struct PlaceFound {
     own: bool;
     local: u32;
-    slot: u32;    // with `own`: where the value is held: the local, or a capture's slot (captureSlot)
     shared: bool; // the last reference on the way is a shared one: a view through it does not need what holds that reference
     atoms: AtomSet;
     typ: u32;
@@ -961,53 +948,18 @@ fn findPlace(
     b: borrow StoreBody,
     place: u32,
 ) -> Result<PlaceFound, AllocError> {
-    return findPlaceOf(c, n, s, b, place, false);
-}
-
-/// In a closure's body looked at by captures (captureEffects) a capture is a parameter of its own. `storage`: the place is borrowed
-/// or written, and a borrow of the capture itself, or a write to it, is of the environment's storage: there it is not, and the
-/// effect is one through the environment as a whole. Through a reference that the capture holds, it is.
-fn findPlaceOf(
-    c: borrow Checker,
-    n: borrow NirProgram,
-    s: borrow mut Stores,
-    b: borrow StoreBody,
-    place: u32,
-    storage: bool,
-) -> Result<PlaceFound, AllocError> {
     let p = n.places[place as usize];
     var typ = n.functions[b.function as usize].locals[p.local as usize].typ;
     var own = true;
     var shared = false;
     var atoms = AtomSet.create();
-    var slot = p.local;
-    var first: u32 = 0;
-    var capture = capturePlaced(n, b, p);
-    if (capture != none() && storage) {
-        var through = false;
-        // Of a reference only: what an owner (a box, a vector, a string) refers to is the environment's own storage.
-        var at = bodyParameterType(b, b.captureBase + capture);
-        for (k in 2..p.projections.count) {
-            let step = n.projections[(p.projections.start + k) as usize];
-            through = through || (isDerefProjectionN(step) && c.types.is(at, TypeKind.Reference));
-            at = applyNirProjection(c, at, step);
-        }
-        if (!through) {
-            capture = none();
-        }
-    }
-    if (capture != none()) {
-        typ = bodyParameterType(b, b.captureBase + capture);
-        slot = captureSlot(b, capture);
-        first = 2;
-    }
-    for (k in first..p.projections.count) {
+    for (k in 0..p.projections.count) {
         let projection = n.projections[(p.projections.start + k) as usize];
         if (isDerefProjectionN(projection)) {
             if (c.types.is(typ, TypeKind.Reference)) {
                 var next = AtomSet.create();
                 if (own) {
-                    next.addAll(b.held[slot as usize])?;
+                    next.addAll(b.held[p.local as usize])?;
                     own = false;
                 } else {
                     addContents(b, atoms, mut next)?;
@@ -1021,25 +973,7 @@ fn findPlaceOf(
         }
         typ = applyNirProjection(c, typ, projection);
     }
-    return Ok(PlaceFound { own: own, local: p.local, slot: slot, shared: shared, atoms: atoms, typ: typ });
-}
-
-/// In a closure's body looked at by captures: the capture that the place `(*env).capture…` lies under, else none.
-fn capturePlaced(n: borrow NirProgram, b: borrow StoreBody, p: NirPlace) -> u32 {
-    if (b.captureBase == none() || p.local != 0 || p.projections.count < 2 ||
-        !isDerefProjectionN(n.projections[p.projections.start as usize])) {
-        return none();
-    }
-    let second = n.projections[(p.projections.start + 1) as usize];
-    if (!isFieldProjectionN(second)) {
-        return none();
-    }
-    for (k in 0..b.captureFields.length) {
-        if (b.captureFields[k] == second.field) {
-            return truncate<u32>(k);
-        }
-    }
-    return none();
+    return Ok(PlaceFound { own: own, local: p.local, shared: shared, atoms: atoms, typ: typ });
 }
 
 /// What the value at a place holds.
@@ -1056,7 +990,7 @@ fn placeValue(
         return Ok(out);
     }
     if (found.own) {
-        out.addAll(b.held[found.slot as usize])?;
+        out.addAll(b.held[found.local as usize])?;
     } else {
         // A `borrow mut` that is read through a reference is a reborrow: what holds it leads to it still. Only what is copied,
         // or exchanged for something else, is taken.
@@ -1090,7 +1024,7 @@ fn borrowOf(
     place: u32,
     mutable: bool,
 ) -> Result<AtomSet, AllocError> {
-    let found = findPlaceOf(c, n, s, b, place, true)?;
+    let found = findPlace(c, n, s, b, place)?;
     var out = AtomSet.create();
     if (found.own) {
         out.add(localAtom(b, found.local, mutable))?;
@@ -1155,7 +1089,7 @@ fn storeInto(
             }
             let to = atom / storeKinds();
             let outer = kind == storeOuter() || kind == storeOuterShared();
-            if (outer && !refersToHolder(c, bodyParameterType(b, to))) {
+            if (outer && !refersToHolder(c, n.functions[b.function as usize].locals[to as usize].typ)) {
                 continue;
             }
             if (!outer && !b.through[to as usize]) {
@@ -1172,8 +1106,7 @@ fn storeInto(
                 if (isParameterAtom(b, v)) {
                     let own = v / storeKinds() == to && outer;
                     let what = v % storeKinds();
-                    // Not so of the environment where its captures are told apart: what was in one goes into another.
-                    if (own && (b.captureBase == none() || to != 0) && (what == storeViews() || isHandleKind(what))) {
+                    if (own && (what == storeViews() || isHandleKind(what))) {
                         continue; // it was there already
                     }
                     let target = if (outer) storeOuter() else storeHandles();
@@ -1303,13 +1236,6 @@ fn noteEffect(
     b: borrow mut StoreBody,
     effect: u64,
 ) -> Result<void, AllocError> {
-    if (b.captureBase != none()) {
-        if (!containsU64(b.pairs, effect)) {
-            b.pairs.push(effect)?;
-            b.changed = true;
-        }
-        return Ok();
-    }
     let function = n.functions[b.function as usize].source as usize;
     if (!containsU64(s.summaries[function], effect)) {
         s.summaries[function].push(effect)?;
@@ -1329,11 +1255,11 @@ fn storeAt(
     place: u32,
     values: borrow AtomSet,
 ) -> Result<void, AllocError> {
-    let found = findPlaceOf(c, n, s, b, place, true)?;
+    let found = findPlace(c, n, s, b, place)?;
     if (!found.own) {
         return storeInto(c, n, s, b, found.atoms, values, none());
     }
-    if (b.held[found.slot as usize].addAll(values)?) {
+    if (b.held[found.local as usize].addAll(values)?) {
         b.changed = true;
     }
     return Ok();
@@ -1359,7 +1285,7 @@ fn isHandleAtom(c: borrow Checker, n: borrow NirProgram, b: borrow StoreBody, at
     if (isParameterAtom(b, atom)) {
         let kind = atom % storeKinds();
         if (kind == storeOuterShared()) {
-            let typ = bodyParameterType(b, atom / storeKinds());
+            let typ = n.functions[b.function as usize].locals[(atom / storeKinds()) as usize].typ;
             let pointee = c.types.info(typ).pointee;
             return if (pointee == none()) Ok(false) else refersToChange(c, typ);
         }
@@ -1627,41 +1553,16 @@ fn applySummary(
     values: borrow Vector<AtomSet>,
     onlySelf: bool,
 ) -> Result<AtomSet, AllocError> {
-    var types = Vector<u32>.create();
-    for (p in 0..c.hir.functions[callee as usize].parameters.length) {
-        types.push(storeParameterType(c, callee, truncate<u32>(p)))?;
-    }
-    var effects = Vector<u64>.create();
-    for (e in s.summaries[callee as usize].view()) {
-        effects.push(e)?;
-    }
-    return applyEffects(c, n, s, b, callee, effects, types, values, onlySelf, true);
-}
-
-/// applySummary, of the given effects and the types of the parameters they name. `sources`: CallStore.source is the parameter
-/// the store comes from, which an argument of the call is; else it is any.
-fn applyEffects(
-    c: borrow Checker,
-    n: borrow NirProgram,
-    s: borrow mut Stores,
-    b: borrow mut StoreBody,
-    callee: u32,
-    effects: borrow Vector<u64>,
-    types: borrow Vector<u32>,
-    values: borrow Vector<AtomSet>,
-    onlySelf: bool,
-    sources: bool,
-) -> Result<AtomSet, AllocError> {
     var result = AtomSet.create();
-    for (k in 0..effects.length) {
-        let effect = effects[k];
+    for (k in 0..s.summaries[callee as usize].length) {
+        let effect = s.summaries[callee as usize][k];
         let from = effectFrom(effect);
         let to = effectTo(effect);
         if (from as usize >= values.length || (onlySelf && to != from)) {
             continue;
         }
         if (effectInto(effect) != storeResult() && !(effectKind(effect) == storeViews())) {
-            s.kept = types[to as usize];
+            s.kept = storeParameterType(c, callee, to);
             s.keptOuter = effectInto(effect) == storeOuter();
             s.keptHandle = isHandleKind(effectKind(effect));
         }
@@ -1671,7 +1572,7 @@ fn applyEffects(
             s,
             b,
             values[from as usize],
-            types[from as usize],
+            storeParameterType(c, callee, from),
             false,
             effectKind(effect),
             false,
@@ -1691,16 +1592,19 @@ fn applyEffects(
             s,
             b,
             values[to as usize],
-            types[to as usize],
+            storeParameterType(c, callee, to),
             false,
             effectInto(effect),
             true,
         )?;
         s.regions = none();
         // What the signature says, the borrow checker applies already (§25.6).
-        let said = sources && effectInto(effect) == storeOuter() && effectIsDeclared(c, callee, effect);
+        let said = effectInto(effect) == storeOuter() && effectIsDeclared(c, callee, effect);
         s.lending = lendsHolder(effectKind(effect));
-        s.source = if (sources && isPlain(c, types[from as usize]) && isPlain(c, types[to as usize])) from else none();
+        s.source = if (isPlain(
+            c,
+            storeParameterType(c, callee, from),
+        ) && isPlain(c, storeParameterType(c, callee, to))) from else none();
         storeInto(c, n, s, b, target, what, if (said) none() else callee)?;
         s.source = none();
         s.lending = false;
@@ -1815,129 +1719,6 @@ fn applySelf(
         s.lending = false;
     }
     return Ok();
-}
-
-/// A closure where it is made (the local `local`, from the aggregate `value`): what its body does with its captures. Its summary
-/// has the environment as one parameter, so a store of one capture through another would go through every capture that can
-/// hold it. Looked at by captures (captureEffects), a store between two captures goes between those two, as ADR 0210 has it; an
-/// effect through the environment as a whole, or where the body is not here, is applied as the summary says.
-fn applyMade(
-    c: borrow Checker,
-    n: borrow NirProgram,
-    s: borrow mut Stores,
-    b: borrow mut StoreBody,
-    made: u32,
-    value: u32,
-    local: u32,
-) -> Result<void, AllocError> {
-    var whole = AtomSet.create();
-    whole.addAll(b.held[local as usize])?;
-    var any = false;
-    for (e in s.summaries[made as usize].view()) {
-        any = any || (isIntoHandles(e) && effectTo(e) == 0 && effectFrom(e) == 0);
-    }
-    let environment = closureEnvironmentStruct(c, made);
-    let body = if ((made as usize) < s.nirOf.length) s.nirOf[made as usize] else none();
-    let fields = match (n.rvalues[value as usize]) {
-        NirRvalue.Aggregate(operands) => operands,
-        _ => { return applySelf(c, n, s, b, made, whole, true, local); }
-    };
-    if (!any || environment == none() || body == none() || body == b.function ||
-        fields.count as usize != c.types.structs[environment as usize].fields.length || ownsCapture(c, environment)) {
-        return applySelf(c, n, s, b, made, whole, true, local);
-    }
-    noteRead(s, made)?;
-    let looked = captureEffects(c, n, s, body, environment)?;
-    let base = n.functions[body as usize].parameterCount;
-    for (e in looked.pairs.view()) {
-        let to = effectTo(e);
-        let from = effectFrom(e);
-        if (effectInto(e) != storeResult() && (to == 0 || from == 0) && (to == 0 || to >= base) &&
-            (from == 0 || from >= base)) {
-            return applySelf(c, n, s, b, made, whole, true, local); // through the environment as a whole
-        }
-    }
-    var values = Vector<AtomSet>.create();
-    var types = Vector<u32>.create();
-    for (k in 0..base) {
-        values.push(AtomSet.create())?;
-        types.push(looked.types[k as usize])?;
-    }
-    for (k in 1..fields.count) {
-        values.push(operandValue(c, n, s, b, n.at(fields, k))?)?;
-        types.push(looked.types[(base + k - 1) as usize])?;
-    }
-    var between = Vector<u64>.create();
-    for (e in looked.pairs.view()) {
-        if (effectInto(e) != storeResult() && effectTo(e) >= base && effectFrom(e) >= base) {
-            between.push(e)?;
-        }
-    }
-    applyEffects(c, n, s, b, made, between, types, values, false, false)?;
-    return Ok();
-}
-
-/// Does the closure own a capture: is one not a reference or a view? Then its captures are not told apart: what it owns is the
-/// environment's own storage, which a view of it, or a store into it, reaches as the environment's (the review of 2027-01-01).
-fn ownsCapture(c: borrow Checker, environment: u32) -> bool {
-    for (k in 1..c.types.structs[environment as usize].fields.length) {
-        let field = c.types.structs[environment as usize].fields[k];
-        if (!c.types.is(c.types.fields[field as usize].typ, TypeKind.Reference)) {
-            return true;
-        }
-    }
-    return false;
-}
-
-/// The struct of a closure's environment, or none.
-fn closureEnvironmentStruct(c: borrow Checker, closure: u32) -> u32 {
-    let environment = c.hir.functions[closure as usize].closureEnvironment;
-    if (environment == none()) {
-        return none();
-    }
-    let definition = c.types.info(environment).structDef;
-    return if (definition == none() || !c.types.structs[definition as usize].isClosureEnvironment) none()
-        else definition;
-}
-
-/// A closure's body looked at with each capture a parameter of its own (runBody). What it finds stays in the body it gives: the
-/// stores it would report, and the state of the body that is being looked at, are as they were.
-fn captureEffects(
-    c: borrow Checker,
-    n: borrow NirProgram,
-    s: borrow mut Stores,
-    body: u32,
-    environment: u32,
-) -> Result<StoreBody, AllocError> {
-    let calls = s.calls.length;
-    let escapes = s.escapes.length;
-    let values = s.values.length;
-    let statement = s.statement;
-    let ended = s.ended;
-    let regions = s.regions;
-    let source = s.source;
-    let lending = s.lending;
-    let kept = s.kept;
-    let keptOuter = s.keptOuter;
-    let keptHandle = s.keptHandle;
-    s.regions = none();
-    s.source = none();
-    s.lending = false;
-    s.kept = none();
-    s.ended = none();
-    let looked = runBody(c, n, s, body, environment)?;
-    s.calls.truncate(calls);
-    s.escapes.truncate(escapes);
-    s.values.truncate(values);
-    s.statement = statement;
-    s.ended = ended;
-    s.regions = regions;
-    s.source = source;
-    s.lending = lending;
-    s.kept = kept;
-    s.keptOuter = keptOuter;
-    s.keptHandle = keptHandle;
-    return Ok(looked);
 }
 
 /// dropsOf, once for a type.
@@ -2139,7 +1920,9 @@ fn storesOfStatement(
                 _ => none(),
             };
             if (made != none() && n.places[target as usize].projections.count == 0) {
-                applyMade(c, n, s, b, made, value, local)?;
+                var held = AtomSet.create();
+                held.addAll(b.held[local as usize])?;
+                applySelf(c, n, s, b, made, held, true, local)?;
             }
         }
         NirStatement.Eval(value) => { rvalueAtoms(c, n, s, b, value)?; }
@@ -2175,35 +1958,8 @@ fn storesOfFunction(
     s.turn += 1;
     s.ranAt[function as usize] = s.turn;
     s.reader = function;
-    runBody(c, n, s, function, none())?;
-    return Ok(s.summaries[source].length > before);
-}
-
-/// Looks at a body until nothing changes. `environment`, for a closure looked at by captures (captureEffects): the struct of its
-/// environment, whose captures are parameters after its own; else none. So looked at, the effects are kept in `pairs`.
-fn runBody(
-    c: borrow Checker,
-    n: borrow NirProgram,
-    s: borrow mut Stores,
-    function: u32,
-    environment: u32,
-) -> Result<StoreBody, AllocError> {
     let localCount = truncate<u32>(n.functions[function as usize].locals.length);
-    let ownCount = n.functions[function as usize].parameterCount;
-    var types = Vector<u32>.create();
-    for (p in 0..ownCount) {
-        types.push(n.functions[function as usize].locals[p as usize].typ)?;
-    }
-    var fields = Vector<u32>.create();
-    if (environment != none()) {
-        // Field 0 is the closure's function; the captures follow (captureOfPlace, borrow.cee).
-        for (k in 1..c.types.structs[environment as usize].fields.length) {
-            let field = c.types.structs[environment as usize].fields[k];
-            fields.push(field)?;
-            types.push(c.types.fields[field as usize].typ)?;
-        }
-    }
-    let parameterCount = truncate<u32>(types.length);
+    let parameterCount = n.functions[function as usize].parameterCount;
     var b = StoreBody {
         function: function,
         parameterCount: parameterCount,
@@ -2213,38 +1969,32 @@ fn runBody(
         through: Vector<bool>.create(),
         plain: Vector<bool>.create(),
         changed: true,
-        types: types,
-        captureBase: if (environment == none()) none() else ownCount,
-        captureFields: fields,
-        pairs: Vector<u64>.create(),
     };
     for (k in 0..localCount) {
         if (holdsRegion(c, n.functions[function as usize].locals[k as usize].typ)) {
             b.regions.push(k)?;
         }
     }
-    for (k in 0..(localCount + parameterCount * memoryKinds() + truncate<u32>(b.captureFields.length))) {
+    for (k in 0..(localCount + parameterCount * memoryKinds())) {
         b.held.push(AtomSet.create())?;
     }
     for (p in 0..parameterCount) {
-        let typ = bodyParameterType(b, p);
-        // A capture is taken by the stricter rules: those that accept more are for what a caller passes (isPlain).
-        b.plain.push(p < ownCount && isPlain(c, typ))?;
-        let slot = if (p < ownCount) p else captureSlot(b, p - ownCount);
+        let typ = n.functions[function as usize].locals[p as usize].typ;
+        b.plain.push(isPlain(c, typ))?;
         if (!mayHoldLoans(c, typ) && !isLentRegion(c, typ)) {
             b.through.push(false)?;
             continue;
         }
         if (hasOwnLoan(c, typ)) {
             let kind = if (c.types.info(typ).mutableReference) storeOuter() else storeOuterShared();
-            b.held[slot as usize].add(parameterAtom(p, kind))?;
+            b.held[p as usize].add(parameterAtom(p, kind))?;
         } else {
             let kinds = heldKinds(c, s, typ)?;
             if ((kinds & 2) != 0) {
-                b.held[slot as usize].add(parameterAtom(p, storeViews()))?;
+                b.held[p as usize].add(parameterAtom(p, storeViews()))?;
             }
             if ((kinds & 4) != 0) {
-                b.held[slot as usize].add(parameterAtom(p, if (b.plain[p as usize]) storeTaken() else storeHandles()))?;
+                b.held[p as usize].add(parameterAtom(p, if (b.plain[p as usize]) storeTaken() else storeHandles()))?;
             }
         }
         var seen = Vector<u32>.create();
@@ -2305,7 +2055,7 @@ fn runBody(
             }
         }
     }
-    return Ok(b);
+    return Ok(s.summaries[source].length > before);
 }
 
 fn isLentRegion(c: borrow Checker, typ: u32) -> bool =>

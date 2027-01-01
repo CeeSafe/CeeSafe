@@ -1,13 +1,12 @@
 // A closure that stores through one capture is a store of the captures its body stores there, not of every other
 // capture (type-system.md §36.2, ADR 0210): `dispatch` may store its receiver into the context (they share `S`), and
 // the closure also counts in `out`, or passes `out` on, without storing anything in or from it. Both were N0272
-// before (httpserver's finding S16).
+// before (httpserver's finding S16). A third form, a view of a local stored into a local holder beside a parameter that is
+// only counted in, is refused since ADR 0464 (check-fail/adr0210-capture-store-local-holder, §10 of that ADR).
 // expect-stdout: 3
 // expect-stdout: 2
 // expect-stdout: 3
 // expect-stdout: 3
-// expect-stdout: 1
-// expect-stdout: abc
 
 struct Out<region r> {
     sink: borrow(r) Vector<u8>;
@@ -73,18 +72,6 @@ fn run(f: borrow mut fn()) {
     f();
 }
 
-// The view of a local is stored into a local holder; the parameter is only counted in.
-fn count(into: borrow mut Holder, s: borrow String) {
-    let v = s.view();
-    var local = Holder { text: "none", n: 0 };
-    run(() => {
-        local.keep(v);
-        into.n += 1;
-    });
-    Console.writeLine(into.n);
-    Console.writeLine(local.text);
-}
-
 fn main() {
     var bytes = Vector<u8>.create();
     let server = Server<i32> { state: 1 };
@@ -94,8 +81,4 @@ fn main() {
     var second = Out { sink: borrow bytes, n: 0 };
     Console.writeLine(server.pass(mut second));
     Console.writeLine(second.n);
-    var s = String.create();
-    s.append("abc")!;
-    var holder = Holder { text: "start", n: 0 };
-    count(mut holder, s);
 }

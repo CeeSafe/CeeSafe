@@ -354,3 +354,28 @@ the corpus), it accepts 1,589 that the build before the change refuses, and ever
 that the build before accepts, and the 295 are refused. The whole corpus with leak checks, 1,826 files, 0 failures; the compiler
 builds itself, and its C is the same built again; `tools/ownership_fuzz.py --seconds 3600 --seed 42000`, 1,984 files, no hole but the
 two known.
+
+**The second review of 2027-01-01, and the rule taken out.** The same reviewer, on the narrowed rule (about 66,400 programs, 66,200
+generated): 5 programs that the build before refuses were accepted and used ended memory, with closures that capture only references.
+The cause is not in the per-capture analysis, which missed no store: it is older. A closure's stores are applied where it is made,
+and nothing makes a second call of it conflict with the loan the first stored (a closure that grows a captured `String` and stores
+a view of it, called twice). The build before refused some such programs only for a store into a bystander capture that is never
+made (`into.n += 1`), which is the error that telling captures apart took away: of 2,000 paired programs, those that call the closure
+once never fault; of those that call it again 655 fault, and the build before refuses 189 of them.
+
+As agreed before the round, a hole found in the narrowed rule takes it out: **captures are not told apart**, as in the build before
+(the commits of 2026-12-31 and 2027-01-01 that did so are undone in `stores.cee`; what stays is that a wrong body's stores are not
+applied at its callers). So `adr0210-capture-store-sources`'s third form, a view of a local stored into a local holder beside a
+parameter only counted in, is refused, a correct program: it is `check-fail/adr0210-capture-store-local-holder` now, a reviewed
+change of expectation; the two forms of httpserver's S16 are still accepted. The 13 reduced programs of both rounds are in the corpus
+(`stores-0464-owned-*`, `stores-0464-closure-twice-*`), each refused as by the build before.
+
+**Open, found by the reviews, older than this ADR's steps, in the fuzzer's `KNOWN`:** a closure called again while a loan it stored
+is live (the reviewer's idea, not built: what a closure stores out of a mutable capture lends the closure value too, so that a second
+call conflicts); and an `async move` closure's own storage lent into a local of its maker. Correct programs both builds refuse, beside
+those above: a view taken from a captured holder into a captured local one; a store between two captured local holders, or a `swap`
+of them, then a read of one.
+
+Checked with the rule taken out, macOS arm64, 2027-01-01: the whole corpus with leak checks, 1,832 files, 0 failures; the compiler
+builds itself, and its C is the same built again; `tools/ownership_fuzz.py --seconds 3600 --seed 43000`, 2,112 files, no hole but the
+three known; the 14 reduced programs of both rounds refused, the two older ones accepted, as by the build before.

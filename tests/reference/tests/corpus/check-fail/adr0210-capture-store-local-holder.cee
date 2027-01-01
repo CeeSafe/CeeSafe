@@ -1,0 +1,37 @@
+// A closure stores the view of a local into a local holder, and only counts in the parameter `into`. It is correct, and was
+// accepted by ADR 0210. Since ADR 0464 it is refused: where a closure is made its captures are one parameter, its environment,
+// so the view seems to go through every capture that can hold it, `into` among them (ADR 0464 §10: telling them apart was
+// built, and two reviews found it unsound). A reviewed change of expectation, 2027-01-01.
+struct Holder<region r> {
+    text: StringView<r>;
+    n: u32;
+}
+
+impl<region r> Holder<r> {
+    fn keep(borrow mut this, v: StringView<r>) {
+        this.text = v;
+    }
+}
+
+fn run(f: borrow mut fn()) {
+    f();
+}
+
+// The view of a local is stored into a local holder; the parameter is only counted in.
+fn count(into: borrow mut Holder, s: borrow String) {
+    let v = s.view();
+    var local = Holder { text: "none", n: 0 };
+    run(() => { // error[N0272]
+        local.keep(v);
+        into.n += 1;
+    });
+    Console.writeLine(into.n);
+    Console.writeLine(local.text);
+}
+
+fn main() {
+    var s = String.create();
+    s.append("abc")!;
+    var holder = Holder { text: "start", n: 0 };
+    count(mut holder, s);
+}

@@ -321,8 +321,8 @@ compile today.
 **2026-12-30:** the built-ins (seven of the ten) are closed by ADR 0462 §2.1. The rest, a `borrow mut` inside a value, was
 built as §2.2 and not released: four reviews each found a hole in what a caller may assume of a function. ADR 0464 works out
 from a function's body what it stores, and is built. One of the ten is left, a type parameter with two bounds. The review of
-2027-01-01 found one more that was there before, an `async move` closure's own storage lent into a local of its maker: `KNOWN`
-has both.
+2027-01-01 found two more that were there before, an `async move` closure's own storage lent into a local of its maker, and a
+closure called again while a loan it stored is live (ADR 0464 §10): `KNOWN` has all three.
 
 **Gate:** `KNOWN` is empty, the forms are generated without `--known`, and the fuzzer finds nothing in an hour.
 

@@ -1,0 +1,23 @@
+// ADR 0464, the review of 2027-01-01: A store into an element of an owned vector, read back and stored through another capture.
+struct Two<region r> { a: borrow mut(r) Vector<StringView<r>>; b: StringView<r>; }
+fn join(t: Two) { t.a.push(t.b)!; }
+struct Holder<region r> { text: StringView<r>; }
+struct Pn<region r> { p: borrow mut(r) Holder<r>; v: StringView<r>; }
+fn pn(p: Pn) { let v = p.v; p.p.text = v; }
+fn local() -> String => String.from("a local text, long enough to be on the heap")!;
+async fn go(keep: borrow mut Vector<StringView>) {
+    let t = local();
+    let v = t.view();
+    var mid = Vector<Holder>.create();
+    mid.push(Holder { text: "" })!;
+    let r: Result<void, AsyncError> = await Async.timeout(500, AsyncError.TimedOut, async move () => { // error[N0272]
+        pn(Pn { p: borrow mut mid[0], v: v });
+        join(Two { a: keep, b: mid[0].text });
+        return Ok();
+    });
+}
+fn main() {
+    var keep = Vector<StringView>.create();
+    Async.run(go(mut keep));
+    Console.writeLine(keep[0]);
+}

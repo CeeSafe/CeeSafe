@@ -22,6 +22,15 @@ fn dynTableOf(c: borrow Checker, implementation: u32, dynType: u32) -> u32 {
     return none();
 }
 
+fn hasGenericTable(c: borrow Checker, implementation: u32, dynType: u32) -> bool {
+    for (t in c.genericDynTables.view()) {
+        if (t.implementation == implementation && t.dynType == dynType) {
+            return true;
+        }
+    }
+    return false;
+}
+
 /// An async function converted to an `async fn(…)` value (ADR 0375 §2.1): one entry of the descriptors a call
 /// through a value of that type may reach, so of the frame the call's awaiter makes room for.
 struct AsyncFunctionValue {
@@ -475,7 +484,7 @@ fn coerceToDyn(c: borrow mut Checker, e: u32, expected: u32, span: Span) -> Resu
     let generic = c.types.isGeneric(implementation) || c.types.isGeneric(dynType);
     if (known != none()) {
         noteDynTable(c, known as usize)?;
-    } else if (!generic) {
+    } else if (!generic || !hasGenericTable(c, implementation, dynType)) {
         var members = Vector<DynMember>.create();
         dynMembers(c, bound, mut members)?; // in slot order, supertraits' after (ADR 0086 §2.6)
         var functions = Vector<u32>.create();
@@ -484,8 +493,13 @@ fn coerceToDyn(c: borrow mut Checker, e: u32, expected: u32, span: Span) -> Resu
             functions.push(methodOfInstance(c, implementation, m.name, m.bound)?)?;
         }
         let list = c.hir.list(functions.view())?;
-        c.dynTables.push(DynTable { implementation: implementation, dynType: dynType, methods: list })?;
-        noteDynTable(c, c.dynTables.length - 1)?;
+        let table = DynTable { implementation: implementation, dynType: dynType, methods: list };
+        if (generic) {
+            c.genericDynTables.push(table)?;
+        } else {
+            c.dynTables.push(table)?;
+            noteDynTable(c, c.dynTables.length - 1)?;
+        }
     }
     return c.expr(HirExpr.Cast(value), expected, span.start, span.end);
 }

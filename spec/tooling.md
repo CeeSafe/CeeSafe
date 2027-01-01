@@ -614,8 +614,9 @@ server sees a change at its next check. Within one compilation each file is read
   only while each reads the same, by the rules of `type-system.md` §10.1; otherwise it is a miss. The interface hash
   covers the list, so a changed file is a changed key for every dependent.
 - **The record** says whether the package checked and the stage of its first error; and for each function whose body
-  dependents skip, where it is declared, its inferred effects (`type-system.md` §32.1) and the explanation of each
-  (the steps an N0295 or N0360 names through it, and its rank).
+  dependents skip, where it is declared, its inferred effects (`type-system.md` §32.1), the explanation of each
+  (the steps an N0295 or N0360 names through it, and its rank), and what it stores through what its parameters hold
+  (ADR 0464).
 - **The interface hash** covers the package's tokens, with those skipped bodies left out, what the record says, and
   its dependencies' interface hashes. It holds no position: a comment, a blank line, or a declaration moved leaves it,
   and so every dependent's key, as it was, while the diagnostics, made from the sources as they are, keep their
@@ -1517,6 +1518,7 @@ nothing, since `stack` writes no program, and `--emit c` is a usage error.
 | `--dump-ast` | parse, check, build, run, fix, test, stack | parse: `--dump-ast=json` (or `--dump-ast json`) the trees as JSON (§13), `--dump-ast` or `=sexpr` the unspecified S-expressions | check, without files: prints nothing, and the package is checked as `--whole-program` checks it. build, run, fix, test: nothing |
 | `--dump-hir` | parse, check, build, run, fix, test, stack | check | run, fix (in each round) and test (in its check) print the HIR too. build prints nothing. parse: nothing. With it, build, run and test do not report the warnings of a program without errors |
 | `--dump-nir` | build, test, stack | build, test (the test program's) | |
+| `--dump-stores` | parse, check, build, run, fix, test, stack | check, build, test | internal (§12.2). parse: nothing |
 | `--dump-tokens` | parse, check, build, run, fix, test, stack | parse | internal (§12.2). Elsewhere as `--dump-ast` |
 | `--emit` | build, test, stack | build | test: nothing, the test program is an executable; a value that is not `c`, `exe`, `obj` or `lib` is still a usage error |
 | `--entry` | stack | stack: a root of its own, by its C name or its CeeSafe name (§15.2) | |
@@ -1553,12 +1555,13 @@ answer any other with a usage error: `fmt` (`--check`, `--stdout`), `doc` (§1),
 
 ### 12.2 Internal options
 
-Three options are for the compiler's own tests and tools. `ceesafec --help` does not list them, no test pins what
+Four options are for the compiler's own tests and tools. `ceesafec --help` does not list them, no test pins what
 they print for a user, and they may change or go in any release:
 
 | Option | What it does | Used by |
 |---|---|---|
 | `--dump-tokens` | with `parse`, prints each file's tokens on standard output | the lexer's development (`docs/p2-frontend.md`) |
+| `--dump-stores` | prints what each function stores through what its parameters hold (`type-system.md` §25.7 rule 7), and where a caller takes a loan for it | the borrow checker's development (ADR 0464) |
 | `--library-diagnostics` | reports the diagnostics in the embedded libraries' own files too, which are otherwise dropped | the contract suite's `library` step (`testing.md` §1) |
 | `--ceesafe-harness <file>` | with `run`, adds the generated test harness and the package's tests, with the harness's entry | `ceesafec test --interp` (§10.3) |
 

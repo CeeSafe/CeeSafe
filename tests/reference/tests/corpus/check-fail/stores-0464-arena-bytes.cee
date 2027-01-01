@@ -1,0 +1,18 @@
+// ADR 0464: a call stores what an argument holds through what it holds; what is stored ends, or changes, too soon.
+struct Two<region r> { a: borrow mut(r) Vector<StringView<r>>; b: StringView<r>; }
+fn join(t: Two) { t.a.push(t.b)!; }
+fn local() -> String => String.from("a local text, long enough to be on the heap")!;
+fn other() -> String => String.from("FRESH FRESH FRESH FRESH FRESH FRESH FRESH FRESH!")!;
+struct Bx<region r> { v: StringView<r>; }
+struct Tu<region r> { a: borrow mut(r) Vector<Slice<r, u32>>; b: Slice<r, u32>; }
+fn ju(t: Tu) { t.a.push(t.b)!; }
+fn fl(t: borrow mut Two) { let v = t.b; t.a.push(v)!; }
+fn main() {
+    var keep = Vector<Slice<u32>>.create();
+    var storage = [0u8; 64];
+    let fba = FixedBufferAllocator.over(mut storage);
+    let s = fba.allocArray(4usize, 7u32)!;
+    ju(Tu { a: borrow mut keep, b: s });
+    for (i in 0..64) { storage[i] = 1; } // error[N0240]
+    Console.writeLine(keep[0][0]);
+}

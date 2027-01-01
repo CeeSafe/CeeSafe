@@ -308,6 +308,9 @@ struct HirFunction {
     /// With captureStores, which captures: (the capture stored through << 32) | the capture whose loans the body
     /// stores there, or 0xFFFFFFFF for every capture (ADR 0210).
     captureStoreSources: Vector<u64>;
+    /// Does `stores` say what the body stores through what its parameters hold (ADR 0464; storeEffect)?
+    storesKnown: bool;
+    stores: Vector<u64>;
 }
 
 struct HirConstant {
@@ -631,6 +634,8 @@ struct HirProgram {
             shellOf: 0xFFFFFFFF,
             sharedName: false,
             captureStores: Vector<u32>.create(),
+            storesKnown: false,
+            stores: Vector<u64>.create(),
             captureStoreSources: Vector<u64>.create(),
         })?;
         return Ok(truncate<u32>(this.functions.length - 1));

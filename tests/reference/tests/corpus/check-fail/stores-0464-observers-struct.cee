@@ -1,0 +1,8 @@
+// ADR 0464 §10: correct, and refused: what a `dyn` holds is not in its type, so the exceptions do not apply to it.
+interface Ob { fn hit(borrow this, n: i32) -> i32; }
+struct Aa { k: i32; }
+impl Ob for Aa { fn hit(borrow this, n: i32) -> i32 => this.k * n; }
+struct Hu<region r> { l: borrow mut(r) Vector<borrow(r) dyn Ob>; }
+struct Tw<region r> { l: borrow mut(r) Vector<borrow(r) dyn Ob>; o: borrow(r) dyn Ob; }
+fn reg(t: Tw) { t.l.push(t.o)!; }
+fn main() { let a = Aa { k: 2 }; var l = Vector<borrow dyn Ob>.create(); reg(Tw { l: borrow mut l, o: borrow a }); reg(Tw { l: borrow mut l, o: borrow a }); Console.writeLine(l.length); } // error[N0241] // error[N0242]

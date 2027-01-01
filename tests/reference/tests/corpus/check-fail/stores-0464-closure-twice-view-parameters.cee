@@ -1,0 +1,21 @@
+// ADR 0464, the second review of 2027-01-01: As twice-view, where all is the caller's: the fault is in main, after the call.
+struct Two<region r> { a: borrow mut(r) Vector<StringView<r>>; b: StringView<r>; }
+fn join(t: Two) { t.a.push(t.b)!; }
+fn local() -> String => String.from("a local text, long enough to be on the heap")!;
+struct Holder<region r> { text: StringView<r>; n: u32; }
+fn add<region r>(keep: borrow mut Vector<StringView<r>>, s: borrow mut(r) String, into: borrow mut Holder) {
+    let f = () => { // error[N0272] // error[N0272] // error[N0272]
+        s.append(" and more, and more, and more, and more, and more, and more, and more")!;
+        join(Two { a: keep, b: s.view() });
+        into.n += 1;
+    };
+    f();
+    f();
+}
+fn main() {
+    var h = Holder { text: "", n: 0 };
+    var s = local();
+    var keep = Vector<StringView>.create();
+    add(mut keep, mut s, mut h);
+    Console.writeLine(keep[0]);
+}

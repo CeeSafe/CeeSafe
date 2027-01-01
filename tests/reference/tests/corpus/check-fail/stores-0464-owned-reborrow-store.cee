@@ -1,0 +1,23 @@
+// ADR 0464, the review of 2027-01-01: As own-swap, by a function that stores what it reads through a borrow of another owned capture.
+struct Two<region r> { a: borrow mut(r) Vector<StringView<r>>; b: StringView<r>; }
+fn join(t: Two) { t.a.push(t.b)!; }
+struct Holder<region r> { text: StringView<r>; }
+struct Pn<region r> { p: borrow mut(r) Holder<r>; v: StringView<r>; }
+fn pn(p: Pn) { let v = p.v; p.p.text = v; }
+fn local() -> String => String.from("a local text, long enough to be on the heap")!;
+async fn go(keep: borrow mut Vector<StringView>) {
+    let t = local();
+    let ho = Holder { text: t.view() };
+    var mid = Holder { text: "" };
+    let r: Result<void, AsyncError> = await Async.timeout(500, AsyncError.TimedOut, async move () => { // error[N0272]
+        let r = borrow ho;
+        pn(Pn { p: borrow mut mid, v: r.text });
+        join(Two { a: keep, b: mid.text });
+        return Ok();
+    });
+}
+fn main() {
+    var keep = Vector<StringView>.create();
+    Async.run(go(mut keep));
+    Console.writeLine(keep[0]);
+}

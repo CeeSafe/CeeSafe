@@ -1,0 +1,19 @@
+// ADR 0464: a call stores what an argument holds through what it holds; what is stored lives long enough.
+struct Sink<region r> { out: borrow mut(r) Vector<StringView<r>>; }
+struct Two<region r> { a: borrow mut(r) Vector<StringView<r>>; b: StringView<r>; }
+struct Pair<region r> { a: borrow mut(r) Vector<StringView<r>>; b: borrow mut(r) String; }
+struct Three<region r> { a: borrow mut(r) Vector<StringView<r>>; b: StringView<r>; c: borrow mut(r) String; }
+fn local() -> String => String.from("a local text, long enough to be on the heap")!;
+fn other() -> String => String.from("FRESH FRESH FRESH FRESH FRESH FRESH FRESH FRESH!")!;
+struct Slot<region r> { m: (borrow mut(r) String)?; }
+struct Both<region r> { a: borrow mut(r) Slot<r>; b: borrow mut(r) String; }
+fn put<region r>(b: Both<r>) { b.a.m = Some(b.b); }
+fn main() {
+    var s = local();
+    var slot = Slot { m: null };
+    put(Both { a: borrow mut slot, b: borrow mut s });
+    let q = slot.m.take()!;
+    Console.writeLine(q.view());
+}
+
+// expect-stdout: a local text, long enough to be on the heap

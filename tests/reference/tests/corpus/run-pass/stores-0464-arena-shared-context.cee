@@ -1,0 +1,29 @@
+// ADR 0464: a call stores what an argument holds through what it holds; what is stored lives long enough.
+struct Poo { ar: Arena; n: i32; }
+struct Li<region r> { ar: borrow(r) Arena; hd: (borrow mut(r) Bx<r>)?; n: i32; }
+struct Al<region r> { ar: borrow(r) Arena; l: StableVector<borrow(r) Bx<r>>; }
+fn local() -> String => String.from("a local text, long enough to be on the heap")!;
+fn other() -> String => String.from("FRESH FRESH FRESH FRESH FRESH FRESH FRESH FRESH!")!;
+struct Bx<region r> { v: StringView<r>; }
+struct Op<region r> { o: (StringView<r>?); }
+enum Ez<region r> { A(StringView<r>), B }
+struct Eh<region r> { e: Ez<r>; }
+struct Hk<region r> { l: StableVector<StringView<r>>; n: i32; }
+struct Ne<region r> { a: borrow mut(r) Vector<StringView<r>>; }
+interface Sk<T> { fn put(borrow mut this, v: T); }
+struct Kv<region r> { l: Vector<StringView<r>>; }
+impl<region r> Sk<StringView<r>> for Kv<r> { fn put(borrow mut this, v: StringView<r>) { this.l.push(v)!; } }
+struct Hn<region r> { v: borrow mut(r) String; fn text(borrow this) -> StringView => this.v.view(); }
+struct Wd<region r> { v: borrow mut(r) String; fn text(borrow this) -> StringView => this.v.view(); drop { this.v.clear(); this.v.append("CHANGED CHANGED CHANGED CHANGED CHANGED CHANGED CHANGED")!; } }
+interface Nm { fn nm(borrow this) -> StringView; }
+struct Nx { s: String; }
+impl Nm for Nx { fn nm(borrow this) -> StringView => this.s.view(); }
+struct Gb<T> { t: T; n: i32; }
+interface Go { fn go(borrow mut this); }
+fn dy(d: borrow mut dyn Go) { d.go(); }
+struct C<region r> { a: borrow(r) Al<r>; b: StringView<r>; }
+fn last(c: C) { let v = c.b; let nn = c.a.ar.alloc(Bx { v: v })!; let ix = c.a.l.push(nn)!; }
+fn f0(t: C) { let g = () => { last(C { a: t.a, b: t.b }); }; g(); }
+fn main() { var s = local(); let h = [Wd { v: borrow mut s }]; let ar = Arena.create(SystemHeap {}, 256u64); let kn = ar.alloc(Bx { v: "" })!; let keep = Al { ar: borrow ar, l: StableVector<borrow Bx>.create() }; if (true) { f0(C { a: borrow keep, b: h[0].text() }); } let g9 = other(); Console.writeLine(keep.l[0].v); }
+
+// expect-stdout: a local text, long enough to be on the heap

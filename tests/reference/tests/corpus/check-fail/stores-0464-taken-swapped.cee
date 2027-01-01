@@ -1,0 +1,13 @@
+// ADR 0464: a call stores what an argument holds through what it holds; what is stored ends, or changes, too soon.
+fn local() -> String => String.from("a local text, long enough to be on the heap")!;
+fn other() -> String => String.from("FRESH FRESH FRESH FRESH FRESH FRESH FRESH FRESH!")!;
+struct Hn<region r> { v: borrow mut(r) String; fn text(borrow this) -> StringView => this.v.view(); }
+struct Bx<region r> { v: StringView<r>; }
+struct Nd<region r> { v: StringView<r>; nx: (borrow mut(r) Nd<r>)?; }
+struct K<region r> { a: borrow mut(r) Vector<StringView<r>>; v: StringView<r>; }
+fn pk(k: K) { k.a.push(k.v)!; }
+struct O<region r> { h: (borrow mut(r) String)?; }
+struct Q<region r> { a: borrow mut(r) O<r>; b: borrow mut(r) O<r>; k: borrow mut(r) Vector<StringView<r>>; }
+fn put(q: Q) { swap(mut q.a.h, mut q.b.h); let h = q.b.h.take()!; pk(K { a: q.k, v: h.view() }); }
+fn use2(o: borrow mut O) { let h = o.h.take()!; h.append(" more and more and more and more and more and more and more text")!; }
+fn main() { var s = local(); var t = local(); var keep = Vector<StringView>.create(); var x = O { h: Some(borrow mut s) }; var y = O { h: Some(borrow mut t) }; put(Q { a: borrow mut x, b: borrow mut y, k: borrow mut keep }); use2(mut x); s.append(" more and more and more and more and more and more and more text")!; let f = other(); Console.writeLine(keep[0]); } // error[N0241]

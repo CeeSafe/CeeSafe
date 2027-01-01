@@ -383,6 +383,7 @@ struct Options {
     dumpAst: bool;
     dumpAstJson: bool; // --dump-ast=json (ADR 0393, tooling.md §13)
     dumpHir: bool;
+    dumpStores: bool; // --dump-stores (tooling.md §12.2)
     noFloat: bool;
     outOfMemory: u32;            // --out-of-memory: 0 not given, 1 result, 2 panic (ADR 0261), over the root's manifest
     denyWarnings: bool;          // --deny-warnings (check, build, test): warnings are errors (ADR 0073 §2.4)
@@ -559,6 +560,8 @@ fn readOptions(options: borrow mut Options) -> i32 {
             }
         } else if (arg == "--dump-hir") {
             options.dumpHir = true;
+        } else if (arg == "--dump-stores") {
+            options.dumpStores = true;
         } else if (options.building && arg == "--dump-nir") {
             options.dumpNir = true;
         } else if (options.building && arg == "--line-directives") {
@@ -1195,6 +1198,7 @@ fn parseCommand() -> i32 {
         dumpAst: false,
         dumpAstJson: false,
         dumpHir: false,
+        dumpStores: false,
         noFloat: false,
         outOfMemory: 0,
         denyWarnings: false,
@@ -1640,6 +1644,7 @@ fn defaultOptions(building: bool) -> Options => Options {
     dumpAst: false,
     dumpAstJson: false,
     dumpHir: false,
+    dumpStores: false,
     noFloat: false,
     outOfMemory: 0,
     denyWarnings: false,
@@ -1753,7 +1758,8 @@ fn fileCommandIn(building: bool, running: bool, fixing: bool, fixRound: u32, sta
         (options.files.length > 0 || options.wholeProgram)) {
         return fail("check --package and --record take a package of the lock: run them in a package, without files");
     }
-    if (options.checking && options.files.length == 0 && !options.wholeProgram && !options.dumpHir &&
+    if (options.checking &&
+        options.files.length == 0 && !options.wholeProgram && !options.dumpHir && !options.dumpStores &&
         !options.dumpAst && !options.dumpTokens && !options.libraryDiagnostics) {
         // Package mode: the package checked fully, its dependencies from their interface records (ADR 0082 §2.7).
         return packageCheckCommand(options);
@@ -1975,6 +1981,11 @@ fn compileFiles(
     if (!checker.front.diagnostics.hasErrors()) {
         checker.hir.constantTables = options.constantTables;
         nir = analyzeProgram(mut checker)!;
+        if (options.dumpStores) {
+            var stores = Vector<u8>.create();
+            printStores(checker, nir, false, mut stores)!;
+            Console.writeBytes(stores.view());
+        }
     }
     if (options.denyWarnings) {
         checker.front.diagnostics.denyWarnings();

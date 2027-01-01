@@ -1,0 +1,8 @@
+// ADR 0464: a call stores what an argument holds through what it holds; what is stored lives long enough.
+fn local(t: StringView) -> String => String.from(t)!;
+struct Ac<region r> { nm: StringView<r>; pv: (borrow mut(r) Ac<r>)?; }
+struct Un<region r> { ar: borrow(r) Arena; top: (borrow mut(r) Ac<r>)?; fn go(borrow mut this, n: StringView<r>) { let p = this.top.take(); this.top = Some(this.ar.alloc(Ac { nm: n, pv: p })!); } fn back(borrow mut this) -> StringView<r> { let t = this.top.take()!; this.top = t.pv.take(); return t.nm; } }
+fn main() { let s = local("cut"); let ar = Arena.create(SystemHeap {}, 256u64); var u = Un { ar: borrow ar, top: null }; u.go(s.view()); u.go("paste"); let a = u.back(); let b = u.back(); u.go("z"); Console.writeLine(a); Console.writeLine(b); }
+
+// expect-stdout: paste
+// expect-stdout: cut

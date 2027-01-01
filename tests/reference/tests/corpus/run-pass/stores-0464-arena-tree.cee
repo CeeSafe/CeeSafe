@@ -1,0 +1,15 @@
+// ADR 0464: a call stores what an argument holds through what it holds; what is stored lives long enough.
+fn local() -> String => String.from("a local text, long enough to be on the heap")!;
+fn other() -> String => String.from("FRESH FRESH FRESH FRESH FRESH FRESH FRESH FRESH!")!;
+struct Hn<region r> { v: borrow mut(r) String; fn text(borrow this) -> StringView => this.v.view(); }
+struct Nd<region r> { v: StringView<r>; nx: (borrow mut(r) Nd<r>)?; }
+struct Ls<region r> { ar: borrow(r) Arena; hd: (borrow mut(r) Nd<r>)?; }
+struct Bx<region r> { v: StringView<r>; }
+struct Po { ar: Arena; n: i32; }
+struct Mi<region r> { p: borrow mut(r) Po; }
+struct Tr<region r> { k: i32; l: (borrow mut(r) Tr<r>)?; r: (borrow mut(r) Tr<r>)?; }
+struct T<region r> { ar: borrow(r) Arena; top: (borrow mut(r) Tr<r>)?; n: usize; fn node(borrow mut this, k: i32) { let o = this.top.take(); this.top = Some(this.ar.alloc(Tr { k: k, l: o, r: null })!); this.n += 1; } }
+fn main() { let ar = Arena.create(SystemHeap {}, 256u64); var t = T { ar: borrow ar, top: null, n: 0 }; for (i in 0..5) { t.node(i); } Console.writeLine(t.n); if (t.top is Some(x)) { Console.writeLine(x.k); } }
+
+// expect-stdout: 5
+// expect-stdout: 4

@@ -1,0 +1,10 @@
+// ADR 0464: a call stores what an argument holds through what it holds; what is stored ends, or changes, too soon.
+fn other() -> String => String.from("FRESH FRESH FRESH FRESH FRESH FRESH FRESH FRESH!")!;
+fn local() -> String => String.from("a local text, long enough to be on the heap")!;
+struct Ho<region r> { h: (borrow mut(r) String)?; }
+struct Two<region r> { a: borrow mut(r) Vector<StringView<r>>; b: StringView<r>; }
+fn join(t: Two) { t.a.push(t.b)!; }
+struct Bx<region r> { v: StringView<r>; }
+struct Q<region r> { a: borrow mut(r) Vector<StringView<r>>; g: borrow mut(r) MutexGuard<r, String>; }
+fn go(q: Q) { q.a.push(q.g.data().view())!; }
+fn main() { let c = Mutex<String>.create(local())!; var l = Vector<StringView>.create(); if (true) { var g = c.lock(); go(Q { a: borrow mut l, g: borrow mut g }); } if (true) { var w = c.lock(); w.data().append("xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx")!; } let f = other(); Console.writeLine(l[0]); } // error[N0243]

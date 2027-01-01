@@ -1,0 +1,34 @@
+// ADR 0464: a call stores what an argument holds through what it holds; what is stored lives long enough.
+struct Sink<region r> { out: borrow mut(r) Vector<StringView<r>>; }
+struct Two<region r> { a: borrow mut(r) Vector<StringView<r>>; b: StringView<r>; }
+struct Pair<region r> { a: borrow mut(r) Vector<StringView<r>>; b: borrow mut(r) String; }
+struct Three<region r> { a: borrow mut(r) Vector<StringView<r>>; b: StringView<r>; c: borrow mut(r) String; }
+fn local() -> String => String.from("a local text, long enough to be on the heap")!;
+fn other() -> String => String.from("FRESH FRESH FRESH FRESH FRESH FRESH FRESH FRESH!")!;
+struct It<region r> {
+    src: Slice<StringView<r>>;
+    at: usize;
+    seen: borrow mut(r) Vector<StringView<r>>;
+    fn next(borrow mut this) -> StringView? {
+        if (this.at >= this.src.length) { return null; }
+        let v = this.src[this.at];
+        this.at += 1;
+        this.seen.push(v)!;
+        return Some(v);
+    }
+}
+fn main() {
+    let s = local();
+    var src = Vector<StringView>.create();
+    src.push(s.view())!;
+    var seen = Vector<StringView>.create();
+    if (true) {
+        var it = It { src: src[..], at: 0, seen: borrow mut seen };
+        for (v in it) { Console.writeLine(v); }
+    }
+    src.push("more")!;
+    Console.writeLine(seen[0]);
+}
+
+// expect-stdout: a local text, long enough to be on the heap
+// expect-stdout: a local text, long enough to be on the heap

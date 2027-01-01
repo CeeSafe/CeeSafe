@@ -1,0 +1,13 @@
+// ADR 0464: a call stores what an argument holds through what it holds; what is stored ends, or changes, too soon.
+fn local() -> String => String.from("a local text, long enough to be on the heap")!;
+fn other() -> String => String.from("FRESH FRESH FRESH FRESH FRESH FRESH FRESH FRESH!")!;
+struct Hn<region r> { v: borrow mut(r) String; fn text(borrow this) -> StringView => this.v.view(); }
+struct Bx<region r> { v: StringView<r>; }
+struct Nd<region r> { v: StringView<r>; nx: (borrow mut(r) Nd<r>)?; }
+struct K<region r> { a: borrow mut(r) Vector<StringView<r>>; v: StringView<r>; }
+fn pk(k: K) { k.a.push(k.v)!; }
+struct A1<region r> { p: borrow(r) Hn<r>; }
+struct A2<region r> { q: borrow mut(r) A1<r>; }
+struct Q<region r> { k: borrow mut(r) Vector<StringView<r>>; h: borrow mut(r) A2<r>; }
+fn put(q: Q) { q.k.push(q.h.q.p.text())!; }
+fn main() { var s = local(); var keep = Vector<StringView>.create(); var w = Hn { v: borrow mut s }; if (true) { var a = A1 { p: borrow w }; var b = A2 { q: borrow mut a }; put(Q { k: borrow mut keep, h: borrow mut b }); } w.v.append(" more and more and more and more and more and more and more text")!; let f = other(); Console.writeLine(keep[0]); } // error[N0241]

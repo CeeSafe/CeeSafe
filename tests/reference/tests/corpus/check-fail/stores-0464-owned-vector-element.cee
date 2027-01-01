@@ -1,0 +1,17 @@
+// ADR 0464, the review of 2027-01-01: As own-string, a view of an element of an owned vector.
+struct Two<region r> { a: borrow mut(r) Vector<StringView<r>>; b: StringView<r>; }
+fn join(t: Two) { t.a.push(t.b)!; }
+fn local() -> String => String.from("a local text, long enough to be on the heap")!;
+async fn go(keep: borrow mut Vector<StringView>) {
+    var t = Vector<String>.create();
+    t.push(local())!;
+    let r: Result<void, AsyncError> = await Async.timeout(500, AsyncError.TimedOut, async move () => { // error[N0272]
+        join(Two { a: keep, b: t[0].view() });
+        return Ok();
+    });
+}
+fn main() {
+    var keep = Vector<StringView>.create();
+    Async.run(go(mut keep));
+    Console.writeLine(keep[0]);
+}

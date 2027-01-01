@@ -1,0 +1,21 @@
+// ADR 0464: a call stores what an argument holds through what it holds; what is stored ends, or changes, too soon.
+struct Two<region r> { a: borrow mut(r) Vector<StringView<r>>; b: StringView<r>; }
+struct Po<region r> { a: borrow mut(r) Vector<StringView<r>>; b: (borrow mut(r) String)?; }
+fn local() -> String => String.from("a local text, long enough to be on the heap")!;
+fn other() -> String => String.from("FRESH FRESH FRESH FRESH FRESH FRESH FRESH FRESH!")!;
+fn conv<region r>(y: borrow mut(r) String) -> StringView<r> => y.view();
+// use-after-realloc instead of scope end
+fn add<region r>(b: borrow mut Vector<StringView<r>>, m: borrow mut(r) String) { b.push(m.view())!; }
+struct Conn<region r> {
+    log: borrow mut(r) Vector<StringView<r>>;
+    body: (borrow mut(r) String)?;
+    fn record(borrow mut this) { add(this.log, this.body.take()!); }
+}
+fn main() {
+    var log = Vector<StringView>.create();
+    var body = local();
+    var c = Conn { log: borrow mut log, body: Some(borrow mut body) };
+    c.record();
+    body = other(); // error[N0240]
+    Console.writeLine(log[0]);
+}

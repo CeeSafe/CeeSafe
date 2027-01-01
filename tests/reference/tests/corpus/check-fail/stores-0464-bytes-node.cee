@@ -1,0 +1,17 @@
+// ADR 0464: a call stores what an argument holds through what it holds; what is stored ends, or changes, too soon.
+struct Two<region r> { a: borrow mut(r) Vector<StringView<r>>; b: StringView<r>; }
+fn join(t: Two) { t.a.push(t.b)!; }
+fn local() -> String => String.from("a local text, long enough to be on the heap")!;
+fn other() -> String => String.from("FRESH FRESH FRESH FRESH FRESH FRESH FRESH FRESH!")!;
+struct Bx<region r> { v: StringView<r>; }
+struct Tu<region r> { a: borrow mut(r) Vector<Slice<r, u32>>; b: Slice<r, u32>; }
+fn ju(t: Tu) { t.a.push(t.b)!; }
+interface Ob { fn hit(borrow this) -> usize; }
+struct Kd<region r> { l: borrow mut(r) Vector<borrow(r) dyn Ob>; b: borrow(r) dyn Ob; }
+fn kd(k: Kd) { k.l.push(k.b)!; }
+struct Hb { b: [u8; 64]; n: i32; }
+struct Bz { z: u32; }
+struct Lz<region r> { l: borrow mut(r) Vector<borrow(r) Bz>; b: borrow(r) Bz; }
+fn lz(l: Lz) { l.l.push(l.b)!; }
+fn go(h: borrow mut Hb) { var keep = Vector<borrow Bz>.create(); let f = FixedBufferAllocator.over(mut h.b); let s = f.alloc(Bz { z: 7 })!; lz(Lz { l: borrow mut keep, b: s }); h.b[0] = 1; Console.writeLine(keep[0].z); } // error[N0240]
+fn main() { var h = Hb { b: [0u8; 64], n: 1 }; go(mut h); }

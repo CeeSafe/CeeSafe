@@ -1,0 +1,12 @@
+// ADR 0464: a call stores what an argument holds through what it holds; what is stored lives long enough.
+fn other() -> String => String.from("FRESH FRESH FRESH FRESH FRESH FRESH FRESH FRESH!")!;
+fn local() -> String => String.from("a local text, long enough to be on the heap")!;
+struct W<region r> { v: borrow mut(r) String; n: i32; fn text(borrow this) -> StringView => this.v.view(); }
+struct Bx<region r> { v: StringView<r>; }
+interface Go { fn go(borrow mut this); }
+struct Q<region r> { a: borrow mut(r) Bx<r>; w: borrow(r) W<r>; k: i32; }
+fn put(q: Q) { let v = q.w.text(); q.a.v = v; }
+fn e(q: Q) { put(q); }
+fn main() { var s = local(); var s0 = local(); let keepn = 0; var w0 = W { v: borrow mut s0, n: 0 }; var w = W { v: borrow mut s, n: 0 }; let ar = Arena.create(SystemHeap {}, 256u64); let keep = ar.alloc(Bx { v: "" })!; let g = () => { e(Q { a: keep, w: borrow w, k: 1 }); }; g(); let f9 = other(); Console.writeLine(keep.v); }
+
+// expect-stdout: a local text, long enough to be on the heap

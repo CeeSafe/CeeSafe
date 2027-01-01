@@ -1,0 +1,13 @@
+// ADR 0464: a call stores what an argument holds through what it holds; what is stored ends, or changes, too soon.
+fn other() -> String => String.from("FRESH FRESH FRESH FRESH FRESH FRESH FRESH FRESH!")!;
+fn local() -> String => String.from("a local text, long enough to be on the heap")!;
+struct Ho<region r> { h: (borrow mut(r) String)?; }
+struct Two<region r> { a: borrow mut(r) Vector<StringView<r>>; b: StringView<r>; }
+fn join(t: Two) { t.a.push(t.b)!; }
+struct Nd { n: i32; b: [u8; 4]; }
+struct Ow { ar: Arena; k: i64; }
+struct O2<region r> { o: borrow(r) Ow; fn mk(borrow this) -> borrow mut(r) Nd => this.o.ar.alloc(Nd { n: 7, b: [65u8; 4] })!; fn sh(borrow this) -> borrow Nd => this.o.ar.alloc(Nd { n: 7, b: [65u8; 4] })!; }
+struct Kr<region r> { l: borrow mut(r) Vector<borrow(r) i32>; p: borrow(r) i32; }
+fn kr(k: Kr) { k.l.push(k.p)!; }
+struct Kq<region r> { l: borrow mut(r) Vector<borrow(r) i32>; o: borrow(r) O2<r>; }
+fn main() { let c = Mutex<String>.create(local())!; var l = Vector<StringView>.create(); var g = c.lock(); let d = g.data(); join(Two { a: borrow mut l, b: d.view() }); let e = g.data(); e.append("xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx")!; let f = other(); Console.writeLine(l[0]); } // error[N0241]

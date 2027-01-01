@@ -1,0 +1,17 @@
+// ADR 0464: a call stores what an argument holds through what it holds; what is stored lives long enough.
+struct H<region r> { v: Vector<StringView<r>>; m: borrow mut(r) Vector<u8>; }
+struct W<region r> { h: borrow mut(r) H<r>; count: borrow mut(r) Vector<i32>; }
+fn helper(w: W) { w.h.v.push("x")!; w.count.push(1)!; }
+fn outer(h: borrow mut H, count: borrow mut Vector<i32>) {
+    helper(W { h: h, count: count });
+    helper(W { h: h, count: count });
+}
+fn main() {
+    var b = Vector<u8>.create();
+    var k = Vector<i32>.create();
+    var h = H { v: Vector<StringView>.create(), m: borrow mut b };
+    outer(mut h, mut k);
+    Console.writeLine($"{h.v.length} {k.length}");
+}
+
+// expect-stdout: 2 2

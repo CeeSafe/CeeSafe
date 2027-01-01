@@ -1,0 +1,23 @@
+// ADR 0464, the second review of 2027-01-01: As twice-view, where the String is reached by a `borrow mut` in a captured struct, and the calls are made by another function.
+struct Two<region r> { a: borrow mut(r) Vector<StringView<r>>; b: StringView<r>; }
+fn join(t: Two) { t.a.push(t.b)!; }
+fn local() -> String => String.from("a local text, long enough to be on the heap")!;
+struct Holder<region r> { text: StringView<r>; n: u32; }
+struct Hand<region r> { s: borrow mut(r) String; }
+fn run(f: borrow mut fn()) { f(); f(); }
+fn count(into: borrow mut Holder) {
+    var s = local();
+    var keep = Vector<StringView>.create();
+    var hand = Hand { s: borrow mut s };
+    let f = () => { // error[N0272]
+        hand.s.append(" and more, and more, and more, and more, and more, and more, and more")!;
+        join(Two { a: borrow mut keep, b: hand.s.view() });
+        into.n += 1;
+    };
+    run(f);
+    Console.writeLine(keep[0]);
+}
+fn main() {
+    var h = Holder { text: "", n: 0 };
+    count(mut h);
+}

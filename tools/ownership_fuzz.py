@@ -6,7 +6,7 @@ usage: python3 tools/ownership_fuzz.py --compiler out/ceesafec [--files N | --se
                                        [--keep DIR] [--known] [--expect-holes]
 
 Each program has owners (`String`, `Vector`, a struct of both), values that borrow from them (views, slices, structs
-with a region, optionals, vectors of views, `borrow mut` fields), and random functions, methods, impls, generic functions
+with a region, optionals, vectors of views, `borrow mut` fields, and those beside a view or a `String` that they may store), and random functions, methods, impls, generic functions
 and closures that lend, keep, return, change, move and drop them. No program has `unsafe`.
 
 A file has PARTS programs, since the interpreter takes a second to start; a seed is a file's. Most random programs are
@@ -22,9 +22,11 @@ every run would find them again; --known puts them in. Each is also checked by i
 run fails, so that its entry, and the form that is left out, are taken away with the fix.
 
 --expect-holes is the test of the fuzzer itself: it fails when no hole is found. Run it on a release that has one, such
-as 0.95.120 (issue 76) or 0.95.135 (ADR 0462 §2.1), or with --known.
+as 0.95.120 (issue 76), 0.95.135 (ADR 0462 §2.1) or 0.95.138 (ADR 0464), or with --known.
 
-Not generated: async code, threads, `Rc`, `Arc`, `Cell` and `RefCell`, boxes, enums of the program's own, `defer`, C."""
+Guards of a `RefCell` and a `Mutex`, and a lent `dyn` that stores, are generated only in the forms of `guarded`.
+
+Not generated: async code, threads, `Rc`, `Arc`, `Cell`, boxes, enums of the program's own, `defer`, C."""
 
 import argparse
 import collections
@@ -71,11 +73,89 @@ struct Editor<region r> {
 struct Sink<region r> {
     out: borrow mut(r) Vector<StringView<r>>;
 }
+struct Both<region r> {
+    out: borrow mut(r) Vector<StringView<r>>;
+    text: StringView<r>;
+}
+struct Reader<region r> { body: borrow mut(r) String; fn text(borrow this) -> StringView => this.body.view(); }
+struct Closer<region r> {
+    body: borrow mut(r) String;
+    fn text(borrow this) -> StringView => this.body.view();
+    drop { this.body.append(" and what its end adds, so that it moves to a larger room")!; }
+}
+struct Into<region r> {
+    list: borrow mut(r) Vector<StringView<r>>;
+}
+interface PutAny<T> {
+    fn put(borrow mut this, t: T);
+}
+impl<region r> PutAny<StringView<r>> for Into<r> {
+    fn put(borrow mut this, t: StringView<r>) { this.list.push(t)!; }
+}
+struct Sent<region r> {
+    to: borrow mut(r) dyn PutAny<StringView<r>>;
+    body: borrow mut(r) String;
+}
+fn sendIt(s: Sent) { s.to.put(s.body.view()); }
+fn sendOwn(s: Sent) {
+    s.to.put("a literal");
+    s.body.append("more")!;
+}
+struct Watch<region r> {
+    out: borrow mut(r) Vector<StringView<r>>;
+    read: borrow(r) CellRef<r, String>;
+}
+fn watchIt(w: Watch) { w.out.push(w.read.data().view())!; }
+struct Watched<region r> {
+    out: borrow mut(r) Vector<StringView<r>>;
+    write: borrow mut(r) CellRefMut<r, String>;
+}
+fn writeIt(w: Watched) { w.out.push(w.write.data().view())!; }
+struct Locked<region r> {
+    out: borrow mut(r) Vector<StringView<r>>;
+    lock: borrow mut(r) MutexGuard<r, String>;
+}
+fn lockIt(w: Locked) { w.out.push(w.lock.data().view())!; }
+fn watchBy<region r>(a: Into<r>, g: borrow(r) CellRef<r, String>) { a.list.push(g.data().view())!; }
+fn flushIt(b: Both) { b.out.push(b.text)!; }
+struct Open<region r> {
+    out: borrow mut(r) Vector<StringView<r>>;
+    body: (borrow mut(r) String)?;
+    more: Vector<borrow mut(r) String>;
+}
+struct Full<region r> {
+    out: borrow mut(r) Vector<StringView<r>>;
+    body: borrow mut(r) String;
+}
+struct Stable<region r> {
+    keep: borrow(r) StableVector<StringView<r>>;
+    text: StringView<r>;
+}
+interface Flush {
+    fn flush(borrow mut this);
+}
+impl<region r> Flush for Both<r> {
+    fn flush(borrow mut this) {
+        let v = this.text;
+        this.out.push(v)!;
+    }
+}
+impl<region r> Flush for Stable<r> {
+    fn flush(borrow mut this) {
+        let v = this.text;
+        let _ = this.keep.push(v)!;
+    }
+}
 interface Source<T> {
     fn get(borrow this) -> T;
 }
 interface Keep<T> {
     fn keep(borrow mut this, v: T);
+}
+impl<region r> Keep<StringView<r>> for Both<r> {
+    fn keep(borrow mut this, v: StringView<r>) {
+        this.text = v;
+    }
 }
 interface Named {
     fn name(borrow this) -> StringView;
@@ -117,12 +197,20 @@ fn hashAll(v: borrow Vector<StringView>) -> u64 {
     }
     return h;
 }
+fn hashStable(v: borrow StableVector<StringView>) -> u64 {
+    var h = 1u64;
+    for (k in 0..v.length) {
+        h += hashText(v[k]);
+    }
+    return h;
+}
 fn firstOf<region a>(v: borrow Vector<StringView<a>>) -> StringView<a> => if (v.length > 0) v[0] else "none";
 fn setFirst(v: borrow mut Vector<u64>, n: u64) {
     if (v.length > 0) {
         v[0] = n;
     }
 }
+fn one() -> u64 => makeList(1)[0];
 fn show(h: u64) {
     Console.writeLine(h);
 }
@@ -135,60 +223,6 @@ fn either<region a>(c: bool, x: StringView<a>, y: StringView<a>) -> StringView<a
 
 # What is known to be a hole and is not closed: a name, where it is written, and the program.
 KNOWN = [
-    ("a borrow mut in a value passed by value", "ADR 0131 §10, 3",
-     '''struct Sink<region r> { out: borrow mut(r) Vector<StringView<r>>; }
-fn put(s: Sink, v: StringView) { s.out.push(v)!; }
-fn main() {
-    var keep = Vector<StringView>.create();
-    if (true) {
-        let t = String.from("a local's text, long enough")!;
-        put(Sink { out: borrow mut keep }, t.view());
-    }
-    Console.writeLine(keep[0]);
-}
-'''),
-    ("a view made and stored by the function called", "ADR 0462 §2.2",
-     '''struct Log<region r> { lines: borrow mut(r) Vector<StringView<r>>; body: (borrow mut(r) String)?; }
-fn add<region r>(b: borrow mut Vector<StringView<r>>, m: borrow mut(r) String) { b.push(m.view())!; }
-fn record<region r>(l: borrow mut Log<r>) { add(l.lines, l.body.take()!); }
-fn main() {
-    var keep = Vector<StringView>.create();
-    if (true) {
-        var t = String.from("a local's text, long enough")!;
-        var l = Log { lines: borrow mut keep, body: Some(borrow mut t) };
-        record(mut l);
-    }
-    Console.writeLine(keep[0]);
-}
-'''),
-    ("a value stored through itself behind a dyn", "ADR 0462 §2.2",
-     '''struct Two<region r> { out: borrow mut(r) Vector<StringView<r>>; text: StringView<r>; }
-interface Flush { fn flush(borrow mut this); }
-impl<region r> Flush for Two<r> { fn flush(borrow mut this) { let v = this.text; this.out.push(v)!; } }
-fn run(d: borrow mut dyn Flush) { d.flush(); }
-fn main() {
-    var keep = Vector<StringView>.create();
-    if (true) {
-        let t = String.from("a local's text, long enough")!;
-        var two = Two { out: borrow mut keep, text: t.view() };
-        run(mut two);
-    }
-    Console.writeLine(keep[0]);
-}
-'''),
-    ("two type parameters in one value", "ADR 0462 §1.3", '''struct Pr<A, B> { a: A; b: B; }
-fn mk<A, B>(a: A, b: B, f: fn(Pr<A, B>)) { f(Pr<A, B> { a: a, b: b }); }
-fn store(p: Pr<SliceMut<StringView>, StringView>) { p.a[0] = p.b; }
-fn main() {
-    var keep = Vector<StringView>.create();
-    keep.push("init")!;
-    if (true) {
-        let t = String.from("a local's text, long enough")!;
-        mk<SliceMut<StringView>, StringView>(keep.viewMut(), t.view(), store);
-    }
-    Console.writeLine(keep[0]);
-}
-'''),
     ("a type parameter with two bounds", "ADR 0462 §1.3", '''interface Acc<T> { fn add(borrow mut this, v: T); }
 interface Do { fn run(borrow mut this); }
 struct D<region r> { out: SliceMut<r, StringView<r>>; have: StringView<r>; }
@@ -207,24 +241,63 @@ fn main() {
     Console.writeLine(keep[0]);
 }
 '''),
+    ("a closure called twice that stores a loan of what it changes", "ADR 0464 §10, the second review of 2027-01-01",
+     '''// NOT from this change (bin/old accepts it too): twice-view without the bystander `into`.
+struct Two<region r> { a: borrow mut(r) Vector<StringView<r>>; b: StringView<r>; }
+fn join(t: Two) { t.a.push(t.b)!; }
+fn local() -> String => String.from("a local text, long enough to be on the heap")!;
+fn main() {
+    var s = local();
+    var keep = Vector<StringView>.create();
+    let f = () => {
+        s.append(" and more, and more, and more, and more, and more, and more, and more")!;
+        join(Two { a: borrow mut keep, b: s.view() });
+    };
+    f();
+    f();
+    Console.writeLine(keep[0]);
+}
+'''),
+    ("an async move closure's own storage lent into a local of the function that makes it", "ADR 0464 §10, the review of 2027-01-01",
+     '''struct Two<region r> { a: borrow mut(r) Vector<StringView<r>>; b: StringView<r>; }
+fn join(t: Two) { t.a.push(t.b)!; }
+fn local() -> String => String.from("a local text, long enough to be on the heap")!;
+async fn go() -> String {
+    var keep = Vector<StringView>.create();
+    let k = borrow mut keep;
+    let t = local();
+    let r: Result<void, AsyncError> = await Async.timeout(500, AsyncError.TimedOut, async move () => {
+        join(Two { a: k, b: t.view() });
+        return Ok();
+    });
+    return String.from(keep[0])!;
+}
+fn main() { Console.writeLine(Async.run(go())); }
+'''),
 ]
 
 # Kinds: S String, L Vector<u64>, O Owner; s StringView, l a lent list, i Slice<u64>, o a lent owner, v View, e Lent,
 # d a lent dyn Named, q StringView?; m a list lent to change, M an owner so, H Holder, E Editor, N a vector of views
-# lent to change, W a View so, K Sink; A Vector<StringView>.
+# lent to change, W a View so, K Sink; A Vector<StringView>. What stores through itself (ADR 0464): P Both, Q Full,
+# J Stable, D a lent dyn Flush; B StableVector<StringView>, b one that is lent.
 TYPES = {
     "S": "String", "L": "Vector<u64>", "O": "Owner", "s": "StringView{r}", "i": "Slice<{c}u64>", "l": "borrow{p} Vector<u64>",
     "o": "borrow{p} Owner", "v": "View{r}", "e": "Lent{r}", "d": "borrow{p} dyn Named", "q": "StringView{r}?",
     "m": "borrow mut{p} Vector<u64>", "M": "borrow mut{p} Owner", "H": "Holder{r}", "E": "Editor{r}",
     "N": "borrow mut Vector<StringView{r}>", "W": "borrow mut View{r}", "K": "Sink{r}", "A": "Vector<StringView{r}>",
+    "P": "Both{r}", "Q": "Full{r}", "J": "Stable{r}", "D": "borrow mut{p} dyn Flush", "B": "StableVector<StringView{r}>",
+    "b": "borrow{p} StableVector<StringView{r}>",
 }
 HASH = {"s": "hashText({x})", "i": "hashItems({x})", "l": "hashItems({x}[..])", "o": "hashOwner({x})", "v": "hashText({x}.text)",
         "e": "hashOwner({x}.owner)", "d": "hashText({x}.name())", "q": 'hashText({x} ?? "none")'}
 READ = dict(HASH, S="hashText({x}.view())", L="hashItems({x}[..])", O="hashOwner({x})", m="hashItems({x}[..])",
             M="hashOwner({x})", H="hashItems({x}.list[..])", E="hashOwner({x}.owner)", A="hashAll({x})", N="hashAll({x})",
-            W="hashText({x}.text)", K="hashAll({x}.out)")
+            W="hashText({x}.text)", K="hashAll({x}.out)", P="hashAll({x}.out) + hashText({x}.text)",
+            Q="hashAll({x}.out) + hashText({x}.body.view())", J="hashStable({x}.keep) + hashText({x}.text)", B="hashStable({x})",
+            b="hashStable({x})")
 FIELDS = {"View": [("s", "this.text")], "Lent": [("o", "this.owner")], "Holder": [("m", "this.list")], "Owner": [("O", "this")],
-          "Editor": [("M", "this.owner")], "Sink": [("N", "this.out")]}
+          "Editor": [("M", "this.owner")], "Sink": [("N", "this.out")], "Both": [("N", "this.out"), ("s", "this.text")],
+          "Full": [("N", "this.out"), ("S", "this.body")], "Stable": [("b", "this.keep"), ("s", "this.text")]}
 
 
 def type_of(kind, region=""):
@@ -270,6 +343,7 @@ class Gen:
         self.r, self.known, self.next = rng, known, 0
         self.functions = []  # (call text, parameter kinds, result kind); `{0}` is the receiver of a method
         self.closures = rng.random() < 0.6
+        self.stores = []  # the functions of `storing`: (name, (kind, how it is passed), call)
 
     def name(self, k):
         self.next += 1
@@ -280,7 +354,7 @@ class Gen:
     def places(self, sc, kind, change=False):
         """Places that are a String, a list, an owner or a vector of views, as (place, is a reference). `change`: ones that
         might be changed."""
-        found = [(x, x == "this") for k, x, var in sc.of(kind) if var or not change or x == "this"]
+        found = [(x, x.startswith("this")) for k, x, var in sc.of(kind) if var or not change or x.startswith("this")]
         if kind == "O":
             found += [(x, True) for _, x, _ in sc.of("M")] + [(x + ".owner", True) for _, x, _ in sc.of("E")]
             if not change:
@@ -290,7 +364,11 @@ class Gen:
             if not change:
                 found += [(x, True) for _, x, _ in sc.of("l")]
         elif kind == "A":
-            found += [(x, True) for _, x, _ in sc.of("N")] + [(x + ".out", True) for _, x, _ in sc.of("K")]
+            found += [(x, True) for _, x, _ in sc.of("N")] + [(x + ".out", True) for _, x, _ in sc.of("KPQ")]
+        elif kind == "B":
+            found += [(x, True) for _, x, _ in sc.of("b")] + [(x + ".keep", True) for _, x, _ in sc.of("J")]
+        if kind == "S":
+            found += [(x + ".body", True) for _, x, _ in sc.of("Q")]
         if kind in "SL":
             owners = self.places(sc, "O", change)
             self.r.shuffle(owners)
@@ -327,6 +405,9 @@ class Gen:
         if kind == "W":
             p = [x for k, x, _ in sc.of("vW")]
             return "mut " + self.r.choice(p) if p else None
+        if kind.startswith("%"):  # one lent to change
+            p = [x for k, x, var in sc.of(kind[1:]) if var]
+            return "mut " + self.r.choice(p) if p else None
         if kind.startswith("&"):  # a receiver
             p = [x for k, x, _ in sc.of(kind[1:])]
             return self.r.choice(p) if p else None
@@ -347,8 +428,8 @@ class Gen:
             return r.choice(forms + [f"makeList({r.randint(10, 99)})"])
         if kind == "O":
             return r.choice(forms + [f"makeOwner({r.randint(10, 99)})"])
-        if kind == "A":
-            return "Vector<StringView>.create()"
+        if kind in "AB":
+            return "Vector<StringView>.create()" if kind == "A" else "StableVector<StringView>.create()"
         if depth > 0:
             for _ in range(2):
                 c = self.call(sc, kind, depth)
@@ -396,6 +477,20 @@ class Gen:
             add("Editor {{ owner: {0} }}", self.value(sc, "M", depth - 1))
         elif kind == "K":
             add("Sink {{ out: {0} }}", self.lend(sc, "A", True))
+        elif kind == "P" and depth > 0:
+            add("Both {{ out: {0}, text: {1} }}", self.lend(sc, "A", True), self.value(sc, "s", depth - 1))
+        elif kind == "Q":
+            add("Full {{ out: {0}, body: {1} }}", self.lend(sc, "A", True), self.lend(sc, "S", True))
+        elif kind == "J" and depth > 0:
+            add("Stable {{ keep: {0}, text: {1} }}", self.lend(sc, "B"), self.value(sc, "s", depth - 1))
+        elif kind == "b":
+            add("{0}", self.lend(sc, "B"))
+        elif kind == "D":
+            for _, x, var in sc.of("PJ"):
+                if var:
+                    forms.append("borrow mut " + x)
+        if kind in "PQJvK" and depth > 1 and r.random() < 0.3:
+            add("if ({0}) {1} else {2}", r.choice(["one() == 1", "one() == 2"]), self.value(sc, kind, 1), self.value(sc, kind, 1))
         return r.choice(forms) if forms else None
 
     # Statements
@@ -408,7 +503,7 @@ class Gen:
         value = value or self.value(sc, kind)
         if value is None:
             return
-        variable = kind in "SLOA" or (kind in "svq" and self.r.random() < 0.4)
+        variable = kind in "SLOAB" or (kind in "svqPQJ" and self.r.random() < 0.5)
         x = self.name("x")
         others = []
         for _ in range(2):
@@ -423,7 +518,7 @@ class Gen:
     def change(self, sc):
         """A statement that changes, stores, moves or drops, or None."""
         r = self.r
-        pick = r.randrange(12)
+        pick = r.randrange(16)
         if pick <= 1:
             p = self.place(sc, "L", True)
             return p and r.choice([f"{p}.push({r.randint(100, 999)})!;", f"{p}.clear();", f"setFirst(mut {p}, {r.randint(100, 999)});",
@@ -475,6 +570,19 @@ class Gen:
             y = self.name("x")
             sc.names.append((k, y, False))
             return f"let {y}: {type_of(k)} = {x};"
+        if pick == 12:
+            p, v = self.place(sc, "B"), self.value(sc, "s")
+            return p and v and f"let _ = {p}.push({v})!;"
+        if pick == 13:
+            some = [(k, x) for k, x, var in sc.of("PJD") if var or k == "D"]
+            return some and r.choice(some)[1] + ".flush();"
+        if pick == 14:
+            some = [(k, x) for k, x, var in sc.of("PQJ") if var]
+            if not some:
+                return None
+            k, x = r.choice(some)
+            v = self.value(sc, "s" if k != "Q" and r.random() < 0.6 else k)
+            return v and (f"{x}.text = {v};" if k != "Q" and "{" not in v else f"{x} = {v};")
         c = self.call(sc, None, 2)
         return c and (f"let _ = {c};" if r.random() < 0.6 else f"{c};")
 
@@ -505,7 +613,7 @@ class Gen:
         body = []
         self.bind(inner, r.choice("SSLO"), body)
         x = inner.names[-1]
-        near = Scope([x] + [n for n in sc.names if n[0] in "AvqsWNK" and (n[2] or n[0] in "WNK")] +
+        near = Scope([x] + [n for n in sc.names if n[0] in "AvqsWNKPQJBbD" and (n[2] or n[0] in "WNKbD")] +
                      [n for n in sc.names if n[0] in "HEc"])
         for _ in range(r.randint(1, 3)):
             c = self.change(near)
@@ -515,6 +623,184 @@ class Gen:
         for k, y, _ in near.names[1:]:
             if k in READ and r.random() < 0.6:
                 out.append(Line(f"show({READ[k].format(x=y)});"))
+
+    def storing(self):
+        """A function that may store what its argument holds through what it holds (ADR 0464), in one of many ways."""
+        r = self.r
+        k = r.choice("PPQQJTTT")
+        if k == "T":
+            return self.taking()
+        f, x, v = self.name("f"), self.name("x"), self.name("x")
+        by = r.choice(["", "", "borrow mut "] if k != "J" else ["", "borrow ", "borrow mut "])
+        ways = {"P": [[f"{x}.out.push({x}.text)!;"], [f"let {v} = {x}.text;", f"{x}.out.push({v})!;"],
+                      [f"pushAny<StringView>(mut {x}.out, {x}.text);"], [f'{x}.out.push("a literal")!;']],
+                "Q": [[f"{x}.out.push({x}.body.view())!;"], [f"let {v} = {x}.body.view();", f"{x}.out.push({v})!;"],
+                      [f"pushAny<StringView>(mut {x}.out, {x}.body.view());"], [f'{x}.body.append("more")!;'],
+                      [f"var {v} = Both {{ out: {x}.out, text: {x}.body.view() }};", f"{v}.flush();"]],
+                "J": [[f"let {v} = {x}.text;", f"let _ = {x}.keep.push({v})!;"], [f"let _ = {x}.keep.push({x}.text)!;"]]}[k]
+        if by == "" and k != "Q":
+            ways.append([f"var {v} = {x};", f"{v}.flush();"])
+            ways.append([f"var {v} = {x};", f"let {v}d: borrow mut dyn Flush = borrow mut {v};", f"{v}d.flush();"])
+        if by == "borrow mut " and k != "Q":
+            ways.append([f"{x}.flush();"])
+        for text, parameters, mine in self.stores:
+            if parameters == (k, by):
+                ways.append([mine.format(("mut " if by == "borrow mut " else "") + x)])
+        body = [Line(w) for w in r.choice(ways)]
+        if r.random() < 0.25:
+            body += [Line(w) for w in r.choice(ways)]
+        if r.random() < 0.3:
+            body = [Block("if (one() == 1) {", body)]
+        self.stores.append((f, (k, by), f + "({0});"))
+        self.functions.append((f + "({0})", ["&" + k if by == "borrow " else k] if by != "borrow mut " else ["%" + k], None))
+        return Block(f"fn {f}({x}: {by}{type_of(k)}) {{", body)
+
+    def taking(self):
+        """A function that takes a handle out of its argument, stores a view of what that refers to, and may change it after."""
+        r = self.r
+        f, x, h = self.name("f"), self.name("x"), self.name("h")
+        by = r.choice(["", "borrow mut "])
+        first, x = ([], x) if by else ([f"var {x}v = {x};"], x + "v")
+        got = r.choice([[f"let {h} = {x}.body.take()!;"], [f"let {h} = replace(mut {x}.body, null)!;"],
+                        [f"{x}.more.push({x}.body.take()!)!;", f"let {h} = {x}.more.pop() ?? {{ return; }};"], [f"let {h}o = {x}.body.take();", f"let {h} = {h}o!;"],
+                        [f"let {h}e = Reader {{ body: {x}.body.take()! }};", f"let {h} = {h}e.body;"]])
+        kept = r.choice([[f"var {h}b = Both {{ out: {x}.out, text: {h}.view() }};", f"{h}b.flush();"],
+                         [f"pushAny<StringView>(mut {x}.out, {h}.view());"], [f"{x}.out.push({h}.view())!;"],
+                         [f"var {h}b = Both {{ out: {x}.out, text: {h}.view() }};", f"let {h}g = () => {{ {h}b.flush(); }};", f"{h}g();"],
+                         [f'{h}.append("more")!;'], [f'{x}.out.push("a literal")!;']])
+        then = r.choice([[], [], [f'{h}.append(" and more, so that it moves to a larger room")!;'], [f"{x}.body = Some({h});"],
+                         [f"{x}.more.push({h})!;"], [f"{h}.clear();", f'{h}.append("other")!;']])
+        self.stores.append((f, ("T", by), f + "({0});"))
+        return Block(f"fn {f}({x if by else x[:-1]}: {by}Open) {{", [Line(w) for w in first] +
+                     [Block(f"if ({x}.body.isNull()) {{", [Line("return;")])] + [Line(w) for w in got + kept + then])
+
+    def guarded(self, sc, out):
+        """A view that is got through a guard of a cell or a lock, or goes into a `borrow mut dyn`, stored by a call; then
+        the guard ends, or the text changes, and what it was stored in is read (ADR 0464 §10, round 7)."""
+        r = self.r
+        form, whole_out, inside = r.choice("RWLS"), out, []
+        given = form != "S" and r.random() < 0.5  # the cell or lock is a parameter: all of it in a function of its own
+        if given:
+            sc, out = Scope([]), inside
+            self.bind(sc, "A", out)
+        into = [x for q, x, var in sc.of("A")]
+        if not into:
+            return
+        keep, t, g, h = r.choice(into), self.name("x"), self.name("g"), self.name("h")
+        start = 'text("a local\'s text, long enough to be on the heap")'
+        more = 'append(" and more, so that it moves to a larger room")!;'
+        lent = f"out: borrow mut {keep}"
+        if form == "S":
+            made = Line(f"var {t} = {start};")
+            body = [Line(f"var {h} = Into {{ list: borrow mut {keep} }};"),
+                    Line(f"{r.choice(['sendIt', 'sendIt', 'sendOwn'])}(Sent {{ to: borrow mut {h}, body: borrow mut {t} }});")]
+            after = [Line(f"{t}.{more}")]
+        else:
+            made = Line(f"let {t} = " + (f"Mutex<String>.create({start})!;" if form == "L" else f"RefCell<String>.create({start});"))
+            take = {"R": "read", "W": "write", "L": "lock"}[form]
+            whole = {"R": f"watchIt(Watch {{ {lent}, read: borrow {g} }});", "W": f"writeIt(Watched {{ {lent}, write: borrow mut {g} }});",
+                     "L": f"lockIt(Locked {{ {lent}, lock: borrow mut {g} }});"}[form]
+            ways = [[whole], [f"flushIt(Both {{ {lent}, text: {g}.data().view() }});"],
+                    [f"let {g}d = {g}.data();", f"flushIt(Both {{ {lent}, text: {g}d.view() }});"],
+                    [f"var {h} = Both {{ {lent}, text: {g}.data().view() }};", f"{h}.flush();"],
+                    [f"watchBy(Into {{ list: borrow mut {keep} }}, {g});" if form == "R" else whole]]
+            body = [Line(f"{'let' if form == 'R' else 'var'} {g} = {t}.{take}();")] + [Line(w) for w in r.choice(ways)]
+            if r.random() < 0.3:  # the same in a closure, which holds the guard or a list of guards
+                if form == "R" and r.random() < 0.5:
+                    body = [Line(f"var {g}l = Vector<CellRef<String>>.create();"), Line(f"{g}l.push({t}.read())!;"),
+                            Line(f"let {g}c = () => {{ flushIt(Both {{ {lent}, text: {g}l[0].data().view() }}); }};"), Line(f"{g}c();")]
+                else:
+                    body = body[:1] + [Block(f"let {g}c = () => {{", body[1:], "};"), Line(f"{g}c();")]
+            if form != "R" and r.random() < 0.3:
+                body.append(Line(f"{g}.data().{more}"))
+            after = [Block("if (true) {", [Line(f"var {g}w = {t}.{'lock' if form == 'L' else 'write'}();"), Line(f"{g}w.data().{more}")])]
+        ends = not given and r.random() < 0.4  # the text itself ends too
+        if given:
+            f = self.name("f")
+            whole_out += [made, Line(f"{f}(borrow {t});")]
+            self.apart.append(Block(f"fn {f}({t}: borrow {'Mutex' if form == 'L' else 'RefCell'}<String>) {{", inside))
+        else:
+            out += [] if ends else [made]
+        out.append(Block("if (true) {", ([made] if ends else []) + body))
+        out += [] if ends else after
+        out.append(Line('let _ = text("fresh text that takes the room of the first one");'))
+        out.append(Line(f"show({READ['A'].format(x=keep)});"))
+
+    def through(self, sc, out):
+        """A value that holds a handle and a view, made of a local, stored through itself; then the local ends or
+        changes, and what it was stored in is read."""
+        r = self.r
+        if r.random() < 0.3:
+            return self.guarded(sc, out)
+        k = r.choice("PPQQJTT")
+        if k == "T" and not any(q == "T" for _, (q, by), call in self.stores):
+            k = "Q"
+        into = [x for q, x, var in sc.of("B" if k == "J" else "A")]
+        if not into:
+            return
+        keep = r.choice(into)
+        t, x = self.name("x"), self.name("x")
+        scoped = r.random() < 0.7
+        seen = {"P": "text: {0}.view()", "Q": "body: borrow mut {0}", "J": "text: {0}.view()",
+                "T": "body: Some(borrow mut {0}), more: Vector<borrow mut String>.create()"}[k]
+        typ = "Open" if k == "T" else type_of(k)
+
+        def make(of, view=None):
+            handle = f"keep: borrow {keep}" if k == "J" else f"out: borrow mut {keep}"
+            return {"P": "Both", "Q": "Full", "J": "Stable", "T": "Open"}[k] + " { " + handle + ", " + (view or seen.format(of)) + " }"
+
+        local = Line(f'var {t} = text("a local\'s text, long enough to be on the heap");')
+        body = [local] if scoped else []
+        if not scoped:
+            out.append(local)
+        # The local is lent through a reference to it, which is then what changes it.
+        by_reference = r.random() < 0.3
+        owner = t
+        if by_reference:
+            t = self.name("r")
+            body.append(Line(f"let {t} = borrow mut {owner};"))
+        in_arena = k not in "QT" and r.random() < 0.2
+        holder = None
+        if k not in "QT" and not by_reference and r.random() < 0.3:  # the view is got through a value that holds a handle
+            holder = self.name("h")
+            body.append(Line(f"let {holder} = {r.choice(['Reader', 'Closer'])} {{ body: borrow mut {t} }};"))
+            seen = f"text: {holder}.text()"
+            if scoped and r.random() < 0.7:  # the holder ends, and the text it views does not
+                out.append(body.pop(0))
+        later = k not in "QT" and not holder and not in_arena and r.random() < 0.3
+        value = make(t, 'text: "early"' if later else None)
+        if r.random() < 0.25:
+            other = make(t, 'text: "other"' if k not in "QT" else None)
+            value = f"if (one() == {r.randint(1, 2)}) {value} else {other}" if r.random() < 0.5 else f"same<{typ}>({value})"
+        if in_arena:
+            body += [Line(f"let {x}a = Arena.create(SystemHeap {{}}, 256u64);"), Line(f"let {x} = {x}a.alloc({value})!;")]
+        else:
+            body.append(Line(f"var {x}: {typ} = {value};"))
+        if later:
+            body.append(Line(f"{x}.text = {t}.view();"))
+        ways = []
+        for _, (q, by), call in self.stores:
+            if q == k:
+                ways += [[call.format({"": x, "borrow ": x, "borrow mut ": "mut " + x}[by])]] * 2
+        if in_arena:
+            handle = "keep" if k == "J" else "out"
+            again = make(t, f"text: {x}.text").replace(f"{handle}: borrow {keep}", f"{handle}: {x}.{handle}").replace(
+                f"{handle}: borrow mut {keep}", f"{handle}: {x}.{handle}")
+            ways = [[f"{x}.flush();"], [f"var {x}c = {again};", f"{x}c.flush();"]]
+        elif k not in "QT":
+            ways += [[f"{x}.flush();"], [f"let {x}d: borrow mut dyn Flush = borrow mut {x};", f"{x}d.flush();"],
+                     [f"let {x}g = () => {{ {x}.flush(); }};", f"{x}g();"]]
+        if not ways:
+            return
+        body += [Line(w) for w in r.choice(ways)]
+        if holder and r.random() < 0.6:
+            body.append(Line(f'{holder}.body.append(" and more, so that it moves to a larger room")!;'))
+        elif not scoped or r.random() < 0.3:
+            body.append(Line(r.choice([f'{t} = text("another text, as long as the first was");',
+                                       f'{t}.append(" and more, so that it moves to a larger room")!;', f"eatText({owner});"])))
+        out += [Block("if (true) {", body)] if scoped else body
+        out.append(Line('let _ = text("fresh text that takes the room of the first one");'))
+        out.append(Line(f"show({READ['B' if k == 'J' else 'A'].format(x=keep)});"))
 
     def read(self, sc):
         some = [n for n in sc.names if n[0] in READ]
@@ -574,12 +860,14 @@ class Gen:
             if r.random() < 0.03:
                 self.closing(out)
             pick = r.random()
-            if pick < 0.14:
+            if pick < 0.08:
                 self.disturb(sc, out)
+            elif pick < 0.14:
+                self.through(sc, out)
             elif pick < 0.22 and depth > 0:
                 self.outlive(sc, out)
             elif pick < 0.48:
-                self.bind(sc, r.choice("SLOAsssiillooveqqdmMHEKvs"), out)
+                self.bind(sc, r.choice("SLOAsssiillooveqqdmMHEKvsPQJBPQJD"), out)
             elif pick < 0.74:
                 c = self.change(sc)
                 if c:
@@ -625,7 +913,7 @@ class Gen:
         return out
 
     def signature(self, regions, count):
-        kinds = "ssiilloovedqmmMNNWSLOHE" + ("KK" if self.known else "")
+        kinds = "ssiilloovedqmmMNNWSLOHEKPPQQJbD"
         parameters = []
         for _ in range(count):
             k = self.r.choice(kinds)
@@ -654,7 +942,7 @@ class Gen:
 
     def method(self):
         r = self.r
-        of = r.choice(["View", "Lent", "Holder", "Holder", "Editor", "Sink", "Owner"])
+        of = r.choice(["View", "Lent", "Holder", "Holder", "Editor", "Sink", "Owner", "Both", "Both", "Full", "Full", "Stable"])
         regions = [] if of == "Owner" else ["r"]
         parameters = self.signature(regions, r.randint(0, 2))
         result = r.choice([None, "s", "s", "i", "l", "l", "o", "v", "e", "m", "M", "q"])
@@ -668,7 +956,8 @@ class Gen:
         region = r.choice(regions * 3 + [""])
         head = (f"fn {f}({', '.join([this] + [f'{x}: {type_of(k, g)}' for k, x, g in parameters])})" +
                 (f" -> {type_of(result, region)}" if result else "") + " {")
-        kind = {"View": "v", "Lent": "e", "Holder": "H", "Editor": "E", "Sink": "K", "Owner": "O"}[of]
+        kind = {"View": "v", "Lent": "e", "Holder": "H", "Editor": "E", "Sink": "K", "Owner": "O", "Both": "P", "Full": "Q",
+                "Stable": "J"}[of]
         self.functions.append((f"{{0}}.{f}({', '.join('{%d}' % (n + 1) for n in range(len(parameters)))})",
                                ["&" + kind] + [k for k, _, _ in parameters], result))
         return Block(f"impl<region r> {of}<r> {{" if regions else f"impl {of} {{", [Block(head, body)])
@@ -677,7 +966,7 @@ class Gen:
         """Functions over any `T`: what a value of `T` may borrow, its type does not say (ADR 0131)."""
         r = self.r
         f = self.name("f")
-        form = r.randrange(5)
+        form = r.randrange(6 if self.known else 5)
         local = 'let t = text("a local\'s text, long enough");'
         if form == 0:  # an impl's result, through a bound
             by = r.choice(["", "borrow "])
@@ -693,6 +982,9 @@ class Gen:
             self.functions.append((f"{f}(pushAny<StringView>, {{0}})", ["N"], None))
             return Block(f"fn {f}(g: fn(borrow mut Vector<StringView>, StringView), out: borrow mut Vector<StringView>) {{",
                          [Line(local), Line("g(mut out, t.view());")])
+        if form == 5:  # two bounds of one type parameter (KNOWN)
+            self.functions.append((f"{f}<Both>({{0}})", ["P"], None))
+            return Block(f"fn {f}<K: Keep<StringView> + Flush>(k: K) {{", [Line(local), Line("var m = k;"), Line("m.keep(t.view());"), Line("m.flush();")])
         self.functions.append((f"{f}<StringView, View>({{0}}, {{1}})", ["W", "s"], None))
         return Block(f"fn {f}<T, K: Keep<T>>(k: borrow mut K, v: T) {{", [Line("k.keep(v);")])
 
@@ -711,9 +1003,10 @@ class Gen:
                              [Block("fn get(borrow this) -> StringView {", [Line("return this.text.view();")])]))
         calls = []
         for part in range(PARTS):
-            self.functions, self.closures = [], r.random() < 0.6
+            self.functions, self.stores, self.closures = [], [], r.random() < 0.6
+            self.apart = []  # functions that `guarded` made
             for _ in range(r.randint(2, 5)):
-                n = r.choice([self.function, self.function, self.method, self.method, self.generic])()
+                n = r.choice([self.function, self.function, self.method, self.method, self.generic, self.storing, self.storing])()
                 if n is not None:
                     top.append(n)
             sc, body = Scope([]), []
@@ -721,18 +1014,21 @@ class Gen:
                 self.bind(sc, k, body)
             self.bind(sc, "s", body, '"init"')
             if r.random() < 0.7:
-                self.bind(sc, r.choice("HEKvq"), body)
+                self.bind(sc, r.choice("HEKvqPQJB"), body)
             # what the methods are called on, and each function's result while what it was given is changed
             for k in sorted({p[1:] for _, parameters, _ in self.functions for p in parameters if p.startswith("&")}):
                 if not sc.of(k):
-                    for owner in {"H": "L", "K": "A"}.get(k, "O"):
+                    for owner in {"H": "L", "K": "A", "P": "A", "Q": "AS", "J": "B"}.get(k, "O"):
                         if not sc.of(owner) and k != owner:
                             self.bind(sc, owner, body)
                     self.bind(sc, k, body)
             for f in self.functions:
                 if f[2] in HASH and r.random() < 0.7:
                     self.disturb(sc, body, f)
+            if r.random() < 0.6:
+                self.through(sc, body)
             body += self.statements(sc, r.randint(4, 9), 2)
+            top += self.apart
             top.append(Block(f"fn part{part}() {{", body))
             calls.append(Line(f"part{part}();"))
         top.append(Block("fn main() {", calls))

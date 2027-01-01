@@ -100,6 +100,16 @@ struct ConstEntry {
     state: u32; // 0 not evaluated, 1 evaluating, 2 done
 }
 
+/// What a value of a type stores in itself: its fields, elements and what its boxes own; not what its references refer to.
+struct StorageParts {
+    parts: Vector<u32>;      // types, each once
+    references: Vector<u32>; // those of `parts` that are references
+    open: bool;              // a part of it is not known by its type
+    openBeside: bool;        // one that is no region: what is put in regions is known (regionTypes)
+    shared: bool;            // something in it can be changed through a shared borrow; a region counts
+    region: bool;            // it is, or owns, a region (an arena)
+}
+
 struct Checker {
     front: Frontend;
     types: TypeTable;
@@ -167,6 +177,13 @@ struct Checker {
     /// referent, a type argument), where a type parameter that is `void` in an instance has no value (ADR 0213).
     typeDepth: u32;
     dynTables: Vector<DynTable>;
+    regionTypes: Vector<u32>;                // what the program puts in regions (src/nir/stores.cee)
+    regionTypesKnown: bool;                  // and nothing else
+    plain: Vector<bool>;                     // by type: isPlain
+    regionsPlain: bool;                      // all of regionTypes are, and they are known
+    bytesLent: bool;                         // a region may be made over bytes, by a fixed buffer
+    storage: Vector<StorageParts>;           // by type, once every type is known (src/nir/stores.cee)
+    genericDynTables: Vector<DynTable>;      // of generic code, which C has none for: what stores.cee asks
     asyncValues: Vector<AsyncFunctionValue>; // async fns converted to `async fn(…)` values (ADR 0375 §2.1)
     closureContexts: Vector<ClosureContext>; // the closures being checked, outermost first
     asyncScopes: Vector<AsyncScopeContext>;  // the `Async.scope` bodies being checked, outermost first (§40.5)

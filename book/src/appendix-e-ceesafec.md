@@ -385,6 +385,7 @@ those of their own tables. Those commands, `publish` and `explain` also accept `
 | `--dump-ast` | `parse`, `check`, `build`, `run`, `fix`, `test` |
 | `--dump-hir` | `parse`, `check`, `build`, `run`, `fix`, `test` |
 | `--dump-nir` | `build`, `test` |
+| `--dump-stores` | `parse`, `check`, `build`, `run`, `fix`, `test` |
 | `--dump-tokens` | `parse`, `check`, `build`, `run`, `fix`, `test` |
 | `--emit` | `build`, `test` |
 | `--explain-allocations` | `build`, `test` |
@@ -433,12 +434,13 @@ those of their own tables. Those commands, `publish` and `explain` also accept `
 | `-g` | `build`, `test` |
 | `-o` | `build`, `test` |
 
-Three options in that table are for the compiler's own tests and tools, and `ceesafec --help` does not list them.
+Four options in that table are for the compiler's own tests and tools, and `ceesafec --help` does not list them.
 A program's build has no use for them.
 
 | Option | Argument | What it does |
 |---|---|---|
 | `--dump-tokens` | none | With `parse`, prints each file's tokens on standard output. |
+| `--dump-stores` | none | Prints what each function stores through what its parameters hold. |
 | `--library-diagnostics` | none | Reports diagnostics in the files of the built-in libraries too. |
 | `--ceesafe-harness` | `<file>` | With `run`, adds the test program that `ceesafec test` generated. `ceesafec test --interp` uses it to run one test. |
 

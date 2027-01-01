@@ -125,6 +125,18 @@ exits 0 (built, with each reactor the host has); a server of threads does the sa
 subscription's drop, is ended by the next; and a program with no subscription is ended at once.
 `--write DIR` writes the programs, to try by hand where there is no `os.kill` (Windows: Ctrl+C in a console).
 
+`tools/child_terminal_check.py` (ADR 0470, type-system.md §26.36; in the contract suite and the pull request's tools
+job; POSIX) builds a program that starts others in terminals of their own and tells what it typed, read and learnt,
+which is compared byte for byte: a shell that sees a terminal of the size given, reads a typed line and ends with
+its status; the program itself as the child, with a `RawTerminal`, which gets a key and Ctrl+C as bytes and a
+`resize` as `Resized`; `sleep` ended by a typed Ctrl+C (SIGINT), by `hangUp` (SIGHUP) and by `kill` (SIGKILL); a
+shell that ends and leaves a program behind, whose later output is read before the terminal's end; a child that is
+gone after its terminal's drop; a child that has none of the program's other descriptors (Linux); eight terminals
+on one channel of notices; a `readAsync` that loses a race to a timer and takes nothing; 84,000 bytes through a
+buffer of five; a program that does not exist; the child's environment; sizes outside 1 to 32,767; `poll` and
+`readTimeout` with nothing printed; and `Unsupported` under `run --interp`. `run-pass/adr0470-child-terminal.cee`
+is the part every system can run, with `cmd` on Windows, where only `.github/workflows/windows.yml` runs it.
+
 `tools/raw_terminal_check.py` (ADR 0468, type-system.md §26.35; in the contract suite and the pull request's tools
 job; POSIX) runs a program on a pseudo-terminal, which is its controlling terminal, and types, resizes and closes
 it: `Console.terminalSize` for a stream that is the terminal and for a pipe; a second `open` (`AlreadyExists`); `poll`

@@ -1529,6 +1529,40 @@ int64_t ceesafe_terminal_open(void *channel);
 void ceesafe_terminal_close(void *channel);
 void ceesafe_terminal_resize_taken(void);
 
+/* ---- A child in a terminal of its own (ADR 0470; type-system.md §26.36; lib/std's ChildTerminal) -----------------
+ * ceesafe_host_terminal_start (ceesafe_rt_io.c, with the other children) makes a terminal of `columns` by `rows`
+ * cells (each from 1 to 32767) and starts argv[0], found on PATH as ceesafe_host_child_start finds it, with the
+ * terminal as its three streams and the environment of `changes`. POSIX: a pseudo-terminal, and the child leads a
+ * session of its own whose controlling terminal it is (fork, setsid, TIOCSCTTY, execve; its signals are the
+ * defaults, and it has no other descriptor of this process). Windows: a pseudo console (CreatePseudoConsole, Windows
+ * 10 1809 and later). The child's process id, with `*handle` what ceesafe_host_child_poll, _wait and _forget take,
+ * and the terminal's other end in `ends[0..4]`; or a negated errno: what exec failed with, EOPNOTSUPP where there
+ * are no such terminals (Android, iOS, CosmoOS, a Windows before 1809).
+ * ceesafe_terminal_child_open (ceesafe_rt_terminal.c) takes the ends, which are its own from then on, also when it
+ * fails: a thread of the runtime reads what the child prints and sends it into `channel`, a ceesafe_chan of u64 the
+ * runtime takes a count of. A word holds one to seven bytes, their count in its top byte and the first in its lowest;
+ * the word 0xFF << 56 says that the terminal has ended (POSIX: every process that had it has closed it; Windows: the
+ * child has ended, and the console was closed for it). The thread waits for room: nothing is dropped. `*terminal` is
+ * what the other calls take.
+ * _write gives bytes to the terminal as typed ones: how many it took (it waits while the terminal's input is full),
+ * or a negated errno. _resize gives the terminal a size. _signal hangs up (`kill_it` 0: SIGHUP; Windows closes the
+ * console, which ends what is attached to it) or kills (SIGKILL; TerminateProcess) the child's process group and the
+ * group in front; `child` is the child's handle, or 0 once its exit was seen, when only the group in front is told.
+ * _notify has `tag` sent to `notices`, a ceesafe_chan of u64 the runtime takes a count of: once now, then whenever
+ * words are sent after _idle was called, and when the terminal has ended. lib/std calls _idle when it finds the
+ * channel empty. _close hangs up as _signal does, closes the terminal and the channel, ends the thread and gives the
+ * counts back. */
+int64_t ceesafe_host_terminal_start(void const *arguments, uint64_t count, void const *environment_texts,
+                                    uint8_t const *environment_kinds, uint64_t changes, uint32_t clear,
+                                    uint32_t columns, uint32_t rows, uint64_t *handle, uint64_t *ends);
+int64_t ceesafe_terminal_child_open(const uint64_t *ends, void *channel, uint64_t *terminal);
+int64_t ceesafe_terminal_child_write(uint64_t terminal, uint8_t const *bytes, uint64_t length);
+int64_t ceesafe_terminal_child_resize(uint64_t terminal, uint32_t columns, uint32_t rows);
+int64_t ceesafe_terminal_child_signal(uint64_t terminal, uint64_t child, uint32_t kill_it);
+void ceesafe_terminal_child_notify(uint64_t terminal, void *notices, uint64_t tag);
+void ceesafe_terminal_child_idle(uint64_t terminal);
+void ceesafe_terminal_child_close(uint64_t terminal, uint64_t child);
+
 /* ---- Threads and mutexes (type-system.md §38; runtime/hosted/ceesafe_rt_thread.c), and atomics (here) ---------- */
 
 typedef struct cee_thread cee_thread;

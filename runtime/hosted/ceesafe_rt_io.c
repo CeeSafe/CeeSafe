@@ -5841,6 +5841,15 @@ int64_t ceesafe_host_child_start_with(void const *arguments, uint64_t count, uin
     ceesafe_free(argv, CEE_ALLOC_SYSTEM);
     return result;
 }
+/* ADR 0470: CosmoOS has no pseudo-terminals. */
+int64_t ceesafe_host_terminal_start(void const *arguments, uint64_t count, void const *environment_texts,
+                                    uint8_t const *environment_kinds, uint64_t changes, uint32_t clear,
+                                    uint32_t columns, uint32_t rows, uint64_t *handle, uint64_t *ends) {
+    (void)arguments; (void)count; (void)environment_texts; (void)environment_kinds; (void)changes; (void)clear;
+    (void)columns; (void)rows; (void)handle; (void)ends;
+    return -(int64_t)EOPNOTSUPP;
+}
+
 int64_t ceesafe_host_child_start(void const *arguments, uint64_t count, uint32_t streams, uint64_t *handle) {
     return ceesafe_host_child_start_with(arguments, count, streams, NULL, NULL, 0u, NULL, NULL, 0u, 0u, handle, NULL);
 }
@@ -6309,6 +6318,126 @@ int64_t ceesafe_host_child_start_with(void const *arguments, uint64_t count, uin
     return result;
 }
 
+/* ---- A child in a terminal of its own (ADR 0470; ceesafe/rt.h): a pseudo console -------------------------------
+   Its calls are looked up: a Windows before 10 1809 has none, and MinGW declares them only for a newer _WIN32_WINNT
+   than its default. The console reads what is typed from one pipe and writes what it shows to another; the child is
+   started with the console as an attribute, and with no stream of this process's, which a redirected one would
+   otherwise be for it. */
+#ifndef PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE
+#define PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE 0x00020016
+#endif
+typedef HRESULT(WINAPI *cee_pseudo_console_create)(COORD, HANDLE, HANDLE, DWORD, void **);
+typedef void(WINAPI *cee_pseudo_console_close)(void *);
+
+int64_t ceesafe_host_terminal_start(void const *arguments, uint64_t count, void const *environment_texts,
+                                    uint8_t const *environment_kinds, uint64_t changes, uint32_t clear,
+                                    uint32_t columns, uint32_t rows, uint64_t *handle, uint64_t *ends) {
+    const cee_str *texts = (const cee_str *)arguments;
+    if (count == 0u || count > 4097u || handle == NULL || ends == NULL) return -(int64_t)EINVAL;
+    HMODULE kernel = GetModuleHandleW(L"kernel32.dll");
+    cee_pseudo_console_create create =
+        kernel != NULL ? (cee_pseudo_console_create)(void *)GetProcAddress(kernel, "CreatePseudoConsole") : NULL;
+    cee_pseudo_console_close closer =
+        kernel != NULL ? (cee_pseudo_console_close)(void *)GetProcAddress(kernel, "ClosePseudoConsole") : NULL;
+    if (create == NULL || closer == NULL) return -(int64_t)EOPNOTSUPP;
+    cee_handover_read();
+    wchar_t *wide = NULL;
+    wchar_t *application = NULL;
+    int64_t result = cee_win_command_line(texts[0], texts + 1, count - 1u, &wide);
+    if (result == 0) {
+        result = cee_win_find_program(texts[0], cee_child_path((const cee_str *)environment_texts, environment_kinds, changes),
+                                      &application);
+    }
+    HANDLE typed_read = NULL, typed_write = NULL, shown_read = NULL, shown_write = NULL;
+    void *console = NULL;
+    if (result == 0 && (!CreatePipe(&typed_read, &typed_write, NULL, 0u) || !CreatePipe(&shown_read, &shown_write, NULL, 0u))) {
+        result = -(int64_t)cee_win_errno(GetLastError());
+    }
+    if (result == 0) {
+        COORD size;
+        size.X = (SHORT)(columns < 1u ? 1u : columns > 32767u ? 32767u : columns);
+        size.Y = (SHORT)(rows < 1u ? 1u : rows > 32767u ? 32767u : rows);
+        HRESULT made = create(size, typed_read, shown_write, 0u, &console);
+        if (FAILED(made)) {
+            console = NULL;
+            result = -(int64_t)cee_win_errno((DWORD)HRESULT_CODE(made));
+        }
+    }
+    LPPROC_THREAD_ATTRIBUTE_LIST attributes = NULL;
+    bool listed = false;
+    if (result == 0) {
+        SIZE_T room = 0;
+        (void)InitializeProcThreadAttributeList(NULL, 1u, 0u, &room);
+        attributes = (LPPROC_THREAD_ATTRIBUTE_LIST)ceesafe_alloc((size_t)room, CEE_ALLOC_SYSTEM);
+        if (attributes == NULL) {
+            result = -(int64_t)ENOMEM;
+        } else if (!InitializeProcThreadAttributeList(attributes, 1u, 0u, &room)) {
+            result = -(int64_t)cee_win_errno(GetLastError());
+        } else {
+            listed = true;
+            if (!UpdateProcThreadAttribute(attributes, 0u, PROC_THREAD_ATTRIBUTE_PSEUDOCONSOLE, console, sizeof(void *),
+                                           NULL, NULL)) {
+                result = -(int64_t)cee_win_errno(GetLastError());
+            }
+        }
+    }
+    wchar_t *environment = NULL;
+    if (result == 0) {
+        int failed = 0;
+        environment = cee_child_environment(NULL, (const cee_str *)environment_texts, environment_kinds, changes, clear,
+                                            &failed);
+        if (environment == NULL) result = -(int64_t)failed;
+    }
+    if (result == 0) {
+        STARTUPINFOEXW startup;
+        PROCESS_INFORMATION process;
+        memset(&startup, 0, sizeof startup);
+        startup.StartupInfo.cb = sizeof startup;
+        startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+        startup.StartupInfo.hStdInput = INVALID_HANDLE_VALUE;
+        startup.StartupInfo.hStdOutput = INVALID_HANDLE_VALUE;
+        startup.StartupInfo.hStdError = INVALID_HANDLE_VALUE;
+        startup.lpAttributeList = attributes;
+        (void)fflush(stdout);
+        if (!CreateProcessW(application, wide, NULL, NULL, FALSE, EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT,
+                            environment, NULL, &startup.StartupInfo, &process)) {
+            result = -(int64_t)cee_win_errno(GetLastError());
+        } else {
+            /* A second handle of the process, for the wait that closes the console when the child has ended. */
+            HANDLE watched = NULL;
+            (void)CloseHandle(process.hThread);
+            if (!DuplicateHandle(GetCurrentProcess(), process.hProcess, GetCurrentProcess(), &watched, 0u, FALSE,
+                                 DUPLICATE_SAME_ACCESS)) {
+                result = -(int64_t)cee_win_errno(GetLastError());
+                (void)TerminateProcess(process.hProcess, 1u);
+                (void)CloseHandle(process.hProcess);
+            } else {
+                *handle = (uint64_t)(uintptr_t)process.hProcess;
+                ends[0] = (uint64_t)(uintptr_t)console;
+                ends[1] = (uint64_t)(uintptr_t)typed_write;
+                ends[2] = (uint64_t)(uintptr_t)shown_read;
+                ends[3] = (uint64_t)(uintptr_t)watched;
+                result = (int64_t)process.dwProcessId;
+            }
+        }
+    }
+    if (listed) DeleteProcThreadAttributeList(attributes);
+    if (attributes != NULL) ceesafe_free(attributes, CEE_ALLOC_SYSTEM);
+    if (environment != NULL) ceesafe_free(environment, CEE_ALLOC_SYSTEM);
+    /* The console has its own handles of the ends it uses. */
+    if (typed_read != NULL) (void)CloseHandle(typed_read);
+    if (shown_write != NULL) (void)CloseHandle(shown_write);
+    if (result < 0) {
+        /* This process's ends first: a console that nobody reads from could not be closed. */
+        if (typed_write != NULL) (void)CloseHandle(typed_write);
+        if (shown_read != NULL) (void)CloseHandle(shown_read);
+        if (console != NULL) closer(console);
+    }
+    if (wide != NULL) ceesafe_free(wide, CEE_ALLOC_SYSTEM);
+    if (application != NULL) ceesafe_free(application, CEE_ALLOC_SYSTEM);
+    return result;
+}
+
 int64_t ceesafe_host_child_start(void const *arguments, uint64_t count, uint32_t streams, uint64_t *handle) {
     return ceesafe_host_child_start_with(arguments, count, streams, NULL, NULL, 0u, NULL, NULL, 0u, 0u, handle, NULL);
 }
@@ -6724,6 +6853,209 @@ int64_t ceesafe_host_child_start_with(void const *arguments, uint64_t count, uin
     ceesafe_free(argv, CEE_ALLOC_SYSTEM);
     return result;
 }
+
+/* ---- A child in a terminal of its own (ADR 0470; ceesafe/rt.h): a pseudo-terminal --------------------------------
+   fork and execve, not posix_spawn: the child has to lead a session of its own and take the terminal as that
+   session's (setsid, TIOCSCTTY), which no file action does on every system. Between fork and execve the child calls
+   only what a process with threads may call there; everything that allocates is made before. A pipe that closes on
+   execve carries errno back when the start fails. */
+#if defined(__ANDROID__) || (defined(__APPLE__) && TARGET_OS_IPHONE)
+int64_t ceesafe_host_terminal_start(void const *arguments, uint64_t count, void const *environment_texts,
+                                    uint8_t const *environment_kinds, uint64_t changes, uint32_t clear,
+                                    uint32_t columns, uint32_t rows, uint64_t *handle, uint64_t *ends) {
+    (void)arguments; (void)count; (void)environment_texts; (void)environment_kinds; (void)changes; (void)clear;
+    (void)columns; (void)rows; (void)handle; (void)ends;
+    return -(int64_t)EOPNOTSUPP;
+}
+#else
+#include <sys/ioctl.h>
+#include <termios.h>
+#if defined(__linux__)
+#include <sys/syscall.h>
+#endif
+
+/* The name of the other end of the pseudo-terminal `master`, copied under a lock: ptsname answers in one buffer for
+   the whole process. 0, or an errno. */
+static uint32_t cee_terminal_name_lock;
+static int cee_terminal_name(int master, char *out, size_t room) {
+    int failed = 0;
+    while (ceesafe_atomic_cas_u32(&cee_terminal_name_lock, 0u, 1u) != 0u) {
+    }
+    const char *name = ptsname(master);
+    if (name == NULL) {
+        failed = errno != 0 ? errno : ENOTTY;
+    } else if (strlen(name) + 1u > room) {
+        failed = ENAMETOOLONG;
+    } else {
+        memcpy(out, name, strlen(name) + 1u);
+    }
+    ceesafe_atomic_store_u32(&cee_terminal_name_lock, 0u);
+    return failed;
+}
+
+/* The child, from fork to execve: a session of its own with the terminal `name` as its controlling terminal and its
+   three streams, the terminal given `size` (from its own end, which every system takes a size from), every signal
+   as a new process has it, and no descriptor of the parent's but `report`, which closes on execve. Does not return:
+   execve, or errno into `report` and _exit. */
+static void cee_terminal_child(const char *name, const struct winsize *size, int report, const char *program,
+                               char **argv, char **environment, int limit) {
+    int slave = -1;
+    /* The pipe's end out of the way of the three streams. */
+    if (report < 3) report = fcntl(report, F_DUPFD, 3);
+    if (report >= 0 && setsid() >= 0 && (slave = open(name, O_RDWR | O_NOCTTY)) >= 0
+#ifdef TIOCSCTTY
+        && ioctl(slave, TIOCSCTTY, 0) >= 0
+#endif
+        && ioctl(slave, TIOCSWINSZ, size) >= 0 && dup2(slave, 0) >= 0 && dup2(slave, 1) >= 0 && dup2(slave, 2) >= 0 &&
+        (report == 3 || dup2(report, 3) >= 0)) {
+        if (slave > 2 && slave != 3) (void)close(slave);
+        report = 3;
+        (void)fcntl(report, F_SETFD, FD_CLOEXEC);
+        struct sigaction standard;
+        memset(&standard, 0, sizeof standard);
+        standard.sa_handler = SIG_DFL;
+        (void)sigemptyset(&standard.sa_mask);
+#ifdef NSIG
+        for (int number = 1; number < NSIG; number++) (void)sigaction(number, &standard, NULL);
+#else
+        for (int number = 1; number < 32; number++) (void)sigaction(number, &standard, NULL);
+#endif
+        sigset_t none;
+        (void)sigemptyset(&none);
+        (void)sigprocmask(SIG_SETMASK, &none, NULL);
+        /* What the program opened itself without close-on-exec (the runtime's own descriptors all close on exec):
+           by one call where the system has one, else each number up to the limit on open files. */
+#if defined(__FreeBSD__)
+        (void)limit;
+        closefrom(4);
+#else
+        int closed = -1;
+#if defined(__linux__) && defined(SYS_close_range)
+        closed = (int)syscall(SYS_close_range, 4u, ~0u, 0u); /* Linux 5.9 */
+#endif
+        if (closed != 0) {
+            for (int fd = 4; fd < limit; fd++) (void)close(fd);
+        }
+#endif
+        (void)execve(program, argv, environment);
+    }
+    int failure = errno;
+    if (report >= 0) {
+        ssize_t put;
+        do {
+            put = write(report, &failure, sizeof failure);
+        } while (put < 0 && errno == EINTR);
+    }
+    _exit(127);
+}
+
+int64_t ceesafe_host_terminal_start(void const *arguments, uint64_t count, void const *environment_texts,
+                                    uint8_t const *environment_kinds, uint64_t changes, uint32_t clear,
+                                    uint32_t columns, uint32_t rows, uint64_t *handle, uint64_t *ends) {
+    const cee_str *texts = (const cee_str *)arguments;
+    if (count == 0u || count > 4097u || handle == NULL || ends == NULL) return -(int64_t)EINVAL;
+    cee_forgotten_reap(0);
+    cee_handover_read(); /* what this process was handed is its own before it starts another */
+    char **argv = (char **)ceesafe_alloc((size_t)(count + 1u) * sizeof(char *), CEE_ALLOC_SYSTEM);
+    if (argv == NULL) return -(int64_t)ENOMEM;
+    int32_t error = 0;
+    uint64_t made = 0;
+    for (; made < count; made++) {
+        argv[made] = ceesafe_c_string(texts[made], &error);
+        if (argv[made] == NULL) break;
+    }
+    char **owned = NULL;
+    int failed = 0;
+    char **environment = error == 0 ? cee_child_environment(NULL, (const cee_str *)environment_texts, environment_kinds,
+                                                            changes, clear, &owned, &failed)
+                                    : NULL;
+    if (error == 0 && environment == NULL) error = failed;
+    /* execve searches no PATH: the child's when the options set it (ADR 0259 §2.4), else this process's, as
+       posix_spawnp searches for Process.spawn. */
+    char *found = NULL;
+    if (error == 0) {
+        const cee_str *path = cee_child_path((const cee_str *)environment_texts, environment_kinds, changes);
+        cee_str own;
+        if (path == NULL) {
+            const char *text = getenv("PATH");
+            if (text == NULL) text = "/usr/local/bin:/usr/bin:/bin";
+            own.ptr = (const uint8_t *)text;
+            own.len = (cee_usize)strlen(text);
+            path = &own;
+        }
+        error = cee_find_on_child_path(argv[0], path, &found);
+    }
+    int master = -1;
+    int report[2] = {-1, -1};
+    char name[128];
+    if (error == 0) {
+        master = posix_openpt(O_RDWR | O_NOCTTY);
+        if (master < 0) error = errno;
+    }
+    if (error == 0) {
+        cee_cloexec(master);
+        if (grantpt(master) < 0 || unlockpt(master) < 0) error = errno;
+    }
+    if (error == 0) error = cee_terminal_name(master, name, sizeof name);
+    struct winsize size;
+    memset(&size, 0, sizeof size);
+    size.ws_col = (unsigned short)(columns < 1u ? 1u : columns > 32767u ? 32767u : columns);
+    size.ws_row = (unsigned short)(rows < 1u ? 1u : rows > 32767u ? 32767u : rows);
+    if (error == 0) {
+        if (pipe(report) != 0) {
+            error = errno;
+        } else {
+            cee_cloexec(report[0]);
+            cee_cloexec(report[1]);
+        }
+    }
+    int64_t result = 0;
+    if (error != 0) {
+        result = -(int64_t)error;
+    } else {
+        argv[count] = NULL;
+        (void)fflush(stdout);
+        long open_max = sysconf(_SC_OPEN_MAX);
+        int limit = open_max < 0 || open_max > 1048576L ? 1048576 : (int)open_max;
+        pid_t pid = fork();
+        if (pid < 0) {
+            result = -(int64_t)errno;
+        } else if (pid == 0) {
+            cee_terminal_child(name, &size, report[1], found != NULL ? found : argv[0], argv, environment, limit);
+        } else {
+            (void)close(report[1]);
+            report[1] = -1;
+            int failure = 0;
+            ssize_t got;
+            do {
+                got = read(report[0], &failure, sizeof failure);
+            } while (got < 0 && errno == EINTR);
+            if (got > 0) {
+                /* The child could not become the program: it has ended, and is taken here. */
+                int status = 0;
+                pid_t waited;
+                do {
+                    waited = waitpid(pid, &status, 0);
+                } while (waited < 0 && errno == EINTR);
+                result = -(int64_t)(failure != 0 ? failure : EIO);
+            } else {
+                *handle = (uint64_t)pid;
+                ends[0] = (uint64_t)master;
+                master = -1;
+                result = (int64_t)pid;
+            }
+        }
+    }
+    if (report[0] >= 0) (void)close(report[0]);
+    if (report[1] >= 0) (void)close(report[1]);
+    if (master >= 0) (void)close(master);
+    if (found != NULL) ceesafe_free(found, CEE_ALLOC_SYSTEM);
+    cee_child_environment_free(environment, owned);
+    for (uint64_t i = 0; i < made; i++) ceesafe_free(argv[i], CEE_ALLOC_SYSTEM);
+    ceesafe_free(argv, CEE_ALLOC_SYSTEM);
+    return result;
+}
+#endif
 
 int64_t ceesafe_host_child_start(void const *arguments, uint64_t count, uint32_t streams, uint64_t *handle) {
     return ceesafe_host_child_start_with(arguments, count, streams, NULL, NULL, 0u, NULL, NULL, 0u, 0u, handle, NULL);

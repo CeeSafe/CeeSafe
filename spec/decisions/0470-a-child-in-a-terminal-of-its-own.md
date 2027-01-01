@@ -279,5 +279,19 @@ Where the build differs from the draft:
     besides is the system's (`setsid`, `open`, `ioctl`, `dup2`, `fcntl`, `sigaction`, `sigprocmask`, `close`,
     `closefrom` or `close_range`, `execve`, `write`).
 
+After the automatic review of the pull request (156), two things changed, both of them the review's findings and
+both in the Windows part, which is compiled and was not run:
+
+1. **`hangUp` and `kill` do not close the pseudo console from the caller's thread.** Before Windows 11 24H2
+   `ClosePseudoConsole` returns only when what the console still had to show was read. The runtime's thread reads
+   it, but it may be waiting for room in the terminal's channel, and only the terminal's owner makes room there: an
+   owner that called `hangUp` on a terminal it had not read out would have waited for ever. The two now set an
+   event, and the system's pool closes the console, as it already did when the child ended. The drop still closes
+   it itself, after it closed the channel, when the thread drops what it reads.
+2. **A notice `notify` could not send at once is sent by the system's pool.** The runtime's thread was to send it,
+   but on Windows that thread is in `ReadFile` and heard of it only with the console's next output: a shell that had
+   printed its prompt and waited would never have been announced. POSIX was not affected: its thread waits on the
+   terminal and on a pipe together.
+
 What was tried (Linux x64, glibc): `tools/child_terminal_check.py`'s sixteen cases and the corpus program, built
 with leak checks and interpreted; the suite's other steps are the change's `ROADMAP.md` row's.

@@ -456,7 +456,10 @@ typedef struct cee_pty {
     HANDLE shown;       /* what the console shows is read here */
     HANDLE watched;     /* the child's process, for `waiter` */
     HANDLE waiter;      /* the registered wait that closes the console when the child has ended */
-    HANDLE wake;        /* an event: set by close and notify, for the thread after the terminal's end */
+    HANDLE hang;        /* an event: set by hangUp and kill */
+    HANDLE hanger;      /* the registered wait on it that closes the console */
+    HANDLE wake;        /* an event: set by notify when it owes a notice */
+    HANDLE teller;      /* the registered wait on it that sends the notice */
 #else
     int master;
     int wake[2];        /* a pipe: written by close and notify */
@@ -581,7 +584,11 @@ static FARPROC cee_pty_call(const char *name) {
 }
 
 /* Closes the console, once: what is attached to it is told to end, and the pipe the thread reads ends when the
-   console has written what it had. The thread reads all the while, so a console that waits to be read can close. */
+   console has written what it had. Before Windows 11 24H2 ClosePseudoConsole returns only when that was read. The
+   thread reads it, but it may be waiting for room in the channel, and only the terminal's owner makes room there.
+   So the owner does not call this while the terminal is open: hangUp and kill set `hang`, and the system's pool
+   closes the console (cee_pty_ended). close calls it, after it closed the channel: the thread then drops what it
+   reads. */
 static void cee_pty_hang_up(cee_pty *p) {
     cee_pty_enter(p);
     void *console = p->console;
@@ -592,10 +599,18 @@ static void cee_pty_hang_up(cee_pty *p) {
     if (closer != NULL) closer(console);
 }
 
-/* The child has ended: the terminal ends with it. Run by a thread of the system's pool. */
-static VOID CALLBACK cee_pty_child_ended(PVOID arg, BOOLEAN timed_out) {
+/* The child has ended, or hangUp or kill asked: the terminal ends. Run by a thread of the system's pool. */
+static VOID CALLBACK cee_pty_ended(PVOID arg, BOOLEAN timed_out) {
     (void)timed_out;
     cee_pty_hang_up((cee_pty *)arg);
+}
+
+/* A notice that notify could not send for want of room is sent here, waiting for room. Run by a thread of the
+   system's pool: the terminal's thread is in ReadFile, which hears of nothing but the console. */
+static VOID CALLBACK cee_pty_owed(PVOID arg, BOOLEAN timed_out) {
+    cee_pty *p = (cee_pty *)arg;
+    (void)timed_out;
+    if (ceesafe_atomic_swap_u32(&p->owed, 0u) != 0u) (void)cee_pty_tell(p, true);
 }
 
 static void cee_pty_wake(cee_pty *p) { (void)SetEvent(p->wake); }
@@ -608,16 +623,9 @@ static void *cee_pty_watch(void *arg) {
         DWORD count = 0;
         if (!ReadFile(p->shown, bytes, (DWORD)sizeof bytes, &count, NULL)) break; /* the console is closed */
         if (count == 0u) continue;
-        if (kept && ceesafe_atomic_swap_u32(&p->owed, 0u) != 0u) kept = cee_pty_tell(p, true);
         if (kept) kept = cee_pty_send_bytes(p, bytes, (size_t)count) && cee_pty_sent(p);
     }
     if (kept && cee_pty_send(p, CEE_PTY_ENDED)) (void)cee_pty_tell(p, true);
-    /* A notice that notify could not send is sent from here, until close. */
-    while (ceesafe_atomic_load_u32(&p->stop) == 0u) {
-        (void)WaitForSingleObject(p->wake, INFINITE);
-        if (ceesafe_atomic_load_u32(&p->stop) != 0u) break;
-        if (ceesafe_atomic_swap_u32(&p->owed, 0u) != 0u) (void)cee_pty_tell(p, true);
-    }
     return NULL;
 }
 
@@ -638,7 +646,19 @@ int64_t ceesafe_terminal_child_open(const uint64_t *ends, void *channel, uint64_
         p->shown = shown;
         p->watched = watched;
         p->wake = CreateEventW(NULL, FALSE, FALSE, NULL);
-        if (p->wake == NULL) failed = -(int64_t)ENOMEM;
+        p->hang = CreateEventW(NULL, TRUE, FALSE, NULL);
+        if (p->wake == NULL || p->hang == NULL) failed = -(int64_t)ENOMEM;
+    }
+    /* Both before the thread: neither needs it, and without either the terminal is not opened. */
+    if (failed == 0 && !RegisterWaitForSingleObject(&p->teller, p->wake, cee_pty_owed, p, INFINITE,
+                                                    WT_EXECUTELONGFUNCTION)) {
+        p->teller = NULL;
+        failed = -(int64_t)ENOMEM;
+    }
+    if (failed == 0 && !RegisterWaitForSingleObject(&p->hanger, p->hang, cee_pty_ended, p, INFINITE,
+                                                    WT_EXECUTEONLYONCE | WT_EXECUTELONGFUNCTION)) {
+        p->hanger = NULL;
+        failed = -(int64_t)ENOMEM;
     }
     if (failed == 0) {
         ceesafe_chan_retain(channel);
@@ -649,6 +669,9 @@ int64_t ceesafe_terminal_child_open(const uint64_t *ends, void *channel, uint64_
         }
     }
     if (failed != 0) {
+        /* Nothing has set either event, so neither wait is running. */
+        if (p != NULL && p->teller != NULL) (void)UnregisterWaitEx(p->teller, INVALID_HANDLE_VALUE);
+        if (p != NULL && p->hanger != NULL) (void)UnregisterWaitEx(p->hanger, INVALID_HANDLE_VALUE);
         /* This process's ends first: a console that nobody reads from could not be closed. */
         (void)CloseHandle(typed);
         (void)CloseHandle(shown);
@@ -657,13 +680,14 @@ int64_t ceesafe_terminal_child_open(const uint64_t *ends, void *channel, uint64_
         if (closer != NULL) closer(console);
         if (p != NULL) {
             if (p->wake != NULL) (void)CloseHandle(p->wake);
+            if (p->hang != NULL) (void)CloseHandle(p->hang);
             ceesafe_free(p, CEE_ALLOC_SYSTEM);
         }
         return failed;
     }
     /* Without the wait the terminal would end only when it is closed; a program still learns of the child's end by
        ChildTerminal.exited. */
-    if (!RegisterWaitForSingleObject(&p->waiter, watched, cee_pty_child_ended, p, INFINITE,
+    if (!RegisterWaitForSingleObject(&p->waiter, watched, cee_pty_ended, p, INFINITE,
                                      WT_EXECUTEONLYONCE | WT_EXECUTELONGFUNCTION)) {
         p->waiter = NULL;
     }
@@ -699,7 +723,7 @@ int64_t ceesafe_terminal_child_resize(uint64_t terminal, uint32_t columns, uint3
 int64_t ceesafe_terminal_child_signal(uint64_t terminal, uint64_t child, uint32_t kill_it) {
     cee_pty *p = (cee_pty *)(uintptr_t)terminal;
     if (kill_it != 0u && child != 0u) (void)TerminateProcess((HANDLE)(uintptr_t)child, 1u);
-    cee_pty_hang_up(p);
+    (void)SetEvent(p->hang); /* the pool closes the console, not this thread: see cee_pty_hang_up */
     return 0;
 }
 
@@ -709,14 +733,18 @@ void ceesafe_terminal_child_close(uint64_t terminal, uint64_t child) {
     if (p == NULL) return;
     ceesafe_atomic_store_u32(&p->stop, 1u);
     ceesafe_chan_close(p->channel); /* a thread that waits for room in the channel goes on, dropping what it reads */
-    if (p->waiter != NULL) (void)UnregisterWaitEx(p->waiter, INVALID_HANDLE_VALUE); /* and waits for a running one */
+    /* Each waits for a running one: one that closes the console returns since the thread reads again, and one that
+       waits for room in the notices sees `stop` within 50 ms. */
+    if (p->waiter != NULL) (void)UnregisterWaitEx(p->waiter, INVALID_HANDLE_VALUE);
+    (void)UnregisterWaitEx(p->hanger, INVALID_HANDLE_VALUE);
+    (void)UnregisterWaitEx(p->teller, INVALID_HANDLE_VALUE);
     cee_pty_hang_up(p);
-    (void)SetEvent(p->wake);
     ceesafe_thread_join(p->thread);
     (void)CloseHandle(p->typed);
     (void)CloseHandle(p->shown);
     (void)CloseHandle(p->watched);
     (void)CloseHandle(p->wake);
+    (void)CloseHandle(p->hang);
     if (p->notices != NULL && ceesafe_chan_release(p->notices)) ceesafe_chan_free(p->notices);
     if (ceesafe_chan_release(p->channel)) ceesafe_chan_free(p->channel);
     ceesafe_free(p, CEE_ALLOC_SYSTEM);

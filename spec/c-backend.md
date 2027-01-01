@@ -1090,6 +1090,19 @@ Heap (M3b):
     so no key is dropped. `close` closes the channel, joins the thread and puts the settings back.
     `ceesafe_host_terminal_size(stream)` (`Console.terminalSize`) is in `ceesafe_rt_io.c`: columns in the high 32
     bits, rows in the low, 0 for none.
+  - A child in a terminal of its own (ADR 0470; type-system.md §26.36): `ceesafe_host_terminal_start(...)`, in
+    `ceesafe_rt_io.c` beside the other children, makes the terminal and starts the child in it, and gives the child's
+    handle, which `ceesafe_host_child_poll`, `_wait` and `_forget` take, and the terminal's other end. POSIX:
+    `posix_openpt`, `fork`, and in the child `setsid`, `TIOCSCTTY`, `TIOCSWINSZ`, `dup2`, the signals' defaults,
+    no other descriptor, `execve`; a pipe that closes on `execve` carries `errno` back. Windows:
+    `CreatePseudoConsole` (looked up, so a Windows before 10 1809 is `EOPNOTSUPP`) and `CreateProcessW` with the
+    console as an attribute. The other end is `ceesafe_terminal_child_open`, `_write`, `_resize`, `_signal`,
+    `_notify`, `_idle` and `_close`, in `ceesafe_rt_terminal.c` and so linked by the same rule as the raw terminal's
+    calls. A thread for each terminal sends what the child prints into a channel of `u64`: one to seven bytes to a
+    word, their count in the top byte, and `0xFF << 56` for the terminal's end; it waits for room. A notice is the
+    terminal's tag sent into a second channel, the program's: when words are sent after lib/std found the channel
+    empty (`_idle`), and at the end. On Windows a registered wait closes the console when the child has ended,
+    since a console's output pipe ends only then.
   - Readiness (A2d): a task waits for a descriptor to be readable or writable (`ceesafe_async_wait_readable`,
     `_wait_writable`; for a program's own descriptor through lib/std's `AsyncFd`, ADR 0183, with
     `ceesafe_async_fd_waits`, 0 on Windows and on a CosmoOS without `SYS_poll` (ADR 0353), and `ceesafe_async_fd_closing`, the close epoch moved); `poll()` is the reactor on every POSIX host, with any number of descriptors. Sockets are

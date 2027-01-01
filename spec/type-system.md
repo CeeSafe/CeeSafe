@@ -6050,6 +6050,87 @@ fn main() {
 }
 ```
 
+### 26.36 A program in a terminal of its own: `ChildTerminal` (ADR 0470)
+
+§26.16 starts a program whose streams are pipes, and §26.35 is the terminal a program runs in. A `ChildTerminal` is
+what a terminal window, a multiplexer or an SSH server holds for each shell: a program that was started in a new
+terminal, and that terminal's other end. Hosted only.
+
+- `ChildTerminal.spawn(program, arguments, options, size)`: `Result<ChildTerminal, IoError>`. `program` is found on
+  `PATH` as `Process.spawn` finds it (§26.16), and `spawnOs` takes arguments that are OS strings. The new terminal has
+  `size` (a `TerminalSize`, §26.35; each side from 1 to 32,767 cells, and a side outside that is the nearest of the
+  two) and is the program's standard input, output and error. So the program sees what it would in a window:
+  `Console.isTerminal` is true, `Console.terminalSize` is `size`, and what is typed is echoed, made into lines, and
+  Ctrl+C is a signal, until the program sets the terminal otherwise, as a `RawTerminal` does. The environment is this
+  process's with the changes of `options`; the streams of `options` are not used, and a `TERM` is the caller's to
+  set. On Unix the program leads a session of its own whose controlling terminal the new terminal is, every signal
+  is as a new process has it, and it has no descriptor of this process's. `Err(IoError.NotFound)` when there is no
+  such program; `Err(IoError.Unsupported)` on Android, iOS and CosmoOS, on a Windows before 10 1809, and in the
+  interpreter. The value is `@noncopy`.
+- `t.write(bytes)`: `Result<void, IoError>`. The bytes are typed: the program reads them as keys, through the
+  terminal. Enter is `\r`, and Ctrl+C is the byte 3, which the terminal makes a signal to the programs in front. It
+  waits while the terminal's input is full, so it is N0295 in async code, which calls it through `Async.blocking`.
+  What is typed to a terminal that nothing has any more is lost, or an `Err`, as the system has it.
+- The reads give what the program printed, as the terminal sends it: a line ends `\r\n`, and colours and the cursor
+  are escape sequences. Each gives the count of bytes written to the start of the buffer, as many as there are and
+  the buffer has room for, and **0 once the terminal has ended** and all it printed was read; a buffer without room
+  gives 0 too. `t.read(mut buffer)` blocks the thread until there is something, and `t.readTimeout(mut buffer, ms)`
+  for `ms` milliseconds at most, then giving `null`; both are N0295 in async code. `t.poll(mut buffer)` gives what is
+  there, or `null` at once. `await t.readAsync(mut buffer)` parks the task (`Result<usize, AsyncError>`); a cancelled
+  task's `readAsync` is `Err(AsyncError.Cancelled)` at once (§40.7), also while output waits, and takes nothing. A
+  program that is not read is held back when the terminal is full, as by a full pipe: nothing it prints is dropped.
+- **The program's end and the terminal's are two things.** `t.exited()` (`Result<ChildExit?, IoError>`, at once) and
+  `t.wait()` (`Result<ChildExit, IoError>`, blocking) tell how the program ended, as `ChildProcess.poll` and `wait`
+  do (§26.16). On Unix the terminal ends when every process that had it has closed it: a shell may end and leave a
+  program behind that still prints, and the reads go on until that one is done. On Windows the terminal ends when the
+  program has ended. `t.id()` is the system's id of the program's process.
+- `t.resize(size)` gives the terminal a new size, and `t.size()` is the size it was last given. The programs in front
+  are told: SIGWINCH on Unix, which a `RawTerminal` there gives as `TerminalInput.Resized`.
+- `t.hangUp()` hangs up, as closing a terminal's window does. Unix: SIGHUP to the program's process group and to
+  the group in front of the terminal, which a program may catch or ignore; the terminal stays, and what they still
+  print can be read. Windows: the console is closed, which tells what is attached to it to end, and ends the
+  terminal. `t.kill()` ends the program at once (SIGKILL, and the group in front with it; `TerminateProcess`, and
+  the console is closed). Once the program's exit was seen neither signals its process, whose id may be another's
+  by then.
+- **Many terminals, one wait.** `t.notify(notices, tag)` has the `u64` `tag` sent to the `Channel<u64>` `notices`:
+  once at once, then whenever the program has printed something after a read found nothing, and when the terminal
+  has ended. A program gives each of its terminals the same channel and a tag of its own, waits with the channel's
+  `recv`, `recvTimeout` or `recvAsync` (§38, §40), and on a tag calls that terminal's `poll` until it gives `null`
+  or 0. Other things it waits for can send into the same channel. The runtime waits while the channel is full, and
+  the terminal's output with it; a channel with room for two notices of each terminal never makes one wait. A
+  second `notify` names another channel or tag from then on.
+- **The drop** hangs up as `hangUp` does and closes the terminal; what was printed and not read is dropped. It does
+  not wait for the program: one that still runs goes on without a terminal, and the runtime forgets it when it has
+  ended, as a dropped `ChildProcess` (§26.16). A program that is to outlive its starter is started with
+  `Process.spawn`.
+- **The runtime** (`ceesafe_host_terminal_start` in `ceesafe_rt_io.c`; the terminal's other end in
+  `ceesafe_rt_terminal.c`, linked into a program that has one). POSIX: `posix_openpt`, then `fork`; the child calls
+  `setsid`, opens the terminal and takes it with `TIOCSCTTY`, and `execve`s; a pipe that closes on `execve` carries
+  `errno` back when that fails, so a program that does not exist is an `Err` of `spawn` and not a child that ends
+  with 127. Windows: `CreatePseudoConsole`, and a wait on the child that closes the console when it has ended, since
+  a console's output ends only then. A thread for each terminal reads what is printed and sends it into a channel
+  lib/std made, and waits for room.
+- **The interpreter** starts no program: `spawn` is `Unsupported` under `run --interp`, as `Process.spawn` is.
+
+```ceesafe
+fn main() {
+    var arguments = Vector<StringView>.create();
+    arguments.push("-c")!;
+    arguments.push("read name; echo hello, $name")!;
+    let size = TerminalSize { columns: 80, rows: 24 };
+    let Ok(started) = ChildTerminal.spawn("sh", arguments, ChildOptions.inherit(), size) else { return; };
+    var terminal = started;
+    terminal.write("world\r".bytes())!;
+    var shown = [0u8; 256];
+    loop {
+        let n = terminal.read(mut shown[..]);
+        if (n == 0) { break; }
+        Console.writeBytes(shown[..n]);
+    }
+    if (terminal.wait() is Ok(ChildExit.Status(status))) { Console.writeLine(status); }
+}
+```
+
 ## 27. Raw pointers and `unsafe` (M8a)
 
 The contract that unsafe code must keep, and what the compiler and the interpreter check, is in

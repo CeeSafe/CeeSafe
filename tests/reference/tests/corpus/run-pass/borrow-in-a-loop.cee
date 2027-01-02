@@ -1,0 +1,254 @@
+// lifetimes.md §5: the loan made at a statement is live there only where a loop brings it back. These loops do not: the
+// borrow ends in its round, the loop is left after it is kept, what is borrowed or what holds it is made anew in each
+// round, or the borrows are shared.
+fn local() -> String => String.from("text")!;
+
+fn grow(s: borrow mut String) {
+    s.append("+")!;
+}
+
+enum Failure { OutOfMemory }
+
+// A borrow that ends in its round.
+fn each() -> usize {
+    var s = local();
+    for (_ in 0..3) {
+        let r = borrow mut s;
+        r.append("x")!;
+    }
+    for (_ in 0..3) {
+        grow(mut s);
+    }
+    return s.length;
+}
+
+// Kept, and the loop is left: the statement is not reached again.
+fn keptThenLeft() -> usize {
+    var s = local();
+    var keep = Vector<borrow mut String>.create();
+    for (i in 0..3) {
+        if (i == 1) {
+            keep.push(borrow mut s)!;
+            break;
+        }
+    }
+    keep[0].append("x")!;
+    return keep[0].length;
+}
+
+// What is borrowed is a local of the loop's body: another one in each round.
+fn bodyLocal() -> usize {
+    var n: usize = 0;
+    for (_ in 0..3) {
+        var t = local();
+        var keep = Vector<borrow mut String>.create();
+        keep.push(borrow mut t)!;
+        keep[0].append("x")!;
+        n += keep[0].length;
+    }
+    return n;
+}
+
+// What holds the borrow is a local of the loop's body, and all it holds is in itself.
+fn holderOfTheRound() -> usize {
+    var s = local();
+    var n: usize = 0;
+    for (_ in 0..3) {
+        var keep = Vector<borrow mut String>.create();
+        keep.push(borrow mut s)!;
+        keep[0].append("x")!;
+        n += keep.length;
+    }
+    return n + s.length;
+}
+
+struct Hand<region r> {
+    s: borrow mut(r) String;
+}
+
+fn add<region r>(list: borrow mut Vector<Hand<r>>, h: Hand<r>) {
+    list.push(h)!;
+}
+
+// A list of the round that a function fills, and one that is filled through a reference of the round.
+fn filledByOthers() -> usize {
+    var s = local();
+    var n: usize = 0;
+    for (_ in 0..3) {
+        var keep = Vector<Hand>.create();
+        add(mut keep, Hand { s: borrow mut s });
+        keep[0].s.append("x")!;
+        n += keep.length;
+    }
+    for (_ in 0..3) {
+        var keep = Vector<borrow mut String>.create();
+        let r = borrow mut keep;
+        r.push(borrow mut s)!;
+        n += r.length;
+    }
+    return n + s.length;
+}
+
+// A list of the round that is gone over, and looked at in a branch: the references made there have no value on the way
+// that does not take the branch.
+fn lookedAt() -> usize {
+    var s = local();
+    var n: usize = 0;
+    for (round in 0..3) {
+        var keep = Vector<Hand>.create();
+        keep.push(Hand { s: borrow mut s })!;
+        for (i in 0..keep.length) {
+            grow(mut keep[i].s);
+        }
+        if (round == 1) {
+            grow(mut keep[0].s);
+        }
+        n += keep.length;
+    }
+    return n + s.length;
+}
+
+// The last list is kept in a local that the loop only assigns: what it had is gone, unused.
+fn lastKept() -> usize {
+    var s = local();
+    var last = Vector<Hand>.create();
+    for (_ in 0..3) {
+        var keep = Vector<Hand>.create();
+        keep.push(Hand { s: borrow mut s })!;
+        last = keep;
+    }
+    return last.length;
+}
+
+// Shared borrows do not conflict with each other.
+fn shared() -> usize {
+    let s = local();
+    var keep = Vector<borrow String>.create();
+    var views = Vector<StringView>.create();
+    for (i in 0..3) {
+        keep.push(borrow s)!;
+        views.push(s.view()[i..])!;
+    }
+    return keep[2].length + views[2].length;
+}
+
+// An optional that is given a new borrow in each round holds one.
+fn replaced() -> usize {
+    var s = local();
+    var last: (borrow mut String)? = null;
+    for (_ in 0..3) {
+        last = Some(borrow mut s);
+    }
+    if (last is Some(r)) {
+        r.append("x")!;
+    }
+    return s.length;
+}
+
+// A scope in each round, whose child changes a local of the round.
+async fn rounds() -> Result<u32, Failure> {
+    var total: u32 = 0;
+    for (_ in 0..3) {
+        var round: u32 = 0;
+        await Async.scope(Failure.OutOfMemory, (s) => {
+            s.spawn(async () => {
+                round = 1;
+                return Ok();
+            });
+        })?;
+        total += round;
+    }
+    return Ok(total);
+}
+
+// A scope in each round, whose child changes a local from outside the loop: the scope has waited before the next round.
+async fn counted() -> Result<u32, Failure> {
+    var n: u32 = 0;
+    for (_ in 0..3) {
+        await Async.scope(Failure.OutOfMemory, (s) => {
+            s.spawn(async () => {
+                n += 1;
+                return Ok();
+            });
+        })?;
+    }
+    return Ok(n);
+}
+
+// The same in a function with a reference parameter that the child reads: nothing can be kept through a `borrow u32`.
+async fn stepped(step: borrow u32) -> Result<u32, Failure> {
+    var n: u32 = 0;
+    for (_ in 0..3) {
+        await Async.scope(Failure.OutOfMemory, (s) => {
+            s.spawn(async () => {
+                n += step;
+                return Ok();
+            });
+        })?;
+    }
+    return Ok(n);
+}
+
+async fn steppedBy(step: u32) -> Result<u32, Failure> => await stepped(step);
+
+// Children made in a loop that each fill a place of their own: cells, lent shared.
+async fn cells() -> Result<u32, Failure> {
+    let done = [Cell<bool>.create(false), Cell<bool>.create(false), Cell<bool>.create(false)];
+    await Async.scope(Failure.OutOfMemory, (s) => {
+        for (k in 0..done.length) {
+            s.spawn(async () => {
+                done[k].set(true);
+                return Ok();
+            });
+        }
+    })?;
+    var n: u32 = 0;
+    for (k in 0..done.length) {
+        if (done[k].get()) {
+            n += 1;
+        }
+    }
+    return Ok(n);
+}
+
+fn main() {
+    Console.writeLine(each());
+    Console.writeLine(keptThenLeft());
+    Console.writeLine(bodyLocal());
+    Console.writeLine(holderOfTheRound());
+    Console.writeLine(filledByOthers());
+    Console.writeLine(lookedAt());
+    Console.writeLine(lastKept());
+    Console.writeLine(shared());
+    Console.writeLine(replaced());
+    match (Async.run(rounds())) {
+        Ok(n) => { Console.writeLine(n); }
+        Err(_) => { Console.writeLine("failed"); }
+    }
+    match (Async.run(counted())) {
+        Ok(n) => { Console.writeLine(n); }
+        Err(_) => { Console.writeLine("failed"); }
+    }
+    match (Async.run(steppedBy(2))) {
+        Ok(n) => { Console.writeLine(n); }
+        Err(_) => { Console.writeLine("failed"); }
+    }
+    match (Async.run(cells())) {
+        Ok(n) => { Console.writeLine(n); }
+        Err(_) => { Console.writeLine("failed"); }
+    }
+}
+
+// expect-stdout: 10
+// expect-stdout: 5
+// expect-stdout: 15
+// expect-stdout: 10
+// expect-stdout: 13
+// expect-stdout: 11
+// expect-stdout: 1
+// expect-stdout: 6
+// expect-stdout: 5
+// expect-stdout: 3
+// expect-stdout: 3
+// expect-stdout: 6
+// expect-stdout: 3

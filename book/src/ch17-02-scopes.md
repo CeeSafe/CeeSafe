@@ -130,26 +130,32 @@ fear, and nothing a child captures needs to be `Send` or `Share` ([Send and Shar
 reason as in one function: a child that holds a borrow across a wait must find the value unchanged after it.
 
 A loop may spawn a child for each item. A child keeps its own copy of a `Copy` local that it only reads, so each
-child below has its own `x` and `i`, and each changes a different element of `results`.
+child below has its own `x` and `i`.
 
-<span class="listing-caption"><strong>Listing 17-10</strong>, <code>main.cee</code>: Four children, started in a loop.</span>
+The children cannot each change an element of one array, though: a child that changes `results[i]` borrows all of
+`results` mutably until the scope returns, and the next round's child would be a second writer (N0241, "… is mutably
+borrowed here, in an earlier iteration of the loop"). The compiler does not follow an index, so it cannot know that
+each round takes another element. So the results are [cells](./ch15-04-cells), which the children only read: every
+child sets its own.
+
+<span class="listing-caption"><strong>Listing 17-10</strong>, <code>main.cee</code>: Four children, started in a loop, each with a cell for its result.</span>
 
 ```ceesafe
-async fn square(x: u64, into: borrow mut u64) -> Result<void, AsyncError> {
+async fn square(x: u64, into: borrow Cell<u64>) -> Result<void, AsyncError> {
     await Timer.sleep(x)?;
-    into = x * x;
+    into.set(x * x);
     return Ok();
 }
 
 async fn squares() -> Result<u64, AsyncError> {
-    var results = [0u64; 4];
+    let results = [Cell<u64>.create(0), Cell<u64>.create(0), Cell<u64>.create(0), Cell<u64>.create(0)];
     await Async.scope(AsyncError.Cancelled, (s) => {
         for (i in 0..4) {
             let x = (i as u64) + 1;
-            s.spawn(async () => await square(x, mut results[i]));
+            s.spawn(async () => await square(x, results[i]));
         }
     })?;
-    return Ok(results[0] + results[1] + results[2] + results[3]);
+    return Ok(results[0].get() + results[1].get() + results[2].get() + results[3].get());
 }
 
 fn main() {

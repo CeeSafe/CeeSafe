@@ -125,6 +125,47 @@ roots only arises through loans, and every loan is checked when it is created.
   `L` not created at P, it is an error if `L.place` overlaps `q` and the table in §4 says
   conflict. The errors are N0240 (write), N0241 (borrow), N0242 (read) and N0243 (Dead: the
   place stops existing while borrowed).
+- **The loan created at P is live at P where a loop brings it back**: where something that is live before P may hold it
+  from an earlier round. `for (…) { keep.push(borrow mut s)!; }` is N0241, "… is mutably borrowed here, in an earlier
+  iteration of the loop", as two such statements one after the other are. (After P the statement's own target holds
+  the loan, and the write of that target is no use of what was borrowed: there it is not live, as before.)
+
+  It is brought back if P is reached again from itself without passing the end of what is borrowed, where the loan is
+  of a local's own storage and not of something behind a reference or a box (a local of the loop's body is another one
+  in each round), and if a local **carries** it. Every local that has the loan in its loan set and whose type can hold
+  a loan is asked, whether it is live at P or not. It carries the loan if
+  1. P is reached again from itself without the local's end on the way. A local ends with its storage
+     (`StorageDead`). The environment of a scope's child, which the scope holds until its wait (type-system.md §40.5),
+     ends where its scope starts again: a scope in each round is new in each round;
+  2. it has a value at P: P is reached from an assignment to the local, or from the function's start for a parameter,
+     without its end on the way. A reference made in a branch of the loop's body has none on the way that does not
+     take the branch;
+  3. what it holds is used: it is live at P, or something reads it between P and P again. A local that the loop only
+     assigns whole (`last = jobs;`) and does not read loses what it had.
+
+  A local that holds something a parameter brought carries the loan whatever its own end, if a loan can be stored
+  through that parameter (its type holds a handle of something that can hold a loan; not a `borrow u32` or a
+  `StringView`): what it stores may be kept in the caller's storage. So does a loan that the body stored through a
+  parameter.
+
+  Asking every local is what finds a list of the round that is moved into an outer one and back
+  (`var h = outer; h.push(borrow mut s)!; outer = h;`, N0241): the outer list has the loan in its set too, and is
+  read on the way. This rests on the loan sets: a store adds the loan to every local whose storage may receive it (§8).
+
+  So a borrow that ends in its round, one that is kept just before the loop is left, a list of the round that is
+  filled in it (by a `push`, a function or a reference of the round) and read in it, a scope in each round, and shared
+  borrows are as before. **Refused though correct**, since loan sets follow neither values nor the order of
+  statements: two elements `a[i]` of one array, which are one place (§4), so `keep.push(borrow mut a[i])` in a loop,
+  and children spawned in a loop of one scope that each take a `borrow mut` of one array to fill an element of their
+  own (lend cells shared instead); a holder outside the loop that is emptied or overwritten by parts in each round
+  (`batch.clear()`, `h.s = borrow mut s`); a borrow kept in one round only, by a condition, in what is read later
+  (leave the loop after it); a list of the round whose elements also refer to an outer value that can hold some loan,
+  or hold a `borrow mut` that was made before the loop (`let r = borrow mut text; for (…) { jobs.push(Hand { s: r })!; }`);
+  a list that the loop assigns to an outer local which the loop also reads (`while (last.length < 2) { …; last = jobs; }`);
+  a scope in each round whose child uses a parameter through which a loan can be stored;
+  and a loop that takes scoped elements out of a list with `pop` and keeps them, since what `pop` gives is taken for
+  a borrow of the list (two such statements without a loop are refused too). Until 0.95.142 the loan created at P
+  was never live at P, and such a loop left two live `borrow mut` of one value.
 
 This accepts `let r = borrow x; print(r); x = 5;`, because `r` is dead after `print`. It rejects
 `let r = borrow x; x = 5; print(r);`.

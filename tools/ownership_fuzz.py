@@ -22,10 +22,11 @@ every run would find them again; --known puts them in. Each is also checked by i
 run fails, so that its entry, and the form that is left out, are taken away with the fix.
 
 --expect-holes is the test of the fuzzer itself: it fails when no hole is found. Run it on a release that has one, such
-as 0.95.120 (issue 76), 0.95.135 (ADR 0462 §2.1), 0.95.138 (ADR 0464) or 0.95.141 (ADR 0471), or with --known.
+as 0.95.120 (issue 76), 0.95.135 (ADR 0462 §2.1), 0.95.138 (ADR 0464), 0.95.141 (ADR 0471) or 0.95.142 (a borrow kept in a loop), or with --known.
 
 Guards of a `RefCell` and a `Mutex`, and a lent `dyn` that stores, are generated only in the forms of `guarded`. A closure
-and a `borrow mut dyn` that are called again after they stored are generated in the forms of `again` (ADR 0471).
+and a `borrow mut dyn` that are called again after they stored are generated in the forms of `again` (ADR 0471). A
+`borrow mut` taken in a loop and kept is generated in the forms of `kept`.
 
 Not generated: async code but for one form of `again`, threads, `Rc`, `Arc`, `Cell`, boxes, enums of the program's own,
 `defer`, C."""
@@ -165,6 +166,9 @@ interface Named {
 impl Named for Owner {
     fn name(borrow this) -> StringView => this.text.view();
 }
+struct KeptIn<region r> {
+    out: borrow mut(r) Vector<borrow mut(r) String>;
+}
 struct Again2<region r> {
     a: borrow mut(r) Vector<StringView<r>>;
     b: StringView<r>;
@@ -268,13 +272,19 @@ fn main() {
     Console.writeLine(keep[0]);
 }
 '''),
-    ("a borrow mut taken in a loop and kept: two live at once", "ADR 0471 §8, its second review; in every release since 0.42.1",
-     '''fn main() {
+    ("a value whose drop changes what its borrow mut refers to, overwritten while a view is live",
+     "lifetimes.md §5, found by the third review of the loop rule; type-system.md §25.7 rule 6",
+     '''struct Closing<region r> {
+    s: borrow mut(r) String;
+    drop { this.s.append(" closed, closed, closed, closed, closed, closed, closed")!; }
+}
+
+fn main() {
     var s = String.from("a local text, long enough to be on the heap")!;
-    var keep = Vector<borrow mut String>.create();
-    for (_ in 0..2) { keep.push(borrow mut s)!; }
-    let v = keep[0].view();
-    keep[1].append(" and more, and more, and more, and more, and more, and more, and more")!;
+    var t = String.create();
+    var last = Closing { s: borrow mut s };
+    let v = s.view();
+    last = Closing { s: borrow mut t };
     Console.writeLine(v);
 }
 '''),
@@ -979,12 +989,41 @@ class Gen:
         body.append(Line(f"if ({keep}.length > 0) {{ show(hashText({keep}[0])); }}"))
         out.append(Block("if (true) {", body))
 
+    def kept(self, out):
+        """A `borrow mut` taken in a loop and kept in what outlives the round (lifetimes.md §5): by itself, in a struct, through
+        a holder that is made in each round; and in a list of the round, which is no error."""
+        r = self.r
+        t, keep, k, v = (self.name(x) for x in "tavk")
+        loop = r.choice([f"for ({k} in 0..2) {{", f"for ({k} in 0..2) {{", f"var {k} = 0; while ({k} < 2) {{"])
+        step = [] if loop.startswith("for") else [Line(f"{k} += 1;")]
+        way = r.choice(["plain", "plain", "struct", "through", "round", "handed", "handed"])
+        body = [Line(f'var {t} = text("a local\'s text, long enough to be on the heap");')]
+        grow = f'.append(" and more, so that it moves to a larger room")!;'
+        if way == "struct":
+            body += [Line(f"var {keep} = Vector<Open1>.create();"), Block(loop, [Line(f"{keep}.push(Open1 {{ body: borrow mut {t} }})!;")] + step),
+                     Block(f"if ({keep}.length > 1) {{", [Line(f"let {v} = {keep}[0].body.view();"), Line(f"{keep}[1].body{grow}"), Line(f"show(hashText({v}));")])]
+        elif way == "handed":  # the list goes into a local of the round and back
+            take = r.choice([f"var {v}h = {keep};", f"var {v}h = replace(mut {keep}, Vector<borrow mut String>.create());"])
+            body += [Line(f"var {keep} = Vector<borrow mut String>.create();"),
+                     Block(loop, [Line(take), Line(f"{v}h.push(borrow mut {t})!;"), Line(f"{keep} = {v}h;")] + step),
+                     Block(f"if ({keep}.length > 1) {{", [Line(f"let {v} = {keep}[0].view();"), Line(f"{keep}[1]{grow}"), Line(f"show(hashText({v}));")])]
+        elif way == "round":
+            body.append(Block(loop, [Line(f"var {keep} = Vector<borrow mut String>.create();"), Line(f"{keep}.push(borrow mut {t})!;"),
+                                     Line(f"{keep}[0]{grow}"), Line(f"show(hashText({keep}[0].view()));")] + step))
+        else:
+            push = (f"{keep}.push(borrow mut {t})!;" if way == "plain" else f"let {v}h = KeptIn {{ out: borrow mut {keep} }}; {v}h.out.push(borrow mut {t})!;")
+            body += [Line(f"var {keep} = Vector<borrow mut String>.create();"), Block(loop, [Line(push)] + step),
+                     Block(f"if ({keep}.length > 1) {{", [Line(f"let {v} = {keep}[0].view();"), Line(f"{keep}[1]{grow}"), Line(f"show(hashText({v}));")])]
+        out.append(Block("if (true) {", body))
+
     def statements(self, sc, count, depth):
         r, out = self.r, []
         first = len(sc.names)
         for _ in range(count):
             if r.random() < 0.03:
                 self.closing(out)
+            if r.random() < 0.04:
+                self.kept(out)
             if r.random() < 0.05:
                 self.again(out)
             pick = r.random()

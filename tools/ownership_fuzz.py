@@ -241,7 +241,7 @@ fn main() {
     Console.writeLine(keep[0]);
 }
 '''),
-    ("a closure called twice that stores a loan of what it changes", "ADR 0464 §10, the second review of 2027-01-01",
+    ("a closure called twice that stores a loan of what it changes", "ADR 0471 §1.1; ADR 0464 §10, the second review of 2027-01-01",
      '''// NOT from this change (bin/old accepts it too): twice-view without the bystander `into`.
 struct Two<region r> { a: borrow mut(r) Vector<StringView<r>>; b: StringView<r>; }
 fn join(t: Two) { t.a.push(t.b)!; }
@@ -258,7 +258,42 @@ fn main() {
     Console.writeLine(keep[0]);
 }
 '''),
-    ("an async move closure's own storage lent into a local of the function that makes it", "ADR 0464 §10, the review of 2027-01-01",
+    ("a dyn's method called after one that stored a loan of what it changes", "ADR 0471 §1.2",
+     '''fn local() -> String => String.from("a local text, long enough to be on the heap")!;
+struct Sw<region r> { keep: borrow(r) StableVector<StringView<r>>; s: borrow mut(r) String; }
+interface Ab { fn a(borrow this); fn b(borrow mut this); }
+impl<region r> Ab for Sw<r> { fn a(borrow this) { this.keep.push(this.s.view())!; } fn b(borrow mut this) { this.s.append(" and more, and more, and more, and more, and more, and more, and more")!; } }
+fn both(d: borrow mut dyn Ab) { d.a(); d.b(); }
+fn main() {
+    var s = local();
+    let keep = StableVector<StringView>.create();
+    var w = Sw { keep: borrow keep, s: borrow mut s };
+    both(mut w);
+    Console.writeLine(keep[0]);
+}
+'''),
+    ("a bound's method called again in generic code, after it stored a loan of what it changes", "ADR 0471 §1.2, ADR 0464 §2.5",
+     '''struct Two<region r> { a: borrow mut(r) Vector<StringView<r>>; b: StringView<r>; }
+fn join(t: Two) { t.a.push(t.b)!; }
+fn local() -> String => String.from("a local text, long enough to be on the heap")!;
+struct W<region r> { keep: borrow mut(r) Vector<StringView<r>>; s: borrow mut(r) String; }
+interface Step { fn go(borrow mut this); }
+impl<region r> Step for W<r> {
+    fn go(borrow mut this) {
+        this.s.append(" and more, and more, and more, and more, and more, and more, and more")!;
+        join(Two { a: this.keep, b: this.s.view() });
+    }
+}
+fn both<T: Step>(d: borrow mut T) { d.go(); d.go(); }
+fn main() {
+    var s = local();
+    var keep = Vector<StringView>.create();
+    var w = W { keep: borrow mut keep, s: borrow mut s };
+    both(mut w);
+    Console.writeLine(keep[0]);
+}
+'''),
+    ("an async move closure's own storage lent into a local of the function that makes it", "ADR 0471 §1.4; ADR 0464 §10, the review of 2027-01-01",
      '''struct Two<region r> { a: borrow mut(r) Vector<StringView<r>>; b: StringView<r>; }
 fn join(t: Two) { t.a.push(t.b)!; }
 fn local() -> String => String.from("a local text, long enough to be on the heap")!;

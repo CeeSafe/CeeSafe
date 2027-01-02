@@ -158,16 +158,24 @@ passes.
 
 ### 4.4 Safe programs that use freed memory
 
-The borrow checker does not follow this, so a program without `unsafe` passes `check` and reads freed memory (ADR 0462 §1).
-`tools/ownership_fuzz.py` has a program for it. The others of its kind, known since 0.42.1 (ADR 0131 §10), are closed: a store by a
-built-in by ADR 0462 §2.1, and one through a handle inside a value or through a lent `StableVector` by ADR 0464.
+The borrow checker does not follow these, so a program without `unsafe` passes `check` and reads freed memory.
+`tools/ownership_fuzz.py` has a program for each (`KNOWN`). The others of their kind, known since 0.42.1 (ADR 0131 §10), are closed:
+a store by a built-in by ADR 0462 §2.1, and one through a handle inside a value or through a lent `StableVector` by ADR 0464.
 
-- **What a bound's method stores in generic code:** a type parameter with a method that stores through the value, or one that stands
-  for a `borrow mut`, a `SliceMut` or a value that holds one. The generic function may bring it together with a borrow that the
-  method then stores, and neither the function nor its instance is told.
+- **What a bound's method stores in generic code** (ADR 0462 §1, ADR 0464 §2.5): a type parameter with a method that stores
+  through the value, or one that stands for a `borrow mut`, a `SliceMut` or a value that holds one. The generic function may bring
+  it together with a borrow that the method then stores, and neither the function nor its instance is told.
+- **A closure or a `dyn` called again** (ADR 0471, accepted, not built): a closure, or a method of a value behind a `borrow mut dyn`, that
+  keeps a view of what one of its captures or fields refers to, through another of them, and is then called again, or given to a
+  function that calls it again, when the later call changes what was viewed. So too in generic code, through a type parameter's
+  bound. A call of a function or of a method on its own type is checked (the second call is N0241).
+- **An `async move` closure that keeps a view of what it owns** (ADR 0471 §1.5): it stores, through a `borrow mut` it was given, a
+  view of a text or a list that was moved into it, and is ended while the view is kept.
 
-A program that gives generic code no type argument which holds a `borrow mut`, a `SliceMut` or a lent `StableVector` of something that
-can hold a borrow is not affected.
+A program is not affected by the first if it gives generic code no type argument which holds a `borrow mut`, a `SliceMut` or a lent
+`StableVector` of something that can hold a borrow. It is not affected by the other two if no closure of it, and no method of a type
+it makes a `dyn`, stores a view, a slice or a `borrow mut` into a list or a struct that outlives the call: `check --dump-stores`
+prints such a store as `lends`, `handles`, `itself` or `a view of it` "of env into handles of env", or "of this into handles of this".
 
 ## 5. Using this page
 

@@ -324,6 +324,10 @@ from a function's body what it stores, and is built. One of the ten is left, a t
 2027-01-01 found two more that were there before, an `async move` closure's own storage lent into a local of its maker, and a
 closure called again while a loan it stored is live (ADR 0464 §10): `KNOWN` has all three.
 
+**2027-01-02:** ADR 0471, accepted and not built, is for the closure called again. Writing it found that the fault is wherever the type of what is
+called hides its body: a `borrow mut dyn` called again, and a bound's method called again in generic code, fault in the same way, and
+are in `KNOWN` too, which has five. Its rule closes three of them; the two of generic code wait for ADR 0464 §2.5.
+
 **Gate:** `KNOWN` is empty, the forms are generated without `--known`, and the fuzzer finds nothing in an hour.
 
 ### 6c. Loans in the interpreter

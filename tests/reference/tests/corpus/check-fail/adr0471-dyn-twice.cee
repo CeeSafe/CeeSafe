@@ -1,0 +1,21 @@
+// ADR 0471: A type whose method stores a view of what it changes becomes a `borrow mut dyn`, and is called twice (§2.3).
+struct Two<region r> { a: borrow mut(r) Vector<StringView<r>>; b: StringView<r>; }
+fn join(t: Two) { t.a.push(t.b)!; }
+fn local() -> String => String.from("a local text, long enough to be on the heap")!;
+struct W<region r> { keep: borrow mut(r) Vector<StringView<r>>; s: borrow mut(r) String; }
+fn step(w: borrow mut W) {
+    w.s.append(" and more, and more, and more, and more, and more, and more, and more")!;
+    join(Two { a: w.keep, b: w.s.view() });
+}
+fn run(f: borrow mut fn()) { f(); }
+fn run2(f: borrow mut fn()) { f(); f(); }
+interface Step { fn go(borrow mut this); }
+impl<region r> Step for W<r> { fn go(borrow mut this) { step(this); } }
+fn both(d: borrow mut dyn Step) { d.go(); d.go(); }
+fn main() {
+    var s = local();
+    var keep = Vector<StringView>.create();
+    var w = W { keep: borrow mut keep, s: borrow mut s };
+    both(mut w); // error[N0298]
+    Console.writeLine(keep[0]);
+}

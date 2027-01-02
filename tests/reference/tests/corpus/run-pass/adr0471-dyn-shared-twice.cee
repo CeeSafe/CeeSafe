@@ -1,0 +1,20 @@
+// ADR 0471: Through a `borrow dyn` only methods that take `borrow this` are called (§2.3).
+fn local() -> String => String.from("a local text, long enough to be on the heap")!;
+struct Sw<region r> { keep: borrow(r) StableVector<StringView<r>>; s: borrow mut(r) String; }
+interface Ab { fn a(borrow this); fn b(borrow mut this); }
+impl<region r> Ab for Sw<r> {
+    fn a(borrow this) { this.keep.push(this.s.view())!; }
+    fn b(borrow mut this) { this.s.append(" and more, and more, and more, and more, and more, and more, and more")!; }
+}
+fn both(d: borrow dyn Ab) { d.a(); d.a(); }
+fn main() {
+    var s = local();
+    let keep = StableVector<StringView>.create();
+    var w = Sw { keep: borrow keep, s: borrow mut s };
+    both(w);
+    Console.writeLine(keep[0]);
+    Console.writeLine(keep[1]);
+}
+
+// expect-stdout: a local text, long enough to be on the heap
+// expect-stdout: a local text, long enough to be on the heap

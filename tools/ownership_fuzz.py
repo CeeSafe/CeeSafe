@@ -22,11 +22,13 @@ every run would find them again; --known puts them in. Each is also checked by i
 run fails, so that its entry, and the form that is left out, are taken away with the fix.
 
 --expect-holes is the test of the fuzzer itself: it fails when no hole is found. Run it on a release that has one, such
-as 0.95.120 (issue 76), 0.95.135 (ADR 0462 §2.1) or 0.95.138 (ADR 0464), or with --known.
+as 0.95.120 (issue 76), 0.95.135 (ADR 0462 §2.1), 0.95.138 (ADR 0464) or 0.95.141 (ADR 0471), or with --known.
 
-Guards of a `RefCell` and a `Mutex`, and a lent `dyn` that stores, are generated only in the forms of `guarded`.
+Guards of a `RefCell` and a `Mutex`, and a lent `dyn` that stores, are generated only in the forms of `guarded`. A closure
+and a `borrow mut dyn` that are called again after they stored are generated in the forms of `again` (ADR 0471).
 
-Not generated: async code, threads, `Rc`, `Arc`, `Cell`, boxes, enums of the program's own, `defer`, C."""
+Not generated: async code but for one form of `again`, threads, `Rc`, `Arc`, `Cell`, boxes, enums of the program's own,
+`defer`, C."""
 
 import argparse
 import collections
@@ -163,6 +165,31 @@ interface Named {
 impl Named for Owner {
     fn name(borrow this) -> StringView => this.text.view();
 }
+struct Again2<region r> {
+    a: borrow mut(r) Vector<StringView<r>>;
+    b: StringView<r>;
+}
+fn againJoin(t: Again2) { t.a.push(t.b)!; }
+fn againNothing() {}
+fn againRun(f: borrow mut fn()) { f(); }
+fn againRun2(f: borrow mut fn()) { f(); f(); }
+struct AgainJob<region r> {
+    step: borrow mut(r) fn();
+}
+struct AgainW<region r> {
+    keep: borrow mut(r) Vector<StringView<r>>;
+    s: borrow mut(r) String;
+}
+interface AgainStep {
+    fn go(borrow mut this);
+    fn more(borrow mut this);
+}
+impl<region r> AgainStep for AgainW<r> {
+    fn go(borrow mut this) { againJoin(Again2 { a: this.keep, b: this.s.view() }); }
+    fn more(borrow mut this) { this.s.append(" and more, so that it moves to a larger room")!; }
+}
+fn againOne(d: borrow mut dyn AgainStep) { d.go(); }
+fn againBoth(d: borrow mut dyn AgainStep) { d.go(); d.more(); d.go(); }
 fn text(s: StringView) -> String {
     var t = String.create();
     t.append(s)!;
@@ -241,38 +268,75 @@ fn main() {
     Console.writeLine(keep[0]);
 }
 '''),
-    ("a closure called twice that stores a loan of what it changes", "ADR 0464 §10, the second review of 2027-01-01",
-     '''// NOT from this change (bin/old accepts it too): twice-view without the bystander `into`.
-struct Two<region r> { a: borrow mut(r) Vector<StringView<r>>; b: StringView<r>; }
-fn join(t: Two) { t.a.push(t.b)!; }
-fn local() -> String => String.from("a local text, long enough to be on the heap")!;
-fn main() {
-    var s = local();
-    var keep = Vector<StringView>.create();
-    let f = () => {
-        s.append(" and more, and more, and more, and more, and more, and more, and more")!;
-        join(Two { a: borrow mut keep, b: s.view() });
-    };
-    f();
-    f();
-    Console.writeLine(keep[0]);
+    ("a borrow mut taken in a loop and kept: two live at once", "ADR 0471 §8, its second review; in every release since 0.42.1",
+     '''fn main() {
+    var s = String.from("a local text, long enough to be on the heap")!;
+    var keep = Vector<borrow mut String>.create();
+    for (_ in 0..2) { keep.push(borrow mut s)!; }
+    let v = keep[0].view();
+    keep[1].append(" and more, and more, and more, and more, and more, and more, and more")!;
+    Console.writeLine(v);
 }
 '''),
-    ("an async move closure's own storage lent into a local of the function that makes it", "ADR 0464 §10, the review of 2027-01-01",
+    ("a view got through a shared reference that a function made of its own handle, then the function called again",
+     "ADR 0471 §8, its second review; ADR 0464 §10, the rules for plain types",
      '''struct Two<region r> { a: borrow mut(r) Vector<StringView<r>>; b: StringView<r>; }
 fn join(t: Two) { t.a.push(t.b)!; }
 fn local() -> String => String.from("a local text, long enough to be on the heap")!;
-async fn go() -> String {
-    var keep = Vector<StringView>.create();
-    let k = borrow mut keep;
-    let t = local();
-    let r: Result<void, AsyncError> = await Async.timeout(500, AsyncError.TimedOut, async move () => {
-        join(Two { a: k, b: t.view() });
-        return Ok();
-    });
-    return String.from(keep[0])!;
+fn grow(s: borrow mut String) { s.append(" and more, and more, and more, and more, and more, and more, and more")!; }
+struct W<region r> { keep: borrow mut(r) Vector<StringView<r>>; s: borrow mut(r) String; }
+fn step(w: borrow mut W) {
+    grow(w.s);
+    join(Two { a: w.keep, b: w.s.view()[1..] });
 }
-fn main() { Console.writeLine(Async.run(go())); }
+fn main() {
+    var s = local();
+    var keep = Vector<StringView>.create();
+    var w = W { keep: borrow mut keep, s: borrow mut s };
+    step(mut w);
+    step(mut w);
+    Console.writeLine(keep[0]);
+}
+'''),
+    ("a borrow mut dyn made of a type parameter's value, called again", "ADR 0471 §8, its review; ADR 0464 §2.5",
+     '''struct Two<region r> { a: borrow mut(r) Vector<StringView<r>>; b: StringView<r>; }
+fn join(t: Two) { t.a.push(t.b)!; }
+fn local() -> String => String.from("a local text, long enough to be on the heap")!;
+fn grow(s: borrow mut String) { s.append(" and more, and more, and more, and more, and more, and more, and more")!; }
+interface Step { fn go(borrow mut this); }
+struct W<region r> { keep: borrow mut(r) Vector<StringView<r>>; s: borrow mut(r) String; }
+impl<region r> Step for W<r> { fn go(borrow mut this) { grow(this.s); join(Two { a: this.keep, b: this.s.view() }); } }
+fn up<T: Step>(d: borrow mut T) -> borrow mut dyn Step => d;
+fn main() {
+    var s = local();
+    var keep = Vector<StringView>.create();
+    var w = W { keep: borrow mut keep, s: borrow mut s };
+    let d = up(mut w);
+    d.go();
+    d.go();
+    Console.writeLine(keep[0]);
+}
+'''),
+    ("a bound's method called again in generic code, after it stored a loan of what it changes", "ADR 0471 §1.2, ADR 0464 §2.5",
+     '''struct Two<region r> { a: borrow mut(r) Vector<StringView<r>>; b: StringView<r>; }
+fn join(t: Two) { t.a.push(t.b)!; }
+fn local() -> String => String.from("a local text, long enough to be on the heap")!;
+struct W<region r> { keep: borrow mut(r) Vector<StringView<r>>; s: borrow mut(r) String; }
+interface Step { fn go(borrow mut this); }
+impl<region r> Step for W<r> {
+    fn go(borrow mut this) {
+        this.s.append(" and more, and more, and more, and more, and more, and more, and more")!;
+        join(Two { a: this.keep, b: this.s.view() });
+    }
+}
+fn both<T: Step>(d: borrow mut T) { d.go(); d.go(); }
+fn main() {
+    var s = local();
+    var keep = Vector<StringView>.create();
+    var w = W { keep: borrow mut keep, s: borrow mut s };
+    both(mut w);
+    Console.writeLine(keep[0]);
+}
 '''),
 ]
 
@@ -853,12 +917,76 @@ class Gen:
         out.append(Line('let _ = text("fresh text that takes the room of the first one");'))
         out.append(Line(f"show(hashText({v}));"))
 
+    def again(self, out):
+        """A closure, or a method behind a `dyn`, that keeps a view of a text it changes, and is called once or again:
+        by its name, in a loop, by a function it is given to, from a field, by another closure, by a library method
+        (ADR 0471). With a struct and a known function too, where the second call was an error before. And an `async
+        move` closure that keeps a view of a text it owns."""
+        r = self.r
+        s, keep, f, g, k = (self.name(x) for x in "tafgk")
+        more = r.random() < 0.65
+        grow = f'{s}.append(" and more, so that it moves to a larger room")!;'
+        store = f"againJoin(Again2 {{ a: borrow mut {keep}, b: {s}.view() }});"
+        literal = Line(f"let {f} = () => {{ {grow} {store} }};")
+        body = [Line(f'var {s} = text("a local\'s text, long enough to be on the heap");'),
+                Line(f"var {keep} = Vector<StringView>.create();")]
+        way = r.choice(["name", "name", "loop", "run", "run", "direct", "field", "outer", "each", "mixed", "copy",
+                        "either", "either", "dynlocal", "dynhelper", "dynhelper", "known", "owned", "views"])
+        if way == "name":
+            body += [literal, Line(f"{f}();")] + ([Line(f"{f}();")] if more else [])
+        elif way == "loop":
+            body += [literal, Block(f"for ({k} in 0..{2 if more else 1}) {{", [Line(f"{f}();")])]
+        elif way == "run":
+            body += [literal, Line(f"againRun{'2' if more else ''}({f});")]
+        elif way == "direct":
+            body.append(Line(f"againRun{'2' if more else ''}(() => {{ {grow} {store} }});"))
+        elif way == "field":
+            body += [literal, Line(f"let {g} = AgainJob {{ step: {f} }};"), Line(f"{g}.step();")] + ([Line(f"{g}.step();")] if more else [])
+        elif way == "outer":
+            body += [literal, Line(f"let {g} = () => {{ {f}(); {f'{f}(); ' if more else ''}}};"), Line(f"{g}();")]
+        elif way == "each":
+            body += [Line(f"var {g} = makeList({3 if more else 1});"), Line(f"{g}.forEach(({k}) => {{ {grow} {store} }});")]
+        elif way == "mixed":
+            body += [literal] + r.sample([Line(f"{f}();"), Line(f"againRun({f});")], 2)
+        elif way == "either":  # the reference may be this closure or another thing: one that stores nothing, a function
+            other = r.choice([f"let {k} = () => {{ }};", f"var {k}n = 0; let {k} = () => {{ {k}n += 1; }};", f"let {k} = againNothing;"])
+            body += [literal, Line(other), Line(f"let {g}: borrow mut fn() = if (one() < 99) {f} else {k};"), Line(f"{g}();")]
+            body += [Line(f"{g}();")] if more else []
+        elif way == "copy":
+            body += [literal, Line(f"{f}();"), Line(f"let {g} = {f};"), Line(f"{g}();")]
+        elif way == "views":  # a view that the closure only holds: it may be called again
+            body += [Line(f"let {g} = {s}.view();"), Line(f"againRun2(() => {{ againJoin(Again2 {{ a: borrow mut {keep}, b: {g} }}); }});")]
+        elif way == "owned":
+            h = self.name("f")
+            self.apart.append(Block(f"async fn {h}() -> u64 {{", [
+                Line("var keep = Vector<StringView>.create();"), Line("let k = borrow mut keep;"),
+                Line('let t = text("a local\'s text, long enough to be on the heap");'),
+                Line("let r: Result<void, AsyncError> = await Async.timeout(500, AsyncError.TimedOut, async move () => { againJoin(Again2 { a: k, b: t.view() }); return Ok(); });"),
+                Line('let _ = text("fresh text that takes the room of the first one");'),
+                Line("return if (keep.length > 0) hashText(keep[0]) else 0;")]))
+            out.append(Line(f"show(Async.run({h}()));"))
+            return
+        else:
+            w = self.name("w")
+            body.append(Line(f"var {w} = AgainW {{ keep: borrow mut {keep}, s: borrow mut {s} }};"))
+            if way == "dynlocal":
+                body += [Line(f"let {g}: borrow mut dyn AgainStep = borrow mut {w};"), Line(f"{g}.go();")]
+                body += [Line(f"{g}.more();"), Line(f"{g}.go();")] if more else []
+            elif way == "dynhelper":
+                body.append(Line(f"againBoth(mut {w});" if more else f"againOne(mut {w});"))
+            else:
+                body += [Line(f"{w}.go();")] + ([Line(f"{w}.more();"), Line(f"{w}.go();")] if more else [])
+        body.append(Line(f"if ({keep}.length > 0) {{ show(hashText({keep}[0])); }}"))
+        out.append(Block("if (true) {", body))
+
     def statements(self, sc, count, depth):
         r, out = self.r, []
         first = len(sc.names)
         for _ in range(count):
             if r.random() < 0.03:
                 self.closing(out)
+            if r.random() < 0.05:
+                self.again(out)
             pick = r.random()
             if pick < 0.08:
                 self.disturb(sc, out)

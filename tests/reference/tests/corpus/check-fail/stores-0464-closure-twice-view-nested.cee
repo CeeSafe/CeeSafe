@@ -1,4 +1,5 @@
 // ADR 0464, the second review of 2027-01-01: As twice-view, by a closure that is made anew in each call of the closure that is called twice.
+// ADR 0471 §2.2: the error is the second call now, N0241. Before, it was refused only for a store that it does not make (N0272).
 struct Two<region r> { a: borrow mut(r) Vector<StringView<r>>; b: StringView<r>; }
 fn join(t: Two) { t.a.push(t.b)!; }
 fn local() -> String => String.from("a local text, long enough to be on the heap")!;
@@ -6,7 +7,7 @@ struct Holder<region r> { text: StringView<r>; n: u32; }
 fn count(into: borrow mut Holder) {
     var s = local();
     var keep = Vector<StringView>.create();
-    let f = () => { // error[N0272]
+    let f = () => {
         let g = () => {
             s.append(" and more, and more, and more, and more, and more, and more, and more")!;
             join(Two { a: borrow mut keep, b: s.view() });
@@ -15,7 +16,7 @@ fn count(into: borrow mut Holder) {
         into.n += 1;
     };
     f();
-    f();
+    f(); // error[N0241]
     Console.writeLine(keep[0]);
 }
 fn main() {

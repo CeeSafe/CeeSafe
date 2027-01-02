@@ -1,0 +1,15 @@
+// ADR 0471: The reference may be the closure or a closure that is a parameter: whoever gave that one answered for it, and the closure made here is applied (§2.2, as corrected after the review).
+struct Two<region r> { a: borrow mut(r) Vector<StringView<r>>; b: StringView<r>; }
+fn join(t: Two) { t.a.push(t.b)!; }
+fn local() -> String => String.from("a local text, long enough to be on the heap")!;
+fn grow(s: borrow mut String) { s.append(" and more, and more, and more, and more, and more, and more, and more")!; }
+fn go(p: borrow mut fn(), c: bool) {
+    var s = local();
+    var keep = Vector<StringView>.create();
+    let g = () => { grow(mut s); join(Two { a: borrow mut keep, b: s.view() }); };
+    let f = if (c) g else p;
+    f();
+    f(); // error[N0241]
+    Console.writeLine(keep[0]);
+}
+fn main() { var n = 0; go(() => { n += 1; }, true); }

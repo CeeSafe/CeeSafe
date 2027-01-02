@@ -1,0 +1,21 @@
+// ADR 0471: A closure whose captures are all shared is called shared: twice, and given on (§2.3).
+fn local() -> String => String.from("a local text, long enough to be on the heap")!;
+struct Sw<region r> { keep: borrow(r) StableVector<StringView<r>>; s: borrow mut(r) String; }
+interface Ab { fn a(borrow this); fn b(borrow mut this); }
+impl<region r> Ab for Sw<r> {
+    fn a(borrow this) { this.keep.push(this.s.view())!; }
+    fn b(borrow mut this) { this.s.append(" and more, and more, and more, and more, and more, and more, and more")!; }
+}
+fn call2(f: borrow fn()) { f(); f(); }
+fn main() {
+    var s = local();
+    let keep = StableVector<StringView>.create();
+    var w = Sw { keep: borrow keep, s: borrow mut s };
+    let f = () => { w.a(); };
+    f();
+    f();
+    call2(f);
+    Console.writeLine(keep[3]);
+}
+
+// expect-stdout: a local text, long enough to be on the heap

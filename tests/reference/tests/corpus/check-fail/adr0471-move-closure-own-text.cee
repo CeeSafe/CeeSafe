@@ -1,0 +1,15 @@
+// ADR 0471: An `async move` closure stores, through a reference it was given, a view of a text it owns, and is ended (§2.3).
+struct Two<region r> { a: borrow mut(r) Vector<StringView<r>>; b: StringView<r>; }
+fn join(t: Two) { t.a.push(t.b)!; }
+fn local() -> String => String.from("a local text, long enough to be on the heap")!;
+async fn go() -> String {
+    var keep = Vector<StringView>.create();
+    let k = borrow mut keep;
+    let t = local();
+    let r: Result<void, AsyncError> = await Async.timeout(500, AsyncError.TimedOut, async move () => { // error[N0298]
+        join(Two { a: k, b: t.view() });
+        return Ok();
+    });
+    return String.from(keep[0])!;
+}
+fn main() { Console.writeLine(Async.run(go())); }

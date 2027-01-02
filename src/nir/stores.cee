@@ -123,6 +123,9 @@ struct StoreValue {
     function: u32; // NirProgram.functions
     taken: u32;    // a HIR function
     statement: u32;
+    // ADR 0471 §2.3: the value gets a type that hides its body, though a call of it lends it: 1 a closure given on, 2 a `move`
+    // closure, 3 a method of what becomes a `borrow mut dyn`; else 0.
+    lends: u32;
 }
 
 struct Stores {
@@ -1222,12 +1225,158 @@ fn isStale(s: borrow Stores, function: u32) -> bool {
 }
 
 fn noteStoreValue(s: borrow mut Stores, function: u32, taken: u32) -> Result<void, AllocError> {
+    return noteHiddenValue(s, function, taken, 0);
+}
+
+fn noteHiddenValue(s: borrow mut Stores, function: u32, taken: u32, lends: u32) -> Result<void, AllocError> {
     for (known in s.values.view()) {
-        if (known.function == function && known.taken == taken && known.statement == s.statement) {
+        if (known.function == function && known.taken == taken && known.statement == s.statement &&
+            known.lends == lends) {
             return Ok();
         }
     }
-    return s.values.push(StoreValue { function: function, taken: taken, statement: s.statement });
+    return s.values.push(StoreValue { function: function, taken: taken, statement: s.statement, lends: lends });
+}
+
+/// Has the body a store that lends its holder (ADR 0471 §1.5): of what its environment, or its receiver, lends, into what that
+/// refers to? A call of it keeps a borrow of the value, so the next call, or the value's end, must be seen by who checks.
+fn lendsItself(s: borrow Stores, function: u32) -> bool {
+    for (e in s.summaries[function as usize].view()) {
+        if (effectTo(e) == 0 && effectFrom(e) == 0 && effectInto(e) != storeResult() && lendsHolder(effectKind(e))) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/// Is the type a closure reference, or a reference to one?
+fn refersToClosure(c: borrow Checker, typ: u32) -> bool {
+    var t = typ;
+    while (t != none() && c.types.is(t, TypeKind.Reference) && !c.types.isClosure(t)) {
+        t = c.types.info(t).pointee;
+    }
+    return t != none() && c.types.isClosure(t);
+}
+
+/// Is the closure a `borrow mut fn` (§36.2): is one of its captures not a shared reference?
+fn closureChanges(c: borrow Checker, closure: u32) -> bool {
+    let environment = c.hir.functions[closure as usize].closureEnvironment;
+    if (environment == none()) {
+        return false;
+    }
+    let definition = c.types.info(environment).structDef;
+    if (definition == none()) {
+        return true;
+    }
+    // Field 0 is the closure's code; the captures follow.
+    for (k in 1..c.types.structs[definition as usize].fields.length) {
+        let typ = c.types.fields[c.types.structs[definition as usize].fields[k] as usize].typ;
+        if (!c.types.is(typ, TypeKind.Reference) || c.types.info(typ).mutableReference) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/// The closures made in this function that a value with these loans may be: through the references to them too.
+fn closuresHeld(
+    c: borrow Checker,
+    n: borrow NirProgram,
+    b: borrow StoreBody,
+    value: borrow AtomSet,
+) -> Result<Vector<u32>, AllocError> {
+    var out = Vector<u32>.create();
+    var seen = Vector<u32>.create();
+    var work = value.members()?;
+    var next: usize = 0;
+    while (next < work.length) {
+        let atom = work[next];
+        next += 1;
+        if (isParameterAtom(b, atom)) {
+            continue;
+        }
+        let local = atomLocal(b, atom);
+        if (containsU32(seen, local)) {
+            continue;
+        }
+        seen.push(local)?;
+        let typ = n.functions[b.function as usize].locals[local as usize].typ;
+        if (c.types.is(typ, TypeKind.Reference)) {
+            if (refersToClosure(c, typ)) {
+                let held = b.held[local as usize].members()?;
+                for (a in held.view()) {
+                    work.push(a)?;
+                }
+            }
+            continue;
+        }
+        let closure = closureOfType(c, typ);
+        if (closure != none() && !containsU32(out, closure)) {
+            out.push(closure)?;
+        }
+    }
+    return Ok(out);
+}
+
+/// ADR 0471 §2.3: a closure whose call lends it is given to what may call it again, or end it: an argument, a field, an
+/// element, a capture of another closure. A call of it, and a copy of the reference to a local, are not that.
+fn noteGivenOn(
+    c: borrow Checker,
+    n: borrow NirProgram,
+    s: borrow mut Stores,
+    b: borrow StoreBody,
+    target: u32, // the place assigned, or none
+    value: u32,
+) -> Result<void, AllocError> {
+    var operands = Vector<u32>.create();
+    var first: usize = 0;
+    match (n.rvalues[value as usize]) {
+        NirRvalue.Use(o) => {
+            if (target == none() || n.places[target as usize].projections.count == 0) {
+                return Ok();
+            }
+            operands.push(o)?;
+        }
+        NirRvalue.Builtin(function, _) => {
+            rvalueOperands(n, value, mut operands)?;
+            if (function == bfCallClosure()) {
+                first = 1;
+            }
+        }
+        NirRvalue.Aggregate(_) => {
+            // A `move` closure is made to be given away, and is ended by who takes it.
+            let typ = n.rvalueTypes[value as usize];
+            let made = if (c.types.is(typ, TypeKind.Reference)) none() else closureOfType(c, typ);
+            if (made != none() && c.types.structs[c.types.info(typ).structDef as usize].isMoveEnvironment) {
+                noteRead(s, made)?;
+                if (lendsItself(s, made)) {
+                    noteHiddenValue(s, b.function, made, 2)?;
+                }
+            }
+            rvalueOperands(n, value, mut operands)?;
+        }
+        NirRvalue.EnumAggregate(_, _) => { rvalueOperands(n, value, mut operands)?; }
+        NirRvalue.Array(_) => { rvalueOperands(n, value, mut operands)?; }
+        NirRvalue.ArrayRepeat(_) => { rvalueOperands(n, value, mut operands)?; }
+        NirRvalue.Call(_, _) => { rvalueOperands(n, value, mut operands)?; }
+        _ => { return Ok(); }
+    }
+    for (k in first..operands.length) {
+        let operand = operands[k];
+        if (!refersToClosure(c, n.operandTypes[operand as usize])) {
+            continue;
+        }
+        let held = operandValue(c, n, s, b, operand)?;
+        let closures = closuresHeld(c, n, b, held)?;
+        for (closure in closures.view()) {
+            noteRead(s, closure)?;
+            // A closure whose captures are all shared is called shared, and that changes nothing.
+            if (lendsItself(s, closure) && closureChanges(c, closure)) {
+                noteHiddenValue(s, b.function, closure, 1)?;
+            }
+        }
+    }
+    return Ok();
 }
 
 fn noteEffect(
@@ -1667,6 +1816,41 @@ fn applySignature(
     return Ok(result);
 }
 
+/// The closures made in this function that a call through a reference with these loans may call, each with the loans that are
+/// of its environments. A candidate that is not one (a closure that is a parameter, or read from a field) was answered for
+/// where it was given (ADR 0471 §2.3), and one without a summary stores nothing: both are left out, and the others applied.
+fn closuresCalled(
+    c: borrow Checker,
+    n: borrow NirProgram,
+    s: borrow Stores,
+    b: borrow StoreBody,
+    reference: borrow AtomSet,
+    environments: borrow mut Vector<AtomSet>,
+) -> Result<Vector<u32>, AllocError> {
+    var out = Vector<u32>.create();
+    let atoms = reference.members()?;
+    for (atom in atoms.view()) {
+        if (isParameterAtom(b, atom)) {
+            continue;
+        }
+        let typ = n.functions[b.function as usize].locals[atomLocal(b, atom) as usize].typ;
+        let closure = if (c.types.is(typ, TypeKind.Reference)) none() else closureOfType(c, typ);
+        if (closure == none() || !s.known[closure as usize]) {
+            continue;
+        }
+        var at: usize = 0;
+        while (at < out.length && out[at] != closure) {
+            at += 1;
+        }
+        if (at == out.length) {
+            out.push(closure)?;
+            environments.push(AtomSet.create())?;
+        }
+        environments[at].add(atom)?;
+    }
+    return Ok(out);
+}
+
 /// The closure whose environment the type is, or a reference to it, else none.
 fn closureOfType(c: borrow Checker, typ: u32) -> u32 {
     var t = typ;
@@ -1820,6 +2004,10 @@ fn rvalueAtoms(
                     if (storesBetween(c, s, method)?) {
                         noteStoreValue(s, b.function, method)?;
                     }
+                    // Through a `borrow mut dyn` a later call may change what this one keeps a view of (ADR 0471 §2.3).
+                    if (c.types.info(to).mutableReference && lendsItself(s, method)) {
+                        noteHiddenValue(s, b.function, method, 3)?;
+                    }
                 }
             }
             return Ok(out); // a `dyn` holds what its value does
@@ -1873,15 +2061,27 @@ fn rvalueAtoms(
                 return Ok(out);
             }
             if (function == bfCallClosure() && arguments.count > 0) {
-                let closure = closureOfType(c, n.operandTypes[n.at(arguments, 0) as usize]);
-                if (closure != none() && s.known[closure as usize]) {
-                    var values = Vector<AtomSet>.create();
-                    for (k in 0..arguments.count) {
-                        values.push(operandValue(c, n, s, b, n.at(arguments, k))?)?;
-                    }
-                    out = applySummary(c, n, s, b, closure, values, false)?;
-                    return keepFitting(c, n, s, b, n.rvalueTypes[value as usize], out);
+                // A call through a closure that this function made is a call of its body (ADR 0471 §2.2): what the
+                // reference borrows says which environments it may be, and each one's stores are applied here.
+                var values = Vector<AtomSet>.create();
+                for (k in 0..arguments.count) {
+                    values.push(operandValue(c, n, s, b, n.at(arguments, k))?)?;
                 }
+                var environments = Vector<AtomSet>.create();
+                let closures = closuresCalled(c, n, s, b, values[0], mut environments)?;
+                for (k in 0..closures.length) {
+                    noteRead(s, closures[k])?;
+                    var own = Vector<AtomSet>.create();
+                    own.push(replace(mut environments[k], AtomSet.create()))?;
+                    for (a in 1..values.length) {
+                        var copy = AtomSet.create();
+                        copy.addAll(values[a])?;
+                        own.push(copy)?;
+                    }
+                    let given = applySummary(c, n, s, b, closures[k], own, false)?;
+                    out.addAll(given)?;
+                }
+                // What a candidate that is not known gives is what it was given, as for any call that is not seen.
             }
             for (k in 0..arguments.count) {
                 let given = operandValue(c, n, s, b, n.at(arguments, k))?;
@@ -1924,8 +2124,12 @@ fn storesOfStatement(
                 held.addAll(b.held[local as usize])?;
                 applySelf(c, n, s, b, made, held, true, local)?;
             }
+            noteGivenOn(c, n, s, b, target, value)?;
         }
-        NirStatement.Eval(value) => { rvalueAtoms(c, n, s, b, value)?; }
+        NirStatement.Eval(value) => {
+            rvalueAtoms(c, n, s, b, value)?;
+            noteGivenOn(c, n, s, b, none(), value)?;
+        }
         NirStatement.Unpack(source, _, targets) => {
             let atoms = placeValue(c, n, s, b, source)?;
             for (k in 0..targets.count) {
@@ -3358,6 +3562,7 @@ fn storeSpan(n: borrow NirProgram, function: u32, statement: u32, ended: u32) ->
 /// N0272 and N0298 for the stores that a function's own callers could not know of. After every body is checked: one that is
 /// wrong already, or that calls or takes one that is, is not reported twice.
 fn checkStores(c: borrow mut Checker, n: borrow NirProgram, s: borrow Stores) -> Result<void, AllocError> {
+    var reported = Vector<u64>.create(); // (function << 32) | where: a store that is N0272 there is not N0298 too
     for (call in s.calls.view()) {
         if (!call.intoParameter || call.fromParameter || isRefused(n, s, call.function, call.callee)) {
             continue;
@@ -3370,6 +3575,7 @@ fn checkStores(c: borrow mut Checker, n: borrow NirProgram, s: borrow Stores) ->
         appendText(mut message, "' refers to, which outlives this call")?;
         appendStoredBy(c, call.callee, mut message)?;
         let span = storeSpan(n, call.function, call.statement, call.ended);
+        reported.push(((call.function as u64) << 32) | (span.start as u64))?;
         c.front.diagnostics.error(
             foreignLoanStored(),
             functionFile(c, n, call.function),
@@ -3393,6 +3599,7 @@ fn checkStores(c: borrow mut Checker, n: borrow NirProgram, s: borrow Stores) ->
         )?;
         appendStoredBy(c, escape.callee, mut message)?;
         let span = storeSpan(n, escape.function, escape.statement, none());
+        reported.push(((escape.function as u64) << 32) | (span.start as u64))?;
         c.front.diagnostics.error(
             foreignLoanStored(),
             functionFile(c, n, escape.function),
@@ -3406,19 +3613,46 @@ fn checkStores(c: borrow mut Checker, n: borrow NirProgram, s: borrow Stores) ->
             continue;
         }
         var message = Vector<u8>.create();
-        appendText(mut message, "'")?;
-        appendStoreFunction(c, value.taken, mut message)?;
-        appendText(
-            mut message,
-            "' cannot be used as a value: it stores what one of its arguments holds through what an argument holds, which its type does not tell a caller (type-system.md §25.6)",
-        )?;
+        if (value.lends == 1) {
+            appendText(
+                mut message,
+                "this closure cannot be given to a function, stored or captured: a call of it keeps a borrow of what it captures, through another capture, and what takes it may call it again, which could change what was borrowed; call it in the function that makes it, or store a value that holds no borrow (type-system.md §36.2)",
+            )?;
+        } else if (value.lends == 2) {
+            appendText(
+                mut message,
+                "a 'move' closure cannot keep a borrow of what it holds: a call of it stores, through a reference it was given, a view of what it owns or refers to, and it is ended by what takes it; store a value that holds no borrow (type-system.md §36.5)",
+            )?;
+        } else if (value.lends == 3) {
+            appendText(mut message, "this cannot become a 'borrow mut dyn': '")?;
+            appendStoreFunction(c, value.taken, mut message)?;
+            appendText(
+                mut message,
+                "' keeps a borrow of what 'this' holds, through what 'this' refers to, and a caller of a 'dyn' cannot know that, so its next call could change what was borrowed; call the method on the type itself, or lend it as a 'borrow dyn' if the calls change nothing (type-system.md §37.2)",
+            )?;
+        } else {
+            appendText(mut message, "'")?;
+            appendStoreFunction(c, value.taken, mut message)?;
+            appendText(
+                mut message,
+                "' cannot be used as a value: it stores what one of its arguments holds through what an argument holds, which its type does not tell a caller (type-system.md §25.6)",
+            )?;
+        }
+        var notes = Vector<DiagnosticNote>.create();
+        if (value.lends != 0) {
+            noteLendingStore(c, n, s, value.taken, mut notes)?;
+        }
         let span = storeSpan(n, value.function, value.statement, none());
-        c.front.diagnostics.error(
+        if (value.lends != 0 && containsU64(reported, ((value.function as u64) << 32) | (span.start as u64))) {
+            continue;
+        }
+        c.front.diagnostics.errorWithNotes(
             notAFunctionValue(),
             functionFile(c, n, value.function),
             span.start,
             span.end,
             message,
+            notes,
         )?;
     }
     return Ok();
@@ -3437,6 +3671,33 @@ fn appendStoredBy(c: borrow Checker, callee: u32, out: borrow mut Vector<u8>) ->
     appendText(out, "; '")?;
     appendStoreFunction(c, callee, out)?;
     return appendText(out, "' stores what its argument holds through what an argument holds");
+}
+
+/// A note for the store that lends its holder: where the body makes it, if that is in the program's own files.
+fn noteLendingStore(
+    c: borrow Checker,
+    n: borrow NirProgram,
+    s: borrow Stores,
+    taken: u32,
+    notes: borrow mut Vector<DiagnosticNote>,
+) -> Result<void, AllocError> {
+    let file = c.hir.functions[taken as usize].file;
+    if (file == none() || c.fileIsLibrary[file as usize]) {
+        return Ok();
+    }
+    for (k in 0..s.summaries[taken as usize].length) {
+        let e = s.summaries[taken as usize][k];
+        let at = s.madeAt[taken as usize][k];
+        if (at == none() || effectTo(e) != 0 || effectFrom(e) != 0 || effectInto(e) == storeResult() ||
+            !lendsHolder(effectKind(e))) {
+            continue;
+        }
+        var text = Vector<u8>.create();
+        appendText(mut text, "the store is here")?;
+        let span = n.statementSpans[at as usize];
+        return notes.push(DiagnosticNote { file: file, start: span.start, end: span.end, message: text });
+    }
+    return Ok();
 }
 
 fn hasStoredLoan(b: borrow Borrows, loan: u32) -> bool {
@@ -3486,12 +3747,19 @@ fn noteStoredLoan(
                 return Ok();
             }
             var text = Vector<u8>.create();
-            appendText(mut text, "'")?;
-            appendStoreFunction(c, stored.callee, mut text)?;
-            appendText(
-                mut text,
-                "' keeps what it is given, here: it stores it through a reference it is given, so the borrow outlasts the call",
-            )?;
+            if (c.hir.functions[callee].closureEnvironment != none()) {
+                appendText(
+                    mut text,
+                    "a call of a closure borrows it, and this call keeps that borrow: the closure stores, through a capture, what another capture holds or refers to, here",
+                )?;
+            } else {
+                appendText(mut text, "'")?;
+                appendStoreFunction(c, stored.callee, mut text)?;
+                appendText(
+                    mut text,
+                    "' keeps what it is given, here: it stores it through a reference it is given, so the borrow outlasts the call",
+                )?;
+            }
             let span = n.statementSpans[at as usize];
             return notes.push(DiagnosticNote { file: file, start: span.start, end: span.end, message: text });
         }

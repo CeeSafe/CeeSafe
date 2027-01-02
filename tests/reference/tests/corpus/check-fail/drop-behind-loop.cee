@@ -2,4 +2,4 @@
 fn local() -> String => String.from("a local text, long enough to be on the heap")!;
 fn wipe(s: borrow mut String) { s.clear(); s.append("a very different text, and longer than the first one was, by far")!; }
 struct Wd<region r> { h: borrow mut(r) String; n: i32; fn text(borrow this) -> StringView => this.h.view(); drop { wipe(this.h); } }
-fn main() { var s = local(); var v: StringView = ""; for (i in 0..2) { let w = Wd { h: borrow mut s, n: 1 }; if (i == 1) { v = w.h.view(); } } let f = local(); Console.writeLine(v); } // error[N0240] // error[N0243]
+fn main() { var s = local(); var v: StringView = ""; for (i in 0..2) { let w = Wd { h: borrow mut s, n: 1 }; if (i == 1) { v = w.h.view(); } } let f = local(); Console.writeLine(v); } // error[N0241] // error[N0240] // error[N0243]

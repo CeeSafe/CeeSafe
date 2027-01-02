@@ -1,0 +1,145 @@
+// lifetimes.md §5: a loan made in a loop is live where it is made, if something that is live there holds it from an earlier
+// round. Each of these was accepted until 0.95.142, and left two live `borrow mut` of one value.
+fn local() -> String => String.from("a local text, long enough to be on the heap")!;
+
+struct Hand<region r> {
+    s: borrow mut(r) String;
+}
+
+struct Sink<region r> {
+    out: borrow mut(r) Vector<borrow mut(r) String>;
+}
+
+struct Pair<region r> {
+    a: borrow mut(r) Vector<borrow mut(r) String>;
+    b: borrow mut(r) String;
+}
+
+fn put(p: Pair) {
+    p.a.push(p.b)!;
+}
+
+fn inFor() {
+    var s = local();
+    var keep = Vector<borrow mut String>.create();
+    for (_ in 0..2) {
+        keep.push(borrow mut s)!; // error[N0241]
+    }
+    Console.writeLine(keep.length);
+}
+
+fn inWhile() {
+    var s = local();
+    var keep = Vector<borrow mut String>.create();
+    var i = 0;
+    while (i < 2) {
+        keep.push(borrow mut s)!; // error[N0241]
+        i += 1;
+    }
+    Console.writeLine(keep.length);
+}
+
+fn inAStruct() {
+    var s = local();
+    var keep = Vector<Hand>.create();
+    for (_ in 0..2) {
+        keep.push(Hand { s: borrow mut s })!; // error[N0241]
+    }
+    Console.writeLine(keep.length);
+}
+
+// The list is made in the outer loop's body, and the inner loop fills it.
+fn inAnInnerLoop() {
+    for (_ in 0..2) {
+        var t = local();
+        var keep = Vector<borrow mut String>.create();
+        for (_ in 0..2) {
+            keep.push(borrow mut t)!; // error[N0241]
+        }
+        Console.writeLine(keep.length);
+    }
+}
+
+// The holder is made anew in each round, but what it holds is in the list that it refers to.
+fn throughAHolderOfTheRound() {
+    var s = local();
+    var keep = Vector<borrow mut String>.create();
+    for (_ in 0..2) {
+        let k = Sink { out: borrow mut keep };
+        k.out.push(borrow mut s)!; // error[N0241]
+    }
+    Console.writeLine(keep.length);
+}
+
+// The list is moved into a local of the round and handed back: the outer list has what it held.
+fn handedBack() {
+    var s = local();
+    var outer = Vector<borrow mut String>.create();
+    for (_ in 0..2) {
+        var h = outer;
+        h.push(borrow mut s)!; // error[N0241]
+        outer = h;
+    }
+    Console.writeLine(outer.length);
+}
+
+fn handedBackByReplace() {
+    var s = local();
+    var outer = Vector<borrow mut String>.create();
+    for (_ in 0..2) {
+        var h = replace(mut outer, Vector<borrow mut String>.create());
+        h.push(borrow mut s)!; // error[N0241]
+        outer = h;
+    }
+    Console.writeLine(outer.length);
+}
+
+// Kept in one round only, but what holds it is read after the loop: it is live where the next round borrows.
+fn keptByACondition() {
+    var s = local();
+    var first: (borrow mut String)? = null;
+    for (i in 0..2) {
+        let r = borrow mut s; // error[N0241]
+        if (i == 0) {
+            first = Some(r);
+        }
+    }
+    if (first is Some(f)) {
+        Console.writeLine(f.length);
+    }
+}
+
+// The elements differ in each round, but an index is not followed (§4).
+fn elements() {
+    var a = [local(), local()];
+    var keep = Vector<borrow mut String>.create();
+    for (i in 0..2) {
+        keep.push(borrow mut a[i])!; // error[N0241]
+    }
+    Console.writeLine(keep.length);
+}
+
+// A closure that stores the same `borrow mut` at each call, called in a loop (ADR 0471 §8).
+fn byAClosure() {
+    var s = local();
+    var keep = Vector<borrow mut String>.create();
+    let f = () => {
+        put(Pair { a: borrow mut keep, b: borrow mut s });
+    };
+    for (_ in 0..2) {
+        f(); // error[N0241]
+    }
+}
+
+fn main() {
+    inFor();
+    inWhile();
+    inAStruct();
+    inAnInnerLoop();
+    throughAHolderOfTheRound();
+    handedBack();
+    handedBackByReplace();
+    keptByACondition();
+    elements();
+    byAClosure();
+}

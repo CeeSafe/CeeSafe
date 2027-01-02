@@ -338,6 +338,11 @@ of its own handle (one of ADR 0464's rules for plain types, so the owner's limit
 eight programs are refused, 17 corpus programs written for the rules are too, and no error changes in 915 packages). Both are in
 `KNOWN`, which has five, and wait for the owner.
 
+**The loop** (the owner: "Start D.") is closed in `lifetimes.md` §5: the loan made at a statement is live there where a loop brings it
+back. `KNOWN` has four, and the fuzzer makes the form (`kept`). Three review rounds: the first found a way round the first
+form of the rule (a list handed back to an outer one), the second and the third none. The third found one more that is older and
+needs no loop: a value whose `drop` writes through its `borrow mut`, overwritten while a view is live. `KNOWN` has five.
+
 **Gate:** `KNOWN` is empty, the forms are generated without `--known`, and the fuzzer finds nothing in an hour.
 
 ### 6c. Loans in the interpreter

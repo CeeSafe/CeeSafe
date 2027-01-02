@@ -162,12 +162,14 @@ The borrow checker does not follow these, so a program without `unsafe` passes `
 `tools/ownership_fuzz.py` has a program for each (`KNOWN`, five). The others of their kind, known since 0.42.1 (ADR 0131 §10) or
 found by the reviews since, are closed: a store by a built-in by ADR 0462 §2.1, one through a handle inside a value or through a lent
 `StableVector` by ADR 0464, and a closure or a `borrow mut dyn` that is called again after a call of it stored, with an `async move`
-closure that keeps a view of what it owns, by ADR 0471.
+closure that keeps a view of what it owns, by ADR 0471; a `borrow mut` taken in a loop and kept, which left two live at once in
+every release from 0.42.1 to 0.95.142, by `lifetimes.md` §5.
 
-- **A `borrow mut` taken in a loop and kept** (found by the second review of ADR 0471; in every release since 0.42.1):
-  `for (_ in 0..2) { keep.push(borrow mut s)!; }` leaves two live `borrow mut` of `s`, since the borrow made at a statement is not
-  checked against the one that the same statement made the round before. Written twice without the loop it is N0241. So too
-  where a closure that stores the same `borrow mut` at each call is called in a loop.
+- **A value whose `drop` changes what its `borrow mut` refers to, overwritten while a view is live** (found by the third
+  review of the loop rule of `lifetimes.md` §5; older than it): `var last = Closing { s: borrow mut s }; let v = s.view();
+  last = …;` is accepted, and the `drop` of the old value, which the assignment runs, changes `s` under `v`. The end of
+  such a value's storage is a use of its loans (type-system.md §25.7 rule 6); the overwrite of a whole local is not
+  taken for one.
 - **A view got through a shared reference that a function made of its own handle** (the same review; since 0.95.141, a rule of
   ADR 0464 for plain types): a function, a method or a closure that keeps `w.s.view()[1..]`, or a view got through
   `let o: borrow Own = w.s`, a `match` payload or a `for` variable, in what `w` refers to. The view is taken for one that no longer
@@ -177,10 +179,10 @@ closure that keeps a view of what it owns, by ADR 0471.
   it together with a borrow that the method then stores, or call the method again after it stored a view of what it changes,
   itself or through a `dyn` that it makes of the value (ADR 0471 §1.2, §8), and neither the function nor its instance is told.
 
-A program is not affected by the first if it keeps no `borrow mut` that a loop takes. It is not affected by the second if no
-function of it stores, through what an argument holds, a view of what that argument refers to (`check --dump-stores` prints
-`lends of taken handles`). It is not affected by the third if it gives generic code no type argument which holds a `borrow mut`, a
-`SliceMut` or a lent `StableVector` of something that can hold a borrow.
+A program is not affected by the first if no type of it has a `drop` that writes through a `borrow mut` it holds. It is not
+affected by the second if no function of it stores, through what an argument holds, a view of what that argument refers to
+(`check --dump-stores` prints `lends of taken handles`). It is not affected by the third if it gives generic code no type
+argument which holds a `borrow mut`, a `SliceMut` or a lent `StableVector` of something that can hold a borrow.
 
 ## 5. Using this page
 

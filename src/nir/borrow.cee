@@ -176,8 +176,18 @@ struct Borrows {
     blockOf: Vector<u32>;          // block id to position
     reached: Vector<Vector<bool>>; // by loan: the blocks reachable from where it is made, once asked
     seenAt: Vector<u32>;           // by loan: the number of the last liveLoans that met it
-    seen: u32;                     // how often liveLoans has run
-    holders: Vector<u64>;          // (scope site << 32) | local: a spawned child's environment (ADR 0033 §3.2)
+    comesBack: Vector<u8>;         // by loan: 0 not asked, 1 no, 2 yes (loanComesBack)
+    // For reachInto: a mark for each statement and one more for each block's terminator, in two tables (a walk's marks are
+    // those with its stamp, so no table is cleared), and where each block's marks begin.
+    marks: Vector<u32>;
+    marksOther: Vector<u32>;
+    markStart: Vector<u32>;
+    stamp: u32;
+    heldBy: Vector<Vector<u32>>; // by loan: the locals that have it in their loan sets; made when first asked
+    keeps: Vector<u8>;           // by parameter: 0 not asked, 1 no, 2 yes (keepsThrough of its type)
+    loops: Vector<u8>;           // by block position: 0 not asked, 1 no, 2 yes: is the block reached again from itself?
+    seen: u32;                   // how often liveLoans has run
+    holders: Vector<u64>;        // (scope site << 32) | local: a spawned child's environment (ADR 0033 §3.2)
     /// By local: is it a shared reference, view or slice? Nothing is written through one, so a `borrow mut`
     /// parameter's placeholder reaches it as its shared twin (§25.7 rule 2).
     readOnly: Vector<bool>;
@@ -2373,10 +2383,13 @@ fn loanReached(
 }
 
 fn addLiveLoan(
+    c: borrow Checker,
     n: borrow NirProgram,
     b: borrow mut Borrows,
+    liveness: borrow Liveness,
     id: u32,
     created: u32,
+    before: bool,
     position: u32,
     index: u32,
     now: u32,
@@ -2385,19 +2398,398 @@ fn addLiveLoan(
     if (b.seenAt[id as usize] == now) {
         return Ok();
     }
+    // The loan made here is not live before it is made, unless a loop brings it back: then something that is live before
+    // the statement holds it from an earlier round. After the statement its own target holds it, and the write of that
+    // target is no use of what was borrowed.
+    if (id == created && !(before && loanComesBack(c, n, b, liveness, id)?)) {
+        b.seenAt[id as usize] = now;
+        return Ok();
+    }
     b.seenAt[id as usize] = now;
-    if (b.loans[id as usize].hasPlace && id != created && loanReached(n, b, id, position, index)?) {
+    if (b.loans[id as usize].hasPlace && loanReached(n, b, id, position, index)?) {
         out.push(id)?;
     }
     return Ok();
 }
 
-/// The live loans at a position (LiveLoans): those of its live locals, without the loan made there.
-fn liveLoans(
+/// Can something hold the loan where it is made, from an earlier round of a loop (`for (…) { keep.push(borrow mut s)!; }`)?
+/// Where the statement that makes it is reached again from itself, but not through the end of what is borrowed: a loan of a
+/// local's own storage does not outlast it (N0243 otherwise), so a local of the loop's body is borrowed anew in each round.
+/// And where a local may hold it on that way (localCarries), or the body stored it through a parameter (`kept`).
+fn loanComesBack(
+    c: borrow Checker,
     n: borrow NirProgram,
     b: borrow mut Borrows,
+    liveness: borrow Liveness,
+    id: u32,
+) -> Result<bool, AllocError> {
+    while (b.comesBack.length < b.loans.length) {
+        b.comesBack.push(0)?;
+    }
+    if (b.comesBack[id as usize] != 0) {
+        return Ok(b.comesBack[id as usize] == 2);
+    }
+    b.comesBack[id as usize] = 1;
+    let origin = b.loans[id as usize].block;
+    let index = b.loans[id as usize].index;
+    // Most statements are in no loop.
+    if (origin == none() || !blockLoops(n, b, origin)?) {
+        return Ok(false);
+    }
+    let place = b.loans[id as usize].place;
+    var borrowed = place.local; // none if a reference or a box is on the way: then the storage is another's
+    for (k in 0..place.projections.count) {
+        if (isDerefProjectionN(n.projections[(place.projections.start + k) as usize])) {
+            borrowed = none();
+        }
+    }
+    // Each local is asked with the end of what is borrowed on the way too, so that way needs no walk of its own: most
+    // loans are held by a temporary alone, which ends a few statements on.
+    var back = false;
+    if (containsU32(b.kept, id)) {
+        let around = newStamp(n, b)?;
+        back = reachInto(n, b, false, around, origin, index + 1, borrowed, none(), none(), origin, index)?;
+    }
+    if (b.heldBy.length != b.loans.length) {
+        b.heldBy = Vector<Vector<u32>>.create();
+        for (k in 0..b.loans.length) {
+            b.heldBy.push(Vector<u32>.create())?;
+        }
+        for (at in 0..b.pointsTo.length) {
+            for (k in 0..b.pointsTo[at].length) {
+                let held = b.pointsTo[at][k] as usize;
+                if (held < b.heldBy.length) {
+                    b.heldBy[held].push(truncate<u32>(at))?;
+                }
+            }
+        }
+    }
+    var next: usize = 0;
+    while (!back && (id as usize) < b.heldBy.length && next < b.heldBy[id as usize].length) {
+        let local = b.heldBy[id as usize][next];
+        next += 1;
+        // The loan sets err on the side of more: what is borrowed may have the loan in its own. A local whose type can hold
+        // no loan does not hold it.
+        if (mayHoldLoans(c, localType(n, b, local))) {
+            back = localCarries(c, n, b, liveness, id, borrowed, local)?;
+        }
+    }
+    if (back) {
+        b.comesBack[id as usize] = 2;
+    }
+    return Ok(back);
+}
+
+/// May the local, which has the loan in its loan set, hold it from the statement that makes it to that statement again?
+/// - If it holds something that a parameter brought, through which a loan can be stored: yes. What it stores may be kept in
+///   the caller's storage, which this function does not see.
+/// - Else only if the statement is reached again from itself without the local's end on the way. A local ends with its
+///   storage; the environment of a scope's child, which the scope holds until its wait, ends where its scope starts again
+///   (holdersStartedBy).
+/// - And it has a value there: the statement is reached from an assignment to the local without its end on the way. A
+///   reference made in a branch of the loop's body has none on the way that does not take the branch.
+/// - And what it holds is used: it is live at the statement (something reads it later, before it is assigned whole), or
+///   something reads it between the statement and the statement again. A local that the loop only assigns whole
+///   (`last = jobs;`), and that is not read before, loses what it had, unused. A scope's environment is used by the scope's
+///   wait.
+///
+/// Every local with the loan in its set is asked, live or not: a list of the round that is moved into an outer one and back
+/// (`var h = outer; h.push(borrow mut s)!; outer = h;`) is held by the outer one too, which is read on the way.
+fn localCarries(
+    c: borrow Checker,
+    n: borrow NirProgram,
+    b: borrow mut Borrows,
+    liveness: borrow Liveness,
+    id: u32,
+    borrowed: u32,
+    local: u32,
+) -> Result<bool, AllocError> {
+    for (k in 0..b.pointsTo[local as usize].length) {
+        let held = b.pointsTo[local as usize][k];
+        let parameter = b.loans[held as usize].parameterIndex;
+        if (!b.loans[held as usize].hasPlace && parameter != none()) {
+            while (b.keeps.length <= parameter as usize) {
+                b.keeps.push(0)?;
+            }
+            if (b.keeps[parameter as usize] == 0) {
+                var seen = Vector<u32>.create();
+                b.keeps[parameter as usize] = if (keepsThrough(c, localType(n, b, parameter), mut seen)?) 2u8 else 1u8;
+            }
+            if (b.keeps[parameter as usize] == 2) {
+                return Ok(true);
+            }
+        }
+    }
+    var site: u32 = none();
+    for (h in b.holders.view()) {
+        if (truncate<u32>(h & 0xFFFFFFFF) == local) {
+            site = truncate<u32>(h >> 32);
+        }
+    }
+    let ends = if (site != none()) none() else local;
+    let origin = b.loans[id as usize].block;
+    let index = b.loans[id as usize].index;
+    // Each walk stops where it meets the statement: that is all that is asked of it.
+    let first = newStamp(n, b)?;
+    if (!reachInto(n, b, false, first, origin, index + 1, borrowed, ends, site, origin, index)?) {
+        return Ok(false);
+    }
+    // Has it a value there? A parameter has one from the function's start.
+    let blockCount = n.functions[b.function as usize].blocks.length;
+    var valued = local < n.functions[b.function as usize].parameterCount;
+    let assigned = newStamp(n, b)?;
+    for (position in 0..blockCount) {
+        if (valued) {
+            break;
+        }
+        for (i in 0..n.functions[b.function as usize].blocks[position].statements.length) {
+            let assigns =
+                match (n.statements[n.functions[b.function as usize].blocks[position].statements[i] as usize]) {
+                    NirStatement.Assign(target, _) => n.places[target as usize].local == local,
+                    NirStatement.Unpack(_, _, targets) => rangeContains(n, targets, local),
+                    _ => false,
+                };
+            if (assigns && !valued) {
+                let from = truncate<u32>(i + 1);
+                valued = reachInto(
+                    n,
+                    b,
+                    true,
+                    assigned,
+                    truncate<u32>(position),
+                    from,
+                    borrowed,
+                    ends,
+                    site,
+                    origin,
+                    index,
+                )?;
+            }
+        }
+    }
+    if (!valued) {
+        return Ok(false);
+    }
+    // Is what it holds used: is it live at the statement, so that something reads it later, or is it read on the way round?
+    if (site != none() || containsU32(liveness.sets[liveness.at[origin as usize][index as usize] as usize], local)) {
+        return Ok(true);
+    }
+    let around = newStamp(n, b)?;
+    reachInto(n, b, false, around, origin, index + 1, borrowed, ends, site, none(), none())?;
+    var visiting = Vector<u32>.create();
+    let dropReads = c.types.dropReadsLoans(localType(n, b, local), mut visiting)?;
+    for (position in 0..blockCount) {
+        let count = n.functions[b.function as usize].blocks[position].statements.length;
+        for (i in 0..(count + 1)) {
+            if (!isMarked(b, false, around, truncate<u32>(position), truncate<u32>(i))) {
+                continue;
+            }
+            var accesses = Vector<Access>.create();
+            accessesAt(n, b, position, i, mut accesses)?;
+            var uses = false;
+            for (a in accesses.view()) {
+                if (a.place.local != local || a.kind == accessDead()) {
+                    continue;
+                }
+                uses = uses || a.kind != accessWrite() || a.place.projections.count > 0 || dropReads;
+            }
+            if (!uses) {
+                continue;
+            }
+            let onward = newStamp(n, b)?;
+            let from = truncate<u32>(i + 1);
+            if (reachInto(n, b, true, onward, truncate<u32>(position), from, borrowed, ends, site, origin, index)?) {
+                return Ok(true);
+            }
+        }
+    }
+    return Ok(false);
+}
+
+fn rangeContains(n: borrow NirProgram, range: Range, local: u32) -> bool {
+    for (k in 0..range.count) {
+        if (n.at(range, k) == local) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/// Can a loan be stored through a value of the type: does it hold a handle of something that can hold a loan (as
+/// reachesStore in stores.cee, without its cache)? Nothing is kept through a `borrow u32` or a `StringView`.
+fn keepsThrough(c: borrow Checker, typ: u32, seen: borrow mut Vector<u32>) -> Result<bool, AllocError> {
+    if (typ == none() || containsU32(seen, typ)) {
+        return Ok(false);
+    }
+    seen.push(typ)?;
+    if (!mayHoldLoans(c, typ)) {
+        return Ok(false);
+    }
+    let stored = storageOf(c, typ);
+    if (stored.open || stored.region) {
+        return Ok(true);
+    }
+    for (part in stored.references.view()) {
+        if (!c.types.is(part, TypeKind.Reference)) {
+            continue;
+        }
+        let pointee = c.types.info(part).pointee;
+        if (pointee == none() || !refersToHolder(c, part)) {
+            continue;
+        }
+        // A closure's environment: its captures are not pointed anew, so nothing is kept in the references themselves; what
+        // it owns (a `move` closure's values) and what its captures refer to may keep something.
+        let definition = c.types.info(pointee).structDef;
+        if (definition != none() && c.types.structs[definition as usize].isClosureEnvironment) {
+            for (k in 1..c.types.structs[definition as usize].fields.length) {
+                let field = c.types.fields[c.types.structs[definition as usize].fields[k] as usize].typ;
+                if ((!c.types.is(
+                    field,
+                    TypeKind.Reference,
+                ) && mayHoldLoans(c, field)) || keepsThrough(c, field, seen)?) {
+                    return Ok(true);
+                }
+            }
+            continue;
+        }
+        if (refersToChange(c, part)? || keepsThrough(c, pointee, seen)?) {
+            return Ok(true);
+        }
+    }
+    return Ok(false);
+}
+
+/// Is the block reached again from itself? Asked once for a block.
+fn blockLoops(n: borrow NirProgram, b: borrow mut Borrows, position: u32) -> Result<bool, AllocError> {
+    let blockCount = n.functions[b.function as usize].blocks.length;
+    while (b.loops.length < blockCount) {
+        b.loops.push(0)?;
+    }
+    if (b.loops[position as usize] == 0) {
+        var entered = Vector<bool>.create();
+        for (k in 0..blockCount) {
+            entered.push(false)?;
+        }
+        var work = Vector<u32>.create();
+        work.push(position)?;
+        var head: usize = 0;
+        while (head < work.length && !entered[position as usize]) {
+            let at = work[head] as usize;
+            head += 1;
+            for (k in 0..n.functions[b.function as usize].blocks[at].successors.length) {
+                let next = b.blockOf[n.functions[b.function as usize].blocks[at].successors[k] as usize];
+                if (!entered[next as usize]) {
+                    entered[next as usize] = true;
+                    work.push(next)?;
+                }
+            }
+        }
+        b.loops[position as usize] = if (entered[position as usize]) 2u8 else 1u8;
+    }
+    return Ok(b.loops[position as usize] == 2);
+}
+
+/// A stamp for a walk's marks (reachInto). The tables are made at the first one.
+fn newStamp(n: borrow NirProgram, b: borrow mut Borrows) -> Result<u32, AllocError> {
+    if (b.markStart.length == 0) {
+        var total: u32 = 0;
+        for (block in n.functions[b.function as usize].blocks.view()) {
+            b.markStart.push(total)?;
+            total += truncate<u32>(block.statements.length) + 1;
+        }
+        for (k in 0..total) {
+            b.marks.push(0)?;
+            b.marksOther.push(0)?;
+        }
+    }
+    b.stamp += 1;
+    return Ok(b.stamp);
+}
+
+fn isMarked(b: borrow Borrows, other: bool, stamp: u32, position: u32, index: u32) -> bool {
+    let at = (b.markStart[position as usize] + index) as usize;
+    return (if (other) b.marksOther[at] else b.marks[at]) == stamp;
+}
+
+/// Marks, with `stamp` in one of the two tables, what is reached from statement `index` of the block at `position` on, that
+/// statement too: each statement, and each block's terminator. A way ends at the end of the storage of `first` or of
+/// `second` (locals, or none), and at the start of the scope `site` (or none): such a statement is marked, and not passed.
+fn reachInto(
+    n: borrow NirProgram,
+    b: borrow mut Borrows,
+    other: bool,
+    stamp: u32,
+    position: u32,
+    index: u32,
+    first: u32,
+    second: u32,
+    site: u32,
+    wanted: u32, // where to stop, with true: a block's position and a statement in it; or none
+    wantedIndex: u32,
+) -> Result<bool, AllocError> {
+    var work = Vector<u32>.create();
+    var from = Vector<u32>.create();
+    work.push(position)?;
+    from.push(index)?;
+    var head: usize = 0;
+    while (head < work.length) {
+        let at = work[head] as usize;
+        var i = from[head] as usize;
+        head += 1;
+        let count = n.functions[b.function as usize].blocks[at].statements.length;
+        let start = b.markStart[at] as usize;
+        var ended = false;
+        while (i < count && !ended) {
+            if ((if (other) b.marksOther[start + i] else b.marks[start + i]) == stamp) {
+                ended = true;
+                continue;
+            }
+            if (other) {
+                b.marksOther[start + i] = stamp;
+            } else {
+                b.marks[start + i] = stamp;
+            }
+            if (wanted != none() && at == wanted as usize && i == wantedIndex as usize) {
+                return Ok(true);
+            }
+            let statement = n.functions[b.function as usize].blocks[at].statements[i];
+            ended = match (n.statements[statement as usize]) {
+                NirStatement.StorageDead(local) => (first != none() && local == first) ||
+                    (second != none() && local == second),
+                _ => false,
+            };
+            if (site != none() && !ended) {
+                let r = statementRvalue(n, statement);
+                ended = r != none() && builtinOf(n, r) == bfAsyncScopeStart() && constArgument(n, r, 0) == site;
+            }
+            i += 1;
+        }
+        if (ended || (if (other) b.marksOther[start + count] else b.marks[start + count]) == stamp) {
+            continue;
+        }
+        if (other) {
+            b.marksOther[start + count] = stamp;
+        } else {
+            b.marks[start + count] = stamp;
+        }
+        for (k in 0..n.functions[b.function as usize].blocks[at].successors.length) {
+            work.push(b.blockOf[n.functions[b.function as usize].blocks[at].successors[k] as usize])?;
+            from.push(0)?;
+        }
+    }
+    return Ok(false);
+}
+
+/// The live loans at a position (LiveLoans): those of its live locals, and the loan made there only where a loop brings it
+/// back.
+fn liveLoans(
+    c: borrow Checker,
+    n: borrow NirProgram,
+    b: borrow mut Borrows,
+    liveness: borrow Liveness,
     live: borrow Vector<u32>,
     created: u32,
+    before: bool, // `live` is what is live before the statement, and not after it
     position: u32,
     index: u32,
 ) -> Result<Vector<u32>, AllocError> {
@@ -2411,12 +2803,12 @@ fn liveLoans(
         let count = b.pointsTo[local as usize].length;
         for (k in 0..count) {
             let id = b.pointsTo[local as usize][k];
-            addLiveLoan(n, b, id, created, position, index, now, mut out)?;
+            addLiveLoan(c, n, b, liveness, id, created, before, position, index, now, mut out)?;
         }
     }
     for (k in 0..b.kept.length) {
         let id = b.kept[k];
-        addLiveLoan(n, b, id, created, position, index, now, mut out)?;
+        addLiveLoan(c, n, b, liveness, id, created, before, position, index, now, mut out)?;
     }
     return Ok(out);
 }
@@ -2518,10 +2910,13 @@ fn checkConflicts(
             let span = spanAt(n, b, position, i);
             let created = if (i < statementCount) b.loanAt[position][i] else none();
             let live = liveLoans(
+                c,
                 n,
                 b,
+                liveness,
                 liveness.sets[liveness.at[position][i] as usize],
                 created,
+                true,
                 truncate<u32>(position),
                 truncate<u32>(i),
             )?;
@@ -2536,10 +2931,13 @@ fn checkConflicts(
                 };
             }
             let liveAfter = if (isAssign) liveLoans(
+                c,
                 n,
                 b,
+                liveness,
                 liveness.sets[liveness.at[position][i + 1] as usize],
                 created,
+                false,
                 truncate<u32>(position),
                 truncate<u32>(i),
             )? else Vector<u32>.create();
@@ -3190,6 +3588,14 @@ fn checkBorrows(
         blockOf: Vector<u32>.create(),
         reached: Vector<Vector<bool>>.create(),
         seenAt: Vector<u32>.create(),
+        comesBack: Vector<u8>.create(),
+        marks: Vector<u32>.create(),
+        marksOther: Vector<u32>.create(),
+        markStart: Vector<u32>.create(),
+        stamp: 0,
+        heldBy: Vector<Vector<u32>>.create(),
+        keeps: Vector<u8>.create(),
+        loops: Vector<u8>.create(),
         seen: 0,
         holders: Vector<u64>.create(),
         readOnly: Vector<bool>.create(),

@@ -35,7 +35,8 @@ let n = output.read(mut buffer[..])?; // waits for the child; 0 at the end
   not piped). Dropping the `ChildProcess` closes the ends not taken.
 - **`ChildInput.write(bytes)`** writes all of them, waiting while the pipe is full. When the child no longer reads,
   `IoError.BrokenPipe`: POSIX's SIGPIPE, which would end the program, is never raised (macOS: `F_SETNOSIGPIPE` on the
-  end; elsewhere it is blocked for the write and taken back if the write raised it); Windows reports a broken pipe.
+  end; elsewhere it is blocked for the write and taken back if the write raised it, whatever the write returned);
+  Windows reports a broken pipe.
   **`ChildOutput.read(into)`** waits until the child has written and gives how much, 0 once the child closed the
   stream (or ended) and all was read. Dropping either closes its pipe: the child then reads the end of its input.
 - **Blocking**: both wait (`@effects(sleep)`), so async code calls them through `Async.blocking`, as for a file.
@@ -63,3 +64,9 @@ let n = output.read(mut buffer[..])?; // waits for the child; 0 at the end
   to its piped error, until its input ends; each end taken once; writing to a child that has ended is `BrokenPipe`
   and the parent goes on; `Process.run` with piped streams ends. 6 cases, 0 problems on macOS (arm64), Linux (Debian
   13, mqadar) and Windows 11 (x64, built from the seed with gcc).
+- 2027-01-02, after 0.95.141 (the editor's CEESAFE_GAPS.md, row 76): on Linux a write of a million bytes to a child
+  that read a part and ended closed the parent with SIGPIPE. A write that waits on a full pipe and has moved a part
+  when the reader goes returns that part, and the system raises the signal beside it; the runtime took the signal
+  back only after a write that failed with EPIPE. It now takes back one that the write raised whatever the write
+  returned, as `sendfile`'s guard does (ADR 0078 §2), and the write after it is `BrokenPipe`. `tools/child_check.py`
+  has the case: a child that reads one line of a megabyte and ends.

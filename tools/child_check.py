@@ -12,7 +12,8 @@ A program is built that starts itself again as its children (`Process.executable
    by itself three seconds later, not a zombie;
 6. piped streams (ADR 0280): a child that echoes its piped input in capitals to its piped output, and writes to its
    piped error, until its input ends: what the parent wrote comes back, the error stream is read, each end is taken
-   once; writing to a child that has ended is `BrokenPipe`, not a signal that ends the parent; `Process.run` with
+   once; writing to a child that has ended is `BrokenPipe`, not a signal that ends the parent, and so is writing to
+   one that reads a part and then ends, where the pipe had taken a part of what was written; `Process.run` with
    piped streams does not wait on them.
 
 The interpreter starts no children: there `Process.spawn` is `IoError.Unsupported`, `Process.id()` is 0 and
@@ -60,6 +61,12 @@ fn child(how: StringView) -> i32 {
         }
         Console.writeErrorLine("echoed");
         return truncate<i32>(lines);
+    }
+    if (how == "reads a line") {
+        // Reads the first line of its piped input and ends, while the parent still writes what follows it.
+        var first = String.create();
+        let _ = Console.readLine(mut first)!;
+        return 5;
     }
     // "sleeps": for three seconds, unless it is ended first.
     Console.writeLine("child sleeping");
@@ -169,6 +176,18 @@ fn main() {
         Ok() => { Console.writeLine("wrote to the dead"); }
         Err(e) => { Console.writeLine(if (e is IoError.BrokenPipe) "broken pipe" else "another error"); }
     }
+    // Writing to a child that reads a part and then ends: the pipe is full and has taken a part when its reader
+    // goes, which is an error too, and this program goes on (on Linux the system raises SIGPIPE beside the count).
+    var leaves = start(me.view(), "reads a line", ChildOptions.streams(ChildStream.Piped, ChildStream.Null, ChildStream.Null));
+    var pipe = leaves.takeInput()!;
+    var much = Vector<u8>.create();
+    much.extend("a line\n".bytes())!;
+    much.resize(1 << 20, 'x')!;
+    match (pipe.write(much.view())) {
+        Ok() => { Console.writeLine("wrote all to one that left"); }
+        Err(e) => { Console.writeLine(if (e is IoError.BrokenPipe) "broken pipe after a part" else "another error"); }
+    }
+    describe(leaves.wait()!);
     // A run waits: its pipes are closed, so it ends.
     var runArguments = Vector<StringView>.create();
     runArguments.push("child")!;
@@ -209,6 +228,8 @@ EXPECTED_PARENT = [
     "error stream read",
     "status 2",
     "broken pipe",
+    "broken pipe after a part",
+    "status 5",
     "run status 0",
     "done",
 ]

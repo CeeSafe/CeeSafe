@@ -7080,7 +7080,9 @@ int64_t ceesafe_host_pipe_write(uint64_t end, uint8_t const *bytes, uint64_t len
     } while (put < 0 && errno == EINTR);
 #else
     /* A pipe whose reader is gone raises SIGPIPE, which would end this program: blocked for the write, and taken
-       back if the write raised it (and it was not already pending). */
+       back if the write raised it (and it was not already pending). What the write returned does not say whether it
+       did: a write that waits on a full pipe and has moved a part when the reader goes returns that part and raises
+       the signal too (Linux), and the write after it is EPIPE. */
     sigset_t only, before, pending;
     (void)sigemptyset(&only);
     (void)sigaddset(&only, SIGPIPE);
@@ -7091,7 +7093,7 @@ int64_t ceesafe_host_pipe_write(uint64_t end, uint8_t const *bytes, uint64_t len
         put = write((int)end, bytes, asked);
     } while (put < 0 && errno == EINTR);
     int failure = errno;
-    if (put < 0 && failure == EPIPE && !was_pending) {
+    if (!was_pending) {
         (void)sigpending(&pending);
         if (sigismember(&pending, SIGPIPE) == 1) {
             int taken = 0;

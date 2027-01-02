@@ -1,16 +1,17 @@
 // ADR 0464, the second review of 2027-01-01: As twice-view, where all is the caller's: the fault is in main, after the call.
+// ADR 0471 §2.2: the error is the second call now, N0241. Before, it was refused only for a store that it does not make (N0272).
 struct Two<region r> { a: borrow mut(r) Vector<StringView<r>>; b: StringView<r>; }
 fn join(t: Two) { t.a.push(t.b)!; }
 fn local() -> String => String.from("a local text, long enough to be on the heap")!;
 struct Holder<region r> { text: StringView<r>; n: u32; }
 fn add<region r>(keep: borrow mut Vector<StringView<r>>, s: borrow mut(r) String, into: borrow mut Holder) {
-    let f = () => { // error[N0272] // error[N0272] // error[N0272]
+    let f = () => {
         s.append(" and more, and more, and more, and more, and more, and more, and more")!;
         join(Two { a: keep, b: s.view() });
         into.n += 1;
     };
     f();
-    f();
+    f(); // error[N0241]
 }
 fn main() {
     var h = Holder { text: "", n: 0 };

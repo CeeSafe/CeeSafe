@@ -328,6 +328,16 @@ closure called again while a loan it stored is live (ADR 0464 §10): `KNOWN` has
 called hides its body: a `borrow mut dyn` called again, and a bound's method called again in generic code, fault in the same way, and
 are in `KNOWN` too, which has five. Its rule closes three of them; the two of generic code wait for ADR 0464 §2.5.
 
+**2027-01-02, later:** ADR 0471 is built (§2.2 and §2.3; its §8). The three entries are out of `KNOWN`, and the fuzzer makes their
+forms (`again`): it finds a hole in 40 of 40 files of 0.95.141, and none in the build. `KNOWN` has three, all of generic code: the
+two, and a `dyn` made of a type parameter's value, which the review of ADR 0471 found.
+
+**The second review of ADR 0471** found no way round its rule, and two holes that are older and need no closure: a `borrow mut` taken
+in a loop and kept (the base checker, in every release since 0.42.1), and a view got through a shared reference that a function made
+of its own handle (one of ADR 0464's rules for plain types, so the owner's limit of 2026-12-31 applies: with those rules off, the
+eight programs are refused, 17 corpus programs written for the rules are too, and no error changes in 915 packages). Both are in
+`KNOWN`, which has five, and wait for the owner.
+
 **Gate:** `KNOWN` is empty, the forms are generated without `--known`, and the fuzzer finds nothing in an hour.
 
 ### 6c. Loans in the interpreter

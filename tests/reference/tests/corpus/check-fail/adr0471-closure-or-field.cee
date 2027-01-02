@@ -1,0 +1,18 @@
+// ADR 0471: The reference may be the closure or one read from a field (§2.2, as corrected after the review).
+struct Two<region r> { a: borrow mut(r) Vector<StringView<r>>; b: StringView<r>; }
+fn join(t: Two) { t.a.push(t.b)!; }
+fn local() -> String => String.from("a local text, long enough to be on the heap")!;
+fn grow(s: borrow mut String) { s.append(" and more, and more, and more, and more, and more, and more, and more")!; }
+struct Ui<region r> {
+    on: borrow mut(r) fn();
+    fn go(borrow mut this, c: bool) {
+        var s = local();
+        var keep = Vector<StringView>.create();
+        let g = () => { grow(mut s); join(Two { a: borrow mut keep, b: s.view() }); };
+        let f = if (c) g else this.on;
+        f();
+        f(); // error[N0241]
+        Console.writeLine(keep[0]);
+    }
+}
+fn main() { var n = 0; var u = Ui { on: () => { n += 1; } }; u.go(true); }

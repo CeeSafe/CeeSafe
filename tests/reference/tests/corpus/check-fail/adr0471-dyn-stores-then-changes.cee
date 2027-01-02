@@ -1,0 +1,16 @@
+// ADR 0471: Through a `borrow mut dyn`, a method that takes `borrow this` stores a view, and another changes what was viewed (§2.3).
+fn local() -> String => String.from("a local text, long enough to be on the heap")!;
+struct Sw<region r> { keep: borrow(r) StableVector<StringView<r>>; s: borrow mut(r) String; }
+interface Ab { fn a(borrow this); fn b(borrow mut this); }
+impl<region r> Ab for Sw<r> {
+    fn a(borrow this) { this.keep.push(this.s.view())!; }
+    fn b(borrow mut this) { this.s.append(" and more, and more, and more, and more, and more, and more, and more")!; }
+}
+fn both(d: borrow mut dyn Ab) { d.a(); d.b(); }
+fn main() {
+    var s = local();
+    let keep = StableVector<StringView>.create();
+    var w = Sw { keep: borrow keep, s: borrow mut s };
+    both(mut w); // error[N0298]
+    Console.writeLine(keep[0]);
+}

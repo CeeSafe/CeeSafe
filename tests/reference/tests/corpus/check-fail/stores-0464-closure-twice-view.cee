@@ -1,4 +1,5 @@
 // ADR 0464, the second review of 2027-01-01: A closure called twice: the second call grows the String that the first stored a view of. Only references are captured.
+// ADR 0471 §2.2: the error is the second call now, N0241. Before, it was refused only for a store that it does not make (N0272).
 // bin/old refuses it, but for `into`, where nothing is stored (without `into.n += 1` it accepts it: see preexisting-twice-view).
 struct Two<region r> { a: borrow mut(r) Vector<StringView<r>>; b: StringView<r>; }
 fn join(t: Two) { t.a.push(t.b)!; }
@@ -7,13 +8,13 @@ struct Holder<region r> { text: StringView<r>; n: u32; }
 fn count(into: borrow mut Holder) {
     var s = local();
     var keep = Vector<StringView>.create();
-    let f = () => { // error[N0272]
+    let f = () => {
         s.append(" and more, and more, and more, and more, and more, and more, and more")!;
         join(Two { a: borrow mut keep, b: s.view() });
         into.n += 1;
     };
     f();
-    f();
+    f(); // error[N0241]
     Console.writeLine(keep[0]);
 }
 fn main() {

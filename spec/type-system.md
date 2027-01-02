@@ -3649,6 +3649,20 @@ With one loan set per value:
      interface; a **`drop`** where the value ends. A closure's captures are one parameter here, its environment: a store of one
      capture through another goes through every capture that can hold it (ADR 0464 §10). A store of a function whose body
      has an error already is not applied at its callers.
+   - **A call through a closure that the function made** is a call of its body too (ADR 0471 §2.2): the loans of the closure
+     reference say which environments it may be, and the stores of each closure among them that this function made are
+     applied at the call, with its environment as the argument that the call's reborrow of the closure lends (§36.2). What
+     else the reference may be (a closure that is a parameter, one that stores nothing) is left out. So a
+     closure that keeps a view of what one capture refers to, through another, is borrowed after a call for as long as the view
+     is held, as `w` is after `step(mut w)`: a second call of a `borrow mut fn` is N0241, and one call is not an error.
+   - **A store that lends its holder** is a store, into what parameter 0 (an environment, or `this`) refers to, of the
+     reference itself, of a view of its referent, of a handle it holds or of a view got through one. A value whose body has
+     one gets no type that hides the body and lets the value change (ADR 0471 §2.3), since who calls it then cannot know what
+     the last call keeps: **N0298** for such a closure with a mutable capture where it is given to anything but a call of it
+     (an argument, a field, an element, a capture of another closure), for such a `move` closure where it is made, and for a
+     `borrow mut T` that becomes a `borrow mut dyn I` where a method of `T` for `I` has one. A closure whose captures are
+     all shared, and a `borrow dyn I`, are called shared, which changes nothing: they are not refused. A store of a view
+     that the value only holds is not such a store.
    - **In the body** such a store is no error. What is stored of what a parameter's handles refer to is live to the end of the
      body, since the caller may read it afterwards.
    - Through a deep flow (§25.6) goes what the source's referent holds, and no view of its own storage: that is N0272.
@@ -7925,6 +7939,11 @@ fn main() {
   - A `borrow mut fn` where a `borrow fn` is expected is N0299 (a new code): a shared copy could call it while it is
     changing what it captures. So is a capturing closure where a plain `fn` is expected.
 - **Calls** `f(args)` are as for function values (§36.1): safe, with the effects of the type's effect list (§36.3), else `sleep` and `alloc`.
+  A call reborrows the closure, and a call of a closure that the function made applies what its body stores (§25.7
+  rule 7, ADR 0471): `let f = () => { s.append("…")!; join(Two { a: borrow mut keep, b: s.view() }); }; f(); f();`
+  is N0241 at the second call, since the first keeps a view of `s` in `keep` and the second would change `s`. Such a
+  closure cannot be given on (N0298): a function that takes a `borrow mut fn()` may call it twice, and its type does
+  not say what a call keeps. A closure that stores only a view it captured, or whose captures are all shared, can.
 - **In the body**, `return` returns from the closure. `break` and `continue` cannot leave it (N0214, as outside a loop).
   `?` propagates from the closure, whose result type must allow it (N0261). A captured value cannot be moved out:
   the body reaches it through a reference (N0251).
@@ -8352,6 +8371,10 @@ fn main() {
     and its methods that take `borrow this` called;
   - `Box<T, A>` → `Box<dyn I, A>`: a move of the box, with no new allocation. The allocator type must be the same.
 - `T` must implement `I` (§21.1), else **N0268**, as for an unsatisfied bound.
+- A `borrow mut T` does not become a `borrow mut dyn I` where a method of `T` for `I` keeps, through what `this`
+  refers to, a view of what `this` holds or refers to (a store that lends its holder, §25.7 rule 7; ADR 0471 §2.3):
+  **N0298**. A caller of the `dyn` cannot know what a call keeps, and its next call could change it. Such a `T` is
+  called on its own type, where the second call is checked (N0241), or lent as a `borrow dyn I`.
 - **Scoped `T` behind a reference** (ADR 0064 §3.2, OD-10a). A type with region parameters that implements `I`
   (§25.3), such as `View<r>`, coerces to `borrow dyn I` and `borrow mut dyn I`. The `dyn` reference carries the loan
   of the reference it came from. As for any `borrow(a) View<r>`, `r` outlives `a`, so the referent's loans outlive

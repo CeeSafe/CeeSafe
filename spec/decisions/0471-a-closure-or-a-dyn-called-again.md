@@ -1,8 +1,9 @@
 # ADR 0471 — A closure or a `dyn` called again while what a call stored is live
 
 - Status: **Accepted**, 2027-01-02 (the owner: "Yes, go ahead. I accept the ADR.", with §7's five questions as
-  recommended). Proposed the same day. Nothing is built yet: §1's findings are of ceesafec 0.95.141 as released (main
-  `e98b038d`), macOS arm64, and §3 is the order of the build.
+  recommended), and **built**: §8 says how the steps of §3 went, what the review found, and the one sentence of §2.2
+  that was corrected after it (the owner: "Go ahead with your recommendation."). §1's findings are of ceesafec 0.95.141
+  as released (main `e98b038d`), macOS arm64.
 - It is Phase 6b of `ASSURANCE_ROADMAP.md`: two of the five programs in `tools/ownership_fuzz.py`'s `KNOWN` are this
   ADR's, two more are of its kind and were found while writing it (§1.2), and the gate of 6b is an empty `KNOWN`.
 - Found by the second review of ADR 0464 (its §10, 2027-01-01) and older than that ADR: 0.95.140 accepts the programs
@@ -161,16 +162,18 @@ is made, and a type's where it becomes a `dyn`.
 
 ### 2.2 A closure called by the function that made it
 
-At a call through a closure reference, the loans of the reference say which environments it may refer to. Where all
-of them are environments made in this function, the call is a call of those closures' bodies with the environment
-as the argument, and:
+At a call through a closure reference, the loans of the reference say which environments it may refer to. For each
+closure among them that this function made, the call is a call of that closure's body with its environment as the
+argument, and:
 
 - the summary of each is applied **at the call**, as a function's is (§25.7 rule 7);
 - the call's reborrow of the closure (`&mut (*f)`, or `&(*f)` for a `borrow fn`) is a borrow of the environment, with
   its captures: the holder that the rule of §1.3 keeps alive.
 
-Where one of them is not (a closure that is a parameter, or read from a field), nothing is applied, as today:
-whoever gave that closure answered for it (§2.3).
+What else the reference may be is left out: a closure that is a parameter, or read from a field, was answered for by
+whoever gave it (§2.3), and one that stores nothing has nothing to apply. The closures made here are applied all the
+same (`let f = if (c) g else q; f(); f();`). The first text of this ADR said that nothing is applied where one candidate
+is not made here: the review found that wrong (§8), and the owner chose this correction over the rule of §4's first row.
 
 So `f(); f();` is N0241 at the second call while `keep` is live, a call in a loop is N0241, and `f();` once is
 accepted as today. It is what `step(mut w)` does, with the closure in the place of `w`. A `borrow fn`, whose
@@ -207,7 +210,8 @@ it, or that stores the same handle again. After §2.2 and §2.3 the second use i
 - a call that it does not see: then the value got a hiding type, which §2.3 refused;
 - a use of what was captured, or of the value behind the `dyn`, by its own name: refused today, by the loans
   applied where the closure was made or the value became a `dyn` (checked: `w.b()` after a shared `dyn` that stored
-  is N0241).
+  is N0241). **Not in generic code**, where a `dyn` made of a type parameter's value is not told what the type
+  argument's methods store (§8): that is the last row of §2.3's table, and waits with it.
 
 Through a shared closure or a shared `dyn` nothing changes but a cell, a lock, a `StableVector` or an arena. A
 `StableVector` and an arena do not move what they hold, and a view got through a cell's or a lock's guard may not
@@ -270,7 +274,9 @@ called again in generic code" with ADR 0464 §2.5.
   - such a closure given to a function that calls it once (`run(f)`), or to a spawn, and a `move` closure that
     stores a view got through a reference it was given;
   - a type with such a method made a `borrow mut dyn`, and then called once, or called only by its methods that
-    change nothing.
+    change nothing;
+  - a closure that puts a view of a text it captures shared into a lent `StableVector`, and also counts in a local, given
+    on: the count makes it a `borrow mut fn`, and the lent list is a handle that the view is got beside (§8).
 
   The first has its like today with structs (`step(mut w)` twice is N0241, whatever `step` changes). For the others
   the way out is to call the closure where it is made, to call the method on its own type, or to store a value
@@ -317,3 +323,53 @@ function known to call once (4); N0298 with its own text (5).
    case), or an exception for closures that store only through references they were given?
 5. **N0298** for §2.3, with its own text (recommended: it is "cannot be taken as a value" already, for a store its
    type does not tell), or a new code?
+
+## 8. As built (2027-01-02)
+
+macOS arm64, against ceesafec 0.95.141 as released.
+
+**§2.2** is one change in `rvalueAtoms` (`src/nir/stores.cee`, `closuresCalled`): at a `CallClosure` the closures are found by what
+the reference borrows, and their summaries applied as a function's are. Nothing else was needed: the call's reborrow of `*f` is
+found as the holder by the rule of §1.3, since a closure type may hold anything. **§2.3** is `noteGivenOn` for closures
+(`closuresHeld`, `lendsItself`, `closureChanges`), the `Cast` case for a `dyn`, and N0298's three texts in `checkStores`, each
+with a note at the store. Where N0272 is reported for the same store at the same place, N0298 is not. A call of a closure
+has its own note in N0241 (§2.5).
+
+| Step of §3 | Result |
+|---|---|
+| 1. §2.2 alone | of the 1,000 pairs, the 529 accepted with one call are accepted still; with the call made again, 233 of the 466 that fault are refused, and the other 233 give the closure on (§2.3's). No program refused before is accepted. The errors of the corpus (1,868 files) and of 915 packages, one by one: the corpus differs in the reduced programs of ADR 0464's reviews alone, the packages in nothing |
+| 2. Cost | `check` of ceesafec: 26.86 to 26.93 G instructions with it and without, the same within what two runs differ |
+| 3. §2.3 | all 466 refused. Of the 529 with one call, 262 call the closure by its name and are accepted; 267 give it to `run`, which calls it once, and are N0298, as decided (§7, question 4). The 63 that call again without harm are refused |
+| 4. The fuzzer | `again` in `tools/ownership_fuzz.py`: by name, in a loop, given to a function, in a field, captured, a library method, one of two candidates, a `dyn` local and through a function, the known function, the `async move` closure. On 0.95.141 it finds a hole in 40 of 40 files; on the build, an hour each before and after the correction below: 1,872 and 864 files, none. The three entries left `KNOWN` |
+| 5. The review | two rounds, one independent reviewer, about 2,650 and 8,000 programs; below |
+
+**Five corpus programs change their error**, each read: `check-fail/stores-0464-closure-twice-handle`, `-twice-view`,
+`-twice-view-nested` and `-twice-view-parameters` were refused for a store that they do not make (N0272 at the closure), and are
+N0241 at the second call now; `-twice-view-through` has N0298 where the closure is given on, beside its N0272. The corpus has
+19 `check-fail/adr0471-*` and 6 `run-pass/adr0471-*`.
+
+**The first round** found nothing that the change accepts and 0.95.141 refuses, and nothing in the shared forms. It found:
+
+- **A: one of several candidates.** `let f = if (c) g else q; f(); f();` was accepted where `q` was anything but a closure made
+  here with a summary: one that stores nothing, a function, a parameter, a field. For the first two it was a slip in the code; for
+  the last two it was §2.2 as first written. §3 gives such a hole to the rule of §4's first row. The owner, told, chose the
+  correction instead ("Go ahead with your recommendation."): the candidates that are made here are applied, each with the loans
+  of its own environments, and the others left out. It only refuses more: the reviewer's 182 programs that fault are refused,
+  none is newly accepted, and the pairs and the corpus are as before it.
+- **B: a `dyn` made in generic code**, of a type parameter's value or of `this` in a default method. It is the last row of
+  §2.3's table, which waits for ADR 0464 §2.5; §2.4 now says so, and `KNOWN` has the program.
+- A correct program that is refused, now in §5: a view of a shared capture put into a lent `StableVector`, beside a count.
+
+**The second round** found no way round the correction, and nothing newly accepted. It found two holes that are **older than
+this ADR and need no closure and no `dyn`**; both are in `KNOWN` and in `threat-model.md` §4.4, and neither is closed here:
+
+- **C: a view got through a shared reference that the body made of its own handle** (`w.s.view()[1..]`; a named `borrow` of
+  `w.s`; a `match` payload; a `for` variable). ADR 0464 takes such a view for one that no longer needs its holder (`takenAtom`,
+  "lends of taken handles"), so `step(mut w); step(mut w);` is accepted with a known function, and the `dyn` of §2.3 is not
+  refused. It is one of ADR 0464's rules for plain types, for which the owner set a limit on 2026-12-31 (ADR 0464 §10). Measured
+  for that decision: with those rules off (`isPlain` false) the eight programs are refused, 17 corpus programs that were written
+  for the rules are refused too, and no error changes in 915 packages.
+- **D: a `borrow mut` taken in a loop and kept.** `for (_ in 0..2) { keep.push(borrow mut s)!; }` is accepted, in every release
+  since 0.42.1: the loan made at a statement is left out of what is live there (`addLiveLoan`, `src/nir/borrow.cee`), though a
+  local may hold it from the round before. §2.2's "a call in a loop is N0241" holds where a view is stored, which gets a loan
+  of its own, and not where the `borrow mut` itself is.

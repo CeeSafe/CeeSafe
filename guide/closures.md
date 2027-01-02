@@ -103,6 +103,55 @@ false
 A struct that owns its closure holds a boxed one (next section): `onPress: Box<dyn fn(i32) -> i32>`, called as
 `b.onPress(4)`.
 
+### A closure that keeps a borrow
+
+A closure may keep, in one thing it captures, a view of another thing it captures. Calling it once is fine. Calling
+it again is not, if it also changes what it viewed: the first call's view would be of text that has moved. So a call
+of such a closure borrows the closure for as long as the view is kept, and a second call is an error, as a second
+`step(mut w)` is for a struct.
+
+<!-- ceesafe: fail N0241 -->
+```ceesafe
+struct Line<region r> {
+    words: borrow mut(r) Vector<StringView<r>>;
+    text: StringView<r>;
+}
+
+fn keepFirst(l: Line) {
+    l.words.push(l.text)!;
+}
+
+fn main() {
+    var text = String.from("one")!;
+    var words = Vector<StringView>.create();
+    let add = () => {
+        text.append(" more")!;
+        keepFirst(Line { words: borrow mut words, text: text.view() });
+    };
+    add();
+    add();
+    Console.writeLine(words[0]);
+}
+```
+
+```text
+main.cee:18:5: error[N0241]: cannot borrow 'add' as mutable while 'add' is borrowed
+   |
+18 |     add();
+   |     ^^^
+   = note: 'add' is borrowed here (17:5)
+   = note: the borrow is used later here (18:5)
+   = note: a call of a closure borrows it, and this call keeps that borrow: the closure stores, through a capture, what another capture holds or refers to, here (15:9)
+```
+
+With one `add();` the program prints `one more`.
+
+Such a closure cannot be passed to a function, stored in a field or captured by another closure either (N0298):
+whoever takes a `borrow mut fn()` may call it twice, and its type does not say what a call keeps. Call it in the
+function that makes it, or keep a value that holds no borrow: a copy of the text, or an index. The same holds for a
+value that becomes a `borrow mut dyn`, when one of its methods keeps such a view. A closure that stores a view it
+only captured, and one that changes nothing, can be passed on and called as often as you like.
+
 ### Owning closures
 
 A `move` literal moves what it captures into the closure, so the closure can outlive the function that made it. It

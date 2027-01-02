@@ -107,7 +107,9 @@ interpreter, where a budget holds nothing back.
 `tools/child_check.py` (ADR 0169, in the contract suite; POSIX) builds a program that starts itself again as its
 children with `Process.spawn`: one exits with a status, one subscribes to `ProcessSignals` and is told by
 `terminate`, one is ended by `kill` (`Signal(9)`), one is dropped while it runs and must be gone, not a zombie, after
-its parent; a program that does not exist is an error; and the interpreter answers `Unsupported`.
+its parent; a program that does not exist is an error; and the interpreter answers `Unsupported`. With piped streams
+(ADR 0280) a child echoes what it is sent, and a write to a child that has ended, or that read a part of a megabyte
+and then ended, is `BrokenPipe` with the parent still running.
 
 `tools/process_check.py` (type-system.md §26.5, §26.7, §26.16; in the contract suite, and on Windows in
 windows.yml) builds a program that runs a Python script and itself with awkward arguments (spaces, quotes,
